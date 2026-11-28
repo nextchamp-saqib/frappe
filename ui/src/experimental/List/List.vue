@@ -10,14 +10,18 @@
 		class="min-h-0 flex-1"
 	>
 		<FrappeList
-			divider="inset"
+			:divider="selectable ? 'inset' : 'full'"
 			:columns="tracks"
 			:rowHeight="rowHeight"
 			:style="{ '--list-row-padding-x': ROW_PADDING_X, paddingInline }"
 			class="flex w-max min-w-full flex-col"
 		>
 			<ListHeader class="group sticky top-0 z-10 bg-surface-base">
-				<div class="flex items-center ps-[calc(0.5rem+1px)]" role="columnheader">
+				<div
+					v-if="selectable"
+					class="flex items-center ps-[calc(0.5rem+1px)]"
+					role="columnheader"
+				>
 					<Checkbox
 						:modelValue="selectAllState === 'all'"
 						:indeterminate="selectAllState === 'some'"
@@ -64,7 +68,7 @@
 				>
 					<!-- The molecule's own `selectable` turns a row click into a toggle; the row must stay
 						a link, so the checkbox is drawn here (frappe/frappe-ui#1131). -->
-					<ListCell class="ps-[calc(0.5rem+1px)]">
+					<ListCell v-if="selectable" class="ps-[calc(0.5rem+1px)]">
 						<div
 							role="checkbox"
 							:aria-checked="isSelected(rowValue(row))"
@@ -102,7 +106,7 @@
 			</div>
 			<template v-else-if="loading">
 				<ListRow v-for="index in SKELETON_ROW_COUNT" :key="index">
-					<ListCell />
+					<ListCell v-if="selectable" />
 					<ListCell v-for="column in skeletonColumns" :key="column.fieldname">
 						<Skeleton class="h-3 w-full rounded-1" />
 					</ListCell>
@@ -142,6 +146,7 @@ const props = withDefaults(defineProps<ListProps>(), {
 	rowKey: "name",
 	loading: false,
 	rowHeight: 40,
+	selectable: true,
 });
 
 const selection = defineModel<string[]>("selection", { default: () => [] });
@@ -213,7 +218,7 @@ const skeletonColumns = computed<ListColumn[]>(() => {
 });
 
 const tracks = computed(() =>
-	columnTracks(props.loading ? skeletonColumns.value : columns.value, drafts)
+	columnTracks(props.loading ? skeletonColumns.value : columns.value, drafts, props.selectable)
 );
 
 function cellText(row: ListRowData, column: ListColumn): string {
@@ -230,8 +235,9 @@ function alignClass(column: ListColumn) {
 </script>
 
 <style scoped>
+/* The header's line starts under the first column, past the checkbox. */
 :deep([data-slot="list-header-border"]) {
-	grid-column: 2 / -1;
+	grid-column: v-bind("selectable ? '2 / -1' : '1 / -1'");
 }
 
 :deep([data-slot="list-row"]),

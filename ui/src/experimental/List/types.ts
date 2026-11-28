@@ -20,6 +20,9 @@ export interface ListProps {
   rowLink?: (row: ListRowData) => RouteLocationRaw;
   /** Where the checkbox and the last cell's text land, as a CSS length; the row bleeds past it. */
   gutter?: string;
+  /** Whether rows have a checkbox, for a selection. False for rows that are not records, such as
+   *  the groups of a report. */
+  selectable?: boolean;
 }
 
 /** A drag-resize result: the column and the fixed width it now has. */

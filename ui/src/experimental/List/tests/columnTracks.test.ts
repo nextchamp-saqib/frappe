@@ -13,6 +13,13 @@ describe("columnTracks", () => {
     ]);
   });
 
+  it("has no checkbox track when rows are not selectable", () => {
+    expect(columnTracks([name, status], {}, false)).toEqual([
+      "minmax(0, 2fr)",
+      "minmax(0, 1fr)",
+    ]);
+  });
+
   it("uses a stored width as a fixed track", () => {
     expect(columnTracks([{ ...name, width: "150px" }, status])).toEqual([
       CHECKBOX_TRACK,

@@ -145,6 +145,17 @@ describe("List selection", () => {
   });
 });
 
+describe("List not selectable", () => {
+  it("draws no checkbox in the header or the rows", async () => {
+    const { root } = await mount(List, { columns, rows, selectable: false });
+    expect(root.querySelectorAll("input[type='checkbox']")).toHaveLength(0);
+    expect(root.querySelectorAll("[role='checkbox']")).toHaveLength(0);
+    expect(rowsOf(root)[0].querySelectorAll("[data-slot='list-cell']")).toHaveLength(
+      columns.length
+    );
+  });
+});
+
 describe("List sort", () => {
   it("draws plain headers when no sort model is bound", async () => {
     const { root } = await mount(List, { columns, rows });

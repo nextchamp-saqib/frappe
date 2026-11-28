@@ -52,7 +52,7 @@ describe("ListFooter counts", () => {
         return state.hasNextPage;
       },
     });
-    expect(root.textContent).toContain("1000 of 1000+");
+    expect(root.textContent).toContain(`${(1000).toLocaleString()} of ${(1000).toLocaleString()}+`);
     expect(loadMore(root)).toBeDefined();
 
     state.hasNextPage = false;

@@ -18,7 +18,7 @@
 		</div>
 		<div class="flex items-center gap-2">
 			<span v-if="hasCounts" class="text-sm text-ink-gray-5">
-				{{ rowCount }} of {{ totalCount }}{{ totalCapped ? "+" : "" }}
+				{{ grouped(rowCount) }} of {{ grouped(totalCount) }}{{ totalCapped ? "+" : "" }}
 			</span>
 			<Skeleton v-else class="h-3 w-16 rounded-1" />
 		</div>
@@ -58,6 +58,9 @@ const emit = defineEmits<{
 	"load-more": [];
 	"page-size": [size: number];
 }>();
+
+// "1,163", as Desk's list prints its count
+const grouped = (n: number) => Number(n).toLocaleString();
 
 const tabs = computed(() =>
 	props.pageSizeOptions.map((size) => ({ label: String(size), value: size }))
