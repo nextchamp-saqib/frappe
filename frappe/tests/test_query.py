@@ -2,6 +2,7 @@ import itertools
 
 import frappe
 from frappe.core.doctype.doctype.test_doctype import new_doctype
+from frappe.database.query import Engine
 from frappe.permissions import add_permission, update_permission_property
 from frappe.query_builder import Field
 from frappe.query_builder.functions import Abs, Cast, Count, Ifnull, Max, Now, Timestamp
@@ -3573,6 +3574,93 @@ class TestQuery(IntegrationTestCase):
 
 		rows = frappe.db.sql(f"SELECT name FROM `tabToDo` WHERE 1=1 and {cond}", as_dict=True)
 		self.assertIn(todo.name, [r.name for r in rows])
+
+
+class TestEngineForDoctype(IntegrationTestCase):
+	"""An engine set up as a user, for a query a caller builds in part itself."""
+
+	SOURCE = "Source For Engine As User"
+	TARGET = "Target For Engine As User"
+	ROLE = "Engine As User Role"
+	USER = "test2@example.com"
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		for doctype in (self.SOURCE, self.TARGET):
+			frappe.delete_doc("DocType", doctype, ignore_missing=True, force=True)
+		frappe.delete_doc("Role", self.ROLE, ignore_missing=True, force=True)
+		new_doctype(
+			self.TARGET,
+			fields=[
+				{"fieldname": "value", "fieldtype": "Data", "label": "Value", "in_list_view": 1},
+				{"fieldname": "secret", "fieldtype": "Data", "label": "Secret", "permlevel": 1},
+			],
+			search_fields="value",
+		).insert()
+		new_doctype(
+			self.SOURCE,
+			fields=[
+				{"fieldname": "target", "fieldtype": "Link", "options": self.TARGET, "label": "Target"},
+				{"fieldname": "note", "fieldtype": "Data", "label": "Note"},
+			],
+		).insert()
+		frappe.get_doc({"doctype": "Role", "role_name": self.ROLE}).insert()
+		add_permission(self.SOURCE, self.ROLE, 0, ptype="select")
+		update_permission_property(self.SOURCE, self.ROLE, 0, "read", 0, validate=False)
+		add_permission(self.TARGET, self.ROLE, 0, ptype="read")
+		self.user = frappe.get_doc("User", self.USER)
+		self.user.add_roles(self.ROLE)
+		self.target = frappe.get_doc(doctype=self.TARGET, value="Shown", secret="Hidden").insert()
+		self.source = frappe.get_doc(doctype=self.SOURCE, target=self.target.name, note="n").insert()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		self.user.remove_roles(self.ROLE)
+		for doctype in (self.SOURCE, self.TARGET):
+			frappe.delete_doc("DocType", doctype, ignore_missing=True, force=True)
+		frappe.delete_doc("Role", self.ROLE, ignore_missing=True, force=True)
+
+	def test_checks_fields_as_the_user(self):
+		frappe.set_user(self.USER)
+		engine = Engine.for_doctype(self.SOURCE)
+		# with select alone a permlevel-0 field filters but is not returned, as in get_list
+		engine.check_filter_field_permission(self.SOURCE, "note")
+		self.assertRaises(frappe.PermissionError, engine.check_select_field_permission, self.SOURCE, "note")
+		engine.check_select_field_permission(self.TARGET, "value")
+		self.assertRaises(frappe.PermissionError, engine.check_select_field_permission, self.TARGET, "secret")
+
+	def test_refuses_a_doctype_the_user_may_not_select(self):
+		self.user.remove_roles(self.ROLE)
+		frappe.set_user(self.USER)
+		self.assertRaises(frappe.PermissionError, Engine.for_doctype, self.SOURCE)
+
+	def test_a_linked_record_the_user_may_not_read_joins_as_empty(self):
+		def linked_value():
+			engine = Engine.for_doctype(self.SOURCE)
+			source = frappe.qb.DocType(self.SOURCE)
+			target = frappe.qb.DocType(self.TARGET).as_("_t")
+			on = engine.get_link_join_condition(target, self.TARGET, source.target)
+			rows = (
+				frappe.qb.from_(source)
+				.left_join(target)
+				.on(on)
+				.select(source.name, target.value)
+				.where(source.name == self.source.name)
+				.run(as_dict=True)
+			)
+			self.assertEqual(len(rows), 1, "the source row stays")
+			return rows[0].value
+
+		frappe.set_user(self.USER)
+		self.assertEqual(linked_value(), "Shown")
+		with self.patch_hooks(
+			{
+				"permission_query_conditions": {
+					self.TARGET: ["frappe.tests.test_query.test_deny_all_permission_hook"]
+				}
+			}
+		):
+			self.assertIsNone(linked_value())
 
 
 class TestJSONFieldQueries(IntegrationTestCase):

@@ -33,7 +33,7 @@ from frappe.model import (
 )
 from frappe.model.document import DOCTYPES_FOR_DOCTYPE, Document
 from frappe.query_builder import Criterion, Field, Order, functions
-from frappe.query_builder.custom import Month, MonthName, Quarter, Year
+from frappe.query_builder.custom import CountDistinct, DateTrunc, Month, MonthName, Quarter, Year
 from frappe.query_builder.utils import render_criterion
 
 CORE_DOCTYPES = DOCTYPES_FOR_DOCTYPE | frozenset(
@@ -308,6 +308,8 @@ FUNCTION_MAPPING = {
 	"QUARTER": Quarter,
 	"MONTH": Month,
 	"YEAR": Year,
+	"COUNT_DISTINCT": CountDistinct,
+	"DATE_TRUNC": DateTrunc,  # {"DATE_TRUNC": ["'month'", "posting_date"]}
 }
 
 # Functions that accept '*' as an argument (e.g., COUNT(*))
@@ -334,6 +336,20 @@ class Engine:
 		MariaDB SQL and hands it to SQLite.
 		"""
 		self.db = db
+
+	@classmethod
+	def for_doctype(
+		cls, doctype: str, *, parent_doctype: str | None = None, user: str | None = None
+	) -> "Engine":
+		"""An engine that applies `user`'s permissions on `doctype` as `get_query` applies them, for a
+		caller that builds part of a query itself: it checks fields with `check_select_field_permission`
+		and `check_filter_field_permission`, and joins other DocTypes with `get_link_join_condition`.
+
+		Raises `frappe.PermissionError` when the user may not select `doctype`.
+		"""
+		engine = cls()
+		engine.get_query(doctype, ignore_permissions=False, parent_doctype=parent_doctype, user=user)
+		return engine
 
 	def get_query(
 		self,
@@ -1970,6 +1986,16 @@ class Engine:
 			where_condition |= table.name.isin(shared_docs)
 
 		return where_condition
+
+	def get_link_join_condition(self, table: Table, doctype: str, link_field: Term) -> Criterion:
+		"""The ON clause that left-joins `table`, a table of `doctype`, to the record `link_field`
+		names. With permissions applied it joins only a record the user may read, as `link.field`
+		does, so a record they may not read gives empty values and the row stays. Raises
+		`frappe.PermissionError` when the user may not read `doctype` at all."""
+		condition = _cast_autoincrement_name(table.name, doctype) == link_field
+		if self.apply_permissions and (permission := self.get_permission_conditions(doctype, table)):
+			condition &= permission
+		return condition
 
 	def get_queried_tables(self) -> list[str]:
 		"""Extract all table names involved in the current query."""

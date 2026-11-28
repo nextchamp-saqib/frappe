@@ -11,7 +11,7 @@ from frappe.core.doctype.doctype.test_doctype import new_doctype
 from frappe.database.operator_map import func_in
 from frappe.query_builder import Case, Interval, get_query_builder
 from frappe.query_builder.builder import Function
-from frappe.query_builder.custom import ConstantColumn
+from frappe.query_builder.custom import ConstantColumn, CountDistinct, DateTrunc
 from frappe.query_builder.functions import (
 	Cast_,
 	Coalesce,
@@ -1158,6 +1158,69 @@ class TestMisc(IntegrationTestCase):
 		roles = frappe.qb.from_(role).select(role.name)
 
 		self.assertEqual(set(users.run() + roles.run()), set((users + roles).run()))
+
+
+class TestDateTruncAndCountDistinct(IntegrationTestCase):
+	"""Run on every database: their SQL differs per database, and get_query takes them by name."""
+
+	def select_literals(self, *expressions):
+		doctype = frappe.qb.DocType("DocType")
+		return frappe.qb.from_(doctype).select(*expressions).limit(1).run()[0]
+
+	def test_date_trunc_gives_the_first_day_of_each_unit(self):
+		# a Wednesday, in the second quarter
+		units = ("day", "week", "month", "quarter", "year")
+		for first_day, week in (
+			("Monday", "2024-05-13"),
+			("Sunday", "2024-05-12"),
+			("Thursday", "2024-05-09"),
+		):
+			with self.change_settings("System Settings", first_day_of_the_week=first_day):
+				values = self.select_literals(*(DateTrunc(unit, "2024-05-15") for unit in units))
+			self.assertEqual(
+				[str(v) for v in values],
+				["2024-05-15", week, "2024-05-01", "2024-04-01", "2024-01-01"],
+				first_day,
+			)
+		# the first day of the week is its own week's start
+		with self.change_settings("System Settings", first_day_of_the_week="Wednesday"):
+			self.assertEqual(str(self.select_literals(DateTrunc("week", "2024-05-15"))[0]), "2024-05-15")
+
+	def test_date_trunc_refuses_an_unknown_unit(self):
+		with self.assertRaises(frappe.ValidationError):
+			DateTrunc("decade", "2024-05-15")
+		frappe.clear_last_message()
+
+	def test_date_trunc_and_count_distinct_through_get_query(self):
+		description = f"date trunc {frappe.generate_hash(length=8)}"
+		for date, status in (
+			("2024-05-15", "Open"),
+			("2024-05-20", "Closed"),
+			("2024-05-21", "Closed"),
+			("2024-06-01", "Open"),
+		):
+			frappe.get_doc(
+				{"doctype": "ToDo", "description": description, "date": date, "status": status}
+			).insert()
+		rows = frappe.qb.get_query(
+			"ToDo",
+			fields=[
+				{"DATE_TRUNC": ["'month'", "date"], "as": "month"},
+				{"COUNT_DISTINCT": "status", "as": "statuses"},
+				{"COUNT": "*", "as": "todos"},
+			],
+			filters={"description": description},
+			group_by="month",
+			order_by="month asc",
+		).run(as_dict=True)
+		self.assertEqual(
+			[(str(r.month), r.statuses, r.todos) for r in rows], [("2024-05-01", 2, 3), ("2024-06-01", 1, 1)]
+		)
+		modules = set(frappe.get_all("DocType", pluck="module"))
+		self.assertGreater(len(modules), 1)
+		self.assertEqual(
+			self.select_literals(CountDistinct(frappe.qb.DocType("DocType").module))[0], len(modules)
+		)
 
 
 class TestOperatorIn(IntegrationTestCase):

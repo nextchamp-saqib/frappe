@@ -314,3 +314,65 @@ class Year(_IntegerDatePart, Function):
 			super().__init__("STRFTIME", "%Y", field, alias=alias)
 		else:
 			super().__init__("YEAR", field, alias=alias)
+
+
+class CountDistinct(DistinctOptionFunction):
+	"""COUNT(DISTINCT x): the engine's function dicts take one key, so DISTINCT needs its own name."""
+
+	def __init__(self, term: str | Term, alias: str | None = None) -> None:
+		super().__init__("COUNT", term, alias=alias)
+		self._distinct = True
+
+
+DATE_TRUNC_UNITS = ("day", "week", "month", "quarter", "year")
+
+
+class DateTrunc(Function):
+	"""The first day of the day, week, month, quarter or year a date falls in, as a DATE.
+
+	Weeks start on System Settings' `first_day_of_the_week`."""
+
+	def __init__(self, unit: str, field: str | Term, alias: str | None = None) -> None:
+		unit = str(unit).strip().lower()
+		if unit not in DATE_TRUNC_UNITS:
+			frappe.throw(frappe._("Invalid date unit: {0}").format(unit), frappe.ValidationError)
+		super().__init__("DATE_TRUNC", field, alias=alias)
+		self._unit = unit
+		self._postgres = _is_postgres()
+		self._sqlite = _is_sqlite()
+		# 0 = Monday ... 6 = Sunday
+		self._week_start = 0
+		if unit == "week":
+			from frappe.utils.data import get_first_day_of_the_week
+
+			days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+			self._week_start = days.index(get_first_day_of_the_week())
+
+	def get_function_sql(self, **kwargs):
+		f = self.args[0].get_sql(with_alias=False, subquery=True, **kwargs)
+		unit, start = self._unit, self._week_start
+		if self._postgres:
+			# a DATE, so a literal has a type and EXTRACT one signature; MOD, as `%` reads as a placeholder
+			d = f"CAST({f} AS DATE)"
+			if unit == "week":
+				return f"({d} - MOD(CAST(EXTRACT(ISODOW FROM {d}) AS INTEGER) + 6 - {start}, 7))"
+			return f"CAST(DATE_TRUNC('{unit}', {d}) AS DATE)"
+		if self._sqlite:
+			if unit == "day":
+				return f"DATE({f})"
+			if unit == "week":
+				return f"DATE({f}, '-' || ((CAST(STRFTIME('%w', {f}) AS INTEGER) + 13 - {start}) % 7) || ' days')"
+			if unit == "month":
+				return f"DATE({f}, 'start of month')"
+			if unit == "quarter":
+				return f"DATE({f}, 'start of month', '-' || ((CAST(STRFTIME('%m', {f}) AS INTEGER) - 1) % 3) || ' months')"
+			return f"DATE({f}, 'start of year')"
+		if unit == "day":
+			return f"DATE({f})"
+		if unit == "week":
+			return f"DATE_SUB(DATE({f}), INTERVAL MOD(WEEKDAY({f}) + 7 - {start}, 7) DAY)"
+		if unit == "month":
+			return f"DATE_SUB(DATE({f}), INTERVAL DAYOFMONTH({f}) - 1 DAY)"
+		if unit == "quarter":
+			return f"(MAKEDATE(YEAR({f}), 1) + INTERVAL (QUARTER({f}) - 1) QUARTER)"
+		return f"MAKEDATE(YEAR({f}), 1)"
