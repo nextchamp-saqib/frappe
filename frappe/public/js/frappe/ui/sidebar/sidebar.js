@@ -907,6 +907,13 @@ frappe.ui.Sidebar = class Sidebar {
 		const stated = this.shell_from_url(route);
 		if (stated) return stated;
 
+		// A page named after a shell opens in that shell. Its URL cannot say so, because
+		// `write_shell_into_url` writes no shell in front of its own slug, so the shell on screen
+		// would keep it whenever both shells belong to one app. A shared page stays in every shell.
+		const page = frappe.router.page_info_for(route);
+		const named = page && !page.shared_page && frappe.router.shell_routes[route[0]];
+		if (named && this.shell_can_show(named, route)) return named;
+
 		// A jump was not made from the shell on screen, so sharing an app is not enough to stay.
 		// Nor is a row in the Private shell, which is a shortcut and not where the entity belongs.
 		// A shared page belongs in every shell, Private included, so it stays there too.

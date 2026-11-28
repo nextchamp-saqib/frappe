@@ -539,6 +539,39 @@ test.describe("Desk URL shell segment", () => {
 		await expect_shell(page, shell);
 	});
 
+	test("opens a page named after a shell in that shell, from another shell of its app", async ({
+		page,
+		desk,
+	}) => {
+		await open_desk(page, desk);
+		const answers = await page.evaluate(() => {
+			// No page frappe ships is named after a shell, so `users` is made one, in Users.
+			const { page_info, canonical_shell } = frappe.boot;
+			const before = [page_info.users, canonical_shell.Page.users];
+			const shell_on_screen = frappe.router.current_shell;
+			page_info.users = { name: "users" };
+			canonical_shell.Page.users = "Users";
+			try {
+				const sidebar = frappe.app.sidebar;
+				const answers = { on_screen: sidebar.current_module };
+				frappe.router.current_shell = null;
+				answers.unnamed = sidebar.shell_for_route(["users"]);
+				frappe.router.current_shell = "Build";
+				answers.stated = sidebar.shell_for_route(["users"]);
+				return answers;
+			} finally {
+				frappe.router.current_shell = shell_on_screen;
+				[page_info.users, canonical_shell.Page.users] = before;
+				if (!before[0]) delete page_info.users;
+				if (!before[1]) delete canonical_shell.Page.users;
+			}
+		});
+
+		expect(answers.on_screen).toBe("Build");
+		expect(answers.unnamed).toBe("Users");
+		expect(answers.stated).toBe("Build");
+	});
+
 	test("opens a report through a shell", async ({ page }) => {
 		await page.goto("/desk/build/query-report/Permitted%20Documents%20For%20User");
 		await expect
