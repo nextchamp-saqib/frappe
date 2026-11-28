@@ -90,13 +90,31 @@ function build_desk_context() {
 		// retargets a click inside a shadow root to the island's host element.
 		// Desk's anchor delegation then never matches, and a plain link reloads
 		// the page.
-		navigate: (route) => frappe.set_route(route),
+		// set_route also copies an address's query into route_options, which the next list
+		// view would read as its filters; an island reads its query from the address itself.
+		// `replace` takes the place of the address on screen, so Back skips it (decisions/0019).
+		navigate: (route, { replace = false } = {}) => {
+			// an island sets no route options: what is left is the page's own query from when Desk
+			// opened it, and set_route would carry it into the next route's
+			frappe.route_options = null;
+			if (replace) frappe.route_flags.replace_route = true;
+			const done = frappe.set_route(route);
+			frappe.route_options = null;
+			return done;
+		},
 
 		// A value as desk prints a field of its type, as text. `doc` is what a fieldtype's
 		// `options` read, such as the field a Currency names for its currency.
 		format: (value, df, doc) =>
 			frappe.utils.html2text(frappe.format(value, df, { inline: true }, doc)),
 		format_axis_number,
+		currency: boot.sysdefaults?.currency || null,
+		// Desk's alert: an island has no toaster of its own, since the mount renders no
+		// FrappeUIProvider. See decisions/0017-the-host-shows-an-islands-messages.md.
+		notify: (message, indicator = "blue") => frappe.show_alert({ message, indicator }),
+		// a user's name as Desk shows it, from the users boot knows. See
+		// decisions/0018-the-host-names-a-user.md.
+		full_name: (user) => frappe.user.full_name(user),
 		developer_mode: Boolean(boot.developer_mode),
 		first_day_of_the_week: frappe.sys_defaults?.first_day_of_the_week || null,
 	};
@@ -115,6 +133,18 @@ function format_axis_number(value, df, doc) {
 	const decimals = frappe.utils.get_number_of_decimals(number);
 	const currency = frappe.meta.get_field_currency(df, doc);
 	return format_currency(number, currency, decimals) + (unit ? " " + unit : "");
+}
+
+// frappe-ui's requests (`frappeRequest`, which its Link and Filter use) read the CSRF token from
+// `window.csrf_token`; desk keeps it on `frappe.csrf_token`. One live alias serves every island.
+if (!Object.getOwnPropertyDescriptor(window, "csrf_token")?.get) {
+	Object.defineProperty(window, "csrf_token", {
+		configurable: true,
+		get: () => frappe.csrf_token,
+		set: (token) => {
+			frappe.csrf_token = token;
+		},
+	});
 }
 
 frappe.provide("frappe.ui");

@@ -117,7 +117,7 @@ export const mount = (el, context) =>
 
 `mountVueIsland` opens the shadow root, adopts the app's stylesheet, mirrors the host theme, gives frappe-ui's overlays a portal target inside the root, and returns the handle. Pass `configure(app)` to register plugins and global components. Pass `routes` if the island needs navigation of its own; they run on a memory history, or on the `history` you pass, such as a web history for an island that fills its page.
 
-Inside a component, `useHost()` returns the host context: `locale`, `timezone`, `user`, `theme`, `navigate`. Every field is optional, so a component still renders in a unit test.
+Inside a component, `useHost()` returns the host context: `locale`, `timezone`, `user`, `theme`, `navigate`. `navigate(route, { replace: true })` takes the place of the address on screen, so Back skips it ([decision 0019](island/decisions/0019-a-page-island-names-its-doctype-and-can-replace.md)). Every field is optional, so a component still renders in a unit test.
 
 ### 2. Build it — `@framework/ui/vite/island`
 
@@ -182,14 +182,15 @@ The component imports Vue and nothing else, so an app on an older frappe-ui can 
 
 ### What a page island reports
 
-A page island fills a page. It draws no page header. It reports two things, and each host sets its own **chrome** from them. Chrome is the page title and the page menu around the island.
+A page island fills a page. It draws no page header. It reports three things, and each host sets its own **chrome** from them. Chrome is the page title, the page menu and the sidebar row lit around the island.
 
 - `title`, a `string` or `null`.
-- `actions`, an `Action[]`. An `Action` is `{ label, icon? }` plus either an `onClick` or an `href`.
+- `actions`, an `Action[]`. An `Action` is `{ label, icon?, kind?, disabled? }` plus either an `onClick` or an `href`.
+- `doctype`, a DocType name or `null`: the DocType whose record or list the island shows. Desk lights that DocType's row in its sidebar ([decision 0019](island/decisions/0019-a-page-island-names-its-doctype-and-can-replace.md)).
 
 An `onClick` runs in the island. An `href` is a URL to a page outside the host app. The host decides what a link out of the app does. Desk opens it in a new tab.
 
-Both are plain events. A Vue host binds `@title` and `@actions`. A desk caller passes `onTitle` and `onActions`. An island that fills less than a page reports neither. See [decision 0010](island/decisions/0010-a-page-island-reports-title-and-actions.md).
+All three are plain events. A Vue host binds `@title`, `@actions` and `@doctype`. A desk caller passes `onTitle`, `onActions` and `onDoctype`. An island that fills less than a page reports none of them. See [decision 0010](island/decisions/0010-a-page-island-reports-title-and-actions.md).
 
 ### A desk page drawn by an island
 

@@ -11,13 +11,21 @@ import { inject } from "vue";
  * @property {string|null} [timezone]
  * @property {string|null} [user]
  * @property {string} [base_url]
- * @property {(route: string) => void} [navigate]  route the host to one of its
- *           own pages
+ * @property {(route: string, options?: { replace?: boolean }) => void} [navigate]
+ *           route the host to one of its own pages; `replace` takes the place of the
+ *           address on screen instead of adding one, so Back skips it
  * @property {string} [theme]  the host's live theme, added by `mountVueIsland`
  * @property {(value: any, df: Object, doc?: Object) => string} [format]  a value
  *           as the host prints a field of `df`'s type, as text
  * @property {(value: number, df?: Object, doc?: Object) => string} [format_axis_number]
  *           an axis tick, shortened, in `df`'s unit
+ * @property {string|null} [currency]  the site's default currency, for an amount whose
+ *           column names none
+ * @property {(message: string, indicator?: string) => void} [notify]  a short message
+ *           the host shows outside the island, such as "Link copied"; `indicator` is a
+ *           colour: green, blue, orange, red
+ * @property {(user: string) => string} [full_name]  a user's name as the host shows
+ *           it, such as "Kaveri S." for "sales.kaveri@example.com"
  * @property {boolean} [developer_mode]
  * @property {string|null} [first_day_of_the_week]  as System Settings names the
  *           day, such as "Monday"

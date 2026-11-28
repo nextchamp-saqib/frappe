@@ -131,8 +131,8 @@ frappe.views.Page = class Page {
 	 * A Frappe UI page: desk builds the page, and an island draws its body.
 	 *
 	 * Desk keeps its page head and sets the chrome from what the island reports.
-	 * `title` names the page and `actions` fill the page menu. See
-	 * ui/island/decisions/0010-a-page-island-reports-title-and-actions.md.
+	 * `title` names the page, `actions` fill the page menu and `doctype` lights
+	 * the sidebar's row. See ui/island/decisions/0010 and 0019.
 	 *
 	 * The island stays mounted while the page is hidden, so coming back keeps
 	 * what the reader left. A route change inside the page updates its props
@@ -197,6 +197,12 @@ frappe.views.Page = class Page {
 				this.island_actions = actions || [];
 				this.set_island_chrome();
 			},
+			// the DocType the island stands for, which the sidebar lights (decisions/0019)
+			onDoctype: (doctype) => {
+				this.wrapper.page.doctype = doctype || null;
+				if (frappe.container.page === this.wrapper)
+					frappe.app.sidebar?.highlight_active_item();
+			},
 		});
 
 		this.island.ready
@@ -209,10 +215,20 @@ frappe.views.Page = class Page {
 	 *
 	 * The title is the last breadcrumb, and also names the browser tab.
 	 *
-	 * An action is `{ label, icon? }` plus either an `onClick` or an `href`. An
-	 * `href` leads out of desk, so desk opens it in a new tab. A desk menu row is
-	 * a click handler rather than a link, because `add_dropdown_item` writes its
-	 * own `href="#"`. Desk's menu rows carry no icon, so the icon goes unread.
+	 * An action is `{ label, icon?, kind? }` plus either an `onClick` or an
+	 * `href`. An `href` leads out of desk, so desk opens it in a new tab. A desk
+	 * menu row is a click handler rather than a link, because
+	 * `add_dropdown_item` writes its own `href="#"`. Desk's menu rows carry no
+	 * icon, so a menu row's icon goes unread.
+	 *
+	 * `kind` places it: `"menu"` (the default) is a row of the page menu,
+	 * `"primary"` the page's primary button, `"icon"` an icon button beside the
+	 * menu, named by its label in a tooltip, `"button"` a plain button with its
+	 * label. Only the first primary action is drawn as one; a later one is a
+	 * menu row. `disabled` greys a button out.
+	 *
+	 * `onClick` gets the element that was clicked, so the island can open a menu
+	 * under it.
 	 */
 	set_island_chrome() {
 		const label = this.island_title || __(this.pagedoc.title) || this.pagedoc.name;
@@ -221,9 +237,28 @@ frappe.views.Page = class Page {
 		frappe.utils.set_title(label);
 
 		page.clear_menu();
+		page.clear_primary_action();
+		page.clear_icons();
+		page.clear_custom_actions();
+		let has_primary = false;
 		this.island_actions.forEach((action) => {
-			const click = action.href ? () => window.open(action.href, "_blank") : action.onClick;
-			page.add_menu_item(action.label, click);
+			const click = action.href
+				? () => window.open(action.href, "_blank")
+				: function () {
+						return action.onClick?.(this);
+				  };
+			let button = null;
+			if (action.kind === "primary" && !has_primary) {
+				has_primary = true;
+				button = page.set_primary_action(action.label, click, action.icon);
+			} else if (action.kind === "icon" && action.icon) {
+				button = page.add_action_icon(action.icon, click, "", action.label);
+			} else if (action.kind === "button") {
+				button = page.add_button(action.label, click, { icon: action.icon });
+			} else {
+				page.add_menu_item(action.label, click);
+			}
+			button?.prop("disabled", Boolean(action.disabled));
 		});
 	}
 

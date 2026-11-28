@@ -578,6 +578,35 @@ test.describe("Desk URL shell segment", () => {
 		await expect(page.locator(".standard-sidebar-item.active-sidebar")).toHaveCount(1);
 	});
 
+	test("lights the row of the DocType a page stands for", async ({ page, desk }) => {
+		await open_desk(page, desk);
+		await expect_shell(page, "Build");
+		const lit = await page.evaluate(() => {
+			// A page island reports its DocType onto the page (pageview.js); set it as it would.
+			const page = frappe.container.page.page;
+			const lit = (doctype) => {
+				page.doctype = doctype;
+				frappe.app.sidebar.highlight_active_item();
+				return $(".active-sidebar .item-anchor").attr("href");
+			};
+			try {
+				return {
+					reported: lit("Report"),
+					not_in_sidebar: lit("Note"),
+					none: lit(null),
+				};
+			} finally {
+				delete page.doctype;
+				frappe.app.sidebar.highlight_active_item();
+			}
+		});
+
+		expect(lit.reported).toBe("/desk/build/report");
+		// a DocType this sidebar has no row for leaves the URL to answer
+		expect(lit.not_in_sidebar).toBe("/desk/build/todo");
+		expect(lit.none).toBe("/desk/build/todo");
+	});
+
 	test("reads back a standard route it wrote a shell into", async ({ page }) => {
 		await page.goto("/desk/List/DocType/List");
 		await expect.poll(() => pathname(page)).toBe("/desk/build/List/DocType/List");

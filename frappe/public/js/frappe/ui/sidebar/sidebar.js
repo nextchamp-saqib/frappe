@@ -502,6 +502,11 @@ frappe.ui.Sidebar = class Sidebar {
 	}
 
 	// Sets `active_item` to the item with the strongest `route_claim` on the current URL.
+	//
+	// A page that stands for a DocType says so in `page.doctype` (a page island reports it, see
+	// ui/island/decisions/0019). Its DocType's row is asked first, as that DocType's list would
+	// light it, and the URL after, when this sidebar has no such row. Only a DocType row answers
+	// the first: a shorter Page or URL row would otherwise win over the URL's own.
 	find_active_item() {
 		const path = strip_trailing_slash(decodeURIComponent(window.location.pathname));
 		const params = Object.assign(
@@ -509,21 +514,30 @@ frappe.ui.Sidebar = class Sidebar {
 			Object.fromEntries(new URLSearchParams(window.location.search)),
 			frappe.route_options || {}
 		);
+		const doctype = this.current_page()?.doctype;
+		const row = { type: "Link", link_type: "DocType", link_to: doctype };
+		const paths = doctype
+			? [frappe.ui.sidebar_item.get_route(row, false, this.current_module), path]
+			: [path];
 
 		let best = null;
 		let best_claim = 0;
-		$(".item-anchor[href]").each(function () {
-			const claim = route_claim(
-				this.getAttribute("href"),
-				this.dataset.linkType,
-				path,
-				params
-			);
-			if (claim > best_claim) {
-				best = $(this).parent();
-				best_claim = claim;
-			}
-		});
+		for (const candidate of paths) {
+			const rows = candidate === path ? "[href]" : '[href][data-link-type="DocType"]';
+			$(`.item-anchor${rows}`).each(function () {
+				const claim = route_claim(
+					this.getAttribute("href"),
+					this.dataset.linkType,
+					candidate,
+					params
+				);
+				if (claim > best_claim) {
+					best = $(this).parent();
+					best_claim = claim;
+				}
+			});
+			if (best) break;
+		}
 
 		// Cleared either way, so an item never stays lit on a page it does not list.
 		if (this.active_item) this.active_item.removeClass("active-sidebar");

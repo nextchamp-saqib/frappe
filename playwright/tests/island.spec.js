@@ -114,6 +114,31 @@ test.describe("Island", () => {
 		expect(host.navigate).toBe("function");
 	});
 
+	test("navigate replaces the address only when asked to", async ({ page }) => {
+		const el = await host_element(page, "island-navigate");
+		const navigate = (route, options) =>
+			el.evaluate(
+				async (el, [island, route, options]) => {
+					const handle = frappe.ui.mount_island(island, el, {});
+					await handle.ready;
+					const before = history.length;
+					await window.__island_context.host.navigate(route, options);
+					handle.unmount();
+					return history.length - before;
+				},
+				[ISLAND, route, options]
+			);
+
+		expect(await navigate("/desk/todo")).toBe(1);
+		await expect.poll(() => new URL(page.url()).pathname).toMatch(/\/todo$/);
+		expect(await navigate("/desk/user", { replace: true })).toBe(0);
+		await expect.poll(() => new URL(page.url()).pathname).toMatch(/\/user$/);
+
+		// Back skips the replaced address: /desk/todo was the one replaced
+		await page.goBack();
+		await expect.poll(() => new URL(page.url()).pathname).toMatch(/\/website$/);
+	});
+
 	test("hands the island its own stylesheet", async ({ page }) => {
 		const el = await host_element(page, "island-3");
 		const result = await el.evaluate(async (el, island) => {

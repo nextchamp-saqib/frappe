@@ -7,7 +7,11 @@ A page island fills a page. It still needs a page header: a title, and the actio
 A page island ships no header. It reports what a header would say:
 
 - `title`, a `string` or `null`.
-- `actions`, an `Action[]`. An `Action` is `{ label, icon? }` plus either an `onClick` or an `href`.
+- `actions`, an `Action[]`. An `Action` is `{ label, icon?, kind?, disabled? }` plus either an `onClick` or an `href`.
+
+`kind` says where the action belongs in a header: `"menu"` (the default) is a row of the page menu, `"primary"` the page's main button (one a page; a later one is a menu row), `"icon"` a button that shows only its icon, with the label as its tooltip, `"button"` a plain button with its label. A builder page needs its Save in sight and a toggle for its panel, which a menu hides; a saved chart needs Add to Dashboard in sight. A host without such a place shows the action as a menu row, so an island never depends on it. `disabled` greys out a button, such as a Save with nothing to save.
+
+`onClick` gets the element the person clicked. An action that opens a menu (Add to Dashboard, About) draws it in the island, placed under that element.
 
 An `onClick` runs in the island. An `href` is a URL, absolute or site-relative, to a page outside the host app. The action reports where it goes. The host decides what a link out of the app does. A host opens it in a new tab, and may mark the action as one that leaves the app, in its own idiom.
 
@@ -15,7 +19,9 @@ An island that fills less than a page, such as a widget in a workspace, reports 
 
 Each host sets its own chrome from the report. Desk sets the page title and fills the page menu. A frappe-ui app fills its `LayoutHeader`. The island does not know which host it is in, and each host's header stays native.
 
-Both are plain events. A Vue host binds them with `@title` and `@actions`. A desk caller passes `onTitle` and `onActions`. See [0009](0009-an-island-takes-vues-props-object.md).
+A page island also reports `doctype`, the DocType it stands for, which lights the host's sidebar: [0019](0019-a-page-island-names-its-doctype-and-can-replace.md).
+
+All three are plain events. A Vue host binds them with `@title`, `@actions` and `@doctype`. A desk caller passes `onTitle`, `onActions` and `onDoctype`. See [0009](0009-an-island-takes-vues-props-object.md).
 
 ## Rejected: `update:` events, bound with `v-model`
 
