@@ -107,6 +107,7 @@
   "encrypt_backup",
   "advanced_tab",
   "prepared_report_section",
+  "enable_analytics",
   "max_auto_email_report_per_user",
   "max_report_rows",
   "snapshot_reports_section",
@@ -515,6 +516,13 @@
    "label": "Document Share Key Expiry (in Days)"
   },
   {
+   "default": "0",
+   "description": "Explore, charts, dashboards and metrics on this site's DocTypes, under Insights in the dock.",
+   "fieldname": "enable_analytics",
+   "fieldtype": "Check",
+   "label": "Enable Insights (Beta)"
+  },
+  {
    "default": "20",
    "fieldname": "max_auto_email_report_per_user",
    "fieldtype": "Int",
@@ -918,7 +926,7 @@
  "icon": "fa fa-cog",
  "issingle": 1,
  "links": [],
- "modified": "2026-11-13 13:00:00.000000",
+ "modified": "2026-11-28 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Core",
  "name": "System Settings",

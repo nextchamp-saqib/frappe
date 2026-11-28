@@ -226,7 +226,11 @@ class Page(Document):
 
 	def is_permitted(self):
 		"""Return True if `Has Role` is not set or the user is allowed."""
+		from frappe.app_state import is_module_disabled
 		from frappe.utils import has_common
+
+		if is_module_disabled(self.module):
+			return False
 
 		allowed = [d.role for d in frappe.get_all("Has Role", fields=["role"], filters={"parent": self.name})]
 

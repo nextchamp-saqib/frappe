@@ -57,6 +57,7 @@ class SystemSettings(Document):
 		dormant_days: DF.Int
 		email_footer_address: DF.SmallText | None
 		email_retry_limit: DF.Int
+		enable_analytics: DF.Check
 		enable_combobox_link_field: DF.Check
 		enable_mcp: DF.Check
 		enable_onboarding: DF.Check
@@ -222,6 +223,13 @@ class SystemSettings(Document):
 	def on_update(self):
 		self.set_defaults()
 		clear_system_settings_cache()
+
+		# the Analytics module is a disabled module while this is off (`get_disabled_modules`), and
+		# cached meta and boot hold that, as they do when an app is enabled or disabled. Cleared
+		# again after commit, so a cache rebuilt from the old value in between does not stay.
+		if self.has_value_changed("enable_analytics"):
+			frappe.clear_cache()
+			frappe.db.after_commit.add(frappe.clear_cache)
 
 		if frappe.flags.update_last_reset_password_date:
 			update_last_reset_password_date()

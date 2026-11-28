@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import frappe
+from frappe.app_state import get_disabled_modules
 from frappe.core.doctype.doctype.test_doctype import new_doctype
 from frappe.core.page.permission_manager.permission_manager import add, reset, update
 from frappe.custom.doctype.property_setter.property_setter import make_property_setter
@@ -1675,12 +1676,16 @@ class TestReportView(IntegrationTestCase):
 			}
 		)
 		child_filter_response = execute_cmd("frappe.desk.reportview.get_count")
+		# get_count leaves out the DocTypes of a disabled module, as every list does
+		disabled_modules = tuple(get_disabled_modules())
 		current_value = frappe.db.sql(
 			# the below query is equivalent to the one in reportview.get_count
 			"select count(distinct `tabDocType`.name) as total_count"
 			" from `tabDocType` left join `tabDocField`"
 			" on (`tabDocField`.parenttype = 'DocType' and `tabDocField`.parent = `tabDocType`.name)"
 			" where `tabDocField`.`fieldtype` = 'Data'"
+			+ (" and ifnull(`tabDocType`.module, '') not in %(disabled)s" if disabled_modules else ""),
+			{"disabled": disabled_modules},
 		)[0][0]
 		self.assertEqual(child_filter_response, current_value)
 

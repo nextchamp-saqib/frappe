@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: MIT. See LICENSE
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import frappe
 from frappe.app_state import (
@@ -96,8 +96,44 @@ class TestDisabledAppState(IntegrationTestCase):
 			self.assertIn("Core", get_disabled_modules())
 
 	def test_no_module_is_disabled_when_no_app_is_disabled(self):
-		with self.disabled():
+		with self.disabled(), patch("frappe.analytics.is_enabled", return_value=True):
 			self.assertEqual(get_disabled_modules(), set())
+
+	def test_analytics_is_a_disabled_module_while_insights_is_off(self):
+		with self.disabled(), patch("frappe.analytics.is_enabled", return_value=False):
+			self.assertEqual(get_disabled_modules(), {"Analytics"})
+
+	def test_only_the_meta_insights_customizes_is_cleared_after_maintenance(self):
+		"""While Insights is off, a maintenance operation reads meta with its module on: after it,
+		the meta of a DocType it customizes is cleared, and not the whole cache."""
+		field = frappe.get_doc(
+			{
+				"doctype": "Custom Field",
+				"dt": "ToDo",
+				"fieldname": "app_state_insights",
+				"label": "App State Insights",
+				"fieldtype": "Data",
+				"module": "Analytics",
+				"insert_after": "description",
+			}
+		).insert()
+		self.addCleanup(field.delete)
+		with self.disabled(), patch("frappe.analytics.is_enabled", return_value=False):
+			frappe.clear_cache(doctype="ToDo")
+			self.assertIsNone(frappe.get_meta("ToDo").get_field("app_state_insights"))
+			frappe.clear_cache(doctype="ToDo")
+			frappe.flags.in_migrate = True
+			try:
+				self.clear_request_cache()
+				self.assertTrue(frappe.get_meta("ToDo").get_field("app_state_insights"))
+			finally:
+				frappe.flags.in_migrate = False
+			with patch("frappe.clear_cache", wraps=frappe.clear_cache) as clear_cache:
+				clear_cache_after_maintenance()
+			self.assertIn(call(doctype="ToDo"), clear_cache.call_args_list)
+			self.assertNotIn(call(), clear_cache.call_args_list)
+			self.clear_request_cache()
+			self.assertIsNone(frappe.get_meta("ToDo").get_field("app_state_insights"))
 
 	def test_doctypes_of_a_disabled_module_are_disabled(self):
 		with self.disabled("frappe"):

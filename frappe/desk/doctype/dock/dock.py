@@ -1050,6 +1050,7 @@ def is_reachable(entry) -> bool:
 	Leaving URLs ungated is deliberate and not new: a user can already store an arbitrary URL in
 	their own sidebar layer, and it leaks no permission.
 	"""
+	from frappe.app_state import is_module_disabled
 	from frappe.desk.doctype.sidebar.sidebar import module_of_shell
 	from frappe.utils.modules import is_module_visible
 
@@ -1058,6 +1059,8 @@ def is_reachable(entry) -> bool:
 		if not shell_exists(shell):
 			return False
 		module = module_of_shell(shell)
+		if is_module_disabled(module):
+			return False
 		return not module or is_module_visible(module)
 
 	if entry.get("link_type") == "Workspace":
