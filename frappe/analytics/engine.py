@@ -1,0 +1,1384 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""The metric query engine.
+
+`run(spec)` computes a spec's metrics (`frappe.analytics.spec`) on DocTypes, through
+`frappe.database.query.Engine` as the session user, or on an earlier step's result in DuckDB. It
+buckets them by time and group columns, merges metrics of different sources on those columns,
+applies formulas and `show_as`, and returns `{columns, rows, skipped_filters, drill}`.
+
+What a request adds to a spec and does not store in it (a dashboard's filters and time range, the
+Number card's comparison) comes as `RunOptions`.
+"""
+
+import datetime
+import json
+import operator
+from collections.abc import Collection
+from dataclasses import dataclass, replace
+from decimal import Decimal
+
+from pypika import Order
+from pypika import functions as fn
+from pypika.terms import Criterion, Field
+
+import frappe
+from frappe import _, _lt
+from frappe.analytics.links import Links, parent_of, related_fieldtype, select_terms
+from frappe.analytics.spec import (
+	FORMULA_REF,
+	NEEDS_TIME,
+	PERIOD,
+	ZERO_WHEN_EMPTY,
+	AggregateMetric,
+	CalendarRange,
+	DateRange,
+	FieldGroup,
+	Filter,
+	FormulaMetric,
+	RangeGroup,
+	Related,
+	RollingRange,
+	SavedMetric,
+	Spec,
+	Time,
+	TimeRange,
+	dump,
+	metric_of_doc,
+	parse,
+	parse_formula,
+)
+from frappe.analytics.steps import StepSource
+from frappe.analytics.terms import (
+	AGGREGATES,
+	MAX_FORMULA_DEPTH,
+	as_json_value,
+	as_list,
+	filter_criterion,
+	local_dict,
+	range_case,
+	source_has_field,
+)
+from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+from frappe.query_builder.custom import DateTrunc
+from frappe.utils import add_days, add_to_date, getdate
+from frappe.utils.dateutils import get_period_beginning, get_period_ending
+
+# the spec's units, as the framework's date helpers name them
+DESK_INTERVALS = {
+	"day": "Daily",
+	"week": "Weekly",
+	"month": "Monthly",
+	"quarter": "Quarterly",
+	"year": "Yearly",
+}
+INTERVAL_LABELS = {
+	"day": _lt("Day"),
+	"week": _lt("Week"),
+	"month": _lt("Month"),
+	"quarter": _lt("Quarter"),
+	"year": _lt("Year"),
+}
+# how a result's column prints a metric (the framework's fieldtypes)
+FORMAT_FIELDTYPES = {"number": "Number", "currency": "Currency", "percent": "Percent"}
+# a metric's query reads at most this many groups; one with more is refused, not loaded into memory
+MAX_ROWS = 100_000
+# a time series is filled with empty periods only up to this many rows
+MAX_FILLED_ROWS = 5000
+# how a number is shown: computed in Python on the merged result, where every value is
+# the database's own, so it is exact
+SHOW_AS_LABELS = {
+	"change": _lt("{0}: Change"),
+	"percent_change": _lt("{0}: % Change"),
+	"running_total": _lt("{0}: Running Total"),
+	"share_of_total": _lt("{0}: Share of Total"),
+}
+# a step's spec may name steps of its own, up to this deep
+MAX_STEP_DEPTH = 3
+# a count stops reading here, as Desk's list view counts (`count_upper_bound`): this many means more
+COUNT_UPPER_BOUND = 1001
+
+
+@dataclass(frozen=True, slots=True)
+class RunOptions:
+	"""What a request adds to a spec, never stored in it."""
+
+	# a dashboard's filters: a metric whose source has no such field skips one, and the result says so
+	filters: tuple[Filter, ...] = ()
+	# a dashboard's time range, in place of the spec's; `any_time` drops the spec's
+	time_range: TimeRange | None = None
+	any_time: bool = False
+	# the Number card: the last period against the same days of the period before
+	compare_to_date: bool = False
+
+
+def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
+	if not isinstance(spec, Spec):
+		spec = parse(spec)
+	return Query(spec, options=options).run()
+
+
+def check(spec: Spec) -> None:
+	"""What the spec's own shape cannot say: every saved Metric and DocType it names exists, a
+	child table names its parent, and each field it names is one of its source's. Reads no rows."""
+	q = Query(spec)
+	for metric in q.metrics.values():
+		if isinstance(metric, AggregateMetric) and metric.doctype:
+			q.check_doctype_metric(metric)
+
+
+class Query:
+	def __init__(
+		self,
+		spec: Spec,
+		*,
+		steps: dict | None = None,
+		options: RunOptions | None = None,
+		label: str | None = None,
+		fill_empty_periods: bool = True,
+	):
+		self.spec = spec
+		self.steps = spec.steps if steps is None else steps
+		self.options = options = options or RunOptions()
+		self.interval = spec.interval
+		self.group_by = spec.group_by
+		self.group_keys = [g.key for g in spec.group_by]
+		# values the spec makes of a row: related values and groups in ranges, by key
+		self.derived = {**spec.related_by_key(), **spec.range_groups()}
+		# the spec's own filters apply to every metric; a request's may be skipped
+		self.filters = spec.filters
+		self.extra_filters = options.filters
+		if options.any_time:
+			self.range, self.range_at_run = None, True
+		elif options.time_range is not None:
+			self.range, self.range_at_run = options.time_range, True
+		else:
+			self.range, self.range_at_run = spec.range, False
+		self.order_by = spec.order_by
+		self.limit = spec.limit
+		self.compare_to_date = options.compare_to_date
+		# what a refusal of too many rows names: a step's name, or the query itself
+		self.label = label or _("The query")
+		# a step's rows are the data's own: no zero rows for empty periods
+		self.fill_empty_periods = fill_empty_periods
+		# set when the series would pass MAX_FILLED_ROWS: its empty periods are left out, and said so
+		self.empty_periods_not_filled = False
+
+		# every metric the query computes, resolved, by its id: a requested metric's id is its key,
+		# a formula part's is the formula's id and the part's key
+		self.metrics = {}
+		self.refs = {}  # a formula's id -> {its reference: the id of the metric it names}
+		self.trees = {}  # a formula's id -> its parsed tree
+		self.shows_how = set()  # saved metrics shown another way: their column's label says how
+		self.requested = [self.resolve(m, m.key) for m in spec.metrics]
+		self.given = {m.key: m for m in spec.metrics}
+
+		# a Currency metric's currencies, and the path its rows' currency is read from
+		self.currencies = {}
+		self.currency_paths = {}
+		# Currency metrics whose currency field the user may not read: no currency is said
+		self.currency_unread = set()
+		# filter values the user's User Permissions exclude: reported, never answered as zero
+		self.not_permitted = []
+		# set on the sub-queries this query runs itself, so they do not run their own
+		self.is_sub_query = False
+		self._step_sources = {}
+
+		self.values = {}  # an aggregate's id -> {key: value}
+		self.columns_meta = {}  # group key -> column
+		self.group_orders = {}  # a group in ranges: its label -> its place among the ranges
+		self.skipped_filters = []
+		self.drill = {}
+
+	# resolving: saved metrics read, formulas tied to the metrics they name
+
+	def resolve(self, m, id: str, depth: int = 0, trail: tuple = ()):
+		if depth > MAX_FORMULA_DEPTH:
+			frappe.throw(_("Formulas nest too deep"))
+		if id in self.metrics:
+			return self.metrics[id]
+		if isinstance(m, SavedMetric):
+			if m.metric in trail:
+				frappe.throw(_("Formula {0} uses itself").format(m.metric))
+			saved = load_metric(m.metric)
+			trail = (*trail, m.metric)
+			if m.show_as and not m.label:
+				self.shows_how.add(id)
+			resolved = replace(saved, key=id, label=m.label or saved.label, show_as=m.show_as)
+		else:
+			resolved = replace(m, key=id)
+		self.metrics[id] = resolved
+		if isinstance(resolved, FormulaMetric):
+			self.trees[id] = parse_formula(resolved.formula)
+			# an inline formula's parts are the spec's; a saved one's are its own
+			nested = resolved.name is not None or depth > 0
+			parts = {p.key: p for p in resolved.parts}
+			refs = {}
+			for ref in dict.fromkeys(FORMULA_REF.findall(resolved.formula)):
+				if ref in parts:
+					part_id = f"{id}/{ref}" if nested else ref
+					self.resolve(parts[ref], part_id, depth + 1, trail)
+					refs[ref] = part_id
+				elif not nested and ref in {x.key for x in self.spec.metrics}:
+					refs[ref] = ref
+				else:
+					frappe.throw(
+						_("Formula {0} names {1}, which it has no part for").format(resolved.label, ref)
+					)
+			self.refs[id] = refs
+		if resolved.show_as in NEEDS_TIME and not self.interval:
+			frappe.throw(
+				_("{0} compares each period with the one before: pick a time interval").format(resolved.label)
+			)
+		return resolved
+
+	def part(self, formula, ref: str):
+		return self.metrics[self.refs[formula.key][ref]]
+
+	def parts_of(self, formula) -> list:
+		return [self.metrics[i] for i in self.refs[formula.key].values()]
+
+	def currencies_of(self, metric) -> set[str] | None:
+		"""The currencies a Currency metric's rows are in; None when its source does not say (a
+		formula: its parts')."""
+		if isinstance(metric, FormulaMetric):
+			out = None
+			for part in self.parts_of(metric):
+				part_currencies = self.currencies_of(part)
+				if part_currencies is not None:
+					out = (out or set()) | part_currencies
+			return out
+		return self.currencies.get(metric.key)
+
+	def currency_path_of(self, metric) -> str | None:
+		if isinstance(metric, FormulaMetric):
+			paths = {self.currency_path_of(p) for p in self.parts_of(metric)}
+			return paths.pop() if len(paths) == 1 else None
+		return self.currency_paths.get(metric.key)
+
+	def run(self) -> dict:
+		for metric in self.requested:
+			self.compute(metric)
+
+		keys = set()
+		for metric in self.requested:
+			keys.update(self.keys_of(metric))
+		self.fill_periods(keys)
+
+		rows = []
+		for key in keys:
+			row = list(key)
+			for metric in self.requested:
+				row.append(self.value_of(metric, key))
+			rows.append(row)
+
+		columns = self.result_columns()
+		if self.not_permitted:
+			# zero rows of a record the user may not see would read as "nothing sold"
+			return {
+				"columns": columns,
+				"rows": [],
+				"skipped_filters": self.skipped_filters,
+				"drill": {},
+				"not_permitted": self.not_permitted,
+			}
+		self.show_as(rows, columns, ordered=False)
+		rows = self.sort(rows, columns)
+		self.show_as(rows, columns, ordered=True)
+		if self.limit:
+			rows = rows[: self.limit]
+
+		result = {
+			"columns": columns,
+			"rows": rows,
+			"skipped_filters": self.skipped_filters,
+			"drill": self.drill,
+		}
+		if self.empty_periods_not_filled:
+			result["empty_periods_not_filled"] = True
+		if self.is_sub_query:
+			return result
+		if partial := self.partial_periods(keys):
+			result["partial"] = partial
+		if split := self.currency_split(columns):
+			result["currency_split"] = split
+		return result
+
+	def sub_query(self, spec: Spec, options: RunOptions) -> dict:
+		spec = replace(spec, order_by=(), limit=None)
+		if not spec.interval:
+			# the raw numbers: a change needs periods
+			spec = replace(spec, metrics=tuple(replace(m, show_as=None) for m in spec.metrics))
+		q = Query(spec, steps=self.steps, options=replace(options, compare_to_date=False))
+		q.is_sub_query = True
+		return q.run()
+
+	def currency_split(self, columns) -> dict | None:
+		"""Currency metrics whose rows are in different currencies, computed again grouped by the
+		path their currency is read from, so no screen shows rupees and dollars added up. None when
+		nothing is mixed, or the mixed metrics read their currency from different paths."""
+		mixed = [c["name"] for c in columns if c.get("mixed_currency")]
+		paths = {self.currency_path_of(self.metrics[key]) for key in mixed}
+		if not mixed or len(paths) != 1 or None in paths:
+			return None
+		group = paths.pop()
+		if group in self.group_keys:
+			return None
+		# the other metrics may be formulas over the mixed ones: keep them all, show only the mixed
+		spec = replace(self.spec, group_by=(*self.spec.group_by, FieldGroup(group)))
+		try:
+			result = self.sub_query(spec, self.options)
+		except frappe.PermissionError:
+			# the split is a reading aid: a user who may not group by the currency gets the note only
+			frappe.clear_last_message()
+			return None
+		dims = len(result["columns"]) - len(self.requested)
+		keep = list(range(dims)) + [dims + i for i, m in enumerate(self.requested) if m.key in mixed]
+		return {
+			"group": group,
+			"columns": [result["columns"][i] for i in keep],
+			"rows": [[row[i] for i in keep] for row in result["rows"]],
+		}
+
+	def partial_periods(self, keys) -> dict | None:
+		"""Buckets of a time series that hold fewer days than their period: the last one when the
+		period runs on past today (or past the range's end), the first when the range starts inside
+		it. With `compare_to_date`, the last bucket's metrics over the same days of the period
+		before, for a like-for-like change."""
+		if not self.interval or self.interval == "week":
+			return None
+		periods = sorted({k[0] for k in keys if k and k[0]})
+		if not periods:
+			return None
+		desk = DESK_INTERVALS[self.interval]
+		start, end = self.date_bounds()
+		today = getdate()
+		end = min(end, today) if end else today
+		out = {}
+		last = getdate(periods[-1])
+		if last <= end < getdate(get_period_ending(last, desk)):
+			out["last"] = {"period": periods[-1], "from": str(last), "to": str(end)}
+			if self.compare_to_date and not self.group_by:
+				previous_start = getdate(get_period_beginning(add_days(last, -1), desk))
+				previous_end = min(
+					getdate(add_days(previous_start, (end - last).days)),
+					getdate(get_period_ending(previous_start, desk)),
+				)
+				result = self.sub_query(
+					replace(self.spec, time=None, group_by=()),
+					replace(self.options, time_range=DateRange(str(previous_start), str(previous_end))),
+				)
+				if not result.get("not_permitted"):
+					row = result["rows"][0] if result["rows"] else [None] * len(self.requested)
+					out["last"]["previous"] = {
+						"from": str(previous_start),
+						"to": str(previous_end),
+						"values": {m.key: v for m, v in zip(self.requested, row, strict=False)},
+					}
+		first = getdate(periods[0])
+		if start and first < start <= getdate(get_period_ending(first, desk)):
+			out["first"] = {"period": periods[0], "from": str(start)}
+		return out or None
+
+	# showing a number another way
+
+	def show_as(self, rows, columns, ordered: bool):
+		"""Replace each metric's values by its `show_as`, in place. A running total with no time
+		axis adds up along the sort order, so it runs after the sort (`ordered`); the others do not
+		depend on the order and run before it, so a sort on them sorts what is shown."""
+		dims = len(columns) - len(self.requested)
+		for j, metric in enumerate(self.requested):
+			how = metric.show_as
+			if not how or (how == "running_total" and not self.interval) != ordered:
+				continue
+			index = dims + j
+			values = [row[index] for row in rows]
+			if how in NEEDS_TIME:
+				shown = self.changes(rows, dims, values, percent=how == "percent_change")
+			elif how == "running_total":
+				shown = self.running_totals(rows, dims, values)
+			else:
+				shown = self.shares(rows, values)
+			for row, value in zip(rows, shown, strict=True):
+				row[index] = value
+
+	def previous_period(self, period: str) -> str:
+		day = getdate(period)
+		if self.interval == "day":
+			return add_days(day, -1).isoformat()
+		if self.interval == "week":
+			return add_days(day, -7).isoformat()
+		return get_period_beginning(add_days(day, -1), DESK_INTERVALS[self.interval]).isoformat()
+
+	def changes(self, rows, dims, values, percent=False) -> list:
+		"""Each period against the one before, for the same group. No period before (the first, or
+		one with no rows) gives no value, not 0."""
+		by_key = {tuple(row[:dims]): v for row, v in zip(rows, values, strict=True)}
+		out = []
+		for row, value in zip(rows, values, strict=True):
+			previous = by_key.get((self.previous_period(row[0]), *row[1:dims])) if row[0] else None
+			if value is None or previous is None:
+				out.append(None)
+			elif percent:
+				out.append((value - previous) * 100 / abs(previous) if previous else None)
+			else:
+				out.append(value - previous)
+		return out
+
+	def running_totals(self, rows, dims, values) -> list:
+		"""Added up along the time axis for each group; with no time axis, along the rows' order."""
+		order = range(len(rows))
+		if self.interval:
+			order = sorted(order, key=lambda i: (tuple(str(v) for v in rows[i][1:dims]), rows[i][0] or ""))
+		out = [None] * len(rows)
+		totals = {}
+		for i in order:
+			group = tuple(rows[i][1:dims]) if self.interval else ()
+			totals[group] = totals.get(group, 0) + (values[i] or 0)
+			out[i] = totals[group]
+		return out
+
+	def shares(self, rows, values) -> list:
+		"""A value's share of the result's total, in percent; with a group beside the time axis, of
+		its period's total."""
+		per_period = bool(self.interval and self.group_by)
+		totals = {}
+		for row, value in zip(rows, values, strict=True):
+			key = row[0] if per_period else None
+			totals[key] = totals.get(key, 0) + (value or 0)
+		out = []
+		for row, value in zip(rows, values, strict=True):
+			total = totals[row[0] if per_period else None]
+			out.append(value * 100 / total if value is not None and total else None)
+		return out
+
+	# computing
+
+	def compute(self, metric):
+		if metric.key in self.values:
+			return
+		if isinstance(metric, FormulaMetric):
+			self.values[metric.key] = "formula"
+			for part in self.parts_of(metric):
+				self.compute(part)
+			return
+		if metric.step:
+			self.values[metric.key] = self.run_step_metric(metric)
+		else:
+			self.values[metric.key] = self.run_doctype_metric(metric)
+
+	def keys_of(self, metric):
+		if isinstance(metric, FormulaMetric):
+			keys = set()
+			for part in self.parts_of(metric):
+				keys.update(self.keys_of(part))
+			return keys
+		return set(self.values[metric.key])
+
+	def value_of(self, metric, key):
+		if isinstance(metric, FormulaMetric):
+			parts = {ref: self.value_of(self.metrics[i], key) for ref, i in self.refs[metric.key].items()}
+			return evaluate(self.trees[metric.key], parts)
+		value = self.values[metric.key].get(key)
+		if value is None and metric.aggregate in ZERO_WHEN_EMPTY:
+			return 0
+		return value
+
+	def zero_when_empty(self, metric) -> bool:
+		if isinstance(metric, FormulaMetric):
+			return any(self.zero_when_empty(p) for p in self.parts_of(metric))
+		return metric.aggregate in ZERO_WHEN_EMPTY
+
+	def date_bounds(self) -> tuple[datetime.date | None, datetime.date | None]:
+		"""The first and last day the time range covers; an open end is None."""
+		return range_bounds(self.range, self.interval)
+
+	def fill_periods(self, keys: set):
+		"""Periods with no rows read 0 for counts and sums, as Desk's own charts do: every period of
+		the time range (up to today), else every period between the first and the last with rows,
+		for each group combination the result has."""
+		if not self.fill_empty_periods:
+			return
+		if not self.interval or not any(self.zero_when_empty(m) for m in self.requested):
+			return
+		seen = sorted(getdate(k[0]) for k in keys if k and k[0])
+		start, end = self.date_bounds()
+		if isinstance(self.range, CalendarRange) or (end is None and start is not None):
+			# a period that runs on past today (this year) stops at today's period; dates the
+			# reader picked are kept
+			end = min(end, max(getdate(), seen[-1] if seen else getdate())) if end else getdate()
+		start = start or (seen[0] if seen else None)
+		end = end or (seen[-1] if seen else None)
+		if not start or not end:
+			return
+		groups = {k[1:] for k in keys} if self.group_by else {()}
+		if not groups:
+			return
+
+		desk = DESK_INTERVALS[self.interval]
+		if self.interval == "week" and seen:
+			# weeks start where the database's truncation started them
+			start = getdate(start) - datetime.timedelta(days=(getdate(start) - seen[0]).days % 7)
+		else:
+			start = get_period_beginning(start, desk)
+		periods = []
+		while start <= end:
+			periods.append(start.isoformat())
+			if len(periods) * len(groups) > MAX_FILLED_ROWS:
+				self.empty_periods_not_filled = True
+				return
+			if self.interval == "week" and seen:
+				start = add_days(start, 7)
+			else:
+				start = add_days(get_period_ending(start, desk), 1)
+		for period in periods:
+			for group in groups:
+				keys.add((period, *group))
+
+	def time_filter(self, metric, filters: list, has_field):
+		"""The time range on the metric's date field. A metric without one fails a stored range,
+		and skips a request's, saying so."""
+		if not self.range:
+			return
+		date_field = metric.date_field
+		if not date_field or not has_field(date_field):
+			if not self.range_at_run:
+				frappe.throw(
+					_("Metric {0} has no date field for the query's time range").format(
+						frappe.bold(metric.label)
+					)
+				)
+			self.skipped_filters.append({"metric": metric.key, "filter": ["(date)", "range"]})
+			return
+		filters.extend(range_filters(date_field, self.range, self.interval))
+
+	def spec_filters_for(self, metric, has_field, link_of=None, source=None) -> list:
+		"""The spec's filters, each of which the metric must take, and the request's, which it takes
+		where its source has the field."""
+		applied = []
+		for f in self.filters:
+			if not has_field(f.field):
+				frappe.throw(
+					_("The filter on {0} does not apply to {1}: its source has no such field").format(
+						frappe.bold(f.field), frappe.bold(metric.label)
+					)
+				)
+			applied.append(f)
+		for f in self.extra_filters:
+			if has_field(f.field):
+				applied.append(f)
+			else:
+				self.skipped_filters.append({"metric": metric.key, "filter": list(f)})
+		if link_of:
+			for f in applied:
+				self.check_permitted(metric, f, link_of(f.field), source)
+		return applied
+
+	def check_permitted(self, metric, f: Filter, target, source):
+		"""A filter that names a record of a Link the user's User Permissions restrict, and not one
+		of theirs: the answer would be an empty result that reads as zero."""
+		field, op, value = f
+		if not target or op not in ("=", "in"):
+			return
+		values = as_list(value) if op == "in" else [value]
+		for v in not_permitted_values(target, values, source):
+			entry = {"metric": metric.key, "field": field, "doctype": target, "value": v}
+			if not any(e["field"] == field and e["value"] == v for e in self.not_permitted):
+				self.not_permitted.append(entry)
+
+	def parent_of(self, metric) -> str | None:
+		"""The parent a child-table metric is read through, which the spec must name."""
+		meta = frappe.get_meta(metric.doctype)
+		if not meta.istable:
+			if metric.parent_doctype:
+				frappe.throw(_("{0} is not a child table: it has no parent_doctype").format(metric.doctype))
+			return None
+		if not metric.parent_doctype:
+			frappe.throw(
+				_(
+					"{0} is a table of other DocTypes: name the one it is read through as parent_doctype"
+				).format(frappe.bold(metric.doctype))
+			)
+		return parent_of(metric.doctype, metric.parent_doctype)
+
+	def check_doctype_metric(self, metric):
+		"""Every field a metric on a DocType names, and every field of the spec it takes, exists."""
+		if not frappe.db.exists("DocType", metric.doctype, cache=True):
+			frappe.throw(
+				_("Metric {0} reads {1}, which is not a DocType").format(metric.label, metric.doctype)
+			)
+		links = Links(metric.doctype, self.parent_of(metric))
+
+		def has_field(name):
+			return name in self.derived or links.has(name)
+
+		named = [metric.field, metric.date_field, *(f.field for f in (*metric.filters, *self.filters))]
+		named += [g.field for g in self.group_by]
+		for name in filter(None, named):
+			if not has_field(name):
+				frappe.throw(
+					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
+				)
+		if self.range and not metric.date_field:
+			frappe.throw(
+				_("Metric {0} has no date field for the query's time range").format(frappe.bold(metric.label))
+			)
+		if self.interval and not metric.date_field:
+			frappe.throw(_("Metric {0} has no date field for a time interval").format(metric.label))
+
+	def run_doctype_metric(self, metric) -> dict:
+		doctype = metric.doctype
+		if not frappe.db.exists("DocType", doctype, cache=True):
+			frappe.throw(_("Metric {0} reads {1}, which is not a DocType").format(metric.label, doctype))
+		meta = frappe.get_meta(doctype)
+		# a child table is read through its parent, as frappe.get_list reads it
+		parent_doctype = self.parent_of(metric)
+		links = Links(doctype, parent_doctype)
+		terms = doctype_terms(self.derived, links)
+
+		def has_field(fieldname):
+			return fieldname in self.derived or links.has(fieldname)
+
+		fields = []
+		group_by = []
+		extra_groups = []
+		if self.interval:
+			if not metric.date_field:
+				frappe.throw(_("Metric {0} has no date field for a time interval").format(metric.label))
+			if is_term(metric.date_field, self.derived):
+				period = DateTrunc(self.interval, terms(metric.date_field))
+				fields.append(period.as_("_period"))
+				extra_groups.append(period)
+			else:
+				fields.append({"DATE_TRUNC": [f"'{self.interval}'", metric.date_field], "as": "_period"})
+				group_by.append("_period")
+		for i, g in enumerate(self.group_by):
+			name = g.key
+			if isinstance(g, FieldGroup) and not has_field(g.field):
+				frappe.throw(_("{0} has no field {1} to group {2} by").format(doctype, g.field, metric.label))
+			if is_term(name, self.derived):
+				term = terms(name)
+				fields.append(term.as_(f"_g{i}"))
+				extra_groups.append(term)
+				self.columns_meta.setdefault(
+					name,
+					self.derived_column(self.derived[name]) if name in self.derived else links.column(name),
+				)
+				self.keep_range_order(g)
+				continue
+			# the engine would leave out a field the user may not read and still group by it
+			links.check(name)
+			fields.append(f"{name} as _g{i}")
+			group_by.append(name)
+			self.columns_meta.setdefault(name, group_column(meta, name))
+
+		if metric.field and is_term(metric.field, self.derived):
+			fields.append(aggregate_term(metric.aggregate, terms(metric.field)).as_("_value"))
+		else:
+			fields.append({AGGREGATES[metric.aggregate]: metric.field or "*", "as": "_value"})
+
+		def link_of(fieldname):
+			df = meta.get_field(fieldname) if "." not in fieldname else None
+			return df.options if df and df.fieldtype == "Link" else None
+
+		own_filters = list(metric.filters)
+		for f in own_filters:
+			if not has_field(f.field):
+				frappe.throw(
+					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(f.field), metric.label)
+				)
+		filters = list(own_filters)
+		filters += self.spec_filters_for(metric, has_field, link_of, doctype)
+		self.time_filter(metric, filters, has_field)
+		plain, conditions = split_derived(filters, self.derived, terms)
+		if parent_doctype:
+			plain.append(["parenttype", "=", parent_doctype])
+
+		def build(select, plain, conditions, group_by=None, extra_groups=(), distinct=False):
+			q = select_terms(
+				doctype,
+				select,
+				filters=plain,
+				group_by=", ".join(group_by or []) or None,
+				distinct=distinct,
+				ignore_permissions=False,
+				parent_doctype=parent_doctype,
+			)
+			q = links.apply(q)
+			for condition in conditions:
+				q = q.where(condition)
+			if extra_groups:
+				q = q.groupby(*extra_groups)
+			return q
+
+		q = build(fields, plain, conditions, group_by, extra_groups)
+		if (direction := self.sql_order(metric)) is not None:
+			# the database applies the spec's sort and limit: the groups beyond it are never read
+			q = q.orderby(Field("_value"), order=direction)
+			q = q.orderby(*(Field(f"_g{i}") for i in range(len(self.group_by)))).limit(self.limit)
+		else:
+			q = q.limit(MAX_ROWS + 1)
+		values = self.collect(q.run(as_dict=True))
+		if own_filters and (self.interval or self.group_by) and metric.aggregate in ZERO_WHEN_EMPTY:
+			# the number's own conditions act on the number, not on the rows: a group with rows but
+			# none that match counts 0, not a missing group. An average of no rows is
+			# no value, so a group without one stays out.
+			base = filters[len(own_filters) :]
+			base_plain, base_conditions = split_derived(base, self.derived, terms)
+			if parent_doctype:
+				base_plain.append(["parenttype", "=", parent_doctype])
+			keys = build(fields[:-1], base_plain, base_conditions, group_by, extra_groups)
+			keys = keys.limit(MAX_ROWS + 1).run(as_dict=True)
+			for key in self.collect(keys):
+				values.setdefault(key, None)
+		if metric.format == "currency" and (path := currency_path(meta, metric.field)):
+			head = path.split(".", 1)[0]
+			try:
+				links.check(head)
+			except frappe.PermissionError:
+				# the user may not read the field that says the currency: none is said
+				frappe.clear_last_message()
+				self.currency_unread.add(metric.key)
+			else:
+				# a sum is in the currencies of the amounts it adds: a zero amount adds none
+				amounts = [[metric.field, "!=", 0]] if metric.aggregate == "sum" else []
+				keys = build([head], plain + amounts, conditions, distinct=True)
+				self.currency_paths[metric.key] = path
+				self.currencies[metric.key] = self.doctype_currencies(path, keys, links)
+
+		self.drill[metric.key] = {"doctype": doctype, "filters": plain, "date_field": metric.date_field}
+		if conditions:
+			# the list view cannot show a condition on a derived or linked field: `rows` can
+			self.drill[metric.key]["derived_filters"] = [
+				list(f) for f in filters if is_term(f.field, self.derived)
+			]
+		return values
+
+	def step_source(self, name: str, pushed: list):
+		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
+		filters pushed down into it."""
+		if not pushed:
+			return load_step(name, self.steps)
+		key = (name, json.dumps([list(f) for f in pushed], default=str, sort_keys=True))
+		if key not in self._step_sources:
+			self._step_sources[key] = run_step(name, self.steps, pushed)
+		return self._step_sources[key]
+
+	def step_plan(self, metric, time_filters=None):
+		"""For a metric on an earlier step: the source to query and the filters to apply there. A
+		filter on a field that is not a column of the step's result but is a field of the step's
+		sources is pushed down into the step."""
+		step = load_step(metric.step, self.steps)
+		columns = step.columns
+		pushable = inner_has_field(self.steps[metric.step], self.steps)
+
+		def linkable(fieldname):
+			# a field of a Link column's record, looked up on the result itself
+			head = fieldname.split(".", 1)[0]
+			return "." in fieldname and head in columns and columns[head].fieldtype == "Link"
+
+		def local(fieldname):
+			return fieldname in columns or fieldname in self.derived or linkable(fieldname)
+
+		def has_field(fieldname):
+			return local(fieldname) or pushable(fieldname)
+
+		def link_of(fieldname):
+			c = columns.get(fieldname)
+			return c.options if c and c.fieldtype == "Link" else None
+
+		filters = list(metric.filters)
+		for f in filters:
+			# the number's own condition: one it cannot apply is refused, never skipped
+			if not local(f.field):
+				frappe.throw(_("{0} has no column {1}").format(step.label, frappe.bold(f.field)))
+		filters += self.spec_filters_for(metric, has_field, link_of)
+		if time_filters is None:
+			self.time_filter(metric, filters, has_field)
+		else:
+			filters += time_filters(has_field)
+		on_result = [f for f in filters if local(f[0])]
+		pushed = [Filter(*f) for f in filters if not local(f[0])]
+
+		source = self.step_source(metric.step, pushed)
+		for skipped in source.skipped_filters:
+			entry = {"metric": metric.key, **skipped}
+			if entry not in self.skipped_filters:
+				self.skipped_filters.append(entry)
+		return source, on_result
+
+	def run_step_metric(self, metric) -> dict:
+		source, on_result = self.step_plan(metric)
+		query = StepQuery(self, source, self.derived, metric)
+		rows = query.aggregate(on_result)
+		if metric.format == "currency" and metric.field in source.result_columns:
+			inner = source.result_columns[metric.field]
+			self.currencies[metric.key] = set(
+				inner.get("currencies") or ([inner["currency"]] if inner.get("currency") else [])
+			)
+		return self.collect(rows)
+
+	def doctype_currencies(self, path: str, keys, links) -> set[str]:
+		"""The currencies of the rows `keys` selects (the distinct values of the path's first field):
+		the field itself, or the currency field of the record it links to, read as the framework's
+		formatter reads it, without the record's permissions (it shows only a currency code)."""
+		if "." not in path:
+			return {c for c in keys.limit(MAX_ROWS + 1).run(pluck=True) if c}
+		link, field = path.split(".", 1)
+		target = links.target(links.doctype, link)
+		table = frappe.qb.DocType(target)
+		currencies = frappe.qb.from_(table).select(table[field]).distinct().where(table.name.isin(keys))
+		return {c for c in currencies.run(pluck=True) if c}
+
+	def keep_range_order(self, group):
+		if isinstance(group, RangeGroup):
+			self.group_orders.setdefault(group.key, {r.label: i for i, r in enumerate(group.ranges)})
+
+	def derived_column(self, d) -> dict:
+		if isinstance(d, RangeGroup):
+			return {
+				"name": d.key,
+				"label": d.label or d.key,
+				"kind": "group",
+				"fieldtype": "Data",
+				"options": None,
+			}
+		return {
+			"name": d.key,
+			"label": d.label or d.key,
+			"kind": "group",
+			"fieldtype": related_fieldtype(d),
+			"options": None,
+			"related": True,
+		}
+
+	def sql_order(self, metric):
+		"""The order the database reads `metric`'s groups in when it can apply the spec's limit
+		itself: the spec's one metric, a count (never empty, so no database's order of NULLs
+		matters), sorted by its value, with nothing that needs every group (a time axis, `show_as`,
+		or the groups a number's own filters keep at 0). None otherwise."""
+		if not self.limit or len(self.order_by) != 1 or self.requested != [metric] or self.interval:
+			return None
+		if metric.aggregate not in ("count", "count_distinct") or metric.show_as:
+			return None
+		if metric.filters and self.group_by:
+			return None
+		order = self.order_by[0]
+		if order.by != metric.key:
+			return None
+		return Order.desc if order.order == "desc" else Order.asc
+
+	def collect(self, rows) -> dict:
+		if len(rows) > MAX_ROWS:
+			frappe.throw(
+				_("{0} gives more than {1} rows. Group by fewer fields or add filters.").format(
+					self.label, frappe.format(MAX_ROWS, "Int")
+				),
+				title=_("Too many rows"),
+			)
+		result = {}
+		for r in rows:
+			key = []
+			if self.interval:
+				key.append(as_json_value(r.get("_period")))
+			for i in range(len(self.group_by)):
+				key.append(as_json_value(r.get(f"_g{i}")))
+			value = r.get("_value")
+			result[tuple(key)] = float(value) if isinstance(value, Decimal) else value
+		return result
+
+	# result shape
+
+	def result_columns(self):
+		columns = []
+		if self.interval:
+			columns.append(
+				{
+					"name": PERIOD,
+					"label": str(INTERVAL_LABELS[self.interval]),
+					"kind": "time",
+					"fieldtype": "Date",
+					"interval": self.interval,
+				}
+			)
+		for key in self.group_keys:
+			columns.append(
+				self.columns_meta.get(key)
+				or {"name": key, "label": key, "kind": "group", "fieldtype": "Data"}
+			)
+		for metric in self.requested:
+			columns.append(metric_column(metric, self))
+		return columns
+
+	def sort(self, rows, columns):
+		def sort_key(index, reverse=False):
+			def key(row):
+				v = row[index]
+				# None last, either direction
+				return (v is None) != reverse, v if v is not None else 0
+
+			return key
+
+		dims = len(columns) - len(self.requested)
+		for i in reversed(range(dims)):
+			order = self.group_orders.get(columns[i]["name"])
+			if order:
+				# a grouping in ranges keeps the order its ranges were given in
+				rows.sort(key=lambda row, i=i, order=order: order.get(str(row[i]), len(order)))
+				continue
+			rows.sort(
+				key=lambda row, i=i: (
+					row[i] is None,
+					str(row[i]) if not isinstance(row[i], int | float) else row[i],
+				)
+			)
+
+		names = [c["name"] for c in columns]
+		for order in reversed(self.order_by):
+			index = names.index(order.by)
+			reverse = order.order == "desc"
+			rows.sort(key=sort_key(index, reverse), reverse=reverse)
+		return rows
+
+
+# metrics
+
+
+def load_metric(name: str):
+	"""A Metric document the user may read, as the metric it computes."""
+	if not isinstance(name, str) or not frappe.db.exists("Metric", name, cache=True):
+		frappe.throw(_("Metric {0} not found").format(name), frappe.DoesNotExistError)
+	doc = frappe.get_cached_doc("Metric", name)
+	if not frappe.has_permission("Metric", "read", doc):
+		frappe.throw(_("Not permitted to read Metric {0}").format(name), frappe.PermissionError)
+	return metric_of_doc(doc)
+
+
+def metric_column(metric, query):
+	fmt = FORMAT_FIELDTYPES[metric.format]
+	aggregate = metric.aggregate if isinstance(metric, AggregateMetric) else None
+	if fmt in ("Currency", "Percent"):
+		fieldtype = fmt
+	elif aggregate in ("count", "count_distinct"):
+		fieldtype = "Int"
+	else:
+		fieldtype = "Float"
+	precision = metric.precision
+	if precision is None:
+		precision = 0 if fieldtype == "Int" else 2
+	column = {
+		"name": metric.key,
+		"label": metric.label,
+		"kind": "metric",
+		"fieldtype": fieldtype,
+		"format": fmt,
+		"precision": int(precision),
+		# what made the number: a table adds up a column only when its numbers add up
+		"aggregate": aggregate,
+	}
+	if metric.name:
+		column["metric"] = metric.name
+	if metric.good_direction:
+		# which way a change reads as good; without it a change is only a change
+		column["good_direction"] = metric.good_direction
+	if isinstance(metric, FormulaMetric):
+		column["formula"] = metric.formula
+	if how := metric.show_as:
+		column["show_as"] = how
+		if metric.key in query.shows_how:
+			column["label"] = str(SHOW_AS_LABELS[how]).format(metric.label)
+		# a change or a share does not add up; a running total's total is its last value
+		column["aggregate"] = None
+		column["total"] = "last" if how == "running_total" else None
+		if how in ("percent_change", "share_of_total"):
+			column.update(fieldtype="Percent", format="Percent", precision=1)
+			return column
+	if fieldtype == "Currency":
+		currencies = query.currencies_of(metric)
+		if currencies and len(currencies) > 1:
+			# amounts of several currencies added up: no one symbol is right
+			column["mixed_currency"] = True
+			column["currencies"] = sorted(currencies)
+		elif currencies:
+			column["currency"] = next(iter(currencies))
+		elif metric.key not in query.currency_unread and (currency := frappe.db.get_default("currency")):
+			column["currency"] = currency
+	return column
+
+
+def currency_path(meta, fieldname: str | None) -> str | None:
+	"""Where the currency of a Currency field's values is read, as the framework's formatter reads it
+	(`frappe.model.meta.get_field_currency`): `link.currency_field` for options
+	`DocType:link:currency_field`, else the field its options name (on a child row, the parent's
+	when the row has no such field). None when the options say nothing."""
+	df = meta.get_field(fieldname) if fieldname and "." not in fieldname else None
+	if not df or df.fieldtype != "Currency" or not df.options:
+		return None
+	parts = df.options.split(":")
+	if len(parts) == 3:
+		link = meta.get_field(parts[1])
+		return f"{parts[1]}.{parts[2]}" if link and link.fieldtype == "Link" else None
+	if len(parts) != 1:
+		return None
+	if meta.has_field(df.options):
+		return df.options
+	if meta.istable:
+		return f"parent.{df.options}"
+	return None
+
+
+def currency_field(meta, links: Links, fieldname: str) -> str | None:
+	"""The path, on the row, of the currency a Currency field's amounts are in, when the user may
+	read it: what a rows answer names as the column's `currency_field`."""
+	path = currency_path(meta, fieldname)
+	return path if path and links.can_read(path) else None
+
+
+def currency_columns(meta, links: Links, columns: list[dict], shown: Collection[str]) -> list[str]:
+	"""Name on each Currency column of the source's own fields the field its amounts' currency is
+	read from, as `currency_field`, so a USD invoice prints "$" on an INR site. Returns those of
+	the fields that are not in `shown`, for the caller to select beside the columns."""
+	extra = []
+	for column in columns:
+		if column["fieldtype"] != "Currency" or column.get("related") or "." in column["name"]:
+			continue
+		if path := currency_field(meta, links, column["name"]):
+			column["currency_field"] = path
+			if path not in shown and path not in extra:
+				extra.append(path)
+	return extra
+
+
+# time ranges
+
+
+def range_bounds(r: TimeRange | None, interval: str | None = None):
+	"""The first and last day a time range covers; an open end is None. A rolling range starts at
+	its interval's period when the query has one, as Desk's chart timespans do."""
+	if r is None:
+		return None, None
+	today = getdate()
+	if isinstance(r, DateRange):
+		return (getdate(r.start) if r.start else None), (getdate(r.end) if r.end else None)
+	if isinstance(r, RollingRange):
+		unit = {"day": "days", "week": "weeks", "month": "months", "year": "years"}
+		if r.unit == "quarter":
+			start = add_to_date(today, months=-3 * r.last)
+		else:
+			start = add_to_date(today, **{unit[r.unit]: -r.last})
+		start = getdate(start)
+		if interval:
+			start = getdate(get_period_beginning(start, DESK_INTERVALS[interval]))
+		return start, today
+	desk = DESK_INTERVALS[r.unit]
+	day = today if r.calendar == "current" else add_days(get_period_beginning(today, desk), -1)
+	return getdate(get_period_beginning(day, desk)), getdate(get_period_ending(day, desk))
+
+
+def range_filters(date_field: str, r: TimeRange, interval: str | None = None) -> list[Filter]:
+	"""A time range as filters on a date field. A Datetime runs to the end of its last day."""
+	start, end = range_bounds(r, interval)
+	if start and end:
+		return [Filter(date_field, "between", [str(start), str(end)])]
+	if start:
+		return [Filter(date_field, ">=", str(start))]
+	# up to and with the last day, on a Date and on a Datetime
+	return [Filter(date_field, "<", str(add_days(end, 1)))]
+
+
+# formulas
+
+_ARITHMETIC = {
+	"Add": operator.add,
+	"Sub": operator.sub,
+	"Mult": operator.mul,
+	"Div": operator.truediv,
+}
+
+
+def evaluate(node, values: dict):
+	kind = node[0]
+	if kind == "num":
+		return node[1]
+	if kind == "ref":
+		return values.get(node[1])
+	if kind in ("neg", "pos"):
+		v = evaluate(node[1], values)
+		return None if v is None else (-v if kind == "neg" else v)
+	_, op, left, right = node
+	a, b = evaluate(left, values), evaluate(right, values)
+	if a is None or b is None:
+		return None
+	if op.__name__ == "Div" and not b:
+		return None
+	return _ARITHMETIC[op.__name__](a, b)
+
+
+# groups
+
+
+def group_column(meta, g):
+	if "." in g:
+		link, target = g.split(".", 1)
+		link_df = meta.get_field(link)
+		target_meta = frappe.get_meta(link_df.options)
+		df = target_meta.get_field(target)
+		label = df.label if df else target_meta.get_label(target)
+	else:
+		df = meta.get_field(g)
+		label = meta.get_label(g)
+	return {
+		"name": g,
+		"label": _(label),
+		"kind": "group",
+		"fieldtype": df.fieldtype if df else "Data",
+		"options": df.options if df and df.fieldtype in ("Link", "Select", "Dynamic Link") else None,
+	}
+
+
+def can_select(doctype: str, parent_doctype: str | None = None) -> bool:
+	"""`frappe.has_permission(doctype, "select")`, asked once per request: home and a dashboard ask
+	it for every chart's sources, and for a DocType the user has no role on it reads their shares.
+	A child table is asked through the parent it is read through."""
+	answers = local_dict("analytics_can_select")
+	key = (frappe.session.user, doctype, parent_doctype)
+	if key not in answers:
+		answers[key] = frappe.has_permission(doctype, "select", parent_doctype=parent_doctype)
+	return answers[key]
+
+
+# earlier steps: the spec's `steps` maps a name to the spec of a step before, and a metric with
+# `step: name` reads that step's result
+
+
+def run_step(name: str, steps: dict, pushed: list | None = None) -> StepSource:
+	"""An earlier step's result, computed as the session user, with `pushed` filters (the later
+	step's, on the step's own sources) taken where they apply."""
+	spec = steps[name]
+	depth = getattr(frappe.local, "analytics_step_depth", 0)
+	if depth >= MAX_STEP_DEPTH:
+		frappe.throw(_("Steps nest too deep at {0}").format(name))
+	frappe.local.analytics_step_depth = depth + 1
+	try:
+		inner = Query(
+			spec,
+			steps=steps,
+			options=RunOptions(filters=tuple(pushed or ())),
+			label=name,
+			fill_empty_periods=False,
+		)
+		result = inner.run()
+	finally:
+		frappe.local.analytics_step_depth = depth
+	return StepSource(name, spec, result)
+
+
+def load_step(name: str, steps: dict) -> StepSource:
+	"""An earlier step's result, computed once per request for each user and set of steps."""
+	if name not in steps:
+		frappe.throw(_("{0} is not a step of this query").format(frappe.bold(name)))
+	cache = local_dict("analytics_step_sources")
+	everything = json.dumps({n: dump(s) for n, s in steps.items()}, sort_keys=True, default=str)
+	key = (frappe.session.user, name, everything)
+	if key not in cache:
+		cache[key] = run_step(name, steps)
+	return cache[key]
+
+
+def capped_count(query, bound: int = COUNT_UPPER_BOUND) -> int:
+	"""The rows `query` selects, counted up to `bound`: the database stops there, and `bound`
+	means "at least this many"."""
+	return frappe.qb.from_(query.limit(bound).as_("_rows")).select(fn.Count("*")).run()[0][0]
+
+
+def is_term(fieldname: str, derived: dict) -> bool:
+	"""A field the engine cannot name by itself: a related value, a group in ranges, a linked
+	field's path."""
+	return fieldname in derived or "." in fieldname
+
+
+def doctype_terms(derived: dict, links: Links):
+	"""A function that gives the pypika term of a derived value or a linked field's path on a
+	DocType's query, after checking that the user may use every field it names. Its joins are
+	kept on `links` (`term.links`), which the caller applies to the query it builds."""
+
+	def term(fieldname, *, for_filtering=False):
+		# a term is checked as a value that is returned, unless the caller only filters or sorts by it
+		return links.field_term(fieldname, derived, for_filtering=for_filtering)
+
+	term.links = links
+	return term
+
+
+def derived_fieldtype(d) -> str:
+	return "Data" if isinstance(d, RangeGroup) else related_fieldtype(d)
+
+
+def aggregate_term(aggregate: str, term):
+	if aggregate == "count_distinct":
+		return fn.Count(term).distinct()
+	if aggregate == "count":
+		return fn.Count(term if term is not None else "*")
+	return {"sum": fn.Sum, "avg": fn.Avg, "min": fn.Min, "max": fn.Max}[aggregate](term)
+
+
+def split_derived(filters: list, derived: dict, terms) -> tuple[list, list]:
+	"""Filters the framework's engine applies, and conditions on derived values and linked fields
+	as pypika criteria."""
+	plain, conditions = [], []
+	for f in filters:
+		field, op, value = f
+		if field in derived:
+			term = terms(field, for_filtering=True)
+			conditions.append(filter_criterion(term, op, value, derived_fieldtype(derived[field])))
+		elif "." in field:
+			conditions.append(terms.links.criterion(field, terms(field, for_filtering=True), op, value))
+		else:
+			plain.append([field, op, value])
+	return plain, conditions
+
+
+class StepQuery:
+	"""Queries over an earlier step's result for one metric of a spec: its aggregate by time and
+	group, and the rows behind a point."""
+
+	def __init__(self, query, source, derived: dict, metric=None):
+		self.query = query
+		self.source = source
+		self.derived = derived
+		self.metric = metric
+
+	def term(self, name):
+		if name in self.derived:
+			d = self.derived[name]
+			if isinstance(d, Related):
+				return Field(self.source.related_column(d))
+			if d.field in self.derived and isinstance(self.derived[d.field], RangeGroup):
+				frappe.throw(_("A group in ranges cannot read another group in ranges: {0}").format(d.field))
+			return range_case(self.term(d.field), d.ranges)
+		if "." in name and name not in self.source.columns:
+			return Field(self.source.linked_column(name))
+		if name not in self.source.columns:
+			frappe.throw(_("{0} has no column {1}").format(self.source.label, name))
+		return Field(name)
+
+	def conditions(self, filters):
+		return [filter_criterion(self.term(f[0]), f[1], f[2], self.fieldtype_of(f[0])) for f in filters]
+
+	def fieldtype_of(self, name) -> str | None:
+		if name in self.derived:
+			return derived_fieldtype(self.derived[name])
+		column = self.source.columns.get(name)
+		return column.fieldtype if column else None
+
+	def column_meta(self, name):
+		if name in self.derived:
+			return self.query.derived_column(self.derived[name])
+		c = self.source.columns[name]
+		column = {
+			"name": name,
+			"label": c.label or name,
+			"kind": "group",
+			"fieldtype": c.fieldtype,
+			"options": c.options,
+		}
+		if c.get("path_label"):
+			column["path_label"] = c.path_label
+		return column
+
+	def select(self, *terms):
+		return self.source.qb.from_(self.source.table).select(*terms)
+
+	def aggregate(self, filters) -> list[dict]:
+		metric, spec = self.metric, self.query
+		select, groups = [], []
+		if spec.interval:
+			if not metric.date_field:
+				frappe.throw(_("Metric {0} has no date field for a time interval").format(metric.label))
+			period = self.source.period(spec.interval, self.term(metric.date_field))
+			select.append(period.as_("_period"))
+			groups.append(period)
+		for i, g in enumerate(spec.group_by):
+			term = self.term(g.key)
+			select.append(term.as_(f"_g{i}"))
+			groups.append(self.term(g.key))
+			spec.columns_meta.setdefault(g.key, self.column_meta(g.key))
+			spec.keep_range_order(g)
+		arg = self.term(metric.field) if metric.field else None
+		select.append(aggregate_term(metric.aggregate, arg).as_("_value"))
+		q = self.select(*select)
+		for condition in self.conditions(filters):
+			q = q.where(condition)
+		if groups:
+			q = q.groupby(*groups)
+		return self.source.run(q)
+
+	def rows(
+		self, filters, fields: list[str], start=0, limit=50, order_by=None, order="desc"
+	) -> tuple[list, int]:
+		terms = [self.term(f).as_(f) for f in fields]
+		q = self.select(*terms)
+		count = self.select(fn.Count("*").as_("_n"))
+		for condition in self.conditions(filters):
+			q = q.where(condition)
+			count = count.where(condition)
+		for by, direction in order_by or ():
+			q = q.orderby(self.term(by), order=Order.asc if direction == "asc" else Order.desc)
+		# every column breaks ties, so pages neither repeat nor skip a row
+		sorted_by = {by for by, _d in order_by or ()}
+		q = q.orderby(*(Field(f) for f in fields if f not in sorted_by))
+		q = q.limit(limit).offset(start)
+		total = self.source.run(count)[0]["_n"]
+		return self.source.run(q), total
+
+
+def not_permitted_values(doctype: str, values: list, source: str | None = None) -> list:
+	"""The values among `values` that the user's User Permissions on `doctype` leave out (for a
+	source DocType, the ones that apply to it). Empty when the user is not restricted on it."""
+	entries = get_user_permissions(frappe.session.user).get(doctype) or []
+	allowed = {
+		e.get("doc") for e in entries if not e.get("applicable_for") or e.get("applicable_for") == source
+	}
+	if not allowed:
+		return []
+	return [v for v in values if v not in (None, "") and v not in allowed]
+
+
+def metric_doctypes(m, depth=0) -> set[str]:
+	"""The DocTypes a Metric document reads, through formulas; a name that is no Metric reads none."""
+	if depth > MAX_FORMULA_DEPTH:
+		return set()
+	row = frappe.get_cached_value("Metric", m, ["type", "document_type", "formula"], as_dict=True)
+	if not row:
+		return set()
+	if row.type == "Formula":
+		out = set()
+		for ref in FORMULA_REF.findall(row.formula or ""):
+			out |= metric_doctypes(ref, depth + 1)
+		return out
+	return {row.document_type} if row.document_type else set()
+
+
+# the steps before a metric on a step
+
+
+def inner_has_field(spec: Spec, steps: dict):
+	"""A function that tells whether a field exists on a source of a step's spec, so a filter on it
+	can be pushed down into the step."""
+	q = Query(spec, steps=steps)
+	derived = set(q.derived)
+	sources = []
+	for metric in q.metrics.values():
+		if not isinstance(metric, AggregateMetric):
+			continue
+		if metric.step:
+			names = set(load_step(metric.step, steps).columns)
+			sources.append(lambda f, names=names: f in names or f in derived)
+		else:
+			meta = frappe.get_meta(metric.doctype)
+			sources.append(lambda f, meta=meta: f in derived or source_has_field(meta, f))
+
+	def has_field(fieldname):
+		return any(s(fieldname) for s in sources)
+
+	return has_field

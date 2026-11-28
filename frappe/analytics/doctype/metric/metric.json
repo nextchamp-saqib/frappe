@@ -1,0 +1,208 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "field:metric_name",
+ "creation": "2026-11-24 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "metric_name",
+  "type",
+  "certified",
+  "column_break_main",
+  "format",
+  "precision",
+  "good_direction",
+  "description",
+  "source_section",
+  "document_type",
+  "date_field",
+  "column_break_source",
+  "aggregate",
+  "field",
+  "filters",
+  "formula_section",
+  "formula",
+  "standard_section",
+  "is_standard",
+  "module"
+ ],
+ "fields": [
+  {
+   "fieldname": "metric_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Metric Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "Aggregate",
+   "fieldname": "type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Type",
+   "options": "Aggregate\nFormula",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "certified",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Certified"
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Number",
+   "fieldname": "format",
+   "fieldtype": "Select",
+   "label": "Format",
+   "options": "Number\nCurrency\nPercent"
+  },
+  {
+   "description": "Decimal places. Empty means 0 for counts and 2 otherwise.",
+   "fieldname": "precision",
+   "fieldtype": "Select",
+   "label": "Precision",
+   "options": "\n0\n1\n2\n3\n4\n5\n6"
+  },
+  {
+   "description": "Which way of a change is good news. Empty: a change is shown without a colour.",
+   "fieldname": "good_direction",
+   "fieldtype": "Select",
+   "label": "Better When",
+   "options": "\nHigher\nLower"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  },
+  {
+   "depends_on": "eval: doc.type == 'Aggregate'",
+   "fieldname": "source_section",
+   "fieldtype": "Section Break",
+   "label": "Source"
+  },
+  {
+   "fieldname": "document_type",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Document Type",
+   "mandatory_depends_on": "eval: doc.type == 'Aggregate'",
+   "options": "DocType"
+  },
+  {
+   "description": "The default time field. Charts over time bucket by it.",
+   "fieldname": "date_field",
+   "fieldtype": "Select",
+   "label": "Date Field"
+  },
+  {
+   "fieldname": "column_break_source",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Count",
+   "fieldname": "aggregate",
+   "fieldtype": "Select",
+   "label": "Aggregate",
+   "mandatory_depends_on": "eval: doc.type == 'Aggregate'",
+   "options": "Count\nSum\nAverage\nMin\nMax\nCount Distinct"
+  },
+  {
+   "depends_on": "eval: doc.aggregate != 'Count'",
+   "fieldname": "field",
+   "fieldtype": "Select",
+   "label": "Of Field",
+   "mandatory_depends_on": "eval: doc.type == 'Aggregate' && doc.aggregate != 'Count'"
+  },
+  {
+   "description": "The engine's filter list, for example [[\"docstatus\", \"=\", 1]]",
+   "fieldname": "filters",
+   "fieldtype": "Code",
+   "label": "Filters",
+   "options": "JSON"
+  },
+  {
+   "depends_on": "eval: doc.type == 'Formula'",
+   "fieldname": "formula_section",
+   "fieldtype": "Section Break",
+   "label": "Formula"
+  },
+  {
+   "description": "Arithmetic over other metrics in braces, for example {Net Sales} / {Sales Invoices}. Type { to pick a metric.",
+   "fieldname": "formula",
+   "fieldtype": "Code",
+   "label": "Formula",
+   "mandatory_depends_on": "eval: doc.type == 'Formula'"
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:frappe.boot.developer_mode && frappe.user.has_role('System Manager')",
+   "fieldname": "standard_section",
+   "fieldtype": "Section Break",
+   "label": "Standard"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_standard",
+   "fieldtype": "Check",
+   "label": "Is Standard",
+   "read_only_depends_on": "eval: !frappe.boot.developer_mode"
+  },
+  {
+   "depends_on": "eval: doc.is_standard",
+   "fieldname": "module",
+   "fieldtype": "Link",
+   "label": "Module",
+   "mandatory_depends_on": "eval: doc.is_standard",
+   "options": "Module Def"
+  }
+ ],
+ "icon": "hash",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-28 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Analytics",
+ "name": "Metric",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Desk User",
+   "select": 1,
+   "share": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "metric_name"
+}

@@ -1,0 +1,1052 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""Spec v1: every key it reads, every shape it refuses, the upgrade path, and the integrity of the
+Metrics a Chart names."""
+
+import json
+from unittest.mock import patch
+
+import frappe
+from frappe.analytics import spec as spec_module
+from frappe.analytics.engine import run
+from frappe.analytics.spec import (
+	AggregateMetric,
+	CalendarRange,
+	DateRange,
+	FieldGroup,
+	Filter,
+	FormulaMetric,
+	RangeGroup,
+	RollingRange,
+	SavedMetric,
+	SpecError,
+	dump,
+	key_of,
+	metric_of_doc,
+	parse,
+	parse_rows,
+	parse_steps,
+	rename_metric,
+	saved_metrics,
+)
+from frappe.tests import IntegrationTestCase
+
+TODO = {"key": "todos", "label": "ToDos", "doctype": "ToDo", "aggregate": "count"}
+MARK = "spec-v1-test"
+
+
+def v1(**spec):
+	return {"version": 1, **spec}
+
+
+# a spec of each shape the screens and the demo charts save
+EXAMPLES = {
+	"saved": v1(metrics=[{"metric": "Net Sales"}]),
+	"saved with show_as": v1(
+		metrics=[{"metric": "Net Sales", "key": "growth", "label": "Growth", "show_as": "percent_change"}],
+		time={"interval": "month", "range": {"calendar": "current", "unit": "year"}},
+	),
+	"aggregate": v1(
+		metrics=[
+			{
+				"key": "net",
+				"label": "Net",
+				"doctype": "Sales Invoice Item",
+				"parent_doctype": "Sales Invoice",
+				"aggregate": "sum",
+				"field": "net_amount",
+				"filters": [["item_group", "in", ["A", "B"]]],
+				"date_field": "posting_date",
+				"format": "currency",
+				"precision": 2,
+				"show_as": "share_of_total",
+			}
+		],
+		group_by=["item_code", "customer.territory"],
+		filters=[["docstatus", "=", 1], ["posting_date", "timespan", "last 30 days"]],
+		order_by=[{"by": "net", "order": "desc"}],
+		limit=10,
+	),
+	"formula": v1(
+		metrics=[
+			{
+				"key": "margin",
+				"label": "Margin",
+				"formula": "({a} - {b}) * 100 / {a}",
+				"parts": [
+					{"metric": "Net Sales", "key": "a"},
+					{
+						"key": "b",
+						"label": "Cost",
+						"doctype": "Purchase Invoice",
+						"aggregate": "sum",
+						"field": "x",
+					},
+				],
+				"format": "percent",
+			},
+			{"metric": "Orders"},
+			{"key": "per_order", "label": "Per order", "formula": "{margin} / {orders}"},
+		],
+		time={"interval": "week", "range": {"last": 12, "unit": "week"}},
+	),
+	"ranges": v1(
+		metrics=[
+			{"key": "customers", "label": "Customers", "step": "Orders by customer", "aggregate": "count"}
+		],
+		group_by=[
+			{
+				"field": "orders",
+				"key": "order_bucket",
+				"label": "Orders",
+				"ranges": [
+					{"label": "None", "to": 0},
+					{"label": "1-14", "from": 1, "to": 14},
+					{"label": "15+", "from": 15},
+				],
+			}
+		],
+		order_by=[{"by": "order_bucket", "order": "asc"}],
+		steps={
+			"Orders by customer": {
+				"metrics": [
+					{"key": "orders", "label": "Orders", "doctype": "Sales Order", "aggregate": "count"}
+				],
+				"group_by": ["customer"],
+			}
+		},
+	),
+	"related": v1(
+		metrics=[
+			{"key": "total", "label": "Total", "doctype": "Customer", "aggregate": "sum", "field": "paid"},
+		],
+		related=[
+			{
+				"key": "paid",
+				"label": "Paid",
+				"doctype": "Payment Entry",
+				"link_field": "party",
+				"aggregate": "sum",
+				"field": "paid_amount",
+				"filters": [["docstatus", "=", 1]],
+				"via": "customer",
+				"parent_doctype": "Payment Entry",
+			}
+		],
+	),
+	"dates": v1(metrics=[TODO], time={"range": {"from": "2026-01-01", "to": "2026-03-31"}}),
+	"open end": v1(metrics=[TODO], time={"interval": "day", "range": {"from": "2026-01-01"}}),
+	"filters after counting": v1(
+		metrics=[{"key": "net", "label": "Net", "step": "by month", "aggregate": "max", "field": "net"}],
+		group_by=["period", "customer"],
+		filters=[["net", ">", 1000]],
+		steps={
+			"by month": {
+				"metrics": [
+					{
+						"key": "net",
+						"label": "Net",
+						"doctype": "Sales Invoice",
+						"aggregate": "sum",
+						"field": "x",
+					}
+				],
+				"group_by": ["customer"],
+				"time": {"interval": "month"},
+			}
+		},
+	),
+}
+
+
+def refused(test, value, *words):
+	"""`parse` refuses `value` with a message holding each of `words`."""
+	with test.assertRaises(SpecError) as caught:
+		parse(value)
+	frappe.clear_last_message()
+	for w in words:
+		test.assertIn(w, str(caught.exception))
+	return str(caught.exception)
+
+
+class TestSpecKeys(IntegrationTestCase):
+	def test_every_example_round_trips(self):
+		for name, value in EXAMPLES.items():
+			with self.subTest(name):
+				spec = parse(value)
+				self.assertEqual(parse(dump(spec)), spec)
+				self.assertEqual(parse(json.dumps(value)), spec)
+
+	def test_the_objects_of_each_key(self):
+		s = parse(EXAMPLES["aggregate"])
+		m = s.metrics[0]
+		self.assertIsInstance(m, AggregateMetric)
+		self.assertEqual(
+			(m.key, m.label, m.doctype, m.parent_doctype, m.aggregate, m.field, m.date_field),
+			("net", "Net", "Sales Invoice Item", "Sales Invoice", "sum", "net_amount", "posting_date"),
+		)
+		self.assertEqual((m.format, m.precision, m.show_as), ("currency", 2, "share_of_total"))
+		self.assertEqual(m.filters, (Filter("item_group", "in", ["A", "B"]),))
+		self.assertEqual(s.group_by, (FieldGroup("item_code"), FieldGroup("customer.territory")))
+		self.assertEqual(s.filters[1], Filter("posting_date", "timespan", "last 30 days"))
+		self.assertEqual((s.order_by[0].by, s.order_by[0].order, s.limit), ("net", "desc", 10))
+
+		saved = parse(EXAMPLES["saved"]).metrics[0]
+		self.assertEqual(saved, SavedMetric("Net Sales", "net_sales"))
+		shown = parse(EXAMPLES["saved with show_as"])
+		self.assertEqual(shown.metrics[0], SavedMetric("Net Sales", "growth", "Growth", "percent_change"))
+		self.assertEqual(shown.time.range, CalendarRange("current", "year"))
+		self.assertEqual(shown.interval, "month")
+
+		f = parse(EXAMPLES["formula"])
+		self.assertIsInstance(f.metrics[0], FormulaMetric)
+		self.assertEqual([p.key for p in f.metrics[0].parts], ["a", "b"])
+		self.assertEqual(f.metrics[1].key, "orders")
+		self.assertEqual(f.time.range, RollingRange(12, "week"))
+		self.assertEqual(saved_metrics(f), {"Net Sales", "Orders"})
+
+		g = parse(EXAMPLES["ranges"]).group_by[0]
+		self.assertIsInstance(g, RangeGroup)
+		self.assertEqual(g.key, "order_bucket")
+		self.assertEqual(
+			[(r.label, r.start, r.end) for r in g.ranges],
+			[("None", None, 0), ("1-14", 1, 14), ("15+", 15, None)],
+		)
+		self.assertEqual(
+			parse(EXAMPLES["ranges"]).steps["Orders by customer"].group_by, (FieldGroup("customer"),)
+		)
+
+		r = parse(EXAMPLES["related"]).related[0]
+		self.assertEqual(
+			(r.key, r.doctype, r.link_field, r.aggregate, r.field, r.via, r.parent_doctype),
+			("paid", "Payment Entry", "party", "sum", "paid_amount", "customer", "Payment Entry"),
+		)
+		self.assertEqual(parse(EXAMPLES["dates"]).range, DateRange("2026-01-01", "2026-03-31"))
+		self.assertEqual(parse(EXAMPLES["open end"]).range, DateRange("2026-01-01", None))
+
+	def test_defaults(self):
+		s = parse(v1(metrics=[{"label": "Open ToDos", "doctype": "ToDo", "aggregate": "count"}]))
+		m = s.metrics[0]
+		# the key from the label, the format a number, a count reads no field
+		self.assertEqual((m.key, m.format, m.field), ("open_todos", "number", None))
+		g = parse(v1(metrics=[TODO], group_by=[{"field": "priority", "ranges": [{"label": "a", "to": 1}]}]))
+		self.assertEqual(g.group_by[0].key, "priority_range")
+		self.assertEqual(parse(v1(metrics=[TODO], order_by=[{"by": "todos"}])).order_by[0].order, "asc")
+		# a dump writes the defaults away
+		self.assertEqual(
+			dump(s),
+			v1(
+				metrics=[
+					{"key": "open_todos", "label": "Open ToDos", "doctype": "ToDo", "aggregate": "count"}
+				]
+			),
+		)
+
+	def test_a_key_is_made_from_a_label(self):
+		self.assertEqual(key_of("Net Sales"), "net_sales")
+		self.assertEqual(key_of("Sum of Grand Total: % change"), "sum_of_grand_total_change")
+		self.assertEqual(key_of("2026 sales"), "v_2026_sales")
+		self.assertEqual(key_of("…"), "value")
+		self.assertEqual(len(key_of("x" * 100)), 64)
+
+	def test_operators_and_their_values(self):
+		for f in (
+			["a", "=", 1],
+			["a", "!=", "x"],
+			["a", "<", 1.5],
+			["a", ">=", 0],
+			["a", "in", ["x", 1]],
+			["a", "not in", ["x"]],
+			["a", "like", "%x%"],
+			["a", "not like", "x%"],
+			["a", "is", "set"],
+			["a", "is", "not set"],
+			["a", "between", ["2026-01-01", "2026-02-01"]],
+			["a", "timespan", "this quarter"],
+			["a", "=", None],
+			["link.field", "=", True],
+			["a", "IN", ["x"]],
+		):
+			with self.subTest(f):
+				parse(v1(metrics=[TODO], filters=[f]))
+
+
+class TestSpecRefusals(IntegrationTestCase):
+	def test_the_shape_of_a_spec(self):
+		refused(self, "not json", "must be JSON")
+		refused(self, [], "must be an object")
+		refused(self, {"metrics": [TODO]}, '"version": 1')
+		refused(self, v1(), "metrics needs at least 1")
+		refused(self, v1(metrics=[TODO] * 21), "at most 20")
+		refused(self, v1(metrics=TODO), "metrics must be a list")
+		refused(self, v1(metrics=[TODO], extra=1), "extra", "Use one of")
+		self.assertIsNone(spec_module.loads("  "))
+
+	def test_the_review_probes_are_refused_by_name(self):
+		refused(self, v1(metrics=[TODO], filter=[["a", "=", 1]]), "filter", "is not a key of a query")
+		refused(
+			self, v1(metrics=[{**TODO, "showas": "change"}]), "metrics[0].showas", "is not a key of a metric"
+		)
+		refused(self, v1(metrics=[TODO], time={"range": {"calendar": "next", "unit": "decade"}}), "'next'")
+		refused(self, v1(metrics=[TODO], filters=[["a", "timespan", "next decade"]]), "'next decade'")
+		# a child table's filter of four, as Desk writes one: refused, the spec names the field
+		refused(
+			self, v1(metrics=[TODO], filters=[["ToDo", "status", "=", "Open"]]), "[field, operator, value]"
+		)
+
+	def test_the_keys_of_the_old_format_say_what_replaced_them(self):
+		for old, new in (
+			("time_interval", "time.interval"),
+			("timespan", "time.range"),
+			("datasets", "steps"),
+			("calculated_fields", "group in ranges"),
+			("compare_to_date", "request option"),
+			("parent_doctype", "parent_doctype"),
+			("keep", "not a key of this version"),
+		):
+			with self.subTest(old):
+				refused(self, v1(metrics=[TODO], **{old: 1}), old, new)
+		refused(self, v1(metrics=["Net Sales"]), '{"metric": "Net Sales"}')
+
+	def test_metrics(self):
+		refused(self, v1(metrics=[{"metric": ""}]), "metrics[0].metric must be a text")
+		refused(self, v1(metrics=[{"metric": "A", "field": "x"}]), "metrics[0].field", "a saved metric")
+		refused(self, v1(metrics=[{"metric": "A", "key": "Bad Key"}]), "metrics[0].key must be lower-case")
+		refused(self, v1(metrics=[{"metric": "A", "label": "a {b}"}]), "cannot hold braces")
+		refused(self, v1(metrics=[{"metric": "A", "show_as": "delta"}]), "'delta'", "show_as")
+		refused(self, v1(metrics=[{**TODO, "aggregate": "Sum"}]), "'Sum'", "aggregate")
+		refused(self, v1(metrics=[{**TODO, "aggregate": "sum"}]), "metrics[0].field must be a field name")
+		refused(self, v1(metrics=[{**TODO, "field": "a b", "aggregate": "sum"}]), "'a b'")
+		refused(self, v1(metrics=[{**TODO, "step": "x"}]), "needs one of doctype and step")
+		refused(
+			self,
+			v1(metrics=[{k: v for k, v in TODO.items() if k != "doctype"}]),
+			"needs one of doctype and step",
+		)
+		refused(self, v1(metrics=[{"aggregate": "count", "doctype": "ToDo"}]), "needs a key or a label")
+		refused(
+			self,
+			v1(
+				metrics=[{"key": "n", "step": "s", "parent_doctype": "X", "aggregate": "count"}],
+				steps={"s": {"metrics": [TODO]}},
+			),
+			"a step has no parent_doctype",
+		)
+		refused(self, v1(metrics=[{**TODO, "format": "Currency"}]), "'Currency'", "format")
+		refused(self, v1(metrics=[{**TODO, "precision": 10}]), "precision must be a whole number from 0 to 9")
+		refused(self, v1(metrics=[{**TODO, "precision": True}]), "precision must be a whole number")
+		refused(self, v1(metrics=[{**TODO, "label": "x" * 141}]), "longer than 140")
+		refused(self, v1(metrics=[{**TODO, "show_as": "change"}]), "give time.interval")
+		refused(self, v1(metrics=[TODO, TODO]), "the key", "todos", "used twice")
+
+	def test_the_reviews_second_probes(self):
+		a = {"key": "a", "label": "A", "formula": "{b} + 1"}
+		b = {"key": "b", "label": "B", "formula": "{a} + 1"}
+		refused(self, v1(metrics=[a, b]), "names itself through")
+		# a chain without a loop is a formula of formulas
+		parse(
+			v1(
+				metrics=[
+					TODO,
+					{"key": "x", "label": "X", "formula": "{todos} * 2"},
+					{**a, "formula": "{x} + 1"},
+				]
+			)
+		)
+		# a result column is named by its key: a metric's cannot be a group's or the time axis's
+		refused(self, v1(metrics=[{**TODO, "key": "status"}], group_by=["status"]), "status", "used twice")
+		refused(
+			self, v1(metrics=[{**TODO, "key": "period"}], time={"interval": "month"}), "period", "used twice"
+		)
+		parse(v1(metrics=[{**TODO, "key": "period"}]))
+		part = {
+			"key": "r",
+			"label": "R",
+			"formula": "{p}",
+			"parts": [{**TODO, "key": "p", "show_as": "running_total"}],
+		}
+		refused(self, v1(metrics=[part]), "a part of a formula has no show_as")
+		refused(self, v1(metrics=[{**TODO, "key": "_total"}]), "must be lower-case")
+		refused(self, v1(metrics=[TODO], time={"range": {"from": "2026-13-45"}}), "YYYY-MM-DD")
+		refused(self, v1(metrics=[TODO], time={"range": {"from": "2026-02-30"}}), "YYYY-MM-DD")
+		ranges = {"field": "n", "ranges": [{"label": "a", "to": float("nan")}]}
+		refused(self, v1(metrics=[TODO], group_by=[ranges]), "must be a number")
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=[{**ranges, "ranges": [{"label": "a", "from": float("inf")}]}]),
+			"must be a number",
+		)
+
+	def test_formulas(self):
+		f = {
+			"key": "r",
+			"label": "R",
+			"formula": "{a} / {b}",
+			"parts": [{**TODO, "key": "a"}, {**TODO, "key": "b"}],
+		}
+		parse(v1(metrics=[f]))
+		refused(self, v1(metrics=[{**f, "formula": "{a} ** {b}"}]), "Invalid formula")
+		refused(self, v1(metrics=[{**f, "formula": "max({a}, {b})"}]), "Invalid formula")
+		refused(self, v1(metrics=[{**f, "formula": "{a} / "}]), "Invalid formula")
+		refused(self, v1(metrics=[{**f, "formula": "{a} / {c}"}]), "names", "c", "not a key")
+		refused(self, v1(metrics=[{**f, "formula": "{r} + 1"}]), "names itself")
+		refused(self, v1(metrics=[{**f, "parts": [f]}]), "a part of a formula cannot be a formula")
+		refused(
+			self, v1(metrics=[{**f, "parts": [{**TODO, "key": f"p{i}"} for i in range(11)]}]), "at most 10"
+		)
+		refused(self, v1(metrics=[{**f, "doctype": "ToDo"}]), "doctype", "a formula")
+		refused(
+			self,
+			v1(metrics=[{k: v for k, v in f.items() if k not in ("key", "label")}]),
+			"needs a key or a label",
+		)
+		# a part's key and a metric's key are one namespace
+		refused(self, v1(metrics=[f, {**TODO, "key": "a"}]), "the key", "used twice")
+
+	def test_groups(self):
+		ranges = {"field": "n", "ranges": [{"label": "a", "to": 1}]}
+		refused(self, v1(metrics=[TODO], group_by=["a b"]), "group_by[0]")
+		refused(self, v1(metrics=[TODO], group_by=[1]), "must be an object")
+		refused(self, v1(metrics=[TODO], group_by=["a"] * 6), "at most 5")
+		refused(self, v1(metrics=[TODO], group_by=["a", "a"]), "grouped by twice")
+		refused(self, v1(metrics=[TODO], group_by=[{**ranges, "ranges": []}]), "ranges needs at least 1")
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=[{**ranges, "ranges": [{"label": "a"}]}]),
+			"needs from, to or both",
+		)
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=[{**ranges, "ranges": [{"label": "a", "from": 2, "to": 1}]}]),
+			"ends before it starts",
+		)
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=[{**ranges, "ranges": [{"label": "a", "from": "1"}]}]),
+			"must be a number",
+		)
+		refused(
+			self, v1(metrics=[TODO], group_by=[{**ranges, "ranges": [{"from": 1}]}]), "label must be a text"
+		)
+		refused(
+			self,
+			v1(
+				metrics=[TODO],
+				group_by=[{**ranges, "ranges": [{"label": "a", "to": 1}, {"label": "a", "from": 2}]}],
+			),
+			"two ranges of one label",
+		)
+		refused(
+			self,
+			v1(
+				metrics=[TODO],
+				group_by=[{**ranges, "ranges": [{"label": str(i), "to": i} for i in range(21)]}],
+			),
+			"at most 20",
+		)
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=[{**ranges, "expression": "x"}]),
+			"expression",
+			"a group in ranges",
+		)
+		refused(self, v1(metrics=[TODO], group_by=[{**ranges, "key": "todos"}]), "todos", "used twice")
+
+	def test_time(self):
+		refused(self, v1(metrics=[TODO], time={}), "needs an interval, a range or both")
+		refused(self, v1(metrics=[TODO], time={"interval": "Monthly"}), "'Monthly'")
+		refused(self, v1(metrics=[TODO], time={"range": "this year"}), "time.range must be an object")
+		refused(self, v1(metrics=[TODO], time={"range": {"last": 0, "unit": "day"}}), "from 1 to 1000")
+		refused(self, v1(metrics=[TODO], time={"range": {"last": 1, "unit": "decade"}}), "'decade'")
+		refused(
+			self,
+			v1(metrics=[TODO], time={"range": {"last": 1, "unit": "day", "to": "x"}}),
+			"time.range.to",
+			"rolling range",
+		)
+		refused(self, v1(metrics=[TODO], time={"range": {"calendar": "current"}}), "None", "unit")
+		refused(self, v1(metrics=[TODO], time={"range": {}}), "needs from, to or both")
+		refused(self, v1(metrics=[TODO], time={"range": {"from": "01-01-2026"}}), "YYYY-MM-DD")
+		refused(
+			self,
+			v1(metrics=[TODO], time={"range": {"from": "2026-02-01", "to": "2026-01-01"}}),
+			"ends before it starts",
+		)
+		refused(self, v1(metrics=[TODO], time={"range": {"rolling": "Last Year"}}), "rolling", "a range")
+
+	def test_filters(self):
+		refused(self, v1(metrics=[TODO], filters={"a": 1}), "filters must be a list")
+		refused(self, v1(metrics=[TODO], filters=[["a", "=="]]), "[field, operator, value]")
+		refused(self, v1(metrics=[TODO], filters=[["a", "~", 1]]), "'~'")
+		refused(self, v1(metrics=[TODO], filters=[["a;drop", "=", 1]]), "a;drop")
+		refused(self, v1(metrics=[TODO], filters=[["a", "in", []]]), "needs at least 1")
+		refused(self, v1(metrics=[TODO], filters=[["a", "in", [[1]]]]), "a text, a number or empty")
+		refused(self, v1(metrics=[TODO], filters=[["a", "between", [1]]]), "needs at least 2")
+		refused(self, v1(metrics=[TODO], filters=[["a", "is", "empty"]]), "'empty'")
+		refused(self, v1(metrics=[TODO], filters=[["a", "like", ""]]), "must be a text")
+		refused(self, v1(metrics=[TODO], filters=[["a", "=", {"x": 1}]]), "a text, a number or empty")
+		refused(self, v1(metrics=[{**TODO, "filters": [["a", "=="]]}]), "metrics[0].filters[0]")
+
+	def test_related(self):
+		r = {
+			"key": "paid",
+			"doctype": "Payment Entry",
+			"link_field": "party",
+			"aggregate": "sum",
+			"field": "x",
+		}
+		parse(v1(metrics=[TODO], related=[r]))
+		refused(self, v1(metrics=[TODO], related=[{**r, "key": None}]), "related[0].key")
+		refused(self, v1(metrics=[TODO], related=[{**r, "aggregate": "value"}]), "'value'")
+		refused(
+			self, v1(metrics=[TODO], related=[{**r, "field": None}]), "related[0].field must be a field name"
+		)
+		refused(
+			self, v1(metrics=[TODO], related=[{**r, "field": "a.b"}]), "a field of the related DocType itself"
+		)
+		refused(
+			self,
+			v1(metrics=[TODO], related=[{**r, "link_field": "a.b"}]),
+			"a field of the related DocType itself",
+		)
+		refused(self, v1(metrics=[TODO], related=[{**r, "on": "x"}]), "related[0].on", "a related value")
+		refused(self, v1(metrics=[TODO], related=[r, r]), "paid", "used twice")
+		refused(self, v1(metrics=[TODO], related=[{**r, "key": "todos"}]), "todos", "used twice")
+		refused(self, v1(metrics=[TODO], related=[r] * 11), "at most 10")
+
+	def test_order_and_limit(self):
+		refused(self, v1(metrics=[TODO], order_by={"by": "todos"}), "order_by must be a list")
+		refused(self, v1(metrics=[TODO], order_by=[{"by": ""}]), "must name a column")
+		refused(self, v1(metrics=[TODO], order_by=[{"by": "todos", "order": "DESC"}]), "'DESC'")
+		refused(self, v1(metrics=[TODO], order_by=[{"by": "Net Sales"}]), "not a column of the result")
+		# the time axis is a column only with an interval
+		refused(self, v1(metrics=[TODO], order_by=[{"by": "period"}]), "not a column")
+		parse(v1(metrics=[TODO], time={"interval": "month"}, order_by=[{"by": "period"}]))
+		refused(self, v1(metrics=[TODO], order_by=[{"by": "todos"}] * 6), "at most 5")
+		refused(self, v1(metrics=[TODO], limit=0), "limit must be a whole number from 1 to 100000")
+		refused(self, v1(metrics=[TODO], limit=100_001), "limit must be a whole number")
+		refused(self, v1(metrics=[TODO], limit="10"), "limit must be a whole number")
+
+	def test_steps(self):
+		on = {"key": "n", "label": "N", "step": "s", "aggregate": "count"}
+		refused(self, v1(metrics=[on]), "s", "is not a step of this query")
+		refused(self, v1(metrics=[on], steps=[]), "must be an object of a step's name")
+		refused(self, v1(metrics=[on], steps={"s": {"metrics": [TODO], "version": 1}}), 'steps["s"].version')
+		refused(self, v1(metrics=[on], steps={"s": {"metrics": [TODO], "steps": {}}}), 'steps["s"].steps')
+		refused(self, v1(metrics=[on], steps={"s": {"metrics": [on]}}), "reads itself")
+		refused(self, v1(metrics=[on], steps={"x" * 141: {"metrics": [TODO]}}), "longer than 140")
+		chain = {f"s{i}": {"metrics": [{**on, "step": f"s{i + 1}"}]} for i in range(4)}
+		chain["s4"] = {"metrics": [TODO]}
+		refused(self, v1(metrics=[{**on, "step": "s0"}], steps=chain), "nest more than 3 deep")
+		# a step nobody reads is still checked
+		refused(
+			self, v1(metrics=[TODO], steps={"s": {"metrics": [{**on, "step": "t"}]}}), "t", "is not a step"
+		)
+
+	def test_rows_and_steps_sent_alone(self):
+		rows = parse_rows(
+			v1(
+				source={"doctype": "Sales Invoice Item", "parent_doctype": "Sales Invoice"},
+				columns=["item_code", "parent.customer"],
+				filters=[["qty", ">", 1]],
+				order_by=[{"by": "item_code", "order": "desc"}],
+			)
+		)
+		self.assertEqual(rows.source.parent_doctype, "Sales Invoice")
+		self.assertEqual(rows.columns, ("item_code", "parent.customer"))
+		for bad, words in (
+			(v1(source={}), "needs one of doctype and step"),
+			(v1(source={"doctype": "A", "step": "s"}), "needs one of doctype and step"),
+			(v1(source={"step": "s"}), "is not a step"),
+			(v1(source={"doctype": "A"}, columns=["a b"]), "columns[0]"),
+			(v1(source={"doctype": "A"}, related=[EXAMPLES["related"]["related"][0]] * 2), "used twice"),
+			(v1(source={"doctype": "A"}, group_by=["a"]), "a rows query"),
+			({"source": {"doctype": "A"}}, "version"),
+		):
+			with self.subTest(bad), self.assertRaises(SpecError) as caught:
+				parse_rows(bad)
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
+		self.assertEqual(set(parse_steps({"s": {"metrics": [TODO]}})), {"s"})
+		with self.assertRaises(SpecError):
+			parse_steps({"s": {"metrics": [{"key": "n", "step": "t", "aggregate": "count"}]}})
+		frappe.clear_last_message()
+
+
+class TestSpecVersions(IntegrationTestCase):
+	def test_a_newer_or_unknown_version_is_refused(self):
+		refused(self, {"version": 2, "metrics": [TODO]}, "version 2", "newer")
+		refused(self, {"version": 0, "metrics": [TODO]}, "version 0 cannot be read")
+		refused(self, {"version": "1", "metrics": [TODO]}, "whole number")
+		refused(self, {"version": True, "metrics": [TODO]}, "whole number")
+
+	def test_an_older_version_is_upgraded_one_version_at_a_time(self):
+		"""A made-up version 0 that called `time` `when`, and a version 2 that is this one; the
+		parser reads both through `UPGRADES`."""
+		seen = []
+
+		def from_0(value):
+			seen.append(0)
+			value["time"] = value.pop("when")
+			return value
+
+		def from_1(value):
+			seen.append(1)
+			return value
+
+		with (
+			patch.object(spec_module, "UPGRADES", {0: from_0, 1: from_1}),
+			patch.object(spec_module, "CURRENT_VERSION", 2),
+		):
+			old = {"version": 0, "metrics": [TODO], "when": {"interval": "month"}}
+			spec = parse(old)
+			self.assertEqual(seen, [0, 1])
+			self.assertEqual(spec.interval, "month")
+			# what the caller sent is not changed
+			self.assertIn("when", old)
+			self.assertEqual(dump(spec)["version"], 2)
+
+	def test_every_stored_chart_reads_as_this_version(self):
+		for name, text in frappe.get_all("Chart", fields=["name", "spec"], as_list=True):
+			with self.subTest(name):
+				spec = parse(text)
+				self.assertEqual(parse(dump(spec)), spec)
+
+
+def _metric(name, **fields):
+	if frappe.db.exists("Metric", name):
+		frappe.delete_doc("Metric", name, force=True)
+	return frappe.get_doc({"doctype": "Metric", "metric_name": name, "type": "Aggregate", **fields}).insert()
+
+
+class TestMetricIntegrity(IntegrationTestCase):
+	"""A Metric in use cannot be deleted, and a rename leaves every chart, formula and dashboard
+	that names it working."""
+
+	OLD, NEW, FORMULA = "Spec Test Open ToDos", "Spec Test Open Tasks", "Spec Test Share Open"
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		for name in (self.OLD, self.NEW, self.FORMULA, "Spec Test All ToDos", "Spec Test Loop"):
+			if frappe.db.exists("Metric", name):
+				frappe.db.delete("Metric", name)
+		frappe.db.delete("ToDo", {"description": MARK})
+		for status in ("Open", "Open", "Closed"):
+			frappe.get_doc(
+				{"doctype": "ToDo", "description": MARK, "status": status, "date": "2026-01-15"}
+			).insert()
+		_metric(
+			self.OLD,
+			document_type="ToDo",
+			aggregate="Count",
+			date_field="date",
+			filters=json.dumps([["status", "=", "Open"], ["description", "=", MARK]]),
+		)
+		_metric(
+			"Spec Test All ToDos",
+			document_type="ToDo",
+			aggregate="Count",
+			date_field="date",
+			filters=json.dumps([["description", "=", MARK]]),
+		)
+		frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": self.FORMULA,
+				"type": "Formula",
+				"formula": "{%s} * 100 / {Spec Test All ToDos}" % self.OLD,
+				"format": "Percent",
+			}
+		).insert()
+		# as an object with show_as, inside a formula's parts, and in a step
+		self.chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "Spec test chart",
+				"chart_type": "Line",
+				"spec": json.dumps(
+					v1(
+						metrics=[
+							{"metric": self.OLD, "key": "open", "label": "Open", "show_as": "running_total"},
+							{
+								"key": "left",
+								"label": "Left",
+								"formula": "{all} - {o}",
+								"parts": [
+									{"metric": "Spec Test All ToDos", "key": "all"},
+									{"metric": self.OLD, "key": "o"},
+								],
+							},
+							{
+								"key": "most",
+								"label": "Most",
+								"step": "by day",
+								"aggregate": "max",
+								"field": "n",
+							},
+						],
+						order_by=[{"by": "open", "order": "desc"}],
+						steps={
+							"by day": {
+								"metrics": [{"metric": self.OLD, "key": "n"}],
+								"time": {"interval": "day"},
+							}
+						},
+					)
+				),
+			}
+		).insert()
+		self.dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"Spec test board {frappe.generate_hash(length=6)}",
+				"items": [{"item_type": "Chart", "chart": self.chart.name, "width": "Full"}],
+			}
+		).insert()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.delete_doc("Dashboard", self.dashboard.name, force=True)
+		frappe.delete_doc("Chart", self.chart.name, force=True)
+		for name in (self.FORMULA, self.OLD, self.NEW, "Spec Test All ToDos"):
+			if frappe.db.exists("Metric", name):
+				frappe.db.delete("Metric", name)
+		frappe.db.delete("ToDo", {"description": MARK})
+
+	def values(self, chart):
+		result = run(frappe.get_doc("Chart", chart).spec)
+		return {c["name"]: [r[i] for r in result["rows"]] for i, c in enumerate(result["columns"])}
+
+	def test_a_metric_in_use_cannot_be_deleted(self):
+		with self.assertRaises(frappe.LinkExistsError) as caught:
+			frappe.delete_doc("Metric", self.OLD)
+		frappe.clear_last_message()
+		self.assertIn(self.FORMULA, str(caught.exception))
+		self.assertIn("Spec test chart", str(caught.exception))
+		self.assertTrue(frappe.db.exists("Metric", self.OLD))
+		from frappe.analytics.api import where_used
+
+		used = where_used(self.OLD)
+		self.assertEqual(used["metrics"], [self.FORMULA])
+		self.assertEqual(used["dashboards"], [{"name": self.dashboard.name}])
+		self.assertEqual(
+			[(c["name"], c["title"]) for c in used["charts"]], [(self.chart.name, "Spec test chart")]
+		)
+		# once nothing names it, it goes
+		frappe.delete_doc("Metric", self.FORMULA)
+		frappe.delete_doc("Chart", self.chart.name, force=True)
+		self.dashboard.reload()
+		frappe.delete_doc("Metric", self.OLD)
+		self.assertFalse(frappe.db.exists("Metric", self.OLD))
+
+	def test_a_rename_rewrites_every_reference_and_breaks_nothing(self):
+		before = self.values(self.chart.name)
+		self.assertEqual(before["open"], [2])
+		frappe.rename_doc("Metric", self.OLD, self.NEW)
+
+		formula = frappe.db.get_value("Metric", self.FORMULA, "formula")
+		self.assertEqual(formula, "{%s} * 100 / {Spec Test All ToDos}" % self.NEW)
+		spec = parse(frappe.db.get_value("Chart", self.chart.name, "spec"))
+		self.assertEqual(saved_metrics(spec), {self.NEW, "Spec Test All ToDos"})
+		# keys stay, so the sort and the result columns are as they were
+		self.assertEqual([m.key for m in spec.metrics], ["open", "left", "most"])
+		self.assertEqual(spec.metrics[0].show_as, "running_total")
+		self.assertEqual(self.values(self.chart.name), before)
+		self.assertEqual(run(v1(metrics=[{"metric": self.FORMULA}]))["rows"], [[200 / 3]])
+		# the dashboard still shows the chart
+		from frappe.analytics.api import get_chart_data
+
+		data = get_chart_data(self.chart.name, dashboard=self.dashboard.name)
+		self.assertNotIn("locked", data)
+		self.assertEqual(data["result"]["rows"][0][0], 2)
+		self.assertEqual(json.loads(json.dumps(data["chart"]["spec"]))["metrics"][0]["metric"], self.NEW)
+		from frappe.analytics.api import where_used
+
+		self.assertEqual(where_used(self.OLD), {"metrics": [], "charts": [], "dashboards": []})
+		self.assertEqual(len(where_used(self.NEW)["charts"]), 1)
+
+	def test_a_name_with_pattern_and_json_characters_is_found_where_used(self):
+		# charts and formulas are found by LIKE on their text: %, _ and a backslash are matched as
+		# themselves, and a quote, a backslash or é as a spec's JSON spells them
+		odd = 'Spec Test 50% _ "é" \\ ToDos'
+		frappe.rename_doc("Metric", self.OLD, odd)
+		self.addCleanup(frappe.db.delete, "Metric", odd)
+		self.assertEqual(
+			frappe.db.get_value("Metric", self.FORMULA, "formula"), "{%s} * 100 / {Spec Test All ToDos}" % odd
+		)
+		spec = parse(frappe.db.get_value("Chart", self.chart.name, "spec"))
+		self.assertEqual(saved_metrics(spec), {odd, "Spec Test All ToDos"})
+		from frappe.analytics.api import where_used
+
+		used = where_used(odd)
+		self.assertEqual(used["metrics"], [self.FORMULA])
+		self.assertEqual([c["name"] for c in used["charts"]], [self.chart.name])
+		self.assertEqual(self.values(self.chart.name)["open"], [2])
+
+	def test_a_rename_reaches_the_explore_steps_kept_with_a_chart(self):
+		explore = {
+			"steps": [
+				{"numbers": [{"kind": "saved", "name": self.OLD}, {"kind": "field", "aggregate": "Count"}]}
+			],
+			"at": 0,
+		}
+		frappe.db.set_value(
+			"Chart", self.chart.name, "options", json.dumps({"explore": explore, "colors": ["red"]})
+		)
+		frappe.rename_doc("Metric", self.OLD, self.NEW)
+		options = json.loads(frappe.db.get_value("Chart", self.chart.name, "options"))
+		self.assertEqual(options["explore"]["steps"][0]["numbers"][0], {"kind": "saved", "name": self.NEW})
+		self.assertEqual(options["colors"], ["red"])
+
+	def test_a_spec_changed_without_its_explore_steps_drops_them(self):
+		chart = frappe.get_doc("Chart", self.chart.name)
+		chart.options = json.dumps({"explore": {"steps": [{"numbers": []}]}, "colors": ["red"]})
+		chart.save()
+		self.assertIn("explore", json.loads(chart.options))
+		# the form or the API changes the spec only: Explore reopens it from the spec
+		chart.spec = json.dumps(v1(metrics=[{"metric": self.OLD}]))
+		chart.save()
+		self.assertEqual(json.loads(chart.options), {"colors": ["red"]})
+
+	def test_a_saved_metric_is_stored_by_its_own_name(self):
+		chart = frappe.get_doc("Chart", self.chart.name)
+		chart.spec = json.dumps(v1(metrics=[{"metric": self.OLD.lower()}]))
+		if frappe.db.db_type != "mariadb":
+			# names are case-sensitive here: a name in another case names no Metric
+			with self.assertRaises(frappe.DoesNotExistError):
+				chart.save()
+			frappe.clear_last_message()
+			return
+		# MariaDB finds a name in another case: the chart keeps the Metric's own
+		chart.save()
+		self.assertEqual(saved_metrics(parse(chart.spec)), {self.OLD})
+		from frappe.analytics.api import where_used
+
+		self.assertEqual(len(where_used(self.OLD)["charts"]), 1)
+
+	def test_a_merge_that_would_make_a_formula_name_itself_is_refused(self):
+		with self.assertRaises(frappe.ValidationError) as caught:
+			frappe.rename_doc("Metric", self.OLD, self.FORMULA, merge=True)
+		frappe.clear_last_message()
+		self.assertIn("name itself", str(caught.exception))
+		self.assertTrue(frappe.db.exists("Metric", self.OLD))
+
+	def test_a_chart_this_version_cannot_read_locks_only_its_card(self):
+		other = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "Spec test unreadable",
+				"chart_type": "Number",
+				"spec": json.dumps(v1(metrics=[{"metric": self.OLD}])),
+			}
+		).insert()
+		self.dashboard.append("items", {"item_type": "Chart", "chart": other.name, "width": "Half"})
+		self.dashboard.save()
+		frappe.db.set_value("Chart", other.name, "spec", json.dumps({"version": 2, "metrics": []}))
+		frappe.clear_document_cache("Chart", other.name)
+		from frappe.analytics.api import get_dashboard, get_dashboard_filter_fields
+
+		try:
+			board = get_dashboard(self.dashboard.name)
+			locked = {i["chart"]: bool(i.get("locked")) for i in board["items"]}
+			self.assertEqual(locked, {self.chart.name: False, other.name: True})
+			self.assertEqual(board["usable"], 1)
+			self.assertIsInstance(get_dashboard_filter_fields([self.chart.name, other.name]), list)
+		finally:
+			self.dashboard.reload()
+			self.dashboard.items = [i for i in self.dashboard.items if i.chart != other.name]
+			self.dashboard.save()
+			frappe.db.delete("Chart", other.name)
+
+	def test_adding_a_chart_to_a_dashboard_is_refused_while_insights_is_off(self):
+		board = frappe.get_doc("Dashboard", self.dashboard.name)
+		self.assertEqual(board.add_chart(self.chart.name), {"added": False})
+		with self.change_settings("System Settings", enable_analytics=0):
+			with self.assertRaises(frappe.PermissionError):
+				board.add_chart(self.chart.name)
+		frappe.clear_last_message()
+
+	def test_rename_metric_names_only_saved_metrics(self):
+		spec = parse(EXAMPLES["formula"])
+		renamed = rename_metric(spec, "Net Sales", "Revenue")
+		self.assertEqual(saved_metrics(renamed), {"Revenue", "Orders"})
+		self.assertEqual(dump(renamed)["metrics"][0]["parts"][0], {"metric": "Revenue", "key": "a"})
+		# a saved metric named by its key keeps the key it had
+		self.assertEqual(
+			dump(rename_metric(parse(EXAMPLES["saved"]), "Net Sales", "Revenue"))["metrics"],
+			[{"metric": "Revenue", "key": "net_sales"}],
+		)
+
+	def test_a_metric_document_as_a_metric(self):
+		m = metric_of_doc(frappe.get_doc("Metric", self.OLD))
+		self.assertEqual(
+			(m.key, m.label, m.doctype, m.aggregate, m.date_field, m.name),
+			("spec_test_open_todos", self.OLD, "ToDo", "count", "date", self.OLD),
+		)
+		f = metric_of_doc(frappe.get_doc("Metric", self.FORMULA))
+		self.assertEqual(f.formula, "{spec_test_open_todos} * 100 / {spec_test_all_todos}")
+		self.assertEqual([p.metric for p in f.parts], [self.OLD, "Spec Test All ToDos"])
+		self.assertEqual(f.format, "percent")
+		with self.assertRaises(frappe.ValidationError):
+			metric_of_doc({"name": "x", "type": "Aggregate", "aggregate": "Median", "document_type": "ToDo"})
+		frappe.clear_last_message()
+
+	def test_the_metric_form_refuses(self):
+		for fields, words in (
+			({"aggregate": "Sum"}, "needs a field"),
+			({"aggregate": "Sum", "field": "nope"}, "has no field"),
+			({"filters": "{"}, "valid JSON"),
+			({"filters": '{"a": 1}'}, "a list"),
+		):
+			with self.subTest(fields), self.assertRaises(frappe.ValidationError) as caught:
+				frappe.get_doc(
+					{
+						"doctype": "Metric",
+						"metric_name": "Spec Test Bad",
+						"type": "Aggregate",
+						"document_type": "ToDo",
+						**fields,
+					}
+				).insert()
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
+		for formula, words in (
+			("{Spec Test Bad} + 1", "its own metric"),
+			("{No Such Metric} + 1", "does not exist"),
+			("{%s} ** 2" % self.OLD, "Invalid formula"),
+			("", "needs a formula"),
+		):
+			with self.subTest(formula), self.assertRaises(frappe.ValidationError) as caught:
+				frappe.get_doc(
+					{
+						"doctype": "Metric",
+						"metric_name": "Spec Test Bad",
+						"type": "Formula",
+						"formula": formula,
+					}
+				).insert()
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
+
+	def test_a_formula_cannot_reach_its_own_metric_through_another(self):
+		loop = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "Spec Test Loop",
+				"type": "Formula",
+				"formula": "{%s} + 1" % self.FORMULA,
+			}
+		).insert()
+		try:
+			formula = frappe.get_doc("Metric", self.FORMULA)
+			formula.formula = "{%s} * 2" % loop.name
+			with self.assertRaises(frappe.ValidationError) as caught:
+				formula.save()
+			frappe.clear_last_message()
+			self.assertIn("its own metric", str(caught.exception))
+		finally:
+			frappe.db.delete("Metric", loop.name)
+
+
+class TestChartDocument(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		frappe.db.delete("ToDo", {"description": MARK})
+		for day in ("2026-01-01", "2026-02-01", "2026-03-01"):
+			frappe.get_doc({"doctype": "ToDo", "description": MARK, "date": day}).insert()
+
+	def tearDown(self):
+		frappe.db.delete("ToDo", {"description": MARK})
+		frappe.db.delete("Chart", {"chart_name": ["like", "Spec doc test%"]})
+
+	def chart(self, spec, title="Spec doc test", **fields):
+		return frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": title,
+				"chart_type": "Number",
+				"spec": spec if isinstance(spec, str) else json.dumps(spec),
+				**fields,
+			}
+		).insert()
+
+	def test_a_name_is_made_and_the_title_is_a_field(self):
+		a = self.chart(v1(metrics=[TODO]), title="  Spec doc test  ")
+		b = self.chart(v1(metrics=[TODO]))
+		self.assertNotEqual(a.name, b.name)
+		self.assertNotIn("Spec", a.name)
+		self.assertEqual(a.chart_name, "Spec doc test")
+		meta = frappe.get_meta("Chart")
+		self.assertEqual(meta.title_field, "chart_name")
+		self.assertTrue(meta.track_changes)
+		self.assertFalse(meta.allow_rename)
+		self.assertFalse(meta.has_field("query"))
+
+	def test_the_stored_spec_is_canonical_and_checked(self):
+		messy = {"metrics": [{"aggregate": "count", "label": "ToDos", "doctype": "ToDo"}], "version": 1}
+		c = self.chart(messy)
+		self.assertEqual(
+			json.loads(c.spec),
+			v1(metrics=[{"key": "todos", "label": "ToDos", "doctype": "ToDo", "aggregate": "count"}]),
+		)
+		for spec, words in (
+			("", "spec"),
+			({"metrics": [TODO]}, "version"),
+			(v1(metrics=[{**TODO, "doctype": "No Such DocType"}]), "No Such DocType"),
+			(v1(metrics=[{**TODO, "aggregate": "sum", "field": "no_such_field"}]), "no_such_field"),
+			(v1(metrics=[{"metric": "No Such Metric"}]), "No Such Metric"),
+		):
+			with self.subTest(spec), self.assertRaises(frappe.ValidationError) as caught:
+				self.chart(spec)
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
+		with self.assertRaises(frappe.ValidationError):
+			self.chart(v1(metrics=[TODO]), options="[1]")
+		frappe.clear_last_message()
+
+	def test_a_range_with_only_a_start_counts_from_it(self):
+		marked = [["description", "=", MARK]]
+
+		def count(r):
+			spec = v1(metrics=[{**TODO, "date_field": "date", "filters": marked}], time={"range": r})
+			return run(spec)["rows"][0][0]
+
+		self.assertEqual(count({"from": "2026-02-01"}), 2)
+		self.assertEqual(count({"to": "2026-02-01"}), 2)
+		self.assertEqual(count({"from": "2026-01-02", "to": "2026-02-28"}), 1)
+		self.assertEqual(count({"from": "2027-01-01"}), 0)
+
+	def test_a_group_in_ranges_includes_both_ends_and_the_first_wins(self):
+		marked = [["description", "=", MARK]]
+		spec = v1(
+			metrics=[{"key": "n", "label": "N", "step": "per day", "aggregate": "count"}],
+			group_by=[
+				{
+					"field": "nope",
+					"key": "bucket",
+					"ranges": [
+						{"label": "1st", "to": 1},
+						{"label": "1st again", "from": 1, "to": 1},
+						{"label": "later", "from": 2},
+					],
+				}
+			],
+			steps={"per day": {"metrics": [TODO], "group_by": ["date"], "filters": marked}},
+		)
+		# a range reads a column of the step, by its key
+		with self.assertRaises(frappe.ValidationError):
+			run(spec)
+		frappe.clear_last_message()
+		spec["group_by"][0]["field"] = "todos"
+		# each day has one ToDo: every row reads 1, which both of the first two ranges hold
+		self.assertEqual(run(spec)["rows"], [["1st", 3]])

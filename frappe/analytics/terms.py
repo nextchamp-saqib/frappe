@@ -1,0 +1,148 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""The words every layer of the engine shares: the aggregates in SQL, a filter as a criterion built
+by the framework's operator map, a value as JSON, a DocType field as a result column. It imports
+no other module of `frappe.analytics`; the spec's own words are in `spec`."""
+
+import datetime
+from decimal import Decimal
+
+from pypika.terms import Case, Criterion
+
+import frappe
+from frappe import _
+from frappe.database.operator_map import OPERATOR_MAP, func_is
+from frappe.utils.data import convert_type_for_between_filters, get_timespan_date_range
+
+# a metric's aggregate (spec.AGGREGATES) as the framework's query engine names it
+AGGREGATES = {
+	"count": "COUNT",
+	"sum": "SUM",
+	"avg": "AVG",
+	"min": "MIN",
+	"max": "MAX",
+	"count_distinct": "COUNT_DISTINCT",
+}
+
+
+NUMERIC_TYPES = {"Int", "Float", "Currency", "Percent", "Duration"}
+
+
+DATE_TYPES = {"Date", "Datetime"}
+
+
+MAX_FORMULA_DEPTH = 10
+
+
+def source_has_field(meta, fieldname: str) -> bool:
+	if "." in fieldname:
+		link, target = fieldname.split(".", 1)
+		df = meta.get_field(link)
+		if not df or df.fieldtype != "Link" or not df.options:
+			return False
+		return source_has_field(frappe.get_meta(df.options), target)
+	return fieldname in meta.get_valid_columns()
+
+
+def local_dict(name) -> dict:
+	"""A dict that lives as long as the request."""
+	value = getattr(frappe.local, name, None)
+	if value is None:
+		value = {}
+		setattr(frappe.local, name, value)
+	return value
+
+
+# the operators a filter may use, as the framework's operator map builds them (the map also holds
+# arithmetic, which is not a filter)
+FILTER_OPERATORS = (
+	"=",
+	"!=",
+	"<",
+	">",
+	"<=",
+	">=",
+	"in",
+	"not in",
+	"like",
+	"not like",
+	"is",
+	"between",
+	"timespan",
+)
+
+
+def filter_criterion(field, op, value, fieldtype: str | None = None) -> Criterion:
+	"""A filter on a term, built by `frappe.database.operator_map`. `between` and `timespan` on a
+	Datetime run to the end of their last day, as the engine reads them on a Datetime field."""
+	op = (op or "=").lower()
+	if op not in FILTER_OPERATORS:
+		frappe.throw(_("Operator {0} is not supported").format(op))
+	if op == "is":
+		if str(value or "").lower() not in ("set", "not set"):
+			frappe.throw(_("A filter with is takes set or not set, not {0}").format(value))
+		# a term has no column type to read an empty value from: only NULL is not set
+		return func_is(field, value, empty_value=None)
+	if op in ("in", "not in"):
+		value = as_list(value)
+	if op == "timespan" and fieldtype == "Datetime":
+		op, value = "between", get_timespan_date_range(value)
+	if op == "between" and fieldtype == "Datetime":
+		value = [
+			convert_type_for_between_filters(value[0], set_time=datetime.time()),
+			convert_type_for_between_filters(value[1], set_time=datetime.time(23, 59, 59, 999999)),
+		]
+	return OPERATOR_MAP[op](field, value)
+
+
+def as_list(value):
+	if isinstance(value, str):
+		return [v.strip() for v in value.split(",") if v.strip()]
+	return list(value)
+
+
+def as_json_value(v):
+	if isinstance(v, datetime.datetime | datetime.date):
+		return v.isoformat()
+	if isinstance(v, Decimal):
+		return float(v)
+	if isinstance(v, datetime.timedelta):
+		return str(v)
+	return v
+
+
+def column_of(meta, fieldname) -> dict:
+	df = meta.get_field(fieldname)
+	if df:
+		return {
+			"name": fieldname,
+			"label": _(df.label or fieldname),
+			"fieldtype": df.fieldtype,
+			"options": df.options if df.fieldtype in ("Link", "Select", "Dynamic Link") else None,
+		}
+	standard = {"creation": "Datetime", "modified": "Datetime", "docstatus": "Int", "owner": "Link"}
+	return {
+		"name": fieldname,
+		"label": _(meta.get_label(fieldname)),
+		"fieldtype": standard.get(fieldname, "Data"),
+		"options": "User" if fieldname == "owner" else None,
+	}
+
+
+def like_text(text: str) -> str:
+	"""`text` inside a LIKE pattern, matched as itself: its backslashes, `%` and `_` escaped with
+	the backslash both MariaDB and Postgres use by default."""
+	return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def range_case(term, ranges):
+	"""The label of the first range `term`'s value falls in (both ends included), else NULL."""
+	case = Case()
+	for r in ranges:
+		conditions = []
+		if r.start is not None:
+			conditions.append(term >= r.start)
+		if r.end is not None:
+			conditions.append(term <= r.end)
+		case = case.when(Criterion.all(conditions), r.label)
+	return case

@@ -1,0 +1,310 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""A dashboard filter applies to the charts it names, and the rows behind a point carry the
+DocType's list view fields the reader may read."""
+
+import json
+
+import frappe
+from frappe.analytics import api
+from frappe.analytics.rows import rows
+from frappe.tests import IntegrationTestCase
+
+ORDER = "ADB Order"
+COMPANY = "ADB Company"
+READER_ROLE = "ADB Reader"
+READER = "adb-reader@example.com"
+DASHBOARD = "ADB Dashboard"
+TITLES = ("ADB Total", "ADB Count")
+
+# (company, status, amount, cost)
+ORDERS = [("A", "Open", 100, 1), ("A", "Paid", 50, 2), ("B", "Open", 70, 3)]
+
+
+def _delete_charts() -> None:
+	for name in frappe.get_all("Chart", {"chart_name": ["like", "ADB %"]}, pluck="name"):
+		frappe.delete_doc("Chart", name, force=True)
+
+
+def _user(email: str, roles: list[str]) -> None:
+	if frappe.db.exists("User", email):
+		frappe.delete_doc("User", email, force=True)
+	user = frappe.get_doc({"doctype": "User", "email": email, "first_name": "ADB"}).insert()
+	user.add_roles(*roles)
+
+
+class TestDashboard(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", READER_ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": READER_ROLE, "desk_access": 1}).insert()
+		if frappe.db.exists("DocType", ORDER):
+			frappe.delete_doc("DocType", ORDER, force=True)
+		frappe.db.sql_ddl(f"drop table if exists `tab{ORDER}`")
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": ORDER,
+				"module": "Core",
+				"custom": 1,
+				"autoname": "hash",
+				"title_field": "customer",
+				"fields": [
+					{"fieldname": "customer", "fieldtype": "Data", "label": "Customer"},
+					{"fieldname": "company", "fieldtype": "Data", "label": "Company"},
+					{"fieldname": "status", "fieldtype": "Data", "label": "Status", "in_list_view": 1},
+					{"fieldname": "amount", "fieldtype": "Currency", "label": "Amount", "in_list_view": 1},
+					{
+						"fieldname": "cost",
+						"fieldtype": "Currency",
+						"label": "Cost",
+						"in_list_view": 1,
+						"permlevel": 1,
+					},
+					# no column in the table: the rows never select it
+					{
+						"fieldname": "summary",
+						"fieldtype": "Data",
+						"label": "Summary",
+						"in_list_view": 1,
+						"is_virtual": 1,
+					},
+				],
+				"permissions": [
+					{"role": "System Manager", "read": 1, "write": 1, "create": 1},
+					{"role": "System Manager", "read": 1, "write": 1, "permlevel": 1},
+					{"role": READER_ROLE, "read": 1},
+				],
+			}
+		).insert()
+		for company, status, amount, cost in ORDERS:
+			frappe.get_doc(
+				{
+					"doctype": ORDER,
+					"customer": f"{company} customer",
+					"company": company,
+					"status": status,
+					"amount": amount,
+					"cost": cost,
+				}
+			).insert()
+		if frappe.db.exists("DocType", COMPANY):
+			frappe.delete_doc("DocType", COMPANY, force=True)
+		frappe.db.sql_ddl(f"drop table if exists `tab{COMPANY}`")
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": COMPANY,
+				"module": "Core",
+				"custom": 1,
+				"autoname": "Prompt",
+				"fields": [{"fieldname": "title", "fieldtype": "Data", "label": "Title"}],
+				"permissions": [
+					{"role": "System Manager", "read": 1, "write": 1, "create": 1},
+					{"role": READER_ROLE, "read": 1},
+				],
+			}
+		).insert()
+		for name in ("ADB X", "ADB Y", "ADB Z"):
+			frappe.get_doc({"doctype": COMPANY, "__newname": name}).insert()
+		_user(READER, [READER_ROLE, "Desk User"])
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		frappe.delete_doc("Dashboard", DASHBOARD, force=True, ignore_missing=True)
+		_delete_charts()
+		frappe.delete_doc("User", READER, force=True, ignore_missing=True)
+		frappe.db.delete("User Permission", {"user": READER})
+		for doctype in (ORDER, COMPANY):
+			frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
+			# deleting a DocType keeps its table and rows
+			frappe.db.sql_ddl(f"drop table if exists `tab{doctype}`")
+		frappe.delete_doc("Role", READER_ROLE, force=True, ignore_missing=True)
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		frappe.delete_doc("Dashboard", DASHBOARD, force=True, ignore_missing=True)
+		_delete_charts()
+		# a Chart's name is generated: the tests name a chart by its title
+		self.charts = {}
+		for title, aggregate in zip(TITLES, ("sum", "count"), strict=True):
+			metric = {"label": title, "doctype": ORDER, "aggregate": aggregate, "date_field": "creation"}
+			if aggregate == "sum":
+				metric["field"] = "amount"
+			self.charts[title] = (
+				frappe.get_doc(
+					{
+						"doctype": "Chart",
+						"chart_name": title,
+						"chart_type": "Number",
+						"spec": json.dumps({"version": 1, "metrics": [metric]}),
+					}
+				)
+				.insert()
+				.name
+			)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def names(self, titles):
+		# what is not a title goes through as it is, so a wrong applies_to stays wrong
+		return [self.charts.get(t, t) if isinstance(t, str) else t for t in titles]
+
+	def make_dashboard(self, applies_to: list | None = None, charts: tuple = TITLES):
+		"""`applies_to` and `charts` name charts by title."""
+		company = {"label": "Company", "fieldname": "company", "fieldtype": "Data"}
+		if applies_to is not None:
+			company["applies_to"] = self.names(applies_to) if isinstance(applies_to, list) else applies_to
+		return frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": DASHBOARD,
+				"items": [{"item_type": "Chart", "chart": c, "width": "Half"} for c in self.names(charts)],
+				"filters_json": json.dumps([company]),
+			}
+		).insert()
+
+	def number(self, chart: str, dashboard: str | None = None) -> float:
+		data = api.get_chart_data(self.charts[chart], filters={"company": "A"}, dashboard=dashboard)
+		return data["result"]["rows"][-1][-1]
+
+	# applies_to
+
+	def test_a_filter_without_applies_to_reaches_every_chart(self):
+		self.make_dashboard()
+		self.assertEqual(self.number("ADB Total", DASHBOARD), 150)
+		self.assertEqual(self.number("ADB Count", DASHBOARD), 2)
+
+	def test_a_filter_reaches_only_the_charts_it_applies_to(self):
+		self.make_dashboard(applies_to=["ADB Total"])
+		self.assertEqual(self.number("ADB Total", DASHBOARD), 150)
+		self.assertEqual(self.number("ADB Count", DASHBOARD), 3)
+		# asked without its dashboard, a chart takes every filter it is given, as before
+		self.assertEqual(self.number("ADB Count"), 2)
+
+	def test_the_dashboard_reports_applies_to(self):
+		self.make_dashboard(applies_to=["ADB Count"])
+		board = api.get_dashboard(DASHBOARD)
+		self.assertEqual(board["filters"][0]["applies_to"], self.names(["ADB Count"]))
+
+	def test_a_chart_that_left_the_dashboard_leaves_its_filters(self):
+		self.make_dashboard(applies_to=["ADB Total", "ADB Count"], charts=("ADB Count",))
+		filters = json.loads(frappe.db.get_value("Dashboard", DASHBOARD, "filters_json"))
+		self.assertEqual(filters[0]["applies_to"], self.names(["ADB Count"]))
+
+	def test_applies_to_is_a_list_of_chart_names(self):
+		total = self.charts["ADB Total"]
+		for wrong in (total, [1], [{"chart": total}]):
+			with self.subTest(wrong=wrong), self.assertRaises(frappe.ValidationError):
+				self.make_dashboard(applies_to=wrong)
+
+	def test_any_time_drops_the_charts_own_timespan(self):
+		chart = frappe.get_doc("Chart", self.charts["ADB Count"])
+		spec = json.loads(chart.spec)
+		chart.spec = json.dumps({**spec, "time": {"range": {"calendar": "previous", "unit": "year"}}})
+		chart.save()
+		self.assertEqual(api.get_chart_data(chart.name)["result"]["rows"][-1][-1], 0)
+		data = api.get_chart_data(chart.name, time_range=api.ANY_TIME)
+		self.assertEqual(data["result"]["rows"][-1][-1], 3)
+		# the run says what it read in place of the chart's own range
+		self.assertEqual(data["run"]["time_range"], api.ANY_TIME)
+
+	def test_a_user_who_cannot_read_the_dashboard_cannot_ask_by_it(self):
+		self.make_dashboard(applies_to=["ADB Total"])
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			self.number("ADB Count", DASHBOARD)
+
+	# a Desk User
+
+	def test_a_desk_user_saves_their_own_chart_and_not_anothers(self):
+		frappe.set_user(READER)
+		spec = {"version": 1, "metrics": [{"label": "Orders", "doctype": ORDER, "aggregate": "count"}]}
+		mine = frappe.get_doc(
+			{"doctype": "Chart", "chart_name": "ADB Mine", "chart_type": "Number", "spec": json.dumps(spec)}
+		).insert()
+		mine.chart_type = "Bar"
+		mine.save()
+		self.assertEqual(api.get_chart_data(mine.name)["result"]["rows"], [[3]])
+		# a chart of Administrator's: read, not written over or deleted
+		theirs = frappe.get_doc("Chart", self.charts["ADB Count"])
+		self.assertFalse(api.get_chart(theirs.name)["can_write"])
+		theirs.chart_type = "Bar"
+		self.assertRaises(frappe.PermissionError, theirs.save)
+		self.assertRaises(frappe.PermissionError, frappe.delete_doc, "Chart", theirs.name)
+		frappe.clear_last_message()
+		self.assertEqual(frappe.db.get_value("Chart", theirs.name, "chart_type"), "Number")
+
+	def test_a_desk_user_is_offered_only_the_dashboards_they_may_write(self):
+		self.make_dashboard()
+		frappe.set_user(READER)
+		self.assertTrue(frappe.has_permission("Dashboard", "read", DASHBOARD))
+		self.assertEqual(api.get_dashboards(), {"dashboards": [], "can_create": False})
+		board = api.get_dashboard(DASHBOARD)
+		self.assertEqual((board["can_write"], board["can_delete"]), (False, False))
+
+	def test_a_filters_default_is_one_the_user_may_use(self):
+		company = {
+			"label": "Company",
+			"fieldname": "company",
+			"fieldtype": "Link",
+			"options": COMPANY,
+			"default": "ADB X",
+			"note": "Pick a company",
+		}
+		frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": DASHBOARD,
+				"items": [{"item_type": "Chart", "chart": self.charts["ADB Count"], "width": "Half"}],
+				"filters_json": json.dumps([company]),
+			}
+		).insert()
+
+		def allow(*names):
+			frappe.set_user("Administrator")
+			frappe.db.delete("User Permission", {"user": READER})
+			for name in names:
+				frappe.get_doc(
+					{"doctype": "User Permission", "user": READER, "allow": COMPANY, "for_value": name}
+				).insert()
+			frappe.cache.hdel("user_permissions", READER)
+			frappe.set_user(READER)
+			[f] = api.get_dashboard(DASHBOARD)["filters"]
+			return f.get("default"), f.get("note")
+
+		self.addCleanup(frappe.cache.hdel, "user_permissions", READER)
+		self.addCleanup(frappe.db.delete, "User Permission", {"user": READER})
+		frappe.set_user(READER)
+		self.assertEqual(api.get_dashboard(DASHBOARD)["filters"][0]["default"], "ADB X")
+		# one company: it is the default, and there is nothing to pick
+		self.assertEqual(allow("ADB Y"), ("ADB Y", None))
+		# the default is one of theirs: it stays
+		self.assertEqual(allow("ADB X", "ADB Y"), ("ADB X", "Pick a company"))
+		# two others, none their default: no value, so the board does not read zeros
+		self.assertEqual(allow("ADB Y", "ADB Z"), ("", "Pick a company"))
+
+	# the rows behind a point
+
+	def test_rows_carry_the_list_view_fields_the_reader_may_read(self):
+		spec = {"version": 1, "metrics": [{"label": "Orders", "doctype": ORDER, "aggregate": "count"}]}
+		frappe.set_user(READER)
+		out = rows(spec)
+		names = [c["name"] for c in out["columns"]]
+		self.assertEqual(names[:4], ["name", "customer", "status", "amount"])
+		self.assertEqual(out["title_field"], "customer")
+		self.assertNotIn("cost", names)
+		self.assertNotIn("summary", names)
+		self.assertTrue(all("cost" not in r for r in out["rows"]))
+		self.assertEqual(out["total"], 3)
+		frappe.set_user("Administrator")
+		self.assertIn("cost", [c["name"] for c in rows(spec)["columns"]])

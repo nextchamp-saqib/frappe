@@ -12,6 +12,8 @@
   "is_default",
   "is_standard",
   "module",
+  "items",
+  "filters_json",
   "charts",
   "chart_options",
   "cards"
@@ -64,11 +66,27 @@
    "label": "Module",
    "mandatory_depends_on": "eval: doc.is_standard",
    "options": "Module Def"
+  },
+  {
+   "depends_on": "eval:frappe.boot.sysdefaults.enable_analytics == 1",
+   "description": "Charts and text drawn by the Insights dashboard. A Dashboard with items is drawn by it instead of the old charts and cards.",
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "Dashboard Item"
+  },
+  {
+   "depends_on": "eval:frappe.boot.sysdefaults.enable_analytics == 1",
+   "description": "Dashboard filters: a list of {label, fieldname, fieldtype, options, default}",
+   "fieldname": "filters_json",
+   "fieldtype": "Code",
+   "label": "Filters",
+   "options": "JSON"
   }
  ],
  "icon": "layout-dashboard",
  "links": [],
- "modified": "2026-09-04 15:59:43.964062",
+ "modified": "2026-11-28 18:30:00.000000",
  "modified_by": "Administrator",
  "module": "Desk",
  "name": "Dashboard",

@@ -1,0 +1,584 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""The metric engine against its own small DocTypes, as real restricted users."""
+
+import json
+from collections import defaultdict
+
+import frappe
+from frappe.analytics import api, engine
+from frappe.analytics.engine import RunOptions, run
+from frappe.analytics.spec import parse_filters
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, getdate
+from frappe.utils.data import get_first_day, get_first_day_of_week, get_quarter_start, get_year_start
+
+COMPANY = "AQ Company"
+ORDER = "AQ Order"
+RETURN = "AQ Return"
+READER_ROLE = "AQ Reader"
+READER = "aq-reader@example.com"  # reads orders, restricted to company A by a test
+OUTSIDER = "aq-outsider@example.com"  # no role on the orders
+COMPANIES = {"AQ A": "North", "AQ B": "South"}
+START = getdate("2026-01-01")
+
+# (company, group, amount, cost, days after START, customer)
+ORDERS = [
+	("AQ A", "Retail", 100, 10, 0, "c1"),
+	("AQ A", "Retail", 50, 5, 3, "c1"),
+	("AQ A", "Wholesale", 300, 30, 20, "c2"),
+	("AQ A", "Wholesale", 200, 20, 45, "c3"),
+	("AQ B", "Retail", 70, 7, 1, "c4"),
+	("AQ B", "Wholesale", 500, 50, 95, "c4"),
+	("AQ B", "Retail", 30, 3, 200, "c5"),
+	("AQ B", "Wholesale", 1000, 100, 400, "c6"),
+]
+RETURNS = [("AQ A", 40, 3), ("AQ B", 25, 95), ("AQ B", 5, 120)]
+
+
+def _doctype(name, fields, perms):
+	if frappe.db.exists("DocType", name):
+		frappe.delete_doc("DocType", name, force=True)
+	frappe.db.sql_ddl(f"drop table if exists `tab{name}`")
+	frappe.get_doc(
+		{
+			"doctype": "DocType",
+			"name": name,
+			"module": "Core",
+			"custom": 1,
+			"autoname": "hash",
+			"fields": fields,
+			"permissions": perms,
+		}
+	).insert()
+
+
+def _drop_chart():
+	"""The test's Chart and Dashboard: a Metric a chart uses cannot be deleted."""
+	frappe.delete_doc("Dashboard", "AQ Dashboard", force=True, ignore_missing=True)
+	for name in frappe.get_all("Chart", filters={"chart_name": "AQ Chart"}, pluck="name"):
+		frappe.delete_doc("Chart", name, force=True)
+
+
+def _user(email, roles):
+	if frappe.db.exists("User", email):
+		frappe.delete_doc("User", email, force=True)
+	user = frappe.get_doc({"doctype": "User", "email": email, "first_name": email.split("@")[0]}).insert()
+	user.add_roles(*roles)
+
+
+class TestQuery(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", READER_ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": READER_ROLE, "desk_access": 1}).insert()
+
+		_doctype(
+			COMPANY,
+			[{"fieldname": "region", "fieldtype": "Data", "label": "Region"}],
+			[
+				{"role": "System Manager", "read": 1, "write": 1, "create": 1},
+				{"role": READER_ROLE, "read": 1},
+			],
+		)
+		_doctype(
+			ORDER,
+			[
+				{"fieldname": "company", "fieldtype": "Link", "options": COMPANY, "label": "Company"},
+				{"fieldname": "customer_group", "fieldtype": "Data", "label": "Customer Group"},
+				{"fieldname": "customer", "fieldtype": "Data", "label": "Customer"},
+				{"fieldname": "amount", "fieldtype": "Currency", "label": "Amount"},
+				{"fieldname": "posting_date", "fieldtype": "Date", "label": "Posting Date"},
+				{"fieldname": "cost", "fieldtype": "Currency", "label": "Cost", "permlevel": 1},
+			],
+			[
+				{"role": "System Manager", "read": 1, "write": 1, "create": 1},
+				{"role": "System Manager", "read": 1, "write": 1, "permlevel": 1},
+				{"role": READER_ROLE, "read": 1},
+			],
+		)
+		_doctype(
+			RETURN,
+			[
+				{"fieldname": "company", "fieldtype": "Link", "options": COMPANY, "label": "Company"},
+				{"fieldname": "amount", "fieldtype": "Currency", "label": "Amount"},
+				{"fieldname": "return_date", "fieldtype": "Date", "label": "Return Date"},
+			],
+			[
+				{"role": "System Manager", "read": 1, "write": 1, "create": 1},
+				{"role": READER_ROLE, "read": 1},
+			],
+		)
+		for name, region in COMPANIES.items():
+			frappe.get_doc({"doctype": COMPANY, "region": region}).insert().rename(name, force=True)
+		for company, group, amount, cost, days, customer in ORDERS:
+			frappe.get_doc(
+				{
+					"doctype": ORDER,
+					"company": company,
+					"customer_group": group,
+					"customer": customer,
+					"amount": amount,
+					"cost": cost,
+					"posting_date": add_days(START, days),
+				}
+			).insert()
+		for company, amount, days in RETURNS:
+			frappe.get_doc(
+				{
+					"doctype": RETURN,
+					"company": company,
+					"amount": amount,
+					"return_date": add_days(START, days),
+				}
+			).insert()
+
+		_user(READER, [READER_ROLE, "Desk User"])
+		_user(OUTSIDER, ["Desk User"])
+
+		_drop_chart()
+		for name in ("AQ Average", "AQ Order Total", "AQ Orders"):
+			if frappe.db.exists("Metric", name):
+				frappe.delete_doc("Metric", name, force=True)
+		frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "AQ Order Total",
+				"document_type": ORDER,
+				"aggregate": "Sum",
+				"field": "amount",
+				"date_field": "posting_date",
+				"format": "Currency",
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "AQ Orders",
+				"document_type": ORDER,
+				"aggregate": "Count",
+				"date_field": "posting_date",
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "AQ Average",
+				"type": "Formula",
+				"formula": "{AQ Order Total} / {AQ Orders}",
+			}
+		).insert()
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		_drop_chart()
+		for name in ("AQ Average", "AQ Order Total", "AQ Orders"):
+			frappe.delete_doc("Metric", name, force=True, ignore_missing=True)
+		for user in (READER, OUTSIDER):
+			frappe.delete_doc("User", user, force=True, ignore_missing=True)
+		frappe.db.delete("User Permission", {"user": READER})
+		for dt in (ORDER, RETURN, COMPANY):
+			frappe.delete_doc("DocType", dt, force=True, ignore_missing=True)
+		frappe.delete_doc("Role", READER_ROLE, force=True, ignore_missing=True)
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	# helpers
+
+	def inline(
+		self, label="Total", aggregate="sum", field="amount", doctype=ORDER, date_field="posting_date", **kw
+	):
+		return {
+			"label": label,
+			"doctype": doctype,
+			"aggregate": aggregate,
+			"field": field,
+			"date_field": date_field,
+			**kw,
+		}
+
+	def as_dict(self, result, metric):
+		"""{(dims...): value} of one metric column, by its key."""
+		names = [c["name"] for c in result["columns"]]
+		index = names.index(metric)
+		dims = [i for i, c in enumerate(result["columns"]) if c["kind"] != "metric"]
+		return {tuple(r[i] for i in dims): r[index] for r in result["rows"]}
+
+	def restrict_reader_to(self, company):
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": READER, "allow": COMPANY, "for_value": company}
+		).insert(ignore_permissions=True)
+		frappe.db.commit()
+		self.addCleanup(self._clear_restrictions)
+
+	def _clear_restrictions(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		frappe.db.delete("User Permission", {"user": READER})
+		frappe.db.commit()
+		frappe.cache.hdel("user_permissions", READER)
+
+	# shape and aggregates
+
+	def test_one_metric(self):
+		result = run({"version": 1, "metrics": [{"metric": "AQ Order Total"}]})
+		self.assertEqual(result["rows"], [[sum(o[2] for o in ORDERS)]])
+		self.assertEqual(
+			result["columns"],
+			[
+				{
+					"name": "aq_order_total",
+					"label": "AQ Order Total",
+					"kind": "metric",
+					"fieldtype": "Currency",
+					"format": "Currency",
+					"precision": 2,
+					"aggregate": "sum",
+					"metric": "AQ Order Total",
+					"currency": frappe.db.get_default("currency"),
+				}
+			],
+		)
+		self.assertEqual(result["skipped_filters"], [])
+		self.assertEqual(result["drill"]["aq_order_total"]["doctype"], ORDER)
+
+	def test_aggregates_on_one_doctype(self):
+		amounts = [o[2] for o in ORDERS]
+		result = run(
+			{
+				"version": 1,
+				"metrics": [
+					self.inline("Sum"),
+					self.inline("Count", "count", None),
+					self.inline("Average", "avg"),
+					self.inline("Min", "min"),
+					self.inline("Max", "max"),
+					self.inline("Customers", "count_distinct", "customer"),
+				],
+			}
+		)
+		self.assertEqual(
+			result["rows"],
+			[[sum(amounts), len(amounts), sum(amounts) / len(amounts), min(amounts), max(amounts), 6]],
+		)
+
+	def test_group_by_field_and_link(self):
+		result = run(
+			{"version": 1, "metrics": [self.inline()], "group_by": ["customer_group", "company.region"]}
+		)
+		expected = defaultdict(float)
+		for company, group, amount, *_ in ORDERS:
+			expected[(group, COMPANIES[company])] += amount
+		self.assertEqual(self.as_dict(result, "total"), dict(expected))
+		self.assertEqual(result["columns"][1]["label"], "Region")
+
+	def test_time_intervals(self):
+		truncate = {
+			"day": lambda d: d,
+			"week": get_first_day_of_week,
+			"month": get_first_day,
+			"quarter": get_quarter_start,
+			"year": get_year_start,
+		}
+		for interval, fn in truncate.items():
+			expected = defaultdict(float)
+			for o in ORDERS:
+				expected[(str(fn(add_days(START, o[4]))),)] += o[2]
+			result = run({"version": 1, "metrics": [self.inline()], "time": {"interval": interval}})
+			values = self.as_dict(result, "total")
+			self.assertEqual({k: v for k, v in values.items() if v}, dict(expected), interval)
+			# periods between the first and the last with rows read 0
+			self.assertTrue(all(v == 0 for k, v in values.items() if k not in expected), interval)
+			self.assertEqual(result["columns"][0]["kind"], "time")
+			periods = [r[0] for r in result["rows"]]
+			self.assertEqual(periods, sorted(periods))
+
+	def test_empty_periods_read_zero(self):
+		# every month of the range comes back, as Desk's own charts draw it
+		spec = {
+			"version": 1,
+			"metrics": [self.inline(), self.inline("Average", "avg")],
+			"time": {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-12-31"}},
+		}
+		rows = {r[0]: r[1:] for r in run(spec)["rows"]}
+		self.assertEqual(len(rows), 12)
+		self.assertEqual(rows["2026-06-01"], [0, None])  # a sum is 0, an average has no value
+		self.assertEqual(rows["2026-01-01"][0], 100 + 50 + 300 + 70)
+		# with a split, each group gets the empty months too
+		spec["group_by"] = ["customer_group"]
+		spec["metrics"] = [self.inline()]
+		result = run(spec)
+		self.assertEqual(len(result["rows"]), 24)
+		# an average alone is not filled
+		result = run({**spec, "metrics": [self.inline("Average", "avg")], "group_by": []})
+		self.assertEqual(len(result["rows"]), 4)
+
+	def test_a_change_from_zero_and_a_share_of_a_total_of_zero(self):
+		time = {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-04-30"}}
+
+		def shown(how, filters=()):
+			spec = {
+				"version": 1,
+				"metrics": [self.inline(show_as=how)],
+				"time": time,
+				"filters": list(filters),
+			}
+			return self.as_dict(run(spec), "total")
+
+		# February has 200, March nothing, April 500
+		self.assertEqual(shown("change")[("2026-04-01",)], 500)
+		percent = shown("percent_change")
+		self.assertEqual(percent[("2026-03-01",)], -100)
+		# a percent change from 0 has no value, not an error or an infinity
+		self.assertIsNone(percent[("2026-04-01",)])
+		# no order matches: each month's share of a total of 0 has no value
+		share = shown("share_of_total", filters=[["customer", "=", "nobody"]])
+		self.assertEqual(len(share), 4)
+		self.assertTrue(all(v is None for v in share.values()), share)
+
+	def test_timespan_and_date_range(self):
+		result = run(
+			{
+				"version": 1,
+				"metrics": [self.inline()],
+				"time": {"range": {"from": "2026-01-01", "to": "2026-01-31"}},
+			}
+		)
+		self.assertEqual(result["rows"], [[100 + 50 + 300 + 70]])
+		# a calendar range is the previous calendar year, as a between on the date field
+		year = getdate().year - 1
+		start, end = getdate(f"{year}-01-01"), getdate(f"{year}-12-31")
+		result = run(
+			{
+				"version": 1,
+				"metrics": [self.inline()],
+				"time": {"range": {"calendar": "previous", "unit": "year"}},
+			}
+		)
+		expected = sum(o[2] for o in ORDERS if start <= add_days(START, o[4]) <= end)
+		self.assertEqual(result["rows"], [[expected]])
+		self.assertIn(
+			["posting_date", "between", [str(start), str(end)]],
+			[list(f) for f in result["drill"]["total"]["filters"]],
+		)
+
+	def test_merge_across_doctypes_and_skipped_filters(self):
+		spec = {
+			"version": 1,
+			"metrics": [
+				self.inline("Sales"),
+				self.inline("Returns", doctype=RETURN, date_field="return_date"),
+			],
+			"time": {"interval": "month"},
+		}
+		filters = [["company", "=", "AQ B"], ["customer_group", "=", "Retail"]]
+		# a request's filter a metric cannot take is skipped, and the result says so
+		result = run(spec, RunOptions(filters=parse_filters(filters)))
+		self.assertEqual(
+			result["skipped_filters"], [{"metric": "returns", "filter": ["customer_group", "=", "Retail"]}]
+		)
+		sales = self.as_dict(result, "sales")
+		returns = self.as_dict(result, "returns")
+		self.assertEqual(sales[("2026-01-01",)], 70)
+		self.assertEqual(sales[("2026-07-01",)], 30)
+		# May has a return and no sale: the outer join keeps it, a missing sum is 0
+		self.assertEqual(sales[("2026-05-01",)], 0)
+		self.assertEqual(returns[("2026-05-01",)], 5)
+		self.assertEqual(returns[("2026-04-01",)], 25)
+		# the spec's own filters apply to every metric: one a metric cannot take is an error
+		with self.assertRaisesRegex(frappe.ValidationError, "does not apply"):
+			run({**spec, "filters": filters})
+
+	def test_order_and_limit(self):
+		result = run(
+			{
+				"version": 1,
+				"metrics": [self.inline()],
+				"group_by": ["customer"],
+				"order_by": [{"by": "total", "order": "desc"}],
+				"limit": 2,
+			}
+		)
+		self.assertEqual(result["rows"], [["c6", 1000], ["c4", 570]])
+		result = run(
+			{
+				"version": 1,
+				"metrics": [self.inline()],
+				"group_by": ["customer"],
+				"order_by": [{"by": "customer", "order": "asc"}],
+				"limit": 1,
+			}
+		)
+		self.assertEqual(result["rows"], [["c1", 150]])
+
+	def test_formula(self):
+		result = run({"version": 1, "metrics": [{"metric": "AQ Average"}], "group_by": ["company"]})
+		values = self.as_dict(result, "aq_average")
+		self.assertEqual(values[("AQ A",)], (100 + 50 + 300 + 200) / 4)
+		self.assertEqual(values[("AQ B",)], (70 + 500 + 30 + 1000) / 4)
+		# its parts are not columns
+		self.assertEqual([c["name"] for c in result["columns"]], ["company", "aq_average"])
+		# division by zero gives null; a formula names a part's key and another metric's key
+		result = run(
+			{
+				"version": 1,
+				"metrics": [
+					self.inline("Zero", "count", None, filters=[["customer_group", "=", "Retail"]]),
+					{
+						"label": "Per Retail Order",
+						"formula": "{aq_order_total} / {zero}",
+						"parts": [{"metric": "AQ Order Total"}],
+					},
+				],
+				"group_by": ["customer_group"],
+			}
+		)
+		self.assertIsNone(self.as_dict(result, "per_retail_order")[("Wholesale",)])
+
+	def test_formula_cannot_use_itself(self):
+		with self.assertRaises(frappe.ValidationError):
+			run({"version": 1, "metrics": [{"label": "Loop", "formula": "{loop} + 1"}]})
+		with self.assertRaises(frappe.ValidationError):
+			run({"version": 1, "metrics": [{"label": "Bad", "formula": "__import__('os')"}]})
+
+	# permissions
+
+	def test_no_read_on_source(self):
+		frappe.set_user(OUTSIDER)
+		with self.assertRaises(frappe.PermissionError):
+			run({"version": 1, "metrics": [{"metric": "AQ Order Total"}]})
+		with self.assertRaises(frappe.PermissionError):
+			run({"version": 1, "metrics": [self.inline()]})
+		self.assertEqual([m.name for m in api.search_metrics("AQ")], [])
+
+	def test_search_by_doctype_is_not_cut_by_the_limit_first(self):
+		"""Metrics of other DocTypes that sort first do not crowd out the ones asked for."""
+		others = [
+			frappe.get_doc(
+				{
+					"doctype": "Metric",
+					"metric_name": f"AQ 0{i:02d} Returns",
+					"document_type": RETURN,
+					"aggregate": "Count",
+					"certified": 1,
+				}
+			).insert()
+			for i in range(100)
+		]
+		self.addCleanup(lambda: [frappe.delete_doc("Metric", m.name, force=True) for m in others])
+		found = [m.name for m in api.search_metrics(doctype=ORDER)]
+		self.assertEqual(sorted(found), ["AQ Average", "AQ Order Total", "AQ Orders"])
+		self.assertEqual(len(api.search_metrics(doctype=RETURN)), 100)
+
+	def test_search_reads_past_a_page_of_metrics_the_user_cannot_compute(self):
+		locked = [
+			frappe.get_doc(
+				{
+					"doctype": "Metric",
+					"metric_name": f"AQ 0{i:02d} Errors",
+					"document_type": "Error Log",
+					"aggregate": "Count",
+					"certified": 1,
+				}
+			).insert()
+			for i in range(100)
+		]
+		self.addCleanup(lambda: [frappe.delete_doc("Metric", m.name, force=True) for m in locked])
+		frappe.set_user(READER)
+		self.assertFalse(engine.can_select("Error Log"))
+		found = {m.name for m in api.search_metrics("AQ")}
+		self.assertTrue({"AQ Average", "AQ Order Total", "AQ Orders"} <= found, found)
+
+	def test_user_permission_changes_numbers(self):
+		frappe.set_user(READER)
+		before = run({"version": 1, "metrics": [{"metric": "AQ Order Total"}]})["rows"]
+		self.assertEqual(before, [[sum(o[2] for o in ORDERS)]])
+		frappe.set_user("Administrator")
+		self.restrict_reader_to("AQ A")
+		frappe.set_user(READER)
+		after = run({"version": 1, "metrics": [{"metric": "AQ Order Total"}], "group_by": ["company"]})
+		self.assertEqual(after["rows"], [["AQ A", 650]])
+
+	def test_strict_user_permissions_leave_out_the_rows_without_the_value(self):
+		self.restrict_reader_to("AQ A")
+		no_company = frappe.get_doc(
+			{"doctype": ORDER, "customer": "c7", "amount": 7, "posting_date": START}
+		).insert()
+		self.addCleanup(frappe.db.delete, ORDER, no_company.name)
+		self.addCleanup(frappe.set_user, "Administrator")
+		spec = {"version": 1, "metrics": [self.inline("N", "count", field=None)]}
+		a_orders = sum(1 for o in ORDERS if o[0] == "AQ A")
+		for strict, expected in ((0, a_orders + 1), (1, a_orders)):
+			with (
+				self.subTest(strict=strict),
+				self.change_settings("System Settings", apply_strict_user_permissions=strict),
+			):
+				frappe.set_user(READER)
+				try:
+					self.assertEqual(len(frappe.get_list(ORDER, limit=0)), expected)
+					self.assertEqual(run(spec)["rows"], [[expected]])
+				finally:
+					# change_settings restores the setting as this user
+					frappe.set_user("Administrator")
+
+	def test_permlevel_field(self):
+		frappe.set_user(READER)
+		with self.assertRaises(frappe.PermissionError):
+			run({"version": 1, "metrics": [self.inline(field="cost")]})
+		with self.assertRaises(frappe.PermissionError):
+			run({"version": 1, "metrics": [self.inline()], "group_by": ["cost"]})
+		with self.assertRaises(frappe.PermissionError):
+			run({"version": 1, "metrics": [self.inline()], "filters": [["cost", ">", 1]]})
+		fields = {f["fieldname"] for f in api.describe_source({"doctype": ORDER})["fields"]}
+		self.assertIn("amount", fields)
+		self.assertNotIn("cost", fields)
+
+	# api
+
+	def test_api(self):
+		_drop_chart()
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "AQ Chart",
+				"chart_type": "Bar",
+				"spec": json.dumps(
+					{"version": 1, "metrics": [{"metric": "AQ Average"}], "group_by": ["company"]}
+				),
+			}
+		).insert()
+		dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": "AQ Dashboard",
+				"items": [{"item_type": "Chart", "chart": chart.name, "width": "Half"}],
+				"filters_json": json.dumps(
+					[{"label": "Company", "fieldname": "company", "fieldtype": "Link", "options": COMPANY}]
+				),
+			}
+		).insert()
+		data = api.get_chart_data(chart.name, filters=json.dumps({"company": "AQ A"}))
+		self.assertEqual(data["chart"]["chart_type"], "Bar")
+		self.assertEqual(data["chart"]["title"], "AQ Chart")
+		self.assertEqual(data["result"]["rows"], [["AQ A", 162.5]])
+		board = api.get_dashboard(dashboard.name)
+		self.assertEqual(board["items"][0]["chart_doc"]["name"], chart.name)
+		used = api.where_used("AQ Order Total")
+		self.assertEqual(used["metrics"], ["AQ Average"])
+		self.assertEqual(used["charts"], [{"name": chart.name, "title": "AQ Chart", "chart_type": "Bar"}])
+		self.assertEqual(used["dashboards"], [{"name": "AQ Dashboard"}])
+		self.assertIn("AQ Order Total", [m.name for m in api.search_metrics("AQ")])
+		source = {f["fieldname"]: f for f in api.describe_source({"doctype": ORDER})["fields"]}
+		self.assertTrue(source["amount"]["can_aggregate"])
+		self.assertFalse(source["docstatus"]["can_aggregate"])
+		self.assertTrue(source["posting_date"]["is_date"])
+		self.assertTrue(source["company.region"]["can_group"])

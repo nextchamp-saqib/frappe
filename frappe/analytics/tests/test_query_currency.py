@@ -1,0 +1,242 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""Currency of Currency metrics, and rolling time ranges."""
+
+import frappe
+from frappe.analytics.engine import range_bounds, run
+from frappe.analytics.spec import RollingRange, parse_range
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_to_date, getdate
+from frappe.utils.data import get_first_day
+
+
+class TestRollingTimespans(IntegrationTestCase):
+	def test_rolling_last_year_starts_at_the_period_a_year_ago(self):
+		start, end = range_bounds(RollingRange(1, "year"), "month")
+		self.assertEqual(getdate(end), getdate())
+		self.assertEqual(getdate(start), get_first_day(add_to_date(getdate(), years=-1)))
+
+	def test_rolling_without_interval_starts_exactly_a_year_ago(self):
+		start, _end = range_bounds(RollingRange(1, "year"), None)
+		self.assertEqual(getdate(start), getdate(add_to_date(getdate(), years=-1)))
+
+	def test_rolling_rejects_an_unknown_unit(self):
+		self.assertRaises(frappe.ValidationError, parse_range, {"last": 1, "unit": "decade"})
+
+
+class TestMixedCurrencies(IntegrationTestCase):
+	"""A Currency metric's currency is read where its field's options say, as the formatter reads
+	it; amounts in different currencies, added up, say so. The fixture is the test's own: a ledger
+	that holds a currency, and amounts whose options name it."""
+
+	DOCTYPE = "AQC Amount"
+	LEDGER = "AQC Ledger"
+	READER = "aqc-reader@example.com"  # reads level 0 only: not an amount's own currency
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		currencies = frappe.get_all("Currency", filters={"enabled": 1}, pluck="name", limit=2)
+		if len(currencies) < 2:
+			currencies = frappe.get_all("Currency", pluck="name", order_by="name", limit=2)
+		cls.currencies = sorted(currencies)
+		for doctype in (cls.DOCTYPE, cls.LEDGER):
+			if frappe.db.exists("DocType", doctype):
+				frappe.delete_doc("DocType", doctype, force=True)
+		if not frappe.db.exists("Role", "AQC Reader"):
+			frappe.get_doc({"doctype": "Role", "role_name": "AQC Reader", "desk_access": 1}).insert()
+		if not frappe.db.exists("User", cls.READER):
+			frappe.get_doc(
+				{"doctype": "User", "email": cls.READER, "first_name": "AQC", "send_welcome_email": 0}
+			).insert()
+		frappe.get_doc("User", cls.READER).add_roles("AQC Reader", "Desk User")
+		permissions = [
+			{"role": "System Manager", "read": 1, "write": 1, "create": 1},
+			{"role": "System Manager", "read": 1, "permlevel": 1},
+			{"role": "AQC Reader", "read": 1},
+		]
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": cls.LEDGER,
+				"module": "Core",
+				"custom": 1,
+				"autoname": "field:ledger_name",
+				"fields": [
+					{"fieldname": "ledger_name", "fieldtype": "Data", "label": "Name"},
+					{
+						"fieldname": "currency",
+						"fieldtype": "Link",
+						"options": "Currency",
+						"label": "Currency",
+					},
+				],
+				"permissions": permissions,
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": cls.DOCTYPE,
+				"module": "Core",
+				"custom": 1,
+				"autoname": "hash",
+				"fields": [
+					{"fieldname": "ledger", "fieldtype": "Link", "options": cls.LEDGER, "label": "Ledger"},
+					{
+						"fieldname": "currency",
+						"fieldtype": "Link",
+						"options": "Currency",
+						"label": "Currency",
+						"permlevel": 1,
+					},
+					{
+						"fieldname": "amount",
+						"fieldtype": "Currency",
+						"options": f"{cls.LEDGER}:ledger:currency",
+						"label": "Amount",
+					},
+					{
+						"fieldname": "own_amount",
+						"fieldtype": "Currency",
+						"options": "currency",
+						"label": "Own",
+					},
+					{"fieldname": "plain_amount", "fieldtype": "Currency", "label": "Plain"},
+				],
+				"permissions": permissions,
+			}
+		).insert()
+		cls.ledgers, cls.amounts = [], []
+		for currency in cls.currencies:
+			ledger = frappe.get_doc(
+				{"doctype": cls.LEDGER, "ledger_name": f"AQC {currency}", "currency": currency}
+			).insert()
+			cls.ledgers.append(ledger.name)
+			cls.amounts.append(
+				frappe.get_doc(
+					{
+						"doctype": cls.DOCTYPE,
+						"ledger": ledger.name,
+						"currency": currency,
+						"amount": 10,
+						"own_amount": 5,
+						"plain_amount": 1,
+					}
+				)
+				.insert()
+				.name
+			)
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.db.rollback()
+		for doctype in (cls.DOCTYPE, cls.LEDGER):
+			frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def metric(self, field="amount"):
+		return {
+			"label": "Amount",
+			"doctype": self.DOCTYPE,
+			"aggregate": "sum",
+			"field": field,
+			"format": "currency",
+		}
+
+	def test_two_currencies_added_up_are_marked(self):
+		result = run({"version": 1, "metrics": [self.metric()]})
+		column = result["columns"][0]
+		self.assertTrue(column["mixed_currency"])
+		self.assertEqual(column["currencies"], self.currencies)
+		self.assertNotIn("currency", column)
+		split = result["currency_split"]
+		self.assertEqual(split["group"], "ledger.currency")
+		self.assertEqual(sorted(r[0] for r in split["rows"]), self.currencies)
+
+	def test_rows_of_one_ledger_keep_its_currency(self):
+		column = run(
+			{"version": 1, "metrics": [self.metric()], "filters": [["ledger", "=", self.ledgers[1]]]}
+		)["columns"][0]
+		self.assertEqual(column["currency"], self.currencies[1])
+		self.assertNotIn("mixed_currency", column)
+
+	def test_options_that_name_a_field_of_the_row(self):
+		column = run({"version": 1, "metrics": [self.metric("own_amount")]})["columns"][0]
+		self.assertEqual(column["currencies"], self.currencies)
+		column = run(
+			{
+				"version": 1,
+				"metrics": [self.metric("own_amount")],
+				"filters": [["currency", "=", self.currencies[0]]],
+			}
+		)["columns"][0]
+		self.assertEqual(column["currency"], self.currencies[0])
+
+	def test_a_field_without_options_is_in_the_site_currency(self):
+		column = run({"version": 1, "metrics": [self.metric("plain_amount")]})["columns"][0]
+		self.assertEqual(column.get("currency"), frappe.db.get_default("currency"))
+		self.assertNotIn("mixed_currency", column)
+
+	def test_a_zero_amount_adds_no_currency_to_a_sum(self):
+		zero = frappe.get_doc({"doctype": self.DOCTYPE, "ledger": self.ledgers[1], "amount": 0}).insert()
+		column = run(
+			{
+				"version": 1,
+				"metrics": [self.metric()],
+				"filters": [["name", "in", [self.amounts[0], zero.name]]],
+			}
+		)["columns"][0]
+		self.assertEqual(column["currency"], self.currencies[0])
+		self.assertNotIn("mixed_currency", column)
+
+	def test_no_currency_is_said_from_a_field_the_user_may_not_read(self):
+		frappe.set_user(self.READER)
+		try:
+			column = run({"version": 1, "metrics": [self.metric("own_amount")]})["columns"][0]
+		finally:
+			frappe.set_user("Administrator")
+		self.assertNotIn("currencies", column)
+		self.assertNotIn("currency", column)
+		self.assertNotIn("mixed_currency", column)
+
+	def test_rows_name_where_each_amount_says_its_currency(self):
+		from frappe.analytics.api import get_point_rows, get_rows
+
+		frappe.set_user(self.READER)
+		try:
+			rows = get_rows(
+				{
+					"version": 1,
+					"source": {"doctype": self.DOCTYPE},
+					"columns": ["name", "amount", "own_amount", "plain_amount"],
+				}
+			)
+			behind = get_point_rows({"version": 1, "metrics": [self.metric()]}, point={})
+		finally:
+			frappe.set_user("Administrator")
+
+		for answer in (rows, behind):
+			columns = {c["name"]: c for c in answer["columns"]}
+			self.assertEqual(columns["amount"]["currency_field"], "ledger.currency")
+			self.assertNotIn("ledger.currency", columns)
+			currency = {r["name"]: r["ledger.currency"] for r in answer["rows"]}
+			self.assertEqual([currency[name] for name in self.amounts], self.currencies)
+		# the reader may not read the row's own currency (level 1), and the plain amount names none
+		columns = {c["name"]: c for c in rows["columns"]}
+		self.assertNotIn("currency_field", columns["own_amount"])
+		self.assertNotIn("currency_field", columns["plain_amount"])
+
+	def test_rows_name_a_currency_field_of_the_row_to_a_reader_of_it(self):
+		from frappe.analytics.api import get_rows
+
+		rows = get_rows(
+			{"version": 1, "source": {"doctype": self.DOCTYPE}, "columns": ["name", "own_amount"]}
+		)
+		columns = {c["name"]: c for c in rows["columns"]}
+		self.assertEqual(columns["own_amount"]["currency_field"], "currency")
+		self.assertNotIn("currency", columns)
+		currency = {r["name"]: r["currency"] for r in rows["rows"]}
+		self.assertEqual([currency[name] for name in self.amounts], self.currencies)

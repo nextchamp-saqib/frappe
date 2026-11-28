@@ -1,0 +1,308 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""An earlier step's result as rows to query.
+
+A step's spec (a name of the spec's `steps`) runs through the engine as the session user, so the
+user's own permissions hold inside it. Its result is loaded into an in-memory DuckDB table `ds`,
+where the next step's metrics, related values, ranges, filters and group-bys run.
+"""
+
+import datetime
+from decimal import Decimal
+
+from pypika import Query as PlainQuery
+from pypika import Table
+from pypika.terms import Term
+from pypika.utils import format_alias_sql
+
+import frappe
+from frappe import _
+from frappe.analytics.links import (
+	Links,
+	check_path,
+	check_related,
+	related_fieldtype,
+	related_query,
+	select_terms,
+)
+from frappe.analytics.spec import ZERO_WHEN_EMPTY, Related
+from frappe.utils import get_datetime, getdate
+from frappe.utils.data import get_first_day_of_the_week
+
+COLUMN_TYPES = {"Data", "Int", "Float", "Currency", "Date", "Datetime", "Link"}
+
+
+def quoted(identifier: str) -> str:
+	"""A DuckDB identifier, quoted so that no column name can end the quote."""
+	return '"' + str(identifier).replace('"', '""') + '"'
+
+
+def column_names(columns: list[dict]) -> list[str]:
+	"""The column names of a step's result: `period`, a group's field name (`customer.territory`
+	becomes `customer_territory`), a metric's label scrubbed."""
+	names = []
+	for c in columns:
+		name = frappe.scrub(str(c["name"]).replace(".", "_")) or "column"
+		if not name[0].isalpha() and name[0] != "_":
+			name = f"c_{name}"
+		base, n = name, 2
+		while name in names:
+			name = f"{base}_{n}"
+			n += 1
+		names.append(name)
+	return names
+
+
+def step_columns(result_columns: list[dict]) -> list[dict]:
+	"""The columns of a step's result: a group keeps its fieldtype and options, so a Link stays a
+	Link."""
+	out = []
+	for name, c in zip(column_names(result_columns), result_columns, strict=True):
+		fieldtype = c.get("fieldtype") or "Data"
+		if c.get("kind") == "time":
+			fieldtype = "Date"
+		elif fieldtype in ("Percent",):
+			fieldtype = "Float"
+		elif fieldtype == "Check":
+			fieldtype = "Int"
+		elif fieldtype not in COLUMN_TYPES:
+			fieldtype = "Data"
+		out.append(
+			{
+				"column_name": name,
+				"label": c.get("label") or name,
+				"fieldtype": fieldtype,
+				"options": c.get("options") if fieldtype == "Link" else None,
+			}
+		)
+	return out
+
+
+class DuckDateTrunc(Term):
+	"""The first day of the period a date falls in, in DuckDB. Weeks start on System Settings'
+	`first_day_of_the_week`, as the engine's own truncation does."""
+
+	def __init__(self, unit: str, term: Term, alias=None):
+		super().__init__(alias=alias)
+		self.unit = unit
+		self.term = term
+		self.shift = 0
+		if unit == "week":
+			days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+			# date_trunc('week') starts on Monday: shift the date so the configured day lands on one
+			self.shift = (7 - days.index(get_first_day_of_the_week())) % 7
+
+	def get_sql(self, with_alias=False, **kwargs):
+		inner = f"CAST({self.term.get_sql(with_alias=False, **kwargs)} AS DATE)"
+		if self.shift:
+			sql = (
+				f"CAST(date_trunc('{self.unit}', {inner} + INTERVAL {self.shift} DAY)"
+				f" - INTERVAL {self.shift} DAY AS DATE)"
+			)
+		else:
+			sql = f"CAST(date_trunc('{self.unit}', {inner}) AS DATE)"
+		if with_alias and self.alias:
+			return format_alias_sql(sql, self.alias, **kwargs)
+		return sql
+
+
+class StepSource:
+	"""An earlier step's result (the engine computes it from `spec`, as the session user), held in
+	an in-memory DuckDB table `ds`."""
+
+	dialect = "duckdb"
+
+	def __init__(self, name: str, spec, result: dict):
+		self.name = name
+		self.label = name
+		self.spec = spec
+		self.result = result
+		self.skipped_filters = [
+			{"filter": s["filter"], "via": f"{self.label}: {s['metric']}"} for s in result["skipped_filters"]
+		]
+		names = column_names(result["columns"])
+		self.names = names
+		self.result_columns = dict(zip(names, result["columns"], strict=True))
+		self.columns = {c["column_name"]: frappe._dict(c) for c in step_columns(result["columns"])}
+		self.qb = PlainQuery
+		self.table = Table("ds")
+		self.con = self.load(names, result["rows"])
+
+	def load(self, names, rows):
+		import duckdb
+		import pyarrow as pa
+
+		con = duckdb.connect(":memory:", config={"enable_external_access": False})
+		arrays = []
+		for i, name in enumerate(names):
+			fieldtype = self.columns[name].fieldtype
+			values = [convert(row[i], fieldtype) for row in rows]
+			arrays.append(pa.array(values, type=arrow_type(fieldtype)))
+		table = pa.Table.from_arrays(arrays, names=names) if names else pa.table({})
+		con.register("_result", table)
+		con.execute("CREATE TABLE ds AS SELECT * FROM _result")
+		con.unregister("_result")
+		return con
+
+	def period(self, unit, term):
+		return DuckDateTrunc(unit, term)
+
+	# links on a result: a Link column's record is looked up as the user, and the value
+	# added as a column of `ds`
+
+	def keys_of(self, column: str) -> list:
+		column = quoted(column)
+		cursor = self.con.execute(f"SELECT DISTINCT {column} FROM ds WHERE {column} IS NOT NULL")
+		return [r[0] for r in cursor.fetchall()]
+
+	def add_column(self, name: str, fieldtype: str, key: str, mapping: dict, zero=False):
+		"""A new column of `ds`, its value looked up in `mapping` by the row's `key` column."""
+		import pyarrow as pa
+
+		arrow = arrow_type(fieldtype)
+		duck = {
+			"Date": "DATE",
+			"Datetime": "TIMESTAMP",
+			"Int": "BIGINT",
+			"Float": "DOUBLE",
+			"Currency": "DOUBLE",
+		}
+		name, key = quoted(name), quoted(key)
+		self.con.execute(f"ALTER TABLE ds ADD COLUMN {name} {duck.get(fieldtype, 'VARCHAR')}")
+		if mapping:
+			table = pa.Table.from_arrays(
+				[
+					pa.array([str(k) for k in mapping], type=pa.string()),
+					pa.array([convert(v, fieldtype) for v in mapping.values()], type=arrow),
+				],
+				names=["k", "v"],
+			)
+			self.con.register("_map", table)
+			self.con.execute(
+				f"UPDATE ds SET {name} = _map.v FROM _map WHERE CAST(ds.{key} AS VARCHAR) = _map.k"
+			)
+			self.con.unregister("_map")
+		if zero:
+			self.con.execute(f"UPDATE ds SET {name} = 0 WHERE {name} IS NULL")
+
+	def link_column(self, name: str):
+		"""The Link column a path starts from, and the DocType it links to."""
+		c = self.columns.get(name)
+		if not c or c.fieldtype != "Link" or not c.options:
+			frappe.throw(_("{0} is not a Link column of {1}").format(name, self.label))
+		return c, c.options
+
+	def linked_column(self, path: str) -> str:
+		"""`customer.territory` on a result with a Link column `customer`: the territory of each
+		row's customer, read as the session user (a customer they may not read gives no value)."""
+		if path in self.columns:
+			return path
+		check_path(path)
+		head, rest = path.split(".", 1)
+		_c, target = self.link_column(head)
+		links = Links(target)
+		term = links.term(rest)
+		column = links.column(rest)
+		mapping = {}
+		keys = self.keys_of(head)
+		for i in range(0, len(keys), 1000):
+			q = select_terms(
+				target,
+				["name as _k", term.as_("_v")],
+				filters=[["name", "in", keys[i : i + 1000]]],
+				ignore_permissions=False,
+			)
+			for row in links.apply(q).run(as_dict=True):
+				mapping[str(row["_k"])] = row["_v"]
+		fieldtype = column["fieldtype"] if column["fieldtype"] in COLUMN_TYPES else "Data"
+		if column["fieldtype"] == "Check":
+			fieldtype = "Int"
+		self.add_column(path, fieldtype, head, mapping)
+		label = frappe._dict(self.columns[head]).label or head
+		self.columns[path] = frappe._dict(
+			column_name=path,
+			label=column["label"],
+			path_label=f"{label}: {column['path_label']}",
+			fieldtype=fieldtype,
+			options=column["options"] if fieldtype == "Link" else None,
+		)
+		return path
+
+	def related_column(self, r: Related) -> str:
+		"""A summary of related records for each row: of the records that point at the row's
+		linked record (`via`, a Link column or a path from one). Computed as the session user."""
+		if r.key in self.columns:
+			return r.key
+		check_related(r)
+		if not r.via:
+			frappe.throw(
+				_("A summary on {0} needs `via`: the Link column whose records the others point at").format(
+					self.label
+				)
+			)
+		anchor = self.linked_column(r.via) if "." in r.via else r.via
+		_c, anchor_doctype = self.link_column(anchor)
+		mapping = {}
+		keys = self.keys_of(anchor)
+		for i in range(0, len(keys), 1000):
+			inner = related_query(r, anchor_doctype, key_in=keys[i : i + 1000])
+			for row in inner.run(as_dict=True):
+				mapping[str(row["_k"])] = row["_v"]
+		fieldtype = related_column_type(r)
+		self.add_column(r.key, fieldtype, anchor, mapping, zero=r.aggregate in ZERO_WHEN_EMPTY)
+		self.columns[r.key] = frappe._dict(
+			column_name=r.key, label=r.label or r.key, fieldtype=fieldtype, options=None
+		)
+		return r.key
+
+	def run(self, query) -> list[dict]:
+		sql = query.get_sql(quote_char='"')
+		cursor = self.con.execute(sql)
+		names = [d[0] for d in cursor.description]
+		return [frappe._dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+	def point_of(self, row: dict) -> dict:
+		"""The point of the step's spec a row stands for, to drill one level further."""
+		point = {"time": None, "group": {}}
+		for name, c in self.result_columns.items():
+			value = row.get(name)
+			if isinstance(value, datetime.date):
+				value = value.isoformat()
+			if c.get("kind") == "time":
+				point["time"] = value
+			elif c.get("kind") == "group":
+				point["group"][c["name"]] = value
+		return point
+
+
+def arrow_type(fieldtype):
+	import pyarrow as pa
+
+	return {
+		"Date": pa.date32(),
+		"Datetime": pa.timestamp("us"),
+		"Int": pa.int64(),
+		"Float": pa.float64(),
+		"Currency": pa.float64(),
+	}.get(fieldtype, pa.string())
+
+
+def convert(value, fieldtype):
+	if value is None or value == "":
+		return None
+	if fieldtype == "Date":
+		return getdate(value)
+	if fieldtype == "Datetime":
+		return get_datetime(value)
+	if fieldtype == "Int":
+		return int(value)
+	if fieldtype in ("Float", "Currency"):
+		return float(value)
+	if isinstance(value, Decimal):
+		value = float(value)
+	return str(value)
+
+
+def related_column_type(r: Related) -> str:
+	fieldtype = related_fieldtype(r)
+	return fieldtype if fieldtype in COLUMN_TYPES else "Float"

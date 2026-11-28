@@ -1,0 +1,463 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""No value leaves analytics that `frappe.get_list` would not give the same user. A field the user
+may filter by is not a field they may read: with only select on a DocType, every permlevel-0 field
+filters, but only the search fields are read. Each test compares with `frappe.get_list` as that
+user."""
+
+import frappe
+from frappe.analytics import api
+from frappe.analytics.rows import rows
+from frappe.tests import IntegrationTestCase
+
+SOURCE, TARGET = "AP Source", "AP Target"
+SELECTOR_ROLE, READER_ROLE, LEVELED_ROLE = "AP Selector", "AP Reader", "AP Leveled"
+SELECTOR = "ap-selector@example.com"  # select on both DocTypes
+READER = "ap-reader@example.com"  # read on Source without level 1, select on Target
+LEVELED = "ap-leveled@example.com"  # read on both, with level 1
+USERS = {SELECTOR: SELECTOR_ROLE, READER: READER_ROLE, LEVELED: LEVELED_ROLE}
+
+# name, label (a search field), secret and grade (permlevel 0, not search fields), salary (permlevel 1)
+TARGETS = [
+	("t1", "One", "alpha-secret", 300, 5),
+	("t2", "Two", "beta-secret", 100, 9),
+	("t3", "Three", "gamma", 200, 7),
+]
+# name, target (a search field, and `backup` holds the same but is not one), code (a search
+# field), secret, salary, amount, posted (permlevel 0, not a search field)
+SOURCES = [
+	("s1", "t1", "A", "s-alpha", 30, 10, "2026-03-01"),
+	("s2", "t1", "B", "s-beta", 10, 20, "2026-01-05"),
+	("s3", "t2", "C", "s-gamma", 20, 40, "2026-02-01"),
+]
+
+
+def _doctype(name, fields, permissions, search_fields):
+	if frappe.db.exists("DocType", name):
+		frappe.delete_doc("DocType", name, force=True)
+	frappe.db.sql_ddl(f"drop table if exists `tab{name}`")
+	frappe.get_doc(
+		{
+			"doctype": "DocType",
+			"name": name,
+			"module": "Core",
+			"custom": 1,
+			"autoname": "Prompt",
+			"search_fields": search_fields,
+			"fields": fields,
+			"permissions": permissions,
+		}
+	).insert()
+
+
+def _permissions(select: list[str], read: list[str], leveled: list[str]) -> list[dict]:
+	# a DocPerm row grants read, write, create and more by default: name every right
+	none = dict.fromkeys(
+		("select", "read", "write", "create", "delete", "report", "export", "print", "email", "share"), 0
+	)
+	out = [{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1}]
+	out += [{**none, "role": r, "select": 1} for r in select]
+	out += [{**none, "role": r, "read": 1} for r in read + leveled]
+	out += [{**none, "role": r, "read": 1, "permlevel": 1} for r in leveled]
+	return out
+
+
+def _drop():
+	for doctype in (SOURCE, TARGET):
+		if frappe.db.exists("DocType", doctype):
+			frappe.delete_doc("DocType", doctype, force=True)
+		frappe.db.sql_ddl(f"drop table if exists `tab{doctype}`")
+	for user in USERS:
+		if frappe.db.exists("User", user):
+			frappe.delete_doc("User", user, force=True)
+	for role in USERS.values():
+		if frappe.db.exists("Role", role):
+			frappe.delete_doc("Role", role, force=True)
+
+
+class TestValuesAsGetList(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		_drop()
+		for user, role in USERS.items():
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
+			frappe.get_doc({"doctype": "User", "email": user, "first_name": role}).insert().add_roles(role)
+		_doctype(
+			TARGET,
+			[
+				{"fieldname": "label", "fieldtype": "Data", "label": "Label"},
+				{"fieldname": "secret", "fieldtype": "Data", "label": "Secret"},
+				{"fieldname": "salary", "fieldtype": "Int", "label": "Salary", "permlevel": 1},
+				{"fieldname": "grade", "fieldtype": "Int", "label": "Grade"},
+			],
+			_permissions(select=[SELECTOR_ROLE, READER_ROLE], read=[], leveled=[LEVELED_ROLE]),
+			search_fields="label",
+		)
+		_doctype(
+			SOURCE,
+			[
+				{"fieldname": "target", "fieldtype": "Link", "options": TARGET, "label": "Target"},
+				{"fieldname": "backup", "fieldtype": "Link", "options": TARGET, "label": "Backup"},
+				{"fieldname": "code", "fieldtype": "Data", "label": "Code"},
+				{"fieldname": "secret", "fieldtype": "Data", "label": "Secret"},
+				{"fieldname": "salary", "fieldtype": "Int", "label": "Salary", "permlevel": 1},
+				{"fieldname": "amount", "fieldtype": "Int", "label": "Amount"},
+				{"fieldname": "posted", "fieldtype": "Date", "label": "Posted"},
+			],
+			_permissions(select=[SELECTOR_ROLE], read=[READER_ROLE], leveled=[LEVELED_ROLE]),
+			search_fields="code,target",
+		)
+		for name, label, secret, salary, grade in TARGETS:
+			frappe.get_doc(
+				{
+					"doctype": TARGET,
+					"__newname": name,
+					"label": label,
+					"secret": secret,
+					"salary": salary,
+					"grade": grade,
+				}
+			).insert()
+		for name, target, code, secret, salary, amount, posted in SOURCES:
+			frappe.get_doc(
+				{
+					"doctype": SOURCE,
+					"__newname": name,
+					"target": target,
+					"backup": target,
+					"code": code,
+					"secret": secret,
+					"salary": salary,
+					"amount": amount,
+					"posted": posted,
+				}
+			).insert()
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		_drop()
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	# helpers
+
+	def query(self, group_by, metric=None, related=None, filters=None):
+		metric = metric or {"label": "N", "doctype": SOURCE, "aggregate": "count"}
+		spec = {"version": 1, "metrics": [metric], "group_by": group_by}
+		if related:
+			spec["related"] = related
+		if filters:
+			spec["filters"] = filters
+		return spec
+
+	def rows_of(self, doctype, columns, **kwargs):
+		return {"version": 1, "source": {"doctype": doctype}, "columns": columns, **kwargs}
+
+	def related(self, key, field, aggregate="max", via=None):
+		"""A value of each row from the Source records that point at it (through `via`, at the
+		record `via` reaches)."""
+		out = {"key": key, "doctype": SOURCE, "link_field": "target", "aggregate": aggregate, "field": field}
+		if via:
+			out["via"] = via
+		return out
+
+	def ranges(self, key, field):
+		return {
+			"key": key,
+			"field": field,
+			"ranges": [{"label": "low", "to": 150}, {"label": "high", "from": 151}],
+		}
+
+	def refused(self, call, *args, **kwargs):
+		with self.assertRaises(frappe.PermissionError):
+			call(*args, **kwargs)
+		frappe.clear_last_message()
+
+	def no_secret_in_get_list(self, doctype, fields, secret_values):
+		"""The control: what get_list gives the session user for the same fields."""
+		try:
+			got = frappe.get_list(doctype, fields=fields)
+		except frappe.PermissionError:
+			frappe.clear_last_message()
+			return
+		values = {v for row in got for v in row.values()}
+		self.assertFalse(values & set(secret_values), got)
+
+	# P0-1: a value the spec derives names a field the user may filter by, not read
+
+	def test_a_derived_value_reads_only_readable_fields(self):
+		secrets = [s[3] for s in SOURCES]
+		x = self.related("x", "secret", via="target")
+		frappe.set_user(SELECTOR)
+		self.no_secret_in_get_list(SOURCE, ["name", "secret"], secrets)
+		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "x"], related=[x]))
+		self.refused(api.query, self.query(["x"], related=[x]))
+		self.refused(rows, self.query(["x"], related=[x]), {"group": {"x": "s-alpha"}})
+		# a group in ranges returns a value computed from the field
+		self.no_secret_in_get_list(SOURCE, ["name", "amount"], [s[5] for s in SOURCES])
+		self.refused(api.query, self.query([self.ranges("x", "amount")]))
+		self.refused(rows, self.query([self.ranges("x", "amount")]), {"group": {"x": "low"}})
+		# a Sum over a related value returns a value computed from the field
+		self.refused(
+			api.query,
+			self.query(
+				[],
+				metric={"label": "S", "doctype": SOURCE, "aggregate": "sum", "field": "y"},
+				related=[self.related("y", "amount", aggregate="sum", via="target")],
+			),
+		)
+
+	def test_a_filter_filters_as_get_list_filters(self):
+		frappe.set_user(SELECTOR)
+		expected = frappe.get_list(SOURCE, filters={"secret": "s-alpha"}, pluck="name")
+		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=[["secret", "=", "s-alpha"]]))
+		self.assertEqual([r["name"] for r in out["rows"]], expected)
+
+	def test_a_related_value_of_a_reader_without_the_level(self):
+		frappe.set_user(READER)
+		self.refused(
+			api.get_rows,
+			self.rows_of(TARGET, ["name", "x"], related=[self.related("x", "salary", aggregate="sum")]),
+		)
+		frappe.set_user(LEVELED)
+		out = api.get_rows(
+			self.rows_of(TARGET, ["name", "x"], related=[self.related("x", "salary", aggregate="sum")])
+		)
+		expected = {t[0]: sum(s[4] for s in SOURCES if s[1] == t[0]) for t in TARGETS}
+		self.assertEqual({r["name"]: r["x"] for r in out["rows"]}, expected)
+
+	# P0-2: a Link path returns the linked DocType's field
+
+	def test_a_linked_group_reads_only_readable_fields(self):
+		secrets = [t[2] for t in TARGETS]
+		for user in (SELECTOR, READER):
+			frappe.set_user(user)
+			self.no_secret_in_get_list(SOURCE, ["name", "target.secret"], secrets)
+			self.refused(api.query, self.query(["target", "target.secret"]))
+			self.refused(rows, self.query(["target.secret"]), {"group": {"target.secret": "alpha-secret"}})
+			self.refused(api.query, self.query([self.ranges("x", "target.salary")]))
+		frappe.set_user(READER)
+		# an aggregate of a linked field the user may not read
+		self.refused(
+			api.query,
+			self.query(
+				["target"],
+				metric={"label": "S", "doctype": SOURCE, "aggregate": "max", "field": "target.salary"},
+			),
+		)
+		# the search field of the linked DocType is one they read, as get_list gives it
+		expected = {r["label"] for r in frappe.get_list(TARGET, fields=["label"])}
+		out = api.query(self.query(["target.label"]))
+		self.assertEqual({r[0] for r in out["rows"]}, expected - {"Three"})
+		# the control: the group in ranges refused above reads for a user with the level
+		frappe.set_user(LEVELED)
+		out = api.query(self.query([self.ranges("x", "target.salary")]))
+		self.assertEqual({tuple(r) for r in out["rows"]}, {("high", 2), ("low", 1)})
+
+	def test_a_linked_field_the_user_may_filter_by_is_not_read_inside_a_value(self):
+		# READER and SELECTOR may filter by `target.grade` (select on Target), not read it
+		grades = [t[4] for t in TARGETS]
+		grade_range = self.ranges("x", "target.grade")
+		for user in (SELECTOR, READER):
+			frappe.set_user(user)
+			self.no_secret_in_get_list(SOURCE, ["name", "target.grade"], grades)
+			self.refused(api.query, self.query([grade_range]))
+			self.refused(
+				api.query,
+				self.query(
+					[], metric={"label": "S", "doctype": SOURCE, "aggregate": "sum", "field": "target.grade"}
+				),
+			)
+			step = {
+				"metrics": [{"label": "N", "doctype": SOURCE, "aggregate": "count"}],
+				"group_by": [grade_range],
+			}
+			on_step = {"label": "G", "step": "by_grade", "aggregate": "count"}
+			self.refused(
+				api.query,
+				{"version": 1, "steps": {"by_grade": step}, "metrics": [on_step], "group_by": ["x"]},
+			)
+		# the control: a user who reads the level-0 fields of Target gets the same values
+		frappe.set_user(LEVELED)
+		self.assertEqual(api.query(self.query([grade_range]))["rows"], [["low", 3]])
+
+	def test_a_derived_value_of_a_linked_field_the_user_may_filter_by_does_not_filter_rows(self):
+		grade_range = self.ranges("x", "target.grade")
+		for user in (SELECTOR, READER):
+			frappe.set_user(user)
+			# the field itself filters, as get_list filters by it
+			expected = sorted(frappe.get_list(SOURCE, filters={"target.grade": 5}, pluck="name"))
+			self.assertEqual(expected, ["s1", "s2"])
+			out = rows(self.query([], filters=[["target.grade", "=", 5]]))
+			self.assertEqual(sorted(r["name"] for r in out["rows"]), expected)
+			# a range of it is a value the rows carry: refused, with the rows behind its point
+			self.refused(api.query, self.query([grade_range], filters=[["x", "=", "low"]]))
+			self.refused(rows, self.query([grade_range]), {"group": {"x": "low"}})
+		frappe.set_user(LEVELED)
+		out = rows(self.query([grade_range]), {"group": {"x": "low"}})
+		self.assertEqual(
+			{(r["name"], r["x"]) for r in out["rows"]}, {("s1", "low"), ("s2", "low"), ("s3", "low")}
+		)
+
+	def test_a_linked_field_filters_as_get_list_filters(self):
+		frappe.set_user(READER)
+		expected = frappe.get_list(SOURCE, filters={"target.secret": "alpha-secret"}, pluck="name")
+		self.assertEqual(sorted(expected), ["s1", "s2"])
+		out = api.query(self.query([], filters=[["target.secret", "=", "alpha-secret"]]))
+		self.assertEqual(out["rows"], [[2]])
+
+	def test_the_link_field_itself_must_be_readable(self):
+		# SELECTOR may select Source, whose search fields are `code` and `target`: `backup` is not
+		# one they read, so neither is the name it holds, `backup.name`
+		frappe.set_user(SELECTOR)
+		self.no_secret_in_get_list(SOURCE, ["name", "backup"], ["t1", "t2"])
+		self.refused(api.query, self.query(["backup.name"]))
+		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "backup.label"]))
+		# through `target`, the search field of Target reads as get_list gives it
+		expected = {r.tl for r in frappe.get_list(SOURCE, fields=["target.label as tl"])}
+		self.assertEqual(expected, {"One", "Two"})
+		self.assertEqual({r[0] for r in api.query(self.query(["target.label"]))["rows"]}, expected)
+
+	# P1-1: a sort is a filter, as get_list checks it
+
+	def test_a_sort_by_a_field_the_user_may_not_filter_by(self):
+		frappe.set_user(READER)
+		self.refused(frappe.get_list, SOURCE, fields=["name"], order_by="salary asc")
+		self.refused(
+			api.get_rows, self.rows_of(SOURCE, ["name"], order_by=[{"by": "salary", "order": "asc"}])
+		)
+		self.refused(
+			api.get_rows, self.rows_of(SOURCE, ["name"], order_by=[{"by": "target.salary", "order": "asc"}])
+		)
+
+	def test_a_sort_by_a_field_the_user_may_filter_by(self):
+		frappe.set_user(SELECTOR)
+		expected = frappe.get_list(SOURCE, fields=["name"], order_by="secret asc", pluck="name")
+		out = api.get_rows(self.rows_of(SOURCE, ["name"], order_by=[{"by": "secret", "order": "asc"}]))
+		self.assertEqual([r["name"] for r in out["rows"]], expected)
+
+	def test_a_sort_by_a_linked_field_the_user_may_filter_by_and_by_a_related_value(self):
+		# READER may filter by `target.secret` (select on Target), not read it
+		frappe.set_user(READER)
+		self.no_secret_in_get_list(SOURCE, ["name", "target.secret"], [t[2] for t in TARGETS])
+		order_by = [{"by": "target.secret", "order": "desc"}, {"by": "code", "order": "asc"}]
+		out = api.get_rows(self.rows_of(SOURCE, ["name"], order_by=order_by))
+		self.assertEqual([r["name"] for r in out["rows"]], ["s3", "s1", "s2"])
+		# a related value, not a column: the latest of the Source rows of each Target
+		latest = self.related("latest", "posted")
+		out = api.get_rows(
+			self.rows_of(
+				TARGET,
+				["name"],
+				related=[latest],
+				# t3 has no Source rows, and no value to sort the same on every database
+				filters=[["name", "in", ["t1", "t2"]]],
+				order_by=[{"by": "latest", "order": "desc"}],
+			)
+		)
+		self.assertEqual([r["name"] for r in out["rows"]], ["t1", "t2"])
+
+	# a filter on a field the user may filter by, not read, through each reader of rows
+
+	def test_a_linked_field_filters_the_rows_and_the_rows_behind_a_point(self):
+		frappe.set_user(READER)
+		expected = sorted(frappe.get_list(SOURCE, filters={"target.secret": "alpha-secret"}, pluck="name"))
+		self.assertEqual(expected, ["s1", "s2"])
+		filters = [["target.secret", "=", "alpha-secret"]]
+		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
+		self.assertEqual(sorted(r["name"] for r in out["rows"]), expected)
+		self.assertEqual(out["total"], 2)
+		out = rows(self.query([], filters=filters))
+		self.assertEqual(sorted(r["name"] for r in out["rows"]), expected)
+		self.assertEqual(out["total"], 2)
+
+	def test_the_rows_behind_a_point_sort_by_a_related_date(self):
+		frappe.set_user(READER)
+		spec = {
+			"version": 1,
+			"metrics": [{"label": "N", "doctype": TARGET, "aggregate": "count", "date_field": "first"}],
+			"related": [self.related("first", "posted", aggregate="min")],
+			"time": {"range": {"from": "2026-01-01", "to": "2026-12-31"}},
+		}
+		out = rows(spec)
+		# t1's first row is of 5 January, t2's of 1 February; t3 has none, so no date in the range
+		self.assertEqual(
+			[(r["name"], r["first"]) for r in out["rows"]], [("t2", "2026-02-01"), ("t1", "2026-01-05")]
+		)
+		self.assertEqual(out["total"], 2)
+
+	# P1-2: a related summary's value
+
+	def test_a_related_value_reads_only_readable_fields(self):
+		frappe.set_user(SELECTOR)
+		self.no_secret_in_get_list(SOURCE, ["secret"], [s[3] for s in SOURCES])
+		for aggregate in ("min", "max"):
+			self.refused(
+				api.get_rows,
+				self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "secret", aggregate)]),
+			)
+		# the search field is one they read
+		out = api.get_rows(self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "code", "min")]))
+		self.assertEqual({r["name"]: r["r"] for r in out["rows"]}, {"t1": "A", "t2": "C", "t3": None})
+
+	# P2-1: a group by a field the user may not read is refused, not one wrong row
+
+	def test_a_plain_group_reads_only_readable_fields(self):
+		frappe.set_user(SELECTOR)
+		self.no_secret_in_get_list(SOURCE, ["name", "secret"], [s[3] for s in SOURCES])
+		self.refused(api.query, self.query(["secret"]))
+		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "secret"]))
+		frappe.set_user(READER)
+		self.refused(api.query, self.query(["salary"]))
+		# a field they read groups as before
+		out = api.query(self.query(["code"]))
+		self.assertEqual({tuple(r) for r in out["rows"]}, {("A", 1), ("B", 1), ("C", 1)})
+
+	# the sweep
+
+	def test_a_date_period_of_a_related_value(self):
+		frappe.set_user(SELECTOR)
+		metric = {"label": "N", "doctype": SOURCE, "aggregate": "count", "date_field": "d"}
+		spec = {
+			"version": 1,
+			"metrics": [metric],
+			"time": {"interval": "year"},
+			"related": [self.related("d", "creation", via="target")],
+		}
+		# creation is a standard field every select user reads
+		self.assertEqual(api.query(spec)["rows"][0][1], 3)
+		spec["related"] = [self.related("d", "secret", via="target")]
+		self.refused(api.query, spec)
+
+	def test_a_step_reads_linked_fields_as_the_user(self):
+		frappe.set_user(READER)
+		step = {
+			"metrics": [{"label": "N", "doctype": SOURCE, "aggregate": "count"}],
+			"group_by": ["target"],
+		}
+		on_step = {"label": "Groups", "step": "by_target", "aggregate": "count"}
+		spec = {
+			"version": 1,
+			"steps": {"by_target": step},
+			"metrics": [on_step],
+			"group_by": ["target.secret"],
+		}
+		self.refused(api.query, spec)
+		spec["group_by"] = ["target.label"]
+		self.assertEqual({tuple(r) for r in api.query(spec)["rows"]}, {("One", 1), ("Two", 1)})
+
+	def test_the_rows_behind_a_point(self):
+		frappe.set_user(READER)
+		# a group value the user reads: the rows come back, without the fields they may not read
+		out = rows(self.query(["target.label"]), {"group": {"target.label": "One"}})
+		self.assertEqual({r["name"] for r in out["rows"]}, {"s1", "s2"})
+		self.assertFalse(any("salary" in r for r in out["rows"]))
+		self.assertFalse({c["name"] for c in out["columns"]} & {"salary", "target.salary"})

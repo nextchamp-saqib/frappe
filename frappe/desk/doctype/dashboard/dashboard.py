@@ -5,6 +5,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.analytics import check_enabled
 from frappe.model.document import Document
 from frappe.modules.export_file import export_to_files
 from frappe.query_builder import DocType
@@ -67,6 +68,34 @@ class Dashboard(Document):
 				frappe.throw(message, title=_("Standard Not Set"), is_minimizable=True)
 
 		self.validate_custom_options()
+		self.validate_filters()
+
+	def validate_filters(self):
+		"""A filter's `applies_to`, when set, is a list of chart names; a chart no longer on the
+		dashboard leaves it, so removing an item in the form keeps the dashboard saveable."""
+		if not self.get("filters_json"):
+			return
+		title = _("Invalid Filter")
+		try:
+			filters = json.loads(self.filters_json)
+		except ValueError as error:
+			frappe.throw(_("Invalid json added in the filters: {0}").format(str(error)), title=title)
+		charts = {item.chart for item in self.get("items") or [] if item.item_type == "Chart" and item.chart}
+		changed = False
+		for f in filters if isinstance(filters, list) else []:
+			if not isinstance(f, dict) or f.get("applies_to") is None:
+				continue
+			applies_to = f["applies_to"]
+			label = f.get("label") or f.get("fieldname")
+			if not isinstance(applies_to, list) or not all(isinstance(c, str) for c in applies_to):
+				frappe.throw(
+					_("The filter {0} must name the charts it applies to").format(label), title=title
+				)
+			if any(c not in charts for c in applies_to):
+				f["applies_to"] = [c for c in applies_to if c in charts]
+				changed = True
+		if changed:
+			self.filters_json = json.dumps(filters, indent=1, ensure_ascii=False)
 
 	def validate_custom_options(self):
 		if self.chart_options:
@@ -74,6 +103,18 @@ class Dashboard(Document):
 				json.loads(self.chart_options)
 			except ValueError as error:
 				frappe.throw(_("Invalid json added in the custom options: {0}").format(str(error)))
+
+	@frappe.whitelist(methods=["POST"])
+	def add_chart(self, chart: str, width: str = "Half") -> dict:
+		"""Put an analytics Chart at the end of the dashboard, unless it is there already."""
+		check_enabled()
+		self.check_permission("write")
+		frappe.read_doc("Chart", chart)
+		if any(i.item_type == "Chart" and i.chart == chart for i in self.get("items") or []):
+			return {"added": False}
+		self.append("items", {"item_type": "Chart", "chart": chart, "width": width or "Half"})
+		self.save()
+		return {"added": True}
 
 
 def get_permission_query_conditions(user):

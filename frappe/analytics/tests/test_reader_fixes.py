@@ -1,0 +1,268 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""Numbers a reader must not misread. A filter value outside the user's User
+Permissions is reported, not answered as zero; amounts of several currencies are split per
+currency; a partial last bucket is compared with the same days before it; a child table is read
+through its parent; a locked chart is an answer, not a failed request."""
+
+import frappe
+from frappe.analytics import api
+from frappe.analytics.engine import RunOptions, run
+from frappe.analytics.spec import parse
+from frappe.permissions import add_user_permission
+from frappe.share import add as share
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, get_first_day, getdate
+
+DOCTYPE = "ART Amount"
+COMPANY = "ART Company"
+ORDER = "ART Order"
+LINE = "ART Order Line"
+ROLE = "ART Reader"
+USER = "art-reader@example.com"
+# two companies of their own, each in its own currency
+COMPANIES = [("EUR", "ART Euro"), ("USD", "ART Dollar")]
+
+
+def _drop(name):
+	frappe.delete_doc("DocType", name, force=True, ignore_missing=True)
+	# deleting a DocType keeps its table and rows
+	frappe.db.sql_ddl(f"drop table if exists `tab{name}`")
+
+
+def _doctype(name, fields, **kw):
+	_drop(name)
+	permissions = (
+		[]
+		if kw.get("istable")
+		else [
+			{"role": "System Manager", "read": 1, "write": 1, "create": 1},
+			{"role": ROLE, "read": 1},
+		]
+	)
+	frappe.get_doc(
+		{
+			"doctype": "DocType",
+			"name": name,
+			"module": "Core",
+			"custom": 1,
+			"autoname": "hash",
+			"fields": fields,
+			"permissions": permissions,
+			**kw,
+		}
+	).insert()
+
+
+class TestReaderFixes(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		cls.companies = COMPANIES
+		if not frappe.db.exists("Role", ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": ROLE}).insert()
+		for name in (DOCTYPE, ORDER, LINE):
+			_drop(name)
+		_doctype(
+			COMPANY,
+			[
+				{
+					"fieldname": "default_currency",
+					"fieldtype": "Link",
+					"options": "Currency",
+					"label": "Currency",
+				}
+			],
+			autoname="Prompt",
+		)
+		_doctype(
+			DOCTYPE,
+			[
+				{"fieldname": "company", "fieldtype": "Link", "options": COMPANY, "label": "Company"},
+				{
+					"fieldname": "amount",
+					"fieldtype": "Currency",
+					"options": f"{COMPANY}:company:default_currency",
+					"label": "Amount",
+				},
+				{"fieldname": "posting_date", "fieldtype": "Date", "label": "Posting Date"},
+			],
+		)
+		_doctype(LINE, [{"fieldname": "qty", "fieldtype": "Int", "label": "Qty"}], istable=1)
+		_doctype(
+			ORDER,
+			[
+				{"fieldname": "company", "fieldtype": "Link", "options": COMPANY, "label": "Company"},
+				{"fieldname": "lines", "fieldtype": "Table", "options": LINE, "label": "Lines"},
+			],
+		)
+		for currency, company in cls.companies:
+			frappe.get_doc({"doctype": COMPANY, "__newname": company, "default_currency": currency}).insert()
+		today = getdate()
+		# this month's first day, and the same day of last month: a like-for-like pair
+		cls.this_month = get_first_day(today)
+		cls.last_month = get_first_day(add_days(cls.this_month, -1))
+		for _currency, company in cls.companies:
+			for date, amount in (
+				(cls.this_month, 10),
+				(cls.last_month, 7),
+				(add_days(cls.this_month, -1), 100),
+			):
+				frappe.get_doc(
+					{"doctype": DOCTYPE, "company": company, "amount": amount, "posting_date": date}
+				).insert()
+		# two lines in the first company's order, one in the other's
+		for (_currency, company), lines in zip(cls.companies, (2, 1), strict=True):
+			frappe.get_doc(
+				{"doctype": ORDER, "company": company, "lines": [{"qty": 1} for _ in range(lines)]}
+			).insert()
+		if frappe.db.exists("User", USER):
+			frappe.delete_doc("User", USER, force=True)
+		user = frappe.get_doc(
+			{"doctype": "User", "email": USER, "first_name": "Reader", "send_welcome_email": 0}
+		).insert(ignore_permissions=True)
+		user.add_roles(ROLE)
+		add_user_permission(COMPANY, cls.companies[0][1], USER, ignore_permissions=True)
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		for name in frappe.get_all("Chart", {"chart_name": "ART Error Logs"}, pluck="name"):
+			frappe.delete_doc("Chart", name, force=True)
+		frappe.db.delete("User Permission", {"user": USER})
+		frappe.delete_doc("User", USER, force=True, ignore_missing=True)
+		for name in (DOCTYPE, ORDER, LINE, COMPANY):
+			_drop(name)
+		frappe.delete_doc("Role", ROLE, force=True, ignore_missing=True)
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def metric(self):
+		return {
+			"label": "Amount",
+			"doctype": DOCTYPE,
+			"aggregate": "sum",
+			"field": "amount",
+			"format": "currency",
+			"date_field": "posting_date",
+		}
+
+	def test_a_company_outside_the_users_permissions_is_reported_not_zero(self):
+		frappe.set_user(USER)
+		other = self.companies[1][1]
+		result = run({"version": 1, "metrics": [self.metric()], "filters": [["company", "=", other]]})
+		self.assertEqual(result["rows"], [])
+		self.assertEqual([(n["field"], n["value"]) for n in result["not_permitted"]], [("company", other)])
+		own = run(
+			{"version": 1, "metrics": [self.metric()], "filters": [["company", "=", self.companies[0][1]]]}
+		)
+		self.assertNotIn("not_permitted", own)
+		self.assertEqual(own["rows"], [[117]])
+
+	def test_amounts_of_two_currencies_come_split_per_currency(self):
+		result = run({"version": 1, "metrics": [self.metric()]})
+		self.assertTrue(result["columns"][0].get("mixed_currency"))
+		split = result["currency_split"]
+		self.assertEqual(split["group"], "company.default_currency")
+		self.assertEqual(
+			{row[0]: row[1] for row in split["rows"]}, {c: 117 for c, _company in self.companies}
+		)
+		# one company: one currency, nothing to split
+		one = run(
+			{"version": 1, "metrics": [self.metric()], "filters": [["company", "=", self.companies[0][1]]]}
+		)
+		self.assertNotIn("currency_split", one)
+
+	def test_a_partial_last_month_is_compared_with_the_same_days_before(self):
+		this_year = {"calendar": "current", "unit": "year"}
+		result = run(
+			{
+				"version": 1,
+				"metrics": [self.metric()],
+				"time": {
+					"interval": "month",
+					"range": this_year if self.this_month.month > 1 else {"last": 90, "unit": "day"},
+				},
+				"filters": [["company", "=", self.companies[0][1]]],
+			},
+			RunOptions(compare_to_date=True),
+		)
+		last = result["partial"]["last"]
+		self.assertEqual(last["period"], str(self.this_month))
+		self.assertEqual(last["to"], str(getdate()))
+		previous = last["previous"]
+		self.assertEqual(previous["from"], str(self.last_month))
+		# the 7 on the first of last month counts; the 100 on its last day only when the days compared
+		# reach it: today is the last day of a month at least as long as the one before
+		last_day = str(add_days(self.this_month, -1))
+		self.assertLessEqual(previous["to"], last_day)
+		self.assertEqual(previous["values"]["amount"], 107 if previous["to"] == last_day else 7)
+
+	def test_a_child_table_is_read_through_its_parent(self):
+		spec = {
+			"version": 1,
+			"metrics": [{"label": "Lines", "doctype": LINE, "parent_doctype": ORDER, "aggregate": "count"}],
+		}
+		self.assertEqual(run(spec)["rows"], [[3]])
+		# the parent's User Permissions hold for its lines: only the first company's order
+		frappe.set_user(USER)
+		self.assertEqual(run(spec)["rows"], [[2]])
+
+	def test_a_saved_chart_on_a_child_table_is_not_locked_to_a_reader_of_its_parent(self):
+		spec = {
+			"version": 1,
+			"metrics": [{"label": "Lines", "doctype": LINE, "parent_doctype": ORDER, "aggregate": "count"}],
+		}
+		name = frappe.db.get_value("Chart", {"chart_name": "ART Order Lines"}) or (
+			frappe.get_doc(
+				{
+					"doctype": "Chart",
+					"chart_name": "ART Order Lines",
+					"chart_type": "Number",
+					"spec": frappe.as_json(spec),
+				}
+			)
+			.insert()
+			.name
+		)
+		share("Chart", name, USER)
+		frappe.set_user(USER)
+		self.assertEqual(api.chart_access(parse(spec)), [])
+		answer = api.get_chart_data(name)
+		self.assertNotIn("locked", answer)
+		self.assertEqual(answer["result"]["rows"], [[2]])
+
+	def test_a_locked_chart_is_an_answer_and_home_counts_it_alike(self):
+		title = "ART Error Logs"
+		name = frappe.db.get_value("Chart", {"chart_name": title})
+		if not name:
+			spec = {
+				"version": 1,
+				"metrics": [{"label": "Errors", "doctype": "Error Log", "aggregate": "count"}],
+			}
+			name = (
+				frappe.get_doc(
+					{
+						"doctype": "Chart",
+						"chart_name": title,
+						"chart_type": "Number",
+						"spec": frappe.as_json(spec),
+					}
+				)
+				.insert()
+				.name
+			)
+		frappe.set_user(USER)
+		# a Desk User reads the chart, not the Error Log it counts
+		self.assertTrue(frappe.has_permission("Chart", "read", name))
+		answer = api.get_chart_data(name)
+		self.assertIn("Error Log", answer["locked"])
+		self.assertNotIn("result", answer)
+		spec = parse(frappe.db.get_value("Chart", name, "spec"))
+		self.assertFalse(api._spec_checker()(spec))

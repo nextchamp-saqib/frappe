@@ -1,0 +1,492 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""Links in the engine: a Link followed forward gives a field of the linked record, at
+any depth (`customer.customer_group.parent_customer_group`); followed backward it gives a summary
+of the related records, one value per row (the spec's `related`). A child DocType is a source of
+its own, its parent reached as `parent.<field>`.
+
+The framework's query engine reads one level (`link.field`). Deeper paths and summaries are joined
+here, onto the query the engine built, with the same permission rules the engine applies to a
+`link.field`: the user needs select on every DocType on the path, the field must be one they may
+read, and the linked DocType's row conditions (role, user permissions, permission query hooks)
+go into the join's ON clause, so a linked record the user may not read gives an empty value and
+the row stays. Inside a summary the related DocType is queried by the engine itself, as the user.
+"""
+
+import re
+
+from pypika import functions as fn
+from pypika.terms import Criterion, Field, Term
+
+import frappe
+from frappe import _
+from frappe.analytics.spec import ZERO_WHEN_EMPTY, RangeGroup, Related
+from frappe.analytics.terms import AGGREGATES, column_of, filter_criterion, range_case
+from frappe.database.query import Engine
+from frappe.model import table_fields
+
+PATH = re.compile(r"\w+(\.\w+)*")
+MAX_DEPTH = 6
+PARENT = "parent"
+
+
+def refuse(message, exc=frappe.ValidationError):
+	frappe.throw(message, exc, title=_("Linked field"))
+
+
+def check_path(path: str):
+	if not isinstance(path, str) or not PATH.fullmatch(path):
+		refuse(_("Invalid field: {0}").format(path))
+	if path.count(".") >= MAX_DEPTH:
+		refuse(_("{0} follows more than {1} Links").format(path, MAX_DEPTH))
+
+
+def parents_of(doctype: str) -> list[str]:
+	"""The DocTypes that hold a child DocType as a table, by name."""
+	table = {"fieldtype": ["in", table_fields], "options": doctype}
+	parents = set(frappe.get_all("DocField", filters=table, pluck="parent")) | set(
+		frappe.get_all("Custom Field", filters=table, pluck="dt")
+	)
+	return sorted(parents)
+
+
+def parent_of(doctype: str, wanted: str | None = None) -> str:
+	"""The parent a child DocType is read through: `wanted` when it is one, else the first by name."""
+	parents = parents_of(doctype)
+	if not parents:
+		refuse(_("{0} is not a table of any DocType").format(doctype))
+	if wanted:
+		if wanted not in parents:
+			refuse(_("{0} is not a table of {1}").format(doctype, wanted))
+		return wanted
+	return parents[0]
+
+
+class Links:
+	"""The joins one query on a DocType needs for linked fields and related summaries. Ask for a
+	term with `term(path)` or `derived(d, derived)`, build the query, then `apply(query)` adds the joins."""
+
+	def __init__(self, doctype: str, parent_doctype: str | None = None):
+		self.doctype = doctype
+		self.meta = frappe.get_meta(doctype)
+		self.parent_doctype = (parent_doctype or parent_of(doctype)) if self.meta.istable else None
+		self.table = frappe.qb.DocType(doctype)
+		self.hops = {}  # path prefix -> (table, doctype)
+		self.joins = []  # (table or subquery, ON criterion)
+		self.summaries = {}  # a related value's key -> term
+		self.checked = set()
+		self._engine = None
+
+	@property
+	def engine(self):
+		if self._engine is None:
+			self._engine = Engine.for_doctype(self.doctype, parent_doctype=self.parent_doctype)
+		return self._engine
+
+	# structure, no permission
+
+	def target(self, doctype: str, segment: str) -> str | None:
+		"""The DocType a path segment on `doctype` leads to, or None when it is not a Link."""
+		meta = frappe.get_meta(doctype)
+		if segment == PARENT and meta.istable and doctype == self.doctype:
+			return self.parent_doctype
+		df = meta.get_field(segment)
+		if df and df.fieldtype == "Link" and df.options:
+			return df.options
+		return None
+
+	def walk(self, path: str) -> tuple[list[tuple[str, str, str]], str, str]:
+		"""The hops of a path as (from doctype, link field, to doctype), and the DocType and field at
+		its end. Raises when a hop is not a Link or the field does not exist."""
+		check_path(path)
+		*links, fieldname = path.split(".")
+		hops = []
+		doctype = self.doctype
+		for segment in links:
+			to = self.target(doctype, segment)
+			if not to:
+				refuse(_("{0} has no Link field {1} (in {2})").format(_(doctype), frappe.bold(segment), path))
+			hops.append((doctype, segment, to))
+			doctype = to
+		meta = frappe.get_meta(doctype)
+		if fieldname not in meta.get_valid_columns() and not (
+			fieldname == PARENT and meta.istable and doctype == self.doctype
+		):
+			refuse(_("{0} has no field {1} (in {2})").format(_(doctype), frappe.bold(fieldname), path))
+		return hops, doctype, fieldname
+
+	def has(self, path: str) -> bool:
+		try:
+			self.walk(path)
+			return True
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+			return False
+
+	def can_read(self, path: str) -> bool:
+		"""Whether the path exists and `check(path)` passes, without the message a refusal leaves."""
+		if not self.has(path):
+			return False
+		try:
+			self.check(path)
+		except frappe.PermissionError:
+			frappe.clear_last_message()
+			return False
+		return True
+
+	def link_target(self, path: str) -> str | None:
+		"""The DocType the field at the end of a path links to, when it is a Link."""
+		_hops, doctype, fieldname = self.walk(path)
+		return self.target(doctype, fieldname)
+
+	def column(self, path: str) -> dict:
+		"""A group column for a path: the field's own label, and `path_label` with every hop."""
+		hops, doctype, fieldname = self.walk(path)
+		labels = [_(frappe.get_meta(d).get_label(s)) if s != PARENT else _(t) for d, s, t in hops]
+		if fieldname == PARENT:
+			df, label = None, _(self.parent_doctype)
+		else:
+			meta = frappe.get_meta(doctype)
+			df = meta.get_field(fieldname)
+			label = _(df.label if df else meta.get_label(fieldname))
+		standard = column_of(frappe.get_meta(doctype), fieldname) if not df and fieldname != PARENT else {}
+		fieldtype = (
+			df.fieldtype if df else standard.get("fieldtype", "Link" if fieldname == PARENT else "Data")
+		)
+		options = df.options if df else standard.get("options")
+		if fieldname == PARENT:
+			options = self.parent_doctype
+		if fieldname == "name":
+			fieldtype, options = "Link", doctype
+		return {
+			"name": path,
+			"label": label,
+			"path_label": ": ".join([*labels, label]),
+			"kind": "group",
+			"fieldtype": fieldtype,
+			"options": options if fieldtype in ("Link", "Select", "Dynamic Link") else None,
+		}
+
+	# permission
+	#
+	# A field whose value the caller gets back, or computes from, needs the check `frappe.get_list`
+	# makes for a field it returns. That is the default. A filter, a sort or a join key needs only
+	# the check `get_list` makes for a filter, which lets a user with select alone use every
+	# permlevel-0 field: a caller asks for it by name with `for_filtering=True`.
+
+	def check_field(self, doctype: str, fieldname: str, *, for_filtering: bool = False):
+		parent = self.parent_doctype if doctype == self.doctype else None
+		if for_filtering:
+			self.engine.check_filter_field_permission(doctype, fieldname, parent)
+		else:
+			self.engine.check_select_field_permission(doctype, fieldname, parent)
+
+	def check(self, path: str, *, for_filtering: bool = False):
+		"""The user may select every DocType on the path, and may read (or, `for_filtering`, filter
+		by) each Link field on it and the field it ends on, as `get_list` checks `link.field`."""
+		key = (path, for_filtering)
+		if key in self.checked:
+			return
+		hops, doctype, fieldname = self.walk(path)
+		for from_doctype, segment, to in hops:
+			if segment != PARENT:
+				self.check_field(from_doctype, segment, for_filtering=for_filtering)
+			if not frappe.has_permission(to, "select"):
+				refuse(
+					_("Insufficient Permission for {0}").format(frappe.bold(_(to))), frappe.PermissionError
+				)
+		if fieldname != PARENT:
+			self.check_field(doctype, fieldname, for_filtering=for_filtering)
+		self.checked.add(key)
+
+	# joins
+
+	def table_of(self, segments: list[str]):
+		"""The table a path prefix lands on, joined once per prefix."""
+		if not segments:
+			return self.table, self.doctype
+		key = ".".join(segments)
+		if key in self.hops:
+			return self.hops[key]
+		prev, prev_doctype = self.table_of(segments[:-1])
+		to = self.target(prev_doctype, segments[-1])
+		alias = frappe.qb.DocType(to).as_(f"_l{len(self.hops) + 1}")
+		self.joins.append((alias, self.engine.get_link_join_condition(alias, to, prev[segments[-1]])))
+		self.hops[key] = (alias, to)
+		return self.hops[key]
+
+	def term(self, path: str, *, for_filtering: bool = False):
+		"""The pypika field of a path, after the permission checks; its joins are kept for `apply`."""
+		self.check(path, for_filtering=for_filtering)
+		*links, fieldname = path.split(".")
+		table, _doctype = self.table_of(links)
+		return table[fieldname]
+
+	def apply(self, query):
+		for table, on in self.joins:
+			query = query.left_join(table).on(on)
+		return query
+
+	def criterion(self, path: str, path_term, op, value) -> Criterion:
+		"""A filter on a linked field, with the engine's reading of an empty value: a record with
+		no linked record (or one the user may not read) is not equal to anything."""
+		op_l = str(op or "=").lower()
+		if op_l == "is":
+			if value == "set":
+				return path_term.isnotnull() & (fn.Coalesce(path_term, "") != "")
+			return path_term.isnull() | (fn.Coalesce(path_term, "") == "")
+		criterion = filter_criterion(path_term, op, value, self.column(path)["fieldtype"])
+		if op_l in ("!=", "not in", "not like"):
+			return path_term.isnull() | criterion
+		return criterion
+
+	# the spec's own values of a row: a related value, a group in ranges
+
+	def field_term(self, name: str, derived: dict, *, for_filtering: bool = False):
+		"""The term of a field, a path, or one of the spec's derived values, after its checks."""
+		if name in derived:
+			return self.derived(derived[name], derived, for_filtering=for_filtering)
+		if "." in name:
+			return self.term(name, for_filtering=for_filtering)
+		self.check(name, for_filtering=for_filtering)
+		return self.table[name]
+
+	def derived(self, d, derived: dict, *, for_filtering: bool = False):
+		"""The term of a related value or a group in ranges. The field a range reads is checked as
+		one whose value is returned, unless the term only filters (`for_filtering`)."""
+		if isinstance(d, Related):
+			return self.related(d)
+		if isinstance(d, RangeGroup):
+			if d.field in derived and isinstance(derived[d.field], RangeGroup):
+				refuse(_("A group in ranges cannot read another group in ranges: {0}").format(d.field))
+			return range_case(self.field_term(d.field, derived, for_filtering=for_filtering), d.ranges)
+		refuse(_("Not a derived value: {0}").format(d))
+
+	def related(self, r: Related):
+		"""A summary of related records as a term: a grouped query on the related DocType, built by
+		the engine as the user, left-joined on the record the row's Link points at. It is a value of
+		each row, so the Link it goes through is checked as a field that is read."""
+		if r.key in self.summaries:
+			return self.summaries[r.key]
+		check_related(r)
+		if r.via:
+			anchor = self.term(r.via)
+			anchor_doctype = self.link_target(r.via)
+			if not anchor_doctype:
+				refuse(_("{0} is not a Link: a summary goes through a Link").format(r.via))
+		else:
+			anchor = self.table.name
+			anchor_doctype = self.doctype
+		name = f"_r{len(self.summaries) + 1}"
+		alias = related_query(r, anchor_doctype).as_(name)
+		self.joins.append((alias, Field("_k", table=alias) == anchor))
+		value = Field("_v", table=alias)
+		if r.aggregate in ZERO_WHEN_EMPTY:
+			value = fn.Coalesce(value, 0)
+		self.summaries[r.key] = value
+		return value
+
+
+# related records
+
+
+def check_related(r: Related):
+	"""What the spec could not check without the database: the related DocType exists."""
+	if not frappe.db.exists("DocType", r.doctype, cache=True):
+		refuse(_("Related records need a DocType: {0} not found").format(r.doctype))
+	if r.via:
+		check_path(r.via)
+
+
+def related_link(r, anchor_doctype: str) -> tuple[list, str | None]:
+	"""The conditions that tie the related DocType to `anchor_doctype` besides its Link field, and
+	the parent a child DocType is read through. Refuses a field that does not point there."""
+	meta = frappe.get_meta(r.doctype)
+	extra, parent = [], None
+	if r.link_field == PARENT:
+		if not meta.istable:
+			refuse(_("{0} is not a child table: it has no parent").format(r.doctype))
+		if anchor_doctype not in parents_of(r.doctype):
+			refuse(_("{0} is not a table of {1}").format(r.doctype, anchor_doctype))
+		return [["parenttype", "=", anchor_doctype]], anchor_doctype
+	df = meta.get_field(r.link_field)
+	if not df:
+		refuse(_("{0} has no field {1}").format(r.doctype, r.link_field))
+	if df.fieldtype == "Link":
+		if df.options != anchor_doctype:
+			refuse(
+				_("{0}.{1} links to {2}, not to {3}").format(
+					r.doctype, r.link_field, df.options, anchor_doctype
+				)
+			)
+	elif df.fieldtype == "Dynamic Link":
+		if not df.options or not meta.get_field(df.options):
+			refuse(_("{0}.{1} has no type field").format(r.doctype, r.link_field))
+		extra.append([df.options, "=", anchor_doctype])
+	else:
+		refuse(_("{0}.{1} is not a Link field").format(r.doctype, r.link_field))
+	if meta.istable:
+		parent = parent_of(r.doctype, r.parent_doctype)
+		extra.append(["parenttype", "=", parent])
+	return extra, parent
+
+
+def related_query(r, anchor_doctype: str, key_in: list | None = None):
+	"""`SELECT key AS _k, <aggregate> AS _v FROM related WHERE <the user's
+	permissions> AND <filters> GROUP BY key`, built by the engine as the session user. The key is
+	the Link field that points at `anchor_doctype`."""
+	extra, parent = related_link(r, anchor_doctype)
+	filters = [list(f) for f in r.filters]
+	for f in filters:
+		if "." in f[0]:
+			refuse(_("A filter of related records names one of their own fields: {0}").format(f[0]))
+	if key_in is not None:
+		# only the keys a result holds (a summary on a result, read in chunks)
+		filters.append([r.link_field, "in", key_in])
+	if not frappe.has_permission(r.doctype, "select", parent_doctype=parent):
+		refuse(_("Insufficient Permission for {0}").format(frappe.bold(_(r.doctype))), frappe.PermissionError)
+	engine = Engine.for_doctype(r.doctype, parent_doctype=parent)
+	# the key and the field are checked as read: the engine would leave out a key the user may not
+	# read and still group by it
+	if r.link_field != PARENT:
+		engine.check_select_field_permission(r.doctype, r.link_field, parent)
+	if r.field:
+		engine.check_select_field_permission(r.doctype, r.field, parent)
+	return frappe.qb.get_query(
+		r.doctype,
+		fields=[f"{r.link_field} as _k", {AGGREGATES[r.aggregate]: r.field or "*", "as": "_v"}],
+		filters=filters + extra,
+		group_by=r.link_field,
+		ignore_permissions=False,
+		parent_doctype=parent,
+	)
+
+
+def related_fieldtype(r: Related) -> str:
+	if r.aggregate in ("count", "count_distinct"):
+		return "Int"
+	df = frappe.get_meta(r.doctype).get_field(r.field)
+	fieldtype = df.fieldtype if df else {"creation": "Datetime", "modified": "Datetime"}.get(r.field, "Float")
+	if r.aggregate == "avg":
+		return "Currency" if fieldtype == "Currency" else "Float"
+	if fieldtype in ("Date", "Datetime", "Currency", "Int", "Float"):
+		return fieldtype
+	if fieldtype in ("Percent", "Duration"):
+		return "Float"
+	return "Data"
+
+
+# what a DocType can reach (describe_source)
+
+
+def related_doctypes(doctype: str) -> list[dict]:
+	"""DocTypes whose records relate to a record of `doctype`, that the user may select: its child
+	tables, then what the form's Connections tab lists, then the other DocTypes with a Link to it,
+	then those with a Dynamic Link. One entry per (doctype, link_field)."""
+	meta = frappe.get_meta(doctype)
+	children = [df for df in meta.fields if df.fieldtype in table_fields and df.options]
+	links = {}  # (doctype, fieldname) -> label
+	for row in frappe.get_all(
+		"DocField",
+		filters={"fieldtype": "Link", "options": doctype},
+		fields=["parent", "fieldname", "label"],
+	) + frappe.get_all(
+		"Custom Field",
+		filters={"fieldtype": "Link", "options": doctype},
+		fields=["dt as parent", "fieldname", "label"],
+	):
+		links[(row.parent, row.fieldname)] = _(row.label or row.fieldname)
+	connections = meta.get_dashboard_data() or {}
+	default_field = connections.get("fieldname")
+	non_standard = connections.get("non_standard_fieldnames") or {}
+	listed = [
+		related for group in connections.get("transactions") or [] for related in group.get("items") or []
+	]
+	dynamic = frappe.get_all(
+		"DocField", filters={"fieldtype": "Dynamic Link"}, fields=["parent", "fieldname", "label"]
+	)
+	names = (
+		{df.options for df in children} | {r for r, _f in links} | set(listed) | {r.parent for r in dynamic}
+	)
+	kinds = {
+		d.name: d
+		for d in frappe.get_all(
+			"DocType",
+			filters={"name": ["in", list(names)]},
+			fields=["name", "istable", "issingle", "is_virtual"],
+		)
+	}
+	table_parents = None
+	out, seen = [], set()
+
+	def add(related, label, link_field, link_label, kind):
+		nonlocal table_parents
+		key = (related, link_field)
+		if key in seen or related not in kinds:
+			return
+		if kinds[related].issingle or kinds[related].is_virtual:
+			return
+		parent = doctype if kind == "child" else None
+		if kind != "child" and kinds[related].istable:
+			if table_parents is None:
+				table_parents = parents_of_tables()
+			parents = table_parents.get(related)
+			if not parents:
+				return
+			parent = parents[0]
+		if not frappe.has_permission(related, "select", parent_doctype=parent):
+			return
+		seen.add(key)
+		entry = {
+			"doctype": related,
+			"label": label,
+			"link_field": link_field,
+			"link_label": link_label,
+			"kind": kind,
+		}
+		if parent and kind != "child":
+			entry["parent_doctype"] = parent
+		out.append(entry)
+
+	for df in children:
+		add(df.options, _(df.label or df.options), PARENT, _(doctype), "child")
+	for related in listed:
+		field = non_standard.get(related) or default_field
+		if (related, field) in links:
+			add(related, _(related), field, links[(related, field)], "link")
+		elif field and related in kinds:
+			df = frappe.get_meta(related).get_field(field)
+			if df and df.fieldtype == "Dynamic Link":
+				add(related, _(related), field, _(df.label or field), "dynamic")
+	rest = [(related, field, label, "link") for (related, field), label in links.items()]
+	rest += [(r.parent, r.fieldname, _(r.label or r.fieldname), "dynamic") for r in dynamic]
+	for related, field, label, kind in sorted(rest):
+		add(related, _(related), field, label, kind)
+	return out
+
+
+def parents_of_tables() -> dict[str, list[str]]:
+	"""Each child DocType's parents by name, as `parents_of` gives them, read for all at once."""
+	table = {"fieldtype": ["in", table_fields]}
+	parents = {}
+	for row in frappe.get_all("DocField", filters=table, fields=["options", "parent"]) + frappe.get_all(
+		"Custom Field", filters=table, fields=["options", "dt as parent"]
+	):
+		parents.setdefault(row.options, set()).add(row.parent)
+	return {child: sorted(names) for child, names in parents.items()}
+
+
+def select_terms(doctype: str, fields: list, **kwargs):
+	"""`frappe.qb.get_query` with pypika terms selected after the engine built the query: the
+	engine keeps only fields of its own DocType in a select, and a linked field's term (checked by
+	`Links`) is a field of another table."""
+	own = [f for f in fields if not isinstance(f, Term)]
+	terms = [f for f in fields if isinstance(f, Term)]
+	q = frappe.qb.get_query(doctype, fields=own or None, **kwargs)
+	if terms:
+		if not own:
+			# the engine selects `name` when it is given no field
+			q = q.__copy__()
+			q._selects = []
+		q = q.select(*terms)
+	return q

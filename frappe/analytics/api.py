@@ -1,0 +1,1152 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""The whitelisted API of Insights: the only module of `frappe.analytics` a request reaches.
+
+Each method checks that Insights is on first. Reads are `@frappe.read_only()`. A query's spec, a
+rows query and a source are the JSON of `frappe.analytics.spec`, parsed there. Charts, Metrics and
+Dashboards are written through the standard document API (`frappe.client`), whose `validate`
+checks them; `Dashboard.add_chart` adds a chart to a dashboard.
+"""
+
+import itertools
+
+import frappe
+from frappe import _
+from frappe.analytics import check_enabled, engine, links
+from frappe.analytics import rows as point_rows
+from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count
+from frappe.analytics.links import Links
+from frappe.analytics.rows import readable_formula
+from frappe.analytics.spec import (
+	FORMULA_REF,
+	AggregateMetric,
+	Filter,
+	FormulaMetric,
+	Rows,
+	SavedMetric,
+	Spec,
+	dump,
+	key_of,
+	loads,
+	parse,
+	parse_filters,
+	parse_range,
+	parse_rows,
+	parse_source,
+	parse_steps,
+	refuse,
+	steps_read,
+)
+from frappe.analytics.terms import (
+	DATE_TYPES,
+	MAX_FORMULA_DEPTH,
+	NUMERIC_TYPES,
+	as_json_value,
+	column_of,
+	like_text,
+)
+from frappe.analytics.usage import metric_users
+from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+from frappe.model import no_value_fields, table_fields
+from frappe.permissions import get_doctypes_with_read
+
+GROUPABLE_TYPES = {
+	"Link",
+	"Select",
+	"Data",
+	"Check",
+	"Date",
+	"Int",
+	"Dynamic Link",
+	"Autocomplete",
+	"Rating",
+	"Phone",
+}
+STANDARD_FIELDS = [
+	{"fieldname": "name", "label": "ID", "fieldtype": "Link"},
+	{"fieldname": "owner", "label": "Created By", "fieldtype": "Link", "options": "User"},
+	{"fieldname": "creation", "label": "Created On", "fieldtype": "Datetime"},
+	{"fieldname": "modified", "label": "Last Updated On", "fieldtype": "Datetime"},
+	# a status stored as a number: grouped and filtered, never added up
+	{"fieldname": "docstatus", "label": "Document Status", "fieldtype": "Int", "can_aggregate": False},
+]
+# a dashboard's date filter set to every date: a chart's own time range is not read either
+ANY_TIME = "any"
+# a page of a source's rows holds at most this many
+MAX_PAGE = 500
+# a search answers at most this many metrics
+SEARCH_LIMIT = 100
+
+
+def run_options(filters=None, time_range=None, compare_to_date=False) -> RunOptions:
+	"""What a request adds to a spec: a dashboard's filter values (`{fieldname: value}` or a list
+	of `[field, operator, value]`), its time range (a range of the spec, or `"any"`), and the
+	Number card's comparison."""
+	filters = loads(filters)
+	if isinstance(filters, dict):
+		filters = [[k, "=", v] for k, v in filters.items() if v not in (None, "")]
+	time_range = loads(time_range) if isinstance(time_range, str) and time_range != ANY_TIME else time_range
+	return RunOptions(
+		filters=parse_filters(filters or [], "filters"),
+		time_range=parse_range(time_range, "time_range") if isinstance(time_range, dict) else None,
+		any_time=time_range == ANY_TIME,
+		compare_to_date=bool(frappe.utils.cint(compare_to_date)),
+	)
+
+
+# queries
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def query(
+	spec: str | dict,
+	filters: str | dict | list | None = None,
+	time_range: str | dict | None = None,
+	compare_to_date: bool | int = False,
+) -> dict:
+	"""A spec's result, as the session user."""
+	check_enabled()
+	return engine.run(parse(spec), run_options(filters, time_range, compare_to_date))
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_point_rows(
+	spec: str | dict,
+	metric: str | None = None,
+	point: str | dict | None = None,
+	start: int = 0,
+	limit: int = 50,
+	filters: str | dict | list | None = None,
+	time_range: str | dict | None = None,
+) -> dict:
+	"""The rows behind a point of a chart (see `frappe.analytics.rows`). `metric` is a key."""
+	check_enabled()
+	return point_rows.rows(
+		parse(spec),
+		loads(point),
+		metric,
+		start=start,
+		limit=limit,
+		options=run_options(filters, time_range),
+	)
+
+
+# charts
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_chart(name: str) -> dict:
+	"""A saved Chart as Explore opens it, without its result."""
+	check_enabled()
+	doc = frappe.read_doc("Chart", name)
+	return {**chart_of(doc), "can_write": frappe.has_permission("Chart", "write", doc)}
+
+
+def chart_of(doc) -> dict:
+	return {
+		"name": doc.name,
+		"title": doc.chart_name,
+		"chart_type": doc.chart_type,
+		"description": doc.description,
+		"options": loads(doc.options) or {},
+		"spec": loads(doc.spec) or {},
+	}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_chart_data(
+	chart: str,
+	filters: str | dict | list | None = None,
+	time_range: str | dict | None = None,
+	dashboard: str | None = None,
+) -> dict:
+	"""A saved Chart and its result. A dashboard's time range, when it has one, replaces the chart's
+	own, and `any` reads every date. With `dashboard`, a filter that does not apply to this chart is
+	left out. A Number chart compares its last period with the same days of the one before. A
+	user who cannot read a source gets the lock, which the dashboard shows in place of the chart."""
+	check_enabled()
+	filters = loads(filters)
+	if dashboard:
+		filters = filters_for_chart(dashboard, chart, filters)
+	doc = frappe.read_doc("Chart", chart)
+	spec = parse(doc.spec)
+	options = run_options(filters, time_range, compare_to_date=doc.chart_type == "Number")
+	out = {
+		"chart": chart_of(doc),
+		# what the rows behind a point are asked with
+		"run": {"filters": [list(f) for f in options.filters], "time_range": time_range or None},
+	}
+	# a locked chart is an answer, not a failed request: the card shows the lock and no error
+	if denied := chart_access(spec):
+		return {**out, "locked": _locked_message(denied)}
+	try:
+		result = engine.run(spec, options)
+	except frappe.PermissionError:
+		denied = _denied_sources(spec)
+		if not denied:
+			raise
+		frappe.clear_messages()
+		return {**out, "locked": _locked_message(denied)}
+	return {**out, "result": result}
+
+
+def chart_access(spec: Spec) -> list[str]:
+	"""What the user lacks to compute a chart's spec: the DocTypes behind its metrics (through
+	formulas and earlier steps) they may not read. Empty when they can compute it. The one rule
+	home's counts, the dashboard page and each chart's data follow."""
+	try:
+		return _denied_sources(spec)
+	except (frappe.DoesNotExistError, frappe.ValidationError):
+		frappe.clear_last_message()
+		return []
+
+
+def _denied_sources(spec: Spec, within: tuple = ()) -> list[str]:
+	"""The DocTypes behind the spec's metrics, through formulas and earlier steps, that the user
+	cannot read. `within` holds the steps being visited."""
+	denied = []
+
+	def visit(m, depth=0):
+		if depth > MAX_FORMULA_DEPTH:
+			return
+		if isinstance(m, SavedMetric):
+			try:
+				m = engine.load_metric(m.metric)
+			except frappe.PermissionError:
+				frappe.clear_last_message()
+				denied.append(m.metric)
+				return
+		if isinstance(m, FormulaMetric):
+			for p in m.parts:
+				visit(p, depth + 1)
+		elif m.step:
+			if m.step not in within and m.step in spec.steps:
+				inner = Spec(**{**_fields(spec.steps[m.step]), "steps": spec.steps})
+				denied.extend(_denied_sources(inner, (*within, m.step)))
+		elif m.doctype and not engine.can_select(m.doctype, m.parent_doctype):
+			denied.append(m.doctype)
+
+	for m in spec.metrics:
+		visit(m)
+	return list(dict.fromkeys(d for d in denied if d))
+
+
+def _fields(spec: Spec) -> dict:
+	return {f: getattr(spec, f) for f in spec.__dataclass_fields__}
+
+
+def _locked_message(denied: list[str], dashboard=False) -> str:
+	names = ", ".join(_(d) for d in denied)
+	if dashboard:
+		return _("You need access to {0} to see this dashboard. Ask your System Manager.").format(names)
+	return _("You do not have access to {0}").format(names)
+
+
+# dashboards
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_dashboard(name: str) -> dict:
+	check_enabled()
+	doc = frappe.read_doc("Dashboard", name)
+	items = []
+	denied_everywhere = []
+	charts = locked = 0
+	for item in doc.get("items") or []:
+		row = {
+			"name": item.name,
+			"item_type": item.item_type,
+			"width": item.width,
+			"text": item.text,
+			"chart": item.chart,
+			"idx": item.idx,
+		}
+		if item.item_type == "Chart" and item.chart:
+			charts += 1
+			if frappe.has_permission("Chart", "read", item.chart):
+				chart = frappe.get_cached_doc("Chart", item.chart)
+				row["chart_doc"] = chart_of(chart)
+				spec = _parsed(chart.spec)
+				# a chart this version cannot read is locked, the others still show
+				denied = chart_access(spec) if spec else [_("the chart {0}").format(chart.chart_name)]
+			else:
+				denied = [_("the chart {0}").format(item.chart)]
+			if denied:
+				# the same rule as home's counts: computed here, not learnt from a failed request
+				locked += 1
+				row["locked"] = _locked_message(denied)
+				denied_everywhere += denied
+		items.append(row)
+	out = {
+		"name": doc.name,
+		"dashboard_name": doc.dashboard_name,
+		"filters": _filters_for_user(loads(doc.get("filters_json")) or []),
+		"items": items,
+		"can_write": frappe.has_permission("Dashboard", "write", doc),
+		"can_delete": frappe.has_permission("Dashboard", "delete", doc),
+		"charts": charts,
+		"usable": charts - locked,
+	}
+	if charts and locked == charts:
+		out["locked"] = _locked_message(list(dict.fromkeys(denied_everywhere)), dashboard=True)
+	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_dashboards() -> dict:
+	"""The dashboards the user may add a chart to, and whether they may make one."""
+	check_enabled()
+	names = [
+		d.name
+		for d in frappe.get_list("Dashboard", fields=["name"], order_by="modified desc", limit=100)
+		if frappe.has_permission("Dashboard", "write", d.name)
+	]
+	return {"dashboards": names, "can_create": frappe.has_permission("Dashboard", "create")}
+
+
+# what a dashboard filter keeps; anything else is the editor's own state. `applies_to` names the
+# dashboard's charts the filter reaches; without it, it reaches every chart whose source has the field.
+FILTER_KEYS = ("label", "fieldname", "fieldtype", "options", "default", "note", "applies_to")
+
+
+def clean_filters(filters: list) -> list[dict]:
+	return [
+		{k: f[k] for k in FILTER_KEYS if f.get(k) not in (None, "")}
+		for f in filters or []
+		if isinstance(f, dict) and f.get("fieldname")
+	]
+
+
+def filters_for_chart(dashboard: str, chart: str, filters: dict | list | None) -> dict | list | None:
+	"""The dashboard filter values a chart of the dashboard takes: a filter whose `applies_to`
+	does not name the chart is left out. `filters` is `{fieldname: value}` or a filter list."""
+	doc = frappe.read_doc("Dashboard", dashboard)
+	left_out = {
+		f["fieldname"]
+		for f in clean_filters(loads(doc.get("filters_json")) or [])
+		if isinstance(f.get("applies_to"), list) and chart not in f["applies_to"]
+	}
+	if not left_out or not filters:
+		return filters
+	if isinstance(filters, dict):
+		return {k: v for k, v in filters.items() if k not in left_out}
+	return [f for f in filters if isinstance(f, list | tuple) and f and f[0] not in left_out]
+
+
+def _filters_for_user(filters: list) -> list[dict]:
+	"""The dashboard's filters with each Link default the user may use, and a filter's note (such
+	as a note on what the filter changes) only for users who can pick more than one value of it."""
+	permissions = get_user_permissions(frappe.session.user)
+	out = []
+	for f in _defaults_for_user(clean_filters(filters)):
+		if f.get("note") and f.get("fieldtype") == "Link" and f.get("options"):
+			allowed = [e for e in permissions.get(f["options"]) or [] if not e.get("applicable_for")]
+			if len(allowed) == 1:
+				f.pop("note")
+		out.append(f)
+	return out
+
+
+def _defaults_for_user(filters: list[dict]) -> list[dict]:
+	"""A Link filter's default that the user's User Permissions forbid becomes the value they are
+	allowed (their default one, or the only one), else no value. Without this a user restricted to
+	Harbor Supply opens a dashboard set to Kaveri Traders and reads zeros."""
+	permissions = get_user_permissions(frappe.session.user)
+	if not permissions:
+		return filters
+	out = []
+	for f in filters:
+		f = dict(f)
+		doctype = f.get("options") if f.get("fieldtype") == "Link" else None
+		entries = [e for e in permissions.get(doctype) or [] if not e.get("applicable_for")]
+		allowed = [e.get("doc") for e in entries]
+		if f.get("default") and allowed and f["default"] not in allowed:
+			preferred = [e.get("doc") for e in entries if e.get("is_default")]
+			f["default"] = preferred[0] if preferred else allowed[0] if len(allowed) == 1 else ""
+		out.append(f)
+	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_dashboard_filter_fields(charts: str | list) -> list[dict]:
+	"""Fields a dashboard filter can use: the Link, Select and Date fields of the DocTypes the given
+	charts' metrics read, by label, each with how many of the charts take it. The ones every chart
+	takes come first."""
+	check_enabled()
+	fields = {}
+	described = {}
+	for chart in loads(charts) or []:
+		if not frappe.has_permission("Chart", "read", chart):
+			continue
+		spec = _parsed(frappe.db.get_value("Chart", chart, "spec"))
+		if not spec:
+			continue
+		seen = set()
+		for doctype in spec_doctypes(spec):
+			if doctype not in described:
+				try:
+					described[doctype] = describe(parse_source({"doctype": doctype}), {})["fields"]
+				except (frappe.PermissionError, frappe.DoesNotExistError, frappe.ValidationError):
+					frappe.clear_last_message()
+					described[doctype] = []
+			for f in described[doctype]:
+				if f.get("via") or f["fieldname"] in ("name", "owner"):
+					continue
+				if f["fieldtype"] not in ("Link", "Select", "Date") or f["fieldname"] in seen:
+					continue
+				seen.add(f["fieldname"])
+				entry = fields.setdefault(
+					f["fieldname"],
+					{
+						"fieldname": f["fieldname"],
+						"label": f["label"],
+						"fieldtype": f["fieldtype"],
+						"options": f.get("options"),
+						"charts": 0,
+					},
+				)
+				entry["charts"] += 1
+	# a Select without options has nothing to pick from
+	usable = [f for f in fields.values() if f["fieldtype"] != "Select" or f.get("options")]
+	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
+
+
+def spec_doctypes(spec: Spec) -> set[str]:
+	"""The DocTypes a spec's metrics read, through saved metrics, formulas and steps."""
+	out = set()
+	for s in (spec, *spec.steps.values()):
+		for m in s.metrics:
+			for part in (m, *getattr(m, "parts", ())):
+				if isinstance(part, SavedMetric):
+					out |= engine.metric_doctypes(part.metric)
+				elif isinstance(part, AggregateMetric) and part.doctype:
+					out.add(part.doctype)
+	return out
+
+
+# sources
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_sources() -> dict:
+	"""What Explore can open: the DocTypes the user may read, the ones they visit most first."""
+	check_enabled()
+	readable = set(get_doctypes_with_read())
+	rows = frappe.get_all(
+		"DocType",
+		filters={"name": ["in", list(readable)], "istable": 0, "issingle": 0},
+		fields=["name", "module"],
+	)
+	used = visits(frappe.session.user)
+	doctypes = [
+		{"name": r.name, "label": _(r.name), "module": r.module, "visits": used.get(r.name, 0)} for r in rows
+	]
+	doctypes.sort(key=lambda d: (-d["visits"], d["label"]))
+	return {"doctypes": doctypes}
+
+
+def visits(user: str) -> dict:
+	"""How often the user opened each DocType's list or forms, from Desk's route history."""
+	counts = {}
+	for route in frappe.get_all(
+		"Route History", filters={"user": user}, pluck="route", order_by="creation desc", limit=2000
+	):
+		parts = (route or "").split("/")
+		if len(parts) > 1 and parts[0] in ("List", "Form", "Report"):
+			counts[parts[1]] = counts.get(parts[1], 0) + 1
+	return counts
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def describe_source(source: str | dict, steps: str | dict | None = None) -> dict:
+	"""The fields of a DocType, or the columns of an earlier step, the user can use: as a group,
+	an aggregate's argument and a date field. A DocType's Link fields add their target's fields, one
+	level, as `link_field.target_field`. `related` lists the DocTypes whose records point at this
+	one. A child DocType is read through `parent_doctype` (default: its first parent by name) and
+	links to it as `parent`."""
+	check_enabled()
+	return describe(parse_source(loads(source)), parse_steps(steps) if steps else {})
+
+
+def describe(source, steps: dict) -> dict:
+	if source.step:
+		if source.step not in steps:
+			refuse(_("{0} is not a step of this query").format(source.step))
+		columns = engine.load_step(source.step, steps).columns.values()
+		fields = [
+			_describe(
+				{
+					"fieldname": c.column_name,
+					"label": c.label or c.column_name,
+					"fieldtype": c.fieldtype,
+					"options": c.options,
+				}
+			)
+			for c in columns
+		]
+		return {"source": {"step": source.step}, "fields": fields}
+
+	doctype = source.doctype
+	if not frappe.db.exists("DocType", doctype):
+		frappe.throw(_("DocType {0} not found").format(doctype), frappe.DoesNotExistError)
+	parent = links.parent_of(doctype, source.parent_doctype) if frappe.get_meta(doctype).istable else None
+	if not frappe.has_permission(doctype, "select", parent_doctype=parent):
+		frappe.throw(_("Insufficient Permission for {0}").format(doctype), frappe.PermissionError)
+
+	fields = [_describe(f) for f in _permitted_fields(doctype, parent_doctype=parent)]
+	if parent:
+		# a child row's document, followed as a Link: `parent.customer`, `parent.customer.territory`
+		fields.insert(
+			0, _describe({"fieldname": "parent", "label": _(parent), "fieldtype": "Link", "options": parent})
+		)
+	for f in list(fields):
+		if (
+			f["fieldtype"] != "Link"
+			or not f.get("options")
+			or f["fieldname"] in ("name", "owner", "modified_by")
+		):
+			continue
+		target = f["options"]
+		if not frappe.has_permission(target, "select"):
+			continue
+		for t in _permitted_fields(target, standard=False):
+			d = _describe(t)
+			if not d["can_group"]:
+				continue
+			d["fieldname"] = f"{f['fieldname']}.{t['fieldname']}"
+			d["label"] = f"{f['label']}: {t['label']}"
+			d["via"] = f["fieldname"]
+			fields.append(d)
+	out = {
+		"source": {"doctype": doctype},
+		"fields": fields,
+		"related": [] if parent else links.related_doctypes(doctype),
+	}
+	if parent:
+		out["source"]["parent_doctype"] = parent
+		out["parent_doctypes"] = links.parents_of(doctype)
+	return out
+
+
+# a tree's bookkeeping, nothing a reader groups or counts by
+TREE_FIELDS = {"lft", "rgt", "old_parent"}
+
+
+def _permitted_fields(doctype, standard=True, parent_doctype=None):
+	meta = frappe.get_meta(doctype)
+	permitted = set(meta.get_permitted_fieldnames(parenttype=parent_doctype, permission_type="read") or [])
+	if not permitted and not parent_doctype:
+		permitted = set(meta.get_permitted_fieldnames(permission_type="select") or [])
+	out = []
+	if standard:
+		out.extend(dict(f) for f in STANDARD_FIELDS)
+	for df in meta.fields:
+		if df.fieldtype in no_value_fields or df.fieldtype in table_fields:
+			continue
+		if df.fieldname not in permitted or df.fieldname in TREE_FIELDS:
+			continue
+		out.append(
+			{
+				"fieldname": df.fieldname,
+				"label": _(df.label or df.fieldname),
+				"fieldtype": df.fieldtype,
+				"options": df.options,
+			}
+		)
+	return out
+
+
+def _describe(f: dict) -> dict:
+	fieldtype = f.get("fieldtype")
+	return {
+		"fieldname": f["fieldname"],
+		"label": f.get("label") or f["fieldname"],
+		"fieldtype": fieldtype,
+		"options": f.get("options") if fieldtype in ("Link", "Select", "Dynamic Link") else None,
+		"can_group": fieldtype in GROUPABLE_TYPES,
+		"can_aggregate": fieldtype in NUMERIC_TYPES and f.get("can_aggregate", True),
+		"is_date": fieldtype in DATE_TYPES,
+	}
+
+
+# rows of a source
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_rows(rows: str | dict, start: int = 0, limit: int = 20) -> dict:
+	"""The rows of a source as the session user, as Report View shows them: the picked columns
+	(fields, a linked record's field by its path at any depth, related values), the filters, a
+	sort, a page, and a count of the matching rows."""
+	check_enabled()
+	query = parse_rows(rows)
+	start = max(0, int(start or 0))
+	limit = max(1, min(int(limit or 20), MAX_PAGE))
+	if query.source.step:
+		return step_rows(query, start, limit)
+	return doctype_rows(query, start, limit)
+
+
+def doctype_rows(query: Rows, start: int, limit: int) -> dict:
+	from pypika import Order
+
+	doctype = query.source.doctype
+	if not frappe.db.exists("DocType", doctype):
+		frappe.throw(_("DocType {0} not found").format(doctype), frappe.DoesNotExistError)
+	meta = frappe.get_meta(doctype)
+	links_ = Links(doctype, query.source.parent_doctype)
+	parent_doctype = links_.parent_doctype
+	derived = query.related_by_key()
+	terms = engine.doctype_terms(derived, links_)
+	columns = list(query.columns) or ["name"]
+
+	fields, out_columns = [], []
+	for i, c in enumerate(columns):
+		alias = f"_c{i}"
+		if c in derived:
+			fields.append(terms(c).as_(alias))
+			out_columns.append(
+				{
+					"name": c,
+					"label": derived[c].label or c,
+					"fieldtype": links.related_fieldtype(derived[c]),
+					"options": None,
+					"related": True,
+				}
+			)
+		elif "." in c:
+			# a field the user may not read through the path is refused, not left out
+			fields.append(terms(c).as_(alias))
+			column = links_.column(c)
+			out_columns.append(
+				{
+					"name": c,
+					"label": column["path_label"],
+					"fieldtype": column["fieldtype"],
+					"options": column["options"],
+				}
+			)
+		else:
+			if not links_.has(c):
+				frappe.throw(_("{0} has no field {1}").format(doctype, c))
+			# refused, not left out by the engine as an empty column
+			links_.check(c)
+			fields.append(f"{c} as {alias}")
+			out_columns.append(column_of(meta, c))
+
+	currencies = engine.currency_columns(meta, links_, out_columns, columns)
+	fields += [links_.field_term(path, {}).as_(f"_x{j}") for j, path in enumerate(currencies)]
+
+	for f in query.filters:
+		if f.field not in derived and not links_.has(f.field):
+			frappe.throw(_("{0} has no field {1}").format(doctype, frappe.bold(f.field)))
+	plain, conditions = engine.split_derived(list(query.filters), derived, terms)
+	if parent_doctype:
+		plain.append(["parenttype", "=", parent_doctype])
+
+	def build(select):
+		q = links.select_terms(
+			doctype, select, filters=plain, ignore_permissions=False, parent_doctype=parent_doctype
+		)
+		q = links_.apply(q)
+		for condition in conditions:
+			q = q.where(condition)
+		return q
+
+	# a sort is checked as `frappe.get_list` checks its `order_by`: as a filter. Its terms are made
+	# before the query is built, so their joins are applied with the columns' joins
+	sorts = []
+	for o in query.order_by:
+		if o.by in columns:
+			term = frappe.qb.Field(f"_c{columns.index(o.by)}")
+		elif o.by in derived or links_.has(o.by):
+			term = terms(o.by, for_filtering=True)
+		else:
+			frappe.throw(_("{0} has no field {1}").format(doctype, frappe.bold(o.by)))
+		sorts.append((term, Order[o.order]))
+
+	q = build(fields)
+	table = frappe.qb.DocType(doctype)
+	if sorts:
+		for term, order in sorts:
+			q = q.orderby(term, order=order)
+		direction = sorts[-1][1]
+	else:
+		# Desk's list order, so a page holds what the list's page holds
+		direction = Order.asc if str(meta.sort_order).lower() == "asc" else Order.desc
+		q = q.orderby(table[meta.sort_field or "creation"], order=direction)
+	# the name breaks ties, so pages neither repeat nor skip a row
+	q = q.orderby(table.name, order=direction)
+	q = q.limit(limit).offset(start)
+	data = q.run(as_dict=True)
+	# counted as Desk's list counts, and always past this page, so a reader can page on
+	bound = max(COUNT_UPPER_BOUND, start + limit + 1)
+	total = capped_count(build(["name"]), bound)
+	return {
+		"columns": out_columns,
+		"rows": [
+			{
+				**{c: as_json_value(r.get(f"_c{i}")) for i, c in enumerate(columns)},
+				**{path: r.get(f"_x{j}") for j, path in enumerate(currencies)},
+			}
+			for r in data
+		],
+		"total": total,
+		# the count stopped at `total`: there are at least that many rows
+		"total_capped": total >= bound,
+		"start": start,
+		"limit": limit,
+	}
+
+
+def step_rows(query: Rows, start: int, limit: int) -> dict:
+	source = engine.load_step(query.source.step, query.steps)
+	derived = query.related_by_key()
+	spec = Spec(
+		metrics=(AggregateMetric("rows", "rows", "count", step=query.source.step),), steps=query.steps
+	)
+	q = engine.Query(spec)
+	dq = engine.StepQuery(q, source, derived)
+	columns = list(query.columns) or list(source.columns)
+	for f in query.filters:
+		if f.field not in source.columns and f.field not in derived and "." not in f.field:
+			frappe.throw(_("{0} has no column {1}").format(source.label, frappe.bold(f.field)))
+	data, total = dq.rows(
+		list(query.filters),
+		columns,
+		start=start,
+		limit=limit,
+		order_by=[(o.by, o.order) for o in query.order_by],
+	)
+	out_columns = []
+	for c in columns:
+		meta = dq.column_meta(c)
+		meta.pop("kind", None)
+		out_columns.append(meta)
+	return {
+		"columns": out_columns,
+		"rows": [{c: as_json_value(r.get(c)) for c in columns} for r in data],
+		"total": total,
+		"start": start,
+		"limit": limit,
+	}
+
+
+# metrics
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def search_metrics(
+	text: str | None = None, doctype: str | None = None, names: str | list | None = None
+) -> list[dict]:
+	"""The saved Metrics the user can compute, certified first. Each says the one DocType it reads
+	(`doctype`; none for a formula over several), its date field and, in words, what it counts.
+	`doctype` keeps those that read only it; `names` those of these names."""
+	check_enabled()
+	filters = []
+	if names := loads(names):
+		filters.append(["name", "in", list(names)])
+	if doctype:
+		# a formula reads the DocTypes of its parts, known only once it is read below
+		of_doctype = [["document_type", "=", doctype], "or", ["type", "=", "Formula"]]
+		filters = [of_doctype, "and", *filters] if filters else of_doctype
+	or_filters = None
+	if text:
+		like = f"%{like_text(text)}%"
+		or_filters = [
+			["metric_name", "like", like],
+			["description", "like", like],
+			["document_type", "like", like],
+		]
+	out = []
+	# a page can hold metrics the user cannot compute or formulas over other DocTypes: read on
+	for start in itertools.count(0, SEARCH_LIMIT):
+		rows = frappe.get_list(
+			"Metric",
+			filters=filters,
+			or_filters=or_filters,
+			fields=[
+				"name",
+				"metric_name",
+				"description",
+				"type",
+				"document_type",
+				"aggregate",
+				"field",
+				"date_field",
+				"formula",
+				"filters",
+				"format",
+				"precision",
+				"certified",
+				"good_direction",
+			],
+			order_by="certified desc, metric_name asc, name asc",
+			limit=SEARCH_LIMIT,
+			limit_start=start,
+		)
+		for m in rows:
+			doctypes = engine.metric_doctypes(m.name)
+			if not doctypes or not all(engine.can_select(d) for d in doctypes):
+				continue
+			m["doctype"] = next(iter(doctypes)) if len(doctypes) == 1 else None
+			if doctype and m["doctype"] != doctype:
+				continue
+			m["filters"] = loads(m.filters) or []
+			if m.type == "Formula" and not m.date_field:
+				# a formula reads over time by its parts' date field
+				for ref in FORMULA_REF.findall(m.formula or ""):
+					m["date_field"] = m["date_field"] or frappe.get_cached_value("Metric", ref, "date_field")
+			m["field_label"] = _field_label(m)
+			m["words"] = in_words(m)
+			m["key"] = key_of(m.name)
+			out.append(m)
+			if len(out) == SEARCH_LIMIT:
+				return out
+		if len(rows) < SEARCH_LIMIT:
+			return out
+
+
+def _field_label(metric) -> str | None:
+	"""The label a person reads for the aggregated field ("Grand Total"), not its fieldname."""
+	field = metric.get("field")
+	if not field or metric.get("type") == "Formula":
+		return None
+	try:
+		return frappe.get_meta(metric.get("document_type")).get_label(field)
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()
+		return field
+
+
+def in_words(m: dict) -> str:
+	if m.get("type") == "Formula":
+		return _("Computed as {0}").format(readable_formula(m.get("formula") or ""))
+	of = _("{0} rows").format(_(m.get("document_type")))
+	aggregate = m.get("aggregate") or "Count"
+	if aggregate == "Count":
+		text = _("Count of {0}").format(of)
+	else:
+		word = {
+			"Sum": _("Sum of {0}"),
+			"Average": _("Average of {0}"),
+			"Min": _("Minimum of {0}"),
+			"Max": _("Maximum of {0}"),
+			"Count Distinct": _("Distinct count of {0}"),
+		}.get(aggregate, aggregate + " {0}")
+		text = _("{0} of {1}").format(word.format(m.get("field_label") or m.get("field")), of)
+	conditions = [condition_in_words(f, m.get("document_type")) for f in m.get("filters") or []]
+	if conditions:
+		text += " " + _("where {0}").format(_(" and ").join(conditions))
+	return text
+
+
+def condition_in_words(f, doctype=None) -> str:
+	field, op, value = f
+	label = field
+	if doctype and field == "docstatus":
+		label = _("Document Status")
+		value = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}.get(frappe.utils.cint(value), value)
+	elif doctype and frappe.db.exists("DocType", doctype, cache=True):
+		label = _(frappe.get_meta(doctype).get_label(field))
+	op_words = {
+		"=": _("is"),
+		"!=": _("is not"),
+		"in": _("is one of"),
+		"not in": _("is not one of"),
+		">": ">",
+		"<": "<",
+		">=": "≥",
+		"<=": "≤",
+		"like": _("contains"),
+		"is": _("is"),
+		"between": _("is between"),
+		"timespan": _("is in"),
+	}
+	if isinstance(value, list | tuple):
+		value = ", ".join(str(v) for v in value)
+	return f"{label} {op_words.get(str(op).lower(), op)} {value}"
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def where_used(metric: str) -> dict:
+	"""The Charts that read the Metric (as a metric, a formula's part or in a step), the Dashboards
+	that show those Charts, and the formula Metrics that name it: those the user may read."""
+	check_enabled()
+	if not frappe.has_permission("Metric", "read", metric):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	users = metric_users(metric)
+	charts = [c for c in users["charts"] if frappe.has_permission("Chart", "read", c["name"])]
+	dashboards = []
+	if charts:
+		dashboards = frappe.get_all(
+			"Dashboard Item",
+			filters={"parenttype": "Dashboard", "chart": ["in", [c["name"] for c in charts]]},
+			fields=["parent as name"],
+			distinct=True,
+			pluck="name",
+		)
+		dashboards = [d for d in dashboards if frappe.has_permission("Dashboard", "read", d)]
+	return {
+		"metrics": [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)],
+		"charts": charts,
+		"dashboards": [{"name": d} for d in sorted(set(dashboards))],
+	}
+
+
+# the Insights home page
+
+
+DOCTYPES_SHOWN = 6
+# DocTypes of the framework's own machinery are not data a person explores; Contacts is
+MACHINERY_APP = "frappe"
+KEPT_MODULES = {"Contacts"}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_home(text: str | None = None) -> dict:
+	"""What the home page lists for the session user: DocTypes they work with (with no `text`, each
+	with its row count), Dashboards with a chart they can compute, Charts they can compute, newest
+	first, and Metrics they can compute (certified ones, most used first). With `text`, only the
+	ones whose name matches, certified or not."""
+	check_enabled()
+	text = (text or "").strip()
+	like = f"%{like_text(text)}%" if text else None
+	can_use_spec = _spec_checker()
+
+	dashboards = frappe.get_list(
+		"Dashboard",
+		filters={"dashboard_name": ["like", like]} if like else None,
+		fields=["name", "dashboard_name", "modified"],
+		order_by="modified desc",
+		limit=50,
+	)
+	counts = _chart_counts([d.name for d in dashboards], can_use_spec)
+	for d in dashboards:
+		d.update(counts.get(d.name, {"charts": 0, "usable": 0, "new": False}))
+	# a dashboard of charts the user can compute none of would only show locks
+	dashboards = [d for d in dashboards if d["usable"] or not d["charts"]]
+	# analytics dashboards first; a dashboard of only Desk's old widgets after them
+	dashboards.sort(key=lambda d: not d["new"])
+
+	charts = []
+	uses = {}
+	for chart in frappe.get_list(
+		"Chart",
+		filters={"chart_name": ["like", like]} if like else None,
+		fields=["name", "chart_name", "chart_type", "spec", "modified_by", "modified"],
+		order_by="modified desc",
+		limit=200,
+	):
+		spec = _parsed(chart.spec)
+		for name in {m.metric for m in spec.metrics if isinstance(m, SavedMetric)} if spec else ():
+			uses[name] = uses.get(name, 0) + 1
+		if len(charts) < 8 and can_use_spec(spec):
+			charts.append(
+				{
+					"name": chart.name,
+					"title": chart.chart_name,
+					"chart_type": chart.chart_type,
+					"modified": chart.modified,
+					"modified_by": frappe.utils.get_fullname(chart.modified_by),
+				}
+			)
+
+	metrics = search_metrics(text or None)
+	if not text:
+		metrics = [m for m in metrics if m.certified]
+		metrics.sort(key=lambda m: -uses.get(m.name, 0))
+	for m in metrics:
+		m["charts"] = uses.get(m.name, 0)
+
+	home = {
+		"dashboards": dashboards,
+		"charts": charts,
+		"metrics": metrics,
+		"can_create_dashboard": frappe.has_permission("Dashboard", "create"),
+		"can_create_chart": frappe.has_permission("Chart", "create"),
+	}
+	if text:
+		names = frappe.get_all(
+			"DocType",
+			filters={"name": ["like", like], "istable": 0, "issingle": 0, "is_virtual": 0},
+			pluck="name",
+			order_by="name asc",
+			limit=40,
+		)
+		# the ones the user works with first, then those whose name starts with the text
+		usual = _worked_with(metrics)
+		low = text.lower()
+		names.sort(
+			key=lambda d: (d not in usual, not d.lower().startswith(low), usual.index(d) if d in usual else 0)
+		)
+		home["doctypes"] = [{"name": d} for d in _explorable(names)][:8]
+	else:
+		home["doctypes"] = _with_counts(_worked_with(metrics))
+	return home
+
+
+def _parsed(text) -> Spec | None:
+	"""A stored spec, or None when it is not one this version reads (shown as nothing, not an
+	error, on pages that list many)."""
+	try:
+		return parse(text)
+	except frappe.ValidationError:
+		frappe.clear_last_message()
+		return None
+
+
+def _spec_checker():
+	"""A function that tells whether the user can compute every metric of a spec, by the rule the
+	dashboard page follows (`chart_access`), with each answer kept for the request."""
+	usable = {}
+
+	def can_use_spec(spec: Spec | None):
+		if not spec:
+			return False
+		key = frappe.as_json(dump(spec))
+		if key not in usable:
+			usable[key] = not chart_access(spec)
+		return usable[key]
+
+	return can_use_spec
+
+
+def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
+	"""Charts on each dashboard (its analytics items, else its old charts and number cards), and how
+	many of them the user can compute. Old widgets count as computable: Desk checks them itself."""
+	if not dashboards:
+		return {}
+	counts = {}
+	items = frappe.get_all(
+		"Dashboard Item",
+		filters={"parent": ["in", dashboards], "parenttype": "Dashboard"},
+		fields=["parent", "item_type", "chart"],
+	)
+	names = {i.chart for i in items if i.item_type == "Chart" and i.chart}
+	specs = {
+		c.name: _parsed(c.spec)
+		for c in frappe.get_all("Chart", filters={"name": ["in", list(names)]}, fields=["name", "spec"])
+	}
+	for item in items:
+		entry = counts.setdefault(item.parent, {"charts": 0, "usable": 0, "new": True})
+		if item.item_type == "Chart" and item.chart:
+			entry["charts"] += 1
+			entry["usable"] += bool(can_use_spec(specs.get(item.chart)))
+	for doctype in ("Dashboard Chart Link", "Number Card Link"):
+		for row in frappe.get_all(
+			doctype,
+			filters={"parent": ["in", dashboards], "parenttype": "Dashboard"},
+			fields=["parent", {"COUNT": "*", "as": "n"}],
+			group_by="parent",
+		):
+			if row.parent in counts and counts[row.parent]["new"]:
+				continue
+			entry = counts.setdefault(row.parent, {"charts": 0, "usable": 0, "new": False})
+			entry["charts"] += row.n
+			entry["usable"] += row.n
+	return counts
+
+
+def _worked_with(metrics: list[dict]) -> list[str]:
+	"""The DocTypes the user opened most in the last 90 days (Route History): a list or form counts
+	for its DocType, a dashboard for each DocType its charts read. Then those the team's metrics
+	count, most used first, so a new user with no history still gets a list."""
+	scores = {}
+	dashboards = {}
+	for row in frappe.get_all(
+		"Route History",
+		fields=["route", {"COUNT": "name", "as": "count"}],
+		filters={"user": frappe.session.user, "creation": [">", frappe.utils.add_days(None, -90)]},
+		group_by="route",
+		order_by="count desc",
+		limit=200,
+	):
+		parts = (row.route or "").split("/")
+		if len(parts) >= 2 and parts[0] in ("List", "Form"):
+			scores[parts[1]] = scores.get(parts[1], 0) + row.count
+		elif len(parts) == 2 and parts[0] == "dashboard-view":
+			dashboards[parts[1]] = row.count
+	for name, count in dashboards.items():
+		for doctype in _dashboard_doctypes(name):
+			scores[doctype] = scores.get(doctype, 0) + count
+
+	ordered = sorted(scores, key=lambda d: -scores[d])
+	by_use = sorted((m for m in metrics if m.get("doctype")), key=lambda m: -(m.get("charts") or 0))
+	for m in by_use:
+		if m["doctype"] not in ordered:
+			ordered.append(m["doctype"])
+	return _explorable(ordered)[:DOCTYPES_SHOWN]
+
+
+def _dashboard_doctypes(dashboard: str) -> set[str]:
+	"""The DocTypes a dashboard's charts count rows of."""
+	charts = frappe.get_all(
+		"Dashboard Item",
+		filters={"parent": dashboard, "parenttype": "Dashboard", "item_type": "Chart"},
+		pluck="chart",
+	)
+	doctypes = set()
+	for text in frappe.get_all("Chart", filters={"name": ["in", charts or [""]]}, pluck="spec"):
+		if spec := _parsed(text):
+			doctypes |= spec_doctypes(spec)
+	return doctypes
+
+
+def _explorable(names: list[str]) -> list[str]:
+	"""Those of `names` that are data tables the user may read, in the order given."""
+	if not names:
+		return []
+	meta = {
+		d.name: d
+		for d in frappe.get_all(
+			"DocType",
+			filters={"name": ["in", names]},
+			fields=["name", "module", "istable", "issingle", "is_virtual"],
+		)
+	}
+	modules = {
+		m.name: m.app_name
+		for m in frappe.get_all(
+			"Module Def",
+			filters={"name": ["in", {d.module for d in meta.values()}]},
+			fields=["name", "app_name"],
+		)
+	}
+	kept = []
+	for name in names:
+		d = meta.get(name)
+		if not d or d.istable or d.issingle or d.is_virtual:
+			continue
+		if modules.get(d.module) == MACHINERY_APP and d.module not in KEPT_MODULES:
+			continue
+		if frappe.has_permission(name, "read"):
+			kept.append(name)
+	return kept
+
+
+def _with_counts(names: list[str]) -> list[dict]:
+	"""Each DocType with the number of rows the user can see in it, as its list view counts them: up
+	to `COUNT_UPPER_BOUND`, which reads as more than one fewer."""
+	doctypes = []
+	for name in names:
+		try:
+			q = frappe.qb.get_query(name, fields=["name"], ignore_permissions=False)
+		except frappe.PermissionError:
+			continue
+		count = capped_count(q)
+		# `capped`: the count stopped there, as Desk's list view counts
+		doctypes.append({"name": name, "count": count, "capped": count >= COUNT_UPPER_BOUND})
+	return doctypes
