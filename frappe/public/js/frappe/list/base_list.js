@@ -1471,6 +1471,7 @@ frappe.views.view_icon_map = {
 	Image: "image",
 	List: "list",
 	Report: "sheet",
+	Explore: "compass",
 	Calendar: "calendar",
 	Gantt: "square-chart-gantt",
 	Kanban: "square-kanban",
@@ -1482,6 +1483,7 @@ frappe.views.view_icon_map = {
 frappe.views.get_view_label_map = () => ({
 	List: __("List View"),
 	Report: __("Report View"),
+	Explore: __("Explore"),
 	Dashboard: __("Dashboard View"),
 	Gantt: __("Gantt View"),
 	Kanban: __("Kanban View"),
@@ -1496,6 +1498,7 @@ frappe.views.get_view_label_map = () => ({
 frappe.views.view_modes = [
 	"List",
 	"Report",
+	"Explore",
 	"Dashboard",
 	"Gantt",
 	"Kanban",

@@ -1838,16 +1838,18 @@ class TestTheAppsEntrySet(IntegrationTestCase):
 class TestTheFrameworksDock(IntegrationTestCase):
 	"""The framework shipping its own dock as an exported document.
 
-	Fourteen rows, not twelve. The hook deliberately left `Geo` and `System` unnamed so they would
+	Fifteen rows, not twelve. The hook deliberately left `Geo` and `System` unnamed so they would
 	follow in `modules.txt` order. A record has no trailing tier, so naming them is required, and the
-	rail renders the same fourteen buttons in the same order either way.
+	rail renders the same buttons in the same order either way. `Insights` is shown only while
+	System Settings' `enable_analytics` is on.
 
 	"""
 
-	FOURTEEN: typing.ClassVar[list[str]] = [
+	FIFTEEN: typing.ClassVar[list[str]] = [
 		"Build",
 		"Studio",
 		"Flow",
+		"Insights",
 		"Users",
 		"Email",
 		"Website",
@@ -1867,9 +1869,9 @@ class TestTheFrameworksDock(IntegrationTestCase):
 
 		self.assertTrue(dock.standard)
 		self.assertEqual(dock.app, "frappe")
-		self.assertEqual([row.link_to for row in dock.items], self.FOURTEEN)
+		self.assertEqual([row.link_to for row in dock.items], self.FIFTEEN)
 		self.assertTrue(all(row.link_type == "Sidebar" for row in dock.items))
-		# All fourteen are authored: nothing derives an icon or a title, because a prefill would
+		# All fifteen are authored: nothing derives an icon or a title, because a prefill would
 		# make divergence look like inheritance.
 		self.assertTrue(all(row.icon and row.title for row in dock.items))
 
@@ -1885,18 +1887,24 @@ class TestTheFrameworksDock(IntegrationTestCase):
 
 		self.assertEqual(
 			names(get_app_dock("frappe")),
-			self.FOURTEEN,
+			self.FIFTEEN,
 		)
 
 	def test_the_walked_case_renders_the_same_dock(self):
-		"""Seventeen modules in, fourteen named, three code-only never nameable at all."""
+		"""Eighteen modules in, fifteen named, three code-only never nameable at all."""
 		from frappe.utils.modules import get_code_only_modules
 
 		frappe.set_user("Administrator")
 		clear_arrangements()
 
-		resolved = names(resolve_dock()["frappe"])
-		self.assertEqual([name for name in resolved if name in self.FOURTEEN], self.FOURTEEN)
+		# Insights is off by default: its module is disabled, so its row is not reachable
+		shown = [name for name in self.FIFTEEN if name != "Insights"]
+		with self.change_settings("System Settings", enable_analytics=0):
+			resolved = names(resolve_dock()["frappe"])
+		self.assertEqual([name for name in resolved if name in self.FIFTEEN], shown)
+		with self.change_settings("System Settings", enable_analytics=1):
+			resolved = names(resolve_dock()["frappe"])
+		self.assertEqual([name for name in resolved if name in self.FIFTEEN], self.FIFTEEN)
 
 		# the three the record cannot name, because they ship no navigation of their own
 		self.assertEqual(sorted(get_code_only_modules()), ["Core", "Custom", "Desk"])

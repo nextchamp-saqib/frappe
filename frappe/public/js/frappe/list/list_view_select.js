@@ -135,6 +135,12 @@ frappe.views.ListViewSelect = class ListViewSelect {
 				condition: frappe.model.can_get_report(this.doctype),
 				action: () => this.set_route("report"),
 			},
+			// Insights' Explore: this DocType's rows to group and chart, with the filters in force.
+			// It is a page of its own (/desk/insights/explore), not a view under this list's route.
+			Explore: {
+				condition: this.can_explore(),
+				action: () => this.open_explore(),
+			},
 			Dashboard: {
 				condition: true,
 				action: () => this.set_route("dashboard"),
@@ -384,6 +390,26 @@ frappe.views.ListViewSelect = class ListViewSelect {
 			frappe.route_options = Object.fromEntries(search_params);
 		}
 		frappe.set_route(route);
+	}
+
+	can_explore() {
+		const meta = this.list_view.meta || frappe.get_meta(this.doctype);
+		return Boolean(
+			meta &&
+				!meta.istable &&
+				!meta.issingle &&
+				!meta.is_virtual &&
+				frappe.boot.page_info?.insights
+		);
+	}
+
+	open_explore() {
+		const filters = this.list_view.get_filters_for_args?.() || [];
+		let route = `/desk/insights/explore/${encodeURIComponent(this.doctype)}`;
+		if (filters.length) route += `?filters=${encodeURIComponent(JSON.stringify(filters))}`;
+		frappe.set_route(route);
+		// set_route copies the query into route_options for the next list view; Explore reads the URL
+		frappe.route_options = null;
 	}
 
 	get_page_name() {

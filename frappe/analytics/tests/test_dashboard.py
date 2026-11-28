@@ -207,6 +207,13 @@ class TestDashboard(IntegrationTestCase):
 			with self.subTest(wrong=wrong), self.assertRaises(frappe.ValidationError):
 				self.make_dashboard(applies_to=wrong)
 
+	def test_a_dashboard_with_items_opens_on_the_insights_page(self):
+		self.make_dashboard()
+		doc = frappe.get_doc("Dashboard", DASHBOARD)
+		doc.run_method("onload")
+		self.assertEqual(doc.get_onload().get("route"), ["insights", "dashboards", DASHBOARD])
+		self.assertNotIn("island", doc.get_onload())
+
 	def test_any_time_drops_the_charts_own_timespan(self):
 		chart = frappe.get_doc("Chart", self.charts["ADB Count"])
 		spec = json.loads(chart.spec)

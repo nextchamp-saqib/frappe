@@ -6,6 +6,7 @@ import json
 import frappe
 from frappe import _
 from frappe.analytics import check_enabled
+from frappe.analytics import is_enabled as analytics_enabled
 from frappe.model.document import Document
 from frappe.modules.export_file import export_to_files
 from frappe.query_builder import DocType
@@ -33,6 +34,13 @@ class Dashboard(Document):
 		is_standard: DF.Check
 		module: DF.Link | None
 	# end: auto-generated types
+
+	def onload(self):
+		# A dashboard of analytics items is a screen of the Insights page; one with only the old
+		# `charts` and `cards` keeps desk's widget renderer
+		# (ui/island/decisions/0011-an-app-claims-a-desk-document-with-doc-events.md).
+		if self.get("items") and analytics_enabled():
+			self.set_onload("route", ["insights", "dashboards", self.name])
 
 	def clear_cache(self):
 		from frappe.desk.doctype.sidebar.sidebar import clear_computed_base_for
@@ -68,7 +76,16 @@ class Dashboard(Document):
 				frappe.throw(message, title=_("Standard Not Set"), is_minimizable=True)
 
 		self.validate_custom_options()
+		self.validate_analytics_fields()
 		self.validate_filters()
+
+	def validate_analytics_fields(self):
+		"""While Insights is off, the items and filters it draws stay as they are: a Desk dashboard
+		has none, and one Insights made saves with its own."""
+		if analytics_enabled():
+			return
+		if _analytics_fields(self) != _analytics_fields(self.get_doc_before_save()):
+			check_enabled()
 
 	def validate_filters(self):
 		"""A filter's `applies_to`, when set, is a list of chart names; a chart no longer on the
@@ -115,6 +132,19 @@ class Dashboard(Document):
 		self.append("items", {"item_type": "Chart", "chart": chart, "width": width or "Half"})
 		self.save()
 		return {"added": True}
+
+
+def _analytics_fields(doc: Dashboard | None) -> tuple[list, str | None]:
+	if not doc:
+		return [], None
+	fields = [df.fieldname for df in frappe.get_meta("Dashboard Item").fields]
+	# an empty value reads the same however a form sends it back
+	items = [[item.get(f) or None for f in fields] for item in doc.get("items") or []]
+	try:
+		filters = json.loads(doc.get("filters_json") or "null")
+	except ValueError:
+		filters = doc.get("filters_json")
+	return items, filters or None
 
 
 def get_permission_query_conditions(user):

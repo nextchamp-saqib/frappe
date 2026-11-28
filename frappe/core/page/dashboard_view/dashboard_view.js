@@ -8,7 +8,8 @@
  *
  * An installed app claims the document in its own `onload` handler, which puts
  * `{name, props}` on `__onload.island`. When the key is present, an island
- * draws the dashboard. When the key is absent, the legacy widget renderer draws
+ * draws the dashboard. A claim can name a route on `__onload.route` instead, and
+ * the page sends the reader there. When the key is absent, the legacy widget renderer draws
  * it. An unknown name belongs to neither, and the page shows the missing state.
  * There is no third answer and no null sentinel.
  *
@@ -55,6 +56,12 @@ frappe.pages["dashboard-view"].on_page_load = function (wrapper) {
 		clear();
 		if (doc === false) return;
 		if (!doc) return show_missing(name);
+		// An app can instead send the reader to its own page for the document; the
+		// address is replaced, so Back does not land here and bounce.
+		if (doc.__onload?.route) {
+			frappe.route_flags.replace_route = true;
+			return frappe.set_route(doc.__onload.route);
+		}
 		// `as_dict` drops an empty `__onload`, so no key at all is the common case.
 		if (doc.__onload?.island) return show_island(doc);
 		show_legacy(doc);

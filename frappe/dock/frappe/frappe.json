@@ -32,6 +32,14 @@
   {
    "added": 0,
    "hidden": 0,
+   "icon": "chart-column",
+   "link_to": "Insights",
+   "link_type": "Sidebar",
+   "title": "Insights"
+  },
+  {
+   "added": 0,
+   "hidden": 0,
    "icon": "users-soft",
    "link_to": "Users",
    "link_type": "Sidebar",
