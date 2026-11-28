@@ -1,0 +1,529 @@
+// node --test frappe/public/js/frappe/ui/island/analytics/chart_config.test.mjs
+
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+  chart_config,
+  format_period,
+  point_for_event,
+  sort_rows,
+  time_grain,
+} from "./chart_config.js";
+
+const MONTH = {
+  name: "period",
+  label: "Month",
+  kind: "time",
+  fieldtype: "Date",
+};
+const GROUP = {
+  name: "customer_group",
+  label: "Customer Group",
+  kind: "group",
+  fieldtype: "Link",
+};
+const SALES = {
+  name: "Net Sales",
+  label: "Net Sales",
+  kind: "metric",
+  fieldtype: "Currency",
+  format: "Currency",
+  precision: 2,
+};
+const COUNT = {
+  name: "Invoices",
+  label: "Invoices",
+  kind: "metric",
+  fieldtype: "Int",
+  format: "Number",
+};
+const ENV = { locale: "en-US", currency: "USD" };
+
+const monthly = [
+  ["2026-03-01", 300, 3],
+  ["2026-01-01", 100, 1],
+  ["2026-02-01", 200, 2],
+];
+
+describe("axis charts", () => {
+  test("a time column is the x axis, read oldest first, and each metric is a series", () => {
+    const config = chart_config(
+      "Line",
+      [MONTH, SALES, COUNT],
+      monthly,
+      {},
+      ENV
+    );
+    const props = config.component_props;
+    assert.equal(config.type, "line");
+    assert.equal(props.x, "period");
+    assert.deepEqual(props.y, ["Net Sales", "Invoices"]);
+    assert.deepEqual(
+      props.data.map((r) => r.period),
+      ["2026-01-01", "2026-02-01", "2026-03-01"]
+    );
+    assert.equal(props.seriesConfig["Net Sales"].format(1234.5), "$1,234.50");
+    assert.equal(props.seriesConfig["Invoices"].format(12), "12");
+  });
+
+  test("time and a group: the group splits the one metric into series", () => {
+    const rows = [
+      ["2026-01-01", "Commercial", 10],
+      ["2026-01-01", null, 5],
+    ];
+    const config = chart_config(
+      "Bar",
+      [MONTH, GROUP, SALES],
+      rows,
+      { stacked: true, limit: 5 },
+      ENV
+    );
+    const props = config.component_props;
+    assert.equal(props.x, "period");
+    assert.equal(props.y, "Net Sales");
+    assert.equal(props.splitBy, "__series");
+    assert.equal(props.stacked, true);
+    assert.equal(props.maxSeries, 6);
+    assert.deepEqual(
+      props.data.map((r) => r.__series),
+      ["Commercial", "Not Set"]
+    );
+  });
+
+  test("no time: the group is the category axis, and Row draws it horizontally", () => {
+    const config = chart_config(
+      "Row",
+      [GROUP, SALES],
+      [
+        ["Retail", 4],
+        ["Commercial", 9],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.x, "customer_group");
+    assert.equal(config.component_props.horizontal, true);
+  });
+
+  test("Y-Min starts the value axis; zero is a minimum, an empty value is none", () => {
+    const at = (y_min) =>
+      chart_config("Bar", [MONTH, COUNT], monthly, { y_min }, ENV)
+        .component_props.yAxis.min;
+    assert.equal(at(50), 50);
+    assert.equal(at("0"), 0);
+    assert.equal(at(""), undefined);
+    assert.equal(at(null), undefined);
+  });
+
+  test("a click gives back the time, the group values and the metric", () => {
+    const rows = [["2026-01-01", "Commercial", 10]];
+    const config = chart_config("Bar", [MONTH, GROUP, SALES], rows, {}, ENV);
+    const row = config.component_props.data[0];
+    assert.deepEqual(
+      point_for_event(config, { name: "Commercial", value: 10, row }),
+      {
+        metric: "Net Sales",
+        time: "2026-01-01",
+        group: { customer_group: "Commercial" },
+        value: 10,
+      }
+    );
+
+    const wide = chart_config("Line", [MONTH, SALES, COUNT], monthly, {}, ENV);
+    const point = point_for_event(wide, {
+      name: "Invoices",
+      value: 1,
+      row: wide.component_props.data[0],
+    });
+    assert.equal(point.metric, "Invoices");
+    assert.equal(point.time, "2026-01-01");
+  });
+
+  test("a null group reads as Not Set and drills as null", () => {
+    const config = chart_config("Bar", [GROUP, SALES], [[null, 4]], {}, ENV);
+    const row = config.component_props.data[0];
+    assert.equal(row.customer_group, "Not Set");
+    assert.deepEqual(
+      point_for_event(config, { name: "Net Sales", value: 4, row }).group,
+      {
+        customer_group: null,
+      }
+    );
+  });
+});
+
+describe("Number", () => {
+  test("with a time column: the last period, its change on the one before, and a trend", () => {
+    const config = chart_config(
+      "Number",
+      [MONTH, SALES],
+      monthly.map(([p, s]) => [p, s]),
+      {},
+      ENV
+    );
+    const props = config.component_props;
+    assert.equal(props.value, 300);
+    assert.equal(props.delta, 50);
+    assert.equal(props.deltaSuffix, "%");
+    assert.deepEqual(props.sparkline.data, [100, 200, 300]);
+    assert.equal(props.subtitle, "Mar 2026");
+    assert.equal(props.deltaCaption, "vs Feb 2026");
+    assert.equal(config.meta.last_time, "2026-03-01");
+  });
+
+  test("without one: the total, and a large number reads shortened", () => {
+    const config = chart_config(
+      "Number",
+      [GROUP, SALES],
+      [
+        ["A", 1200000],
+        ["B", 300000],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.value, 1500000);
+    assert.equal(config.component_props.format(1500000), "$1.5M");
+    assert.equal(config.component_props.format(1500), "$1,500.00");
+  });
+
+  test("a percent metric prints as one and changes in points", () => {
+    const rate = {
+      name: "Rate",
+      kind: "metric",
+      format: "Percent",
+      precision: 1,
+    };
+    const config = chart_config(
+      "Number",
+      [MONTH, rate],
+      [
+        ["2026-01-01", 40],
+        ["2026-02-01", 42.5],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.format(42.5), "42.5%");
+    assert.equal(config.component_props.delta, 2.5);
+    assert.equal(config.component_props.deltaSuffix, " pts");
+  });
+
+  test("no rows is empty", () => {
+    assert.equal(chart_config("Number", [SALES], [], {}, ENV).empty, true);
+  });
+});
+
+describe("Donut", () => {
+  test("one slice per group, Others after the limit", () => {
+    const config = chart_config(
+      "Donut",
+      [GROUP, SALES],
+      [
+        ["A", 1],
+        ["B", 2],
+        ["A", 3],
+      ],
+      { limit: 4 },
+      ENV
+    );
+    const props = config.component_props;
+    assert.deepEqual(props.data, [
+      { category: "A", value: 4 },
+      { category: "B", value: 2 },
+    ]);
+    assert.equal(props.maxSlices, 5);
+    assert.deepEqual(point_for_event(config, { name: "B", value: 2 }).group, {
+      customer_group: "B",
+    });
+    assert.equal(point_for_event(config, { name: "__others__" }).others, true);
+  });
+});
+
+describe("Table", () => {
+  test("every column, metric totals, and sorting", () => {
+    const config = chart_config(
+      "Table",
+      [GROUP, SALES, COUNT],
+      [
+        ["A", 1, 1],
+        ["B", 3, 2],
+      ],
+      {},
+      ENV
+    );
+    assert.deepEqual(config.table.totals, { "Net Sales": 4, Invoices: 3 });
+    assert.deepEqual(
+      sort_rows(config.table.rows, "Net Sales", "desc").map(
+        (r) => r.customer_group
+      ),
+      ["B", "A"]
+    );
+    assert.equal(config.table.columns[1].align, "end");
+  });
+
+  test("an average gets no total, a count does", () => {
+    const average = {
+      name: "Average Days",
+      kind: "metric",
+      fieldtype: "Float",
+      aggregate: "avg",
+    };
+    const count = { ...COUNT, aggregate: "count" };
+    const config = chart_config(
+      "Table",
+      [GROUP, average, count],
+      [
+        ["A", 10, 1],
+        ["B", 30, 2],
+      ],
+      {},
+      ENV
+    );
+    assert.deepEqual(config.table.totals, { Invoices: 3 });
+  });
+});
+
+describe("periods", () => {
+  test("the grain comes from the spacing", () => {
+    assert.equal(time_grain(["2026-01-01", "2026-02-01"]), "month");
+    assert.equal(time_grain(["2026-01-01", "2026-04-01"]), "quarter");
+    assert.equal(time_grain(["2025-01-01", "2026-01-01"]), "year");
+    assert.equal(time_grain(["2026-01-05", "2026-01-12"]), "week");
+    assert.equal(format_period("2026-10-01", "quarter"), "Q4 2026");
+  });
+
+  test("an unknown chart type throws", () => {
+    assert.throws(() => chart_config("Pie", [], []), /Unknown chart type Pie/);
+  });
+});
+
+describe("mixed currencies", () => {
+  test("amounts of several currencies print as plain numbers and the config names them", () => {
+    const mixed = {
+      ...SALES,
+      mixed_currency: true,
+      currencies: ["USD", "INR"],
+    };
+    // no split to read from: no added-up reading either
+    const config = chart_config("Number", [mixed], [[1234.5]], {}, ENV);
+    assert.deepEqual(config.mixed_currency, ["INR", "USD"]);
+    assert.equal(config.component_props.value, "Pick a company");
+    const table = chart_config(
+      "Table",
+      [GROUP, mixed],
+      [
+        ["A", 10],
+        ["B", 20],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(table.table.columns[1].format(10), "10");
+  });
+
+  test("one currency keeps its symbol and no note", () => {
+    const config = chart_config("Number", [SALES], [[1234.5]], {}, ENV);
+    assert.equal(config.mixed_currency, null);
+    assert.equal(config.component_props.format(1234.5), "$1,234.50");
+  });
+});
+
+describe("describe_range", () => {
+  test("calendar periods, rolling windows and dates read as a reader says them", async () => {
+    const { describe_range } = await import("./chart_config.js");
+    assert.equal(describe_range(null), "All time");
+    assert.equal(
+      describe_range({ calendar: "current", unit: "year" }),
+      "This year"
+    );
+    assert.equal(
+      describe_range({ calendar: "previous", unit: "month" }),
+      "Last month"
+    );
+    assert.equal(describe_range({ calendar: "current", unit: "day" }), "Today");
+    assert.equal(describe_range({ last: 1, unit: "year" }), "Past 12 months");
+    assert.equal(describe_range({ last: 30, unit: "day" }), "Past 30 days");
+    assert.equal(
+      describe_range(
+        { from: "2026-01-01", to: "2026-06-30" },
+        { locale: "en-GB" }
+      ),
+      "1 Jan 2026 – 30 Jun 2026"
+    );
+  });
+});
+
+describe("numbers a reader must not misread", () => {
+  const MONTHLY = {
+    name: "period",
+    label: "Month",
+    kind: "time",
+    fieldtype: "Date",
+  };
+
+  test("a mixed-currency Number reads one value per currency from the split", () => {
+    const mixed = {
+      ...SALES,
+      mixed_currency: true,
+      currencies: ["USD", "INR"],
+    };
+    const currency_split = {
+      group: "company.default_currency",
+      columns: [
+        { name: "company.default_currency", kind: "group" },
+        { ...SALES },
+      ],
+      rows: [
+        ["USD", 120],
+        ["INR", 5000],
+      ],
+    };
+    const config = chart_config(
+      "Number",
+      [mixed],
+      [[5120]],
+      {},
+      { ...ENV, currency_split }
+    );
+    assert.equal(config.mixed_currency, null);
+    assert.match(config.component_props.value, /₹5,000\.00 · \$120\.00/);
+  });
+
+  test("a month to date is compared with the same days of the month before", () => {
+    const partial = {
+      last: {
+        period: "2026-11-01",
+        from: "2026-11-01",
+        to: "2026-11-24",
+        previous: {
+          from: "2026-10-01",
+          to: "2026-10-24",
+          values: { [SALES.name]: 50 },
+        },
+      },
+    };
+    const rows = [
+      ["2026-10-01", 80],
+      ["2026-11-01", 100],
+    ];
+    const config = chart_config(
+      "Number",
+      [MONTHLY, SALES],
+      rows,
+      {},
+      { ...ENV, partial }
+    );
+    assert.equal(config.component_props.delta, 100);
+    assert.equal(config.component_props.deltaCaption, "vs 1–24 Oct");
+    assert.match(config.component_props.subtitle, /to date/);
+    // no direction on the metric: the change is not coloured
+    assert.equal(config.neutral_delta, true);
+    const lower = chart_config(
+      "Number",
+      [MONTHLY, { ...SALES, good_direction: "Lower" }],
+      rows,
+      {},
+      ENV
+    );
+    assert.equal(lower.component_props.negativeIsBetter, true);
+    assert.equal(lower.neutral_delta, false);
+  });
+
+  test("partial buckets are named on a time axis", () => {
+    const partial = {
+      last: { period: "2026-11-01" },
+      first: { period: "2026-08-01", from: "2026-08-26" },
+    };
+    const rows = [
+      ["2026-08-01", 1],
+      ["2026-09-01", 2],
+      ["2026-11-01", 3],
+    ];
+    const config = chart_config(
+      "Line",
+      [MONTHLY, SALES],
+      rows,
+      {},
+      { ...ENV, partial }
+    );
+    const format = config.component_props.xAxis.format;
+    assert.match(format("2026-11-01"), /to date/);
+    assert.match(format("2026-08-01"), /from Aug 26/);
+    assert.doesNotMatch(format("2026-09-01"), /\(/);
+  });
+});
+
+describe("an added percent column", () => {
+  const COUNT = {
+    name: "count",
+    label: "Count",
+    kind: "metric",
+    fieldtype: "Int",
+  };
+  const CHANGE = {
+    name: "count_pct",
+    label: "Count: % change",
+    kind: "metric",
+    fieldtype: "Percent",
+    format: "Percent",
+    show_as: "percent_change",
+  };
+  const rows = [
+    ["2025-10-01", 46, null],
+    ["2025-11-01", 1, -97.8],
+  ];
+
+  test("reads on a second axis, as a line, beside its counts", () => {
+    const c = chart_config("Bar", [MONTH, COUNT, CHANGE], rows);
+    assert.deepEqual(c.component_props.y, ["count"]);
+    assert.deepEqual(c.component_props.y2, ["count_pct"]);
+    assert.equal(c.component_props.seriesConfig.count_pct.type, "line");
+    assert.equal(c.component_props.y2Axis.format(-97.8), "-97.8%");
+  });
+
+  test("first in the result, it still leaves the counts' axis printing counts", () => {
+    const c = chart_config(
+      "Bar",
+      [MONTH, CHANGE, COUNT],
+      rows.map(([p, a, b]) => [p, b, a])
+    );
+    assert.deepEqual(c.component_props.y, ["count"]);
+    assert.equal(c.component_props.yAxis.format(46), "46");
+    assert.equal(c.component_props.y2Axis.format(-97.8), "-97.8%");
+  });
+
+  test("alone, it is the chart's one axis", () => {
+    const c = chart_config(
+      "Bar",
+      [MONTH, CHANGE],
+      rows.map(([p, , v]) => [p, v])
+    );
+    assert.deepEqual(c.component_props.y, ["count_pct"]);
+    assert.equal(c.component_props.y2, undefined);
+  });
+});
+
+describe("Number's sparkline", () => {
+  const COUNT = {
+    name: "count",
+    label: "Count",
+    kind: "metric",
+    fieldtype: "Int",
+  };
+  const rows = [
+    ["2026-09-01", 4],
+    ["2026-10-01", 6],
+  ];
+  test("is drawn unless the caller has no room for it", () => {
+    assert.ok(
+      chart_config("Number", [MONTH, COUNT], rows).component_props.sparkline
+    );
+    const off = chart_config("Number", [MONTH, COUNT], rows, {
+      sparkline: false,
+    });
+    assert.equal(off.component_props.sparkline, undefined);
+    assert.ok(off.component_props.deltaCaption);
+  });
+});

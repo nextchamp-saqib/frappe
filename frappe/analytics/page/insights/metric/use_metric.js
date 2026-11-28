@@ -1,0 +1,402 @@
+// The metric page's state: one Metric document, edited in place, and what the
+// page shows of it: the number at any time, the number by month, and the rows it counts. A saved
+// metric with no change asks the engine by its name; a changed or new one asks with its fields
+// inline, so the page shows what Save would store.
+//
+// Address: /desk/insights/metrics/<name>, or /desk/insights/metrics/new?doc=<json> (Explore's
+// Save as Metric gives the fields of the value it was on).
+import { computed, reactive, ref, shallowRef, watch } from "vue";
+
+import { call } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import { load_meta, meta_now } from "../explore/meta.js";
+import { metric_of_doc, number_label, pick_date_field } from "../explore/state.js";
+
+// the fields the page edits; the rest of the document stays as it is
+export const EDITED = [
+	"type",
+	"document_type",
+	"aggregate",
+	"field",
+	"date_field",
+	"filters",
+	"formula",
+	"format",
+	"precision",
+	"good_direction",
+	"certified",
+	"description",
+];
+
+const FORMULA_REF = /\{([^{}]+)\}/g;
+const DRAFT = "insights-metric:";
+
+function parse_filters(value) {
+	if (Array.isArray(value)) return value;
+	try {
+		const out = JSON.parse(value || "[]");
+		// a Desk filter names its DocType first: the page keeps [field, op, value]
+		return Array.isArray(out) ? out.map((f) => (f.length === 4 ? f.slice(1) : f)) : [];
+	} catch {
+		return [];
+	}
+}
+
+function plain_error(e) {
+	if (e?.exc_type === "PermissionError")
+		return __("You do not have permission to see this. Ask your System Manager for access.");
+	if (e?.exc_type === "DoesNotExistError")
+		return __("Not found. It may have been deleted or renamed.");
+	return e?.messages?.length ? e.messages.join(" ").replace(/<[^>]*>/g, "") : e?.message;
+}
+
+export function use_metric(props) {
+	const name = computed(() => {
+		const n = props.route[0] ? decodeURIComponent(props.route[0]) : "new";
+		return n === "new" ? null : n;
+	});
+
+	const doc = reactive({}); // the fields of EDITED, as the page has them
+	const saved = ref(null); // the same fields as stored, as JSON: tells a change
+	const info = ref(null); // {name, metric_name, owner, creation, modified}
+	const can_write = ref(false);
+	const load_error = ref(null);
+	const ready = ref(false);
+	// unsaved changes to a saved metric come back after the person went elsewhere inside Desk,
+	// which an island cannot stop
+	const restored = ref(false);
+	const draft_key = () => DRAFT + name.value;
+	function read_draft() {
+		try {
+			return JSON.parse(localStorage.getItem(draft_key()) || "null");
+		} catch {
+			return null;
+		}
+	}
+	function write_draft() {
+		if (!name.value || !ready.value || !can_write.value) return;
+		try {
+			if (dirty.value) localStorage.setItem(draft_key(), JSON.stringify(pick(doc)));
+			else localStorage.removeItem(draft_key());
+		} catch {
+			// private window: nothing kept
+		}
+	}
+	function discard() {
+		try {
+			localStorage.removeItem(draft_key());
+		} catch {
+			// nothing kept
+		}
+		Object.assign(doc, JSON.parse(saved.value));
+		restored.value = false;
+	}
+
+	const is_new = computed(() => !name.value);
+	const is_formula = computed(() => doc.type === "Formula");
+	const title = computed(() => info.value?.metric_name || info.value?.name || __("New Metric"));
+	const dirty = computed(
+		() => ready.value && (is_new.value || JSON.stringify(pick(doc)) !== saved.value)
+	);
+
+	function pick(d) {
+		const out = {};
+		for (const f of EDITED) out[f] = f === "filters" ? parse_filters(d.filters) : d[f] ?? null;
+		out.certified = out.certified ? 1 : 0;
+		return out;
+	}
+
+	async function open() {
+		ready.value = false;
+		load_error.value = null;
+		info.value = null;
+		try {
+			if (name.value) {
+				const [d, write] = await Promise.all([
+					call("frappe.client.get", { doctype: "Metric", name: name.value }),
+					call("frappe.client.has_permission", {
+						doctype: "Metric",
+						docname: name.value,
+						perm_type: "write",
+					}).catch(() => null),
+				]);
+				Object.assign(doc, pick(d));
+				saved.value = JSON.stringify(pick(d));
+				info.value = {
+					name: d.name,
+					metric_name: d.metric_name,
+					owner: d.owner,
+					creation: d.creation,
+				};
+				can_write.value = Boolean(write?.has_permission);
+				const draft = can_write.value ? read_draft() : null;
+				restored.value = Boolean(draft) && JSON.stringify(draft) !== saved.value;
+				if (restored.value) Object.assign(doc, draft);
+			} else {
+				let given = {};
+				try {
+					given = JSON.parse(props.query?.doc || "{}") || {};
+				} catch {
+					given = {};
+				}
+				Object.assign(
+					doc,
+					pick({ type: "Aggregate", aggregate: "Count", format: "Number", ...given })
+				);
+				saved.value = null;
+				const create = await call("frappe.client.has_permission", {
+					doctype: "Metric",
+					docname: "",
+					perm_type: "create",
+				}).catch(() => null);
+				can_write.value = Boolean(create?.has_permission);
+			}
+			ready.value = true;
+		} catch (e) {
+			load_error.value = plain_error(e);
+		}
+	}
+
+	// -- the source's fields: the DocType's own (a Metric's fields and filters are its own)
+
+	const fields = shallowRef([]);
+	async function load_fields() {
+		fields.value = [];
+		if (is_formula.value || !doc.document_type) return;
+		const source = doc.document_type;
+		try {
+			const [out] = await Promise.all([
+				call("frappe.analytics.api.describe_source", { source: { doctype: source } }),
+				load_meta(source),
+			]);
+			if (source !== doc.document_type) return;
+			fields.value = (out.fields || []).filter(
+				(f) => !f.fieldname.includes(".") && !f.calculated
+			);
+		} catch {
+			fields.value = [];
+		}
+	}
+	function label_of(fieldname) {
+		if (fieldname === "docstatus") return __("Document Status");
+		return fields.value.find((f) => f.fieldname === fieldname)?.label || fieldname;
+	}
+	const date_fields = computed(() => fields.value.filter((f) => f.is_date));
+	const value_label = computed(() =>
+		number_label({ kind: "field", aggregate: doc.aggregate, field: doc.field }, label_of, __)
+	);
+	// a formula's parts: the metrics it names
+	const parts = computed(() =>
+		is_formula.value
+			? [...new Set([...(doc.formula || "").matchAll(FORMULA_REF)].map((m) => m[1]))]
+			: []
+	);
+
+	// -- what the page shows
+
+	// the metric as the spec reads it: by name while unchanged, else as the page's fields say
+	function definition(label = title.value) {
+		if (!dirty.value && name.value) return { metric: name.value };
+		return inline(label);
+	}
+	function inline(label = title.value) {
+		return metric_of_doc(pick(doc), label);
+	}
+	const spec_of = (metric, more = {}) => ({ version: 1, metrics: [metric], ...more });
+
+	const number = shallowRef(null); // the engine's result at any time
+	const by_month = shallowRef(null); // the engine's result by month
+	const rows = shallowRef(null); // {columns, rows, total}
+	const error = ref(null);
+	const loading = ref(false);
+	const sort = ref(null);
+	const page_size = ref(20);
+	// a formula reads over time when its parts do; an aggregate when it has a date
+	const has_chart = computed(() => is_formula.value || Boolean(doc.date_field));
+
+	function columns_of() {
+		const meta = meta_now(doc.document_type);
+		const have = new Set(fields.value.map((f) => f.fieldname));
+		const title_field =
+			meta?.title_field && have.has(meta.title_field) ? [meta.title_field] : [];
+		const status = have.has("status") ? ["status"] : [];
+		const date = doc.date_field && have.has(doc.date_field) ? [doc.date_field] : [];
+		const value =
+			doc.aggregate !== "Count" && doc.field && have.has(doc.field) ? [doc.field] : [];
+		return [...new Set([...title_field, ...status, ...date, ...value])]
+			.slice(0, 4)
+			.concat("name");
+	}
+
+	let request = 0;
+	async function refresh({ more = false } = {}) {
+		if (!ready.value) return;
+		const mine = ++request;
+		loading.value = true;
+		error.value = null;
+		try {
+			if (is_formula.value ? !doc.formula : !doc.document_type) {
+				number.value = by_month.value = rows.value = null;
+				return;
+			}
+			const metric = definition();
+			const asks = [];
+			if (!more) {
+				asks.push(
+					call("frappe.analytics.api.query", { spec: spec_of(metric) }).then(
+						(r) => mine === request && (number.value = r)
+					)
+				);
+				asks.push(
+					has_chart.value
+						? call("frappe.analytics.api.query", {
+								spec: spec_of(metric, { time: { interval: "month" } }),
+						  }).then((r) => mine === request && (by_month.value = r))
+						: Promise.resolve((by_month.value = null))
+				);
+			}
+			if (!is_formula.value) {
+				if (!fields.value.length) await load_fields();
+				if (!sort.value) {
+					sort.value = {
+						by:
+							doc.date_field ||
+							meta_now(doc.document_type)?.sort_field ||
+							"creation",
+						order: "desc",
+					};
+				}
+				const start = more ? rows.value?.rows.length || 0 : 0;
+				asks.push(
+					call("frappe.analytics.api.get_rows", {
+						rows: {
+							version: 1,
+							source: { doctype: doc.document_type },
+							columns: columns_of(),
+							filters: parse_filters(doc.filters),
+							order_by: sort.value ? [sort.value] : [],
+						},
+						start,
+						limit: page_size.value,
+					}).then((answer) => {
+						if (mine !== request) return;
+						rows.value = more
+							? { ...answer, rows: [...rows.value.rows, ...answer.rows] }
+							: answer;
+					})
+				);
+			} else rows.value = null;
+			await Promise.all(asks);
+		} catch (e) {
+			if (mine === request) error.value = plain_error(e);
+		} finally {
+			if (mine === request) loading.value = false;
+		}
+	}
+
+	let timer = null;
+	watch(
+		() => JSON.stringify(pick(doc)),
+		() => {
+			write_draft();
+			clearTimeout(timer);
+			timer = setTimeout(() => refresh(), 250);
+		}
+	);
+	// a new source: none of the old one's fields, its own date
+	async function set_source(doctype) {
+		if (doctype === doc.document_type) return;
+		doc.document_type = doctype;
+		doc.filters = [];
+		doc.field = null;
+		if (doc.aggregate !== "Count") doc.aggregate = "Count";
+		sort.value = null;
+		await load_fields();
+		doc.date_field = pick_date_field(fields.value);
+	}
+	watch([sort, page_size], () => refresh(), { deep: true });
+
+	// -- saving
+
+	// the stored document, with the page's fields over it
+	async function save() {
+		const stored = await call("frappe.client.get", { doctype: "Metric", name: name.value });
+		const d = pick(doc);
+		const out = await call("frappe.client.save", {
+			doc: { ...stored, ...d, filters: JSON.stringify(d.filters) },
+		});
+		saved.value = JSON.stringify(pick(out));
+		restored.value = false;
+		write_draft();
+		return out;
+	}
+	// the fields a new Metric is inserted with (save_metric_dialog adds its name)
+	function new_doc() {
+		const d = pick(doc);
+		return { ...d, filters: JSON.stringify(d.filters) };
+	}
+	// before and after: the stored metric and the page's, at any time
+	async function before_after() {
+		const [before, after] = await Promise.all([
+			call("frappe.analytics.api.query", { spec: spec_of({ metric: name.value }) }),
+			call("frappe.analytics.api.query", { spec: spec_of(inline()) }),
+		]);
+		return { before, after };
+	}
+	function where_used() {
+		return call("frappe.analytics.api.where_used", { metric: name.value });
+	}
+
+	let opened = null;
+	watch(
+		() => JSON.stringify([props.route, props.query]),
+		async (key) => {
+			if (key === opened) return;
+			opened = key;
+			sort.value = null;
+			await open();
+			await load_fields();
+			if (is_new.value && !doc.date_field && !is_formula.value)
+				doc.date_field = pick_date_field(fields.value);
+			refresh();
+		},
+		{ immediate: true }
+	);
+
+	return {
+		name,
+		doc,
+		info,
+		can_write,
+		load_error,
+		restored,
+		discard,
+		ready,
+		is_new,
+		is_formula,
+		title,
+		dirty,
+		fields,
+		date_fields,
+		label_of,
+		value_label,
+		parts,
+		number,
+		by_month,
+		rows,
+		error,
+		loading,
+		sort,
+		page_size,
+		has_chart,
+		refresh,
+		set_source,
+		save,
+		new_doc,
+		before_after,
+		where_used,
+		inline,
+		parse_filters,
+	};
+}

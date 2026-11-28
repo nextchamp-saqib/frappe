@@ -1,0 +1,44 @@
+// A value as the host prints it, as plain text: for the result table, the rows panel and the
+// Dataset preview. The host's `format` is Desk's in Desk; without one a value prints as it is.
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+const FORMATTED = ["Currency", "Float", "Int", "Percent", "Date", "Datetime"];
+
+export function format_value(value, column, host = {}, row = null) {
+	if (value === null || value === undefined || value === "") return "";
+	const fieldtype = column?.fieldtype;
+	if (fieldtype === "Check") return value ? __("Yes") : __("No");
+	// a metric's column says its format (Percent, Currency) and its currency
+	const kind =
+		column?.format === "Percent"
+			? "Percent"
+			: column?.mixed_currency
+			? // amounts of several currencies added up have no one symbol
+			  fieldtype === "Currency"
+				? "Float"
+				: fieldtype
+			: column?.format === "Currency"
+			? "Currency"
+			: fieldtype;
+	if (host.format && FORMATTED.includes(kind)) {
+		const df = {
+			fieldtype: kind,
+			options: kind === "Currency" && column?.currency ? "currency" : undefined,
+			precision: column?.precision ?? (kind === "Float" ? 2 : undefined),
+		};
+		// a record's amount is in its own currency field's currency, which the rows name (`currency_field`)
+		const own = column?.currency_field && row?.[column.currency_field];
+		const currency = own || column?.currency;
+		if (own) df.options = "currency";
+		const doc = currency ? { currency } : undefined;
+		return String(host.format(value, df, doc));
+	}
+	return String(value);
+}
+
+/** format_value bound to this island's host; call it in a component's setup. */
+export function use_format() {
+	const host = useHost();
+	return (value, column, row) => format_value(value, column, host, row);
+}

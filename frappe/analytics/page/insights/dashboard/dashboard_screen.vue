@@ -1,0 +1,573 @@
+<script setup>
+// A dashboard at /desk/insights/dashboards/<name>, drawn by the Insights page.
+// The reader: the date filter and the dashboard's own filters on one bar, then the cards. A click
+// on a bar or a point, or View rows in a card's ⋯, opens the rows behind it in a drawer.
+// Edit is the same page, as wide: Add Chart in the page head, + Filter on the bar, and a click on a
+// card opens the builder panel for it on the right; a click outside closes it. Discard or Save.
+import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { Button, call, Dialog, Popover } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import EmptyState from "../empty_state.vue";
+import RowsDrawer from "../builder_shell/rows_drawer.vue";
+import ListMenu from "../builder_shell/list_menu.vue";
+import { explore_href } from "../explore_link.js";
+import AddChartMenu from "./add_chart_menu.vue";
+import CardEditor from "./card_editor.vue";
+import DashboardCard from "./dashboard_card.vue";
+import DateFilter from "./date_filter.vue";
+import FilterControl from "./filter_control.vue";
+import { WIDTH_SHARE, card_title, error_text, use_dashboard } from "./use_dashboard.js";
+
+const props = defineProps({
+	route: { type: Array, default: () => [] },
+	query: { type: Object, default: () => ({}) },
+});
+const emit = defineEmits(["title", "actions"]);
+const host = useHost();
+
+const name = computed(() => decodeURIComponent(props.route[0] || ""));
+const d = use_dashboard(() => name.value);
+const { dash, editing, draft, items, filters } = d;
+
+const root = ref(null);
+
+async function open() {
+	selected.value = null;
+	editors.value = {};
+	await d.load();
+	// a dashboard of Desk's own charts and cards, with no items, is drawn by Desk's own view, in
+	// this address's place: Back returns to where the person came from
+	if (dash.value && !dash.value.items.length && !d.editing.value) {
+		host.navigate?.(`/desk/dashboard-view/${encodeURIComponent(dash.value.name)}`, {
+			replace: true,
+		});
+		return;
+	}
+	report();
+}
+
+// -- the cards: one panel state each, once opened in Edit
+
+const selected = ref(null); // an item's _key
+const editors = ref({}); // _key -> {ex, changed}
+const chart_cards = computed(() =>
+	items.value
+		.filter((i) => i.item_type === "Chart" && i.chart)
+		.map((i) => ({ chart: i.chart, title: card_title(i) }))
+);
+const selected_item = computed(() => items.value.find((i) => i._key === selected.value) || null);
+const panel_open = computed(
+	() => editing.value && selected_item.value?.item_type === "Chart" && !adding.value
+);
+
+function select(item) {
+	selected.value = item._key;
+}
+function deselect() {
+	selected.value = null;
+}
+function set_title(item, title) {
+	item.title = title;
+}
+function remove(item) {
+	d.remove_item(item._key);
+	delete editors.value[item._key];
+	if (selected.value === item._key) selected.value = null;
+}
+
+// -- move: drag a card by its grip onto another
+
+const dragging = ref(null);
+const drag_over = ref(null);
+let pressed_grip = false;
+function on_drag_start(item, event) {
+	if (!editing.value || !pressed_grip) {
+		event.preventDefault();
+		return;
+	}
+	dragging.value = item._key;
+	event.dataTransfer.effectAllowed = "move";
+	event.dataTransfer.setData("text/plain", item._key);
+}
+function on_drop(item) {
+	if (dragging.value) d.move_item(dragging.value, item._key);
+	dragging.value = drag_over.value = null;
+	pressed_grip = false;
+}
+
+// -- resize: the right edge, to the nearest of Quarter, Third, Half and Full
+
+function start_resize(item, event) {
+	const card = event.target.closest("[data-grid-item]");
+	const grid = card?.parentElement;
+	if (!card || !grid) return;
+	const left = card.getBoundingClientRect().left;
+	const width = grid.getBoundingClientRect().width;
+	const move = (e) => {
+		const share = (e.clientX - left) / width;
+		let best = "Full";
+		for (const [w, s] of Object.entries(WIDTH_SHARE))
+			if (Math.abs(s - share) < Math.abs(WIDTH_SHARE[best] - share)) best = w;
+		item.width = best;
+	};
+	const up = () => {
+		window.removeEventListener("pointermove", move);
+		window.removeEventListener("pointerup", up);
+	};
+	window.addEventListener("pointermove", move);
+	window.addEventListener("pointerup", up);
+}
+
+// -- Add Chart
+
+const adding = ref(false);
+function add_chart(from) {
+	adding.value = false;
+	const item = d.add_item({ from, title: from.metric || "" });
+	selected.value = item._key;
+	setTimeout(() => {
+		root.value
+			?.querySelector(`[data-grid-item="${item._key}"]`)
+			?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	}, 50);
+}
+
+// -- + Filter: a field the dashboard's charts share
+
+const filter_fields = ref(null);
+const adding_filter = ref(false);
+async function load_filter_fields() {
+	filter_fields.value = null;
+	try {
+		filter_fields.value = await call("frappe.analytics.api.get_dashboard_filter_fields", {
+			charts: chart_cards.value.map((c) => c.chart),
+		});
+	} catch {
+		filter_fields.value = [];
+	}
+}
+watch(adding_filter, (open) => open && load_filter_fields());
+const filter_groups = computed(() => {
+	const taken = new Set(filters.value.map((f) => f.fieldname));
+	const total = chart_cards.value.length;
+	return [
+		{
+			items: (filter_fields.value || [])
+				.filter((f) => !taken.has(f.fieldname))
+				.map((f) => ({
+					key: f.fieldname,
+					label: __(f.label),
+					hint: f.charts === total ? "" : __("{0} of {1}", [f.charts, total]),
+					field: f,
+				})),
+		},
+	];
+});
+function add_filter(row) {
+	d.add_filter(row.field);
+	adding_filter.value = false;
+}
+
+// a filter's label by its field, for a card to name a filter it could not apply
+const filter_labels = computed(() =>
+	Object.fromEntries(d.filters.value.map((f) => [f.fieldname, f.label || f.fieldname]))
+);
+
+// -- Save and Discard
+
+function start_editing() {
+	d.start_editing();
+	report();
+}
+// the charts a card already became in a Save that failed later: a retry updates them, not
+// makes them again
+let saved_cards = new Map();
+
+function discard() {
+	d.discard();
+	selected.value = null;
+	editors.value = {};
+	saved_cards = new Map();
+	report();
+}
+// Discard throws away the draft and the cards changed in the panel: it asks first when there is
+// anything to lose
+const discarding = ref(false);
+function has_changes() {
+	const plain = (v) => JSON.stringify(v);
+	return (
+		plain(draft.value?.items) !== plain(dash.value?.items) ||
+		plain(draft.value?.filters) !== plain(dash.value?.filters) ||
+		Object.values(editors.value).some((e) => e?.changed?.())
+	);
+}
+function ask_discard() {
+	if (has_changes()) discarding.value = true;
+	else discard();
+}
+async function save() {
+	try {
+		await d.save(save_cards);
+		selected.value = null;
+		editors.value = {};
+		saved_cards = new Map();
+		host.notify?.(__("Saved"), "green");
+	} catch (e) {
+		host.notify?.(error_text(e), "red");
+	}
+	report();
+}
+async function save_cards() {
+	const renamed = {};
+	const added = {};
+	for (const item of draft.value.items) {
+		const editor = editors.value[item._key];
+		const title_changed =
+			item.title !== undefined && item.title !== card_title({ ...item, title: undefined });
+		if (!editor || (!editor.changed() && !title_changed)) continue;
+		const { ex } = editor;
+		const title = card_title(item).trim() || ex.save_title.value;
+		// the panel could not rebuild this chart: saving it would replace its spec with nothing
+		if (ex.load_error.value)
+			throw new Error(__("{0} cannot be changed here. Open it from its own page.", [title]));
+		if (ex.current_mode.value === "rows")
+			throw new Error(
+				__("{0} lists rows: pick a value or a Group By to put it on a dashboard.", [title])
+			);
+		const prior = saved_cards.get(item._key);
+		// a card that became several charts is not saved twice
+		const out =
+			prior?.charts.length > 1
+				? prior
+				: await ex.save({ title, chart: prior?.charts[0] || item.chart || undefined });
+		saved_cards.set(item._key, out);
+		if (item.chart) renamed[item.chart] = out.charts[0];
+		if (!item.chart || out.charts.length > 1) added[item._key] = out.charts;
+	}
+	return { renamed, added };
+}
+
+// -- the page head
+
+function report() {
+	emit("title", dash.value?.dashboard_name || dash.value?.name || name.value);
+	const actions = [];
+	if (editing.value) {
+		actions.push({
+			label: __("Add Chart"),
+			icon: "plus",
+			kind: "button",
+			onClick: () => {
+				selected.value = null;
+				adding.value = true;
+			},
+		});
+		actions.push({ label: __("Discard"), kind: "button", onClick: ask_discard });
+		actions.push({ label: __("Save"), icon: "save", kind: "primary", onClick: save });
+	} else if (dash.value) {
+		actions.push({
+			label: __("Refresh"),
+			icon: "refresh-cw",
+			kind: "icon",
+			onClick: () => d.refresh_key.value++,
+		});
+		if (dash.value.can_write)
+			actions.push({
+				label: __("Edit"),
+				icon: "pencil",
+				kind: "primary",
+				onClick: start_editing,
+			});
+		actions.push({
+			label: __("Open as form"),
+			onClick: () =>
+				host.navigate?.(`/desk/dashboard/${encodeURIComponent(dash.value.name)}`),
+		});
+		if (dash.value.can_delete)
+			actions.push({ label: __("Delete"), onClick: () => (deleting.value = true) });
+	}
+	emit("actions", actions);
+}
+
+const deleting = ref(false);
+async function delete_dashboard() {
+	try {
+		await d.delete_dashboard();
+		deleting.value = false;
+		host.notify?.(__("Deleted {0}", [dash.value.dashboard_name || dash.value.name]), "green");
+		// the dashboard is gone, so Back does not return to it
+		host.navigate?.("/desk/insights", { replace: true });
+	} catch (e) {
+		host.notify?.(error_text(e), "red");
+	}
+}
+
+// -- the rows behind a point
+
+const drill = ref(null);
+
+function open_in_explore(item, spec) {
+	host.navigate?.(explore_href(spec ? { spec } : { chart: item.chart }));
+}
+
+// -- a click outside a card, in Edit, closes its panel
+
+function on_main_click() {
+	if (editing.value) deselect();
+}
+
+// and Escape, unless it is closing a menu or a picker first
+function on_key(event) {
+	if (event.key !== "Escape" || !editing.value || !selected.value) return;
+	if (shadow?.querySelector("[data-dismissable-layer]")) return;
+	deselect();
+}
+
+// A pointerdown in a reka layer of the shadow root reaches the document retargeted to the host;
+// stop it at the shadow root so a pick inside a menu is not read as a click outside (as Explore).
+let shadow = null;
+function keep_layers(event) {
+	const path = event.composedPath();
+	if (path.some((n) => n instanceof Element && n.hasAttribute("data-dismissable-layer")))
+		event.stopPropagation();
+}
+onMounted(() => {
+	const r = root.value?.getRootNode?.();
+	if (typeof ShadowRoot !== "undefined" && r instanceof ShadowRoot) {
+		shadow = r;
+		shadow.addEventListener("pointerdown", keep_layers);
+	}
+	document.addEventListener("keydown", on_key);
+});
+onBeforeUnmount(() => {
+	shadow?.removeEventListener("pointerdown", keep_layers);
+	document.removeEventListener("keydown", on_key);
+});
+
+watch(name, open, { immediate: true });
+watch([d.values, d.timespan], () => d.write_url_state(), { deep: true });
+
+const SPAN = {
+	Full: "span-full",
+	Half: "span-half",
+	Third: "span-third",
+	Quarter: "span-quarter",
+};
+</script>
+
+<template>
+	<div ref="root" class="dashboard-screen flex h-full min-h-0 w-full" data-dashboard>
+		<div class="dashboard-main min-h-0 min-w-0 flex-1 overflow-y-auto" @click="on_main_click">
+			<div v-if="d.load_error.value" class="p-4">
+				<EmptyState
+					icon="lucide-circle-alert"
+					:title="__('This dashboard could not load')"
+					:description="d.load_error.value"
+				/>
+				<div class="mt-2 flex justify-center">
+					<Button :label="__('Retry')" data-dashboard-retry @click="open()" />
+				</div>
+			</div>
+			<div v-else-if="dash?.locked && !editing" class="p-4" data-dashboard-locked>
+				<EmptyState
+					icon="lucide-lock"
+					:title="__('You cannot see this dashboard\'s numbers')"
+					:description="dash.locked"
+				/>
+			</div>
+			<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
+				<div class="flex flex-wrap items-center gap-2" data-filter-bar>
+					<DateFilter v-model="d.timespan.value" />
+					<FilterControl
+						v-for="f in filters"
+						:key="f.fieldname"
+						:filter="f"
+						:value="d.values.value[f.fieldname] || null"
+						:editing="editing"
+						:cards="chart_cards"
+						@value="
+							(v) => (d.values.value = { ...d.values.value, [f.fieldname]: v || '' })
+						"
+						@applies_to="(v) => (f.applies_to = v ?? undefined)"
+						@remove="d.remove_filter(f.fieldname)"
+					/>
+					<Popover
+						v-if="editing"
+						v-model:open="adding_filter"
+						side="bottom"
+						align="start"
+					>
+						<template #trigger>
+							<Button
+								variant="ghost"
+								icon-left="lucide-plus"
+								:label="__('Filter')"
+								data-add-filter
+							/>
+						</template>
+						<div class="flex max-h-[360px] w-[280px] flex-col overflow-hidden p-1">
+							<ListMenu
+								:groups="filter_groups"
+								:loading="filter_fields === null"
+								:placeholder="__('Search')"
+								:empty="
+									chart_cards.length
+										? __('The charts share no other field to filter on.')
+										: __('Add a chart first.')
+								"
+								@pick="add_filter"
+							/>
+						</div>
+					</Popover>
+				</div>
+
+				<EmptyState
+					v-if="!items.length"
+					icon="lucide-layout-dashboard"
+					:title="__('This dashboard is empty')"
+					:description="editing ? __('Add a chart from the page head.') : ''"
+				/>
+
+				<div class="dashboard-grid">
+					<div
+						v-for="item in items"
+						:key="item._key"
+						class="min-w-0"
+						:class="[
+							SPAN[item.width] || SPAN.Half,
+							drag_over === item._key && dragging !== item._key
+								? 'rounded-5 outline outline-2 outline-outline-gray-3'
+								: '',
+						]"
+						:data-grid-item="item._key"
+						:draggable="editing"
+						@dragstart="on_drag_start(item, $event)"
+						@dragover.prevent="drag_over = item._key"
+						@drop.prevent="on_drop(item)"
+						@dragend="dragging = drag_over = null"
+					>
+						<DashboardCard
+							:item="item"
+							:dashboard="dash.name"
+							:values="d.values_for(item.chart)"
+							:left_out="d.left_out_for(item.chart)"
+							:filter_labels="filter_labels"
+							:timespan="d.timespan.value"
+							:refresh_key="d.refresh_key.value"
+							:editing="editing"
+							:selected="editing && selected === item._key"
+							:editor="editors[item._key] || null"
+							@select="select(item)"
+							@title="(t) => set_title(item, t)"
+							@text="(t) => (item.text = t)"
+							@remove="remove(item)"
+							@grip="pressed_grip = true"
+							@resize="(e) => start_resize(item, e)"
+							@drill="(at) => (drill = at)"
+							@explore="(spec) => open_in_explore(item, spec)"
+						/>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<aside
+			v-show="panel_open"
+			class="flex w-[19rem] shrink-0 flex-col border-l border-outline-gray-1 pt-2"
+			data-builder-panel
+		>
+			<template v-if="editing">
+				<CardEditor
+					v-for="item in items.filter(
+						(i) => i.item_type === 'Chart' && (editors[i._key] || i._key === selected)
+					)"
+					v-show="item._key === selected"
+					:key="item._key"
+					:item="item"
+					@ready="(e) => (editors[item._key] = markRaw(e))"
+					@title="(t) => set_title(item, t)"
+				/>
+			</template>
+		</aside>
+
+		<AddChartMenu v-if="adding" :corner="root" @pick="add_chart" @close="adding = false" />
+		<RowsDrawer
+			v-if="drill"
+			:key="JSON.stringify(drill.point)"
+			:spec="drill.spec"
+			:point="drill.point"
+			:columns="drill.columns"
+			@close="drill = null"
+		/>
+		<Dialog v-model:open="discarding" :title="__('Discard your changes?')">
+			<p class="text-p-base text-ink-gray-7">
+				{{ __("The dashboard goes back to how it was saved.") }}
+			</p>
+			<template #actions>
+				<div class="flex justify-end gap-2">
+					<Button :label="__('Cancel')" @click="discarding = false" />
+					<Button
+						variant="solid"
+						theme="red"
+						:label="__('Discard')"
+						data-discard-confirm
+						@click="
+							discarding = false;
+							discard();
+						"
+					/>
+				</div>
+			</template>
+		</Dialog>
+		<Dialog v-model:open="deleting" :title="__('Delete this dashboard?')">
+			<p class="text-p-base text-ink-gray-7">
+				{{ __("Its charts are kept.") }}
+			</p>
+			<template #actions>
+				<div class="flex justify-end gap-2">
+					<Button :label="__('Cancel')" @click="deleting = false" />
+					<Button
+						variant="solid"
+						theme="red"
+						:label="__('Delete')"
+						@click="delete_dashboard"
+					/>
+				</div>
+			</template>
+		</Dialog>
+	</div>
+</template>
+
+<style>
+.dashboard-main {
+	container-type: inline-size;
+}
+.dashboard-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem;
+}
+@container (min-width: 640px) {
+	.dashboard-grid {
+		grid-template-columns: repeat(12, minmax(0, 1fr));
+	}
+	.dashboard-grid > .span-full {
+		grid-column: span 12 / span 12;
+	}
+	.dashboard-grid > .span-half,
+	.dashboard-grid > .span-third,
+	.dashboard-grid > .span-quarter {
+		grid-column: span 6 / span 6;
+	}
+}
+@container (min-width: 960px) {
+	.dashboard-grid > .span-third {
+		grid-column: span 4 / span 4;
+	}
+	.dashboard-grid > .span-quarter {
+		grid-column: span 3 / span 3;
+	}
+}
+</style>

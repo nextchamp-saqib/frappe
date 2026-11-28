@@ -1,0 +1,896 @@
+// node --test frappe/analytics/page/insights/explore/state.test.mjs
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  key_of,
+  list_filters,
+  mode,
+  new_step,
+  result_name,
+  steps_for,
+  steps_from_spec,
+  to_spec,
+} from "./state.js";
+
+const SI = { type: "DocType", name: "Sales Invoice" };
+const fields = [
+  { fieldname: "posting_date", fieldtype: "Date", is_date: true },
+  { fieldname: "grand_total", fieldtype: "Currency", can_aggregate: true },
+  { fieldname: "customer", fieldtype: "Link", can_group: true },
+];
+const ctx = { fields: [fields, []] };
+const NET_SALES = () => ({
+  doctype: "Sales Invoice",
+  date_field: "posting_date",
+});
+
+test("rows until a group or a number", () => {
+  const s = new_step(SI);
+  assert.equal(mode(s), "rows");
+  s.numbers = [{ kind: "field", aggregate: "Count" }];
+  assert.equal(mode(s), "number");
+  s.group = [{ field: "customer" }];
+  assert.equal(mode(s), "grouped");
+});
+
+test("a key is made as the spec makes it", () => {
+  // the same as frappe.analytics.spec.key_of
+  assert.equal(key_of("Net Sales"), "net_sales");
+  assert.equal(
+    key_of("Sum of Grand Total: % change"),
+    "sum_of_grand_total_change"
+  );
+  assert.equal(key_of("2026 sales"), "v_2026_sales");
+  assert.equal(key_of("…"), "value");
+});
+
+test("a grouped step counts, and a date with a month is the time axis", () => {
+  const s = new_step(SI);
+  s.group = [
+    { field: "posting_date", interval: "Monthly" },
+    { field: "customer" },
+  ];
+  s.filters = [["docstatus", "=", 1]];
+  const spec = to_spec([s], 0, ctx);
+  assert.deepEqual(spec, {
+    version: 1,
+    metrics: [
+      {
+        key: "count",
+        label: "Count",
+        doctype: "Sales Invoice",
+        aggregate: "count",
+        date_field: "posting_date",
+      },
+    ],
+    time: { interval: "month" },
+    group_by: ["customer"],
+    filters: [["docstatus", "=", 1]],
+  });
+});
+
+test("only where, and a ratio as a formula with its own parts, by key", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.numbers = [
+    {
+      kind: "field",
+      aggregate: "Count",
+      where: [["status", "=", "Paid"]],
+      divide_by: { aggregate: "Count" },
+      percent: true,
+    },
+    { kind: "field", aggregate: "Sum", field: "grand_total" },
+  ];
+  const [ratio, sum] = to_spec([s], 0, ctx).metrics;
+  assert.equal(ratio.type, undefined);
+  assert.equal(ratio.format, "percent");
+  assert.deepEqual(
+    ratio.parts.map((p) => p.key),
+    [`${ratio.key}_above`, `${ratio.key}_below`]
+  );
+  assert.deepEqual(ratio.parts[0].filters, [["status", "=", "Paid"]]);
+  assert.equal(
+    ratio.formula,
+    `{${ratio.key}_above} * 100 / {${ratio.key}_below}`
+  );
+  assert.equal(sum.label, "Sum of grand_total");
+  assert.equal(sum.key, "sum_of_grand_total");
+  assert.equal(sum.aggregate, "sum");
+  assert.equal(sum.format, "currency");
+});
+
+test("a later step reads the earlier result as a step of the spec, by its trail", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  first.numbers = [{ kind: "field", aggregate: "Sum", field: "grand_total" }];
+  const second = new_step({ type: "Result" });
+  second.numbers = [
+    { kind: "field", aggregate: "Average", field: "sum_of_grand_total" },
+  ];
+  const steps = [first, second];
+  const name = result_name(steps, 0, ctx);
+  assert.equal(name, "Sales Invoice › by customer");
+  const spec = to_spec(steps, 1, ctx);
+  assert.deepEqual(spec.metrics[0], {
+    key: "average_of_sum_of_grand_total",
+    label: "Average of sum_of_grand_total",
+    step: name,
+    aggregate: "avg",
+    field: "sum_of_grand_total",
+  });
+  assert.deepEqual(Object.keys(spec.steps), [name]);
+  // a step of a spec has no version and no steps of its own
+  assert.deepEqual(spec.steps[name], {
+    metrics: [
+      {
+        key: "sum_of_grand_total",
+        label: "Sum of grand_total",
+        doctype: "Sales Invoice",
+        aggregate: "sum",
+        field: "grand_total",
+        date_field: "posting_date",
+        format: "currency",
+      },
+    ],
+    group_by: ["customer"],
+  });
+  assert.deepEqual(steps_for(steps, 1, ctx), spec.steps);
+  // and back: the step before, then the step on its result
+  const back = steps_from_spec(spec);
+  assert.equal(back.length, 2);
+  assert.deepEqual(back[0].group, [{ field: "customer" }]);
+  assert.equal(back[1].source.type, "Result");
+  assert.deepEqual(to_spec(back, 1, ctx), spec);
+});
+
+test("a long trail is cut to a step name the spec takes", () => {
+  const first = new_step({ ...SI, label: "x".repeat(200) });
+  first.group = [{ field: "customer" }];
+  const name = result_name([first], 0, ctx);
+  assert.ok(name.length <= 140);
+  assert.ok(name.endsWith(" (1)"));
+});
+
+test("a saved metric by month opens as a group on its date field", () => {
+  const spec = {
+    version: 1,
+    metrics: [{ metric: "Net Sales" }],
+    time: { interval: "month", range: { calendar: "current", unit: "year" } },
+    filters: [["company", "=", "Kaveri Traders"]],
+  };
+  const steps = steps_from_spec(spec, NET_SALES);
+  assert.equal(steps.length, 1);
+  assert.deepEqual(steps[0].source, SI);
+  assert.deepEqual(steps[0].group, [
+    { field: "posting_date", interval: "Monthly" },
+  ]);
+  assert.deepEqual(steps[0].numbers, [{ kind: "saved", name: "Net Sales" }]);
+  // a calendar range shows as the date filter
+  assert.deepEqual(steps[0].filters, [
+    ["company", "=", "Kaveri Traders"],
+    ["posting_date", "timespan", "this year"],
+  ]);
+  const again = to_spec(steps, 0, ctx);
+  assert.deepEqual(again.metrics, [{ metric: "Net Sales" }]);
+  assert.deepEqual(again.time, { interval: "month" });
+  // numbers of two DocTypes: not Explore's
+  const two = (n) => ({ doctype: n === "A" ? "Sales Invoice" : "Sales Order" });
+  assert.equal(
+    steps_from_spec(
+      { version: 1, metrics: [{ metric: "A" }, { metric: "B" }] },
+      two
+    ),
+    null
+  );
+});
+
+test("a range the date filter cannot show is kept as it came", () => {
+  const spec = {
+    version: 1,
+    metrics: [{ metric: "Net Sales" }],
+    time: { interval: "month", range: { last: 1, unit: "year" } },
+  };
+  const steps = steps_from_spec(spec, NET_SALES);
+  assert.deepEqual(steps[0].filters, []);
+  assert.deepEqual(steps[0].range, { last: 1, unit: "year" });
+  assert.deepEqual(to_spec(steps, 0, ctx), spec);
+});
+
+test("a Number card compares the last period; the spec holds only its interval", () => {
+  const s = new_step(SI);
+  s.numbers = [{ kind: "saved", name: "Net Sales" }];
+  s.compare = "Monthly";
+  const spec = to_spec([s], 0, ctx);
+  assert.deepEqual(spec.time, { interval: "month" });
+  assert.equal(spec.compare_to_date, undefined);
+  // reopened as a Number card it compares; as another chart it is a line over months
+  const number = steps_from_spec(spec, NET_SALES, { chart_type: "Number" });
+  assert.equal(number[0].compare, "Monthly");
+  assert.deepEqual(number[0].group, []);
+  const line = steps_from_spec(spec, NET_SALES, { chart_type: "Line" });
+  assert.equal(line[0].compare, null);
+  assert.deepEqual(line[0].group, [
+    { field: "posting_date", interval: "Monthly" },
+  ]);
+});
+// ---------------------------------------------------------------------------
+// Links
+
+import {
+  distinct_labels,
+  linked_field,
+  plural,
+  related_column,
+  related_label,
+  related_names,
+  rows_of_related,
+  short_label,
+  source_of,
+  rows_args,
+} from "./state.js";
+
+test("a field of a linked record keeps its path, and reads as one", () => {
+  const f = linked_field(
+    "customer.customer_group",
+    ["Customer", "Customer Group"],
+    {
+      fieldname: "parent_customer_group",
+      label: "Parent Customer Group",
+      fieldtype: "Link",
+      options: "Customer Group",
+      can_group: true,
+    }
+  );
+  assert.equal(f.fieldname, "customer.customer_group.parent_customer_group");
+  assert.equal(f.label, "Customer › Customer Group › Parent Customer Group");
+  assert.equal(f.via, "customer.customer_group");
+  assert.equal(short_label(f.label), "Customer Group › Parent Customer Group");
+  assert.equal(short_label("Customer › Territory"), "Customer › Territory");
+});
+
+test("two fields of one label are told apart", () => {
+  const out = distinct_labels([
+    { fieldname: "grand_total", label: "Grand Total" },
+    { fieldname: "base_grand_total", label: "Grand Total" },
+    { fieldname: "territory", label: "Territory" },
+    { fieldname: "customer.territory", label: "Customer › Territory" },
+  ]);
+  assert.deepEqual(
+    out.map((f) => f.label),
+    [
+      "Grand Total",
+      "Grand Total (Company Currency)",
+      "Territory",
+      "Customer › Territory",
+    ]
+  );
+});
+
+test("related records are named as a list", () => {
+  assert.equal(plural("Payment Entry"), "Payment Entries");
+  assert.equal(plural("Sales Invoice"), "Sales Invoices");
+  assert.equal(plural("Address"), "Addresses");
+  assert.equal(plural("Items"), "Items");
+  const names = related_names([
+    {
+      doctype: "Sales Invoice Item",
+      label: "Items",
+      link_field: "parent",
+      kind: "child",
+    },
+    {
+      doctype: "Sales Invoice",
+      label: "Sales Invoice",
+      link_field: "customer",
+      link_label: "Customer",
+      kind: "link",
+    },
+    {
+      doctype: "Sales Invoice",
+      label: "Sales Invoice",
+      link_field: "return_against",
+      link_label: "Return Against",
+      kind: "link",
+    },
+  ]).map((r) => r.name);
+  // a list is named by its DocType
+  assert.deepEqual(names, [
+    "Items",
+    "Sales Invoice (Customer)",
+    "Sales Invoice (Return Against)",
+  ]);
+});
+
+test("a value from related records is a new column in the engine's words", () => {
+  const entry = {
+    doctype: "Sales Invoice",
+    link_field: "customer",
+    kind: "link",
+    name: "Sales Invoice",
+  };
+  const c = related_column({
+    entry,
+    via: "customer",
+    via_label: "Customer",
+    how: "First",
+    field: "posting_date",
+    field_label: "Posting Date",
+    field_type: "Date",
+    filters: [["docstatus", "=", 1]],
+  });
+  assert.equal(c.label, "Customer › Sales Invoice: Minimum of Posting Date");
+  assert.equal(c.fieldtype, "Date");
+  assert.deepEqual(c.related, {
+    doctype: "Sales Invoice",
+    link_field: "customer",
+    via: "customer",
+    aggregate: "min",
+    field: "posting_date",
+    filters: [["docstatus", "=", 1]],
+  });
+  const count = related_column({
+    entry: {
+      ...entry,
+      doctype: "Payment Entry",
+      link_field: "party",
+      name: "Payment Entry",
+    },
+  });
+  assert.equal(count.label, "Payment Entry: Count");
+  assert.equal(count.fieldtype, "Int");
+  assert.equal(count.related.field, undefined);
+  assert.equal(
+    related_label({ name: "Items", how: "Sum", field_label: "Amount" }),
+    "Items: Sum of Amount"
+  );
+});
+
+test("a related value goes in the spec's related, without the screen's words", () => {
+  const s = new_step({ type: "DocType", name: "Customer" });
+  s.calculated = [
+    related_column({
+      entry: {
+        doctype: "Payment Entry",
+        link_field: "party",
+        kind: "link",
+        name: "Payment Entries",
+      },
+    }),
+  ];
+  s.group = [{ field: "territory" }];
+  s.numbers = [
+    { kind: "field", aggregate: "Sum", field: "payment_entries_count" },
+  ];
+  const spec = to_spec([s], 0, { fields: [[]] });
+  assert.deepEqual(spec.related, [
+    {
+      key: "payment_entries_count",
+      label: "Payment Entries: Count",
+      doctype: "Payment Entry",
+      link_field: "party",
+      aggregate: "count",
+    },
+  ]);
+  s.group = [];
+  s.numbers = [];
+  const args = rows_args([s], 0, ["name"]);
+  assert.deepEqual(args.related, spec.related);
+  // reopened, it is the same column
+  const back = steps_from_spec({
+    ...spec,
+    metrics: [
+      { key: "n", label: "N", doctype: "Customer", aggregate: "count" },
+    ],
+  });
+  assert.deepEqual(back[0].calculated[0].related, s.calculated[0].related);
+  assert.equal(back[0].calculated[0].fieldname, "payment_entries_count");
+});
+
+test("rows of related records: the filters move onto the record the rows belong to", () => {
+  const si = { type: "DocType", name: "Sales Invoice" };
+  const items = rows_of_related(
+    si,
+    {
+      doctype: "Sales Invoice Item",
+      label: "Items",
+      link_field: "parent",
+      kind: "child",
+    },
+    [
+      ["status", "=", "Paid"],
+      ["name", "in", ["A", "B"]],
+    ]
+  );
+  assert.equal(items.source.label, "Items of Sales Invoice");
+  assert.equal(items.source.parent_doctype, "Sales Invoice");
+  assert.deepEqual(items.filters, [
+    ["parent.status", "=", "Paid"],
+    ["parent", "in", ["A", "B"]],
+  ]);
+  const step = new_step(items.source);
+  assert.deepEqual(source_of([step], 0), {
+    doctype: "Sales Invoice Item",
+    parent_doctype: "Sales Invoice",
+  });
+
+  const invoices = rows_of_related(
+    { type: "DocType", name: "Customer" },
+    {
+      doctype: "Sales Invoice",
+      label: "Sales Invoice",
+      link_field: "customer",
+      kind: "link",
+    },
+    [["territory", "=", "North India"]]
+  );
+  assert.equal(invoices.source.label, "Sales Invoices of Customer");
+  assert.deepEqual(invoices.filters, [
+    ["customer.territory", "=", "North India"],
+    ["customer", "is", "set"],
+  ]);
+  const dynamic = rows_of_related(
+    si,
+    {
+      doctype: "Payment Entry Reference",
+      label: "Payment Entry Reference",
+      link_field: "reference_name",
+      kind: "dynamic",
+    },
+    [["status", "=", "Paid"]]
+  );
+  assert.equal(dynamic.dropped, 1);
+  assert.deepEqual(dynamic.filters, []);
+});
+
+test("a step with linked fields and related columns survives a save and a reopen", () => {
+  const s = new_step(SI);
+  s.linked = [
+    {
+      fieldname: "customer.customer_group.parent_customer_group",
+      label: "Customer › Customer Group › Parent Customer Group",
+      fieldtype: "Link",
+    },
+  ];
+  s.calculated = [
+    related_column({
+      entry: {
+        doctype: "Payment Entry",
+        link_field: "party",
+        kind: "link",
+        name: "Payment Entries",
+      },
+    }),
+  ];
+  s.group = [{ field: "customer.customer_group.parent_customer_group" }];
+  const saved = JSON.parse(JSON.stringify([s]));
+  assert.deepEqual(to_spec(saved, 0, ctx), to_spec([s], 0, ctx));
+  assert.equal(
+    saved[0].linked[0].label,
+    "Customer › Customer Group › Parent Customer Group"
+  );
+});
+
+import { related_cut } from "./state.js";
+
+test("related lists: the rest, in name order, waits behind All", () => {
+  const r = (kind, doctype) => ({ kind, doctype });
+  const list = [
+    r("child", "Party Account"),
+    r("child", "Sales Team"),
+    r("dynamic", "Quotation"),
+    r("link", "Sales Order"),
+    r("link", "Sales Invoice"),
+    r("dynamic", "Payment Entry"),
+    r("link", "Project"),
+    r("dynamic", "Advance Payment Ledger Entry"),
+    r("dynamic", "Appointment"),
+    r("link", "Asset"),
+    r("dynamic", "Bank Transaction"),
+  ];
+  assert.equal(related_cut(list), 7);
+  assert.equal(related_cut(list.slice(0, 5)), 5);
+});
+
+// ---------------------------------------------------------------------------
+// Show as, Custom Expression, Filters after counting, Group By in ranges
+
+import {
+  add_after,
+  is_empty_step,
+  is_filter_step,
+  number_labels,
+  range_words,
+  ranges_column,
+  shown_label,
+  value_label,
+} from "./state.js";
+
+test("Show as goes on the metric, only with a time axis for a change", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "posting_date", interval: "Monthly" }];
+  s.numbers = [
+    {
+      kind: "field",
+      aggregate: "Sum",
+      field: "grand_total",
+      show_as: "percent_change",
+    },
+    { kind: "field", aggregate: "Sum", field: "grand_total" },
+  ];
+  const spec = to_spec([s], 0, ctx);
+  assert.equal(spec.metrics[0].show_as, "percent_change");
+  assert.equal(spec.metrics[1].show_as, undefined);
+  // two columns, two keys
+  assert.deepEqual(
+    spec.metrics.map((m) => m.key),
+    ["sum_of_grand_total_change", "sum_of_grand_total"]
+  );
+  // an added column says what it shows, so it differs from the value it was added beside
+  assert.deepEqual(number_labels(s), [
+    "Sum of grand_total: % change",
+    "Sum of grand_total",
+  ]);
+  assert.equal(value_label(s.numbers[0]), "Sum of grand_total");
+  assert.equal(
+    shown_label("Sum of grand_total", "percent_change", "Monthly"),
+    "Sum of grand_total: % change from the month before"
+  );
+  const back = steps_from_spec(spec);
+  assert.equal(back[0].numbers[0].show_as, "percent_change");
+  assert.equal(back[0].numbers[0].label, undefined);
+  assert.deepEqual(to_spec(back, 0, ctx), spec);
+  // no date in Group By: a change is not sent, a running total is
+  s.group = [{ field: "customer" }];
+  s.numbers[0].show_as = "change";
+  s.numbers[1].show_as = "running_total";
+  const plain = to_spec([s], 0, ctx);
+  assert.equal(plain.metrics[0].show_as, undefined);
+  assert.equal(plain.metrics[1].show_as, "running_total");
+});
+
+test("two numbers of one label get two keys", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.numbers = [
+    { kind: "field", aggregate: "Count" },
+    { kind: "field", aggregate: "Count" },
+  ];
+  const spec = to_spec([s], 0, ctx);
+  assert.deepEqual(
+    spec.metrics.map((m) => [m.key, m.label]),
+    [
+      ["count", "Count"],
+      ["count_2", "Count (2)"],
+    ]
+  );
+});
+
+test("a sort by a number's label is sent by its key; a limit sorts by the first number", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.numbers = [{ kind: "field", aggregate: "Sum", field: "grand_total" }];
+  s.sort = { by: "Sum of grand_total", order: "desc" };
+  assert.deepEqual(to_spec([s], 0, ctx).order_by, [
+    { by: "sum_of_grand_total", order: "desc" },
+  ]);
+  s.sort = { by: "customer", order: "asc" };
+  assert.deepEqual(to_spec([s], 0, ctx).order_by, [
+    { by: "customer", order: "asc" },
+  ]);
+  s.sort = null;
+  s.limit = 10;
+  const spec = to_spec([s], 0, ctx);
+  assert.equal(spec.limit, 10);
+  assert.deepEqual(spec.order_by, [
+    { by: "sum_of_grand_total", order: "desc" },
+  ]);
+  const back = steps_from_spec(spec);
+  assert.deepEqual(back[0].sort, { by: "sum_of_grand_total", order: "desc" });
+  assert.equal(back[0].limit, 10);
+});
+
+test("Custom Expression: two parts, an operator and a format, and back from the spec", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.numbers = [
+    {
+      kind: "field",
+      aggregate: "Sum",
+      field: "grand_total",
+      divide_by: { kind: "field", aggregate: "Count" },
+      op: "-",
+      format: "Currency",
+      label: "Average invoice",
+    },
+  ];
+  const [m] = to_spec([s], 0, ctx).metrics;
+  assert.equal(m.key, "average_invoice");
+  assert.equal(m.label, "Average invoice");
+  assert.equal(m.formula, "{average_invoice_above} - {average_invoice_below}");
+  assert.deepEqual(
+    m.parts.map((p) => p.label),
+    ["Average invoice: above", "Average invoice: below"]
+  );
+  assert.equal(m.format, "currency");
+  const back = steps_from_spec(to_spec([s], 0, ctx));
+  assert.equal(back[0].numbers[0].op, "-");
+  assert.equal(back[0].numbers[0].format, "Currency");
+  assert.equal(back[0].numbers[0].label, "Average invoice");
+  assert.deepEqual(to_spec(back, 0, ctx), to_spec([s], 0, ctx));
+  // without a label it names its parts, the operator as people write it
+  delete s.numbers[0].label;
+  s.numbers[0].op = "/";
+  assert.equal(value_label(s.numbers[0]), "Sum of grand_total ÷ Count");
+  const plain = to_spec([s], 0, ctx).metrics[0];
+  assert.equal(plain.key, "sum_of_grand_total_count");
+  assert.equal(
+    plain.formula,
+    "{sum_of_grand_total_count_above} / {sum_of_grand_total_count_below}"
+  );
+  // a formula over a saved Metric is not Explore's to split
+  assert.equal(
+    steps_from_spec(
+      {
+        version: 1,
+        metrics: [
+          {
+            key: "r",
+            label: "R",
+            formula: "{a} / {b}",
+            parts: [
+              { metric: "Net Sales", key: "a" },
+              {
+                key: "b",
+                label: "B",
+                doctype: "Sales Invoice",
+                aggregate: "count",
+              },
+            ],
+          },
+        ],
+      },
+      NET_SALES
+    ),
+    null
+  );
+});
+
+test("Filters after counting: a step on the result, its filter on the result's column", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps, at } = add_after([first], "filters");
+  assert.equal(at, 1);
+  assert.equal(steps[1].source.type, "Result");
+  assert.deepEqual(steps[1].shows, ["filters"]);
+  steps[1].filters = [["count", ">", 20]];
+  assert.equal(mode(steps[1]), "rows");
+  assert.equal(is_filter_step(steps[1]), true);
+  const args = rows_args(steps, 1, ["customer", "count"], ctx);
+  assert.deepEqual(args.source, { step: "Sales Invoice › by customer" });
+  assert.deepEqual(args.filters, [["count", ">", 20]]);
+  assert.deepEqual(Object.keys(args.steps), ["Sales Invoice › by customer"]);
+  // Group By after it groups the filtered rows in the same step
+  const again = add_after(steps, "group");
+  assert.equal(again.at, 1);
+  assert.deepEqual(again.steps[1].shows, ["filters", "group"]);
+});
+
+test("call 6: Filters after counting is saved as the earlier rows read again, and reopens as it was", () => {
+  const first = new_step(SI);
+  first.group = [
+    { field: "posting_date", interval: "Monthly" },
+    { field: "customer" },
+  ];
+  first.numbers = [{ kind: "field", aggregate: "Sum", field: "grand_total" }];
+  const later = new_step({ type: "Result" });
+  later.filters = [["sum_of_grand_total", ">", 1000]];
+  later.shows = ["filters"];
+  const steps = [first, later];
+  const spec = to_spec(steps, 1, ctx);
+  const name = "Sales Invoice › by posting_date, customer";
+  assert.deepEqual(spec.metrics, [
+    {
+      key: "sum_of_grand_total",
+      label: "Sum of grand_total",
+      aggregate: "max",
+      step: name,
+      field: "sum_of_grand_total",
+      format: "currency",
+    },
+  ]);
+  // grouped by the earlier groups, its period first: one row in, one row out
+  assert.deepEqual(spec.group_by, ["period", "customer"]);
+  assert.deepEqual(spec.filters, [["sum_of_grand_total", ">", 1000]]);
+  assert.deepEqual(Object.keys(spec.steps), [name]);
+  const back = steps_from_spec(spec);
+  assert.equal(back.length, 2);
+  assert.deepEqual(back[1].filters, later.filters);
+  assert.deepEqual(back[1].numbers, []);
+  assert.deepEqual(back[1].group, []);
+  assert.deepEqual(to_spec(back, 1, ctx), spec);
+});
+
+test("Group By again: a new step, counting the earlier step's field, unique", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps, at } = add_after([first], "group");
+  assert.equal(at, 1);
+  // no value until a column is picked: the step is empty, so the result before it shows
+  assert.deepEqual(steps[1].numbers, []);
+  assert.equal(is_empty_step(steps[1]), true);
+  // a grouped later step: the next + makes a third step
+  steps[1].group = [{ field: "count_range" }];
+  assert.equal(add_after(steps, "filters").at, 2);
+  assert.equal(is_empty_step(steps[1]), false);
+  assert.equal(is_empty_step(new_step({ type: "Result" })), true);
+  assert.equal(is_empty_step(new_step(SI)), false);
+});
+
+test("Group By in ranges: each range's words, and a typed group in the spec", () => {
+  assert.equal(range_words([1, 5]), "1–5");
+  assert.equal(range_words([21, ""]), "More than 20");
+  assert.equal(range_words([2.5, null]), "2.5 and more");
+  assert.equal(range_words(["", 5]), "Up to 5");
+  const c = ranges_column("count", "Count", [
+    [1, 5],
+    [6, 20],
+    [21, ""],
+    ["", ""],
+  ]);
+  assert.equal(c.fieldname, "count_range");
+  assert.equal(c.fieldtype, "Data");
+  assert.equal(c.expression, undefined);
+  assert.deepEqual(c.ui, {
+    ranges: [
+      [1, 5, "1–5"],
+      [6, 20, "6–20"],
+      [21, "", "More than 20"],
+    ],
+    of: "count",
+  });
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps } = add_after([first], "group");
+  steps[1].calculated = [c];
+  steps[1].group = [{ field: "count_range" }];
+  const spec = to_spec(steps, 1, ctx);
+  assert.equal(spec.calculated_fields, undefined);
+  assert.deepEqual(spec.group_by, [
+    {
+      field: "count",
+      key: "count_range",
+      label: "Count",
+      ranges: [
+        { label: "1–5", from: 1, to: 5 },
+        { label: "6–20", from: 6, to: 20 },
+        { label: "More than 20", from: 21 },
+      ],
+    },
+  ]);
+  // reopened, the ranges keep their labels, as a migrated chart named them
+  const named = {
+    ...spec,
+    group_by: [
+      {
+        ...spec.group_by[0],
+        ranges: [
+          { label: "No orders", to: 0 },
+          { label: "Some", from: 1 },
+        ],
+      },
+    ],
+  };
+  const back = steps_from_spec(named);
+  assert.deepEqual(back[1].calculated[0].ui.ranges, [
+    ["", 0, "No orders"],
+    [1, "", "Some"],
+  ]);
+  assert.deepEqual(to_spec(back, 1, ctx), named);
+});
+
+test("Add Column: the value stays, the new column beside it says what it shows", () => {
+  const s = new_step({ type: "DocType", name: "Customer" });
+  s.group = [{ field: "first_invoice", interval: "Monthly" }];
+  s.numbers = [
+    { kind: "field", aggregate: "Count" },
+    { kind: "field", aggregate: "Count", show_as: "percent_change" },
+  ];
+  const spec = to_spec([s], 0, { fields: [[]] });
+  assert.deepEqual(
+    spec.metrics.map((m) => [m.label, m.show_as]),
+    [
+      ["Count", undefined],
+      ["Count: % change", "percent_change"],
+    ]
+  );
+});
+
+test("a child table's numbers name their parent", () => {
+  const s = new_step({
+    type: "DocType",
+    name: "Sales Invoice Item",
+    parent_doctype: "Sales Invoice",
+  });
+  s.group = [{ field: "item_code" }];
+  const spec = to_spec([s], 0, { fields: [[]] });
+  assert.equal(spec.metrics[0].parent_doctype, "Sales Invoice");
+  assert.equal(spec.parent_doctype, undefined);
+  const back = steps_from_spec(spec);
+  assert.deepEqual(back[0].source, {
+    type: "DocType",
+    name: "Sales Invoice Item",
+    parent_doctype: "Sales Invoice",
+  });
+});
+
+test("call 6 after a group through a Link groups by the earlier result's column", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer.territory" }];
+  first.sort = { by: "customer.territory", order: "asc" };
+  const later = new_step({ type: "Result" });
+  later.filters = [["count", ">", 20]];
+  later.shows = ["filters"];
+  const spec = to_spec([first, later], 1, ctx);
+  assert.deepEqual(spec.group_by, ["customer_territory"]);
+  assert.deepEqual(spec.order_by, [{ by: "customer_territory", order: "asc" }]);
+  assert.deepEqual(Object.values(spec.steps)[0].group_by, [
+    "customer.territory",
+  ]);
+  const back = steps_from_spec(spec);
+  assert.equal(back.length, 2);
+  assert.deepEqual(back[1].filters, later.filters);
+  assert.deepEqual(to_spec(back, 1, ctx), spec);
+});
+
+import { auto_chart_type } from "./state.js";
+
+test("groups of a field draw as a Row, largest first; periods and ranges keep their order", () => {
+  const s = new_step(SI);
+  s.numbers = [{ kind: "field", aggregate: "Count" }];
+  s.group = [{ field: "customer" }];
+  assert.equal(auto_chart_type(s), "Row");
+  assert.deepEqual(to_spec([s], 0, ctx).order_by, [
+    { by: "count", order: "desc" },
+  ]);
+
+  s.sort = { by: "customer", order: "asc" };
+  assert.deepEqual(to_spec([s], 0, ctx).order_by, [
+    { by: "customer", order: "asc" },
+  ]);
+
+  const t = new_step(SI);
+  t.numbers = [{ kind: "field", aggregate: "Count" }];
+  t.group = [{ field: "posting_date", interval: "Monthly" }];
+  assert.equal(auto_chart_type(t), "Bar");
+  assert.equal(to_spec([t], 0, ctx).order_by, undefined);
+
+  const r = new_step(SI);
+  r.numbers = [{ kind: "field", aggregate: "Count" }];
+  r.calculated = [
+    ranges_column("grand_total", "Grand Total", [
+      [1, 5],
+      [6, ""],
+    ]),
+  ];
+  r.group = [{ field: "grand_total_range" }];
+  assert.equal(auto_chart_type(r), "Bar");
+  assert.equal(to_spec([r], 0, ctx).order_by, undefined);
+});
+
+test("a list's filters: its own DocType's lose the DocType, a child table's are left out", () => {
+  const given = [
+    ["Sales Invoice", "customer", "=", "C1"],
+    ["Sales Invoice Item", "item_code", "=", "I1"],
+    ["status", "=", "Paid"],
+  ];
+  assert.deepEqual(list_filters("Sales Invoice", given), {
+    filters: [
+      ["customer", "=", "C1"],
+      ["status", "=", "Paid"],
+    ],
+    dropped: 1,
+  });
+  assert.deepEqual(list_filters("Sales Invoice"), { filters: [], dropped: 0 });
+});

@@ -1,0 +1,506 @@
+<script setup>
+// /desk/insights: where a user starts. Home asks "what do you want to look at?": one box that
+// finds a DocType, a dashboard or a chart; then the DocTypes the user works with,
+// each one click into Explore; their dashboards; recent charts; last the numbers the team tracks.
+// Every list comes from frappe.analytics.api.get_home, which leaves out what
+// the user may not read.
+import { computed, onMounted, ref, watch } from "vue";
+import { Button, call, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
+import { List, ListCell, ListRow } from "frappe-ui/list";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import EmptyState from "./empty_state.vue";
+import { relative_time } from "./dates.js";
+import { chart_href, dashboard_href, explore_href, go, metric_href } from "./explore_link.js";
+import MetricTile from "./metric_tile.vue";
+import NewDashboardDialog from "./new_dashboard_dialog.vue";
+
+const emit = defineEmits(["title", "actions"]);
+
+const host = useHost();
+
+const TILES_SHOWN = 4;
+
+const home = ref(null);
+const load_error = ref(null);
+const text = ref("");
+const searching = ref(false);
+const show_all_metrics = ref(false);
+const denied = ref(new Set());
+
+onMounted(() => {
+	emit("title", __("Insights"));
+	load();
+});
+
+async function load(search = "") {
+	try {
+		const answer = await call("frappe.analytics.api.get_home", {
+			text: search,
+		});
+		if (search !== text.value.trim()) return; // a later search is on its way
+		if (search) results.value = answer;
+		else {
+			home.value = answer;
+			report_actions();
+		}
+		load_error.value = null;
+	} catch (e) {
+		load_error.value = e.message;
+	} finally {
+		searching.value = false;
+	}
+}
+
+// What the box finds as the user types; the home page's own lists stay as they were
+const results = ref(null);
+const active = ref(0);
+let search_timer = null;
+watch(text, (value) => {
+	clearTimeout(search_timer);
+	active.value = 0;
+	if (!value.trim()) {
+		results.value = null;
+		searching.value = false;
+		return;
+	}
+	searching.value = true;
+	search_timer = setTimeout(() => load(value.trim()), 200);
+});
+
+// one list for the keyboard: DocTypes, dashboards, charts, then the question
+const options = computed(() => {
+	const r = text.value.trim() && results.value;
+	if (!r) return [];
+	const found = [
+		...r.doctypes.slice(0, 5).map((d) => ({
+			key: `doctype:${d.name}`,
+			group: __("Explore"),
+			icon: "lucide-table",
+			label: __(d.name),
+			hint: __("See its rows, group and chart them"),
+			href: explore_href({ doctype: d.name }),
+			go: () => open_explore({ doctype: d.name }),
+		})),
+		...r.dashboards.map((d) => ({
+			key: `dashboard:${d.name}`,
+			group: __("Dashboards"),
+			icon: "lucide-layout-dashboard",
+			label: __(d.dashboard_name || d.name),
+			hint: chart_count(d),
+			href: dashboard_href(d.name),
+			go: () => open_dashboard(d),
+		})),
+		...r.charts.slice(0, 6).map((c) => ({
+			key: `chart:${c.name}`,
+			group: __("Charts"),
+			icon: CHART_ICONS[c.chart_type] || "lucide-chart-column",
+			label: c.title || c.name,
+			hint: __(c.chart_type),
+			href: chart_href(c.name),
+			go: () => open_chart(c),
+		})),
+	];
+	return found;
+});
+
+function on_key(event) {
+	const count = options.value.length;
+	if (event.key === "ArrowDown" && count) {
+		event.preventDefault();
+		active.value = (active.value + 1) % count;
+	} else if (event.key === "ArrowUp" && count) {
+		event.preventDefault();
+		active.value = (active.value - 1 + count) % count;
+	} else if (event.key === "Escape") {
+		text.value = "";
+	} else if (event.key === "Enter") {
+		event.preventDefault();
+		if (searching.value) return;
+		options.value[active.value]?.go();
+	}
+}
+
+function pick(event, option) {
+	if (option.href) return follow(event, option.go);
+	event.preventDefault();
+	option.go();
+}
+
+function report_actions() {
+	const actions = [];
+	if (home.value?.can_create_dashboard)
+		actions.push({ label: __("New Dashboard"), onClick: () => (creating.value = true) });
+	actions.push({ label: __("Explore a DocType"), onClick: () => open_explore({}) });
+	emit("actions", actions);
+}
+
+const DASHBOARDS_SHOWN = 8;
+const show_all_dashboards = ref(false);
+const shown_dashboards = computed(() => {
+	const all = home.value?.dashboards || [];
+	return show_all_dashboards.value ? all : all.slice(0, DASHBOARDS_SHOWN);
+});
+
+const metrics = computed(() =>
+	(home.value?.metrics || []).filter((m) => !denied.value.has(m.name))
+);
+const shown_metrics = computed(() =>
+	show_all_metrics.value ? metrics.value : metrics.value.slice(0, TILES_SHOWN)
+);
+
+function deny(name) {
+	denied.value = new Set([...denied.value, name]);
+}
+
+// home's cards are links: a plain click routes in place, Ctrl, Shift or middle click opens a tab
+function follow(event, then) {
+	event.stopPropagation();
+	if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+	event.preventDefault();
+	then();
+}
+const open_explore = (target) => go(host, explore_href(target));
+const open_dashboard = (dashboard) => go(host, dashboard_href(dashboard.name));
+const open_chart = (chart) => go(host, chart_href(chart.name));
+
+const creating = ref(false);
+
+const when = (value) => relative_time(value, host.locale, host.timezone);
+const number = (n) => (host.format ? host.format(n, { fieldtype: "Float", precision: 0 }) : n);
+// a capped count is "at least": Desk's list view reads 1001 as "1,000+"
+const rows = (count, capped) =>
+	capped
+		? __("{0}+ rows", [number(count - 1)])
+		: count === 1
+		? __("1 row")
+		: __("{0} rows", [number(count)]);
+
+// the charts the user can compute, and of how many when some are not theirs to see
+function chart_count({ charts, usable }) {
+	if (usable < charts) return __("{0} of {1} charts", [usable, charts]);
+	return charts === 1 ? __("1 chart") : __("{0} charts", [charts]);
+}
+
+const first_time = computed(() => home.value && !home.value.dashboards.length);
+
+const CHART_ICONS = {
+	Number: "lucide-hash",
+	Line: "lucide-chart-line",
+	Bar: "lucide-chart-column",
+	Row: "lucide-chart-bar",
+	Donut: "lucide-chart-pie",
+	Table: "lucide-table",
+};
+
+const CARD =
+	"flex min-w-0 items-center gap-3 rounded-4 border border-outline-gray-1 bg-surface-elevation-2 px-4 py-3 text-left transition-colors hover:border-outline-gray-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-outline-gray-4";
+</script>
+
+<template>
+	<div class="h-full overflow-y-auto">
+		<div class="mx-auto flex max-w-6xl flex-col gap-8 px-4 pb-12 pt-4">
+			<!-- the one box: finds a DocType, a dashboard or a chart -->
+			<div class="flex flex-col gap-2">
+				<div class="flex items-center gap-2">
+					<TextInput
+						v-model="text"
+						class="flex-1"
+						size="lg"
+						type="search"
+						role="combobox"
+						:aria-expanded="options.length > 0"
+						aria-controls="insights-home-results"
+						:placeholder="__('Find a DocType, dashboard or chart')"
+						@keydown="on_key"
+					>
+						<template #prefix>
+							<span
+								class="lucide-search size-4 text-ink-gray-5"
+								aria-hidden="true"
+							/>
+						</template>
+						<template #suffix>
+							<LoadingIndicator v-if="searching" class="size-4 text-ink-gray-4" />
+						</template>
+					</TextInput>
+				</div>
+
+				<ul
+					v-if="options.length"
+					id="insights-home-results"
+					role="listbox"
+					class="flex flex-col rounded-4 border border-outline-gray-1 bg-surface-elevation-2 p-1"
+				>
+					<template v-for="(option, i) in options" :key="option.key">
+						<li
+							v-if="i === 0 || options[i - 1].group !== option.group"
+							role="presentation"
+							class="px-2.5 pb-1 pt-2 text-sm text-ink-gray-5"
+						>
+							{{ option.group }}
+						</li>
+						<li role="option" :aria-selected="i === active">
+							<a
+								:href="option.href || '#'"
+								class="flex items-center gap-2 rounded px-2.5 py-1.5 text-base text-ink-gray-8"
+								:class="
+									i === active ? 'bg-surface-gray-3' : 'hover:bg-surface-gray-2'
+								"
+								@mouseenter="active = i"
+								@click="pick($event, option)"
+							>
+								<span
+									:class="option.icon"
+									class="size-4 shrink-0 text-ink-gray-5"
+									aria-hidden="true"
+								/>
+								<span class="truncate">{{ option.label }}</span>
+								<span
+									v-if="option.key.startsWith('doctype:') ? i === active : true"
+									class="ml-auto shrink-0 truncate text-sm text-ink-gray-5"
+									>{{ option.hint }}</span
+								>
+							</a>
+						</li>
+					</template>
+				</ul>
+				<p
+					v-else-if="text.trim() && results && !searching"
+					class="px-1 text-p-sm text-ink-gray-5"
+				>
+					{{ __("Nothing matches “{0}”.", [text.trim()]) }}
+				</p>
+			</div>
+
+			<EmptyState
+				v-if="load_error"
+				icon="lucide-circle-alert"
+				:title="__('Insights could not load')"
+				:description="load_error"
+			/>
+
+			<template v-else-if="home">
+				<section class="flex flex-col gap-3">
+					<div class="flex flex-col gap-1">
+						<h2 class="text-lg font-semibold text-ink-gray-8">{{ __("Explore") }}</h2>
+						<p class="text-p-base text-ink-gray-6">
+							{{
+								first_time
+									? __(
+											"Start here: open something you work with, see its rows, group them and save a chart."
+									  )
+									: __(
+											"Open a DocType to see its rows, group them and make a chart."
+									  )
+							}}
+						</p>
+					</div>
+					<div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
+						<a
+							v-for="doctype in home.doctypes"
+							:key="doctype.name"
+							:href="explore_href({ doctype: doctype.name })"
+							:class="CARD"
+							@click="follow($event, () => open_explore({ doctype: doctype.name }))"
+						>
+							<span
+								class="grid size-8 shrink-0 place-items-center rounded-4 bg-surface-gray-2"
+								aria-hidden="true"
+							>
+								<span class="lucide-table size-4 text-ink-gray-6" />
+							</span>
+							<span class="flex min-w-0 flex-col gap-1">
+								<span class="truncate text-base-medium text-ink-gray-8">{{
+									__(doctype.name)
+								}}</span>
+								<span class="truncate text-sm text-ink-gray-5">{{
+									rows(doctype.count, doctype.capped)
+								}}</span>
+							</span>
+							<span
+								class="lucide-chevron-right ml-auto size-4 shrink-0 text-ink-gray-4"
+								aria-hidden="true"
+							/>
+						</a>
+						<a
+							:href="explore_href({})"
+							:class="CARD"
+							@click="follow($event, () => open_explore({}))"
+						>
+							<span
+								class="grid size-8 shrink-0 place-items-center rounded-4 bg-surface-gray-2"
+								aria-hidden="true"
+							>
+								<span class="lucide-plus size-4 text-ink-gray-6" />
+							</span>
+							<span class="flex min-w-0 flex-col gap-1">
+								<span class="truncate text-base-medium text-ink-gray-8">{{
+									__("Another DocType")
+								}}</span>
+								<span class="truncate text-sm text-ink-gray-5">{{
+									__("Pick from all you can read")
+								}}</span>
+							</span>
+						</a>
+					</div>
+				</section>
+
+				<section class="flex flex-col gap-3">
+					<div class="flex h-7 items-center justify-between gap-2">
+						<h2 class="text-lg font-semibold text-ink-gray-8">
+							{{ __("Dashboards") }}
+						</h2>
+						<div class="flex items-center gap-2">
+							<Button
+								v-if="home.dashboards.length > DASHBOARDS_SHOWN"
+								variant="ghost"
+								:label="
+									show_all_dashboards
+										? __('Show fewer')
+										: __('Show all {0}', [home.dashboards.length])
+								"
+								@click="show_all_dashboards = !show_all_dashboards"
+							/>
+							<Button
+								v-if="home.can_create_dashboard"
+								icon-left="lucide-plus"
+								:label="__('New Dashboard')"
+								@click="creating = true"
+							/>
+						</div>
+					</div>
+					<div
+						v-if="home.dashboards.length"
+						class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4"
+					>
+						<a
+							v-for="dashboard in shown_dashboards"
+							:key="dashboard.name"
+							:href="dashboard_href(dashboard.name)"
+							:class="CARD"
+							@click="follow($event, () => open_dashboard(dashboard))"
+						>
+							<span
+								class="grid size-8 shrink-0 place-items-center rounded-4 bg-surface-gray-2"
+								aria-hidden="true"
+							>
+								<span class="lucide-layout-dashboard size-4 text-ink-gray-6" />
+							</span>
+							<span class="flex min-w-0 flex-col gap-1">
+								<span class="truncate text-base-medium text-ink-gray-8">
+									{{ __(dashboard.dashboard_name || dashboard.name) }}
+								</span>
+								<span class="truncate text-sm text-ink-gray-5">
+									{{ chart_count(dashboard) }} · {{ when(dashboard.modified) }}
+								</span>
+							</span>
+						</a>
+					</div>
+					<EmptyState
+						v-else
+						icon="lucide-layout-dashboard"
+						:title="__('No dashboards yet')"
+						:description="
+							__(
+								'Open a DocType above, make a chart, and choose Add to Dashboard. Or start an empty one with New Dashboard.'
+							)
+						"
+					/>
+				</section>
+
+				<section v-if="home.charts.length" class="flex flex-col gap-3">
+					<div class="flex h-7 items-center">
+						<h2 class="text-lg font-semibold text-ink-gray-8">
+							{{ __("Recent charts") }}
+						</h2>
+					</div>
+					<List
+						:columns="['auto', 'minmax(0,1fr)', 'auto', 'auto']"
+						divider="full"
+						class="list-gap-3 list-row-px-3 rounded-4 border border-outline-gray-1"
+					>
+						<ListRow
+							v-for="chart in home.charts"
+							:key="chart.name"
+							class="h-10"
+							@click="open_chart(chart)"
+						>
+							<ListCell>
+								<span
+									:class="CHART_ICONS[chart.chart_type] || 'lucide-chart-column'"
+									class="size-4 text-ink-gray-5"
+									aria-hidden="true"
+								/>
+							</ListCell>
+							<ListCell>
+								<a
+									:href="chart_href(chart.name)"
+									class="truncate text-base text-ink-gray-8"
+									@click="follow($event, () => open_chart(chart))"
+									>{{ chart.title || chart.name }}</a
+								>
+							</ListCell>
+							<ListCell class="hidden sm:flex">
+								<span class="text-sm text-ink-gray-5">{{
+									__(chart.chart_type)
+								}}</span>
+							</ListCell>
+							<ListCell class="justify-end">
+								<span class="whitespace-nowrap text-sm text-ink-gray-5">
+									{{ chart.modified_by }} · {{ when(chart.modified) }}
+								</span>
+							</ListCell>
+						</ListRow>
+					</List>
+				</section>
+
+				<section v-if="metrics.length" class="flex flex-col gap-3">
+					<div class="flex items-start justify-between gap-2">
+						<div class="flex flex-col gap-1">
+							<h2 class="text-lg font-semibold text-ink-gray-8">
+								{{ __("Numbers your team tracks") }}
+							</h2>
+							<p class="text-p-base text-ink-gray-6">
+								{{
+									__(
+										"Defined once and certified. Click one to see the rows behind it."
+									)
+								}}
+							</p>
+						</div>
+						<Button
+							v-if="metrics.length > TILES_SHOWN"
+							variant="ghost"
+							:label="
+								show_all_metrics
+									? __('Show fewer')
+									: __('Show all {0}', [metrics.length])
+							"
+							@click="show_all_metrics = !show_all_metrics"
+						/>
+					</div>
+					<div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
+						<MetricTile
+							v-for="metric in shown_metrics"
+							:key="metric.name"
+							:metric="metric"
+							@denied="deny"
+							@open="(m) => go(host, metric_href(m.name))"
+						/>
+					</div>
+				</section>
+			</template>
+
+			<div
+				v-else
+				class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4"
+				aria-busy="true"
+			>
+				<Skeleton v-for="n in 8" :key="n" class="h-16 rounded-4" />
+			</div>
+		</div>
+		<NewDashboardDialog v-model:open="creating" />
+	</div>
+</template>

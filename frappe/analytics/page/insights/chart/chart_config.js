@@ -1,0 +1,839 @@
+/**
+ * An analytics query result, turned into the props of a frappe-ui chart.
+ *
+ *     chart_config(chart_type, columns, rows, options, env) → config
+ *
+ * Pure: no Vue, no DOM, no `frappe`, so the Flow chat (its own Vite project) imports this
+ * same file. `columns` and `rows` are the result shape of the analytics query API: each
+ * column is `{name, label, kind: "time" | "group" | "metric", fieldtype, format, precision}`
+ * and each row an array in column order.
+ *
+ * Nothing needs configuring to draw a result: a time column becomes the x axis, a group
+ * column the series or the categories, and several metrics several series.
+ *
+ * `options`, all optional, and only what a dashboard card needs:
+ *
+ *   stacked      Boolean. Bar, Row and Line with several series: stack them.
+ *   show_legend  Boolean, default true. Shows the legend when there is more than one series.
+ *   show_values  Boolean. Prints each value on its mark (Bar, Row, Line) or each slice's
+ *                share (Donut).
+ *   color        A CSS color. The color of a one-series chart, or of Number's reading.
+ *   palette      "sequential" | "categorical" | "diverging", or a list of CSS colors. The
+ *                ramp series and slices take their colors from. frappe-ui's default when unset.
+ *   limit        Number. Donut: the slices shown before the rest are summed into "Others".
+ *                Bar, Row, Line split by a group: the series shown before "Others".
+ *   x_label      Title of the category or time axis.
+ *   y_label      Title of the value axis.
+ *   y_min        Number. Where the value axis starts; unset follows the data.
+ *   sparkline    Boolean, default true. Number: the line of its periods under the reading. A
+ *                card too short for it and the comparison line under it sets false.
+ *
+ * `env`, optional, is where the caller prints numbers. Desk passes its own formatters, so a
+ * value reads as desk prints a field of its type; without them `Intl` prints it.
+ *
+ *   locale            "en", "en-IN", ...
+ *   currency          The currency a Currency column is in when the column names none.
+ *   format(value, column)          A full value, such as "₹ 12,345.67".
+ *   format_compact(value, column)  A shortened one, such as "₹ 12.3 L", for axes and Number.
+ *   __(text)          Translates a label.
+ *
+ * A metric column with `mixed_currency` (amounts of several currencies added up) prints as a
+ * plain number, and the config's `mixed_currency` lists the currencies for a note.
+ *
+ * The returned config is `{type, component_props, table, meta, mixed_currency}`. `type` is one of
+ * number | line | bar | row | donut | table; `component_props` are the frappe-ui chart's
+ * props; `table` is set for Table; `meta` is what `point_for_event` reads to tell a click.
+ */
+
+export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
+
+// frappe-ui's key for the bucket `maxSlices` and `maxSeries` sum the tail into (its
+// `OTHERS_KEY`, written out so this file imports nothing)
+export const OTHERS_KEY = "__others__";
+
+// a reading this large prints shortened on Number
+const COMPACT_FROM = 100000;
+
+const SERIES_KEY = "__series";
+
+/**
+ * @param {string} chart_type  Number | Line | Bar | Row | Donut | Table (any case)
+ * @param {Array<Object>} columns
+ * @param {Array<Array>} rows
+ * @param {Object} [options]
+ * @param {Object} [env]  also the result's `partial` and `currency_split`, when it has them
+ */
+export function chart_config(chart_type, columns = [], rows = [], options = {}, env = {}) {
+	const type = String(chart_type || "Bar").toLowerCase();
+	if (!CHART_TYPES.map((t) => t.toLowerCase()).includes(type)) {
+		throw new Error(translate(env, "Unknown chart type {0}", [chart_type]));
+	}
+	options = options || {};
+	const fmt = formatters(env);
+	const shape = read_shape(columns || [], rows || [], env);
+
+	const build = { number: number_config, table: table_config, donut: donut_config }[type];
+	const config = build
+		? build(shape, options, fmt, env)
+		: axis_config(type, shape, options, fmt, env);
+	return {
+		type,
+		...config,
+		// a reading per currency is not a sum of currencies: no "mixed" note under it
+		mixed_currency: config.per_currency ? null : shape.mixed_currency,
+	};
+}
+
+/**
+ * What a click on a mark means, as `{metric, time, group, value}`: the metric's name, the
+ * time column's value (or null), and each group column's value, as the result holds them.
+ * The "Others" slice or series carries `others: true` and no group values.
+ *
+ * @param {Object} config  what `chart_config` returned
+ * @param {Object} event   the frappe-ui chart's `select` event, or `{row}` for a Table row
+ */
+export function point_for_event(config, event) {
+	const { meta } = config;
+	if (!meta || !event) return null;
+	const point = {
+		metric: meta.metric || null,
+		time: null,
+		group: {},
+		value: event.value ?? null,
+	};
+
+	if (config.type === "number") {
+		point.time = meta.last_time ?? null;
+		point.value = config.component_props?.value ?? null;
+		return point;
+	}
+	if (config.type === "table") {
+		const row = event.row || {};
+		if (meta.time) point.time = row[meta.time];
+		for (const name of meta.groups) point.group[name] = row[name];
+		point.metric = event.metric || meta.metric;
+		point.value = point.metric in row ? row[point.metric] : null;
+		return point;
+	}
+	if (config.type === "donut") {
+		if (event.name === OTHERS_KEY) return { ...point, others: true };
+		Object.assign(point, meta.category_values[event.name] || {});
+		point.group = { ...(point.group || {}) };
+		return point;
+	}
+
+	// axis charts
+	const row = event.row || {};
+	const x = meta.x_values[row[meta.x]] || {};
+	if (x.time !== undefined) point.time = x.time;
+	Object.assign(point.group, x.group || {});
+	if (meta.split) {
+		if (event.name === OTHERS_KEY) return { ...point, others: true };
+		Object.assign(point.group, meta.split_values[event.name] || {});
+	} else if (meta.metrics.includes(event.name)) {
+		point.metric = event.name;
+	}
+	return point;
+}
+
+/**
+ * Rows of a Table config, sorted by one column. Nulls go last whichever way.
+ *
+ * @param {Array<Object>} rows
+ * @param {string} by     column name
+ * @param {"asc"|"desc"} order
+ */
+export function sort_rows(rows, by, order = "asc") {
+	if (!by) return rows;
+	const sign = order === "desc" ? -1 : 1;
+	return [...rows].sort((a, b) => {
+		const x = a[by];
+		const y = b[by];
+		if (x == null && y == null) return 0;
+		if (x == null) return 1;
+		if (y == null) return -1;
+		if (typeof x === "number" && typeof y === "number") return (x - y) * sign;
+		return String(x).localeCompare(String(y), undefined, { numeric: true }) * sign;
+	});
+}
+
+// ---------------------------------------------------------------------------
+// the result, read once
+
+function read_shape(columns, rows, env) {
+	// amounts of several currencies added up print as plain numbers: no one symbol is right
+	const mixed = columns.filter((c) => c.kind === "metric" && c.mixed_currency);
+	if (mixed.length) {
+		columns = columns.map((c) =>
+			c.mixed_currency ? { ...c, format: "Number", fieldtype: "Float", currency: null } : c
+		);
+	}
+	const time = columns.find((c) => c.kind === "time") || null;
+	const groups = columns.filter((c) => c.kind === "group");
+	const metrics = columns.filter((c) => c.kind === "metric");
+	let records = rows.map((row) =>
+		Object.fromEntries(columns.map((column, i) => [column.name, row[i]]))
+	);
+	// a time axis and a period-over-period change both read oldest first
+	if (time) {
+		records = [...records].sort((a, b) =>
+			String(a[time.name] ?? "").localeCompare(String(b[time.name] ?? ""))
+		);
+	}
+	const grain = time ? time_grain(records.map((r) => r[time.name])) : null;
+	return {
+		columns,
+		time,
+		groups,
+		metrics,
+		records,
+		grain,
+		not_set: translate(env, "Not Set"),
+		// the currencies added up, when a metric's amounts mix them: ["INR", "USD"]
+		mixed_currency: mixed.length
+			? [...new Set(mixed.flatMap((c) => c.currencies || []))].sort()
+			: null,
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Line, Bar, Row
+
+function axis_config(type, shape, options, fmt, env) {
+	const { time, groups, metrics, records } = shape;
+	const metric = metrics[0];
+	const meta = {
+		metric: metric?.name || null,
+		metrics: metrics.map((m) => m.name),
+		time: time?.name || null,
+		groups: groups.map((g) => g.name),
+		x: null,
+		x_values: {},
+		split: null,
+		split_values: {},
+	};
+
+	// no time and no group: each metric is a bar of its own
+	if (!time && !groups.length) {
+		const x = "__metric";
+		const data = metrics.map((m) => ({
+			[x]: m.label || m.name,
+			value: records[0]?.[m.name] ?? null,
+		}));
+		metrics.forEach((m) => (meta.x_values[m.label || m.name] = {}));
+		meta.x = x;
+		return {
+			component_props: {
+				...axis_props(type, options, metric, fmt),
+				data,
+				x,
+				y: "value",
+				seriesConfig: { value: series_style(metric, options, fmt, env) },
+				xAxis: { title: options.x_label || undefined },
+			},
+			meta,
+		};
+	}
+
+	// the x axis is the time column, else the first group; the groups left split the series
+	const x_column = time || groups[0];
+	const split_columns = time ? groups : groups.slice(1);
+	const x = x_column.name;
+	meta.x = x;
+
+	const data = records.map((record) => {
+		const row = { ...record };
+		const x_raw = record[x];
+		const x_key = x_raw == null ? shape.not_set : time ? x_raw : String(x_raw);
+		row[x] = x_key;
+		meta.x_values[x_key] = time ? { time: x_raw } : { group: { [x]: x_raw } };
+		if (split_columns.length) {
+			const key = split_columns
+				.map((c) => (record[c.name] == null ? shape.not_set : String(record[c.name])))
+				.join(" · ");
+			row[SERIES_KEY] = key;
+			meta.split_values[key] = Object.fromEntries(
+				split_columns.map((c) => [c.name, record[c.name]])
+			);
+		}
+		return row;
+	});
+
+	const props = {
+		...axis_props(type, options, metric, fmt),
+		data,
+		x,
+		xAxis: {
+			title: options.x_label || undefined,
+			...(time
+				? { format: (value) => period_label(value, shape.grain, env) }
+				: category_axis(type, data.length)),
+		},
+	};
+
+	if (split_columns.length) {
+		meta.split = SERIES_KEY;
+		props.y = metric?.name;
+		props.splitBy = SERIES_KEY;
+		if (options.limit) props.maxSeries = Number(options.limit) + 1;
+		// every split series is the one metric, so they print alike
+		props.seriesConfig = Object.fromEntries(
+			[...Object.keys(meta.split_values), OTHERS_KEY].map((key) => [
+				key,
+				{ format: value_format(metric, options, fmt) },
+			])
+		);
+	} else {
+		// a percent added column (% change, share of total) beside its counts reads on an axis of
+		// its own, as a line: on the counts' axis a -97.8 % bar dwarfs a count of 1
+		const on_second = (m) => m.show_as && metric_format(m) === "Percent";
+		const second = type === "row" ? [] : metrics.filter(on_second);
+		const first = metrics.filter((m) => !second.includes(m));
+		if (second.length && first.length) {
+			props.y = first.map((m) => m.name);
+			props.y2 = second.map((m) => m.name);
+			props.y2Axis = { format: (value) => fmt.compact(value, second[0]) };
+			props.yAxis.format = (value) => fmt.compact(value, first[0]);
+		} else {
+			props.y = metrics.map((m) => m.name);
+		}
+		props.seriesConfig = Object.fromEntries(
+			metrics.map((m) => [
+				m.name,
+				{
+					...series_style(m, options, fmt, env, metrics.length === 1),
+					...(props.y2?.includes(m.name) ? { type: "line", showDataPoints: true } : {}),
+				},
+			])
+		);
+	}
+	return { component_props: props, meta };
+}
+
+// every category keeps its label: a long list turns its labels and cuts each one short, where
+// echarts would drop every other label without a word
+function category_axis(type, count) {
+	if (type === "row") return {};
+	return {
+		echartOptions: {
+			axisLabel: {
+				interval: 0,
+				hideOverlap: false,
+				rotate: count > 6 ? 35 : 0,
+				width: count > 6 ? 110 : undefined,
+				overflow: "truncate",
+			},
+		},
+	};
+}
+
+/**
+ * A period on a time axis, with a note when its bucket holds fewer days than the period: the
+ * current one "to date", a first one the timespan cut "from 26 Aug".
+ */
+function period_label(value, grain, env) {
+	// a time axis may hand its ticks over as epoch milliseconds
+	if (typeof value === "number") {
+		const d = new Date(value);
+		const pad = (n) => String(n).padStart(2, "0");
+		value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+	}
+	const label = format_period(value, grain, env);
+	const iso = String(value ?? "").slice(0, 10);
+	const partial = env.partial || {};
+	if (partial.last && iso === String(partial.last.period).slice(0, 10))
+		return `${label} (${translate(env, "to date")})`;
+	if (partial.first && iso === String(partial.first.period).slice(0, 10)) {
+		const from = to_date(partial.first.from);
+		const day = from
+			? new Intl.DateTimeFormat(env.locale || undefined, {
+					day: "numeric",
+					month: "short",
+			  }).format(from)
+			: "";
+		return `${label} (${translate(env, "from {0}", [day])})`;
+	}
+	return label;
+}
+
+function axis_props(type, options, metric, fmt) {
+	const props = {
+		yAxis: {
+			title: options.y_label || undefined,
+			format: metric ? (value) => fmt.compact(value, metric) : undefined,
+		},
+	};
+	if (is_number(options.y_min)) props.yAxis.min = Number(options.y_min);
+	// the same short measure clips the descenders of the bottom axis labels ("Aug" read "Aua")
+	props.echartOptions = { grid: { bottom: 4 } };
+	if (type === "row") {
+		props.horizontal = true;
+		// echarts sizes the label column a few pixels short of what the browser draws, which
+		// clips the first letter of the longest name
+		props.echartOptions = { grid: { left: 16, bottom: 4 } };
+	}
+	if (options.stacked && type !== "line") props.stacked = true;
+	if (options.show_values) props.showDataLabels = true;
+	if (options.palette) props.palette = options.palette;
+	return props;
+}
+
+function series_style(metric, options, fmt, env, only = true) {
+	const style = {
+		label: metric?.label || metric?.name,
+		format: value_format(metric, options, fmt),
+	};
+	if (only && options.color) style.color = options.color;
+	return style;
+}
+
+// values printed on the marks read shortened, the tooltip in full
+function value_format(metric, options, fmt) {
+	if (!metric) return undefined;
+	return options.show_values
+		? (value) => fmt.compact(value, metric)
+		: (value) => fmt.full(value, metric);
+}
+
+// ---------------------------------------------------------------------------
+// Donut
+
+function donut_config(shape, options, fmt, env) {
+	const { time, groups, metrics, records } = shape;
+	const metric = metrics[0];
+	const category_columns = groups.length ? groups : time ? [time] : [];
+	const meta = {
+		metric: metric?.name || null,
+		metrics: metrics.map((m) => m.name),
+		time: time?.name || null,
+		groups: groups.map((g) => g.name),
+		category_values: {},
+	};
+
+	let data;
+	if (!category_columns.length) {
+		// no category: each metric is a slice
+		data = metrics.map((m) => ({
+			category: m.label || m.name,
+			value: records[0]?.[m.name] ?? null,
+		}));
+		metrics.forEach((m) => (meta.category_values[m.label || m.name] = { metric: m.name }));
+	} else {
+		// one slice per category; rows that share it (another group, another period) add up
+		const totals = new Map();
+		for (const record of records) {
+			const label = category_columns
+				.map((c) =>
+					record[c.name] == null
+						? shape.not_set
+						: c.kind === "time"
+						? format_period(record[c.name], shape.grain, env)
+						: String(record[c.name])
+				)
+				.join(" · ");
+			if (!totals.has(label)) {
+				totals.set(label, 0);
+				const values = { group: {} };
+				for (const c of category_columns) {
+					if (c.kind === "time") values.time = record[c.name];
+					else values.group[c.name] = record[c.name];
+				}
+				meta.category_values[label] = values;
+			}
+			const value = to_number(record[metric?.name]);
+			if (value != null) totals.set(label, totals.get(label) + value);
+		}
+		data = [...totals].map(([category, value]) => ({ category, value }));
+	}
+
+	const props = {
+		data,
+		category: "category",
+		value: "value",
+		centerLabel: translate(env, "Total"),
+		// the readout sits in the ring's hole, so it reads shortened
+		format: metric ? (value) => fmt.compact(value, metric) : undefined,
+		// a time category keeps its order; any other reads biggest first
+		order: !groups.length && time ? "rows" : "size",
+	};
+	if (options.limit) props.maxSlices = Number(options.limit) + 1;
+	if (options.show_values) props.showDataLabels = true;
+	if (options.palette) props.palette = options.palette;
+	return { component_props: props, meta };
+}
+
+// ---------------------------------------------------------------------------
+// Number
+
+function number_config(shape, options, fmt, env) {
+	const { time, metrics, records } = shape;
+	const metric = metrics[0];
+	const meta = { metric: metric?.name || null, metrics: metrics.map((m) => m.name), groups: [] };
+	if (!metric) return { component_props: { value: null }, meta, empty: true };
+
+	const by_period = time ? sum_by(records, time.name, metric.name) : null;
+	let value;
+	const props = {};
+	// a change is green or red only when the metric says which way is good
+	if (metric.good_direction === "Lower") props.negativeIsBetter = true;
+	const neutral_delta = !metric.good_direction;
+
+	if (metric.mixed_currency) {
+		// rupees and dollars never add up to one reading: one per currency, else none
+		const last_time = by_period?.length ? by_period[by_period.length - 1][0] : null;
+		if (last_time != null) {
+			meta.last_time = last_time;
+			props.subtitle = period_label(last_time, shape.grain, env);
+		}
+		const readings = per_currency(metric, last_time, fmt, env);
+		props.value = readings ? readings.join(" · ") : translate(env, "Pick a company");
+		return {
+			component_props: props,
+			meta,
+			empty: false,
+			per_currency: Boolean(readings),
+			neutral_delta,
+		};
+	}
+
+	if (by_period && by_period.length) {
+		const [last_time, last] = by_period[by_period.length - 1];
+		const previous = by_period.length > 1 ? by_period[by_period.length - 2] : null;
+		value = last;
+		meta.last_time = last_time;
+		props.subtitle = period_label(last_time, shape.grain, env);
+		if (by_period.length > 1 && options.sparkline !== false) {
+			props.sparkline = {
+				data: by_period.map(([, v]) => v),
+				type: "area",
+				...(options.color ? { color: options.color } : {}),
+			};
+		}
+		const partial = env.partial?.last;
+		const is_partial =
+			partial && String(last_time).slice(0, 10) === String(partial.period).slice(0, 10);
+		let before = null;
+		let caption = null;
+		if (is_partial) {
+			// a month to date against the same days of the month before, never a whole month
+			if (partial.previous) {
+				before = to_number(partial.previous.values?.[metric.name]);
+				caption = translate(env, "vs {0}", [day_range(partial.previous, env)]);
+			}
+		} else if (previous) {
+			before = previous[1];
+			caption = translate(env, "vs {0}", [format_period(previous[0], shape.grain, env)]);
+		}
+		const delta = caption ? change(last, before, metric) : null;
+		if (delta != null) {
+			props.delta = delta;
+			props.deltaSuffix = metric_format(metric) === "Percent" ? " pts" : "%";
+			props.deltaFormat = (v) => round(v, 1).toLocaleString(env.locale || undefined);
+			props.deltaCaption = caption;
+		}
+	} else {
+		value = records.length
+			? records.reduce((total, r) => total + (to_number(r[metric.name]) || 0), 0)
+			: null;
+		if (records.length && records.every((r) => to_number(r[metric.name]) == null))
+			value = null;
+	}
+
+	props.value = value ?? null;
+	props.format = (v) =>
+		Math.abs(v) >= COMPACT_FROM ? fmt.compact(v, metric) : fmt.full(v, metric);
+	if (options.color) props.color = options.color;
+	return { component_props: props, meta, empty: value == null, neutral_delta };
+}
+
+/**
+ * A mixed-currency metric's reading per currency, from the result's `currency_split` (the same
+ * query grouped by the company's currency): ["₹ 2.53 Cr", "$ 120.5 K"]. Null without a split.
+ */
+function per_currency(metric, time_value, fmt, env) {
+	const split = env.currency_split;
+	if (!split?.columns || !split.rows) return null;
+	const names = split.columns.map((c) => c.name);
+	const at = (name) => names.indexOf(name);
+	const value_at = at(metric.name);
+	const currency_at = at(split.group);
+	const time_at = split.columns.findIndex((c) => c.kind === "time");
+	if (value_at < 0 || currency_at < 0) return null;
+	const sums = new Map();
+	for (const row of split.rows) {
+		if (time_value != null && time_at >= 0 && String(row[time_at]) !== String(time_value))
+			continue;
+		const currency = row[currency_at];
+		const v = to_number(row[value_at]);
+		if (!currency || v == null) continue;
+		sums.set(currency, (sums.get(currency) || 0) + v);
+	}
+	if (!sums.size) return null;
+	return [...sums.entries()]
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([currency, v]) => {
+			const column = {
+				...metric,
+				format: "Currency",
+				fieldtype: "Currency",
+				currency,
+				mixed_currency: false,
+			};
+			return Math.abs(v) >= COMPACT_FROM ? fmt.compact(v, column) : fmt.full(v, column);
+		});
+}
+
+/** "1–24 Oct" for {from, to} in one month, else both days in full. */
+function day_range(range, env) {
+	const from = to_date(range.from);
+	const to = to_date(range.to);
+	if (!from || !to) return "";
+	const locale = env.locale || undefined;
+	const month = new Intl.DateTimeFormat(locale, { month: "short" }).format(to);
+	if (from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear()) {
+		return `${from.getDate()}–${to.getDate()} ${month}`;
+	}
+	const day = (d) =>
+		new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(d);
+	return `${day(from)} – ${day(to)}`;
+}
+
+// the change against the period before: a percent, or points for a percent metric
+function change(now, before, metric) {
+	if (now == null || before == null) return null;
+	if (metric_format(metric) === "Percent") return now - before;
+	if (before === 0) return null;
+	return ((now - before) / Math.abs(before)) * 100;
+}
+
+// ---------------------------------------------------------------------------
+// Table
+
+function table_config(shape, options, fmt, env) {
+	const { time, groups, metrics, records } = shape;
+	const columns = shape.columns.map((column) => ({
+		name: column.name,
+		label: column.label || column.name,
+		kind: column.kind,
+		align: column.kind === "metric" ? "end" : "start",
+		format:
+			column.kind === "metric"
+				? (value) => (value == null ? "" : fmt.full(value, column))
+				: column.kind === "time"
+				? (value) =>
+						value == null ? shape.not_set : format_period(value, shape.grain, env)
+				: (value) => (value == null ? shape.not_set : String(value)),
+	}));
+
+	// counts and sums add up; an average, a distinct count, a formula or a percent does not
+	const adds_up = (m) =>
+		"aggregate" in m ? ["count", "sum"].includes(m.aggregate) : metric_format(m) !== "Percent";
+	const totals =
+		records.length > 1 && metrics.length
+			? Object.fromEntries(
+					metrics
+						.filter(adds_up)
+						.map((m) => [
+							m.name,
+							records.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0),
+						])
+			  )
+			: null;
+
+	return {
+		component_props: {},
+		table: { columns, rows: records, totals, total_label: translate(env, "Total") },
+		meta: {
+			metric: metrics[0]?.name || null,
+			metrics: metrics.map((m) => m.name),
+			time: time?.name || null,
+			groups: groups.map((g) => g.name),
+		},
+		empty: !records.length,
+	};
+}
+
+// ---------------------------------------------------------------------------
+// formatting
+
+/** How a column's values read: its `format`, else what its fieldtype says. */
+export function metric_format(column) {
+	if (column?.format) return column.format;
+	if (column?.fieldtype === "Currency") return "Currency";
+	if (column?.fieldtype === "Percent") return "Percent";
+	return "Number";
+}
+
+function formatters(env) {
+	const locale = env.locale || undefined;
+	const currency_of = (column) => column?.currency || env.currency || null;
+	const decimals = (column, fallback) => {
+		if (column?.precision != null && column.precision !== "") return Number(column.precision);
+		return column?.fieldtype === "Int" ? 0 : fallback;
+	};
+
+	function intl_full(value, column) {
+		const n = to_number(value);
+		if (n == null) return "";
+		const kind = metric_format(column);
+		if (kind === "Percent") return `${round(n, decimals(column, 1)).toLocaleString(locale)}%`;
+		const digits = decimals(column, Number.isInteger(n) ? 0 : 2);
+		const currency = kind === "Currency" ? currency_of(column) : null;
+		try {
+			return new Intl.NumberFormat(locale, {
+				...(currency ? { style: "currency", currency } : {}),
+				minimumFractionDigits: kind === "Currency" ? digits : 0,
+				maximumFractionDigits: digits,
+			}).format(n);
+		} catch {
+			return n.toLocaleString(locale);
+		}
+	}
+
+	function intl_compact(value, column) {
+		const n = to_number(value);
+		if (n == null) return "";
+		const kind = metric_format(column);
+		if (kind === "Percent") return intl_full(n, column);
+		const currency = kind === "Currency" ? currency_of(column) : null;
+		try {
+			return new Intl.NumberFormat(locale, {
+				notation: "compact",
+				maximumFractionDigits: 1,
+				...(currency ? { style: "currency", currency } : {}),
+			}).format(n);
+		} catch {
+			return n.toLocaleString(locale);
+		}
+	}
+
+	return {
+		full: (value, column) =>
+			to_number(value) == null
+				? ""
+				: env.format?.(value, column, currency_of(column)) ?? intl_full(value, column),
+		compact: (value, column) =>
+			to_number(value) == null
+				? ""
+				: metric_format(column) === "Percent"
+				? env.format?.(value, column, null) ?? intl_full(value, column)
+				: env.format_compact?.(value, column, currency_of(column)) ??
+				  intl_compact(value, column),
+	};
+}
+
+/** The grain a list of ISO dates is spaced at, from the smallest gap between them. */
+export function time_grain(values) {
+	const days = [...new Set(values.filter(Boolean).map(String))]
+		.map((v) => to_date(v))
+		.filter(Boolean)
+		.map((d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000)
+		.sort((a, b) => a - b);
+	if (days.length < 2) {
+		// one period: a first of January reads as a year, a first of the month as a month
+		const d = to_date(values.find(Boolean));
+		if (!d) return "day";
+		if (d.getDate() === 1 && d.getMonth() === 0) return "year";
+		if (d.getDate() === 1) return "month";
+		return "day";
+	}
+	let gap = Infinity;
+	for (let i = 1; i < days.length; i++) gap = Math.min(gap, days[i] - days[i - 1]);
+	if (gap >= 365) return "year";
+	if (gap >= 89) return "quarter";
+	if (gap >= 28) return "month";
+	if (gap >= 7) return "week";
+	return "day";
+}
+
+/** A period as a reader names it: "Nov 2026", "Q4 2026", "2026", "24 Nov 2026". */
+export function format_period(value, grain, env = {}) {
+	const d = to_date(value);
+	if (!d) return value == null ? "" : String(value);
+	const locale = env.locale || undefined;
+	const date = (opts) => new Intl.DateTimeFormat(locale, opts).format(d);
+	switch (grain) {
+		case "year":
+			return String(d.getFullYear());
+		case "quarter":
+			return `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
+		case "month":
+			return date({ month: "short", year: "numeric" });
+		case "week":
+			return translate(env, "Week of {0}", [
+				date({ day: "numeric", month: "short", year: "numeric" }),
+			]);
+		default:
+			return date({ day: "numeric", month: "short", year: "numeric" });
+	}
+}
+
+/**
+ * A spec's time range (spec v1) as a reader names it: "This year", "Last month", "Past 12 months",
+ * "1 Jan 2026 – 30 Jun 2026", "All time".
+ */
+export function describe_range(range, env = {}) {
+	if (!range) return translate(env, "All time");
+	if (range.calendar) {
+		const which = range.calendar === "current" ? "This" : "Last";
+		if (range.unit === "day") return translate(env, which === "This" ? "Today" : "Yesterday");
+		return translate(env, `${which} ${range.unit}`);
+	}
+	if (range.last) {
+		const one = {
+			week: "Past week",
+			month: "Past month",
+			quarter: "Past 3 months",
+			year: "Past 12 months",
+		};
+		if (range.last === 1 && one[range.unit]) return translate(env, one[range.unit]);
+		return translate(env, `Past ${range.last} ${range.unit}s`);
+	}
+	const day = (v) => (v ? format_period(v, "day", env) : "…");
+	return `${day(range.from)} – ${day(range.to)}`;
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+
+function sum_by(records, key, value_key) {
+	const sums = new Map();
+	for (const record of records) {
+		const k = record[key];
+		if (k == null) continue;
+		const v = to_number(record[value_key]);
+		if (!sums.has(k)) sums.set(k, null);
+		if (v != null) sums.set(k, (sums.get(k) || 0) + v);
+	}
+	return [...sums];
+}
+
+/** An ISO date or datetime, read as a local calendar day so no zone moves it. */
+function to_date(value) {
+	if (value instanceof Date) return value;
+	const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+	if (!match) return null;
+	return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+function to_number(value) {
+	if (value === null || value === undefined || value === "") return null;
+	const n = Number(value);
+	return Number.isNaN(n) ? null : n;
+}
+
+function round(value, digits) {
+	const factor = 10 ** digits;
+	return Math.round(value * factor) / factor;
+}
+
+function translate(env, text, args) {
+	const translated = env.__ ? env.__(text, args) : text;
+	if (env.__ || !args) return translated;
+	return translated.replace(/\{(\d+)\}/g, (_, i) => args[i]);
+}
+
+// an empty input is no minimum, and zero is one
+function is_number(value) {
+	return value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
+}

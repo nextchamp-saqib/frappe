@@ -1,0 +1,757 @@
+// Explore's state and what it asks the server for, apart from how the screen draws it: the steps
+// (state.js), the fields of each step's source, the result, opening from the address, unsaved work
+// kept per source, and saving. The panel's sections and the page read it through
+// `inject("explore")`.
+//
+// Address: /desk/insights/explore[/<DocType>]?filters=|metric=|chart=|spec=
+import { computed, reactive, ref, shallowRef, watch } from "vue";
+
+import { call } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import { write_chart } from "../charts.js";
+import { load_meta, meta_now } from "./meta.js";
+import {
+	SEP,
+	add_after as next_steps,
+	chart_type_of,
+	date_field_of,
+	distinct_labels,
+	is_empty_step,
+	is_numeric,
+	key_of,
+	list_filters,
+	mode,
+	new_step,
+	number_labels,
+	numbers_of,
+	result_name,
+	rows_args,
+	short_label,
+	show_as_short,
+	source_of,
+	steps_for,
+	steps_from_spec,
+	to_spec,
+	trail,
+	value_label,
+} from "./state.js";
+
+// v1: a draft kept before spec v1 holds shapes the spec refuses, so it is not offered back
+const DRAFT = "insights-explore-v1:";
+
+// What a refusal says to a person: plain words for a missing record or one they may not read,
+// else the server's own message
+function plain_error(e) {
+	if (e?.exc_type === "PermissionError")
+		return __("You do not have permission to see this. Ask your System Manager for access.");
+	if (e?.exc_type === "DoesNotExistError")
+		return __("Not found. It may have been deleted or renamed.");
+	return e?.messages?.length ? e.messages.join(" ").replace(/<[^>]*>/g, "") : e?.message;
+}
+
+// `embedded`: drawn inside another screen (a dashboard card in Edit): it keeps no unsaved work of
+// its own in the browser and never leaves the page.
+export function use_explore(props, { embedded = false } = {}) {
+	const host = useHost();
+	const steps = ref([]);
+	const at = ref(0);
+	// the step whose result is shown: a later step with nothing in it yet (just made by the
+	// panel foot's +) shows the result before it
+	const shown = computed(() =>
+		at.value > 0 && steps.value[at.value] && is_empty_step(steps.value[at.value])
+			? at.value - 1
+			: at.value
+	);
+	const step = computed(() => steps.value[shown.value] || null);
+	const chart_ref = ref(null); // {name, title, can_write}: the saved chart Explore opened
+	// a saved chart Explore cannot show as steps (its first step reads several DocTypes): drawn
+	// from its stored spec, read only (fixed_chart.vue)
+	const fixed = shallowRef(null);
+	// the saved chart's steps as saved, to tell whether anything changed since
+	const saved_steps = ref(null);
+	let take_saved = false;
+	const dirty = computed(
+		() => Boolean(chart_ref.value) && JSON.stringify(steps.value) !== saved_steps.value
+	);
+	const note = ref(null); // {text, action?}
+	const load_error = ref(null);
+	const opening = ref(false);
+	const page_size = ref(20);
+
+	// -- fields of each step's source (describe_source), by source
+
+	const described = reactive({});
+	const described_related = reactive({});
+	function source_key(i) {
+		const s = steps.value[i].source;
+		if (s.type !== "Result") return `${s.type}:${s.name}`;
+		return "result:" + JSON.stringify(steps_for(steps.value, i, ctx_for(i)));
+	}
+	function ctx_for(i) {
+		return {
+			fields: steps.value.map((_, j) => (j < i ? fields_of(j) : [])),
+			label_of,
+			label_of_step,
+			__,
+		};
+	}
+	function base_fields(i) {
+		if (!steps.value[i]) return [];
+		return described[source_key(i)] || [];
+	}
+	function fields_of(i) {
+		const s = steps.value[i];
+		if (!s) return [];
+		const own = s.calculated.map((c) => ({
+			fieldname: c.fieldname,
+			label: c.label,
+			fieldtype: c.fieldtype || "Data",
+			can_group: true,
+			can_aggregate: is_numeric(c.fieldtype),
+			is_date: !c.related && ["Date", "Datetime"].includes(c.fieldtype),
+			calculated: true,
+			related: c.related || undefined,
+		}));
+		const names = new Set(own.map((f) => f.fieldname));
+		const linked = (s.linked || []).filter((f) => !names.has(f.fieldname));
+		linked.forEach((f) => names.add(f.fieldname));
+		// a link back to the same DocType (Amended From, Return Against) only repeats its fields
+		const base = base_fields(i);
+		const self = s.source.type === "DocType" ? s.source.name : null;
+		const to_self = new Set(
+			base
+				.filter((f) => f.fieldtype === "Link" && f.options === self)
+				.map((f) => f.fieldname)
+		);
+		const kept = base
+			.filter((f) => !names.has(f.fieldname) && !to_self.has(f.via))
+			.map((f) => (f.via ? { ...f, label: f.label.replace(/: /, SEP) } : f));
+		return distinct_labels([...kept, ...linked, ...own]);
+	}
+	function label_of(i, fieldname) {
+		if (fieldname === "docstatus") return __("Document Status");
+		return fields_of(i).find((f) => f.fieldname === fieldname)?.label || fieldname;
+	}
+	function label_of_step(s) {
+		const i = steps.value.indexOf(s);
+		return __("by {0}", [s.group.map((g) => label_of(i, g.field)).join(", ")]);
+	}
+	const ctx = computed(() => ({
+		fields: steps.value.map((_, i) => fields_of(i)),
+		label_of,
+		label_of_step,
+		__,
+	}));
+	const fields = computed(() => fields_of(shown.value));
+	const related = computed(() =>
+		step.value?.source.type === "DocType"
+			? described_related[source_key(shown.value)] || []
+			: []
+	);
+
+	async function ensure_fields(i) {
+		const key = source_key(i);
+		if (described[key]) return;
+		const earlier = steps_for(steps.value, i, ctx.value);
+		const out = await call("frappe.analytics.api.describe_source", {
+			source: source_of(steps.value, i, ctx_for(i)),
+			steps: Object.keys(earlier).length ? earlier : undefined,
+		});
+		described[key] = out.fields;
+		described_related[key] = out.related || [];
+	}
+
+	/** A field the picker gave: a linked record's field is remembered with its type, and a value
+	 * from related records brings the new column that makes it. */
+	function take(field, i = shown.value) {
+		const s = steps.value[i];
+		if (field.new_column) {
+			const c = field.new_column;
+			s.calculated = [...s.calculated.filter((x) => x.fieldname !== c.fieldname), c];
+			return c.fieldname;
+		}
+		if (field.fieldname.includes(".")) {
+			const known = base_fields(i).some((f) => f.fieldname === field.fieldname);
+			if (!known) {
+				const { calculated, new_column, ...plain } = field;
+				s.linked = [
+					...(s.linked || []).filter((f) => f.fieldname !== field.fieldname),
+					plain,
+				];
+			}
+		}
+		return field.fieldname;
+	}
+
+	// -- results
+
+	const loading = ref(false);
+	const result = shallowRef(null); // grouped or number: the engine's result
+	const rows = shallowRef(null); // rows mode: {columns, rows, total}
+	const error = ref(null);
+	let request = 0;
+
+	const current_mode = computed(() => (step.value ? mode(step.value) : "rows"));
+	// a number without a group, with an interval: its last period against the one before
+	const compares = (s) => Boolean(s?.compare && !s.group.length);
+	const spec = computed(() =>
+		step.value && current_mode.value !== "rows"
+			? to_spec(steps.value, shown.value, ctx.value)
+			: null
+	);
+
+	function default_columns(i) {
+		const s = steps.value[i];
+		if (s.source.type !== "DocType") return [];
+		const have = new Set(base_fields(i).map((f) => f.fieldname));
+		const meta = meta_now(s.source.name);
+		const listed = (meta?.fields || [])
+			.filter((f) => f.in_list_view && have.has(f.fieldname))
+			.map((f) => f.fieldname);
+		const title = meta?.title_field && have.has(meta.title_field) ? [meta.title_field] : [];
+		const status = have.has("status") ? ["status"] : [];
+		const first = s.source.parent_doctype && have.has("parent") ? "parent" : "name";
+		// Desk's list: the title, the status, the list view's fields, and the ID last
+		// Desk's list: the title, the status, the date the rows are read by, an amount, the ID
+		const date = date_field_of(s, base_fields(i));
+		const type = (n) => (meta?.fields || []).find((f) => f.fieldname === n)?.fieldtype;
+		const amount = listed.find((n) => ["Currency", "Float", "Int"].includes(type(n)));
+		const picked = [
+			...title,
+			...status,
+			...(listed.includes(date) ? [date] : []),
+			...(amount ? [amount] : []),
+		];
+		const cols = [...new Set([...picked, ...listed])].filter((f) => f !== first);
+		return [...cols.slice(0, 4), first];
+	}
+
+	let shown_at = null;
+	async function refresh({ more = false } = {}) {
+		if (!step.value) return;
+		const mine = ++request;
+		const i = shown.value;
+		loading.value = true;
+		error.value = null;
+		if (!more) {
+			if (i !== shown_at) result.value = rows.value = null;
+			else if (mode(steps.value[i]) === "rows") result.value = null;
+			else rows.value = null;
+			shown_at = i;
+		}
+		try {
+			// the columns of every step, the empty last one too: its pickers list them
+			for (let j = 0; j <= at.value; j++) await ensure_fields(j);
+			if (mine !== request) return;
+			const s = steps.value[i];
+			if (s.source.type === "DocType") await load_meta(s.source.name);
+			if (mode(s) === "rows" && !s.sort && s.source.type === "DocType") {
+				const meta = meta_now(s.source.name);
+				s.sort = {
+					by: meta?.sort_field || "creation",
+					order: (meta?.sort_order || "desc").toLowerCase(),
+				};
+				return; // the watcher fetches again with it
+			}
+			if (mode(s) === "rows" && !s.sort && s.source.type === "Result") {
+				// a result's rows as the step before showed them: its first value, largest first
+				const value = base_fields(i).find((f) => is_numeric(f.fieldtype));
+				if (value) {
+					s.sort = { by: value.fieldname, order: "desc" };
+					return;
+				}
+			}
+			if (mode(s) === "rows") {
+				const args = rows_args(
+					steps.value,
+					i,
+					s.columns ? null : default_columns(i),
+					ctx.value
+				);
+				const start = more ? rows.value?.rows.length || 0 : 0;
+				const out = await call("frappe.analytics.api.get_rows", {
+					rows: args,
+					start,
+					limit: page_size.value,
+				});
+				if (mine !== request) return;
+				rows.value = more ? { ...out, rows: [...rows.value.rows, ...out.rows] } : out;
+				result.value = null;
+			} else {
+				const out = await call("frappe.analytics.api.query", {
+					spec: spec.value,
+					compare_to_date: compares(s) ? 1 : 0,
+				});
+				if (mine !== request) return;
+				result.value = out;
+				rows.value = null;
+			}
+		} catch (e) {
+			if (mine !== request) return;
+			// a source the user may not read: nothing on the screen can help, so it says only that
+			if (e?.exc_type === "PermissionError") load_error.value = plain_error(e);
+			else error.value = plain_error(e);
+		} finally {
+			if (mine === request) loading.value = false;
+			// a chart opens as saved once its first result has set what the screen fills in
+			if (take_saved && mine === request) {
+				take_saved = false;
+				saved_steps.value = JSON.stringify(steps.value);
+			}
+		}
+	}
+
+	let timer = null;
+	watch(
+		[steps, at],
+		() => {
+			clearTimeout(timer);
+			timer = setTimeout(() => refresh(), 200);
+			save_draft();
+		},
+		{ deep: true }
+	);
+	watch(page_size, () => refresh());
+
+	// -- the chart
+
+	const chart_type = computed({
+		get: () => (step.value ? chart_type_of(step.value) : "Bar"),
+		set: (v) => (step.value.chart_type = v),
+	});
+	const chart_options = computed({
+		get: () => step.value?.options || {},
+		set: (v) => (step.value.options = v),
+	});
+	const labels = computed(() =>
+		step.value ? number_labels(step.value, (f) => label_of(shown.value, f), __) : []
+	);
+	const date_field = computed(() =>
+		step.value ? date_field_of(step.value, base_fields(shown.value)) : null
+	);
+
+	// a field of a linked record reads as its path in a heading: "Customer › Territory"
+	function heading(c) {
+		// an added column is headed by its kind, "% change", when there is one value it can
+		// belong to; beside two values, by the label that was sent ("Count: % change")
+		if (c?.kind === "metric" && c.show_as) {
+			const values = (result.value?.columns || []).filter(
+				(x) => x.kind === "metric" && !x.show_as
+			);
+			if (values.length === 1 && show_as_short(c.show_as, __))
+				return { ...c, label: show_as_short(c.show_as, __) };
+			const sent = spec.value?.metrics.find((m) => (m.key || key_of(m.metric)) === c.name);
+			return sent?.label ? { ...c, label: sent.label } : c;
+		}
+		// the period column is named by its date field: "Posting Date"
+		if (c?.kind === "time") {
+			const dated = step.value?.group.find((g) => g.interval);
+			return dated ? { ...c, label: label_of(shown.value, dated.field) } : c;
+		}
+		if (!c?.name || c.kind === "metric") return c;
+		const f = fields.value.find((x) => x.fieldname === c.name);
+		if (!f) return c;
+		return { ...c, label: f.via ? short_label(f.label) : f.label };
+	}
+	const shown_result = computed(() =>
+		result.value ? { ...result.value, columns: result.value.columns.map(heading) } : null
+	);
+	const shown_rows = computed(() =>
+		rows.value ? { ...rows.value, columns: rows.value.columns.map(heading) } : null
+	);
+	// a later step that only filters shows the result's rows; the chart draws them as the step
+	// before drew its own: its groups along the axis, its numbers as values
+	const rows_chart = computed(() => {
+		const r = shown_rows.value;
+		if (!r || current_mode.value !== "rows" || step.value?.source.type !== "Result")
+			return null;
+		const columns = r.columns.map((c) => ({
+			...c,
+			kind: is_numeric(c.fieldtype) ? "metric" : "group",
+		}));
+		if (!columns.some((c) => c.kind === "metric") || !columns.some((c) => c.kind === "group"))
+			return null;
+		return {
+			columns,
+			rows: r.rows.map((row) => columns.map((c) => row[c.name])),
+			chart_type: chart_type_of(steps.value[shown.value - 1] || step.value),
+		};
+	});
+
+	// -- the steps after the values (the panel foot's +), and one step seen alone
+
+	function add_after(kind) {
+		const out = next_steps(steps.value, kind);
+		steps.value = out.steps;
+		at.value = out.at;
+		return out.at;
+	}
+	// a step and the steps after it, which read its result
+	function remove_step(i) {
+		if (i < 1) return;
+		steps.value = steps.value.slice(0, i);
+		at.value = steps.value.length - 1;
+	}
+	/** The explore state as one step's sections read it: `step`, its fields, its labels. The
+	 * panel draws every step's sections; the result shown is the last step's. */
+	function view(i) {
+		const s = computed(() => steps.value[i] || null);
+		return {
+			...api,
+			at: computed(() => i),
+			step: s,
+			fields: computed(() => fields_of(i)),
+			related: computed(() =>
+				s.value?.source.type === "DocType" ? described_related[source_key(i)] || [] : []
+			),
+			labels: computed(() =>
+				s.value ? number_labels(s.value, (f) => label_of(i, f), __) : []
+			),
+			values: computed(() =>
+				s.value
+					? numbers_of(s.value).map((n) => value_label(n, (f) => label_of(i, f), __))
+					: []
+			),
+			date_field: computed(() => (s.value ? date_field_of(s.value, base_fields(i)) : null)),
+			take: (field) => take(field, i),
+		};
+	}
+
+	// -- saving
+
+	const several = computed(() =>
+		current_mode.value === "number" && chart_type.value === "Number" ? labels.value.length : 1
+	);
+	const save_title = computed(() => {
+		if (!step.value) return "";
+		const what = labels.value.join(", ") || __("Rows");
+		const on = trail(steps.value, label_of_step).join(" ");
+		return `${what} · ${on}`.slice(0, 120);
+	});
+	async function save({ title, chart }) {
+		title = String(title || "").trim();
+		if (!title) throw new Error(__("Give the chart a name"));
+		const base = to_spec(steps.value, shown.value, ctx.value);
+		const explore_state = { steps: JSON.parse(JSON.stringify(steps.value)), at: at.value };
+		if (several.value > 1) {
+			const charts = [];
+			for (const [k, metric] of base.metrics.entries()) {
+				charts.push(
+					await write_chart({
+						title: `${title} · ${labels.value[k]}`,
+						chart_type: "Number",
+						spec: { ...base, metrics: [metric] },
+					})
+				);
+			}
+			clear_draft();
+			return { charts };
+		}
+		const name = await write_chart(
+			{
+				title,
+				chart_type: current_mode.value === "rows" ? "Table" : chart_type.value,
+				spec: base,
+				options: { ...(step.value.options || {}), explore: explore_state },
+			},
+			chart && chart_ref.value?.can_write ? chart : null
+		);
+		chart_ref.value = { name, title, can_write: true };
+		saved_steps.value = JSON.stringify(steps.value);
+		clear_draft();
+		return { charts: [name] };
+	}
+
+	// -- unsaved work: kept per DocType or chart, and offered back
+
+	let draft_key = null;
+	let draft_ready = false;
+	function save_draft() {
+		if (embedded || !draft_key || !draft_ready) return;
+		// a saved chart keeps a draft only while it differs from what was saved
+		if (chart_ref.value && draft_key.startsWith("chart:") && !dirty.value) {
+			clear_draft();
+			return;
+		}
+		try {
+			localStorage.setItem(
+				DRAFT + draft_key,
+				JSON.stringify({ steps: steps.value, at: at.value, chart: chart_ref.value })
+			);
+		} catch {
+			// private window: nothing kept
+		}
+	}
+	function read_draft(key) {
+		try {
+			return JSON.parse(localStorage.getItem(DRAFT + key) || "null");
+		} catch {
+			return null;
+		}
+	}
+	function clear_draft() {
+		try {
+			// a card in a dashboard's Edit keeps no draft, and leaves Explore's own alone
+			if (draft_key && !embedded) localStorage.removeItem(DRAFT + draft_key);
+		} catch {
+			// nothing kept
+		}
+	}
+
+	// -- sources, for the Source picker
+
+	const sources = ref(null);
+	async function load_sources() {
+		if (!sources.value) sources.value = await call("frappe.analytics.api.get_sources");
+	}
+	function go_to_source(type, name) {
+		const href = `/desk/insights/explore/${encodeURIComponent(name)}`;
+		host.navigate ? host.navigate(href) : (window.location.href = href);
+	}
+
+	// -- opening: from the address
+
+	function parse(value) {
+		if (!value) return null;
+		if (typeof value !== "string") return value;
+		try {
+			return JSON.parse(value);
+		} catch {
+			return null;
+		}
+	}
+	// each saved Metric the user can compute: the one DocType it reads (none for a formula over
+	// several) and its date field
+	async function metric_info(names) {
+		if (!names.length) return {};
+		const found = await call("frappe.analytics.api.search_metrics", { names });
+		return Object.fromEntries((found || []).map((m) => [m.name, m]));
+	}
+	async function steps_for_spec(spec_value, chart_type = null) {
+		const specs = [spec_value, ...Object.values(spec_value.steps || {})];
+		const names = specs.flatMap((s) =>
+			(s.metrics || []).filter((m) => m.metric).map((m) => m.metric)
+		);
+		const known = await metric_info([...new Set(names)]);
+		return steps_from_spec(spec_value, (n) => known[n] || null, { chart_type });
+	}
+
+	async function open() {
+		opening.value = true;
+		load_error.value = null;
+		note.value = null;
+		draft_ready = false;
+		chart_ref.value = null;
+		fixed.value = null;
+		saved_steps.value = null;
+		take_saved = false;
+		draft_key = null;
+		const q = props.query || {};
+		const doctype = props.route[0] ? decodeURIComponent(props.route[0]) : null;
+		let next = null;
+		let next_at = 0;
+		try {
+			if (q.chart) {
+				const c = await call("frappe.analytics.api.get_chart", { name: q.chart });
+				if (c.options?.explore?.steps?.length) {
+					next = c.options.explore.steps;
+					next_at = c.options.explore.at ?? next.length - 1;
+				} else {
+					next = await steps_for_spec(c.spec, c.chart_type);
+					if (next) {
+						next[next.length - 1].chart_type = c.chart_type;
+						next_at = next.length - 1;
+					}
+				}
+				if (!next && embedded) {
+					load_error.value = __(
+						"This chart cannot be changed here. Open it from its own page."
+					);
+					return;
+				}
+				const title = c.title || c.name;
+				chart_ref.value = { name: c.name, title, can_write: c.can_write };
+				if (!next) {
+					steps.value = [];
+					fixed.value = c;
+					return;
+				}
+				take_saved = true;
+				draft_key = `chart:${c.name}`;
+				// changes left unsaved when the person went elsewhere come back, still to be saved
+				const draft = embedded ? null : read_draft(draft_key);
+				if (draft?.steps?.length && JSON.stringify(draft.steps) !== JSON.stringify(next)) {
+					take_saved = false;
+					saved_steps.value = JSON.stringify(next);
+					next = draft.steps;
+					next_at = draft.at || 0;
+					note.value = {
+						text: __("Your unsaved changes are back."),
+						action: { label: __("Discard"), onClick: start_over },
+					};
+				}
+			} else if (q.spec) {
+				next = await steps_for_spec(parse(q.spec) || {});
+				if (!next) {
+					load_error.value = __(
+						"This mixes numbers from several sources, which Explore cannot show yet."
+					);
+					return;
+				}
+				next_at = next.length - 1;
+			} else if (doctype || q.metric) {
+				let source = doctype ? { type: "DocType", name: doctype } : null;
+				// with a DocType given, the metric's date only picks the grouping: a failed lookup opens it ungrouped
+				const info = q.metric ? metric_info([q.metric]) : null;
+				const known = info
+					? (await (doctype ? info.catch(() => ({})) : info))[q.metric]
+					: null;
+				if (!source && q.metric) {
+					if (!known?.doctype)
+						throw new Error(__("Metric {0} not found, or not one source", [q.metric]));
+					source = { type: "DocType", name: known.doctype };
+				}
+				next = [new_step(source)];
+				const filters = parse(q.filters);
+				if (Array.isArray(filters)) {
+					const given = list_filters(source.name, filters);
+					next[0].filters = given.filters;
+					if (given.dropped)
+						note.value = {
+							text:
+								given.dropped === 1
+									? __(
+											"A filter on a child table was left out: Explore filters by the fields of {0} only.",
+											[__(source.name)]
+									  )
+									: __(
+											"{0} filters on child tables were left out: Explore filters by the fields of {1} only.",
+											[given.dropped, __(source.name)]
+									  ),
+						};
+				}
+				if (q.metric) next[0].numbers = [{ kind: "saved", name: q.metric }];
+				// a metric opens as its page draws it: by month along its date
+				if (known?.date_field && known.doctype === source.name) {
+					next[0].group = [{ field: known.date_field, interval: "Monthly" }];
+					next[0].chart_type = "Bar";
+				}
+				draft_key = `${source.type}:${source.name}`;
+				const draft = !embedded && !filters && !q.metric ? read_draft(draft_key) : null;
+				if (draft?.steps?.length && JSON.stringify(draft.steps) !== JSON.stringify(next)) {
+					next = draft.steps;
+					next_at = draft.at || 0;
+					chart_ref.value = draft.chart || null;
+					note.value = {
+						text: __("Your unsaved work here is back."),
+						action: { label: __("Start over"), onClick: start_over },
+					};
+				}
+			} else {
+				steps.value = [];
+				await load_sources();
+				return;
+			}
+			steps.value = next;
+			at.value = Math.max(0, Math.min(next_at, next.length - 1));
+			load_sources().catch(() => null);
+		} finally {
+			opening.value = false;
+			setTimeout(() => (draft_ready = true), 0);
+		}
+	}
+
+	function start_over() {
+		clear_draft();
+		// a saved chart goes back to what was saved
+		if (draft_key?.startsWith("chart:")) {
+			note.value = null;
+			open().catch((e) => (load_error.value = plain_error(e)));
+			return;
+		}
+		const first = steps.value[0];
+		steps.value = [
+			new_step(
+				first.source.type === "Result"
+					? { type: "DocType", name: first.source.name }
+					: first.source
+			),
+		];
+		at.value = 0;
+		note.value = null;
+	}
+
+	let opened = null;
+	watch(
+		() => JSON.stringify([props.route, props.query]),
+		(key) => {
+			if (key === opened) return;
+			opened = key;
+			open().catch((e) => (load_error.value = plain_error(e)));
+		},
+		{ immediate: true }
+	);
+
+	// -- the address of what is on screen, for Copy Link
+
+	function link() {
+		const base = `${host.base_url || window.location.origin}/desk/insights/explore`;
+		const s = steps.value[0];
+		if (!s) return base;
+		if (current_mode.value !== "rows")
+			return `${base}?spec=${encodeURIComponent(JSON.stringify(spec.value))}`;
+		const path = s.source.type === "DocType" ? `/${encodeURIComponent(s.source.name)}` : "";
+		const q = new URLSearchParams();
+		if (step.value.filters.length) q.set("filters", JSON.stringify(step.value.filters));
+		const qs = q.toString();
+		return `${base}${path}${qs ? `?${qs}` : ""}`;
+	}
+
+	const api = {
+		steps,
+		at,
+		step,
+		chart_ref,
+		fixed,
+		dirty,
+		note,
+		load_error,
+		opening,
+		page_size,
+		fields,
+		related,
+		base_fields,
+		label_of,
+		take,
+		loading,
+		result,
+		rows,
+		error,
+		refresh,
+		current_mode,
+		spec,
+		chart_type,
+		chart_options,
+		labels,
+		date_field,
+		shown_result,
+		shown_rows,
+		default_columns,
+		several,
+		save_title,
+		save,
+		sources,
+		load_sources,
+		go_to_source,
+		start_over,
+		link,
+		result_name: (i) => result_name(steps.value, i, ctx.value),
+		rows_chart,
+		add_after,
+		remove_step,
+		view,
+	};
+	return api;
+}

@@ -1,0 +1,1038 @@
+/**
+ * Explore's state, and what it asks the server for. Pure, so it is tested with `node --test`.
+ *
+ * Explore is a list of steps. The first reads a DocType; each later step reads the result of the
+ * one before it. A step holds what the bar above the table holds, in Report View's terms:
+ * filters, a group by, the numbers to show, the columns, a sort.
+ *
+ * - No group and no number: the step shows rows, as Report View does.
+ * - Numbers and no group: one big number each.
+ * - A group: one row per group, with Count unless other numbers are picked.
+ *
+ * Under it is the engine's spec, version 1 (`frappe/analytics/spec.py`): `to_spec` writes it and
+ * `steps_from_spec` reads it back. An earlier step's result is a step of the spec, named by its
+ * trail. The screen keeps its own words (Count, Sum, Monthly); only these two speak the spec's.
+ */
+
+export const INTERVALS = [
+	{ value: "Daily", label: "Day" },
+	{ value: "Weekly", label: "Week" },
+	{ value: "Monthly", label: "Month" },
+	{ value: "Quarterly", label: "Quarter" },
+	{ value: "Yearly", label: "Year" },
+];
+
+// Report View's group-by words; Count Distinct is the engine's, said as people say it
+export const AGGREGATES = [
+	{ value: "Count", label: "Count", of: "Count" },
+	{ value: "Sum", label: "Sum", of: "Sum of {0}" },
+	{ value: "Average", label: "Average", of: "Average of {0}" },
+	{ value: "Min", label: "Minimum", of: "Minimum of {0}" },
+	{ value: "Max", label: "Maximum", of: "Maximum of {0}" },
+	{ value: "Count Distinct", label: "Unique Count", of: "Unique count of {0}" },
+];
+
+// the screen's words and the spec's
+export const SPEC_VERSION = 1;
+const SPEC_AGGREGATES = {
+	Count: "count",
+	"Count Distinct": "count_distinct",
+	Sum: "sum",
+	Average: "avg",
+	Min: "min",
+	Max: "max",
+};
+const SPEC_UNITS = {
+	Daily: "day",
+	Weekly: "week",
+	Monthly: "month",
+	Quarterly: "quarter",
+	Yearly: "year",
+};
+const invert = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
+const SCREEN_AGGREGATES = invert(SPEC_AGGREGATES);
+const SCREEN_INTERVALS = invert(SPEC_UNITS);
+// the column of an earlier step's result that holds its period
+export const PERIOD = "period";
+// a step's name in the spec, at most this long
+const MAX_STEP_NAME = 140;
+
+export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
+
+const PREFERRED_DATE_FIELDS = ["posting_date", "transaction_date", "date", "creation"];
+const NUMERIC = ["Int", "Float", "Currency", "Percent", "Duration"];
+
+export function new_step(source) {
+	return {
+		source, // {type: "DocType", name, parent_doctype?} | {type: "Result"}
+		filters: [], // [fieldname, operator, value]
+		columns: null, // rows mode: fieldnames; null is the source's default columns
+		// new columns: a value of related records {fieldname, label, fieldtype, related, ui}, or a
+		// number of a result in ranges {fieldname, label, fieldtype, ui: {ranges, of}}
+		calculated: [],
+		linked: [], // fields of linked records the picker reached: {fieldname: path, label, fieldtype, ...}
+		group: [], // {field, interval?}: a date field carries an interval
+		// {kind: "saved", name} | {kind: "field", aggregate, field, where, show_as, label}; a Custom
+		// Expression is two parts with an operator: `divide_by` holds the second part (its name is
+		// older than `op`, and saved charts keep it), `op` is + - * or / (/ when absent), `format`
+		numbers: [],
+		compare: null, // no group: an interval to compare the last period with the one before
+		date_field: null, // the date a number or a comparison reads, when no group names one
+		range: null, // a time range of the spec no filter shows (`{last, unit}`), kept as it came
+		sort: null, // {by, order}: `by` is a result column's name
+		limit: null, // a group: only the top N
+		chart_type: null, // null follows the result
+	};
+}
+
+export function mode(step) {
+	if (step.group.length) return "grouped";
+	if (step.numbers.length) return "number";
+	return "rows";
+}
+
+/** The numbers a step computes: Count when it groups and the user picked none, as Report View. */
+export function numbers_of(step) {
+	if (step.numbers.length) return step.numbers;
+	return step.group.length ? [{ kind: "field", aggregate: "Count" }] : [];
+}
+
+export function aggregate_word(aggregate) {
+	return AGGREGATES.find((a) => a.value === aggregate) || AGGREGATES[0];
+}
+
+/** "Count", "Sum of Grand Total", "Count where Status is Paid", "Paid ÷ Count". The engine adds
+ * what Show as does to the column's label; the screen says it in its own words (`shown_label`). */
+export function number_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
+	if (n.kind === "saved") return n.name;
+	if (n.label) return n.label;
+	const base = value_label(n, label_of, __);
+	// an added column says what it shows: "Count: % change"
+	return n.show_as ? `${base}: ${show_as_short(n.show_as, __)}` : base;
+}
+
+/** A number without its Show as: what the panel's row names it. */
+export function value_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
+	if (n.kind === "saved") return n.name;
+	if (n.label && !n.show_as) return n.label;
+	// an added column beside a named value: "Average invoice: Running total" → "Average invoice"
+	const suffix = `: ${show_as_short(n.show_as, __)}`;
+	if (n.label && n.label.endsWith(suffix)) return n.label.slice(0, -suffix.length);
+	const base = plain_number_label(n, label_of, __);
+	if (n.divide_by) {
+		const below = plain_number_label({ ...n.divide_by }, label_of, __);
+		return `${base} ${OPERATORS[n.op || "/"]} ${below}`;
+	}
+	return base;
+}
+
+// a Custom Expression's operators, as the engine writes them and as the screen shows them
+export const OPERATORS = { "+": "+", "-": "−", "*": "×", "/": "÷" };
+
+// Add Column's kinds, as the panel names them
+const SHOW_AS_SHORT = {
+	share_of_total: "% of total",
+	percent_change: "% change",
+	running_total: "Running total",
+	change: "Change",
+};
+export function show_as_short(show_as, __ = (t, a) => fill(t, a)) {
+	return SHOW_AS_SHORT[show_as] ? __(SHOW_AS_SHORT[show_as]) : "";
+}
+
+/** A number as the screen names it: "Sum of Grand Total: % change from the month before". */
+export function shown_label(name, show_as, interval = null, __ = (t, a) => fill(t, a)) {
+	const as = show_as_words(show_as, interval, __);
+	return as ? `${name}: ${as}` : name;
+}
+
+// "Show as" on a number: what the engine calls it, and what the screen says
+export const SHOW_AS = [
+	{ value: "", label: "Value" },
+	{ value: "change", label: "Change from previous period", needs_date: true },
+	{ value: "percent_change", label: "% change from previous period", needs_date: true },
+	{ value: "running_total", label: "Running total" },
+	{ value: "share_of_total", label: "Share of total" },
+];
+
+/** "change from the month before", "running total"; empty for the value itself. */
+export function show_as_words(show_as, interval = null, __ = (t, a) => fill(t, a)) {
+	if (!show_as) return "";
+	const period = SPEC_UNITS[interval] || "period";
+	if (show_as === "change") return __("change from the {0} before", [period]);
+	if (show_as === "percent_change") return __("% change from the {0} before", [period]);
+	if (show_as === "running_total") return __("running total");
+	if (show_as === "share_of_total") return __("share of total");
+	return "";
+}
+
+/** Whether a Show as fits the step: a change needs a time axis. */
+export function show_as_fits(show_as, step) {
+	const option = SHOW_AS.find((o) => o.value === (show_as || ""));
+	return !option?.needs_date || step.group.some((g) => g.interval);
+}
+
+function plain_number_label(n, label_of, __) {
+	const word = aggregate_word(n.aggregate || "Count");
+	let text =
+		n.aggregate === "Count" || !n.aggregate ? __("Count") : __(word.of, [label_of(n.field)]);
+	if (n.where?.length) {
+		text +=
+			" " + __("where {0}", [n.where.map((f) => condition_words(f, label_of)).join(", ")]);
+	}
+	return text;
+}
+
+export function condition_words(f, label_of = (x) => x) {
+	const [field, op, value] = f;
+	const ops = {
+		"=": "is",
+		"!=": "is not",
+		like: "contains",
+		in: "is one of",
+		"not in": "is not one of",
+	};
+	const shown = Array.isArray(value) ? value.join(", ") : value;
+	if (field === "docstatus" && op === "=") {
+		return `${label_of(field)} ${ops["="]} ${
+			{ 0: "Draft", 1: "Submitted", 2: "Cancelled" }[value] ?? value
+		}`;
+	}
+	return `${label_of(field)} ${ops[op] || op} ${String(shown ?? "").replace(/^%|%$/g, "")}`;
+}
+
+/** The labels of a step's numbers, made unique (two columns of one label read as one). */
+export function number_labels(step, label_of, __) {
+	const seen = new Map();
+	return numbers_of(step).map((n) => {
+		// two numbers that differ only in Show as are two columns
+		let label = number_label(n, label_of, __);
+		const count = (seen.get(label) || 0) + 1;
+		seen.set(label, count);
+		if (count > 1) label = `${label} (${count})`;
+		return label.replace(/[{}]/g, "");
+	});
+}
+
+/** A key made from a label or a name, as the spec makes it (`spec.key_of`): "Net Sales" is
+ * `net_sales`. */
+export function key_of(text) {
+	const key = String(text || "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "")
+		.slice(0, 64);
+	if (!key) return "value";
+	return /^[a-z_]/.test(key) ? key : `v_${key}`.slice(0, 64);
+}
+
+/** The keys of a step's numbers, in order: each label's key, made unique. */
+export function number_keys(step, label_of, __) {
+	const taken = new Set();
+	return number_labels(step, label_of, __).map((label) => unique_key(key_of(label), taken));
+}
+
+function unique_key(key, taken) {
+	let out = key;
+	for (let n = 2; taken.has(out); n++) out = `${key.slice(0, 60)}_${n}`;
+	taken.add(out);
+	return out;
+}
+
+/** A Metric document's fields (saved or not) as a metric of the spec, as `spec.metric_of_doc` reads
+ * a saved one: an aggregate, or a formula whose `{Metric Name}` references become saved parts. */
+export function metric_of_doc(d, label) {
+	label = String(label || d.metric_name || d.name || "").replace(/[{}]/g, "") || "Value";
+	const key = key_of(label);
+	const out = { key, label, format: String(d.format || "Number").toLowerCase() };
+	if (d.precision !== undefined && d.precision !== null && d.precision !== "")
+		out.precision = Number(d.precision);
+	if (d.type === "Formula") {
+		const taken = new Set([key]);
+		const keys = {};
+		for (const [, ref] of String(d.formula || "").matchAll(/\{([^{}]+)\}/g))
+			keys[ref] ||= unique_key(key_of(ref), taken);
+		return {
+			...out,
+			formula: String(d.formula || "").replace(
+				/\{([^{}]+)\}/g,
+				(_, ref) => `{${keys[ref]}}`
+			),
+			parts: Object.entries(keys).map(([metric, k]) => ({ metric, key: k })),
+		};
+	}
+	const aggregate = SPEC_AGGREGATES[d.aggregate || "Count"] || "count";
+	const filters =
+		typeof d.filters === "string" ? JSON.parse(d.filters || "[]") : d.filters || [];
+	const m = { ...out, doctype: d.document_type, aggregate };
+	if (aggregate !== "count" && d.field) m.field = d.field;
+	if (filters.length) m.filters = filters.map((f) => [...f]);
+	if (d.date_field) m.date_field = d.date_field;
+	return m;
+}
+
+/** The date field the step's numbers read over time. */
+export function date_field_of(step, fields = []) {
+	const dated = step.group.find((g) => g.interval);
+	if (dated) return dated.field;
+	if (step.date_field) return step.date_field;
+	return pick_date_field(fields);
+}
+
+export function pick_date_field(fields) {
+	const dates = fields.filter((f) => f.is_date && !f.fieldname.includes(".") && !f.calculated);
+	for (const name of PREFERRED_DATE_FIELDS) {
+		if (dates.some((f) => f.fieldname === name)) return name;
+	}
+	return dates[0]?.fieldname || null;
+}
+
+/** What a step reads, as the spec names a source: `{doctype, parent_doctype?}` or `{step}`. */
+export function source_of(steps, i, ctx = {}) {
+	const s = steps[i].source;
+	if (s.type === "Result") return { step: result_name(steps, i - 1, ctx) };
+	const out = { doctype: s.name };
+	if (s.parent_doctype) out.parent_doctype = s.parent_doctype;
+	return out;
+}
+
+/** The name step i's result goes by in the spec: its trail, "Sales Invoice › by Customer". */
+export function result_name(steps, i, ctx = {}) {
+	// only the steps up to i: a later step's label needs its fields, which need this name
+	const name = trail(steps.slice(0, i + 1), ctx.label_of_step).join(" › ");
+	if (name.length <= MAX_STEP_NAME) return name;
+	// a long trail keeps its end, which tells it from the others, and its place
+	const tail = ` (${i + 1})`;
+	return "…" + name.slice(-(MAX_STEP_NAME - 1 - tail.length)) + tail;
+}
+
+/** The trail of steps, as words: Sales Invoice › by Customer › … */
+export function trail(steps, label_of_step = default_step_label) {
+	const out = [];
+	steps.forEach((step, i) => {
+		if (i === 0) out.push(step.source.label || step.source.name);
+		if (step.group.length) out.push(label_of_step(step, i));
+	});
+	return out;
+}
+
+function default_step_label(step) {
+	return "by " + step.group.map((g) => g.field).join(", ");
+}
+
+/** A later step that only filters the result before it (the panel foot's Filters after counting). */
+export function is_filter_step(step) {
+	return step.source.type === "Result" && !step.group.length && !step.numbers.length;
+}
+
+/** The spec for step i (grouped or number mode; a later step that only filters too). `ctx.fields[i]`
+ * is what describe_source gave for that step's source; `ctx.label_of(i, fieldname)` a field's
+ * label. */
+export function to_spec(steps, i, ctx = {}) {
+	const spec = { version: SPEC_VERSION, ...step_spec(steps, i, ctx) };
+	// the shown groups of a field read largest first, as Desk's group-by counts do; periods and
+	// ranges keep their order, and an earlier step's order would mean nothing
+	const first = spec.metrics?.[0]?.key;
+	if (!spec.order_by && first && steps[i] && by_category(steps[i]))
+		spec.order_by = [{ by: first, order: "desc" }];
+	const earlier = steps_for(steps, i, ctx);
+	if (Object.keys(earlier).length) spec.steps = earlier;
+	return spec;
+}
+
+/** The spec of step i without its version and its steps: what a step of a spec holds. */
+function step_spec(steps, i, ctx) {
+	const step = steps[i];
+	if (is_filter_step(step) && i > 0) return filter_step_spec(steps, i, ctx);
+	const fields = ctx.fields?.[i] || [];
+	const label_of = (f) => (ctx.label_of ? ctx.label_of(i, f) : f);
+	const __ = ctx.__ || ((t, a) => fill(t, a));
+	const on = source_of(steps, i, ctx);
+	const date_field = date_field_of(step, fields);
+	const field_type = (name) => fields.find((f) => f.fieldname === name)?.fieldtype;
+	const labels = number_labels(step, label_of, __);
+	const keys = number_keys(step, label_of, __);
+	const taken = new Set(keys);
+
+	const aggregate_def = (n, label, key) => {
+		const def = {
+			key,
+			label,
+			...on,
+			aggregate: SPEC_AGGREGATES[n.aggregate || "Count"] || "count",
+		};
+		if (def.aggregate !== "count" && n.field) def.field = n.field;
+		if (n.where?.length) def.filters = n.where.map((f) => [...f]);
+		if (date_field) def.date_field = date_field;
+		if (
+			def.field &&
+			field_type(n.field) === "Currency" &&
+			!["count", "count_distinct"].includes(def.aggregate)
+		)
+			def.format = "currency";
+		return def;
+	};
+
+	const show_as = (n) =>
+		n.show_as && show_as_fits(n.show_as, step) ? { show_as: n.show_as } : {};
+	const metrics = numbers_of(step).map((n, k) => {
+		const key = keys[k];
+		if (n.kind === "saved") {
+			const out = { metric: n.name };
+			if (key !== key_of(n.name)) out.key = key;
+			return out;
+		}
+		const label = labels[k];
+		if (!n.divide_by) return { ...aggregate_def(n, label, key), ...show_as(n) };
+		const top = aggregate_def(
+			{ ...n, divide_by: null },
+			`${label}: ${__("above")}`,
+			unique_key(`${key.slice(0, 58)}_above`, taken)
+		);
+		const below = aggregate_def(
+			n.divide_by,
+			`${label}: ${__("below")}`,
+			unique_key(`${key.slice(0, 58)}_below`, taken)
+		);
+		return {
+			...show_as(n),
+			key,
+			label,
+			formula: n.percent
+				? `{${top.key}} * 100 / {${below.key}}`
+				: `{${top.key}} ${n.op || "/"} {${below.key}}`,
+			format: String(n.format || (n.percent ? "Percent" : "Number")).toLowerCase(),
+			precision: 2,
+			parts: [top, below],
+		};
+	});
+
+	const spec = { metrics };
+	const time = {};
+	const dated = step.group.find((g) => g.interval);
+	if (dated) time.interval = SPEC_UNITS[dated.interval];
+	else if (!step.group.length && step.compare && date_field)
+		time.interval = SPEC_UNITS[step.compare];
+	if (step.range) time.range = { ...step.range };
+	if (Object.keys(time).length) spec.time = time;
+	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g.field));
+	if (groups.length) spec.group_by = groups;
+	if (step.filters.length) spec.filters = step.filters.map((f) => [...f]);
+	const related = related_of(step);
+	if (related.length) spec.related = related;
+	const by = (name) => keys[labels.indexOf(name)] || name;
+	if (step.group.length && step.sort?.by)
+		spec.order_by = [{ by: by(step.sort.by), order: step.sort.order || "desc" }];
+	if (step.group.length && step.limit) {
+		spec.limit = step.limit;
+		if (!spec.order_by && keys.length) spec.order_by = [{ by: keys[0], order: "desc" }];
+	}
+	return spec;
+}
+
+/** Call 6: a later step that only filters reads each row of the result before it again, grouped by
+ * that result's groups, each number as the max of its one row, with the filters. What comes out is
+ * the earlier rows the filters keep, and the chart draws them as the step before drew its own. */
+/** A column of an earlier step's result, as `frappe.analytics.steps.column_names` names it: a
+ * group's path `customer.territory` is the column `customer_territory`. */
+export function step_column(name) {
+	return String(name)
+		.replace(/\./g, "_")
+		.trim()
+		.toLowerCase()
+		.replace(/[\s-]+/g, "_");
+}
+
+/** The columns a filter-only step groups by: the earlier step's groups, its period first. */
+function groups_read_again(before) {
+	const groups = (before.group_by || []).map((g) =>
+		step_column(typeof g === "string" ? g : g.key)
+	);
+	if (before.time?.interval) groups.unshift(PERIOD);
+	return groups;
+}
+
+function filter_step_spec(steps, i, ctx) {
+	const before = step_spec(steps, i - 1, ctx);
+	const name = result_name(steps, i - 1, ctx);
+	const group_by = groups_read_again(before);
+	const metrics = before.metrics.map((m) => {
+		const key = m.key || key_of(m.metric);
+		const out = { key, label: m.label || m.metric, aggregate: "max", step: name, field: key };
+		if (m.format && m.format !== "number") out.format = m.format;
+		return out;
+	});
+	const spec = { metrics };
+	if (group_by.length) spec.group_by = group_by;
+	if (steps[i].filters.length) spec.filters = steps[i].filters.map((f) => [...f]);
+	if (before.order_by)
+		spec.order_by = before.order_by.map((o) => ({ ...o, by: step_column(o.by) }));
+	return spec;
+}
+
+/** A group as the spec takes it: a field's path, or a number of a result in ranges. */
+function group_of(step, field) {
+	const c = step.calculated.find((x) => x.fieldname === field && x.ui?.ranges);
+	if (!c) return field;
+	return {
+		field: c.ui.of,
+		key: c.fieldname,
+		label: c.label,
+		ranges: c.ui.ranges.map(([from, to, label]) => {
+			const r = { label: label || range_words([from, to]) };
+			if (has_number(from)) r.from = Number(from);
+			if (has_number(to)) r.to = Number(to);
+			return r;
+		}),
+	};
+}
+
+const has_number = (v) => v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v));
+
+/** The values of related records a step's new columns bring, as the spec's `related`. */
+function related_of(step) {
+	return step.calculated
+		.filter((c) => c.related)
+		.map((c) => {
+			const out = { key: c.fieldname, label: c.label, ...c.related };
+			if (out.aggregate === "count") delete out.field;
+			return out;
+		});
+}
+
+/** The earlier steps step i reads, each by its name, as the spec's `steps`. */
+export function steps_for(steps, i, ctx = {}) {
+	const out = {};
+	for (let j = i; j > 0 && steps[j].source.type === "Result"; j--) {
+		out[result_name(steps, j - 1, ctx)] = step_spec(steps, j - 1, ctx);
+	}
+	return out;
+}
+
+/** The rows a step shows when it neither groups nor counts, as `get_rows` takes them. */
+export function rows_args(steps, i, default_columns, ctx = {}) {
+	const step = steps[i];
+	const rows = {
+		version: SPEC_VERSION,
+		source: source_of(steps, i, ctx),
+		columns: step.columns || default_columns || [],
+	};
+	if (step.filters.length) rows.filters = step.filters.map((f) => [...f]);
+	const related = related_of(step);
+	if (related.length) rows.related = related;
+	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
+	const earlier = steps_for(steps, i, ctx);
+	if (Object.keys(earlier).length) rows.steps = earlier;
+	return rows;
+}
+
+/** The chart a result reads best as, when the user has not picked one. */
+export function auto_chart_type(step) {
+	if (!step.group.length) return "Number";
+	// periods and ranges as Bar, names as Row (many read along its axis)
+	return by_category(step) ? "Row" : "Bar";
+}
+
+/** Whether a step groups only by fields' values: no period, no ranges. */
+function by_category(step) {
+	return (
+		step.group.length > 0 &&
+		step.group.every(
+			(g) =>
+				!g.interval &&
+				!(step.calculated || []).some((c) => c.fieldname === g.field && c.ui?.ranges)
+		)
+	);
+}
+
+export function chart_type_of(step) {
+	return step.chart_type || auto_chart_type(step);
+}
+
+/** A field's kind of column for New column, from its fieldtype. */
+export function is_numeric(fieldtype) {
+	return NUMERIC.includes(fieldtype);
+}
+
+// ---------------------------------------------------------------------------
+// After the values: Filters on the result, or Group By again
+
+/** The steps with room for `kind` ("filters" | "group") after the values: the last step when it
+ * is a later step that only filters (its rows are filtered, then grouped), else a new step on the
+ * result. A step lists the sections it was given in `shows`. Returns the steps and the step's
+ * index. Group By again counts the earlier step's one field, unique. */
+export function add_after(steps, kind) {
+	const last = steps[steps.length - 1];
+	if (steps.length > 1 && !last.group.length && !last.numbers.length) {
+		last.shows = [...new Set([...(last.shows || []), kind])];
+		return { steps, at: steps.length - 1 };
+	}
+	const next = new_step({ type: "Result" });
+	next.shows = [kind];
+	return { steps: [...steps, next], at: steps.length };
+}
+
+/** A later step with nothing left in it: no filter, no group, no value. */
+export function is_empty_step(step) {
+	return (
+		step.source.type === "Result" &&
+		!step.filters.length &&
+		!step.group.length &&
+		!step.numbers.length
+	);
+}
+
+/** A range's words: "1–5", "More than 20", "Up to 5". */
+export function range_words([from, to], __ = (t, a) => fill(t, a)) {
+	const has = (v) => v !== null && v !== undefined && v !== "";
+	if (has(from) && has(to)) return `${from}–${to}`;
+	if (has(from)) {
+		const n = Number(from);
+		return Number.isInteger(n) && n > 0
+			? __("More than {0}", [n - 1])
+			: __("{0} and more", [from]);
+	}
+	if (has(to)) return __("Up to {0}", [to]);
+	return "";
+}
+
+/** Group By in ranges: a new column whose value is the range a row's `field` falls in, as the
+ * person typed them ("1 to 5", "6 to 20"). Both ends of a range are in it, and a value takes the
+ * first range it falls in; a value in none has no group. The spec holds it as a group in ranges. */
+export function ranges_column(field, label, ranges, __ = (t, a) => fill(t, a)) {
+	const kept = ranges.filter(([from, to]) => has_number(from) || has_number(to));
+	return {
+		fieldname: `${key_of(field)}_range`,
+		label,
+		fieldtype: "Data",
+		ui: {
+			ranges: kept.map(([from, to, words]) => [
+				from,
+				to,
+				words || range_words([from, to], __),
+			]),
+			of: field,
+		},
+	};
+}
+
+export function scrub(label) {
+	return String(label || "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "")
+		.replace(/^(\d)/, "c_$1");
+}
+
+// ---------------------------------------------------------------------------
+// a saved chart back into steps
+
+/** Steps for a spec, or null when Explore cannot show it (numbers from several DocTypes, a
+ * formula it cannot split). `metric_info(name)` gives a saved Metric's `{doctype, date_field}`, or
+ * null. `chart_type` tells a Number card's comparison from a line over time: the spec holds an
+ * interval for both, and the card compares when it runs. */
+export function steps_from_spec(spec, metric_info = () => null, { chart_type = null } = {}) {
+	return from_spec(spec, spec?.steps || {}, metric_info, chart_type, 0);
+}
+
+function from_spec(spec, all_steps, metric_info, chart_type, depth) {
+	if (!spec?.metrics?.length || depth > 3) return null;
+	const sources = new Set();
+	const numbers = [];
+	let date_field = null;
+	for (const m of spec.metrics) {
+		if (m.metric) {
+			const s = metric_info(m.metric);
+			if (!s?.doctype) return null;
+			sources.add(source_key(s));
+			date_field = date_field || s.date_field || null;
+			numbers.push({ kind: "saved", name: m.metric });
+			continue;
+		}
+		const parsed = number_from_metric(m);
+		if (!parsed) return null;
+		parsed.sources.forEach((s) => sources.add(s));
+		date_field = date_field || parsed.date_field;
+		numbers.push(parsed.number);
+	}
+	if (sources.size !== 1) return null;
+	const [kind, name, parent_doctype] = [...sources][0].split("\u0000");
+
+	let steps;
+	if (kind === "step") {
+		if (!all_steps[name]) return null;
+		steps = from_spec(all_steps[name], all_steps, metric_info, null, depth + 1);
+		if (!steps) return null;
+		const next = new_step({ type: "Result" });
+		steps.push(next);
+		if (reads_rows_again(spec, all_steps[name])) {
+			next.filters = (spec.filters || []).map((f) => [...f]);
+			next.shows = ["filters"];
+			return steps;
+		}
+	} else {
+		const source = { type: "DocType", name };
+		if (parent_doctype) source.parent_doctype = parent_doctype;
+		steps = [new_step(source)];
+	}
+	const step = steps[steps.length - 1];
+	step.numbers = is_default_count(numbers, spec) ? [] : numbers;
+	step.group = [];
+	for (const g of spec.group_by || []) {
+		if (typeof g === "string") {
+			step.group.push({ field: g });
+			continue;
+		}
+		step.group.push({ field: g.key });
+		step.calculated.push({
+			fieldname: g.key,
+			label: g.label || g.key,
+			fieldtype: "Data",
+			ui: { ranges: g.ranges.map((r) => [r.from ?? "", r.to ?? "", r.label]), of: g.field },
+		});
+	}
+	const interval = spec.time?.interval ? SCREEN_INTERVALS[spec.time.interval] : null;
+	if (interval) {
+		if (!step.group.length && chart_type === "Number") {
+			step.compare = interval;
+			step.date_field = date_field;
+		} else if (date_field) {
+			step.group.unshift({ field: date_field, interval });
+		} else return null;
+	}
+	step.filters = (spec.filters || []).map((f) => [...f]);
+	const range = spec.time?.range;
+	if (range) {
+		const filter = range_filter(range, date_field);
+		if (filter) step.filters.push(filter);
+		else step.range = { ...range };
+	}
+	for (const r of spec.related || []) step.calculated.push(related_from_spec(r));
+	// fields of linked records the spec names, so their labels and types are known
+	step.linked = [];
+	if (spec.order_by?.length)
+		step.sort = { by: spec.order_by[0].by, order: spec.order_by[0].order || "asc" };
+	if (spec.limit) step.limit = spec.limit;
+	return steps;
+}
+
+function source_key(s) {
+	if (s.step) return `step\u0000${s.step}\u0000`;
+	return `doctype\u0000${s.doctype}\u0000${s.parent_doctype || ""}`;
+}
+
+/** Whether a spec on a step reads that step's rows again as they are: each number the max of the
+ * step's column of its key, grouped by the step's groups (call 6's Filters after counting). */
+function reads_rows_again(spec, before) {
+	const reads = spec.metrics.every(
+		(m) => m.aggregate === "max" && m.field === m.key && !m.filters?.length && !m.show_as
+	);
+	if (!reads || spec.time || spec.related?.length || spec.limit) return false;
+	const groups = groups_read_again(before);
+	const mine = (spec.group_by || []).filter((g) => typeof g === "string");
+	return (
+		mine.length === (spec.group_by || []).length &&
+		mine.join("\u0000") === groups.join("\u0000")
+	);
+}
+
+/** A calendar range the date filter shows as a timespan, or two dates as Between; null for one it
+ * does not show (the last n units). */
+function range_filter(range, date_field) {
+	if (!date_field) return null;
+	if (range.calendar) {
+		const unit = range.unit === "day" ? null : range.unit;
+		if (!unit)
+			return [date_field, "timespan", range.calendar === "current" ? "today" : "yesterday"];
+		return [
+			date_field,
+			"timespan",
+			`${range.calendar === "current" ? "this" : "last"} ${unit}`,
+		];
+	}
+	if (range.from && range.to) return [date_field, "between", [range.from, range.to]];
+	return null;
+}
+
+function related_from_spec(r) {
+	const { key, label, ...related } = r;
+	const how =
+		{
+			count: "Count",
+			sum: "Sum",
+			avg: "Average",
+			min: "Smallest",
+			max: "Largest",
+			count_distinct: "Count",
+		}[r.aggregate] || "Count";
+	return {
+		fieldname: key,
+		label: label || key,
+		fieldtype: r.aggregate === "count" ? "Int" : "Float",
+		related,
+		ui: { how, name: r.doctype, named: Boolean(label) },
+	};
+}
+
+function is_default_count(numbers, spec) {
+	return (
+		numbers.length === 1 &&
+		numbers[0].kind === "field" &&
+		numbers[0].aggregate === "Count" &&
+		!numbers[0].where?.length &&
+		!numbers[0].divide_by &&
+		!numbers[0].label &&
+		!numbers[0].show_as &&
+		(spec.group_by?.length || spec.time?.interval)
+	);
+}
+
+function number_from_metric(m) {
+	const plain = (d) => ({
+		kind: "field",
+		aggregate: SCREEN_AGGREGATES[d.aggregate] || "Count",
+		field: d.aggregate === "count" ? null : d.field || null,
+		where: (d.filters || []).map((f) => [...f]),
+	});
+	if (m.formula) {
+		const parts = m.parts || [];
+		const match = /^\{([a-z0-9_]+)\}( \* 100 \/| [-+*/]) \{([a-z0-9_]+)\}$/.exec(m.formula);
+		if (!match || parts.length !== 2) return null;
+		const top = parts.find((p) => p.key === match[1]);
+		const below = parts.find((p) => p.key === match[3]);
+		if (!top || !below || top.metric || below.metric) return null;
+		const percent = match[2] === " * 100 /";
+		const op = percent ? "/" : match[2].trim();
+		const format = m.format && m.format !== (percent ? "percent" : "number") ? m.format : null;
+		const number = {
+			...plain(top),
+			divide_by: plain(below),
+			percent,
+			...(op !== "/" ? { op } : {}),
+			...(format ? { format: format.charAt(0).toUpperCase() + format.slice(1) } : {}),
+			...(m.show_as ? { show_as: m.show_as } : {}),
+		};
+		const generated = number_label(number) === m.label;
+		return {
+			sources: [source_key(top), source_key(below)],
+			date_field: top.date_field || null,
+			number: { ...number, ...(generated ? {} : { label: m.label }) },
+		};
+	}
+	const number = { ...plain(m), ...(m.show_as ? { show_as: m.show_as } : {}) };
+	const generated = number_label(number) === m.label;
+	return {
+		sources: [source_key(m)],
+		date_field: m.date_field || null,
+		number: { ...number, ...(generated ? {} : { label: m.label }) },
+	};
+}
+
+function fill(text, args = []) {
+	return String(text).replace(/\{(\d+)\}/g, (_, k) => args[k] ?? "");
+}
+
+// ---------------------------------------------------------------------------
+// Links: a field of a linked record by its path, related records as a value, rows of related
+// records as the source
+
+export const SEP = " › ";
+
+/** "Customer › Territory" from the labels along the path. */
+export function path_label(labels) {
+	return labels.filter(Boolean).join(SEP);
+}
+
+/** A path label short enough for a table heading: the last Link and the field. */
+export function short_label(label) {
+	const parts = String(label || "").split(SEP);
+	return parts.length > 2 ? parts.slice(-2).join(SEP) : String(label || "");
+}
+
+/** A field reached through Links, as the step keeps it. */
+export function linked_field(prefix, prefix_labels, f) {
+	return {
+		fieldname: prefix ? `${prefix}.${f.fieldname}` : f.fieldname,
+		label: path_label([...prefix_labels, f.label]),
+		fieldtype: f.fieldtype,
+		options: f.options || undefined,
+		can_group: f.can_group !== false,
+		can_aggregate: Boolean(f.can_aggregate),
+		is_date: Boolean(f.is_date),
+		via: prefix || undefined,
+	};
+}
+
+/** Two fields with one label are told apart: an amount in the company's currency says so, the
+ * others keep their label and the rest get their own name in words. */
+export function distinct_labels(fields) {
+	const groups = new Map();
+	for (const f of fields) {
+		const key = String(f.label || "").toLowerCase();
+		if (!groups.has(key)) groups.set(key, []);
+		groups.get(key).push(f);
+	}
+	const renamed = new Map();
+	for (const group of groups.values()) {
+		if (group.length < 2) continue;
+		const plain = group.filter((f) => !f.fieldname.split(".").pop().startsWith("base_"));
+		for (const f of group) {
+			const last = f.fieldname.split(".").pop();
+			if (last.startsWith("base_")) renamed.set(f, `${f.label} (Company Currency)`);
+			else if (plain.length > 1 && f !== plain[0])
+				renamed.set(f, `${f.label} (${last.replace(/_/g, " ")})`);
+		}
+	}
+	return fields.map((f) => (renamed.has(f) ? { ...f, label: renamed.get(f) } : f));
+}
+
+/** "Payment Entries", "Sales Invoices", "Addresses": a DocType's label as a list. */
+export function plural(label) {
+	const text = String(label || "");
+	if (!text) return text;
+	if (/(ss|x|ch|sh)$/i.test(text)) return text + "es";
+	if (/s$/i.test(text)) return text;
+	if (/[^aeiou]y$/i.test(text)) return text.slice(0, -1) + "ies";
+	return text + "s";
+}
+
+/** What a list of related records is called in the picker: a child table by its field's label,
+ * others by their DocType as a list, with the Link when two lists share a DocType. */
+export function related_names(related = []) {
+	const count = new Map();
+	for (const r of related) count.set(r.doctype, (count.get(r.doctype) || 0) + 1);
+	return related.map((r) => {
+		// a list is named by its DocType: "Sales Invoice"
+		const name = r.kind === "child" ? r.label || plural(r.doctype) : r.label || r.doctype;
+		const shared = count.get(r.doctype) > 1 && r.kind !== "child";
+		return { ...r, name: shared ? `${name} (${r.link_label || r.link_field})` : name };
+	});
+}
+
+/** Where the rest of the related lists begins: describe_source lists child tables, then the
+ * form's Connections, then every other list by name. The rest is the longest tail in name order. */
+export function related_cut(related = []) {
+	let k = related.length;
+	while (
+		k > 1 &&
+		related[k - 2].kind !== "child" &&
+		String(related[k - 2].doctype).toLowerCase() <=
+			String(related[k - 1].doctype).toLowerCase()
+	)
+		k--;
+	// a tail of one or two is no "rest"
+	return related.length - k < 3 ? related.length : k - 1;
+}
+
+// what to bring from related records: the spec's aggregate, and what field it needs
+export const RELATED_AGGREGATES = [
+	{ value: "Count", label: "Count", engine: "count", needs: null },
+	{ value: "Sum", label: "Sum", engine: "sum", needs: "number" },
+	{ value: "Average", label: "Average", engine: "avg", needs: "number" },
+	{ value: "Smallest", label: "Minimum", engine: "min", needs: "number" },
+	{ value: "Largest", label: "Maximum", engine: "max", needs: "number" },
+	{ value: "First", label: "Minimum", engine: "min", needs: "date" },
+	{ value: "Latest", label: "Maximum", engine: "max", needs: "date" },
+];
+
+/** "Payment Entry: Count", "Sales Invoice: Minimum of Posting Date", "Customer › Sales Invoice:
+ * Sum of Grand Total", in the value picker's words. */
+export function related_label({ name, how, field_label, via_label, where = "" }) {
+	const word = RELATED_AGGREGATES.find((a) => a.value === how) || RELATED_AGGREGATES[0];
+	const what = word.value === "Count" ? "Count" : `${word.label} of ${field_label}`;
+	return path_label([via_label, `${name}: ${what}${where ? ` where ${where}` : ""}`]);
+}
+
+/** A new column that brings one value from related records, as the engine's contract has it. */
+export function related_column({
+	entry, // describe_source's related entry, with its name
+	via = null, // a linked-field path from the row to the record the others link to
+	via_label = null,
+	how = "Count",
+	field = null,
+	field_label = null,
+	field_type = null,
+	filters = [],
+	label = null,
+	fieldname = null,
+	where_words = "",
+}) {
+	const word = RELATED_AGGREGATES.find((a) => a.value === how) || RELATED_AGGREGATES[0];
+	const shown =
+		label ||
+		related_label({ name: entry.name, how, field_label, via_label, where: where_words });
+	const related = {
+		doctype: entry.doctype,
+		link_field: entry.link_field,
+		aggregate: word.engine,
+	};
+	if (via) related.via = via;
+	if (word.needs && field) related.field = field;
+	if (filters?.length) related.filters = filters.map((f) => [...f]);
+	let fieldtype = "Int";
+	if (word.value === "Average") fieldtype = field_type === "Currency" ? "Currency" : "Float";
+	else if (word.needs) fieldtype = field_type || (word.needs === "date" ? "Date" : "Float");
+	return {
+		fieldname: fieldname || scrub(shown),
+		label: shown,
+		fieldtype,
+		related,
+		ui: {
+			how,
+			name: entry.name,
+			kind: entry.kind,
+			field_label,
+			via_label,
+			named: Boolean(label),
+		},
+	};
+}
+
+/** A list view's filters as a step's: `[doctype, field, op, value]` on the list's own DocType
+ * loses its DocType; one on a child table is left out, since a step filters by its source's own
+ * fields. */
+export function list_filters(doctype, filters = []) {
+	const kept = [];
+	let dropped = 0;
+	for (const f of filters) {
+		if (f.length !== 4) kept.push(f);
+		else if (f[0] === doctype) kept.push(f.slice(1));
+		else dropped += 1;
+	}
+	return { filters: kept, dropped };
+}
+
+/** The rows of related records as a new source: "Items of Sales Invoice". The filters of the
+ * record the rows belong to move onto it, through the Link; a Dynamic Link cannot carry them. */
+export function rows_of_related(source, entry, filters = []) {
+	const of_label = source.label || source.name;
+	const label =
+		entry.kind === "child"
+			? `${entry.label || plural(entry.doctype)} of ${of_label}`
+			: `${plural(entry.label || entry.doctype)} of ${of_label}`;
+	const next = {
+		type: "DocType",
+		name: entry.doctype,
+		label,
+		of: { doctype: source.name, kind: entry.kind, link_field: entry.link_field },
+	};
+	if (entry.kind === "child") next.parent_doctype = source.name;
+	let carried = [];
+	let dropped = 0;
+	const via = entry.kind === "child" ? "parent" : entry.link_field;
+	if (entry.kind === "dynamic") dropped = filters.length;
+	else {
+		carried = filters.map(([field, op, value]) => [
+			field === "name" ? via : `${via}.${field}`,
+			op,
+			value,
+		]);
+		if (entry.kind === "link") carried.push([via, "is", "set"]);
+	}
+	return { source: next, filters: carried, dropped };
+}
+
+/** What a row is, in words: "Sales Invoice", "Items of Sales Invoice". */
+export function row_noun(source) {
+	return source?.label || source?.name || "";
+}

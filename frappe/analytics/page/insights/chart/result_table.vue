@@ -1,0 +1,145 @@
+<script setup>
+// The Table chart type: every column of the result, sortable by a click on its header, with
+// a total under each metric. Drawn in the charts' own container, so its title and its loading,
+// error and empty states read like every other chart's.
+import { computed, ref } from "vue";
+import { ChartContainer } from "frappe-ui/charts";
+import { List, ListCell, ListHeader, ListHeaderCellSort, ListRow, ListRows } from "frappe-ui/list";
+import { translate as __ } from "@framework/ui/utils";
+
+import { sort_rows } from "./chart_config.js";
+
+const props = defineProps({
+	config: { type: Object, required: true },
+	title: { type: String, default: undefined },
+	subtitle: { type: String, default: undefined },
+	// the error is a permission one: the lock and the message only
+	permission: { type: Boolean, default: false },
+	loading: { type: Boolean, default: false },
+	error: { type: String, default: null },
+});
+const emit = defineEmits(["row-click"]);
+
+const sort = ref({ by: null, order: "asc" });
+
+// the cell a click landed on: a metric cell drills into its own column's metric
+let clicked_metric = null;
+function on_cell(column) {
+	clicked_metric = column.kind === "metric" ? column.name : null;
+}
+function on_row(item) {
+	emit("row-click", { row: item, metric: clicked_metric || undefined });
+	clicked_metric = null;
+}
+
+const table = computed(() => props.config.table);
+const columns = computed(() => table.value.columns);
+const rows = computed(() =>
+	sort_rows(table.value.rows, sort.value.by, sort.value.order).map((row, i) => ({
+		...row,
+		__key: i,
+	}))
+);
+
+// Each row is a grid of its own, so a column's width comes from its widest value here
+// rather than from the browser; a name column takes the space left.
+const tracks = computed(() =>
+	columns.value.map((c) => {
+		const values = table.value.rows.map((row) => c.format(row[c.name]));
+		if (table.value.totals?.[c.name] != null)
+			values.push(c.format(table.value.totals[c.name]));
+		const widest = Math.max(c.label.length + 2, ...values.map((v) => String(v).length));
+		const ch = Math.min(widest + 1, c.kind === "metric" ? 24 : 32);
+		return c.kind === "metric" ? `${ch}ch` : `minmax(${Math.min(ch, 12)}ch, 1fr)`;
+	})
+);
+
+function toggle(column) {
+	if (sort.value.by !== column.name) {
+		// a number reads biggest first, a name from A
+		sort.value = { by: column.name, order: column.kind === "metric" ? "desc" : "asc" };
+	} else {
+		sort.value = { by: column.name, order: sort.value.order === "asc" ? "desc" : "asc" };
+	}
+}
+
+function direction(column) {
+	return sort.value.by === column.name ? sort.value.order : null;
+}
+</script>
+
+<template>
+	<ChartContainer
+		:title="title"
+		:subtitle="subtitle"
+		:loading="loading"
+		:error="error"
+		:empty="!table.rows.length"
+	>
+		<template v-if="permission" #error="{ error: message }">
+			<div class="flex flex-col items-center gap-1 text-center">
+				<span class="lucide-lock size-4 text-ink-gray-4" />
+				<span class="max-w-sm text-p-sm text-ink-gray-6">{{ message }}</span>
+			</div>
+		</template>
+		<!-- a narrow card scrolls sideways rather than squeezing columns out of sight -->
+		<div class="h-full overflow-auto">
+			<List :columns="tracks" divider="full" class="list-row-px-2 min-w-max">
+				<ListHeader class="sticky top-0 z-10 bg-surface-elevation-2">
+					<ListHeaderCellSort
+						v-for="column in columns"
+						:key="column.name"
+						:align="column.align"
+						:direction="direction(column)"
+						@click="toggle(column)"
+					>
+						<span class="block truncate" :title="column.label">{{
+							column.label
+						}}</span>
+					</ListHeaderCellSort>
+				</ListHeader>
+				<ListRows :items="rows" row-key="__key" v-slot="{ item }">
+					<ListRow @click="on_row(item)">
+						<ListCell
+							v-for="column in columns"
+							:key="column.name"
+							@click="on_cell(column)"
+							:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
+						>
+							<span
+								class="truncate"
+								:class="
+									column.kind === 'metric'
+										? 'text-ink-gray-8'
+										: 'text-ink-gray-7'
+								"
+							>
+								{{ column.format(item[column.name]) }}
+							</span>
+						</ListCell>
+					</ListRow>
+				</ListRows>
+				<ListRow
+					v-if="table.totals"
+					class="sticky bottom-0 bg-surface-elevation-2 font-medium"
+				>
+					<ListCell
+						v-for="(column, i) in columns"
+						:key="column.name"
+						:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
+					>
+						<span class="truncate text-ink-gray-8">
+							{{
+								column.name in table.totals
+									? column.format(table.totals[column.name])
+									: i === 0
+									? table.total_label || __("Total")
+									: ""
+							}}
+						</span>
+					</ListCell>
+				</ListRow>
+			</List>
+		</div>
+	</ChartContainer>
+</template>

@@ -1,0 +1,516 @@
+<script setup>
+// Explore: the builder page with the chart card over Desk's list, and the panel on the
+// right: Source, Filters, Group By, Values on Data; the chart's options on Chart. The state and the
+// calls are use_explore.js; each section is its own file.
+//
+// Mounted by the Insights page (frappe/analytics/page/insights) for /desk/insights/explore.
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { Alert, Button } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import AnalyticsChart from "../chart/chart.vue";
+import EmptyState from "../empty_state.vue";
+import BuilderPage from "../builder_shell/builder_page.vue";
+import ChartTab from "../builder_shell/chart_tab.vue";
+import ColumnsMenu from "../builder_shell/columns_menu.vue";
+import FootMenu from "../builder_shell/foot_menu.vue";
+import ResultTable from "../builder_shell/result_table.vue";
+import { split_level } from "../builder_shell/use_field_picker.js";
+import NewDashboardDialog from "../new_dashboard_dialog.vue";
+import { chart_href, dashboard_href, go } from "../explore_link.js";
+import About from "./about.vue";
+import AddToDashboard from "./add_to_dashboard.vue";
+import FixedChart from "./fixed_chart.vue";
+import { made_from_steps } from "./made_from.js";
+import SaveDialog from "./save_dialog.vue";
+import SourceSection from "./source_section.vue";
+import StepSections from "./step_sections.vue";
+import { is_filter_step } from "./state.js";
+import { use_explore } from "./use_explore.js";
+
+const props = defineProps({
+	route: { type: Array, default: () => [] },
+	query: { type: Object, default: () => ({}) },
+});
+const emit = defineEmits(["title", "actions"]);
+
+const host = useHost();
+const ex = use_explore(props);
+provide("explore", ex);
+const { step, current_mode, result, rows, shown_result, shown_rows } = ex;
+const savable_filter_step = computed(() =>
+	Boolean(step.value && is_filter_step(step.value) && step.value.filters.length)
+);
+
+const tab = ref("Data");
+const panel_open = ref(true);
+const save_open = ref(false);
+const fixed_el = ref(null);
+
+// -- a saved chart: About and Add to Dashboard open under their buttons in the page head
+
+const chart_ref = ex.chart_ref;
+const about_at = ref(null);
+const add_at = ref(null);
+const new_dashboard = ref(false);
+// a click on the head's button that closed its own menu does not open it again
+let closed = { at: 0, what: null };
+const menus = { about: about_at, add: add_at };
+function toggle_menu(what, el) {
+	if (closed.what === what && performance.now() - closed.at < 300) return;
+	menus[what].value = menus[what].value ? null : el;
+}
+function menu_closed(what) {
+	menus[what].value = null;
+	closed = { at: performance.now(), what };
+}
+const made_from = computed(() =>
+	ex.fixed.value ? fixed_el.value?.made_from || [] : made_from_steps(ex.steps.value, __)
+);
+
+async function save_chart() {
+	const c = chart_ref.value;
+	if (!c?.can_write) {
+		save_open.value = true;
+		return;
+	}
+	try {
+		await ex.save({ title: c.title || c.name, chart: c.name });
+		host.notify?.(__("Saved"), "green");
+	} catch (e) {
+		host.notify?.(e.messages?.join(" ") || e.message, "red");
+	}
+}
+function added(name) {
+	host.notify?.(__("Added to {0}", [name]), "green");
+	go(host, dashboard_href(name));
+}
+// a new chart opens as itself: the title in the head, About, Add to Dashboard. Made from an
+// unsaved query, it takes that address's place, as a saved new form does; a copy of a saved chart
+// is a step Back can undo.
+function saved({ charts }) {
+	if (charts.length === 1) go(host, chart_href(charts[0]), { replace: !chart_ref.value });
+	else host.notify?.(__("Saved {0} charts", [charts.length]), "green");
+}
+
+// -- the chart card: a grouped result or a number, unless the person hid it
+
+const chart_hidden = computed(() => Boolean(step.value?.chart_hidden));
+// a later step that only filters draws its rows as the step before drew its result
+const rows_chart = computed(() => ex.rows_chart.value);
+const has_chart = computed(
+	() =>
+		(current_mode.value !== "rows" || Boolean(rows_chart.value)) &&
+		ex.chart_type.value !== "Table" &&
+		!ex.error.value
+);
+const show_chart = computed(
+	() =>
+		has_chart.value &&
+		!chart_hidden.value &&
+		Boolean((rows_chart.value || result.value)?.rows?.length)
+);
+// a row of numbers: one card each
+const number_cards = computed(() => {
+	const r = result.value;
+	if (!r || current_mode.value !== "number") return [];
+	const time = r.columns.filter((c) => c.kind === "time");
+	return r.columns
+		.map((c, k) => ({ c, k }))
+		.filter(({ c }) => c.kind === "metric")
+		.map(({ c, k }) => ({
+			name: c.name,
+			label: c.label || c.name,
+			columns: [...time, c],
+			rows: r.rows.map((row) => [...time.map((_, t) => row[t]), row[k]]),
+		}));
+});
+const chart_options = computed(() => {
+	const { title, description, ...rest } = ex.chart_options.value;
+	return rest;
+});
+const types = computed(() =>
+	current_mode.value === "number"
+		? ["Number", "Table"]
+		: ["Bar", "Row", "Line", "Donut", "Number", "Table"]
+);
+
+// -- the table
+
+const table = computed(() => {
+	if (current_mode.value === "rows") {
+		const r = shown_rows.value;
+		return r
+			? { columns: r.columns, rows: r.rows, total: r.total, total_capped: !!r.total_capped }
+			: null;
+	}
+	const r = shown_result.value;
+	return r ? { columns: r.columns, rows: r.rows, total: r.rows.length } : null;
+});
+const records = computed(
+	() => current_mode.value === "rows" && step.value?.source.type === "DocType"
+);
+const columns_open = ref(null);
+const levels = computed(() => split_level(ex.fields.value));
+const shown_columns = computed(() =>
+	current_mode.value === "rows" ? shown_rows.value?.columns || [] : []
+);
+function add_column(field) {
+	const name = ex.take(field);
+	const cols = step.value.columns || shown_columns.value.map((c) => c.name);
+	if (!cols.includes(name)) step.value.columns = [...cols, name];
+}
+function remove_column(name) {
+	const cols = step.value.columns || shown_columns.value.map((c) => c.name);
+	step.value.columns = cols.filter((c) => c !== name);
+}
+
+// -- the panel foot's +: Filters or Group By on the result, the next step (state.js add_after)
+
+const foot = ref(null);
+const opening = ref(null); // {index, kind}: the step's section whose + opens once it is drawn
+const can_add_after = computed(
+	() => current_mode.value === "grouped" || ex.steps.value.length > 1
+);
+function add_after(kind) {
+	foot.value = null;
+	opening.value = { index: ex.add_after(kind), kind };
+}
+
+// -- the page head: Desk's, from what Explore reports
+
+function toggle_chart() {
+	// shown again is the step as saved: no key, so the chart is not counted as changed
+	if (chart_hidden.value) delete step.value.chart_hidden;
+	else step.value.chart_hidden = true;
+}
+function export_csv() {
+	const t = table.value;
+	if (!t) return;
+	const cell = (v) => {
+		const s = v === null || v === undefined ? "" : String(v);
+		return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+	};
+	const lines = [t.columns.map((c) => cell(c.label)).join(",")];
+	for (const r of t.rows) {
+		lines.push(t.columns.map((c, k) => cell(Array.isArray(r) ? r[k] : r[c.name])).join(","));
+	}
+	const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+	const a = document.createElement("a");
+	a.href = URL.createObjectURL(blob);
+	a.download = `${page_title.value || "explore"}.csv`;
+	a.click();
+	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function copy_link() {
+	const c = chart_ref.value;
+	const link =
+		c && !ex.dirty.value
+			? `${host.base_url || window.location.origin}${chart_href(c.name)}`
+			: ex.link();
+	try {
+		await navigator.clipboard.writeText(link);
+		host.notify?.(__("Link copied"), "green");
+	} catch {
+		host.notify?.(link, "blue");
+	}
+}
+function open_report_view() {
+	const s = ex.steps.value[0];
+	if (s?.source.type === "DocType") host.navigate?.(`List/${s.source.name}/Report`);
+}
+
+const page_title = computed(() => chart_ref.value?.title || __("Explore"));
+function report() {
+	emit("title", page_title.value);
+	// nothing to act on when the chart or its source cannot be read
+	if (ex.load_error.value) return emit("actions", []);
+	const c = chart_ref.value;
+	const actions = [];
+	if (c)
+		actions.push({
+			label: __("About this chart"),
+			icon: "info",
+			kind: "icon",
+			onClick: (el) => toggle_menu("about", el),
+		});
+	actions.push(
+		{
+			label: __("Refresh"),
+			icon: "refresh-cw",
+			kind: "icon",
+			onClick: () => (ex.fixed.value ? fixed_el.value?.refresh() : ex.refresh()),
+		},
+		{
+			label: panel_open.value ? __("Hide panel") : __("Show panel"),
+			icon: panel_open.value ? "panel-right-close" : "panel-right-open",
+			kind: "icon",
+			onClick: () => (panel_open.value = !panel_open.value),
+		}
+	);
+	if (c)
+		actions.push({
+			label: __("Add to Dashboard"),
+			icon: "layout-dashboard",
+			kind: "button",
+			onClick: (el) => toggle_menu("add", el),
+		});
+	if (ex.fixed.value) {
+		actions.push({ label: __("Copy Link"), onClick: copy_link });
+	} else if (step.value) {
+		actions.push(
+			c?.can_write
+				? {
+						label: __("Save"),
+						icon: "save",
+						kind: "primary",
+						disabled: !ex.dirty.value,
+						onClick: save_chart,
+				  }
+				: {
+						label: __("Save as Chart"),
+						icon: "save",
+						kind: "primary",
+						// a chart needs a value: rows alone are not one, except the earlier result filtered
+						// (call 6: saved as those rows read again)
+						disabled: current_mode.value === "rows" && !savable_filter_step.value,
+						onClick: () => (save_open.value = true),
+				  }
+		);
+		if (has_chart.value)
+			actions.push({
+				label: chart_hidden.value ? __("Show Chart") : __("Hide Chart"),
+				onClick: toggle_chart,
+			});
+		actions.push({ label: __("Export"), onClick: export_csv });
+		actions.push({ label: __("Copy Link"), onClick: copy_link });
+		if (ex.steps.value[0]?.source.type === "DocType")
+			actions.push({ label: __("Open in Report View"), onClick: open_report_view });
+	}
+	emit("actions", actions);
+}
+watch(
+	() => [
+		page_title.value,
+		panel_open.value,
+		Boolean(step.value),
+		has_chart.value,
+		chart_hidden.value,
+		chart_ref.value?.can_write,
+		ex.dirty.value,
+		Boolean(ex.fixed.value),
+		Boolean(ex.load_error.value),
+		current_mode.value === "rows",
+	],
+	report,
+	{ immediate: true }
+);
+
+// Inside the island's shadow root, a pointerdown reaches the document retargeted to the shadow
+// host, so reka's layers (a Dialog's Select) read a pick in a list they opened as a click outside.
+// One inside a layer stops at the shadow root.
+const root_el = ref(null);
+let shadow = null;
+function keep_layers(event) {
+	const path = event.composedPath();
+	if (path.some((n) => n instanceof Element && n.hasAttribute("data-dismissable-layer")))
+		event.stopPropagation();
+}
+// a reload or a closed tab asks first while a saved chart has changes; a move inside Desk keeps
+// them as a draft that comes back (use_explore)
+function warn_unsaved(event) {
+	if (!ex.dirty.value) return;
+	event.preventDefault();
+	event.returnValue = "";
+}
+window.addEventListener("beforeunload", warn_unsaved);
+onBeforeUnmount(() => window.removeEventListener("beforeunload", warn_unsaved));
+
+onMounted(() => {
+	const r = root_el.value?.getRootNode?.();
+	if (typeof ShadowRoot !== "undefined" && r instanceof ShadowRoot) {
+		shadow = r;
+		shadow.addEventListener("pointerdown", keep_layers);
+	}
+});
+onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
+</script>
+
+<template>
+	<div ref="root_el" class="h-full" data-explore="root">
+		<EmptyState
+			v-if="ex.load_error.value"
+			icon="lucide-circle-alert"
+			:title="__('Explore could not open this')"
+			:description="ex.load_error.value"
+		/>
+		<FixedChart
+			v-else-if="ex.fixed.value"
+			ref="fixed_el"
+			:chart="ex.fixed.value"
+			:title="page_title"
+			:panel_open="panel_open"
+		/>
+		<BuilderPage v-else v-model:tab="tab" :panel_open="panel_open" :show_chart="show_chart">
+			<template #notes>
+				<Alert
+					v-if="ex.note.value"
+					theme="blue"
+					:title="ex.note.value.text"
+					:primary-action="ex.note.value.action"
+					dismissible
+					@dismiss="ex.note.value = null"
+				/>
+			</template>
+
+			<template #chart>
+				<div
+					v-if="current_mode === 'number' && ex.chart_type.value === 'Number'"
+					class="grid h-full gap-3"
+					:class="number_cards.length > 1 ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-1'"
+					data-explore="chart"
+				>
+					<div
+						v-for="card in number_cards"
+						:key="card.name"
+						class="h-36 overflow-hidden"
+					>
+						<AnalyticsChart
+							chart_type="Number"
+							:columns="card.columns"
+							:rows="card.rows"
+							:partial="result.partial"
+							:title="card.label"
+							:card="false"
+						/>
+					</div>
+				</div>
+				<div v-else-if="rows_chart" class="h-full" data-explore="chart">
+					<AnalyticsChart
+						:chart_type="rows_chart.chart_type"
+						:columns="rows_chart.columns"
+						:rows="rows_chart.rows"
+						:options="chart_options"
+						:title="ex.chart_options.value.title || ''"
+						:card="false"
+					/>
+				</div>
+				<div v-else class="h-full" data-explore="chart">
+					<AnalyticsChart
+						:chart_type="ex.chart_type.value"
+						:columns="shown_result.columns"
+						:rows="result.rows"
+						:partial="result.partial"
+						:currency_split="result.currency_split"
+						:options="chart_options"
+						:title="ex.chart_options.value.title || chart_ref?.title || ''"
+						:card="false"
+					/>
+				</div>
+			</template>
+
+			<EmptyState
+				v-if="ex.error.value"
+				icon="lucide-circle-alert"
+				:title="__('Could not show this')"
+				:description="ex.error.value"
+			/>
+			<ResultTable
+				v-else-if="step"
+				:columns="table?.columns || []"
+				:rows="table?.rows || []"
+				:total="table ? table.total : null"
+				:total_capped="!!table?.total_capped"
+				:sort="step.sort"
+				:loading="ex.loading.value"
+				:records="records"
+				:page_size="ex.page_size.value"
+				:can_set_columns="current_mode === 'rows'"
+				data-explore="table"
+				@sort="(v) => (step.sort = v)"
+				@more="ex.refresh({ more: true })"
+				@page-size="(n) => (ex.page_size.value = n)"
+				@columns="(el) => (columns_open = el)"
+			/>
+
+			<template #data_tab>
+				<SourceSection v-if="!ex.steps.value.length" />
+				<StepSections
+					v-for="(s, i) in ex.steps.value"
+					:key="i"
+					:index="i"
+					:opening="opening?.index === i ? opening.kind : null"
+					@opened="opening = null"
+				/>
+				<div v-if="step" class="py-2">
+					<Button
+						variant="ghost"
+						icon="lucide-plus"
+						:disabled="!can_add_after"
+						:class="foot ? '!bg-surface-gray-3' : ''"
+						:aria-label="__('Add')"
+						:tooltip="
+							can_add_after
+								? __('Filters or Group By, after the values')
+								: __('Group By first, then filter or group the result')
+						"
+						data-explore="foot-add"
+						@click="(e) => (foot = e.currentTarget)"
+					/>
+				</div>
+			</template>
+			<template #chart_tab>
+				<ChartTab
+					v-if="step"
+					:chart_type="ex.chart_type.value"
+					:options="ex.chart_options.value"
+					:types="types"
+					:y_placeholder="ex.labels.value[0] || ''"
+					@update:chart_type="(v) => (ex.chart_type.value = v)"
+					@update:options="(v) => (ex.chart_options.value = v)"
+				/>
+			</template>
+		</BuilderPage>
+
+		<FootMenu v-if="foot" :anchor="foot" @pick="add_after" @close="foot = null" />
+		<ColumnsMenu
+			v-if="columns_open"
+			:anchor="columns_open"
+			:columns="shown_columns"
+			:own="levels.own"
+			:deeper="levels.deeper"
+			:related="ex.related.value"
+			:self="step?.source.type === 'DocType' ? step.source.name : null"
+			@remove="remove_column"
+			@add="add_column"
+			@close="columns_open = null"
+		/>
+		<SaveDialog
+			v-model:open="save_open"
+			:title="ex.save_title.value"
+			:several="ex.several.value"
+			:save="ex.save"
+			@saved="saved"
+		/>
+		<About
+			v-if="about_at && chart_ref"
+			:anchor="about_at"
+			:chart="chart_ref.name"
+			:made_from="made_from"
+			@close="menu_closed('about')"
+		/>
+		<AddToDashboard
+			v-if="add_at && chart_ref"
+			:anchor="add_at"
+			:charts="[chart_ref.name]"
+			@new="new_dashboard = true"
+			@close="menu_closed('add')"
+		/>
+		<NewDashboardDialog
+			v-model:open="new_dashboard"
+			:chart="chart_ref?.name || null"
+			@created="added"
+		/>
+	</div>
+</template>

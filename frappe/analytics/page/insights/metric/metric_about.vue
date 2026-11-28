@@ -1,0 +1,114 @@
+<script setup>
+// About this metric: who made it and when, and Used in: Charts,
+// Dashboards and Metrics, one row a kind with its count; a row opens its list in place.
+import { computed, onMounted, ref } from "vue";
+import { Button, ItemListRow } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import HeadMenu from "../builder_shell/head_menu.vue";
+import { long_date } from "../dates.js";
+import { go } from "../explore_link.js";
+import { used_in_kinds } from "./used_in.js";
+
+const props = defineProps({
+	anchor: { type: Object, default: null },
+	info: { type: Object, required: true }, // {owner, creation}
+	where_used: { type: Function, required: true },
+});
+const emit = defineEmits(["close"]);
+
+const host = useHost();
+const used = ref(null);
+const error = ref("");
+const kind = ref(null); // the kind whose list is open
+
+onMounted(async () => {
+	try {
+		used.value = await props.where_used();
+	} catch (e) {
+		error.value = e.messages?.join(" ") || e.message;
+	}
+});
+
+const kinds = computed(() => used_in_kinds(used.value));
+const open_kind = computed(() => kinds.value.find((k) => k.key === kind.value) || null);
+const created_by = computed(() => {
+	const owner = props.info.owner;
+	return owner ? host.full_name?.(owner) || owner : "";
+});
+function follow(item) {
+	emit("close");
+	go(host, item.href);
+}
+</script>
+
+<template>
+	<HeadMenu :anchor="anchor" :width="320" @close="emit('close')">
+		<div class="flex min-h-0 flex-col gap-3 overflow-y-auto p-3 text-base" data-metric="about">
+			<template v-if="open_kind">
+				<div class="flex items-center gap-1">
+					<Button
+						variant="ghost"
+						size="sm"
+						icon="lucide-chevron-left"
+						:aria-label="__('Back')"
+						@click="kind = null"
+					/>
+					<span class="text-ink-gray-5">{{ __("Used in") }} ›</span>
+					<span class="font-semibold text-ink-gray-8">{{ open_kind.label }}</span>
+				</div>
+				<ul class="flex flex-col" :data-metric="`used-list-${open_kind.key}`">
+					<li v-for="item in open_kind.items" :key="item.name">
+						<a
+							:href="item.href"
+							class="block truncate rounded px-1.5 py-1 text-ink-gray-8 hover:bg-surface-gray-2"
+							@click.prevent="follow(item)"
+							>{{ item.name }}</a
+						>
+					</li>
+				</ul>
+			</template>
+			<template v-else>
+				<div class="font-semibold text-ink-gray-8">{{ __("About this metric") }}</div>
+				<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+					<dt class="text-ink-gray-5">{{ __("Created By") }}</dt>
+					<dd class="truncate text-ink-gray-8">{{ created_by || "–" }}</dd>
+					<dt class="text-ink-gray-5">{{ __("Created On") }}</dt>
+					<dd class="text-ink-gray-8">
+						{{ info.creation ? long_date(info.creation, host.locale) : "–" }}
+					</dd>
+				</dl>
+				<div class="flex flex-col gap-1">
+					<div class="text-sm font-medium text-ink-gray-5">{{ __("Used in") }}</div>
+					<p v-if="error" class="text-sm text-ink-red-4">{{ error }}</p>
+					<ItemListRow
+						v-for="k in kinds"
+						:key="k.key"
+						as="button"
+						type="button"
+						class="text-left text-base"
+						:disabled="!k.items.length"
+						:data-metric="`used-${k.key}`"
+						@click="kind = k.key"
+					>
+						<template #prefix>
+							<span :class="k.icon" class="size-4 text-ink-gray-5" />
+						</template>
+						<span>{{ k.label }}</span>
+						<template #suffix>
+							<span class="text-sm text-ink-gray-5">{{ k.items.length }}</span>
+							<span
+								v-if="k.items.length"
+								class="lucide-chevron-right size-4 text-ink-gray-5"
+							/>
+						</template>
+					</ItemListRow>
+					<p v-if="!used && !error" class="text-sm text-ink-gray-5">
+						{{ __("Loading…") }}
+					</p>
+				</div>
+			</template>
+		</div>
+	</HeadMenu>
+</template>

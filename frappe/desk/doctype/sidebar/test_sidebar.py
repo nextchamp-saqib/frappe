@@ -664,16 +664,19 @@ class TestSidebarIsNamedByItsTitle(IntegrationTestCase):
 		self.assertEqual(frappe.get_all("Sidebar", filters={"module": self.MODULE}), [])
 
 	def test_the_sidebars_frappe_ships_are_all_named_by_their_titles(self):
-		"""All eleven are titled after the module that owns them, so naming by title moves nothing: a
+		"""All but one are titled after the module that owns them, so naming by title moves nothing: a
 		shipped sidebar's record name, title and module are one string, and its exported path follows
 		that module's folder.
+
+		Insights is the one that differs: the product is named Insights and its module is Analytics,
+		which keeps the name of the Insights app's own module free.
 		"""
 		import os
 
 		shipped = frappe.get_all(
 			"Sidebar", filters={"standard": 1, "app": "frappe"}, fields=["name", "module", "title"]
 		)
-		self.assertEqual([row.name for row in shipped if row.name != row.module], [])
+		self.assertEqual([row.name for row in shipped if row.name != row.module], ["Insights"])
 		for row in shipped:
 			self.assertEqual(row.name, row.title)
 
