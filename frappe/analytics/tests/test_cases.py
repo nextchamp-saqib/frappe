@@ -355,6 +355,8 @@ def doctypes() -> list[tuple[str, list, dict]]:
 				_link("territory", cs + "Territory"),
 				_link("customer_group", cs + "Customer Group"),
 				_field("disabled", "Check"),
+				# an amount whose currency the customer does not name
+				_field("credit_limit", "Currency"),
 			],
 			master,
 		),
@@ -2437,6 +2439,62 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual(out, {"reason": "Word: posting_date is not text"})  # the fixture field has no label
 		out = api.preview_column(source, {"key": "x", "if": []})
 		self.assertIn("reason", out)
+
+	def test_an_amount_of_a_linked_record_is_not_added_through_another_column(self):
+		frappe.set_user(USERS["kaveri"])
+		source = {"doctype": PREFIX + "Sales Invoice"}
+		linked = {"key": "a", "label": "A", "arithmetic": "{customer.credit_limit} * 1"}
+		for column, before in (
+			({"key": "b", "label": "B", "arithmetic": "{customer.credit_limit} + {grand_total}"}, []),
+			({"key": "b", "label": "B", "arithmetic": "{a} + {grand_total}"}, [linked]),
+		):
+			out = api.preview_column(source, column, before)
+			self.assertIn("B adds amounts of two currencies", out.get("reason", ""), out)
+		# alone, it is a number with no currency to name
+		self.assertIn("rows", api.preview_column(source, linked))
+
+	def test_the_rows_behind_a_point_name_the_column_the_number_reads(self):
+		frappe.set_user(USERS["kaveri"])
+		total = {
+			"key": "t",
+			"label": "T",
+			"doctype": "Sales Invoice",
+			"aggregate": "sum",
+			"field": "base_net_total",
+		}
+		late = {"key": "late", "label": "Late", "days_between": ["posting_date", "due_date"]}
+		count_ = {"key": "n", "label": "N", "doctype": "Sales Invoice", "aggregate": "count"}
+		for metric, calculated, want in (
+			(total, [], "base_net_total"),
+			({**total, "aggregate": "avg", "field": "late"}, [late], "late"),
+			(count_, [], None),
+		):
+			spec = fixture_spec(
+				{
+					"version": 1,
+					"calculated": calculated,
+					"metrics": [metric],
+					"filters": [["docstatus", "=", 1]],
+				}
+			)
+			behind = api.get_point_rows(spec, metric["key"], {"metric": metric["key"]}, 0, 5)
+			self.assertEqual(behind["value_field"], want)
+			if want:
+				self.assertIn(want, behind["rows"][0])
+
+	def test_a_period_filter_checks_its_column(self):
+		rows = {
+			"version": 1,
+			"source": {"doctype": PREFIX + "Sales Invoice"},
+			"columns": ["name"],
+			"calculated": [{"key": "p", "label": "P", "period": "customer", "interval": "month"}],
+			"filters": [["p", "=", "2026-01-01"]],
+		}
+		frappe.set_user(USERS["kaveri"])
+		with self.assertRaises(frappe.ValidationError) as caught:
+			api.get_rows(rows)
+		frappe.clear_last_message()
+		self.assertIn("P: customer is not a date", frappe.utils.strip_html(str(caught.exception)))
 
 	def test_get_sources_says_whether_an_app_answers_the_fiscal_year(self):
 		self.assertEqual(api.get_sources()["fiscal_year"], bool(frappe.get_hooks("analytics_fiscal_year")))

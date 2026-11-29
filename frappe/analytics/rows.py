@@ -324,6 +324,8 @@ class Behind:
 			"columns": columns,
 			# the column that names a row, when the DocType has one besides its ID
 			"title_field": title if title != "name" and any(c["name"] == title for c in columns) else None,
+			# the column the number reads, so a screen can show it beside the name; None for a count
+			"value_field": metric.field if any(c["name"] == metric.field for c in columns) else None,
 			"rows": data,
 			"total": total,
 			"list_view": list_view(doctype, plain, conditions),

@@ -18,6 +18,7 @@ If a tool says Insights is not enabled for this site, tell the user an administr
 - Look for a saved Metric first (`insights_find` with a word of the question). Use a certified one when it fits: its name is the number people agree on, such as Net Sales. Say which metric you used.
 - With no metric that fits, count the DocType's rows yourself with an aggregate. Read its fields with `insights_find(doctype=...)`. Never guess a fieldname.
 - A business name (Kaveri Traders) is usually a Company: filter `company`. A person or firm you sell to is a Customer.
+- "Under" a group of a tree (a Territory, Customer Group or Item Group) is its parent, read through the Link: `["customer.territory.parent_territory", "=", "India"]`. Never match the group's name with `like`.
 - A submitted document has `docstatus` 1. An aggregate of a submittable DocType (invoices, orders) needs `["docstatus", "=", 1]`, as saved metrics have.
 
 ## The spec, version 1
@@ -43,7 +44,7 @@ Only `version` and `metrics` are required. An unknown key is refused by name.
 
 Any metric can have `show_as`: `change` or `percent_change` (against the period before; needs `time.interval`), `running_total`, `share_of_total`.
 
-**group_by**: fieldnames, or a path through a Link (`customer.territory`). At most 5. A number in ranges: `{"field": "grand_total", "key": "size", "ranges": [{"label": "Small", "to": 1000}, {"label": "Large", "from": 1000}]}`. Both ends are in a range, and a value takes the first range it falls in.
+**group_by**: fieldnames, or a path through a Link (`customer.territory`), as text. At most 5. An object is only for ranges or `each`, below. A number in ranges: `{"field": "grand_total", "key": "size", "ranges": [{"label": "Small", "to": 1000}, {"label": "Large", "from": 1000}]}`. Both ends are in a range, and a value takes the first range it falls in.
 Assigned To and Tags (Desk's list columns `_assign` and `_user_tags`): `{"field": "_assign", "each": true, "key": "assigned_to", "label": "Assigned To"}`. A record counts for each member it holds, so one with two assignees is in both groups, and records with none are in one group of `null` ("Not assigned", "No tags"). Only `count`, `sum`, `min` and `max` work with it, and no `share_of_total`; the groups add up to more than the records (`multiplies` on the column), so never give their total.
 
 **filters**: `[field, operator, value]`, three items. Operators: `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in` (a list), `like`, `not like`, `is` (`"set"` or `"not set"`), `between` (two values).

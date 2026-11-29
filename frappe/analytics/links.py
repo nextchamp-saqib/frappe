@@ -326,6 +326,8 @@ class Links:
 		field, op, value = item
 		d = derived.get(field)
 		if isinstance(d, PeriodColumn) and str(op).lower() in ("=", "between"):
+			# the column's own checks first: its path is a date of the interval
+			self.field_term(field, derived, for_filtering=for_filtering)
 			# a period is a range of its date: the date's own filter, which its index serves
 			ends = [value, value] if str(op).lower() == "=" else list(value)
 			first, last = period_span(d.interval, ends[0])[0], period_span(d.interval, ends[1])[1]

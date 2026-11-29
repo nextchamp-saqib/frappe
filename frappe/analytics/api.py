@@ -30,7 +30,6 @@ from frappe.analytics.spec import (
 	Spec,
 	SpecError,
 	dump,
-	filter_fields,
 	key_of,
 	loads,
 	parse,

@@ -16,7 +16,7 @@ from pypika import functions as fn
 from pypika.terms import Case, Criterion, Term, ValueWrapper
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.analytics.spec import (
 	Arithmetic,
 	Calculated,
@@ -37,7 +37,7 @@ from frappe.utils import get_system_timezone, today
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d:[0-5]\d")
 CALCULATED = (IfColumn, DaysBetween, FirstSet, Arithmetic, TextColumn, PeriodColumn)
 # what each kind of value is called in a refusal
-KIND_WORDS = {"number": _("a number"), "text": _("text"), "date": _("a date"), "time": _("a time")}
+KIND_WORDS = {"number": _lt("a number"), "text": _lt("text"), "date": _lt("a date"), "time": _lt("a time")}
 
 
 def refuse(message, exc=frappe.ValidationError):
@@ -272,6 +272,12 @@ class Column:
 		"""Where the currency of an arithmetic's result is read on each row, as a Currency field's is
 		(`terms.currency_path`): its `currency` field's, else that of the amounts it adds. None for a
 		plain number. Refuses amounts of two currencies added or subtracted."""
+		found = self.amounts_path()
+		return None if found == "?" else found
+
+	def amounts_path(self) -> str | None:
+		"""`currency_path`, with "?" for amounts of a linked record, whose currency no row names: a
+		column over this one must not add them to an amount of its own."""
 		c = self.c
 		if not isinstance(c, Arithmetic):
 			return None
@@ -281,7 +287,7 @@ class Column:
 			if name in self.derived:
 				d = self.derived[name]
 				return (
-					Column(d, self.links, self.derived).currency_path() if isinstance(d, Arithmetic) else None
+					Column(d, self.links, self.derived).amounts_path() if isinstance(d, Arithmetic) else None
 				)
 			if self.fieldtype(name) != "Currency":
 				return None
@@ -320,7 +326,7 @@ class Column:
 		found = walk(parse_formula(c.formula))
 		if c.currency:
 			return currency_path(meta, c.currency)
-		return None if found == "?" else found
+		return found
 
 	def column(self) -> dict:
 		"""The column a result shows for it."""
