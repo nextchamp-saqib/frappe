@@ -21,6 +21,7 @@ from frappe.analytics.spec import (
 	dump,
 	dump_stored,
 	parse,
+	parse_options,
 	parse_source,
 	parse_stored,
 )
@@ -375,7 +376,12 @@ def _metric_date_field(name: str) -> str | None:
 
 
 def _spec_words(args: dict) -> str:
-	return json.dumps(args.get("spec"), separators=(", ", ": "), default=str)
+	words = json.dumps(args.get("spec"), separators=(", ", ": "), default=str)
+	if args.get("options"):
+		words += "\n" + _("Drawn with: {0}").format(
+			json.dumps(args["options"], separators=(", ", ": "), default=str)
+		)
+	return words
 
 
 @tool(
@@ -390,16 +396,28 @@ def insights_save_chart(
 	spec: dict[str, Any],
 	chart_type: ChartType,
 	description: str | None = None,
+	options: dict[str, Any] | None = None,
 	*,
 	ctx: ToolContext,
 ) -> dict:
 	"""Save a spec as a Chart the user owns. Run it with insights_query first.
+
+	`options` is how the chart is drawn, as the Chart tab sets it, by type: `series` (a value's key
+	to `{"type": "bar" | "line" | "area", "axis": "y" | "y2"}`, Bar and Line), `stacked` (true or
+	"percent", Bar, Row and an area Line), `area` (Line), `reference_lines` (`[{"value", "label"}]`,
+	1 to 5, Bar, Row, Line), `shape` ("full" or "half", Donut), `totals` (false hides a Table's total
+	row), `color_scale` (a value's key to "sequential", Table), and `x_label`, `y_label`, `y_min`,
+	`show_values`. A key the type does not draw is refused.
 
 	A refused spec or save comes back as `error`. Otherwise: the chart's name, its `link` (where it opens in Explore) and, when Explore can only show
 	it and not change it, `explore_gap`: tell the user so.
 	"""
 	check_enabled()
 	try:
+		# read as this type draws them first: a new chart's save keeps only its type's options, and
+		# an option left out in silence is a chart other than the one the user approved
+		if options:
+			parse_options(options, chart_type)
 		doc = frappe.get_doc(
 			{
 				"doctype": "Chart",
@@ -407,6 +425,8 @@ def insights_save_chart(
 				"chart_type": chart_type,
 				"description": description,
 				"spec": frappe.as_json(dump_stored(parse_stored(spec, chart_type), chart_type), indent=1),
+				# Chart.validate reads them with the strict reader
+				"options": json.dumps(options) if options else None,
 			}
 		).insert()
 	except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as e:

@@ -342,6 +342,39 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertEqual(out["link"], f"/desk/insights/charts/{doc.name}")
 		self.assertNotIn("explore_gap", out)
 
+	def test_save_chart_keeps_how_it_is_drawn(self):
+		frappe.set_user(DESK_USER)
+		options = {
+			"stacked": "percent",
+			"series": {"open": {"type": "line", "axis": "y2"}},
+			"reference_lines": [{"value": 3, "label": "Target"}],
+		}
+		out = insights_save_chart(
+			title="FT Drawn",
+			spec=spec({"metric": METRIC}, group_by=["status"]),
+			chart_type="Bar",
+			options=options,
+			ctx=ctx(DESK_USER),
+		)
+		self.assertEqual(
+			json.loads(frappe.db.get_value("Chart", out["chart"], "options")), {"version": 1, **options}
+		)
+		self.assertIn(
+			'"reference_lines"',
+			confirm_prompt(
+				insights_save_chart, {"title": "x", "chart_type": "Bar", "spec": spec(), "options": options}
+			),
+		)
+		# what the type does not draw is refused, in words
+		out = insights_save_chart(
+			title="FT Not drawn",
+			spec=spec({"metric": METRIC}, group_by=["status"]),
+			chart_type="Donut",
+			options={"stacked": True},
+			ctx=ctx(DESK_USER),
+		)
+		self.assertIn("is not a key of a Donut chart's options", out["error"])
+
 	def test_save_chart_says_when_explore_cannot_change_it(self):
 		frappe.set_user(ANALYST)
 		out = insights_save_chart(
