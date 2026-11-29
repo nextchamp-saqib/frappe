@@ -52,8 +52,8 @@ provide("explore", {
 
 // -- one picker at a time, opened from an item beside the panel
 
-const open = ref(null); // {what, anchor, opener, root, current}
-function open_from(what, el, root, current) {
+const open = ref(null); // {what, anchor, opener, root, current, depth}
+function open_from(what, el, root, current, depth = 0) {
 	if (!edit.value) return;
 	open.value = {
 		what,
@@ -61,6 +61,7 @@ function open_from(what, el, root, current) {
 		opener: el,
 		root,
 		current,
+		depth,
 	};
 }
 
@@ -116,14 +117,23 @@ function fields_level(aggregate, title) {
 					label: "",
 					items: fields.map((f) => ({
 						key: f.fieldname,
-						label: __(f.label),
+						label: __(String(f.label).replace(COMPANY, "")),
 						icon: field_icon(f),
-						hint: f.fieldtype === "Currency" ? __("amount") : "",
+						hint: currency_hint(f, fields),
 					})),
 				},
 			];
 		},
 	});
+}
+// an amount and its company-currency twin ("Grand Total" and base_grand_total, which ERPNext
+// often labels alike) are told apart by their hint (P3)
+const COMPANY = / \(Company Currency\)$/;
+function currency_hint(f, fields) {
+	if (f.fieldtype !== "Currency") return "";
+	if (COMPANY.test(f.label) || f.fieldname.startsWith("base_")) return __("company currency");
+	const twin = fields.some((x) => x.fieldname === `base_${f.fieldname}`);
+	return twin ? __("{0} currency", [__(doc.document_type)]) : __("amount");
 }
 // a level's loading and failed states while the source's fields are asked for, kept as getters
 // (a spread would copy what they read now)
@@ -279,7 +289,6 @@ const format_text = computed(() =>
 					:key="p"
 					icon="lucide-sigma"
 					:label="p"
-					:value="m.missing_parts.value.includes(p) ? '' : __('open')"
 					:broken="m.missing_parts.value.includes(p) ? __('No such metric') : ''"
 					:removable="false"
 					:focus_key="`part:${p}`"
@@ -330,10 +339,13 @@ const format_text = computed(() =>
 					data-row="value"
 					@open="
 						(el) =>
-							open_from('value', el, value_root(), [
-								doc.aggregate || 'Count',
-								doc.field,
-							])
+							open_from(
+								'value',
+								el,
+								value_root(),
+								[doc.aggregate || 'Count', doc.field],
+								doc.field && doc.aggregate && doc.aggregate !== 'Count' ? 1 : 0
+							)
 					"
 				/>
 			</Section>
@@ -419,6 +431,7 @@ const format_text = computed(() =>
 			:opener="open.opener"
 			:root="open.root"
 			:current="open.current"
+			:open_depth="open.depth"
 			placement="beside"
 			width="anchor"
 			@pick="pick"

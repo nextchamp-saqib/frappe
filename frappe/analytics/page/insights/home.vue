@@ -77,7 +77,7 @@ watch(text, (value) => {
 	search_timer = setTimeout(() => load(value.trim()), 200);
 });
 
-// one list for the keyboard: DocTypes, dashboards, charts, then the question
+// one list for the keyboard: DocTypes, dashboards, metrics, charts, then the question
 const options = computed(() => {
 	const r = text.value.trim() && results.value;
 	if (!r) return [];
@@ -99,6 +99,15 @@ const options = computed(() => {
 			hint: chart_count(d),
 			href: dashboard_href(d.name),
 			go: () => open_dashboard(d),
+		})),
+		...(r.metrics || []).slice(0, 6).map((m) => ({
+			key: `metric:${m.name}`,
+			group: __("Metrics"),
+			icon: m.certified ? "lucide-badge-check" : "lucide-sigma",
+			label: m.metric_name || m.name,
+			hint: m.doctype ? __("Metric of {0}", [__(m.doctype)]) : __("Formula"),
+			href: metric_href(m.name),
+			go: () => go(host, metric_href(m.name)),
 		})),
 		...r.charts.slice(0, 6).map((c) => ({
 			key: `chart:${c.name}`,
@@ -226,7 +235,7 @@ const CARD =
 						role="combobox"
 						:aria-expanded="options.length > 0"
 						aria-controls="insights-home-results"
-						:placeholder="__('Find a DocType, dashboard or chart')"
+						:placeholder="__('Find a DocType, dashboard, metric or chart')"
 						@keydown="on_key"
 					>
 						<template #prefix>
@@ -488,7 +497,7 @@ const CARD =
 							<p class="text-p-base text-ink-gray-6">
 								{{
 									__(
-										"Defined once and certified. Click one to see the rows behind it."
+										"Defined once and certified. Click one to open it, with its rows."
 									)
 								}}
 							</p>

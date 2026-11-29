@@ -193,13 +193,25 @@ function filter_root() {
 				key: f.fieldname,
 				label: __(f.label),
 				icon: field_icon(f),
-				hint: f.charts === total ? "" : __("{0} of {1} cards", [f.charts, total]),
+				// one already on the bar stays findable, so a search for it does not say "no field"
+				hint: taken.has(f.fieldname)
+					? __("on the bar")
+					: f.charts === total
+					? ""
+					: __("{0} of {1} cards", [f.charts, total]),
+				disabled: taken.has(f.fieldname),
 				field: f,
 			});
-			// a date is the period's (S6): a dashboard filter holds one value, so it could pick one day
-			const free = (fields || []).filter(
-				(f) => !taken.has(f.fieldname) && !["Date", "Datetime"].includes(f.fieldtype)
-			);
+			// a date is the period's (S6): a dashboard filter holds one value, so it could pick one day.
+			// Records (a Link) first, then fixed options; Amended From is Desk's own bookkeeping.
+			const RANK = { Link: 0, "Dynamic Link": 0, Select: 1 };
+			const free = (fields || [])
+				.filter(
+					(f) =>
+						!["Date", "Datetime"].includes(f.fieldtype) &&
+						f.fieldname !== "amended_from"
+				)
+				.sort((a, b) => (RANK[a.fieldtype] ?? 2) - (RANK[b.fieldtype] ?? 2));
 			const first = free.filter((f) => often.has(f.fieldname));
 			const rest = free.filter((f) => !often.has(f.fieldname));
 			level.groups = [

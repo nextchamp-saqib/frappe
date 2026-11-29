@@ -38,7 +38,10 @@ function values_level() {
 		groups: [{ label: "", items: [{ key: ANY, label: any_label.value }] }],
 		loading: props.filter.fieldtype === "Link",
 	});
-	const rows = (list) => [{ label: "", items: [{ key: ANY, label: any_label.value }, ...list] }];
+	// "Any" stands first, but not among what a search found: Enter takes the first match
+	const rows = (list, txt = "") => [
+		{ label: "", items: [...(txt ? [] : [{ key: ANY, label: any_label.value }]), ...list] },
+	];
 	if (props.filter.fieldtype === "Link") {
 		// the records a search names, asked of the server as it is typed: a DocType can hold more
 		// than any one list (step_picker calls a level's `search`, as condition_step does)
@@ -57,7 +60,8 @@ function values_level() {
 							key: r.value,
 							label: r.label || r.value,
 							hint: r.description && r.description !== r.value ? r.description : "",
-						}))
+						})),
+						txt
 					);
 					level.loading = false;
 				})

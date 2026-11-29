@@ -231,9 +231,16 @@ const figure_period = computed(() => {
 		? __("{0}, not the dashboard's period", [p])
 		: p;
 });
+// the bar's values that reached this card, so a filtered card never reads as unfiltered (U6)
+const reached_text = computed(() =>
+	Object.entries(props.values)
+		.filter(([k, v]) => v && !skipped.value.includes(k))
+		.map(([, v]) => (v.includes("..") ? period_label(v, { __, locale: host.locale }) : __(v)))
+);
 const subtitle = computed(() =>
 	[
 		figure_period.value || period_text.value,
+		...reached_text.value,
 		...own_filters_text.value,
 		not_applied.value.length ? __("not by {0}", [not_applied.value.join(", ")]) : "",
 	]

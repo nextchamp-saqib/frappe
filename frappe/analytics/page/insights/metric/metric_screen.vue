@@ -247,7 +247,8 @@ const explore_link = computed(() =>
 
 function report() {
 	emit("title", m.title.value);
-	if (m.load_error.value || !m.ready.value) return emit("actions", []);
+	if (m.load_error.value || !m.ready.value || (m.is_new.value && !m.can_write.value))
+		return emit("actions", []);
 	const saved = !m.is_new.value;
 	const writer = m.can_write.value;
 	const actions = [];
@@ -285,7 +286,11 @@ function report() {
 			label: __("Save"),
 			icon: "save",
 			kind: "primary",
-			disabled: !m.dirty.value || Boolean(m.invalid.value),
+			// a new metric has nothing to save until it has a source or a formula
+			disabled:
+				!m.dirty.value ||
+				Boolean(m.invalid.value) ||
+				(m.is_new.value && !m.doc.document_type && !m.doc.formula),
 			onClick: save,
 		});
 	if (saved) {
@@ -357,6 +362,16 @@ ask_before_leaving(host, unsaved, async () => {
 			:actions="[]"
 		/>
 		<ResultState v-else-if="!m.ready.value" kind="loading" />
+		<!-- a new metric for one who may not make one: no empty editor that cannot save -->
+		<ResultState
+			v-else-if="m.is_new.value && !m.can_write.value"
+			kind="refused"
+			:message="__('You cannot make a metric')"
+			:detail="__('Ask your System Manager for the role that makes metrics.')"
+			:actions="[{ key: 'home', label: __('Go to Insights') }]"
+			data-metric="refused"
+			@action="go(host, '/desk/insights')"
+		/>
 		<!-- the panel first, so Tab reaches it before the rows; drawn on the right, under on a phone -->
 		<div
 			v-else
@@ -387,6 +402,7 @@ ask_before_leaving(host, unsaved, async () => {
 					@dismiss="m.restored.value = false"
 				/>
 				<NumberCard
+					v-if="m.is_formula.value || m.doc.document_type"
 					class="shrink-0 sm:max-w-sm"
 					:title="
 						m.is_new.value ? m.value_label.value || __('New metric') : m.title.value
@@ -440,7 +456,7 @@ ask_before_leaving(host, unsaved, async () => {
 				<ResultState
 					v-else-if="!m.is_formula.value && !m.doc.document_type"
 					kind="first"
-					:message="__('Pick a Source')"
+					:message="__('Pick a DocType')"
 					:detail="__('The DocType whose rows the metric counts or adds up')"
 					data-metric="first"
 				/>
