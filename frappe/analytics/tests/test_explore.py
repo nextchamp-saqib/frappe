@@ -267,6 +267,11 @@ class TestExplore(IntegrationTestCase):
 		self.assertRaises(frappe.ValidationError, api.get_rows, {**rows, "columns": ["amount; drop"]})
 
 	def test_compare_with_the_period_before(self):
+		# on a month's last day this month is whole, and nothing is partial: the 15th is mid-month
+		with self.freeze_time(add_days(get_first_day(today()), 14)):
+			self.compare_with_the_period_before()
+
+	def compare_with_the_period_before(self):
 		frappe.set_user(READER)
 		spec = {
 			"version": 1,

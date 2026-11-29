@@ -180,6 +180,11 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertEqual(one["columns"][0]["currency"], self.companies[0][0])
 
 	def test_a_partial_last_month_is_compared_with_the_same_days_before(self):
+		# on a month's last day this month is whole, and nothing is partial: the 15th is mid-month
+		with self.freeze_time(add_days(self.this_month, 14)):
+			self.partial_last_month_is_compared_with_the_same_days_before()
+
+	def partial_last_month_is_compared_with_the_same_days_before(self):
 		this_year = {"calendar": "current", "unit": "year"}
 		result = run(
 			{
