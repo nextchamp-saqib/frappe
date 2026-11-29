@@ -16,18 +16,28 @@ const COMPANY = / \(Company Currency\)$/;
 const base = (f) => String(f.fieldname).split(".").pop();
 
 /** A field's label without its currency, and the hint that tells it from its twin: "Grand
- * Total" in "company currency" or in the document's own ("invoice currency"). */
+ * Total" in "company currency" or in the document's own ("invoice currency"). Twins are found by
+ * label or by the `base_` field name, as ERPNext often labels both "Grand Total". */
 export function currency_twins(fields, noun = "document", __ = ID) {
 	const labels = new Set(fields.map((f) => String(f.label)));
+	const names = new Set(fields.map((f) => f.fieldname));
+	// "items.base_amount" and "items.amount": the same path, the last part with base_ or without
+	const twin_name = (name) =>
+		name.replace(
+			/(^|\.)(base_)?([^.]*)$/,
+			(_, dot, b, last) => `${dot}${b ? "" : "base_"}${last}`
+		);
 	const out = new Map();
 	for (const f of fields) {
 		const label = String(f.label);
-		if (COMPANY.test(label)) {
+		const amount = f.fieldtype === "Currency";
+		const paired = amount && names.has(twin_name(f.fieldname));
+		if (COMPANY.test(label) || (paired && /^base_/.test(base(f)))) {
 			out.set(f.fieldname, {
 				label: label.replace(COMPANY, ""),
 				hint: __("company currency"),
 			});
-		} else if (f.fieldtype === "Currency" && labels.has(`${label} (Company Currency)`)) {
+		} else if (amount && (paired || labels.has(`${label} (Company Currency)`))) {
 			out.set(f.fieldname, { label, hint: __("{0} currency", [noun]) });
 		}
 	}

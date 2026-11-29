@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { currency_noun, field_groups, number_fields } from "./field_groups.js";
+import {
+  currency_noun,
+  currency_twins,
+  field_groups,
+  number_fields,
+} from "./field_groups.js";
 
 const F = [
   { fieldname: "name", label: "ID", fieldtype: "Data" },
@@ -63,4 +68,23 @@ test("a sum is offered on amounts first, rates last", () => {
     number_fields(F).map((f) => f.fieldname),
     ["base_grand_total", "grand_total", "total_qty", "conversion_rate"]
   );
+});
+
+test("an amount and its base_ twin of one label are told apart, as ERPNext labels them alike", () => {
+  const twins = currency_twins(
+    [
+      { fieldname: "grand_total", label: "Grand Total", fieldtype: "Currency" },
+      {
+        fieldname: "base_grand_total",
+        label: "Grand Total",
+        fieldtype: "Currency",
+      },
+      { fieldname: "total_qty", label: "Total Quantity", fieldtype: "Float" },
+    ],
+    "invoice"
+  );
+  assert.deepEqual(Object.fromEntries(twins), {
+    grand_total: { label: "Grand Total", hint: "invoice currency" },
+    base_grand_total: { label: "Grand Total", hint: "company currency" },
+  });
 });

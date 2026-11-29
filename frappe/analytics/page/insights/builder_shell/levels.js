@@ -12,7 +12,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { AGGREGATES, INTERVALS, is_numeric, plural } from "../explore/state.js";
 import { meta_now } from "../explore/meta.js";
 import { condition_kind, DATE_FILTER_PERIODS } from "./conditions.js";
-import { currency_noun, field_groups, number_fields } from "./field_groups.js";
+import { currency_noun, currency_twins, field_groups, number_fields } from "./field_groups.js";
 import { period_groups } from "./periods.js";
 import {
 	field_icon,
@@ -408,16 +408,7 @@ export function values_level(v, { actions = null, expression = true } = {}) {
 	const fields = v.fields.value.filter((f) => !f.via);
 	const noun = currency_noun(self_label(v));
 	const numbers = number_fields(fields);
-	const twins_hint = (f) => {
-		const label = String(f.label);
-		if (/ \(Company Currency\)$/.test(label)) return __("company currency");
-		if (
-			f.fieldtype === "Currency" &&
-			fields.some((x) => x.label === `${label} (Company Currency)`)
-		)
-			return __("{0} currency", [noun]);
-		return "";
-	};
+	const twins = currency_twins(fields, noun, __);
 	const of = (agg, list) => () => ({
 		title: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
 		placeholder: __("Search the number fields"),
@@ -427,8 +418,8 @@ export function values_level(v, { actions = null, expression = true } = {}) {
 				label: "",
 				items: list.map((f) => ({
 					key: `${agg}:${f.fieldname}`,
-					label: String(f.label).replace(/ \(Company Currency\)$/, ""),
-					hint: twins_hint(f),
+					label: twins.get(f.fieldname)?.label || f.label,
+					hint: twins.get(f.fieldname)?.hint || "",
 					icon: field_icon(f),
 					field: f,
 					number: { kind: "field", aggregate: agg, field: f.fieldname },
