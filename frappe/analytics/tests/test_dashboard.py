@@ -344,9 +344,12 @@ class TestDashboard(IntegrationTestCase):
 		frappe.set_user(READER)
 		chart = self.readers_chart()
 		read = api.get_chart(chart.name)
+		self.assertIn("explore", read["options"])
 		way = {**read["spec"], "group_by": ["company"]}
 		kept = api.keep_way(chart.name, json.dumps(way), read["modified"])
 		self.assertEqual(kept["spec"]["group_by"], ["company"])
+		# Explore reopens the chart from its spec, not from the steps it saved before
+		self.assertNotIn("explore", kept["options"])
 		self.assertNotEqual(kept["modified"], read["modified"])
 		self.assertEqual(api.get_chart(chart.name)["spec"]["group_by"], ["company"])
 
@@ -400,8 +403,15 @@ class TestDashboard(IntegrationTestCase):
 
 	def readers_chart(self):
 		spec = {"version": 1, "metrics": [{"label": "Orders", "doctype": ORDER, "aggregate": "count"}]}
+		explore = {"explore": {"steps": [], "at": 0}}
 		return frappe.get_doc(
-			{"doctype": "Chart", "chart_name": "ADB Mine", "chart_type": "Bar", "spec": json.dumps(spec)}
+			{
+				"doctype": "Chart",
+				"chart_name": "ADB Mine",
+				"chart_type": "Bar",
+				"spec": json.dumps(spec),
+				"options": json.dumps(explore),
+			}
 		).insert()
 
 	# the rows behind a point

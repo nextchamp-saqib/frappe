@@ -73,6 +73,7 @@ async function refresh() {
 	retry.value = false;
 	refusal.value = null;
 	way.value = "";
+	keep_stale.value = false;
 	try {
 		const answer = await read();
 		if (mine !== request) return;
