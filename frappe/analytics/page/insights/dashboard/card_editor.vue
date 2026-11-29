@@ -2,15 +2,14 @@
 // The builder panel for one card of a dashboard in Edit: Explore's state
 // for the card's chart, or for the Metric or DocType it was added from, with Explore's own panel
 // sections on Data and the Chart tab. The dashboard keeps one per card it has opened, so a card
-// keeps its changes while another is selected, and saves them all on Save. Under the Chart tab, the
-// card's period line (choice 8): on by default, off keeps a filter of its own said.
+// keeps its changes while another is selected, and saves them all on Save. The Chart tab says the
+// card's period line (choice 8).
 import { markRaw, onMounted, provide, reactive, ref, watch } from "vue";
-import { Switch, TabList, TabPanel, TabTrigger, Tabs } from "frappe-ui";
+import { TabList, TabPanel, TabTrigger, Tabs } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import ChartTab from "../builder_shell/chart_tab.vue";
 import ResultState from "../builder_shell/result_state.vue";
-import Section from "../builder_shell/section.vue";
 import FiltersSection from "../explore/filters_section.vue";
 import GroupBySection from "../explore/group_by_section.vue";
 import SourceSection from "../explore/source_section.vue";
@@ -71,12 +70,6 @@ function set_options(options) {
 	ex.chart_options.value = rest;
 }
 
-// the period line is on unless the chart says false, as `show_legend` is
-function set_show_period(on) {
-	const { show_period, ...rest } = ex.chart_options.value;
-	ex.chart_options.value = on ? rest : { ...rest, show_period: false };
-}
-
 onMounted(() => emit("ready", markRaw({ ex, changed })));
 </script>
 
@@ -122,32 +115,10 @@ onMounted(() => emit("ready", markRaw({ ex, changed })));
 					:options="{ ...ex.chart_options.value, title: card_title(item) }"
 					:types="ex.current_mode.value === 'number' ? ['Number', 'Table'] : types"
 					:y_placeholder="ex.labels.value[0] || ''"
+					period
 					@update:chart_type="(v) => (ex.chart_type.value = v)"
 					@update:options="set_options"
 				/>
-				<Section
-					v-if="ex.step.value"
-					:title="__('Under the title')"
-					:can_add="false"
-					:count="1"
-				>
-					<label class="flex h-7 items-center justify-between">
-						<span class="text-base text-ink-gray-8">{{
-							__("Say the period under the title")
-						}}</span>
-						<Switch
-							:model-value="ex.chart_options.value.show_period !== false"
-							data-option="show_period"
-							@update:model-value="set_show_period"
-						/>
-					</label>
-					<p
-						v-if="ex.chart_options.value.show_period === false"
-						class="text-p-sm text-ink-gray-5"
-					>
-						{{ __("The period is not said. A filter of the card's own still is.") }}
-					</p>
-				</Section>
 			</TabPanel>
 		</Tabs>
 	</div>

@@ -47,6 +47,8 @@ const props = defineProps({
 	why_not: { type: String, default: "" },
 	// the result splits its series (a second grouping)
 	split: { type: Boolean, default: false },
+	// a dashboard's card: its period said under the title (choice 8), on unless false
+	period: { type: Boolean, default: false },
 });
 const emit = defineEmits(["update:chart_type", "update:options"]);
 
@@ -209,6 +211,21 @@ function open_description(el) {
 			placeholder: __("What it shows, for whoever reads it"),
 		},
 		(v) => set("description", v)
+	);
+}
+function open_period(el) {
+	choices(
+		el,
+		"period",
+		__("Period"),
+		YES_NO(__("Said under the title"), __("Not said")),
+		o.value.show_period === false ? "no" : "yes",
+		// on unless false, as the total row: a filter of the card's own is said either way
+		(k) => {
+			const next = { ...o.value, show_period: false };
+			if (k === "yes") delete next.show_period;
+			emit("update:options", next);
+		}
 	);
 }
 function open_series(el, v) {
@@ -412,6 +429,17 @@ const MARK_ICON = {
 				data-option="description"
 				@open="open_description"
 				@remove="set('description', null)"
+			/>
+			<Item
+				v-if="period"
+				icon="lucide-calendar"
+				:label="__('Period')"
+				:value="o.show_period === false ? __('Not said') : __('Said under the title')"
+				:removable="false"
+				:active="is_open('period')"
+				focus_key="chart:period"
+				data-option="show_period"
+				@open="open_period"
 			/>
 		</Section>
 

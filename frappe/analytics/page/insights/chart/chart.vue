@@ -186,17 +186,22 @@ function on_number_click() {
 				@select="on_select"
 				@click="config?.type === 'number' ? on_number_click() : null"
 			>
-				<!-- the period a Number reads (else the range it sums), beside what it is -->
+				<!-- the caller's suffix on every type; on a Number, then the period it reads (else
+				the range it sums), beside what it is -->
 				<template
 					v-if="
-						config?.type === 'number' &&
-						(config.component_props.subtitle || subtitle || $slots.title_suffix)
+						$slots.title_suffix ||
+						(config?.type === 'number' &&
+							(config.component_props.subtitle || subtitle))
 					"
 					#title-suffix
 				>
 					<slot name="title_suffix" />
 					<span
-						v-if="config.component_props.subtitle || subtitle"
+						v-if="
+							config?.type === 'number' &&
+							(config.component_props.subtitle || subtitle)
+						"
 						class="text-ink-gray-4"
 						>{{ config.component_props.subtitle || subtitle }}</span
 					>

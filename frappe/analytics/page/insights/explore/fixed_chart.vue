@@ -267,6 +267,7 @@ defineExpose({ refresh, result, made_from });
 					:range_end="result.covers?.end || null"
 					:options="options"
 					:title="title"
+					:subtitle="chart.options?.description || ''"
 					:card="false"
 				/>
 			</div>
