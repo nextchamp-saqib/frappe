@@ -894,3 +894,119 @@ test("a list's filters: its own DocType's lose the DocType, a child table's are 
   });
   assert.deepEqual(list_filters("Sales Invoice"), { filters: [], dropped: 0 });
 });
+
+// ---------------------------------------------------------------------------
+// What rests on what (ticket 80): a change takes what rested on it, and says so
+
+import { cannot_save, reconcile, result_columns } from "./state.js";
+
+const copy = (x) => JSON.parse(JSON.stringify(x));
+const tctx = { fields: [fields, []] };
+
+function grouped_with_result_filter() {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  first.numbers = [
+    { kind: "field", aggregate: "Count" },
+    { kind: "field", aggregate: "Average", field: "grand_total" },
+  ];
+  const later = new_step({ type: "Result" });
+  later.filters = [["count", ">", 300]];
+  later.shows = ["filters"];
+  return [first, later];
+}
+
+test("removing a value a result filter uses takes the filter with it, and says so", () => {
+  const before = grouped_with_result_filter();
+  const after = copy(before);
+  after[0].numbers = after[0].numbers.slice(1);
+  const { steps, gone } = reconcile(before, after, tctx);
+  assert.deepEqual(steps[1].filters, []);
+  assert.deepEqual(gone, ["the filter on count"]);
+  // the result before has no count column: the spec would have named one
+  assert.equal(result_columns(steps, 0, tctx).has("count"), false);
+});
+
+test("a value whose key changes keeps what rests on it", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  first.numbers = [
+    { kind: "field", aggregate: "Sum", field: "grand_total", label: "Billed" },
+    { kind: "field", aggregate: "Count" },
+    { kind: "field", aggregate: "Count", where: [["status", "=", "Paid"]] },
+  ];
+  const later = new_step({ type: "Result" });
+  later.filters = [["count_where_status_is_paid", ">", 3]];
+  const before = [first, later];
+  const after = copy(before);
+  after[0].numbers[2].label = "Paid";
+  const { steps, gone } = reconcile(before, after, tctx);
+  assert.deepEqual(gone, []);
+  assert.deepEqual(steps[1].filters, [["paid", ">", 3]]);
+});
+
+test("removing the first Group By under a second one takes the second with it", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps: built } = add_after([first], "group");
+  built[1].calculated = [
+    ranges_column("count", "Count in ranges", [
+      [1, 5],
+      [6, 20],
+      [21, ""],
+    ]),
+  ];
+  built[1].group = [{ field: "count_range" }];
+  const after = copy(built);
+  after[0].group = [];
+  const { steps, gone } = reconcile(built, after, tctx);
+  // the first step shows rows now, which no later step reads
+  assert.equal(steps.length, 1);
+  assert.deepEqual(gone, ["the steps after it"]);
+});
+
+test("a grouping of another field under ranges keeps the ranges, on the new result's Count", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps: built } = add_after([first], "group");
+  built[1].calculated = [ranges_column("count", "Count in ranges", [[1, 5]])];
+  built[1].group = [{ field: "count_range" }];
+  const after = copy(built);
+  after[0].group = [{ field: "territory" }];
+  const { steps, gone } = reconcile(built, after, tctx);
+  assert.deepEqual(gone, []);
+  assert.equal(steps[1].calculated[0].ui.of, "count");
+});
+
+test("removing the value a sort is on takes the sort with it", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.numbers = [
+    { kind: "field", aggregate: "Count" },
+    { kind: "field", aggregate: "Sum", field: "grand_total" },
+  ];
+  s.sort = { by: "Sum of grand_total", order: "desc" };
+  const after = copy([s]);
+  after[0].numbers = after[0].numbers.slice(0, 1);
+  const { steps, gone } = reconcile([s], after, tctx);
+  assert.equal(steps[0].sort, null);
+  assert.deepEqual(gone, ["the sort by Sum of grand_total"]);
+  // a sort the change did not touch stays
+  const kept = copy([s]);
+  kept[0].numbers.push({
+    kind: "field",
+    aggregate: "Max",
+    field: "grand_total",
+  });
+  assert.deepEqual(reconcile([s], kept, tctx).steps[0].sort, s.sort);
+});
+
+test("a list of rows says why it is not saved as a chart", () => {
+  const s = new_step(SI);
+  assert.match(cannot_save([s], 0), /Group By or a Value/);
+  s.group = [{ field: "customer" }];
+  assert.equal(cannot_save([s], 0), "");
+  const { steps } = add_after([s], "filters");
+  steps[1].filters = [["count", ">", 2]];
+  assert.equal(cannot_save(steps, 1), "");
+});

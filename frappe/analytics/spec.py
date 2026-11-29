@@ -652,7 +652,7 @@ OLD_KEYS = {
 }
 
 
-def _spec(value, where: str, in_step: bool) -> Spec:
+def _spec(value, where: str, in_step: bool, step_name: str | None = None) -> Spec:
 	if not isinstance(value, dict):
 		refuse(_("{0} must be an object").format(where or _("A query")))
 	for old, new in OLD_KEYS.items():
@@ -665,6 +665,9 @@ def _spec(value, where: str, in_step: bool) -> Spec:
 	keys = tuple(k for k in SPEC_KEYS if not (in_step and k in ("steps", "version")))
 	r = _Reader(value, where).object(keys, "a query")
 	at = (lambda k: f"{where}.{k}") if where else (lambda k: k)
+	if not r.get("metrics"):
+		# what every screen shows when a part of a query went: say it as the panel says it
+		refuse(_("{0} has no value to show: add one, such as Count").format(step_name or _("The query")))
 	metrics = tuple(
 		_metric(m, f"{at('metrics')}[{i}]")
 		for i, m in enumerate(_list(r.get("metrics"), at("metrics"), MAX_METRICS, least=1))
@@ -739,7 +742,11 @@ def _check_names(spec: Spec, where: str):
 	columns = metric_keys | groups | ({PERIOD} if spec.interval else set())
 	for o in spec.order_by:
 		if o.by not in columns:
-			refuse(_("order_by names {0}, which is not a column of the result").format(frappe.bold(o.by)))
+			refuse(
+				_(
+					"The sort is on {0}, which is not a column of the result: sort by a value or a group"
+				).format(frappe.bold(o.by))
+			)
 
 
 def _check_formula_cycles(spec: Spec):
@@ -775,7 +782,12 @@ def _steps(value, where="steps") -> dict[str, Spec]:
 	out = {}
 	for name, step in value.items():
 		_text(name, f"{where} name", most=MAX_STEP_NAME)
-		out[name] = _spec(step, f"{where}[{frappe.as_json(name)}]", in_step=True)
+		out[name] = _spec(
+			step,
+			f"{where}[{frappe.as_json(name)}]",
+			in_step=True,
+			step_name=_("The step {0}").format(frappe.bold(name)),
+		)
 	return out
 
 

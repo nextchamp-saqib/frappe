@@ -26,6 +26,7 @@ import {
 	new_step,
 	number_labels,
 	numbers_of,
+	reconcile,
 	result_name,
 	rows_args,
 	short_label,
@@ -304,9 +305,24 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 
 	let timer = null;
+	// the steps as the last change left them, made whole: what the next change is held against
+	let settled = null;
 	watch(
 		[steps, at],
 		() => {
+			const now = JSON.stringify(steps.value);
+			if (settled !== null && now !== settled) {
+				const out = reconcile(JSON.parse(settled), steps.value, ctx.value);
+				if (JSON.stringify(out.steps) !== now) {
+					settled = JSON.stringify(out.steps);
+					steps.value = out.steps;
+					at.value = Math.min(at.value, out.steps.length - 1);
+					if (out.gone.length)
+						note.value = { text: __("Removed with it: {0}.", [out.gone.join(", ")]) };
+					return;
+				}
+			}
+			settled = now;
 			clearTimeout(timer);
 			timer = setTimeout(() => refresh(), 200);
 			save_draft();
@@ -539,6 +555,7 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 
 	async function open() {
+		settled = null;
 		opening.value = true;
 		load_error.value = null;
 		note.value = null;
@@ -664,6 +681,7 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 
 	function start_over() {
+		settled = null;
 		clear_draft();
 		// a saved chart goes back to what was saved
 		if (draft_key?.startsWith("chart:")) {

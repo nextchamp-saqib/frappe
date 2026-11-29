@@ -276,7 +276,13 @@ class TestSpecRefusals(IntegrationTestCase):
 		refused(self, "not json", "must be JSON")
 		refused(self, [], "must be an object")
 		refused(self, {"metrics": [TODO]}, '"version": 1')
-		refused(self, v1(), "metrics needs at least 1")
+		# said as the panel says it, never "metrics needs at least 1"
+		refused(self, v1(), "The query has no value to show: add one, such as Count")
+		refused(
+			self,
+			v1(metrics=[TODO], steps={"Sales Invoice by Customer": {"metrics": []}}),
+			"The step <strong>Sales Invoice by Customer</strong> has no value to show",
+		)
 		refused(self, v1(metrics=[TODO] * 21), "at most 20")
 		refused(self, v1(metrics=TODO), "metrics must be a list")
 		refused(self, v1(metrics=[TODO], extra=1), "extra", "Use one of")

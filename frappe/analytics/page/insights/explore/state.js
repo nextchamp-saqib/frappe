@@ -555,6 +555,187 @@ export function is_numeric(fieldtype) {
 }
 
 // ---------------------------------------------------------------------------
+// What rests on what: a later step reads the columns of the result before it, and a step's sort
+// names one of its own columns. `reconcile` is the one place that decides what a change takes
+// with it.
+
+/** The columns step i's result gives the step after it, as a Map of each column's name to what it
+ * is, so a column keeps its meaning when its name changes ("count_2" becomes "count" when the
+ * first Count goes) and a name that comes to mean something else is told apart. Null when the
+ * step gives nothing to read: it shows rows. */
+export function result_columns(steps, i, ctx = {}) {
+	const step = steps[i];
+	if (!step) return null;
+	if (i > 0 && is_filter_step(step)) return result_columns(steps, i - 1, ctx);
+	if (mode(step) === "rows") return null;
+	const before =
+		i > 0 && step.source.type === "Result" ? result_columns(steps, i - 1, ctx) : null;
+	if (i > 0 && step.source.type === "Result" && !before) return null;
+	const of = (name) => (before ? before.get(name) ?? `gone:${name}` : `field:${name}`);
+	const columns = new Map();
+	if (step.group.some((g) => g.interval) || (!step.group.length && step.compare))
+		columns.set(PERIOD, "period");
+	for (const g of step.group) {
+		if (g.interval) continue;
+		const c = step.calculated.find((x) => x.fieldname === g.field && x.ui?.ranges);
+		const what = c
+			? `ranges:${of(c.ui.of)}:${JSON.stringify(c.ui.ranges)}`
+			: `group:${of(g.field)}`;
+		columns.set(step_column(g.field), what);
+	}
+	const label_of = (f) => (ctx.label_of ? ctx.label_of(i, f) : f);
+	const keys = number_keys(step, label_of, ctx.__);
+	numbers_of(step).forEach((n, k) => columns.set(keys[k], number_identity(n, of)));
+	return columns;
+}
+
+function number_identity(n, of) {
+	if (n.kind === "saved") return `metric:${n.name}`;
+	const plain = (x) => ({
+		aggregate: x.aggregate || "Count",
+		field: x.field ? of(x.field) : null,
+		where: (x.where || []).map(([f, op, v]) => [of(f), op, v]),
+	});
+	return JSON.stringify({
+		...plain(n),
+		divide_by: n.divide_by ? plain(n.divide_by) : null,
+		op: n.op || null,
+		percent: Boolean(n.percent),
+		show_as: n.show_as || null,
+	});
+}
+
+/** What `after` (the steps as one change left them) still rests on, made whole against `before`
+ * (the steps as they were): a later step's filter, group, value, column or sort on a column of
+ * the result before it follows the column when only its name changed, and goes when the column
+ * went; a sort on a column the step no longer has goes; the steps after a step that gives no
+ * result go. Returns the steps and, in words, what went with the change. */
+export function reconcile(before, after, ctx = {}) {
+	const __ = ctx.__ || ((t, a) => fill(t, a));
+	const steps = JSON.parse(JSON.stringify(after));
+	const gone = [];
+	for (let j = 0; j < steps.length; j++) {
+		if (j > 0 && steps[j].source.type === "Result") {
+			const now = result_columns(steps, j - 1, ctx);
+			if (!now) {
+				gone.push(__("the steps after it"));
+				steps.splice(j);
+				break;
+			}
+			const was = before?.[j - 1] ? result_columns(before, j - 1, ctx) : null;
+			const follow = (name) => {
+				const what = was?.get(name);
+				// a name the result before did not have either is not this change's doing
+				if (what === undefined) return name;
+				for (const [k, v] of now) if (v === what) return k;
+				return null;
+			};
+			const label = (name) => (ctx.label_of ? ctx.label_of(j, name) : name);
+			gone.push(...follow_columns(steps[j], follow, label, __));
+		}
+		gone.push(...drop_dangling_sort(steps[j], before?.[j], j, ctx, __));
+	}
+	return { steps, gone };
+}
+
+/** A later step's references to the result before it, each renamed by `follow`, or removed with
+ * what holds it when `follow` gives null. Returns what was removed, in words. */
+function follow_columns(step, follow, label, __) {
+	const gone = [];
+	const filters = [];
+	for (const f of step.filters) {
+		const name = follow(f[0]);
+		if (name) filters.push([name, f[1], f[2]]);
+		else gone.push(__("the filter on {0}", [label(f[0])]));
+	}
+	step.filters = filters;
+
+	const group = [];
+	for (const g of step.group) {
+		const c = step.calculated.find((x) => x.fieldname === g.field && x.ui?.ranges);
+		const name = follow(c ? c.ui.of : g.field);
+		if (!name) {
+			gone.push(
+				c
+					? __("the ranges of {0}", [label(c.ui.of)])
+					: __("the group by {0}", [label(g.field)])
+			);
+			if (c) step.calculated = step.calculated.filter((x) => x !== c);
+			continue;
+		}
+		if (c) c.ui = { ...c.ui, of: name };
+		group.push(c ? g : { ...g, field: name });
+	}
+	step.group = group;
+
+	const numbers = [];
+	for (const n of step.numbers) {
+		const moved = follow_number(n, follow);
+		if (moved) numbers.push(moved);
+		else gone.push(__("the value {0}", [value_label(n, label, __)]));
+	}
+	step.numbers = numbers;
+
+	if (step.columns) step.columns = step.columns.map(follow).filter(Boolean);
+	if (step.date_field) step.date_field = follow(step.date_field);
+	if (step.sort?.by && mode(step) === "rows") {
+		const name = follow(step.sort.by);
+		step.sort = name ? { ...step.sort, by: name } : null;
+	}
+	return gone;
+}
+
+function follow_number(n, follow) {
+	if (n.kind === "saved") return n;
+	const part = (x) => {
+		const field = x.field ? follow(x.field) : null;
+		if (x.field && !field) return null;
+		const where = [];
+		for (const [f, op, v] of x.where || []) {
+			const name = follow(f);
+			if (!name) return null;
+			where.push([name, op, v]);
+		}
+		return { ...x, field: x.field ? field : x.field, where };
+	};
+	const top = part(n);
+	if (!top) return null;
+	if (!n.divide_by) return top;
+	const below = part(n.divide_by);
+	return below ? { ...top, divide_by: below } : null;
+}
+
+/** A grouped step's sort names one of its columns: a value (by its label or its key), a group or
+ * the period. A sort on a column the step had before the change and has no longer goes. */
+function drop_dangling_sort(step, was, i, ctx, __) {
+	if (!step.sort?.by || mode(step) === "rows" || !was || mode(was) === "rows") return [];
+	const by = step.sort.by;
+	if (!sort_names(was, i, ctx, __).has(by) || sort_names(step, i, ctx, __).has(by)) return [];
+	step.sort = null;
+	return [__("the sort by {0}", [by])];
+}
+
+function sort_names(step, i, ctx, __) {
+	const label_of = (f) => (ctx.label_of ? ctx.label_of(i, f) : f);
+	const names = new Set([
+		...number_labels(step, label_of, __),
+		...number_keys(step, label_of, __),
+		...step.group.filter((g) => !g.interval).map((g) => g.field),
+	]);
+	if (step.group.some((g) => g.interval)) names.add(PERIOD);
+	return names;
+}
+
+/** Why a step's result cannot be saved as a chart, in the panel's words; empty when it can. */
+export function cannot_save(steps, i) {
+	const step = steps[i];
+	if (!step) return "";
+	if (mode(step) === "rows" && !(i > 0 && is_filter_step(step)))
+		return "A list of rows is not saved as a chart yet: add a Group By or a Value";
+	return "";
+}
+
+// ---------------------------------------------------------------------------
 // After the values: Filters on the result, or Group By again
 
 /** The steps with room for `kind` ("filters" | "group") after the values: the last step when it

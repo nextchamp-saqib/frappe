@@ -49,6 +49,15 @@ function picked(n) {
 	open.value = null;
 }
 function remove(k) {
+	// the Count a grouped result shows when no value is picked is not removed: it would come back
+	if (!step.value.numbers.length) {
+		ex.note.value = {
+			text: __(
+				"A grouped result shows Count until another value takes its place. Add a value, then remove Count."
+			),
+		};
+		return;
+	}
 	set_numbers(numbers_of(step.value).filter((_, i) => i !== k));
 }
 function row_open(el, k) {
