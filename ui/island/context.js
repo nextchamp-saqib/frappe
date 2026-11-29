@@ -26,6 +26,9 @@ import { inject } from "vue";
  *           an axis tick, shortened, in `df`'s unit
  * @property {string|null} [currency]  the site's default currency, for an amount whose
  *           column names none
+ * @property {{number_format: string, currencies: Object<string, string>}} [number_formats]
+ *           how the host writes a number ("#,##,###.##"), and each currency's own format when
+ *           the site writes an amount in its currency's format. See decisions/0021.
  * @property {(message: string, indicator?: string) => void} [notify]  a short message
  *           the host shows outside the island, such as "Link copied"; `indicator` is a
  *           colour: green, blue, orange, red

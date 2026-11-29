@@ -111,6 +111,9 @@ function build_desk_context() {
 			frappe.utils.html2text(frappe.format(value, df, { inline: true }, doc)),
 		format_axis_number,
 		currency: boot.sysdefaults?.currency || null,
+		// how desk groups and rounds a number, and each currency's own way when the site takes it
+		// from the currency. See decisions/0021-the-host-gives-its-number-formats.md.
+		number_formats: number_formats(boot),
 		// Desk's alert: an island has no toaster of its own, since the mount renders no
 		// FrappeUIProvider. See decisions/0017-the-host-shows-an-islands-messages.md.
 		notify: (message, indicator = "blue") => frappe.show_alert({ message, indicator }),
@@ -122,6 +125,18 @@ function build_desk_context() {
 	};
 
 	return context;
+}
+
+/** `{ number_format, currencies: { code: number_format } }`, as `get_number_format` reads them.
+ * `currencies` is empty unless System Settings takes the format from the currency. */
+function number_formats(boot) {
+	const currencies = {};
+	if (frappe.defaults.is_enabled("use_number_format_from_currency")) {
+		for (const doc of Object.values(locals[":Currency"] || {})) {
+			if (doc.number_format) currencies[doc.name] = doc.number_format;
+		}
+	}
+	return { number_format: boot.sysdefaults?.number_format || "#,###.##", currencies };
 }
 
 /** An axis tick, shortened. A Currency axis keeps its symbol: "₹ 40 K". */
