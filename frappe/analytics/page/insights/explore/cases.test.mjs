@@ -18,7 +18,7 @@ const CASES = path.join(
 );
 
 const SEVERAL_SOURCES =
-  "refused: numbers from several DocTypes, or from a DocType and a step";
+  "refused: numbers from a DocType and a step, for the engine to read";
 const FORMULA = "refused: a formula over a part that is a step or a formula";
 // the screens that open these come with the primitives (spec-next rows 8 and 13)
 const NEW_COLUMN = "refused: a new column (calculated)";
@@ -33,9 +33,7 @@ const GAPS = {
   "RP-C2/main": [NEW_COLUMN],
   "RP-D3/main": [NEW_COLUMN],
   "RP-D5/main": [NEW_COLUMN],
-  "RP-E2/main": [SEVERAL_SOURCES],
   "SQ01/main": [OWN_ORDER],
-  "SQ02/main": [SEVERAL_SOURCES],
   "UR16/main": [NEW_COLUMN],
   "UR17/arithmetic": [NEW_COLUMN],
   "UR18/main": [NEW_COLUMN],
@@ -172,7 +170,9 @@ function causes_of(before) {
       if ((m.parts || []).some((p) => p.step || p.formula)) odd_formula = true;
     }
   }
-  if (sources.size > 1) causes.add(SEVERAL_SOURCES);
+  // values of several DocTypes each read their own (choice 6); a step beside a DocType does not
+  if (sources.size > 1 && [...sources].some((s) => /^step /.test(s)))
+    causes.add(SEVERAL_SOURCES);
   if (odd_formula) causes.add(FORMULA);
   if (before.calculated?.length) causes.add(NEW_COLUMN);
   // the panel draws an any of plain filters as rows joined by "or"; not one inside a value

@@ -43,6 +43,8 @@ function label(n, k) {
 }
 function value(n) {
 	if (n.show_as) return show_as_short(n.show_as, __);
+	const other = other_doctype(n);
+	if (other) return other;
 	if (n.kind === "saved") return __("saved metric");
 	const f = n.field && n.aggregate !== "Count" ? field_of(n.field) : null;
 	if (f?.fieldtype !== "Currency") return "";
@@ -52,6 +54,33 @@ function value(n) {
 		? __("{0} currency", [String(step.value.source.name).split(" ").pop().toLowerCase()])
 		: "";
 }
+
+// -- a value of another DocType (grammar U3, choice 6): it says which, and counts by its own date
+// and filters. A saved metric's DocType is the site's to say.
+const metric_doctypes = ref({});
+watch(
+	() => shown.value.filter((n) => n.kind === "saved").map((n) => n.name),
+	async (names) => {
+		const asked = names.filter((m) => !(m in metric_doctypes.value));
+		if (!asked.length) return;
+		const found = await call("frappe.analytics.api.search_metrics", { names: asked }).catch(
+			() => []
+		);
+		const out = { ...metric_doctypes.value };
+		for (const m of found || []) out[m.name] = m.doctype;
+		metric_doctypes.value = out;
+	},
+	{ immediate: true }
+);
+function other_doctype(n) {
+	const self = step.value?.source.type === "DocType" ? step.value.source.name : null;
+	if (n.kind === "field" && n.doctype) return __(n.doctype);
+	if (n.kind !== "saved" || !(n.name in metric_doctypes.value)) return "";
+	const d = metric_doctypes.value[n.name];
+	if (!d) return __("several DocTypes");
+	return d === self ? "" : __(d);
+}
+const reads_others = computed(() => shown.value.some((n) => other_doctype(n)));
 
 // -- what can be done to a value, in its picker
 const can_save_metric = ref(null);
@@ -75,6 +104,7 @@ function blocked(n) {
 	if (n.kind === "saved") return __("This is a Metric already");
 	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
+	if (n.doctype) return "";
 	const own = (name) =>
 		name === "docstatus" || (!name.includes(".") && !field_of(name)?.calculated);
 	if (n.field && !own(n.field)) return __("A field of another record is saved with the chart");
@@ -105,7 +135,7 @@ function actions(n) {
 			action: "duplicate",
 		});
 	const groups = [{ label: __("This value"), items: own }];
-	if (!n.show_as && n.kind !== "saved")
+	if (!n.show_as)
 		groups.push({
 			label: __("Add a column beside it"),
 			items: [
@@ -146,6 +176,8 @@ const root = computed(() => {
 function current_of(n) {
 	if (n.kind === "formula") return { current: ["formula"], depth: 1 };
 	if (n.kind === "saved") return { current: ["saved", `saved:${n.name}`], depth: 0 };
+	// a value of another DocType is none of this source's
+	if (n.doctype) return { current: [], depth: 0 };
 	const agg = n.aggregate || "Count";
 	if (agg === "Count") return { current: ["Count"], depth: 0 };
 	return { current: [agg, `${agg}:${n.field}`], depth: 1 };
@@ -172,7 +204,7 @@ function picked({ item, value, path }) {
 	if (!n) return;
 	const old = k >= 0 ? numbers[k] : null;
 	// an added column keeps what it shows when its value changes
-	if (old?.show_as && n.kind !== "saved") n = { ...n, show_as: old.show_as };
+	if (old?.show_as) n = { ...n, show_as: old.show_as };
 	// a changed value is the same value: what names it follows the change
 	if (old) numbers[k] = { ...n, id: old.id };
 	else numbers.push(n);
@@ -229,6 +261,7 @@ const others = computed(() =>
 );
 function format_of(n) {
 	if (n.kind === "formula") return n.format || "number";
+	if (n.doctype) return "number";
 	const f =
 		n.field && !["Count", "Count Distinct"].includes(n.aggregate) ? field_of(n.field) : null;
 	return f?.fieldtype === "Currency" ? "currency" : "number";
@@ -278,6 +311,17 @@ function metric_doc(n) {
 		...(n.where || []),
 	];
 	const field = field_of(n.field);
+	// a value of another DocType is a Metric of that DocType, by its own date
+	if (n.doctype)
+		return {
+			type: "Aggregate",
+			document_type: n.doctype,
+			aggregate: n.aggregate || "Count",
+			filters: JSON.stringify(filters),
+			format: "Number",
+			...(n.field && n.aggregate !== "Count" ? { field: n.field } : {}),
+			...(n.date_field ? { date_field: n.date_field } : {}),
+		};
 	const doc = {
 		type: "Aggregate",
 		document_type: s.source.name,
@@ -320,6 +364,11 @@ function metric_doc(n) {
 			@remove="remove(k)"
 			@move="(d) => move(k, d)"
 		/>
+		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
+			{{
+				__("A value of another DocType counts by its own date and keeps its own filters.")
+			}}
+		</p>
 	</Section>
 	<PickerPopover
 		v-if="open && root"

@@ -191,13 +191,68 @@ test("a saved metric by month opens as a group on its date field", () => {
     interval: "month",
     range: { calendar: "current", unit: "year" },
   });
-  // numbers of two DocTypes: not Explore's
-  const two = (n) => ({ doctype: n === "A" ? "Sales Invoice" : "Sales Order" });
+  // saved metrics of two DocTypes (choice 6): the step reads the first's, by its date, and each
+  // metric keeps its own
+  const two = (n) =>
+    n === "A"
+      ? { doctype: "Sales Invoice", date_field: "posting_date" }
+      : { doctype: "Sales Order", date_field: "transaction_date" };
+  const both = {
+    version: 1,
+    metrics: [{ metric: "A" }, { metric: "B" }],
+    time: { interval: "month" },
+  };
+  const opened = steps_from_spec(both, two);
+  assert.deepEqual(opened[0].source, SI);
+  assert.deepEqual(opened[0].group, [
+    { field: "posting_date", interval: "Monthly" },
+  ]);
+  assert.deepEqual(to_spec(opened, 0, ctx), both);
+});
+
+test("a value of another DocType keeps its DocType and its own date (choice 6)", () => {
+  const spec = {
+    version: 1,
+    metrics: [
+      {
+        key: "invoices",
+        label: "Invoices",
+        doctype: "Sales Invoice",
+        aggregate: "count",
+        date_field: "posting_date",
+      },
+      {
+        key: "orders",
+        label: "Orders",
+        doctype: "Sales Order",
+        aggregate: "count",
+        date_field: "transaction_date",
+      },
+    ],
+    time: { interval: "month" },
+  };
+  const steps = steps_from_spec(spec);
+  assert.deepEqual(steps[0].source, SI);
+  assert.equal(steps[0].numbers[0].doctype, undefined);
+  assert.equal(steps[0].numbers[1].doctype, "Sales Order");
+  assert.equal(steps[0].numbers[1].date_field, "transaction_date");
+  assert.deepEqual(to_spec(steps, 0, ctx), spec);
+  // a step's result beside a DocType stays the engine's
   assert.equal(
-    steps_from_spec(
-      { version: 1, metrics: [{ metric: "A" }, { metric: "B" }] },
-      two
-    ),
+    steps_from_spec({
+      version: 1,
+      metrics: [
+        { key: "a", label: "A", doctype: "Sales Invoice", aggregate: "count" },
+        { key: "b", label: "B", step: "s", aggregate: "count" },
+      ],
+      steps: {
+        s: {
+          metrics: [
+            { key: "x", label: "X", doctype: "Customer", aggregate: "count" },
+          ],
+        },
+      },
+    }),
     null
   );
 });
@@ -1268,4 +1323,25 @@ test("a spec with an any of these opens with its rows joined and writes it back"
     metrics: [{ ...spec.metrics[0], filters: [spec.filters[1]] }],
   };
   assert.equal(steps_from_spec(own), null);
+});
+
+test("a column beside a saved metric: its % change keeps the metric and says what it shows", () => {
+  const info = () => ({ doctype: "Sales Invoice", date_field: "posting_date" });
+  const spec = {
+    version: 1,
+    metrics: [
+      { metric: "Sales Invoices" },
+      {
+        metric: "Sales Invoices",
+        key: "sales_invoices_change",
+        label: "Sales Invoices: % change",
+        show_as: "percent_change",
+      },
+    ],
+    time: { interval: "month" },
+  };
+  const steps = steps_from_spec(spec, info);
+  assert.equal(steps[0].numbers[1].show_as, "percent_change");
+  assert.equal(steps[0].numbers[1].label, undefined);
+  assert.deepEqual(to_spec(steps, 0, ctx), spec);
 });

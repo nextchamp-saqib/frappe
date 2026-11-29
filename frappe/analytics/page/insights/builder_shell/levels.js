@@ -459,27 +459,39 @@ export function values_level(v, { actions = null, formula = true } = {}) {
 				later(
 					{
 						title: __("Saved metrics"),
-						placeholder: __("Search the metrics of {0}", [self]),
+						placeholder: __("Search the saved metrics"),
 						noun: __("metric"),
 					},
 					async () => {
-						const found = await call("frappe.analytics.api.search_metrics", {
-							doctype: self,
+						// its own DocType's first; another's counts by its own date and filters
+						// (grammar U3, choice 6)
+						const found = await call("frappe.analytics.api.search_metrics", {});
+						const item = (m, hint) => ({
+							key: `saved:${m.name}`,
+							label: m.metric_name || m.name,
+							hint,
+							icon: "lucide-circle-check",
+							number: { kind: "saved", name: m.name },
 						});
+						const mine = (found || []).filter((m) => m.doctype === self);
+						const others = (found || []).filter((m) => m.doctype !== self);
 						return {
 							groups: [
 								{
 									label: "",
-									items: (found || []).map((m) => ({
-										key: `saved:${m.name}`,
-										label: m.metric_name || m.name,
-										hint: m.certified ? __("certified") : "",
-										icon: "lucide-circle-check",
-										number: { kind: "saved", name: m.name },
-									})),
+									items: mine.map((m) =>
+										item(m, m.certified ? __("certified") : "")
+									),
 								},
-							],
-							empty: __("No saved metric reads {0}", [self]),
+								{
+									label: __("Of other DocTypes"),
+									items: others.map((m) =>
+										item(m, m.doctype ? __(m.doctype) : __("several DocTypes"))
+									),
+								},
+							].filter((g) => g.items.length),
+							empty: __("No saved metric yet"),
+							hints: "always",
 						};
 					}
 				),

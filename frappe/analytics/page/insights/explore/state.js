@@ -124,7 +124,8 @@ export function aggregate_word(aggregate) {
 /** "Count", "Sum of Grand Total", "Count where Status is Paid", "Paid ÷ Count". The engine adds
  * what Show as does to the column's label; the screen says it in its own words (`shown_label`). */
 export function number_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
-	if (n.kind === "saved") return n.name;
+	if (n.kind === "saved")
+		return n.label || (n.show_as ? `${n.name}: ${show_as_short(n.show_as, __)}` : n.name);
 	if (n.label) return n.label;
 	const base = value_label(n, label_of, __);
 	// an added column says what it shows: "Count: % change"
@@ -412,17 +413,20 @@ function step_spec(steps, i, ctx) {
 	const taken = new Set(keys);
 
 	const aggregate_def = (n, label, key) => {
+		// a value of another DocType reads it by its own date (choice 6)
 		const def = {
 			key,
 			label,
-			...on,
+			...(n.doctype ? { doctype: n.doctype } : on),
 			aggregate: SPEC_AGGREGATES[n.aggregate || "Count"] || "count",
 		};
 		if (def.aggregate !== "count" && n.field) def.field = n.field;
 		if (n.where?.length) def.filters = n.where.map((f) => [...f]);
-		if (date_field) def.date_field = date_field;
+		const own_date = n.doctype ? n.date_field : date_field;
+		if (own_date) def.date_field = own_date;
 		if (
 			def.field &&
+			!n.doctype &&
 			field_type(n.field) === "Currency" &&
 			!["count", "count_distinct"].includes(def.aggregate)
 		)
@@ -470,8 +474,10 @@ function step_spec(steps, i, ctx) {
 	shown.forEach((n, k) => {
 		const key = keys[k];
 		if (n.kind === "saved") {
-			const out = { metric: n.name };
+			const out = { metric: n.name, ...show_as(n) };
 			if (key !== key_of(n.name)) out.key = key;
+			// a column beside a saved metric says what it shows: "Sales Invoices: % change"
+			if (labels[k] !== n.name) out.label = labels[k];
 			metrics[k] = out;
 		} else if (n.kind !== "formula")
 			metrics[k] = { ...aggregate_def(n, labels[k], key), ...show_as(n) };
@@ -720,8 +726,9 @@ function column_labels(steps, i, ctx) {
 }
 
 function number_identity(n, of) {
-	if (n.kind === "saved") return `metric:${n.name}`;
+	if (n.kind === "saved") return `metric:${n.name}:${n.show_as || ""}`;
 	const plain = (x) => ({
+		doctype: x.doctype || null,
 		aggregate: x.aggregate || "Count",
 		field: x.field ? of(x.field) : null,
 		where: (x.where || []).map(([f, op, v]) => [of(f), op, v]),
@@ -959,25 +966,31 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	const shown = filters_from_spec(spec.filters);
 	if (!shown) return null;
 	if ((spec.order_by || []).some((o) => o.values)) return null;
-	const sources = new Set();
 	const numbers = [];
-	let date_field = null;
+	// what each number reads ("doctype\0Sales Invoice\0") and by which date
+	const reads = [];
 	// each number's id, by its key, so a formula names the others it reads
 	const ids = spec.metrics.map((m) => with_id({}).id);
 	const by_key = new Map(spec.metrics.map((m, k) => [m.key || key_of(m.metric), ids[k]]));
 	for (const [k, m] of spec.metrics.entries()) {
 		if (m.metric) {
 			const s = metric_info(m.metric);
-			if (!s?.doctype) return null;
-			sources.add(source_key(s));
-			date_field = date_field || s.date_field || null;
-			numbers.push({ kind: "saved", name: m.metric, id: ids[k] });
+			if (!s) return null;
+			// a saved formula over several DocTypes reads by its parts' own dates
+			reads.push({
+				saved: true,
+				...(s.doctype ? { key: source_key(s) } : {}),
+				date_field: s.date_field || null,
+			});
+			const saved = { kind: "saved", name: m.metric, id: ids[k] };
+			if (m.show_as) saved.show_as = m.show_as;
+			if (m.label && m.label !== number_label(saved)) saved.label = m.label;
+			numbers.push(saved);
 			continue;
 		}
 		const parsed = number_from_metric(m, (key) => (by_key.has(key) ? by_key.get(key) : null));
 		if (!parsed) return null;
-		parsed.sources.forEach((s) => sources.add(s));
-		date_field = date_field || parsed.date_field;
+		reads.push(...parsed.reads);
 		numbers.push({ ...parsed.number, id: ids[k] });
 	}
 	// a formula's unit is the person's only where it is not the one the formula gives (U5)
@@ -990,8 +1003,29 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 		};
 		if ((n.format || "number") === unit_of(n.tokens, format_of)) delete n.format;
 	});
-	if (sources.size !== 1) return null;
-	const [kind, name, parent_doctype] = [...sources][0].split("\u0000");
+	// the step reads its first value's DocType; a value of another DocType says its own and its
+	// own date (U3, choice 6): the chart's period and grain apply to each by its own date
+	const home = (reads.find((r) => r.key && !r.saved) || reads.find((r) => r.key))?.key;
+	if (!home) return null;
+	const keys = new Set(reads.filter((r) => r.key).map((r) => r.key));
+	// a step's result beside a DocType is the engine's to read, not Explore's
+	if (keys.size > 1 && [...keys].some((x) => !x.startsWith("doctype\u0000"))) return null;
+	const date_field = reads.find((r) => r.key === home && r.date_field)?.date_field || null;
+	const own = (d) => {
+		if (!d || d.kind !== "field" || !d.doctype) return;
+		if (source_key(d) === home) {
+			delete d.doctype;
+			delete d.date_field;
+			delete d.parent_doctype;
+		} else if (d.parent_doctype) throw new Error("child");
+		else if (!d.date_field) delete d.date_field;
+	};
+	try {
+		for (const n of numbers) [n, ...(n.parts || [])].forEach(own);
+	} catch {
+		return null;
+	}
+	const [kind, name, parent_doctype] = home.split("\u0000");
 
 	let steps;
 	if (kind === "step") {
@@ -1214,12 +1248,19 @@ function is_default_count(numbers, spec) {
 }
 
 function number_from_metric(m, id_of = () => null) {
+	// its DocType and date stay on it until the step's source is known (`from_spec`)
 	const plain = (d) => ({
 		kind: "field",
 		aggregate: SCREEN_AGGREGATES[d.aggregate] || "Count",
 		field: d.aggregate === "count" ? null : d.field || null,
 		where: (d.filters || []).map((f) => [...f]),
+		...(d.doctype ? { doctype: d.doctype, date_field: d.date_field || null } : {}),
+		...(d.parent_doctype ? { parent_doctype: d.parent_doctype } : {}),
 	});
+	const read = (d) =>
+		d.metric
+			? { saved: true, date_field: null }
+			: { key: source_key(d), date_field: d.date_field || null };
 	const precision = Number.isInteger(m.precision) ? { precision: m.precision } : {};
 	if (m.formula) {
 		const parts = m.parts || [];
@@ -1233,8 +1274,7 @@ function number_from_metric(m, id_of = () => null) {
 		if (!tokens) return null;
 		const shown = parts.map((p) => (p.metric ? { kind: "saved", name: p.metric } : plain(p)));
 		return {
-			sources: parts.filter((p) => !p.metric).map(source_key),
-			date_field: parts.find((p) => p.date_field)?.date_field || null,
+			reads: parts.map(read),
 			number: {
 				kind: "formula",
 				tokens,
@@ -1249,8 +1289,7 @@ function number_from_metric(m, id_of = () => null) {
 	const number = { ...plain(m), ...(m.show_as ? { show_as: m.show_as } : {}), ...precision };
 	const generated = number_label(number) === m.label;
 	return {
-		sources: [source_key(m)],
-		date_field: m.date_field || null,
+		reads: [read(m)],
 		number: { ...number, ...(generated ? {} : { label: m.label }) },
 	};
 }
