@@ -137,7 +137,14 @@ const bind = (field) => ({
 				@update:model-value="(v) => (doc.formula = v)"
 			/>
 			<p v-else class="break-words font-mono text-base text-ink-gray-8">{{ doc.formula }}</p>
-			<p v-if="edit" class="text-sm text-ink-gray-5">
+			<p
+				v-if="edit && m.invalid.value"
+				class="text-sm text-ink-red-5"
+				data-metric="formula-error"
+			>
+				{{ m.invalid.value }}
+			</p>
+			<p v-else-if="edit" class="text-sm text-ink-gray-5">
 				{{ __("Name a metric in braces: {Net Sales} / {Sales Invoices}") }}
 			</p>
 		</PanelSection>
@@ -145,11 +152,15 @@ const bind = (field) => ({
 			<PanelRow
 				v-for="p in m.parts.value"
 				:key="p"
-				icon="lucide-circle-check"
+				:icon="
+					m.missing_parts.value.includes(p)
+						? 'lucide-circle-alert'
+						: 'lucide-circle-check'
+				"
 				:name="p"
-				value="›"
+				:value="m.missing_parts.value.includes(p) ? __('No such metric') : '›'"
 				:data_row="`part:${p}`"
-				@open="go(host, metric_href(p))"
+				@open="!m.missing_parts.value.includes(p) && go(host, metric_href(p))"
 			/>
 		</PanelSection>
 	</template>

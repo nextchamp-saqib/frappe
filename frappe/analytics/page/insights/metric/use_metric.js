@@ -193,6 +193,31 @@ export function use_metric(props) {
 			: []
 	);
 
+	// a part that is no Metric the user can read: refused where it is typed, as Save refuses it
+	const known_parts = reactive({}); // name -> whether it is one
+	watch(
+		parts,
+		async (names) => {
+			const asked = names.filter((n) => !(n in known_parts));
+			if (!asked.length) return;
+			try {
+				const found = await call("frappe.analytics.api.search_metrics", { names: asked });
+				const have = new Set((found || []).map((x) => x.name));
+				for (const n of asked) known_parts[n] = have.has(n);
+			} catch {
+				// not known either way: the query says what it cannot read
+			}
+		},
+		{ immediate: true }
+	);
+	const missing_parts = computed(() => parts.value.filter((n) => known_parts[n] === false));
+	const invalid = computed(() =>
+		missing_parts.value.length
+			? __("No metric named {0}", [missing_parts.value.join(", ")])
+			: ""
+	);
+	watch(invalid, () => refresh());
+
 	// -- what the page shows
 
 	// the metric as the spec reads it: by name while unchanged, else as the page's fields say
@@ -238,6 +263,11 @@ export function use_metric(props) {
 		try {
 			if (is_formula.value ? !doc.formula : !doc.document_type) {
 				number.value = by_month.value = rows.value = null;
+				return;
+			}
+			if (invalid.value) {
+				number.value = by_month.value = rows.value = null;
+				error.value = invalid.value;
 				return;
 			}
 			const metric = definition();
@@ -289,7 +319,10 @@ export function use_metric(props) {
 			} else rows.value = null;
 			await Promise.all(asks);
 		} catch (e) {
-			if (mine === request) error.value = plain_error(e);
+			if (mine !== request) return;
+			// an answer to the fields as they were is not shown beside an error about these
+			if (!more) number.value = by_month.value = rows.value = null;
+			error.value = plain_error(e);
 		} finally {
 			if (mine === request) loading.value = false;
 		}
@@ -382,6 +415,8 @@ export function use_metric(props) {
 		label_of,
 		value_label,
 		parts,
+		missing_parts,
+		invalid,
 		number,
 		by_month,
 		rows,
