@@ -49,6 +49,7 @@ from frappe.analytics.spec import (
 )
 from frappe.analytics.terms import (
 	DATE_TYPES,
+	DESCENDANTS,
 	MAX_FORMULA_DEPTH,
 	NUMERIC_TYPES,
 	as_json_value,
@@ -572,8 +573,9 @@ def split_filters(
 		if field in left_out:
 			continue
 		target = by_field.get(field, {}).get("options")
-		if op == "=" and by_field.get(field, {}).get("fieldtype") == "Link" and target:
-			op, value = tree_match(target, value)
+		if op == "=" and by_field.get(field, {}).get("fieldtype") == "Link" and is_tree(target):
+			# a group holds the records under it, matched in the query: no name is read or sent back
+			op = DESCENDANTS
 		if field not in records:
 			plain.append([field, op, value])
 			continue
@@ -597,18 +599,10 @@ def split_filters(
 	return plain, tuple(record_filters)
 
 
-def tree_match(doctype: str, value) -> tuple[str, object]:
-	"""A value of a tree DocType (Territory, Customer Group) matched with the records under it:
-	"India" holds North, South and West India's rows too, as the tree says."""
-	if not frappe.db.exists("DocType", doctype, cache=True) or not frappe.get_meta(doctype).is_tree:
-		return "=", value
-	bounds = frappe.db.get_value(doctype, value, ["lft", "rgt"])
-	if not bounds or bounds[1] - bounds[0] == 1:
-		return "=", value
-	names = frappe.get_all(
-		doctype, filters={"lft": [">=", bounds[0]], "rgt": ["<=", bounds[1]]}, pluck="name"
+def is_tree(doctype: str | None) -> bool:
+	return bool(
+		doctype and frappe.db.exists("DocType", doctype, cache=True) and frappe.get_meta(doctype).is_tree
 	)
-	return "in", names
 
 
 def resolve_record_filters(filters: list, charts: list[str], doctypes: set[str] | None = None) -> list:

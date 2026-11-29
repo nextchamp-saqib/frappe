@@ -24,6 +24,7 @@ from frappe.analytics.calculated import Column, is_calculated
 from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, Filter, PeriodColumn, RangeGroup, Related
 from frappe.analytics.terms import (
 	AGGREGATES,
+	DESCENDANTS,
 	column_of,
 	currency_path,
 	filter_criterion,
@@ -349,6 +350,12 @@ class Links:
 		if d is not None:
 			term = self.field_term(field, derived, for_filtering=for_filtering)
 			return filter_criterion(term, op, value, self.fieldtype_of(field, derived))
+		if str(op).lower() == DESCENDANTS:
+			# in the query, by the tree's bounds: the framework's own filter reads the names first
+			column = self.column(field)
+			target = column["options"] if column["fieldtype"] == "Link" else None
+			term = self.field_term(field, derived, for_filtering=for_filtering)
+			return filter_criterion(term, op, value, options=target)
 		if "." in field:
 			return self.criterion(field, self.term(field, for_filtering=for_filtering), op, value)
 		# a bare name the walk refuses would make the engine join a child table onto its own query,

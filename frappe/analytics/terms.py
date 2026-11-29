@@ -74,15 +74,25 @@ FILTER_OPERATORS = (
 	"is",
 	"between",
 	"timespan",
+	"descendants of (inclusive)",
 )
 
+# a record of a tree and every record under it, as the framework's filters name it
+DESCENDANTS = "descendants of (inclusive)"
 
-def filter_criterion(field, op, value, fieldtype: str | None = None) -> Criterion:
+
+def filter_criterion(
+	field, op, value, fieldtype: str | None = None, options: str | None = None, *, names=False
+) -> Criterion:
 	"""A filter on a term, built by `frappe.database.operator_map`. `between` and `timespan` on a
-	Datetime run to the end of their last day, as the engine reads them on a Datetime field."""
+	Datetime run to the end of their last day, as the engine reads them on a Datetime field.
+	`options` is the DocType a Link term points at, which `descendants of (inclusive)` reads
+	(`tree_criterion`, with `names`)."""
 	op = (op or "=").lower()
 	if op not in FILTER_OPERATORS:
 		frappe.throw(_("Operator {0} is not supported").format(op))
+	if op == DESCENDANTS:
+		return tree_criterion(field, options, value, names=names)
 	if op == "is":
 		if str(value or "").lower() not in ("set", "not set"):
 			frappe.throw(_("A filter with is takes set or not set, not {0}").format(value))
@@ -98,6 +108,38 @@ def filter_criterion(field, op, value, fieldtype: str | None = None) -> Criterio
 			convert_type_for_between_filters(value[1], set_time=datetime.time(23, 59, 59, 999999)),
 		]
 	return OPERATOR_MAP[op](field, value)
+
+
+def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterion:
+	"""`term` is `value` or a record under it in the tree of `doctype`: the records between the
+	node's `lft` and `rgt`, as the framework's `descendants of (inclusive)` reads them, but inside
+	the query. The framework's operator puts every name under the node in an `in`, which grows with
+	the tree and has to be read first. A name that is no record matches nothing. With `names`, for
+	a query that cannot read the tree's table (a step's rows), the names are read here and kept in
+	the query: never in an answer."""
+	if (
+		not doctype
+		or not frappe.db.exists("DocType", doctype, cache=True)
+		or not frappe.get_meta(doctype).is_tree
+	):
+		frappe.throw(
+			_(
+				"{0} is not a tree: a group and the records under it are read on a Link to a tree, such as Territory"
+			).format(_(doctype) if doctype else _("The field")),
+			title=_("Invalid Filter"),
+		)
+	tree = frappe.qb.DocType(doctype).as_("_tree")
+	node = frappe.qb.DocType(doctype).as_("_node")
+	under = (
+		frappe.qb.from_(tree)
+		.join(node)
+		.on((tree.lft >= node.lft) & (tree.rgt <= node.rgt))
+		.where(node.name == value)
+		.select(tree.name)
+	)
+	if names:
+		return term.isin(under.run(pluck=True) or [""])
+	return term.isin(under)
 
 
 def as_list(value):

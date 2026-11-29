@@ -62,6 +62,7 @@ from frappe.analytics.spec import (
 from frappe.analytics.steps import StepSource, column_name
 from frappe.analytics.terms import (
 	AGGREGATES,
+	DESCENDANTS,
 	DESK_INTERVALS,
 	MAX_FORMULA_DEPTH,
 	as_json_value,
@@ -157,6 +158,8 @@ class RecordFilter:
 		"""The filters on `source`, or None when the map has no entry for it."""
 		for doctype, fieldname, type_field in self.fields:
 			if doctype == source:
+				if type_field and self.operator == DESCENDANTS:
+					return None
 				out = [Filter(fieldname, self.operator, self.value)]
 				if type_field:
 					out.append(Filter(type_field, "=", self.doctype))
@@ -2195,10 +2198,10 @@ def say_not_permitted(out: list, key: str, f: Filter, target: str | None, source
 	"""Add to `out` each record a filter names (`=`, `in`) of a Link the user's User Permissions
 	restrict, and not one of theirs: the answer would be an empty result that reads as zero."""
 	field, op, value = f
-	if not target or op not in ("=", "in"):
+	if not target or op not in ("=", "in", DESCENDANTS):
 		return
 	values = as_list(value) if op == "in" else [value]
-	for v in not_permitted_values(target, values, source):
+	for v in not_permitted_values(target, values, source, tree=op == DESCENDANTS):
 		entry = {**({"metric": key} if key else {}), "field": field, "doctype": target, "value": v}
 		if not any(e["field"] == field and e["value"] == v for e in out):
 			out.append(entry)
@@ -2462,7 +2465,7 @@ def split_derived(filters: list, derived: dict, terms) -> tuple[list, list]:
 def is_condition(f, derived: dict) -> bool:
 	"""A filter the framework's engine cannot apply alone: an any of filters, or one on a derived
 	value or a linked field."""
-	return isinstance(f, AnyOf | AllOf) or is_term(f[0], derived)
+	return isinstance(f, AnyOf | AllOf) or is_term(f[0], derived) or str(f[1]).lower() == DESCENDANTS
 
 
 def filter_fields_of(*filters) -> list[str]:
@@ -2555,7 +2558,10 @@ class StepQuery:
 			return Criterion.any([self.condition(x) for x in f.items])
 		if isinstance(f, AllOf):
 			return Criterion.all([self.condition(x) for x in f.items])
-		return filter_criterion(self.term(f[0]), f[1], f[2], self.fieldtype_of(f[0]))
+		column = self.source.columns.get(f[0])
+		target = column.options if column and column.fieldtype == "Link" else None
+		# a step's rows are not in the site's database: its tree is read here
+		return filter_criterion(self.term(f[0]), f[1], f[2], self.fieldtype_of(f[0]), target, names=True)
 
 	def fieldtype_of(self, name) -> str | None:
 		if name in self.derived:
@@ -2624,16 +2630,33 @@ class StepQuery:
 		return self.source.run(q), total
 
 
-def not_permitted_values(doctype: str, values: list, source: str | None = None) -> list:
+def not_permitted_values(doctype: str, values: list, source: str | None = None, tree=False) -> list:
 	"""The values among `values` that the user's User Permissions on `doctype` leave out (for a
-	source DocType, the ones that apply to it). Empty when the user is not restricted on it."""
+	source DocType, the ones that apply to it). Empty when the user is not restricted on it. With
+	`tree`, a value is a group of a tree, left out only when no record under it is one of theirs."""
 	entries = get_user_permissions(frappe.session.user).get(doctype) or []
 	allowed = {
 		e.get("doc") for e in entries if not e.get("applicable_for") or e.get("applicable_for") == source
 	}
 	if not allowed:
 		return []
-	return [v for v in values if v not in (None, "") and v not in allowed]
+	out = [v for v in values if v not in (None, "") and v not in allowed]
+	return [v for v in out if not has_under(doctype, v, allowed)] if tree else out
+
+
+def has_under(doctype: str, value, names) -> bool:
+	"""Whether one of `names` is `value` or under it in the tree of `doctype`."""
+	tree = frappe.qb.DocType(doctype).as_("_tree")
+	node = frappe.qb.DocType(doctype).as_("_node")
+	return bool(
+		frappe.qb.from_(tree)
+		.join(node)
+		.on((tree.lft >= node.lft) & (tree.rgt <= node.rgt))
+		.where((node.name == value) & tree.name.isin(list(names)))
+		.select(tree.name)
+		.limit(1)
+		.run()
+	)
 
 
 def metric_doctypes(m, depth=0) -> set[str]:

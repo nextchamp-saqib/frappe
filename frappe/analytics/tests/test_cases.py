@@ -25,7 +25,7 @@ from dateutil.relativedelta import relativedelta
 import frappe
 from frappe.analytics import api
 from frappe.analytics.spec import dump, parse
-from frappe.permissions import add_user_permission
+from frappe.permissions import add_user_permission, remove_user_permission
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime, getdate, now_datetime
 from frappe.utils.data import get_first_day_of_the_week
@@ -360,7 +360,18 @@ def doctypes() -> list[tuple[str, list, dict]]:
 	sub = {"is_submittable": 1}
 	return [
 		(cs + "Company", [_link("default_currency", "Currency")], master),
-		(cs + "Territory", [_link("parent_territory", cs + "Territory")], master),
+		(
+			cs + "Territory",
+			[
+				_link("parent_territory", cs + "Territory"),
+				_field("is_group", "Check"),
+				_field("lft", "Int"),
+				_field("rgt", "Int"),
+				_link("old_parent", cs + "Territory"),
+			],
+			# a tree, as ERPNext's is
+			{**master, "is_tree": 1, "nsm_parent_field": "parent_territory"},
+		),
 		(cs + "Customer Group", [_field("description", "Data")], master),
 		(cs + "Sales Partner", [_field("description", "Data")], master),
 		(cs + "Item Group", [_field("description", "Data")], master),
@@ -1953,8 +1964,9 @@ class TestCases(IntegrationTestCase):
 
 		for company, currency in CURRENCY_OF.items():
 			new("Company", company, default_currency=currency)
+		parents = {parent for _name, parent in TERRITORIES}
 		for name, parent in TERRITORIES:
-			new("Territory", name, parent_territory=parent)
+			new("Territory", name, parent_territory=parent, is_group=int(name in parents))
 		for name in ("Commercial", "Retail", "Government"):
 			new("Customer Group", name)
 		# a partner of the same name as a customer: a payment from it is not the customer's
@@ -2300,7 +2312,8 @@ class TestCases(IntegrationTestCase):
 				"version": 1,
 				"calculated": list(calculated),
 				"metrics": [{"key": "n", "label": "N", "doctype": doctype, "aggregate": "count"}],
-				"filters": [["docstatus", "=", 1], *filters],
+				# one company: one currency
+				"filters": [["docstatus", "=", 1], ["company", "=", KAVERI], *filters],
 			}
 		)
 		frappe.set_user(USERS[user])
@@ -2978,33 +2991,183 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual(api.get_dashboard_filter_fields([], specs=[{"metrics": "x"}]), [])
 
 	def test_a_group_of_a_tree_holds_the_records_under_it(self):
-		if not frappe.db.exists("DocType", "Territory"):
-			self.skipTest("needs ERPNext's Territory, a tree")
-		hash = frappe.generate_hash(length=6)
-
-		def territory(name, parent, group):
-			doc = frappe.get_doc(
-				{
-					"doctype": "Territory",
-					"territory_name": name,
-					"parent_territory": parent,
-					"is_group": group,
-				}
-			).insert()
-			self.addCleanup(frappe.delete_doc, "Territory", doc.name, force=True)
-			return doc.name
-
-		group = territory(f"T104 India {hash}", "All Territories", 1)
-		leaf = territory(f"T104 North {hash}", group, 0)
-		entries = [{"fieldname": "territory", "fieldtype": "Link", "options": "Territory"}]
-		plain, _ = api.split_filters(entries, None, {"territory": group})
-		self.assertEqual(plain[0][:2], ["territory", "in"])
-		self.assertEqual(set(plain[0][2]), {group, leaf})
-		self.assertEqual(api.split_filters(entries, None, {"territory": leaf})[0], [["territory", "=", leaf]])
+		entries = [{"fieldname": "territory", "fieldtype": "Link", "options": PREFIX + "Territory"}]
+		# the group's own name, matched in the query by the tree: no list of the names under it
+		for name in ("India", "North India"):
+			plain, _ = api.split_filters(entries, None, {"territory": name})
+			self.assertEqual(plain, [["territory", "descendants of (inclusive)", name]])
 		# a filter on a record takes the group the same way
 		entries[0]["match"] = "record"
-		_, (record,) = api.split_filters(entries, None, {"territory": group})
-		self.assertEqual((record.operator, set(record.value)), ("in", {group, leaf}))
+		_, (record,) = api.split_filters(entries, None, {"territory": "India"})
+		self.assertEqual((record.operator, record.value), ("descendants of (inclusive)", "India"))
+		# a Link to a DocType that is no tree stays an equal
+		group = [{"fieldname": "customer_group", "fieldtype": "Link", "options": PREFIX + "Customer Group"}]
+		plain, _ = api.split_filters(group, None, {"customer_group": "Retail"})
+		self.assertEqual(plain, [["customer_group", "=", "Retail"]])
+
+	def test_a_tree_filter_reads_the_tree_in_the_query(self):
+		under_india = {"India", "North India", "South India", "West India"}
+
+		def net(filters, user="admin"):
+			spec = {
+				"version": 1,
+				"metrics": [
+					{
+						"key": "net",
+						"label": "Net",
+						"doctype": PREFIX + "Sales Invoice",
+						"aggregate": "sum",
+						"field": "base_net_total",
+					}
+				],
+				# one company: one currency
+				"filters": [["docstatus", "=", 1], ["company", "=", KAVERI], *filters],
+			}
+			frappe.set_user(USERS[user])
+			try:
+				return api.query(spec)["rows"][0][0] or 0
+			finally:
+				frappe.set_user("Administrator")
+
+		def want(keep):
+			return sum(r["base_net_total"] for r in self.data.mine(self.data.si, "kaveri") if keep(r))
+
+		tree = "descendants of (inclusive)"
+		self.assertTrue(
+			_same(net([["territory", tree, "India"]]), want(lambda r: r["territory"] in under_india))
+		)
+		self.assertTrue(
+			_same(net([["territory", tree, "West India"]]), want(lambda r: r["territory"] == "West India"))
+		)
+		# through a Link: the customer's territory
+		by_customer = want(lambda r: self.data.customers[r["customer"]]["territory"] in under_india)
+		self.assertTrue(_same(net([["customer.territory", tree, "India"]]), by_customer))
+		# inside an any, and a name that is no record matches nothing
+		self.assertTrue(
+			_same(
+				net([{"any": [["territory", tree, "South India"], ["territory", tree, "North India"]]}]),
+				want(lambda r: r["territory"] in ("South India", "North India")),
+			)
+		)
+		self.assertEqual(net([["territory", tree, "Atlantis"]]), 0)
+		# on the rows of a step, by the step's Link column
+		on_step = {
+			"version": 1,
+			"metrics": [
+				{
+					"key": "n",
+					"label": "N",
+					"step": "by territory",
+					"aggregate": "sum",
+					"field": "net",
+					"filters": [["territory", tree, "India"]],
+				}
+			],
+			"steps": {
+				"by territory": {
+					"metrics": [
+						{
+							"key": "net",
+							"label": "Net",
+							"doctype": PREFIX + "Sales Invoice",
+							"aggregate": "sum",
+							"field": "base_net_total",
+						}
+					],
+					"group_by": ["territory"],
+					"filters": [["docstatus", "=", 1], ["company", "=", KAVERI]],
+				}
+			},
+		}
+		self.assertTrue(
+			_same(api.query(on_step)["rows"][0][0], want(lambda r: r["territory"] in under_india))
+		)
+		# a field that is no Link to a tree is refused, not read as an equal
+		for field in ("customer_group", "status"):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				net([[field, tree, "Retail"]])
+			self.assertIn("is not a tree", str(caught.exception))
+
+	def test_a_tree_filter_names_no_record_its_reader_may_not_read(self):
+		"""A reader limited to North India filters by India: the numbers are North India's, and no
+		answer names a territory they may not read."""
+		spec = {
+			"version": 1,
+			"metrics": [
+				{
+					"key": "net",
+					"label": "Net",
+					"doctype": PREFIX + "Sales Invoice",
+					"aggregate": "sum",
+					"field": "base_net_total",
+					"date_field": "posting_date",
+				}
+			],
+			"group_by": ["territory"],
+			"filters": [["docstatus", "=", 1], ["company", "=", KAVERI]],
+		}
+		chart = self.saved_chart("Net by territory", "Bar", spec)
+		unseen = ("South India", "West India", "Rest Of The World", "All Territories")
+		email = USERS["kaveri"]
+		add_user_permission(PREFIX + "Territory", "North India", email, ignore_permissions=True)
+		self.addCleanup(remove_user_permission, PREFIX + "Territory", "North India", email, True)
+		for match in ("fieldname", "record"):
+			entry = {
+				"label": "Territory",
+				"fieldname": "territory",
+				"fieldtype": "Link",
+				"options": PREFIX + "Territory",
+				"match": match,
+			}
+			doc = frappe.get_doc(
+				{
+					"doctype": "Dashboard",
+					"dashboard_name": f"Territory {match} {frappe.generate_hash(length=6)}",
+					"filters_json": json.dumps([entry]),
+					"items": [{"item_type": "Chart", "chart": chart}],
+				}
+			).insert()
+			self.addCleanup(frappe.delete_doc, "Dashboard", doc.name, force=True)
+			for user, territories in (
+				("admin", {"India", "North India", "South India", "West India"}),
+				("kaveri", {"North India"}),
+			):
+				want = defaultdict(float)
+				for r in self.data.mine(self.data.si, "kaveri"):
+					if r["territory"] in territories:
+						want[r["territory"]] += r["base_net_total"]
+				frappe.set_user(USERS[user])
+				try:
+					out = api.get_chart_data(chart, filters={"territory": "India"}, dashboard=doc.name)
+					point = api.get_point_rows(
+						dump(parse(spec)),
+						"net",
+						{"group": {"territory": "North India"}},
+						filters=out["run"]["filters"],
+						dashboard=doc.name,
+						chart=chart,
+						record_filters=out["run"]["record_filters"],
+					)
+				finally:
+					frappe.set_user("Administrator")
+				got = {row[0]: row[1] for row in out["result"]["rows"]}
+				self.assertEqual(set(got), set(want), (match, user))
+				for name, value in want.items():
+					self.assertTrue(_same(got[name], value), (match, user, name))
+				self.assertEqual(out["result"].get("not_permitted") or [], [], (match, user))
+				north = [r for r in self.data.mine(self.data.si, "kaveri") if r["territory"] == "North India"]
+				self.assertEqual(point["total"], len(north), (match, user))
+				if user == "kaveri":
+					said = json.dumps([out, point], default=str)
+					self.assertEqual([n for n in unseen if n in said], [], match)
+			# a group with nothing of theirs under it is said, not answered as zero
+			frappe.set_user(USERS["kaveri"])
+			try:
+				out = api.get_chart_data(chart, filters={"territory": "West India"}, dashboard=doc.name)
+			finally:
+				frappe.set_user("Administrator")
+			said = [(e["field"], e["value"]) for e in out["result"]["not_permitted"]]
+			self.assertEqual(said, [("territory", "West India")], match)
 
 	def test_a_record_filter_on_a_record_the_reader_may_not_see_is_said(self):
 		invoices = self.saved_chart(

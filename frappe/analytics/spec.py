@@ -81,6 +81,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("filter.operator=<=", "filter.operator=>=", "filter.operator=in", "filter.operator=not in"),
 		*("filter.operator=like", "filter.operator=not like", "filter.operator=is"),
 		*("filter.operator=between", "filter.operator=timespan"),
+		# a record of a tree and the records under it, matched by the tree's bounds
+		"filter.operator=descendants of (inclusive)",
 		*("filter.is=set", "filter.is=not set"),
 		# the timespans `frappe.utils.data.get_timespan_date_range` reads
 		*("filter.timespan=today", "filter.timespan=yesterday", "filter.timespan=tomorrow"),
@@ -752,7 +754,7 @@ def parse_filter(value, where: str) -> Filter:
 		_choice(v, "filter.is", f"{where}[2]")
 	elif op == "timespan":
 		_choice(v, "filter.timespan", f"{where}[2]")
-	elif op in ("like", "not like"):
+	elif op in ("like", "not like", "descendants of (inclusive)"):
 		_text(v, f"{where}[2]")
 	else:
 		_scalar(v, f"{where}[2]")
