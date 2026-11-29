@@ -1,24 +1,26 @@
 <script setup>
-// The metric's panel: Source, Filters, Values, Date, then Description
-// and Format, folded for the one who edits, Description open for a reader. A formula metric has
-// Formula and its Parts in place of the first four. The Filters section is Explore's, given the
-// metric as a step; the rest are drawn here with the shell's parts.
-import { computed, provide, ref } from "vue";
+// The metric's panel: Source, Filters, Value and Date for an aggregate; Formula and its Parts for
+// a formula; then Description and Format. Sections never fold (grammar S1); each holds items
+// (I1) that open the step picker on their current choice (A1), beside the panel (choice 2). The
+// Filters section is Explore's, given the metric as a step. One who may only read the metric
+// meets items that are text, not controls, and one line that says who may change it (I4).
+import { computed, provide, reactive, ref } from "vue";
 import { call, Select, Switch, Textarea } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import ListMenu from "../builder_shell/list_menu.vue";
-import PanelRow from "../builder_shell/panel_row.vue";
-import PanelSection from "../builder_shell/panel_section.vue";
-import SideMenu from "../builder_shell/side_menu.vue";
-import ValuePicker from "../builder_shell/value_picker.vue";
-import { split_level } from "../builder_shell/use_field_picker.js";
+import Item from "../builder_shell/item.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
+import Section from "../builder_shell/section.vue";
+import { field_icon } from "../builder_shell/use_field_picker.js";
+import { doctype_groups } from "../doctype_groups.js";
 import FiltersSection from "../explore/filters_section.vue";
 import { go, metric_href } from "../explore_link.js";
 
 const props = defineProps({
 	m: { type: Object, required: true }, // use_metric()
+	// who may change it, for a reader: "You can read this metric; System Manager can change it"
+	readonly_note: { type: String, default: "" },
 });
 
 const host = useHost();
@@ -48,67 +50,141 @@ provide("explore", {
 	take: (field) => field.fieldname,
 });
 
-// -- Source: the DocTypes, most used first
-const source_at = ref(null);
-const sources = ref(null);
-async function open_source(el) {
+// -- one picker at a time, opened from an item beside the panel
+
+const open = ref(null); // {what, anchor, opener, root, current}
+function open_from(what, el, root, current) {
 	if (!edit.value) return;
-	source_at.value = el;
-	sources.value ||= await call("frappe.analytics.api.get_sources").catch(() => ({
-		doctypes: [],
-	}));
-}
-const source_groups = computed(() => {
-	const s = sources.value;
-	if (!s) return [];
-	const used = [...s.doctypes].sort((a, b) => (b.visits || 0) - (a.visits || 0));
-	return [
-		{
-			label: __("DocTypes"),
-			items: used.map((d) => ({
-				key: d.name,
-				label: d.label || d.name,
-				hint: d.label && d.label !== d.name ? d.name : "",
-				search: `${d.name} ${d.module || ""}`,
-				icon: "lucide-file-text",
-			})),
-		},
-	];
-});
-function pick_source(item) {
-	source_at.value = null;
-	m.set_source(item.key);
+	open.value = {
+		what,
+		anchor: el.closest("section")?.querySelector("[data-section-head]") || el,
+		opener: el,
+		root,
+		current,
+	};
 }
 
-// -- Values: one, picked with the value picker
-const value_at = ref(null);
-const levels = computed(() => split_level(m.fields.value));
-function pick_value(n) {
-	value_at.value = null;
-	doc.aggregate = n.aggregate || "Count";
-	doc.field = doc.aggregate === "Count" ? null : n.field;
-	const f = m.fields.value.find((x) => x.fieldname === n.field);
-	if (f?.fieldtype === "Currency" && !["Count", "Count Distinct"].includes(doc.aggregate))
-		doc.format = "Currency";
+// -- Source: the DocTypes, the ones the person uses first
+
+let sources = null;
+function source_root() {
+	const level = reactive({
+		title: __("Source"),
+		placeholder: __("Count or add up the rows of…"),
+		noun: __("DocType"),
+		loading: !sources,
+		groups: sources ? doctype_groups(sources, { __ }) : [],
+	});
+	if (!sources)
+		call("frappe.analytics.api.get_sources")
+			.then((s) => {
+				sources = s?.doctypes || [];
+				level.groups = doctype_groups(sources, { __ });
+				level.loading = false;
+			})
+			.catch(() => {
+				level.loading = false;
+				level.error = __("The DocTypes could not load.");
+			});
+	return level;
+}
+
+// -- Value: Count, or an aggregate of a field ("Sum of…" then the field)
+
+const NUMERIC = new Set(["Int", "Float", "Currency", "Percent"]);
+const AGGREGATES = [
+	["Sum", "Sum of…", "Sum of {0}"],
+	["Average", "Average of…", "Average of {0}"],
+	["Min", "Lowest…", "Lowest {0}"],
+	["Max", "Highest…", "Highest {0}"],
+	["Count Distinct", "Count of different…", "Count of different {0}"],
+];
+function fields_level(aggregate, title) {
+	const numeric = aggregate !== "Count Distinct";
+	const fields = m.fields.value.filter(
+		(f) => !f.is_date && (!numeric || NUMERIC.has(f.fieldtype))
+	);
+	return {
+		title,
+		placeholder: __("Search the fields of {0}", [__(doc.document_type)]),
+		noun: __("field"),
+		empty: numeric ? __("{0} has no number to add up", [__(doc.document_type)]) : "",
+		groups: [
+			{
+				label: "",
+				items: fields.map((f) => ({
+					key: f.fieldname,
+					label: __(f.label),
+					icon: field_icon(f),
+					hint: f.fieldtype === "Currency" ? __("amount") : "",
+				})),
+			},
+		],
+	};
+}
+function value_root() {
+	return {
+		title: __("Value"),
+		placeholder: __("Count, or add up a field…"),
+		noun: __("value"),
+		groups: [
+			{
+				label: "",
+				items: [
+					{ key: "Count", label: __("Count of rows"), icon: "lucide-hash" },
+					...AGGREGATES.map(([key, label, named]) => ({
+						key,
+						label: __(label),
+						icon: "lucide-sigma",
+						next: () => fields_level(key, __(label)),
+						name: (f) => __(named, [f.label]),
+					})),
+				],
+			},
+		],
+	};
 }
 
 // -- Date: the field the number is read over time by
-const date_at = ref(null);
-const date_groups = computed(() => [
-	{
-		items: m.date_fields.value.map((f) => ({
-			key: f.fieldname,
-			label: f.label,
-			icon: "lucide-calendar",
-		})),
-	},
-]);
-function pick_date(item) {
-	date_at.value = null;
-	doc.date_field = item.key;
+
+function date_root() {
+	return {
+		title: __("Date"),
+		placeholder: __("Read it over time by…"),
+		noun: __("date"),
+		groups: [
+			{
+				label: "",
+				items: [
+					{ key: "", label: __("No date"), icon: "lucide-calendar-off" },
+					...m.date_fields.value.map((f) => ({
+						key: f.fieldname,
+						label: __(f.label),
+						icon: "lucide-calendar",
+					})),
+				],
+			},
+		],
+	};
 }
 
+function pick({ item, path }) {
+	const what = open.value?.what;
+	if (what === "source") m.set_source(item.key);
+	else if (what === "date") doc.date_field = item.key || null;
+	else if (what === "value") {
+		const aggregate = path[0].key;
+		doc.aggregate = aggregate;
+		doc.field = aggregate === "Count" ? null : path[1]?.key || null;
+		const f = m.fields.value.find((x) => x.fieldname === doc.field);
+		if (f?.fieldtype === "Currency" && aggregate !== "Count Distinct") doc.format = "Currency";
+	}
+}
+
+const value_field = computed(() => m.fields.value.find((f) => f.fieldname === doc.field) || null);
+
 // -- Format
+
 const FORMATS = ["Number", "Currency", "Percent"].map((v) => ({ label: __(v), value: v }));
 const PRECISIONS = [
 	{ label: __("Default"), value: "" },
@@ -123,145 +199,212 @@ const bind = (field) => ({
 	modelValue: doc[field] ?? "",
 	"onUpdate:modelValue": (v) => (doc[field] = v || null),
 });
+const format_text = computed(() =>
+	[
+		__(doc.format || "Number"),
+		doc.precision ? __("{0} decimals", [doc.precision]) : "",
+		doc.good_direction ? __("{0} is better", [__(doc.good_direction)]) : "",
+		doc.certified ? __("Certified") : "",
+	]
+		.filter(Boolean)
+		.join(" · ")
+);
 </script>
 
 <template>
-	<template v-if="m.is_formula.value">
-		<PanelSection :title="__('Formula')" :foldable="false" data_section="formula">
+	<div class="flex flex-col" data-metric-panel>
+		<p
+			v-if="!edit && readonly_note"
+			class="border-b border-outline-gray-1 py-3 text-p-sm text-ink-gray-5"
+			data-readonly-note
+		>
+			<span
+				class="lucide-lock mr-1 inline-block size-3.5 align-[-2px]"
+				aria-hidden="true"
+			/>{{ readonly_note }}
+		</p>
+
+		<template v-if="m.is_formula.value">
+			<Section :title="__('Formula')" :can_add="false" :count="1" data-section="formula">
+				<Textarea
+					v-if="edit"
+					:model-value="doc.formula || ''"
+					:rows="2"
+					class="font-mono"
+					:aria-label="__('Formula')"
+					data-metric="formula"
+					@update:model-value="(v) => (doc.formula = v)"
+				/>
+				<p v-else class="break-words font-mono text-base text-ink-gray-8">
+					{{ doc.formula }}
+				</p>
+				<p
+					v-if="edit && m.invalid.value"
+					class="text-sm text-ink-red-7"
+					data-metric="formula-error"
+				>
+					{{ m.invalid.value }}
+				</p>
+				<p v-else-if="edit" class="text-sm text-ink-gray-5">
+					{{ __("Name a metric in braces, such as {Net Sales} / {Sales Invoices}") }}
+				</p>
+			</Section>
+			<Section
+				:title="__('Parts')"
+				:can_add="false"
+				:count="m.parts.value.length"
+				:empty="__('No metric named yet')"
+				data-section="parts"
+			>
+				<Item
+					v-for="p in m.parts.value"
+					:key="p"
+					icon="lucide-sigma"
+					:label="p"
+					:value="m.missing_parts.value.includes(p) ? '' : __('open')"
+					:broken="m.missing_parts.value.includes(p) ? __('No such metric') : ''"
+					:removable="false"
+					:focus_key="`part:${p}`"
+					:data-row="`part:${p}`"
+					@open="!m.missing_parts.value.includes(p) && go(host, metric_href(p))"
+				/>
+			</Section>
+		</template>
+
+		<template v-else>
+			<Section
+				:title="__('Source')"
+				:can_add="false"
+				:count="1"
+				:readonly="!edit"
+				data-section="source"
+			>
+				<Item
+					icon="lucide-table"
+					:label="doc.document_type ? __(doc.document_type) : ''"
+					:placeholder="__('Pick a DocType')"
+					:active="open?.what === 'source'"
+					:removable="false"
+					:readonly="!edit"
+					focus_key="source"
+					data-row="source"
+					@open="(el) => open_from('source', el, source_root(), [doc.document_type])"
+				/>
+			</Section>
+			<FiltersSection v-if="doc.document_type" :readonly="!edit" :placement="'beside'" />
+			<Section
+				:title="__('Value')"
+				:can_add="false"
+				:count="doc.document_type ? 1 : 0"
+				:empty="__('Pick a source first')"
+				:readonly="!edit"
+				data-section="values"
+			>
+				<Item
+					:icon="doc.aggregate === 'Count' ? 'lucide-hash' : 'lucide-sigma'"
+					:label="m.fields_ready.value ? m.value_label.value : ''"
+					:placeholder="m.fields_ready.value ? '' : __('Loading…')"
+					:value="value_field?.fieldtype === 'Currency' ? __('amount') : ''"
+					:active="open?.what === 'value'"
+					:removable="false"
+					:readonly="!edit"
+					focus_key="value"
+					data-row="value"
+					@open="
+						(el) =>
+							open_from('value', el, value_root(), [
+								doc.aggregate || 'Count',
+								doc.field,
+							])
+					"
+				/>
+			</Section>
+			<Section
+				:title="__('Date')"
+				:can_add="false"
+				:count="doc.document_type ? 1 : 0"
+				:empty="__('Pick a source first')"
+				:readonly="!edit"
+				data-section="date"
+			>
+				<Item
+					icon="lucide-calendar"
+					:label="
+						doc.date_field && m.fields_ready.value ? m.label_of(doc.date_field) : ''
+					"
+					:placeholder="
+						m.fields_ready.value ? __('No date: no chart over time') : __('Loading…')
+					"
+					:value="doc.date_field && m.fields_ready.value ? __('by month') : ''"
+					:active="open?.what === 'date'"
+					:removable="false"
+					:readonly="!edit"
+					focus_key="date"
+					data-row="date_field"
+					@open="(el) => open_from('date', el, date_root(), [doc.date_field || ''])"
+				/>
+			</Section>
+		</template>
+
+		<Section
+			v-if="edit || doc.description"
+			:title="__('Description')"
+			:can_add="false"
+			:count="1"
+			data-section="description"
+		>
 			<Textarea
 				v-if="edit"
-				:model-value="doc.formula || ''"
-				:rows="2"
-				class="font-mono"
-				data-metric="formula"
-				@update:model-value="(v) => (doc.formula = v)"
+				:model-value="doc.description || ''"
+				:rows="3"
+				:placeholder="__('What it counts, for whoever reads it')"
+				:aria-label="__('Description')"
+				data-metric="description"
+				@update:model-value="(v) => (doc.description = v || null)"
 			/>
-			<p v-else class="break-words font-mono text-base text-ink-gray-8">{{ doc.formula }}</p>
-			<p
-				v-if="edit && m.invalid.value"
-				class="text-sm text-ink-red-5"
-				data-metric="formula-error"
+			<p v-else class="whitespace-pre-line text-base text-ink-gray-7">
+				{{ doc.description }}
+			</p>
+		</Section>
+		<Section :title="__('Format')" :can_add="false" :count="1" data-section="format">
+			<div
+				v-if="edit"
+				class="grid grid-cols-[6rem_1fr] items-center gap-x-2 gap-y-2 text-sm text-ink-gray-5"
 			>
-				{{ m.invalid.value }}
-			</p>
-			<p v-else-if="edit" class="text-sm text-ink-gray-5">
-				{{ __("Name a metric in braces: {Net Sales} / {Sales Invoices}") }}
-			</p>
-		</PanelSection>
-		<PanelSection :title="__('Parts')" data_section="parts">
-			<PanelRow
-				v-for="p in m.parts.value"
-				:key="p"
-				:icon="
-					m.missing_parts.value.includes(p)
-						? 'lucide-circle-alert'
-						: 'lucide-circle-check'
-				"
-				:name="p"
-				:value="m.missing_parts.value.includes(p) ? __('No such metric') : '›'"
-				:data_row="`part:${p}`"
-				@open="!m.missing_parts.value.includes(p) && go(host, metric_href(p))"
-			/>
-		</PanelSection>
-	</template>
-	<template v-else>
-		<PanelSection :title="__('Source')" :foldable="false" data_section="source">
-			<PanelRow
-				icon="lucide-file-text"
-				:name="doc.document_type || ''"
-				:placeholder="__('Pick a DocType')"
-				:active="Boolean(source_at)"
-				data_row="source"
-				@open="open_source"
-			/>
-		</PanelSection>
-		<FiltersSection v-if="doc.document_type" :readonly="!edit" />
-		<PanelSection :title="__('Values')" data_section="values">
-			<PanelRow
-				v-if="doc.document_type"
-				icon="lucide-sigma"
-				:name="m.value_label.value"
-				:active="Boolean(value_at)"
-				data_row="value"
-				@open="(el) => edit && (value_at = el)"
-			/>
-		</PanelSection>
-		<PanelSection :title="__('Date')" data_section="date">
-			<PanelRow
-				v-if="doc.document_type"
-				icon="lucide-calendar"
-				:name="doc.date_field ? m.label_of(doc.date_field) : ''"
-				:placeholder="__('No date: the number has no chart over time')"
-				:active="Boolean(date_at)"
-				data_row="date_field"
-				@open="(el) => edit && (date_at = el)"
-			/>
-		</PanelSection>
-	</template>
-
-	<PanelSection
-		v-if="edit || doc.description"
-		:title="__('Description')"
-		:folded="edit"
-		data_section="description"
-	>
-		<Textarea
-			v-if="edit"
-			:model-value="doc.description || ''"
-			:rows="3"
-			data-metric="description"
-			@update:model-value="(v) => (doc.description = v || null)"
-		/>
-		<p v-else class="whitespace-pre-line text-base text-ink-gray-7">{{ doc.description }}</p>
-	</PanelSection>
-	<PanelSection v-if="edit" :title="__('Format')" folded data_section="format">
-		<div
-			class="grid grid-cols-[6rem_1fr] items-center gap-x-2 gap-y-2 text-sm text-ink-gray-5"
-		>
-			<span>{{ __("Format") }}</span>
-			<Select :options="FORMATS" v-bind="bind('format')" data-metric="format" />
-			<span>{{ __("Precision") }}</span>
-			<Select :options="PRECISIONS" v-bind="bind('precision')" data-metric="precision" />
-			<span>{{ __("Better When") }}</span>
-			<Select
-				:options="DIRECTIONS"
-				v-bind="bind('good_direction')"
-				data-metric="good_direction"
-			/>
-			<span class="text-base text-ink-gray-8">{{ __("Certified") }}</span>
-			<div class="flex justify-end">
-				<Switch
-					:model-value="Boolean(doc.certified)"
-					data-metric="certified"
-					@update:model-value="(v) => (doc.certified = v ? 1 : 0)"
+				<span>{{ __("Format") }}</span>
+				<Select :options="FORMATS" v-bind="bind('format')" data-metric="format" />
+				<span>{{ __("Decimals") }}</span>
+				<Select :options="PRECISIONS" v-bind="bind('precision')" data-metric="precision" />
+				<span>{{ __("Better when") }}</span>
+				<Select
+					:options="DIRECTIONS"
+					v-bind="bind('good_direction')"
+					data-metric="good_direction"
 				/>
+				<span class="text-base text-ink-gray-8">{{ __("Certified") }}</span>
+				<div class="flex justify-end">
+					<Switch
+						:model-value="Boolean(doc.certified)"
+						:aria-label="__('Certified')"
+						data-metric="certified"
+						@update:model-value="(v) => (doc.certified = v ? 1 : 0)"
+					/>
+				</div>
 			</div>
-		</div>
-	</PanelSection>
+			<p v-else class="text-base text-ink-gray-7">{{ format_text }}</p>
+		</Section>
 
-	<SideMenu v-if="source_at" :anchor="source_at" @close="source_at = null">
-		<ListMenu
-			:groups="source_groups"
-			:loading="!sources"
-			:placeholder="__('Search')"
-			@pick="pick_source"
+		<PickerPopover
+			v-if="open"
+			:key="open.what"
+			:anchor="open.anchor"
+			:opener="open.opener"
+			:root="open.root"
+			:current="open.current"
+			placement="beside"
+			width="anchor"
+			@pick="pick"
+			@close="open = null"
 		/>
-	</SideMenu>
-	<ValuePicker
-		v-if="value_at"
-		:anchor="value_at"
-		:own="levels.own"
-		:self="doc.document_type"
-		:expression="false"
-		@pick="pick_value"
-		@close="value_at = null"
-	/>
-	<SideMenu v-if="date_at" :anchor="date_at" @close="date_at = null">
-		<ListMenu
-			:groups="date_groups"
-			:placeholder="__('Search')"
-			:empty="__('This DocType has no date')"
-			@pick="pick_date"
-		/>
-	</SideMenu>
+	</div>
 </template>

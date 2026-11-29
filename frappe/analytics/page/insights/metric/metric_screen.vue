@@ -1,13 +1,13 @@
 <script setup>
-// The metric's page: the builder page in metric mode. The number at any time
-// over its chart by month, over the rows it counts; the panel on the right (metric_panel.vue).
+// The metric's page: the number at any time over its chart by month, over the rows it counts; the
+// panel on the right (metric_panel.vue), as Explore draws it (explore_screen.vue).
 // One who may write the Metric changes it in place and saves; a change to a metric in use warns
 // first with what uses it and the number before and after. A reader sees the same page with
 // nothing to change.
 //
 // Mounted by the Insights page for /desk/insights/metrics/<name> and /desk/insights/metrics/new.
 import { computed, ref, watch } from "vue";
-import { Alert, Badge, call } from "frappe-ui";
+import { Alert, Badge, call, Dialog } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
@@ -15,9 +15,11 @@ import { error_text } from "../errors.js";
 import AnalyticsChart from "../chart/chart.vue";
 import { write_chart } from "../charts.js";
 import DiscardDialog from "../discard_dialog.vue";
-import EmptyState from "../empty_state.vue";
-import BuilderPage from "../builder_shell/builder_page.vue";
-import ResultTable from "../builder_shell/result_table.vue";
+import NumberCard from "../builder_shell/number_card.vue";
+import { number_figures } from "../builder_shell/number_figures.js";
+import PanelTabs from "../builder_shell/panel_tabs.vue";
+import ResultState from "../builder_shell/result_state.vue";
+import ResultView from "../explore/result_view.vue";
 import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
 import NewDashboardDialog from "../new_dashboard_dialog.vue";
 import AddToDashboard from "../explore/add_to_dashboard.vue";
@@ -26,6 +28,7 @@ import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
+import RenameDialog from "./rename_dialog.vue";
 import { is_used } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
 
@@ -41,7 +44,11 @@ const panel_open = ref(true);
 
 // -- what is drawn
 
-const number = computed(() => m.number.value);
+const number = computed(() =>
+	m.number.value
+		? number_figures(m.number.value.columns, m.number.value.rows, { locale: host.locale, __ })
+		: null
+);
 const show_chart = computed(
 	() => m.has_chart.value && Boolean(m.by_month.value?.rows?.length) && !m.error.value
 );
@@ -64,6 +71,66 @@ const table = computed(() => {
 		  }
 		: null;
 });
+const table_state = computed(() => {
+	if (m.error.value) return "failed";
+	if (!table.value) return "loading";
+	return table.value.rows.length ? "rows" : "empty";
+});
+
+// -- who may change it (I4): a reader is told who can
+const changers = ref(null);
+watch(
+	() => [m.name.value, m.ready.value, m.can_write.value],
+	async ([name, ready, writer]) => {
+		changers.value = null;
+		if (!name || !ready || writer || m.is_new.value) return;
+		changers.value = await call("frappe.analytics.access.who_can_change", {
+			doctype: "Metric",
+			name,
+		}).catch(() => null);
+	},
+	{ immediate: true }
+);
+const readonly_note = computed(() => {
+	if (m.can_write.value) return "";
+	const who = [...(changers.value?.roles || [])];
+	if (changers.value?.owner) who.unshift(changers.value.owner);
+	return who.length
+		? __("You can read this metric; {0} can change it", [who.join(__(" or "))])
+		: __("You can read this metric");
+});
+
+// -- Rename and Delete, a writer's, from the page's menu
+const renaming = ref(false);
+const deleting = ref(false);
+const delete_error = ref("");
+const busy = ref(false);
+function rename() {
+	if (m.dirty.value) {
+		host.notify?.(__("Save or discard your changes before you rename the metric"), "orange");
+		return;
+	}
+	renaming.value = true;
+}
+function renamed(name) {
+	host.notify?.(__("Renamed to {0}", [name]), "green");
+	go(host, metric_href(name), { replace: true });
+}
+async function remove() {
+	busy.value = true;
+	delete_error.value = "";
+	try {
+		await call("frappe.client.delete", { doctype: "Metric", name: m.name.value });
+		deleting.value = false;
+		saved_as.value = m.name.value; // nothing is left to ask about on the way out
+		host.notify?.(__("Deleted {0}", [m.title.value]), "green");
+		go(host, "/desk/insights", { replace: true });
+	} catch (e) {
+		delete_error.value = error_text(e, __) || __("Could not delete the metric");
+	} finally {
+		busy.value = false;
+	}
+}
 
 // -- the head's menus: About and Add to Dashboard open under their buttons
 
@@ -191,7 +258,7 @@ function report() {
 		});
 	// Explore opens on one DocType's rows: a formula has none of its own
 	const explorable = saved && !m.is_formula.value;
-	if (explorable && !writer)
+	if (explorable)
 		actions.push({
 			label: __("Explore"),
 			icon: "compass",
@@ -220,8 +287,16 @@ function report() {
 			onClick: save,
 		});
 	if (saved) {
-		if (writer && explorable)
-			actions.push({ label: __("Explore"), onClick: () => go(host, explore_link.value) });
+		if (writer) {
+			actions.push({ label: __("Rename"), onClick: rename });
+			actions.push({
+				label: __("Delete"),
+				onClick: () => {
+					delete_error.value = "";
+					deleting.value = true;
+				},
+			});
+		}
 		actions.push({ label: __("Copy Link"), onClick: copy_link });
 		actions.push({
 			label: __("Open as form"),
@@ -271,19 +346,35 @@ ask_before_leaving(host, unsaved, async () => {
 
 <template>
 	<div class="h-full" data-metric="root">
-		<EmptyState
+		<ResultState
 			v-if="m.load_error.value"
-			icon="lucide-circle-alert"
-			:title="__('This metric could not open')"
-			:description="m.load_error.value"
+			kind="failed"
+			:message="__('This metric could not open')"
+			:detail="m.load_error.value"
+			:actions="[]"
 		/>
-		<BuilderPage
-			v-else-if="m.ready.value"
-			:panel_open="panel_open"
-			:show_chart="show_chart"
-			:tabs="['Data']"
+		<ResultState v-else-if="!m.ready.value" kind="loading" />
+		<!-- the panel first, so Tab reaches it before the rows; drawn on the right, under on a phone -->
+		<div
+			v-else
+			class="flex h-full min-h-0 w-full flex-col-reverse overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
+			data-builder-page
 		>
-			<template #notes>
+			<PanelTabs
+				v-if="panel_open"
+				:tabs="['Data']"
+				class="max-md:w-full max-md:border-l-0 max-md:border-t"
+			>
+				<template #Data>
+					<MetricPanel :m="m" :readonly_note="readonly_note" />
+				</template>
+			</PanelTabs>
+
+			<main
+				class="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3 md:min-h-0"
+				:aria-label="__('Result')"
+				data-builder-main
+			>
 				<Alert
 					v-if="m.restored.value"
 					theme="blue"
@@ -292,74 +383,72 @@ ask_before_leaving(host, unsaved, async () => {
 					dismissible
 					@dismiss="m.restored.value = false"
 				/>
-				<div
-					class="relative min-h-[84px] shrink-0 rounded-5 border border-outline-gray-2 px-4 py-3"
+				<NumberCard
+					class="shrink-0 sm:max-w-sm"
+					:title="
+						m.is_new.value ? m.value_label.value || __('New metric') : m.title.value
+					"
+					:subtitle="__('Any time')"
+					:figures="number?.figures || []"
+					:loading="
+						!number && !m.error.value && (m.is_formula.value || !!m.doc.document_type)
+					"
+					:locale="host.locale"
+					:formats="host.number_formats"
 					data-metric="number"
 				>
-					<Badge
-						v-if="m.doc.certified && !m.is_new.value"
-						class="absolute right-3 top-3"
-						theme="blue"
-						:label="__('Certified')"
-						data-metric="certified-badge"
-					/>
-					<AnalyticsChart
-						chart_type="Number"
-						:columns="number?.columns || []"
-						:rows="number?.rows || []"
-						:title="m.is_new.value ? '' : m.title.value"
-						:subtitle="__('Any time')"
-						:loading="!number && m.loading.value"
-						:error="m.error.value"
-						:card="false"
-					/>
-				</div>
-			</template>
-			<template #chart>
-				<div class="h-full" data-metric="chart">
+					<template v-if="m.doc.certified && !m.is_new.value" #title-suffix>
+						<Badge
+							theme="blue"
+							:label="__('Certified')"
+							data-metric="certified-badge"
+						/>
+					</template>
+				</NumberCard>
+				<div
+					v-if="show_chart"
+					class="h-[260px] shrink-0 overflow-hidden rounded-5 border border-outline-gray-2 p-3 md:h-auto md:min-h-[180px] md:basis-[50%]"
+					data-metric="chart"
+				>
 					<AnalyticsChart
 						chart_type="Bar"
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
+						:title="__('By month')"
 						:card="false"
 					/>
 				</div>
-			</template>
 
-			<EmptyState
-				v-if="m.error.value"
-				icon="lucide-circle-alert"
-				:title="__('Could not show this')"
-				:description="m.error.value"
-			/>
-			<EmptyState
-				v-else-if="!m.is_formula.value && !m.doc.document_type"
-				icon="lucide-file-text"
-				:title="__('Pick a Source')"
-				:description="__('The DocType whose rows the metric counts or adds up')"
-			/>
-			<ResultTable
-				v-else
-				:columns="table?.columns || []"
-				:rows="table?.rows || []"
-				:total="table ? table.total : null"
-				:total_capped="!!table?.total_capped"
-				:sort="m.is_formula.value ? null : m.sort.value"
-				:loading="m.loading.value"
-				:records="Boolean(table?.records)"
-				:doctype="m.doc.document_type || null"
-				:page_size="m.page_size.value"
-				data-metric="table"
-				@sort="(v) => (m.sort.value = v)"
-				@more="m.refresh({ more: true })"
-				@page-size="(n) => (m.page_size.value = n)"
-			/>
-
-			<template #data_tab>
-				<MetricPanel :m="m" />
-			</template>
-		</BuilderPage>
+				<ResultState
+					v-if="!m.is_formula.value && !m.doc.document_type"
+					kind="first"
+					:message="__('Pick a Source')"
+					:detail="__('The DocType whose rows the metric counts or adds up')"
+					data-metric="first"
+				/>
+				<ResultView
+					v-else
+					class="min-h-[320px] md:min-h-0"
+					:columns="table?.columns || []"
+					:rows="table?.rows || []"
+					:state="table_state"
+					:message="m.error.value ? __('Could not show this') : ''"
+					:detail="m.error.value || ''"
+					:actions="m.error.value ? [{ key: 'retry', label: __('Retry') }] : null"
+					:total="table ? table.total : null"
+					:total_capped="!!table?.total_capped"
+					:sort="m.is_formula.value ? null : m.sort.value"
+					:sortable="!m.is_formula.value"
+					:doctype="table?.records ? m.doc.document_type || null : null"
+					:more_loading="m.loading.value && Boolean(table?.rows.length)"
+					data-metric="table"
+					@sort="(v) => (m.sort.value = v)"
+					@more="m.refresh({ more: true })"
+					@action="(k) => k === 'retry' && m.refresh()"
+				/>
+			</main>
+		</div>
 
 		<MetricAbout
 			v-if="about_at && m.info.value"
@@ -397,6 +486,28 @@ ask_before_leaving(host, unsaved, async () => {
 			@update:open="(v) => !v && discard_question.answer(false)"
 			@discard="discard_question.answer(true)"
 		/>
+		<RenameDialog v-model:open="renaming" :name="m.name.value || ''" @renamed="renamed" />
+		<Dialog
+			v-model:open="deleting"
+			size="sm"
+			:title="__('Delete {0}?', [m.title.value])"
+			:actions="[
+				{ label: __('Cancel'), onClick: ({ close }) => close() },
+				{
+					label: __('Delete'),
+					variant: 'solid',
+					theme: 'red',
+					loading: busy,
+					onClick: remove,
+				},
+			]"
+			data-metric="delete"
+		>
+			<p class="text-p-base text-ink-gray-7">
+				{{ __("A metric that a chart or a formula uses cannot be deleted.") }}
+			</p>
+			<p v-if="delete_error" class="mt-2 text-p-sm text-ink-red-4">{{ delete_error }}</p>
+		</Dialog>
 		<ChangeWarning
 			v-model:open="warning"
 			:title="m.title.value"

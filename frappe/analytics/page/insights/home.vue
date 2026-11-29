@@ -10,8 +10,9 @@ import { List, ListCell, ListRow } from "frappe-ui/list";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import EmptyState from "./empty_state.vue";
+import ResultState from "./builder_shell/result_state.vue";
 import { relative_time } from "./dates.js";
+import { error_text } from "./errors.js";
 import { chart_href, dashboard_href, explore_href, go, metric_href } from "./explore_link.js";
 import MetricTile from "./metric_tile.vue";
 import NewDashboardDialog from "./new_dashboard_dialog.vue";
@@ -47,7 +48,7 @@ async function load(search = "") {
 		}
 		load_error.value = null;
 	} catch (e) {
-		load_error.value = e.message;
+		load_error.value = error_text(e, __) || __("The server did not answer. Try again.");
 	} finally {
 		searching.value = false;
 	}
@@ -167,6 +168,12 @@ const open_chart = (chart) => go(host, chart_href(chart.name));
 
 const creating = ref(false);
 
+function retry() {
+	load_error.value = null;
+	home.value = null;
+	load();
+}
+
 const when = (value) => relative_time(value, host.locale, host.timezone);
 const number = (n) => (host.format ? host.format(n, { fieldtype: "Float", precision: 0 }) : n);
 // a capped count is "at least": Desk's list view reads 1001 as "1,000+"
@@ -179,7 +186,7 @@ const rows = (count, capped) =>
 
 // the charts the user can compute, and of how many when some are not theirs to see
 function chart_count({ charts, usable }) {
-	if (usable < charts) return __("{0} of {1} charts", [usable, charts]);
+	if (usable < charts) return __("{0} charts, {1} you can read", [charts, usable]);
 	return charts === 1 ? __("1 chart") : __("{0} charts", [charts]);
 }
 
@@ -274,11 +281,13 @@ const CARD =
 				</p>
 			</div>
 
-			<EmptyState
+			<ResultState
 				v-if="load_error"
-				icon="lucide-circle-alert"
-				:title="__('Insights could not load')"
-				:description="load_error"
+				kind="failed"
+				:message="__('Insights could not load')"
+				:detail="load_error"
+				data-home="failed"
+				@action="(k) => k === 'retry' && retry()"
 			/>
 
 			<template v-else-if="home">
@@ -398,16 +407,16 @@ const CARD =
 							</span>
 						</a>
 					</div>
-					<EmptyState
-						v-else
-						icon="lucide-layout-dashboard"
-						:title="__('No dashboards yet')"
-						:description="
-							__(
-								'Open a DocType above, make a chart, and choose Add to Dashboard. Or start an empty one with New Dashboard.'
-							)
-						"
-					/>
+					<!-- S3: an empty section says what that means, in one grey line -->
+					<p v-else class="text-p-base text-ink-gray-5" data-home="no-dashboards">
+						{{
+							home.can_create_dashboard
+								? __(
+										"No dashboards yet. Make a chart in Explore and add it to a dashboard, or start one with New Dashboard."
+								  )
+								: __("No dashboards you can read yet.")
+						}}
+					</p>
 				</section>
 
 				<section v-if="home.charts.length" class="flex flex-col gap-3">

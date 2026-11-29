@@ -1,13 +1,15 @@
 <script setup>
-// One certified metric on the home page ("Numbers your team tracks"): this month's value, the change
-// against last month and the last twelve months as a line. It asks the query engine itself, as the
-// session user, and tells the page when the user may not compute it, so the page leaves it out.
-// The number is drawn as every Number chart is (chart.vue), one reading per currency.
-import { onMounted, ref, shallowRef } from "vue";
+// One certified metric on the home page ("Numbers your team tracks"): this month's value and its
+// change against last month, on the number card a dashboard draws (number_card.vue), one figure
+// per currency. It asks the query engine itself, as the session user, and tells the page when the
+// user may not compute it, so the page leaves it out.
+import { computed, onMounted, ref, shallowRef } from "vue";
 import { call } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import AnalyticsChart from "./chart/chart.vue";
+import NumberCard from "./builder_shell/number_card.vue";
+import { number_figures } from "./builder_shell/number_figures.js";
 import { metric_href } from "./explore_link.js";
 
 const props = defineProps({
@@ -15,8 +17,18 @@ const props = defineProps({
 });
 const emit = defineEmits(["denied", "open"]);
 
+const host = useHost();
 const loading = ref(true);
 const result = shallowRef(null);
+const number = computed(() =>
+	result.value
+		? number_figures(result.value.columns, result.value.rows, {
+				partial: result.value.partial,
+				locale: host.locale,
+				__,
+		  })
+		: null
+);
 
 onMounted(load);
 
@@ -55,20 +67,22 @@ function on_click(event) {
 		data-metric-tile
 		@click="on_click"
 	>
-		<AnalyticsChart
-			chart_type="Number"
-			:columns="result?.columns || []"
-			:rows="result?.rows || []"
-			:partial="result?.partial || null"
+		<NumberCard
 			:title="__(metric.metric_name || metric.name)"
+			:subtitle="number?.period || ''"
+			:figures="number?.figures || []"
+			:delta="number?.delta || null"
 			:loading="loading"
+			:locale="host.locale"
+			:formats="host.number_formats"
 		>
-			<template v-if="metric.certified" #title_suffix>
+			<template v-if="metric.certified" #title-suffix>
 				<span
 					class="lucide-badge-check size-3.5 text-ink-gray-4"
+					role="img"
 					:aria-label="__('Certified')"
 				/>
 			</template>
-		</AnalyticsChart>
+		</NumberCard>
 	</a>
 </template>

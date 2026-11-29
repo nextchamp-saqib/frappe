@@ -156,10 +156,13 @@ export function use_metric(props) {
 	// -- the source's fields: the DocType's own (a Metric's fields and filters are its own)
 
 	const fields = shallowRef([]);
+	// false while a source's fields load: the panel waits to name them, never shows a fieldname
+	const fields_ready = ref(true);
 	async function load_fields() {
 		fields.value = [];
 		if (is_formula.value || !doc.document_type) return;
 		const source = doc.document_type;
+		fields_ready.value = false;
 		try {
 			const [out] = await Promise.all([
 				call("frappe.analytics.api.describe_source", { source: { doctype: source } }),
@@ -171,6 +174,8 @@ export function use_metric(props) {
 			);
 		} catch {
 			fields.value = [];
+		} finally {
+			if (source === doc.document_type) fields_ready.value = true;
 		}
 	}
 	function label_of(fieldname) {
@@ -406,6 +411,7 @@ export function use_metric(props) {
 		title,
 		dirty,
 		fields,
+		fields_ready,
 		date_fields,
 		label_of,
 		value_label,

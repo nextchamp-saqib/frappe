@@ -7,6 +7,7 @@ import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import PickerPopover from "../builder_shell/picker_popover.vue";
+import { doctype_groups } from "../doctype_groups.js";
 
 const props = defineProps({
 	// the element whose top right corner the menu hangs from
@@ -25,23 +26,6 @@ const ICONS = {
 	Donut: "lucide-chart-pie",
 	Table: "lucide-table",
 };
-// the framework's own DocTypes are not what a person puts on a dashboard first
-const SYSTEM = new Set([
-	"Core",
-	"Desk",
-	"Analytics",
-	"Custom",
-	"Website",
-	"Integrations",
-	"Automation",
-	"Email",
-	"Printing",
-	"Social",
-	"Contacts",
-	"Geo",
-	"Workflow",
-]);
-
 const anchor = {
 	getBoundingClientRect() {
 		const r = props.corner?.getBoundingClientRect?.() || new DOMRect(WIDTH, 0, 0, 0);
@@ -68,16 +52,6 @@ Promise.all([
 	call("frappe.analytics.api.get_sources").catch(() => ({ doctypes: [] })),
 ]).then(([charts, metrics, sources]) => {
 	const here = new Set(props.on_dashboard);
-	const doctypes = sources?.doctypes || [];
-	const often = doctypes.filter((d) => d.visits && !SYSTEM.has(d.module)).slice(0, 8);
-	const often_names = new Set(often.map((d) => d.name));
-	const doctype_row = (d) => ({
-		key: `doctype:${d.name}`,
-		label: d.label || d.name,
-		search: `${d.name} ${d.module || ""}`,
-		icon: "lucide-table",
-		hint: __("DocType"),
-	});
 	level.groups = [
 		{
 			label: __("Saved charts"),
@@ -99,14 +73,11 @@ Promise.all([
 				hint: m.doctype ? __(m.doctype) : __("Formula"),
 			})),
 		},
-		{ label: __("Often used DocTypes"), items: often.map(doctype_row) },
-		{
-			label: __("Every DocType"),
-			items: doctypes
-				.filter((d) => !often_names.has(d.name))
-				.sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name))
-				.map(doctype_row),
-		},
+		...doctype_groups(sources?.doctypes || [], {
+			__,
+			key: (d) => `doctype:${d.name}`,
+			hint: __("DocType"),
+		}),
 	].filter((g) => g.items.length);
 	level.loading = false;
 });
