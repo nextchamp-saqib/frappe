@@ -110,7 +110,7 @@ function day_span(from, to, locale) {
 // dashboard's `time_interval` is what it opens on; the address's `interval` overrides it for one
 // visit, as `timespan` does the period.
 
-export const INTERVALS = ["day", "week", "month", "quarter", "year"];
+export const INTERVALS = ["hour", "day", "week", "month", "quarter", "year"];
 
 /** The interval a stored or picked value reads as, in lower case; null for each card's own. */
 export function interval_key(value) {

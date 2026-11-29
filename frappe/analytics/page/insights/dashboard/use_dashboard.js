@@ -14,7 +14,7 @@ import {
 	opening_period,
 	stored_interval,
 } from "./periods.js";
-import { filters_for, is_record } from "./record_filters.js";
+import { is_record } from "./record_filters.js";
 
 export { spec_as_run } from "./card_filters.js";
 
@@ -125,14 +125,13 @@ export function use_dashboard(name) {
 		return Object.fromEntries(Object.entries(values.value).filter(([k]) => known.has(k)));
 	});
 	/** The filter values a card takes: a filter whose `applies_to` leaves the chart out is not
-	 * sent. The server applies the saved dashboard's rule too; this is the draft's. In Edit a filter
-	 * on a record is not sent by its fieldname: `edit_filters_for` sends it by the draft's map. */
+	 * sent. The server applies the saved dashboard's rule too, and in Edit the draft's, with its
+	 * map of the field a filter on a record reaches each DocType by. */
 	function values_for(chart) {
 		const out = {};
 		for (const f of filters.value) {
 			const v = active_values.value[f.fieldname];
 			if (!v) continue;
-			if (editing.value && is_record(f)) continue;
 			// a card not saved yet has no chart to name: a filter reaches it until Save
 			if (chart && Array.isArray(f.applies_to) && !f.applies_to.includes(chart)) continue;
 			out[f.fieldname] = v;
@@ -151,29 +150,6 @@ export function use_dashboard(name) {
 					!f.applies_to.includes(chart)
 			)
 			.map((f) => f.fieldname);
-	}
-
-	/** In Edit, the filters on a record as a card's DocTypes take them by the draft's map
-	 * (`fields_of(filter, doctype)` gives the field, as the server will store it): `filters` to send,
-	 * and `unmapped`, the DocTypes no field reaches yet, which the card says. Outside Edit the
-	 * server reads the saved map. */
-	function edit_filters_for(chart, doctypes, fields_of) {
-		const out = { filters: [], unmapped: [] };
-		if (!editing.value) return out;
-		for (const f of filters.value) {
-			const v = active_values.value[f.fieldname];
-			if (!v || !is_record(f)) continue;
-			if (chart && Array.isArray(f.applies_to) && !f.applies_to.includes(chart)) continue;
-			for (const dt of doctypes) {
-				const field = fields_of(f, dt);
-				// not known yet (its meta is loading): neither sent nor said
-				if (field === undefined) continue;
-				const got = filters_for(field, f.options, v);
-				if (got) out.filters.push(...got);
-				else out.unmapped.push({ fieldname: f.fieldname, doctype: dt });
-			}
-		}
-		return out;
 	}
 
 	// -- Edit
@@ -408,7 +384,6 @@ export function use_dashboard(name) {
 		filters,
 		active_values,
 		values_for,
-		edit_filters_for,
 		load,
 		write_url_state,
 		start_editing,

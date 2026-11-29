@@ -85,6 +85,8 @@ test("the address names the period only when it is not the saved one", () => {
 
 test("Show by opens on the address's interval, else the dashboard's", () => {
   assert.equal(opening_interval(null, "Month"), "month");
+  // every interval the Dashboard field stores, Hour too
+  assert.equal(opening_interval(null, "Hour"), "hour");
   assert.equal(opening_interval("week", "Month"), "week");
   // an empty interval in the address is each card's own over a saved one
   assert.equal(opening_interval("", "Month"), null);

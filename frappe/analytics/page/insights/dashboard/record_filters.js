@@ -10,7 +10,7 @@ const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 export const is_record = (f) => f?.match === "record";
 
 /** The DocTypes a filter on a record reaches in a chart, as `api.record_doctypes` reads them: its
- * metrics', a saved metric's (`metric_doctypes`, name -> DocType), or a list's own source. A metric
+ * metrics', a saved metric's (`metric_doctypes`, name -> its DocTypes), or a list's own source. A metric
  * on a step reads the step's rows, which it skips. */
 export function card_doctypes(spec, metric_doctypes = {}) {
 	if (!spec) return [];
@@ -18,7 +18,7 @@ export function card_doctypes(spec, metric_doctypes = {}) {
 	const out = new Set();
 	for (const m of spec.metrics || [])
 		for (const part of [m, ...(m.parts || [])]) {
-			if (part.metric && metric_doctypes[part.metric]) out.add(metric_doctypes[part.metric]);
+			if (part.metric) for (const dt of metric_doctypes[part.metric] || []) out.add(dt);
 			else if (part.doctype && !part.step) out.add(part.doctype);
 		}
 	return [...out];
@@ -71,19 +71,30 @@ export function resolve(doctype, meta, target, stored, __ = ID) {
 		const hit = all.find((c) => same(c.field, stored));
 		if (hit) return { field: hit.field, how: "stored", candidates: all };
 	}
-	if (doctype === target) return { field: "name", how: "own", candidates: all };
+	return { ...default_of(doctype, target, all), candidates: all };
+}
+
+/** What `resolve` takes with no pick: `{field, how}`, from a DocType's `candidates`. Where it
+ * takes a field, the editor offers no "None": a pick of none would not hold. */
+export function default_of(doctype, target, all) {
+	if (doctype === target) return { field: "name", how: "own" };
 	const links = all.filter((c) => !c.dynamic);
-	if (links.length === 1) return { field: links[0].field, how: "one", candidates: all };
+	if (links.length === 1) return { field: links[0].field, how: "one" };
 	const named = links.find((c) => c.field === scrub(target));
-	if (named) return { field: named.field, how: "named", candidates: all };
-	return { field: null, how: all.length ? "pick" : "none", candidates: all };
+	if (named) return { field: named.field, how: "named" };
+	return { field: null, how: all.length ? "pick" : "none" };
 }
 
 /** The `fields` map a filter on `target` stores for `doctypes`: the person's picks and the named
- * Link of a tie; the server adds what it resolves alone. */
+ * Link of a tie; the server adds what it resolves alone. A pick on a DocType whose meta is not read
+ * is kept as it is: the server checks it. */
 export function fields_to_store(doctypes, metas, target, stored = {}) {
 	const out = {};
 	for (const dt of [...new Set(doctypes)].sort()) {
+		if (!metas[dt]) {
+			if (stored?.[dt] != null) out[dt] = stored[dt];
+			continue;
+		}
 		const r = resolve(dt, metas[dt], target, stored?.[dt]);
 		if (r.field !== null && (r.how === "stored" || r.how === "named")) out[dt] = r.field;
 	}
@@ -94,15 +105,4 @@ export function fields_to_store(doctypes, metas, target, stored = {}) {
 export function field_said(r, __ = ID) {
 	if (!r.field) return "";
 	return r.candidates.find((c) => same(c.field, r.field))?.label || "";
-}
-
-/** The filters a record's value puts on a DocType's rows through a map entry, as the engine's
- * `RecordFilter.filters_for` does: what Edit's preview sends, before Save resolves the map. */
-export function filters_for(field, target, value) {
-	if (!field) return null;
-	if (typeof field === "string") return [[field, "=", value]];
-	return [
-		[field.field, "=", value],
-		[field.type_field, "=", target],
-	];
 }

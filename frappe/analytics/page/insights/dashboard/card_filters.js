@@ -130,8 +130,7 @@ const WHY_INTERVAL = {
  * says `short` ("not by week", "every customer") and the info mark by the title says `why`.
  * `skipped` is the result's `skipped_filters`; `values` the bar's values the card was sent
  * (`{fieldname: value}`); `filters` the dashboard's; `left_out` the fieldnames whose
- * `applies_to` leaves the card out; `unmapped` the record filters Edit's draft could not send,
- * `[{fieldname, doctype}]`; `interval` the bar's "Show by", said only on a card that draws a
+ * `applies_to` leaves the card out; `interval` the bar's "Show by", said only on a card that draws a
  * series (`series`): a number or a list never reads by week.
  */
 export function skip_notes(
@@ -140,7 +139,6 @@ export function skip_notes(
 		values = {},
 		filters = [],
 		left_out = [],
-		unmapped = [],
 		interval = null,
 		series = true,
 		title = "",
@@ -182,15 +180,6 @@ export function skip_notes(
 			);
 		else every(k, __("This card's data has no field {0}.", [label_of(k)]));
 	}
-	for (const u of unmapped)
-		if (u.fieldname in values)
-			every(
-				u.fieldname,
-				__("{0} has no field picked to match {1}: Save, or pick one in the filter.", [
-					__(u.doctype),
-					__(by_field[u.fieldname]?.options || label_of(u.fieldname)),
-				])
-			);
 	for (const k of left_out)
 		if (k in values)
 			every(k, __("The {0} filter does not apply to this card.", [label_of(k)]));

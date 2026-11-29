@@ -121,12 +121,20 @@ def query(
 	compare_to_date: bool | int = False,
 	interval: str | None = None,
 	totals: bool | int = False,
+	draft_filters: str | list | None = None,
 ) -> dict:
 	"""A spec's result, as the session user. `interval` replaces the spec's, where it has one.
-	`totals`: with a Table's total row, the spec run without its groups (`engine.totals`)."""
+	`totals`: with a Table's total row, the spec run without its groups (`engine.totals`).
+	`draft_filters`: a dashboard's filters as Edit holds them, for a card not saved yet."""
 	check_enabled()
 	parsed = parse(spec)
-	options = run_options(filters, time_range, compare_to_date, interval=interval)
+	record_filters = ()
+	if draft_filters is not None:
+		entries = draft_entries(draft_filters, doctypes=record_doctypes(parsed))
+		filters, record_filters = split_filters(entries, None, loads(filters))
+	options = run_options(
+		filters, time_range, compare_to_date, interval=interval, record_filters=record_filters
+	)
 	result = engine.run(parsed, options)
 	if frappe.utils.cint(totals):
 		# asked, always answered: an ungrouped result's one row is its own total
@@ -219,6 +227,7 @@ def get_chart_data(
 	start: int = 0,
 	page_length: int = 20,
 	way: str | None = None,
+	draft_filters: str | list | None = None,
 ) -> dict:
 	"""A saved Chart and its result. A dashboard's time range, when it has one, replaces the chart's
 	own, and `any` reads every date; its `interval` replaces the chart's, where the chart has one.
@@ -227,11 +236,14 @@ def get_chart_data(
 	last period with the same days of the one before. A List chart answers a page of its rows from
 	`start`. A user who cannot read a source gets the lock, which the dashboard shows in place of
 	the chart. A chart refused for adding amounts of several currencies answers, with `way`, that
-	way's result for this request only: as the user, with the chart's request, nothing saved."""
+	way's result for this request only: as the user, with the chart's request, nothing saved.
+	`draft_filters`, a dashboard's filters as Edit holds them, are read in place of the saved ones."""
 	check_enabled()
 	filters = loads(filters)
 	record_filters = ()
-	if dashboard:
+	if draft_filters is not None:
+		filters, record_filters = split_filters(draft_entries(draft_filters, [chart]), chart, filters)
+	elif dashboard:
 		filters, record_filters = filters_for_chart(dashboard, chart, filters)
 	doc = frappe.read_doc("Chart", chart)
 	options = run_options(
@@ -525,11 +537,24 @@ def filters_for_chart(
 	with the dashboard's map of the field each DocType links it by. `filters` is
 	`{fieldname: value}` or a filter list."""
 	doc = frappe.read_doc("Dashboard", dashboard)
-	entries = clean_filters(loads(doc.get("filters_json")) or [])
+	return split_filters(clean_filters(loads(doc.get("filters_json")) or []), chart, filters)
+
+
+def draft_entries(draft: str | list, charts=(), doctypes: set[str] | None = None) -> list[dict]:
+	"""Edit's draft of a dashboard's filters, its map resolved as Save resolves it, so the preview
+	filters each source by its own field, as the saved dashboard will."""
+	return resolve_record_filters(clean_filters(loads(draft) or []), list(charts), doctypes)
+
+
+def split_filters(
+	entries: list[dict], chart: str | None, filters: dict | list | None
+) -> tuple[dict | list | None, tuple[engine.RecordFilter, ...]]:
+	"""`filters_for_chart` on a dashboard's filters `entries`. A card not saved yet (no `chart`)
+	takes every filter until Save."""
 	left_out = {
 		f["fieldname"]
 		for f in entries
-		if isinstance(f.get("applies_to"), list) and chart not in f["applies_to"]
+		if chart and isinstance(f.get("applies_to"), list) and chart not in f["applies_to"]
 	}
 	records = {f["fieldname"]: f for f in entries if f.get("match") == "record"}
 	if not filters:
@@ -565,14 +590,14 @@ def filters_for_chart(
 	return plain, tuple(record_filters)
 
 
-def resolve_record_filters(filters: list, charts: list[str]) -> list:
+def resolve_record_filters(filters: list, charts: list[str], doctypes: set[str] | None = None) -> list:
 	"""The dashboard's filters with each filter on a record (`match: "record"`) given its `fields`:
 	for each DocType the charts read, the field that links its rows to the filter's record. A field
 	stored there is kept when it still links them; else the DocType itself is matched by `name`,
 	and one Link field to the record's DocType is taken. Two such fields, or a Dynamic Link, are a
 	person's pick, which the editor stores; until then that DocType has no entry, and its charts
-	skip the filter and say so."""
-	doctypes = set()
+	skip the filter and say so. `doctypes`, when given, are read in place of the charts'."""
+	doctypes = set(doctypes or ())
 	for name in charts:
 		row = frappe.db.get_value("Chart", name, ["spec", "chart_type"], as_dict=True)
 		if row and (spec := _parsed(row.spec, row.chart_type)):
@@ -1182,7 +1207,8 @@ def search_metrics(
 	text: str | None = None, doctype: str | None = None, names: str | list | None = None
 ) -> list[dict]:
 	"""The saved Metrics the user can compute, certified first. Each says the one DocType it reads
-	(`doctype`; none for a formula over several), its date field and, in words, what it counts.
+	(`doctype`; none for a formula over several), all it reads (`doctypes`), its date field and,
+	in words, what it counts.
 	`doctype` keeps those that read only it; `names` those of these names."""
 	check_enabled()
 	filters = []
@@ -1232,6 +1258,7 @@ def search_metrics(
 			if not doctypes or not all(engine.can_select(d) for d in doctypes):
 				continue
 			m["doctype"] = next(iter(doctypes)) if len(doctypes) == 1 else None
+			m["doctypes"] = sorted(doctypes)
 			if doctype and m["doctype"] != doctype:
 				continue
 			m["filters"] = loads(m.filters) or []

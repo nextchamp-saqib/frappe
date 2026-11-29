@@ -121,8 +121,8 @@ async function ensure_sources() {
 		const found = await call("frappe.analytics.api.search_metrics", {
 			names: [...named],
 		}).catch(() => []);
-		for (const m of found || []) metric_doctypes[m.name] = m.doctype || null;
-		for (const n of named) if (!(n in metric_doctypes)) metric_doctypes[n] = null;
+		for (const m of found || []) metric_doctypes[m.name] = m.doctypes || [];
+		for (const n of named) if (!(n in metric_doctypes)) metric_doctypes[n] = [];
 	}
 	const wanted = [...new Set(items.value.flatMap(item_doctypes))].filter((dt) => !(dt in metas));
 	await Promise.all(wanted.map(async (dt) => (metas[dt] = await load_meta(dt))));
@@ -132,11 +132,6 @@ watch(
 	(on) => on && ensure_sources(),
 	{ immediate: true }
 );
-// a DocType's field for a filter on a record: undefined while its meta loads
-function fields_of(f, dt) {
-	if (!(dt in metas)) return undefined;
-	return resolve(dt, metas[dt], f.options, f.fields?.[dt], __).field;
-}
 // Where it applies: each DocType the cards read, the cards that read it, and how it is reached
 function reach_of(f) {
 	const by = new Map();
@@ -154,20 +149,6 @@ function reach_of(f) {
 			cards,
 			r: resolve(doctype, metas[doctype], f.options, f.fields?.[doctype], __),
 		}));
-}
-function edit_records(item) {
-	if (!editing.value || item.item_type !== "Chart") return null;
-	const { filters: sent, unmapped } = d.edit_filters_for(
-		item.chart,
-		item_doctypes(item),
-		fields_of
-	);
-	const values = Object.fromEntries(
-		filters.value
-			.filter((f) => is_record(f) && d.active_values.value[f.fieldname])
-			.map((f) => [f.fieldname, d.active_values.value[f.fieldname]])
-	);
-	return { filters: sent, unmapped, values };
 }
 // the picks a filter on a record keeps, and a tie's Link named as the record, which the server
 // does not pick alone: stored on Save so the person's map is the one that runs
@@ -766,7 +747,6 @@ const SPAN = {
 							:values="d.values_for(item.chart)"
 							:left_out="d.left_out_for(item.chart)"
 							:filters="filters"
-							:edit_records="edit_records(item)"
 							:timespan="d.timespan.value"
 							:interval="d.interval.value"
 							:refresh_key="d.refresh_key.value"

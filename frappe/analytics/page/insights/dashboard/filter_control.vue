@@ -11,7 +11,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import BarButton from "./bar_button.vue";
 import { BETWEEN, between_key, period_label, range_of } from "./periods.js";
-import { field_said, is_record } from "./record_filters.js";
+import { default_of, field_said, is_record } from "./record_filters.js";
 
 const props = defineProps({
 	filter: { type: Object, required: true },
@@ -166,8 +166,8 @@ function where_row(x) {
 }
 function fields_level(x) {
 	const now = x.r.candidates.find((c) => JSON.stringify(c.field) === JSON.stringify(x.r.field));
-	// "none" only where the server would not pick a field alone
-	const own_rule = x.r.how === "own" || x.r.candidates.filter((c) => !c.dynamic).length === 1;
+	// "None" only where no field is taken without a pick
+	const own_rule = default_of(x.doctype, props.filter.options, x.r.candidates).field !== null;
 	return {
 		title: __(x.doctype),
 		placeholder: __("Search the fields of {0}", [__(x.doctype)]),

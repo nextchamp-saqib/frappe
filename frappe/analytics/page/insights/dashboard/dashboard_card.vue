@@ -35,8 +35,6 @@ const props = defineProps({
 	left_out: { type: Array, default: () => [] },
 	// the dashboard's filters (the draft's in Edit)
 	filters: { type: Array, default: () => [] },
-	// in Edit, its filters on a record by the draft's map: {filters, unmapped, values}
-	edit_records: { type: Object, default: null },
 	timespan: { type: String, default: null },
 	// the dashboard's "Show by" (its `time_interval`): a chart over time reads in it
 	interval: { type: String, default: null },
@@ -93,7 +91,7 @@ const request_key = computed(() =>
 		props.item.chart,
 		live_spec.value,
 		props.values,
-		props.edit_records?.filters,
+		props.editing ? props.filters : null,
 		props.timespan,
 		props.interval,
 		props.refresh_key,
@@ -162,8 +160,7 @@ function run_filters() {
 		.map(([k, v]) => {
 			const days = /\.\./.test(v) ? range_of(v) : null;
 			return days?.from ? [k, "between", [days.from, days.to]] : [k, "=", v];
-		})
-		.concat(props.edit_records?.filters || []);
+		});
 }
 
 function saved_args() {
@@ -174,8 +171,8 @@ function saved_args() {
 		time_range: range_of(props.timespan) || undefined,
 		interval: props.interval || undefined,
 		// the saved dashboard's own rule for which filter reaches which chart; in Edit the draft's
-		// rule is already in `values`
 		dashboard: props.editing ? undefined : props.dashboard,
+		draft_filters: props.editing ? props.filters : undefined,
 	};
 }
 
@@ -208,6 +205,8 @@ async function run_live() {
 		time_range: run.time_range || undefined,
 		interval: run.interval || undefined,
 		compare_to_date: chart_type.value === "Number" ? 1 : 0,
+		// a card is made in Edit: the draft's filters reach it as they will once it is saved
+		draft_filters: props.filters,
 	});
 	const spec = spec_as_run(live_spec.value, run, result.skipped_filters || []);
 	return { result, spec: as_covered(spec, result.covers) };
@@ -274,10 +273,9 @@ const notes = computed(() =>
 	skip_notes(
 		{
 			skipped: skipped_filters.value,
-			values: { ...props.values, ...record_values.value },
+			values: props.values,
 			filters: props.filters,
 			left_out: props.left_out,
-			unmapped: props.edit_records?.unmapped || [],
 			interval: props.interval,
 			series: !is_number.value && !is_list.value,
 			title: title.value,
@@ -285,8 +283,6 @@ const notes = computed(() =>
 		__
 	)
 );
-// in Edit the record filters' values are sent by the draft's map, not by their fieldname
-const record_values = computed(() => props.edit_records?.values || {});
 const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
 	return data.value?.chart?.options || props.item.chart_doc?.options || {};
@@ -315,7 +311,7 @@ const figure_period = computed(() => {
 // unfiltered (U6)
 const reached_text = computed(() => {
 	const missed = new Set(notes.value.map((n) => n.key));
-	const out = Object.entries({ ...props.values, ...record_values.value })
+	const out = Object.entries(props.values)
 		.filter(([k, v]) => v && !missed.has(k))
 		.map(([, v]) => (v.includes("..") ? period_label(v, { __, locale: host.locale }) : __(v)));
 	const own_interval = own_spec.value?.time?.interval || null;

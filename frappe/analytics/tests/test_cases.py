@@ -2938,6 +2938,35 @@ class TestCases(IntegrationTestCase):
 		# two Links to one DocType are a person's pick too
 		self.assertIsNone(api._linking_field("ToDo", "User"))
 
+	def test_edit_previews_a_record_filter_by_each_sources_own_field(self):
+		invoices = self.saved_chart(
+			"UR40 invoices", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"])
+		)
+		payments = self.saved_chart(
+			"UR40 payments", "Number", fixture_spec(self.entry("UR40", "payments")["spec"])
+		)
+		dynamic = {"field": "party", "type_field": "party_type"}
+		doc = self.record_dashboard([invoices, payments], {PREFIX + "Payment Entry": dynamic})
+		draft = json.loads(doc.filters_json)
+		# the draft as Edit holds it: the person's pick, not what Save resolves alone
+		draft[0]["fields"] = {PREFIX + "Payment Entry": dynamic}
+		frappe.set_user(USERS["kaveri"])
+		for chart in (invoices, payments):
+			saved = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+			preview = api.get_chart_data(chart, filters={"customer": JAIPUR}, draft_filters=draft)
+			self.assertEqual(preview["result"], saved["result"])
+			self.assertEqual(preview["result"]["skipped_filters"], [])
+		# a card not saved yet: its spec, by the same map
+		spec = frappe.db.get_value("Chart", payments, "spec")
+		saved = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
+		live = api.query(spec, filters={"customer": JAIPUR}, compare_to_date=1, draft_filters=draft)
+		self.assertEqual(live["rows"], saved["result"]["rows"])
+		# not picked yet: the card says it is not reached
+		draft[0]["fields"] = {}
+		out = api.get_chart_data(payments, filters={"customer": JAIPUR}, draft_filters=draft)["result"]
+		self.assertEqual([e.get("reason") for e in out["skipped_filters"]], ["record"])
+		frappe.set_user("Administrator")
+
 	def test_a_record_filter_on_a_record_the_reader_may_not_see_is_said(self):
 		invoices = self.saved_chart(
 			"UR40 invoices", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"])

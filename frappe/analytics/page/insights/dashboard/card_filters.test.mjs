@@ -226,27 +226,19 @@ test("a filter with no value, or one said already, is not said again", () => {
     values: { customer: "x" },
     filters: [CUSTOMER],
     left_out: ["customer"],
-    unmapped: [{ fieldname: "customer", doctype: "Z" }],
   });
   assert.equal(twice.length, 1);
 });
 
-test("Edit says a record filter it could not send, and one left out by Applies to", () => {
+test("a card says a filter left out by Applies to", () => {
   const notes = skip_notes({
     values: { customer: "x", territory: "y" },
     filters: [CUSTOMER, TERRITORY],
-    unmapped: [{ fieldname: "customer", doctype: "Payment Entry" }],
     left_out: ["territory"],
   });
   assert.deepEqual(
     notes.map((n) => [n.short, n.why]),
-    [
-      [
-        "every customer",
-        "Payment Entry has no field picked to match Customer: Save, or pick one in the filter.",
-      ],
-      ["every territory", "The Territory filter does not apply to this card."],
-    ]
+    [["every territory", "The Territory filter does not apply to this card."]]
   );
 });
 

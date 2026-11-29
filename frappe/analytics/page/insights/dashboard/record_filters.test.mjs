@@ -11,7 +11,6 @@ import {
   card_doctypes,
   field_said,
   fields_to_store,
-  filters_for,
   resolve,
 } from "./record_filters.js";
 
@@ -56,11 +55,18 @@ test("a card reads the DocTypes of its metrics, its saved metrics and its list",
     metrics: [
       { key: "a", doctype: "Sales Invoice" },
       { key: "b", metric: "Received" },
+      { key: "e", metric: "Collected share" },
       { key: "c", formula: "{a}", parts: [{ doctype: "Payment Entry" }] },
       { key: "d", step: "s", doctype: "Customer" },
     ],
   };
-  assert.deepEqual(card_doctypes(spec, { Received: "Payment Entry" }).sort(), [
+  // a formula metric reads each DocType of its parts
+  const metric_doctypes = {
+    Received: ["Payment Entry"],
+    "Collected share": ["Payment Entry", "Journal Entry"],
+  };
+  assert.deepEqual(card_doctypes(spec, metric_doctypes).sort(), [
+    "Journal Entry",
     "Payment Entry",
     "Sales Invoice",
   ]);
@@ -148,24 +154,11 @@ test("the map stores the picks and a tie's named Link, not what the server resol
       "Sales Invoice": "company",
     }
   );
-});
-
-test("Edit's preview filters a DocType as the engine does", () => {
-  assert.deepEqual(filters_for("customer", "Customer", "Agra Builders"), [
-    ["customer", "=", "Agra Builders"],
-  ]);
+  // a DocType whose meta is not read yet keeps its pick
   assert.deepEqual(
-    filters_for(
-      { field: "party", type_field: "party_type" },
-      "Customer",
-      "Agra Builders"
-    ),
-    [
-      ["party", "=", "Agra Builders"],
-      ["party_type", "=", "Customer"],
-    ]
+    fields_to_store(["Payment Entry"], {}, "Customer", stored),
+    stored
   );
-  assert.equal(filters_for(null, "Customer", "x"), null);
 });
 
 // the cases' dashboards (frappe/analytics/tests/cases) as the editor keeps and shows them
