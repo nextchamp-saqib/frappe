@@ -3,7 +3,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { cell_text, is_numeric, min_width, track } from "./result_format.js";
+import {
+  cell_text,
+  fit_numbers,
+  is_numeric,
+  min_width,
+  track,
+} from "./result_format.js";
 
 describe("a cell", () => {
   test("counts and amounts carry separators", () => {
@@ -72,6 +78,24 @@ describe("the columns", () => {
     assert.equal(track({ type: "count" }), "7rem");
     assert.equal(track({ type: "text" }), "minmax(8rem, 1fr)");
     assert.equal(track({ type: "text", width: "12rem" }), "12rem");
+  });
+
+  test("an amount is never cut: its column widens to its longest value", () => {
+    const columns = [
+      { key: "customer", type: "text" },
+      { key: "total", type: "currency" },
+      { key: "n", type: "count" },
+    ];
+    const rows = [
+      { customer: "Agra Builders", total: "₹ 1,23,45,67,890.00", n: "12" },
+      { customer: "Surat", total: "₹ 2,800.00", n: "3" },
+    ];
+    const fitted = fit_numbers(columns, rows, (r, c) => r[c.key]);
+    assert.equal(fitted[0], columns[0]);
+    assert.equal(track(fitted[1]), "13rem");
+    // a short one keeps its usual width
+    assert.equal(fitted[2], columns[2]);
+    assert.equal(min_width(fitted), "29.5rem");
   });
 
   test("a narrow window scrolls the table instead of crushing it", () => {

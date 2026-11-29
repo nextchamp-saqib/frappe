@@ -25,6 +25,18 @@ export function track(column) {
 	return "minmax(8rem, 1fr)";
 }
 
+// a number is never cut: a numeric column is as wide as its longest value, at least its usual
+// width. Tabular figures take about 0.55rem at the table's size; 2.5rem holds the cell's padding.
+export function fit_numbers(columns, rows, text) {
+	return columns.map((c) => {
+		if (c.width || !is_numeric(c)) return c;
+		const longest = Math.max(0, ...rows.map((r) => String(text(r, c) ?? "").length));
+		const need = Math.ceil(longest * 0.55 + 2.5);
+		const usual = Number(/^(\d+(?:\.\d+)?)rem$/.exec(track(c))[1]);
+		return need > usual ? { ...c, width: `${need}rem` } : c;
+	});
+}
+
 // the narrowest the table can be before it scrolls sideways instead of crushing its columns
 export function min_width(columns) {
 	const rem = columns.reduce((sum, c) => {
