@@ -439,6 +439,9 @@ const SPAN = {
 						</div>
 					</Popover>
 				</div>
+				<p v-if="d.note.value" class="-mt-2 text-p-sm text-ink-gray-5" data-dashboard-note>
+					{{ d.note.value }}
+				</p>
 
 				<!-- the product's own words, never stored as a card: gone once there is one -->
 				<EmptyState

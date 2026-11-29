@@ -3,6 +3,9 @@
 // Discard and Save. Moved from the old Desk-tree dashboard island, on frappe-ui's `call`.
 import { computed, ref, shallowRef } from "vue";
 import { call } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import { filters_after_removal } from "./card_filters.js";
 
 // "Any time" reads every date, past a chart's own timespan; no pick keeps each chart's own
 export const ANY_TIME = "any";
@@ -98,6 +101,8 @@ export function use_dashboard(name) {
 
 	const editing = ref(false);
 	const draft = ref(null);
+	// what an edit took with it, said under the filters until the next edit ends
+	const note = ref(null);
 	const saving = ref(false);
 
 	async function load() {
@@ -201,11 +206,13 @@ export function use_dashboard(name) {
 			filters: dash.value.filters.map((f) => ({ ...f })),
 		};
 		editing.value = true;
+		note.value = null;
 	}
 
 	function discard() {
 		editing.value = false;
 		draft.value = null;
+		note.value = null;
 	}
 
 	function add_item(item, at = null) {
@@ -218,13 +225,16 @@ export function use_dashboard(name) {
 	function remove_item(key) {
 		const item = draft.value.items.find((i) => i._key === key);
 		draft.value.items = draft.value.items.filter((i) => i._key !== key);
-		if (item?.chart && !draft.value.items.some((i) => i.chart === item.chart)) {
-			// a filter no longer names a chart that left
-			for (const f of draft.value.filters) {
-				if (Array.isArray(f.applies_to))
-					f.applies_to = f.applies_to.filter((c) => c !== item.chart);
-			}
-		}
+		const { filters: kept, gone } = filters_after_removal(
+			draft.value.filters,
+			draft.value.items,
+			item?.chart
+		);
+		draft.value.filters = kept;
+		if (gone.length === 1) note.value = __("Removed with it: the {0} filter.", [gone[0]]);
+		else if (gone.length)
+			note.value = __("Removed with it: the filters {0}.", [gone.join(", ")]);
+		else note.value = null;
 	}
 
 	function move_item(from_key, to_key) {
@@ -315,6 +325,7 @@ export function use_dashboard(name) {
 			await call("frappe.client.save", { doc });
 			editing.value = false;
 			draft.value = null;
+			note.value = null;
 			await load();
 			refresh_key.value++;
 		} finally {
@@ -346,6 +357,7 @@ export function use_dashboard(name) {
 		refresh_key,
 		editing,
 		draft,
+		note,
 		saving,
 		items,
 		filters,
