@@ -11,6 +11,7 @@ What a request adds to a spec and does not store in it (a dashboard's filters an
 Number card's comparison) comes as `RunOptions`.
 """
 
+import dataclasses
 import datetime
 import json
 import operator
@@ -155,7 +156,6 @@ class Query:
 		options: RunOptions | None = None,
 		label: str | None = None,
 		fill_empty_periods: bool = True,
-		currency_groups: tuple[str, ...] = (),
 	):
 		self.spec = spec
 		self.steps = spec.steps if steps is None else steps
@@ -199,14 +199,18 @@ class Query:
 		# Currency metrics whose currency field the user may not read: no currency is said
 		self.currency_unread = set()
 		# the paths this query groups by because an amount spans currencies: each row is in one
-		self.currency_groups = currency_groups
+		self.currency_groups = ()
 		# filter values the user's User Permissions exclude: reported, never answered as zero
 		self.not_permitted = []
 		# set on the sub-queries this query runs itself, so they do not run their own
 		self.is_sub_query = False
 		self._step_sources = {}
+		self._doctype_reads = {}  # an aggregate's id -> its DocTypeRead
+		self._step_plans = {}  # an aggregate's id -> (its step's source, the filters on it)
 
 		self.values = {}  # an aggregate's id -> {key: value}
+		# a minimum or maximum of a date: the column holds dates, not numbers, by the aggregate's id
+		self.date_values = {}
 		self.columns_meta = {}  # group key -> column
 		self.group_orders = {}  # a group in ranges: its label -> its place among the ranges
 		self.skipped_filters = []
@@ -283,6 +287,12 @@ class Query:
 			return out
 		return {self.currency_paths.get(metric.key)}
 
+	def currency_unknown(self, metric) -> bool:
+		"""Whether some of a metric's amounts are in a currency the user may not read."""
+		if isinstance(metric, FormulaMetric):
+			return any(self.currency_unknown(part) for part in self.parts_of(metric))
+		return metric.key in self.currency_unread
+
 	def is_mixed(self, metric) -> bool:
 		if FORMAT_FIELDTYPES[metric.format] != "Currency":
 			return False
@@ -290,6 +300,11 @@ class Query:
 		return bool(currencies and len(currencies) > 1)
 
 	def run(self) -> dict:
+		for metric in self.metrics.values():
+			if isinstance(metric, AggregateMetric):
+				self.resolve_currency(metric)
+		if paths := self.mixed_currency_paths():
+			self.group_by_currency(paths)
 		for metric in self.requested:
 			self.compute(metric)
 
@@ -304,9 +319,6 @@ class Query:
 			for metric in self.requested:
 				row.append(self.value_of(metric, key))
 			rows.append(row)
-
-		if not self.currency_groups and (paths := self.mixed_currency_paths()):
-			return self.split_by_currency(paths)
 
 		columns = self.result_columns()
 		if self.not_permitted:
@@ -374,9 +386,9 @@ class Query:
 			paths += [p for p in sorted(mine) if p not in paths]
 		return tuple(paths)
 
-	def split_by_currency(self, paths: tuple[str, ...]) -> dict:
-		"""The result again, grouped also by the currency of each amount: one number a currency,
-		never their sum."""
+	def group_by_currency(self, paths: tuple[str, ...]):
+		"""Group the query also by the currency of each amount, before any number is computed: one
+		number a currency, never their sum."""
 		for metric in self.metrics.values():
 			if isinstance(metric, FormulaMetric):
 				continue
@@ -394,16 +406,10 @@ class Query:
 						title=_("Several currencies"),
 					)
 		added = tuple(FieldGroup(p) for p in paths if p not in self.group_keys)
-		q = Query(
-			replace(self.spec, group_by=(*self.spec.group_by, *added)),
-			steps=self.steps,
-			options=self.options,
-			label=self.label,
-			fill_empty_periods=self.fill_empty_periods,
-			currency_groups=paths,
-		)
-		q.is_sub_query = self.is_sub_query
-		return q.run()
+		self.spec = replace(self.spec, group_by=(*self.spec.group_by, *added))
+		self.group_by = self.spec.group_by
+		self.group_keys = [g.key for g in self.group_by]
+		self.currency_groups = paths
 
 	def source_has(self, metric, path: str) -> bool:
 		if metric.step:
@@ -412,10 +418,10 @@ class Query:
 
 	def partial_periods(self, keys) -> dict | None:
 		"""Buckets of a time series that hold fewer days than their period: the last one when the
-		period runs on past today (or past the range's end), the first when the range starts inside
-		it. With `compare_to_date`, the last bucket's metrics over the same days of the period
-		before, for a like-for-like change."""
-		if not self.interval or self.interval == "week":
+		period runs on past today (in progress) or past the range's end, the first when the range
+		starts inside it. With `compare_to_date`, the last bucket's metrics over the same days of
+		the period before, for a like-for-like change."""
+		if not self.interval:
 			return None
 		periods = sorted({k[0] for k in keys if k and k[0]})
 		if not periods:
@@ -597,10 +603,11 @@ class Query:
 			return
 		seen = sorted(getdate(k[0]) for k in keys if k and k[0])
 		start, end = self.date_bounds()
-		if isinstance(self.range, CalendarRange) or (end is None and start is not None):
-			# a period that runs on past today (this year) stops at today's period; dates the
-			# reader picked are kept
-			end = min(end, max(getdate(), seen[-1] if seen else getdate())) if end else getdate()
+		if end is not None or start is not None:
+			# a range that runs on past today stops at today's period, or at the last period with
+			# rows (a due date can be ahead): a period that has not come is not a period of nothing
+			last = max(getdate(), seen[-1]) if seen else getdate()
+			end = min(end, last) if end else last
 		start = start or (seen[0] if seen else None)
 		end = end or (seen[-1] if seen else None)
 		if not start or not end:
@@ -720,7 +727,11 @@ class Query:
 		if self.interval and not metric.date_field:
 			frappe.throw(_("Metric {0} has no date field for a time interval").format(metric.label))
 
-	def run_doctype_metric(self, metric) -> dict:
+	def doctype_read(self, metric) -> "DocTypeRead":
+		"""How a metric reads its DocType: the source, and every filter it takes (its own first).
+		Made once per metric, so a skipped filter is said once."""
+		if metric.key in self._doctype_reads:
+			return self._doctype_reads[metric.key]
 		doctype = metric.doctype
 		if not frappe.db.exists("DocType", doctype, cache=True):
 			frappe.throw(_("Metric {0} reads {1}, which is not a DocType").format(metric.label, doctype))
@@ -728,10 +739,34 @@ class Query:
 		# a child table is read through its parent, as frappe.get_list reads it
 		parent_doctype = self.parent_of(metric)
 		links = Links(doctype, parent_doctype)
-		terms = doctype_terms(self.derived, links)
+		read = DocTypeRead(
+			doctype=doctype,
+			meta=meta,
+			parent_doctype=parent_doctype,
+			links=links,
+			terms=doctype_terms(self.derived, links),
+			derived=self.derived,
+		)
 
-		def has_field(fieldname):
-			return fieldname in self.derived or links.has(fieldname)
+		def link_of(fieldname):
+			df = meta.get_field(fieldname) if "." not in fieldname else None
+			return df.options if df and df.fieldtype == "Link" else None
+
+		for f in metric.filters:
+			if not read.has_field(f.field):
+				frappe.throw(
+					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(f.field), metric.label)
+				)
+		filters = list(metric.filters)
+		filters += self.spec_filters_for(metric, read.has_field, link_of, doctype)
+		self.time_filter(metric, filters, read.has_field)
+		read.own, read.filters = len(metric.filters), filters
+		self._doctype_reads[metric.key] = read
+		return read
+
+	def run_doctype_metric(self, metric) -> dict:
+		read = self.doctype_read(metric)
+		doctype, meta, links, terms = read.doctype, read.meta, read.links, read.terms
 
 		fields = []
 		group_by = []
@@ -748,7 +783,7 @@ class Query:
 				group_by.append("_period")
 		for i, g in enumerate(self.group_by):
 			name = g.key
-			if isinstance(g, FieldGroup) and not has_field(g.field):
+			if isinstance(g, FieldGroup) and not read.has_field(g.field):
 				frappe.throw(_("{0} has no field {1} to group {2} by").format(doctype, g.field, metric.label))
 			if is_term(name, self.derived):
 				term = terms(name)
@@ -766,46 +801,19 @@ class Query:
 			group_by.append(name)
 			self.columns_meta.setdefault(name, group_column(meta, name))
 
+		if metric.aggregate in ("min", "max") and metric.field:
+			fieldtype = (
+				derived_fieldtype(self.derived[metric.field])
+				if metric.field in self.derived
+				else links.column(metric.field)["fieldtype"]
+			)
+			self.keep_date_type(metric, fieldtype)
 		if metric.field and is_term(metric.field, self.derived):
 			fields.append(aggregate_term(metric.aggregate, terms(metric.field)).as_("_value"))
 		else:
 			fields.append({AGGREGATES[metric.aggregate]: metric.field or "*", "as": "_value"})
 
-		def link_of(fieldname):
-			df = meta.get_field(fieldname) if "." not in fieldname else None
-			return df.options if df and df.fieldtype == "Link" else None
-
-		own_filters = list(metric.filters)
-		for f in own_filters:
-			if not has_field(f.field):
-				frappe.throw(
-					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(f.field), metric.label)
-				)
-		filters = list(own_filters)
-		filters += self.spec_filters_for(metric, has_field, link_of, doctype)
-		self.time_filter(metric, filters, has_field)
-		plain, conditions = split_derived(filters, self.derived, terms)
-		if parent_doctype:
-			plain.append(["parenttype", "=", parent_doctype])
-
-		def build(select, plain, conditions, group_by=None, extra_groups=(), distinct=False):
-			q = select_terms(
-				doctype,
-				select,
-				filters=plain,
-				group_by=", ".join(group_by or []) or None,
-				distinct=distinct,
-				ignore_permissions=False,
-				parent_doctype=parent_doctype,
-			)
-			q = links.apply(q)
-			for condition in conditions:
-				q = q.where(condition)
-			if extra_groups:
-				q = q.groupby(*extra_groups)
-			return q
-
-		q = build(fields, plain, conditions, group_by, extra_groups)
+		q = read.query(fields, group_by=group_by, extra_groups=extra_groups)
 		if (direction := self.sql_order(metric)) is not None:
 			# the database applies the spec's sort and limit: the groups beyond it are never read
 			q = q.orderby(Field("_value"), order=direction)
@@ -813,40 +821,64 @@ class Query:
 		else:
 			q = q.limit(MAX_ROWS + 1)
 		values = self.collect(q.run(as_dict=True))
-		if own_filters and (self.interval or self.group_by) and metric.aggregate in ZERO_WHEN_EMPTY:
-			# the number's own conditions act on the number, not on the rows: a group with rows but
-			# none that match counts 0, not a missing group. An average of no rows is
-			# no value, so a group without one stays out.
-			base = filters[len(own_filters) :]
-			base_plain, base_conditions = split_derived(base, self.derived, terms)
-			if parent_doctype:
-				base_plain.append(["parenttype", "=", parent_doctype])
-			keys = build(fields[:-1], base_plain, base_conditions, group_by, extra_groups)
-			keys = keys.limit(MAX_ROWS + 1).run(as_dict=True)
-			for key in self.collect(keys):
+		if self.keeps_empty_groups(metric):
+			keys = read.query(
+				fields[:-1], read.filters[read.own :], group_by=group_by, extra_groups=extra_groups
+			)
+			for key in self.collect(keys.limit(MAX_ROWS + 1).run(as_dict=True)):
 				values.setdefault(key, None)
-		if metric.format == "currency" and (path := currency_path(meta, metric.field)):
-			head = path.split(".", 1)[0]
-			try:
-				links.check(head)
-			except frappe.PermissionError:
-				# the user may not read the field that says the currency: none is said
-				frappe.clear_last_message()
-				self.currency_unread.add(metric.key)
-			else:
-				# a sum is in the currencies of the amounts it adds: a zero amount adds none
-				amounts = [[metric.field, "!=", 0]] if metric.aggregate == "sum" else []
-				keys = build([head], plain + amounts, conditions, distinct=True)
-				self.currency_paths[metric.key] = path
-				self.currencies[metric.key] = self.doctype_currencies(path, keys, links)
 
+		plain, conditions = read.split(read.filters)
 		self.drill[metric.key] = {"doctype": doctype, "filters": plain, "date_field": metric.date_field}
 		if conditions:
 			# the list view cannot show a condition on a derived or linked field: `rows` can
 			self.drill[metric.key]["derived_filters"] = [
-				list(f) for f in filters if is_term(f.field, self.derived)
+				list(f) for f in read.filters if is_term(f.field, self.derived)
 			]
 		return values
+
+	def resolve_currency(self, metric):
+		"""The currencies a Currency metric's rows are in, and where each row says its own, before any
+		number is computed. Amounts in a currency field the user may not read are added only when
+		they are all in one currency, and that currency is not said."""
+		if metric.format != "currency" or metric.key in self.currencies or metric.key in self.currency_unread:
+			return
+		if metric.step:
+			source, _on_result = self.step_plan(metric)
+			if metric.field not in source.result_columns:
+				return
+			inner = source.result_columns[metric.field]
+			self.currencies[metric.key] = set(
+				inner.get("currencies") or ([inner["currency"]] if inner.get("currency") else [])
+			)
+			if inner.get("currency_field"):
+				# the step's rows are each in one currency: the column that says which
+				by_name = {c["name"]: name for name, c in source.result_columns.items()}
+				self.currency_paths[metric.key] = by_name.get(inner["currency_field"])
+			return
+		read = self.doctype_read(metric)
+		path = currency_path(read.meta, metric.field)
+		if not path:
+			return
+		head = path.split(".", 1)[0]
+		# a sum is in the currencies of the amounts it adds: a zero amount adds none
+		amounts = [Filter(metric.field, "!=", 0)] if metric.aggregate == "sum" else []
+		# selected as a term, so a field the user may not read is counted here and never returned
+		keys = read.query([frappe.qb.DocType(read.doctype)[head]], [*read.filters, *amounts], distinct=True)
+		currencies = self.doctype_currencies(path, keys, read.links)
+		if not read.links.can_read(head):
+			if len(currencies) > 1:
+				frappe.throw(
+					_(
+						"{0} adds amounts in more than one currency, and you may not read the field that says which."
+					).format(frappe.bold(metric.label)),
+					title=_("Several currencies"),
+				)
+			# one currency, which the user may not read: the sum stands, and no currency is said
+			self.currency_unread.add(metric.key)
+			return
+		self.currency_paths[metric.key] = path
+		self.currencies[metric.key] = currencies
 
 	def step_source(self, name: str, pushed: list):
 		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
@@ -861,7 +893,10 @@ class Query:
 	def step_plan(self, metric, time_filters=None):
 		"""For a metric on an earlier step: the source to query and the filters to apply there. A
 		filter on a field that is not a column of the step's result but is a field of the step's
-		sources is pushed down into the step."""
+		sources is pushed down into the step. Made once per metric, so a skipped filter is said
+		once."""
+		if time_filters is None and metric.key in self._step_plans:
+			return self._step_plans[metric.key]
 		step = load_step(metric.step, self.steps)
 		columns = step.columns
 		pushable = inner_has_field(self.steps[metric.step], self.steps)
@@ -899,22 +934,35 @@ class Query:
 			entry = {"metric": metric.key, **skipped}
 			if entry not in self.skipped_filters:
 				self.skipped_filters.append(entry)
+		if time_filters is None:
+			self._step_plans[metric.key] = source, on_result
 		return source, on_result
 
 	def run_step_metric(self, metric) -> dict:
 		source, on_result = self.step_plan(metric)
 		query = StepQuery(self, source, self.derived, metric)
-		rows = query.aggregate(on_result)
-		if metric.format == "currency" and metric.field in source.result_columns:
-			inner = source.result_columns[metric.field]
-			self.currencies[metric.key] = set(
-				inner.get("currencies") or ([inner["currency"]] if inner.get("currency") else [])
-			)
-			if inner.get("currency_field"):
-				# the step's rows are each in one currency: the column that says which
-				by_name = {c["name"]: name for name, c in source.result_columns.items()}
-				self.currency_paths[metric.key] = by_name.get(inner["currency_field"])
-		return self.collect(rows)
+		if metric.aggregate in ("min", "max") and metric.field:
+			self.keep_date_type(metric, query.fieldtype_of(metric.field))
+		values = self.collect(query.aggregate(on_result))
+		if self.keeps_empty_groups(metric):
+			# the step's own filters come first in `on_result`
+			for key in self.collect(query.aggregate(on_result[len(metric.filters) :])):
+				values.setdefault(key, None)
+		return values
+
+	def keeps_empty_groups(self, metric) -> bool:
+		"""Whether a group with rows but none that match the number's own filters is kept, as 0: the
+		number's conditions act on the number, not on the rows. An average of no rows is no value,
+		so a group without one stays out."""
+		return (
+			bool(metric.filters)
+			and bool(self.interval or self.group_by)
+			and metric.aggregate in ZERO_WHEN_EMPTY
+		)
+
+	def keep_date_type(self, metric, fieldtype: str | None):
+		if fieldtype in ("Date", "Datetime"):
+			self.date_values[metric.key] = fieldtype
 
 	def doctype_currencies(self, path: str, keys, links) -> set[str]:
 		"""The currencies of the rows `keys` selects (the distinct values of the path's first field):
@@ -1060,7 +1108,10 @@ def load_metric(name: str):
 def metric_column(metric, query):
 	fmt = FORMAT_FIELDTYPES[metric.format]
 	aggregate = metric.aggregate if isinstance(metric, AggregateMetric) else None
-	if fmt in ("Currency", "Percent"):
+	if date_type := query.date_values.get(metric.key):
+		# the first or last date of the rows is a date, whatever the number's format says
+		fieldtype = date_type
+	elif fmt in ("Currency", "Percent"):
 		fieldtype = fmt
 	elif aggregate in ("count", "count_distinct"):
 		fieldtype = "Int"
@@ -1096,16 +1147,19 @@ def metric_column(metric, query):
 		if how in ("percent_change", "share_of_total"):
 			column.update(fieldtype="Percent", format="Percent", precision=1)
 			return column
-	if fieldtype == "Currency":
+	if fieldtype == "Currency" and query.currency_unknown(metric):
+		# amounts in a currency the user may not read print as plain numbers, never in another's
+		column.update(fieldtype="Float", format="Number")
+	elif fieldtype == "Currency":
 		currencies = query.currencies_of(metric)
 		if currencies and len(currencies) > 1:
-			# each row is in one currency (`split_by_currency`): the column that says which
+			# each row is in one currency (`group_by_currency`): the column that says which
 			(path,) = query.currency_paths_of(metric)
 			column["currency_field"] = path
 			column["currencies"] = sorted(currencies)
 		elif currencies:
 			column["currency"] = next(iter(currencies))
-		elif metric.key not in query.currency_unread and (currency := frappe.db.get_default("currency")):
+		elif currency := frappe.db.get_default("currency"):
 			column["currency"] = currency
 	return column
 
@@ -1340,6 +1394,53 @@ def split_derived(filters: list, derived: dict, terms) -> tuple[list, list]:
 		else:
 			plain.append([field, op, value])
 	return plain, conditions
+
+
+@dataclass(slots=True)
+class DocTypeRead:
+	"""How one metric reads a DocType as the session user: its source and the filters it takes,
+	its own first (`own` of them)."""
+
+	doctype: str
+	meta: object
+	parent_doctype: str | None
+	links: Links
+	terms: object
+	derived: dict
+	own: int = 0
+	filters: list = dataclasses.field(default_factory=list)
+
+	def has_field(self, fieldname: str) -> bool:
+		return fieldname in self.derived or self.links.has(fieldname)
+
+	def split(self, filters: list) -> tuple[list, list]:
+		"""Filters the framework's engine applies, and the conditions it cannot (on derived values
+		and linked fields)."""
+		plain, conditions = split_derived(filters, self.derived, self.terms)
+		if self.parent_doctype:
+			plain.append(["parenttype", "=", self.parent_doctype])
+		return plain, conditions
+
+	def query(
+		self, select: list, filters: list | None = None, *, group_by=(), extra_groups=(), distinct=False
+	):
+		"""A query of `select` over the rows `filters` keep (all of the metric's by default)."""
+		plain, conditions = self.split(self.filters if filters is None else filters)
+		q = select_terms(
+			self.doctype,
+			select,
+			filters=plain,
+			group_by=", ".join(group_by) or None,
+			distinct=distinct,
+			ignore_permissions=False,
+			parent_doctype=self.parent_doctype,
+		)
+		q = self.links.apply(q)
+		for condition in conditions:
+			q = q.where(condition)
+		if extra_groups:
+			q = q.groupby(*extra_groups)
+		return q
 
 
 class StepQuery:

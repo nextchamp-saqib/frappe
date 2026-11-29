@@ -8,8 +8,6 @@ the fieldnames and fieldtypes the specs use, so a spec changes only in the DocTy
 Rows are generated from a seed with dates relative to today. Each case's oracle buckets those rows
 by what the spec says, never through the engine, and every group and every number of the result is
 compared with it.
-
-Known faults of the engine stay as expected failures that name them, so each turns red when fixed.
 """
 
 import datetime
@@ -17,7 +15,6 @@ import itertools
 import json
 import os
 import random
-import unittest
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
@@ -54,35 +51,6 @@ KAVERI, HARBOR = "Kaveri Traders", "Harbor Supply"
 # the company whose records each user may read; None is every company
 COMPANY_OF = {"kaveri": KAVERI, "harbor": HARBOR, "admin": None}
 CURRENCY_OF = {KAVERI: "INR", HARBOR: "USD"}
-
-# a submitted step metric that is a `min` of a date: `steps.py` types the column as a number
-STEP_MIN_DATE = (
-	"Fault: a step whose metric is a min of a date fails with TypeError: float() argument must be "
-	"a string or a real number, not 'datetime.date' (steps.py `convert` types the column as a number)."
-)
-# a fixed range that ends after today: the engine fills the periods after today with 0
-FUTURE_PERIODS = (
-	"Fault: with a fixed range that ends after today, the periods after today are filled with 0, so a "
-	"change reads -100% and a running total runs flat into periods that have not happened."
-)
-# a metric's own filter on a step: a group with rows but none that match is left out, where a metric
-# on a DocType keeps it at 0 (`Query.run_doctype_metric`)
-STEP_OWN_FILTER = (
-	"Fault: a count with its own filter on an earlier step leaves out a group whose rows do not match, "
-	"where a count on a DocType keeps the group at 0: customers with no big month are missing, not 0."
-)
-EXPECTED_FAILURES = {
-	"UR34": STEP_MIN_DATE,
-	"RP-B1": STEP_MIN_DATE,
-	"RP-F3": STEP_MIN_DATE,
-	"UR30": STEP_OWN_FILTER,
-}
-# each fault as it shows today, asserted exactly: the test turns red when the fault is fixed, and
-# then the case's own test above takes over
-FAULT_CHECKS = {
-	STEP_MIN_DATE: "check_fails_on_a_steps_date",
-	STEP_OWN_FILTER: "check_leaves_out_empty_groups",
-}
 
 
 def load_cases() -> list[dict]:
@@ -1147,8 +1115,13 @@ def _(d, user):
 	]
 
 	def check(test, result):
-		# a week is never compared to the same days of the week before
-		test.assertNotIn("partial", result)
+		# this week, in progress, is marked as such
+		week = start_of(d.today, "week").isoformat()
+		last = max(str(r[0]) for r in result["rows"])
+		if last == week and d.today != end_of(d.today, "week"):
+			test.assertEqual(result["partial"]["last"]["period"], week)
+		else:
+			test.assertNotIn("partial", result)
 
 	metrics = [count, where(lambda r: r["status"] == "Paid", count), share_paid]
 	return main(series(rows, pd, "week", metrics), check=check)
@@ -1782,9 +1755,6 @@ class TestCases(IntegrationTestCase):
 		label = f"{case_id} {name} as {user}"
 		dims = sum(1 for c in result["columns"] if c["kind"] != "metric")
 		rows = result["rows"]
-		if _future(entry, self.data.today):
-			# the periods after today are the expected failure `..._no_period_after_today`
-			rows = [r for r in rows if not r[0] or getdate(r[0]) <= self.data.today]
 		got = {}
 		for row in rows:
 			key = tuple(_norm(v) for v in row[:dims])
@@ -1814,21 +1784,10 @@ class TestCases(IntegrationTestCase):
 		after = [r[0] for r in result["rows"] if r[0] and getdate(r[0]) > self.data.today]
 		self.assertEqual(after, [], f"{case_id} {name}: periods after today")
 
-	def check_fails_on_a_steps_date(self, case_id, name, user):
-		with self.assertRaisesRegex(TypeError, "float.*datetime.date"):
-			self.query(self.entry(case_id, name), user)
-
-	def check_leaves_out_empty_groups(self, case_id, name, user):
-		want = self.expected(case_id, name, user).rows
-		got = {(row[0],): row[1] for row in self.query(self.entry(case_id, name), user)["rows"]}
-		empty = {k for k, v in want.items() if v == [0]}
-		self.assertTrue(empty, f"{case_id}: the fixtures have no group of 0 to leave out")
-		self.assertEqual(set(got), set(want) - empty, f"{case_id}: exactly the groups of 0 are missing")
-		self.assertTrue(all(_same(got[k], want[k][0]) for k in got), f"{case_id}: the groups kept")
-
 	def test_a_range_past_today_fills_no_period_after_today(self):
-		"""A standing check of FUTURE_PERIODS, on a range made from today: it does not age with the
-		calendar as the cases' fixed 2026 ranges do."""
+		"""A range that ends after today is filled up to today's period, which is marked as in
+		progress, on a range made from today: it does not age with the calendar as the cases' fixed
+		2026 ranges do."""
 		today = self.data.today
 		start = start_of(today, "month")
 		end = start + relativedelta(months=2) - datetime.timedelta(days=1)
@@ -1848,10 +1807,12 @@ class TestCases(IntegrationTestCase):
 				"filters": [["docstatus", "=", 1]],
 			}
 		}
-		periods = {getdate(r[0]): r[1] for r in self.query(entry, "kaveri")["rows"]}
-		next_month = start + relativedelta(months=1)
-		# the fault as it is: next month, which has not come, is a row of 0; fixed, it is not there
-		self.assertEqual(periods.get(next_month), 0, f"{FUTURE_PERIODS} Fixed? Turn this into assertNotIn.")
+		result = self.query(entry, "kaveri")
+		periods = [getdate(r[0]) for r in result["rows"]]
+		self.assertEqual(periods, [start])
+		if today != end_of(today, "month"):
+			self.assertEqual(result["partial"]["last"]["period"], str(start))
+			self.assertEqual(result["partial"]["last"]["to"], str(today))
 
 	def check_rows(self, case_id, user):
 		expect = self.expected(case_id, "rows", user)
@@ -1938,19 +1899,6 @@ def _add_tests():
 					self.check_spec(case_id, name, user)
 
 				test.__doc__ = f"{case['id']} {entry['name']}: {case['title']}"
-				if fault := EXPECTED_FAILURES.get(case["id"]):
-					test.__doc__ += f"\n\n{fault}"
-					test = unittest.expectedFailure(test)
-
-					def as_it_is(
-						self, case_id=case["id"], name=entry["name"], user=user, how=FAULT_CHECKS[fault]
-					):
-						getattr(self, how)(case_id, name, user)
-
-					as_it_is.__doc__ = f"{case['id']} {entry['name']}: the fault as it is.\n\n{fault}"
-					setattr(
-						TestCases, _test_name(case["id"], entry["name"], *suffix, "fault_as_it_is"), as_it_is
-					)
 				setattr(TestCases, _test_name(case["id"], entry["name"], *suffix), test)
 				# a day early: the site's today can be ahead of the machine's; the test skips when not
 				if _future(entry, machine_today - datetime.timedelta(days=1)):
@@ -1958,13 +1906,11 @@ def _add_tests():
 					def future(self, case_id=case["id"], name=entry["name"], user=user):
 						self.check_no_period_after_today(case_id, name, user)
 
-					future.__doc__ = (
-						f"{case['id']} {entry['name']}: no period after today.\n\n{FUTURE_PERIODS}"
-					)
+					future.__doc__ = f"{case['id']} {entry['name']}: no period after today."
 					setattr(
 						TestCases,
 						_test_name(case["id"], entry["name"], *suffix, "no_period_after_today"),
-						unittest.expectedFailure(future),
+						future,
 					)
 			if case.get("rows"):
 

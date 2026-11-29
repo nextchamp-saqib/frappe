@@ -237,15 +237,48 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(column["currency"], self.currencies[0])
 		self.assertNotIn("mixed_currency", column)
 
-	def test_no_currency_is_said_from_a_field_the_user_may_not_read(self):
+	def test_amounts_in_currencies_the_user_may_not_read_are_never_added(self):
 		frappe.set_user(self.READER)
 		try:
-			column = run({"version": 1, "metrics": [self.metric("own_amount")]})["columns"][0]
+			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency") as refused:
+				run({"version": 1, "metrics": [self.metric("own_amount")]})
 		finally:
 			frappe.set_user("Administrator")
+			frappe.clear_last_message()
+		# the refusal names no currency the reader may not read
+		for currency in self.currencies:
+			self.assertNotIn(currency, str(refused.exception))
+
+	def test_amounts_in_one_currency_the_user_may_not_read_add_up_and_say_none(self):
+		frappe.set_user(self.READER)
+		try:
+			result = run(
+				{
+					"version": 1,
+					"metrics": [self.metric("own_amount")],
+					"filters": [["name", "=", self.amounts[0]]],
+				}
+			)
+		finally:
+			frappe.set_user("Administrator")
+		(column,) = result["columns"]
 		self.assertNotIn("currencies", column)
 		self.assertNotIn("currency", column)
-		self.assertNotIn("mixed_currency", column)
+		self.assertNotIn("currency_field", column)
+		# printed as a number, not in the site's currency
+		self.assertEqual((column["fieldtype"], column["format"]), ("Float", "Number"))
+		self.assertEqual(result["rows"], [[5]])
+
+	def test_flow_reads_the_currency_of_each_row(self):
+		from frappe.analytics.flow_tools import insights_query
+		from frappe.flow import ToolContext
+
+		context = ToolContext(session_id="aqc-test", agent="Test Agent", user="Administrator")
+		out = insights_query(spec={"version": 1, "metrics": [self.metric()]}, ctx=context)
+		currency, amount = out["columns"]
+		self.assertTrue(currency["currency_group"])
+		self.assertEqual(amount["currency_field"], "ledger.currency")
+		self.assertEqual(sorted(map(tuple, out["rows"])), [(c, 10) for c in self.currencies])
 
 	def test_rows_name_where_each_amount_says_its_currency(self):
 		from frappe.analytics.api import get_point_rows, get_rows

@@ -303,21 +303,25 @@ class TestQuery(IntegrationTestCase):
 			self.assertEqual(periods, sorted(periods))
 
 	def test_empty_periods_read_zero(self):
-		# every month of the range comes back, as Desk's own charts draw it
+		# every month of the range comes back, as Desk's own charts draw it, up to this month: a
+		# month that has not come is not a month of nothing
 		spec = {
 			"version": 1,
 			"metrics": [self.inline(), self.inline("Average", "avg")],
 			"time": {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-12-31"}},
 		}
+		today = getdate()
+		months = min(12, (today.year - 2026) * 12 + today.month)
 		rows = {r[0]: r[1:] for r in run(spec)["rows"]}
-		self.assertEqual(len(rows), 12)
+		self.assertEqual(len(rows), months)
+		self.assertEqual(max(rows), f"2026-{months:02}-01")
 		self.assertEqual(rows["2026-06-01"], [0, None])  # a sum is 0, an average has no value
 		self.assertEqual(rows["2026-01-01"][0], 100 + 50 + 300 + 70)
 		# with a split, each group gets the empty months too
 		spec["group_by"] = ["customer_group"]
 		spec["metrics"] = [self.inline()]
 		result = run(spec)
-		self.assertEqual(len(result["rows"]), 24)
+		self.assertEqual(len(result["rows"]), 2 * months)
 		# an average alone is not filled
 		result = run({**spec, "metrics": [self.inline("Average", "avg")], "group_by": []})
 		self.assertEqual(len(result["rows"]), 4)
