@@ -7,11 +7,11 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { source_root } from "../levels.js";
 import { ROW_COUNTS, SOURCES } from "../sample.js";
-import Frame from "../parts/frame.vue";
-import ItemRow from "../parts/item_row.vue";
-import PickerPopover from "../parts/picker_popover.vue";
-import Section from "../parts/section.vue";
-import StepPicker from "../parts/step_picker.vue";
+import Frame from "../kit/frame.vue";
+import ItemRow from "../kit/item_row.vue";
+import PickerPopover from "../kit/picker_popover.vue";
+import Section from "../kit/section.vue";
+import StepPicker from "../kit/step_picker.vue";
 
 defineProps({ idea: { type: String, required: true } });
 

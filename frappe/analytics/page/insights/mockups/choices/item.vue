@@ -1,7 +1,7 @@
 <script setup>
 // Choice 1: the item's shape. The same Data tab three times, in shapes line, stacked, sentence.
-import DataPanel from "../parts/data_panel.vue";
-import Frame from "../parts/frame.vue";
+import DataPanel from "../kit/data_panel.vue";
+import Frame from "../kit/frame.vue";
 
 defineProps({ idea: { type: String, required: true } });
 const SHAPE = { A: "line", B: "stacked", C: "sentence" };

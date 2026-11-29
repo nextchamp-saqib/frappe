@@ -7,10 +7,10 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { condition_level } from "../levels.js";
 import { SALES_INVOICE_FIELDS } from "../sample.js";
-import Frame from "../parts/frame.vue";
-import ItemRow from "../parts/item_row.vue";
-import PickerPopover from "../parts/picker_popover.vue";
-import Section from "../parts/section.vue";
+import Frame from "../kit/frame.vue";
+import ItemRow from "../kit/item_row.vue";
+import PickerPopover from "../kit/picker_popover.vue";
+import Section from "../kit/section.vue";
 
 defineProps({ idea: { type: String, required: true } });
 

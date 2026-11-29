@@ -7,10 +7,10 @@ import { BarChart, ChartCard } from "frappe-ui/charts";
 import { translate as __ } from "@framework/ui/utils";
 
 import { ORDER_STATUSES } from "../sample.js";
-import Frame from "../parts/frame.vue";
-import ItemRow from "../parts/item_row.vue";
-import OrderEditor from "../parts/order_editor.vue";
-import Section from "../parts/section.vue";
+import Frame from "../kit/frame.vue";
+import ItemRow from "../kit/item_row.vue";
+import OrderEditor from "../kit/order_editor.vue";
+import Section from "../kit/section.vue";
 
 const props = defineProps({ idea: { type: String, required: true } });
 

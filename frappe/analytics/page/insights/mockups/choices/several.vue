@@ -5,9 +5,9 @@ import { BarChart, ChartCard } from "frappe-ui/charts";
 import { translate as __ } from "@framework/ui/utils";
 
 import { THREE_SOURCES } from "../sample.js";
-import Frame from "../parts/frame.vue";
-import ItemRow from "../parts/item_row.vue";
-import Section from "../parts/section.vue";
+import Frame from "../kit/frame.vue";
+import ItemRow from "../kit/item_row.vue";
+import Section from "../kit/section.vue";
 
 defineProps({ idea: { type: String, required: true } });
 
