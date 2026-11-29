@@ -179,6 +179,9 @@ function on_number_click() {
 				v-bind="shared"
 				@row-click="on_select"
 			>
+				<template v-if="$slots.title_suffix" #title-suffix
+					><slot name="title_suffix"
+				/></template>
 				<template v-if="$slots.actions" #actions><slot name="actions" /></template>
 			</ResultTable>
 			<component
