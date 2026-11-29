@@ -6,6 +6,8 @@
 // focus, pressed, open, typed, keys) are made by the pair tool on the cell at rest.
 import { computed, onMounted, ref } from "vue";
 
+import ChartOptionEditor from "../builder_shell/chart_option_editor.vue";
+import ChartTypes from "../builder_shell/chart_types.vue";
 import FormulaEditor from "../builder_shell/formula_editor.vue";
 import Item from "../builder_shell/item.vue";
 import JoinedRows from "../builder_shell/joined_rows.vue";
@@ -46,6 +48,7 @@ const SECTIONS = [
 	["table", "The result table"],
 	["state", "The states"],
 	["number", "The number card"],
+	["chart", "The Chart tab"],
 ];
 
 const filter_status = {
@@ -134,6 +137,34 @@ const sorted_rows = computed(() => {
 	);
 });
 const retried = ref(0);
+const chart_type = ref("Bar");
+const option_done = () => true;
+// the Chart tab's editor steps, each in the words the tab gives it
+const CHART_EDITORS = [
+	["text", { kind: "text", title: "Y axis title", value: "Net sales" }],
+	["number", { kind: "number", title: "Y starts at", placeholder: "Follows the data" }],
+	["series", { kind: "series", title: "Invoices", value: { type: "line", axis: "y2" } }],
+	[
+		"series-one-axis",
+		{
+			kind: "series",
+			title: "Net Sales",
+			value: { type: "bar", axis: "y" },
+			axis_why_not: "One value: a second axis needs a second value",
+		},
+	],
+	["line", { kind: "line", title: "Target", value: { value: 25000000, label: "Target" } }],
+	[
+		"line-not-drawn",
+		{
+			kind: "line",
+			title: "Half",
+			value: { value: 50, label: "Half" },
+			line_note:
+				"To 100% each bar is a share, not an amount: the line is not drawn while the stack is to 100%.",
+		},
+	],
+];
 const opened = ref("");
 const first_pick = ref("");
 const moves = ref(["Customer", "Territory", "Posting Date"]);
@@ -924,6 +955,45 @@ function move(k, d) {
 							@retry="retried++"
 						/>
 					</div>
+				</div>
+			</section>
+
+			<!-- the Chart tab's own parts: the type row, and an option's editor step -->
+			<section id="gallery-chart" class="flex flex-col gap-4">
+				<h2 class="text-lg-semibold text-ink-gray-9">The Chart tab</h2>
+				<div class="grid grid-cols-3 gap-4">
+					<figure>
+						<figcaption class="mb-2 text-sm text-ink-gray-5">
+							types: every one drawn
+						</figcaption>
+						<div data-gallery="chart-types" class="w-[272px]">
+							<ChartTypes :value="chart_type" @pick="chart_type = $event" />
+						</div>
+					</figure>
+					<figure>
+						<figcaption class="mb-2 text-sm text-ink-gray-5">
+							types: a single number (hover a disabled one)
+						</figcaption>
+						<div data-gallery="chart-types-few" class="w-[272px]">
+							<ChartTypes
+								value="Number"
+								:types="['Number', 'Table']"
+								why_not="A single number draws as a Number or a Table"
+							/>
+						</div>
+					</figure>
+					<div />
+					<figure v-for="[key, cell] in CHART_EDITORS" :key="key">
+						<figcaption class="mb-2 text-sm text-ink-gray-5">
+							editor: {{ key }}
+						</figcaption>
+						<div
+							:data-gallery="`chart-option-${key}`"
+							class="flex w-80 rounded-6 bg-surface-modal shadow-xl ring-1 ring-black/5"
+						>
+							<ChartOptionEditor v-bind="cell" :done="option_done" />
+						</div>
+					</figure>
 				</div>
 			</section>
 		</div>
