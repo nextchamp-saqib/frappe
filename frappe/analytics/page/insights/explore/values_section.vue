@@ -19,17 +19,20 @@ import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import {
 	condition_level,
+	DOCSTATUS,
 	fields_level,
 	raw_value,
 	values_level,
 } from "../builder_shell/levels.js";
 import {
 	condition_kind,
+	condition_summary,
 	condition_value,
 	filter_kind,
 	filter_of,
 	UNDER,
 } from "../builder_shell/conditions.js";
+import { cell_text } from "../builder_shell/result_format.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
@@ -278,8 +281,34 @@ function cond_field(name) {
 	return field_of(name);
 }
 const cond_label = (name) => cond_field(name)?.label || label_of(name);
+// a condition in the Filters section's words, after its field: "Status is Paid or Overdue",
+// "Grand Total more than 1,000", "Document Status is Submitted"
+function where_one(f) {
+	const field = cond_field(f[0]);
+	const kind = filter_kind(field || { fieldtype: "Data" }, f);
+	const label = (v) => {
+		if (f[0] === "docstatus") return __(DOCSTATUS[v] ?? v);
+		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
+		return __(String(v));
+	};
+	const name = cond_label(f[0]);
+	const value = condition_value(f, kind);
+	if (kind === "list" && f[1] === UNDER && value)
+		return __("{0} is {1} or under it", [
+			name,
+			label((Array.isArray(value) ? value : value.values)[0]),
+		]);
+	if (kind === "list" && value && !value.op) {
+		const values = (Array.isArray(value) ? value : value.values).map(label).join(__(" or "));
+		return __(value.not ? "{0} is not {1}" : "{0} is {1}", [name, values]);
+	}
+	const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
+	const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);
+	const { text } = condition_summary(f, kind, { label, fmt, day, __ });
+	return text ? `${name} ${text}` : condition_words(f, cond_label);
+}
 function where_words(where) {
-	return where.map((f) => condition_words(f, cond_label)).join(__(" and "));
+	return where.map(where_one).join(__(" and "));
 }
 const filter_fields = () =>
 	fields_level(ex, {
@@ -304,11 +333,18 @@ function where_level(n) {
 						const kind = filter_kind(field, f);
 						return {
 							key: `where:${i}`,
-							label: condition_words(f, cond_label),
+							label: where_one(f),
 							icon: field_icon(field),
 							field,
 							next: () => ({
-								...condition_level(field, { kind }),
+								...condition_level(field, {
+									kind,
+									fiscal: Boolean(ex.sources?.value?.fiscal_year),
+									doctype:
+										field.via || step.value?.source?.type !== "DocType"
+											? null
+											: step.value.source.name,
+								}),
 								value: condition_value(f, kind),
 							}),
 						};
@@ -376,17 +412,17 @@ const root = computed(() => {
 		...level,
 		placeholder: __("Change the value…"),
 		top_first: true,
-		groups: [...actions(n), { label: __("Change it to"), items }, ...level.groups.slice(1)],
+		groups: [...actions(n), { label: __("Change it to"), items }],
 	};
 });
 function current_of(n) {
-	if (n.kind === "formula") return { current: ["formula"], depth: 1 };
-	if (n.kind === "saved") return { current: ["saved", `saved:${n.name}`], depth: 1 };
+	if (n.kind === "formula") return ["formula"];
+	if (n.kind === "saved") return ["saved", `saved:${n.name}`];
 	// a value of another DocType is none of this source's
-	if (n.doctype) return { current: [], depth: 0 };
+	if (n.doctype) return [];
 	const agg = n.aggregate || "Count";
-	if (agg === "Count") return { current: ["Count"], depth: 0 };
-	return { current: [agg, `${agg}:${n.field}`], depth: 1 };
+	if (agg === "Count") return ["Count"];
+	return [agg, `${agg}:${n.field}`];
 }
 function add({ anchor, opener }) {
 	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
@@ -394,7 +430,13 @@ function add({ anchor, opener }) {
 function edit(el, k) {
 	check_metric_permission();
 	// opened at its top, so what can be done to it is one step away (ticket 113)
-	open.value = { anchor: el, opener: el, index: k, ...current_of(shown.value[k]), depth: 0 };
+	open.value = {
+		anchor: el,
+		opener: el,
+		index: k,
+		current: current_of(shown.value[k]),
+		depth: 0,
+	};
 }
 const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));
 // the name being written in the value's Name step: its own, or empty for the product's
@@ -415,6 +457,13 @@ function picked({ item, value, path }) {
 	let n = value && typeof value === "object" && value.kind ? value : last?.number;
 	if (!n) return;
 	const old = k >= 0 ? numbers[k] : null;
+	// its own row picked again changes nothing
+	if (old?.kind === "field" && n.kind === "field" && !n.doctype && !old.doctype) {
+		if ((n.aggregate || "Count") === (old.aggregate || "Count") && n.field === old.field)
+			return;
+		// a value changed keeps its own filter
+		if (old.where?.length) n = { ...n, where: old.where };
+	}
 	// an added column keeps what it shows when its value changes
 	if (old?.show_as) n = { ...n, show_as: old.show_as };
 	// a changed value is the same value: what names it follows the change, a name the person

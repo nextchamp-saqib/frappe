@@ -1443,6 +1443,23 @@ test("the Count stays when the formula added names it, or a later step reads it"
   );
 });
 
+test("the Count stays when the step is sorted by it: the top ten keep their order", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.sort = { by: "count", order: "desc" };
+  s.limit = 10;
+  const sum = {
+    kind: "field",
+    aggregate: "Sum",
+    field: "grand_total",
+    id: "s",
+  };
+  assert.deepEqual(
+    numbers_with([s], 0, sum).map((n) => n.id),
+    ["count", "s"]
+  );
+});
+
 test("a later step's last group goes, and its Count stays: it counts the result's rows", () => {
   const later = new_step({ type: "Result" });
   later.group = [{ field: "customer" }];

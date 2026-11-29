@@ -455,9 +455,8 @@ const AGG_ICONS = {
 	"Count Distinct": "lucide-fingerprint",
 };
 
-/** Count, "Sum of…" and the rest, a saved metric, a formula. Opened on a value, the
- * actions on it too: Save as Metric, Duplicate, and the columns that can go beside it. */
-export function values_level(v, { actions = null, formula = true } = {}) {
+/** Count, "Sum of…" and the rest, a saved metric, a formula. */
+export function values_level(v, { formula = true } = {}) {
 	const self = self_of(v);
 	const fields = v.fields.value.filter((f) => !f.via);
 	const noun = currency_noun(self_label(v));
@@ -561,9 +560,12 @@ export function values_level(v, { actions = null, formula = true } = {}) {
 			icon: "lucide-square-function",
 			next: () => ({ kind: "editor", editor: "formula", title: __("Formula") }),
 		});
-	const groups = [{ label: "", items }];
-	if (actions) groups.push(...actions);
-	return { placeholder: __("Add a value…"), noun: __("value"), groups, hints: "always" };
+	return {
+		placeholder: __("Add a value…"),
+		noun: __("value"),
+		groups: [{ label: "", items }],
+		hints: "always",
+	};
 }
 
 function plural_noun(v) {

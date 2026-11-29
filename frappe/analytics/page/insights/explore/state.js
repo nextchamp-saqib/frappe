@@ -125,11 +125,9 @@ export function numbers_with(steps, i, n, ctx = {}) {
 	const now = numbers_of(step);
 	if (step.numbers.length || !now.length) return [...now, n];
 	if (resting_on([n], [now[0].id]).length) return [...now, n];
-	const next = steps[i + 1];
-	if (next?.source.type === "Result") {
-		const after = steps.map((s, j) => (j === i ? { ...s, numbers: [n] } : s));
-		if (reconcile(steps, after, ctx).gone.length) return [...now, n];
-	}
+	// a sort on it, or a later step that reads it, keeps it
+	const after = steps.map((s, j) => (j === i ? { ...s, numbers: [n] } : s));
+	if (reconcile(steps, after, ctx).gone.length) return [...now, n];
 	return [n];
 }
 

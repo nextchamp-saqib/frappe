@@ -1095,6 +1095,41 @@ function move(k, d) {
 							:figures="[{ value: null }]"
 						/>
 					</div>
+					<!-- several values: figures side by side, each named; one with nothing is a dash -->
+					<div data-gallery="number-several">
+						<NumberCard
+							title="Highest and lowest invoice"
+							subtitle="This year"
+							:figures="[
+								{
+									value: 1039904,
+									currency: 'INR',
+									label: 'Maximum of Grand Total',
+								},
+								{ value: 77432, currency: 'INR', label: 'Minimum of Grand Total' },
+								{ value: null, type: 'number', label: 'Average of Discount' },
+							]"
+							locale="en-IN"
+							:formats="FORMATS"
+						/>
+					</div>
+					<!-- a change from nothing is said in the value's unit, never a percent -->
+					<div data-gallery="number-from-zero">
+						<NumberCard
+							title="Net sales"
+							subtitle="Nov 2026"
+							:figures="[{ value: 245000, currency: 'INR' }]"
+							:delta="{
+								value: 245000,
+								unit: '',
+								tone: 'good',
+								caption: 'vs Oct 2026',
+								figure: { currency: 'INR', type: 'currency' },
+							}"
+							locale="en-IN"
+							:formats="FORMATS"
+						/>
+					</div>
 					<div data-gallery="number-loading">
 						<NumberCard title="Loading" subtitle="This year" loading />
 					</div>

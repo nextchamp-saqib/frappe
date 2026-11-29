@@ -159,6 +159,13 @@ function choose(it) {
 	if (it.next) return push(it.next(), it);
 	emit("pick", { item: it, path: [...top.value.crumbs, it] });
 }
+// into a Link's fields: an editor's question goes along, as with a row that goes on
+function into(it) {
+	if (!top.value.resolve) return push(it.into(), it);
+	const { resolve, return_focus, pops = 1 } = top.value;
+	top.value.resolve = null;
+	push(it.into(), it, { resolve, return_focus, pops: pops + 1 });
+}
 function push(next, it, extra = {}) {
 	stack.value.push({
 		level: next,
@@ -243,7 +250,7 @@ function keys(e) {
 		highlight.value = page(flat.value, highlight.value, action === "page_down" ? 1 : -1);
 		list.value?.scroll_to(highlight.value);
 	} else if (action === "pick") choose(it);
-	else if (action === "into") push(it.into(), it);
+	else if (action === "into") into(it);
 	else if (action === "back") back();
 }
 defineExpose({ back, done, depth });
@@ -353,7 +360,7 @@ defineExpose({ back, done, depth });
 				:max_height="max_height"
 				:empty_text="empty_text"
 				@pick="choose"
-				@into="(it) => push(it.into(), it)"
+				@into="into"
 			/>
 			<div
 				v-if="hints"
