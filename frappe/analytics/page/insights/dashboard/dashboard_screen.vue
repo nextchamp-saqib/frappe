@@ -15,11 +15,12 @@ import {
 	ref,
 	watch,
 } from "vue";
-import { Button, call, Dialog } from "frappe-ui";
+import { Alert, Button, call, Dialog } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import DiscardDialog from "../discard_dialog.vue";
+import { is_changed_since } from "../errors.js";
 import ResultState from "../builder_shell/result_state.vue";
 import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
@@ -479,6 +480,9 @@ ask_before_leaving(host, has_changes, async () => {
 	discard();
 	return true;
 });
+// a Save refused because the dashboard, or a card's chart, changed since it was opened: the edit
+// stays, and Reload opens it again once its changes may go
+const stale = ref(false);
 async function save() {
 	try {
 		await ensure_sources();
@@ -487,11 +491,20 @@ async function save() {
 		selected.value = null;
 		editors.value = {};
 		saved_cards = new Map();
+		stale.value = false;
 		host.notify?.(__("Saved"), "green");
 	} catch (e) {
-		host.notify?.(error_text(e), "red");
+		if (is_changed_since(e)) stale.value = true;
+		else host.notify?.(error_text(e), "red");
 	}
 	report();
+}
+async function reload() {
+	if (has_changes() && !(await discard_question.ask())) return;
+	discard();
+	stale.value = false;
+	await d.load();
+	d.refresh_key.value++;
 }
 async function save_cards() {
 	const renamed = {};
@@ -739,6 +752,17 @@ const SPAN = {
 						access_text
 					}}</span>
 				</div>
+				<Alert
+					v-if="stale"
+					theme="amber"
+					:title="
+						__(
+							'This dashboard or one of its charts has been modified after you opened it, so your changes were not saved. Reload to see the latest.'
+						)
+					"
+					:primary-action="{ label: __('Reload'), onClick: reload }"
+					data-dashboard-stale
+				/>
 				<p v-if="d.note.value" class="-mt-2 text-p-sm text-ink-gray-5" data-dashboard-note>
 					{{ d.note.value }}
 				</p>

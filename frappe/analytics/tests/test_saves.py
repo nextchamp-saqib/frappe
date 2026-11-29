@@ -1,0 +1,179 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""The Insights page saves a Chart, a Dashboard or a Metric over the document as its screen read it:
+one changed since is not overwritten, as a Desk form's save is not."""
+
+import json
+
+import frappe
+from frappe.analytics import api
+from frappe.tests import IntegrationTestCase
+
+PREFIX = "ASR"
+WRITER = "asr-writer@example.com"
+MANAGER = "asr-manager@example.com"
+SPEC = {"version": 1, "metrics": [{"label": "To Dos", "doctype": "ToDo", "aggregate": "count"}]}
+
+
+def _clean() -> None:
+	for name in frappe.get_all("Dashboard", {"dashboard_name": ["like", f"{PREFIX} %"]}, pluck="name"):
+		frappe.delete_doc("Dashboard", name, force=True)
+	for doctype, title in (("Chart", "chart_name"), ("Metric", "metric_name")):
+		for name in frappe.get_all(doctype, {title: ["like", f"{PREFIX} %"]}, pluck="name"):
+			frappe.delete_doc(doctype, name, force=True)
+
+
+def _user(email: str, roles: list[str]) -> None:
+	if frappe.db.exists("User", email):
+		frappe.delete_doc("User", email, force=True)
+	user = frappe.get_doc({"doctype": "User", "email": email, "first_name": PREFIX}).insert()
+	user.add_roles(*roles)
+
+
+def _changed_elsewhere(doctype: str, name: str, **values) -> None:
+	"""Another session saves the document after this one read it."""
+	doc = frappe.get_doc(doctype, name)
+	doc.update(values)
+	doc.save()
+
+
+class TestSaveAsRead(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		frappe.set_user("Administrator")
+		_clean()
+		_user(WRITER, ["Desk User"])
+		_user(MANAGER, ["Desk User", "Dashboard Manager"])
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		_clean()
+		for email in (WRITER, MANAGER):
+			frappe.delete_doc("User", email, force=True, ignore_missing=True)
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def chart(self, title="ASR Chart") -> str:
+		return (
+			frappe.get_doc(
+				{"doctype": "Chart", "chart_name": title, "chart_type": "Number", "spec": json.dumps(SPEC)}
+			)
+			.insert()
+			.name
+		)
+
+	# a chart, as Explore saves it
+
+	def test_a_chart_saves_as_it_was_read_and_again_with_what_the_save_returned(self):
+		frappe.set_user(WRITER)
+		name = self.chart()
+		read = api.get_chart(name)
+		first = api.save_as_read("Chart", name, {"chart_name": "ASR Renamed"}, read["modified"])
+		second = api.save_as_read("Chart", name, {"chart_type": "Bar"}, str(first["modified"]))
+		stored = api.get_chart(name)
+		self.assertEqual((stored["title"], stored["chart_type"]), ("ASR Renamed", "Bar"))
+		self.assertEqual(stored["modified"], str(second["modified"]))
+
+	def test_a_chart_changed_since_it_was_read_is_not_overwritten(self):
+		frappe.set_user(WRITER)
+		name = self.chart()
+		read = api.get_chart(name)
+		_changed_elsewhere("Chart", name, chart_name="ASR Theirs")
+		with self.assertRaises(frappe.TimestampMismatchError):
+			api.save_as_read("Chart", name, {"chart_name": "ASR Mine"}, read["modified"])
+		frappe.clear_last_message()
+		self.assertEqual(api.get_chart(name)["title"], "ASR Theirs")
+
+	def test_a_save_needs_write_and_changes_no_field_of_the_framework(self):
+		name = self.chart()
+		frappe.set_user(WRITER)
+		read = api.get_chart(name)
+		with self.assertRaises(frappe.PermissionError):
+			api.save_as_read("Chart", name, {"chart_name": "ASR Not Mine"}, read["modified"])
+		frappe.clear_last_message()
+		frappe.set_user("Administrator")
+		saved = api.save_as_read("Chart", name, {"owner": WRITER, "chart_name": "ASR Kept"}, read["modified"])
+		self.assertEqual((saved["owner"], saved["chart_name"]), ("Administrator", "ASR Kept"))
+
+	def test_only_the_pages_own_documents_are_saved(self):
+		todo = frappe.get_doc({"doctype": "ToDo", "description": "ASR"}).insert()
+		with self.assertRaises(frappe.ValidationError):
+			api.save_as_read("ToDo", todo.name, {"description": "changed"}, str(todo.modified))
+		frappe.clear_last_message()
+
+	# a dashboard, as its Edit saves it
+
+	def dashboard(self, charts: list[str]) -> str:
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "Dashboard",
+					"dashboard_name": "ASR Board",
+					"items": [{"item_type": "Chart", "chart": c, "width": "Half"} for c in charts],
+				}
+			)
+			.insert()
+			.name
+		)
+
+	def test_a_dashboard_saves_its_items_as_read_and_keeps_the_rows_that_stay(self):
+		one, two = self.chart("ASR One"), self.chart("ASR Two")
+		name = self.dashboard([one])
+		frappe.set_user(MANAGER)
+		read = api.get_dashboard(name)
+		row = read["items"][0]["name"]
+		items = [
+			{"name": row, "item_type": "Chart", "chart": one, "width": "Full"},
+			{"item_type": "Chart", "chart": two, "width": "Half"},
+		]
+		first = api.save_as_read("Dashboard", name, {"items": items}, read["modified"])
+		self.assertEqual(
+			[(i["name"] == row, i["width"]) for i in first["items"]], [(True, "Full"), (False, "Half")]
+		)
+		again = api.save_as_read("Dashboard", name, {"timespan": "Last Year"}, str(first["modified"]))
+		self.assertEqual(len(again["items"]), 2)
+
+	def test_a_dashboard_changed_since_it_was_read_is_not_overwritten(self):
+		one, two = self.chart("ASR One"), self.chart("ASR Two")
+		name = self.dashboard([one])
+		frappe.set_user(MANAGER)
+		read = api.get_dashboard(name)
+		_changed_elsewhere("Dashboard", name, timespan="Last Month")
+		items = [{"item_type": "Chart", "chart": two, "width": "Half"}]
+		with self.assertRaises(frappe.TimestampMismatchError):
+			api.save_as_read("Dashboard", name, {"items": items}, read["modified"])
+		frappe.clear_last_message()
+		stored = frappe.get_doc("Dashboard", name)
+		self.assertEqual(([i.chart for i in stored.items], stored.timespan), ([one], "Last Month"))
+
+	# a metric, as its page saves it
+
+	def metric(self) -> frappe._dict:
+		return frappe.get_doc(
+			{"doctype": "Metric", "metric_name": "ASR Count", "document_type": "ToDo", "aggregate": "Count"}
+		).insert()
+
+	def test_a_metric_saves_as_read_and_again_with_what_the_save_returned(self):
+		read = self.metric()
+		first = api.save_as_read("Metric", read.name, {"description": "mine"}, str(read.modified))
+		second = api.save_as_read("Metric", read.name, {"precision": "2"}, str(first["modified"]))
+		stored = frappe.get_doc("Metric", read.name)
+		self.assertEqual((stored.description, stored.precision), ("mine", "2"))
+		self.assertEqual(str(stored.modified), str(second["modified"]))
+
+	def test_a_metric_changed_since_it_was_read_is_not_overwritten(self):
+		read = self.metric()
+		_changed_elsewhere("Metric", read.name, description="theirs")
+		with self.assertRaises(frappe.TimestampMismatchError):
+			api.save_as_read("Metric", read.name, {"description": "mine"}, str(read.modified))
+		frappe.clear_last_message()
+		self.assertEqual(frappe.db.get_value("Metric", read.name, "description"), "theirs")

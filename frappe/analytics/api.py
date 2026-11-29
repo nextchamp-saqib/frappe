@@ -203,7 +203,7 @@ def chart_of(doc) -> dict:
 		"description": doc.description,
 		"options": loads(doc.options) or {},
 		"spec": loads(doc.spec) or {},
-		# what a save sends back, so it cannot overwrite a change made since this read (`keep_way`)
+		# what a save sends back, so it cannot overwrite a change made since this read (`save_as_read`)
 		"modified": str(doc.modified),
 	}
 
@@ -295,18 +295,25 @@ def get_chart_data(
 	return {**out, "result": result}
 
 
+# the documents the Insights page saves
+SAVED_AS_READ = ("Chart", "Dashboard", "Metric")
+
+
 @frappe.whitelist(methods=["POST"])
-def keep_way(chart: str, spec: str | dict, modified: str) -> dict:
-	"""Save a refused chart's way as its spec, for one who may write the chart. `modified` is the
-	chart's as the screen read it: a chart changed since is not overwritten, and the save raises
-	`frappe.TimestampMismatchError`, as a form's does."""
+def save_as_read(doctype: str, name: str, values: str | dict, modified: str) -> dict:
+	"""Save `values` over a Chart, Dashboard or Metric that the screen read at `modified`. A document
+	changed since is not overwritten: the save raises `frappe.TimestampMismatchError`, as a form's
+	does. Returns the saved document, with its new `modified` for the next save."""
 	check_enabled()
+	if doctype not in SAVED_AS_READ:
+		frappe.throw(_("{0} is not saved from the Insights page").format(_(doctype)))
+	forbidden = set(frappe.model.default_fields + frappe.model.child_table_fields)
 	# saved, not read: `save` checks write, and a doc read for reading cannot be saved
-	doc = frappe.get_doc("Chart", chart)
+	doc = frappe.get_doc(doctype, name)
+	doc.update({k: v for k, v in loads(values).items() if k not in forbidden})
 	doc.modified = modified
-	doc.spec = frappe.as_json(loads(spec))
 	doc.save()
-	return chart_of(doc)
+	return doc.copy_with_fieldlevel_read_permissions().as_dict()
 
 
 @frappe.whitelist()
@@ -530,6 +537,8 @@ def get_dashboard(name: str) -> dict:
 		"items": items,
 		"can_write": frappe.has_permission("Dashboard", "write", doc),
 		"can_delete": frappe.has_permission("Dashboard", "delete", doc),
+		# what Edit's Save sends back (`save_as_read`)
+		"modified": str(doc.modified),
 		"charts": charts,
 		"usable": charts - locked,
 	}

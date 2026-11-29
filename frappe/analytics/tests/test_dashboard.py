@@ -346,12 +346,13 @@ class TestDashboard(IntegrationTestCase):
 		read = api.get_chart(chart.name)
 		self.assertIn("explore", read["options"])
 		way = {**read["spec"], "group_by": ["company"]}
-		kept = api.keep_way(chart.name, json.dumps(way), read["modified"])
+		saved = api.save_as_read("Chart", chart.name, {"spec": json.dumps(way)}, read["modified"])
+		kept = api.get_chart(chart.name)
 		self.assertEqual(kept["spec"]["group_by"], ["company"])
 		# Explore reopens the chart from its spec, not from the steps it saved before
 		self.assertNotIn("explore", kept["options"])
+		self.assertEqual(kept["modified"], str(saved["modified"]))
 		self.assertNotEqual(kept["modified"], read["modified"])
-		self.assertEqual(api.get_chart(chart.name)["spec"]["group_by"], ["company"])
 
 	def test_keep_does_not_overwrite_a_chart_changed_since_it_was_read(self):
 		frappe.set_user(READER)
@@ -363,7 +364,7 @@ class TestDashboard(IntegrationTestCase):
 		chart.save()
 		way = {**read["spec"], "group_by": ["company"]}
 		with self.assertRaises(frappe.TimestampMismatchError):
-			api.keep_way(chart.name, json.dumps(way), read["modified"])
+			api.save_as_read("Chart", chart.name, {"spec": json.dumps(way)}, read["modified"])
 		frappe.clear_last_message()
 		stored = api.get_chart(chart.name)
 		self.assertEqual((stored["title"], stored["spec"].get("group_by")), ("ADB Renamed", None))
@@ -372,7 +373,7 @@ class TestDashboard(IntegrationTestCase):
 		frappe.set_user(READER)
 		read = api.get_chart(self.charts["ADB Count"])
 		with self.assertRaises(frappe.PermissionError):
-			api.keep_way(read["name"], json.dumps(read["spec"]), read["modified"])
+			api.save_as_read("Chart", read["name"], {"spec": json.dumps(read["spec"])}, read["modified"])
 		frappe.clear_last_message()
 
 	def test_keep_counts_every_dashboard_the_chart_is_on_and_names_none(self):

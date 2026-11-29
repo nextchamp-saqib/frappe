@@ -10,7 +10,7 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { Alert, Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
-import { error_text } from "../errors.js";
+import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { number_cards as cards_of } from "../chart/chart_config.js";
@@ -94,8 +94,21 @@ async function save_chart() {
 		await ex.save({ title: ex.chart_options.value.title || c.title || c.name, chart: c.name });
 		host.notify?.(__("Saved"), "green");
 	} catch (e) {
-		host.notify?.(error_text(e, __), "red");
+		if (!is_changed_since(e)) return host.notify?.(error_text(e, __), "red");
+		// as a form's save: the changes stay, and Reload reads the chart again once they may go
+		ex.note.value = {
+			theme: "amber",
+			text: __(
+				"This chart has been modified after you opened it, so your changes were not saved. Reload to see the latest."
+			),
+			action: { label: __("Reload"), onClick: reload_chart },
+		};
 	}
+}
+async function reload_chart() {
+	if (ex.changed.value && !(await discard_question.ask())) return;
+	ex.discard();
+	ex.reopen();
 }
 function added(name) {
 	host.notify?.(__("Added to {0}", [name]), "green");
@@ -595,7 +608,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			>
 				<Alert
 					v-if="ex.note.value"
-					theme="blue"
+					:theme="ex.note.value.theme || 'blue'"
 					:title="ex.note.value.text"
 					:primary-action="ex.note.value.action"
 					dismissible

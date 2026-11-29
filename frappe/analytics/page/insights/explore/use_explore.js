@@ -74,7 +74,9 @@ export function use_explore(props, { embedded = false } = {}) {
 			: at.value
 	);
 	const step = computed(() => steps.value[shown.value] || null);
-	const chart_ref = ref(null); // {name, title, can_write}: the saved chart Explore opened
+	// {name, title, can_write, modified}: the saved chart Explore opened, and the `modified` its
+	// Save sends back (charts.save_as_read)
+	const chart_ref = ref(null);
 	// a saved chart Explore cannot show as steps (its first step reads several DocTypes): drawn
 	// from its stored spec, read only (fixed_chart.vue)
 	const fixed = shallowRef(null);
@@ -584,13 +586,12 @@ export function use_explore(props, { embedded = false } = {}) {
 		if (several.value > 1) {
 			const charts = [];
 			for (const [k, metric] of base.metrics.entries()) {
-				charts.push(
-					await write_chart({
-						title: `${title} · ${labels.value[k]}`,
-						chart_type: "Number",
-						spec: { ...base, metrics: [metric] },
-					})
-				);
+				const made = await write_chart({
+					title: `${title} · ${labels.value[k]}`,
+					chart_type: "Number",
+					spec: { ...base, metrics: [metric] },
+				});
+				charts.push(made.name);
 			}
 			drop_typed();
 			// saved as charts: the screen stays, and leaving it asks nothing
@@ -598,17 +599,19 @@ export function use_explore(props, { embedded = false } = {}) {
 			clear_draft();
 			return { charts };
 		}
-		const name = await write_chart(
+		const { name, modified } = await write_chart(
 			{
 				title,
 				chart_type: current_mode.value === "rows" ? "Table" : chart_type.value,
 				spec: base,
 				options: { ...options, explore: explore_state },
 			},
-			chart && chart_ref.value?.can_write ? chart : null
+			chart && chart_ref.value?.can_write
+				? { name: chart, modified: chart_ref.value.modified }
+				: null
 		);
 		drop_typed();
-		chart_ref.value = { name, title, can_write: true };
+		chart_ref.value = { name, title, can_write: true, modified };
 		saved_steps.value = baseline.value = JSON.stringify(steps.value);
 		clear_draft();
 		return { charts: [name] };
@@ -750,7 +753,12 @@ export function use_explore(props, { embedded = false } = {}) {
 					return;
 				}
 				const title = c.title || c.name;
-				chart_ref.value = { name: c.name, title, can_write: c.can_write };
+				chart_ref.value = {
+					name: c.name,
+					title,
+					can_write: c.can_write,
+					modified: c.modified,
+				};
 				if (!next) {
 					steps.value = [];
 					fixed.value = c;
@@ -782,6 +790,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				if (draft?.steps?.length && !same_steps(draft.steps, next)) {
 					take_saved = take_baseline = false;
 					saved_steps.value = baseline.value = JSON.stringify(next);
+					// the changes were made on the chart as read then: a save over a newer one is refused
+					if (draft.chart?.modified) chart_ref.value.modified = draft.chart.modified;
 					next = draft.steps;
 					next_at = draft.at || 0;
 					note.value = {

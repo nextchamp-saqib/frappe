@@ -16,6 +16,7 @@ import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
+import { save_as_read } from "../charts.js";
 import { can_retry, error_text, is_changed_since } from "../errors.js";
 import { describe_filters } from "../dashboard/card_filters.js";
 import { range_label } from "../dashboard/periods.js";
@@ -117,11 +118,12 @@ async function keep() {
 	if (!w) return;
 	keeping.value = true;
 	try {
-		await call("frappe.analytics.api.keep_way", {
-			chart: props.chart.name,
-			spec: w.spec,
-			modified: props.chart.modified,
-		});
+		await save_as_read(
+			"Chart",
+			props.chart.name,
+			{ spec: JSON.stringify(w.spec) },
+			props.chart.modified
+		);
 		host.notify?.(__("Kept: {0} reads {1}", [props.title, w.label.toLowerCase()]), "green");
 		emit("kept");
 	} catch (e) {

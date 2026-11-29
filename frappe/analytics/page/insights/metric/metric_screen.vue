@@ -10,7 +10,7 @@ import { computed, ref, watch } from "vue";
 import { Alert, Badge, call, Dialog } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
-import { error_text } from "../errors.js";
+import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { write_chart } from "../charts.js";
@@ -158,12 +158,12 @@ function menu_closed(what) {
 
 // a dashboard shows charts: the metric goes on as a Number chart of it
 async function number_chart() {
-	const chart = await write_chart({
+	const { name } = await write_chart({
 		title: m.title.value,
 		chart_type: "Number",
 		spec: { version: 1, metrics: [{ metric: m.name.value }] },
 	});
-	return [chart];
+	return [name];
 }
 async function to_new_dashboard() {
 	try {
@@ -186,6 +186,14 @@ const used = ref(null);
 const values = ref(null);
 const saving = ref(false);
 const save_error = ref("");
+// a Save refused because the metric changed since it was opened: the changes stay, and Reload
+// reads it again once they may go
+const stale = ref(false);
+async function reload() {
+	if (unsaved() && !(await discard_question.ask())) return;
+	stale.value = false;
+	await m.reload();
+}
 
 async function save() {
 	if (m.is_new.value) {
@@ -213,8 +221,14 @@ async function store() {
 	try {
 		await m.save();
 		warning.value = false;
+		stale.value = false;
 		host.notify?.(__("Saved"), "green");
 	} catch (e) {
+		if (is_changed_since(e)) {
+			warning.value = false;
+			stale.value = true;
+			return;
+		}
 		const text = error_text(e, __);
 		if (warning.value) save_error.value = text;
 		else host.notify?.(text, "red");
@@ -398,6 +412,17 @@ ask_before_leaving(host, unsaved, async () => {
 				:aria-label="__('Result')"
 				data-builder-main
 			>
+				<Alert
+					v-if="stale"
+					theme="amber"
+					:title="
+						__(
+							'This metric has been modified after you opened it, so your changes were not saved. Reload to see the latest.'
+						)
+					"
+					:primary-action="{ label: __('Reload'), onClick: reload }"
+					data-metric-stale
+				/>
 				<Alert
 					v-if="m.restored.value"
 					theme="blue"

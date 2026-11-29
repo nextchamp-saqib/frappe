@@ -4,6 +4,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
+import { save_as_read } from "../charts.js";
 import { error_text as plain_error_text } from "../errors.js";
 
 import { clean_filter, filters_after_removal } from "./card_filters.js";
@@ -278,6 +279,8 @@ export function use_dashboard(name) {
 	async function save(save_cards) {
 		saving.value = true;
 		try {
+			// refused before the cards' charts are saved, which a refused dashboard would leave off it
+			await refuse_if_changed();
 			const { renamed = {}, added = {} } = (await save_cards()) || {};
 			const items = [];
 			for (const i of draft.value.items) {
@@ -294,11 +297,11 @@ export function use_dashboard(name) {
 					first = false;
 				}
 			}
-			const doc = await call("frappe.client.get", { doctype: "Dashboard", name: name() });
+			const doc = {};
 			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
 			if (period_changed.value) doc.timespan = timespan.value || "";
 			if (interval_changed.value) doc.time_interval = stored_interval(interval.value);
-			const kept = new Set(doc.items.map((i) => i.name));
+			const kept = new Set(dash.value.items.map((i) => i.name));
 			doc.items = items.map((i, idx) => ({
 				// a row that was there keeps its name
 				...(i.name && kept.has(i.name) ? { name: i.name } : {}),
@@ -339,7 +342,7 @@ export function use_dashboard(name) {
 				null,
 				1
 			);
-			await call("frappe.client.save", { doc });
+			await save_as_read("Dashboard", name(), doc, dash.value.modified);
 			editing.value = false;
 			draft.value = null;
 			note.value = null;
@@ -348,6 +351,21 @@ export function use_dashboard(name) {
 		} finally {
 			saving.value = false;
 		}
+	}
+
+	async function refuse_if_changed() {
+		const now = await call("frappe.client.get_value", {
+			doctype: "Dashboard",
+			filters: name(),
+			fieldname: "modified",
+		});
+		if (now?.modified !== dash.value.modified)
+			throw Object.assign(
+				new Error(__("This dashboard has been modified after you opened it")),
+				{
+					exc_type: "TimestampMismatchError",
+				}
+			);
 	}
 
 	/** Whether the dashboard holds Desk's own charts or number cards, which Desk's own view draws.

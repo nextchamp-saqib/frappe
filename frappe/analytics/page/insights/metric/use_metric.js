@@ -9,6 +9,7 @@ import { computed, reactive, ref, shallowRef, watch } from "vue";
 
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
+import { save_as_read } from "../charts.js";
 import { error_text, is_permission_error } from "../errors.js";
 import { field_words } from "../field_words.js";
 
@@ -56,7 +57,9 @@ export function use_metric(props) {
 
 	const doc = reactive({}); // the fields of EDITED, as the page has them
 	const saved = ref(null); // the same fields as stored, as JSON: tells a change
-	const info = ref(null); // {name, metric_name, owner, creation, modified}
+	let stored_modified = null; // and the `modified` they were read at
+	// {name, metric_name, owner, creation, modified}: `modified` as read, which Save sends back
+	const info = ref(null);
 	const can_write = ref(false);
 	const load_error = ref(null);
 	const ready = ref(false);
@@ -64,9 +67,12 @@ export function use_metric(props) {
 	// which an island cannot stop
 	const restored = ref(false);
 	const draft_key = () => DRAFT + name.value;
+	// `{fields, modified}`: the changes, and the metric as read when they were made; a draft kept
+	// before it held `modified` is the fields alone
 	function read_draft() {
 		try {
-			return JSON.parse(localStorage.getItem(draft_key()) || "null");
+			const kept = JSON.parse(localStorage.getItem(draft_key()) || "null");
+			return kept && !kept.fields ? { fields: kept, modified: null } : kept;
 		} catch {
 			return null;
 		}
@@ -74,7 +80,8 @@ export function use_metric(props) {
 	function write_draft() {
 		if (!name.value || !ready.value || !can_write.value) return;
 		try {
-			if (dirty.value) localStorage.setItem(draft_key(), JSON.stringify(pick(doc)));
+			const kept = { fields: pick(doc), modified: info.value?.modified };
+			if (dirty.value) localStorage.setItem(draft_key(), JSON.stringify(kept));
 			else localStorage.removeItem(draft_key());
 		} catch {
 			// private window: nothing kept
@@ -87,6 +94,7 @@ export function use_metric(props) {
 			// nothing kept
 		}
 		Object.assign(doc, JSON.parse(saved.value));
+		if (info.value) info.value.modified = stored_modified;
 		restored.value = false;
 	}
 
@@ -125,11 +133,17 @@ export function use_metric(props) {
 					metric_name: d.metric_name,
 					owner: d.owner,
 					creation: d.creation,
+					modified: d.modified,
 				};
+				stored_modified = d.modified;
 				can_write.value = Boolean(write?.has_permission);
 				const draft = can_write.value ? read_draft() : null;
-				restored.value = Boolean(draft) && JSON.stringify(draft) !== saved.value;
-				if (restored.value) Object.assign(doc, draft);
+				restored.value = Boolean(draft) && JSON.stringify(draft.fields) !== saved.value;
+				if (restored.value) {
+					Object.assign(doc, draft.fields);
+					// made on the metric as read then: a save over a newer one is refused
+					if (draft.modified) info.value.modified = draft.modified;
+				}
 			} else {
 				let given = {};
 				try {
@@ -405,13 +419,17 @@ export function use_metric(props) {
 
 	// -- saving
 
-	// the stored document, with the page's fields over it
+	// the page's fields over the metric as it was read: one changed since is refused
 	async function save() {
-		const stored = await call("frappe.client.get", { doctype: "Metric", name: name.value });
 		const d = pick(doc);
-		const out = await call("frappe.client.save", {
-			doc: { ...stored, ...d, filters: JSON.stringify(d.filters) },
-		});
+		const out = await save_as_read(
+			"Metric",
+			name.value,
+			{ ...d, filters: JSON.stringify(d.filters) },
+			info.value.modified
+		);
+		stored_modified = out.modified;
+		info.value = { ...info.value, modified: out.modified };
 		saved.value = JSON.stringify(pick(out));
 		restored.value = false;
 		write_draft();
@@ -449,6 +467,13 @@ export function use_metric(props) {
 		},
 		{ immediate: true }
 	);
+	// the metric as stored now, the page's changes and their draft gone
+	async function reload() {
+		discard();
+		await open();
+		await load_fields();
+		refresh();
+	}
 
 	return {
 		name,
@@ -458,6 +483,7 @@ export function use_metric(props) {
 		load_error,
 		restored,
 		discard,
+		reload,
 		ready,
 		is_new,
 		is_formula,

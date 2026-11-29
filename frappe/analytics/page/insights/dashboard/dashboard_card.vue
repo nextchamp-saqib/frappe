@@ -26,6 +26,7 @@ import { card_period, card_subtitle, describe_filters, skip_notes } from "./card
 import { period_label, range_label, range_of } from "./periods.js";
 import { field_words } from "../field_words.js";
 import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
+import { save_as_read } from "../charts.js";
 import { is_changed_since } from "../errors.js";
 
 const props = defineProps({
@@ -291,11 +292,12 @@ async function keep() {
 	if (!w) return;
 	keeping.value = true;
 	try {
-		await call("frappe.analytics.api.keep_way", {
-			chart: props.item.chart,
-			spec: w.spec,
-			modified: refused_modified,
-		});
+		await save_as_read(
+			"Chart",
+			props.item.chart,
+			{ spec: JSON.stringify(w.spec) },
+			refused_modified
+		);
 		way.value = "";
 		refusal_kept = null;
 		host.notify?.(__("Kept: {0} reads {1}", [title.value, w.label.toLowerCase()]), "green");
