@@ -322,6 +322,17 @@ export function use_dashboard(name) {
 		}
 	}
 
+	/** Whether the dashboard holds Desk's own charts or number cards, which Desk's own view draws.
+	 * Asked only of a dashboard with no items: one with nothing at all is this page's. */
+	async function has_desk_widgets() {
+		try {
+			const doc = await call("frappe.client.get", { doctype: "Dashboard", name: name() });
+			return Boolean(doc.charts?.length || doc.cards?.length);
+		} catch {
+			return false;
+		}
+	}
+
 	async function delete_dashboard() {
 		await call("frappe.client.delete", { doctype: "Dashboard", name: name() });
 	}
@@ -350,6 +361,7 @@ export function use_dashboard(name) {
 		add_filter,
 		remove_filter,
 		save,
+		has_desk_widgets,
 		delete_dashboard,
 	};
 }

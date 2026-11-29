@@ -214,6 +214,32 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(doc.get_onload().get("route"), ["insights", "dashboards", DASHBOARD])
 		self.assertNotIn("island", doc.get_onload())
 
+	def test_an_empty_dashboard_is_the_insights_pages_and_stores_nothing(self):
+		# a new dashboard holds no words of the product's: the page says it is empty
+		frappe.get_doc({"doctype": "Dashboard", "dashboard_name": DASHBOARD}).insert()
+		doc = frappe.get_doc("Dashboard", DASHBOARD)
+		self.assertEqual(doc.items, [])
+		doc.run_method("onload")
+		self.assertEqual(doc.get_onload().get("route"), ["insights", "dashboards", DASHBOARD])
+
+	def test_a_dashboard_of_desks_own_cards_keeps_desks_view(self):
+		card = frappe.get_doc(
+			{
+				"doctype": "Number Card",
+				"label": "ADB Card",
+				"type": "Document Type",
+				"document_type": ORDER,
+				"function": "Count",
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Number Card", card.name, force=True)
+		frappe.get_doc(
+			{"doctype": "Dashboard", "dashboard_name": DASHBOARD, "cards": [{"card": card.name}]}
+		).insert()
+		doc = frappe.get_doc("Dashboard", DASHBOARD)
+		doc.run_method("onload")
+		self.assertNotIn("route", doc.get_onload())
+
 	def test_any_time_drops_the_charts_own_timespan(self):
 		chart = frappe.get_doc("Chart", self.charts["ADB Count"])
 		spec = json.loads(chart.spec)

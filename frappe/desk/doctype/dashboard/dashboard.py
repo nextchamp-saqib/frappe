@@ -36,10 +36,11 @@ class Dashboard(Document):
 	# end: auto-generated types
 
 	def onload(self):
-		# A dashboard of analytics items is a screen of the Insights page; one with only the old
-		# `charts` and `cards` keeps desk's widget renderer
+		# A dashboard of analytics items is a screen of the Insights page, and so is one with nothing
+		# on it yet, which that screen says is empty; one with only the old `charts` and `cards`
+		# keeps desk's widget renderer
 		# (ui/island/decisions/0011-an-app-claims-a-desk-document-with-doc-events.md).
-		if self.get("items") and analytics_enabled():
+		if analytics_enabled() and (self.get("items") or not (self.get("charts") or self.get("cards"))):
 			self.set_onload("route", ["insights", "dashboards", self.name])
 
 	def clear_cache(self):

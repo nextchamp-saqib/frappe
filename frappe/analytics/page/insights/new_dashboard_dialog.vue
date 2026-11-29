@@ -46,20 +46,13 @@ async function create() {
 			emit("created", dashboard);
 			return;
 		}
-		// one text item, so the analytics island draws it (a Dashboard without items is drawn
-		// by Desk's old widgets); the empty draft below replaces it on the first save
+		// nothing on it: its screen says it is empty, and none of the product's words are stored
+		// as the person's content
 		const doc = await call("frappe.client.insert", {
 			doc: {
 				doctype: "Dashboard",
 				dashboard_name: wanted,
 				module: "Analytics", // opens in the Insights sidebar, not the user's last one
-				items: [
-					{
-						item_type: "Text",
-						width: "Full",
-						text: __("This dashboard is empty. Click Edit to add charts."),
-					},
-				],
 			},
 		});
 		try {

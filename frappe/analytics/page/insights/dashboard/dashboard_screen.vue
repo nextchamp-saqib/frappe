@@ -38,8 +38,14 @@ async function open() {
 	editors.value = {};
 	await d.load();
 	// a dashboard of Desk's own charts and cards, with no items, is drawn by Desk's own view, in
-	// this address's place: Back returns to where the person came from
-	if (dash.value && !dash.value.items.length && !d.editing.value) {
+	// this address's place: Back returns to where the person came from. One with nothing on it is
+	// this page's, and says it is empty.
+	if (
+		dash.value &&
+		!dash.value.items.length &&
+		!d.editing.value &&
+		(await d.has_desk_widgets())
+	) {
 		host.navigate?.(`/desk/dashboard-view/${encodeURIComponent(dash.value.name)}`, {
 			replace: true,
 		});
@@ -423,11 +429,19 @@ const SPAN = {
 					</Popover>
 				</div>
 
+				<!-- the product's own words, never stored as a card: gone once there is one -->
 				<EmptyState
 					v-if="!items.length"
 					icon="lucide-layout-dashboard"
 					:title="__('This dashboard is empty')"
-					:description="editing ? __('Add a chart from the page head.') : ''"
+					:description="
+						editing
+							? __('Add a chart from the page head.')
+							: dash.can_write
+							? __('Click Edit to add charts.')
+							: ''
+					"
+					data-dashboard-empty
 				/>
 
 				<div class="dashboard-grid">
