@@ -34,7 +34,8 @@ const ex = inject("explore");
 const host = useHost();
 const step = computed(() => ex.step.value);
 const shown = computed(() => (step.value ? numbers_of(step.value) : []));
-// a value the engine refused for adding amounts of several currencies: "₹ and $" in red (U1)
+// a value the engine refused for adding amounts of several currencies: its value says "₹ and $",
+// in the result's own words and tone: a choice to make there, not an error (U1)
 const refused_keys = computed(() => new Set(ex.refused?.value?.metrics || []));
 const mixed = computed(() => {
 	const codes = ex.refused?.value?.currencies || [];
@@ -438,8 +439,7 @@ function metric_doc(n) {
 			:key="k"
 			:icon="icon(n)"
 			:label="label(n, k)"
-			:value="value(n)"
-			:broken="refused_at(k)"
+			:value="refused_at(k) || value(n)"
 			:removable="Boolean(step.numbers.length)"
 			:active="open?.index === k"
 			:focus_key="`value:${ex.at.value}:${k}`"
@@ -450,10 +450,10 @@ function metric_doc(n) {
 		/>
 		<p
 			v-if="ex.refused?.value?.ways?.length"
-			class="text-sm text-ink-red-7"
+			class="text-sm text-ink-gray-5"
 			data-values-refused
 		>
-			{{ __("Adds amounts of several currencies: choose how to show them.") }}
+			{{ __("These amounts are in {0}: choose how to show them in the result.", [mixed]) }}
 		</p>
 		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
 			{{

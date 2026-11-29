@@ -48,6 +48,7 @@ const SECTIONS = [
 	["tabs", "The tabs"],
 	["table", "The result table"],
 	["state", "The states"],
+	["currency", "The refusal of currencies"],
 	["number", "The number card"],
 	["chart", "The Chart tab"],
 ];
@@ -927,16 +928,16 @@ function move(k, d) {
 			<!-- amounts of several currencies, refused -->
 			<section id="gallery-currency" class="flex flex-col gap-4">
 				<h2 class="text-lg-semibold text-ink-gray-9">The refusal of currencies</h2>
-				<div class="grid grid-cols-2 gap-4">
+				<div class="grid gap-4 sm:grid-cols-2">
 					<div
 						data-gallery="currency-refusal-page"
-						class="h-72 rounded-4 border border-outline-gray-1"
+						class="min-h-72 rounded-4 border border-outline-gray-1"
 					>
 						<CurrencyRefusal :refused="REFUSED" />
 					</div>
 					<div
 						data-gallery="currency-refusal-no-way"
-						class="h-72 rounded-4 border border-outline-gray-1"
+						class="min-h-72 rounded-4 border border-outline-gray-1"
 					>
 						<CurrencyRefusal :refused="REFUSED_NO_WAY" />
 					</div>
@@ -956,6 +957,17 @@ function move(k, d) {
 								:refused="REFUSED"
 								taken="per_company"
 								taken_detail="For this visit"
+							/>
+						</div>
+						<div
+							data-gallery="currency-taken-kept"
+							class="rounded-4 border border-outline-gray-1 p-3"
+						>
+							<CurrencyRefusal
+								:refused="REFUSED"
+								taken="per_company"
+								taken_detail="Kept for you on this metric"
+								back_label="Change"
 							/>
 						</div>
 						<div

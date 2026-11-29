@@ -26,6 +26,8 @@ const props = defineProps({
 	// the line under a way shown: whose it is
 	taken_detail: { type: String, default: "" },
 	keeping: { type: Boolean, default: false },
+	// what going back to the ways is called: "Change" where the way is kept for the person
+	back_label: { type: String, default: "" },
 });
 const emit = defineEmits(["take", "keep", "back"]);
 
@@ -38,6 +40,12 @@ const heading = computed(() =>
 const shown = computed(() => ways.value.find((w) => w.way === props.taken) || null);
 // the way that keeps each record's own books reads first as the one to take
 const variant = (w) => (w.way === "per_company" ? "solid" : "subtle");
+// no way to offer because the person may not read which currency each amount is in: who can help
+const no_way = computed(() =>
+	!ways.value.length && !(props.refused?.currencies || []).length
+		? __("Ask your System Manager to let you read the currency of these amounts.")
+		: ""
+);
 </script>
 
 <template>
@@ -57,7 +65,7 @@ const variant = (w) => (w.way === "per_company" ? "solid" : "subtle");
 				size="sm"
 				variant="ghost"
 				icon-left="lucide-undo-2"
-				:label="__('Back')"
+				:label="back_label || __('Back')"
 				data-currency-back
 				@click="emit('back')"
 			/>
@@ -90,6 +98,7 @@ const variant = (w) => (w.way === "per_company" ? "solid" : "subtle");
 				refused.says
 			}}</span>
 		</div>
+		<span v-if="no_way" class="text-p-sm text-ink-gray-5">{{ no_way }}</span>
 		<div v-if="ways.length" class="flex min-w-0 flex-wrap gap-x-3 gap-y-2">
 			<div v-for="w in ways" :key="w.way" class="flex min-w-0 max-w-full flex-col gap-0.5">
 				<Tooltip :text="w.changes">
@@ -125,6 +134,7 @@ const variant = (w) => (w.way === "per_company" ? "solid" : "subtle");
 			{{ refused.says }}
 			<template v-if="ways.length">{{ __("Choose how to show them:") }}</template>
 		</p>
+		<p v-if="no_way" class="mt-1 max-w-md text-p-sm text-ink-gray-5">{{ no_way }}</p>
 		<div v-if="ways.length" class="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-3">
 			<div
 				v-for="w in ways"

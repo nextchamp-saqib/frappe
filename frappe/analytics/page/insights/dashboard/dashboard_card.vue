@@ -654,8 +654,10 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					</div>
 				</ChartContainer>
 
+				<!-- it gives a way's line under it its own row -->
 				<AnalyticsChart
 					v-else-if="state === 'chart'"
+					class="min-h-0 flex-1"
 					:chart_type="chart_type"
 					:columns="result.columns"
 					:rows="result.rows"
@@ -764,9 +766,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:can_keep="can_keep"
 					:keep_detail="keep_detail"
 					:keeping="keeping"
-					:taken_detail="
-						can_keep ? '' : __('Only for you, now. Its editors can keep it.')
-					"
+					:taken_detail="can_keep ? '' : __('For this visit')"
 					@back="back"
 					@keep="keep"
 				/>

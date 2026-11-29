@@ -412,6 +412,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:refused="m.refusal.value"
 					:taken="m.way.value"
 					:taken_detail="__('Kept for you on this metric')"
+					:back_label="__('Change')"
 					data-metric="way"
 					@back="m.take_way(null)"
 				/>
