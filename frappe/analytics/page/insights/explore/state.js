@@ -1599,11 +1599,14 @@ export function same_work(draft, fresh) {
 }
 
 /** Whether two lists of steps say the same: the ids their values are named by aside, which a
- * spec read again makes anew. */
-export function same_steps(a, b) {
+ * spec read again makes anew. With `ctx` (to_spec's), a value's label that is the product's own
+ * name is aside too: a reopened chart's value holds it, and the spec is the same without it. */
+export function same_steps(a, b, ctx = null) {
 	const plain = (steps) =>
-		steps.map((s) => {
+		steps.map((s, i) => {
 			const place = new Map((s.numbers || []).map((n, k) => [n.id, k]));
+			const label_of = (f) => (ctx?.label_of ? ctx.label_of(i, f) : f);
+			const own = (n) => !ctx || n.kind === "saved" || own_value_name(n, label_of, ctx.__);
 			// a value's fields in one order: a rename writes its label and key after the rest
 			const numbers = (s.numbers || []).map(({ id, ...n }) =>
 				Object.fromEntries(
@@ -1616,7 +1619,11 @@ export function same_steps(a, b) {
 									),
 							  }
 							: n
-					).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+					)
+						.filter(
+							([f]) => f !== "label" || n.show_as || n.kind === "formula" || own(n)
+						)
+						.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 				)
 			);
 			// a join not yet set is "and"; a draft kept before joins has none

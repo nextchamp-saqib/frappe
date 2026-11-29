@@ -82,7 +82,10 @@ export function use_explore(props, { embedded = false } = {}) {
 	const saved_steps = ref(null);
 	let take_saved = false;
 	const dirty = computed(
-		() => Boolean(chart_ref.value) && JSON.stringify(steps.value) !== saved_steps.value
+		() =>
+			Boolean(chart_ref.value) &&
+			JSON.stringify(steps.value) !== saved_steps.value &&
+			!same_steps(JSON.parse(saved_steps.value || "[]"), steps.value, ctx.value)
 	);
 	// the steps as the screen opened, once its first result settled them (a default sort, a
 	// date field): work the person did is what differs from them, and only that is kept or asked

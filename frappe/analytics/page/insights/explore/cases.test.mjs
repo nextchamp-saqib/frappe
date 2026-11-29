@@ -10,7 +10,13 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { own_value_name, renamed, steps_from_spec, to_spec } from "./state.js";
+import {
+  own_value_name,
+  renamed,
+  same_steps,
+  steps_from_spec,
+  to_spec,
+} from "./state.js";
 import { keys_of, retype, tab_type } from "../builder_shell/chart_options.js";
 
 const CASES = path.join(
@@ -279,6 +285,16 @@ test("UR17: a value renamed and cleared comes back through the spec", () => {
   assert.equal(cleared.metrics[1].key, "net");
   assert.equal(cleared.metrics[2].formula, "{grand} - {net}");
   assert.deepEqual(write(steps_from_spec(cleared, () => null)), cleared);
+  // reopened with the product's name, renamed and cleared again: nothing to save
+  const reopened = steps_from_spec(cleared, () => null);
+  const saved = JSON.parse(JSON.stringify(reopened));
+  const now = reopened[reopened.length - 1];
+  now.numbers = renamed(now, 1, "Net Sales", label_of);
+  assert.equal(same_steps(saved, reopened, ctx(reopened)), false);
+  now.numbers = renamed(now, 1, "", label_of);
+  assert.deepEqual(write(reopened), cleared);
+  assert.equal(same_steps(saved, reopened), false);
+  assert.equal(same_steps(saved, reopened, ctx(reopened)), true);
 });
 
 test("a renamed value's twin, its column and a saved metric keep their names and keys", () => {
