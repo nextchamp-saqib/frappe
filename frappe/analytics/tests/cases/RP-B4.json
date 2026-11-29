@@ -2,6 +2,81 @@
  "id": "RP-B4",
  "title": "Weekly count split by a fallback label, OR, stacked area",
  "user": "kaveri",
- "says": "no: no OR between filters, no fallback value (coalesce) and no new date column",
- "specs": []
+ "says": "yes: a text fallback label, a date fallback as the date, an any of two conditions, weekly",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "calculated": [
+     {
+      "key": "app",
+      "label": "App",
+      "first_set": [
+       "sales_partner",
+       "territory"
+      ]
+     },
+     {
+      "key": "active_on",
+      "label": "Active on",
+      "first_set": [
+       "due_date",
+       "posting_date"
+      ]
+     }
+    ],
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "active_on"
+     }
+    ],
+    "group_by": [
+     "app"
+    ],
+    "time": {
+     "interval": "week",
+     "range": {
+      "last": 100,
+      "unit": "week"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "posting_date",
+      ">=",
+      "2025-04-01"
+     ],
+     {
+      "any": [
+       [
+        "customer_group",
+        "in",
+        [
+         "Commercial"
+        ]
+       ],
+       [
+        "territory",
+        "in",
+        [
+         "North India"
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
 }

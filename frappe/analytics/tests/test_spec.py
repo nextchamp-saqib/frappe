@@ -157,6 +157,43 @@ EXAMPLES = {
 		metrics=[TODO], time={"interval": "month", "range": {"calendar": "previous", "unit": "fiscal_year"}}
 	),
 	"open end": v1(metrics=[TODO], time={"interval": "day", "range": {"from": "2026-01-01"}}),
+	"new columns": v1(
+		calculated=[
+			{
+				"key": "market",
+				"label": "Market",
+				"if": [
+					{"when": [["territory", "=", "India"]], "then": "Domestic"},
+					{
+						"when": [{"any": [["a", "=", 1], {"all": [["b", "=", 2], ["c", "=", 3]]}]}],
+						"then": "Near",
+					},
+				],
+				"else": "Export",
+			},
+			{"key": "age", "label": "Age", "days_between": ["posting_date", {"today": True}]},
+			{"key": "app", "label": "App", "first_set": ["sales_partner", "territory"], "else": "Direct"},
+			{
+				"key": "net",
+				"label": "Net",
+				"arithmetic": "({grand_total} - {discount_amount}) * {conversion_rate}",
+				"format": "currency",
+				"precision": 2,
+				"currency": "base_net_total",
+			},
+			{
+				"key": "first_word",
+				"label": "First word",
+				"text": "customer",
+				"take": "first_word",
+				"case": "lower",
+			},
+			{"key": "loud", "text": "customer", "case": "upper"},
+		],
+		metrics=[{**TODO, "aggregate": "avg", "field": "age"}],
+		group_by=["market"],
+		filters=[{"any": [["status", "=", "Overdue"], ["net", ">", 100000]]}],
+	),
 	"filters after counting": v1(
 		metrics=[{"key": "net", "label": "Net", "step": "by month", "aggregate": "max", "field": "net"}],
 		group_by=["period", "customer"],
@@ -352,6 +389,77 @@ class TestSpecRefusals(IntegrationTestCase):
 		refused(
 			self, v1(metrics=[TODO], filters=[["ToDo", "status", "=", "Open"]]), "[field, operator, value]"
 		)
+
+	def test_a_new_column_and_an_any_are_refused_in_words(self):
+		def c(**k):
+			return v1(metrics=[TODO], calculated=[{"key": "x", "label": "X", **k}])
+
+		def chain(n):
+			return [{"key": f"k{i}", "text": f"k{i - 1}" if i else "d"} for i in range(n)]
+
+		for value, words in (
+			(c(text="a", first_set=["a"]), "needs exactly one of if, days_between"),
+			(c(), "needs exactly one of"),
+			(v1(metrics=[TODO], calculated=chain(3)), "3"),
+			(v1(metrics=[TODO], calculated=chain(4)), "more than 3 deep"),
+			(
+				v1(metrics=[TODO], calculated=[{"key": "a", "text": "b"}, {"key": "b", "text": "d"}]),
+				"not made before it",
+			),
+			(
+				v1(metrics=[TODO], calculated=[{"key": "a", "text": "b"}, {"key": "a", "text": "d"}]),
+				"used twice",
+			),
+			(v1(metrics=[TODO], calculated=[{"key": f"k{i}", "text": "a"} for i in range(21)]), "at most 20"),
+			(c(days_between=[{"today": True}, {"today": True}]), "both ends are today"),
+			(c(arithmetic="1 + 2"), "names no field"),
+			(c(arithmetic="{a} ** 2"), "Invalid formula"),
+			(c(**{"if": [{"when": [["a", "=", 1]], "then": "x"}], "else": 2}), "give text and a number"),
+			(c(**{"if": [{"when": [["a", "=", 1]], "then": "x"}], "else": ""}), "leave out else for Not set"),
+			(c(period="d", interval="month"), "a period column is for a list"),
+			(c(first_set=list("abcdef")), "at most 5"),
+			(c(text="a", take="last_word"), "first_word"),
+			(
+				v1(metrics=[TODO], filters=[{"all": [["a", "=", 1], ["b", "=", 1]]}]),
+				"all is for inside an any",
+			),
+			(
+				v1(metrics=[TODO], filters=[{"any": [{"any": [["a", "=", 1]]}, ["b", "=", 1]]}]),
+				"an any inside an any",
+			),
+			(v1(metrics=[TODO], filters=[{"any": [["a", "=", 1]]}]), "needs at least 2"),
+			(
+				v1(
+					metrics=[TODO],
+					related=[
+						{
+							"key": "r",
+							"doctype": "ToDo",
+							"link_field": "x",
+							"aggregate": "count",
+							"filters": [{"any": [["a", "=", 1], ["b", "=", 1]]}],
+						}
+					],
+				),
+				"[field, operator, value]",
+			),
+		):
+			with self.subTest(words):
+				if words == "3":
+					parse(value)  # three deep is allowed
+				else:
+					refused(self, value, words)
+		with self.assertRaises(SpecError) as caught:
+			parse_rows(
+				{
+					"version": 1,
+					"source": {"doctype": "ToDo"},
+					"columns": ["name"],
+					"calculated": [{"key": "p", "period": "d", "interval": "decade"}],
+				}
+			)
+		frappe.clear_last_message()
+		self.assertIn("'decade'", str(caught.exception))
 
 	def test_the_keys_of_the_old_format_say_what_replaced_them(self):
 		for old, new in (
@@ -685,6 +793,29 @@ ROWS_EXAMPLES = {
 		],
 		"order_by": [{"by": "item_code", "order": "desc"}],
 	},
+	"new columns": {
+		"version": 1,
+		"source": {"doctype": "Sales Order"},
+		"columns": [
+			"name",
+			"order_month",
+			"order_hour",
+			"order_day",
+			"order_week",
+			"order_quarter",
+			"order_year",
+		],
+		"calculated": [
+			{"key": "order_month", "label": "Month", "period": "transaction_date", "interval": "month"},
+			{"key": "order_hour", "period": "creation", "interval": "hour"},
+			{"key": "order_day", "period": "creation", "interval": "day"},
+			{"key": "order_week", "period": "creation", "interval": "week"},
+			{"key": "order_quarter", "period": "creation", "interval": "quarter"},
+			{"key": "order_year", "period": "creation", "interval": "year"},
+		],
+		"filters": [{"any": [["status", "=", "Closed"], ["order_month", "=", "2026-03-01"]]}],
+		"order_by": [{"by": "order_month", "order": "asc"}],
+	},
 	"step": {
 		"version": 1,
 		"source": {"step": "by customer"},
@@ -913,8 +1044,8 @@ class TestTheVersionOnSave(IntegrationTestCase):
 				self.assertEqual(spec_module.KEY_VERSIONS.get(place), version, place)
 
 	def test_a_newer_value_is_refused_by_what_this_version_cannot_read(self):
-		message = refused(self, {"version": 2, "metrics": [TODO], "calculated": []}, "newer version")
-		self.assertIn("<strong>calculated</strong> is not a key of a query", message)
+		message = refused(self, {"version": 2, "metrics": [TODO], "pivot": []}, "newer version")
+		self.assertIn("<strong>pivot</strong> is not a key of a query", message)
 		self.assertNotIn("Use one of", message)
 		refused(self, {"version": 2, "metrics": [TODO]}, "version 2", "reads up to 1")
 		for value, words in (
@@ -1402,8 +1533,8 @@ class TestChartDocument(IntegrationTestCase):
 			for field, value, reason in (
 				(
 					"spec",
-					{"version": 2, "metrics": [TODO], "calculated": []},
-					"This query was made by a newer version of Frappe: calculated is not a key of a query",
+					{"version": 2, "metrics": [TODO], "pivot": []},
+					"This query was made by a newer version of Frappe: pivot is not a key of a query",
 				),
 				(
 					"options",
@@ -1436,7 +1567,7 @@ class TestChartDocument(IntegrationTestCase):
 		from frappe.analytics.api import get_chart_data
 		from frappe.modules.import_file import import_doc
 
-		newer = {"version": 2, "metrics": [TODO], "calculated": []}
+		newer = {"version": 2, "metrics": [TODO], "pivot": []}
 		import_doc(
 			{
 				"doctype": "Chart",

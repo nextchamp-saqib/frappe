@@ -2,6 +2,92 @@
  "id": "RP-B2",
  "title": "A list over a rolling window with a two-way label and days between",
  "user": "kaveri",
- "says": "no: a list of records is not a spec; no new column with \"is in\", nor of the days between two dates",
- "specs": []
+ "says": "yes, as a rows query (`get_rows`) over the last 4 months: a two-way label, days between, the week; a Chart of it waits on the List chart",
+ "specs": [],
+ "rows": {
+  "version": 1,
+  "source": {
+   "doctype": "Sales Invoice"
+  },
+  "columns": [
+   "name",
+   "customer",
+   "territory",
+   "overall_group",
+   "posting_week",
+   "due_date",
+   "days_to_due",
+   "grand_total"
+  ],
+  "calculated": [
+   {
+    "key": "overall_group",
+    "label": "Overall Group",
+    "if": [
+     {
+      "when": [
+       [
+        "territory",
+        "in",
+        [
+         "North India",
+         "South India"
+        ]
+       ]
+      ],
+      "then": "L1"
+     }
+    ],
+    "else": "L2"
+   },
+   {
+    "key": "days_to_due",
+    "label": "Days from posting to due",
+    "days_between": [
+     "posting_date",
+     "due_date"
+    ]
+   },
+   {
+    "key": "posting_week",
+    "label": "Week",
+    "period": "posting_date",
+    "interval": "week"
+   }
+  ],
+  "filters": [
+   [
+    "docstatus",
+    "=",
+    1
+   ],
+   [
+    "status",
+    "in",
+    [
+     "Paid",
+     "Overdue"
+    ]
+   ],
+   [
+    "customer_group",
+    "not in",
+    [
+     "Government"
+    ]
+   ],
+   [
+    "grand_total",
+    "<=",
+    100000
+   ]
+  ]
+ },
+ "rows_options": {
+  "time_range": {
+   "last": 4,
+   "unit": "month"
+  },
+  "date_field": "posting_date"
+ }
 }

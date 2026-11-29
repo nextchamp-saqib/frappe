@@ -2,12 +2,31 @@
  "id": "UR25",
  "title": "Domestic against export invoices",
  "user": "kaveri",
- "says": "no: no if-then new column over a linked field; the group by the parent territory gives the same counts under its own names",
+ "says": "yes: an if-then new column over the customer's territory's parent",
  "specs": [
   {
    "name": "main",
    "spec": {
     "version": 1,
+    "calculated": [
+     {
+      "key": "market",
+      "label": "Market",
+      "if": [
+       {
+        "when": [
+         [
+          "customer.territory.parent_territory",
+          "=",
+          "India"
+         ]
+        ],
+        "then": "Domestic"
+       }
+      ],
+      "else": "Export"
+     }
+    ],
     "metrics": [
      {
       "key": "count",
@@ -18,7 +37,7 @@
      }
     ],
     "group_by": [
-     "customer.territory.parent_territory"
+     "market"
     ],
     "time": {
      "range": {

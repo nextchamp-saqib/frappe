@@ -2,12 +2,22 @@
  "id": "RP-D5",
  "title": "Same shape as RP-D3 on another dashboard",
  "user": "kaveri",
- "says": "as RP-D3: no new column of a date difference",
+ "says": "yes: the four numbers, the average of a new column of the days between two dates among them",
  "specs": [
   {
    "name": "main",
    "spec": {
     "version": 1,
+    "calculated": [
+     {
+      "key": "days_to_due",
+      "label": "Days from posting to due",
+      "days_between": [
+       "posting_date",
+       "due_date"
+      ]
+     }
+    ],
     "metrics": [
      {
       "key": "count",
@@ -59,6 +69,15 @@
        }
       ],
       "precision": 2
+     },
+     {
+      "key": "avg_days",
+      "label": "Average days to due",
+      "doctype": "Sales Invoice",
+      "aggregate": "avg",
+      "field": "days_to_due",
+      "date_field": "posting_date",
+      "precision": 0
      }
     ],
     "time": {

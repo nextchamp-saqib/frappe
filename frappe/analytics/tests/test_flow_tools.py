@@ -207,6 +207,32 @@ class TestFlowTools(IntegrationTestCase):
 		opened = json.loads(unquote(out["explore"].split("?spec=", 1)[1]))
 		self.assertEqual(opened, dump(parse(s)))
 
+	def test_query_runs_a_new_column_and_an_any_of(self):
+		mine = [["description", "like", f"{PREFIX}%"]]
+		s = spec(
+			todo_count(filters=mine),
+			calculated=[
+				{
+					"key": "urgent",
+					"label": "Urgent",
+					"if": [{"when": [["priority", "=", "High"]], "then": "Yes"}],
+					"else": "No",
+				}
+			],
+			group_by=["urgent"],
+			filters=[{"any": [["status", "=", "Open"], ["status", "=", "Closed"]]}],
+		)
+		out = insights_query(spec=s, chart_type="Bar", ctx=ctx(DESK_USER))
+		listed = frappe.get_list("ToDo", filters=self.mine(), fields=["priority", "status"])
+		want = {}
+		for r in listed:
+			if r.status in ("Open", "Closed"):
+				key = "Yes" if r.priority == "High" else "No"
+				want[key] = want.get(key, 0) + 1
+		self.assertEqual(dict(map(tuple, out["rows"])), want)
+		self.assertIn("new columns (urgent)", out["explore_gap"])
+		self.assertNotIn("explore", out)
+
 	def test_query_says_the_hours_time_zone_and_groups_that_multiply(self):
 		mine = [["description", "like", f"{PREFIX}%"]]
 		hourly = spec(
@@ -271,6 +297,16 @@ class TestFlowTools(IntegrationTestCase):
 			(spec(todo_count(), other), "Bar", "more than one source"),
 			(spec(ratio), "Number", "not one aggregate over another"),
 			(spec(undated, time={"interval": "month"}), "Line", "no date field"),
+			(
+				spec(todo_count(), calculated=[{"key": "s", "label": "S", "text": "status"}], group_by=["s"]),
+				"Bar",
+				"new columns (s)",
+			),
+			(
+				spec(todo_count(), filters=[{"any": [["status", "=", "Open"], ["priority", "=", "High"]]}]),
+				"Bar",
+				"any of these",
+			),
 			(spec(simple_ratio), "Number", None),
 			(spec({"metric": METRIC}, group_by=["status"]), "Bar", None),
 			(spec(undated, time={"interval": "month"}), "Number", None),

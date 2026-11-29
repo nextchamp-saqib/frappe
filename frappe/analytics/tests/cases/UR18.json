@@ -2,12 +2,22 @@
  "id": "UR18",
  "title": "Orders by partner, 'Direct' when there is none",
  "user": "kaveri",
- "says": "no: no fallback value (coalesce) for a group; the empty group comes as null",
+ "says": "yes: a new column of the partner, or Direct when it is not set",
  "specs": [
   {
    "name": "main",
    "spec": {
     "version": 1,
+    "calculated": [
+     {
+      "key": "partner",
+      "label": "Partner",
+      "first_set": [
+       "sales_partner"
+      ],
+      "else": "Direct"
+     }
+    ],
     "metrics": [
      {
       "key": "count",
@@ -18,7 +28,7 @@
      }
     ],
     "group_by": [
-     "sales_partner"
+     "partner"
     ],
     "filters": [
      [

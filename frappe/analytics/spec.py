@@ -91,6 +91,26 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("filter.timespan=next 7 days", "filter.timespan=next 14 days", "filter.timespan=next 30 days"),
 		*("rows.version", "rows.source", "rows.columns", "rows.filters", "rows.related"),
 		*("rows.order_by", "rows.steps"),
+		# conditions of several filters: an any of filters and of alls, an all of filters
+		*("any_filter.any", "all_filter.all"),
+		# new columns, made of each row: one shape for each kind
+		*("query.calculated", "rows.calculated"),
+		*("if_column.key", "if_column.label", "if_column.if", "if_column.else"),
+		*("branch.when", "branch.then"),
+		*("days_between_column.key", "days_between_column.label", "days_between_column.days_between"),
+		"today.today",
+		*("first_set_column.key", "first_set_column.label", "first_set_column.first_set"),
+		"first_set_column.else",
+		*("arithmetic_column.key", "arithmetic_column.label", "arithmetic_column.arithmetic"),
+		*("arithmetic_column.format", "arithmetic_column.precision", "arithmetic_column.currency"),
+		*("arithmetic_column.format=number", "arithmetic_column.format=currency"),
+		"arithmetic_column.format=percent",
+		*("text_column.key", "text_column.label", "text_column.text", "text_column.take"),
+		*("text_column.case", "text_column.take=first_word"),
+		*("text_column.case=lower", "text_column.case=upper"),
+		*("period_column.key", "period_column.label", "period_column.period", "period_column.interval"),
+		*("period_column.interval=hour", "period_column.interval=day", "period_column.interval=week"),
+		*("period_column.interval=month", "period_column.interval=quarter", "period_column.interval=year"),
 		*("source.doctype", "source.parent_doctype", "source.step"),
 		# what each chart type draws, and what the Chart tab writes on every type
 		*(
@@ -187,6 +207,12 @@ MAX_ORDERS = 5
 MAX_LIMIT = 100_000
 MAX_STEP_DEPTH = 3
 MAX_STEP_NAME = 140
+MAX_CALCULATED = 20
+# a new column may read an earlier one, which may read one before it
+MAX_CALCULATED_DEPTH = 3
+MAX_BRANCHES = 20
+MAX_FIRST_SET = 5
+MAX_ANY = 20
 
 
 class SpecError(frappe.ValidationError):
@@ -209,6 +235,38 @@ class Filter(NamedTuple):
 
 	def as_list(self) -> list:
 		return [self.field, self.operator, self.value]
+
+
+@dataclass(frozen=True, slots=True)
+class AnyOf:
+	"""`{"any": [...]}`: a row is kept when one of its items keeps it. Inside an `any`, an item may be
+	an `AllOf`."""
+
+	items: tuple["FilterItem", ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AllOf:
+	"""`{"all": [...]}`, inside an `any`: a row is kept when every one of its filters keeps it."""
+
+	items: tuple[Filter, ...]
+
+
+FilterItem = Filter | AnyOf | AllOf
+
+
+def leaves(filters) -> Iterator[Filter]:
+	"""The filters of a list, those inside its `any` and `all` items included."""
+	for f in filters:
+		if isinstance(f, AnyOf | AllOf):
+			yield from leaves(f.items)
+		else:
+			yield f
+
+
+def filter_fields(item) -> list[str]:
+	"""The fields a filter, or every filter of an `any` or `all`, names."""
+	return [f[0] for f in leaves([item])]
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,6 +414,111 @@ class FormulaMetric:
 Metric = SavedMetric | AggregateMetric | FormulaMetric
 
 
+# new columns: a value each row makes of its fields, by a kind with its own rules, never a free
+# expression. Each names the fields (or earlier new columns) it reads with `names()`.
+
+
+@dataclass(frozen=True, slots=True)
+class Branch:
+	when: tuple[FilterItem, ...]
+	then: str | int | float
+
+
+@dataclass(frozen=True, slots=True)
+class IfColumn:
+	"""The `then` of the first branch whose `when` holds, else `else`, else empty."""
+
+	key: str
+	branches: tuple[Branch, ...]
+	otherwise: str | int | float | None = None
+	label: str | None = None
+
+	def names(self) -> list[str]:
+		return [f for b in self.branches for item in b.when for f in filter_fields(item)]
+
+
+@dataclass(frozen=True, slots=True)
+class DaysBetween:
+	"""`end` - `start` in whole days; either side None is today."""
+
+	key: str
+	start: str | None
+	end: str | None
+	label: str | None = None
+
+	def names(self) -> list[str]:
+		return [p for p in (self.start, self.end) if p]
+
+
+@dataclass(frozen=True, slots=True)
+class FirstSet:
+	"""The first of `paths` that is set, as the framework's `is set` reads each, else `else`."""
+
+	key: str
+	paths: tuple[str, ...]
+	otherwise: str | int | float | None = None
+	label: str | None = None
+
+	def names(self) -> list[str]:
+		return list(self.paths)
+
+
+@dataclass(frozen=True, slots=True)
+class Arithmetic:
+	"""`+ - * / ( )` over number fields, numbers and earlier number columns, as a formula names
+	them: `({grand_total} - {discount_amount}) * {conversion_rate}`."""
+
+	key: str
+	formula: str
+	format: str = "number"
+	precision: int | None = None
+	# a Currency field whose currency the result is in
+	currency: str | None = None
+	label: str | None = None
+
+	def names(self) -> list[str]:
+		return list(dict.fromkeys(FORMULA_REF.findall(self.formula)))
+
+
+@dataclass(frozen=True, slots=True)
+class TextColumn:
+	"""A text field, trimmed, its first word when `take` says so, in a `case` when one is given."""
+
+	key: str
+	path: str
+	take: str | None = None
+	case: str | None = None
+	label: str | None = None
+
+	def names(self) -> list[str]:
+		return [self.path]
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodColumn:
+	"""A date as the first day of its period (an hour: its start): a list's column only."""
+
+	key: str
+	path: str
+	interval: str
+	label: str | None = None
+
+	def names(self) -> list[str]:
+		return [self.path]
+
+
+Calculated = IfColumn | DaysBetween | FirstSet | Arithmetic | TextColumn | PeriodColumn
+# a new column's kind, the key that holds it, and the shape it is read as
+CALCULATED_KINDS = {
+	"if": "if_column",
+	"days_between": "days_between_column",
+	"first_set": "first_set_column",
+	"arithmetic": "arithmetic_column",
+	"text": "text_column",
+	"period": "period_column",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class Spec:
 	metrics: tuple[Metric, ...]
@@ -366,6 +529,7 @@ class Spec:
 	order_by: tuple[Order, ...] = ()
 	limit: int | None = None
 	steps: dict[str, "Spec"] = field(default_factory=dict)
+	calculated: tuple[Calculated, ...] = ()
 
 	@property
 	def interval(self) -> str | None:
@@ -383,6 +547,9 @@ class Spec:
 
 	def each_groups(self) -> dict[str, EachGroup]:
 		return {g.key: g for g in self.group_by if isinstance(g, EachGroup)}
+
+	def calculated_by_key(self) -> dict[str, Calculated]:
+		return {c.key: c for c in self.calculated}
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,9 +569,13 @@ class Rows:
 	related: tuple[Related, ...] = ()
 	order_by: tuple[Order, ...] = ()
 	steps: dict[str, Spec] = field(default_factory=dict)
+	calculated: tuple[Calculated, ...] = ()
 
 	def related_by_key(self) -> dict[str, Related]:
 		return {r.key: r for r in self.related}
+
+	def calculated_by_key(self) -> dict[str, Calculated]:
+		return {c.key: c for c in self.calculated}
 
 
 # reading
@@ -549,11 +720,177 @@ def parse_filter(value, where: str) -> Filter:
 	return Filter(fieldname, op, v)
 
 
-def parse_filters(value, where: str = "filters") -> tuple[Filter, ...]:
-	return tuple(parse_filter(f, f"{where}[{i}]") for i, f in enumerate(_list(value, where)))
+def parse_filters(value, where: str = "filters", any_of: bool = False) -> tuple[FilterItem, ...]:
+	"""A list of filters, all of which hold. With `any_of`, an item may be `{"any": [...]}`, whose
+	items may be filters or `{"all": [...]}` of filters."""
+	return tuple(
+		parse_filter_item(f, f"{where}[{i}]", 0 if any_of else None)
+		for i, f in enumerate(_list(value, where))
+	)
 
 
-def _is_date(value) -> bool:
+def parse_filter_item(value, where: str, depth: int | None) -> FilterItem:
+	"""A filter, or at `depth` 0 an `any`, at 1 (inside an `any`) an `all`; None allows neither."""
+	if not isinstance(value, dict):
+		return parse_filter(value, where)
+	kind = "any" if "any" in value else "all" if "all" in value else None
+	if depth is None or kind is None:
+		refuse(
+			_("{0} must be [field, operator, value]: {1}").format(where, frappe.as_json(value))
+			if depth is None
+			else _('{0} must be [field, operator, value], or {{"any": [...]}}: {1}').format(
+				where, frappe.as_json(value)
+			)
+		)
+	if kind == "any" and depth != 0:
+		refuse(_("{0}: an any inside an any is one any: put its filters in the outer one").format(where))
+	if kind == "all" and depth != 1:
+		refuse(_("{0}: all is for inside an any: every filter of the list holds already").format(where))
+	shape, what = ("any_filter", _("any of these")) if kind == "any" else ("all_filter", _("all of these"))
+	r = _Reader(value, where).object(shape, what)
+	items = tuple(
+		parse_filter_item(x, f"{where}.{kind}[{i}]", depth + 1 if kind == "any" else None)
+		for i, x in enumerate(_list(r[kind], f"{where}.{kind}", MAX_ANY, least=2))
+	)
+	return AnyOf(items) if kind == "any" else AllOf(items)
+
+
+def _literal(value, where: str, empty: str):
+	"""A then or an else: a text or a number. An empty text is refused with `empty`."""
+	if isinstance(value, str) and not value.strip():
+		refuse(empty)
+	if isinstance(value, str):
+		return _text(value, where)
+	if not isinstance(value, int | float) or isinstance(value, bool) or not math.isfinite(value):
+		refuse(_("{0} must be a text or a number").format(where))
+	return value
+
+
+def _calculated(value, where: str, in_rows: bool) -> tuple[Calculated, ...]:
+	columns = tuple(
+		_column(c, f"{where}[{i}]", in_rows) for i, c in enumerate(_list(value, where, MAX_CALCULATED))
+	)
+	depths = {}
+	for i, c in enumerate(columns):
+		name = c.label or c.key
+		if c.key in depths:
+			refuse(_("{0}: the key {1} is used twice").format(where, frappe.bold(c.key)))
+		later = {x.key for x in columns[i:]}
+		inner = []
+		for ref in c.names():
+			if ref in later:
+				refuse(
+					_(
+						"{0} reads {1}, which is not made before it: a new column reads only those above it"
+					).format(frappe.bold(name), frappe.bold(ref))
+				)
+			if ref in depths:
+				inner.append(depths[ref])
+		depths[c.key] = 1 + max(inner, default=0)
+		if depths[c.key] > MAX_CALCULATED_DEPTH:
+			refuse(
+				_("{0} reads new columns more than {1} deep").format(frappe.bold(name), MAX_CALCULATED_DEPTH)
+			)
+	return columns
+
+
+def _column(value, where: str, in_rows: bool) -> Calculated:
+	if not isinstance(value, dict):
+		refuse(_("{0} must be an object").format(where))
+	kinds = [k for k in CALCULATED_KINDS if k in value]
+	if len(kinds) != 1:
+		refuse(_("{0} needs exactly one of {1}").format(where, ", ".join(CALCULATED_KINDS)))
+	kind = kinds[0]
+	r = _Reader(value, where).object(CALCULATED_KINDS[kind], _("a new column ({0})").format(kind))
+	key = _key(r.get("key"), f"{where}.key")
+	label = _text(r.get("label"), f"{where}.label", required=False)
+	name = label or key
+	at = f"{where}.{kind}"
+	match kind:
+		case "if":
+			branches = []
+			for i, b in enumerate(_list(r["if"], at, MAX_BRANCHES, least=1)):
+				x = _Reader(b, f"{at}[{i}]").object("branch", _("a branch"))
+				when = parse_filters(x.get("when"), f"{at}[{i}].when", any_of=True)
+				if not when:
+					refuse(_("{0} needs a filter").format(f"{at}[{i}].when"))
+				if "then" not in x:
+					refuse(_("{0} needs then").format(f"{at}[{i}]"))
+				then = _literal(x["then"], f"{at}[{i}].then", _("{0}: a branch gives a value").format(name))
+				branches.append(Branch(when, then))
+			otherwise = None
+			if r.get("else") is not None:
+				otherwise = _literal(
+					r["else"], f"{where}.else", _("{0}: leave out else for Not set").format(name)
+				)
+			values = [b.then for b in branches] + ([otherwise] if otherwise is not None else [])
+			if len({isinstance(v, str) for v in values}) > 1:
+				refuse(_("{0}: the branches give text and a number").format(name))
+			return IfColumn(key, tuple(branches), otherwise, label)
+		case "days_between":
+			sides = []
+			for i, e in enumerate(_list(r["days_between"], at, 2, least=2)):
+				if isinstance(e, dict):
+					t = _Reader(e, f"{at}[{i}]").object("today", _("today"))
+					if t.get("today") is not True:
+						refuse(_("{0} must be true").format(f"{at}[{i}].today"))
+					sides.append(None)
+				else:
+					sides.append(_path(e, f"{at}[{i}]"))
+			if sides == [None, None]:
+				refuse(_("{0}: both ends are today").format(name))
+			return DaysBetween(key, sides[0], sides[1], label)
+		case "first_set":
+			paths = tuple(
+				_path(p, f"{at}[{i}]")
+				for i, p in enumerate(_list(r["first_set"], at, MAX_FIRST_SET, least=1))
+			)
+			otherwise = None
+			if r.get("else") is not None:
+				otherwise = _literal(
+					r["else"], f"{where}.else", _("{0}: leave out else for Not set").format(name)
+				)
+			return FirstSet(key, paths, otherwise, label)
+		case "arithmetic":
+			formula = _text(r["arithmetic"], at, most=1000)
+			parse_formula(formula)
+			refs = FORMULA_REF.findall(formula)
+			if not refs:
+				refuse(_("{0} names no field: put one in braces, as {{grand_total}}").format(name))
+			for ref in refs:
+				_path(ref, at)
+			return Arithmetic(
+				key,
+				formula,
+				_choice(r.get("format", "number"), "arithmetic_column.format", f"{where}.format"),
+				_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
+				_path(r.get("currency"), f"{where}.currency", required=False),
+				label,
+			)
+		case "text":
+			return TextColumn(
+				key,
+				_path(r["text"], at),
+				_choice(r.get("take"), "text_column.take", f"{where}.take", required=False),
+				_choice(r.get("case"), "text_column.case", f"{where}.case", required=False),
+				label,
+			)
+		case "period":
+			if not in_rows:
+				refuse(
+					_("{0}: a chart groups by one period, its time: a period column is for a list").format(
+						name
+					)
+				)
+			return PeriodColumn(
+				key,
+				_path(r["period"], at),
+				_choice(r.get("interval"), "period_column.interval", f"{where}.interval"),
+				label,
+			)
+
+
+def is_date(value) -> bool:
 	if not isinstance(value, str) or not DATE.fullmatch(value):
 		return False
 	try:
@@ -587,7 +924,7 @@ def parse_range(value, where: str = "time.range") -> TimeRange:
 	ends = []
 	for end in ("from", "to"):
 		v = r.get(end)
-		if v is not None and not _is_date(v):
+		if v is not None and not is_date(v):
 			refuse(_("{0} must be a date as YYYY-MM-DD: {1}").format(f"{where}.{end}", repr(v)))
 		ends.append(v)
 	if not any(ends):
@@ -750,7 +1087,7 @@ def _metric(value, where: str, part=False) -> Metric:
 		step=step,
 		parent_doctype=_text(r.get("parent_doctype"), f"{where}.parent_doctype", required=False),
 		field=_path(r.get("field"), f"{where}.field", required=aggregate != "count"),
-		filters=parse_filters(r.get("filters"), f"{where}.filters"),
+		filters=parse_filters(r.get("filters"), f"{where}.filters", any_of=True),
 		date_field=_path(r.get("date_field"), f"{where}.date_field", required=False),
 		format=_choice(r.get("format", "number"), "metric.format", f"{where}.format"),
 		precision=_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
@@ -804,10 +1141,11 @@ def _spec(value, where: str, in_step: bool, step_name: str | None = None) -> Spe
 		metrics=metrics,
 		group_by=group_by,
 		time=_time(r["time"], at("time")) if r.get("time") is not None else None,
-		filters=parse_filters(r.get("filters"), at("filters")),
+		filters=parse_filters(r.get("filters"), at("filters"), any_of=True),
 		related=related,
 		order_by=order_by,
 		limit=_int(r.get("limit"), at("limit"), 1, MAX_LIMIT, required=False),
+		calculated=_calculated(r.get("calculated"), at("calculated"), in_rows=False),
 	)
 	_check_names(spec, where)
 	return spec
@@ -829,14 +1167,16 @@ def _check_names(spec: Spec, where: str):
 			claim(p.key, "part")
 	for r in spec.related:
 		claim(r.key, "related")
+	for c in spec.calculated:
+		claim(c.key, "calculated")
 	groups = set()
 	for g in spec.group_by:
 		if g.key in groups:
 			refuse(_("{0} is grouped by twice").format(frappe.bold(g.key)))
 		groups.add(g.key)
 		# a result column is named by its key: a group's and a metric's cannot be one; a group by a
-		# related value is that value's column
-		if keys.get(g.key) != "related":
+		# related value or a new column is that value's column
+		if keys.get(g.key) not in ("related", "calculated"):
 			claim(g.key, "group")
 	if spec.interval and PERIOD not in groups:
 		claim(PERIOD, "time")
@@ -1063,20 +1403,22 @@ def _rows(value: dict) -> Rows:
 	related = tuple(
 		_related(x, f"related[{i}]") for i, x in enumerate(_list(r.get("related"), "related", 10))
 	)
-	keys = [x.key for x in related]
+	calculated = _calculated(r.get("calculated"), "calculated", in_rows=True)
+	keys = [x.key for x in (*related, *calculated)]
 	if len(set(keys)) != len(keys):
-		refuse(_("related: a key is used twice"))
+		refuse(_("related and calculated: a key is used twice"))
 	steps = _steps(r.get("steps"))
 	rows = Rows(
 		source=source,
 		columns=columns,
-		filters=parse_filters(r.get("filters")),
+		filters=parse_filters(r.get("filters"), any_of=True),
 		related=related,
 		order_by=tuple(
 			_order(o, f"order_by[{i}]")
 			for i, o in enumerate(_list(r.get("order_by"), "order_by", MAX_ORDERS))
 		),
 		steps=steps,
+		calculated=calculated,
 	)
 	if source.step:
 		_check_steps(Spec(metrics=(AggregateMetric("x", "x", "count", step=source.step),)), steps)
@@ -1193,7 +1535,8 @@ def dump_rows(rows: Rows) -> dict:
 		**_clean(
 			{
 				"columns": list(rows.columns),
-				"filters": [f.as_list() for f in rows.filters],
+				"calculated": [dump_column(c) for c in rows.calculated],
+				"filters": [dump_filter(f) for f in rows.filters],
 				"related": [_dump_related(r) for r in rows.related],
 				"order_by": [{"by": o.by, "order": o.order} for o in rows.order_by],
 			}
@@ -1221,7 +1564,9 @@ def _dump_spec(spec: Spec) -> dict:
 			time["range"] = dump_range(spec.time.range)
 		out["time"] = time
 	if spec.filters:
-		out["filters"] = [f.as_list() for f in spec.filters]
+		out["filters"] = [dump_filter(f) for f in spec.filters]
+	if spec.calculated:
+		out["calculated"] = [dump_column(c) for c in spec.calculated]
 	if spec.related:
 		out["related"] = [_dump_related(r) for r in spec.related]
 	if spec.order_by:
@@ -1258,13 +1603,46 @@ def dump_metric(m: Metric) -> dict:
 			"parent_doctype": m.parent_doctype,
 			"aggregate": m.aggregate,
 			"field": m.field,
-			"filters": [f.as_list() for f in m.filters],
+			"filters": [dump_filter(f) for f in m.filters],
 			"date_field": m.date_field,
 			"format": m.format if m.format != "number" else None,
 			"precision": m.precision,
 			"show_as": m.show_as,
 		}
 	)
+
+
+def dump_filter(f: FilterItem):
+	if isinstance(f, AnyOf):
+		return {"any": [dump_filter(x) for x in f.items]}
+	if isinstance(f, AllOf):
+		return {"all": [dump_filter(x) for x in f.items]}
+	return list(f)
+
+
+def dump_column(c: Calculated) -> dict:
+	out = {"key": c.key, "label": c.label}
+	match c:
+		case IfColumn():
+			out["if"] = [{"when": [dump_filter(f) for f in b.when], "then": b.then} for b in c.branches]
+			out["else"] = c.otherwise
+		case DaysBetween():
+			out["days_between"] = [p if p else {"today": True} for p in (c.start, c.end)]
+		case FirstSet():
+			out["first_set"] = list(c.paths)
+			out["else"] = c.otherwise
+		case Arithmetic():
+			out.update(
+				arithmetic=c.formula,
+				format=c.format if c.format != "number" else None,
+				precision=c.precision,
+				currency=c.currency,
+			)
+		case TextColumn():
+			out.update(text=c.path, take=c.take, case=c.case)
+		case PeriodColumn():
+			out.update(period=c.path, interval=c.interval)
+	return _clean(out)
 
 
 def _dump_group(g: Group):

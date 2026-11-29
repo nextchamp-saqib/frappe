@@ -220,7 +220,7 @@ class Behind:
 		terms = engine.doctype_terms(derived, links)
 
 		def has_field(fieldname):
-			return fieldname in derived or links.has(fieldname)
+			return links.can_make(fieldname, derived)
 
 		date_df = meta.get_field(metric.date_field) if metric.date_field else None
 		filters = list(metric.filters)
@@ -256,7 +256,7 @@ class Behind:
 			names.add(fieldname)
 			if fieldname in derived:
 				fields.append(terms(fieldname).as_(alias))
-				columns.append({**q.derived_column(derived[fieldname]), "name": fieldname})
+				columns.append({**q.derived_column(derived[fieldname], links), "name": fieldname})
 			elif "." in fieldname:
 				fields.append(terms(fieldname).as_(alias))
 				columns.append({**links.column(fieldname), "name": fieldname})
@@ -275,7 +275,7 @@ class Behind:
 				continue
 			aliases[f"_g{i}"] = g
 			add(g, f"_g{i}" if engine.is_term(g, derived) else g)
-		for j, path in enumerate(engine.currency_columns(meta, links, columns, names)):
+		for j, path in enumerate(engine.currency_columns(meta, links, columns, names, derived)):
 			alias = f"_x{j}" if "." in path else path
 			fields.append(links.field_term(path, {}).as_(alias) if "." in path else path)
 			aliases[alias] = path

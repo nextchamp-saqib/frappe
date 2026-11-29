@@ -20,8 +20,16 @@ from pypika.terms import Criterion, Field, Term
 
 import frappe
 from frappe import _
-from frappe.analytics.spec import ZERO_WHEN_EMPTY, RangeGroup, Related
-from frappe.analytics.terms import AGGREGATES, column_of, filter_criterion, range_case
+from frappe.analytics.calculated import Column, is_calculated
+from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, Filter, PeriodColumn, RangeGroup, Related
+from frappe.analytics.terms import (
+	AGGREGATES,
+	column_of,
+	currency_path,
+	filter_criterion,
+	period_span,
+	range_case,
+)
 from frappe.database.operator_map import func_is
 from frappe.database.query import IS_SET_EMPTY_VALUES, Engine
 from frappe.model import table_fields
@@ -75,6 +83,7 @@ class Links:
 		self.hops = {}  # path prefix -> (table, doctype)
 		self.joins = []  # (table or subquery, ON criterion)
 		self.summaries = {}  # a related value's key -> term
+		self.made = {}  # (a new column's key, for_filtering) -> term
 		self.checked = set()
 		self._engine = None
 
@@ -253,15 +262,88 @@ class Links:
 		return self.table[name]
 
 	def derived(self, d, derived: dict, *, for_filtering: bool = False):
-		"""The term of a related value or a group in ranges. The field a range reads is checked as
-		one whose value is returned, unless the term only filters (`for_filtering`)."""
+		"""The term of a related value, a group in ranges or a new column. The fields a range or a
+		new column reads are checked as ones whose value is returned, unless the term only filters
+		(`for_filtering`)."""
 		if isinstance(d, Related):
 			return self.related(d)
+		if is_calculated(d):
+			key = (d.key, for_filtering)
+			if key not in self.made:
+				column = Column(d, self, derived)
+				column.check()
+				self.made[key] = column.term(for_filtering)
+			return self.made[key]
 		if isinstance(d, RangeGroup):
 			if d.field in derived and isinstance(derived[d.field], RangeGroup):
 				refuse(_("A group in ranges cannot read another group in ranges: {0}").format(d.field))
 			return range_case(self.field_term(d.field, derived, for_filtering=for_filtering), d.ranges)
 		refuse(_("Not a derived value: {0}").format(d))
+
+	def can_make(self, name: str, derived: dict) -> bool:
+		"""Whether a name is a field of this DocType, a path to one, or a value the spec makes of a
+		row: a new column, when every field it reads is one."""
+		if name in derived:
+			d = derived[name]
+			return not is_calculated(d) or all(self.can_make(n, derived) for n in d.names())
+		return self.has(name)
+
+	def fieldtype_of(self, name: str, derived: dict) -> str:
+		"""The fieldtype of a field, a path, or a value the spec makes of a row."""
+		if name not in derived:
+			return self.column(name)["fieldtype"]
+		d = derived[name]
+		if isinstance(d, RangeGroup):
+			return "Data"
+		if isinstance(d, Related):
+			return related_fieldtype(d)
+		return Column(d, self, derived).fieldtype_of_result()
+
+	def currency_path_of(self, name: str | None, derived: dict) -> str | None:
+		"""Where each row's currency of an amount is read (`terms.currency_path`), a new column's too."""
+		if name in derived:
+			d = derived[name]
+			return Column(d, self, derived).currency_path() if is_calculated(d) else None
+		return currency_path(self.meta, name)
+
+	def derived_column(self, d, derived: dict) -> dict:
+		"""The column a result shows for a new column."""
+		return Column(d, self, derived).column()
+
+	def condition(self, item, derived: dict, *, for_filtering: bool = True) -> Criterion:
+		"""A filter, or an `any` or `all` of them, as one criterion, read as the same filter reads
+		at the top of a spec: a field of this DocType by the framework's own filter path, a linked
+		field by `criterion`, a derived value by `filter_criterion`. A filter of a new column's `when`
+		that is read as a value checks its fields as read (`for_filtering=False`)."""
+		if isinstance(item, AnyOf):
+			return Criterion.any(
+				[self.condition(f, derived, for_filtering=for_filtering) for f in item.items]
+			)
+		if isinstance(item, AllOf):
+			return Criterion.all(
+				[self.condition(f, derived, for_filtering=for_filtering) for f in item.items]
+			)
+		field, op, value = item
+		d = derived.get(field)
+		if isinstance(d, PeriodColumn) and str(op).lower() in ("=", "between"):
+			# a period is a range of its date: the date's own filter, which its index serves
+			ends = [value, value] if str(op).lower() == "=" else list(value)
+			first, last = period_span(d.interval, ends[0])[0], period_span(d.interval, ends[1])[1]
+			leaf = Filter(d.path, "between", [str(first), str(last)])
+			return self.condition(leaf, derived, for_filtering=for_filtering)
+		if d is not None:
+			term = self.field_term(field, derived, for_filtering=for_filtering)
+			return filter_criterion(term, op, value, self.fieldtype_of(field, derived))
+		if "." in field:
+			return self.criterion(field, self.term(field, for_filtering=for_filtering), op, value)
+		# a bare name the walk refuses would make the engine join a child table onto its own query,
+		# which is thrown away, and the criterion would name a table that is not joined
+		self.walk(field)
+		if not for_filtering:
+			self.check(field)
+		out = []
+		self.engine.apply_filters([[field, op, value]], collect=out)
+		return Criterion.all(out)
 
 	def related(self, r: Related):
 		"""A summary of related records as a term: a grouped query on the related DocType, built by

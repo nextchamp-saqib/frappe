@@ -261,14 +261,24 @@ def _add_explore(out: dict, spec: dict, chart_type: str | None) -> None:
 def explore_gap(spec: dict, chart_type: str | None = None) -> str | None:
 	"""Why Explore cannot open a spec (a canonical one, as `dump` writes it) for editing, or None
 	when it can. The rules are Explore's own (`steps_from_spec` in
-	`page/insights/explore/state.js`): one source for every number, a formula only as one
-	aggregate over another, and a date to put a time interval on."""
+	`page/insights/explore/state.js`): no new column and no any-of filter, one source for every
+	number, a formula only as one aggregate over another, and a date to put a time interval on."""
 	return _gap(spec, spec.get("steps") or {}, chart_type, 0)
 
 
 def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | None:
 	if depth > EXPLORE_MAX_DEPTH:
 		return _("its steps are more than {0} deep").format(EXPLORE_MAX_DEPTH)
+	# the screens for these come next (spec-next rows 8 and 13)
+	if spec.get("calculated"):
+		return _("it makes new columns ({0}), which Explore cannot edit yet").format(
+			", ".join(c["key"] for c in spec["calculated"])
+		)
+	filters = [spec.get("filters")] + [
+		p.get("filters") for m in spec["metrics"] for p in [m, *(m.get("parts") or [])]
+	]
+	if any(isinstance(f, dict) for fs in filters for f in fs or ()):
+		return _("it has an any of these filter, which Explore cannot edit yet")
 	sources, date_field = set(), None
 	for m in spec["metrics"]:
 		if m.get("metric"):

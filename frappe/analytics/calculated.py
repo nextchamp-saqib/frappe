@@ -1,0 +1,352 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""New columns on a DocType's rows (`spec.Calculated`), as pypika terms built from the framework's
+own classes: no SQL text is parsed.
+
+A column's term is made on a `Links`, which checks every field it names as the column is used: a
+column whose value is returned, grouped on or summed reads each of its fields with the read check;
+one used only in a filter checks them as a filter (`for_filtering`). A stored field is empty as the
+framework's `is set` reads it, by its fieldtype; a new column only when NULL, and a text one is
+never `''`.
+"""
+
+import re
+
+from pypika import functions as fn
+from pypika.terms import Case, Criterion, Term, ValueWrapper
+
+import frappe
+from frappe import _
+from frappe.analytics.spec import (
+	Arithmetic,
+	Calculated,
+	DaysBetween,
+	FirstSet,
+	IfColumn,
+	PeriodColumn,
+	TextColumn,
+	is_date,
+	parse_formula,
+)
+from frappe.analytics.terms import DATE_TYPES, currency_path
+from frappe.database.query import IS_SET_EMPTY_VALUES
+from frappe.query_builder.custom import DateTrunc
+from frappe.query_builder.functions import Coalesce, DateDiff, Locate
+from frappe.utils import get_system_timezone, today
+
+TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d:[0-5]\d")
+CALCULATED = (IfColumn, DaysBetween, FirstSet, Arithmetic, TextColumn, PeriodColumn)
+# what each kind of value is called in a refusal
+KIND_WORDS = {"number": _("a number"), "text": _("text"), "date": _("a date"), "time": _("a time")}
+
+
+def refuse(message, exc=frappe.ValidationError):
+	frappe.throw(message, exc, title=_("New column"))
+
+
+def is_calculated(d) -> bool:
+	return isinstance(d, CALCULATED)
+
+
+def kind_of(fieldtype: str | None) -> str:
+	"""What a value of a fieldtype is, as the framework's `is set` reads it: its empty value."""
+	if fieldtype in DATE_TYPES:
+		return "date"
+	empty = IS_SET_EMPTY_VALUES.get(fieldtype, "")
+	if empty == 0:
+		return "number"
+	if empty == "00:00:00":
+		return "time"
+	return "text"
+
+
+def name_of(c: Calculated) -> str:
+	return c.label or c.key
+
+
+class Column:
+	"""One new column on one `Links`: its term, its fieldtype and the column a result shows."""
+
+	def __init__(self, c: Calculated, links, derived: dict):
+		self.c = c
+		self.links = links
+		self.derived = derived
+
+	# what a name the column reads is
+
+	def fieldtype(self, name: str) -> str:
+		return self.links.fieldtype_of(name, self.derived)
+
+	def label(self, name: str) -> str:
+		if name in self.derived:
+			return name_of(self.derived[name]) if is_calculated(self.derived[name]) else name
+		return self.links.column(name)["path_label"]
+
+	def is_stored(self, name: str) -> bool:
+		"""A field of the row's own DocType, which Frappe stores as 0 or `''` when unfilled."""
+		return name not in self.derived and "." not in name
+
+	def empty_value(self, name: str):
+		"""What a name reads as when it is not set: by its fieldtype for a stored field, through a Link
+		too (a missing record is NULL either way); NULL alone for a new column."""
+		if name in self.derived:
+			return None
+		return IS_SET_EMPTY_VALUES.get(self.fieldtype(name), "")
+
+	def ref(self, name: str, for_filtering: bool):
+		return self.links.field_term(name, self.derived, for_filtering=for_filtering)
+
+	# checks: what each kind may read, said with the column's and the field's labels
+
+	def check(self):
+		c, name = self.c, name_of(self.c)
+		if self.links.has(c.key):
+			refuse(
+				_("{0} is a field of {1}: give the new column another key").format(
+					frappe.bold(c.key), _(self.links.doctype)
+				)
+			)
+		for ref in c.names():
+			if ref not in self.derived and not self.links.has(ref):
+				refuse(_("{0}: {1} has no field {2}").format(name, _(self.links.doctype), frappe.bold(ref)))
+		match c:
+			case DaysBetween() | PeriodColumn():
+				for ref in c.names():
+					if kind_of(self.fieldtype(ref)) != "date":
+						refuse(_("{0}: {1} is not a date").format(name, frappe.bold(self.label(ref))))
+				if (
+					isinstance(c, PeriodColumn)
+					and c.interval == "hour"
+					and self.fieldtype(c.path) != "Datetime"
+				):
+					refuse(
+						_("{0}: {1} holds days: pick Day or longer").format(
+							name, frappe.bold(self.label(c.path))
+						)
+					)
+			case TextColumn():
+				if kind_of(self.fieldtype(c.path)) != "text":
+					refuse(_("{0}: {1} is not text").format(name, frappe.bold(self.label(c.path))))
+			case FirstSet():
+				self.check_first_set()
+			case Arithmetic():
+				for ref in c.names():
+					if kind_of(self.fieldtype(ref)) != "number":
+						refuse(_("{0}: {1} is not a number").format(name, frappe.bold(self.label(ref))))
+				if c.currency and (
+					not self.is_stored(c.currency) or self.fieldtype(c.currency) != "Currency"
+				):
+					refuse(
+						_("{0}: currency names {1}, which is not an amount of {2}").format(
+							name, frappe.bold(c.currency), _(self.links.doctype)
+						)
+					)
+				self.currency_path()
+
+	def check_first_set(self):
+		c, name = self.c, name_of(self.c)
+		kinds = {ref: kind_of(self.fieldtype(ref)) for ref in c.paths}
+		first = c.paths[0]
+		for ref, kind in kinds.items():
+			if kind != kinds[first]:
+				refuse(
+					_("{0}: {1} holds {2} and {3} {4}").format(
+						name,
+						frappe.bold(self.label(first)),
+						KIND_WORDS[kinds[first]],
+						frappe.bold(self.label(ref)),
+						KIND_WORDS[kind],
+					)
+				)
+		if c.otherwise is None:
+			return
+		kind, value = kinds[first], c.otherwise
+		ok = {
+			"number": not isinstance(value, str),
+			"text": isinstance(value, str),
+			"date": is_date(value),
+			"time": isinstance(value, str) and _is_time_text(value),
+		}[kind]
+		if not ok:
+			refuse(
+				_("{0}: else is {1} and the fields are {2}").format(
+					name,
+					_("text") if isinstance(value, str) else _("a number"),
+					{"number": _("numbers"), "text": _("text"), "date": _("dates"), "time": _("times")}[kind],
+				)
+			)
+
+	# the value
+
+	def fieldtype_of_result(self) -> str:
+		c = self.c
+		match c:
+			case IfColumn():
+				values = [b.then for b in c.branches] + ([c.otherwise] if c.otherwise is not None else [])
+				if any(isinstance(v, str) for v in values):
+					return "Data"
+				return "Int" if all(isinstance(v, int) for v in values) else "Float"
+			case DaysBetween():
+				return "Int"
+			case FirstSet():
+				types = {self.fieldtype(p) for p in c.paths}
+				if len(types) == 1:
+					return types.pop()
+				kind = kind_of(next(iter(types)))
+				return {"number": "Float", "date": "Datetime", "time": "Time"}.get(kind, "Data")
+			case Arithmetic():
+				return {"currency": "Currency", "percent": "Percent"}.get(c.format, "Float")
+			case PeriodColumn():
+				return "Datetime" if c.interval == "hour" else "Date"
+		return "Data"
+
+	def term(self, for_filtering: bool) -> Term:
+		c = self.c
+		match c:
+			case IfColumn():
+				case = Case()
+				for b in c.branches:
+					when = [
+						self.links.condition(f, self.derived, for_filtering=for_filtering) for f in b.when
+					]
+					case = case.when(Criterion.all(when), ValueWrapper(b.then))
+				if c.otherwise is not None:
+					case = case.else_(ValueWrapper(c.otherwise))
+				return case
+			case DaysBetween():
+				start, end = (
+					self.ref(p, for_filtering) if p else ValueWrapper(today()) for p in (c.start, c.end)
+				)
+				return DateDiff(end, start)
+			case FirstSet():
+				terms = []
+				for p in c.paths:
+					term, empty = self.ref(p, for_filtering), self.empty_value(p)
+					terms.append(term if empty is None else fn.NullIf(term, ValueWrapper(empty)))
+				if c.otherwise is not None:
+					terms.append(ValueWrapper(c.otherwise))
+				return terms[0] if len(terms) == 1 else Coalesce(*terms)
+			case Arithmetic():
+				return self.arithmetic(parse_formula(c.formula), for_filtering)
+			case TextColumn():
+				text = fn.Trim(self.ref(c.path, for_filtering))
+				if c.take == "first_word":
+					space = Locate(" ", text)
+					text = Case().when(space > 0, fn.Substring(text, 1, space - 1)).else_(text)
+				if c.case == "lower":
+					text = fn.Lower(text)
+				elif c.case == "upper":
+					text = fn.Upper(text)
+				return fn.NullIf(text, ValueWrapper(""))
+			case PeriodColumn():
+				return DateTrunc(c.interval, self.ref(c.path, for_filtering))
+
+	def arithmetic(self, node, for_filtering: bool) -> Term:
+		kind = node[0]
+		if kind == "num":
+			return ValueWrapper(node[1])
+		if kind == "ref":
+			term = self.ref(node[1], for_filtering)
+			# Frappe stores an unfilled number of the row as 0; a linked value that is missing, or
+			# that the user may not read, leaves the result empty, never 0
+			return fn.Coalesce(term, 0) if self.is_stored(node[1]) else term
+		if kind == "neg":
+			return ValueWrapper(0) - self.arithmetic(node[1], for_filtering)
+		if kind == "pos":
+			return self.arithmetic(node[1], for_filtering)
+		_op, cls, left, right = node
+		a, b = self.arithmetic(left, for_filtering), self.arithmetic(right, for_filtering)
+		name = cls.__name__
+		if name == "Add":
+			return a + b
+		if name == "Sub":
+			return a - b
+		if name == "Mult":
+			return a * b
+		# a whole number divided by another stays exact; by 0 it is empty
+		return (a * ValueWrapper(1.0)) / fn.NullIf(b, 0)
+
+	# currency (standard 4: no number adds amounts of currencies a reader cannot tell apart)
+
+	def currency_path(self) -> str | None:
+		"""Where the currency of an arithmetic's result is read on each row, as a Currency field's is
+		(`terms.currency_path`): its `currency` field's, else that of the amounts it adds. None for a
+		plain number. Refuses amounts of two currencies added or subtracted."""
+		c = self.c
+		if not isinstance(c, Arithmetic):
+			return None
+		meta = self.links.meta
+
+		def of(name):
+			if name in self.derived:
+				d = self.derived[name]
+				return (
+					Column(d, self.links, self.derived).currency_path() if isinstance(d, Arithmetic) else None
+				)
+			if self.fieldtype(name) != "Currency":
+				return None
+			# an amount through a Link has no currency this row can name
+			return currency_path(meta, name) if self.is_stored(name) else "?"
+
+		def walk(node):
+			kind = node[0]
+			if kind == "num":
+				return None
+			if kind == "ref":
+				return of(node[1])
+			if kind in ("neg", "pos"):
+				return walk(node[1])
+			_op, cls, left, right = node
+			a, b = walk(left), walk(right)
+			name = cls.__name__
+			if name in ("Add", "Sub"):
+				if a and b and (a != b or a == "?"):
+					refuse(
+						_(
+							"{0} adds amounts of two currencies: {1}. Name one currency, or filter to one"
+						).format(
+							frappe.bold(name_of(c)),
+							", ".join(self.label(r) for r in c.names() if self.fieldtype(r) == "Currency"),
+						)
+					)
+				return a or b
+			if name == "Mult":
+				if a and b:
+					refuse(_("{0} multiplies two amounts").format(frappe.bold(name_of(c))))
+				return a or b
+			# an amount divided by an amount is a plain ratio
+			return None if b else a
+
+		found = walk(parse_formula(c.formula))
+		if c.currency:
+			return currency_path(meta, c.currency)
+		return None if found == "?" else found
+
+	def column(self) -> dict:
+		"""The column a result shows for it."""
+		c = self.c
+		out = {
+			"name": c.key,
+			"label": name_of(c),
+			"kind": "group",
+			"fieldtype": self.fieldtype_of_result(),
+			"options": None,
+			"calculated": True,
+		}
+		if isinstance(c, FirstSet):
+			options = {self.links.column(p).get("options") for p in c.paths if p not in self.derived}
+			if out["fieldtype"] in ("Link", "Select") and len(options) == 1:
+				out["options"] = options.pop()
+		if isinstance(c, Arithmetic):
+			out["format"] = c.format
+			if c.precision is not None:
+				out["precision"] = c.precision
+		if isinstance(c, PeriodColumn):
+			out["interval"] = c.interval
+			if c.interval == "hour":
+				out["time_zone"] = get_system_timezone()
+		return out
+
+
+def _is_time_text(value: str) -> bool:
+	return bool(TIME.fullmatch(value))

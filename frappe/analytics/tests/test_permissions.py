@@ -234,6 +234,131 @@ class TestValuesAsGetList(IntegrationTestCase):
 		expected = {t[0]: sum(s[4] for s in SOURCES if s[1] == t[0]) for t in TARGETS}
 		self.assertEqual({r["name"]: r["x"] for r in out["rows"]}, expected)
 
+	# a new column reads its fields as its value is used, and an any reads each of its sides
+
+	def kinds_over(self, text, number, date):
+		"""A new column of each kind, each reading one of the fields given."""
+		return [
+			{
+				"key": "c_if",
+				"label": "If",
+				"if": [{"when": [[text, "=", "s-alpha"]], "then": "hit"}],
+				"else": "miss",
+			},
+			{
+				"key": "c_if_any",
+				"label": "If any",
+				"if": [{"when": [{"any": [["code", "=", "Z"], [text, "is", "set"]]}], "then": 1}],
+			},
+			*([{"key": "c_days", "label": "Days", "days_between": [date, {"today": True}]}] if date else []),
+			{"key": "c_first", "label": "First", "first_set": [text]},
+			{"key": "c_sum", "label": "Sum", "arithmetic": f"{{{number}}} + 1"},
+			{"key": "c_text", "label": "Text", "text": text, "take": "first_word"},
+		]
+
+	def test_no_new_column_returns_a_field_the_user_may_not_read(self):
+		cases = (
+			# may filter by these, not read them
+			(SELECTOR, "secret", "amount", "posted"),
+			(SELECTOR, "target.secret", "target.grade", "posted"),
+			# may filter by the first and not read it, and may neither read nor filter by the second;
+			# READER reads every date of Source
+			(READER, "target.secret", "salary", None),
+		)
+		for user, text, number, date in cases:
+			frappe.set_user(user)
+			for c in self.kinds_over(text, number, date):
+				with self.subTest(user=user, column=c["key"]):
+					spec = {**self.query([c["key"]]), "calculated": [c]}
+					self.refused(api.query, spec)
+					self.refused(rows, spec, {"group": {c["key"]: None}})
+					summed = {"label": "S", "doctype": SOURCE, "aggregate": "max", "field": c["key"]}
+					self.refused(api.query, {**self.query([], metric=summed), "calculated": [c]})
+					self.refused(
+						api.get_rows, {**self.rows_of(SOURCE, ["name", c["key"]]), "calculated": [c]}
+					)
+					out = api.preview_column({"doctype": SOURCE}, c)
+					self.assertIn("reason", out, out)
+					self.assertNotIn("rows", out)
+		# a sort, like a filter, needs only what the user may filter by (as get_list's order_by)
+		frappe.set_user(READER)
+		late = {"key": "s", "label": "S", "arithmetic": "{salary} * 2"}
+		self.refused(
+			api.get_rows, {**self.rows_of(SOURCE, ["name"], order_by=[{"by": "s"}]), "calculated": [late]}
+		)
+		frappe.set_user(SELECTOR)
+		word = {"key": "w", "label": "W", "text": "secret", "case": "upper"}
+		out = api.get_rows(
+			{**self.rows_of(SOURCE, ["name"], order_by=[{"by": "w", "order": "desc"}]), "calculated": [word]}
+		)
+		self.assertEqual(
+			[r["name"] for r in out["rows"]], frappe.get_list(SOURCE, order_by="secret desc", pluck="name")
+		)
+		# a period of a date the user may filter by but not read
+		period = {"key": "p", "label": "P", "period": "posted", "interval": "month"}
+		frappe.set_user(SELECTOR)
+		self.refused(api.get_rows, {**self.rows_of(SOURCE, ["name", "p"]), "calculated": [period]})
+
+	def test_a_new_column_filters_by_what_the_user_may_filter_by(self):
+		"""Used only in a filter, a new column checks its fields as filters: one of a field the user
+		may filter by filters as get_list would; one of a field they may not is refused."""
+		frappe.set_user(SELECTOR)
+		self.no_secret_in_get_list(SOURCE, ["name", "secret"], [s[3] for s in SOURCES])
+		hit = {"key": "hit", "label": "Hit", "if": [{"when": [["secret", "=", "s-alpha"]], "then": "yes"}]}
+		word = {"key": "w", "label": "W", "text": "secret", "case": "upper"}
+		for c, f, expected in (
+			(hit, ["hit", "=", "yes"], {"secret": "s-alpha"}),
+			(word, ["w", "=", "S-BETA"], {"secret": "s-beta"}),
+		):
+			want = frappe.get_list(SOURCE, filters=expected, pluck="name")
+			out = api.get_rows({**self.rows_of(SOURCE, ["name"], filters=[f]), "calculated": [c]})
+			self.assertEqual([r["name"] for r in out["rows"]], want)
+			self.assertEqual(
+				api.query({**self.query([], filters=[f]), "calculated": [c]})["rows"], [[len(want)]]
+			)
+		frappe.set_user(READER)
+		late = {"key": "s", "label": "S", "arithmetic": "{salary} * 2"}
+		self.refused(
+			api.get_rows, {**self.rows_of(SOURCE, ["name"], filters=[["s", ">", 1]]), "calculated": [late]}
+		)
+		self.refused(api.query, {**self.query([], filters=[["s", ">", 1]]), "calculated": [late]})
+
+	def test_each_side_of_an_any_is_checked(self):
+		any_of = lambda *fs: [{"any": list(fs)}]  # noqa: E731
+		frappe.set_user(SELECTOR)
+		# a side on a field the user may filter by filters as get_list's or_filters do
+		want = frappe.get_list(
+			SOURCE, or_filters=[["secret", "=", "s-gamma"], ["code", "=", "A"]], pluck="name"
+		)
+		for filters in (
+			any_of(["secret", "=", "s-gamma"], ["code", "=", "A"]),
+			any_of(["code", "=", "A"], {"all": [["secret", "=", "s-gamma"], ["code", "is", "set"]]}),
+		):
+			out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
+			self.assertEqual(sorted(r["name"] for r in out["rows"]), sorted(want))
+			self.assertEqual(api.query(self.query([], filters=filters))["rows"], [[len(want)]])
+		self.assertEqual(len(want), 2)
+		# a side the user may not filter by is refused, whichever side it is
+		frappe.set_user(READER)
+		for filters in (
+			any_of(["salary", ">", 1], ["code", "=", "A"]),
+			any_of(["code", "=", "A"], ["salary", ">", 1]),
+			any_of(["code", "=", "A"], {"all": [["code", "is", "set"], ["target.salary", ">", 1]]}),
+		):
+			with self.subTest(filters=filters):
+				self.refused(api.get_rows, self.rows_of(SOURCE, ["name"], filters=filters))
+				self.refused(api.query, self.query([], filters=filters))
+				metric = {"label": "N", "doctype": SOURCE, "aggregate": "count", "filters": filters}
+				self.refused(api.query, self.query([], metric=metric))
+		# READER may filter by a field of Target, through the link, not read it
+		filters = any_of(["code", "=", "C"], ["target.secret", "=", "alpha-secret"])
+		want = frappe.get_list(
+			SOURCE, or_filters=[["code", "=", "C"], ["target.secret", "=", "alpha-secret"]], pluck="name"
+		)
+		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
+		self.assertEqual(sorted(r["name"] for r in out["rows"]), sorted(want))
+		self.assertEqual(len(want), 3)
+
 	# P0-2: a Link path returns the linked DocType's field
 
 	def test_a_linked_group_reads_only_readable_fields(self):

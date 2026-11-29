@@ -866,6 +866,8 @@ export function steps_from_spec(spec, metric_info = () => null, { chart_type = n
 
 function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
+	// a new column, or an "any of these" filter, opens only in the screens made for them
+	if (spec.calculated?.length || !plain_filters(spec)) return null;
 	const sources = new Set();
 	const numbers = [];
 	let date_field = null;
@@ -949,6 +951,17 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 		step.sort = { by: spec.order_by[0].by, order: spec.order_by[0].order || "asc" };
 	if (spec.limit) step.limit = spec.limit;
 	return steps;
+}
+
+/** Whether every filter of a spec, and of each of its numbers, is one condition. */
+function plain_filters(spec) {
+	const plain = (filters) => (filters || []).every(Array.isArray);
+	return (
+		plain(spec.filters) &&
+		spec.metrics.every(
+			(m) => plain(m.filters) && (m.parts || []).every((p) => plain(p.filters))
+		)
+	);
 }
 
 function source_key(s) {

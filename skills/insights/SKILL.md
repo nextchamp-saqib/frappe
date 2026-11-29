@@ -47,6 +47,16 @@ Any metric can have `show_as`: `change` or `percent_change` (against the period 
 Assigned To and Tags (Desk's list columns `_assign` and `_user_tags`): `{"field": "_assign", "each": true, "key": "assigned_to", "label": "Assigned To"}`. A record counts for each member it holds, so one with two assignees is in both groups, and records with none are in one group of `null` ("Not assigned", "No tags"). Only `count`, `sum`, `min` and `max` work with it, and no `share_of_total`; the groups add up to more than the records (`multiplies` on the column), so never give their total.
 
 **filters**: `[field, operator, value]`, three items. Operators: `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in` (a list), `like`, `not like`, `is` (`"set"` or `"not set"`), `between` (two values).
+"Either of these": `{"any": [<filter>, <filter>]}` holds when one of its filters holds. Inside an `any`, `{"all": [<filter>, ...]}` holds when each does. The spec's own filters and a metric's `filters` take them; an `any` is never inside another `any`.
+
+**calculated**: new columns on the rows, made from the DocType's fields, at most 20. Each has a `key`, a `label` and one kind. Use its key as a field anywhere: in `group_by`, in `filters`, as an aggregate's `field` or `date_field`, in `order_by`. A column may read the columns before it.
+- `{"key": "channel", "label": "Channel", "if": [{"when": [["customer_group", "=", "Retail"]], "then": "Shop"}], "else": "Direct"}`: the first `when` (a list of filters, all must hold) that holds gives its `then`. Without `else` the rest are Not set. The values are all text or all numbers.
+- `{"key": "days_late", "label": "Days late", "days_between": ["due_date", "posting_date"]}`: whole days from the first date to the second; `{"today": true}` for today. A date that is not set leaves it Not set.
+- `{"key": "contact", "label": "Contact", "first_set": ["contact_email", "owner"], "else": "None"}`: the first of its fields (one kind: all text, all numbers or all dates) that is set. A number field counts 0 as not set.
+- `{"key": "tax", "label": "Tax", "arithmetic": "{base_grand_total} - {base_net_total}", "format": "currency"}`: `+ - * /` and brackets over number fields and numbers. An empty own field is 0; a division by 0 is Not set. Two amounts in different currencies are refused: use the `base_` (company currency) fields, or name one with `"currency": "<a Currency field>"`.
+- `{"key": "city", "label": "City", "text": "customer_name", "take": "first_word", "case": "lower"}`: a text field trimmed; `take` and `case` (`lower`, `upper`) are optional.
+
+A new column is made on a DocType's rows, never on a step's.
 
 **time**: `interval` is `hour`, `day`, `week`, `month`, `quarter` or `year`; the result has a `period` column. `range` is one of:
 - this or the last calendar period: `{"calendar": "current", "unit": "year"}`, `{"calendar": "previous", "unit": "quarter"}`

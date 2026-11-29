@@ -18,6 +18,7 @@ import random
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
+from unittest.mock import patch
 
 from dateutil.relativedelta import relativedelta
 
@@ -306,6 +307,8 @@ ASSIGNED = [
 	"",
 	json.dumps(["Administrator", USERS["kaveri"], USERS["kaveri"]]),
 ]
+# the invoices' sales partners, in turn: an empty text falls back as a missing one does
+SI_PARTNERS = [None, "North Agents", "", "South Partners", None]
 # Desk writes `a,b`; records tagged before it hold `,a,b`
 TAGS = [None, "urgent", ",urgent,export", "", "export,urgent", ",", "urgent,export,urgent-2"]
 
@@ -373,6 +376,7 @@ def doctypes() -> list[tuple[str, list, dict]]:
 				_link("customer", cs + "Customer"),
 				_link("territory", cs + "Territory"),
 				_link("customer_group", cs + "Customer Group"),
+				_link("sales_partner", cs + "Sales Partner"),
 				_field("posting_date", "Date"),
 				_field("due_date", "Date"),
 				_field("status", "Select", "\n".join(SI_STATUSES)),
@@ -535,6 +539,7 @@ class Data:
 				"customer": customer,
 				"territory": kw.get("territory", c["territory"]),
 				"customer_group": kw.get("customer_group", c["customer_group"]),
+				"sales_partner": kw.get("sales_partner"),
 				"posting_date": day,
 				"due_date": kw.get("due_date", day + datetime.timedelta(days=30)),
 				"status": status,
@@ -577,6 +582,7 @@ class Data:
 				owner=owners[i % 3],
 				assign=ASSIGNED[i % len(ASSIGNED)],
 				tags=TAGS[(i + 1) % len(TAGS)],
+				sales_partner=SI_PARTNERS[i % len(SI_PARTNERS)],
 				**({"due_date": None} if i % 9 == 4 else {}),
 			)
 		# one by one, the rows a filter or a range must take or leave
@@ -659,7 +665,9 @@ class Data:
 				"customer": customer,
 				"territory": self.customers[customer]["territory"],
 				"transaction_date": day,
-				"delivery_date": self.today + datetime.timedelta(days=2 * len(self.so) + 1),
+				"delivery_date": kw.get(
+					"delivery_date", self.today + datetime.timedelta(days=2 * len(self.so) + 1)
+				),
 				"status": status,
 				"sales_partner": kw.get("sales_partner"),
 				"base_grand_total": grand,
@@ -702,6 +710,9 @@ class Data:
 		self.order(KAVERI, self.ago(4), "Chennai Builders", "Cancelled", 6, docstatus=2)
 		for i, days in enumerate([0, 4, 30, 60]):
 			self.order(HARBOR, self.ago(days), active[i], "To Deliver and Bill", i)
+		# delivered the day it was ordered: 0 days, which is set; and one with no delivery date
+		self.order(KAVERI, self.ago(6), "Pune Machine Shop", "Completed", 7, delivery_date=self.ago(6))
+		self.order(KAVERI, self.ago(9), "Goa Fisheries", "Completed", 8, delivery_date=None, sales_partner="")
 
 	def _others(self):
 		ago = self.ago
@@ -914,9 +925,32 @@ def _(d, user):
 	return main(grouped(d.mine(d.si, user), by("owner"), [count]))
 
 
-@oracle("DK15", "UR18")
+@oracle("DK15")
 def _(d, user):
 	return main(grouped(d.mine(d.so, user), by("sales_partner"), [count]))
+
+
+def is_set(value) -> bool:
+	"""As the framework's `is set` reads a text field."""
+	return value not in (None, "")
+
+
+@oracle("UR18")
+def _(d, user):
+	return main(grouped(d.mine(d.so, user), lambda r: (r["sales_partner"] or "Direct",), [count]))
+
+
+@oracle("UR16")
+def _(d, user):
+	rows = [r for r in d.mine(d.so, user) if between(td(r), *fixed("2026-01-01", "2026-12-31"))]
+	days = [(r["delivery_date"] - td(r)).days for r in rows if r["delivery_date"]]
+	return main({(): [sum(days) / len(days)]})
+
+
+@oracle("UR19")
+def _(d, user):
+	expected = grouped(d.mine(d.si, user), lambda r: (r["customer"].split()[0].lower(),), [count])
+	return main(expected, order=sorted(expected, key=lambda k: (-expected[k][0], k)))
 
 
 @oracle("DK16")
@@ -1178,7 +1212,11 @@ def _(d, user):
 		else:
 			test.assertNotIn("partial", result)
 
-	metrics = [count, where(lambda r: r["status"] == "Paid", count), share_paid]
+	def days_to_due(rs):
+		days = [(r["due_date"] - pd(r)).days for r in rs if r["due_date"]]
+		return sum(days) / len(days) if days else None
+
+	metrics = [count, where(lambda r: r["status"] == "Paid", count), share_paid, days_to_due]
 	return main(series(rows, pd, "week", metrics), check=check)
 
 
@@ -1462,7 +1500,11 @@ def _(d, user):
 		total("base_net_total"),
 		lambda rs: total("base_grand_total")(rs) - total("base_net_total")(rs),
 	]
-	return main(series(d.mine(d.si, user), pd, "month", metrics))
+	tax = [lambda rs: sum(r["base_grand_total"] - r["base_net_total"] for r in rs)]
+	return {
+		"main": Expect(series(d.mine(d.si, user), pd, "month", metrics)),
+		"arithmetic": Expect(series(d.mine(d.si, user), pd, "month", tax)),
+	}
 
 
 @oracle("UR20")
@@ -1505,9 +1547,86 @@ def _(d, user):
 	return main(grouped(in_2026(d, user), parent_territory(d), [total("base_net_total")]))
 
 
+def market(d):
+	return lambda r: ("Domestic" if parent_territory(d)(r) == ("India",) else "Export",)
+
+
 @oracle("UR25")
 def _(d, user):
-	return main(grouped(in_2026(d, user), parent_territory(d), [count]))
+	return main(grouped(in_2026(d, user), market(d), [count]))
+
+
+@oracle("RP-C2")
+def _(d, user):
+	lo, hi = rolling(d.today, 12, "month", "month")
+	rows = [
+		r
+		for r in d.mine(d.si, user)
+		if r["status"] == "Paid"
+		and d.customers[r["customer"]]["customer_group"] == "Commercial"
+		and r["due_date"]
+		and between(r["due_date"], max(lo, getdate("2025-04-01")), hi)
+	]
+
+	def region(r):
+		near = d.customers[r["customer"]]["territory"] in ("North India", "South India")
+		return ("North and South" if near else "West and the rest",)
+
+	def net(rs):
+		return sum((r["grand_total"] - r["discount_amount"]) * r["conversion_rate"] for r in rs)
+
+	def check(test, result):
+		# in the company's currency, as `currency` says, not in the invoice's
+		column = next(c for c in result["columns"] if c["name"] == "net")
+		test.assertEqual(column.get("currency"), CURRENCY_OF[COMPANY_OF[user]])
+
+	return main(
+		series(rows, lambda r: r["due_date"], "month", [net], group=region, lo=lo, hi=d.today), check=check
+	)
+
+
+@oracle("RP-B4")
+def _(d, user):
+	lo, hi = rolling(d.today, 100, "week", "week")
+
+	def active_on(r):
+		return r["due_date"] or pd(r)
+
+	rows = [
+		r
+		for r in d.mine(d.si, user)
+		if pd(r) >= getdate("2025-04-01")
+		and (r["customer_group"] == "Commercial" or r["territory"] == "North India")
+		and between(active_on(r), lo, hi)
+	]
+
+	def app(r):
+		first = next((v for v in (r["sales_partner"], r["territory"]) if is_set(v)), None)
+		return (first,)
+
+	return main(series(rows, active_on, "week", [count], group=app, lo=lo, hi=hi))
+
+
+@oracle("RP-B2")
+def _(d, user):
+	lo, hi = rolling(d.today, 4, "month")
+	rows = [
+		r
+		for r in d.mine(d.si, user)
+		if r["status"] in ("Paid", "Overdue")
+		and r["customer_group"] != "Government"
+		and r["grand_total"] <= 100000
+		and between(pd(r), lo, hi)
+	]
+	out = {}
+	for r in rows:
+		out[r["name"]] = {
+			**r,
+			"overall_group": "L1" if r["territory"] in ("North India", "South India") else "L2",
+			"posting_week": start_of(pd(r), "week"),
+			"days_to_due": (r["due_date"] - pd(r)).days if r["due_date"] else None,
+		}
+	return {"rows": Expect(out)}
 
 
 @oracle("UR26")
@@ -1808,11 +1927,19 @@ class TestCases(IntegrationTestCase):
 			frappe.db.set_value(
 				doc.doctype,
 				doc.name,
-				{"owner": row["owner"], "_assign": row["_assign"], "_user_tags": row["_user_tags"]},
+				{
+					"owner": row["owner"],
+					"_assign": row["_assign"],
+					"_user_tags": row["_user_tags"],
+					# an empty text as it is, not as the form would store it
+					"sales_partner": row["sales_partner"],
+				},
 				update_modified=False,
 			)
 		for row in d.so:
 			doc = submitted("Sales Order", row)
+			if row["sales_partner"] == "":
+				frappe.db.set_value(doc.doctype, doc.name, "sales_partner", "", update_modified=False)
 			if row["creation"]:
 				frappe.db.set_value(doc.doctype, doc.name, "creation", row["creation"], update_modified=False)
 			row["created"] = row["creation"] or frappe.db.get_value(doc.doctype, doc.name, "creation")
@@ -2034,11 +2161,316 @@ class TestCases(IntegrationTestCase):
 		held["metrics"] = [{**m, "filters": [["company", "=", KAVERI]]} for m in held["metrics"]]
 		self.assertEqual(api.query(held)["covers"]["from"], str(start))
 
-	def check_rows(self, case_id, user):
-		expect = self.expected(case_id, "rows", user)
+	# new columns and any of these
+
+	def count_of(self, filters, calculated=(), user="kaveri", doctype="Sales Invoice"):
+		spec = fixture_spec(
+			{
+				"version": 1,
+				"calculated": list(calculated),
+				"metrics": [{"key": "n", "label": "N", "doctype": doctype, "aggregate": "count"}],
+				"filters": [["docstatus", "=", 1], *filters],
+			}
+		)
 		frappe.set_user(USERS[user])
 		try:
-			result = api.get_rows(fixture_spec(self.cases[case_id]["rows"]), 0, 500)
+			return api.query(spec)["rows"][0][0]
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_a_computed_zero_is_set(self):
+		"""Days between of 0 is a real 0: only a missing date leaves it empty, at the top, in a group
+		and behind its point."""
+		days = {"key": "days", "label": "Days", "days_between": ["transaction_date", "delivery_date"]}
+		orders = [r for r in self.data.mine(self.data.so, "kaveri")]
+		same_day = sum(1 for r in orders if r["delivery_date"] == r["transaction_date"])
+		undated = sum(1 for r in orders if not r["delivery_date"])
+		self.assertEqual((same_day, undated), (1, 1))
+		self.assertEqual(self.count_of([["days", "=", 0]], [days], doctype="Sales Order"), same_day)
+		self.assertEqual(self.count_of([["days", "is", "not set"]], [days], doctype="Sales Order"), undated)
+		spec = fixture_spec(
+			{
+				"version": 1,
+				"calculated": [days],
+				"metrics": [{"key": "n", "label": "N", "doctype": "Sales Order", "aggregate": "count"}],
+				"group_by": ["days"],
+				"filters": [["docstatus", "=", 1]],
+			}
+		)
+		frappe.set_user(USERS["kaveri"])
+		groups = {r[0]: r[1] for r in api.query(spec)["rows"]}
+		self.assertEqual((groups[0], groups[None]), (same_day, undated))
+		for value in (0, None):
+			behind = api.get_point_rows(spec, "n", {"metric": "n", "group": {"days": value}}, 0, 500)
+			self.assertEqual(behind["total"], groups[value], value)
+
+	def test_a_filter_counts_the_same_inside_any(self):
+		"""One filter, one meaning: each counts the rows at the top that it counts as a side of an any
+		whose other side holds for none, and as the when of an if."""
+		app = {"key": "app", "label": "App", "first_set": ["sales_partner", "territory"]}
+		nothing = ["customer", "=", "No such customer"]
+		for f in (
+			["sales_partner", "is", "not set"],
+			["sales_partner", "is", "set"],
+			["discount_amount", "is", "not set"],
+			["due_date", "is", "not set"],
+			["status", "in", ["Paid", "Overdue"]],
+			["status", "not in", ["Paid"]],
+			["customer", "like", "%Timber%"],
+			["posting_date", "between", ["2026-01-01", "2026-06-30"]],
+			["posting_date", "timespan", "last 30 days"],
+			["grand_total", ">", 100000],
+			["customer.territory", "=", "North India"],
+			["customer.customer_group", "is", "set"],
+			["territory", "!=", "North India"],
+			["app", "=", "North Agents"],
+			["app", "is", "not set"],
+		):
+			with self.subTest(f):
+				top = self.count_of([f], [app])
+				self.assertEqual(self.count_of([{"any": [f, nothing]}], [app]), top)
+				self.assertEqual(self.count_of([{"any": [nothing, {"all": [f, f]}]}], [app]), top)
+				when = {"key": "hit", "label": "Hit", "if": [{"when": [f], "then": "yes"}]}
+				self.assertEqual(self.count_of([["hit", "=", "yes"]], [app, when]), top)
+		self.assertGreater(self.count_of([["app", "is", "not set"]], [app]), 0)
+
+	def test_any_of_names_the_record_a_user_may_not_see(self):
+		spec = fixture_spec(
+			{
+				"version": 1,
+				"metrics": [{"key": "n", "label": "N", "doctype": "Sales Invoice", "aggregate": "count"}],
+				"filters": [{"any": [["company", "=", HARBOR], ["status", "=", "Paid"]]}],
+			}
+		)
+		frappe.set_user(USERS["kaveri"])
+		result = api.query(spec)
+		self.assertEqual([(e["field"], e["value"]) for e in result["not_permitted"]], [("company", HARBOR)])
+
+	def test_first_set_passes_over_a_number_that_is_not_set(self):
+		"""Frappe stores an unfilled number as 0, and `is set` reads it so: a first set falls past it."""
+		column = {"key": "off", "label": "Off", "first_set": ["discount_amount"], "else": 7}
+		spec = fixture_spec(
+			{
+				"version": 1,
+				"calculated": [column],
+				"metrics": [
+					{"key": "s", "label": "S", "doctype": "Sales Invoice", "aggregate": "sum", "field": "off"}
+				],
+				"filters": [["docstatus", "=", 1]],
+			}
+		)
+		frappe.set_user(USERS["kaveri"])
+		got = api.query(spec)["rows"][0][0]
+		rows = self.data.mine(self.data.si, "kaveri")
+		self.assertTrue(
+			any(not r["discount_amount"] for r in rows) and any(r["discount_amount"] for r in rows)
+		)
+		self.assertTrue(_same(got, sum(r["discount_amount"] or 7 for r in rows)))
+
+	def test_a_text_column_trims_and_is_never_empty_text(self):
+		"""A word of a text is read after its leading spaces; an empty text is not set. Lowered, the
+		groups are the same on every database."""
+		group = PREFIX + "Customer Group"
+		for name, text in (("Commercial", " Acme Ltd"), ("Retail", "ACME corp"), ("Government", "")):
+			frappe.db.set_value(group, name, "description", text, update_modified=False)
+		count_ = {"key": "n", "label": "N", "doctype": group, "aggregate": "count"}
+		for case, word in (("lower", "acme"), ("upper", "ACME")):
+			column = {"key": "w", "label": "W", "text": "description", "take": "first_word", "case": case}
+			spec = {"version": 1, "calculated": [column], "metrics": [count_], "group_by": ["w"]}
+			self.assertEqual(
+				sorted(api.query(spec)["rows"], key=str), sorted([[word, 2], [None, 1]], key=str)
+			)
+		whole = {"version": 1, "calculated": [{"key": "w", "text": "description"}], "metrics": [count_]}
+		self.assertEqual(api.query({**whole, "filters": [["w", "=", "Acme Ltd"]]})["rows"], [[1]])
+		self.assertEqual(api.query({**whole, "filters": [["w", "is", "not set"]]})["rows"], [[1]])
+
+	def test_arithmetic_is_exact_and_empty_when_divided_by_zero(self):
+		frappe.set_user(USERS["kaveri"])
+		rows = self.data.mine(self.data.si, "kaveri")
+
+		def value(formula, aggregate):
+			column = {"key": "v", "label": "V", "arithmetic": formula}
+			metric = {
+				"key": "m",
+				"label": "M",
+				"doctype": "Sales Invoice",
+				"aggregate": aggregate,
+				"field": "v",
+			}
+			spec = {
+				"version": 1,
+				"calculated": [column],
+				"metrics": [metric],
+				"filters": [["docstatus", "=", 1]],
+			}
+			return api.query(fixture_spec(spec))["rows"][0][0]
+
+		# a whole number divided by another is not cut to a whole number on any database
+		self.assertTrue(_same(value("{docstatus} / 2", "sum"), len(rows) / 2))
+		discounted = [r["base_net_total"] / r["discount_amount"] for r in rows if r["discount_amount"]]
+		self.assertTrue(
+			_same(value("{base_net_total} / {discount_amount}", "avg"), sum(discounted) / len(discounted))
+		)
+		self.assertTrue(
+			_same(value("-{discount_amount} + 1", "sum"), sum(1 - r["discount_amount"] for r in rows))
+		)
+
+	def test_a_new_column_is_refused_in_words(self):
+		frappe.set_user(USERS["kaveri"])
+		count_ = {"key": "n", "label": "N", "doctype": "Sales Invoice", "aggregate": "count"}
+		for column, words in (
+			(
+				{"key": "x", "label": "Net", "arithmetic": "{grand_total} - {base_net_total}"},
+				"adds amounts of two currencies",
+			),
+			(
+				{"key": "x", "label": "Days", "days_between": ["posting_date", "customer"]},
+				"Days: customer is not a date",
+			),
+			({"key": "x", "label": "Word", "text": "posting_date"}, "Word: posting_date is not text"),
+			({"key": "x", "label": "Sum", "arithmetic": "{customer} + 1"}, "Sum: customer is not a number"),
+			(
+				{"key": "x", "label": "App", "first_set": ["territory", "due_date"]},
+				"App: territory holds text and due_date a date",
+			),
+			(
+				{"key": "x", "label": "App", "first_set": ["due_date"], "else": "soon"},
+				"App: else is text and the fields are dates",
+			),
+			({"key": "status", "label": "S", "text": "customer"}, "is a field of"),
+		):
+			with self.subTest(words):
+				spec = fixture_spec(
+					{"version": 1, "calculated": [column], "metrics": [count_], "group_by": [column["key"]]}
+				)
+				with self.assertRaises(frappe.ValidationError) as caught:
+					api.query(spec)
+				self.assertIn(words, frappe.utils.strip_html(str(caught.exception)).replace("CS ", ""))
+				frappe.clear_last_message()
+		# on a step's rows a new column is not made
+		step = {"metrics": [count_], "group_by": ["customer"]}
+		on_step = {
+			"version": 1,
+			"calculated": [{"key": "w", "label": "Word", "text": "customer"}],
+			"metrics": [{"key": "c", "label": "C", "step": "s", "aggregate": "count"}],
+			"group_by": ["w"],
+			"steps": {"s": step},
+		}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			api.query(fixture_spec(on_step))
+		self.assertIn("Make <strong>Word</strong> in the first step", str(caught.exception))
+		frappe.clear_last_message()
+
+	def test_the_rows_behind_a_new_columns_group_and_an_any(self):
+		for case_id in ("UR18", "UR19", "UR25", "RP-B4"):
+			entry = self.entry(case_id, "main")
+			spec = fixture_spec(entry["spec"])
+			frappe.set_user(USERS["kaveri"])
+			result = api.query(spec)
+			names = [c["name"] for c in result["columns"]]
+			metric = next(c["name"] for c in result["columns"] if c["kind"] == "metric")
+			for row in result["rows"][:12]:
+				point = {"metric": metric, "group": {}}
+				for i, c in enumerate(result["columns"]):
+					if c["kind"] == "time":
+						point["time"] = row[i]
+					elif c["kind"] == "group":
+						point["group"][c["name"]] = row[i]
+				n = row[names.index(metric)]
+				behind = api.get_point_rows(spec, metric, point, 0, 500)
+				self.assertEqual(behind["total"], n, (case_id, point))
+				# a condition on a new column, or an any, is not one Report View can show
+				self.assertIsNone(behind["list_view"], case_id)
+			self.assertTrue(result["rows"], case_id)
+		frappe.set_user(USERS["kaveri"])
+		drill = api.query(fixture_spec(self.entry("RP-B4", "main")["spec"]))["drill"]["count"]
+		any_of = next(f for f in drill["derived_filters"] if isinstance(f, dict))
+		self.assertEqual([side[0] for side in any_of["any"]], ["customer_group", "territory"])
+
+	def test_describe_source_lists_the_fields_each_kind_reads(self):
+		frappe.set_user(USERS["kaveri"])
+		made = api.describe_source({"doctype": PREFIX + "Sales Invoice"})["calculated"]
+		self.assertIn("posting_date", made["days_between"])
+		self.assertIn("customer.territory", made["text"])
+		self.assertIn("base_grand_total", made["arithmetic"])
+		self.assertNotIn("posting_date", made["arithmetic"])
+		self.assertNotIn("customer", made["days_between"])
+		self.assertEqual(made["period"], made["days_between"])
+		self.assertIn("discount_amount", made["first_set"]["number"])
+		self.assertIn("sales_partner", made["first_set"]["text"])
+		self.assertIn("status", made["if"])
+
+	def test_preview_column_shows_a_column_on_a_few_rows_unsaved(self):
+		frappe.set_user(USERS["kaveri"])
+		source = {"doctype": PREFIX + "Sales Invoice"}
+		days = {"key": "late", "label": "Late", "days_between": ["posting_date", "due_date"]}
+		out = api.preview_column(source, days, filters=[["docstatus", "=", 1]], limit=3)
+		self.assertEqual([c["name"] for c in out["columns"]], ["name", "posting_date", "due_date", "late"])
+		self.assertEqual(len(out["rows"]), 3)
+		for r in out["rows"]:
+			want = (getdate(r["due_date"]) - getdate(r["posting_date"])).days if r["due_date"] else None
+			self.assertEqual(r["late"], want)
+		# over a column before it, and as JSON text, as a screen sends it
+		double = {"key": "twice", "label": "Twice", "arithmetic": "{late} * 2"}
+		out = api.preview_column(json.dumps(source), json.dumps(double), json.dumps([days]), limit=2)
+		self.assertEqual([c["name"] for c in out["columns"]], ["name", "late", "twice"])
+		self.assertTrue(
+			all(r["twice"] == (None if r["late"] is None else r["late"] * 2) for r in out["rows"])
+		)
+		# the user's own rows only
+		names = {r["name"] for r in api.preview_column(source, days, limit=20)["rows"]}
+		self.assertTrue(names <= {r["name"] for r in self.data.mine(self.data.si, "kaveri", submitted=False)})
+		self.assertFalse(frappe.db.exists("Chart", {"spec": ["like", "%late%"]}))
+		# a refusal is words, not an error
+		out = api.preview_column(source, {"key": "x", "label": "Word", "text": "posting_date"})
+		self.assertEqual(out, {"reason": "Word: posting_date is not text"})  # the fixture field has no label
+		out = api.preview_column(source, {"key": "x", "if": []})
+		self.assertIn("reason", out)
+
+	def test_get_sources_says_whether_an_app_answers_the_fiscal_year(self):
+		self.assertEqual(api.get_sources()["fiscal_year"], bool(frappe.get_hooks("analytics_fiscal_year")))
+		hooks = frappe.get_hooks
+
+		def answered(name=None, *args, **kwargs):
+			return ["app.fiscal_year"] if name == "analytics_fiscal_year" else hooks(name, *args, **kwargs)
+
+		with patch("frappe.get_hooks", side_effect=answered):
+			self.assertTrue(api.get_sources()["fiscal_year"])
+
+	def test_a_period_filter_is_a_range_of_its_date(self):
+		rows = fixture_spec(self.cases["RP-B2"]["rows"])
+		week = start_of(self.data.ago(20), "week")
+		frappe.set_user(USERS["kaveri"])
+		base = {**rows, "filters": [["docstatus", "=", 1]]}
+		for f, lo, hi in (
+			(["posting_week", "=", str(week)], week, week + datetime.timedelta(days=6)),
+			(
+				["posting_week", "between", [str(week - datetime.timedelta(days=7)), str(week)]],
+				week - datetime.timedelta(days=7),
+				week + datetime.timedelta(days=6),
+			),
+		):
+			got = api.get_rows({**base, "filters": [*base["filters"], f]}, 0, 500)
+			want = [r for r in self.data.mine(self.data.si, "kaveri") if between(pd(r), lo, hi)]
+			self.assertEqual(got["total"], len(want), f)
+			self.assertTrue(want, f)
+		# another operator compares the period itself
+		later = api.get_rows(
+			{**base, "filters": [["docstatus", "=", 1], ["posting_week", ">", str(week)]]}, 0, 500
+		)
+		self.assertEqual(
+			later["total"],
+			sum(1 for r in self.data.mine(self.data.si, "kaveri") if start_of(pd(r), "week") > week),
+		)
+		column = next(c for c in later["columns"] if c["name"] == "posting_week")
+		self.assertEqual((column["fieldtype"], column["interval"]), ("Date", "week"))
+
+	def check_rows(self, case_id, user):
+		expect = self.expected(case_id, "rows", user)
+		options = self.cases[case_id].get("rows_options") or {}
+		frappe.set_user(USERS[user])
+		try:
+			result = api.get_rows(fixture_spec(self.cases[case_id]["rows"]), 0, 500, **options)
 		finally:
 			frappe.set_user("Administrator")
 		columns = [c["name"] for c in result["columns"]]
@@ -2058,8 +2490,8 @@ class TestCases(IntegrationTestCase):
 	def test_every_case_is_here(self):
 		cases = list(self.cases.values())
 		self.assertEqual(len(cases), 101)
-		self.assertEqual(sum(len(c["specs"]) for c in cases), 105)
-		self.assertEqual(sum(1 for c in cases if c.get("rows")), 2)
+		self.assertEqual(sum(len(c["specs"]) for c in cases), 110)
+		self.assertEqual(sum(1 for c in cases if c.get("rows")), 3)
 		# every spec and rows query has an oracle, and so a test
 		for c in cases:
 			if c["specs"] or c.get("rows"):

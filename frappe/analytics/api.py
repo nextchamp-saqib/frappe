@@ -15,6 +15,7 @@ import frappe
 from frappe import _
 from frappe.analytics import check_enabled, engine, links
 from frappe.analytics import rows as point_rows
+from frappe.analytics.calculated import kind_of
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count
 from frappe.analytics.links import Links
 from frappe.analytics.rows import readable_formula
@@ -29,6 +30,7 @@ from frappe.analytics.spec import (
 	Spec,
 	SpecError,
 	dump,
+	filter_fields,
 	key_of,
 	loads,
 	parse,
@@ -477,7 +479,7 @@ def get_sources() -> dict:
 		{"name": r.name, "label": _(r.name), "module": r.module, "visits": used.get(r.name, 0)} for r in rows
 	]
 	doctypes.sort(key=lambda d: (-d["visits"], d["label"]))
-	return {"doctypes": doctypes}
+	return {"doctypes": doctypes, "fiscal_year": bool(frappe.get_hooks("analytics_fiscal_year"))}
 
 
 def visits(user: str) -> dict:
@@ -559,11 +561,30 @@ def describe(source, steps: dict) -> dict:
 		"source": {"doctype": doctype},
 		"fields": fields,
 		"related": [] if parent else links.related_doctypes(doctype),
+		"calculated": calculated_inputs(fields),
 	}
 	if parent:
 		out["source"]["parent_doctype"] = parent
 		out["parent_doctypes"] = links.parents_of(doctype)
 	return out
+
+
+def calculated_inputs(fields: list[dict]) -> dict:
+	"""The new columns a source can make, and the fields each kind can read: dates for days
+	between and a period, numbers for arithmetic, text for a word of it, fields of one kind for a
+	first set, and any field for the conditions of an if. A list's own columns are none of these."""
+	own = [f for f in fields if not f.get("each")]
+	by_kind = {}
+	for f in own:
+		by_kind.setdefault(f["kind"], []).append(f["fieldname"])
+	return {
+		"if": [f["fieldname"] for f in own],
+		"days_between": by_kind.get("date", []),
+		"first_set": by_kind,
+		"arithmetic": by_kind.get("number", []),
+		"text": by_kind.get("text", []),
+		"period": by_kind.get("date", []),
+	}
 
 
 # a tree's bookkeeping, nothing a reader groups or counts by
@@ -615,6 +636,8 @@ def _describe(f: dict) -> dict:
 		"can_group": fieldtype in GROUPABLE_TYPES,
 		"can_aggregate": fieldtype in NUMERIC_TYPES and f.get("can_aggregate", True),
 		"is_date": fieldtype in DATE_TYPES,
+		# what a new column reads it as (`calculated.kind_of`): number, text, date or time
+		"kind": kind_of(fieldtype),
 	}
 
 
@@ -648,6 +671,39 @@ def get_rows(
 	return doctype_rows(query, start, limit)
 
 
+@frappe.whitelist()
+@frappe.read_only()
+def preview_column(
+	source: str | dict,
+	column: str | dict,
+	calculated: str | list | None = None,
+	filters: str | list | None = None,
+	limit: int = 5,
+) -> dict:
+	"""A new column on a few rows of its source, before it is saved, as the session user: each row's
+	name, the fields the column reads and its value. `calculated` are the columns before it, which
+	it may read. A column this source cannot make comes back as `reason`, in words a person reads,
+	not as an error."""
+	check_enabled()
+	value = {
+		"version": 1,
+		"source": loads(source),
+		"calculated": [*(loads(calculated) or []), loads(column)],
+		"filters": loads(filters) or [],
+	}
+	try:
+		query = parse_rows(value)
+		made = query.calculated[-1]
+		reads = [n for n in made.names() if n != "name"]
+		query = replace(query, columns=tuple(dict.fromkeys(("name", *reads, made.key))))
+		if query.source.step:
+			refuse(_("Make {0} in the first step: a new column is made on a DocType's rows").format(made.key))
+		return doctype_rows(query, 0, max(1, min(int(limit or 5), 20)))
+	except (frappe.ValidationError, frappe.PermissionError) as e:
+		frappe.clear_last_message()
+		return {"reason": strip_html(str(e))}
+
+
 def doctype_rows(query: Rows, start: int, limit: int) -> dict:
 	from pypika import Order
 
@@ -657,14 +713,19 @@ def doctype_rows(query: Rows, start: int, limit: int) -> dict:
 	meta = frappe.get_meta(doctype)
 	links_ = Links(doctype, query.source.parent_doctype)
 	parent_doctype = links_.parent_doctype
-	derived = query.related_by_key()
+	derived = {**query.related_by_key(), **query.calculated_by_key()}
 	terms = engine.doctype_terms(derived, links_)
 	columns = list(query.columns) or ["name"]
 
 	fields, out_columns = [], []
 	for i, c in enumerate(columns):
 		alias = f"_c{i}"
-		if c in derived:
+		if c in query.calculated_by_key():
+			fields.append(terms(c).as_(alias))
+			column = links_.derived_column(derived[c], derived)
+			column.pop("kind", None)
+			out_columns.append(column)
+		elif c in derived:
 			fields.append(terms(c).as_(alias))
 			out_columns.append(
 				{
@@ -695,12 +756,12 @@ def doctype_rows(query: Rows, start: int, limit: int) -> dict:
 			fields.append(f"{c} as {alias}")
 			out_columns.append(column_of(meta, c))
 
-	currencies = engine.currency_columns(meta, links_, out_columns, columns)
+	currencies = engine.currency_columns(meta, links_, out_columns, columns, derived)
 	fields += [links_.field_term(path, {}).as_(f"_x{j}") for j, path in enumerate(currencies)]
 
-	for f in query.filters:
-		if f.field not in derived and not links_.has(f.field):
-			frappe.throw(_("{0} has no field {1}").format(doctype, frappe.bold(f.field)))
+	for name in engine.filter_fields_of(*query.filters):
+		if not links_.can_make(name, derived):
+			frappe.throw(_("{0} has no field {1}").format(doctype, frappe.bold(name)))
 	plain, conditions = engine.split_derived(list(query.filters), derived, terms)
 	if parent_doctype:
 		plain.append(["parenttype", "=", parent_doctype])
@@ -769,9 +830,15 @@ def step_rows(query: Rows, start: int, limit: int) -> dict:
 	q = engine.Query(spec)
 	dq = engine.StepQuery(q, source, derived)
 	columns = list(query.columns) or list(source.columns)
-	for f in query.filters:
-		if f.field not in source.columns and f.field not in derived and "." not in f.field:
-			frappe.throw(_("{0} has no column {1}").format(source.label, frappe.bold(f.field)))
+	if query.calculated:
+		refuse(
+			_("Make {0} in the first step: a new column is made on a DocType's rows").format(
+				query.calculated[0].label or query.calculated[0].key
+			)
+		)
+	for name in engine.filter_fields_of(*query.filters):
+		if name not in source.columns and name not in derived and "." not in name:
+			frappe.throw(_("{0} has no column {1}").format(source.label, frappe.bold(name)))
 	data, total = dq.rows(
 		list(query.filters),
 		columns,

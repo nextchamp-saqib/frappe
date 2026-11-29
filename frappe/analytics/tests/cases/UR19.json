@@ -2,6 +2,48 @@
  "id": "UR19",
  "title": "Invoices by the first word of the customer's name",
  "user": "kaveri",
- "says": "no: no new column of text (substring, lower, concat)",
- "specs": []
+ "says": "yes: a new column of the first word of the customer's name, lowered, so the groups are the same on every database",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "calculated": [
+     {
+      "key": "first_word",
+      "label": "First word of Customer",
+      "text": "customer",
+      "take": "first_word",
+      "case": "lower"
+     }
+    ],
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "first_word"
+    ],
+    "order_by": [
+     {
+      "by": "count",
+      "order": "desc"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
 }

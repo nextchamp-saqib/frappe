@@ -47,7 +47,44 @@
     ]
    },
    "chart_type": "Bar"
+  },
+  {
+   "name": "arithmetic",
+   "spec": {
+    "version": 1,
+    "calculated": [
+     {
+      "key": "tax",
+      "label": "Tax",
+      "arithmetic": "{base_grand_total} - {base_net_total}",
+      "format": "currency",
+      "precision": 2
+     }
+    ],
+    "metrics": [
+     {
+      "key": "tax_sum",
+      "label": "Tax",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "tax",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
   }
  ],
- "note": "A sum of a difference is the difference of two sums: a formula over two sums says it."
+ "note": "A sum of a difference is the difference of two sums: a formula over two sums says it, and so does the sum of an arithmetic new column (an empty number of the row reads as 0)."
 }

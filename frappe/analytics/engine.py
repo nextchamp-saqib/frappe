@@ -26,6 +26,7 @@ from pypika.terms import Criterion, Field
 
 import frappe
 from frappe import _, _lt
+from frappe.analytics.calculated import is_calculated, kind_of
 from frappe.analytics.links import Links, parent_of, related_fieldtype, select_terms
 from frappe.analytics.spec import (
 	EACH_FIELDS,
@@ -34,6 +35,8 @@ from frappe.analytics.spec import (
 	PERIOD,
 	ZERO_WHEN_EMPTY,
 	AggregateMetric,
+	AllOf,
+	AnyOf,
 	CalendarRange,
 	DateRange,
 	EachGroup,
@@ -47,7 +50,10 @@ from frappe.analytics.spec import (
 	Spec,
 	Time,
 	TimeRange,
+	dump_filter,
 	dump_step,
+	filter_fields,
+	leaves,
 	metric_of_doc,
 	parse,
 	parse_formula,
@@ -55,9 +61,11 @@ from frappe.analytics.spec import (
 from frappe.analytics.steps import StepSource
 from frappe.analytics.terms import (
 	AGGREGATES,
+	DESK_INTERVALS,
 	MAX_FORMULA_DEPTH,
 	as_json_value,
 	as_list,
+	currency_path,
 	filter_criterion,
 	local_dict,
 	range_case,
@@ -68,14 +76,6 @@ from frappe.query_builder.custom import DateTrunc
 from frappe.utils import add_days, add_to_date, get_datetime, get_system_timezone, getdate, now_datetime
 from frappe.utils.dateutils import get_period_beginning, get_period_ending, get_year_ending, get_year_start
 
-# the spec's units, as the framework's date helpers name them
-DESK_INTERVALS = {
-	"day": "Daily",
-	"week": "Weekly",
-	"month": "Monthly",
-	"quarter": "Quarterly",
-	"year": "Yearly",
-}
 INTERVAL_LABELS = {
 	"hour": _lt("Hour"),
 	"day": _lt("Day"),
@@ -177,8 +177,8 @@ class Query:
 		self.interval = spec.interval
 		self.group_by = spec.group_by
 		self.group_keys = [g.key for g in spec.group_by]
-		# values the spec makes of a row: related values and groups in ranges, by key
-		self.derived = {**spec.related_by_key(), **spec.range_groups()}
+		# values the spec makes of a row: related values, groups in ranges and new columns, by key
+		self.derived = {**spec.related_by_key(), **spec.range_groups(), **spec.calculated_by_key()}
 		# groups by each member of a list column, by key
 		self.each = spec.each_groups()
 		# the spec's own filters apply to every metric; a request's may be skipped
@@ -790,21 +790,23 @@ class Query:
 		where its source has the field."""
 		applied = []
 		for f in self.filters:
-			if not has_field(f.field):
-				frappe.throw(
-					_("The filter on {0} does not apply to {1}: its source has no such field").format(
-						frappe.bold(f.field), frappe.bold(metric.label)
+			for name in filter_fields(f):
+				if not has_field(name):
+					frappe.throw(
+						_("The filter on {0} does not apply to {1}: its source has no such field").format(
+							frappe.bold(name), frappe.bold(metric.label)
+						)
 					)
-				)
 			applied.append(f)
 		for f in self.extra_filters:
-			if has_field(f.field):
+			if all(has_field(name) for name in filter_fields(f)):
 				applied.append(f)
 			else:
-				self.skipped_filters.append({"metric": metric.key, "filter": list(f)})
+				self.skipped_filters.append({"metric": metric.key, "filter": dump_filter(f)})
 		if link_of:
-			for f in applied:
-				self.check_permitted(metric, f, link_of(f.field), source)
+			# inside an `any` too: a filter on a record the user may not see is said, not answered
+			for f in leaves(applied):
+				self.check_permitted(metric, f, link_of(f[0]), source)
 		return applied
 
 	def check_permitted(self, metric, f: Filter, target, source):
@@ -843,19 +845,19 @@ class Query:
 		links = Links(metric.doctype, self.parent_of(metric))
 
 		def has_field(name):
-			return name in self.derived or links.has(name)
+			return links.can_make(name, self.derived)
 
-		named = [metric.field, metric.date_field, *(f.field for f in (*metric.filters, *self.filters))]
+		named = [metric.field, metric.date_field, *filter_fields_of(*metric.filters, *self.filters)]
 		named += [g.field for g in self.group_by if not isinstance(g, EachGroup)]
 		for g in self.each.values():
 			check_list_column(metric.doctype, g.field)
+		# a new column says which of its fields is missing, in its own words
+		self.check_made(metric, links, named)
 		for name in filter(None, named):
 			if not has_field(name):
 				frappe.throw(
 					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
 				)
-		if metric.date_field and metric.date_field not in self.derived:
-			self.check_date_field(metric, links.column(metric.date_field)["fieldtype"])
 		self.check_each(metric)
 		if self.range and not metric.date_field:
 			frappe.throw(
@@ -889,13 +891,12 @@ class Query:
 			df = meta.get_field(fieldname) if "." not in fieldname else None
 			return df.options if df and df.fieldtype == "Link" else None
 
-		for f in metric.filters:
-			if not read.has_field(f.field):
+		for name in filter_fields_of(*metric.filters):
+			if not read.has_field(name):
 				frappe.throw(
-					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(f.field), metric.label)
+					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(name), metric.label)
 				)
-		if metric.date_field and read.has_field(metric.date_field) and metric.date_field not in self.derived:
-			self.check_date_field(metric, links.column(metric.date_field)["fieldtype"])
+		self.check_made(metric, links)
 		self.check_each(metric)
 		filters = list(metric.filters)
 		filters += self.spec_filters_for(metric, read.has_field, link_of, doctype)
@@ -940,7 +941,9 @@ class Query:
 				extra_groups.append(term)
 				self.columns_meta.setdefault(
 					name,
-					self.derived_column(self.derived[name]) if name in self.derived else links.column(name),
+					self.derived_column(self.derived[name], links)
+					if name in self.derived
+					else links.column(name),
 				)
 				self.keep_range_order(g)
 				continue
@@ -957,12 +960,7 @@ class Query:
 		fields, group_by, extra_groups = self.doctype_groups(metric, read)
 
 		if metric.aggregate in ("min", "max") and metric.field:
-			fieldtype = (
-				derived_fieldtype(self.derived[metric.field])
-				if metric.field in self.derived
-				else links.column(metric.field)["fieldtype"]
-			)
-			self.keep_date_type(metric, fieldtype)
+			self.keep_date_type(metric, links.fieldtype_of(metric.field, self.derived))
 		if metric.field and is_term(metric.field, self.derived):
 			fields.append(aggregate_term(metric.aggregate, terms(metric.field)).as_("_value"))
 		else:
@@ -986,9 +984,10 @@ class Query:
 		plain, conditions = read.split(read.filters)
 		self.drill[metric.key] = {"doctype": doctype, "filters": plain, "date_field": metric.date_field}
 		if conditions:
-			# the list view cannot show a condition on a derived or linked field: `rows` can
+			# the list view cannot show a condition on a derived or linked field, nor an any of
+			# conditions: `rows` can
 			self.drill[metric.key]["derived_filters"] = [
-				list(f) for f in read.filters if is_term(f.field, self.derived)
+				dump_filter(f) for f in read.filters if is_condition(f, self.derived)
 			]
 		return values
 
@@ -1016,7 +1015,7 @@ class Query:
 				self.currency_paths[metric.key] = by_name.get(inner["currency_field"])
 			return
 		read = self.doctype_read(metric)
-		path = currency_path(read.meta, metric.field)
+		path = read.links.currency_path_of(metric.field, self.derived)
 		if not path:
 			return
 		head = path.split(".", 1)[0]
@@ -1078,7 +1077,7 @@ class Query:
 		filters pushed down into it."""
 		if not pushed:
 			return load_step(name, self.steps)
-		key = (name, json.dumps([list(f) for f in pushed], default=str, sort_keys=True))
+		key = (name, json.dumps([dump_filter(f) for f in pushed], default=str, sort_keys=True))
 		if key not in self._step_sources:
 			self._step_sources[key] = run_step(name, self.steps, pushed)
 		return self._step_sources[key]
@@ -1110,17 +1109,28 @@ class Query:
 			return c.options if c and c.fieldtype == "Link" else None
 
 		filters = list(metric.filters)
-		for f in filters:
+		for name in filter_fields_of(*filters):
 			# the number's own condition: one it cannot apply is refused, never skipped
-			if not local(f.field):
-				frappe.throw(_("{0} has no column {1}").format(step.label, frappe.bold(f.field)))
+			if not local(name):
+				frappe.throw(_("{0} has no column {1}").format(step.label, frappe.bold(name)))
 		filters += self.spec_filters_for(metric, has_field, link_of)
 		if time_filters is None:
 			self.time_filter(metric, filters, has_field)
 		else:
 			filters += time_filters(has_field)
-		on_result = [f for f in filters if local(f[0])]
-		pushed = [Filter(*f) for f in filters if not local(f[0])]
+		on_result, pushed = [], []
+		for f in filters:
+			where = {local(name) for name in filter_fields(f)}
+			if where == {True, False}:
+				frappe.throw(
+					_(
+						"Any of these on {0} reads its columns and the fields of its sources together: keep to one of them"
+					).format(step.label)
+				)
+			if True in where:
+				on_result.append(f)
+			else:
+				pushed.append(f if isinstance(f, AnyOf | AllOf) else Filter(*f))
 
 		source = self.step_source(metric.step, pushed)
 		for skipped in source.skipped_filters:
@@ -1176,7 +1186,9 @@ class Query:
 		if isinstance(group, RangeGroup):
 			self.group_orders.setdefault(group.key, {r.label: i for i, r in enumerate(group.ranges)})
 
-	def derived_column(self, d) -> dict:
+	def derived_column(self, d, links=None) -> dict:
+		if is_calculated(d):
+			return links.derived_column(d, self.derived)
 		if isinstance(d, RangeGroup):
 			return {
 				"name": d.key,
@@ -1193,6 +1205,35 @@ class Query:
 			"options": None,
 			"related": True,
 		}
+
+	def check_made(self, metric, links, names=()):
+		"""The new columns a metric reads, checked where they are made (`calculated.Column.check`),
+		and what it reads of them: a number to add up, a date to put on the time axis."""
+		for name in dict.fromkeys((metric.field, metric.date_field, *names)):
+			if is_calculated(self.derived.get(name)):
+				links.field_term(name, self.derived, for_filtering=True)
+		made = self.derived.get(metric.field)
+		if metric.aggregate in ("sum", "avg") and is_calculated(made):
+			if kind_of(links.fieldtype_of(metric.field, self.derived)) != "number":
+				frappe.throw(
+					_("{0} adds up {1}, which is not a number").format(
+						frappe.bold(metric.label), frappe.bold(made.label or made.key)
+					),
+					title=_("New column"),
+				)
+		if not metric.date_field or not links.can_make(metric.date_field, self.derived):
+			# a missing date field is refused, or its range skipped, by `time_filter`
+			return
+		fieldtype = links.fieldtype_of(metric.date_field, self.derived)
+		made = self.derived.get(metric.date_field)
+		if is_calculated(made) and kind_of(fieldtype) != "date":
+			frappe.throw(
+				_("{0} reads its dates from {1}, which is not a date").format(
+					frappe.bold(metric.label), frappe.bold(made.label or made.key)
+				),
+				title=_("New column"),
+			)
+		self.check_date_field(metric, fieldtype)
 
 	def check_each(self, metric):
 		"""A group by each member of a list column puts a record with two members in two groups, so
@@ -1418,27 +1459,6 @@ def metric_column(metric, query):
 	return column
 
 
-def currency_path(meta, fieldname: str | None) -> str | None:
-	"""Where the currency of a Currency field's values is read, as the framework's formatter reads it
-	(`frappe.model.meta.get_field_currency`): `link.currency_field` for options
-	`DocType:link:currency_field`, else the field its options name (on a child row, the parent's
-	when the row has no such field). None when the options say nothing."""
-	df = meta.get_field(fieldname) if fieldname and "." not in fieldname else None
-	if not df or df.fieldtype != "Currency" or not df.options:
-		return None
-	parts = df.options.split(":")
-	if len(parts) == 3:
-		link = meta.get_field(parts[1])
-		return f"{parts[1]}.{parts[2]}" if link and link.fieldtype == "Link" else None
-	if len(parts) != 1:
-		return None
-	if meta.has_field(df.options):
-		return df.options
-	if meta.istable:
-		return f"parent.{df.options}"
-	return None
-
-
 def currency_field(meta, links: Links, fieldname: str) -> str | None:
 	"""The path, on the row, of the currency a Currency field's amounts are in, when the user may
 	read it: what a rows answer names as the column's `currency_field`."""
@@ -1446,15 +1466,23 @@ def currency_field(meta, links: Links, fieldname: str) -> str | None:
 	return path if path and links.can_read(path) else None
 
 
-def currency_columns(meta, links: Links, columns: list[dict], shown: Collection[str]) -> list[str]:
-	"""Name on each Currency column of the source's own fields the field its amounts' currency is
-	read from, as `currency_field`, so a USD invoice prints "$" on an INR site. Returns those of
-	the fields that are not in `shown`, for the caller to select beside the columns."""
+def currency_columns(
+	meta, links: Links, columns: list[dict], shown: Collection[str], derived: dict | None = None
+) -> list[str]:
+	"""Name on each Currency column of the source's own fields, and of its new columns, the field
+	its amounts' currency is read from, as `currency_field`, so a USD invoice prints "$" on an INR
+	site. Returns those of the fields that are not in `shown`, for the caller to select beside the
+	columns."""
 	extra = []
 	for column in columns:
 		if column["fieldtype"] != "Currency" or column.get("related") or "." in column["name"]:
 			continue
-		if path := currency_field(meta, links, column["name"]):
+		if column.get("calculated"):
+			path = links.currency_path_of(column["name"], derived or {})
+			path = path if path and links.can_read(path) else None
+		else:
+			path = currency_field(meta, links, column["name"])
+		if path:
 			column["currency_field"] = path
 			if path not in shown and path not in extra:
 				extra.append(path)
@@ -1508,7 +1536,8 @@ def fiscal_year(day: datetime.date, filters=()) -> tuple[datetime.date, datetime
 	an app answers through the hook `analytics_fiscal_year(date, filters)`, given the query's
 	filters as `[field, operator, value]` (so it can read a Company filter); the last app that
 	answers wins. With no answer, the calendar year."""
-	filters = [list(f) for f in filters]
+	# a plain filter names a Company; an any of filters names none for sure
+	filters = [list(f) for f in filters if not isinstance(f, AnyOf | AllOf)]
 	for method in reversed(frappe.get_hooks("analytics_fiscal_year")):
 		answer = frappe.get_attr(method)(day, filters)
 		if answer:
@@ -1743,15 +1772,21 @@ def split_derived(filters: list, derived: dict, terms) -> tuple[list, list]:
 	as pypika criteria."""
 	plain, conditions = [], []
 	for f in filters:
-		field, op, value = f
-		if field in derived:
-			term = terms(field, for_filtering=True)
-			conditions.append(filter_criterion(term, op, value, derived_fieldtype(derived[field])))
-		elif "." in field:
-			conditions.append(terms.links.criterion(field, terms(field, for_filtering=True), op, value))
+		if is_condition(f, derived):
+			conditions.append(terms.links.condition(f, derived))
 		else:
-			plain.append([field, op, value])
+			plain.append(list(f))
 	return plain, conditions
+
+
+def is_condition(f, derived: dict) -> bool:
+	"""A filter the framework's engine cannot apply alone: an any of filters, or one on a derived
+	value or a linked field."""
+	return isinstance(f, AnyOf | AllOf) or is_term(f[0], derived)
+
+
+def filter_fields_of(*filters) -> list[str]:
+	return [name for f in filters for name in filter_fields(f)]
 
 
 @dataclass(slots=True)
@@ -1769,7 +1804,7 @@ class DocTypeRead:
 	filters: list = dataclasses.field(default_factory=list)
 
 	def has_field(self, fieldname: str) -> bool:
-		return fieldname in self.derived or self.links.has(fieldname)
+		return self.links.can_make(fieldname, self.derived)
 
 	def split(self, filters: list) -> tuple[list, list]:
 		"""Filters the framework's engine applies, and the conditions it cannot (on derived values
@@ -1814,6 +1849,13 @@ class StepQuery:
 	def term(self, name):
 		if name in self.derived:
 			d = self.derived[name]
+			if is_calculated(d):
+				frappe.throw(
+					_("Make {0} in the first step: a new column is made on a DocType's rows").format(
+						frappe.bold(d.label or d.key)
+					),
+					title=_("New column"),
+				)
 			if isinstance(d, Related):
 				return Field(self.source.related_column(d))
 			if d.field in self.derived and isinstance(self.derived[d.field], RangeGroup):
@@ -1826,7 +1868,14 @@ class StepQuery:
 		return Field(name)
 
 	def conditions(self, filters):
-		return [filter_criterion(self.term(f[0]), f[1], f[2], self.fieldtype_of(f[0])) for f in filters]
+		return [self.condition(f) for f in filters]
+
+	def condition(self, f):
+		if isinstance(f, AnyOf):
+			return Criterion.any([self.condition(x) for x in f.items])
+		if isinstance(f, AllOf):
+			return Criterion.all([self.condition(x) for x in f.items])
+		return filter_criterion(self.term(f[0]), f[1], f[2], self.fieldtype_of(f[0]))
 
 	def fieldtype_of(self, name) -> str | None:
 		if name in self.derived:

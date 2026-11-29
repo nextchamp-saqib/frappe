@@ -13,7 +13,9 @@ import frappe
 from frappe import _
 from frappe.database.operator_map import OPERATOR_MAP, func_is
 from frappe.database.query import IS_SET_EMPTY_VALUES
+from frappe.utils import add_days, get_datetime, getdate
 from frappe.utils.data import convert_type_for_between_filters, get_timespan_date_range
+from frappe.utils.dateutils import get_period_beginning, get_period_ending
 
 # a metric's aggregate (spec.AGGREGATES) as the framework's query engine names it
 AGGREGATES = {
@@ -130,6 +132,49 @@ def column_of(meta, fieldname) -> dict:
 		"fieldtype": standard.get(fieldname, "Data"),
 		"options": "User" if fieldname == "owner" else None,
 	}
+
+
+def currency_path(meta, fieldname: str | None) -> str | None:
+	"""Where the currency of a Currency field's values is read, as the framework's formatter reads it
+	(`frappe.model.meta.get_field_currency`): `link.currency_field` for options
+	`DocType:link:currency_field`, else the field its options name (on a child row, the parent's
+	when the row has no such field). None when the options say nothing."""
+	df = meta.get_field(fieldname) if fieldname and "." not in fieldname else None
+	if not df or df.fieldtype != "Currency" or not df.options:
+		return None
+	parts = df.options.split(":")
+	if len(parts) == 3:
+		link = meta.get_field(parts[1])
+		return f"{parts[1]}.{parts[2]}" if link and link.fieldtype == "Link" else None
+	if len(parts) != 1:
+		return None
+	if meta.has_field(df.options):
+		return df.options
+	if meta.istable:
+		return f"parent.{df.options}"
+	return None
+
+
+# the spec's intervals, as the framework's date helpers name them
+DESK_INTERVALS = {
+	"day": "Daily",
+	"week": "Weekly",
+	"month": "Monthly",
+	"quarter": "Quarterly",
+	"year": "Yearly",
+}
+
+
+def period_span(interval: str, value):
+	"""The first and last moment of the period a date or datetime falls in: days for a day or
+	longer, as `DateTrunc` starts them (a week on System Settings' first day), datetimes for an hour."""
+	if interval == "hour":
+		start = get_datetime(value).replace(minute=0, second=0, microsecond=0)
+		return start, start + datetime.timedelta(hours=1) - datetime.timedelta(microseconds=1)
+	start = getdate(get_period_beginning(getdate(value), DESK_INTERVALS[interval]))
+	if interval == "week":
+		return start, add_days(start, 6)
+	return start, getdate(get_period_ending(start, DESK_INTERVALS[interval]))
 
 
 def like_text(text: str) -> str:

@@ -21,13 +21,25 @@ const SEVERAL_SOURCES =
   "refused: numbers from several DocTypes, or from a DocType and a step";
 const FORMULA =
   "refused: a formula over the spec's other numbers, or of more than two parts";
+// the screens that open these come with the primitives (spec-next rows 8 and 13)
+const NEW_COLUMN = "refused: a new column (calculated)";
+const ANY_OF = "refused: an any of these filter";
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
   "RP-B1/main": [SEVERAL_SOURCES, FORMULA],
+  "RP-B4/main": [NEW_COLUMN, ANY_OF],
+  "RP-C2/main": [NEW_COLUMN],
+  "RP-D3/main": [NEW_COLUMN],
+  "RP-D5/main": [NEW_COLUMN],
   "RP-E2/main": [SEVERAL_SOURCES],
   "SQ02/main": [SEVERAL_SOURCES],
+  "UR16/main": [NEW_COLUMN],
+  "UR17/arithmetic": [NEW_COLUMN],
   "UR17/main": [FORMULA],
+  "UR18/main": [NEW_COLUMN],
+  "UR19/main": [NEW_COLUMN],
   "UR22/main": [FORMULA],
+  "UR25/main": [NEW_COLUMN],
   "UR34/main": [SEVERAL_SOURCES, FORMULA],
 };
 
@@ -165,6 +177,14 @@ function causes_of(before) {
   }
   if (sources.size > 1) causes.add(SEVERAL_SOURCES);
   if (odd_formula) causes.add(FORMULA);
+  if (before.calculated?.length) causes.add(NEW_COLUMN);
+  const plain = (fs) => (fs || []).every(Array.isArray);
+  const filters = [
+    before,
+    ...before.metrics,
+    ...before.metrics.flatMap((m) => m.parts || []),
+  ];
+  if (!filters.every((s) => plain(s.filters))) causes.add(ANY_OF);
   return causes;
 }
 

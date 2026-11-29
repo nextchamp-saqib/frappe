@@ -2,6 +2,91 @@
  "id": "RP-C2",
  "title": "Monthly sum split by a label from the customer's territory, stacked",
  "user": "kaveri",
- "says": "no: no new column of arithmetic on each row, nor an if-then label over a linked field",
- "specs": []
+ "says": "yes: an arithmetic new column in the company's currency, summed, by an if-then label over the customer's territory",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "calculated": [
+     {
+      "key": "net_amount",
+      "label": "Net Amount",
+      "arithmetic": "({grand_total} - {discount_amount}) * {conversion_rate}",
+      "format": "currency",
+      "precision": 2,
+      "currency": "base_net_total"
+     },
+     {
+      "key": "region",
+      "label": "Region",
+      "if": [
+       {
+        "when": [
+         [
+          "customer.territory",
+          "in",
+          [
+           "North India",
+           "South India"
+          ]
+         ]
+        ],
+        "then": "North and South"
+       }
+      ],
+      "else": "West and the rest"
+     }
+    ],
+    "metrics": [
+     {
+      "key": "net",
+      "label": "Net Amount",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "net_amount",
+      "date_field": "due_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "region"
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "last": 12,
+      "unit": "month"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "status",
+      "in",
+      [
+       "Paid"
+      ]
+     ],
+     [
+      "customer.customer_group",
+      "in",
+      [
+       "Commercial"
+      ]
+     ],
+     [
+      "due_date",
+      ">=",
+      "2025-04-01"
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
 }

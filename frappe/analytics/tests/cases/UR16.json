@@ -2,6 +2,48 @@
  "id": "UR16",
  "title": "Average days from order to promised delivery",
  "user": "kaveri",
- "says": "no: no new column of the days between two dates",
- "specs": []
+ "says": "yes: a new column of the days between the order and its delivery date, averaged",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "calculated": [
+     {
+      "key": "days_to_delivery",
+      "label": "Days to delivery",
+      "days_between": [
+       "transaction_date",
+       "delivery_date"
+      ]
+     }
+    ],
+    "metrics": [
+     {
+      "key": "avg_days",
+      "label": "Average days to delivery",
+      "doctype": "Sales Order",
+      "aggregate": "avg",
+      "field": "days_to_delivery",
+      "date_field": "transaction_date",
+      "precision": 2
+     }
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
 }
