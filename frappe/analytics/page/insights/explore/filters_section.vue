@@ -10,6 +10,7 @@ import PanelRow from "../builder_shell/panel_row.vue";
 import PanelSection from "../builder_shell/panel_section.vue";
 import Picker from "../builder_shell/picker.vue";
 import { split_level } from "../builder_shell/use_field_picker.js";
+import { condition_of_range, range_of_condition } from "./state.js";
 
 const props = defineProps({
 	// shown, not changed: a reader of a saved metric
@@ -30,7 +31,8 @@ const field_of = (name) =>
 				fieldtype: "Data",
 		  };
 
-// the date range: a timespan on the date field the numbers read
+// the period: the step's time range on the date field the numbers read. A chart saved before the
+// period was its own holds it as a timespan or Between filter on that field, shown here too.
 const date_index = computed(() =>
 	(step.value?.filters || []).findIndex(
 		(f) => f[0] === date_field.value && ["timespan", "between"].includes(f[1])
@@ -62,7 +64,8 @@ function value_words([field, op, value]) {
 	return `${op} ${v}`;
 }
 
-// what is open: {kind: "pick", anchor} | {kind: "edit", anchor, index, field, date}
+// what is open: {kind: "pick", anchor} | {kind: "edit", anchor, index, field, date} |
+// {kind: "period", anchor, field}
 const open = ref(null);
 // the step's sections tell when a picker closes: an empty step made for it then goes
 const emit = defineEmits(["closed"]);
@@ -71,37 +74,63 @@ function edit(anchor, index, field, date = false) {
 	if (props.readonly) return;
 	open.value = { kind: "edit", anchor, index, field, date };
 }
+function edit_period(anchor) {
+	if (props.readonly) return;
+	open.value = { kind: "period", anchor, field: field_of(date_field.value) };
+}
+const period_condition = computed(() =>
+	date_index.value >= 0
+		? step.value.filters[date_index.value]
+		: condition_of_range(step.value?.range, date_field.value)
+);
+function without_date_filter() {
+	return step.value.filters.filter((_, k) => k !== date_index.value);
+}
+function apply_period(condition) {
+	const range = range_of_condition(condition);
+	if (range) {
+		step.value.filters = without_date_filter();
+		step.value.range = range;
+		step.value.date_field = date_field.value;
+	}
+	open.value = null;
+}
+function remove_period() {
+	step.value.filters = without_date_filter();
+	step.value.range = null;
+	open.value = null;
+}
 function picked(field) {
 	const anchor = open.value?.anchor;
 	const name = ex.take(field);
 	const f = { ...field, fieldname: name };
+	if (name === date_field.value) return edit_period(anchor);
 	open.value = { kind: "edit", anchor, index: -1, field: f, date: is_date_field(f) };
 }
-// a rolling range the spec holds and no filter shows ("the last 12 months"), as a chart saved
-// from a dashboard has; picking or clearing the date replaces it
+// a span up to today with no preset of its own ("the last 12 months"), as a chart saved from a
+// dashboard has
 const LAST = {
 	day: (n) => (n === 1 ? __("Last 1 day") : __("Last {0} days", [n])),
 	week: (n) => (n === 1 ? __("Last 1 week") : __("Last {0} weeks", [n])),
 	month: (n) => (n === 1 ? __("Last 1 month") : __("Last {0} months", [n])),
 };
 const IN_MONTHS = { quarter: 3, year: 12 };
-const kept_range = computed(() => {
+const period_words = computed(() => {
+	if (period_condition.value) return value_words(period_condition.value);
 	const r = step.value?.range;
-	if (!r?.last) return null;
+	if (!r?.last) return __("Any time");
 	if (IN_MONTHS[r.unit]) return LAST.month(r.last * IN_MONTHS[r.unit]);
-	return LAST[r.unit]?.(r.last) || null;
+	return LAST[r.unit]?.(r.last) || __("Any time");
 });
 function apply(condition) {
 	const filters = [...step.value.filters];
 	const { index } = open.value;
-	if (open.value.date) step.value.range = null;
 	if (index >= 0) filters[index] = condition;
 	else filters.push(condition);
 	step.value.filters = filters;
 	open.value = null;
 }
 function remove(index) {
-	if (open.value?.date) step.value.range = null;
 	if (index >= 0) step.value.filters = step.value.filters.filter((_, k) => k !== index);
 	open.value = null;
 }
@@ -119,14 +148,10 @@ const levels = computed(() => split_level(ex.fields.value));
 		<PanelRow
 			v-if="date_field"
 			:label="field_of(date_field).label"
-			:name="
-				date_index >= 0
-					? value_words(step.filters[date_index])
-					: kept_range || __('Any time')
-			"
-			:active="open?.kind === 'edit' && open.date && open.field.fieldname === date_field"
+			:name="period_words"
+			:active="open?.kind === 'period'"
 			data_row="date"
-			@open="(el) => edit(el, date_index, field_of(date_field), true)"
+			@open="edit_period"
 		/>
 		<PanelRow
 			v-for="{ f, k } in rows"
@@ -152,7 +177,17 @@ const levels = computed(() => split_level(ex.fields.value));
 		@close="open = null"
 	/>
 	<FilterMenu
-		v-if="open?.kind === 'edit'"
+		v-if="open?.kind === 'period'"
+		:anchor="open.anchor"
+		:field="open.field"
+		date
+		:condition="period_condition"
+		@apply="apply_period"
+		@remove="remove_period"
+		@close="open = null"
+	/>
+	<FilterMenu
+		v-else-if="open?.kind === 'edit'"
 		:key="`${open.index}:${open.field.fieldname}`"
 		:anchor="open.anchor"
 		:field="open.field"

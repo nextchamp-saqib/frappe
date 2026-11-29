@@ -17,81 +17,18 @@ const CASES = path.join(
   "../../../tests/cases"
 );
 
-const RANGE_AS_FILTER =
-  "the time range comes back as a filter on the date field, which a dashboard's range no longer replaces";
-const SORT_ADDED =
-  "a group of a field comes back sorted largest first; the builder cannot save the groups in their own order";
-const CHILD_DATE =
-  "a child table's number loses its date field (parent.posting_date), and its range becomes a filter";
 const SEVERAL_SOURCES =
   "refused: numbers from several DocTypes, or from a DocType and a step";
 const FORMULA =
   "refused: a formula over the spec's other numbers, or of more than two parts";
-const STEP_DATE =
-  "a number on an earlier step gains a date field the step's rows do not have";
-const PRECISION = "a number's precision is dropped";
-const FORMAT_CHANGED =
-  "a number's format changes: a percent change of a currency field comes back as currency";
-
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
-  "DK07/main": [RANGE_AS_FILTER],
-  "DK10/main": [SORT_ADDED],
-  "DK11/main": [RANGE_AS_FILTER, SORT_ADDED],
-  "DK12/main": [SORT_ADDED],
-  "DK13/main": [RANGE_AS_FILTER],
-  "DK14/main": [SORT_ADDED],
-  "DK15/main": [SORT_ADDED],
-  "DK16/main": [SORT_ADDED],
-  "DK17/main": [RANGE_AS_FILTER],
-  "LS01/status": [RANGE_AS_FILTER, SORT_ADDED],
-  "LS01/owner": [RANGE_AS_FILTER, SORT_ADDED],
-  "NC02/main": [RANGE_AS_FILTER],
-  "NC03/main": [RANGE_AS_FILTER],
-  "NC04/main": [RANGE_AS_FILTER],
-  "NC07/main": [RANGE_AS_FILTER, CHILD_DATE],
-  "RP-A4/main": [SORT_ADDED],
   "RP-B1/main": [SEVERAL_SOURCES, FORMULA],
-  "RP-D1/main": [SORT_ADDED, STEP_DATE],
-  "RP-C1/main": [RANGE_AS_FILTER],
   "RP-E2/main": [SEVERAL_SOURCES],
-  "RP-F3/main": [RANGE_AS_FILTER, SORT_ADDED, STEP_DATE],
-  "RP-F4/main": [RANGE_AS_FILTER],
-  "RV01/main": [RANGE_AS_FILTER, SORT_ADDED],
-  "RV02/main": [SORT_ADDED],
-  "RV03/main": [RANGE_AS_FILTER, SORT_ADDED, CHILD_DATE],
-  "RV04/main": [SORT_ADDED],
-  "RV05/main": [RANGE_AS_FILTER, SORT_ADDED],
-  "RV06/main": [SORT_ADDED],
-  "RV07/main": [RANGE_AS_FILTER],
-  "SQ01/main": [SORT_ADDED],
   "SQ02/main": [SEVERAL_SOURCES],
-  "SQ03/main": [RANGE_AS_FILTER],
-  "UR03/main": [RANGE_AS_FILTER],
-  "UR05/main": [RANGE_AS_FILTER],
-  "UR06/main": [RANGE_AS_FILTER, SORT_ADDED],
-  "UR07/main": [RANGE_AS_FILTER, SORT_ADDED],
-  "UR08/main": [RANGE_AS_FILTER, CHILD_DATE],
-  "UR10/main": [RANGE_AS_FILTER],
-  "UR11/table": [RANGE_AS_FILTER, SORT_ADDED],
-  "UR11/total": [RANGE_AS_FILTER],
-  "UR15/main": [RANGE_AS_FILTER],
   "UR17/main": [FORMULA],
-  "UR18/main": [SORT_ADDED],
   "UR22/main": [FORMULA],
-  "UR23/main": [RANGE_AS_FILTER, SORT_ADDED, CHILD_DATE],
-  "UR24/main": [RANGE_AS_FILTER, SORT_ADDED],
-  "UR25/main": [RANGE_AS_FILTER, SORT_ADDED],
-  "UR26/main": [RANGE_AS_FILTER],
-  "UR27/main": [SORT_ADDED],
-  "UR30/main": [RANGE_AS_FILTER, SORT_ADDED, STEP_DATE],
-  "UR31/main": [RANGE_AS_FILTER, FORMAT_CHANGED],
-  "UR32/main": [RANGE_AS_FILTER],
-  "UR33/main": [RANGE_AS_FILTER, SORT_ADDED],
   "UR34/main": [SEVERAL_SOURCES, FORMULA],
-  "UR38/area": [PRECISION],
-  "UR38/table": [SORT_ADDED],
-  "UR39/main": [RANGE_AS_FILTER, SORT_ADDED],
 };
 
 /** What describe_source would give for the fields a spec names: its date fields, and the
@@ -209,76 +146,26 @@ test("every gap names a spec of the cases", () => {
     assert.ok(known.has(id), `${id} is not a spec of the cases`);
 });
 
-/** The causes a round trip shows, read from the two specs (both normalised), and the spec as it
- * would come back with each of those causes undone. A difference no cause explains stays in it. */
-function causes_of(before, after) {
+/** Why the builder refuses a spec (normalised), read from the spec. */
+function causes_of(before) {
   const causes = new Set();
-  if (after === null) {
-    const sources = new Set();
-    let odd_formula = false;
-    for (const m of before.metrics) {
-      if (!m.formula) sources.add(m.doctype || m.step);
-      else {
-        for (const p of m.parts || []) sources.add(p.doctype || p.step);
-        const parts = m.parts || [];
-        if (
-          parts.length !== 2 ||
-          !/^\{[^{}]+\}( \* 100 \/| [-+*/]) \{[^{}]+\}$/.test(m.formula)
-        )
-          odd_formula = true;
-      }
-    }
-    if (sources.size > 1) causes.add(SEVERAL_SOURCES);
-    if (odd_formula) causes.add(FORMULA);
-    return { causes, undone: null };
-  }
-  const undone = structuredClone(after);
-  const level = (a, b) => {
-    if (a.time?.range && !node_equal(a.time.range, b.time?.range)) {
-      causes.add(RANGE_AS_FILTER);
-      b.time = { ...(b.time || {}), range: a.time.range };
-      const kept = (a.filters || []).map((f) => JSON.stringify(f));
-      b.filters = (b.filters || []).filter(
-        (f) =>
-          kept.includes(JSON.stringify(f)) ||
-          !["between", "timespan"].includes(f[1])
-      );
-      if (!b.filters.length) delete b.filters;
-    }
-    if (!a.order_by && b.order_by) {
-      causes.add(SORT_ADDED);
-      delete b.order_by;
-    }
-    const metric = (m, n) => {
-      if (!n) return;
+  const sources = new Set();
+  let odd_formula = false;
+  for (const m of before.metrics) {
+    if (!m.formula) sources.add(m.doctype || m.step);
+    else {
+      for (const p of m.parts || []) sources.add(p.doctype || p.step);
+      const parts = m.parts || [];
       if (
-        m.date_field === "parent.posting_date" &&
-        n.date_field !== m.date_field
-      ) {
-        causes.add(CHILD_DATE);
-        n.date_field = m.date_field;
-      }
-      if (m.step && !m.date_field && n.date_field) {
-        causes.add(STEP_DATE);
-        delete n.date_field;
-      }
-      if (m.precision !== undefined && n.precision === undefined) {
-        causes.add(PRECISION);
-        n.precision = m.precision;
-      }
-      if (m.format !== n.format) {
-        causes.add(FORMAT_CHANGED);
-        if (m.format === undefined) delete n.format;
-        else n.format = m.format;
-      }
-      (m.parts || []).forEach((p, i) => metric(p, n.parts?.[i]));
-    };
-    a.metrics.forEach((m, i) => metric(m, b.metrics[i]));
-  };
-  level(before, undone);
-  for (const name of Object.keys(before.steps || {}))
-    if (undone.steps?.[name]) level(before.steps[name], undone.steps[name]);
-  return { causes, undone: sorted(undone) };
+        parts.length !== 2 ||
+        !/^\{[^{}]+\}( \* 100 \/| [-+*/]) \{[^{}]+\}$/.test(m.formula)
+      )
+        odd_formula = true;
+    }
+  }
+  if (sources.size > 1) causes.add(SEVERAL_SOURCES);
+  if (odd_formula) causes.add(FORMULA);
+  return causes;
 }
 
 for (const c of cases) {
@@ -287,20 +174,13 @@ for (const c of cases) {
     const gap = GAPS[id]?.join("; ");
     if (gap) {
       test(`${id}: ${c.title} [expected failure: ${gap}]`, () => {
-        const back = round_trip(entry);
-        const before = normalised(entry.spec);
-        const { causes, undone } = causes_of(
-          before,
-          back === null ? null : normalised(back)
-        );
+        assert.equal(round_trip(entry), null, `the builder opens ${id}`);
         // exactly the named causes, so a gap that closes, or a new one, turns this red
         assert.deepEqual(
-          [...causes].sort(),
+          [...causes_of(normalised(entry.spec))].sort(),
           [...GAPS[id]].sort(),
-          `${id}: the round trip shows other causes than GAPS names`
+          `${id}: the refusal has other causes than GAPS names`
         );
-        if (undone)
-          assert.deepEqual(undone, before, `${id}: a change no cause names`);
       });
     } else {
       test(`${id}: ${c.title} opens in the builder and comes back the same`, () => {
@@ -309,14 +189,5 @@ for (const c of cases) {
         assert.deepEqual(normalised(back), normalised(entry.spec));
       });
     }
-  }
-}
-
-function node_equal(a, b) {
-  try {
-    assert.deepEqual(a, b);
-    return true;
-  } catch {
-    return false;
   }
 }

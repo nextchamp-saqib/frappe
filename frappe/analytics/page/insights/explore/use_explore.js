@@ -11,6 +11,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { write_chart } from "../charts.js";
+import { today } from "../dates.js";
 import { run_over_chart } from "../explore_link.js";
 import { load_meta, meta_now } from "./meta.js";
 import {
@@ -18,6 +19,7 @@ import {
 	add_after as next_steps,
 	chart_type_of,
 	date_field_of,
+	offered_date_field,
 	distinct_labels,
 	is_empty_step,
 	is_numeric,
@@ -145,6 +147,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		label_of,
 		label_of_step,
 		__,
+		today: today(host.timezone),
 	}));
 	const fields = computed(() => fields_of(shown.value));
 	const related = computed(() =>
@@ -345,8 +348,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	const labels = computed(() =>
 		step.value ? number_labels(step.value, (f) => label_of(shown.value, f), __) : []
 	);
+	// the date the panel offers for the period: the step's own, else the source's usual one
 	const date_field = computed(() =>
-		step.value ? date_field_of(step.value, base_fields(shown.value)) : null
+		step.value ? offered_date_field(step.value, base_fields(shown.value)) : null
 	);
 
 	// a field of a linked record reads as its path in a heading: "Customer › Territory"
@@ -431,7 +435,9 @@ export function use_explore(props, { embedded = false } = {}) {
 					? numbers_of(s.value).map((n) => value_label(n, (f) => label_of(i, f), __))
 					: []
 			),
-			date_field: computed(() => (s.value ? date_field_of(s.value, base_fields(i)) : null)),
+			date_field: computed(() =>
+				s.value ? offered_date_field(s.value, base_fields(i)) : null
+			),
 			take: (field) => take(field, i),
 		};
 	}

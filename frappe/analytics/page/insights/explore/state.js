@@ -13,6 +13,7 @@
  * `steps_from_spec` reads it back. An earlier step's result is a step of the spec, named by its
  * trail. The screen keeps its own words (Count, Sum, Monthly); only these two speak the spec's.
  */
+import { add_months } from "../dates.js";
 
 export const INTERVALS = [
 	{ value: "Daily", label: "Day" },
@@ -78,7 +79,9 @@ export function new_step(source) {
 		numbers: [],
 		compare: null, // no group: an interval to compare the last period with the one before
 		date_field: null, // the date a number or a comparison reads, when no group names one
-		range: null, // a time range of the spec no filter shows (`{last, unit}`), kept as it came
+		// false for a spec whose numbers named no date: none is added for them
+		picks_date_field: true,
+		range: null, // the period the numbers cover, as the spec's `time.range`
 		sort: null, // {by, order}: `by` is a result column's name
 		limit: null, // a group: only the top N
 		chart_type: null, // null follows the result
@@ -154,6 +157,9 @@ export const SHOW_AS = [
 	{ value: "running_total", label: "Running total" },
 	{ value: "share_of_total", label: "Share of total" },
 ];
+
+// shown as these, an amount reads as a percent, in no currency
+const PERCENT_SHOW_AS = ["percent_change", "share_of_total"];
 
 /** "change from the month before", "running total"; empty for the value itself. */
 export function show_as_words(show_as, interval = null, __ = (t, a) => fill(t, a)) {
@@ -271,12 +277,17 @@ export function metric_of_doc(d, label) {
 	return m;
 }
 
-/** The date field the step's numbers read over time. */
+/** The date field the step's numbers read over time, or null. */
 export function date_field_of(step, fields = []) {
 	const dated = step.group.find((g) => g.interval);
 	if (dated) return dated.field;
 	if (step.date_field) return step.date_field;
-	return pick_date_field(fields);
+	return step.picks_date_field === false ? null : pick_date_field(fields);
+}
+
+/** The date field the panel offers for the step's period: its own, else the source's usual one. */
+export function offered_date_field(step, fields = []) {
+	return date_field_of(step, fields) || pick_date_field(fields);
 }
 
 export function pick_date_field(fields) {
@@ -330,11 +341,6 @@ export function is_filter_step(step) {
  * label. */
 export function to_spec(steps, i, ctx = {}) {
 	const spec = { version: SPEC_VERSION, ...step_spec(steps, i, ctx) };
-	// the shown groups of a field read largest first, as Desk's group-by counts do; periods and
-	// ranges keep their order, and an earlier step's order would mean nothing
-	const first = spec.metrics?.[0]?.key;
-	if (!spec.order_by && first && steps[i] && by_category(steps[i]))
-		spec.order_by = [{ by: first, order: "desc" }];
 	const earlier = steps_for(steps, i, ctx);
 	if (Object.keys(earlier).length) spec.steps = earlier;
 	return spec;
@@ -367,9 +373,11 @@ function step_spec(steps, i, ctx) {
 		if (
 			def.field &&
 			field_type(n.field) === "Currency" &&
-			!["count", "count_distinct"].includes(def.aggregate)
+			!["count", "count_distinct"].includes(def.aggregate) &&
+			!PERCENT_SHOW_AS.includes(n.show_as)
 		)
 			def.format = "currency";
+		if (n.precision !== undefined && n.precision !== null) def.precision = n.precision;
 		return def;
 	};
 
@@ -385,7 +393,7 @@ function step_spec(steps, i, ctx) {
 		const label = labels[k];
 		if (!n.divide_by) return { ...aggregate_def(n, label, key), ...show_as(n) };
 		const top = aggregate_def(
-			{ ...n, divide_by: null },
+			{ ...n, divide_by: null, precision: null },
 			`${label}: ${__("above")}`,
 			unique_key(`${key.slice(0, 58)}_above`, taken)
 		);
@@ -402,7 +410,7 @@ function step_spec(steps, i, ctx) {
 				? `{${top.key}} * 100 / {${below.key}}`
 				: `{${top.key}} ${n.op || "/"} {${below.key}}`,
 			format: String(n.format || (n.percent ? "Percent" : "Number")).toLowerCase(),
-			precision: 2,
+			precision: n.precision ?? 2,
 			parts: [top, below],
 		};
 	});
@@ -413,7 +421,7 @@ function step_spec(steps, i, ctx) {
 	if (dated) time.interval = SPEC_UNITS[dated.interval];
 	else if (!step.group.length && step.compare && date_field)
 		time.interval = SPEC_UNITS[step.compare];
-	if (step.range) time.range = { ...step.range };
+	if (step.range && date_field) time.range = { ...step.range };
 	if (Object.keys(time).length) spec.time = time;
 	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g.field));
 	if (groups.length) spec.group_by = groups;
@@ -518,6 +526,10 @@ export function rows_args(steps, i, default_columns, ctx = {}) {
 		columns: step.columns || default_columns || [],
 	};
 	if (step.filters.length) rows.filters = step.filters.map((f) => [...f]);
+	const date_field =
+		step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
+	const period = range_as_filter(step.range, date_field, ctx.today);
+	if (period) rows.filters = [...(rows.filters || []), period];
 	const related = related_of(step);
 	if (related.length) rows.related = related;
 	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
@@ -888,22 +900,19 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			ui: { ranges: g.ranges.map((r) => [r.from ?? "", r.to ?? "", r.label]), of: g.field },
 		});
 	}
+	// the date the spec's numbers read, as it names it, none included
+	step.date_field = date_field;
+	step.picks_date_field = false;
 	const interval = spec.time?.interval ? SCREEN_INTERVALS[spec.time.interval] : null;
 	if (interval) {
 		if (!step.group.length && chart_type === "Number") {
 			step.compare = interval;
-			step.date_field = date_field;
 		} else if (date_field) {
 			step.group.unshift({ field: date_field, interval });
 		} else return null;
 	}
 	step.filters = (spec.filters || []).map((f) => [...f]);
-	const range = spec.time?.range;
-	if (range) {
-		const filter = range_filter(range, date_field);
-		if (filter) step.filters.push(filter);
-		else step.range = { ...range };
-	}
+	if (spec.time?.range) step.range = { ...spec.time.range };
 	for (const r of spec.related || []) step.calculated.push(related_from_spec(r));
 	// fields of linked records the spec names, so their labels and types are known
 	step.linked = [];
@@ -933,10 +942,15 @@ function reads_rows_again(spec, before) {
 	);
 }
 
-/** A calendar range the date filter shows as a timespan, or two dates as Between; null for one it
- * does not show (the last n units). */
-function range_filter(range, date_field) {
-	if (!date_field) return null;
+/** A time range of the spec as the date filter's condition: a calendar period as a timespan, two
+ * days as Between, the last n units as the menu's preset for it; null for one the menu has no
+ * preset for ("the last 12 months"). */
+export function condition_of_range(range, date_field) {
+	if (!date_field || !range) return null;
+	if (range.last) {
+		const preset = `last ${range.last} ${range.unit}s`;
+		return ROLLING_PRESETS.includes(preset) ? [date_field, "timespan", preset] : null;
+	}
 	if (range.calendar) {
 		const unit = range.unit === "day" ? null : range.unit;
 		if (!unit)
@@ -948,6 +962,44 @@ function range_filter(range, date_field) {
 		];
 	}
 	if (range.from && range.to) return [date_field, "between", [range.from, range.to]];
+	return null;
+}
+
+/** The period as a filter on rows, which have no time range: a span up to today as the two days it
+ * runs between. */
+export function range_as_filter(range, date_field, today) {
+	if (!range || !date_field) return null;
+	if (!range.last) return condition_of_range(range, date_field);
+	if (!today) return null;
+	const months = { month: 1, quarter: 3, year: 12 }[range.unit];
+	let from;
+	if (months) from = add_months(today, -range.last * months);
+	else {
+		const d = new Date(`${today}T00:00:00`);
+		d.setDate(d.getDate() - range.last * (range.unit === "week" ? 7 : 1));
+		from = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+			d.getDate()
+		).padStart(2, "0")}`;
+	}
+	return [date_field, "between", [from, today]];
+}
+
+// the date filter's presets that are a span up to today, not a calendar period
+const ROLLING_PRESETS = ["last 6 months"];
+
+/** The date filter's condition as a time range of the spec; null for one it cannot say. */
+export function range_of_condition([, op, value]) {
+	if (op === "between" && Array.isArray(value) && value[0] && value[1])
+		return { from: value[0], to: value[1] };
+	if (op !== "timespan") return null;
+	const v = String(value || "").toLowerCase();
+	if (v === "today") return { calendar: "current", unit: "day" };
+	if (v === "yesterday") return { calendar: "previous", unit: "day" };
+	const calendar = /^(this|last) (week|month|quarter|year)$/.exec(v);
+	if (calendar)
+		return { calendar: calendar[1] === "this" ? "current" : "previous", unit: calendar[2] };
+	const rolling = /^last (\d+) (day|week|month|quarter|year)s?$/.exec(v);
+	if (rolling) return { last: Number(rolling[1]), unit: rolling[2] };
 	return null;
 }
 
@@ -991,6 +1043,7 @@ function number_from_metric(m) {
 		field: d.aggregate === "count" ? null : d.field || null,
 		where: (d.filters || []).map((f) => [...f]),
 	});
+	const precision = Number.isInteger(m.precision) ? { precision: m.precision } : {};
 	if (m.formula) {
 		const parts = m.parts || [];
 		const match = /^\{([a-z0-9_]+)\}( \* 100 \/| [-+*/]) \{([a-z0-9_]+)\}$/.exec(m.formula);
@@ -1008,6 +1061,7 @@ function number_from_metric(m) {
 			...(op !== "/" ? { op } : {}),
 			...(format ? { format: format.charAt(0).toUpperCase() + format.slice(1) } : {}),
 			...(m.show_as ? { show_as: m.show_as } : {}),
+			...precision,
 		};
 		const generated = number_label(number) === m.label;
 		return {
@@ -1016,7 +1070,7 @@ function number_from_metric(m) {
 			number: { ...number, ...(generated ? {} : { label: m.label }) },
 		};
 	}
-	const number = { ...plain(m), ...(m.show_as ? { show_as: m.show_as } : {}) };
+	const number = { ...plain(m), ...(m.show_as ? { show_as: m.show_as } : {}), ...precision };
 	const generated = number_label(number) === m.label;
 	return {
 		sources: [source_key(m)],

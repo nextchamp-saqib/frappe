@@ -167,14 +167,15 @@ test("a saved metric by month opens as a group on its date field", () => {
     { field: "posting_date", interval: "Monthly" },
   ]);
   assert.deepEqual(steps[0].numbers, [{ kind: "saved", name: "Net Sales" }]);
-  // a calendar range shows as the date filter
-  assert.deepEqual(steps[0].filters, [
-    ["company", "=", "Kaveri Traders"],
-    ["posting_date", "timespan", "this year"],
-  ]);
+  // the time range is the step's period, not a filter: a dashboard's period takes its place
+  assert.deepEqual(steps[0].filters, [["company", "=", "Kaveri Traders"]]);
+  assert.deepEqual(steps[0].range, { calendar: "current", unit: "year" });
   const again = to_spec(steps, 0, ctx);
   assert.deepEqual(again.metrics, [{ metric: "Net Sales" }]);
-  assert.deepEqual(again.time, { interval: "month" });
+  assert.deepEqual(again.time, {
+    interval: "month",
+    range: { calendar: "current", unit: "year" },
+  });
   // numbers of two DocTypes: not Explore's
   const two = (n) => ({ doctype: n === "A" ? "Sales Invoice" : "Sales Order" });
   assert.equal(
@@ -846,14 +847,18 @@ test("call 6 after a group through a Link groups by the earlier result's column"
 
 import { auto_chart_type } from "./state.js";
 
-test("groups of a field draw as a Row, largest first; periods and ranges keep their order", () => {
+test("groups of a field draw as a Row; the spec has only the sort the person picked", () => {
   const s = new_step(SI);
   s.numbers = [{ kind: "field", aggregate: "Count" }];
   s.group = [{ field: "customer" }];
   assert.equal(auto_chart_type(s), "Row");
+  assert.equal(to_spec([s], 0, ctx).order_by, undefined);
+  // a top N is ordered: by its first number, largest first, unless a sort is picked
+  s.limit = 5;
   assert.deepEqual(to_spec([s], 0, ctx).order_by, [
     { by: "count", order: "desc" },
   ]);
+  s.limit = null;
 
   s.sort = { by: "customer", order: "asc" };
   assert.deepEqual(to_spec([s], 0, ctx).order_by, [
