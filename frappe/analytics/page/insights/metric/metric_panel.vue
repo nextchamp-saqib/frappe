@@ -131,9 +131,9 @@ function fields_level(aggregate, title) {
 const COMPANY = / \(Company Currency\)$/;
 function currency_hint(f, fields) {
 	if (f.fieldtype !== "Currency") return "";
-	if (COMPANY.test(f.label) || f.fieldname.startsWith("base_")) return __("company currency");
+	if (COMPANY.test(f.label) || f.fieldname.startsWith("base_")) return __("Company Currency");
 	const twin = fields.some((x) => x.fieldname === `base_${f.fieldname}`);
-	return twin ? __("{0} currency", [__(doc.document_type)]) : __("amount");
+	return twin ? __("{0} Currency", [__(doc.document_type)]) : __("amount");
 }
 // a level's loading and failed states while the source's fields are asked for, kept as getters
 // (a spread would copy what they read now)

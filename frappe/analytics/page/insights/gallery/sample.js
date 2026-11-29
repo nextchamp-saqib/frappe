@@ -9,7 +9,7 @@ function as_option(f) {
 	const label = company ? f.label.replace(" (Company Currency)", "") : f.label;
 	const hint =
 		f.currency === "company"
-			? "company currency"
+			? "Company Currency"
 			: f.currency === "document"
 			? "invoice currency"
 			: "";
@@ -181,7 +181,7 @@ export const long_level = () => ({
 					key: "long2",
 					label: "Grand Total (Company Currency) — the total of every item row, taxes and charges included",
 					icon: "lucide-hash",
-					hint: "company currency",
+					hint: "Company Currency",
 				},
 				{
 					key: "long3",

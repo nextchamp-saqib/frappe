@@ -98,6 +98,25 @@ describe("the columns", () => {
     assert.equal(min_width(fitted), "29.5rem");
   });
 
+  test("a numeric head is cut only where the table has no room", () => {
+    const columns = [
+      { key: "month", type: "date" },
+      {
+        key: "total",
+        type: "currency",
+        label: "Sum of Grand Total (Company Currency)",
+      },
+    ];
+    const fitted = fit_numbers(
+      columns,
+      [{ total: "₹ 2,800.00" }],
+      (r, c) => r[c.key]
+    );
+    // as wide as its head while there is room, its usual width when there is none
+    assert.equal(track(fitted[1]), "minmax(10rem, 22rem)");
+    assert.equal(min_width(fitted), "19.5rem");
+  });
+
   test("a narrow window scrolls the table instead of crushing it", () => {
     assert.equal(
       min_width([{ type: "text" }, { type: "count" }, { type: "currency" }]),

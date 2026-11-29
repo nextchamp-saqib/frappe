@@ -27,12 +27,17 @@ export function track(column) {
 
 // a number is never cut: a numeric column is as wide as its longest value, at least its usual
 // width. Tabular figures take about 0.55rem at the table's size; 2.5rem holds the cell's padding.
+// Its head is cut only where the table has no room: the column grows up to the head's width
+// (about 0.5rem a letter, and the sort arrow) before a text column takes what is left.
 export function fit_numbers(columns, rows, text) {
 	return columns.map((c) => {
 		if (c.width || !is_numeric(c)) return c;
 		const longest = Math.max(0, ...rows.map((r) => String(text(r, c) ?? "").length));
 		const need = Math.ceil(longest * 0.55 + 2.5);
 		const usual = Number(/^(\d+(?:\.\d+)?)rem$/.exec(track(c))[1]);
+		const least = Math.max(need, usual);
+		const head = Math.ceil(String(c.label || "").length * 0.5 + 3.5);
+		if (head > least) return { ...c, width: `minmax(${least}rem, ${head}rem)` };
 		return need > usual ? { ...c, width: `${need}rem` } : c;
 	});
 }

@@ -85,17 +85,18 @@ function label(n, k) {
 }
 function value(n) {
 	if (n.show_as) return show_as_short(n.show_as, __);
+	// a renamed value still says what it measures: "Net Sales" reads "Sum of Net Total"
+	if (own_name(n)) return n.kind === "saved" ? n.name : product_name(n);
 	const other = other_doctype(n);
 	if (other) return other;
 	if (n.kind === "saved") return __("saved metric");
 	if (n.kind === "formula") return __("formula");
 	const f = n.field && n.aggregate !== "Count" ? field_of(n.field) : null;
 	if (f?.fieldtype !== "Currency") return "";
-	if (COMPANY.test(f.label)) return __("company currency");
+	// in the field label's own casing, as the result's head says it: "(Company Currency)"
+	if (COMPANY.test(f.label)) return __("Company Currency");
 	const twin = ex.fields.value.some((x) => x.label === `${f.label} (Company Currency)`);
-	return twin
-		? __("{0} currency", [String(step.value.source.name).split(" ").pop().toLowerCase()])
-		: "";
+	return twin ? __("{0} Currency", [String(step.value.source.name).split(" ").pop()]) : "";
 }
 
 // -- a value of another DocType (grammar U3, choice 6): it says which, and counts by its own date

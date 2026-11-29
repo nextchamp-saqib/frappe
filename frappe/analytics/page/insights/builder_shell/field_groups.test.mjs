@@ -58,9 +58,9 @@ test("two amounts of one name carry their currency", () => {
   const base = items.find((i) => i.key === "base_grand_total");
   assert.equal(own.label, "Grand Total");
   assert.equal(base.label, "Grand Total");
-  assert.equal(own.hint, "invoice currency");
-  assert.equal(base.hint, "company currency");
-  assert.equal(currency_noun("Sales Order"), "order");
+  assert.equal(own.hint, "Invoice Currency");
+  assert.equal(base.hint, "Company Currency");
+  assert.equal(currency_noun("Sales Order"), "Order");
 });
 
 test("a sum is offered on amounts first, rates last", () => {
@@ -81,10 +81,10 @@ test("an amount and its base_ twin of one label are told apart, as ERPNext label
       },
       { fieldname: "total_qty", label: "Total Quantity", fieldtype: "Float" },
     ],
-    "invoice"
+    "Invoice"
   );
   assert.deepEqual(Object.fromEntries(twins), {
-    grand_total: { label: "Grand Total", hint: "invoice currency" },
-    base_grand_total: { label: "Grand Total", hint: "company currency" },
+    grand_total: { label: "Grand Total", hint: "Invoice Currency" },
+    base_grand_total: { label: "Grand Total", hint: "Company Currency" },
   });
 });
