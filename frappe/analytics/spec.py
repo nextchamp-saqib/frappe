@@ -408,7 +408,7 @@ class _Reader:
 		keys = tuple(k for k in keys_at(shape) if k not in without)
 		for k in self.value:
 			if k not in keys:
-				if _newer.get():
+				if _newer.get() or not keys:
 					refuse(_("{0} is not a key of {1}").format(frappe.bold(self.at(k)), what))
 				refuse(
 					_("{0} is not a key of {1}. Use one of: {2}").format(

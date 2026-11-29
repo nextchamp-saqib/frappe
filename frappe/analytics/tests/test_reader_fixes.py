@@ -287,5 +287,9 @@ class TestReaderFixes(IntegrationTestCase):
 		answer = api.get_chart_data(name)
 		self.assertIn("Error Log", answer["locked"])
 		self.assertNotIn("result", answer)
+		# Explore opens the chart by the same rule, in plain words: no markup, the real reason
+		opened = api.get_chart(name)
+		self.assertEqual(opened["locked"], answer["locked"])
+		self.assertEqual(opened["locked"], "You cannot read Error Log")
 		spec = parse(frappe.db.get_value("Chart", name, "spec"))
 		self.assertFalse(api._spec_checker()(spec))

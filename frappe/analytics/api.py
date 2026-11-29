@@ -146,10 +146,13 @@ def get_chart(name: str) -> dict:
 	check_enabled()
 	doc = frappe.read_doc("Chart", name)
 	out = {**chart_of(doc), "can_write": frappe.has_permission("Chart", "write", doc)}
-	if refused := read_chart(doc)[1]:
+	spec, refused = read_chart(doc)
+	if refused:
 		out["locked"] = refused
 	return out
 
+	elif denied := chart_access(spec):
+		out["locked"] = _locked_message(denied)
 
 def chart_of(doc) -> dict:
 	return {
@@ -264,7 +267,7 @@ def _locked_message(denied: list[str], dashboard=False) -> str:
 	names = ", ".join(_(d) for d in denied)
 	if dashboard:
 		return _("You need access to {0} to see this dashboard. Ask your System Manager.").format(names)
-	return _("You do not have access to {0}").format(names)
+	return _("You cannot read {0}").format(names)
 
 
 # dashboards
