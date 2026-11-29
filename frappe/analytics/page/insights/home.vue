@@ -13,7 +13,14 @@ import { translate as __ } from "@framework/ui/utils";
 import ResultState from "./builder_shell/result_state.vue";
 import { relative_time } from "./dates.js";
 import { error_text } from "./errors.js";
-import { chart_href, dashboard_href, explore_href, go, metric_href } from "./explore_link.js";
+import {
+	chart_href,
+	dashboard_href,
+	explore_href,
+	explore_intent,
+	go,
+	metric_href,
+} from "./explore_link.js";
 import MetricTile from "./metric_tile.vue";
 import NewDashboardDialog from "./new_dashboard_dialog.vue";
 
@@ -178,7 +185,12 @@ function follow(event, then) {
 	event.preventDefault();
 	then();
 }
-const open_explore = (target) => go(host, explore_href(target));
+const open_explore = (target) => {
+	// a DocType picked here starts fresh: work left unsaved on it is offered, not laid over it
+	if (target.doctype && !target.filters && !target.metric)
+		explore_intent(target.doctype, { fresh: true });
+	go(host, explore_href(target));
+};
 const open_dashboard = (dashboard) => go(host, dashboard_href(dashboard.name));
 const open_chart = (chart) => go(host, chart_href(chart.name));
 

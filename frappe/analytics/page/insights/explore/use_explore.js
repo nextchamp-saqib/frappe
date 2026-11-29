@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { write_chart } from "../charts.js";
 import { can_retry, error_text } from "../errors.js";
 import { today } from "../dates.js";
-import { run_over_chart } from "../explore_link.js";
+import { explore_intent, go, run_over_chart, take_explore_intent } from "../explore_link.js";
 import { load_meta, meta_now } from "./meta.js";
 import {
 	SEP,
@@ -52,10 +52,17 @@ import {
 	same_work,
 	value_label,
 } from "./state.js";
+import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
 
-// v1: a draft kept before spec v1 holds shapes the spec refuses, so it is not offered back
-const DRAFT = "insights-explore-v1:";
+// the browser's storage for unsaved work, or null where it cannot be had
+function browser_storage() {
+	try {
+		return window.localStorage;
+	} catch {
+		return null;
+	}
+}
 
 // What a refusal or a failure says to a person (errors.js)
 const plain_error = (e) => error_text(e, __);
@@ -615,7 +622,12 @@ export function use_explore(props, { embedded = false } = {}) {
 		try {
 			localStorage.setItem(
 				DRAFT + draft_key,
-				JSON.stringify({ steps: steps.value, at: at.value, chart: chart_ref.value })
+				JSON.stringify({
+					steps: steps.value,
+					at: at.value,
+					chart: chart_ref.value,
+					when: Date.now(),
+				})
 			);
 		} catch {
 			// private window: nothing kept
@@ -659,10 +671,44 @@ export function use_explore(props, { embedded = false } = {}) {
 		}
 	}
 	// a child table's rows name the document they belong to: /explore/Sales Invoice Item?parent=Sales Invoice
-	function go_to_source(type, name, parent_doctype = null) {
+	// a source picked starts fresh there (explore_link.js `explore_intent`); `how` asks for kept work
+	function go_to_source(
+		type,
+		name,
+		parent_doctype = null,
+		how = { fresh: true },
+		replace = false
+	) {
 		const parent = parent_doctype ? `?parent=${encodeURIComponent(parent_doctype)}` : "";
-		const href = `/desk/insights/explore/${encodeURIComponent(name)}${parent}`;
-		host.navigate ? host.navigate(href) : (window.location.href = href);
+		explore_intent(name, how);
+		go(host, `/desk/insights/explore/${encodeURIComponent(name)}${parent}`, { replace });
+	}
+	// kept work, opened on its source; on the source on screen, in place (the address is the same),
+	// and the work on screen moves aside
+	function open_kept({ key, draft }, replace = false) {
+		const s = kept_source(draft);
+		if (!s) return;
+		const here = props.route?.[0] ? decodeURIComponent(props.route[0]) : null;
+		if (here === s.name && (props.query?.parent || null) === (s.parent_doctype || null)) {
+			save_draft();
+			explore_intent(s.name, { kept: key });
+			open().catch(load_failed);
+			return;
+		}
+		go_to_source(s.type, s.name, s.parent_doctype || null, { kept: key }, replace);
+	}
+	// "Your unsaved work on Sales Invoice is kept": the newest, besides what is on screen
+	function offer_kept(except) {
+		const store = browser_storage();
+		const kept = store && newest_kept(store, except);
+		if (!kept) return null;
+		const s = kept_source(kept.draft);
+		return {
+			text: __("Your unsaved work on {0} is kept.", [
+				kept.draft.chart?.title || __(s?.name || ""),
+			]),
+			action: { label: __("Open it"), onClick: () => open_kept(kept) },
+		};
 	}
 
 	// -- opening: from the address
@@ -834,8 +880,15 @@ export function use_explore(props, { embedded = false } = {}) {
 					next[0].chart_type = "Bar";
 				}
 				draft_key = `${source.type}:${source.name}`;
-				const draft = !embedded && !filters && !q.metric ? read_draft(draft_key) : null;
+				const plain = !embedded && !filters && !q.metric;
+				const intent = plain ? take_explore_intent(source.name) : null;
+				const store = intent ? browser_storage() : null;
+				// picked: a fresh start, with what was kept offered; asked for: the kept work
+				if (intent?.fresh && store) keep_aside(store, draft_key);
+				if (intent?.kept && store) take_kept(store, intent.kept, draft_key);
+				const draft = plain && !intent?.fresh ? read_draft(draft_key) : null;
 				take_baseline = true;
+				if (intent?.fresh) note.value = offer_kept(draft_key);
 				if (draft?.steps?.length && !same_work(draft.steps, next)) {
 					take_baseline = false;
 					baseline.value = JSON.stringify(next);
@@ -848,6 +901,13 @@ export function use_explore(props, { embedded = false } = {}) {
 					};
 				}
 			} else {
+				// Explore with no source: the newest kept work comes back, on its source
+				const store = embedded ? null : browser_storage();
+				const kept = store && newest_kept(store);
+				if (kept) {
+					open_kept(kept, true);
+					return;
+				}
 				steps.value = [];
 				await load_sources();
 				return;

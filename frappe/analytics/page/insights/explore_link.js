@@ -15,6 +15,21 @@ export function explore_href({ doctype, filters, metric, chart, spec } = {}) {
 	return query ? `${path}?${query}` : path;
 }
 
+// Why Explore opens on a DocType, when a pick says so: the person picked it (`fresh`: it starts
+// there, and work left unsaved on it stays offered, not laid over the new start), or asked for kept
+// work (`kept`, its key). Opened by its address alone (a reload, Back, a link) the work there comes
+// back (ticket 114).
+let intent = null;
+export function explore_intent(doctype, how) {
+	intent = { doctype, ...how };
+}
+/** The pick that opened this DocType, taken once; null when the address alone opened it. */
+export function take_explore_intent(doctype) {
+	const i = intent;
+	intent = null;
+	return i?.doctype === doctype ? i : null;
+}
+
 // A saved chart opens in Explore, as it was left.
 export const chart_href = (name) => `/desk/insights/charts/${encodeURIComponent(name)}`;
 
