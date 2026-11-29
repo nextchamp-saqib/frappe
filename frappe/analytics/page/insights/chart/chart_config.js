@@ -759,19 +759,30 @@ function period_label(value, grain, env, name = null) {
 			.slice(0, grain === "hour" ? 13 : 10);
 	const iso = cut(value);
 	const partial = env.partial || {};
-	if (partial.last && iso === cut(partial.last.period))
+	const days = new Intl.DateTimeFormat(env.locale || undefined, {
+		day: "numeric",
+		month: "short",
+	});
+	const day = (d) => (d ? days.format(d) : "");
+	if (partial.last && iso === cut(partial.last.period)) {
+		// a range that ended before today cut its last bucket on its last day, which is not "to date"
+		const to = grain === "hour" ? null : to_date(partial.last.to);
+		// `env.today` stands in for the clock in tests
+		const today = to_date(env.today) || new Date();
+		today.setHours(0, 0, 0, 0);
+		if (to && to < today) {
+			// a week reads as its days, short enough for its tick: "Sep 27 – 30"
+			const start = to_date(value);
+			if (name === week_label && start) return days.formatRange(start, to);
+			return `${label} (${translate(env, "to {0}", [day(to)])})`;
+		}
 		return `${label} (${translate(env, "to date")})`;
+	}
 	if (partial.first && iso === cut(partial.first.period)) {
-		const from = to_date(partial.first.from);
-		const day = from
-			? new Intl.DateTimeFormat(env.locale || undefined, {
-					day: "numeric",
-					month: "short",
-			  }).format(from)
-			: "";
+		const from = day(to_date(partial.first.from));
 		// a week is named by its first day, which the range cut: it reads from the day it starts
-		if (name === week_label) return translate(env, "from {0}", [day]);
-		return `${label} (${translate(env, "from {0}", [day])})`;
+		if (name === week_label) return translate(env, "from {0}", [from]);
+		return `${label} (${translate(env, "from {0}", [from])})`;
 	}
 	return label;
 }

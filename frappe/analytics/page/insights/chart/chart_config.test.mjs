@@ -40,7 +40,8 @@ const COUNT = {
   fieldtype: "Int",
   format: "Number",
 };
-const ENV = { locale: "en-US", currency: "USD" };
+// the fixtures' "to date" is 24 Nov 2026
+const ENV = { locale: "en-US", currency: "USD", today: "2026-11-24" };
 
 const monthly = [
   ["2026-03-01", 300, 3],
@@ -1021,6 +1022,25 @@ describe("a weekly axis (ticket 90)", () => {
     const format = config.component_props.xAxis.format;
     assert.equal(format("2026-03-29"), "from Apr 1");
     assert.equal(format("2026-11-29"), "Nov 29 (to date)");
+  });
+
+  test("a last week a past range cut reads as its days, not to date", () => {
+    const WEEK = { ...MONTH, interval: "week" };
+    const partial = {
+      last: { period: "2025-09-28", from: "2025-09-28", to: "2025-09-30" },
+    };
+    const config = chart_config(
+      "Bar",
+      [WEEK, COUNT],
+      [
+        ["2025-09-21", 1],
+        ["2025-09-28", 2],
+      ],
+      {},
+      { ...ENV, partial }
+    );
+    const format = config.component_props.xAxis.format;
+    assert.equal(format("2025-09-28").replace(/\s/g, " "), "Sep 28 – 30");
   });
 });
 
