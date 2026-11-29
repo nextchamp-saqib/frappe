@@ -60,15 +60,15 @@ There is no `timespan` key: a period is always `time.range`.
 
 - "How much this year": a metric and `time.range` `{"calendar": "current", "unit": "year"}`, chart type Number.
 - "Trend by month": `time.interval` `month` with a range, chart type Line.
-- "By customer group", "top 10 customers": `group_by`, `order_by` desc, `limit`, chart type Bar (Row for long names, Donut for a few shares).
-- "Compared with last year": a Number with `time.interval` `year` and `compare_to_date` true on `insights_query` gives this year to today against last year to the same day (in `partial.last.previous`). Per period: `show_as` `percent_change` with `time.interval` `year` and `{"last": 2, "unit": "year"}`. Say which you used.
+- "By customer group", "top 10 customers": `group_by`, `order_by` desc, `limit`, chart type Bar (Row for long names, Donut for a few shares). Over one period, give `time.range` only: an `interval` adds a period column, splitting each group.
+- "Compared with last year": a Number (no `show_as`) with `time.interval` `year` and `compare_to_date` true on `insights_query` gives this year to today against last year to the same day (in `partial.last.previous`). Per period: `show_as` `percent_change` with `time.interval` `year` and `{"last": 2, "unit": "year"}`. Say which you used.
 - Amounts of several companies in different currencies do not add up: filter one company, or group by `company`.
 
 ## Answer
 
 - Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the numbers are only of those records.
 - Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Write links as Markdown, such as `[Net Sales by month](/desk/insights/charts/abc123)`.
-- If the result has `explore_gap`, tell the user that Explore can show this but not change it yet, and why.
+- If the result has `explore_gap`, Explore cannot open it: give no Explore link, and tell the user why. Saved as a chart, it shows on its own page but cannot be changed there yet.
 
 ## Keep it
 

@@ -284,7 +284,7 @@ class TestFlowTools(IntegrationTestCase):
 			)
 
 	def test_a_desk_user_cannot_save_a_metric(self):
-		with self.assertRaises(frappe.PermissionError):
+		with self.assertRaisesRegex(frappe.PermissionError, "may not create a Metric"):
 			insights_save_metric(
 				name="FT Closed ToDos",
 				description="ToDos closed",
@@ -324,7 +324,7 @@ class TestFlowTools(IntegrationTestCase):
 
 	def test_a_desk_user_cannot_make_a_dashboard(self):
 		chart = insights_save_chart(title="FT Mine", spec=spec(), chart_type="Number", ctx=ctx(DESK_USER))
-		with self.assertRaises(frappe.PermissionError):
+		with self.assertRaisesRegex(frappe.PermissionError, "may not create a Dashboard"):
 			insights_add_to_dashboard(
 				charts=[chart["chart"]], dashboard="FT Board", create=True, ctx=ctx(DESK_USER)
 			)

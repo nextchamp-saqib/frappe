@@ -360,6 +360,7 @@ def insights_save_metric(
 	name, such as "{Net Sales} / {Sales Invoices}". A spec then names it as {"metric": name}.
 	"""
 	check_enabled()
+	_check_create("Metric")
 	values = {
 		"doctype": "Metric",
 		"metric_name": name,
@@ -404,6 +405,7 @@ def insights_add_to_dashboard(
 	With `create`, make the dashboard first; without it, the dashboard must exist."""
 	check_enabled()
 	if create:
+		_check_create("Dashboard")
 		doc = frappe.get_doc(
 			{
 				"doctype": "Dashboard",
@@ -421,6 +423,18 @@ def insights_add_to_dashboard(
 		doc = frappe.get_doc("Dashboard", dashboard)
 		added = [c for c in charts if doc.add_chart(c, width)["added"]]
 	return {"dashboard": doc.name, "added": added, "link": dashboard_href(doc.name)}
+
+
+def _check_create(doctype: str) -> None:
+	"""The document API refuses with no words the agent could pass on; say who may."""
+	if not frappe.has_permission(doctype, "create"):
+		frappe.throw(
+			_("Your roles may not create a {0}. An administrator can give you a role that may.").format(
+				_(doctype)
+			),
+			frappe.PermissionError,
+			title=_("Not Permitted"),
+		)
 
 
 TOOLS = [insights_find, insights_query, insights_save_chart, insights_save_metric, insights_add_to_dashboard]
