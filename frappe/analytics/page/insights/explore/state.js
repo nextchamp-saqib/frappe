@@ -14,7 +14,7 @@
  * trail. The screen keeps its own words (Count, Sum, Monthly); only these two speak the spec's.
  */
 import { add_months } from "../dates.js";
-import { parse_text, spec_text, unit_of } from "./formula.js";
+import { parse_text, resting_on, spec_text, unit_of } from "./formula.js";
 
 export const INTERVALS = [
 	// an hour only of a Datetime: a Date holds days
@@ -523,6 +523,26 @@ export function spec_filters(filters, joins = []) {
 	return out;
 }
 
+/** The filters `keep(filter, k)` keeps (it gives the filter, or null), with their joins. A filter
+ * that goes takes its "or" group's start with it: the next of the group joins by "and", so
+ * A and (B or C) without B is A and C, not A or C. */
+export function keep_filters(filters, joins = [], keep) {
+	const out = { filters: [], joins: [] };
+	let started = false;
+	filters.forEach((f, k) => {
+		const join = k && joins?.[k] === "or" ? "or" : "and";
+		const kept = keep(f, k);
+		if (!kept) {
+			if (join === "and") started = true;
+			return;
+		}
+		out.joins.push(out.filters.length && join === "or" && !started ? "or" : "and");
+		out.filters.push(kept);
+		started = false;
+	});
+	return out;
+}
+
 /** The spec's filters as the panel's rows and the joins between them; null for one the panel
  * cannot draw (an `all` inside an `any`). */
 export function filters_from_spec(list = []) {
@@ -782,16 +802,14 @@ export function reconcile(before, after, ctx = {}) {
  * what holds it when `follow` gives null. Returns what was removed, in words. */
 function follow_columns(step, follow, label, __) {
 	const gone = [];
-	const filters = [];
-	const joins = [];
-	step.filters.forEach((f, k) => {
-		const name = follow(f[0]);
-		if (!name) return gone.push(__("the filter on {0}", [label(f[0])]));
-		joins.push(filters.length && step.joins?.[k] === "or" ? "or" : "and");
-		filters.push([name, f[1], f[2]]);
-	});
-	step.filters = filters;
-	step.joins = joins;
+	Object.assign(
+		step,
+		keep_filters(step.filters, step.joins, (f) => {
+			const name = follow(f[0]);
+			if (!name) gone.push(__("the filter on {0}", [label(f[0])]));
+			return name ? [name, f[1], f[2]] : null;
+		})
+	);
 
 	const group = [];
 	for (const g of step.group) {
@@ -812,12 +830,19 @@ function follow_columns(step, follow, label, __) {
 	step.group = group;
 
 	const numbers = [];
+	const dropped = [];
 	for (const n of step.numbers) {
 		const moved = follow_number(n, follow);
 		if (moved) numbers.push(moved);
-		else gone.push(__("the value {0}", [value_label(n, label, __)]));
+		else {
+			dropped.push(n.id);
+			gone.push(__("the value {0}", [value_label(n, label, __)]));
+		}
 	}
-	step.numbers = numbers;
+	// a formula that names a value that went goes with it
+	const resting = resting_on(numbers, dropped.filter(Boolean));
+	for (const n of resting) gone.push(__("the value {0}", [value_label(n, label, __)]));
+	step.numbers = numbers.filter((n) => !resting.includes(n));
 
 	if (step.columns) step.columns = step.columns.map(follow).filter(Boolean);
 	if (step.date_field) step.date_field = follow(step.date_field);
@@ -1525,7 +1550,11 @@ export function same_steps(a, b) {
 					  }
 					: n
 			);
-			return { ...s, numbers };
+			// a join not yet set is "and"; a draft kept before joins has none
+			const joins = (s.filters || []).map((_, k) =>
+				k && s.joins?.[k] === "or" ? "or" : "and"
+			);
+			return { ...s, numbers, joins };
 		});
 	return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 }

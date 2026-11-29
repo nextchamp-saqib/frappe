@@ -465,7 +465,11 @@ export function values_level(v, { actions = null, formula = true } = {}) {
 					async () => {
 						// its own DocType's first; another's counts by its own date and filters
 						// (grammar U3, choice 6)
-						const found = await call("frappe.analytics.api.search_metrics", {});
+						// two asks: the list of every DocType's stops at a page
+						const [mine, all] = await Promise.all([
+							call("frappe.analytics.api.search_metrics", { doctype: self }),
+							call("frappe.analytics.api.search_metrics", {}),
+						]);
 						const item = (m, hint) => ({
 							key: `saved:${m.name}`,
 							label: m.metric_name || m.name,
@@ -473,13 +477,12 @@ export function values_level(v, { actions = null, formula = true } = {}) {
 							icon: "lucide-circle-check",
 							number: { kind: "saved", name: m.name },
 						});
-						const mine = (found || []).filter((m) => m.doctype === self);
-						const others = (found || []).filter((m) => m.doctype !== self);
+						const others = (all || []).filter((m) => m.doctype !== self);
 						return {
 							groups: [
 								{
 									label: "",
-									items: mine.map((m) =>
+									items: (mine || []).map((m) =>
 										item(m, m.certified ? __("certified") : "")
 									),
 								},

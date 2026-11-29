@@ -609,8 +609,10 @@ export function use_explore(props, { embedded = false } = {}) {
 		try {
 			const draft = JSON.parse(localStorage.getItem(DRAFT + key) || "null");
 			// a draft kept before formulas were chips holds a custom expression of two parts
-			for (const st of draft?.steps || [])
+			for (const st of draft?.steps || []) {
 				st.numbers = (st.numbers || []).map((n) => with_id(as_formula(n)));
+				st.joins ||= [];
+			}
 			return draft;
 		} catch {
 			return null;

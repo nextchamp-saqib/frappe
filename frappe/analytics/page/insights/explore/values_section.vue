@@ -16,7 +16,7 @@ import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import { values_level } from "../builder_shell/levels.js";
 import { go, new_metric_href } from "../explore_link.js";
-import { names_of } from "./formula.js";
+import { resting_on } from "./formula.js";
 import { list_rows } from "./result_columns.js";
 import { number_keys, numbers_of, show_as_short, value_label, with_id } from "./state.js";
 
@@ -232,8 +232,8 @@ function remove(k) {
 		return;
 	}
 	const gone = shown.value[k];
-	const resting = shown.value.filter((x) => gone.id && names_of(x).has(gone.id));
-	// a formula that names it goes with it, asked first (A4)
+	// a formula that names it, or names one that does, goes with it, asked first (A4)
+	const resting = gone.id ? resting_on(shown.value, [gone.id]) : [];
 	if (resting.length) return (asking.value = { k, resting });
 	set_numbers(shown.value.filter((_, i) => i !== k));
 }
@@ -252,13 +252,15 @@ const asking_words = computed(() => {
 		: __("Remove {0} and the formulas {1}?", [label(shown.value[k], k), names.join(", ")]);
 });
 
-// -- a formula's editor: the other values, each by its id, and the result's last row
-const others = computed(() =>
-	shown.value
+// -- a formula's editor: the other values, each by its id, and the result's last row. A formula
+// that rests on the one being edited is not offered: the two would name each other.
+const others = computed(() => {
+	const loops = editing.value?.id ? resting_on(shown.value, [editing.value.id]) : [];
+	return shown.value
 		.map((n, k) => ({ n, k }))
-		.filter(({ n }) => n !== editing.value)
-		.map(({ n, k }) => ({ id: n.id, label: label(n, k), format: format_of(n) }))
-);
+		.filter(({ n }) => n !== editing.value && !loops.includes(n))
+		.map(({ n, k }) => ({ id: n.id, label: label(n, k), format: format_of(n) }));
+});
 function format_of(n) {
 	if (n.kind === "formula") return n.format || "number";
 	if (n.doctype) return "number";
@@ -311,13 +313,14 @@ function metric_doc(n) {
 		...(n.where || []),
 	];
 	const field = field_of(n.field);
-	// a value of another DocType is a Metric of that DocType, by its own date
+	// a value of another DocType is a Metric of that DocType, by its own date and filters: the
+	// step's are on its own DocType's fields
 	if (n.doctype)
 		return {
 			type: "Aggregate",
 			document_type: n.doctype,
 			aggregate: n.aggregate || "Count",
-			filters: JSON.stringify(filters),
+			filters: JSON.stringify(n.where || []),
 			format: "Number",
 			...(n.field && n.aggregate !== "Count" ? { field: n.field } : {}),
 			...(n.date_field ? { date_field: n.date_field } : {}),
@@ -366,7 +369,9 @@ function metric_doc(n) {
 		/>
 		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
 			{{
-				__("A value of another DocType counts by its own date and keeps its own filters.")
+				__(
+					"A value of another DocType counts by its own date, with its own filters and the chart's."
+				)
 			}}
 		</p>
 	</Section>

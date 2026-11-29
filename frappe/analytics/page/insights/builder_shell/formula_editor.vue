@@ -81,7 +81,13 @@ function flush_number() {
 }
 function keys(e) {
 	const ch = e.key;
-	if (ch.length === 1 && "+-*/×÷−()".includes(ch)) {
+	// a sign or a bracket that goes on a name a value has is part of it: "Grand Total (INR)"
+	const q = (typed.value + ch).trim().toLowerCase();
+	const in_name =
+		!/^[\d.]+$/.test(typed.value.trim()) &&
+		typed.value.trim() &&
+		choices.value.some((c) => c.label.toLowerCase().includes(q));
+	if (ch.length === 1 && "+-*/×÷−()".includes(ch) && !in_name) {
 		e.preventDefault();
 		flush_number();
 		if ("()".includes(ch)) push({ p: ch });
@@ -257,7 +263,7 @@ onMounted(() =>
 						{{ s.label }}
 						<template #suffix
 							><span class="text-xs text-ink-gray-5">{{
-								k === hl ? "Enter" : s.hint || ""
+								k === hl ? __("Enter") : s.hint || ""
 							}}</span></template
 						>
 					</ItemListRow>

@@ -2,8 +2,7 @@
 // A section's rows joined by "and" or "or" (grammar F2, choice 11 pick C). Between two rows a
 // small word says how they join, "and" by default; a click turns it. The rows a run of "or" joins
 // are one group, bracketed by a line at their left, so "A or B and C" reads (A or B) and C.
-// Saqib is "not happy with design completely": this is the one place the joins are drawn, so a
-// later design replaces this file and keeps its props.
+// This is the one place the joins are drawn: a later design replaces this file and keeps its props.
 //   rows: what each row is drawn from (the `row` slot draws it); joins[k]: how row k joins row
 //   k - 1 ("or", else "and"); `toggle` asks for row k's join to turn.
 import { translate as __ } from "@framework/ui/utils";

@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { resting_on } from "./formula.js";
 import {
   as_formula,
+  keep_filters,
   condition_of_range,
   key_of,
   list_filters,
@@ -1344,4 +1346,48 @@ test("a column beside a saved metric: its % change keeps the metric and says wha
   assert.equal(steps[0].numbers[1].show_as, "percent_change");
   assert.equal(steps[0].numbers[1].label, undefined);
   assert.deepEqual(to_spec(steps, 0, ctx), spec);
+});
+
+test("a filter that goes takes its join: A and (B or C) without B is A and C", () => {
+  const [A, B, C] = [
+    ["a", "=", 1],
+    ["b", "=", 1],
+    ["c", "=", 1],
+  ];
+  const without = (k) =>
+    keep_filters([A, B, C], ["and", "and", "or"], (f, i) =>
+      i === k ? null : f
+    );
+  assert.deepEqual(without(1), { filters: [A, C], joins: ["and", "and"] });
+  assert.deepEqual(without(2), { filters: [A, B], joins: ["and", "and"] });
+  // (A or B) and C without A: B and C
+  assert.deepEqual(
+    keep_filters([A, B, C], ["and", "or", "and"], (f, i) => (i ? f : null)),
+    { filters: [B, C], joins: ["and", "and"] }
+  );
+  // A and (B or C or D) without B: A and (C or D)
+  const D = ["d", "=", 1];
+  assert.deepEqual(
+    keep_filters([A, B, C, D], ["and", "and", "or", "or"], (f, i) =>
+      i === 1 ? null : f
+    ),
+    { filters: [A, C, D], joins: ["and", "and", "or"] }
+  );
+});
+
+test("the formulas that rest on a value, through other formulas", () => {
+  const x = { id: "x", kind: "field", aggregate: "Count" };
+  const a = {
+    id: "a",
+    kind: "formula",
+    tokens: [{ v: "x" }, { op: "/" }, { n: "2" }],
+  };
+  const b = {
+    id: "b",
+    kind: "formula",
+    tokens: [{ v: "a" }, { op: "+" }, { n: "1" }],
+  };
+  const c = { id: "c", kind: "formula", tokens: [{ n: "1" }] };
+  assert.deepEqual(resting_on([x, a, b, c], ["x"]), [a, b]);
+  assert.deepEqual(resting_on([x, a, b, c], ["a"]), [b]);
 });

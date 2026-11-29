@@ -34,7 +34,7 @@ import { period_key, period_words, range_of_period } from "../builder_shell/peri
 import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { cell_text } from "../builder_shell/result_format.js";
-import { range_of_condition } from "./state.js";
+import { keep_filters, range_of_condition } from "./state.js";
 
 const props = defineProps({
 	// shown, not changed: a reader of a saved metric (I4)
@@ -178,7 +178,7 @@ function picked({ value, path }) {
 	const at = typeof open.value?.index === "number" ? open.value.index : -1;
 	if (name === date_field.value) {
 		// a filter changed to the date field is the period now: it is not kept as well
-		if (at >= 0) step.value.filters = step.value.filters.filter((_, k) => k !== at);
+		if (at >= 0) remove(at);
 		return set_period(range_of_period(value));
 	}
 	const kind =
@@ -199,18 +199,31 @@ function set_period(range) {
 	step.value.range = range || null;
 	if (range) step.value.date_field = date_field.value;
 }
-// a filter's join goes with it; the one after it joins the one before as it did
+// a filter's join goes with it (keep_filters)
 function remove(index) {
-	const joins = [...(step.value.joins || [])];
-	joins.splice(index, 1);
-	step.value.filters = step.value.filters.filter((_, k) => k !== index);
-	step.value.joins = joins;
+	Object.assign(
+		step.value,
+		keep_filters(step.value.filters, step.value.joins, (f, k) => (k === index ? null : f))
+	);
 }
 function toggle_join(k) {
 	if (props.readonly || !props.joins) return;
-	const joins = [...(step.value.joins || [])];
+	const filters = [...step.value.filters];
+	const joins = Array.from({ length: filters.length }, (_, i) =>
+		i && step.value.joins?.[i] === "or" ? "or" : "and"
+	);
+	// a period kept as a filter (a chart saved before the period was its own) is not drawn
+	// between the rows: it goes last, joined by "and", so no "or" reaches it
+	const d = date_index.value;
+	if (d >= 0 && d < filters.length - 1) {
+		filters.push(...filters.splice(d, 1));
+		joins.splice(d, 1);
+		joins.push("and");
+		if (k > d) k--;
+	}
 	joins[k] = joins[k] === "or" ? "and" : "or";
-	step.value.joins = Array.from(joins, (j) => j || "and");
+	joins[0] = "and";
+	Object.assign(step.value, { filters, joins });
 }
 // the joins stay where they are: a moved filter joins its new neighbours as the panel shows
 function move(index, delta) {

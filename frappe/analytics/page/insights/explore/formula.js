@@ -140,3 +140,20 @@ export function unit_of(tokens, format_of) {
 export function names_of(n) {
 	return new Set((n?.tokens || []).filter((t) => t.v).map((t) => t.v));
 }
+
+/** The formulas among `numbers` that rest on a value of `ids`, by naming it or a formula that
+ * does: they go when it goes, and cannot be named by it (a loop). */
+export function resting_on(numbers, ids) {
+	const gone = new Set(ids);
+	const out = [];
+	for (let more = true; more; ) {
+		more = false;
+		for (const n of numbers) {
+			if (out.includes(n) || ![...names_of(n)].some((id) => gone.has(id))) continue;
+			out.push(n);
+			if (n.id) gone.add(n.id);
+			more = true;
+		}
+	}
+	return out;
+}
