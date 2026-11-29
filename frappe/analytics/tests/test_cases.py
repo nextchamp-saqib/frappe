@@ -2967,6 +2967,35 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual([e.get("reason") for e in out["skipped_filters"]], ["record"])
 		frappe.set_user("Administrator")
 
+	def test_a_group_of_a_tree_holds_the_records_under_it(self):
+		if not frappe.db.exists("DocType", "Territory"):
+			self.skipTest("needs ERPNext's Territory, a tree")
+		hash = frappe.generate_hash(length=6)
+
+		def territory(name, parent, group):
+			doc = frappe.get_doc(
+				{
+					"doctype": "Territory",
+					"territory_name": name,
+					"parent_territory": parent,
+					"is_group": group,
+				}
+			).insert()
+			self.addCleanup(frappe.delete_doc, "Territory", doc.name, force=True)
+			return doc.name
+
+		group = territory(f"T104 India {hash}", "All Territories", 1)
+		leaf = territory(f"T104 North {hash}", group, 0)
+		entries = [{"fieldname": "territory", "fieldtype": "Link", "options": "Territory"}]
+		plain, _ = api.split_filters(entries, None, {"territory": group})
+		self.assertEqual(plain[0][:2], ["territory", "in"])
+		self.assertEqual(set(plain[0][2]), {group, leaf})
+		self.assertEqual(api.split_filters(entries, None, {"territory": leaf})[0], [["territory", "=", leaf]])
+		# a filter on a record takes the group the same way
+		entries[0]["match"] = "record"
+		_, (record,) = api.split_filters(entries, None, {"territory": group})
+		self.assertEqual((record.operator, set(record.value)), ("in", {group, leaf}))
+
 	def test_a_record_filter_on_a_record_the_reader_may_not_see_is_said(self):
 		invoices = self.saved_chart(
 			"UR40 invoices", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"])
