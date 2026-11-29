@@ -2,6 +2,75 @@
  "id": "RP-C1",
  "title": "Monthly sum of a computed amount, filtered on the customer's territory",
  "user": "kaveri",
- "says": "no: no new column of arithmetic on each row ((grand_total - discount_amount) * conversion_rate)",
- "specs": []
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "net_amount",
+      "label": "Net amount",
+      "formula": "{grand} - {discount}",
+      "format": "currency",
+      "parts": [
+       {
+        "key": "grand",
+        "label": "Grand",
+        "doctype": "Sales Invoice",
+        "aggregate": "sum",
+        "field": "base_grand_total",
+        "date_field": "due_date"
+       },
+       {
+        "key": "discount",
+        "label": "Discount",
+        "doctype": "Sales Invoice",
+        "aggregate": "sum",
+        "field": "base_discount_amount",
+        "date_field": "due_date"
+       }
+      ],
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "from": "2026-07-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "status",
+      "in",
+      [
+       "Paid"
+      ]
+     ],
+     [
+      "is_return",
+      "=",
+      0
+     ],
+     [
+      "customer.territory",
+      "in",
+      [
+       "South India"
+      ]
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ],
+ "note": "(grand_total - discount_amount) * conversion_rate summed is sum(base_grand_total) - sum(base_discount_amount): a formula of two sums."
 }

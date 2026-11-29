@@ -2,6 +2,65 @@
  "id": "UR14",
  "title": "Overdue, or owing more than a lakh",
  "user": "kaveri",
- "says": "no: `filters` are joined by AND; no OR between two conditions",
- "specs": []
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "invoices",
+      "label": "Invoices",
+      "formula": "{overdue} + {owing}",
+      "parts": [
+       {
+        "key": "overdue",
+        "label": "Overdue",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date",
+        "filters": [
+         [
+          "status",
+          "=",
+          "Overdue"
+         ]
+        ]
+       },
+       {
+        "key": "owing",
+        "label": "Owing",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date",
+        "filters": [
+         [
+          "outstanding_amount",
+          ">",
+          100000
+         ],
+         [
+          "status",
+          "!=",
+          "Overdue"
+         ]
+        ]
+       }
+      ],
+      "precision": 2
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ],
+ "note": "No OR in the filters; the OR of two conditions is said as the sum of two counts that cannot overlap."
 }

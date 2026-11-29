@@ -30,6 +30,8 @@ const FORMULA =
 const STEP_DATE =
   "a number on an earlier step gains a date field the step's rows do not have";
 const PRECISION = "a number's precision is dropped";
+const FORMAT_CHANGED =
+  "a number's format changes: a percent change of a currency field comes back as currency";
 
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
@@ -50,7 +52,8 @@ const GAPS = {
   "NC07/main": [RANGE_AS_FILTER, CHILD_DATE],
   "RP-A4/main": [SORT_ADDED],
   "RP-B1/main": [SEVERAL_SOURCES, FORMULA],
-  "RP-D1/main": [RANGE_AS_FILTER, SORT_ADDED, STEP_DATE],
+  "RP-D1/main": [SORT_ADDED, STEP_DATE],
+  "RP-C1/main": [RANGE_AS_FILTER],
   "RP-E2/main": [SEVERAL_SOURCES],
   "RP-F3/main": [RANGE_AS_FILTER, SORT_ADDED, STEP_DATE],
   "RP-F4/main": [RANGE_AS_FILTER],
@@ -82,7 +85,7 @@ const GAPS = {
   "UR26/main": [RANGE_AS_FILTER],
   "UR27/main": [SORT_ADDED],
   "UR30/main": [RANGE_AS_FILTER, SORT_ADDED, STEP_DATE],
-  "UR31/main": [RANGE_AS_FILTER],
+  "UR31/main": [RANGE_AS_FILTER, FORMAT_CHANGED],
   "UR32/main": [RANGE_AS_FILTER],
   "UR33/main": [RANGE_AS_FILTER, SORT_ADDED],
   "UR34/main": [SEVERAL_SOURCES, FORMULA],
@@ -132,6 +135,8 @@ function normalised(spec) {
   visit(spec);
   const metric = (m) => {
     const out = { ...m };
+    // "number" is the default format: the spec leaves it out when it dumps
+    if (out.format === "number") delete out.format;
     if (out.step) out.step = names[out.step];
     if (out.formula) {
       const keys = {};
@@ -204,6 +209,78 @@ test("every gap names a spec of the cases", () => {
     assert.ok(known.has(id), `${id} is not a spec of the cases`);
 });
 
+/** The causes a round trip shows, read from the two specs (both normalised), and the spec as it
+ * would come back with each of those causes undone. A difference no cause explains stays in it. */
+function causes_of(before, after) {
+  const causes = new Set();
+  if (after === null) {
+    const sources = new Set();
+    let odd_formula = false;
+    for (const m of before.metrics) {
+      if (!m.formula) sources.add(m.doctype || m.step);
+      else {
+        for (const p of m.parts || []) sources.add(p.doctype || p.step);
+        const parts = m.parts || [];
+        if (
+          parts.length !== 2 ||
+          !/^\{[^{}]+\}( \* 100 \/| [-+*/]) \{[^{}]+\}$/.test(m.formula)
+        )
+          odd_formula = true;
+      }
+    }
+    if (sources.size > 1) causes.add(SEVERAL_SOURCES);
+    if (odd_formula) causes.add(FORMULA);
+    return { causes, undone: null };
+  }
+  const undone = structuredClone(after);
+  const level = (a, b) => {
+    if (a.time?.range && !node_equal(a.time.range, b.time?.range)) {
+      causes.add(RANGE_AS_FILTER);
+      b.time = { ...(b.time || {}), range: a.time.range };
+      const kept = (a.filters || []).map((f) => JSON.stringify(f));
+      b.filters = (b.filters || []).filter(
+        (f) =>
+          kept.includes(JSON.stringify(f)) ||
+          !["between", "timespan"].includes(f[1])
+      );
+      if (!b.filters.length) delete b.filters;
+    }
+    if (!a.order_by && b.order_by) {
+      causes.add(SORT_ADDED);
+      delete b.order_by;
+    }
+    const metric = (m, n) => {
+      if (!n) return;
+      if (
+        m.date_field === "parent.posting_date" &&
+        n.date_field !== m.date_field
+      ) {
+        causes.add(CHILD_DATE);
+        n.date_field = m.date_field;
+      }
+      if (m.step && !m.date_field && n.date_field) {
+        causes.add(STEP_DATE);
+        delete n.date_field;
+      }
+      if (m.precision !== undefined && n.precision === undefined) {
+        causes.add(PRECISION);
+        n.precision = m.precision;
+      }
+      if (m.format !== n.format) {
+        causes.add(FORMAT_CHANGED);
+        if (m.format === undefined) delete n.format;
+        else n.format = m.format;
+      }
+      (m.parts || []).forEach((p, i) => metric(p, n.parts?.[i]));
+    };
+    a.metrics.forEach((m, i) => metric(m, b.metrics[i]));
+  };
+  level(before, undone);
+  for (const name of Object.keys(before.steps || {}))
+    if (undone.steps?.[name]) level(before.steps[name], undone.steps[name]);
+  return { causes, undone: sorted(undone) };
+}
+
 for (const c of cases) {
   for (const entry of c.specs) {
     const id = `${c.id}/${entry.name}`;
@@ -211,11 +288,19 @@ for (const c of cases) {
     if (gap) {
       test(`${id}: ${c.title} [expected failure: ${gap}]`, () => {
         const back = round_trip(entry);
-        assert.ok(
-          back === null ||
-            !node_equal(normalised(back), normalised(entry.spec)),
-          `${id} now opens and comes back the same: remove it from GAPS`
+        const before = normalised(entry.spec);
+        const { causes, undone } = causes_of(
+          before,
+          back === null ? null : normalised(back)
         );
+        // exactly the named causes, so a gap that closes, or a new one, turns this red
+        assert.deepEqual(
+          [...causes].sort(),
+          [...GAPS[id]].sort(),
+          `${id}: the round trip shows other causes than GAPS names`
+        );
+        if (undone)
+          assert.deepEqual(undone, before, `${id}: a change no cause names`);
       });
     } else {
       test(`${id}: ${c.title} opens in the builder and comes back the same`, () => {

@@ -77,6 +77,12 @@ EXPECTED_FAILURES = {
 	"RP-F3": STEP_MIN_DATE,
 	"UR30": STEP_OWN_FILTER,
 }
+# each fault as it shows today, asserted exactly: the test turns red when the fault is fixed, and
+# then the case's own test above takes over
+FAULT_CHECKS = {
+	STEP_MIN_DATE: "check_fails_on_a_steps_date",
+	STEP_OWN_FILTER: "check_leaves_out_empty_groups",
+}
 
 
 def load_cases() -> list[dict]:
@@ -397,6 +403,8 @@ def doctypes() -> list[tuple[str, list, dict]]:
 				_base("base_net_total"),
 				_base("base_grand_total"),
 				_base("outstanding_amount"),
+				_field("discount_amount", "Currency", "currency"),
+				_base("base_discount_amount"),
 				_field("items", "Table", cs + "Sales Invoice Item"),
 			],
 			sub,
@@ -542,7 +550,7 @@ class Data:
 				"company": company,
 				"customer": customer,
 				"territory": kw.get("territory", c["territory"]),
-				"customer_group": c["customer_group"],
+				"customer_group": kw.get("customer_group", c["customer_group"]),
 				"posting_date": day,
 				"due_date": kw.get("due_date", day + datetime.timedelta(days=30)),
 				"status": status,
@@ -553,6 +561,9 @@ class Data:
 				"base_net_total": net,
 				"base_grand_total": grand,
 				"outstanding_amount": outstanding.get(status, grand),
+				# a discount on every third invoice, in the invoice's currency and the company's
+				"discount_amount": round(net * 0.05 / rate, 2) if len(self.si) % 3 == 0 else 0,
+				"base_discount_amount": round(net * 0.05 / rate, 2) * rate if len(self.si) % 3 == 0 else 0,
 				"docstatus": kw.get("docstatus", 1),
 				"owner": kw.get("owner", "Administrator"),
 				"items": self._lines(1 + len(self.si) % 3, usd=rate != 1, no_item=kw.get("no_item", False)),
@@ -586,6 +597,25 @@ class Data:
 		inv(KAVERI, ago(2), JAIPUR, "Return", -15000, is_return=1, owner=USERS["kaveri"])
 		inv(KAVERI, ago(2), JAIPUR, "Paid", 33000, territory="West India")
 		inv(KAVERI, ago(10), "Chennai Builders", "Return", -8000, is_return=1)
+		# an invoice's own territory and group differ from its customer's: a linked field reads the customer's
+		inv(
+			KAVERI,
+			ago(5),
+			"Chennai Builders",
+			"Paid",
+			120000,
+			territory="North India",
+			customer_group="Government",
+		)
+		inv(
+			KAVERI,
+			ago(5),
+			"Goa Fisheries",
+			"Unpaid",
+			95000,
+			territory="South India",
+			customer_group="Commercial",
+		)
 		inv(KAVERI, self.boundary, DELHI, "Paid", 51000)
 		if self.after_boundary:
 			inv(KAVERI, self.after_boundary, DELHI, "Unpaid", 27000)
@@ -1336,6 +1366,31 @@ def _(d, user):
 	}
 
 
+@oracle("UR14")
+def _(d, user):
+	rows = [r for r in d.mine(d.si, user) if r["status"] == "Overdue" or r["outstanding_amount"] > 100000]
+	return main({(): [len(rows)]})
+
+
+@oracle("RP-C1")
+def _(d, user):
+	lo, hi = fixed("2026-07-01", "2026-12-31")
+	rows = [
+		r
+		for r in d.mine(d.si, user)
+		if r["status"] == "Paid"
+		and r["is_return"] == 0
+		and d.customers[r["customer"]]["territory"] == "South India"
+		and r["due_date"]
+		and between(r["due_date"], lo, hi)
+	]
+
+	def net(rs):
+		return sum((r["grand_total"] - r["discount_amount"]) * r["conversion_rate"] for r in rs)
+
+	return main(series(rows, lambda r: r["due_date"], "month", [net], lo=lo, hi=hi))
+
+
 @oracle("UR12")
 def _(d, user):
 	rows = [
@@ -1592,6 +1647,9 @@ def _future(entry, today) -> datetime.date | None:
 	r = (entry.get("options") or {}).get("time_range") or (spec.get("time") or {}).get("range") or {}
 	if not interval or not r.get("to"):
 		return None
+	# a due date runs past today: its later periods hold rows of their own
+	if any(p.get("date_field") == "due_date" for m in spec["metrics"] for p in [m, *m.get("parts", [])]):
+		return None
 	end = getdate(r["to"])
 	return end if start_of(today, interval) + STEP[interval] <= end else None
 
@@ -1756,6 +1814,45 @@ class TestCases(IntegrationTestCase):
 		after = [r[0] for r in result["rows"] if r[0] and getdate(r[0]) > self.data.today]
 		self.assertEqual(after, [], f"{case_id} {name}: periods after today")
 
+	def check_fails_on_a_steps_date(self, case_id, name, user):
+		with self.assertRaisesRegex(TypeError, "float.*datetime.date"):
+			self.query(self.entry(case_id, name), user)
+
+	def check_leaves_out_empty_groups(self, case_id, name, user):
+		want = self.expected(case_id, name, user).rows
+		got = {(row[0],): row[1] for row in self.query(self.entry(case_id, name), user)["rows"]}
+		empty = {k for k, v in want.items() if v == [0]}
+		self.assertTrue(empty, f"{case_id}: the fixtures have no group of 0 to leave out")
+		self.assertEqual(set(got), set(want) - empty, f"{case_id}: exactly the groups of 0 are missing")
+		self.assertTrue(all(_same(got[k], want[k][0]) for k in got), f"{case_id}: the groups kept")
+
+	def test_a_range_past_today_fills_no_period_after_today(self):
+		"""A standing check of FUTURE_PERIODS, on a range made from today: it does not age with the
+		calendar as the cases' fixed 2026 ranges do."""
+		today = self.data.today
+		start = start_of(today, "month")
+		end = start + relativedelta(months=2) - datetime.timedelta(days=1)
+		entry = {
+			"spec": {
+				"version": 1,
+				"metrics": [
+					{
+						"key": "count",
+						"label": "Count",
+						"doctype": "Sales Invoice",
+						"aggregate": "count",
+						"date_field": "posting_date",
+					}
+				],
+				"time": {"interval": "month", "range": {"from": str(start), "to": str(end)}},
+				"filters": [["docstatus", "=", 1]],
+			}
+		}
+		periods = {getdate(r[0]): r[1] for r in self.query(entry, "kaveri")["rows"]}
+		next_month = start + relativedelta(months=1)
+		# the fault as it is: next month, which has not come, is a row of 0; fixed, it is not there
+		self.assertEqual(periods.get(next_month), 0, f"{FUTURE_PERIODS} Fixed? Turn this into assertNotIn.")
+
 	def check_rows(self, case_id, user):
 		expect = self.expected(case_id, "rows", user)
 		frappe.set_user(USERS[user])
@@ -1780,7 +1877,7 @@ class TestCases(IntegrationTestCase):
 	def test_every_case_is_here(self):
 		cases = list(self.cases.values())
 		self.assertEqual(len(cases), 101)
-		self.assertEqual(sum(len(c["specs"]) for c in cases), 99)
+		self.assertEqual(sum(len(c["specs"]) for c in cases), 101)
 		self.assertEqual(sum(1 for c in cases if c.get("rows")), 2)
 		# every spec and rows query has an oracle, and so a test
 		for c in cases:
@@ -1844,6 +1941,16 @@ def _add_tests():
 				if fault := EXPECTED_FAILURES.get(case["id"]):
 					test.__doc__ += f"\n\n{fault}"
 					test = unittest.expectedFailure(test)
+
+					def as_it_is(
+						self, case_id=case["id"], name=entry["name"], user=user, how=FAULT_CHECKS[fault]
+					):
+						getattr(self, how)(case_id, name, user)
+
+					as_it_is.__doc__ = f"{case['id']} {entry['name']}: the fault as it is.\n\n{fault}"
+					setattr(
+						TestCases, _test_name(case["id"], entry["name"], *suffix, "fault_as_it_is"), as_it_is
+					)
 				setattr(TestCases, _test_name(case["id"], entry["name"], *suffix), test)
 				# a day early: the site's today can be ahead of the machine's; the test skips when not
 				if _future(entry, machine_today - datetime.timedelta(days=1)):
