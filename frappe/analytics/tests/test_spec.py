@@ -870,6 +870,7 @@ CHART_TAB = {
 	"y_min": 0,
 	"show_values": True,
 	"show_legend": False,
+	"show_period": False,
 	"explore": {"steps": [], "at": 0},
 }
 OPTIONS_EXAMPLES = {
@@ -900,7 +901,13 @@ OPTIONS_EXAMPLES = {
 	"Donut": {"version": 1, **CHART_TAB, "palette": "sequential", "max_series": 4},
 	"Number": {"version": 1, **CHART_TAB, "color": "green", "sparkline": False},
 	"Table": {"version": 1, **CHART_TAB},
-	"List": {"version": 1, "title": "Open", "description": "Mine", "explore": {"steps": [], "at": 0}},
+	"List": {
+		"version": 1,
+		"title": "Open",
+		"description": "Mine",
+		"show_period": False,
+		"explore": {"steps": [], "at": 0},
+	},
 }
 # what reaches the places EXAMPLES do not
 MORE_EXAMPLES = {

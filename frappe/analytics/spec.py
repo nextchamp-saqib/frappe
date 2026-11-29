@@ -126,7 +126,7 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 			for chart_type in ("Number", "Line", "Bar", "Row", "Donut", "Table")
 			for key in (
 				*("version", "explore", "title", "description", "x_label", "y_label", "y_min"),
-				*("show_values", "show_legend"),
+				*("show_values", "show_legend", "show_period"),
 			)
 		),
 		*("options.Bar.stacked", "options.Bar.color", "options.Bar.palette", "options.Bar.max_series"),
@@ -135,7 +135,7 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("options.Donut.palette", "options.Donut.max_series"),
 		*("options.Number.color", "options.Number.sparkline"),
 		*("options.List.version", "options.List.explore", "options.List.title"),
-		"options.List.description",
+		*("options.List.description", "options.List.show_period"),
 		*(
 			f"options.{chart_type}.palette={ramp}"
 			for chart_type in ("Line", "Bar", "Row", "Donut")
@@ -1590,7 +1590,7 @@ def _options(value: dict, chart_type: str) -> dict:
 				_text(v, at, most=1000)
 			case "y_min":
 				_number(v, at)
-			case "show_values" | "show_legend" | "stacked" | "sparkline":
+			case "show_values" | "show_legend" | "show_period" | "stacked" | "sparkline":
 				if not isinstance(v, bool):
 					refuse(_("{0} must be true or false").format(at))
 			case "palette":
