@@ -252,3 +252,27 @@ test("a change from nothing is said in the value's unit, never a percent of zero
   assert.deepEqual(out.delta.figure, { currency: null, type: "count" });
   assert.equal(out.delta.caption, "vs 1–29 Oct");
 });
+
+test("a period before with no rows, inside what was read, is nothing: its count's change is said", () => {
+  const count = {
+    name: "n",
+    kind: "metric",
+    aggregate: "count",
+    fieldtype: "Int",
+  };
+  const out = number_figures([month, count], [["2026-11-01", 86]]);
+  assert.equal(out.delta.value, 86);
+  assert.equal(out.delta.unit, "");
+  assert.equal(out.delta.caption, "vs Oct 2026");
+  // a range that starts this month did not read the month before: nothing is said
+  const ranged = number_figures([month, count], [["2026-11-01", 86]], {
+    covers: { from: "2026-11-01", to: "2026-11-30" },
+  });
+  assert.equal(ranged.delta, null);
+  // an average of nothing is not 0
+  const avg = number_figures(
+    [month, { name: "a", kind: "metric", aggregate: "avg" }],
+    [["2026-11-01", 12]]
+  );
+  assert.equal(avg.delta, null);
+});

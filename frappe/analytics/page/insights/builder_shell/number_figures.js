@@ -15,7 +15,8 @@ const number = (v) => {
 /**
  * @param {Array} columns  the result's columns ({name, kind, currency_field, good_direction, ...})
  * @param {Array} rows     the result's rows, each an array in the columns' order
- * @param {Object} [opts]  { partial: the result's partial buckets, locale, __ }
+ * @param {Object} [opts]  { partial: the result's partial buckets, covers: the days the result
+ *   read (none: all of them), locale, __ }
  * @returns {{ figures: Array<{value, currency, type, label?}>, period: string, delta: Object|null, bucket }}
  *   `bucket` is the time value the figures are of (null with no time), for the rows behind them.
  *   `delta` is { value, unit: "%" | " pts" | "", tone: "good" | "bad" | "neutral", caption }, and
@@ -39,7 +40,12 @@ export function number_figures(columns = [], rows = [], opts = {}) {
 	return { figures, period: at.period, delta: null, bucket: at.bucket };
 }
 
-function figures_of(columns, rows, metric, { partial = null, locale, __ = ID } = {}) {
+function figures_of(
+	columns,
+	rows,
+	metric,
+	{ partial = null, covers = null, locale, __ = ID } = {}
+) {
 	const at = (name) => columns.findIndex((c) => c.name === name);
 	const m = at(metric.name);
 	const time = columns.find((c) => c.kind === "time");
@@ -128,6 +134,14 @@ function figures_of(columns, rows, metric, { partial = null, locale, __ = ID } =
 					? prior[0].value
 					: null;
 			caption = __("vs {0}", [format_period(before, grain, { locale, __ })]);
+		} else if (counted || String(metric.aggregate).toLowerCase() === "sum") {
+			// a period before with no rows, inside the days read, had nothing: a count or a sum of 0
+			const prior = period_before(last, grain);
+			const read = !covers?.from || String(covers.from).slice(0, 10) <= prior;
+			if (prior && read) {
+				then = 0;
+				caption = __("vs {0}", [format_period(prior, grain, { locale, __ })]);
+			}
 		}
 		const pts = format === "Percent";
 		// from nothing a percent says nothing: the change is said in the value's unit
@@ -148,6 +162,18 @@ function figures_of(columns, rows, metric, { partial = null, locale, __ = ID } =
 		}
 	}
 	return { figures, period, delta, bucket: last };
+}
+
+/** The first day of the period before the one that starts on `iso`, as the result writes it. */
+function period_before(iso, grain) {
+	const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
+	if (Number.isNaN(d.getTime())) return null;
+	const months = { month: 1, quarter: 3, year: 12 }[grain];
+	if (months) d.setUTCMonth(d.getUTCMonth() - months);
+	else if (grain === "week") d.setUTCDate(d.getUTCDate() - 7);
+	else if (grain === "day") d.setUTCDate(d.getUTCDate() - 1);
+	else return null;
+	return d.toISOString().slice(0, 10);
 }
 
 function day_range(range, locale) {

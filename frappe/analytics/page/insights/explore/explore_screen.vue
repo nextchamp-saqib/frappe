@@ -161,7 +161,12 @@ const number_like = computed(() => {
 const number_card = computed(() => {
 	const r = result.value;
 	if (!r || !number_like.value) return null;
-	return number_figures(r.columns, r.rows, { partial: r.partial, locale: host.locale, __ });
+	return number_figures(r.columns, r.rows, {
+		partial: r.partial,
+		covers: r.covers,
+		locale: host.locale,
+		__,
+	});
 });
 const number_title = computed(() => {
 	const values = (result.value?.columns || []).filter((c) => c.kind === "metric");

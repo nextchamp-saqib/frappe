@@ -32,6 +32,7 @@ const number = computed(() =>
 	result.value
 		? number_figures(result.value.columns, result.value.rows, {
 				partial: result.value.partial,
+				covers: result.value.covers,
 				locale: host.locale,
 				__,
 		  })
