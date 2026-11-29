@@ -1045,9 +1045,8 @@ def parse_steps(value) -> dict[str, Spec]:
 OLD_OPTION_KEYS = {"limit": "max_series"}
 
 
-def parse_options(value, chart_type: str) -> dict:
-	"""A chart's options as its type draws them, `{}` when it has none. Refuses a key or a value its
-	type does not draw: an option ignored in silence draws other numbers."""
+def loads_options(value):
+	"""A chart's options as stored or sent: JSON text, or the value itself; `{}` for none."""
 	if isinstance(value, str):
 		if not value.strip():
 			return {}
@@ -1055,9 +1054,24 @@ def parse_options(value, chart_type: str) -> dict:
 			value = json.loads(value)
 		except ValueError as e:
 			refuse(_("Options must be valid JSON: {0}").format(str(e)))
-	if value is None or value == {}:
+	return {} if value is None else value
+
+
+def parse_options(value, chart_type: str) -> dict:
+	"""A chart's options as its type draws them, `{}` when it has none. Refuses a key or a value its
+	type does not draw: an option ignored in silence draws other numbers."""
+	value = loads_options(value)
+	if value == {}:
 		return {}
 	return _read(value, "options", lambda v: _options(v, chart_type))
+
+
+def options_of_type(options: dict, chart_type: str) -> dict:
+	"""The options a chart keeps as one of `chart_type`: a key only other types draw goes with the
+	type it was set on. One no type draws stays, for the reader to refuse."""
+	keys = set(keys_at(f"options.{chart_type}"))
+	elsewhere = {p.split(".")[2] for p in KEY_VERSIONS if p.startswith("options.") and "=" not in p}
+	return {k: v for k, v in options.items() if k in keys or k not in elsewhere}
 
 
 def _options(value: dict, chart_type: str) -> dict:
@@ -1295,7 +1309,8 @@ def metric_of_doc(doc) -> AggregateMetric | FormulaMetric:
 	name = d.name or d.metric_name
 	where = _("Metric {0}").format(name)
 	label = name
-	fmt = _choice(DOCTYPE_FORMATS.get(d.format or "Number"), "metric.format", f"{where}: format")
+	shape = "formula" if d.type == "Formula" else "metric"
+	fmt = _choice(DOCTYPE_FORMATS.get(d.format or "Number"), f"{shape}.format", f"{where}: format")
 	precision = int(d.precision) if d.precision not in (None, "") else None
 	good = d.good_direction or None
 	if good not in (None, *GOOD_DIRECTIONS):

@@ -6,7 +6,16 @@ import json
 import frappe
 from frappe import _
 from frappe.analytics import engine
-from frappe.analytics.spec import dump_options, dumps, parse, parse_options, rename_metric, saved_metrics
+from frappe.analytics.spec import (
+	dump_options,
+	dumps,
+	loads_options,
+	options_of_type,
+	parse,
+	parse_options,
+	rename_metric,
+	saved_metrics,
+)
 from frappe.model.document import Document
 
 
@@ -28,7 +37,14 @@ class Chart(Document):
 		# stored in one canonical form, so a change shows as a change in the chart's history
 		self.spec = dumps(spec)
 		if self.options:
-			options = parse_options(self.options, self.chart_type)
+			# a rename of a Metric rewrites charts whose options this version may not read
+			if self.flags.renaming_metric:
+				options = json.loads(self.options)
+			else:
+				options = loads_options(self.options)
+				if self.has_value_changed("chart_type") and isinstance(options, dict):
+					options = options_of_type(options, self.chart_type)
+				options = parse_options(options, self.chart_type)
 			# Explore reopens a chart from the steps it saved with it; a spec changed without them
 			# (in the form, through the API) would reopen as it was
 			if (
@@ -37,4 +53,6 @@ class Chart(Document):
 				and not self.has_value_changed("options")
 			):
 				del options["explore"]
-			self.options = json.dumps(dump_options(options, self.chart_type)) if options else None
+			if not self.flags.renaming_metric:
+				options = dump_options(options, self.chart_type)
+			self.options = json.dumps(options) if options else None

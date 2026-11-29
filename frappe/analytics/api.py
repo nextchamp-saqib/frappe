@@ -297,8 +297,7 @@ def get_dashboard(name: str) -> dict:
 			else:
 				why, denied = None, [_("the chart {0}").format(item.chart)]
 			if why or denied:
-				# the same rule as home's counts: computed here, not learnt from a failed request. A
-				# chart this version cannot read is locked with the reason, the others still show
+				# the same rule as home's counts, computed here, not learnt from a failed request
 				locked += 1
 				refused += bool(why)
 				row["locked"] = why or _locked_message(denied)
@@ -969,11 +968,11 @@ def get_home(text: str | None = None) -> dict:
 	for chart in frappe.get_list(
 		"Chart",
 		filters={"chart_name": ["like", like]} if like else None,
-		fields=["name", "chart_name", "chart_type", "spec", "modified_by", "modified"],
+		fields=["name", "chart_name", "chart_type", "spec", "options", "modified_by", "modified"],
 		order_by="modified desc",
 		limit=200,
 	):
-		spec = _parsed(chart.spec)
+		spec = read_chart(chart)[0]
 		for name in {m.metric for m in spec.metrics if isinstance(m, SavedMetric)} if spec else ():
 			uses[name] = uses.get(name, 0) + 1
 		if len(charts) < 8 and can_use_spec(spec):
@@ -1060,8 +1059,10 @@ def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
 	)
 	names = {i.chart for i in items if i.item_type == "Chart" and i.chart}
 	specs = {
-		c.name: _parsed(c.spec)
-		for c in frappe.get_all("Chart", filters={"name": ["in", list(names)]}, fields=["name", "spec"])
+		c.name: read_chart(c)[0]
+		for c in frappe.get_all(
+			"Chart", filters={"name": ["in", list(names)]}, fields=["name", "spec", "options", "chart_type"]
+		)
 	}
 	for item in items:
 		entry = counts.setdefault(item.parent, {"charts": 0, "usable": 0, "new": True})

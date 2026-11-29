@@ -906,6 +906,8 @@ def check_upgrade(kind: str, n: int, upgrade: Upgrade) -> bool:
 		"rows": (parse_rows, dump_rows),
 		"options": (lambda v: parse_options(v, "Bar"), lambda o: dump_options(o, "Bar")),
 	}[kind]
+	if any(spec_module.KEY_VERSIONS.get(place) != n + 1 for place in upgrade.writes):
+		return False
 	after = write(read(upgrade.before))
 	if after != upgrade.after or after["version"] <= n:
 		return False
@@ -1108,6 +1110,13 @@ class TestMetricIntegrity(IntegrationTestCase):
 		options = json.loads(frappe.db.get_value("Chart", self.chart.name, "options"))
 		self.assertEqual(options["explore"]["steps"][0]["numbers"][0], {"kind": "saved", "name": self.NEW})
 		self.assertEqual(options["palette"], ["red"])
+
+	def test_a_rename_rewrites_a_chart_whose_options_this_version_cannot_read(self):
+		newer = json.dumps({"version": 2, "stacked": "percent"})
+		frappe.db.set_value("Chart", self.chart.name, "options", newer)
+		frappe.rename_doc("Metric", self.OLD, self.NEW)
+		self.assertIn(self.NEW, frappe.db.get_value("Chart", self.chart.name, "spec"))
+		self.assertEqual(frappe.db.get_value("Chart", self.chart.name, "options"), newer)
 
 	def test_a_spec_changed_without_its_explore_steps_drops_them(self):
 		chart = frappe.get_doc("Chart", self.chart.name)
@@ -1324,7 +1333,13 @@ class TestChartDocument(IntegrationTestCase):
 		"""A chart a newer Frappe saved (here its spec or its options set to version 2 in the
 		database) is locked wherever it shows, with what this version cannot read, and opens again
 		once it reads it."""
-		from frappe.analytics.api import get_chart, get_chart_data, get_dashboard
+		from frappe.analytics.api import (
+			_chart_counts,
+			_spec_checker,
+			get_chart,
+			get_chart_data,
+			get_dashboard,
+		)
 
 		c = self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"color": "red"}))
 		board = frappe.get_doc(
@@ -1357,10 +1372,13 @@ class TestChartDocument(IntegrationTestCase):
 					self.assertEqual(dashboard["items"][0]["locked"], reason)
 					# the dashboard's own lock says what access to ask for; none would open this
 					self.assertNotIn("locked", dashboard)
+					# home counts it as the dashboard does
+					self.assertEqual(_chart_counts([board.name], _spec_checker())[board.name]["usable"], 0)
 					frappe.db.set_value("Chart", c.name, field, stored[field])
 					frappe.clear_document_cache("Chart", c.name)
 			self.assertNotIn("locked", get_chart_data(c.name))
 			self.assertNotIn("locked", get_chart(c.name))
+			self.assertEqual(_chart_counts([board.name], _spec_checker())[board.name]["usable"], 1)
 		finally:
 			frappe.delete_doc("Dashboard", board.name, force=True)
 
@@ -1385,13 +1403,26 @@ class TestChartDocument(IntegrationTestCase):
 		self.assertEqual(json.loads(frappe.db.get_value("Chart", "spec-doc-test-standard", "spec")), newer)
 		self.assertIn("newer version of Frappe", get_chart_data("spec-doc-test-standard")["locked"])
 
+	def test_a_new_chart_type_leaves_the_options_only_the_old_one_draws(self):
+		c = self.chart(
+			v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"stacked": True, "y_label": "N"})
+		)
+		c.chart_type = "Line"
+		c.save()
+		self.assertEqual(json.loads(c.options), {"version": 1, "y_label": "N"})
+		# a key no type draws is still refused
+		c.chart_type = "Bar"
+		c.options = json.dumps({"stacked": True, "totals": True})
+		self.assertRaises(SpecError, c.save)
+		frappe.clear_last_message()
+
 	def test_the_stored_options_are_canonical_and_checked(self):
 		c = self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"stacked": True}))
 		self.assertEqual(json.loads(c.options), {"version": 1, "stacked": True})
 		for options, words in (
 			({"limit": 5}, "use max_series"),
 			({"stacked": "percent"}, "must be true or false"),
-			({"sparkline": False}, "is not a key of a Bar chart's options"),
+			({"totals": True}, "is not a key of a Bar chart's options"),
 			({"version": 2, "max_series": 5}, "newer version of Frappe"),
 		):
 			with self.subTest(options), self.assertRaises(SpecError) as caught:
