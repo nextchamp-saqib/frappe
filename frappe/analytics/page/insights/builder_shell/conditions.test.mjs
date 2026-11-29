@@ -5,6 +5,7 @@ import {
   condition_kind,
   condition_summary,
   condition_value,
+  filter_kind,
   filter_of,
 } from "./conditions.js";
 
@@ -122,4 +123,30 @@ test("a filter the step cannot edit is still said", () => {
     condition_kind({ fieldname: "reference_name", fieldtype: "Dynamic Link" }),
     "text"
   );
+});
+
+test("a contains on a Link and an any-of on a number come back as they were", () => {
+  const customer = {
+    fieldname: "customer",
+    fieldtype: "Link",
+    options: "Customer",
+  };
+  for (const op of ["like", "not like"]) {
+    const filter = ["customer", op, "%Trading%"];
+    const kind = filter_kind(customer, filter);
+    assert.equal(kind, "text");
+    const value = condition_value(filter, kind);
+    assert.deepEqual(filter_of("customer", kind, value), filter);
+  }
+  assert.equal(
+    condition_summary(["customer", "not like", "%Trading%"], "text").text,
+    "does not contain Trading"
+  );
+  const total = { fieldname: "grand_total", fieldtype: "Currency" };
+  const filter = ["grand_total", "in", [100, 200]];
+  const kind = filter_kind(total, filter);
+  assert.equal(kind, "list");
+  assert.equal(condition_summary(filter, kind).text, "100, 200");
+  const value = condition_value(filter, kind);
+  assert.deepEqual(filter_of("grand_total", kind, value, Number), filter);
 });

@@ -484,12 +484,13 @@ export function use_explore(props, { embedded = false } = {}) {
 			before ? word(shown.value - 1, before.field) : __(first.label || first.name)
 		);
 		const count = labels.value.length === 1 && labels.value[0] === __("Count");
-		const what = count || !labels.value.length ? many : labels.value.join(__(" and "));
+		const and = (list) => list.reduce((a, b) => __("{0} and {1}", [a, b]));
+		const what = count || !labels.value.length ? many : and(labels.value);
 		const by = step.value.group.map((g) => {
 			const grain = INTERVALS.find((i) => i.value === g.interval);
 			return grain ? __(grain.label) : word(shown.value, g.field);
 		});
-		const title = by.length ? __("{0} by {1}", [what, by.join(__(" and "))]) : what;
+		const title = by.length ? __("{0} by {1}", [what, and(by)]) : what;
 		return title.slice(0, 120);
 	});
 	async function save({ title, chart }) {
@@ -567,8 +568,17 @@ export function use_explore(props, { embedded = false } = {}) {
 	// -- sources, for the Source picker
 
 	const sources = ref(null);
+	// the list could not be had: the picker says so and offers to ask again
+	const sources_failed = ref(false);
 	async function load_sources() {
-		if (!sources.value) sources.value = await call("frappe.analytics.api.get_sources");
+		if (sources.value) return;
+		sources_failed.value = false;
+		try {
+			sources.value = await call("frappe.analytics.api.get_sources");
+		} catch (e) {
+			sources_failed.value = true;
+			throw e;
+		}
 	}
 	// a child table's rows name the document they belong to: /explore/Sales Invoice Item?parent=Sales Invoice
 	function go_to_source(type, name, parent_doctype = null) {
@@ -850,6 +860,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		save_title,
 		save,
 		sources,
+		sources_failed,
 		load_sources,
 		go_to_source,
 		start_over,

@@ -23,6 +23,17 @@ export function condition_kind(field) {
 	return "text";
 }
 
+/** How a filter is matched: its field's kind, unless its operator needs another. A "contains" on
+ * a Link or a Select is matched as words, an "any of" on a number as a list, so that opening it and
+ * pressing Apply keeps it as it was. */
+export function filter_kind(field, filter) {
+	const kind = condition_kind(field);
+	const op = filter?.[1];
+	if (kind === "list" && (op === "like" || op === "not like")) return "text";
+	if (kind === "number" && (op === "in" || op === "not in")) return "list";
+	return kind;
+}
+
 // the periods a date filter takes: those Desk's timespan reads (a step's own period takes more)
 export const DATE_FILTER_PERIODS = [
 	"Today",
@@ -126,7 +137,7 @@ export function condition_summary(
 		const values = (Array.isArray(value) ? value : value.values).map(label);
 		const names = values.slice(0, 2).join(", ");
 		const more = Math.max(values.length - 2, 0);
-		return { text: value.not ? `${__("not")} ${names}` : names, more };
+		return { text: value.not ? __("not {0}", [names]) : names, more };
 	}
 	if (kind === "number") {
 		if (value.op === "between")
@@ -141,6 +152,10 @@ export function condition_summary(
 			};
 		return { text: __(value), more: 0 };
 	}
-	const words = { "=": "", "!=": "not ", like: "contains ", "not like": "does not contain " };
-	return { text: `${__(words[value.op] ?? "")}${value.value}`.trim(), more: 0 };
+	const words = {
+		"!=": "not {0}",
+		like: "contains {0}",
+		"not like": "does not contain {0}",
+	};
+	return { text: __(words[value.op] || "{0}", [value.value]).trim(), more: 0 };
 }

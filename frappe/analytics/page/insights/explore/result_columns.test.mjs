@@ -70,3 +70,19 @@ test("a record's status and a Check read in words", () => {
     }
   );
 });
+
+test("the latest of a date reads as a day, not a number", () => {
+  const columns = [
+    {
+      name: "max_posting_date",
+      label: "Latest Posting Date",
+      kind: "metric",
+      fieldtype: "Date",
+    },
+  ];
+  assert.equal(list_columns(columns)[0].type, "date");
+  const [row] = list_rows(columns, [["2026-11-03"]], {
+    day: (v) => `day ${v}`,
+  });
+  assert.equal(row.max_posting_date, "day 2026-11-03");
+});

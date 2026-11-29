@@ -99,8 +99,13 @@ const between = ref(!!props.value?.between);
 const from = ref(props.value?.between?.[0] || "");
 const to = ref(props.value?.between?.[1] || "");
 const period_flat = PERIODS.flatMap((g) => g.items);
-const period_now = computed(() => (props.value?.between ? BETWEEN : props.value || "Any time"));
+// a value the list does not hold ({ other: its words }) is said above it, and nothing is marked
+const other = props.value?.other || "";
+const period_now = computed(() =>
+	props.value?.between ? BETWEEN : other ? null : props.value || "Any time"
+);
 function pick_period(it) {
+	if (!it) return;
 	if (it.key === BETWEEN) {
 		between.value = true;
 		return nextTick(() => root.value?.querySelector("input")?.focus());
@@ -187,11 +192,14 @@ function checklist_keys(e) {
 	}
 	list_keys(e, values_flat.value, hl.value, (k) => (hl.value = k), toggle, search.value);
 }
+// on a value the list does not hold nothing is highlighted, so Enter does not replace it
 const period_hl = ref(
-	Math.max(
-		period_flat.findIndex((p) => p.key === period_now.value),
-		0
-	)
+	other
+		? -1
+		: Math.max(
+				period_flat.findIndex((p) => p.key === period_now.value),
+				0
+		  )
 );
 function period_keys(e) {
 	list_keys(e, period_flat, period_hl.value, (k) => (period_hl.value = k), pick_period);
@@ -209,6 +217,13 @@ onMounted(() => {
 
 <template>
 	<div ref="root" class="flex min-w-0 flex-1 flex-col" data-condition :data-kind="kind">
+		<p
+			v-if="other"
+			class="border-b border-outline-gray-1 px-3 py-2 text-sm text-ink-gray-6"
+			data-condition-now
+		>
+			{{ __("Now: {0}", [other]) }}
+		</p>
 		<!-- a list of values -->
 		<template v-if="kind === 'list'">
 			<div class="border-b border-outline-gray-1 p-1.5">

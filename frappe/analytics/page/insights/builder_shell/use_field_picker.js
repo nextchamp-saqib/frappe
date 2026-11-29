@@ -1,24 +1,16 @@
-// What the field picker lists, apart from how it draws: a source's fields in the order a person
-// looks for them, the Links it can follow, the fields one Link further (for search, by their
-// path), the related records, and what can be brought from them. Moved out of
-// explore/field_picker.vue so every picker of the builder shell lists the same things.
-import { describe, followable } from "../explore/links.js";
-import { load_meta, meta_now } from "../explore/meta.js";
+// What the builder's levels (levels.js) read of a source beyond its own fields: a field's icon, a
+// linked DocType's fields, the related records, and what can be brought from them.
+import { describe } from "../explore/links.js";
+import { load_meta } from "../explore/meta.js";
 import {
 	SEP,
 	is_numeric,
 	linked_field,
-	path_label,
 	related_column,
 	related_cut,
 	related_names,
 } from "../explore/state.js";
 import { translate as __ } from "@framework/ui/utils";
-
-// a tree's bookkeeping is nobody's field
-const BOOKKEEPING = new Set(["lft", "rgt", "old_parent"]);
-// the record's own bookkeeping comes last; who made it and when stay with the rest
-const STANDARD = new Set(["name", "modified_by", "docstatus", "idx"]);
 
 export function field_icon(f) {
 	if (f.related) return "lucide-git-branch";
@@ -35,82 +27,6 @@ export function field_icon(f) {
 export function source_icon(source) {
 	if (source?.type === "Dataset" || source?.type === "Result") return "lucide-database";
 	return "lucide-file-text";
-}
-
-/** The fields of one level, in the order a person looks for them: the list view's and the
- * standard filters' first, in the form's order, then the rest, then the record's own bookkeeping. */
-export function ordered(fields, doctype, lead = []) {
-	const meta = doctype ? meta_now(doctype) : null;
-	const first = new Set();
-	if (meta) {
-		if (meta.title_field) first.add(meta.title_field);
-		for (const df of meta.fields || []) {
-			if (df.in_list_view || df.in_standard_filter) first.add(df.fieldname);
-		}
-		if (meta.fields?.some((df) => df.fieldname === "status")) first.add("status");
-	}
-	const rank = (f) => {
-		if (lead.includes(f.fieldname)) return -1;
-		const name = String(f.fieldname).split(".").pop();
-		if (first.has(name)) return 0;
-		if (STANDARD.has(name)) return 2;
-		return 1;
-	};
-	return fields
-		.map((f, k) => ({ f, k }))
-		.sort((a, b) => rank(a.f) - rank(b.f) || a.k - b.k)
-		.map(({ f }) => f);
-}
-
-/** A level's own fields and the fields one Link further: the root's from the step, split on
- * `via`. */
-export function split_level(fields) {
-	return { own: fields.filter((f) => !f.via), deeper: fields.filter((f) => f.via) };
-}
-
-/** The rows of one level: its own fields, and the fields one Link further for search only. */
-export function level_rows({
-	own,
-	deeper = [],
-	self,
-	accept = () => true,
-	links = true,
-	lead = [],
-}) {
-	const kept = (f) => !BOOKKEEPING.has(String(f.fieldname).split(".").pop());
-	const field_rows = ordered(own.filter(kept), self, lead)
-		.filter((f) => accept(f) || (links && followable_here(f, self)))
-		.map((f) => ({
-			key: f.fieldname,
-			// a linked level's own field by its own name: the menu says whose it is
-			label:
-				f.via && !f.fieldname.slice(f.via.length + 1).includes(".")
-					? String(f.label).split(SEP).pop()
-					: f.label,
-			icon: field_icon(f),
-			field: f,
-			pick: accept(f),
-			into: links && followable_here(f, self),
-			into_label: __("Fields of {0}", [f.label]),
-		}));
-	const search_rows = deeper
-		.filter((f) => kept(f) && accept(f))
-		.map((f) => {
-			const label = String(f.label).replace(/: /, SEP);
-			return {
-				key: f.fieldname,
-				label,
-				icon: field_icon(f),
-				field: { ...f, label },
-				pick: true,
-			};
-		});
-	return { field_rows, search_rows };
-}
-
-// a Link of a deeper level carries the path in its `via`; the check is on the field itself
-function followable_here(f, self) {
-	return followable({ ...f, via: undefined }, self);
 }
 
 /** A linked DocType's fields, as the step names them: "Customer › Territory", `customer.territory`. */
@@ -244,5 +160,3 @@ export function related_field(column) {
 		new_column: column,
 	};
 }
-
-export { path_label };

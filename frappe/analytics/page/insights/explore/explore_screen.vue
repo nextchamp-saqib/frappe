@@ -250,7 +250,12 @@ function add_after(kind) {
 // -- the first landing (T1): the source picker on the page
 
 const first_root = computed(() =>
-	ex.steps.value.length ? null : source_level(ex.sources.value, { current: null, tables: [] })
+	ex.steps.value.length
+		? null
+		: source_level(ex.sources.value, {
+				failed: ex.sources_failed.value,
+				retry: () => ex.load_sources().catch(() => null),
+		  })
 );
 function first_pick({ item }) {
 	const s = item?.source;
@@ -504,11 +509,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			class="flex h-full min-h-0 w-full flex-row-reverse bg-surface-base"
 			data-builder-page
 		>
-			<PanelTabs
-				v-if="panel_open"
-				v-model="tab"
-				:disabled="{ Chart: step ? '' : __('Pick a source first') }"
-			>
+			<PanelTabs v-if="panel_open" v-model="tab">
 				<template #Data>
 					<StepSections
 						v-for="(s, i) in ex.steps.value"

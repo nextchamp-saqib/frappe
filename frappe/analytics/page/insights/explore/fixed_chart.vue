@@ -12,7 +12,7 @@ import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
 import { can_retry, error_text } from "../errors.js";
-import { made_from_spec } from "./made_from.js";
+import { made_from_spec, why_fixed } from "./made_from.js";
 import ResultView from "./result_view.vue";
 
 const props = defineProps({
@@ -54,6 +54,7 @@ const show_chart = computed(
 	() => props.chart.chart_type !== "Table" && Boolean(result.value?.rows?.length)
 );
 const made_from = computed(() => made_from_spec(props.chart.spec, __));
+const why = computed(() => why_fixed(props.chart.spec, __));
 
 defineExpose({ refresh, result, made_from });
 </script>
@@ -69,7 +70,8 @@ defineExpose({ refresh, result, made_from });
 					readonly
 					:readonly_note="
 						__(
-							'Explore cannot change this chart yet: it reads more than one DocType, or a formula of its numbers. You can view it, export it and add it to a dashboard.'
+							'Explore cannot change this chart yet: {0}. You can view it, export it and add it to a dashboard.',
+							[why]
 						)
 					"
 					data-explore="fixed-note"

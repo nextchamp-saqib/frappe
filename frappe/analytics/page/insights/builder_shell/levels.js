@@ -65,9 +65,10 @@ function later(head, load) {
 // -- a field's condition (P6)
 
 /** The condition step of a filter on `field`. `period`: the step's own period, which takes the
- * whole list of periods; a date filter takes those Desk's lists read. */
-export function condition_level(field, { fiscal = false, period = false } = {}) {
-	const kind = condition_kind(field);
+ * whole list of periods; a date filter takes those Desk's lists read. `kind`: how the filter being
+ * edited is matched, when its operator needs another than its field's (filter_kind). */
+export function condition_level(field, { fiscal = false, period = false, kind = null } = {}) {
+	kind = kind || condition_kind(field);
 	const head = { kind: "condition", title: field.label, or: false };
 	if (kind === "date") {
 		let periods = period_groups({ fiscal, hours: holds_time(field) }, __);
@@ -126,9 +127,12 @@ export function condition_level(field, { fiscal = false, period = false } = {}) 
 	return { ...head, field: f };
 }
 
-/** A list's value as the filter holds it: a Check's "1" is 1, a Document Status's "1" is 1. */
+/** A list's value as the filter holds it: a Check's "1" is 1, a Document Status's "1" is 1, a number
+ * picked from a list is a number. */
 export function raw_value(field) {
 	if (field.fieldtype === "Check" || field.fieldname === "docstatus") return (v) => Number(v);
+	if (["Int", "Float", "Currency", "Percent", "Duration"].includes(field.fieldtype))
+		return (v) => Number(v);
 	return (v) => v;
 }
 
@@ -516,7 +520,17 @@ export function nouns(source) {
 
 /** The DocTypes Explore can open: the rows of the current source's tables first, then the often
  * explored, then every other by its module. */
-export function source_level(sources, { current = null, tables = [] } = {}) {
+export function source_level(
+	sources,
+	{ current = null, tables = [], failed = false, retry } = {}
+) {
+	if (!sources && failed)
+		return {
+			placeholder: __("Search DocTypes"),
+			groups: [],
+			error: __("Could not load this list. The site did not answer."),
+			retry,
+		};
 	if (!sources) return { loading: true, placeholder: __("Search DocTypes"), groups: [] };
 	const doctypes = sources.doctypes || [];
 	// the product's own and the framework's records are not where a person starts (critic 87 #13)

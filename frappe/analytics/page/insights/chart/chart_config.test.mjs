@@ -609,6 +609,26 @@ describe("numbers a reader must not misread", () => {
     assert.match(format("2026-08-01"), /from Aug 26/);
     assert.doesNotMatch(format("2026-09-01"), /\(/);
   });
+
+  test("only the hour in progress is to date", () => {
+    const partial = { last: { period: "2026-11-29 14:00:00" } };
+    const HOURLY = { ...MONTHLY, interval: "hour" };
+    const rows = [
+      ["2026-11-29 12:00:00", 1],
+      ["2026-11-29 13:00:00", 2],
+      ["2026-11-29 14:00:00", 3],
+    ];
+    const config = chart_config(
+      "Line",
+      [HOURLY, SALES],
+      rows,
+      {},
+      { ...ENV, partial }
+    );
+    const format = config.component_props.xAxis.format;
+    assert.match(format("2026-11-29 14:00:00"), /to date/);
+    assert.doesNotMatch(format("2026-11-29 13:00:00"), /to date/);
+  });
 });
 
 describe("an added percent column", () => {

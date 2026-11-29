@@ -409,11 +409,16 @@ function period_label(value, grain, env, name = null) {
 		if (grain === "hour") value += ` ${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 	}
 	const label = name ? name(value, env) : format_period(value, grain, env);
-	const iso = String(value ?? "").slice(0, 10);
+	// a bucket is its day, or its day and hour: only the hour in progress is "to date"
+	const cut = (v) =>
+		String(v ?? "")
+			.replace("T", " ")
+			.slice(0, grain === "hour" ? 13 : 10);
+	const iso = cut(value);
 	const partial = env.partial || {};
-	if (partial.last && iso === String(partial.last.period).slice(0, 10))
+	if (partial.last && iso === cut(partial.last.period))
 		return `${label} (${translate(env, "to date")})`;
-	if (partial.first && iso === String(partial.first.period).slice(0, 10)) {
+	if (partial.first && iso === cut(partial.first.period)) {
 		const from = to_date(partial.first.from);
 		const day = from
 			? new Intl.DateTimeFormat(env.locale || undefined, {

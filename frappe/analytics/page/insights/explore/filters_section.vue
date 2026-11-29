@@ -18,6 +18,7 @@ import {
 	condition_kind,
 	condition_summary,
 	condition_value,
+	filter_kind,
 	filter_of,
 } from "../builder_shell/conditions.js";
 import {
@@ -75,7 +76,7 @@ const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
 const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);
 function summary(f) {
 	const field = field_of(f[0]);
-	const kind = condition_kind(field || { fieldtype: "Data" });
+	const kind = filter_kind(field || { fieldtype: "Data" }, f);
 	const label = (v) => {
 		if (f[0] === "docstatus") return __(DOCSTATUS[v] ?? v);
 		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
@@ -89,7 +90,9 @@ function broken(f) {
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
 
-// -- the picker: {anchor, opener, index (-1 adds, "period"), current, depth, value}
+// -- the picker: {anchor, opener, index (-1 adds, "period"), current, depth, value, kind}. A value
+// the step cannot hold (a period the list does not offer, "is set") is { other: its words }: the
+// step says it and marks nothing, and only a pick changes it.
 const open = ref(null);
 watch(open, (now, before) => before && !now && emit("closed"));
 const root = computed(() =>
@@ -104,13 +107,19 @@ const root = computed(() =>
 		  )
 		: null
 );
-// the date the numbers read goes on to the whole list of periods: it sets the step's period
+// the date the numbers read goes on to the whole list of periods: it sets the step's period. The
+// filter being edited is matched as it was made (a "contains" on a Link stays words).
 function with_period(level) {
 	const d = date_field.value;
+	const { kind, current } = open.value;
 	const all = [...level.groups.flatMap((g) => g.items), ...(level.search_only || [])];
-	for (const row of all)
-		if (row.key === d && row.field)
+	for (const row of all) {
+		if (!row.field) continue;
+		if (row.key === d)
 			row.next = () => condition_level(row.field, { fiscal: fiscal.value, period: true });
+		else if (kind && row.key === current[0])
+			row.next = () => condition_level(row.field, { fiscal: fiscal.value, kind });
+	}
 	return level;
 }
 
@@ -122,13 +131,15 @@ function edit(el, index) {
 	if (props.readonly) return;
 	const f = step.value.filters[index];
 	const field = field_of(f[0]);
+	const kind = field ? filter_kind(field, f) : null;
 	open.value = {
 		anchor: el,
 		opener: el,
 		index,
 		current: [f[0]],
 		depth: field ? 1 : 0,
-		value: field ? condition_value(f, condition_kind(field)) : null,
+		value: field ? condition_value(f, kind) ?? { other: summary(f).text } : null,
+		kind: field && kind !== condition_kind(field) ? kind : null,
 	};
 }
 function edit_period(el) {
@@ -139,7 +150,9 @@ function edit_period(el) {
 		index: "period",
 		current: [date_field.value],
 		depth: 1,
-		value: period_key(period_range.value),
+		value: period_key(period_range.value) ?? {
+			other: period_words(period_range.value, { day, __ }),
+		},
 	};
 }
 
@@ -154,7 +167,13 @@ function picked({ value, path }) {
 		if (at >= 0) step.value.filters = step.value.filters.filter((_, k) => k !== at);
 		return set_period(range_of_period(value));
 	}
-	const filter = filter_of(name, condition_kind(field), value, raw_value(field));
+	const kind =
+		open.value.kind && name === open.value.current[0]
+			? open.value.kind
+			: condition_kind(field);
+	const filter = filter_of(name, kind, value, raw_value(field));
+	// an Apply with nothing picked leaves a filter the step could not show as it was
+	if (!filter && open.value.value?.other && kind !== "date") return;
 	const filters = [...step.value.filters];
 	if (!filter) {
 		if (at >= 0) filters.splice(at, 1);

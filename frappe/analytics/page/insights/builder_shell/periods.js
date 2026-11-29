@@ -87,8 +87,17 @@ export function period_words(range, { day = (d) => d, __ = ID } = {}) {
 	if (range.from) return __("From {0}", [day(range.from)]);
 	if (range.to) return __("Up to {0}", [day(range.to)]);
 	if (range.last) {
-		const unit = range.last === 1 ? range.unit : `${range.unit}s`;
-		const words = __(`Last {0} ${unit}`, [range.last]);
+		// whole sentences, so each is translated as one
+		const LAST = {
+			hour: ["Last hour", "Last {0} hours"],
+			day: ["Last day", "Last {0} days"],
+			week: ["Last week", "Last {0} weeks"],
+			month: ["Last month", "Last {0} months"],
+			quarter: ["Last quarter", "Last {0} quarters"],
+			year: ["Last year", "Last {0} years"],
+			fiscal_year: ["Last fiscal year", "Last {0} fiscal years"],
+		}[range.unit] || ["Last {0}", "Last {0}"];
+		const words = __(range.last === 1 ? LAST[0] : LAST[1], [range.last]);
 		return range.periods === "to_date" ? __("{0} to date", [words]) : words;
 	}
 	return __(ANY_TIME);

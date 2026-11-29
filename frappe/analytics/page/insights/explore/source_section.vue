@@ -36,6 +36,8 @@ const root = computed(() =>
 		? source_level(ex.sources.value, {
 				current: first.value?.name || null,
 				tables: tables.value,
+				failed: ex.sources_failed.value,
+				retry: () => ex.load_sources().catch(() => null),
 		  })
 		: null
 );

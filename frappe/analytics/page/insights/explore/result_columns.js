@@ -10,13 +10,14 @@ const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 function type_of(c) {
 	if (c.name === "docstatus") return "text";
 	if (c.kind === "time" || c.kind === "group") return "text";
+	// the earliest or latest of a date is a day, not a number
+	if (["Date", "Datetime"].includes(c.fieldtype)) return "date";
 	// a metric says its format ("Number", "Currency", "Percent") beside its fieldtype
 	const format = c.format === "Currency" || c.format === "Percent" ? c.format : c.fieldtype;
 	if (format === "Currency") return "currency";
 	if (format === "Percent") return "percent";
 	if (format === "Int") return "count";
 	if (["Float", "Duration"].includes(format) || c.kind === "metric") return "number";
-	if (["Date", "Datetime"].includes(c.fieldtype)) return "date";
 	return "text";
 }
 
@@ -57,8 +58,7 @@ export function list_rows(columns, rows, { locale, day = String, __ = ID } = {})
 			else if (c.kind === "time")
 				out[c.name] = format_period(v, grains[c.name], { locale, __ });
 			else if (c.fieldtype === "Check") out[c.name] = v ? __("Yes") : __("No");
-			else if (["Date", "Datetime"].includes(c.fieldtype) && c.kind !== "metric")
-				out[c.name] = day(v, c);
+			else if (["Date", "Datetime"].includes(c.fieldtype)) out[c.name] = day(v, c);
 		}
 		return out;
 	});
