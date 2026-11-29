@@ -366,7 +366,7 @@ onMounted(() => {
 		</p>
 		<!-- a list of values: how it is matched, then its values or its words -->
 		<template v-if="kind === 'list'">
-			<div class="border-b border-outline-gray-1 p-1.5">
+			<div class="flex flex-col border-b border-outline-gray-1 p-1.5">
 				<Select
 					v-model="match"
 					size="sm"
@@ -558,11 +558,7 @@ onMounted(() => {
 						v-if="can_to_date"
 						v-model="to_date"
 						size="sm"
-						:label="
-							__('To date: from the first day of the first {0}', [
-								UNIT_WORDS[last_unit].replace(/s$/, ''),
-							])
-						"
+						:label="__('To date')"
 					/>
 				</template>
 				<label
