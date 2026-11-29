@@ -38,7 +38,8 @@
    "chart_type": "Line",
    "chart_options": {
     "color": "green",
-    "y_label": "Billed"
+    "y_label": "Billed",
+    "area": true
    }
   },
   {
@@ -84,8 +85,13 @@
      ]
     ]
    },
-   "chart_type": "Table"
+   "chart_type": "Table",
+   "chart_options": {
+    "color_scale": {
+     "total": "sequential"
+    }
+   }
   }
  ],
- "note": "Area, a colour scale on a table, prefix and suffix are the chart's, not the spec's."
+ "note": "Area, a colour scale on a table, prefix and suffix are the chart's options (`chart_options`), not the spec's."
 }

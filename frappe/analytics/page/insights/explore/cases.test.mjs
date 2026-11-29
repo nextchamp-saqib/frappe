@@ -11,6 +11,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { steps_from_spec, to_spec } from "./state.js";
+import { keys_of, retype, tab_type } from "../builder_shell/chart_options.js";
 
 const CASES = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -212,3 +213,30 @@ for (const c of cases) {
     }
   }
 }
+
+// the Chart tab's cases (ticket 103): each is drawn with its options, and its type keeps them all
+const CHART_CASES = [
+  "DK16/main",
+  "UR36/main",
+  "UR38/area",
+  "UR38/table",
+  "RP-C4/main",
+];
+test("the Chart tab's cases keep their options through their own type", () => {
+  for (const id of CHART_CASES) {
+    const [case_id, name] = id.split("/");
+    const entry = cases
+      .find((c) => c.id === case_id)
+      .specs.find((e) => e.name === name);
+    const { chart_type, chart_options: options } = entry;
+    assert.ok(Object.keys(options || {}).length, `${id} has its options`);
+    for (const key of Object.keys(options))
+      assert.ok(
+        keys_of(chart_type).includes(key),
+        `${id}: a ${chart_type} draws ${key}`
+      );
+    const kept = retype(chart_type, options, tab_type(chart_type, options));
+    assert.deepEqual(kept, { chart_type, options, dropped: [] }, id);
+    assert.ok(round_trip(entry), `the builder opens ${id}`);
+  }
+});

@@ -34,8 +34,16 @@
      ]
     ]
    },
-   "chart_type": "Bar"
+   "chart_type": "Bar",
+   "chart_options": {
+    "reference_lines": [
+     {
+      "value": 25000000,
+      "label": "Target"
+     }
+    ]
+   }
   }
  ],
- "note": "The spec says the numbers; the chart has no reference line."
+ "note": "The spec says the numbers; the reference line is the chart's (ticket 103)."
 }

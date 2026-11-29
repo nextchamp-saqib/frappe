@@ -1145,6 +1145,24 @@ class TestTheVersionOnSave(IntegrationTestCase):
 					set(tab["*"]) | set(tab[chart_type]), set(spec_module.keys_at(f"options.{chart_type}"))
 				)
 
+	def test_the_chart_cases_options_read(self):
+		"""The Chart tab's cases (ticket 103) store their options as the reader takes them."""
+		cases = Path(frappe.get_app_path("frappe")) / "analytics/tests/cases"
+		for case_id, name in (
+			("DK16", "main"),
+			("UR36", "main"),
+			("UR38", "area"),
+			("UR38", "table"),
+			("RP-C4", "main"),
+		):
+			entry = next(
+				e for e in json.loads((cases / f"{case_id}.json").read_text())["specs"] if e["name"] == name
+			)
+			with self.subTest(f"{case_id}/{name}"):
+				self.assertEqual(
+					parse_options(entry["chart_options"], entry["chart_type"]), entry["chart_options"]
+				)
+
 	def test_the_options_reader_refuses_what_its_type_does_not_draw(self):
 		for value, chart_type, words in (
 			({"limit": 5}, "Bar", "use max_series"),

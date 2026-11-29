@@ -76,8 +76,16 @@
      ]
     ]
    },
-   "chart_type": "Bar"
+   "chart_type": "Bar",
+   "chart_options": {
+    "series": {
+     "paid_share": {
+      "type": "line",
+      "axis": "y2"
+     }
+    }
+   }
   }
  ],
- "note": "The sum of a 0/1 flag is a count where. Bars and a line on a second axis: the chart has neither."
+ "note": "The sum of a 0/1 flag is a count where. Bars and a line on a second axis: `chart_options.series` (ticket 103)."
 }

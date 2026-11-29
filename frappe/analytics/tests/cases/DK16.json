@@ -28,8 +28,11 @@
      ]
     ]
    },
-   "chart_type": "Donut"
+   "chart_type": "Row",
+   "chart_options": {
+    "stacked": "percent"
+   }
   }
  ],
- "note": "Desk's Percentage chart type has no counterpart: the chart types are Number, Line, Bar, Row, Donut, Table."
+ "note": "Desk's Percentage chart is a Row stacked to 100% with no time and one group: its groups are the parts of one bar (ticket 103)."
 }
