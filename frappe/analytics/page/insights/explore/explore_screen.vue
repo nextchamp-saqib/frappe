@@ -634,7 +634,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					<div
 						v-if="number_card"
 						class="grid shrink-0 grid-cols-1 gap-3"
-						:class="number_card.figures.length > 2 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
+						:class="number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
 						data-explore="chart"
 					>
 						<NumberCard
