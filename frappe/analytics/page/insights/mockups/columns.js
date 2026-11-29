@@ -2,7 +2,7 @@
 // how its item reads, and the levels the step picker draws for Sales Order's fields.
 import { translate as __ } from "@framework/ui/utils";
 
-import { SALES_ORDER_FIELDS, SO } from "./sample_next.js";
+import { ORDER_ROWS, SALES_ORDER_FIELDS, SO } from "./sample_next.js";
 
 export const KINDS = [
 	{
@@ -64,10 +64,13 @@ export function as_field(col) {
 		fieldtype: gives_number ? (col.kind === "days" ? "Int" : "Float") : "Data",
 		icon: KIND[col.kind].icon,
 		column: col,
-		choices: col.kind === "if" ? labels_of(col) : undefined,
+		choices: gives_number ? undefined : col.kind === "if" ? labels_of(col) : seen_values(col),
 		currency: col.kind === "arith" ? arith_currency(col) : undefined,
 	};
 }
+// a column of words lists the values it gives on the sample orders, for a filter's checklist (P6)
+const seen_values = (col) =>
+	[...new Set(ORDER_ROWS.map((r) => String(compute(col, r))).filter(Boolean))].sort();
 export const labels_of = (col) => [...new Set([...col.branches.map((b) => b.then), col.else])];
 
 const label = (path) => (path === "today" ? __("Today") : SO[path]?.label || path);
@@ -340,6 +343,10 @@ export function fields_level({
 			...more,
 		});
 	};
+	// a link that does not fit is listed only to go into, and only when something inside fits
+	const reaches = (x) =>
+		LINKS[x.fieldname] &&
+		LINKS[x.fieldname]().groups.some((g) => g.items.some((it) => accept(it.field)));
 	const cols = columns.map(as_field).filter(accept);
 	const groups = [];
 	if (extra.length) groups.push({ label: "", items: extra });
@@ -351,9 +358,9 @@ export function fields_level({
 	groups.push(
 		{
 			label: __("Often used"),
-			items: SALES_ORDER_FIELDS.filter(
-				(x) => x.common && (accept(x) || LINKS[x.fieldname])
-			).map((x) => wrap(x)),
+			items: SALES_ORDER_FIELDS.filter((x) => x.common && (accept(x) || reaches(x))).map(
+				(x) => wrap(x)
+			),
 		},
 		{
 			label: __("All fields"),

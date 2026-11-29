@@ -153,11 +153,18 @@ function on_or(value, done) {
 		if (add) show(add, group.any);
 	});
 }
-function remove(list, it) {
-	list.splice(list.indexOf(it), 1);
-	// a group of one is a plain filter again
+// a group of one is a plain filter again (F1), also when "Or…" was left with nothing added
+function tidy() {
 	for (const [k, g] of state.items.entries())
 		if (g.any && g.any.length < 2) state.items.splice(k, 1, ...g.any);
+}
+function close() {
+	open.value = null;
+	tidy();
+}
+function remove(list, it) {
+	list.splice(list.indexOf(it), 1);
+	tidy();
 	if (props.idea === "C")
 		state.joins = state.joins.slice(0, Math.max(0, state.items.length - 1));
 }
@@ -236,6 +243,12 @@ const sentence = computed(() => {
 				/>
 
 				<template v-for="(it, k) in state.items" :key="it.id">
+					<!-- A: beside a group, "and" is said, so two frames do not read as one -->
+					<span
+						v-if="idea === 'A' && k && (it.any || state.items[k - 1].any)"
+						class="pl-2 text-xs text-ink-gray-5"
+						>{{ __("and") }}</span
+					>
 					<!-- A: a group -->
 					<div
 						v-if="it.any"
@@ -362,7 +375,7 @@ const sentence = computed(() => {
 				:value="open.value"
 				:open_depth="open.depth"
 				@pick="on_pick"
-				@close="open = null"
+				@close="close"
 			>
 				<template #editor="{ level, done }">
 					<Condition

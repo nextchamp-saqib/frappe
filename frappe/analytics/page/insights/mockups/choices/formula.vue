@@ -48,7 +48,7 @@ const state = reactive({
 	],
 });
 const names = computed(() => Object.fromEntries(state.values.map((v) => [v.key, v.label])));
-// B keeps the text as typed: a renamed value is not found in it any more
+// B keeps the text as typed, and a rename re-writes the names in it (U5)
 const tokens_of = (f) => (MODE === "text" ? parse_text(f.text, names.value).tokens : f.tokens);
 const broken = (f) => {
 	if (MODE === "text") return parse_text(f.text, names.value).error;
@@ -94,6 +94,10 @@ const series = computed(() => ({
 	),
 }));
 const pct = (v) => (v == null ? "" : v.toFixed(0) + "%");
+const num = (v) => (v == null ? "" : v.toLocaleString("en-IN", { maximumFractionDigits: 2 }));
+// a formula in rupees shares the values' axis; a percent or a plain number goes on the right
+const on_left = computed(() => state.formulas.filter((f) => f.unit === "amount"));
+const on_right = computed(() => state.formulas.filter((f) => f.unit !== "amount"));
 
 // ---- the picker: a new value, or the formula's editor
 const open = ref(null);
@@ -179,7 +183,21 @@ function open_value(v, anchor) {
 }
 function rename() {
 	const r = renaming.value;
-	if (rename_label.value.trim()) r.value.label = rename_label.value.trim();
+	const to = rename_label.value.trim();
+	if (to && MODE === "text") {
+		const from = r.value.label;
+		for (const f of state.formulas) {
+			// re-write the name through the parsed tokens, so "Billed" never hits "Billed later"
+			const read = parse_text(f.text, names.value);
+			if (!read.error && read.tokens.some((t) => t.v === r.value.key))
+				f.text = text_of(read.tokens, { ...names.value, [r.value.key]: to })
+					.replace(/×/g, "*")
+					.replace(/÷/g, "/")
+					.replace(/−/g, "-");
+			else if (read.error) f.text = f.text.split(from).join(to);
+		}
+	}
+	if (to) r.value.label = to;
 	renaming.value = null;
 }
 const asking = ref(null);
@@ -216,11 +234,13 @@ const last = BILLED_OWED[BILLED_OWED.length - 1];
 						:subtitle="__('Last 12 months · Kaveri Traders')"
 						:data="rows"
 						x="month"
-						:y="shown_values.map((v) => v.key)"
-						:y2="state.formulas.map((f) => f.key)"
+						:y="[...shown_values.map((v) => v.key), ...on_left.map((f) => f.key)]"
+						:y2="on_right.map((f) => f.key)"
 						:series-config="series"
 						:y-axis="{ format: (v) => inr(v) }"
-						:y2-axis="{ format: pct }"
+						:y2-axis="{
+							format: on_right.some((f) => f.unit === 'percent') ? pct : num,
+						}"
 					/>
 				</ChartCard>
 			</div>
@@ -242,7 +262,7 @@ const last = BILLED_OWED[BILLED_OWED.length - 1];
 				<ItemRow
 					icon="lucide-sigma"
 					:label="v.label"
-					:value="v.of.replace(' (Company Currency)', '')"
+					:value="v.of"
 					:active="renaming?.value === v"
 					@open="(el) => open_value(v, el)"
 					@remove="remove_value(v)"
@@ -305,9 +325,7 @@ const last = BILLED_OWED[BILLED_OWED.length - 1];
 			<template #editor="{ level, done }">
 				<FormulaEditor
 					:mode="MODE"
-					:formula="
-						level.formula || { label: '', tokens: [], unit: 'percent', text: '' }
-					"
+					:formula="level.formula || { label: '', tokens: [], unit: '', text: '' }"
 					:values="state.values"
 					:sample="last"
 					:sample_label="__('Nov 2026')"

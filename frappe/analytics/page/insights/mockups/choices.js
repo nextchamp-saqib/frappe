@@ -435,7 +435,7 @@ export const CHOICES = [
 			{
 				letter: "B",
 				name: "A sentence",
-				for: "The bar reads 'Last 3 months, by week, for Agra Builders': each part a chip that opens its step. A card that a part misses wears a grey badge, 'all customers'.",
+				for: "The bar reads 'Last 3 months, by week, for Agra Builders': each part a chip that opens its step. A card that a part misses wears a grey badge, 'every customer'.",
 				cost: "A sentence grows awkward past three filters; a chip in a sentence is a new control beside frappe-ui's buttons.",
 			},
 			{

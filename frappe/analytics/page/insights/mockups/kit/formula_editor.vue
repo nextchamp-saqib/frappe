@@ -9,6 +9,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { Button, ItemListRow, Select, TabButtons, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
+import { inr } from "../sample.js";
 import { SIGN, evaluate, parse_text, problem, text_of } from "../formula.js";
 
 const props = defineProps({
@@ -26,8 +27,11 @@ const emit = defineEmits(["done"]);
 
 const names = computed(() => Object.fromEntries(props.values.map((v) => [v.key, v.label])));
 const label = ref(props.formula.label || "");
-const unit = ref(props.formula.unit || "percent");
+// the unit follows the formula until the person picks one: a sum or difference of amounts is
+// an amount, × 100 of a ratio a percent, any other ratio a number
+const chosen = ref(props.formula.unit || "");
 const UNITS = [
+	{ label: __("Amount (₹)"), value: "amount" },
 	{ label: __("Number"), value: "number" },
 	{ label: __("Percent"), value: "percent" },
 ];
@@ -119,6 +123,16 @@ const current = computed(() =>
 		? shape_tokens()
 		: tokens.value
 );
+const guessed = computed(() => {
+	const t = current.value;
+	const divides = t.some((x) => x.op === "/");
+	if (divides && t.some((x) => x.n === "100")) return "percent";
+	return divides || t.some((x) => x.op === "*") ? "number" : "amount";
+});
+const unit = computed({
+	get: () => chosen.value || guessed.value,
+	set: (v) => (chosen.value = v),
+});
 const wrong = computed(() => {
 	if (!label.value.trim()) return __("Give the formula a name.");
 	if (props.mode === "text" && read.value.error) return read.value.error;
@@ -128,9 +142,9 @@ const preview = computed(() => {
 	if (problem(current.value) || (props.mode === "text" && read.value.error)) return "";
 	const x = evaluate(current.value, props.sample);
 	if (x === null) return __("cannot be worked out (÷ 0)");
-	return unit.value === "percent"
-		? x.toFixed(1) + "%"
-		: x.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+	if (unit.value === "percent") return x.toFixed(1) + "%";
+	if (unit.value === "amount") return inr(x);
+	return x.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 });
 const shown_wrong = ref(false);
 function apply() {
@@ -144,12 +158,18 @@ function apply() {
 	});
 }
 const root = ref(null);
+// a new formula starts at its name; one reopened starts in its formula, after the picker's own
+// focus (on Back) has run, so Backspace acts on the formula at once
 onMounted(() =>
-	root.value
-		?.querySelector(
-			props.formula.label ? "[data-formula-input] input, [data-formula-input]" : "input"
-		)
-		?.focus()
+	setTimeout(() => {
+		const r = root.value;
+		if (!r) return;
+		const at = props.formula.label
+			? r.querySelector("[data-formula-input] input") ||
+			  r.querySelector("input[data-formula-input], [data-formula-input] input, select")
+			: r.querySelector("input");
+		at?.focus({ preventScroll: true });
+	})
 );
 </script>
 

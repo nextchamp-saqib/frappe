@@ -2,7 +2,7 @@
 // Choice 14: the dashboard's bar (spec part 9), on UR40 and DK18. Kaveri Traders' receivables:
 // the period, "Show by" (week or month) and one customer reach four cards. Billed reads Sales
 // Invoice's Customer, Received reads Payment Entry's Party (when its type is Customer);
-// Outstanding by territory is a breakdown, so no interval reaches it; Purchases has no field
+// Outstanding by age is a breakdown, so no interval reaches it; Purchases has no field
 // that links to Customer, so the customer does not reach it. Each idea says so its own way.
 //   A  a row of buttons; a card names what it skipped in its subtitle, the reason in a tooltip
 //   B  the bar is a sentence of chips; a card that a part misses wears a grey badge
@@ -43,7 +43,7 @@ const CARDS = [
 	},
 	{
 		key: "outstanding",
-		title: __("Outstanding by Territory"),
+		title: __("Outstanding by age"),
 		doctype: "Sales Invoice",
 		by: __("Customer"),
 		trend: false,
@@ -88,15 +88,22 @@ const received = computed(() =>
 const purchases = computed(() =>
 	series.value.map((r, i) => ({ period: r.period, v: r.billed * (0.52 + (i % 3) * 0.04) }))
 );
-const outstanding = computed(() =>
-	BY_TERRITORY.map((r) => ({ territory: r.territory, v: r.unpaid * k.value }))
-);
+// by age, not by territory: one customer's outstanding splits by age, where a split by
+// territory would read as a filter that did not apply
+const OWED = BY_TERRITORY.reduce((n, r) => n + r.unpaid, 0);
+const AGES = [
+	[__("0–30 days"), 0.46],
+	[__("31–60 days"), 0.27],
+	[__("61–90 days"), 0.15],
+	[__("Over 90 days"), 0.12],
+];
+const outstanding = computed(() => AGES.map(([age, f]) => ({ age, v: OWED * f * k.value })));
 
 // ---- the subtitle: the period, the interval, and (A) what was skipped
 function subtitle(c) {
 	const parts = [__(bar.period)];
 	if (c.trend && bar.interval) parts.push(__("by {0}", [bar.interval]));
-	if (one.value && c.by && props.idea !== "C") parts.push(who.value);
+	if (one.value && c.by) parts.push(who.value);
 	if (props.idea === "A") for (const s of skipped(c)) parts.push(s.short);
 	return parts.join(" · ");
 }
@@ -279,7 +286,8 @@ const label = {
 		</div>
 
 		<!-- the cards -->
-		<div class="grid grid-cols-2 gap-3">
+		<!-- one column on a narrow screen, so a card's subtitle keeps what it skipped -->
+		<div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
 			<div
 				v-for="c in CARDS"
 				:key="c.key"
@@ -302,7 +310,7 @@ const label = {
 								? received
 								: purchases
 						"
-						:x="c.key === 'outstanding' ? 'territory' : 'period'"
+						:x="c.key === 'outstanding' ? 'age' : 'period'"
 						y="v"
 						:horizontal="c.key === 'outstanding' || undefined"
 						:series-config="{ v: { label: c.title } }"

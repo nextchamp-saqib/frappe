@@ -35,7 +35,8 @@ const o = reactive({
 	},
 	stack: "stacked",
 	refs: [{ id: 1, label: __("Target"), value: "25000000", axis: "y" }],
-	hole: true,
+	// frappe-ui's DonutChart draws a ring, whole or half; it has no pie without a hole
+	half: false,
 	totals: true,
 	scale: { paid: "sequential", unpaid: "none", invoices: "none" },
 });
@@ -97,9 +98,13 @@ const config = computed(() =>
 	)
 );
 const CHART = { bar: BarChart, line: LineChart, area: AreaChart };
+// a stack to 100% has no amounts on its left axis, so a line drawn there cannot show (N6: say so)
+const to_100 = computed(() => ["bar", "area"].includes(o.type) && o.stack === "percent");
+const hidden_ref = (r) => to_100.value && r.axis !== "y2";
+const hidden_refs = computed(() => o.refs.filter(hidden_ref));
 const reference_lines = computed(() =>
 	o.refs
-		.filter((r) => r.value !== "" && !isNaN(r.value))
+		.filter((r) => r.value !== "" && !isNaN(r.value) && !hidden_ref(r))
 		.map((r) => ({
 			value: Number(r.value),
 			label: r.label ? `${r.label} ${inr(Number(r.value))}` : undefined,
@@ -182,9 +187,9 @@ const open_hole = (el) =>
 		"hole",
 		list(
 			__("Pie"),
-			{ donut: __("Donut"), pie: __("Pie") },
-			o.hole ? "donut" : "pie",
-			(k) => (o.hole = k === "donut")
+			{ full: __("Ring"), half: __("Half ring") },
+			o.half ? "half" : "full",
+			(k) => (o.half = k === "half")
 		)
 	);
 const open_totals = (el) =>
@@ -368,7 +373,7 @@ const shape_now = computed(() => {
 						:center-label="__('Billed')"
 						value="v"
 						:format="(v) => inr(v)"
-						:echart-options="o.hole ? undefined : { series: [{ radius: [0, '70%'] }] }"
+						:variant="o.half ? 'half' : 'full'"
 					/>
 					<div v-else class="flex h-full min-h-0 flex-col">
 						<div class="px-4 pt-3 text-base font-medium text-ink-gray-8">
@@ -406,6 +411,20 @@ const shape_now = computed(() => {
 						</div>
 					</div>
 				</ChartCard>
+				<p v-if="hidden_refs.length" class="text-sm text-ink-gray-5" data-ref-note>
+					{{
+						__(
+							"Not drawn: {0}. To 100% the left axis is a share, not an amount; the line shows again when the bars are not to 100%.",
+							[
+								hidden_refs
+									.map(
+										(r) => (r.label || __("Line")) + " " + inr(Number(r.value))
+									)
+									.join(", "),
+							]
+						)
+					}}
+				</p>
 				<p v-if="o.type === 'pie'" class="text-sm text-ink-gray-5">
 					{{
 						__(
@@ -585,7 +604,7 @@ const shape_now = computed(() => {
 			<template v-else>
 				<div
 					v-if="idea === 'C'"
-					class="pt-3 text-xs font-medium uppercase tracking-wide text-ink-gray-5"
+					class="border-t border-outline-gray-1 pt-3 text-sm font-medium text-ink-gray-5"
 				>
 					{{ __("Adjust") }}
 				</div>
@@ -623,7 +642,12 @@ const shape_now = computed(() => {
 							:key="r.id"
 							icon="lucide-minus"
 							:label="r.label || __('Line')"
-							:value="inr(Number(r.value)) + (r.axis === 'y2' ? __(' · right') : '')"
+							:value="
+								hidden_ref(r)
+									? __('not drawn at 100%')
+									: inr(Number(r.value)) +
+									  (r.axis === 'y2' ? __(' · right') : '')
+							"
 							:active="open?.item === 'ref:' + r.id"
 							@open="(el) => open_ref(r, el)"
 							@remove="o.refs.splice(o.refs.indexOf(r), 1)"
@@ -637,7 +661,7 @@ const shape_now = computed(() => {
 					<ItemRow
 						icon="lucide-chart-pie"
 						:label="__('Shape')"
-						:value="o.hole ? __('Donut') : __('Pie')"
+						:value="o.half ? __('Half ring') : __('Ring')"
 						:removable="false"
 						:active="open?.item === 'hole'"
 						@open="open_hole"

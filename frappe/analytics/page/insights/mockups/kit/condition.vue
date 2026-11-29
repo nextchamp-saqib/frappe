@@ -133,7 +133,11 @@ function apply() {
 					@update:model-value="toggle(c)"
 				/>
 				<div v-if="!listed.length" class="px-2 py-4 text-center text-base text-ink-gray-5">
-					{{ __('No {0} named "{1}"', [field.label, search.trim()]) }}
+					{{
+						search.trim()
+							? __('No {0} named "{1}"', [field.label, search.trim()])
+							: __("No values yet")
+					}}
 				</div>
 			</div>
 			<div class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5">

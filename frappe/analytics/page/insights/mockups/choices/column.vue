@@ -338,6 +338,14 @@ function open_dialog(c = null) {
 				type: as_field(c).fieldtype === "Data" ? "Text" : "Number",
 		  }
 		: { key: null, text: "", label: "", type: "Text" };
+	// the dialog's own focus lands on Close; typing starts in the formula
+	setTimeout(
+		() =>
+			document
+				.querySelector("[data-formula-dialog] textarea")
+				?.focus({ preventScroll: true }),
+		50
+	);
 }
 const TYPES = [
 	{ label: __("Text"), value: "Text" },
@@ -472,7 +480,7 @@ const expr_fields = computed(() => [
 					<ItemRow
 						:icon="KIND[c.kind].icon"
 						:label="c.label"
-						:value="idea === 'C' ? EXPR[c.key] || summary(c) : summary(c)"
+						:value="summary(c)"
 						:active="open?.item === c || dialog?.key === c.key"
 						@open="(el) => open_column(c, el)"
 						@remove="remove_column(c)"

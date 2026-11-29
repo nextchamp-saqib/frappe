@@ -6,6 +6,7 @@
 //   sentence  the item read as words, its parts as chips that each open their own step
 // A click (or Enter) on the item opens it as it is now; Delete or Backspace on it removes it;
 // Alt+↑ and Alt+↓ move it. Nothing shows only on hover.
+import { nextTick } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
 const props = defineProps({
@@ -29,11 +30,34 @@ function keys(e, part) {
 		emit("open", e.currentTarget, part);
 	} else if ((e.key === "Delete" || e.key === "Backspace") && props.removable) {
 		e.preventDefault();
-		emit("remove");
+		remove_from_keys(e.currentTarget);
 	} else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
 		e.preventDefault();
+		const btn = e.currentTarget;
 		emit("move", e.key === "ArrowUp" ? -1 : 1);
+		// moving the row in the DOM drops its focus; the keys go on acting on the same item
+		nextTick(() => btn.isConnected && btn.focus({ preventScroll: true }));
 	}
+}
+// After Delete, focus goes where the keys can go on: to the question the removal asked (A4), or
+// to the next item, the one before, or the section's add
+function remove_from_keys(btn) {
+	const section = btn.closest("section");
+	const items = section ? [...section.querySelectorAll("[data-item] > button:first-child")] : [];
+	const k = items.indexOf(btn);
+	emit("remove");
+	nextTick(() => {
+		if (btn.isConnected) {
+			const asking = btn.closest("[data-item]")?.nextElementSibling;
+			return asking?.matches("[data-asking]") && asking.querySelector("button")?.focus();
+		}
+		const left = items.filter((b) => b.isConnected);
+		const to =
+			items.slice(k + 1).find((b) => b.isConnected) ||
+			left[left.length - 1] ||
+			section?.querySelector("[data-add], [data-add-row]");
+		to?.focus({ preventScroll: true });
+	});
 }
 </script>
 
@@ -78,7 +102,7 @@ function keys(e, part) {
 			tabindex="-1"
 			class="grid w-7 shrink-0 place-items-center rounded-r-4 ml-px text-ink-gray-4 outline-none hover:bg-surface-gray-3 hover:text-ink-gray-7"
 			:aria-label="__('Remove {0}', [label])"
-			@click="emit('remove')"
+			@click="remove_from_keys($event.currentTarget.previousElementSibling)"
 		>
 			<span class="lucide-x size-3.5" />
 		</button>

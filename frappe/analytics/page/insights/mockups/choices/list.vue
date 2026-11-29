@@ -7,7 +7,7 @@
 //   C  the list stays Report View's; the dashboard gets a number card that opens it
 import { computed, reactive, ref } from "vue";
 import { Badge, Button, Dropdown } from "frappe-ui";
-import { NumberCard } from "frappe-ui/charts";
+import { BarChart, LineChart, NumberCard } from "frappe-ui/charts";
 import { translate as __ } from "@framework/ui/utils";
 
 import { grain_level } from "../levels.js";
@@ -130,6 +130,18 @@ const PER = 6;
 const card_rows = computed(() => table_rows.value.slice(page.value * PER, page.value * PER + PER));
 const saved = ref(false);
 const grouped = computed(() => state.type !== "List" && props.idea === "B");
+// B, grouped: the orders by customer, as the Data tab now says
+const by_customer = computed(() => {
+	const n = {};
+	for (const r of TO_DELIVER) n[r.customer] = (n[r.customer] || 0) + 1;
+	return Object.entries(n)
+		.sort((a, b) => b[1] - a[1])
+		.map(([customer, count]) => ({ customer, count }));
+});
+const GROUP_COLS = [
+	{ key: "customer", label: __("Customer") },
+	{ key: "count", label: __("Count"), align: "right" },
+];
 </script>
 
 <template>
@@ -143,7 +155,12 @@ const grouped = computed(() => state.type !== "List" && props.idea === "B");
 						<span class="text-base font-medium text-ink-gray-8">{{
 							__("Sales Orders to deliver")
 						}}</span>
-						<Badge variant="subtle" theme="gray" size="sm" :label="__('42 rows')" />
+						<Badge
+							variant="subtle"
+							theme="gray"
+							size="sm"
+							:label="grouped ? __('{0} rows', [by_customer.length]) : __('42 rows')"
+						/>
 						<span class="flex-1" />
 						<Button
 							v-if="idea === 'A' || (idea === 'B' && state.type === 'List')"
@@ -157,9 +174,9 @@ const grouped = computed(() => state.type !== "List" && props.idea === "B");
 							v-else-if="idea === 'B'"
 							variant="solid"
 							size="sm"
-							:label="__('Save chart')"
-							:disabled="true"
-							:tooltip="__('Pick a type for this chart in the Chart tab')"
+							icon-left="lucide-save"
+							:label="saved ? __('Saved') : __('Save chart')"
+							@click="saved = true"
 						/>
 						<Dropdown
 							v-else
@@ -191,10 +208,21 @@ const grouped = computed(() => state.type !== "List" && props.idea === "B");
 							)
 						}}
 					</p>
+					<div v-if="grouped && state.type !== 'Table'" class="min-h-0 flex-1 p-3">
+						<component
+							:is="state.type === 'Line' ? LineChart : BarChart"
+							class="h-full"
+							:data="by_customer"
+							x="customer"
+							y="count"
+							:series-config="{ count: { label: __('Count') } }"
+						/>
+					</div>
 					<ResultTable
+						v-else
 						class="min-h-0 flex-1"
-						:columns="table_cols"
-						:rows="table_rows"
+						:columns="grouped ? GROUP_COLS : table_cols"
+						:rows="grouped ? by_customer : table_rows"
 						links
 					/>
 				</div>
