@@ -8,6 +8,7 @@ import { Button, Dropdown, LoadingIndicator, TextInput, Textarea, Tooltip, call 
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
+import { format_period } from "../chart/chart_config.js";
 import ResultTable from "../builder_shell/result_table.vue";
 import {
 	card_title,
@@ -134,7 +135,8 @@ async function run_saved() {
 		dashboard: props.editing ? undefined : props.dashboard,
 	});
 	const skipped = answer.result?.skipped_filters || [];
-	return { ...answer, spec: spec_as_run(answer.chart.spec, answer.run, skipped) };
+	const spec = spec_as_run(answer.chart.spec, answer.run, skipped);
+	return { ...answer, spec: as_covered(spec, answer.result?.covers) };
 }
 
 async function run_live() {
@@ -148,7 +150,18 @@ async function run_live() {
 		time_range: run.time_range || undefined,
 		compare_to_date: chart_type.value === "Number" ? 1 : 0,
 	});
-	return { result, spec: spec_as_run(live_spec.value, run, result.skipped_filters || []) };
+	const spec = spec_as_run(live_spec.value, run, result.skipped_filters || []);
+	return { result, spec: as_covered(spec, result.covers) };
+}
+
+// the rows behind a number read the buckets it was read in: a Number on the dashboard's quarter
+// reads the quarter, not its own months (frappe.analytics.engine.number_for_period)
+function as_covered(spec, covers) {
+	if (!covers || !spec.time || (spec.time.interval || null) === covers.interval) return spec;
+	const time = { ...spec.time };
+	if (covers.interval) time.interval = covers.interval;
+	else delete time.interval;
+	return { ...spec, time };
 }
 
 watch(request_key, load, { immediate: true });
@@ -181,6 +194,15 @@ const not_applied = computed(() => {
 		.filter((f) => f in props.values || (f === "(date)" && props.timespan))
 		.map((f) => (f === "(date)" ? __("Date") : props.filter_labels[f] || f));
 	return [...new Set([...props.left_out, ...skipped])];
+});
+// the days the card's numbers cover, as every card says them
+const covers_text = computed(() => {
+	const r = data.value?.result;
+	if (!r || rows_mode.value) return "";
+	if (!r.covers) return __("Any time");
+	const day = (v) => (v ? format_period(v, "day") : "…");
+	const { from, to } = r.covers;
+	return from === to ? day(from) : `${day(from)} – ${day(to)}`;
 });
 const not_applied_text = computed(() =>
 	not_applied.value.length ? __("Not filtered by {0}", [not_applied.value.join(", ")]) : ""
@@ -290,6 +312,12 @@ function on_click(event) {
 					>{{ title }}</span
 				>
 				<span v-else class="flex-1" />
+				<span
+					v-if="covers_text && !is_number && !selected"
+					class="shrink-0 text-sm text-ink-gray-5"
+					data-card-period
+					>{{ covers_text }}</span
+				>
 				<Tooltip v-if="not_applied_text && !is_number" :text="not_applied_text">
 					<span
 						class="lucide-filter-x size-3.5 shrink-0 text-ink-gray-5"
@@ -337,6 +365,7 @@ function on_click(event) {
 					:partial="result?.partial || null"
 					:options="is_number ? { ...options, sparkline: false } : options"
 					:title="is_number && !selected ? title : ''"
+					:subtitle="is_number ? covers_text : ''"
 					:card="false"
 					:loading="(loading || ex?.loading.value) && !result && !error"
 					:error="

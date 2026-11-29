@@ -115,7 +115,26 @@ class RunOptions:
 def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
 	if not isinstance(spec, Spec):
 		spec = parse(spec)
-	return Query(spec, options=options).run()
+	options = options or RunOptions()
+	return Query(number_for_period(spec, options), options=options).run()
+
+
+def number_for_period(spec: Spec, options: RunOptions) -> Spec:
+	"""A Number card read on a dashboard's period reads that period, not its own latest bucket in
+	it: under a calendar period (this quarter, last month, today) its interval is the period's
+	unit, so its one bucket is the period to date, compared with the same days of the one before;
+	under any other range its interval goes, and it reads the whole range. A number shown as a
+	change keeps its interval: a change needs one."""
+	if not options.compare_to_date or not (options.time_range or options.any_time):
+		return spec
+	if not spec.interval or spec.group_by or any(m.show_as in NEEDS_TIME for m in spec.metrics):
+		return spec
+	r = options.time_range
+	interval = r.unit if isinstance(r, CalendarRange) else None
+	if interval == spec.interval:
+		return spec
+	time = Time(interval, spec.range) if interval or spec.range else None
+	return replace(spec, time=time)
 
 
 def check(spec: Spec) -> None:
@@ -317,6 +336,14 @@ class Query:
 			return result
 		if partial := self.partial_periods(keys):
 			result["partial"] = partial
+		if self.range:
+			# the days the numbers cover, for a card to say
+			start, end = self.date_bounds()
+			result["covers"] = {
+				"from": str(start) if start else None,
+				"to": str(min(end, getdate())) if end else str(getdate()),
+				"interval": self.interval,
+			}
 		return result
 
 	def sub_query(self, spec: Spec, options: RunOptions) -> dict:
@@ -400,7 +427,8 @@ class Query:
 		out = {}
 		last = getdate(periods[-1])
 		if last <= end < getdate(get_period_ending(last, desk)):
-			out["last"] = {"period": periods[-1], "from": str(last), "to": str(end)}
+			# a range that starts inside the bucket (today, of this month) covers only its own days
+			out["last"] = {"period": periods[-1], "from": str(max(last, start or last)), "to": str(end)}
 			# an amount per currency has no one reading to compare
 			if self.compare_to_date and not self.group_by:
 				previous_start = getdate(get_period_beginning(add_days(last, -1), desk))

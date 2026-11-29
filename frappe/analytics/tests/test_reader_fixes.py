@@ -203,6 +203,30 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertLessEqual(previous["to"], last_day)
 		self.assertEqual(previous["values"]["amount"], 107 if previous["to"] == last_day else 7)
 
+	def test_a_number_on_a_dashboards_period_reads_that_period(self):
+		from frappe.analytics.spec import CalendarRange, DateRange
+
+		monthly = {
+			"version": 1,
+			"metrics": [self.metric()],
+			"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
+			"filters": [["company", "=", self.companies[0][1]]],
+		}
+		# a range of dates: the number over the whole range, not its last month in it
+		days = DateRange(str(self.last_month), str(getdate()))
+		result = run(monthly, RunOptions(time_range=days, compare_to_date=True))
+		self.assertEqual(result["rows"], [[117]])
+		self.assertEqual(
+			result["covers"], {"from": str(self.last_month), "to": str(getdate()), "interval": None}
+		)
+		# a calendar period: one bucket of the period's own unit
+		result = run(monthly, RunOptions(time_range=CalendarRange("current", "day"), compare_to_date=True))
+		self.assertEqual(result["rows"], [[str(getdate()), 10 if getdate() == self.this_month else 0]])
+		self.assertEqual(result["covers"]["interval"], "day")
+		# a chart that is not a Number card keeps its own buckets
+		result = run(monthly, RunOptions(time_range=days))
+		self.assertEqual(len(result["rows"]), 2)
+
 	def test_a_child_table_is_read_through_its_parent(self):
 		spec = {
 			"version": 1,
