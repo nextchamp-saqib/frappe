@@ -268,7 +268,6 @@ export function values_level() {
 		title: `${verb} of…`,
 		placeholder: `${verb} of…`,
 		noun: "number field",
-		hints: "always",
 		groups: [
 			{
 				label: "Sales Invoice",

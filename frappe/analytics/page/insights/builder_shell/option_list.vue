@@ -160,7 +160,12 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							/>
 							<span v-else :class="r.item.icon" class="size-4 text-ink-gray-5" />
 						</template>
-						<span class="block truncate leading-tighter">{{ r.item.label }}</span>
+						<!-- a checklist's rows read as MultiSelect's, in its text-ink-gray-8 -->
+						<span
+							class="block truncate leading-tighter"
+							:class="checked ? 'text-ink-gray-8' : ''"
+							>{{ r.item.label }}</span
+						>
 						<template
 							v-if="show_hint(r.item) || is_current(r.item) || r.item.into"
 							#suffix
