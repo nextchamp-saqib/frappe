@@ -1,0 +1,73 @@
+{
+ "id": "RP-D1",
+ "title": "Weeks active per customer, then customers by a label from the Customer",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "customers",
+      "label": "Customers",
+      "step": "weeks per customer",
+      "aggregate": "count"
+     }
+    ],
+    "group_by": [
+     "weeks",
+     "customer.customer_group"
+    ],
+    "steps": {
+     "by customer and week": {
+      "metrics": [
+       {
+        "key": "count",
+        "label": "Count",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ],
+      "time": {
+       "interval": "week",
+       "range": {
+        "last": 4,
+        "unit": "week"
+       }
+      },
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     },
+     "weeks per customer": {
+      "metrics": [
+       {
+        "key": "weeks",
+        "label": "Weeks",
+        "step": "by customer and week",
+        "aggregate": "count"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ]
+     }
+    }
+   },
+   "chart_type": "Bar",
+   "chart_options": {
+    "stacked": true
+   }
+  }
+ ]
+}

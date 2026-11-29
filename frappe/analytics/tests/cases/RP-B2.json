@@ -1,0 +1,7 @@
+{
+ "id": "RP-B2",
+ "title": "A list over a rolling window with a two-way label and days between",
+ "user": "kaveri",
+ "says": "no: a list of records is not a spec; no new column with \"is in\", nor of the days between two dates",
+ "specs": []
+}

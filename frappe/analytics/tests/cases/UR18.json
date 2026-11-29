@@ -1,0 +1,34 @@
+{
+ "id": "UR18",
+ "title": "Orders by partner, 'Direct' when there is none",
+ "user": "kaveri",
+ "says": "no: no fallback value (coalesce) for a group; the empty group comes as null",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     }
+    ],
+    "group_by": [
+     "sales_partner"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

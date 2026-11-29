@@ -1,0 +1,67 @@
+{
+ "id": "RP-F4",
+ "title": "Daily maximum of four measures of the invoice lines",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "qty",
+      "label": "Qty",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "max",
+      "field": "qty",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice"
+     },
+     {
+      "key": "rate",
+      "label": "Rate",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "max",
+      "field": "rate",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice"
+     },
+     {
+      "key": "amount",
+      "label": "Amount",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "max",
+      "field": "amount",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice"
+     },
+     {
+      "key": "net_amount",
+      "label": "Net amount",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "max",
+      "field": "net_amount",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice"
+     }
+    ],
+    "time": {
+     "interval": "day",
+     "range": {
+      "from": "2025-10-25",
+      "to": "2025-11-30"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
+}

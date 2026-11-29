@@ -1,0 +1,52 @@
+{
+ "id": "UR28",
+ "title": "Customers with more than 20 invoices",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "customers",
+      "label": "Customers",
+      "step": "by customer",
+      "aggregate": "count",
+      "filters": [
+       [
+        "count",
+        ">",
+        20
+       ]
+      ]
+     }
+    ],
+    "steps": {
+     "by customer": {
+      "metrics": [
+       {
+        "key": "count",
+        "label": "Count",
+        "doctype": "Sales Invoice",
+        "aggregate": "count"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ],
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     }
+    }
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

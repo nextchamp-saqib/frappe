@@ -1,0 +1,34 @@
+{
+ "id": "SQ01",
+ "title": "Orders by status, in our process's order",
+ "user": "kaveri",
+ "says": "no: `order_by` sorts by a column; no order of a group's values of the person's choosing",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     }
+    ],
+    "group_by": [
+     "status"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

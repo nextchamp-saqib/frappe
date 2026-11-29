@@ -1,0 +1,64 @@
+{
+ "id": "UR10",
+ "title": "A row of four numbers",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "invoices",
+      "label": "Invoices",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     },
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "average_invoice",
+      "label": "Average invoice",
+      "doctype": "Sales Invoice",
+      "aggregate": "avg",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "owed",
+      "label": "Owed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "outstanding_amount",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

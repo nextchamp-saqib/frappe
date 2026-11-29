@@ -1,0 +1,53 @@
+{
+ "id": "NC04",
+ "title": "Biggest and smallest invoice this year",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "biggest",
+      "label": "Biggest",
+      "doctype": "Sales Invoice",
+      "aggregate": "max",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "smallest",
+      "label": "Smallest",
+      "doctype": "Sales Invoice",
+      "aggregate": "min",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "is_return",
+      "=",
+      0
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

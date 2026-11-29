@@ -1,0 +1,68 @@
+{
+ "id": "RP-E3",
+ "title": "Weekly share paid against not, 100% stacked",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "paid_share",
+      "label": "Paid share",
+      "formula": "{paid} * 100 / {all}",
+      "format": "percent",
+      "parts": [
+       {
+        "key": "paid",
+        "label": "Paid",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date",
+        "filters": [
+         [
+          "status",
+          "=",
+          "Paid"
+         ]
+        ]
+       },
+       {
+        "key": "all",
+        "label": "All",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date"
+       }
+      ],
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "week"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "status",
+      "in",
+      [
+       "Paid",
+       "Overdue",
+       "Unpaid",
+       "Return"
+      ]
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ],
+ "note": "The share is said; 100% stacked bars are not a chart option."
+}

@@ -1,0 +1,72 @@
+{
+ "id": "LS01",
+ "title": "Counts by status, created by, assigned to and tags",
+ "user": "kaveri",
+ "says": "status and Created By, yes; Assigned To and Tags, no: `_assign` and `_user_tags` hold JSON lists, and a group takes a field's whole value",
+ "specs": [
+  {
+   "name": "status",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "status"
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Row"
+  },
+  {
+   "name": "owner",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "owner"
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Row"
+  }
+ ]
+}

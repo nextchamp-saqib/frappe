@@ -1,0 +1,42 @@
+{
+ "id": "DK10",
+ "title": "Where open orders stand",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     }
+    ],
+    "group_by": [
+     "status"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "status",
+      "not in",
+      [
+       "Closed",
+       "Completed"
+      ]
+     ]
+    ]
+   },
+   "chart_type": "Donut"
+  }
+ ]
+}

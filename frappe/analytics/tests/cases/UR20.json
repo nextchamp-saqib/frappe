@@ -1,0 +1,62 @@
+{
+ "id": "UR20",
+ "title": "Share of each month's invoices paid",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "paid_share",
+      "label": "Paid share",
+      "formula": "{paid} * 100 / {all}",
+      "format": "percent",
+      "parts": [
+       {
+        "key": "paid",
+        "label": "Paid",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date",
+        "filters": [
+         [
+          "status",
+          "=",
+          "Paid"
+         ]
+        ]
+       },
+       {
+        "key": "all",
+        "label": "All",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date"
+       }
+      ],
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "is_return",
+      "=",
+      0
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+{
+ "id": "NC05",
+ "title": "Active customers, and the change since last month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "customers",
+      "label": "Customers",
+      "doctype": "Customer",
+      "aggregate": "count",
+      "date_field": "creation"
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "disabled",
+      "=",
+      0
+     ]
+    ]
+   },
+   "chart_type": "Number",
+   "options": {
+    "compare_to_date": true
+   }
+  }
+ ],
+ "note": "The Number card compares the last month with the one before on the date field; every demo customer was created on 24 Nov 2026."
+}

@@ -1,0 +1,7 @@
+{
+ "id": "UR19",
+ "title": "Invoices by the first word of the customer's name",
+ "user": "kaveri",
+ "says": "no: no new column of text (substring, lower, concat)",
+ "specs": []
+}

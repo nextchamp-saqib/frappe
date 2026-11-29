@@ -1,0 +1,41 @@
+{
+ "id": "UR02",
+ "title": "Invoices each week of the last 8 weeks, by territory",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "territory"
+    ],
+    "time": {
+     "interval": "week",
+     "range": {
+      "last": 8,
+      "unit": "week"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
+}

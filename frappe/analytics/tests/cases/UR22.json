@@ -1,0 +1,52 @@
+{
+ "id": "UR22",
+ "title": "Collection rate each month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "collection_rate",
+      "label": "Collection rate",
+      "formula": "({billed} - {owed}) / {billed} * 100",
+      "format": "percent",
+      "parts": [
+       {
+        "key": "billed",
+        "label": "Billed",
+        "doctype": "Sales Invoice",
+        "aggregate": "sum",
+        "field": "base_grand_total",
+        "date_field": "posting_date"
+       },
+       {
+        "key": "owed",
+        "label": "Owed",
+        "doctype": "Sales Invoice",
+        "aggregate": "sum",
+        "field": "outstanding_amount",
+        "date_field": "posting_date"
+       }
+      ],
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
+}

@@ -1,0 +1,60 @@
+{
+ "id": "UR15",
+ "title": "Invoices by size: small, medium, large",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     {
+      "field": "base_grand_total",
+      "key": "size",
+      "label": "Size",
+      "ranges": [
+       {
+        "label": "Small",
+        "to": 99999.99
+       },
+       {
+        "label": "Medium",
+        "from": 100000,
+        "to": 499999.99
+       },
+       {
+        "label": "Large",
+        "from": 500000
+       }
+      ]
+     }
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ],
+ "note": "A group in ranges includes both ends, so < 1 lakh is written as up to 99,999.99: exact for amounts of two decimals."
+}

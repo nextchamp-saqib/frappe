@@ -1,0 +1,50 @@
+{
+ "id": "RV05",
+ "title": "Invoices this year by status, with a total",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     },
+     {
+      "key": "total",
+      "label": "Total",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "status"
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ],
+ "note": "The table totals counts and sums itself (chart_config.js)."
+}

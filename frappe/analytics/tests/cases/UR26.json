@@ -1,0 +1,48 @@
+{
+ "id": "UR26",
+ "title": "Invoices that include a power tool, per month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "invoices",
+      "label": "Invoices",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "count_distinct",
+      "field": "parent",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice",
+      "filters": [
+       [
+        "item_group",
+        "=",
+        "Power Tools"
+       ]
+      ]
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ],
+ "note": "Said as a distinct count of the parents of the matching lines."
+}

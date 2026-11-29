@@ -1,0 +1,38 @@
+{
+ "id": "NC08",
+ "title": "Payments received",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "received",
+      "label": "Received",
+      "doctype": "Payment Entry",
+      "aggregate": "sum",
+      "field": "base_received_amount",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "payment_type",
+      "=",
+      "Receive"
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

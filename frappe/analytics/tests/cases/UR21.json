@@ -1,0 +1,35 @@
+{
+ "id": "UR21",
+ "title": "Customers billed each month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "customers",
+      "label": "Customers",
+      "doctype": "Sales Invoice",
+      "aggregate": "count_distinct",
+      "field": "customer",
+      "date_field": "posting_date"
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

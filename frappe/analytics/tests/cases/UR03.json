@@ -1,0 +1,49 @@
+{
+ "id": "UR03",
+ "title": "Billed and still owed, month by month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "owed",
+      "label": "Owed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "outstanding_amount",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

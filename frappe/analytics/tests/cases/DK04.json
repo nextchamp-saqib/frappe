@@ -1,0 +1,38 @@
+{
+ "id": "DK04",
+ "title": "Orders each week, last quarter",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     }
+    ],
+    "time": {
+     "interval": "week",
+     "range": {
+      "last": 1,
+      "unit": "quarter"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

@@ -1,0 +1,91 @@
+{
+ "id": "UR38",
+ "title": "A finished chart: area, colours, axis title, decimals",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "area",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency",
+      "precision": 0
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "last": 1,
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line",
+   "chart_options": {
+    "color": "green",
+    "y_label": "Billed"
+   }
+  },
+  {
+   "name": "table",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     },
+     {
+      "key": "total",
+      "label": "Total",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "average",
+      "label": "Average",
+      "doctype": "Sales Invoice",
+      "aggregate": "avg",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "territory",
+     "customer_group"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ],
+ "note": "Area, a colour scale on a table, prefix and suffix are the chart's, not the spec's."
+}

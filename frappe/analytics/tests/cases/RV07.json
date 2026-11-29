@@ -1,0 +1,41 @@
+{
+ "id": "RV07",
+ "title": "Invoices per day, returns apart",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "is_return"
+    ],
+    "time": {
+     "interval": "day",
+     "range": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

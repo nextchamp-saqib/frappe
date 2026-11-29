@@ -1,0 +1,40 @@
+{
+ "id": "RP-A4",
+ "title": "Quantity per customer after a date",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "quantity",
+      "label": "Quantity",
+      "doctype": "Sales Order",
+      "aggregate": "sum",
+      "field": "total_qty",
+      "date_field": "transaction_date"
+     }
+    ],
+    "group_by": [
+     "customer"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "transaction_date",
+      ">=",
+      "2026-08-22"
+     ]
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

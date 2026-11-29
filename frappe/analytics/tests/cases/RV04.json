@@ -1,0 +1,48 @@
+{
+ "id": "RV04",
+ "title": "Each customer's first and last invoice",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "first_invoice",
+      "label": "First invoice",
+      "doctype": "Sales Invoice",
+      "aggregate": "min",
+      "field": "posting_date",
+      "date_field": "posting_date"
+     },
+     {
+      "key": "last_invoice",
+      "label": "Last invoice",
+      "doctype": "Sales Invoice",
+      "aggregate": "max",
+      "field": "posting_date",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "customer"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "is_return",
+      "=",
+      0
+     ]
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

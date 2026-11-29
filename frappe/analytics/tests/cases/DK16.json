@@ -1,0 +1,35 @@
+{
+ "id": "DK16",
+ "title": "Share of invoices in each status, as one bar",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "status"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Donut"
+  }
+ ],
+ "note": "Desk's Percentage chart type has no counterpart: the chart types are Number, Line, Bar, Row, Donut, Table."
+}

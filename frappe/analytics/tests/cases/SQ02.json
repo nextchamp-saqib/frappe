@@ -1,0 +1,52 @@
+{
+ "id": "SQ02",
+ "title": "Quotations, orders and invoices each month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "quotations",
+      "label": "Quotations",
+      "doctype": "Quotation",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     },
+     {
+      "key": "orders",
+      "label": "Orders",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     },
+     {
+      "key": "invoices",
+      "label": "Invoices",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

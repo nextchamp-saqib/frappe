@@ -1,0 +1,95 @@
+{
+ "id": "UR13",
+ "title": "The last 30 days, the last 90, the last 6 months",
+ "user": "kaveri",
+ "says": "30 and 90 days, yes; the last 6 months with this one (from 1 Jun), no: a rolling range without an interval starts at today less the span (29 May)",
+ "specs": [
+  {
+   "name": "30_days",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "time": {
+     "range": {
+      "last": 30,
+      "unit": "day"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  },
+  {
+   "name": "90_days",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "time": {
+     "range": {
+      "last": 90,
+      "unit": "day"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  },
+  {
+   "name": "6_months",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "time": {
+     "range": {
+      "last": 6,
+      "unit": "month"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

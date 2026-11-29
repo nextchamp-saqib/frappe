@@ -1,0 +1,54 @@
+{
+ "id": "UR39",
+ "title": "A dashboard filtered to two territories",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "territory"
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar",
+   "options": {
+    "filters": [
+     [
+      "territory",
+      "in",
+      [
+       "North India",
+       "South India"
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

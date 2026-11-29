@@ -1,0 +1,97 @@
+{
+ "id": "RP-B5",
+ "title": "Five counts of kinds of invoices per week",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "paid",
+      "label": "Paid",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "status",
+        "=",
+        "Paid"
+       ]
+      ]
+     },
+     {
+      "key": "overdue",
+      "label": "Overdue",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "status",
+        "=",
+        "Overdue"
+       ]
+      ]
+     },
+     {
+      "key": "unpaid",
+      "label": "Unpaid",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "status",
+        "=",
+        "Unpaid"
+       ]
+      ]
+     },
+     {
+      "key": "return",
+      "label": "Return",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "status",
+        "=",
+        "Return"
+       ]
+      ]
+     },
+     {
+      "key": "credit_note_issued",
+      "label": "Credit Note Issued",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "status",
+        "=",
+        "Credit Note Issued"
+       ]
+      ]
+     }
+    ],
+    "time": {
+     "interval": "week"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
+}

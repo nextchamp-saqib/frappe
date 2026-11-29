@@ -1,0 +1,49 @@
+{
+ "id": "RP-A3",
+ "title": "Sales Orders of some territories, a list, a date by month",
+ "user": "kaveri",
+ "says": "no: a list of records is a Rows query, not a spec; and a column cannot show a date by its month",
+ "specs": [],
+ "rows": {
+  "version": 1,
+  "source": {
+   "doctype": "Sales Order"
+  },
+  "columns": [
+   "name",
+   "customer",
+   "territory",
+   "status",
+   "transaction_date",
+   "delivery_date",
+   "base_grand_total"
+  ],
+  "filters": [
+   [
+    "docstatus",
+    "=",
+    1
+   ],
+   [
+    "territory",
+    "in",
+    [
+     "North India",
+     "West India"
+    ]
+   ],
+   [
+    "status",
+    "not in",
+    [
+     "Cancelled"
+    ]
+   ],
+   [
+    "creation",
+    ">",
+    "2026-02-01"
+   ]
+  ]
+ }
+}

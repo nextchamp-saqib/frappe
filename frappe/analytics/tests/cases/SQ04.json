@@ -1,0 +1,34 @@
+{
+ "id": "SQ04",
+ "title": "Sales of both companies together",
+ "user": "admin",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ],
+ "note": "The result's currency_split gives one sum per currency."
+}

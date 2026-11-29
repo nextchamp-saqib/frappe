@@ -1,0 +1,44 @@
+{
+ "id": "UR04",
+ "title": "Invoices each month by status, stacked",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "status"
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "last": 1,
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar",
+   "chart_options": {
+    "stacked": true
+   }
+  }
+ ]
+}

@@ -1,0 +1,106 @@
+{
+ "id": "UR29",
+ "title": "Invoices per customer: on average, and in ranges",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "average",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "average",
+      "label": "Average",
+      "step": "by customer",
+      "aggregate": "avg",
+      "field": "count"
+     }
+    ],
+    "steps": {
+     "by customer": {
+      "metrics": [
+       {
+        "key": "count",
+        "label": "Count",
+        "doctype": "Sales Invoice",
+        "aggregate": "count"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ],
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     }
+    }
+   },
+   "chart_type": "Number"
+  },
+  {
+   "name": "ranges",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "customers",
+      "label": "Customers",
+      "step": "by customer",
+      "aggregate": "count"
+     }
+    ],
+    "group_by": [
+     {
+      "field": "count",
+      "key": "invoices",
+      "label": "Invoices",
+      "ranges": [
+       {
+        "label": "1-5",
+        "from": 1,
+        "to": 5
+       },
+       {
+        "label": "6-20",
+        "from": 6,
+        "to": 20
+       },
+       {
+        "label": "More than 20",
+        "from": 21
+       }
+      ]
+     }
+    ],
+    "steps": {
+     "by customer": {
+      "metrics": [
+       {
+        "key": "count",
+        "label": "Count",
+        "doctype": "Sales Invoice",
+        "aggregate": "count"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ],
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     }
+    }
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

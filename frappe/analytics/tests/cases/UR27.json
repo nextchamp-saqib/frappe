@@ -1,0 +1,65 @@
+{
+ "id": "UR27",
+ "title": "Per customer: their orders and their billed total",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "orders",
+      "label": "Orders",
+      "doctype": "Customer",
+      "aggregate": "sum",
+      "field": "order_count"
+     },
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Customer",
+      "aggregate": "sum",
+      "field": "billed_total"
+     }
+    ],
+    "group_by": [
+     "name"
+    ],
+    "related": [
+     {
+      "key": "order_count",
+      "label": "Orders",
+      "doctype": "Sales Order",
+      "link_field": "customer",
+      "aggregate": "count",
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     },
+     {
+      "key": "billed_total",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "link_field": "customer",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     }
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

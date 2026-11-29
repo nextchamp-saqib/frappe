@@ -1,0 +1,38 @@
+{
+ "id": "RV08",
+ "title": "Orders to deliver, my columns, oldest first",
+ "user": "kaveri",
+ "says": "no: a list of records is a Rows query (`get_rows`); a Chart's spec has no list, so it cannot be saved",
+ "specs": [],
+ "rows": {
+  "version": 1,
+  "source": {
+   "doctype": "Sales Order"
+  },
+  "columns": [
+   "name",
+   "customer",
+   "transaction_date",
+   "delivery_date",
+   "base_grand_total"
+  ],
+  "filters": [
+   [
+    "docstatus",
+    "=",
+    1
+   ],
+   [
+    "status",
+    "=",
+    "To Deliver and Bill"
+   ]
+  ],
+  "order_by": [
+   {
+    "by": "delivery_date",
+    "order": "asc"
+   }
+  ]
+ }
+}

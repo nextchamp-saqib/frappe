@@ -1,0 +1,42 @@
+{
+ "id": "UR24",
+ "title": "Sales by region: the territory's parent",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "customer.territory.parent_territory"
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

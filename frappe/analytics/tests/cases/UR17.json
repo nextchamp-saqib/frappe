@@ -1,0 +1,53 @@
+{
+ "id": "UR17",
+ "title": "Tax charged each month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "grand",
+      "label": "Grand",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "net",
+      "label": "Net",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "tax",
+      "label": "Tax",
+      "formula": "{grand} - {net}",
+      "format": "currency",
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ],
+ "note": "A sum of a difference is the difference of two sums: a formula over two sums says it."
+}

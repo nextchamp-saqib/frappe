@@ -1,0 +1,39 @@
+{
+ "id": "NC01",
+ "title": "Orders still to deliver",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "status",
+      "in",
+      [
+       "To Deliver and Bill",
+       "To Deliver"
+      ]
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

@@ -1,0 +1,39 @@
+{
+ "id": "SQ03",
+ "title": "Sales in rupees though some invoices are in dollars",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

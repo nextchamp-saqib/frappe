@@ -1,0 +1,40 @@
+{
+ "id": "UR25",
+ "title": "Domestic against export invoices",
+ "user": "kaveri",
+ "says": "no: no if-then new column over a linked field; the group by the parent territory gives the same counts under its own names",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "customer.territory.parent_territory"
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Donut"
+  }
+ ]
+}

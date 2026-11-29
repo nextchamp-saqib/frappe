@@ -1,0 +1,59 @@
+{
+ "id": "UR31",
+ "title": "Net sales by month, and the change",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "net_sales",
+      "label": "Net sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "change",
+      "label": "Change",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency",
+      "show_as": "change"
+     },
+     {
+      "key": "percent_change",
+      "label": "Percent change",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "show_as": "percent_change"
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

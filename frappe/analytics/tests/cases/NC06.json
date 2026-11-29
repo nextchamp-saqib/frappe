@@ -1,0 +1,32 @@
+{
+ "id": "NC06",
+ "title": "What our stock is worth",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "stock_value",
+      "label": "Stock value",
+      "doctype": "Bin",
+      "aggregate": "sum",
+      "field": "stock_value",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "warehouse.company",
+      "=",
+      "Kaveri Traders"
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

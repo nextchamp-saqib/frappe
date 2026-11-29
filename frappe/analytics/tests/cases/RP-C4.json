@@ -1,0 +1,83 @@
+{
+ "id": "RP-C4",
+ "title": "Per day: a 0/1 flag's sum and the paid share, last 45 days",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "is_return",
+        "=",
+        0
+       ]
+      ]
+     },
+     {
+      "key": "paid_share",
+      "label": "Paid share",
+      "formula": "{paid} * 100 / {all}",
+      "format": "percent",
+      "parts": [
+       {
+        "key": "paid",
+        "label": "Paid",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date",
+        "filters": [
+         [
+          "status",
+          "=",
+          "Paid"
+         ]
+        ]
+       },
+       {
+        "key": "all",
+        "label": "All",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date"
+       }
+      ],
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "day",
+     "range": {
+      "last": 45,
+      "unit": "day"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "customer.customer_group",
+      "in",
+      [
+       "Commercial"
+      ]
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ],
+ "note": "The sum of a 0/1 flag is a count where. Bars and a line on a second axis: the chart has neither."
+}

@@ -1,0 +1,44 @@
+{
+ "id": "UR37",
+ "title": "Weekly invoices by customer: top 5, the rest as Other",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "customer"
+    ],
+    "time": {
+     "interval": "week",
+     "range": {
+      "last": 12,
+      "unit": "week"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line",
+   "chart_options": {
+    "limit": 5
+   }
+  }
+ ]
+}

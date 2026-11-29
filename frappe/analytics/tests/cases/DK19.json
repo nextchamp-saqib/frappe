@@ -1,0 +1,44 @@
+{
+ "id": "DK19",
+ "title": "Values on the bars, in rupees, in our colour",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "last": 1,
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar",
+   "chart_options": {
+    "show_values": true,
+    "color": "green"
+   }
+  }
+ ]
+}

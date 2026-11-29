@@ -1,0 +1,62 @@
+{
+ "id": "UR12",
+ "title": "Invoices of Trading customers with filters",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     },
+     {
+      "key": "total",
+      "label": "Total",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "customer",
+      "like",
+      "%Trading%"
+     ],
+     [
+      "territory",
+      "not in",
+      [
+       "Rest Of The World"
+      ]
+     ],
+     [
+      "due_date",
+      "is",
+      "set"
+     ],
+     [
+      "base_grand_total",
+      ">=",
+      100000
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

@@ -1,0 +1,52 @@
+{
+ "id": "DK13",
+ "title": "Five biggest customers and the rest as one",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "customer"
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ],
+    "order_by": [
+     {
+      "by": "billed",
+      "order": "desc"
+     }
+    ]
+   },
+   "chart_type": "Donut",
+   "chart_options": {
+    "limit": 5
+   }
+  }
+ ],
+ "note": "The rest as one slice is the Donut's `limit` (chart option), not the spec."
+}

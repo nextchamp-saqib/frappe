@@ -1,0 +1,85 @@
+{
+ "id": "RP-F3",
+ "title": "Customers with no invoice in another status than Unpaid, last month, their first date",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "other_status",
+      "label": "Other status",
+      "step": "by customer",
+      "aggregate": "max",
+      "field": "other_status"
+     },
+     {
+      "key": "first_date",
+      "label": "First date",
+      "step": "by customer",
+      "aggregate": "min",
+      "field": "first_date"
+     }
+    ],
+    "group_by": [
+     "customer"
+    ],
+    "filters": [
+     [
+      "other_status",
+      "=",
+      0
+     ]
+    ],
+    "steps": {
+     "by customer": {
+      "metrics": [
+       {
+        "key": "other_status",
+        "label": "Other status",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date",
+        "filters": [
+         [
+          "status",
+          "!=",
+          "Unpaid"
+         ]
+        ]
+       },
+       {
+        "key": "first_date",
+        "label": "First date",
+        "doctype": "Sales Invoice",
+        "aggregate": "min",
+        "field": "posting_date",
+        "date_field": "posting_date"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ],
+      "time": {
+       "range": {
+        "calendar": "previous",
+        "unit": "month"
+       }
+      },
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     }
+    }
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

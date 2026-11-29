@@ -1,0 +1,36 @@
+{
+ "id": "DK09",
+ "title": "Units sold each month, by the invoice's month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "units",
+      "label": "Units",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "sum",
+      "field": "qty",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice"
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
+}

@@ -1,0 +1,54 @@
+{
+ "id": "RP-A1",
+ "title": "Average invoice and count per territory before a date, sorted by the average",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "average",
+      "label": "Average",
+      "doctype": "Sales Invoice",
+      "aggregate": "avg",
+      "field": "grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     },
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "territory"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "posting_date",
+      "<=",
+      "2026-06-30"
+     ]
+    ],
+    "order_by": [
+     {
+      "by": "average",
+      "order": "desc"
+     }
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

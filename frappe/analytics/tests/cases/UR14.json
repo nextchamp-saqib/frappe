@@ -1,0 +1,7 @@
+{
+ "id": "UR14",
+ "title": "Overdue, or owing more than a lakh",
+ "user": "kaveri",
+ "says": "no: `filters` are joined by AND; no OR between two conditions",
+ "specs": []
+}

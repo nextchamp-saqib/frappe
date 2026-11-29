@@ -1,0 +1,7 @@
+{
+ "id": "RP-C1",
+ "title": "Monthly sum of a computed amount, filtered on the customer's territory",
+ "user": "kaveri",
+ "says": "no: no new column of arithmetic on each row ((grand_total - discount_amount) * conversion_rate)",
+ "specs": []
+}

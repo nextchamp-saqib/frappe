@@ -1,0 +1,96 @@
+{
+ "id": "RP-D3",
+ "title": "Four numbers for last week against the week before",
+ "user": "kaveri",
+ "says": "three of the four, yes; the average of days between two dates, no: no new column of a date difference",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     },
+     {
+      "key": "paid",
+      "label": "Paid",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "status",
+        "=",
+        "Paid"
+       ]
+      ]
+     },
+     {
+      "key": "paid_share",
+      "label": "Paid share",
+      "formula": "{paid_part} * 100 / {all_part}",
+      "format": "percent",
+      "parts": [
+       {
+        "key": "paid_part",
+        "label": "Paid part",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date",
+        "filters": [
+         [
+          "status",
+          "=",
+          "Paid"
+         ]
+        ]
+       },
+       {
+        "key": "all_part",
+        "label": "All part",
+        "doctype": "Sales Invoice",
+        "aggregate": "count",
+        "date_field": "posting_date"
+       }
+      ],
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "week"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "status",
+      "in",
+      [
+       "Paid",
+       "Overdue"
+      ]
+     ],
+     [
+      "customer_group",
+      "not in",
+      [
+       "Government"
+      ]
+     ]
+    ]
+   },
+   "chart_type": "Number",
+   "options": {
+    "compare_to_date": true
+   }
+  }
+ ]
+}

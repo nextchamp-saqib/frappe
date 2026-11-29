@@ -1,0 +1,61 @@
+{
+ "id": "RP-C5",
+ "title": "Monthly count split by an if-then label",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "recovered",
+      "label": "Recovered",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "outstanding_amount",
+        "=",
+        0
+       ]
+      ]
+     },
+     {
+      "key": "not_recovered",
+      "label": "Not recovered",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "outstanding_amount",
+        "!=",
+        0
+       ]
+      ]
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "posting_date",
+      ">=",
+      "2025-04-01"
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ],
+ "note": "Said as two counts where, one series each, not as a split by a new column."
+}

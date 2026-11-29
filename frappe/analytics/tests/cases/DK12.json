@@ -1,0 +1,36 @@
+{
+ "id": "DK12",
+ "title": "Average invoice per customer group",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "average_invoice",
+      "label": "Average invoice",
+      "doctype": "Sales Invoice",
+      "aggregate": "avg",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "customer_group"
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

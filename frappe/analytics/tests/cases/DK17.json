@@ -1,0 +1,42 @@
+{
+ "id": "DK17",
+ "title": "The same chart shows my own company",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     }
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "quarter"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ],
+ "users": [
+  "kaveri",
+  "harbor"
+ ],
+ "note": "No filter in the spec: each reader's User Permission on Company does it."
+}

@@ -1,0 +1,60 @@
+{
+ "id": "RP-E2",
+ "title": "Two monthly numbers from two DocTypes, against the month before",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "invoices",
+      "label": "Invoices",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     },
+     {
+      "key": "invoices_change",
+      "label": "Invoices change",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date",
+      "show_as": "percent_change"
+     },
+     {
+      "key": "orders",
+      "label": "Orders",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date"
+     },
+     {
+      "key": "orders_change",
+      "label": "Orders change",
+      "doctype": "Sales Order",
+      "aggregate": "count",
+      "date_field": "transaction_date",
+      "show_as": "percent_change"
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "to": "2026-10-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

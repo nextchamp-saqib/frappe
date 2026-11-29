@@ -1,0 +1,46 @@
+{
+ "id": "RP-F1",
+ "title": "Weekly count by status, last 6 months, not made by one user",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     "status"
+    ],
+    "time": {
+     "interval": "week",
+     "range": {
+      "last": 6,
+      "unit": "month"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "owner",
+      "!=",
+      "Administrator"
+     ]
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

@@ -1,0 +1,64 @@
+{
+ "id": "UR30",
+ "title": "How many big months each customer has had",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "big_months",
+      "label": "Big months",
+      "step": "by customer and month",
+      "aggregate": "count",
+      "filters": [
+       [
+        "billed",
+        ">",
+        1000000
+       ]
+      ]
+     }
+    ],
+    "group_by": [
+     "customer"
+    ],
+    "steps": {
+     "by customer and month": {
+      "metrics": [
+       {
+        "key": "billed",
+        "label": "Billed",
+        "doctype": "Sales Invoice",
+        "aggregate": "sum",
+        "field": "base_net_total",
+        "date_field": "posting_date"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ],
+      "time": {
+       "interval": "month",
+       "range": {
+        "from": "2026-01-01",
+        "to": "2026-12-31"
+       }
+      },
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     }
+    }
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

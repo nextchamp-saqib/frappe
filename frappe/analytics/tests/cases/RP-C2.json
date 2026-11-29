@@ -1,0 +1,7 @@
+{
+ "id": "RP-C2",
+ "title": "Monthly sum split by a label from the customer's territory, stacked",
+ "user": "kaveri",
+ "says": "no: no new column of arithmetic on each row, nor an if-then label over a linked field",
+ "specs": []
+}

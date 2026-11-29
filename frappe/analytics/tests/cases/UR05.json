@@ -1,0 +1,49 @@
+{
+ "id": "UR05",
+ "title": "Top 15 customers this year, biggest first",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "customer"
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ],
+    "order_by": [
+     {
+      "by": "billed",
+      "order": "desc"
+     }
+    ],
+    "limit": 15
+   },
+   "chart_type": "Row"
+  }
+ ]
+}

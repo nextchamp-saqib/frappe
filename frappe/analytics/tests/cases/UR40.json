@@ -1,0 +1,89 @@
+{
+ "id": "UR40",
+ "title": "A dashboard's date range and customer reach every card",
+ "user": "kaveri",
+ "says": "the date range, yes; one filter on fields of different names, no: a dashboard filter names one fieldname, and Payment Entry's customer is `party`, so that card skips it",
+ "specs": [
+  {
+   "name": "invoices",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number",
+   "options": {
+    "time_range": {
+     "from": "2026-10-01",
+     "to": "2026-10-31"
+    },
+    "filters": [
+     [
+      "customer",
+      "=",
+      "Jaipur Timber Works"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "payments",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "received",
+      "label": "Received",
+      "doctype": "Payment Entry",
+      "aggregate": "sum",
+      "field": "base_received_amount",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "payment_type",
+      "=",
+      "Receive"
+     ]
+    ]
+   },
+   "chart_type": "Number",
+   "options": {
+    "time_range": {
+     "from": "2026-10-01",
+     "to": "2026-10-31"
+    },
+    "filters": [
+     [
+      "customer",
+      "=",
+      "Jaipur Timber Works"
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,39 @@
+{
+ "id": "NC02",
+ "title": "Total sales this quarter",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Order",
+      "aggregate": "sum",
+      "field": "base_rounded_total",
+      "date_field": "transaction_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "quarter"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

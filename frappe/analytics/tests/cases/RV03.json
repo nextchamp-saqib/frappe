@@ -1,0 +1,52 @@
+{
+ "id": "RV03",
+ "title": "Units and amount by item group in October",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "units",
+      "label": "Units",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "sum",
+      "field": "qty",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice"
+     },
+     {
+      "key": "amount",
+      "label": "Amount",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "sum",
+      "field": "base_net_amount",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "item_group"
+    ],
+    "time": {
+     "range": {
+      "from": "2026-10-01",
+      "to": "2026-10-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Table"
+  }
+ ]
+}

@@ -1,0 +1,75 @@
+{
+ "id": "UR34",
+ "title": "New and returning customers each month",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "new",
+      "label": "New",
+      "step": "first invoice",
+      "aggregate": "count",
+      "date_field": "first_invoice"
+     },
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "count_distinct",
+      "field": "customer",
+      "date_field": "posting_date",
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     },
+     {
+      "key": "returning",
+      "label": "Returning",
+      "formula": "{billed} - {new}",
+      "precision": 2
+     }
+    ],
+    "time": {
+     "interval": "month"
+    },
+    "steps": {
+     "first invoice": {
+      "metrics": [
+       {
+        "key": "first_invoice",
+        "label": "First invoice",
+        "doctype": "Sales Invoice",
+        "aggregate": "min",
+        "field": "posting_date"
+       }
+      ],
+      "group_by": [
+       "customer"
+      ],
+      "filters": [
+       [
+        "docstatus",
+        "=",
+        1
+       ]
+      ]
+     }
+    }
+   },
+   "chart_type": "Bar",
+   "chart_options": {
+    "stacked": true
+   }
+  }
+ ],
+ "note": "New: customers counted by the month of their first invoice (a step); returning: the month's distinct customers less the new."
+}

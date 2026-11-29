@@ -1,0 +1,53 @@
+{
+ "id": "DK18",
+ "title": "The reader changes period, interval and a filter",
+ "user": "kaveri",
+ "says": "the period and a filter, yes (request options); the interval, no: a request cannot change `time.interval`",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "billed",
+      "label": "Billed",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "last": 1,
+      "unit": "year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Bar",
+   "options": {
+    "time_range": {
+     "last": 1,
+     "unit": "quarter"
+    },
+    "filters": [
+     [
+      "territory",
+      "=",
+      "North India"
+     ]
+    ]
+   }
+  }
+ ]
+}

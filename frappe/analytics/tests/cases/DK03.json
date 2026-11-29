@@ -1,0 +1,40 @@
+{
+ "id": "DK03",
+ "title": "Average order, week by week, last quarter",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "average_order",
+      "label": "Average order",
+      "doctype": "Sales Order",
+      "aggregate": "avg",
+      "field": "base_grand_total",
+      "date_field": "transaction_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "interval": "week",
+     "range": {
+      "last": 3,
+      "unit": "month"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  }
+ ]
+}

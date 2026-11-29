@@ -1,0 +1,52 @@
+{
+ "id": "UR08",
+ "title": "Top 6 items, the rest as Others",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "amount",
+      "label": "Amount",
+      "doctype": "Sales Invoice Item",
+      "aggregate": "sum",
+      "field": "base_net_amount",
+      "date_field": "parent.posting_date",
+      "parent_doctype": "Sales Invoice",
+      "format": "currency"
+     }
+    ],
+    "group_by": [
+     "item_code"
+    ],
+    "time": {
+     "range": {
+      "from": "2026-01-01",
+      "to": "2026-12-31"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ],
+    "order_by": [
+     {
+      "by": "amount",
+      "order": "desc"
+     }
+    ]
+   },
+   "chart_type": "Donut",
+   "chart_options": {
+    "limit": 6
+   }
+  }
+ ]
+}

@@ -1,0 +1,23 @@
+{
+ "id": "UR01",
+ "title": "How many customers",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "customers",
+      "label": "Customers",
+      "doctype": "Customer",
+      "aggregate": "count"
+     }
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

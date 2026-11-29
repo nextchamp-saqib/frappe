@@ -1,0 +1,44 @@
+{
+ "id": "NC03",
+ "title": "Average purchase order this quarter",
+ "user": "admin",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "average_order",
+      "label": "Average order",
+      "doctype": "Purchase Order",
+      "aggregate": "avg",
+      "field": "base_rounded_total",
+      "date_field": "transaction_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "calendar": "current",
+      "unit": "quarter"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "company",
+      "=",
+      "Kaveri Traders"
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ]
+}

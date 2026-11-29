@@ -1,0 +1,62 @@
+{
+ "id": "RP-B3",
+ "title": "Share by a three-way label from a flag, last 3 days",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "count",
+      "label": "Count",
+      "doctype": "Sales Invoice",
+      "aggregate": "count",
+      "date_field": "posting_date"
+     }
+    ],
+    "group_by": [
+     {
+      "field": "is_return",
+      "key": "kind",
+      "label": "Kind",
+      "ranges": [
+       {
+        "label": "invoice",
+        "from": 0,
+        "to": 0
+       },
+       {
+        "label": "credit note",
+        "from": 1,
+        "to": 1
+       }
+      ]
+     }
+    ],
+    "time": {
+     "range": {
+      "last": 3,
+      "unit": "day"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "territory",
+      "is",
+      "set"
+     ]
+    ]
+   },
+   "chart_type": "Donut"
+  }
+ ],
+ "note": "The flag's two values as a group in ranges; the third branch (no value) cannot occur on a Check."
+}

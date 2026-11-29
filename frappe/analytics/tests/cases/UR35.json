@@ -1,0 +1,7 @@
+{
+ "id": "UR35",
+ "title": "Scheduled job runs per hour, the last day",
+ "user": "admin",
+ "says": "no: `time.interval` has no hour",
+ "specs": []
+}
