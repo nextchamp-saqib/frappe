@@ -1,7 +1,8 @@
 <script setup>
 // The panel's Filters (grammar S1 to S3, I1 to I4, A1 to A3, P1 to P6). The period comes first:
 // the date the numbers read and its period ("Any time" until one is picked; choice 9 keeps it the
-// first filter). Then each condition, one item each. The section's + opens the step picker on the
+// first filter). Then each condition, one item each, joined to the one before by "and" or "or"
+// (choice 11, C), where the step can hold an "or". The section's + opens the step picker on the
 // fields, a pick goes on to its condition; a click on an item opens it on its condition now, with
 // Back to its field.
 //
@@ -12,6 +13,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import Item from "../builder_shell/item.vue";
+import JoinedRows from "../builder_shell/joined_rows.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import {
@@ -38,8 +40,8 @@ const props = defineProps({
 	// shown, not changed: a reader of a saved metric (I4)
 	readonly: { type: Boolean, default: false },
 	readonly_note: { type: String, default: "" },
-	// where the picker opens (grammar P2, choice 2): "beside" the panel, or "below" the +
-	placement: { type: String, default: "beside" },
+	// the filters may be joined by "or": a chart's are, a Metric's are not yet
+	joins: { type: Boolean, default: false },
 });
 const emit = defineEmits(["closed"]);
 const ex = inject("explore");
@@ -186,22 +188,31 @@ function picked({ value, path }) {
 	const filter = filter_of(name, kind, value, raw_value(field));
 	// an Apply with nothing picked leaves a filter the step could not show as it was
 	if (!filter && open.value.value?.other && kind !== "date") return;
+	if (!filter) return at >= 0 && remove(at);
 	const filters = [...step.value.filters];
-	if (!filter) {
-		if (at >= 0) filters.splice(at, 1);
-	} else if (at >= 0) filters[at] = filter;
+	if (at >= 0) filters[at] = filter;
 	else filters.push(filter);
 	step.value.filters = filters;
 }
 function set_period(range) {
-	const filters = step.value.filters.filter((_, k) => k !== date_index.value);
-	step.value.filters = filters;
+	if (date_index.value >= 0) remove(date_index.value);
 	step.value.range = range || null;
 	if (range) step.value.date_field = date_field.value;
 }
+// a filter's join goes with it; the one after it joins the one before as it did
 function remove(index) {
+	const joins = [...(step.value.joins || [])];
+	joins.splice(index, 1);
 	step.value.filters = step.value.filters.filter((_, k) => k !== index);
+	step.value.joins = joins;
 }
+function toggle_join(k) {
+	if (props.readonly || !props.joins) return;
+	const joins = [...(step.value.joins || [])];
+	joins[k] = joins[k] === "or" ? "and" : "or";
+	step.value.joins = Array.from(joins, (j) => j || "and");
+}
+// the joins stay where they are: a moved filter joins its new neighbours as the panel shows
 function move(index, delta) {
 	const filters = [...step.value.filters];
 	const to = index + delta;
@@ -239,29 +250,36 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
 			@open="edit_period"
 			@remove="set_period(null)"
 		/>
-		<Item
-			v-for="{ f, k } in items"
-			:key="k"
-			:icon="field_of(f[0]) ? field_icon(field_of(f[0])) : 'lucide-circle-alert'"
-			:label="label_of(f[0])"
-			:value="summary(f)"
-			:broken="broken(f)"
-			:readonly="readonly"
-			:active="open?.index === k"
-			:focus_key="`filter:${ex.at.value}:${f[0]}`"
-			:data-row="`filter:${f[0]}`"
-			@open="(el) => edit(el, k)"
-			@remove="remove(k)"
-			@move="(d) => move(k, d)"
-		/>
+		<JoinedRows
+			:rows="items"
+			:joins="items.map(({ k }) => (joins ? step.joins?.[k] : 'and'))"
+			:row_key="({ k }) => k"
+			:readonly="readonly || !joins"
+			@toggle="(i) => toggle_join(items[i].k)"
+		>
+			<template #row="{ row: { f, k } }">
+				<Item
+					:icon="field_of(f[0]) ? field_icon(field_of(f[0])) : 'lucide-circle-alert'"
+					:label="label_of(f[0])"
+					:value="summary(f)"
+					:broken="broken(f)"
+					:readonly="readonly"
+					:active="open?.index === k"
+					:focus_key="`filter:${ex.at.value}:${f[0]}`"
+					:data-row="`filter:${f[0]}`"
+					@open="(el) => edit(el, k)"
+					@remove="remove(k)"
+					@move="(d) => move(k, d)"
+				/>
+			</template>
+		</JoinedRows>
 	</Section>
 	<PickerPopover
 		v-if="open && root"
 		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
-		:placement="placement"
-		:width="placement === 'below' ? 'anchor' : 288"
+		width="anchor"
 		:root="root"
 		:current="open.current"
 		:value="open.value"

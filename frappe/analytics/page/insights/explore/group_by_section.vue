@@ -15,9 +15,6 @@ import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { INTERVALS, is_numeric, range_words, ranges_column } from "./state.js";
 
-const props = defineProps({
-	placement: { type: String, default: "beside" },
-});
 const emit = defineEmits(["closed"]);
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
@@ -188,8 +185,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
-		:placement="placement"
-		:width="placement === 'below' ? 'anchor' : 288"
+		width="anchor"
 		:root="root"
 		:current="open.current"
 		:open_depth="open.depth"

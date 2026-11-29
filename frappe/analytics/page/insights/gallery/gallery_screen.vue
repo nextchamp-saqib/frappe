@@ -7,6 +7,7 @@
 import { computed, onMounted, ref } from "vue";
 
 import Item from "../builder_shell/item.vue";
+import JoinedRows from "../builder_shell/joined_rows.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import ResultList from "../builder_shell/result_list.vue";
@@ -86,6 +87,11 @@ const source_si = {
 	value: "1,688 rows",
 	current: ["Sales Invoice"],
 };
+
+// rows joined by "and" or "or" (choice 11, C): a click turns a join
+const joined = [filter_customer, filter_status, filter_total];
+const joins = ref(["and", "and", "or"]);
+const toggle = (k) => (joins.value[k] = joins.value[k] === "or" ? "and" : "or");
 
 const tab = ref("Data");
 const tab_disabled = ref("Data");
@@ -316,27 +322,6 @@ function move(k, d) {
 							/>
 						</div>
 					</figure>
-					<figure class="col-span-2">
-						<figcaption class="mb-2 text-sm text-ink-gray-5">
-							placement "beside": left of the panel, over the result (choice 2, C)
-						</figcaption>
-						<div
-							data-gallery="picker-beside"
-							class="flex h-[26rem] overflow-hidden rounded-4 border border-outline-gray-2"
-						>
-							<div class="flex-1 p-3 text-sm text-ink-gray-4">Result</div>
-							<PanelTabs v-model="tab" :tabs="['Data']">
-								<template #Data>
-									<PickerCell
-										:item="filter_status"
-										:root="() => field_level('filter')"
-										:open_depth="1"
-										placement="beside"
-									/>
-								</template>
-							</PanelTabs>
-						</div>
-					</figure>
 					<figure>
 						<figcaption class="mb-2 text-sm text-ink-gray-5">
 							inline: Explore's first landing
@@ -515,6 +500,20 @@ function move(k, d) {
 							<Item v-bind="filter_customer" />
 							<Item v-bind="filter_date" />
 							<Item v-bind="filter_total" />
+						</Section>
+					</div>
+					<div data-gallery="section-joined" class="w-[272px]">
+						<Section title="Filters" :count="3" :divider="false" @add="() => {}">
+							<JoinedRows :rows="joined" :joins="joins" @toggle="toggle">
+								<template #row="{ row }"><Item v-bind="row" /></template>
+							</JoinedRows>
+						</Section>
+					</div>
+					<div data-gallery="section-joined-readonly" class="w-[272px]">
+						<Section title="Filters" :count="3" readonly :divider="false">
+							<JoinedRows :rows="joined" :joins="['and', 'or', 'or']" readonly>
+								<template #row="{ row }"><Item v-bind="row" readonly /></template>
+							</JoinedRows>
 						</Section>
 					</div>
 					<div data-gallery="section-disabled" class="w-[272px]">

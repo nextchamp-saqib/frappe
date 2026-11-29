@@ -13,9 +13,6 @@ import Section from "../builder_shell/section.vue";
 import { source_level } from "../builder_shell/levels.js";
 import { source_icon } from "../builder_shell/use_field_picker.js";
 
-const props = defineProps({
-	placement: { type: String, default: "beside" },
-});
 const ex = inject("explore");
 const open = ref(null);
 
@@ -74,8 +71,7 @@ function picked({ item }) {
 		:key="root.loading ? 'loading' : 'ready'"
 		:anchor="open.anchor"
 		:opener="open.opener"
-		:placement="placement"
-		:width="placement === 'below' ? 'anchor' : 320"
+		width="anchor"
 		:root="root"
 		:current="current"
 		@pick="picked"

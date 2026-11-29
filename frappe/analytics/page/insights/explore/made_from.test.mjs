@@ -13,7 +13,37 @@ test("a chart Explore cannot change says why, in a person's words", () => {
   assert.equal(
     why_fixed({
       metrics: [COUNT],
-      filters: [{ any: [["status", "=", "Paid"]] }],
+      filters: [
+        {
+          any: [
+            ["status", "=", "Paid"],
+            {
+              all: [
+                ["a", "=", 1],
+                ["b", "=", 2],
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+    "a filter matches any of several conditions"
+  );
+  assert.equal(
+    why_fixed({
+      metrics: [
+        {
+          ...COUNT,
+          filters: [
+            {
+              any: [
+                ["status", "=", "Paid"],
+                ["x", "=", 1],
+              ],
+            },
+          ],
+        },
+      ],
     }),
     "a filter matches any of several conditions"
   );

@@ -1,5 +1,6 @@
 // What a saved chart reads, for About's "Made from": its DocTypes and the Metrics it counts by;
 // and, for a chart Explore cannot show as steps, why.
+import { filters_from_spec } from "./state.js";
 
 const DOCTYPE = { kind: "Source", icon: "lucide-table" };
 const METRIC = { kind: "Metric", icon: "lucide-hash" };
@@ -53,7 +54,11 @@ export function why_fixed(spec, __ = ID) {
 	const plain = (filters) => (filters || []).every(Array.isArray);
 	const parts = (sp) => (sp.metrics || []).flatMap((m) => [m, ...(m.parts || [])]);
 	if (specs.some((sp) => sp.calculated?.length)) return __("it has a new column");
-	if (specs.some((sp) => !plain(sp.filters) || parts(sp).some((p) => !plain(p.filters))))
+	if (
+		specs.some(
+			(sp) => !filters_from_spec(sp.filters) || parts(sp).some((p) => !plain(p.filters))
+		)
+	)
 		return __("a filter matches any of several conditions");
 	if (specs.some((sp) => (sp.order_by || []).some((o) => o.values)))
 		return __("a group's values are in an order you arranged");

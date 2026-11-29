@@ -1158,3 +1158,65 @@ test("a later step's period reads by the grain the step before grouped by", () =
     null
   );
 });
+
+import { filters_from_spec, spec_filters } from "./state.js";
+
+test('rows joined by "or" are one any; "and" holds the runs together (choice 11, C)', () => {
+  const a = ["status", "=", "Overdue"];
+  const b = ["outstanding_amount", ">", 100000];
+  const c = ["company", "=", "Kaveri Traders"];
+  assert.deepEqual(spec_filters([c, a, b], [undefined, "and", "or"]), [
+    c,
+    { any: [a, b] },
+  ]);
+  assert.deepEqual(spec_filters([a, b, c], [undefined, "or", "or"]), [
+    { any: [a, b, c] },
+  ]);
+  assert.deepEqual(spec_filters([a, b], []), [a, b]);
+  // a join on the first row means nothing: there is no row before it
+  assert.deepEqual(spec_filters([a, b], ["or"]), [a, b]);
+  assert.deepEqual(filters_from_spec([c, { any: [a, b] }]), {
+    filters: [c, a, b],
+    joins: ["and", "and", "or"],
+  });
+  // two groups side by side stay two groups
+  const twice = [{ any: [a, b] }, { any: [c, a] }];
+  const shown = filters_from_spec(twice);
+  assert.deepEqual(spec_filters(shown.filters, shown.joins), twice);
+  // an all inside an any is not drawn as rows
+  assert.equal(filters_from_spec([{ any: [a, { all: [b, c] }] }]), null);
+});
+
+test("a spec with an any of these opens with its rows joined and writes it back", () => {
+  const spec = {
+    version: 1,
+    metrics: [
+      {
+        key: "count",
+        label: "Count",
+        doctype: "Sales Invoice",
+        aggregate: "count",
+      },
+    ],
+    filters: [
+      ["docstatus", "=", 1],
+      {
+        any: [
+          ["status", "=", "Overdue"],
+          ["outstanding_amount", ">", 100000],
+        ],
+      },
+    ],
+  };
+  const steps = steps_from_spec(spec);
+  assert.equal(steps[0].filters.length, 3);
+  assert.equal(steps[0].joins[2], "or");
+  assert.deepEqual(to_spec(steps, 0).filters, spec.filters);
+  // an any inside a value's own filters is not drawn yet
+  const own = {
+    ...spec,
+    filters: [],
+    metrics: [{ ...spec.metrics[0], filters: [spec.filters[1]] }],
+  };
+  assert.equal(steps_from_spec(own), null);
+});

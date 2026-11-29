@@ -17,9 +17,6 @@ import { values_level } from "../builder_shell/levels.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { numbers_of, show_as_short } from "./state.js";
 
-const props = defineProps({
-	placement: { type: String, default: "beside" },
-});
 const ex = inject("explore");
 const host = useHost();
 const step = computed(() => ex.step.value);
@@ -81,6 +78,9 @@ function blocked(n) {
 	const filters = [...step.value.filters, ...(n.where || [])];
 	if (filters.some((f) => !own(f[0])))
 		return __("A filter on another record is saved with the chart");
+	// a Metric's filters all hold; its page has no "or" yet
+	if (step.value.joins?.some((j, k) => k && k < step.value.filters.length && j === "or"))
+		return __("A filter joined by or is saved with the chart");
 	return "";
 }
 function actions(n) {
@@ -263,8 +263,7 @@ function metric_doc(n) {
 		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
-		:placement="placement"
-		:width="placement === 'below' ? 'anchor' : 288"
+		width="anchor"
 		:root="root"
 		:current="open.current"
 		:open_depth="open.depth"

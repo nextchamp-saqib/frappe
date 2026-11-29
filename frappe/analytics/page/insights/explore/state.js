@@ -80,6 +80,8 @@ export function new_step(source) {
 	return {
 		source, // {type: "DocType", name, parent_doctype?} | {type: "Result"}
 		filters: [], // [fieldname, operator, value]
+		// how each filter joins the one before it, by its place: "or", else "and" (choice 11, C)
+		joins: [],
 		columns: null, // rows mode: fieldnames; null is the source's default columns
 		// new columns: a value of related records {fieldname, label, fieldtype, related, ui}, or a
 		// number of a result in ranges {fieldname, label, fieldtype, ui: {ranges, of}}
@@ -450,7 +452,7 @@ function step_spec(steps, i, ctx) {
 	if (Object.keys(time).length) spec.time = time;
 	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g));
 	if (groups.length) spec.group_by = groups;
-	if (step.filters.length) spec.filters = step.filters.map((f) => [...f]);
+	if (step.filters.length) spec.filters = spec_filters(step.filters, step.joins);
 	const related = related_of(step);
 	if (related.length) spec.related = related;
 	const by = (name) => keys[labels.indexOf(name)] || name;
@@ -461,6 +463,36 @@ function step_spec(steps, i, ctx) {
 		if (!spec.order_by && keys.length) spec.order_by = [{ by: keys[0], order: "desc" }];
 	}
 	return spec;
+}
+
+/** The filters as the spec holds them: rows joined by "or" make one `any`, and the rest hold
+ * together ("and"), so "A or B and C" reads (A or B) and C, as the panel draws it. */
+export function spec_filters(filters, joins = []) {
+	const out = [];
+	filters.forEach((f, k) => {
+		const leaf = [...f];
+		if (!k || joins?.[k] !== "or") return out.push(leaf);
+		const last = out[out.length - 1];
+		if (Array.isArray(last)) out[out.length - 1] = { any: [last, leaf] };
+		else last.any.push(leaf);
+	});
+	return out;
+}
+
+/** The spec's filters as the panel's rows and the joins between them; null for one the panel
+ * cannot draw (an `all` inside an `any`). */
+export function filters_from_spec(list = []) {
+	const filters = [];
+	const joins = [];
+	for (const item of list || []) {
+		const leaves = Array.isArray(item) ? [item] : item?.any;
+		if (!Array.isArray(leaves) || !leaves.every(Array.isArray)) return null;
+		leaves.forEach((leaf, k) => {
+			joins.push(k ? "or" : "and");
+			filters.push([...leaf]);
+		});
+	}
+	return { filters, joins };
 }
 
 /** Call 6: a later step that only filters reads each row of the result before it again, grouped by
@@ -497,7 +529,7 @@ function filter_step_spec(steps, i, ctx) {
 	});
 	const spec = { metrics };
 	if (group_by.length) spec.group_by = group_by;
-	if (steps[i].filters.length) spec.filters = steps[i].filters.map((f) => [...f]);
+	if (steps[i].filters.length) spec.filters = spec_filters(steps[i].filters, steps[i].joins);
 	if (before.order_by)
 		spec.order_by = before.order_by.map((o) => ({ ...o, by: step_column(o.by) }));
 	return spec;
@@ -560,7 +592,7 @@ export function rows_args(steps, i, default_columns, ctx = {}) {
 		source: source_of(steps, i, ctx),
 		columns: step.columns || default_columns || [],
 	};
-	if (step.filters.length) rows.filters = step.filters.map((f) => [...f]);
+	if (step.filters.length) rows.filters = spec_filters(step.filters, step.joins);
 	const date_field =
 		step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
 	const period = range_as_filter(step.range, date_field, ctx.today);
@@ -706,12 +738,15 @@ export function reconcile(before, after, ctx = {}) {
 function follow_columns(step, follow, label, __) {
 	const gone = [];
 	const filters = [];
-	for (const f of step.filters) {
+	const joins = [];
+	step.filters.forEach((f, k) => {
 		const name = follow(f[0]);
-		if (name) filters.push([name, f[1], f[2]]);
-		else gone.push(__("the filter on {0}", [label(f[0])]));
-	}
+		if (!name) return gone.push(__("the filter on {0}", [label(f[0])]));
+		joins.push(filters.length && step.joins?.[k] === "or" ? "or" : "and");
+		filters.push([name, f[1], f[2]]);
+	});
 	step.filters = filters;
+	step.joins = joins;
 
 	const group = [];
 	for (const g of step.group) {
@@ -882,9 +917,11 @@ export function steps_from_spec(spec, metric_info = () => null, { chart_type = n
 
 function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
-	// a new column, an "any of these" filter, or an order of a group's values the person arranged,
-	// opens only in the screens made for them
+	// a new column, an "any of these" filter on a value, or an order of a group's values the
+	// person arranged, opens only in the screens made for them
 	if (spec.calculated?.length || !plain_filters(spec)) return null;
+	const shown = filters_from_spec(spec.filters);
+	if (!shown) return null;
 	if ((spec.order_by || []).some((o) => o.values)) return null;
 	const sources = new Set();
 	const numbers = [];
@@ -915,7 +952,8 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 		const next = new_step({ type: "Result" });
 		steps.push(next);
 		if (reads_rows_again(spec, all_steps[name])) {
-			next.filters = (spec.filters || []).map((f) => [...f]);
+			next.filters = shown.filters;
+			next.joins = shown.joins;
 			next.shows = ["filters"];
 			return steps;
 		}
@@ -960,7 +998,8 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			step.group.unshift({ field: date_field, interval });
 		} else return null;
 	}
-	step.filters = (spec.filters || []).map((f) => [...f]);
+	step.filters = shown.filters;
+	step.joins = shown.joins;
 	if (spec.time?.range) step.range = { ...spec.time.range };
 	for (const r of spec.related || []) step.calculated.push(related_from_spec(r));
 	// fields of linked records the spec names, so their labels and types are known
@@ -971,14 +1010,11 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	return steps;
 }
 
-/** Whether every filter of a spec, and of each of its numbers, is one condition. */
+/** Whether every filter of each of a spec's numbers is one condition. */
 function plain_filters(spec) {
 	const plain = (filters) => (filters || []).every(Array.isArray);
-	return (
-		plain(spec.filters) &&
-		spec.metrics.every(
-			(m) => plain(m.filters) && (m.parts || []).every((p) => plain(p.filters))
-		)
+	return spec.metrics.every(
+		(m) => plain(m.filters) && (m.parts || []).every((p) => plain(p.filters))
 	);
 }
 

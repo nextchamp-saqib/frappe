@@ -57,8 +57,6 @@ function unless_blocked(save) {
 }
 
 const tab = ref("Data");
-// choice 2, still open: a section's picker opens beside the panel ("beside") or under its item ("below")
-const placement = "beside";
 const panel_open = ref(true);
 const save_open = ref(false);
 const fixed_el = ref(null);
@@ -536,7 +534,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:key="i"
 						:index="i"
 						:opening="opening?.index === i ? opening.kind : null"
-						:placement="placement"
 						@opened="opening = null"
 					/>
 					<!-- S5: the steps after the values, each said, disabled with why (N3) -->

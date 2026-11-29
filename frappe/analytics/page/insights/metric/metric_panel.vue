@@ -318,7 +318,7 @@ const format_text = computed(() =>
 					@open="(el) => open_from('source', el, source_root(), [doc.document_type])"
 				/>
 			</Section>
-			<FiltersSection v-if="doc.document_type" :readonly="!edit" :placement="'beside'" />
+			<FiltersSection v-if="doc.document_type" :readonly="!edit" />
 			<Section
 				:title="__('Value')"
 				:can_add="false"
@@ -432,7 +432,6 @@ const format_text = computed(() =>
 			:root="open.root"
 			:current="open.current"
 			:open_depth="open.depth"
-			placement="beside"
 			width="anchor"
 			@pick="pick"
 			@close="open = null"

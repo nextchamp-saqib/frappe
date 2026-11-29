@@ -27,6 +27,7 @@ import {
 	is_numeric,
 	key_of,
 	plural,
+	filters_from_spec,
 	list_filters,
 	mode,
 	new_step,
@@ -38,6 +39,7 @@ import {
 	rows_args,
 	rows_time,
 	short_label,
+	spec_filters,
 	show_as_short,
 	source_of,
 	steps_for,
@@ -770,7 +772,9 @@ export function use_explore(props, { embedded = false } = {}) {
 				const filters = parse(q.filters);
 				if (Array.isArray(filters)) {
 					const given = list_filters(source.name, filters);
-					next[0].filters = given.filters;
+					const shown = filters_from_spec(given.filters) || { filters: [], joins: [] };
+					next[0].filters = shown.filters;
+					next[0].joins = shown.joins;
 					if (given.dropped)
 						note.value = {
 							text:
@@ -863,7 +867,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			return `${base}?spec=${encodeURIComponent(JSON.stringify(spec.value))}`;
 		const path = s.source.type === "DocType" ? `/${encodeURIComponent(s.source.name)}` : "";
 		const q = new URLSearchParams();
-		if (step.value.filters.length) q.set("filters", JSON.stringify(step.value.filters));
+		if (step.value.filters.length)
+			q.set("filters", JSON.stringify(spec_filters(step.value.filters, step.value.joins)));
 		const qs = q.toString();
 		return `${base}${path}${qs ? `?${qs}` : ""}`;
 	}

@@ -2,7 +2,7 @@
 // A gallery cell that opens the step picker the way the panel does: from a section's + or from
 // an item, at the panel's width. What is picked is written back into the item, so a second
 // open is "on a value".
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
 import Item from "../builder_shell/item.vue";
@@ -19,7 +19,6 @@ const props = defineProps({
 	root: { type: Function, required: true },
 	// open from the item at this depth along its current choice (a filter: 1, its condition)
 	open_depth: { type: Number, default: 0 },
-	placement: { type: String, default: "below" },
 	add_disabled: { type: String, default: "" },
 	add_label: { type: String, default: "" },
 	hints: { type: Boolean, default: true },
@@ -78,7 +77,6 @@ function pick({ item, value, path }) {
 		key: path.map((p) => p.key).join("."),
 	};
 }
-const anchor_width = computed(() => (props.placement === "below" ? "anchor" : 272));
 </script>
 
 <template>
@@ -113,8 +111,7 @@ const anchor_width = computed(() => (props.placement === "below" ? "anchor" : 27
 			v-if="open"
 			:anchor="open.anchor"
 			:opener="open.opener"
-			:placement="placement"
-			:width="anchor_width"
+			width="anchor"
 			:root="level"
 			:current="open.current"
 			:value="open.value"

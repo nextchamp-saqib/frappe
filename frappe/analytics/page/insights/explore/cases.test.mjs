@@ -23,14 +23,14 @@ const FORMULA =
   "refused: a formula over the spec's other numbers, or of more than two parts";
 // the screens that open these come with the primitives (spec-next rows 8 and 13)
 const NEW_COLUMN = "refused: a new column (calculated)";
-const ANY_OF = "refused: an any of these filter";
+const ANY_OF = "refused: an any of these filter the panel cannot draw";
 // its screen comes with the mockup of 79's choice 5 (spec-next row 3)
 const OWN_ORDER =
   "refused: an order of a group's values of the person's choosing";
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
   "RP-B1/main": [SEVERAL_SOURCES, FORMULA],
-  "RP-B4/main": [NEW_COLUMN, ANY_OF],
+  "RP-B4/main": [NEW_COLUMN],
   "RP-C2/main": [NEW_COLUMN],
   "RP-D3/main": [NEW_COLUMN],
   "RP-D5/main": [NEW_COLUMN],
@@ -182,13 +182,16 @@ function causes_of(before) {
   if (sources.size > 1) causes.add(SEVERAL_SOURCES);
   if (odd_formula) causes.add(FORMULA);
   if (before.calculated?.length) causes.add(NEW_COLUMN);
+  // the panel draws an any of plain filters as rows joined by "or"; not one inside a value
   const plain = (fs) => (fs || []).every(Array.isArray);
-  const filters = [
-    before,
+  const rows = (fs) =>
+    (fs || []).every((f) => Array.isArray(f) || f.any?.every(Array.isArray));
+  const values = [
     ...before.metrics,
     ...before.metrics.flatMap((m) => m.parts || []),
   ];
-  if (!filters.every((s) => plain(s.filters))) causes.add(ANY_OF);
+  if (!rows(before.filters) || !values.every((s) => plain(s.filters)))
+    causes.add(ANY_OF);
   if ((before.order_by || []).some((o) => o.values)) causes.add(OWN_ORDER);
   return causes;
 }

@@ -1493,7 +1493,7 @@ def _(d, user):
 @oracle("UR14")
 def _(d, user):
 	rows = [r for r in d.mine(d.si, user) if r["status"] == "Overdue" or r["outstanding_amount"] > 100000]
-	return main({(): [len(rows)]})
+	return {"main": Expect({(): [len(rows)]}), "any": Expect({(): [len(rows)]})}
 
 
 @oracle("RP-C1")
@@ -3016,7 +3016,7 @@ class TestCases(IntegrationTestCase):
 	def test_every_case_is_here(self):
 		cases = list(self.cases.values())
 		self.assertEqual(len(cases), 102)
-		self.assertEqual(sum(len(c["specs"]) for c in cases), 115)
+		self.assertEqual(sum(len(c["specs"]) for c in cases), 116)
 		self.assertEqual(sum(1 for c in cases if c.get("rows")), 3)
 		# every spec and rows query has an oracle, and so a test
 		for c in cases:

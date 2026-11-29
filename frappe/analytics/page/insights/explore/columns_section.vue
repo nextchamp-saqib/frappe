@@ -11,9 +11,6 @@ import Section from "../builder_shell/section.vue";
 import { fields_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 
-const props = defineProps({
-	placement: { type: String, default: "beside" },
-});
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
 // what the table shows: the step's own choice, else the source's default columns
@@ -90,8 +87,7 @@ function move(k, delta) {
 		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
-		:placement="placement"
-		:width="placement === 'below' ? 'anchor' : 288"
+		width="anchor"
 		:root="root"
 		:current="open.current"
 		@pick="picked"

@@ -19,7 +19,6 @@ const props = defineProps({
 	index: { type: Number, required: true },
 	// "filters" | "group": open that section's + once drawn (the step was just made for it)
 	opening: { type: String, default: null },
-	placement: { type: String, default: "beside" },
 });
 const emit = defineEmits(["opened"]);
 
@@ -121,13 +120,13 @@ watch(
 				@click="ex.remove_step(index)"
 			/>
 		</div>
-		<SourceSection v-if="index === 0" :placement="placement" />
+		<SourceSection v-if="index === 0" />
 		<template v-if="step">
-			<FiltersSection v-if="has_filters" :placement="placement" @closed="closed" />
+			<FiltersSection v-if="has_filters" joins @closed="closed" />
 			<template v-if="has_group">
-				<GroupBySection :placement="placement" @closed="closed" />
-				<ValuesSection :placement="placement" />
-				<ColumnsSection v-if="is_rows" :placement="placement" />
+				<GroupBySection @closed="closed" />
+				<ValuesSection />
+				<ColumnsSection v-if="is_rows" />
 			</template>
 		</template>
 	</div>
