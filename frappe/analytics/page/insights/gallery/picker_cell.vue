@@ -63,7 +63,7 @@ function pick({ item, value, path }) {
 					fmt: (v) => new Intl.NumberFormat("en-IN").format(v),
 			  });
 	// a step that names what is picked under it ("Sum of…" → "Sum of Grand Total") gives the
-	// item its name, and the field's hint ("invoice currency") is its value (I2)
+	// item its name, and the field's hint ("Invoice Currency") is its value (I2)
 	const namer = path.find((p) => p.name);
 	const named = namer && path[path.length - 1] !== namer;
 	held.value = {

@@ -86,8 +86,11 @@ function label(n, k) {
 function value(n) {
 	if (n.show_as) return show_as_short(n.show_as, __);
 	// a renamed value still says what it measures: "Net Sales" reads "Sum of Net Total"
-	if (own_name(n)) return n.kind === "saved" ? n.name : product_name(n);
 	const other = other_doctype(n);
+	if (own_name(n)) {
+		const was = n.kind === "saved" ? n.name : product_name(n);
+		return other ? __("{0} · {1}", [was, other]) : was;
+	}
 	if (other) return other;
 	if (n.kind === "saved") return __("saved metric");
 	if (n.kind === "formula") return __("formula");

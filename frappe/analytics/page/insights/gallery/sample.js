@@ -11,7 +11,7 @@ function as_option(f) {
 		f.currency === "company"
 			? "Company Currency"
 			: f.currency === "document"
-			? "invoice currency"
+			? "Invoice Currency"
 			: "";
 	return { key: f.fieldname, label, icon: f.icon, hint, field: { ...f, label } };
 }
@@ -187,7 +187,7 @@ export const long_level = () => ({
 					key: "long3",
 					label: "Grand Total (Company Currency) — the total of every item row, taxes and charges included",
 					icon: "lucide-hash",
-					hint: "invoice currency",
+					hint: "Invoice Currency",
 				},
 				{ key: "net", label: "Net Total", icon: "lucide-hash" },
 			],

@@ -12,7 +12,7 @@ from frappe.analytics.spec import parse
 from frappe.permissions import add_user_permission
 from frappe.share import add as share
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, get_first_day, getdate
+from frappe.utils import add_days, get_first_day, get_last_day, getdate
 
 DOCTYPE = "ART Amount"
 COMPANY = "ART Company"
@@ -180,13 +180,23 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertEqual(one["columns"][0]["currency"], self.companies[0][0])
 
 	def test_a_partial_last_month_is_compared_with_the_same_days_before(self):
-		# on a month's last day this month is whole, and nothing is partial: the 15th is mid-month
 		with self.freeze_time(add_days(self.this_month, 14)):
-			self.partial_last_month_is_compared_with_the_same_days_before()
+			last = self.run_this_month()["partial"]["last"]
+		self.assertEqual(last["period"], str(self.this_month))
+		self.assertEqual(last["to"], str(add_days(self.this_month, 14)))
+		previous = last["previous"]
+		self.assertEqual(previous["from"], str(self.last_month))
+		# the 7 on the first of last month counts, the 100 on its last day is past the 15 days compared
+		self.assertEqual(previous["to"], str(add_days(self.last_month, 14)))
+		self.assertEqual(previous["values"]["amount"], 7)
 
-	def partial_last_month_is_compared_with_the_same_days_before(self):
+	def test_on_a_months_last_day_the_month_is_whole(self):
+		with self.freeze_time(get_last_day(self.this_month)):
+			self.assertNotIn("partial", self.run_this_month())
+
+	def run_this_month(self):
 		this_year = {"calendar": "current", "unit": "year"}
-		result = run(
+		return run(
 			{
 				"version": 1,
 				"metrics": [self.metric()],
@@ -198,16 +208,6 @@ class TestReaderFixes(IntegrationTestCase):
 			},
 			RunOptions(compare_to_date=True),
 		)
-		last = result["partial"]["last"]
-		self.assertEqual(last["period"], str(self.this_month))
-		self.assertEqual(last["to"], str(getdate()))
-		previous = last["previous"]
-		self.assertEqual(previous["from"], str(self.last_month))
-		# the 7 on the first of last month counts; the 100 on its last day only when the days compared
-		# reach it: today is the last day of a month at least as long as the one before
-		last_day = str(add_days(self.this_month, -1))
-		self.assertLessEqual(previous["to"], last_day)
-		self.assertEqual(previous["values"]["amount"], 107 if previous["to"] == last_day else 7)
 
 	def test_a_number_on_a_dashboards_period_reads_that_period(self):
 		from frappe.analytics.spec import CalendarRange, DateRange
