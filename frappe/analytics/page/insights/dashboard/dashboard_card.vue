@@ -9,12 +9,14 @@
 // it, both always in view (N1), and its right edge resizes it once it is selected.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Button, Textarea, call } from "frappe-ui";
+import { ChartContainer } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
+import ResultView from "../explore/result_view.vue";
 import CardActions from "./card_actions.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
 import { describe_filters } from "./card_filters.js";
@@ -146,8 +148,8 @@ function run_filters() {
 		});
 }
 
-async function run_saved() {
-	const answer = await call("frappe.analytics.api.get_chart_data", {
+function saved_args() {
+	return {
 		chart: props.item.chart,
 		filters: run_filters(),
 		// no pick: each chart reads its own period
@@ -156,7 +158,11 @@ async function run_saved() {
 		// the saved dashboard's own rule for which filter reaches which chart; in Edit the draft's
 		// rule is already in `values`
 		dashboard: props.editing ? undefined : props.dashboard,
-	});
+	};
+}
+
+async function run_saved() {
+	const answer = await call("frappe.analytics.api.get_chart_data", saved_args());
 	if (answer.locked) return answer;
 	const skipped = answer.result?.skipped_filters || [];
 	const spec = spec_as_run(answer.chart.spec, answer.run, skipped);
@@ -197,6 +203,29 @@ function as_covered(spec, covers) {
 	if (covers.interval) time.interval = covers.interval;
 	else delete time.interval;
 	return { ...spec, time };
+}
+
+// a List chart pages: the next rows, asked as the first were
+const more_loading = ref(false);
+async function more_rows() {
+	const id = request;
+	more_loading.value = true;
+	try {
+		const answer = await call("frappe.analytics.api.get_chart_data", {
+			...saved_args(),
+			start: data.value.result.rows.length,
+		});
+		if (id !== request || !answer.result) return;
+		const shown = data.value.result.rows;
+		data.value = {
+			...data.value,
+			result: { ...answer.result, rows: [...shown, ...answer.result.rows] },
+		};
+	} catch (e) {
+		if (id === request) host.notify?.(error_text(e), "red");
+	} finally {
+		more_loading.value = false;
+	}
 }
 
 watch(request_key, load, { immediate: true });
@@ -265,6 +294,7 @@ const subtitle = computed(() =>
 const humanize = (fieldname) => field_words(fieldname, __);
 
 const is_number = computed(() => chart_type.value === "Number");
+const is_list = computed(() => chart_type.value === "List");
 const figures = computed(() =>
 	result.value
 		? number_figures(result.value.columns, result.value.rows, {
@@ -294,6 +324,7 @@ const state = computed(() => {
 	if (ex.value && !live_spec.value) return rows_mode.value ? "rows" : "pick";
 	if (!result.value) return "loading";
 	if (is_number.value) return "number";
+	if (is_list.value) return result.value.rows.length ? "list" : "empty";
 	return has_values(result.value) ? "chart" : "empty";
 });
 // no rows: what left nothing, with the one control to change named (T3)
@@ -312,7 +343,11 @@ const on_number_card = computed(
 );
 const height_class = computed(() =>
 	// numbers in a row stand level: one height, whether or not a card has its change line
-	chart_type.value === "Table" ? "h-[380px]" : is_number.value ? "min-h-[136px]" : "h-[280px]"
+	["Table", "List"].includes(chart_type.value)
+		? "h-[380px]"
+		: is_number.value
+		? "min-h-[136px]"
+		: "h-[280px]"
 );
 
 // -- the ⋯
@@ -357,12 +392,17 @@ const menu = computed(() => [
 		icon: "lucide-compass",
 		onClick: () => emit("explore", data.value?.spec || null),
 	},
-	{
-		label: __("View rows"),
-		icon: "lucide-list",
-		onClick: () => on_point_click(null),
-		disabled: !data.value?.spec,
-	},
+	// a list is its rows already
+	...(is_list.value
+		? []
+		: [
+				{
+					label: __("View rows"),
+					icon: "lucide-list",
+					onClick: () => on_point_click(null),
+					disabled: !data.value?.spec,
+				},
+		  ]),
 	{ label: __("Download"), icon: "lucide-download", onClick: download, disabled: !result.value },
 ]);
 
@@ -454,6 +494,34 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					</template>
 				</AnalyticsChart>
 
+				<ChartContainer
+					v-else-if="state === 'list'"
+					:title="title"
+					:subtitle="subtitle"
+					data-card-list
+				>
+					<template #actions>
+						<CardActions
+							:title="title"
+							:editing="editing"
+							:loading="loading"
+							:menu="menu"
+							@grip="emit('grip')"
+							@remove="emit('remove')"
+						/>
+					</template>
+					<ResultView
+						class="h-full"
+						:columns="result.columns"
+						:rows="result.rows"
+						:total="result.total"
+						:total_capped="Boolean(result.total_capped)"
+						:doctype="editing ? null : result.doctype"
+						:more_loading="more_loading"
+						@more="more_rows"
+					/>
+				</ChartContainer>
+
 				<ResultState
 					v-else
 					shape="card"
@@ -461,7 +529,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:kind="
 						state === 'pick' || state === 'rows'
 							? 'empty'
-							: state === 'chart' || state === 'number'
+							: state === 'chart' || state === 'number' || state === 'list'
 							? 'loading'
 							: state
 					"

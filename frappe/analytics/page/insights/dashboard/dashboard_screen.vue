@@ -68,8 +68,10 @@ const chart_cards = computed(() =>
 		.map((i) => ({ chart: i.chart, title: card_title(i) }))
 );
 const selected_item = computed(() => items.value.find((i) => i._key === selected.value) || null);
+// a list's editor waits on choice 12: its card moves, resizes and goes, and opens no panel
+const opens_panel = (i) => i?.item_type === "Chart" && i.chart_doc?.chart_type !== "List";
 const panel_open = computed(
-	() => editing.value && selected_item.value?.item_type === "Chart" && !adding.value
+	() => editing.value && opens_panel(selected_item.value) && !adding.value
 );
 
 function select(item) {
@@ -649,7 +651,7 @@ const SPAN = {
 			<template v-if="editing">
 				<CardEditor
 					v-for="item in items.filter(
-						(i) => i.item_type === 'Chart' && (editors[i._key] || i._key === selected)
+						(i) => opens_panel(i) && (editors[i._key] || i._key === selected)
 					)"
 					v-show="item._key === selected"
 					:key="item._key"

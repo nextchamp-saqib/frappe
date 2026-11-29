@@ -680,7 +680,9 @@ export function use_explore(props, { embedded = false } = {}) {
 					load_kind.value = "refused";
 					return;
 				}
-				if (c.options?.explore?.steps?.length) {
+				// a list's editor waits on choice 12: it shows read only (fixed_chart.vue)
+				if (c.chart_type === "List") next = null;
+				else if (c.options?.explore?.steps?.length) {
 					next = c.options.explore.steps;
 					next_at = c.options.explore.at ?? next.length - 1;
 				} else {

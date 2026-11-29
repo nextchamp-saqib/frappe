@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { why_fixed } from "./made_from.js";
+import { made_from_spec, why_fixed } from "./made_from.js";
 
 const COUNT = { aggregate: "count", doctype: "Sales Invoice" };
 
@@ -46,5 +46,16 @@ test("a chart Explore cannot change says why, in a person's words", () => {
   assert.equal(
     why_fixed({ metrics: [{ metric: "Leads" }, { metric: "Opportunities" }] }),
     "it reads more than one DocType or Metric"
+  );
+});
+
+test("a list is made from its source's rows", () => {
+  const list = {
+    source: { doctype: "Sales Order" },
+    columns: ["name", "customer"],
+  };
+  assert.deepEqual(
+    made_from_spec(list, (s) => s),
+    [{ label: "Sales Order", kind: "Source", icon: "lucide-table" }]
   );
 });

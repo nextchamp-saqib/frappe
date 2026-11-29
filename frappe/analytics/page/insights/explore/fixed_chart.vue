@@ -2,7 +2,9 @@
 // A saved chart Explore cannot show as steps (several sources, a formula it cannot split). It is
 // drawn from its stored spec, read only: the chart, its result as a list, and the panel's one
 // section saying what it is made from and why it cannot be changed here (finding 10, still a
-// choice). A person can still see it, add it to a dashboard, export it, and read About.
+// choice). A person can still see it, add it to a dashboard, export it, and read About. A List
+// chart is its rows, a page at a time, as its dashboard card reads them; its editor waits on
+// choice 12, so the panel says where it can be changed meanwhile.
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -26,17 +28,32 @@ const result = shallowRef(null);
 const error = ref(null);
 const retry = ref(false);
 const loading = ref(false);
+const more_loading = ref(false);
+const is_list = computed(() => props.chart.chart_type === "List");
+const PAGE = 20;
+
+async function read(start = 0) {
+	if (!is_list.value)
+		return call("frappe.analytics.api.query", {
+			spec: props.chart.spec,
+			// a Number card compares its last period with the one before
+			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
+		});
+	const answer = await call("frappe.analytics.api.get_chart_data", {
+		chart: props.chart.name,
+		start,
+		page_length: PAGE,
+	});
+	if (answer.locked) throw new Error(answer.locked);
+	return answer.result;
+}
 
 async function refresh() {
 	loading.value = true;
 	error.value = null;
 	retry.value = false;
 	try {
-		result.value = await call("frappe.analytics.api.query", {
-			spec: props.chart.spec,
-			// a Number card compares its last period with the one before
-			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
-		});
+		result.value = await read();
 	} catch (e) {
 		error.value = error_text(e, __);
 		retry.value = can_retry(e);
@@ -46,15 +63,47 @@ async function refresh() {
 }
 onMounted(refresh);
 
+async function more() {
+	if (!result.value || more_loading.value) return;
+	more_loading.value = true;
+	try {
+		const next = await read(result.value.rows.length);
+		result.value = { ...next, rows: [...result.value.rows, ...next.rows] };
+	} catch (e) {
+		error.value = error_text(e, __);
+		retry.value = can_retry(e);
+	} finally {
+		more_loading.value = false;
+	}
+}
+
 const options = computed(() => {
 	const { title, description, explore, ...rest } = props.chart.options || {};
 	return rest;
 });
 const show_chart = computed(
-	() => props.chart.chart_type !== "Table" && Boolean(result.value?.rows?.length)
+	() =>
+		!["Table", "List"].includes(props.chart.chart_type) && Boolean(result.value?.rows?.length)
 );
 const made_from = computed(() => made_from_spec(props.chart.spec, __));
+const columns = computed(() =>
+	is_list.value
+		? (result.value?.columns || []).map((c) => ({
+				label: c.label || c.name,
+				kind: __("Column"),
+				icon: "lucide-columns-2",
+		  }))
+		: []
+);
 const why = computed(() => why_fixed(props.chart.spec, __));
+const note = computed(() =>
+	is_list.value
+		? __("This list can be changed from Flow or the API for now.")
+		: __(
+				"Explore cannot change this chart yet: {0}. You can view it, export it and add it to a dashboard.",
+				[why.value]
+		  )
+);
 
 defineExpose({ refresh, result, made_from });
 </script>
@@ -75,12 +124,7 @@ defineExpose({ refresh, result, made_from });
 					:can_add="false"
 					:count="made_from.length"
 					readonly
-					:readonly_note="
-						__(
-							'Explore cannot change this chart yet: {0}. You can view it, export it and add it to a dashboard.',
-							[why]
-						)
-					"
+					:readonly_note="note"
 					data-explore="fixed-note"
 				>
 					<Item
@@ -89,6 +133,22 @@ defineExpose({ refresh, result, made_from });
 						:icon="m.icon"
 						:label="m.label"
 						:value="m.kind"
+						readonly
+					/>
+				</Section>
+				<Section
+					v-if="columns.length"
+					:title="__('Columns')"
+					:can_add="false"
+					:count="columns.length"
+					readonly
+					data-explore="fixed-columns"
+				>
+					<Item
+						v-for="c in columns"
+						:key="c.label"
+						:icon="c.icon"
+						:label="c.label"
 						readonly
 					/>
 				</Section>
@@ -132,7 +192,11 @@ defineExpose({ refresh, result, made_from });
 						? [{ key: 'retry', label: __('Retry'), icon: 'lucide-rotate-cw' }]
 						: []
 				"
-				:total="result ? result.rows.length : null"
+				:total="result ? result.total ?? result.rows.length : null"
+				:total_capped="Boolean(result?.total_capped)"
+				:doctype="is_list ? result?.doctype || null : null"
+				:more_loading="more_loading"
+				@more="more"
 				@action="refresh()"
 			/>
 		</main>

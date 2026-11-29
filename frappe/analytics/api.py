@@ -171,9 +171,6 @@ def get_chart(name: str) -> dict:
 		out["locked"] = refused
 	elif denied := chart_access(spec):
 		out["locked"] = _locked_message(denied)
-	elif isinstance(spec, Rows):
-		# its screen comes with Save as list (spec-next row 9)
-		out["locked"] = _("Explore cannot open a list of records yet. It shows on its dashboard.")
 	return out
 
 

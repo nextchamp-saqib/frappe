@@ -19,6 +19,8 @@ export function made_from_spec(spec, __) {
 	const out = new Map();
 	const walk = (sp) => {
 		if (!sp || typeof sp !== "object") return;
+		// a list reads its source's rows
+		if (sp.source?.doctype) add(out, sp.source.doctype, DOCTYPE, __);
 		for (const m of sp.metrics || []) {
 			for (const part of [m, ...(m?.parts || [])]) {
 				if (part?.metric) add(out, part.metric, METRIC, __);
