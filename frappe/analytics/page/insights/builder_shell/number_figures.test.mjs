@@ -101,3 +101,15 @@ test("a sum of nothing is no figure, so the card says No data; a count of 0 is 0
   );
   assert.equal(number_figures([count], [[3]]).figures[0].value, 3);
 });
+
+test("no change between figures of two currencies", () => {
+  const out = number_figures(
+    [month, currency, amount],
+    [
+      ["2026-10-01", "EUR", 800],
+      ["2026-11-01", "USD", 1000],
+    ]
+  );
+  assert.equal(out.figures.length, 1);
+  assert.equal(out.delta, null);
+});

@@ -159,8 +159,10 @@ export function use_metric(props) {
 	const fields = shallowRef([]);
 	// false while a source's fields load: the panel waits to name them, never shows a fieldname
 	const fields_ready = ref(true);
+	const fields_error = ref("");
 	async function load_fields() {
 		fields.value = [];
+		fields_error.value = "";
 		if (is_formula.value || !doc.document_type) return;
 		const source = doc.document_type;
 		fields_ready.value = false;
@@ -173,10 +175,16 @@ export function use_metric(props) {
 			fields.value = (out.fields || []).filter(
 				(f) => !f.fieldname.includes(".") && !f.calculated
 			);
-		} catch {
+		} catch (e) {
+			if (source !== doc.document_type) return;
+			// anything but a refusal: the pickers say the fields did not load, never "no number"
+			if (!is_permission_error(e)) {
+				fields.value = [];
+				fields_error.value = plain_error(e);
+				return;
+			}
 			// a source the person may not read: the fields the metric names, in words, so its
 			// filters are not called missing (they are there; the rows are what is refused)
-			if (source !== doc.document_type) return;
 			const named = [
 				doc.field,
 				doc.date_field,
@@ -431,6 +439,8 @@ export function use_metric(props) {
 		dirty,
 		fields,
 		fields_ready,
+		fields_error,
+		load_fields,
 		date_fields,
 		label_of,
 		value_label,

@@ -51,13 +51,17 @@ const size = computed(() => {
 	return "text-xl-semibold";
 });
 const spoken = computed(() => texts.value.map((t) => t.text).join(__(" and ")));
+// the change as it is written, to one decimal: its arrow and tone follow what is written, so
+// "0%" never has an arrow
+const rounded = computed(() =>
+	props.delta?.value == null ? null : Math.round(props.delta.value * 10) / 10
+);
 const delta_text = computed(() => {
-	const d = props.delta;
-	if (!d || d.value == null) return "";
-	const n = Math.round(Math.abs(d.value) * 10) / 10;
-	return `${n.toLocaleString(props.locale)}${d.unit || "%"}`;
+	if (rounded.value === null) return "";
+	return `${Math.abs(rounded.value).toLocaleString(props.locale)}${props.delta.unit || "%"}`;
 });
 const TONE = { good: "text-ink-green-7", bad: "text-ink-red-7", neutral: "text-ink-gray-6" };
+const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || TONE.neutral);
 </script>
 
 <template>
@@ -174,17 +178,17 @@ const TONE = { good: "text-ink-green-7", bad: "text-ink-red-7", neutral: "text-i
 					class="flex min-w-0 items-center gap-1 text-sm text-ink-gray-5"
 				>
 					<span
-						v-if="delta.value !== 0"
+						v-if="rounded !== 0"
 						class="size-4 shrink-0"
 						:class="[
-							TONE[delta.tone] || TONE.neutral,
-							delta.value > 0 ? 'lucide-arrow-up-right' : 'lucide-arrow-down-left',
+							tone,
+							rounded > 0 ? 'lucide-arrow-up-right' : 'lucide-arrow-down-right',
 						]"
 						aria-hidden="true"
 					/>
 					<span
 						class="shrink-0 whitespace-nowrap text-sm-medium tabular-nums"
-						:class="TONE[delta.tone] || TONE.neutral"
+						:class="tone"
 						data-number-delta
 						>{{ delta_text }}</span
 					>

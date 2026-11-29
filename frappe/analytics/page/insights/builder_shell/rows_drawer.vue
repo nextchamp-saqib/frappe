@@ -224,12 +224,15 @@ onBeforeUnmount(() => {
 			<ResultState
 				v-if="error"
 				:kind="
-					/permission|not permitted|access|^You cannot read /i.test(error)
+					level.point?.others
+						? 'empty'
+						: /permission|not permitted|access|^You cannot read /i.test(error)
 						? 'refused'
 						: 'failed'
 				"
 				:message="__('No rows to show')"
 				:detail="error"
+				:actions="level.point?.others ? [] : null"
 				@action="(k) => k === 'retry' && load(0)"
 			/>
 			<!-- a formula: its parts, each a step further -->

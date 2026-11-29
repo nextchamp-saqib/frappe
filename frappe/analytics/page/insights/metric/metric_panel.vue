@@ -101,26 +101,40 @@ const AGGREGATES = [
 ];
 function fields_level(aggregate, title) {
 	const numeric = aggregate !== "Count Distinct";
-	const fields = m.fields.value.filter(
-		(f) => !f.is_date && (!numeric || NUMERIC.has(f.fieldtype))
-	);
-	return {
+	// getters, so a picker opened while the fields load fills when they come (T4)
+	return with_fields_state({
 		title,
 		placeholder: __("Search the fields of {0}", [__(doc.document_type)]),
 		noun: __("field"),
 		empty: numeric ? __("{0} has no number to add up", [__(doc.document_type)]) : "",
-		groups: [
-			{
-				label: "",
-				items: fields.map((f) => ({
-					key: f.fieldname,
-					label: __(f.label),
-					icon: field_icon(f),
-					hint: f.fieldtype === "Currency" ? __("amount") : "",
-				})),
-			},
-		],
-	};
+		get groups() {
+			const fields = m.fields.value.filter(
+				(f) => !f.is_date && (!numeric || NUMERIC.has(f.fieldtype))
+			);
+			return [
+				{
+					label: "",
+					items: fields.map((f) => ({
+						key: f.fieldname,
+						label: __(f.label),
+						icon: field_icon(f),
+						hint: f.fieldtype === "Currency" ? __("amount") : "",
+					})),
+				},
+			];
+		},
+	});
+}
+// a level's loading and failed states while the source's fields are asked for, kept as getters
+// (a spread would copy what they read now)
+function with_fields_state(level) {
+	return reactive(
+		Object.defineProperties(level, {
+			loading: { get: () => !m.fields_ready.value, enumerable: true },
+			error: { get: () => m.fields_error.value || "", enumerable: true },
+			retry: { value: () => m.load_fields(), enumerable: true },
+		})
+	);
 }
 function value_root() {
 	return {
@@ -148,24 +162,26 @@ function value_root() {
 // -- Date: the field the number is read over time by
 
 function date_root() {
-	return {
+	return with_fields_state({
 		title: __("Date"),
 		placeholder: __("Read it over time by…"),
 		noun: __("date"),
-		groups: [
-			{
-				label: "",
-				items: [
-					{ key: "", label: __("No date"), icon: "lucide-calendar-off" },
-					...m.date_fields.value.map((f) => ({
-						key: f.fieldname,
-						label: __(f.label),
-						icon: "lucide-calendar",
-					})),
-				],
-			},
-		],
-	};
+		get groups() {
+			return [
+				{
+					label: "",
+					items: [
+						{ key: "", label: __("No date"), icon: "lucide-calendar-off" },
+						...m.date_fields.value.map((f) => ({
+							key: f.fieldname,
+							label: __(f.label),
+							icon: "lucide-calendar",
+						})),
+					],
+				},
+			];
+		},
+	});
 }
 
 function pick({ item, path }) {
@@ -176,6 +192,8 @@ function pick({ item, path }) {
 		const aggregate = path[0].key;
 		doc.aggregate = aggregate;
 		doc.field = aggregate === "Count" ? null : path[1]?.key || null;
+		// a count is never money, whatever the value was before
+		if (aggregate === "Count" && doc.format === "Currency") doc.format = "Number";
 		const f = m.fields.value.find((x) => x.fieldname === doc.field);
 		if (f?.fieldtype === "Currency" && aggregate !== "Count Distinct") doc.format = "Currency";
 	}

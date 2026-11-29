@@ -15,12 +15,13 @@ const number = (v) => {
  * @param {Array} columns  the result's columns ({name, kind, currency_field, good_direction, ...})
  * @param {Array} rows     the result's rows, each an array in the columns' order
  * @param {Object} [opts]  { partial: the result's partial buckets, locale, __ }
- * @returns {{ figures: Array<{value, currency, type}>, period: string, delta: Object|null }}
+ * @returns {{ figures: Array<{value, currency, type}>, period: string, delta: Object|null, bucket }}
+ *   `bucket` is the time value the figures are of (null with no time), for the rows behind them.
  *   `delta` is { value, unit: "%" | " pts", tone: "good" | "bad" | "neutral", caption }.
  */
 export function number_figures(columns = [], rows = [], { partial = null, locale, __ = ID } = {}) {
 	const metric = columns.find((c) => c.kind === "metric");
-	if (!metric) return { figures: [], period: "", delta: null };
+	if (!metric) return { figures: [], period: "", delta: null, bucket: null };
 	const at = (name) => columns.findIndex((c) => c.name === name);
 	const m = at(metric.name);
 	const time = columns.find((c) => c.kind === "time");
@@ -55,7 +56,10 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 
 	// a sum, average, lowest or highest of nothing is the card's one empty state, never "₹ 0.00"
 	// beside another card's "No data" (T3); a count of 0 is an answer and shows as 0
-	const counted = ["count", "count_distinct"].includes(String(metric.aggregate).toLowerCase());
+	// a count says 0; with no aggregate named (a metric over each row of a group), an Int is one
+	const counted =
+		["count", "count_distinct"].includes(String(metric.aggregate).toLowerCase()) ||
+		(!metric.aggregate && metric.fieldtype === "Int");
 	const all = sums(last);
 	const figures = !counted && all.every((f) => f.value === 0) ? [] : all;
 	let period = "";
@@ -83,7 +87,11 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 			}
 		} else if (before !== null) {
 			const prior = sums(before);
-			then = prior.length === 1 ? prior[0].value : null;
+			// a change only between figures of one currency
+			then =
+				prior.length === 1 && prior[0].currency === figures[0].currency
+					? prior[0].value
+					: null;
 			caption = __("vs {0}", [format_period(before, grain, { locale, __ })]);
 		}
 		const pts = format === "Percent";
@@ -103,7 +111,7 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 			delta = { value, unit: pts ? " pts" : "%", tone, caption };
 		}
 	}
-	return { figures, period, delta };
+	return { figures, period, delta, bucket: last };
 }
 
 function day_range(range, locale) {

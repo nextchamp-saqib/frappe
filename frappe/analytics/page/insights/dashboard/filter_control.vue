@@ -8,6 +8,7 @@ import { Button, call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import BarButton from "./bar_button.vue";
+import { BETWEEN, between_key, period_label, range_of } from "./periods.js";
 
 const props = defineProps({
 	filter: { type: Object, required: true },
@@ -20,6 +21,12 @@ const emit = defineEmits(["value", "applies_to", "remove"]);
 
 const ANY = "__any";
 const name = computed(() => __(props.filter.label));
+// a date filter holds two days, "2026-01-01..2026-03-31" (a dashboard's own date is its period,
+// so + Filter offers no date; one saved before keeps working)
+const is_date = computed(() => ["Date", "Datetime"].includes(props.filter.fieldtype));
+const shown_value = computed(() =>
+	is_date.value && props.value ? period_label(props.value, { __ }) : props.value
+);
 const any_label = computed(() => __("Any {0}", [name.value]));
 
 // a Link's records as Desk's Link field finds them; a Select's options
@@ -61,6 +68,19 @@ function values_level() {
 				});
 		};
 		level.search("");
+	} else if (is_date.value) {
+		level.groups = rows([
+			{
+				key: BETWEEN,
+				label: __("Between two days"),
+				icon: "lucide-calendar-range",
+				next: () => ({
+					kind: "condition",
+					title: __("Between two days"),
+					field: { label: name.value, fieldtype: "Date" },
+				}),
+			},
+		]);
 	} else {
 		level.groups = rows(
 			String(props.filter.options || "")
@@ -106,7 +126,7 @@ function root() {
 						key: "value",
 						label: __("Value"),
 						icon: "lucide-filter",
-						hint: props.value || any_label.value,
+						hint: shown_value.value || any_label.value,
 						next: values_level,
 					},
 					{
@@ -131,9 +151,16 @@ function root() {
 		],
 	};
 }
-const current = computed(() =>
-	props.editing ? ["value", props.value || ANY] : [props.value || ANY]
-);
+const current = computed(() => {
+	const now = is_date.value && props.value ? BETWEEN : props.value || ANY;
+	return props.editing ? ["value", now] : [now];
+});
+// the step a pick opens on: the cards it applies to, or a date filter's two days
+const step_value = computed(() => {
+	if (props.editing) return condition_value.value;
+	const r = is_date.value ? range_of(props.value) : null;
+	return is_date.value ? { between: r?.from ? [r.from, r.to] : ["", ""] } : null;
+});
 const condition_value = computed(() =>
 	titled.value.filter((c) => applied.value.has(c.chart)).map((c) => c.label)
 );
@@ -148,7 +175,11 @@ function pick({ item, value, path }) {
 		emit("applies_to", on.length === props.cards.length ? null : on.map((c) => c.chart));
 		return;
 	}
-	if (!item) return;
+	if (value?.between) {
+		emit("value", between_key(value.between[0], value.between[1]));
+		return;
+	}
+	if (!item || item.key === BETWEEN) return;
 	emit("value", item.key === ANY ? null : item.key);
 }
 </script>
@@ -158,17 +189,17 @@ function pick({ item, value, path }) {
 		<BarButton
 			:root="root"
 			:current="current"
-			:value="condition_value"
+			:value="step_value"
 			:open_depth="0"
 			:width="272"
 			icon="lucide-filter"
-			:name="__('{0}: {1}', [name, value || any_label])"
+			:name="__('{0}: {1}', [name, shown_value || any_label])"
 			:class="editing ? 'rounded-r-none' : ''"
 			@pick="pick"
 		>
 			<span class="text-ink-gray-5">{{ name }}</span>
 			<span class="ml-1.5 max-w-[12rem] truncate text-ink-gray-8">{{
-				value || __("Any")
+				shown_value || __("Any")
 			}}</span>
 		</BarButton>
 		<Button

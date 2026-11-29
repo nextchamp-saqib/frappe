@@ -84,10 +84,12 @@ watch(
 	async ([name, ready, writer]) => {
 		changers.value = null;
 		if (!name || !ready || writer || m.is_new.value) return;
-		changers.value = await call("frappe.analytics.access.who_can_change", {
+		const who = await call("frappe.analytics.access.who_can_change", {
 			doctype: "Metric",
 			name,
 		}).catch(() => null);
+		// a slower answer for the metric before is not this one's
+		if (name === m.name.value) changers.value = who;
 	},
 	{ immediate: true }
 );
@@ -395,6 +397,8 @@ ask_before_leaving(host, unsaved, async () => {
 						!number && !m.error.value && (m.is_formula.value || !!m.doc.document_type)
 					"
 					:refused="m.refused.value ? m.error.value : ''"
+					:error="m.refused.value ? '' : m.error.value || ''"
+					@retry="m.refresh()"
 					:locale="host.locale"
 					:formats="host.number_formats"
 					data-metric="number"

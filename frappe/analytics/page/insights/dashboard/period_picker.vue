@@ -2,7 +2,7 @@
 // The dashboard's period on its bar: each card's own (no pick), Any time, a preset every card
 // reads its rows in on its own date field, or Between two days. The one list of periods
 // (grammar P6), in one picker opened on the period now (P1, A1).
-import { computed, reactive } from "vue";
+import { computed, reactive, ref } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -22,6 +22,9 @@ const model = defineModel({ type: String, default: null });
 const host = useHost();
 
 const EACH = "__each";
+const bar = ref(null);
+// an empty card's "Change the period" opens this picker
+defineExpose({ open: () => bar.value?.open() });
 const now = computed(() => period_key(model.value));
 const label = computed(() => period_label(now.value, { __, locale: host.locale }));
 const between = computed(() => {
@@ -87,6 +90,7 @@ function pick({ item, value: v }) {
 
 <template>
 	<BarButton
+		ref="bar"
 		:root="root"
 		:current="current"
 		:value="value"

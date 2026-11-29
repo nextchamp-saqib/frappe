@@ -41,6 +41,7 @@ async function load(search = "") {
 			text: search,
 		});
 		if (search !== text.value.trim()) return; // a later search is on its way
+		search_error.value = "";
 		if (search) results.value = answer;
 		else {
 			home.value = answer;
@@ -48,6 +49,11 @@ async function load(search = "") {
 		}
 		load_error.value = null;
 	} catch (e) {
+		// a failed search says so under the box; only the home's own lists failing takes the page
+		if (search) {
+			if (search === text.value.trim()) search_error.value = error_text(e, __);
+			return;
+		}
 		load_error.value = error_text(e, __) || __("The server did not answer. Try again.");
 	} finally {
 		searching.value = false;
@@ -56,6 +62,7 @@ async function load(search = "") {
 
 // What the box finds as the user types; the home page's own lists stay as they were
 const results = ref(null);
+const search_error = ref("");
 const active = ref(0);
 let search_timer = null;
 watch(text, (value) => {
@@ -273,6 +280,13 @@ const CARD =
 						</li>
 					</template>
 				</ul>
+				<p
+					v-else-if="text.trim() && search_error && !searching"
+					class="px-1 text-p-sm text-ink-red-4"
+					role="alert"
+				>
+					{{ search_error }}
+				</p>
 				<p
 					v-else-if="text.trim() && results && !searching"
 					class="px-1 text-p-sm text-ink-gray-5"

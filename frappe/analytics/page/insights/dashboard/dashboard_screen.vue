@@ -125,10 +125,13 @@ function start_resize(item, event) {
 	const up = () => {
 		window.removeEventListener("pointermove", move);
 		window.removeEventListener("pointerup", up);
+		stop_resize = null;
 	};
 	window.addEventListener("pointermove", move);
 	window.addEventListener("pointerup", up);
+	stop_resize = up;
 }
+let stop_resize = null;
 
 // -- Add Chart
 
@@ -339,10 +342,12 @@ watch(
 	async (n) => {
 		changers.value = null;
 		if (!n || dash.value.can_write) return;
-		changers.value = await call("frappe.analytics.access.who_can_change", {
+		const who = await call("frappe.analytics.access.who_can_change", {
 			doctype: "Dashboard",
 			name: n,
 		}).catch(() => null);
+		// a slower answer for the dashboard before is not this one's
+		if (n === dash.value?.name) changers.value = who;
 	}
 );
 const access_text = computed(() => {
@@ -424,7 +429,20 @@ function on_main_click() {
 }
 
 // and Escape, unless it is closing a menu or a picker first
+// Alt+↑ or Alt+← moves the selected card one place earlier, Alt+↓ or Alt+→ one later: the
+// grip's drag without a pointer.
+const STEP = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
 function on_key(event) {
+	if (event.altKey && STEP[event.key] && editing.value && selected.value) {
+		const list = items.value;
+		const at = list.findIndex((i) => i._key === selected.value);
+		const to = list[at + STEP[event.key]];
+		if (at >= 0 && to) {
+			event.preventDefault();
+			d.move_item(selected.value, to._key);
+		}
+		return;
+	}
 	if (event.key !== "Escape" || !editing.value || !selected.value) return;
 	if (shadow?.querySelector("[data-dismissable-layer]")) return;
 	deselect();
@@ -449,6 +467,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	shadow?.removeEventListener("pointerdown", keep_layers);
 	document.removeEventListener("keydown", on_key);
+	stop_resize?.();
 });
 
 watch(name, open, { immediate: true });

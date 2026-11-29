@@ -132,10 +132,21 @@ async function load() {
 	}
 }
 
+// the bar's values as filters: a value is "=", a date filter's two days are "between"
+// (filter_control.vue)
+function run_filters() {
+	return Object.entries(props.values)
+		.filter(([, v]) => v !== null && v !== undefined && v !== "")
+		.map(([k, v]) => {
+			const days = /\.\./.test(v) ? range_of(v) : null;
+			return days?.from ? [k, "between", [days.from, days.to]] : [k, "=", v];
+		});
+}
+
 async function run_saved() {
 	const answer = await call("frappe.analytics.api.get_chart_data", {
 		chart: props.item.chart,
-		filters: props.values,
+		filters: run_filters(),
 		// no pick: each chart reads its own period
 		time_range: range_of(props.timespan) || undefined,
 		// the saved dashboard's own rule for which filter reaches which chart; in Edit the draft's
@@ -150,7 +161,7 @@ async function run_saved() {
 
 async function run_live() {
 	const run = {
-		filters: Object.entries(props.values).map(([k, v]) => [k, "=", v]),
+		filters: run_filters(),
 		time_range: range_of(props.timespan),
 	};
 	const result = await call("frappe.analytics.api.query", {
@@ -211,11 +222,18 @@ const period_text = computed(() => {
 const own_filters_text = computed(() =>
 	describe_filters(own_spec.value?.filters || [], { __, label_of: humanize })
 );
-// a Number over time reads its last period: the card says that one ("Nov 2026 (to date)")
+// a Number over time reads its last period: the card says that one ("Nov 2026 (to date)"), and
+// still says when the dashboard's period did not reach it (U4)
+const figure_period = computed(() => {
+	const p = state.value === "number" && figures.value?.figures.length && figures.value.period;
+	if (!p) return "";
+	return props.timespan && skipped.value.includes("(date)")
+		? __("{0}, not the dashboard's period", [p])
+		: p;
+});
 const subtitle = computed(() =>
 	[
-		(state.value === "number" && figures.value?.figures.length && figures.value.period) ||
-			period_text.value,
+		figure_period.value || period_text.value,
 		...own_filters_text.value,
 		not_applied.value.length ? __("not by {0}", [not_applied.value.join(", ")]) : "",
 	]
@@ -372,7 +390,9 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:formats="host.number_formats || null"
 					:opens="!editing && state === 'number' && Boolean(figures?.figures.length)"
 					data-card-number
-					@open="on_point_click(null)"
+					@open="
+						on_point_click(figures?.bucket != null ? { time: figures.bucket } : null)
+					"
 					@retry="on_state_action('retry')"
 				>
 					<template #actions>
