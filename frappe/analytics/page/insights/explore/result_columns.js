@@ -6,10 +6,13 @@
 import { format_period, time_grain } from "../chart/chart_config.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
+// the name the engine gives a step's period column (spec.py PERIOD)
+const PERIOD = "period";
 
 function type_of(c) {
 	if (c.name === "docstatus") return "text";
 	if (c.kind === "time" || c.kind === "group") return "text";
+	if (c.name === PERIOD && c.kind !== "metric") return "text";
 	// the earliest or latest of a date is a day, not a number
 	if (["Date", "Datetime"].includes(c.fieldtype)) return "date";
 	// a metric says its format ("Number", "Currency", "Percent") beside its fieldtype
@@ -43,9 +46,10 @@ export function list_rows(columns, rows, { locale, day = String, __ = ID } = {})
 	const DOCSTATUS = { 0: __("Draft"), 1: __("Submitted"), 2: __("Cancelled") };
 	const grains = {};
 	columns.forEach((c, k) => {
-		if (c.kind === "time")
-			grains[c.name] =
-				c.interval || time_grain(rows.map((r) => (Array.isArray(r) ? r[k] : r[c.name])));
+		const values = rows.map((r) => (Array.isArray(r) ? r[k] : r[c.name]));
+		// a later step reads the step before's period as its "period" column, a plain date
+		const period = c.kind === "time" || (c.name === PERIOD && c.kind !== "metric");
+		if (period) grains[c.name] = c.interval || time_grain(values);
 	});
 	return rows.map((r) => {
 		const out = Array.isArray(r)
@@ -55,7 +59,7 @@ export function list_rows(columns, rows, { locale, day = String, __ = ID } = {})
 			const v = out[c.name];
 			if (v === null || v === undefined || v === "") continue;
 			if (c.name === "docstatus") out[c.name] = DOCSTATUS[v] ?? String(v);
-			else if (c.kind === "time")
+			else if (grains[c.name])
 				out[c.name] = format_period(v, grains[c.name], { locale, __ });
 			else if (c.fieldtype === "Check") out[c.name] = v ? __("Yes") : __("No");
 			else if (["Date", "Datetime"].includes(c.fieldtype)) out[c.name] = day(v, c);

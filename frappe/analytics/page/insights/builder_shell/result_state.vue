@@ -32,7 +32,8 @@ const emit = defineEmits(["action"]);
 const ICONS = {
 	empty: "lucide-filter-x",
 	failed: "lucide-cloud-alert",
-	refused: "lucide-lock",
+	// a source the user may not read, or a step that asks what cannot be answered as it stands
+	refused: "lucide-circle-slash",
 	first: "lucide-telescope",
 };
 const buttons = computed(() => {

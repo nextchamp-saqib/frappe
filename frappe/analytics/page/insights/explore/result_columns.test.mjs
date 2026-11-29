@@ -86,3 +86,22 @@ test("the latest of a date reads as a day, not a number", () => {
   });
   assert.equal(row.max_posting_date, "day 2026-11-03");
 });
+
+test("a later step's month reads as a month", () => {
+  const columns = [{ name: "period", label: "Month", fieldtype: "Date" }];
+  const rows = list_rows(
+    columns,
+    [{ period: "2026-06-01" }, { period: "2026-07-01" }],
+    {
+      locale: "en-GB",
+    }
+  );
+  assert.match(rows[0].period, /Jun 2026/);
+  const dates = [
+    { name: "posting_date", label: "Posting Date", fieldtype: "Date" },
+  ];
+  const days = list_rows(dates, [{ posting_date: "2026-06-01" }], {
+    day: (v) => `day ${v}`,
+  });
+  assert.equal(days[0].posting_date, "day 2026-06-01");
+});

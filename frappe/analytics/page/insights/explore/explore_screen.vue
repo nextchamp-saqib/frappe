@@ -91,7 +91,8 @@ async function save_chart() {
 		return;
 	}
 	try {
-		await ex.save({ title: c.title || c.name, chart: c.name });
+		// a title typed in the Chart tab renames it: a chart has one name
+		await ex.save({ title: ex.chart_options.value.title || c.title || c.name, chart: c.name });
 		host.notify?.(__("Saved"), "green");
 	} catch (e) {
 		host.notify?.(error_text(e, __), "red");
@@ -121,8 +122,14 @@ const has_chart = computed(
 		!ex.error.value
 );
 // a result with no rows keeps its card, which says so
+// nothing to draw: the result list below says so once, with the filters that left nothing (T3)
 const show_chart = computed(
-	() => has_chart.value && !chart_hidden.value && Boolean(rows_chart.value || result.value)
+	() =>
+		has_chart.value &&
+		!chart_hidden.value &&
+		(current_mode.value === "number"
+			? Boolean(result.value)
+			: Boolean(rows_chart.value?.rows?.length || result.value?.rows?.length))
 );
 const empty_text = computed(() =>
 	step.value?.filters?.length || step.value?.range
@@ -189,7 +196,7 @@ const records_of = computed(() =>
 );
 // the list's state: a first load draws the rows' shape; no rows names what left nothing (T3)
 const table_state = computed(() => {
-	if (ex.error.value) return "failed";
+	if (ex.error.value) return ex.error_kind.value || "failed";
 	if (!table.value) return "loading";
 	if (ex.loading.value && !table.value.rows.length) return "loading";
 	return table.value.rows.length ? "rows" : "empty";
@@ -206,7 +213,7 @@ const narrowed_by = computed(() => {
 	return out;
 });
 const table_words = computed(() => {
-	if (table_state.value === "failed")
+	if (table_state.value === "failed" || table_state.value === "refused")
 		return {
 			message: ex.error.value,
 			actions: ex.error_retry.value
@@ -503,13 +510,17 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				/>
 			</div>
 		</div>
-		<!-- the panel first, so Tab reaches it before the rows; drawn on the right -->
+		<!-- the panel first, so Tab reaches it before the rows; drawn on the right, under on a phone -->
 		<div
 			v-else
-			class="flex h-full min-h-0 w-full flex-row-reverse bg-surface-base"
+			class="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
 			data-builder-page
 		>
-			<PanelTabs v-if="panel_open" v-model="tab">
+			<PanelTabs
+				v-if="panel_open"
+				v-model="tab"
+				class="max-md:order-last max-md:w-full max-md:border-l-0 max-md:border-t"
+			>
 				<template #Data>
 					<StepSections
 						v-for="(s, i) in ex.steps.value"
@@ -561,7 +572,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:why_not="__('A single number draws as a Number or a Table')"
 						:split="split"
 						:y_placeholder="ex.labels.value[0] || ''"
-						:title_placeholder="chart_ref?.title || ''"
+						:title_placeholder="chart_ref?.title || ex.save_title.value"
 						@update:chart_type="(v) => (ex.chart_type.value = v)"
 						@update:options="(v) => (ex.chart_options.value = v)"
 					/>
@@ -569,7 +580,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			</PanelTabs>
 
 			<main
-				class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3"
+				class="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3 md:min-h-0"
 				:aria-label="__('Result')"
 				data-builder-main
 			>
@@ -581,8 +592,21 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					dismissible
 					@dismiss="ex.note.value = null"
 				/>
+				<!-- a donut refuses them in its own words: the way out sits above it, no second note -->
+				<div
+					v-if="currencies.length > 1 && ex.chart_type.value === 'Donut'"
+					class="flex items-center gap-2"
+				>
+					<Button
+						size="sm"
+						icon-left="lucide-chart-column"
+						:label="__('Show as a bar chart')"
+						data-explore="as-bar"
+						@click="ex.chart_type.value = 'Bar'"
+					/>
+				</div>
 				<p
-					v-if="currencies.length > 1"
+					v-else-if="currencies.length > 1"
 					class="flex items-center gap-1.5 text-sm text-ink-gray-6"
 					data-explore="currencies"
 				>

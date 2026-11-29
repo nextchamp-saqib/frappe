@@ -4,14 +4,22 @@
 
 const WORD = /[^\p{L}\p{N}]+/u;
 
-// how well a label meets a search: the whole label, its start, a word's start, anywhere; -1 none
-export function rank(label, q) {
+// how well a row meets a search: its whole name (or the last part of a path, "Sales Invoice ›
+// Company"), then a word of its name that starts with it, then a word of its hint ("Sales Invoice
+// Item" under "Items of Sales Invoice"); -1 none. A match inside a word ("upDATE") is none.
+export function rank(label, q, hint = "") {
 	const l = String(label).toLowerCase();
 	if (!q) return 3;
-	if (l === q) return 0;
-	if (l.startsWith(q)) return 1;
-	if (l.split(WORD).some((w) => w.startsWith(q))) return 2;
-	return l.includes(q) ? 3 : -1;
+	if (l === q || l.split(" › ").pop() === q) return 0;
+	if (word_start(l, q)) return 1;
+	if (hint && word_start(String(hint).toLowerCase(), q)) return 2;
+	return -1;
+}
+
+function word_start(text, q) {
+	for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1))
+		if (i === 0 || WORD.test(text[i - 1])) return true;
+	return false;
 }
 
 // the groups a search leaves, headings kept, each group's rows by rank and then in their order;
@@ -22,11 +30,11 @@ export function search_groups(level, query, further_label = "Fields of linked re
 		.toLowerCase();
 	const keep = (items) =>
 		items
-			.map((it, k) => ({ it, k, r: rank(it.label, q) }))
+			.map((it, k) => ({ it, k, r: rank(it.label, q, it.hint) }))
 			.filter((x) => x.r >= 0)
 			.sort((a, b) => (q ? a.r - b.r : 0) || a.k - b.k)
 			.map((x) => x.it);
-	const best = (items) => Math.min(...items.map((it) => rank(it.label, q)));
+	const best = (items) => Math.min(...items.map((it) => rank(it.label, q, it.hint)));
 	const groups = (level.groups || [])
 		.map((g) => ({ ...g, items: keep(g.items || []) }))
 		.filter((g) => g.items.length);

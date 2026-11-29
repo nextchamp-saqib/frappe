@@ -13,7 +13,7 @@ import FiltersSection from "./filters_section.vue";
 import GroupBySection from "./group_by_section.vue";
 import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
-import { is_empty_step, mode } from "./state.js";
+import { INTERVALS, is_empty_step, mode } from "./state.js";
 
 const props = defineProps({
 	index: { type: Number, required: true },
@@ -50,13 +50,15 @@ const before = computed(() => {
 	if (props.index < 1) return "";
 	const prev = ex.steps.value[props.index - 1];
 	if (!prev?.group.length) return "";
-	return __("by {0}", [prev.group.map((g) => ex.label_of(props.index - 1, g.field)).join(", ")]);
+	// a date grouped by month is named by its grain, as the result's column is
+	const name = (g) => {
+		const grain = g.interval && INTERVALS.find((i) => i.value === g.interval);
+		return grain ? __(grain.label) : ex.label_of(props.index - 1, g.field);
+	};
+	return __("by {0}", [prev.group.map(name).join(", ")]);
 });
-const line = computed(() =>
-	step.value && step.value.group.length
-		? __("Then, group the result {0}", [before.value || __("before")])
-		: __("Then, of the result {0}", [before.value || __("before")])
-);
+// what the step works on; what it does is said by its own sections below
+const line = computed(() => __("Then, of the result {0}", [before.value || __("before")]));
 
 // the last step, emptied of what it held, goes (a step before it is removed with its ×)
 let filled = false;

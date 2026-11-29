@@ -316,6 +316,9 @@ function axis_config(type, shape, options, fmt, env) {
 		meta.split = SERIES_KEY;
 		props.y = metric?.name;
 		props.splitBy = SERIES_KEY;
+		// a split's series are unrelated groups (territories): one hue in shades cannot tell them
+		// apart, so they take a hue each unless the chart names its own palette
+		if (!options.palette) props.palette = "categorical";
 		if (options.max_series && !several) props.maxSeries = Number(options.max_series) + 1;
 		// every split series is the one metric, so they print alike
 		props.seriesConfig = Object.fromEntries(

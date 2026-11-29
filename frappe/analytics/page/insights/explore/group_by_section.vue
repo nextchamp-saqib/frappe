@@ -52,6 +52,7 @@ function name_of(g) {
 }
 function broken(g) {
 	if (field_of(g.field) || ranges_of(g.field)) return "";
+	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
 
@@ -150,7 +151,9 @@ function move(k, delta) {
 	set_group(group);
 }
 const empty_words = computed(() =>
-	__("Not grouped: one row per {0}", [nouns(step.value?.source).one])
+	step.value?.source?.type === "Result"
+		? __("Not grouped again: the result's rows as they are")
+		: __("Not grouped: one row per {0}", [nouns(step.value?.source).one])
 );
 defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 </script>

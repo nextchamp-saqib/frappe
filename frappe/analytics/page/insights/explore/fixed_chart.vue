@@ -60,8 +60,15 @@ defineExpose({ refresh, result, made_from });
 </script>
 
 <template>
-	<div class="flex h-full min-h-0 w-full flex-row-reverse bg-surface-base" data-builder-page>
-		<PanelTabs v-if="panel_open" :tabs="['Data']">
+	<div
+		class="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
+		data-builder-page
+	>
+		<PanelTabs
+			v-if="panel_open"
+			:tabs="['Data']"
+			class="max-md:order-last max-md:w-full max-md:border-l-0 max-md:border-t"
+		>
 			<template #Data>
 				<Section
 					:title="__('Made from')"
@@ -88,7 +95,7 @@ defineExpose({ refresh, result, made_from });
 			</template>
 		</PanelTabs>
 		<main
-			class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3"
+			class="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3 md:min-h-0"
 			:aria-label="__('Result')"
 			data-builder-main
 		>

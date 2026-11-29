@@ -29,6 +29,7 @@ import {
 	raw_value,
 } from "../builder_shell/levels.js";
 import { period_key, period_words, range_of_period } from "../builder_shell/periods.js";
+import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { cell_text } from "../builder_shell/result_format.js";
 import { range_of_condition } from "./state.js";
@@ -51,10 +52,20 @@ const fiscal = computed(() => Boolean(ex.sources?.value?.fiscal_year));
 
 function field_of(name) {
 	if (name === "docstatus")
-		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Int" };
+		// matched as a list of its three words, so it carries a list's icon
+		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Select" };
 	return ex.fields.value.find((f) => f.fieldname === name) || null;
 }
-const label_of = (name) => field_of(name)?.label || ex.label_of(ex.at.value, name);
+// an amount with a twin in the company's currency says which it is, as the picker did (N4)
+const twins = computed(() =>
+	currency_twins(ex.fields.value, currency_noun(step.value?.source?.name), __)
+);
+const label_of = (name) => {
+	const twin = twins.value.get(name);
+	if (twin && !/\(Company Currency\)$/.test(field_of(name)?.label || ""))
+		return __("{0} ({1})", [twin.label, twin.hint]);
+	return field_of(name)?.label || ex.label_of(ex.at.value, name);
+};
 
 // a chart saved before the period was its own holds it as a timespan or Between filter on the
 // date field: read as the period, written back as a range when changed
@@ -87,6 +98,7 @@ function summary(f) {
 // a filter on a field the source no longer has is shown with its reason, never dropped (I3)
 function broken(f) {
 	if (field_of(f[0])) return "";
+	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
 

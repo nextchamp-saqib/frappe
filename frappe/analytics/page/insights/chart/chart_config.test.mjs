@@ -84,6 +84,7 @@ describe("axis charts", () => {
     assert.equal(props.x, "period");
     assert.equal(props.y, "Net Sales");
     assert.equal(props.splitBy, "__series");
+    assert.equal(props.palette, "categorical");
     assert.equal(props.stacked, true);
     assert.equal(props.maxSeries, 6);
     assert.deepEqual(

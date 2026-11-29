@@ -45,6 +45,7 @@ import {
 	same_work,
 	value_label,
 } from "./state.js";
+import { column_words, missing_columns } from "./missing_columns.js";
 
 // v1: a draft kept before spec v1 holds shapes the spec refuses, so it is not offered back
 const DRAFT = "insights-explore-v1:";
@@ -93,6 +94,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	// what load_error is: "refused" (the person may not read it), "failed" (a Retry may mend it)
 	const load_kind = ref(null);
 	const error_retry = ref(false);
+	// "refused": the step asks what cannot be answered as it stands, which the person changes
+	const error_kind = ref(null);
 	function load_failed(e) {
 		load_error.value = plain_error(e);
 		load_kind.value =
@@ -153,7 +156,10 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 	function label_of(i, fieldname) {
 		if (fieldname === "docstatus") return __("Document Status");
-		return fields_of(i).find((f) => f.fieldname === fieldname)?.label || fieldname;
+		// a column gone with what made it keeps a name a person reads
+		return (
+			fields_of(i).find((f) => f.fieldname === fieldname)?.label || column_words(fieldname)
+		);
 	}
 	function label_of_step(s) {
 		const i = steps.value.indexOf(s);
@@ -258,6 +264,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		loading.value = true;
 		error.value = null;
 		error_retry.value = false;
+		error_kind.value = null;
 		if (!more) {
 			if (i !== shown_at) result.value = rows.value = null;
 			else if (mode(steps.value[i]) === "rows") result.value = null;
@@ -269,6 +276,17 @@ export function use_explore(props, { embedded = false } = {}) {
 			for (let j = 0; j <= at.value; j++) await ensure_fields(j);
 			if (mine !== request) return;
 			const s = steps.value[i];
+			if (s.source.type === "Result") {
+				const missing = missing_columns(s, fields_of(i));
+				if (missing.length) {
+					error.value = __(
+						"This step uses {0}, which the step before no longer gives. Remove it here or pick another.",
+						[missing.map((m) => column_words(m)).join(", ")]
+					);
+					error_kind.value = "refused";
+					return;
+				}
+			}
 			if (s.source.type === "DocType") await load_meta(s.source.name);
 			if (mode(s) === "rows" && !s.sort && s.source.type === "DocType") {
 				const meta = meta_now(s.source.name);
@@ -476,6 +494,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	// the name a person would give it: "Sales Invoices by Status", "Sum of Total by Month"
 	const save_title = computed(() => {
 		if (!step.value) return "";
+		// a title typed in the Chart tab is the chart's name: it has one
+		if (step.value.options?.title) return step.value.options.title;
 		const first = steps.value[0].source;
 		const word = (i, field) => short_label(label_of(i, field)).split(" › ").pop();
 		// a later step counts what the step before grouped by: its customers, not the invoices
@@ -496,6 +516,11 @@ export function use_explore(props, { embedded = false } = {}) {
 	async function save({ title, chart }) {
 		title = String(title || "").trim();
 		if (!title) throw new Error(__("Give the chart a name"));
+		// the name given here is the chart's one name: a title typed in the Chart tab was its draft
+		if (step.value.options?.title) {
+			const { title: typed, ...rest } = step.value.options;
+			step.value.options = rest;
+		}
 		const base = to_spec(steps.value, shown.value, ctx.value);
 		const explore_state = { steps: JSON.parse(JSON.stringify(steps.value)), at: at.value };
 		if (several.value > 1) {
@@ -834,6 +859,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_error,
 		load_kind,
 		error_retry,
+		error_kind,
 		reopen: () => open().catch(load_failed),
 		opening,
 		page_size,

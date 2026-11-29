@@ -60,7 +60,7 @@ describe("search", () => {
     ]);
   });
 
-  test("a whole-word start ranks before a match inside a word", () => {
+  test("a whole name ranks first, and a match inside a word is not offered", () => {
     const level = {
       groups: [
         {
@@ -84,7 +84,7 @@ describe("search", () => {
     };
     assert.deepEqual(
       search_groups(inside, "paid")[0].items.map((i) => i.key),
-      ["b", "a"]
+      ["b"]
     );
   });
 
@@ -128,8 +128,17 @@ describe("search", () => {
   test("rank says how a label meets the search", () => {
     assert.equal(rank("Status", "status"), 0);
     assert.equal(rank("Status", "sta"), 1);
-    assert.equal(rank("Posting Date", "date"), 2);
-    assert.equal(rank("Update", "date"), 3);
+    assert.equal(rank("Posting Date", "date"), 1);
+    assert.equal(rank("Update", "date"), -1);
+    assert.equal(rank("Sales Invoice › Company", "company"), 0);
+    assert.equal(
+      rank(
+        "Items of Sales Invoice",
+        "sales invoice item",
+        "Sales Invoice Item"
+      ),
+      2
+    );
     assert.equal(rank("Status", "xyz"), -1);
   });
 

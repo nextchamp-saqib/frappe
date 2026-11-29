@@ -55,13 +55,25 @@ export function why_fixed(spec, __ = ID) {
 		return __("a filter matches any of several conditions");
 	if (specs.some((sp) => (sp.order_by || []).some((o) => o.values)))
 		return __("a group's values are in an order you arranged");
-	const doctypes = new Set(
+	const formula = specs.flatMap((sp) => sp.metrics || []).find((m) => m.formula);
+	if (formula)
+		return __("it works out {0} as {1}", [formula.label || formula.key, words(formula)]);
+	// a saved Metric counts its own DocType: two Metrics, or a Metric beside a DocType, may read two
+	const sources = new Set(
 		specs.flatMap((sp) =>
 			parts(sp)
-				.map((p) => p.doctype)
+				.map((p) => (p.metric ? `metric:${p.metric}` : p.doctype))
 				.filter(Boolean)
 		)
 	);
-	if (doctypes.size > 1) return __("it reads more than one DocType");
-	return __("it combines its numbers in a formula");
+	if (sources.size > 1) return __("it reads more than one DocType or Metric");
+	return __("it reads a Metric Explore cannot open");
+}
+
+// a formula as a person reads it: "{net_sales} / {customers}" becomes "Net Sales / Customers"
+function words(formula) {
+	const label = Object.fromEntries(
+		(formula.parts || []).map((p) => [p.key, p.label || p.metric || p.key])
+	);
+	return String(formula.formula).replace(/\{(\w+)\}/g, (_, k) => label[k] || k);
 }

@@ -21,10 +21,30 @@ test("a chart Explore cannot change says why, in a person's words", () => {
     why_fixed({
       metrics: [COUNT, { aggregate: "count", doctype: "Sales Order" }],
     }),
-    "it reads more than one DocType"
+    "it reads more than one DocType or Metric"
   );
   assert.equal(
-    why_fixed({ metrics: [{ formula: "a / b", parts: [COUNT, COUNT] }] }),
-    "it combines its numbers in a formula"
+    why_fixed({
+      metrics: [
+        {
+          key: "avg",
+          label: "Average Net Sales",
+          formula: "{sales} / {customers}",
+          parts: [
+            { key: "sales", label: "Net Sales", metric: "Net Sales" },
+            {
+              key: "customers",
+              label: "Customers",
+              metric: "Active Customers",
+            },
+          ],
+        },
+      ],
+    }),
+    "it works out Average Net Sales as Net Sales / Customers"
+  );
+  assert.equal(
+    why_fixed({ metrics: [{ metric: "Leads" }, { metric: "Opportunities" }] }),
+    "it reads more than one DocType or Metric"
   );
 });
