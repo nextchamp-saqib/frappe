@@ -48,10 +48,14 @@
  *   format_compact(value, column)  A shortened one, such as "₹ 12.3 L", for axes and Number.
  *   __(text)          Translates a label.
  *
- * Amounts of several currencies are never one number: the result has a row per currency, its
- * `currency_group` column says which, and the metric column names it as `currency_field`. Each
- * currency is then a series, a reading or a row of its own, printed in its own currency, and
- * nothing adds them up: no total, no donut's hole.
+ * Amounts of several currencies are never one number: the result has a row per currency or per
+ * record that says it (a company), its `currency_group` column says which, and the metric column
+ * names it as `currency_field` (the currency itself) or `currency_by` (the record, with each one's
+ * currency). Each currency is then a series, a reading or a row of its own, printed in its own
+ * currency, and nothing adds them up: no total, no donut's hole. Two currencies take an axis
+ * each; a chart that cannot give each its own axis (a Row, a Donut, more than two) is drawn as
+ * the table. A group that keeps currencies apart (`currency_apart`) and holds one value names
+ * nothing: it is left out of the series' names.
  *
  * What a type cannot draw as set is said, not dropped in silence: `notes` lists it in words, for a
  * line under the chart (grammar H1, N3).
@@ -88,6 +92,19 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 	const fmt = formatters(env);
 	const shape = read_shape(columns || [], rows || [], env);
 
+	// amounts of several currencies that this chart would draw on one scale: the table instead
+	const apart = one_scale_currencies(type, shape);
+	if (apart.length) {
+		const config = table_config(shape, options, fmt, env);
+		const note = translate(
+			env,
+			type === "line" || type === "bar"
+				? "These amounts are in {0}: a chart gives an axis to two currencies at most, split by their currency, so they show as a table."
+				: "These amounts are in {0}, and this chart has one scale: they show as a table.",
+			[apart.join(", ")]
+		);
+		return { ...config, type: "table", notes: [note, ...(config.notes || [])] };
+	}
 	const build = { number: number_config, table: table_config, donut: donut_config }[type];
 	const config = build
 		? build(shape, options, fmt, env)
@@ -112,7 +129,7 @@ export function number_cards(columns = [], rows = []) {
 					({ column }) =>
 						column === metric ||
 						column.kind === "time" ||
-						(metric.currency_field && column.name === metric.currency_field)
+						(currency_column(metric) && column.name === currency_column(metric))
 				);
 			return {
 				name: metric.name,
@@ -200,6 +217,29 @@ export function sort_rows(rows, by, order = "asc") {
 // the result, read once
 
 function read_shape(columns, rows, env) {
+	let records = rows.map((row) =>
+		Object.fromEntries(columns.map((column, i) => [column.name, row[i]]))
+	);
+	// a group that keeps currencies apart and holds one value here (a reader of one company)
+	// names nothing, and an amount whose rows are all in one currency is in that currency
+	const one_value = (c) =>
+		c.kind === "group" &&
+		(c.currency_apart || c.currency_group) &&
+		new Set(records.map((r) => r[c.name])).size <= 1;
+	columns = columns
+		.filter((c) => !(records.length && one_value(c)))
+		.map((c) => {
+			if (c.kind !== "metric" || !currency_column(c)) return c;
+			const currencies = currencies_in(c, records);
+			return currencies.length > 1 || !records.length
+				? c
+				: {
+						...c,
+						currency: currencies[0] || c.currency,
+						currency_field: null,
+						currency_by: null,
+				  };
+		});
 	const time = columns.find((c) => c.kind === "time") || null;
 	// a currency splits what the person grouped by, never takes the axis from it
 	const groups = [
@@ -207,9 +247,6 @@ function read_shape(columns, rows, env) {
 		...columns.filter((c) => c.kind === "group" && c.currency_group),
 	];
 	const metrics = columns.filter((c) => c.kind === "metric");
-	let records = rows.map((row) =>
-		Object.fromEntries(columns.map((column, i) => [column.name, row[i]]))
-	);
 	// a time axis and a period-over-period change both read oldest first
 	if (time) {
 		records = [...records].sort((a, b) =>
@@ -229,25 +266,40 @@ function read_shape(columns, rows, env) {
 	};
 }
 
-/** A metric's column as it prints in one currency: the row's, for an amount whose rows each name
- * their own (`currency_field`); a plain number where no one currency is right. */
+/** The column that says each row's currency: the currency itself (`currency_field`), or the
+ * record whose currency it is (`currency_by`). */
+function currency_column(metric) {
+	return metric?.currency_field || metric?.currency_by?.field || null;
+}
+
+/** The currency of an amount in a row, or in a series' group values. */
+function currency_of(metric, values) {
+	if (!values) return null;
+	if (metric?.currency_field) return values[metric.currency_field] ?? null;
+	const by = metric?.currency_by;
+	return by ? by.currencies?.[values[by.field]] ?? null : null;
+}
+
+/** A metric's column as it prints in one currency: the row's, for an amount whose rows each say
+ * their own; a plain number where no one currency is right. */
 function in_currency(metric, currency) {
-	if (!metric?.currency_field) return metric;
+	if (!currency_column(metric)) return metric;
 	return currency
-		? { ...metric, currency, currency_field: null }
+		? { ...metric, currency, currency_field: null, currency_by: null }
 		: {
 				...metric,
 				format: "Number",
 				fieldtype: "Float",
 				currency: null,
 				currency_field: null,
+				currency_by: null,
 		  };
 }
 
-/** The currencies an amount's rows are in, when it has a row per currency. */
+/** The currencies an amount's rows are in, when each row says its own. */
 function currencies_in(metric, records) {
-	if (!metric?.currency_field) return [];
-	return [...new Set(records.map((r) => r[metric.currency_field]).filter(Boolean))].sort();
+	if (!currency_column(metric)) return [];
+	return [...new Set(records.map((r) => currency_of(metric, r)).filter(Boolean))].sort();
 }
 
 // ---------------------------------------------------------------------------
@@ -369,7 +421,7 @@ function axis_config(type, shape, options, fmt, env) {
 				key,
 				{
 					format: value_format(
-						in_currency(metric, meta.split_values[key]?.[metric?.currency_field]),
+						in_currency(metric, currency_of(metric, meta.split_values[key])),
 						options,
 						fmt
 					),
@@ -588,16 +640,14 @@ function currency_axes(type, shape) {
 		currencies.length === 2 &&
 		type !== "row" &&
 		metrics.length === 1 &&
-		split.some((c) => c.name === metric.currency_field);
+		split.some((c) => c.name === currency_column(metric));
 	return { currencies, two };
 }
 
-/** The currencies a Line, Bar or Row chart of this result draws on one scale of plain numbers,
- * for the screen to say so; none when each currency has its own axis or there is one. */
-export function one_scale_currencies(chart_type, columns = [], rows = []) {
-	const type = String(chart_type || "").toLowerCase();
-	if (!["line", "bar", "row"].includes(type)) return [];
-	const shape = read_shape(columns, rows, {});
+/** The currencies a Line, Bar, Row or Donut of this result would draw on one scale, which it
+ * never does; none when each currency has its own axis or there is one. */
+function one_scale_currencies(type, shape) {
+	if (!["line", "bar", "row", "donut"].includes(type)) return [];
 	if (currency_axes(type, shape).two) return [];
 	const all = new Set(shape.metrics.flatMap((m) => currencies_in(m, shape.records)));
 	return all.size > 1 ? [...all].sort() : [];
@@ -614,7 +664,7 @@ function two_currency_axes(props, meta, metric, currencies, fmt) {
 	}
 	const keys = Object.keys(meta.split_values);
 	const on = (currency) =>
-		keys.filter((k) => meta.split_values[k][metric.currency_field] === currency);
+		keys.filter((k) => currency_of(metric, meta.split_values[k]) === currency);
 	const axis = (currency, base = {}) => ({
 		...base,
 		title: base.title ? `${base.title} (${currency})` : currency,
@@ -746,18 +796,6 @@ function value_format(metric, options, fmt) {
 function donut_config(shape, options, fmt, env) {
 	const { time, groups, metrics, records } = shape;
 	const metric = metrics[0];
-	// a donut's slices are shares of one whole, and its hole their sum: not of several currencies
-	const currencies = currencies_in(metric, records);
-	if (currencies.length > 1)
-		return {
-			component_props: { data: [], category: "category", value: "value" },
-			meta: { metric: metric.name, metrics: [metric.name], groups: [] },
-			refused: translate(
-				env,
-				"These amounts are in {0}, and a donut would add them into one total. Filter to one company, or show them as a bar chart.",
-				[currencies.join(", ")]
-			),
-		};
 	const category_columns = groups.length ? groups : time ? [time] : [];
 	const meta = {
 		metric: metric?.name || null,
@@ -840,6 +878,8 @@ function donut_config(shape, options, fmt, env) {
 function number_notes({ metrics, groups }, env) {
 	const notes = [];
 	const name = (c) => c.label || c.name;
+	// a group that keeps currencies apart is shown: a figure each
+	groups = groups.filter((g) => !g.currency_group);
 	if (metrics.length > 1)
 		notes.push(
 			translate(env, "A number shows one value, {0}: {1} left out.", [
@@ -880,7 +920,7 @@ function number_config(shape, options, fmt, env) {
 		const at_last = time ? records.filter((r) => r[time.name] === last_time) : records;
 		props.value = currencies
 			.map((currency) => {
-				const rows = at_last.filter((r) => r[metric.currency_field] === currency);
+				const rows = at_last.filter((r) => currency_of(metric, r) === currency);
 				const v = rows.reduce((t, r) => t + (to_number(r[metric.name]) || 0), 0);
 				const column = in_currency(metric, currency);
 				return rows.length
@@ -986,10 +1026,7 @@ function table_config(shape, options, fmt, env) {
 					? (value, row) =>
 							value == null
 								? ""
-								: fmt.full(
-										value,
-										in_currency(column, row?.[column.currency_field])
-								  )
+								: fmt.full(value, in_currency(column, currency_of(column, row)))
 					: column.kind === "time"
 					? (value) =>
 							value == null
@@ -1018,14 +1055,23 @@ function table_config(shape, options, fmt, env) {
 			totals[m.name] = sum(m, records);
 			continue;
 		}
-		const of = currencies.map((c) => records.filter((r) => r[m.currency_field] === c));
+		const of = currencies.map((c) => records.filter((r) => currency_of(m, r) === c));
 		if (of.some((rows) => rows.length > 1))
 			total_texts[m.name] = of.map((rows, k) =>
 				fmt.full(sum(m, rows), in_currency(m, currencies[k]))
 			);
 	}
 	if (records.length > 1 && options.totals !== false)
-		for (const m of metrics) if (given[m.name] != null) totals[m.name] = given[m.name];
+		for (const m of metrics) {
+			const total = given[m.name];
+			if (total == null) continue;
+			// the engine's one total per currency
+			if (Array.isArray(total))
+				total_texts[m.name] = total.map((t) =>
+					fmt.full(t.value, in_currency(m, t.currency))
+				);
+			else totals[m.name] = total;
+		}
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
 	const notes = [];
@@ -1098,7 +1144,7 @@ export function on_second_axis(metric, metrics) {
  * never stack and read on axes of their own. */
 export function unit_of(metric) {
 	const format = metric_format(metric);
-	return format === "Currency" ? `Currency ${metric.currency_field || ""}` : format;
+	return format === "Currency" ? `Currency ${currency_column(metric) || ""}` : format;
 }
 
 export function metric_format(column) {

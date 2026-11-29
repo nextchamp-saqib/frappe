@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { number_cards as cards_of, one_scale_currencies } from "../chart/chart_config.js";
+import { number_cards as cards_of } from "../chart/chart_config.js";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import { source_level } from "../builder_shell/levels.js";
 import NumberCard from "../builder_shell/number_card.vue";
@@ -162,22 +162,6 @@ const split = computed(
 		(shown_result.value?.columns || []).filter((c) => c.kind === "group" || c.kind === "time")
 			.length > 1
 );
-// amounts of several currencies: two take an axis each (chart_config.js); more, or a row chart's
-// one value axis, share a scale of plain numbers, which is said, not hidden (grammar U1)
-const currencies = computed(() => {
-	const r = result.value;
-	if (!r || !show_chart.value || current_mode.value === "number") return [];
-	const metric = r.columns.find((c) => c.kind === "metric" && c.currency_field);
-	const k = metric ? r.columns.findIndex((c) => c.name === metric.currency_field) : -1;
-	if (k < 0) return [];
-	return [...new Set(r.rows.map((row) => row[k]).filter(Boolean))];
-});
-const one_scale = computed(() => {
-	const r = result.value;
-	if (!r || !show_chart.value || current_mode.value === "number") return [];
-	return one_scale_currencies(ex.chart_type.value, r.columns, r.rows);
-});
-
 // -- the table
 
 const table = computed(() => {
@@ -606,38 +590,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					dismissible
 					@dismiss="ex.note.value = null"
 				/>
-				<!-- a donut refuses them in its own words: the way out sits above it, no second note -->
-				<div
-					v-if="currencies.length > 1 && ex.chart_type.value === 'Donut'"
-					class="flex items-center gap-2"
-				>
-					<Button
-						size="sm"
-						icon-left="lucide-chart-column"
-						:label="__('Show as a bar chart')"
-						data-explore="as-bar"
-						@click="ex.chart_type.value = 'Bar'"
-					/>
-				</div>
-				<p
-					v-else-if="one_scale.length"
-					class="flex items-center gap-1.5 text-sm text-ink-gray-6"
-					data-explore="currencies"
-				>
-					<span class="lucide-info size-4 shrink-0" aria-hidden="true" />
-					{{
-						ex.chart_type.value !== "Row" || one_scale.length > 2
-							? __(
-									"These amounts are in {0}. The chart draws them on one scale of plain numbers; the table gives each in its own currency.",
-									[one_scale.join(", ")]
-							  )
-							: __(
-									"These amounts are in {0}. A row chart has one scale of plain numbers; a bar or line chart gives each currency its own.",
-									[one_scale.join(", ")]
-							  )
-					}}
-				</p>
-
 				<template v-if="show_chart">
 					<div
 						v-if="current_mode === 'number' && ex.chart_type.value === 'Number'"

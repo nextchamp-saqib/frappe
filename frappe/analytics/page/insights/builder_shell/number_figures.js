@@ -42,19 +42,33 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 	const before = times.length > 1 ? times[times.length - 2] : null;
 	const grain = time ? time.interval || time_grain(times) : null;
 
-	// the figures of one period (or of all rows when there is no time), one per currency
+	// the figures of one period (or of all rows when there is no time): one per row of the group
+	// that keeps currencies apart, each in its own currency and, for a record such as a company,
+	// labelled by it; never added on the client, which would be wrong for an average
 	function sums(when) {
-		const by = new Map();
+		const by_key = new Map();
 		for (const row of rows) {
 			if (t >= 0 && row[t] !== when) continue;
 			const v = number(row[m]);
 			if (v === null) continue;
+			const key = c >= 0 ? row[c] : b >= 0 ? row[b] : null;
 			const cur = currency_of(row);
-			by.set(cur, (by.get(cur) || 0) + v);
+			const label = b >= 0 ? row[b] ?? null : null;
+			if (by_key.has(key)) by_key.get(key).value += v;
+			else by_key.set(key, { value: v, currency: cur, label });
 		}
-		return [...by.entries()]
-			.sort(([a], [b]) => String(a ?? "").localeCompare(String(b ?? "")))
-			.map(([currency, value]) => ({ value, currency, type: currency ? "currency" : kind }));
+		const out = [...by_key.values()].sort(
+			(x, y) =>
+				String(x.currency ?? "").localeCompare(String(y.currency ?? "")) ||
+				String(x.label ?? "").localeCompare(String(y.label ?? ""))
+		);
+		// one figure needs no label
+		return out.map((f) => ({
+			value: f.value,
+			currency: f.currency,
+			type: f.currency ? "currency" : kind,
+			...(out.length > 1 && f.label ? { label: f.label } : {}),
+		}));
 	}
 
 	// a sum, average, lowest or highest of nothing is the card's one empty state, never "₹ 0.00"

@@ -132,10 +132,33 @@ test("an amount grouped by the record that says its currency is a figure in each
     ]
   );
   assert.deepEqual(
-    out.figures.map((f) => [f.value, f.currency]),
+    out.figures.map((f) => [f.value, f.currency, f.label]),
     [
-      [300, "INR"],
-      [5, "USD"],
+      [300, "INR", "Kaveri Traders"],
+      [5, "USD", "Harbor Supply"],
     ]
   );
+  // two companies of one currency are a figure each: an average of each is not added
+  const two = number_figures(
+    [
+      company,
+      {
+        ...by_company,
+        aggregate: "avg",
+        currency_by: { field: "company", currencies: { A: "INR", B: "INR" } },
+      },
+    ],
+    [
+      ["A", 10],
+      ["B", 20],
+    ]
+  );
+  assert.deepEqual(
+    two.figures.map((f) => [f.value, f.label]),
+    [
+      [10, "A"],
+      [20, "B"],
+    ]
+  );
+  assert.equal(two.delta, null);
 });

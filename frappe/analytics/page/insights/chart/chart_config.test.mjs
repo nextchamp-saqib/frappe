@@ -7,7 +7,6 @@ import {
   chart_config,
   format_period,
   number_cards,
-  one_scale_currencies,
   point_for_event,
   shade_of,
   sort_rows,
@@ -448,49 +447,41 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     assert.deepEqual(props.y2, ["West · USD"]);
   });
 
-  test("currencies along the x axis keep one scale, and the screen is told", () => {
-    const columns = [CURRENCY, GROUP, PER];
+  test("a chart that cannot give each currency its own axis is drawn as the table", () => {
+    // the person grouped by currency first: it is the x axis, and no series has one currency
+    const PICKED = { ...CURRENCY, currency_group: undefined };
     const rows = [
       ["INR", "Retail", 5000],
       ["USD", "Retail", 120],
+      ["USD", "Trade", 90],
     ];
-    // the person grouped by currency first: it is the x axis, and no series has one currency
-    const PICKED = { ...CURRENCY, currency_group: undefined };
-    const config = chart_config(
+    const on_x = chart_config("Bar", [PICKED, GROUP, PER], rows, {}, ENV);
+    assert.equal(on_x.type, "table");
+    assert.match(on_x.notes[0], /INR, USD/);
+    // split by currency: an axis each
+    const by_group = rows.map(([currency, group, value]) => [
+      group,
+      currency,
+      value,
+    ]);
+    const split = chart_config(
       "Bar",
-      [PICKED, GROUP, PER],
-      [
-        ["INR", "Retail", 5000],
-        ["USD", "Retail", 120],
-        ["USD", "Trade", 90],
-      ],
+      [GROUP, CURRENCY, PER],
+      by_group,
       {},
       ENV
     );
-    assert.equal(config.component_props.x, "company.default_currency");
-    assert.equal(config.component_props.y2, undefined);
-    assert.equal(config.component_props.splitBy, "__series");
-    assert.deepEqual(
-      one_scale_currencies(
-        "Bar",
-        [CURRENCY, PER],
-        [
-          ["INR", 5000],
-          ["USD", 120],
-        ]
-      ),
-      ["INR", "USD"]
+    assert.equal(split.type, "bar");
+    assert.deepEqual(split.component_props.y, ["INR"]);
+    assert.deepEqual(split.component_props.y2, ["USD"]);
+    // a row chart has one value axis
+    assert.equal(
+      chart_config("Row", [GROUP, CURRENCY, PER], by_group, {}, ENV).type,
+      "table"
     );
-    // split by currency: an axis each, nothing to say
-    assert.deepEqual(one_scale_currencies("Bar", columns, rows), []);
-    assert.deepEqual(one_scale_currencies("Row", columns, rows), [
-      "INR",
-      "USD",
-    ]);
-    assert.deepEqual(one_scale_currencies("Table", columns, rows), []);
   });
 
-  test("three currencies share one axis of plain numbers, a series each", () => {
+  test("three currencies are drawn as the table, each row in its own", () => {
     const config = chart_config(
       "Bar",
       [MONTH, CURRENCY, PER],
@@ -502,27 +493,10 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       {},
       ENV
     );
-    const props = config.component_props;
-    assert.equal(props.splitBy, "__series");
-    assert.equal(props.y2, undefined);
-    assert.equal(props.seriesConfig.INR.format(5000), "₹5,000.00");
-    assert.doesNotMatch(props.yAxis.format(5000), /[₹$]/);
-  });
-
-  test("a row chart of two currencies has one value axis: plain numbers", () => {
-    const config = chart_config(
-      "Row",
-      [GROUP, CURRENCY, PER],
-      [
-        ["Retail", "INR", 5000],
-        ["Retail", "USD", 120],
-      ],
-      {},
-      ENV
-    );
-    const props = config.component_props;
-    assert.equal(props.y2, undefined);
-    assert.doesNotMatch(props.yAxis.format(5000), /[₹$]/);
+    assert.equal(config.type, "table");
+    assert.match(config.notes[0], /EUR, INR, USD/);
+    const amount = config.table.columns.find((c) => c.name === PER.name);
+    assert.equal(amount.format(5000, { [CURRENCY.name]: "INR" }), "₹5,000.00");
   });
 
   test("stacked bars of several currencies are not stacked, and none fold into Others", () => {
@@ -614,7 +588,7 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     ]);
   });
 
-  test("a donut of several currencies stays a donut that says why it is not drawn", () => {
+  test("a donut of several currencies is drawn as the table, which adds nothing across them", () => {
     const config = chart_config(
       "Donut",
       [CURRENCY, PER],
@@ -625,10 +599,115 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       {},
       ENV
     );
-    assert.equal(config.type, "donut");
-    assert.equal(config.table, undefined);
-    assert.deepEqual(config.component_props.data, []);
-    assert.match(config.refused, /INR, USD/);
+    assert.equal(config.type, "table");
+    assert.match(config.notes[0], /INR, USD/);
+    assert.equal(config.table.totals, null);
+  });
+
+  test("each company's amounts are in its own currency, on an axis of its own", () => {
+    const COMPANY = {
+      name: "company",
+      label: "Company",
+      kind: "group",
+      fieldtype: "Link",
+      currency_group: true,
+    };
+    const BY = {
+      ...SALES,
+      currency_by: {
+        field: "company",
+        currencies: { "Harbor Supply": "USD", "Kaveri Traders": "INR" },
+      },
+      currencies: ["INR", "USD"],
+    };
+    const rows = [
+      ["2026-10-01", "Harbor Supply", 120],
+      ["2026-10-01", "Kaveri Traders", 5000],
+      ["2026-11-01", "Harbor Supply", 130],
+      ["2026-11-01", "Kaveri Traders", 6000],
+    ];
+    const props = chart_config(
+      "Line",
+      [MONTH, COMPANY, BY],
+      rows,
+      {},
+      ENV
+    ).component_props;
+    assert.deepEqual(props.y, ["Kaveri Traders"]);
+    assert.deepEqual(props.y2, ["Harbor Supply"]);
+    assert.match(props.yAxis.format(6000), /₹/);
+    assert.match(props.y2Axis.format(130), /\$/);
+    const table = chart_config(
+      "Table",
+      [MONTH, COMPANY, BY],
+      rows,
+      {},
+      ENV
+    ).table;
+    assert.equal(
+      table.columns[2].format(120, { company: "Harbor Supply" }),
+      "$120.00"
+    );
+    assert.deepEqual(table.total_texts[BY.name], ["₹11,000.00", "$250.00"]);
+    // the engine's totals, one per currency, are taken over the browser's
+    const given = chart_config(
+      "Table",
+      [MONTH, COMPANY, BY],
+      rows,
+      {},
+      {
+        ...ENV,
+        totals: {
+          [BY.name]: [
+            { currency: "INR", value: 1 },
+            { currency: "USD", value: 2 },
+          ],
+        },
+      }
+    ).table;
+    assert.deepEqual(given.total_texts[BY.name], ["₹1.00", "$2.00"]);
+    // a Number per company is one figure per currency, and says no group was not shown
+    const number = chart_config("Number", [MONTH, COMPANY, BY], rows, {}, ENV);
+    assert.equal(number.component_props.value, "₹6,000.00 · $130.00");
+    assert.deepEqual(number.notes, []);
+  });
+
+  test("a group that keeps currencies apart and holds one value names nothing", () => {
+    const COMPANY = {
+      name: "company",
+      label: "Company",
+      kind: "group",
+      fieldtype: "Link",
+      currency_apart: true,
+    };
+    const ONE = { ...SALES, currency: "INR" };
+    const rows = [
+      ["Commercial", "Kaveri Traders", 5000],
+      ["Government", "Kaveri Traders", 300],
+    ];
+    const donut = chart_config("Donut", [GROUP, COMPANY, ONE], rows, {}, ENV);
+    assert.deepEqual(
+      donut.component_props.data.map((d) => d.category),
+      ["Commercial", "Government"]
+    );
+    const table = chart_config(
+      "Table",
+      [GROUP, COMPANY, ONE],
+      rows,
+      {},
+      ENV
+    ).table;
+    assert.deepEqual(
+      table.columns.map((c) => c.name),
+      ["customer_group", "Net Sales"]
+    );
+    // a group the person picked that is not one that keeps currencies apart stays
+    const plain = { ...COMPANY, currency_apart: undefined };
+    assert.equal(
+      chart_config("Table", [GROUP, plain, ONE], rows, {}, ENV).table.columns
+        .length,
+      3
+    );
   });
 
   test("a table with nothing to add has no Total row", () => {
