@@ -96,13 +96,15 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 	const apart = one_scale_currencies(type, shape);
 	if (apart.length) {
 		const config = table_config(shape, options, fmt, env);
-		const note = translate(
-			env,
-			type === "line" || type === "bar"
-				? "These amounts are in {0}: a chart gives an axis to two currencies at most, split by their currency, so they show as a table."
-				: "These amounts are in {0}, and this chart has one scale: they show as a table.",
-			[apart.join(", ")]
-		);
+		const why =
+			type !== "line" && type !== "bar"
+				? "These amounts are in {0}, and this chart has one scale: they show as a table."
+				: shape.metrics.length > 1
+				? "These amounts are in {0}, and a chart of more than one value draws them on one scale: they show as a table."
+				: apart.length > 2
+				? "These amounts are in {0}: a chart gives an axis to two currencies at most, so they show as a table."
+				: "These amounts are in {0}: a chart gives each currency an axis when it is split by their currency, so they show as a table.";
+		const note = translate(env, why, [signs_of(apart, env)]);
 		return { ...config, type: "table", notes: [note, ...(config.notes || [])] };
 	}
 	const build = { number: number_config, table: table_config, donut: donut_config }[type];
@@ -642,6 +644,24 @@ function currency_axes(type, shape) {
 		metrics.length === 1 &&
 		split.some((c) => c.name === currency_column(metric));
 	return { currencies, two };
+}
+
+// currencies said by their signs, as a list: "₹ and $"
+function signs_of(codes, env) {
+	const locale = env.locale || undefined;
+	const sign = (code) => {
+		try {
+			const parts = new Intl.NumberFormat(locale, {
+				style: "currency",
+				currency: code,
+				currencyDisplay: "narrowSymbol",
+			}).formatToParts(0);
+			return parts.find((p) => p.type === "currency")?.value || code;
+		} catch {
+			return code;
+		}
+	};
+	return new Intl.ListFormat(locale, { type: "conjunction" }).format(codes.map(sign));
 }
 
 /** The currencies a Line, Bar, Row or Donut of this result would draw on one scale, which it

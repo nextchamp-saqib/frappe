@@ -457,7 +457,7 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     ];
     const on_x = chart_config("Bar", [PICKED, GROUP, PER], rows, {}, ENV);
     assert.equal(on_x.type, "table");
-    assert.match(on_x.notes[0], /INR, USD/);
+    assert.match(on_x.notes[0], /₹ and \$/);
     // split by currency: an axis each
     const by_group = rows.map(([currency, group, value]) => [
       group,
@@ -494,7 +494,7 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       ENV
     );
     assert.equal(config.type, "table");
-    assert.match(config.notes[0], /EUR, INR, USD/);
+    assert.match(config.notes[0], /€, ₹, and \$/);
     const amount = config.table.columns.find((c) => c.name === PER.name);
     assert.equal(amount.format(5000, { [CURRENCY.name]: "INR" }), "₹5,000.00");
   });
@@ -600,8 +600,27 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       ENV
     );
     assert.equal(config.type, "table");
-    assert.match(config.notes[0], /INR, USD/);
+    assert.match(config.notes[0], /₹ and \$/);
     assert.equal(config.table.totals, null);
+  });
+
+  test("two values over two currencies say why they show as a table, in their signs", () => {
+    const ORDERS = { ...PER, name: "orders", label: "Order Value" };
+    const config = chart_config(
+      "Bar",
+      [MONTH, CURRENCY, PER, ORDERS],
+      [
+        ["2026-10-01", "INR", 5000, 6000],
+        ["2026-10-01", "USD", 120, 130],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.type, "table");
+    assert.equal(
+      config.notes[0],
+      "These amounts are in ₹ and $, and a chart of more than one value draws them on one scale: they show as a table."
+    );
   });
 
   test("each company's amounts are in its own currency, on an axis of its own", () => {
@@ -1343,7 +1362,7 @@ describe("the Chart tab's options (spec part 11)", () => {
     );
     assert.notEqual(config.component_props.x, "__all");
     assert.equal(config.component_props.stacked, undefined);
-    assert.match(config.notes[0], /amounts are in INR, USD/);
+    assert.match(config.notes[0], /amounts are in ₹ and \$/);
   });
 
   test("a pie is a whole ring or a half one, and says which values it leaves out (DK16, RV06)", () => {
