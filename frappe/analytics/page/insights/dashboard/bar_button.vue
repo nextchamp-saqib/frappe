@@ -42,7 +42,14 @@ function toggle() {
 function pick(e) {
 	emit("pick", e);
 }
-defineExpose({ open: () => !open.value && toggle() });
+// asked by the control itself (a step that opens again after a pick): not a click after a close
+defineExpose({
+	open() {
+		if (open.value) return;
+		closed_at = 0;
+		toggle();
+	},
+});
 </script>
 
 <template>

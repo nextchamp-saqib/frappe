@@ -100,6 +100,8 @@ test("a Dynamic Link waits for the person's pick, and keeps it once made", () =>
   });
   assert.equal(picked.how, "stored");
   assert.equal(field_said(picked), "Party, when Party Type is Customer");
+  // a list of cards says the field alone
+  assert.equal(field_said(picked, undefined, { short: true }), "Party");
 });
 
 test("of two Links, the one named as the DocType is offered first and stored", () => {

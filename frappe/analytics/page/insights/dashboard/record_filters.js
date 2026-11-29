@@ -29,7 +29,12 @@ export function card_doctypes(spec, metric_doctypes = {}) {
 export function candidates(doctype, meta, target, __ = ID) {
 	const out = [];
 	if (doctype === target)
-		out.push({ key: "name", field: "name", label: __("The record itself") });
+		out.push({
+			key: "name",
+			field: "name",
+			label: __("The record itself"),
+			short: __("The record itself"),
+		});
 	const by_name = Object.fromEntries((meta?.fields || []).map((df) => [df.fieldname, df]));
 	for (const df of meta?.fields || []) {
 		if (df.fieldtype === "Link" && df.options === target)
@@ -37,6 +42,7 @@ export function candidates(doctype, meta, target, __ = ID) {
 				key: df.fieldname,
 				field: df.fieldname,
 				label: __(df.label || df.fieldname),
+				short: __(df.label || df.fieldname),
 			});
 		else if (df.fieldtype === "Dynamic Link" && by_name[df.options]) {
 			const type = by_name[df.options];
@@ -48,6 +54,8 @@ export function candidates(doctype, meta, target, __ = ID) {
 					__(type.label || type.fieldname),
 					__(target),
 				]),
+				// a list of cards names the field alone: its step says the type
+				short: __(df.label || df.fieldname),
 				dynamic: true,
 			});
 		}
@@ -101,8 +109,10 @@ export function fields_to_store(doctypes, metas, target, stored = {}) {
 	return out;
 }
 
-/** The field of a map entry in words: "Customer", "Party, when Party Type is Customer". */
-export function field_said(r, __ = ID) {
+/** The field of a map entry in words: "Customer", "Party, when Party Type is Customer"; with
+ * `short`, the field alone ("Party"). */
+export function field_said(r, __ = ID, { short = false } = {}) {
 	if (!r.field) return "";
-	return r.candidates.find((c) => same(c.field, r.field))?.label || "";
+	const c = r.candidates.find((x) => same(x.field, r.field));
+	return (short ? c?.short : c?.label) || "";
 }

@@ -141,25 +141,38 @@ watch(
 	(on) => on && ensure_sources(),
 	{ immediate: true }
 );
-// Where it applies: each DocType the cards it applies to read, the cards that read it, and how it
-// is reached. A card Applies to leaves out is not listed: the two say one thing.
-function reach_of(f) {
-	const by = new Map();
-	for (const item of items.value) {
-		if (item.item_type !== "Chart") continue;
-		if (item.chart && Array.isArray(f.applies_to) && !f.applies_to.includes(item.chart))
-			continue;
-		for (const dt of item_doctypes(item)) {
-			if (!by.has(dt)) by.set(dt, []);
-			by.get(dt).push(card_title(item) || __("Untitled chart"));
-		}
-	}
-	return [...by.entries()]
-		.filter(([dt]) => dt in metas)
-		.map(([doctype, cards]) => ({
-			doctype,
-			cards,
-			r: resolve(doctype, metas[doctype], f.options, f.fields?.[doctype], __),
+// Where it applies: each saved card with the DocTypes it reads whose meta is known, and how the
+// filter reaches each: by a field of a record's map (`resolve`), or by its own fieldname (`has`)
+const STANDARD = ["name", "owner", "creation", "modified", "modified_by", "docstatus"];
+function cards_for(f) {
+	return items.value
+		.filter((i) => i.item_type === "Chart" && i.chart)
+		.map((item) => ({
+			chart: item.chart,
+			title: card_title(item) || __("Untitled chart"),
+			sources: item_doctypes(item)
+				.filter((dt) => dt in metas)
+				.map((doctype) =>
+					is_record(f)
+						? {
+								doctype,
+								r: resolve(
+									doctype,
+									metas[doctype],
+									f.options,
+									f.fields?.[doctype],
+									__
+								),
+						  }
+						: {
+								doctype,
+								has:
+									STANDARD.includes(f.fieldname) ||
+									(metas[doctype]?.fields || []).some(
+										(df) => df.fieldname === f.fieldname
+									),
+						  }
+				),
 		}));
 }
 // the picks a filter on a record keeps, and a tie's Link named as the record, which the server
@@ -676,8 +689,7 @@ const SPAN = {
 						:filter="f"
 						:value="d.values.value[f.fieldname] || null"
 						:editing="editing"
-						:cards="chart_cards"
-						:reach="editing && is_record(f) ? reach_of(f) : []"
+						:cards="editing ? cards_for(f) : []"
 						@value="
 							(v) => (d.values.value = { ...d.values.value, [f.fieldname]: v || '' })
 						"

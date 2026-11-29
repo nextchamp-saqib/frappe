@@ -1,27 +1,27 @@
 <script setup>
 // A dashboard filter on the bar: "Company · Kaveri Traders", a Button that opens one picker
 // (grammar D1, P1) on its value now (A1). A reader picks a value. In Edit the same picker has two
-// steps: its Value, and Applies to, the cards it reaches (none named means every card whose
-// source has the field); a filter on a record has a third, Where it applies: for each DocType of
-// the cards, the field it is matched by, picked where two fields link or the link is dynamic
-// (spec-next 9b, grammar D1). The × beside it removes it, always in view (N1).
-import { computed, reactive, ref } from "vue";
+// steps: its Value, and Where it applies: each card with the field the filter uses there, "Pick a
+// field" where the person must choose (two fields link, or the link is dynamic), or "Not
+// filtered". It stores what it always did: the cards it reaches (`applies_to`, none named means
+// every card) and, for a filter on a record, the field of each DocType (`fields`, spec-next 9b).
+// The × beside it removes it, always in view (N1).
+import { computed, nextTick, reactive, ref } from "vue";
 import { Button, call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import BarButton from "./bar_button.vue";
 import { BETWEEN, between_key, period_label, range_of } from "./periods.js";
-import { default_of, field_said, is_record } from "./record_filters.js";
+import { field_said, is_record } from "./record_filters.js";
 
 const props = defineProps({
 	filter: { type: Object, required: true },
 	value: { type: String, default: null },
 	editing: { type: Boolean, default: false },
-	// the dashboard's chart cards: [{chart, title}]
+	// the dashboard's chart cards: [{chart, title, sources: [{doctype, r, has}]}], each source a
+	// DocType the card reads whose meta is known: for a filter on a record `r`, as record_filters.js
+	// `resolve` gives it; else `has`, whether it has the filter's field
 	cards: { type: Array, default: () => [] },
-	// a filter on a record, for each DocType of the cards: [{doctype, cards: [title], r}], `r` as
-	// record_filters.js `resolve` gives it
-	reach: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["value", "applies_to", "remove", "field"]);
 
@@ -103,11 +103,11 @@ function values_level() {
 	return level;
 }
 
-// Applies to: the cards by their titles, a second of one title told apart by its number
+// Where it applies: the cards by their titles, a second of one title told apart by its number
 const titled = computed(() => {
 	const seen = {};
 	return props.cards.map((c) => {
-		const t = c.title || __("Untitled");
+		const t = c.title || __("Untitled chart");
 		seen[t] = (seen[t] || 0) + 1;
 		return { ...c, label: seen[t] > 1 ? `${t} (${seen[t]})` : t };
 	});
@@ -116,93 +116,138 @@ const applied = computed(() => {
 	const named = props.filter.applies_to;
 	return new Set(Array.isArray(named) ? named : props.cards.map((c) => c.chart));
 });
-const applies_text = computed(() =>
-	applied.value.size === props.cards.length
-		? __("Every card")
-		: __("{0} of {1} cards", [applied.value.size, props.cards.length])
-);
-
-// Where it applies: a row for each DocType, its field as the hint; one with a choice to make opens
-// its fields
-const NONE = "__none";
 const target = computed(() => __(props.filter.options || props.filter.label));
-const reached = computed(() => props.reach.filter((x) => x.r.field));
-const where_text = computed(() =>
-	!props.reach.length
-		? __("No cards yet")
-		: reached.value.length === props.reach.length
-		? __("Every source")
-		: __("{0} of {1} sources", [reached.value.length, props.reach.length])
-);
+const NOT = "__not";
+// what the filter does to a card: its field there, a field to pick, or nothing
+function said_of(card) {
+	if (!applied.value.has(card.chart)) return { text: __("Not filtered"), reached: false };
+	if (!card.sources.length) return { text: "", reached: true };
+	if (!is_record(props.filter)) {
+		const has = card.sources.some((x) => x.has);
+		return has
+			? { text: name.value, reached: true }
+			: { text: __("No field {0}", [name.value]), reached: false, none: true };
+	}
+	const parts = card.sources.map((x) => ({
+		doctype: x.doctype,
+		text: x.r.field
+			? field_said(x.r, __, { short: true })
+			: x.r.how === "none"
+			? ""
+			: __("Pick a field"),
+		pick: !x.r.field && x.r.how !== "none",
+	}));
+	if (parts.every((x) => !x.text))
+		return { text: __("No field links to {0}", [target.value]), reached: false, none: true };
+	const text =
+		parts.length === 1
+			? parts[0].text
+			: parts.map((x) => __("{0}: {1}", [__(x.doctype), x.text || __("none")])).join(" · ");
+	return { text, reached: !parts.some((x) => x.pick), pick: parts.some((x) => x.pick) };
+}
+const where_text = computed(() => {
+	if (!props.cards.length) return __("No cards yet");
+	const said = titled.value.map(said_of);
+	const picks = said.filter((x) => x.pick).length;
+	if (picks)
+		return picks === 1
+			? __("Pick a field for 1 card")
+			: __("Pick a field for {0} cards", [picks]);
+	const reached = said.filter((x) => x.reached).length;
+	return reached === props.cards.length
+		? __("Every card")
+		: __("{0} of {1} cards", [reached, props.cards.length]);
+});
 function where_level() {
 	return {
 		title: __("Where {0} applies", [name.value]),
-		placeholder: __("Search the sources…"),
-		noun: __("source"),
+		placeholder: __("Search the cards…"),
+		noun: __("card"),
 		hints: "always",
-		groups: [{ label: "", items: props.reach.map(where_row) }],
+		groups: [{ label: "", items: titled.value.map(where_row) }],
 		empty: __("Add a chart first"),
 	};
 }
-function where_row(x) {
-	const cards = x.cards.join(", ");
-	const said = field_said(x.r, __);
-	const base = { key: x.doctype, label: __(x.doctype), icon: "lucide-database" };
-	if (x.r.how === "none")
-		return {
-			...base,
-			disabled: true,
-			title: __("No field links to {0}: {1} shows every {2}", [
-				target.value,
-				cards,
-				target.value.toLowerCase(),
-			]),
-		};
+function where_row(card) {
+	const said = said_of(card);
 	return {
-		...base,
-		hint: said || __("Pick a field"),
-		next: () => fields_level(x),
+		key: card.chart,
+		label: card.label,
+		icon: "lucide-chart-column",
+		hint: said.text,
+		next: () => card_level(card, said),
 	};
 }
-function fields_level(x) {
-	const now = x.r.candidates.find((c) => JSON.stringify(c.field) === JSON.stringify(x.r.field));
-	// "None" only where no field is taken without a pick
-	const own_rule = default_of(x.doctype, props.filter.options, x.r.candidates).field !== null;
+// one card: the fields that can hold the filter's value in each DocType it reads, and Not filtered
+function card_level(card, said) {
+	const on = applied.value.has(card.chart);
+	const others = (doctype) =>
+		titled.value
+			.filter((c) => c.chart !== card.chart && c.sources.some((x) => x.doctype === doctype))
+			.map((c) => c.label);
+	const groups = is_record(props.filter)
+		? card.sources.map((x) => {
+				const shared = others(x.doctype);
+				return {
+					label: shared.length
+						? __("{0}, as on {1}", [__(x.doctype), shared.join(", ")])
+						: card.sources.length > 1
+						? __(x.doctype)
+						: __("Fields that hold a {0}", [target.value]),
+					items: x.r.candidates.map((c) => ({
+						key: `${x.doctype}|${c.key}`,
+						label: c.label,
+						icon: c.dynamic ? "lucide-shuffle" : "lucide-link",
+						doctype: x.doctype,
+						field: c.field,
+					})),
+				};
+		  })
+		: [
+				{
+					label: "",
+					items: [
+						{
+							key: "__field",
+							label: name.value,
+							icon: "lucide-link",
+							disabled: said.none,
+							title: said.none
+								? __("{0} has no field {1}", [card.label, name.value])
+								: "",
+						},
+					],
+				},
+		  ];
+	const chosen = card.sources.find((x) => x.r?.field);
+	const now = chosen?.r.candidates.find(
+		(c) => JSON.stringify(c.field) === JSON.stringify(chosen.r.field)
+	);
 	return {
-		title: __(x.doctype),
-		placeholder: __("Search the fields of {0}", [__(x.doctype)]),
+		title: card.label,
+		placeholder: __("Search the fields…"),
 		noun: __("field"),
 		hints: "always",
-		current: now?.key || (x.r.field ? null : NONE),
+		current: !on
+			? NOT
+			: is_record(props.filter)
+			? now
+				? `${chosen.doctype}|${now.key}`
+				: null
+			: "__field",
 		groups: [
+			...groups.filter((g) => g.items.length),
 			{
-				label: __("Fields that hold a {0}", [target.value]),
-				items: x.r.candidates.map((c) => ({
-					key: c.key,
-					label: c.label,
-					icon: c.dynamic ? "lucide-shuffle" : "lucide-link",
-					field: c.field,
-				})),
+				label: "",
+				items: [
+					{
+						key: NOT,
+						label: __("Not filtered"),
+						hint: __("Shows every {0}", [target.value.toLowerCase()]),
+						icon: "lucide-minus",
+					},
+				],
 			},
-			...(own_rule
-				? []
-				: [
-						{
-							label: "",
-							items: [
-								{
-									key: NONE,
-									label: __("None"),
-									hint: __("{0} shows every {1}", [
-										x.cards.join(", "),
-										target.value.toLowerCase(),
-									]),
-									icon: "lucide-minus",
-									field: null,
-								},
-							],
-						},
-				  ]),
 		],
 	};
 }
@@ -227,6 +272,8 @@ function root() {
 		title: name.value,
 		placeholder: __("Change {0}…", [name.value]),
 		hints: "always",
+		// a menu of steps, not a choice: no row is marked
+		current: "",
 		groups: [
 			{
 				label: "",
@@ -239,66 +286,57 @@ function root() {
 						next: values_level,
 					},
 					{
-						key: "applies",
-						label: __("Applies to"),
-						icon: "lucide-layout-dashboard",
-						hint: props.cards.length ? applies_text.value : __("No cards yet"),
+						key: "where",
+						label: __("Where it applies"),
+						icon: "lucide-waypoints",
+						hint: where_text.value,
 						disabled: !props.cards.length,
 						title: props.cards.length ? "" : __("Add a chart first"),
-						next: () => ({
-							kind: "condition",
-							title: __("Applies to"),
-							field: {
-								label: __("cards"),
-								fieldtype: "Select",
-								choices: titled.value.map((c) => c.label),
-							},
-						}),
+						next: where_level,
 					},
-					...(is_record(props.filter)
-						? [
-								{
-									key: "where",
-									label: __("Where it applies"),
-									icon: "lucide-waypoints",
-									hint: where_text.value,
-									disabled: !props.reach.length,
-									title: props.reach.length ? "" : __("Add a chart first"),
-									next: where_level,
-								},
-						  ]
-						: []),
 				],
 			},
 		],
 	};
 }
+// a pick in Where it applies goes back to its list of cards, for the next card (P1)
+const back_to_where = ref(false);
 const current = computed(() => {
+	if (back_to_where.value) return ["where"];
 	const now = is_date.value && props.value ? BETWEEN : props.value || ANY;
 	return props.editing ? ["value", now] : [now];
 });
-// the step a pick opens on: the cards it applies to, or a date filter's two days
+const open_depth = computed(() => (back_to_where.value ? 1 : 0));
+// the step a pick opens on: a date filter's two days
 const step_value = computed(() => {
-	if (props.editing) return condition_value.value;
-	const r = is_date.value ? range_of(props.value) : null;
-	return is_date.value ? { between: r?.from ? [r.from, r.to] : ["", ""] } : null;
+	if (!is_date.value) return null;
+	const r = range_of(props.value);
+	return { between: r?.from ? [r.from, r.to] : ["", ""] };
 });
-const condition_value = computed(() =>
-	titled.value.filter((c) => applied.value.has(c.chart)).map((c) => c.label)
-);
 
-function pick({ item, value, path }) {
+function set_card(chart, on) {
+	const now = new Set(applied.value);
+	if (on) now.add(chart);
+	else now.delete(chart);
+	const charts = props.cards.map((c) => c.chart).filter((c) => now.has(c));
+	// every card is the same as none named: a card added later is reached too
+	emit("applies_to", charts.length === props.cards.length ? null : charts);
+}
+
+function pick({ item, path }) {
 	if (path?.[0]?.key === "where" && item && path.length === 3) {
-		emit("field", path[1].key, item.field ?? null);
-		return;
-	}
-	if (value !== undefined && path[0]?.key === "applies") {
-		const labels = new Set(Array.isArray(value) ? value : value.values);
-		const on = titled.value.filter((c) =>
-			Array.isArray(value) ? labels.has(c.label) : !labels.has(c.label)
-		);
-		// every card is the same as none named: a card added later is reached too
-		emit("applies_to", on.length === props.cards.length ? null : on.map((c) => c.chart));
+		const chart = path[1].key;
+		if (item.key === NOT) set_card(chart, false);
+		else {
+			if (item.doctype) emit("field", item.doctype, item.field ?? null);
+			if (!applied.value.has(chart)) set_card(chart, true);
+		}
+		back_to_where.value = true;
+		nextTick(() => {
+			bar.value?.open();
+			// the picker mounts on the next render, on Where it applies
+			nextTick(() => (back_to_where.value = false));
+		});
 		return;
 	}
 	if (value?.between) {
@@ -317,8 +355,8 @@ function pick({ item, value, path }) {
 			:root="root"
 			:current="current"
 			:value="step_value"
-			:open_depth="0"
-			:width="is_record(filter) && editing ? 320 : 272"
+			:open_depth="open_depth"
+			:width="editing ? 320 : 272"
 			icon="lucide-filter"
 			:name="__('{0}: {1}', [name, shown_value || any_label])"
 			:class="editing ? 'rounded-r-none' : ''"
