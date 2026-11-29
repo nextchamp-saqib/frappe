@@ -4,15 +4,23 @@
 
 const WORD = /[^\p{L}\p{N}]+/u;
 
-// how well a row meets a search: its whole name (or the last part of a path, "Sales Invoice ›
-// Company"), then a word of its name that starts with it, then a word of its hint ("Sales Invoice
-// Item" under "Items of Sales Invoice"); -1 none. A match inside a word ("upDATE") is none.
+// how well a row meets a search (grammar P4): its whole name (or the last part of a path, "Sales
+// Invoice › Company"), then a name that starts with it ("Outstanding Amount" for "outstanding"),
+// then a word of its name that starts with it ("Update Outstanding for Self"), then each typed word
+// starting a word of its name ("customer terr" for "Customer › Territory": the link's name typed),
+// then a word of its hint ("Sales Invoice Item" under "Items of Sales Invoice"); -1 none. A match
+// inside a word ("upDATE") is none.
 export function rank(label, q, hint = "") {
 	const l = String(label).toLowerCase();
-	if (!q) return 3;
-	if (l === q || l.split(" › ").pop() === q) return 0;
-	if (word_start(l, q)) return 1;
-	if (hint && word_start(String(hint).toLowerCase(), q)) return 2;
+	if (!q) return 5;
+	const last = l.split(" › ").pop();
+	const flat = l.replaceAll(" › ", " ");
+	if (l === q || last === q || flat === q) return 0;
+	if (last.startsWith(q) || flat.startsWith(q)) return 1;
+	if (word_start(l, q)) return 2;
+	const words = q.split(/\s+/);
+	if (words.length > 1 && words.every((w) => word_start(flat, w))) return 3;
+	if (hint && word_start(String(hint).toLowerCase(), q)) return 4;
 	return -1;
 }
 

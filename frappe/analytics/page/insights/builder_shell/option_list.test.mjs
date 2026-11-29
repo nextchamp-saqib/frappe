@@ -126,10 +126,55 @@ describe("search", () => {
     );
   });
 
+  test("a name that starts with the search comes before one that only holds it (111 trip 1)", () => {
+    const level = {
+      groups: [
+        {
+          label: "Often used",
+          items: [it("u", "Update Outstanding for Self")],
+        },
+        {
+          label: "Sales Invoice",
+          items: [it("x", "Is Outstanding"), it("o", "Outstanding Amount")],
+        },
+      ],
+    };
+    assert.deepEqual(labels(search_groups(level, "outstanding")), [
+      ["Sales Invoice", ["o", "x"]],
+      ["Often used", ["u"]],
+    ]);
+  });
+
+  test("the DocType's own field comes first, a linked record's when its name is typed (111 trip 8)", () => {
+    const level = {
+      groups: [{ label: "Bin", items: [it("company", "Company")] }],
+      search_only: [
+        it("warehouse.company", "Warehouse › Company"),
+        it("company.company_name", "Company › Company"),
+      ],
+    };
+    const keys = (q) =>
+      search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+    assert.deepEqual(keys("company"), [
+      "company",
+      "warehouse.company",
+      "company.company_name",
+    ]);
+    assert.deepEqual(keys("warehouse company"), ["warehouse.company"]);
+    assert.deepEqual(keys("warehouse › company"), ["warehouse.company"]);
+    assert.deepEqual(keys("territory"), []);
+    assert.deepEqual(
+      search_groups(LEVEL, "customer terr").flatMap((g) =>
+        g.items.map((i) => i.key)
+      ),
+      ["customer.territory"]
+    );
+  });
+
   test("rank says how a label meets the search", () => {
     assert.equal(rank("Status", "status"), 0);
     assert.equal(rank("Status", "sta"), 1);
-    assert.equal(rank("Posting Date", "date"), 1);
+    assert.equal(rank("Posting Date", "date"), 2);
     assert.equal(rank("Update", "date"), -1);
     assert.equal(rank("Sales Invoice › Company", "company"), 0);
     assert.equal(
@@ -138,8 +183,9 @@ describe("search", () => {
         "sales invoice item",
         "Sales Invoice Item"
       ),
-      2
+      3
     );
+    assert.equal(rank("Customer", "invoice", "Sales Invoice"), 4);
     assert.equal(rank("Status", "xyz"), -1);
   });
 
