@@ -775,18 +775,31 @@ class Query:
 		self.ways = self.currency_ways(metrics, unread)
 		label = metrics[0].label if len(metrics) == 1 else comma_and([m.label for m in metrics], False)
 		out = {"reason": "several_currencies", "metrics": [m.key for m in metrics]}
+		one = len(metrics) == 1
 		if RANKS in whys:
-			out["says"] = _(
-				"{0} ranks amounts in more than one currency, and you may not read the field that says which."
+			out["says"] = (
+				_(
+					"{0} ranks amounts in more than one currency, and you may not read the field that says which."
+				)
+				if one
+				else _(
+					"{0} rank amounts in more than one currency, and you may not read the field that says which."
+				)
 			).format(label)
 		elif unread:
-			out["says"] = _(
-				"{0} adds amounts in more than one currency, and you may not read the field that says which."
+			out["says"] = (
+				_(
+					"{0} adds amounts in more than one currency, and you may not read the field that says which."
+				)
+				if one
+				else _(
+					"{0} add amounts in more than one currency, and you may not read the field that says which."
+				)
 			).format(label)
 		else:
 			currencies = sorted(set().union(*(self.currencies_of(m) or () for m in metrics)))
 			symbols = currency_symbols(currencies)
-			out["says"] = _("{0} adds amounts in {1}.").format(
+			out["says"] = (_("{0} adds amounts in {1}.") if one else _("{0} add amounts in {1}.")).format(
 				label, comma_and([symbols[c] for c in currencies], False)
 			)
 			out["currencies"] = currencies

@@ -373,6 +373,15 @@ class TestMixedCurrencies(IntegrationTestCase):
 		# a count has no currency: one number, of every row
 		self.assertEqual(got["n"], 3)
 
+	def test_two_values_refused_add_in_the_plural(self):
+		refused = self.refused(
+			{
+				"version": 1,
+				"metrics": [{**self.metric(), "key": "a"}, {**self.metric(), "key": "b", "label": "More"}],
+			}
+		)
+		self.assertTrue(refused["says"].startswith("Amount and More add amounts in "), refused["says"])
+
 	def test_a_step_is_not_run_to_build_a_query(self):
 		from unittest.mock import patch
 
