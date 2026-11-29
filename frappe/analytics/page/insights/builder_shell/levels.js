@@ -590,8 +590,9 @@ export function source_level(
 			label: __("Rows of {0}", [__(current)]),
 			items: tables.map((t) => ({
 				key: `Table:${t.doctype}`,
-				label: __("{0} of {1}", [t.label || t.doctype, __(current)]),
-				hint: __(t.doctype),
+				// the group's heading names the record they are rows of
+				label: __(t.label || t.doctype),
+				hint: t.label && t.label !== t.doctype ? __(t.doctype) : "",
 				icon: "lucide-table-2",
 				source: { type: "DocType", name: t.doctype, parent_doctype: current },
 			})),

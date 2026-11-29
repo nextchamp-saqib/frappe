@@ -30,7 +30,7 @@ const root = computed(() =>
 		? fields_level(ex, {
 				mode: "pick",
 				accept: (f) => !f.each,
-				placeholder: __("Add a column…"),
+				placeholder: open.value.index < 0 ? __("Add a column…") : __("Change the column…"),
 		  })
 		: null
 );

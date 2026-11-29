@@ -147,11 +147,16 @@ function move(k, delta) {
 	[group[k], group[to]] = [group[to], group[k]];
 	set_group(group);
 }
-const empty_words = computed(() =>
-	step.value?.source?.type === "Result"
-		? __("Not grouped again: the result's rows as they are")
-		: __("Not grouped: one row per {0}", [nouns(step.value?.source).one])
-);
+// with values and no group the result is one row of those values, not a row per record
+const empty_words = computed(() => {
+	if (step.value?.source?.type === "Result")
+		return step.value.numbers.length
+			? __("Not grouped again: each value over the whole result")
+			: __("Not grouped again: the result's rows as they are");
+	return step.value?.numbers.length
+		? __("Not grouped: each value over all {0}", [nouns(step.value.source).many])
+		: __("Not grouped: one row per {0}", [nouns(step.value?.source).one]);
+});
 defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 </script>
 

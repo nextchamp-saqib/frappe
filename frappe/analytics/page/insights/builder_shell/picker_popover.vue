@@ -32,7 +32,9 @@ const fallback = props.opener?.closest?.("section")?.querySelector("[data-add]")
 const reference = computed(() => (props.anchor?.getBoundingClientRect ? props.anchor : undefined));
 const px = computed(() => {
 	if (props.width !== "anchor") return props.width;
-	return Math.max(props.anchor?.getBoundingClientRect?.().width || 272, 240);
+	// an item's picker is as wide as the whole item, its × too, as a section's + opens it
+	const row = props.anchor?.closest?.("[data-item]") || props.anchor;
+	return Math.max(row?.getBoundingClientRect?.().width || 272, 240);
 });
 // an editor step is 320px wide (P8)
 const wide = ref(false);

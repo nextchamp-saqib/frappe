@@ -10,7 +10,7 @@ import { Button, Select, TabButtons, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import OptionList from "./option_list.vue";
-import { key_action, page, search_groups, step } from "./option_list.js";
+import { key_action, no_match, page, search_groups, step } from "./option_list.js";
 import { OPERATORS, parse_number } from "./item_summary.js";
 import { BETWEEN, period_groups } from "./periods.js";
 
@@ -98,7 +98,11 @@ const PERIODS = props.field.periods || period_groups({}, __);
 const between = ref(!!props.value?.between);
 const from = ref(props.value?.between?.[0] || "");
 const to = ref(props.value?.between?.[1] || "");
-const period_flat = PERIODS.flatMap((g) => g.items);
+// searched as every list of the picker is: "quarter", "fiscal"
+const period_query = ref("");
+const periods_shown = computed(() => search_groups({ groups: PERIODS }, period_query.value));
+const period_flat = computed(() => periods_shown.value.flatMap((g) => g.items));
+const no_period = computed(() => no_match({ noun: __("period") }, period_query.value, __));
 // a value the list does not hold ({ other: its words }) is said above it, and nothing is marked
 const other = props.value?.other || "";
 const period_now = computed(() =>
@@ -197,13 +201,21 @@ const period_hl = ref(
 	other
 		? -1
 		: Math.max(
-				period_flat.findIndex((p) => p.key === period_now.value),
+				period_flat.value.findIndex((p) => p.key === period_now.value),
 				0
 		  )
 );
 function period_keys(e) {
-	list_keys(e, period_flat, period_hl.value, (k) => (period_hl.value = k), pick_period);
+	list_keys(
+		e,
+		period_flat.value,
+		period_hl.value,
+		(k) => (period_hl.value = k),
+		pick_period,
+		period_query.value
+	);
 }
+watch(period_query, () => (period_hl.value = Math.max(step(period_flat.value, -1, 1), 0)));
 
 onMounted(() => {
 	nextTick(() => {
@@ -293,26 +305,53 @@ onMounted(() => {
 
 		<!-- a date: a period, or two dates -->
 		<template v-else-if="kind === 'date'">
-			<div
-				v-if="!between"
-				class="p-0 outline-none"
-				tabindex="0"
-				role="group"
-				:aria-label="__('Periods')"
-				:aria-activedescendant="`${uid}-${period_hl}`"
-				data-step-focus
-				@keydown="period_keys"
-			>
+			<template v-if="!between">
+				<div
+					class="flex items-center gap-2 border-b border-outline-gray-1 px-3"
+					data-slot="search"
+				>
+					<span
+						class="lucide-search size-4 shrink-0 text-ink-gray-5"
+						aria-hidden="true"
+					/>
+					<input
+						v-model="period_query"
+						type="text"
+						role="combobox"
+						aria-expanded="true"
+						:aria-controls="uid"
+						:aria-activedescendant="
+							period_flat.length ? `${uid}-${period_hl}` : undefined
+						"
+						class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
+						:placeholder="__('Search the periods')"
+						:aria-label="__('Search the periods')"
+						autocomplete="off"
+						data-step-focus
+						@keydown="period_keys"
+					/>
+				</div>
 				<OptionList
 					:id="uid"
 					ref="list"
 					v-model:highlight="period_hl"
-					:groups="PERIODS"
+					:groups="periods_shown"
 					:current="period_now"
 					:max_height="320"
+					:empty_text="no_period"
 					@pick="pick_period"
 				/>
-			</div>
+				<div
+					class="mt-auto flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
+					data-step-keys
+				>
+					<span v-if="period_flat.length"
+						><kbd class="font-sans">Enter</kbd> {{ __("Pick") }}</span
+					>
+					<span><kbd class="font-sans">←</kbd> {{ __("Back") }}</span>
+					<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
+				</div>
+			</template>
 			<div v-else class="flex flex-col gap-2 p-2" @keydown.enter.prevent="apply">
 				<label class="flex flex-col gap-1.5 text-xs text-ink-gray-5">
 					{{ __("From") }}

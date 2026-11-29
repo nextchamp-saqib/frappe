@@ -3,7 +3,8 @@
 // are drawn a window at a time, so a list of thousands scrolls as one of ten. Group headings
 // stay on top while their rows scroll. The current choice has frappe-ui Combobox's checked
 // fill and a check; the keyboard's highlight has its lighter fill, so the two never look alike.
-// Two rows of one label show their hint; a cut label shows whole on hover.
+// Two rows of one label show their hint; the hint gives way before the name, and a cut label
+// shows whole on hover.
 // The search and the keys are the step picker's; this draws `groups` and reports a pick.
 import { computed, nextTick, ref, watch } from "vue";
 import { Checkbox, ItemListRow } from "frappe-ui";
@@ -173,26 +174,29 @@ defineExpose({ scroll_to, scroll_to_current, items });
 								why_not(r.item)
 							}}</span>
 						</span>
+						<!-- a hint gives way to the name: "Advances of Sales Invoice" stays whole -->
+						<span
+							v-else-if="show_hint(r)"
+							class="flex min-w-0 items-center gap-2"
+							:class="checked ? 'text-ink-gray-8' : ''"
+						>
+							<span class="max-w-full shrink-0 truncate leading-tighter">{{
+								r.item.label
+							}}</span>
+							<span
+								class="ml-auto min-w-0 truncate text-sm text-ink-gray-5"
+								:title="r.item.hint"
+								>{{ r.item.hint }}</span
+							>
+						</span>
 						<span
 							v-else
 							class="block truncate leading-tighter"
 							:class="checked ? 'text-ink-gray-8' : ''"
 							>{{ r.item.label }}</span
 						>
-						<template
-							v-if="
-								(show_hint(r) && !why_not(r.item)) ||
-								is_current(r.item) ||
-								r.item.into
-							"
-							#suffix
-						>
+						<template v-if="is_current(r.item) || r.item.into" #suffix>
 							<span class="flex items-center gap-1.5">
-								<span
-									v-if="show_hint(r) && !why_not(r.item)"
-									class="max-w-[9rem] truncate text-sm text-ink-gray-5"
-									>{{ r.item.hint }}</span
-								>
 								<span
 									v-if="is_current(r.item) && !checked"
 									class="lucide-check ml-1 size-4 text-ink-gray-6"

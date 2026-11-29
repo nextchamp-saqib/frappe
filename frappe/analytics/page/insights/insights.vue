@@ -6,6 +6,7 @@
 import { computed, defineAsyncComponent, watch } from "vue";
 import { useHost } from "@framework/ui/island";
 
+import { go } from "./explore_link.js";
 import Home from "./home.vue";
 
 const props = defineProps({
@@ -40,10 +41,18 @@ if (useHost().developer_mode)
 // the Chart form).
 const target = computed(() => {
 	const [first, ...rest] = props.route;
-	if (first === "charts")
+	if (first === "charts" && rest[0])
 		return { screen: SCREENS.explore, route: [], query: { ...props.query, chart: rest[0] } };
 	return { screen: SCREENS[first] || null, route: rest, query: props.query };
 });
+
+// /desk/insights/charts with no name is no chart: the charts list, as the sidebar's Charts opens
+const host = useHost();
+watch(
+	() => props.route[0] === "charts" && !props.route[1],
+	(bare) => bare && go(host, "/desk/insights/chart", { replace: true }),
+	{ immediate: true }
+);
 
 // the sidebar lights a saved chart, a dashboard or a metric as it lights that record's form
 const DOCTYPES = { charts: "Chart", dashboards: "Dashboard", metrics: "Metric" };

@@ -221,7 +221,8 @@ const root = computed(() => {
 	const n = open.value.index >= 0 ? shown.value[open.value.index] : null;
 	// a value's actions: read when can_save_metric is known, so a refused Save says so
 	void can_save_metric.value;
-	return values_level(ex, { actions: n ? actions(n) : null });
+	const level = values_level(ex, { actions: n ? actions(n) : null });
+	return n ? { ...level, placeholder: __("Change the value…") } : level;
 });
 function current_of(n) {
 	if (n.kind === "formula") return { current: ["formula"], depth: 1 };
@@ -339,6 +340,11 @@ function format_of(n) {
 	return f?.fieldtype === "Currency" ? "currency" : "number";
 }
 const part_label = (p) => (p ? value_label(p, label_of, __) : "");
+// a value of the formula's own, picked as a step of the same picker, named by what it is
+async function pick_own_part(pick_field) {
+	const level = { ...values_level(ex, { formula: false }), title: __("Value of its own") };
+	return (await pick_field(level, null))?.number || null;
+}
 const sample = computed(() => {
 	const r = ex.result?.value;
 	const row = r?.rows?.[r.rows.length - 1];
@@ -491,11 +497,7 @@ function metric_doc(n) {
 				:values="others"
 				:part_label="part_label"
 				:part_format="format_of"
-				:pick_part="
-					async () =>
-						(await pick_field(values_level(ex, { formula: false }), null))?.number ||
-						null
-				"
+				:pick_part="() => pick_own_part(pick_field)"
 				:sample="sample"
 				:format_value="format_value"
 				:done="done"
