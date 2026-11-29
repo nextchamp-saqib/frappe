@@ -269,6 +269,84 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual((column["fieldtype"], column["format"]), ("Float", "Number"))
 		self.assertEqual(result["rows"], [[5]])
 
+	def test_groups_each_in_one_currency_the_user_may_not_read_stand(self):
+		frappe.set_user(self.READER)
+		try:
+			result = run({"version": 1, "metrics": [self.metric("own_amount")], "group_by": ["ledger"]})
+		finally:
+			frappe.set_user("Administrator")
+		column = result["columns"][-1]
+		self.assertNotIn("currency", column)
+		self.assertTrue(column["currency_unread"])
+		self.assertEqual(sorted(map(tuple, result["rows"])), [(ledger, 5) for ledger in self.ledgers])
+
+	def unread_plus_read(self, read_amount):
+		return {
+			"version": 1,
+			"metrics": [
+				{
+					"key": "both",
+					"label": "Both",
+					"formula": "{own} + {read}",
+					"format": "currency",
+					"parts": [
+						{
+							**self.metric("own_amount"),
+							"key": "own",
+							"filters": [["name", "=", self.amounts[0]]],
+						},
+						{**self.metric(), "key": "read", "filters": [["name", "=", read_amount]]},
+					],
+				}
+			],
+		}
+
+	def test_a_formula_adds_no_amounts_of_another_currency_to_ones_the_user_may_not_read(self):
+		frappe.set_user(self.READER)
+		try:
+			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency"):
+				run(self.unread_plus_read(self.amounts[1]))
+			same = run(self.unread_plus_read(self.amounts[0]))
+		finally:
+			frappe.set_user("Administrator")
+			frappe.clear_last_message()
+		(column,) = same["columns"]
+		self.assertNotIn("currency", column)
+		self.assertEqual(column["fieldtype"], "Float")
+		self.assertEqual(same["rows"], [[15]])
+
+	def test_a_step_of_amounts_the_user_may_not_read_the_currency_of_says_none(self):
+		step = "AQC own by ledger"
+		spec = {
+			"version": 1,
+			"metrics": [
+				{
+					"key": "total",
+					"label": "Total",
+					"aggregate": "sum",
+					"step": step,
+					"field": "own",
+					"format": "currency",
+				}
+			],
+			"steps": {
+				step: {
+					"metrics": [{**self.metric("own_amount"), "key": "own"}],
+					"group_by": ["ledger"],
+					"filters": [["name", "=", self.amounts[0]]],
+				}
+			},
+		}
+		frappe.set_user(self.READER)
+		try:
+			result = run(spec)
+		finally:
+			frappe.set_user("Administrator")
+		(column,) = result["columns"]
+		self.assertNotIn("currency", column)
+		self.assertEqual((column["fieldtype"], column["format"]), ("Float", "Number"))
+		self.assertEqual(result["rows"], [[5]])
+
 	def test_flow_reads_the_currency_of_each_row(self):
 		from frappe.analytics.flow_tools import insights_query
 		from frappe.flow import ToolContext

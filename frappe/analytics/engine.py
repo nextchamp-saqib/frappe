@@ -198,6 +198,8 @@ class Query:
 		self.currency_paths = {}
 		# Currency metrics whose currency field the user may not read: no currency is said
 		self.currency_unread = set()
+		# the currencies of amounts the user may not read the currency of: only ever counted
+		self._unread_currencies = {}
 		# the paths this query groups by because an amount spans currencies: each row is in one
 		self.currency_groups = ()
 		# filter values the user's User Permissions exclude: reported, never answered as zero
@@ -293,6 +295,38 @@ class Query:
 			return any(self.currency_unknown(part) for part in self.parts_of(metric))
 		return metric.key in self.currency_unread
 
+	def refuse_unread_mix(self, formula):
+		"""A formula adds no amounts in different currencies, also when the user may not read
+		which currency some of them are in."""
+		if FORMAT_FIELDTYPES[formula.format] != "Currency" or not self.currency_unknown(formula):
+			return
+		seen, unknown = set(), False
+		for part in self.leaf_parts(formula):
+			if part.key in self._unread_currencies:
+				seen |= self._unread_currencies[part.key]
+			elif part.key in self.currency_unread:
+				unknown = True
+			else:
+				seen |= self.currencies.get(part.key) or set()
+		if len(seen) > 1 or (unknown and seen):
+			self.refuse_several_currencies(formula)
+
+	def leaf_parts(self, metric) -> list:
+		if isinstance(metric, FormulaMetric):
+			return [leaf for part in self.parts_of(metric) for leaf in self.leaf_parts(part)]
+		return [metric]
+
+	def refuse_several_currencies(self, metric):
+		if self.not_permitted:
+			# the answer is already "a record you may not see": it gives no amounts to add
+			return
+		frappe.throw(
+			_(
+				"{0} adds amounts in more than one currency, and you may not read the field that says which."
+			).format(frappe.bold(metric.label)),
+			title=_("Several currencies"),
+		)
+
 	def is_mixed(self, metric) -> bool:
 		if FORMAT_FIELDTYPES[metric.format] != "Currency":
 			return False
@@ -303,6 +337,9 @@ class Query:
 		for metric in self.metrics.values():
 			if isinstance(metric, AggregateMetric):
 				self.resolve_currency(metric)
+		for metric in self.metrics.values():
+			if isinstance(metric, FormulaMetric):
+				self.refuse_unread_mix(metric)
 		if paths := self.mixed_currency_paths():
 			self.group_by_currency(paths)
 		for metric in self.requested:
@@ -764,10 +801,10 @@ class Query:
 		self._doctype_reads[metric.key] = read
 		return read
 
-	def run_doctype_metric(self, metric) -> dict:
-		read = self.doctype_read(metric)
+	def doctype_groups(self, metric, read):
+		"""The period and the groups a DocType metric is read by: the terms to select, and the
+		fields and terms to group by."""
 		doctype, meta, links, terms = read.doctype, read.meta, read.links, read.terms
-
 		fields = []
 		group_by = []
 		extra_groups = []
@@ -800,6 +837,12 @@ class Query:
 			fields.append(f"{name} as _g{i}")
 			group_by.append(name)
 			self.columns_meta.setdefault(name, group_column(meta, name))
+		return fields, group_by, extra_groups
+
+	def run_doctype_metric(self, metric) -> dict:
+		read = self.doctype_read(metric)
+		doctype, links, terms = read.doctype, read.links, read.terms
+		fields, group_by, extra_groups = self.doctype_groups(metric, read)
 
 		if metric.aggregate in ("min", "max") and metric.field:
 			fieldtype = (
@@ -848,6 +891,10 @@ class Query:
 			if metric.field not in source.result_columns:
 				return
 			inner = source.result_columns[metric.field]
+			if inner.get("currency_unread"):
+				# the step's amounts are in a currency the user may not read: none is said here either
+				self.currency_unread.add(metric.key)
+				return
 			self.currencies[metric.key] = set(
 				inner.get("currencies") or ([inner["currency"]] if inner.get("currency") else [])
 			)
@@ -863,22 +910,56 @@ class Query:
 		head = path.split(".", 1)[0]
 		# a sum is in the currencies of the amounts it adds: a zero amount adds none
 		amounts = [Filter(metric.field, "!=", 0)] if metric.aggregate == "sum" else []
-		# selected as a term, so a field the user may not read is counted here and never returned
-		keys = read.query([frappe.qb.DocType(read.doctype)[head]], [*read.filters, *amounts], distinct=True)
-		currencies = self.doctype_currencies(path, keys, read.links)
 		if not read.links.can_read(head):
-			if len(currencies) > 1:
-				frappe.throw(
-					_(
-						"{0} adds amounts in more than one currency, and you may not read the field that says which."
-					).format(frappe.bold(metric.label)),
-					title=_("Several currencies"),
-				)
-			# one currency, which the user may not read: the sum stands, and no currency is said
+			currencies = self.unread_currencies(metric, read, path, amounts)
+			if currencies is None:
+				self.refuse_several_currencies(metric)
+				return
+			# each number in one currency, which the user may not read: it stands, and no currency is said
 			self.currency_unread.add(metric.key)
+			self._unread_currencies[metric.key] = currencies
 			return
+		keys = read.query([frappe.qb.DocType(read.doctype)[head]], [*read.filters, *amounts], distinct=True)
 		self.currency_paths[metric.key] = path
-		self.currencies[metric.key] = currencies
+		self.currencies[metric.key] = self.doctype_currencies(path, keys, read.links)
+
+	def unread_currencies(self, metric, read, path, amounts) -> set[str] | None:
+		"""The currencies of amounts whose currency field the user may not read, when each number
+		the query gives adds amounts of one currency; None when one adds several. The field is
+		selected as a term: it is counted here and never returned."""
+		head = path.split(".", 1)[0]
+		fields, group_by, extra_groups = self.doctype_groups(metric, read)
+		field = frappe.qb.DocType(read.doctype)[head]
+		rows = (
+			read.query(
+				[*fields, field.as_("_head")],
+				[*read.filters, *amounts],
+				group_by=group_by,
+				extra_groups=[*extra_groups, field],
+			)
+			.limit(MAX_ROWS + 1)
+			.run(as_dict=True)
+		)
+		of_head = self.currency_by_key(path, {r["_head"] for r in rows if r["_head"]}, read.links)
+		by_number = {}
+		for r in rows:
+			if currency := of_head.get(r["_head"]):
+				by_number.setdefault(tuple(v for k, v in r.items() if k != "_head"), set()).add(currency)
+		if any(len(c) > 1 for c in by_number.values()):
+			return None
+		return set().union(*by_number.values())
+
+	def currency_by_key(self, path: str, heads: set, links) -> dict:
+		"""Each value of the path's first field, and the currency it says."""
+		if "." not in path:
+			return {h: h for h in heads}
+		if not heads:
+			return {}
+		link, field = path.split(".", 1)
+		table = frappe.qb.DocType(links.target(links.doctype, link))
+		return dict(
+			frappe.qb.from_(table).select(table.name, table[field]).where(table.name.isin(list(heads))).run()
+		)
 
 	def step_source(self, name: str, pushed: list):
 		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
@@ -1149,7 +1230,7 @@ def metric_column(metric, query):
 			return column
 	if fieldtype == "Currency" and query.currency_unknown(metric):
 		# amounts in a currency the user may not read print as plain numbers, never in another's
-		column.update(fieldtype="Float", format="Number")
+		column.update(fieldtype="Float", format="Number", currency_unread=True)
 	elif fieldtype == "Currency":
 		currencies = query.currencies_of(metric)
 		if currencies and len(currencies) > 1:
