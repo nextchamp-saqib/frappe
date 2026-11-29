@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { format_period } from "../chart/chart_config.js";
 import { list_columns, list_rows } from "./result_columns.js";
 
 const COLUMNS = [
@@ -87,8 +88,35 @@ test("the latest of a date reads as a day, not a number", () => {
   assert.equal(row.max_posting_date, "day 2026-11-03");
 });
 
+test("a later step's period reads by the grain the step before grouped by, not by its values", () => {
+  // two weeks a month apart, as a filter can leave them: still weeks
+  const weeks = list_rows(
+    [{ name: "period", label: "Week", fieldtype: "Date", interval: "week" }],
+    [{ period: "2026-06-01" }, { period: "2026-07-06" }],
+    { locale: "en-GB" }
+  );
+  assert.deepEqual(
+    weeks.map((r) => r.period),
+    ["2026-06-01", "2026-07-06"].map((v) =>
+      format_period(v, "week", { locale: "en-GB" })
+    )
+  );
+  // a grain no one gave is not guessed: the bucket's first day
+  const unknown = list_rows(
+    [{ name: "period", label: "Period", fieldtype: "Date" }],
+    [{ period: "2026-06-01" }, { period: "2026-07-01" }],
+    { locale: "en-GB" }
+  );
+  assert.equal(
+    unknown[0].period,
+    format_period("2026-06-01", "day", { locale: "en-GB" })
+  );
+});
+
 test("a later step's month reads as a month", () => {
-  const columns = [{ name: "period", label: "Month", fieldtype: "Date" }];
+  const columns = [
+    { name: "period", label: "Month", fieldtype: "Date", interval: "month" },
+  ];
   const rows = list_rows(
     columns,
     [{ period: "2026-06-01" }, { period: "2026-07-01" }],

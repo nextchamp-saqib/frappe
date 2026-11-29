@@ -42,6 +42,7 @@ import {
 	steps_for,
 	steps_from_spec,
 	to_spec,
+	period_grain,
 	same_work,
 	value_label,
 } from "./state.js";
@@ -416,6 +417,10 @@ export function use_explore(props, { embedded = false } = {}) {
 			return dated ? { ...c, label: label_of(shown.value, dated.field) } : c;
 		}
 		if (!c?.name || c.kind === "metric") return c;
+		if (c.name === "period" && !c.interval) {
+			const grain = period_grain(steps.value, shown.value);
+			if (grain) c = { ...c, interval: grain };
+		}
 		const f = fields.value.find((x) => x.fieldname === c.name);
 		if (!f) return c;
 		return { ...c, label: f.via ? short_label(f.label) : f.label };

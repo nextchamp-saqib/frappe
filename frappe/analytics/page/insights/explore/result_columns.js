@@ -3,7 +3,7 @@
 // reads it ("Nov 2026", "29 Nov, 14:00"), an empty group as its column names it ("Not assigned"),
 // a document status and a Check in words. Amounts stay numbers: the list writes them in their
 // currency's own format.
-import { format_period, time_grain } from "../chart/chart_config.js";
+import { format_period } from "../chart/chart_config.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 // the name the engine gives a step's period column (spec.py PERIOD)
@@ -45,12 +45,13 @@ export function list_columns(columns, { __ = ID } = {}) {
 export function list_rows(columns, rows, { locale, day = String, __ = ID } = {}) {
 	const DOCSTATUS = { 0: __("Draft"), 1: __("Submitted"), 2: __("Cancelled") };
 	const grains = {};
-	columns.forEach((c, k) => {
-		const values = rows.map((r) => (Array.isArray(r) ? r[k] : r[c.name]));
+	for (const c of columns) {
 		// a later step reads the step before's period as its "period" column, a plain date
 		const period = c.kind === "time" || (c.name === PERIOD && c.kind !== "metric");
-		if (period) grains[c.name] = c.interval || time_grain(values);
-	});
+		// a grain is the spec's to say: values cannot tell weeks a filter left a month apart
+		// from months, so a period with none reads as the day its bucket starts
+		if (period) grains[c.name] = c.interval || "day";
+	}
 	return rows.map((r) => {
 		const out = Array.isArray(r)
 			? Object.fromEntries(columns.map((c, k) => [c.name, r[k]]))

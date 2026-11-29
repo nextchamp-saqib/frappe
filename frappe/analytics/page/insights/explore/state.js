@@ -242,6 +242,14 @@ export function key_of(text) {
 	return /^[a-z_]/.test(key) ? key : `v_${key}`.slice(0, 64);
 }
 
+/** The grain of the period a later step reads (its "period" column): the one the step before
+ * grouped by, as the spec says it ("month"); null when it grouped by no period. */
+export function period_grain(steps, i) {
+	const before = i > 0 && steps[i].source?.type === "Result" ? steps[i - 1] : null;
+	const dated = before?.group.find((g) => g.interval);
+	return (dated && SPEC_UNITS[dated.interval]) || null;
+}
+
 /** The keys of a step's numbers, in order: each label's key, made unique. */
 export function number_keys(step, label_of, __) {
 	// a grouping by an earlier result's number ("count") holds its key: the number takes another

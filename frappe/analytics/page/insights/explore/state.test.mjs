@@ -1142,3 +1142,19 @@ test("a child table's rows are dated by their document", () => {
     "creation"
   );
 });
+
+import { period_grain } from "./state.js";
+
+test("a later step's period reads by the grain the step before grouped by", () => {
+  const first = {
+    source: { type: "DocType", name: "Sales Invoice" },
+    group: [{ field: "posting_date", interval: "Weekly" }],
+  };
+  const later = { source: { type: "Result" }, group: [] };
+  assert.equal(period_grain([first, later], 1), "week");
+  assert.equal(period_grain([first, later], 0), null);
+  assert.equal(
+    period_grain([{ ...first, group: [{ field: "customer" }] }, later], 1),
+    null
+  );
+});
