@@ -1,6 +1,7 @@
 <script setup>
-// A number on a card, as compact as frappe-ui's NumberCard and built on its ChartCard: the title,
-// the figure, and the period under it (grammar U4, which NumberCard has no line for). A sum over
+// A number on a card, as compact as frappe-ui's NumberCard and built on its ChartCard: the title
+// with the period under it, where a chart card says it (grammar U4, which NumberCard has no line
+// for), then the figure. A sum over
 // two currencies is one figure per currency, never one added figure (U1), each written as Desk
 // writes it when the site's formats are given. A long figure steps down a size instead of running
 // out of the card; its whole text is on hover. No value, a load and a failure are NumberCard's own
@@ -80,15 +81,25 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 		"
 	>
 		<div class="relative flex min-w-0 flex-col gap-1.5">
-			<div class="flex min-w-0 items-center justify-between gap-3" data-slot="chart-header">
-				<div class="flex min-w-0 items-center gap-1.5 text-sm text-ink-gray-5">
-					<span class="min-w-0 truncate" :title="title">{{ title }}</span>
-					<span v-if="$slots['title-suffix']" class="flex h-0 shrink-0 items-center">
-						<slot name="title-suffix" />
-					</span>
+			<div class="flex min-w-0 items-start justify-between gap-3" data-slot="chart-header">
+				<div class="min-w-0">
+					<div class="flex min-w-0 items-center gap-1.5 text-sm text-ink-gray-5">
+						<span class="min-w-0 truncate" :title="title">{{ title }}</span>
+						<span v-if="$slots['title-suffix']" class="flex h-0 shrink-0 items-center">
+							<slot name="title-suffix" />
+						</span>
+					</div>
+					<div
+						v-if="subtitle && !refused && !error && !loading"
+						class="truncate text-p-xs text-ink-gray-5"
+						:title="subtitle"
+						data-number-subtitle
+					>
+						{{ subtitle }}
+					</div>
 				</div>
-				<!-- zero height, as NumberCard's: a button here does not push the figure down -->
-				<div v-if="$slots.actions" class="flex h-0 shrink-0 items-center justify-end">
+				<!-- one title line high, as NumberCard's: a button here does not push the figure down -->
+				<div v-if="$slots.actions" class="flex h-5 shrink-0 items-center justify-end">
 					<slot name="actions" />
 				</div>
 			</div>
@@ -144,9 +155,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 
 			<template v-else-if="!shown.length">
 				<div class="text-3xl-semibold tabular-nums text-ink-gray-4">—</div>
-				<div class="truncate text-sm text-ink-gray-5">
-					{{ subtitle ? __("No data · {0}", [subtitle]) : __("No data") }}
-				</div>
+				<div class="truncate text-sm text-ink-gray-5">{{ __("No data") }}</div>
 			</template>
 
 			<template v-else>
@@ -195,9 +204,6 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					<span v-if="delta.caption" class="min-w-0 truncate" :title="delta.caption">{{
 						delta.caption
 					}}</span>
-				</div>
-				<div v-if="subtitle" class="truncate text-sm text-ink-gray-5" :title="subtitle">
-					{{ subtitle }}
 				</div>
 			</template>
 		</div>
