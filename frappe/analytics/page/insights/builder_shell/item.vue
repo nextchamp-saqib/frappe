@@ -42,7 +42,7 @@ const button = ref(null);
 const head = computed(() => String(props.label || "").split(" ")[0]);
 const rest = computed(() => {
 	const words = String(props.label || "").split(" ");
-	return words.length > 1 ? `\u00a0${words.slice(1).join(" ")}` : "";
+	return words.length > 1 ? ` ${words.slice(1).join(" ")}` : "";
 });
 const LINE = {
 	rest: "grid-cols-[fit-content(60%)_minmax(1.25em,1fr)_minmax(0,max-content)]",
@@ -105,7 +105,7 @@ defineExpose({ focus: () => button.value?.focus() });
 			:class="rest ? LINE.rest : LINE.one"
 		>
 			<span class="truncate text-ink-gray-7" :title="label">{{ head }}</span>
-			<span class="truncate text-ink-gray-7" :title="label">{{ rest }}</span>
+			<span class="truncate whitespace-pre text-ink-gray-7" :title="label">{{ rest }}</span>
 			<span class="ml-2 flex min-w-0 justify-end gap-1 text-sm text-ink-gray-5">
 				<span class="truncate" :title="shown.text">{{ shown.text }}</span>
 				<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
@@ -151,7 +151,7 @@ defineExpose({ focus: () => button.value?.focus() });
 				:class="rest ? LINE.rest : LINE.one"
 			>
 				<span class="truncate" :title="label">{{ head }}</span>
-				<span class="truncate" :title="label">{{ rest }}</span>
+				<span class="truncate whitespace-pre" :title="label">{{ rest }}</span>
 				<span
 					class="ml-2 flex min-w-0 justify-end gap-1 text-sm"
 					:class="broken ? 'text-ink-red-7' : 'text-ink-gray-5'"
