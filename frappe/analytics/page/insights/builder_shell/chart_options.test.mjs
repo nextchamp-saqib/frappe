@@ -104,6 +104,7 @@ describe("a series", () => {
       label: "Share",
       show_as: "share_of_total",
       format: "Percent",
+      second: true,
     };
     assert.equal(series_words("Line", {}, share), "Line · right axis");
     assert.deepEqual(
@@ -150,8 +151,28 @@ test("values are the result's metric columns", () => {
       { name: "period", kind: "time" },
       { name: "net", label: "Net Sales", kind: "metric" },
     ]),
-    [{ key: "net", label: "Net Sales", show_as: undefined, format: undefined }]
+    [
+      {
+        key: "net",
+        label: "Net Sales",
+        show_as: undefined,
+        format: undefined,
+        second: false,
+      },
+    ]
   );
+  // UR22: a formula in another unit than the values it reads is on the right axis
+  const [billed, rate] = values_of([
+    { name: "billed", kind: "metric", format: "Currency" },
+    {
+      name: "rate",
+      kind: "metric",
+      format: "Percent",
+      formula: "({billed} - {owed}) / {billed} * 100",
+    },
+  ]);
+  assert.equal(series_words("Line", {}, billed), "Line · left axis");
+  assert.equal(series_words("Line", {}, rate), "Line · right axis");
 });
 
 test("a typed number reads with its separators", () => {

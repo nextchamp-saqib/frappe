@@ -383,7 +383,7 @@ function axis_config(type, shape, options, fmt, env) {
 		const on_second = (m) =>
 			options.series?.[m.name]?.axis
 				? options.series[m.name].axis === "y2"
-				: m.show_as && metric_format(m) === "Percent";
+				: on_second_axis(m, metrics);
 		const second = type === "row" ? [] : metrics.filter(on_second);
 		const first = metrics.filter((m) => !second.includes(m));
 		if (second.length && first.length) {
@@ -1028,6 +1028,16 @@ export function shade_of(scale, value) {
 // formatting
 
 /** How a column's values read: its `format`, else what its fieldtype says. */
+/** Whether a value reads on the second axis unless the person put it on one (spec part 11): an
+ * added percent (% change, share of total), and a formula in another unit than the values it
+ * reads (ticket 102: Collection rate beside Billed and Owed). */
+export function on_second_axis(metric, metrics) {
+	if (metric.show_as) return metric_format(metric) === "Percent";
+	if (!metric.formula) return false;
+	const base = metrics.find((m) => !m.formula && !m.show_as);
+	return !!base && metric_format(metric) !== metric_format(base);
+}
+
 export function metric_format(column) {
 	if (column?.format) return column.format;
 	if (column?.fieldtype === "Currency") return "Currency";

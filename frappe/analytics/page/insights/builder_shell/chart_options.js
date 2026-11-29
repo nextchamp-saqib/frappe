@@ -1,5 +1,6 @@
 // The Chart tab's logic (grammar H1): which sections a type shows, what each option item says,
 // and what a change of type keeps. Pure, so it is tested without a browser.
+import { on_second_axis } from "../chart/chart_config.js";
 
 // The options each chart type draws: `options.<type>.<key>` of frappe/analytics/spec.py's
 // KEY_VERSIONS, which test_spec.py checks this against. Between the markers: JSON.
@@ -153,14 +154,15 @@ export function sections_of(type) {
 
 /** The values a chart's series are, from the result's columns: [{key, label}]. */
 export function values_of(columns = []) {
-	return columns
-		.filter((c) => c.kind === "metric")
-		.map((c) => ({
-			key: c.name,
-			label: c.label || c.name,
-			show_as: c.show_as,
-			format: c.format,
-		}));
+	const metrics = columns.filter((c) => c.kind === "metric");
+	return metrics.map((c) => ({
+		key: c.name,
+		label: c.label || c.name,
+		show_as: c.show_as,
+		format: c.format,
+		// the axis it reads on unless the person puts it on one, by chart_config's rule
+		second: on_second_axis(c, metrics),
+	}));
 }
 
 /** The result splits its one value by a group, or by a second one beside its time: one series a
@@ -181,7 +183,7 @@ export function mark_of(chart_type, options, key) {
 export function axis_of(options, value) {
 	const set = options.series?.[value.key]?.axis;
 	if (set) return set;
-	return value.show_as && value.format === "Percent" ? "y2" : "y";
+	return value.second ? "y2" : "y";
 }
 
 const MARKS = { bar: "Bar", line: "Line", area: "Area" };

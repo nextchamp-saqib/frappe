@@ -936,6 +936,45 @@ describe("the Chart tab's options (spec part 11)", () => {
     assert.equal(area.component_props.y2, undefined);
   });
 
+  test("a formula in another unit than its values reads on the right axis (UR22)", () => {
+    const BILLED = {
+      name: "billed",
+      label: "Billed",
+      kind: "metric",
+      fieldtype: "Currency",
+      format: "Currency",
+    };
+    const RATE = {
+      name: "rate",
+      label: "Collection rate",
+      kind: "metric",
+      format: "Percent",
+      formula: "({billed} - {owed}) / {billed} * 100",
+    };
+    const SAME = { ...RATE, name: "net", format: "Currency" };
+    const rows = [["2026-01-01", 100, 90, 80]];
+    const props = chart_config(
+      "Bar",
+      [MONTH, BILLED, RATE, SAME],
+      rows,
+      {},
+      ENV
+    ).component_props;
+    assert.deepEqual(props.y, ["billed", "net"]);
+    assert.deepEqual(props.y2, ["rate"]);
+    // the person's pick wins
+    assert.equal(
+      chart_config(
+        "Bar",
+        [MONTH, BILLED, RATE],
+        rows,
+        { series: { rate: { axis: "y" } } },
+        ENV
+      ).component_props.y2,
+      undefined
+    );
+  });
+
   test("a stack to 100% is frappe-ui's normalized stack, on a Line's areas too (RP-E3)", () => {
     const rows = [
       ["2026-01-01", "A", 1],
