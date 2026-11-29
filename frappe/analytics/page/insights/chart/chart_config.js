@@ -451,6 +451,8 @@ function axis_config(type, shape, options, fmt, env) {
 		// a second unit reads on an axis of its own, as a line: on the counts' axis a -97.8 % bar
 		// dwarfs a count of 1
 		const second = metrics.filter((m) => axes.get(m.name) === "y2");
+		// values are different things: a hue each, as a split's groups are
+		if (metrics.length > 1 && !options.palette) props.palette = "categorical";
 		const first = metrics.filter((m) => !second.includes(m));
 		if (second.length && first.length) {
 			props.y = first.map((m) => m.name);

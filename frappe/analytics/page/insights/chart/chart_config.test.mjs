@@ -1202,6 +1202,8 @@ describe("the Chart tab's options (spec part 11)", () => {
       "Net Sales: % change is not drawn: a chart shows two units. It is in the table.",
     ]);
     assert.equal(props.seriesConfig.change, undefined);
+    // values that mean different things take a hue each
+    assert.equal(props.palette, "categorical");
     // two amounts of one unit stay where each is put
     const one = axes_of([SALES, AVERAGE], {
       series: { average: { axis: "y2" } },
