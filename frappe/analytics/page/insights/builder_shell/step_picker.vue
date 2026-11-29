@@ -123,6 +123,13 @@ watch(query, (q) => {
 	typed = setTimeout(() => level.value.search?.(q.trim()), 250);
 });
 onBeforeUnmount(() => clearTimeout(typed));
+// a list that loads after it opens (the saved metrics) lands on the current choice once it is there
+watch(
+	() => level.value.loading,
+	(now, before) => {
+		if (before && !now && !query.value) nextTick(land);
+	}
+);
 // the server's answer comes after the typing: the highlight goes to its first row
 watch(
 	() => level.value.search && level.value.groups,
