@@ -186,9 +186,10 @@ export function skip_notes(
 	return out;
 }
 
-/** A card's subtitle (grammar U4, choice 8): its description, then its period unless the person
- * turned the period line off, what the bar reached, its own filters, then what the bar did not
- * reach. A filter is always said: a filtered card never reads as unfiltered. */
+/** A card's subtitle (grammar U4, choice 8): what the bar did not reach, then its description,
+ * its period unless the person turned the period line off, what the bar reached and its own
+ * filters. A filter is always said: a filtered card never reads as unfiltered. What the bar did not
+ * reach leads, so a long description cut short does not hide it (std 4). */
 export function card_subtitle({
 	description = "",
 	show_period = true,
@@ -197,12 +198,13 @@ export function card_subtitle({
 	own = [],
 	notes = [],
 }) {
+	const missed = notes.map((n) => n.short).join(" · ");
 	return [
+		missed && missed[0].toUpperCase() + missed.slice(1),
 		String(description || "").trim(),
 		show_period ? period : "",
 		...reached,
 		...own,
-		...notes.map((n) => n.short),
 	]
 		.filter(Boolean)
 		.join(" · ");

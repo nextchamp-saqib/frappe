@@ -367,15 +367,28 @@ const state = computed(() => {
 	return has_values(result.value) ? "chart" : "empty";
 });
 // no rows: what left nothing, with the one control to change named (T3)
+const reached_filters = computed(() => {
+	const missed = new Set(notes.value.map((n) => n.key));
+	return Object.entries(props.values).filter(([k, v]) => v && !missed.has(k));
+});
 const empty_message = computed(() => {
-	const by = Object.entries(props.values).map(([k, v]) => `${filter_labels.value[k] || k} ${v}`);
+	const by = reached_filters.value.map(([k, v]) => `${filter_labels.value[k] || k} ${__(v)}`);
 	return __("No data for {0}", [[period_text.value, ...by].join(" · ")]);
 });
-const empty_actions = computed(() =>
-	props.timespan && !props.editing
+const empty_actions = computed(() => {
+	if (props.editing) return [];
+	const out = props.timespan
 		? [{ key: "period", label: __("Change the period"), icon: "lucide-calendar" }]
-		: []
-);
+		: [];
+	// the bar's filters that reached the card left nothing too: each opens on its value
+	for (const [k] of reached_filters.value)
+		out.push({
+			key: `filter:${k}`,
+			label: __("Change {0}", [filter_labels.value[k] || k]),
+			icon: "lucide-filter",
+		});
+	return out;
+});
 // a number's states are the number card's own, compact at a quarter of the row (T5, T6)
 const on_number_card = computed(
 	() => is_number.value && ["number", "loading", "failed", "refused"].includes(state.value)
@@ -453,6 +466,7 @@ function on_click(event) {
 function on_state_action(key) {
 	if (key === "retry") load();
 	else if (key === "period") emit("open_filter", "timespan");
+	else if (key.startsWith("filter:")) emit("open_filter", key.slice("filter:".length));
 }
 
 const FRAME = "rounded-4 border bg-surface-elevation-2";

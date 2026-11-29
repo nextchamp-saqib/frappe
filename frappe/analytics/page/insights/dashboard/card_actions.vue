@@ -1,8 +1,9 @@
 <script setup>
 // A card's controls in its header row: in Edit its grip and its ×, always in view (N1); else the
 // ⋯ menu. A small spinner while the card reloads over what it shows. An info mark says why the
-// dashboard's bar did not reach the card (grammar U6), by keyboard and pointer alike.
-import { Button, Dropdown, LoadingIndicator } from "frappe-ui";
+// dashboard's bar did not reach the card (grammar U6): a click, a tap or Enter opens the reasons,
+// wrapped, since a one-line tooltip runs off a phone's screen.
+import { Button, Dropdown, LoadingIndicator, Popover } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 defineProps({
@@ -19,15 +20,23 @@ const emit = defineEmits(["grip", "remove"]);
 <template>
 	<div class="flex items-center gap-1" @click.stop>
 		<LoadingIndicator v-if="loading" class="size-3.5 text-ink-gray-4" />
-		<Button
-			v-if="notes.length"
-			variant="ghost"
-			size="sm"
-			icon="lucide-info"
-			:tooltip="notes.map((n) => n.why).join(' ')"
-			:aria-label="notes.map((n) => n.why).join(' ')"
-			data-card-notes
-		/>
+		<Popover v-if="notes.length" align="end">
+			<template #trigger>
+				<Button
+					variant="ghost"
+					size="sm"
+					icon="lucide-info"
+					:aria-label="__('What the dashboard did not reach: {0}', [title])"
+					data-card-notes
+				/>
+			</template>
+			<ul
+				class="flex max-w-[min(18rem,calc(100vw-2rem))] flex-col gap-1.5 p-3 text-p-sm text-ink-gray-7"
+				data-card-notes-list
+			>
+				<li v-for="n in notes" :key="n.key">{{ n.why }}</li>
+			</ul>
+		</Popover>
 		<template v-if="editing">
 			<span
 				class="lucide-grip-vertical size-4 shrink-0 cursor-grab text-ink-gray-4"

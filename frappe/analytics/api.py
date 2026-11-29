@@ -751,17 +751,24 @@ def _defaults_for_user(filters: list[dict]) -> list[dict]:
 
 @frappe.whitelist()
 @frappe.read_only()
-def get_dashboard_filter_fields(charts: str | list) -> list[dict]:
+def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = None) -> list[dict]:
 	"""Fields a dashboard filter can use: the Link, Select and Date fields of the DocTypes the given
 	charts' metrics read, by label, each with how many of the charts take it. The ones every chart
-	takes come first."""
+	takes come first. `specs` are cards not saved yet, counted as charts: a filter is added in the
+	same Edit as its first card."""
 	check_enabled()
 	fields = {}
 	described = {}
+	parsed = []
 	for chart in loads(charts) or []:
-		if not frappe.has_permission("Chart", "read", chart):
-			continue
-		spec = _parsed(*frappe.db.get_value("Chart", chart, ["spec", "chart_type"]))
+		if frappe.has_permission("Chart", "read", chart):
+			parsed.append(_parsed(*frappe.db.get_value("Chart", chart, ["spec", "chart_type"])))
+	for spec in loads(specs) or []:
+		try:
+			parsed.append(parse(spec))
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+	for spec in parsed:
 		if not spec:
 			continue
 		seen = set()

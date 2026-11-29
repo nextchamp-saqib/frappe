@@ -5,7 +5,16 @@
 // on a bar or a point, or View rows in a card's ⋯, opens the rows behind it in a drawer.
 // Edit is the same page, as wide: Add Chart in the page head, + Filter on the bar, and a click on a
 // card opens the builder panel for it on the right; a click outside closes it. Discard or Save.
-import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import {
+	computed,
+	markRaw,
+	nextTick,
+	onBeforeUnmount,
+	onMounted,
+	reactive,
+	ref,
+	watch,
+} from "vue";
 import { Button, call, Dialog } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -132,11 +141,14 @@ watch(
 	(on) => on && ensure_sources(),
 	{ immediate: true }
 );
-// Where it applies: each DocType the cards read, the cards that read it, and how it is reached
+// Where it applies: each DocType the cards it applies to read, the cards that read it, and how it
+// is reached. A card Applies to leaves out is not listed: the two say one thing.
 function reach_of(f) {
 	const by = new Map();
 	for (const item of items.value) {
 		if (item.item_type !== "Chart") continue;
+		if (item.chart && Array.isArray(f.applies_to) && !f.applies_to.includes(item.chart))
+			continue;
 		for (const dt of item_doctypes(item)) {
 			if (!by.has(dt)) by.set(dt, []);
 			by.get(dt).push(card_title(item) || __("Untitled chart"));
@@ -245,15 +257,16 @@ function add_chart(from) {
 
 // -- + Filter: a field the dashboard's charts share, the ones every card takes first
 
-const unsaved_cards = computed(
-	() => items.value.filter((i) => i.item_type === "Chart" && !i.chart).length
+// a card not saved yet offers its fields too, from its spec: its filter is added in the same Edit
+const unsaved_specs = computed(() =>
+	items.value
+		.filter((i) => i.item_type === "Chart" && !i.chart)
+		.map(spec_of)
+		.filter(Boolean)
 );
-const add_filter_reason = computed(() => {
-	if (chart_cards.value.length) return "";
-	return unsaved_cards.value
-		? __("Save first: a filter is picked from the saved cards' fields")
-		: __("Add a chart first");
-});
+const add_filter_reason = computed(() =>
+	chart_cards.value.length || unsaved_specs.value.length ? "" : __("Add a chart first")
+);
 function filter_root() {
 	const level = reactive({
 		title: __("Filter"),
@@ -266,6 +279,7 @@ function filter_root() {
 	Promise.all([
 		call("frappe.analytics.api.get_dashboard_filter_fields", {
 			charts: chart_cards.value.map((c) => c.chart),
+			specs: unsaved_specs.value,
 		}),
 		often_filtered(),
 		ensure_sources(),
@@ -278,7 +292,7 @@ function filter_root() {
 					.filter((f) => is_record(f) || f.fieldtype === "Link")
 					.map((f) => f.options)
 			);
-			const total = chart_cards.value.length;
+			const total = chart_cards.value.length + unsaved_specs.value.length;
 			const row = (f) => ({
 				key: f.fieldname,
 				label: __(f.label),
@@ -309,7 +323,7 @@ function filter_root() {
 					records.set(f.options, r);
 				} else if (f.fieldtype === "Select") options.push(f);
 			}
-			const chart_items = items.value.filter((i) => i.item_type === "Chart" && i.chart);
+			const chart_items = items.value.filter((i) => i.item_type === "Chart" && spec_of(i));
 			for (const r of records.values())
 				r.charts = chart_items.filter((i) =>
 					item_doctypes(i).some(
@@ -330,7 +344,10 @@ function filter_root() {
 				disabled: records_taken.has(r.doctype) || taken.has(record_fieldname(r.doctype)),
 				record: r.doctype,
 			});
-			const all = [...records.values()].sort((a, b) => b.charts - a.charts);
+			// the records most cards take first, then by name, so a person finds one by its place
+			const all = [...records.values()].sort(
+				(a, b) => b.charts - a.charts || __(a.doctype).localeCompare(__(b.doctype))
+			);
 			level.groups = [
 				{
 					label: __("Often used"),
@@ -356,7 +373,7 @@ function filter_root() {
 }
 // the fields a person filters the cards' DocTypes by: their list view's and standard filters'
 async function often_filtered() {
-	const specs = items.value.map((i) => i.chart_doc?.spec).filter(Boolean);
+	const specs = items.value.map(spec_of).filter(Boolean);
 	const doctypes = new Set();
 	const metrics = [];
 	for (const spec of specs)
@@ -376,12 +393,23 @@ async function often_filtered() {
 			if (df.in_standard_filter || df.in_list_view) out.add(df.fieldname);
 	return out;
 }
+// the bar's filter controls, by fieldname: a filter just added opens on its value (P1)
+const filter_controls = {};
 async function add_filter({ item }) {
+	let fieldname;
 	if (item?.record) {
 		await ensure_sources();
 		const doctypes = items.value.flatMap(item_doctypes);
 		d.add_record_filter(item.record, fields_to_store(doctypes, metas, item.record));
-	} else if (item?.field) d.add_filter(item.field);
+		fieldname = record_fieldname(item.record);
+	} else if (item?.field) {
+		d.add_filter(item.field);
+		fieldname = item.field.fieldname;
+	}
+	if (!fieldname) return;
+	await nextTick();
+	// after + Filter's picker has closed and given the focus back
+	setTimeout(() => filter_controls[fieldname]?.open_value(), 0);
 }
 
 // -- Save and Discard
@@ -644,6 +672,7 @@ const SPAN = {
 					<FilterControl
 						v-for="f in filters"
 						:key="f.fieldname"
+						:ref="(el) => (filter_controls[f.fieldname] = el)"
 						:filter="f"
 						:value="d.values.value[f.fieldname] || null"
 						:editing="editing"
@@ -760,7 +789,12 @@ const SPAN = {
 							@resize="(e) => start_resize(item, e)"
 							@drill="(at) => (drill = at)"
 							@explore="(spec) => open_in_explore(item, spec)"
-							@open_filter="period_picker?.open()"
+							@open_filter="
+								(k) =>
+									k === 'timespan'
+										? period_picker?.open()
+										: filter_controls[k]?.open_value()
+							"
 						/>
 					</div>
 				</div>

@@ -2967,6 +2967,16 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual([e.get("reason") for e in out["skipped_filters"]], ["record"])
 		frappe.set_user("Administrator")
 
+	def test_a_card_not_saved_yet_offers_its_fields_to_filter_by(self):
+		spec = fixture_spec(self.entry("UR40", "payments")["spec"])
+		saved = self.saved_chart("UR40 payments", "Number", spec)
+		self.assertEqual(
+			api.get_dashboard_filter_fields([], specs=[spec]), api.get_dashboard_filter_fields([saved])
+		)
+		self.assertIn("company", {f["fieldname"] for f in api.get_dashboard_filter_fields([], specs=[spec])})
+		# a spec this version does not read offers nothing
+		self.assertEqual(api.get_dashboard_filter_fields([], specs=[{"metrics": "x"}]), [])
+
 	def test_a_group_of_a_tree_holds_the_records_under_it(self):
 		if not frappe.db.exists("DocType", "Territory"):
 			self.skipTest("needs ERPNext's Territory, a tree")

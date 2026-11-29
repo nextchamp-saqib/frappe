@@ -5,7 +5,7 @@
 // source has the field); a filter on a record has a third, Where it applies: for each DocType of
 // the cards, the field it is matched by, picked where two fields link or the link is dynamic
 // (spec-next 9b, grammar D1). The × beside it removes it, always in view (N1).
-import { computed, reactive } from "vue";
+import { computed, reactive, ref } from "vue";
 import { Button, call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -61,14 +61,14 @@ function values_level() {
 			})
 				.then((out) => {
 					if (mine !== asked) return;
-					level.groups = rows(
-						(out || []).map((r) => ({
-							key: r.value,
-							label: r.label || r.value,
-							hint: r.description && r.description !== r.value ? r.description : "",
-						})),
-						txt
-					);
+					const found = (out || []).map((r) => ({
+						key: r.value,
+						label: r.label || r.value,
+						hint: r.description && r.description !== r.value ? r.description : "",
+					}));
+					// a search keeps the server's best match first; the whole list reads A to Z
+					if (!txt) found.sort((a, b) => a.label.localeCompare(b.label));
+					level.groups = rows(found, txt);
 					level.loading = false;
 				})
 				.catch(() => {
@@ -131,7 +131,7 @@ const where_text = computed(() =>
 	!props.reach.length
 		? __("No cards yet")
 		: reached.value.length === props.reach.length
-		? __("Every card")
+		? __("Every source")
 		: __("{0} of {1} sources", [reached.value.length, props.reach.length])
 );
 function where_level() {
@@ -207,7 +207,21 @@ function fields_level(x) {
 	};
 }
 
+// a filter just added opens on its value, not on the menu of its settings (P1)
+const bar = ref(null);
+let value_first = false;
+defineExpose({
+	open_value() {
+		value_first = true;
+		bar.value?.open();
+	},
+});
+
 function root() {
+	if (value_first) {
+		value_first = false;
+		return values_level();
+	}
 	if (!props.editing) return values_level();
 	return {
 		title: name.value,
@@ -299,6 +313,7 @@ function pick({ item, value, path }) {
 <template>
 	<div class="flex items-center" :data-filter="filter.fieldname">
 		<BarButton
+			ref="bar"
 			:root="root"
 			:current="current"
 			:value="step_value"

@@ -242,7 +242,7 @@ test("a card says a filter left out by Applies to", () => {
   );
 });
 
-test("the subtitle leads with the description, and the period line can be off", () => {
+test("what the bar missed leads the subtitle, then the description; the period line can be off", () => {
   const parts = {
     description: "Where our open orders stand",
     period: "This year",
@@ -252,12 +252,16 @@ test("the subtitle leads with the description, and the period line can be off", 
   };
   assert.equal(
     card_subtitle(parts),
-    "Where our open orders stand · This year · Agra Builders · Territory is South India · not by week"
+    "Not by week · Where our open orders stand · This year · Agra Builders · Territory is South India"
   );
   // off: the period goes, a filter of the card's own and what the bar did still show
   assert.equal(
     card_subtitle({ ...parts, show_period: false }),
-    "Where our open orders stand · Agra Builders · Territory is South India · not by week"
+    "Not by week · Where our open orders stand · Agra Builders · Territory is South India"
+  );
+  assert.equal(
+    card_subtitle({ ...parts, notes: [] }),
+    "Where our open orders stand · This year · Agra Builders · Territory is South India"
   );
   assert.equal(card_subtitle({ period: "Last 12 months" }), "Last 12 months");
   assert.equal(card_subtitle({ description: "  ", period: "" }), "");
