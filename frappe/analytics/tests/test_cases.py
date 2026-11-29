@@ -2482,6 +2482,32 @@ class TestCases(IntegrationTestCase):
 			if want:
 				self.assertIn(want, behind["rows"][0])
 
+	def test_a_period_filter_with_an_empty_end_counts_as_its_date_does(self):
+		rows = fixture_spec(self.cases["RP-B2"]["rows"])
+		frappe.set_user(USERS["kaveri"])
+		day = str(self.data.ago(20))
+		for week, date in (
+			(["posting_week", "between", [day, None]], ["posting_date", "between", [day, None]]),
+			(["posting_week", "=", None], ["posting_date", "=", None]),
+			(["posting_week", "=", ""], ["posting_date", "=", ""]),
+		):
+			with self.subTest(week):
+				got = api.get_rows({**rows, "filters": [["docstatus", "=", 1], week]}, 0, 500)["total"]
+				want = api.get_rows({**rows, "filters": [["docstatus", "=", 1], date]}, 0, 500)["total"]
+				self.assertEqual(got, want)
+
+	def test_a_metric_filter_inside_any_names_the_record_a_user_may_not_see(self):
+		metric = {
+			"key": "n",
+			"label": "N",
+			"doctype": "Sales Invoice",
+			"aggregate": "count",
+			"filters": [{"any": [["company", "=", HARBOR], ["status", "=", "Paid"]]}],
+		}
+		frappe.set_user(USERS["kaveri"])
+		result = api.query(fixture_spec({"version": 1, "metrics": [metric]}))
+		self.assertEqual([(e["field"], e["value"]) for e in result["not_permitted"]], [("company", HARBOR)])
+
 	def test_a_period_filter_checks_its_column(self):
 		rows = {
 			"version": 1,

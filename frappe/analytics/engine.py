@@ -899,6 +899,8 @@ class Query:
 		self.check_made(metric, links)
 		self.check_each(metric)
 		filters = list(metric.filters)
+		for f in leaves(metric.filters):
+			self.check_permitted(metric, f, link_of(f[0]), doctype)
 		filters += self.spec_filters_for(metric, read.has_field, link_of, doctype)
 		self.time_filter(metric, filters, read.has_field)
 		read.own, read.filters = len(metric.filters), filters
