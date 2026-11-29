@@ -76,6 +76,7 @@ function direction(column) {
 		:error="error"
 		:empty="!table.rows.length"
 	>
+		<template v-if="$slots.actions" #actions><slot name="actions" /></template>
 		<template v-if="permission" #error="{ error: message }">
 			<div class="flex flex-col items-center gap-1 text-center">
 				<span class="lucide-lock size-4 text-ink-gray-4" />

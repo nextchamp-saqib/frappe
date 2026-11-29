@@ -165,7 +165,9 @@ function on_number_click() {
 			:permission="is_permission || is_hint"
 			v-bind="shared"
 			@row-click="on_select"
-		/>
+		>
+			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
+		</ResultTable>
 		<component
 			:is="component"
 			v-else
@@ -186,6 +188,7 @@ function on_number_click() {
 					config.component_props.subtitle || subtitle
 				}}</span>
 			</template>
+			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
 			<template v-if="empty_text && config?.type !== 'number'" #empty>
 				<span class="max-w-sm text-p-sm text-ink-gray-5">{{ empty_text }}</span>
 			</template>

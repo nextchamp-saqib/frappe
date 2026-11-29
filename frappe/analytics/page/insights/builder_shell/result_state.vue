@@ -24,6 +24,8 @@ const props = defineProps({
 	detail: { type: String, default: "" },
 	// [{ label, icon?, variant?, key }]; failed defaults to Retry
 	actions: { type: Array, default: null },
+	// false for a host that draws its own frame around the card
+	card: { type: Boolean, default: true },
 });
 const emit = defineEmits(["action"]);
 
@@ -46,7 +48,7 @@ const role = computed(() =>
 
 <template>
 	<!-- a card: frappe-ui's own chart states, with our words and buttons in their slots -->
-	<ChartCard v-if="shape === 'card'" class="h-full" :data-result-state="kind">
+	<ChartCard v-if="shape === 'card'" :card="card" class="h-full" :data-result-state="kind">
 		<ChartContainer
 			:title="title"
 			:subtitle="subtitle"
@@ -54,6 +56,7 @@ const role = computed(() =>
 			:error="kind === 'failed' || kind === 'refused' ? message || ' ' : undefined"
 			:empty="kind === 'empty' || kind === 'first'"
 		>
+			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
 			<template #error>
 				<div class="flex max-w-xs flex-col items-center gap-1 px-2" :role="role">
 					<span
