@@ -1,0 +1,151 @@
+<script setup>
+// The picking page of ticket 79: every open choice of the builder's grammar, its ideas side by
+// side, each a live mockup on fixed sample data. /desk/insights/mockups lists them all;
+// /desk/insights/mockups/<choice> shows one. A route of developer mode only (insights.vue).
+import { computed, defineAsyncComponent, onMounted } from "vue";
+import { Badge, Button } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import { CHOICES } from "./choices.js";
+import { go } from "../explore_link.js";
+
+const props = defineProps({
+	route: { type: Array, default: () => [] },
+	query: { type: Object, default: () => ({}) },
+});
+const emit = defineEmits(["title", "actions"]);
+const host = useHost();
+
+const VIEWS = {
+	item: defineAsyncComponent(() => import("./choices/item.vue")),
+	picker: defineAsyncComponent(() => import("./choices/picker.vue")),
+	empty: defineAsyncComponent(() => import("./choices/empty.vue")),
+	currency: defineAsyncComponent(() => import("./choices/currency.vue")),
+	order: defineAsyncComponent(() => import("./choices/order.vue")),
+	several: defineAsyncComponent(() => import("./choices/several.vue")),
+	step: defineAsyncComponent(() => import("./choices/step.vue")),
+	card: defineAsyncComponent(() => import("./choices/card.vue")),
+	period: defineAsyncComponent(() => import("./choices/period.vue")),
+};
+
+const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
+const shown = computed(() => (one.value ? [one.value] : CHOICES));
+// ?idea=B shows one idea alone, for a screenshot
+const only = computed(() => props.query?.idea || null);
+
+onMounted(() => emit("title", one.value ? __("Mockups: {0}", [one.value.title]) : __("Mockups")));
+const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
+</script>
+
+<template>
+	<div class="h-full overflow-y-auto bg-surface-base" data-mockups>
+		<div class="mx-auto flex max-w-[1500px] flex-col gap-10 px-6 pb-16 pt-6">
+			<header v-if="!one" class="flex max-w-3xl flex-col gap-3">
+				<p class="text-p-base text-ink-gray-7">
+					{{
+						__(
+							"Each choice below has two or three ideas, each a live mockup in frappe-ui on fixed sample data: click, type and use the keyboard. Nothing is saved. Pick one letter per choice; the designer's pick is marked, with the reason."
+						)
+					}}
+				</p>
+				<ol class="grid grid-cols-1 gap-x-8 gap-y-1 text-base sm:grid-cols-2">
+					<li v-for="(c, k) in CHOICES" :key="c.id">
+						<button
+							type="button"
+							class="text-left text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-4 hover:decoration-ink-gray-7"
+							@click="go(host, href(c.id))"
+						>
+							{{ k + 1 }}. {{ c.title }}
+						</button>
+					</li>
+				</ol>
+			</header>
+			<Button
+				v-else
+				class="self-start"
+				variant="ghost"
+				icon-left="lucide-arrow-left"
+				:label="__('Every choice')"
+				@click="go(host, href())"
+			/>
+
+			<section
+				v-for="c in shown"
+				:key="c.id"
+				class="flex flex-col gap-4"
+				:data-choice="c.id"
+			>
+				<div class="flex max-w-4xl flex-col gap-1.5">
+					<h2 class="text-xl font-semibold text-ink-gray-9">
+						{{ CHOICES.indexOf(c) + 1 }}. {{ c.title }}
+					</h2>
+					<p class="text-p-base text-ink-gray-6">{{ c.ask }}</p>
+				</div>
+				<div
+					class="grid gap-5"
+					:class="
+						only
+							? 'grid-cols-1'
+							: c.wide
+							? 'auto-cols-[minmax(min(100%,700px),1fr)] grid-flow-col overflow-x-auto pb-2'
+							: 'grid-cols-[repeat(auto-fit,minmax(min(100%,430px),1fr))]'
+					"
+				>
+					<article
+						v-for="idea in c.ideas.filter((i) => !only || i.letter === only)"
+						:key="idea.letter"
+						class="flex min-w-0 flex-col gap-3"
+						:data-idea="c.id + '-' + idea.letter"
+					>
+						<div class="flex items-center gap-2">
+							<span
+								class="grid size-6 place-items-center rounded-full bg-surface-gray-3 text-sm font-semibold text-ink-gray-8"
+								>{{ idea.letter }}</span
+							>
+							<h3 class="text-lg font-medium text-ink-gray-8">{{ idea.name }}</h3>
+							<Badge
+								v-if="c.pick.letter === idea.letter"
+								theme="green"
+								variant="subtle"
+								:label="__('Designer\'s pick')"
+							/>
+						</div>
+						<component :is="VIEWS[c.id]" :idea="idea.letter" />
+						<dl class="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1 text-p-sm">
+							<dt class="text-ink-gray-5">{{ __("For") }}</dt>
+							<dd class="text-ink-gray-7">{{ idea.for }}</dd>
+							<dt class="text-ink-gray-5">{{ __("Costs") }}</dt>
+							<dd class="text-ink-gray-7">{{ idea.cost }}</dd>
+						</dl>
+					</article>
+				</div>
+				<div
+					v-if="!only"
+					class="flex max-w-4xl flex-col gap-1 rounded-4 bg-surface-gray-1 px-4 py-3 text-p-sm"
+				>
+					<div>
+						<span class="font-medium text-ink-gray-8">{{
+							__("Designer's pick: {0}.", [c.pick.letter])
+						}}</span>
+						<span class="text-ink-gray-7"> {{ c.pick.why }}</span>
+					</div>
+					<div class="text-ink-gray-6">
+						{{ __("Building it touches:") }} {{ c.touches }}
+					</div>
+				</div>
+			</section>
+		</div>
+	</div>
+</template>
+
+<style>
+/* echarts measures labels on a canvas, which has no letter-spacing; desk's body sets some, and a
+   plot that inherits it clips the start of long axis labels (as chart/chart.vue does) */
+[data-mockups] svg {
+	letter-spacing: normal;
+}
+.analytics-mock-chart > * {
+	height: 100%;
+}
+</style>

@@ -28,6 +28,9 @@ const SCREENS = {
 // on this route, and the route is there only in developer mode
 if (useHost().developer_mode)
 	SCREENS.reference = defineAsyncComponent(() => import("./reference/reference_screen.vue"));
+// the mockups the builder's grammar is picked from (ticket 79), under the same rule
+if (useHost().developer_mode)
+	SCREENS.mockups = defineAsyncComponent(() => import("./mockups/mockups_screen.vue"));
 
 // what the screen is given: the rest of the route, and the query. /desk/insights/charts/<name> is a
 // saved chart, which Explore draws ("charts", as "dashboards" above: /desk/insights/chart/<name> is
