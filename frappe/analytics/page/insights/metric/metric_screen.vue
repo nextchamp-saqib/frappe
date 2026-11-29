@@ -257,7 +257,7 @@ function report() {
 			onClick: (el) => toggle_menu("about", el),
 		});
 	// Explore opens on one DocType's rows: a formula has none of its own
-	const explorable = saved && !m.is_formula.value;
+	const explorable = saved && !m.is_formula.value && !m.refused.value;
 	if (explorable)
 		actions.push({
 			label: __("Explore"),
@@ -317,6 +317,7 @@ watch(
 		panel_open.value,
 		m.doc.document_type,
 		m.is_formula.value,
+		m.refused.value,
 	],
 	report,
 	{ immediate: true }
@@ -393,6 +394,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:loading="
 						!number && !m.error.value && (m.is_formula.value || !!m.doc.document_type)
 					"
+					:refused="m.refused.value ? m.error.value : ''"
 					:locale="host.locale"
 					:formats="host.number_formats"
 					data-metric="number"
@@ -421,7 +423,18 @@ ask_before_leaving(host, unsaved, async () => {
 				</div>
 
 				<ResultState
-					v-if="!m.is_formula.value && !m.doc.document_type"
+					v-if="m.refused.value"
+					kind="refused"
+					:message="m.error.value"
+					:detail="
+						__('Ask your System Manager for access to see this metric\'s numbers.')
+					"
+					:actions="[{ key: 'home', label: __('Go to Insights') }]"
+					data-metric="refused"
+					@action="go(host, '/desk/insights')"
+				/>
+				<ResultState
+					v-else-if="!m.is_formula.value && !m.doc.document_type"
 					kind="first"
 					:message="__('Pick a Source')"
 					:detail="__('The DocType whose rows the metric counts or adds up')"

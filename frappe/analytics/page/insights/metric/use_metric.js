@@ -9,7 +9,8 @@ import { computed, reactive, ref, shallowRef, watch } from "vue";
 
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
-import { error_text } from "../errors.js";
+import { error_text, is_permission_error } from "../errors.js";
+import { field_words } from "../field_words.js";
 
 import { load_meta, meta_now } from "../explore/meta.js";
 import { metric_of_doc, number_label, pick_date_field } from "../explore/state.js";
@@ -179,8 +180,10 @@ export function use_metric(props) {
 		}
 	}
 	function label_of(fieldname) {
-		if (fieldname === "docstatus") return __("Document Status");
-		return fields.value.find((f) => f.fieldname === fieldname)?.label || fieldname;
+		return (
+			fields.value.find((f) => f.fieldname === fieldname)?.label ||
+			field_words(fieldname, __)
+		);
 	}
 	const date_fields = computed(() => fields.value.filter((f) => f.is_date));
 	const value_label = computed(() =>
@@ -234,6 +237,8 @@ export function use_metric(props) {
 	const by_month = shallowRef(null); // the engine's result by month
 	const rows = shallowRef(null); // {columns, rows, total}
 	const error = ref(null);
+	// the error is a refusal: the person may not read the source (T6)
+	const refused = ref(false);
 	const loading = ref(false);
 	const sort = ref(null);
 	const page_size = ref(20);
@@ -260,6 +265,7 @@ export function use_metric(props) {
 		const mine = ++request;
 		loading.value = true;
 		error.value = null;
+		refused.value = false;
 		try {
 			if (is_formula.value ? !doc.formula : !doc.document_type) {
 				number.value = by_month.value = rows.value = null;
@@ -323,6 +329,7 @@ export function use_metric(props) {
 			// an answer to the fields as they were is not shown beside an error about these
 			if (!more) number.value = by_month.value = rows.value = null;
 			error.value = plain_error(e);
+			refused.value = is_permission_error(e);
 		} finally {
 			if (mine === request) loading.value = false;
 		}
@@ -422,6 +429,7 @@ export function use_metric(props) {
 		by_month,
 		rows,
 		error,
+		refused,
 		loading,
 		sort,
 		page_size,

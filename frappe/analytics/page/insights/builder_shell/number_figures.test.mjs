@@ -84,11 +84,19 @@ test("no time: the sum of the rows; no rows: no figure", () => {
   assert.deepEqual(number_figures([count], [[null]]).figures, []);
 });
 
-test("nothing counted or added up is no figure, so the card says No data, not 0 (T3)", () => {
-  const count = { name: "n", kind: "metric", fieldtype: "Int" };
-  assert.deepEqual(number_figures([count], [[0]]).figures, []);
+test("a sum of nothing is no figure, so the card says No data; a count of 0 is 0 (T3)", () => {
+  const count = {
+    name: "n",
+    kind: "metric",
+    fieldtype: "Int",
+    aggregate: "count",
+  };
+  assert.deepEqual(number_figures([count], [[0]]).figures, [
+    { value: 0, currency: null, type: "count" },
+  ]);
   assert.deepEqual(
-    number_figures([amount, currency], [[0, "INR"]]).figures,
+    number_figures([{ ...amount, aggregate: "sum" }, currency], [[0, "INR"]])
+      .figures,
     []
   );
   assert.equal(number_figures([count], [[3]]).figures[0].value, 3);

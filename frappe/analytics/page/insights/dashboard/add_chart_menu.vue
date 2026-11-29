@@ -85,7 +85,12 @@ Promise.all([
 function pick({ item }) {
 	const [kind, ...rest] = item.key.split(":");
 	const name = rest.join(":");
-	if (kind === "chart") emit("pick", { chart: name, title: item.chart.chart_name });
+	if (kind === "chart")
+		emit("pick", {
+			chart: name,
+			title: item.chart.chart_name,
+			chart_type: item.chart.chart_type,
+		});
 	else emit("pick", kind === "metric" ? { metric: name } : { doctype: name });
 }
 </script>

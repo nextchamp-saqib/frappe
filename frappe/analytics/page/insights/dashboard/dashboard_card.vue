@@ -19,6 +19,7 @@ import CardActions from "./card_actions.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
 import { describe_filters } from "./card_filters.js";
 import { period_label, range_label, range_of } from "./periods.js";
+import { field_words } from "../field_words.js";
 import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
 
 const props = defineProps({
@@ -221,15 +222,7 @@ const subtitle = computed(() =>
 		.filter(Boolean)
 		.join(" · ")
 );
-function humanize(fieldname) {
-	const known = {
-		docstatus: "Document Status",
-		creation: "Created On",
-		modified: "Last Updated On",
-	};
-	if (known[fieldname]) return __(known[fieldname]);
-	return __(fieldname.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()));
-}
+const humanize = (fieldname) => field_words(fieldname, __);
 
 const is_number = computed(() => chart_type.value === "Number");
 const figures = computed(() =>
@@ -273,8 +266,13 @@ const empty_actions = computed(() =>
 		? [{ key: "period", label: __("Change the period"), icon: "lucide-calendar" }]
 		: []
 );
+// a number's states are the number card's own, compact at a quarter of the row (T5, T6)
+const on_number_card = computed(
+	() => is_number.value && ["number", "loading", "failed", "refused"].includes(state.value)
+);
 const height_class = computed(() =>
-	chart_type.value === "Table" ? "h-[380px]" : is_number.value ? "" : "h-[280px]"
+	// numbers in a row stand level: one height, whether or not a card has its change line
+	chart_type.value === "Table" ? "h-[380px]" : is_number.value ? "min-h-[136px]" : "h-[280px]"
 );
 
 // -- the ⋯
@@ -351,7 +349,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 		<template v-if="is_chart">
 			<div
 				:class="[
-					is_number && state === 'number' ? 'rounded-4' : `${FRAME} px-4 py-3`,
+					on_number_card ? 'rounded-4' : `${FRAME} px-4 py-3`,
 					selected
 						? 'border-outline-gray-4 ring-1 ring-outline-gray-4'
 						: 'border-outline-gray-1',
@@ -360,18 +358,22 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				class="flex min-w-0 flex-col"
 			>
 				<NumberCard
-					v-if="is_number && state === 'number'"
-					class="h-full"
+					v-if="on_number_card"
+					class="flex-1"
 					:class="selected ? '!border-outline-gray-4' : ''"
 					:title="title"
 					:subtitle="subtitle"
 					:figures="figures?.figures || []"
 					:delta="figures?.delta || null"
+					:loading="state === 'loading'"
+					:error="state === 'failed' ? error.message : ''"
+					:refused="state === 'refused' ? error.message : ''"
 					:locale="host.locale"
 					:formats="host.number_formats || null"
-					:opens="!editing && Boolean(figures?.figures.length)"
+					:opens="!editing && state === 'number' && Boolean(figures?.figures.length)"
 					data-card-number
 					@open="on_point_click(null)"
+					@retry="on_state_action('retry')"
 				>
 					<template #actions>
 						<CardActions

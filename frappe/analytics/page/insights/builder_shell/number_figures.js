@@ -53,10 +53,11 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 			.map(([currency, value]) => ({ value, currency, type: currency ? "currency" : kind }));
 	}
 
-	// nothing counted or added up is said as the card's one empty state, never "0" or "₹ 0.00"
-	// beside another card's "No data" (T3)
+	// a sum, average, lowest or highest of nothing is the card's one empty state, never "₹ 0.00"
+	// beside another card's "No data" (T3); a count of 0 is an answer and shows as 0
+	const counted = ["count", "count_distinct"].includes(String(metric.aggregate).toLowerCase());
 	const all = sums(last);
-	const figures = all.every((f) => f.value === 0) ? [] : all;
+	const figures = !counted && all.every((f) => f.value === 0) ? [] : all;
 	let period = "";
 	if (last !== null) {
 		period = format_period(last, grain, { locale, __ });

@@ -141,7 +141,12 @@ function open_add_chart() {
 function add_chart(from) {
 	adding.value = false;
 	const item = from.chart
-		? d.add_item({ chart: from.chart, chart_doc: { title: from.title } })
+		? d.add_item({
+				chart: from.chart,
+				chart_doc: { title: from.title },
+				// a number takes a quarter of the row, as Insights' number cards do
+				...(from.chart_type === "Number" ? { width: "Quarter" } : {}),
+		  })
 		: d.add_item({ from, title: from.metric || "" });
 	// a saved chart is on as it is; a new one opens in the panel to be made
 	if (!from.chart) selected.value = item._key;
@@ -669,6 +674,8 @@ const SPAN = {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	gap: 1rem;
+	/* a number is as tall as its figure, not as the chart beside it */
+	align-items: start;
 }
 @container (min-width: 640px) {
 	.dashboard-grid {
