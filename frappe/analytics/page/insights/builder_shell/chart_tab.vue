@@ -18,6 +18,7 @@ import {
 	axis_of,
 	dropped_words,
 	is_split,
+	keys_of,
 	line_words,
 	mark_of,
 	retype,
@@ -71,11 +72,32 @@ function set(key, value) {
 	emit("update:options", with_key(o.value, key, value));
 }
 
-// -- a change of type, and what it left out
+// -- a change of type, and what it left out: put aside while the chart is open, and given back
+// when a type that draws it is picked again (an area is the type itself, not put aside)
 const left_out = ref(null); // { text, undo: {chart_type, options} }
+const aside = ref({});
 function pick_type(t) {
 	const before = { chart_type: props.chart_type, options: o.value };
-	const next = retype(props.chart_type, o.value, t, __);
+	const first = retype(props.chart_type, o.value, t, __);
+	const gone = Object.entries(o.value).filter(([k]) => !(k in first.options) && k !== "area");
+	const back = Object.entries(aside.value).filter(
+		([k]) => keys_of(first.chart_type).includes(k) && !(k in first.options)
+	);
+	const next = back.length
+		? {
+				...retype(
+					first.chart_type,
+					{ ...Object.fromEntries(back), ...first.options },
+					t,
+					__
+				),
+				dropped: first.dropped,
+		  }
+		: first;
+	aside.value = Object.fromEntries([
+		...Object.entries(aside.value).filter(([k]) => !(k in next.options)),
+		...gone,
+	]);
 	left_out.value = next.dropped.length
 		? { text: dropped_words(t, next.dropped, __), undo: before }
 		: null;
@@ -99,6 +121,7 @@ function show(el, item, spec) {
 }
 function choices(el, item, title, entries, current, on) {
 	show(el, item, {
+		full: 64 + 32 * entries.length,
 		root: {
 			title,
 			placeholder: title,
@@ -113,8 +136,15 @@ function choices(el, item, title, entries, current, on) {
 		on,
 	});
 }
+// an editor is as tall as its fields
+const EDITOR_HEIGHT = { text: 150, number: 150, long_text: 220, series: 300, line: 260 };
 function editor(el, item, editor_props, on) {
-	show(el, item, { root: { kind: "editor", title: editor_props.title }, editor_props, on });
+	show(el, item, {
+		root: { kind: "editor", title: editor_props.title },
+		editor_props,
+		on,
+		full: EDITOR_HEIGHT[editor_props.kind] || 300,
+	});
 }
 function picked({ item, value }) {
 	const s = open.value;
@@ -188,7 +218,7 @@ function open_series(el, v) {
 		{
 			kind: "series",
 			title: v.label,
-			value: { type: mark_of(chart_kind.value, o.value, v.key), axis: axis_of(o.value, v) },
+			value: { type: mark_of(chart_kind.value, o.value, v), axis: axis_of(o.value, v) },
 			axis_why_not: axis_why_not.value,
 		},
 		(how) => emit("update:options", set_series(chart_kind.value, o.value, v, how))
@@ -364,7 +394,7 @@ const MARK_ICON = {
 			<Item
 				icon="lucide-type"
 				:label="__('Title')"
-				:value="o.title || title_placeholder"
+				:value="o.title || title_placeholder || __('None')"
 				:removable="!!o.title"
 				:active="is_open('title')"
 				focus_key="chart:title"
@@ -394,7 +424,7 @@ const MARK_ICON = {
 			<Item
 				v-for="v in values"
 				:key="v.key"
-				:icon="MARK_ICON[mark_of(chart_kind, o, v.key)]"
+				:icon="MARK_ICON[mark_of(chart_kind, o, v)]"
 				:label="v.label"
 				:value="series_words(chart_kind, o, v, __)"
 				:removable="false"
@@ -409,7 +439,7 @@ const MARK_ICON = {
 			<Item
 				v-if="stack_reason"
 				icon="lucide-layers"
-				:label="__('Stack')"
+				:label="type === 'Area' ? __('Areas') : __('Bars')"
 				:value="stack_reason"
 				readonly
 				data-option="stacked"
@@ -526,7 +556,7 @@ const MARK_ICON = {
 			<Item
 				icon="lucide-move-vertical"
 				:label="__('Y axis title')"
-				:value="o.y_label || y_placeholder || __('None')"
+				:value="o.y_label || __('None')"
 				:removable="!!o.y_label"
 				:active="is_open('y_label')"
 				focus_key="chart:y_label"
@@ -586,6 +616,7 @@ const MARK_ICON = {
 			width="anchor"
 			:root="open.root"
 			:current="open.current"
+			:full="open.full"
 			:hints="!open.editor_props"
 			@pick="picked"
 			@close="open = null"

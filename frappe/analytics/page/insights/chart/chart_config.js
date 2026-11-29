@@ -92,6 +92,7 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 	const config = build
 		? build(shape, options, fmt, env)
 		: axis_config(type, shape, options, fmt, env);
+	if (type === "number") config.notes = number_notes(shape, env);
 	return { type, notes: [], ...config };
 }
 
@@ -408,6 +409,32 @@ function axis_config(type, shape, options, fmt, env) {
 		);
 	}
 	const notes = [];
+	if (split_columns.length && metrics.length > 1)
+		notes.push(
+			translate(env, "Split by {0}, the chart draws one value, {1}: {2} left out.", [
+				split_columns.map((c) => c.label || c.name).join(", "),
+				metric.label || metric.name,
+				metrics
+					.slice(1)
+					.map((m) => m.label || m.name)
+					.join(", "),
+			])
+		);
+	// a row chart has one value axis: a count beside an amount is a sliver there
+	if (type === "row" && !split_columns.length && new Set(metrics.map(unit_of)).size > 1)
+		notes.push(
+			translate(
+				env,
+				"{0} and {1} share one axis here: a Bar gives {1} an axis of its own.",
+				[
+					metric.label || metric.name,
+					metrics
+						.filter((m) => unit_of(m) !== unit_of(metric))
+						.map((m) => m.label || m.name)
+						.join(", "),
+				]
+			)
+		);
 	if (several && options.stacked)
 		notes.push(
 			translate(env, "Not stacked: its amounts are in {0}, which do not add up.", [
@@ -431,6 +458,16 @@ function mark_style(type, metric, options) {
 // a stack needs two series that stack (bars or areas on the first axis); with fewer it says so
 function stack_notes(type, props, meta, metrics, options, notes, env) {
 	if (!options.stacked || !props.stacked) return;
+	// a count stacked on an amount adds two units into one bar
+	if (!meta.split && new Set(metrics.map(unit_of)).size > 1) {
+		delete props.stacked;
+		notes.push(
+			translate(env, "Not stacked: {0} are in different units, which do not add up.", [
+				metrics.map((m) => m.label || m.name).join(", "),
+			])
+		);
+		return;
+	}
 	const marks = (name) => props.seriesConfig?.[name]?.type || (type === "line" ? "line" : "bar");
 	const stacking = meta.split
 		? Object.keys(meta.split_values).filter((k) => marks(k) !== "line")
@@ -799,6 +836,26 @@ function donut_config(shape, options, fmt, env) {
 // ---------------------------------------------------------------------------
 // Number
 
+// a number reads one value over every group: the rest is said, not dropped in silence
+function number_notes({ metrics, groups }, env) {
+	const notes = [];
+	const name = (c) => c.label || c.name;
+	if (metrics.length > 1)
+		notes.push(
+			translate(env, "A number shows one value, {0}: {1} left out.", [
+				name(metrics[0]),
+				metrics.slice(1).map(name).join(", "),
+			])
+		);
+	if (groups.length)
+		notes.push(
+			translate(env, "A number adds up every group: {0} not shown.", [
+				groups.map(name).join(", "),
+			])
+		);
+	return notes;
+}
+
 function number_config(shape, options, fmt, env) {
 	const { time, metrics, records } = shape;
 	const metric = metrics[0];
@@ -1029,13 +1086,19 @@ export function shade_of(scale, value) {
 
 /** How a column's values read: its `format`, else what its fieldtype says. */
 /** Whether a value reads on the second axis unless the person put it on one (spec part 11): an
- * added percent (% change, share of total), and a formula in another unit than the values it
- * reads (ticket 102: Collection rate beside Billed and Owed). */
+ * added percent (% change, share of total), and a value in another unit than the first, such as a
+ * count beside an amount or ticket 102's Collection rate beside Billed and Owed. */
 export function on_second_axis(metric, metrics) {
 	if (metric.show_as) return metric_format(metric) === "Percent";
-	if (!metric.formula) return false;
 	const base = metrics.find((m) => !m.formula && !m.show_as);
-	return !!base && metric_format(metric) !== metric_format(base);
+	return !!base && metric !== base && unit_of(metric) !== unit_of(base);
+}
+
+/** What a value counts in: a count, an amount (in its currency field's), a percent. Two units
+ * never stack and read on axes of their own. */
+export function unit_of(metric) {
+	const format = metric_format(metric);
+	return format === "Currency" ? `Currency ${metric.currency_field || ""}` : format;
 }
 
 export function metric_format(column) {

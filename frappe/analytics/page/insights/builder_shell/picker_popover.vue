@@ -19,6 +19,9 @@ const props = defineProps({
 	value: { default: null },
 	open_depth: { type: Number, default: 0 },
 	hints: { type: Boolean, default: true },
+	// the height it needs: a short list or a one-field editor opens below when that much fits,
+	// without the room a searched list keeps
+	full: { type: Number, default: 440 },
 });
 const emit = defineEmits(["pick", "close"]);
 
@@ -45,6 +48,12 @@ function choose_side() {
 	const r = props.anchor?.getBoundingClientRect?.();
 	if (!r) return { side: "bottom", height: 0, list: LIST };
 	const below = window.innerHeight - r.bottom - 14;
+	if (props.full < FULL)
+		return {
+			side: below >= props.full || below >= r.top ? "bottom" : "top",
+			height: 0,
+			list: LIST,
+		};
 	const fit = (room) => Math.max(120, Math.min(LIST, room - (FULL - LIST)));
 	if (below >= FULL || below >= r.top) return { side: "bottom", height: 0, list: fit(below) };
 	const height = Math.min(FULL, r.top - 14);

@@ -1,7 +1,8 @@
 <script setup>
 // The Chart tab's type row (grammar H1, choice 15 A): one icon button a type, the current one
 // pressed. A type this result cannot draw is disabled and says why in its tooltip (N3); it keeps
-// the focus and the pointer, so its tooltip shows. Arrow keys move between the buttons.
+// the focus and the pointer, so its tooltip shows. The row is one Tab stop, on the current type;
+// arrow keys move in its grid of four.
 import { Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -39,18 +40,18 @@ const LABELS = {
 const can = (t) => props.types.includes(t === "Area" ? "Line" : t);
 
 function keys(e) {
-	const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+	const step = { ArrowRight: 1, ArrowDown: 4, ArrowLeft: -1, ArrowUp: -4 }[e.key];
 	if (!step) return;
 	e.preventDefault();
 	const buttons = [...e.currentTarget.querySelectorAll("button")];
 	const k = buttons.indexOf(e.target);
-	buttons[(k + step + buttons.length) % buttons.length]?.focus();
+	buttons[Math.min(Math.max(k + step, 0), buttons.length - 1)]?.focus();
 }
 </script>
 
 <template>
 	<div
-		class="grid grid-cols-4 gap-1"
+		class="grid grid-cols-4 gap-2"
 		role="group"
 		:aria-label="__('Chart type')"
 		data-chart-types
@@ -59,14 +60,15 @@ function keys(e) {
 		<Tooltip v-for="t in TYPES" :key="t" :text="can(t) ? '' : why_not" :disabled="can(t)">
 			<button
 				type="button"
-				class="flex h-12 flex-col items-center justify-center gap-1 rounded-4 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+				class="flex h-12 flex-col items-center justify-center gap-1 rounded border text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-outline-gray-3"
 				:class="
 					value === t
-						? 'bg-surface-gray-3 text-ink-gray-9'
+						? 'border-outline-gray-2 bg-surface-white text-ink-gray-8 shadow-sm'
 						: can(t)
-						? 'bg-surface-gray-2 text-ink-gray-6 hover:bg-surface-gray-3 active:bg-surface-gray-4'
-						: 'cursor-not-allowed bg-surface-gray-1 text-ink-gray-4'
+						? 'border-transparent bg-surface-gray-2 text-ink-gray-7 hover:bg-surface-gray-3 active:bg-surface-gray-4'
+						: 'cursor-not-allowed border-transparent bg-surface-gray-1 text-ink-gray-4'
 				"
+				:tabindex="value === t ? 0 : -1"
 				:aria-disabled="!can(t) || undefined"
 				:aria-pressed="value === t"
 				:aria-label="can(t) ? LABELS[t] : `${LABELS[t]}: ${why_not}`"

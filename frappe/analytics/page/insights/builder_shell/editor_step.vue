@@ -29,9 +29,12 @@ onMounted(() => {
 	max_height.value = `${Math.max(160, room)}px`;
 });
 
-// Enter in a typed part applies; on a button it opens what the button opens
+// Enter in a typed part applies; on a button it opens what the button opens. The applied Enter
+// is spent: applying returns the focus to what opened the step, which Enter would click again.
 function enter(e) {
-	if (e.target.matches?.("input") && !props.why_not) emit("apply");
+	if (!e.target.matches?.("input") || props.why_not) return;
+	e.preventDefault();
+	emit("apply");
 }
 </script>
 

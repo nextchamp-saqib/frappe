@@ -586,7 +586,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:why_not="__('A single number draws as a Number or a Table')"
 						:split="split"
 						:y_placeholder="ex.labels.value[0] || ''"
-						:title_placeholder="chart_ref?.title || ex.save_title.value"
+						:title_placeholder="chart_ref?.title || ''"
 						@update:chart_type="(v) => (ex.chart_type.value = v)"
 						@update:options="(v) => (ex.chart_options.value = v)"
 					/>

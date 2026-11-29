@@ -61,7 +61,9 @@ describe("axis charts", () => {
     const props = config.component_props;
     assert.equal(config.type, "line");
     assert.equal(props.x, "period");
-    assert.deepEqual(props.y, ["Net Sales", "Invoices"]);
+    // a count beside an amount reads on an axis of its own
+    assert.deepEqual(props.y, ["Net Sales"]);
+    assert.deepEqual(props.y2, ["Invoices"]);
     assert.deepEqual(
       props.data.map((r) => r.period),
       ["2026-01-01", "2026-02-01", "2026-03-01"]
@@ -933,7 +935,7 @@ describe("the Chart tab's options (spec part 11)", () => {
       ENV
     );
     assert.equal(area.component_props.seriesConfig["Net Sales"].type, "area");
-    assert.equal(area.component_props.y2, undefined);
+    assert.deepEqual(area.component_props.y2, ["Invoices"]);
   });
 
   test("a formula in another unit than its values reads on the right axis (UR22)", () => {
@@ -1015,13 +1017,59 @@ describe("the Chart tab's options (spec part 11)", () => {
     assert.match(one.notes[0], /one series/);
     const lines = chart_config(
       "Line",
-      [MONTH, SALES, COUNT],
+      [MONTH, SALES, { ...SALES, name: "Returns", label: "Returns" }],
       monthly,
       { stacked: true },
       ENV
     );
     assert.equal(lines.component_props.stacked, undefined);
     assert.match(lines.notes[0], /lines do not stack/);
+  });
+
+  test("a count and an amount do not stack, and values split by a group say which one is drawn", () => {
+    const mixed = chart_config(
+      "Bar",
+      [MONTH, SALES, COUNT],
+      monthly,
+      { stacked: "percent", series: { Invoices: { axis: "y" } } },
+      ENV
+    );
+    assert.equal(mixed.component_props.stacked, undefined);
+    assert.match(mixed.notes[0], /Net Sales, Invoices are in different units/);
+    const split = chart_config(
+      "Bar",
+      [MONTH, GROUP, SALES, COUNT],
+      [["2026-01-01", "A", 10, 1]],
+      {},
+      ENV
+    );
+    assert.match(
+      split.notes[0],
+      /draws one value, Net Sales: Invoices left out/
+    );
+    const row = chart_config(
+      "Row",
+      [GROUP, SALES, COUNT],
+      [["A", 10, 1]],
+      {},
+      ENV
+    );
+    assert.match(
+      row.notes[0],
+      /share one axis here: a Bar gives Invoices an axis of its own/
+    );
+    const number = chart_config(
+      "Number",
+      [GROUP, SALES, COUNT],
+      [["A", 10, 1]],
+      {},
+      ENV
+    );
+    assert.match(
+      number.notes.join(" "),
+      /one value, Net Sales: Invoices left out/
+    );
+    assert.match(number.notes.join(" "), /adds up every group/);
   });
 
   test("one group and no time, stacked: the groups are one bar (DK16)", () => {

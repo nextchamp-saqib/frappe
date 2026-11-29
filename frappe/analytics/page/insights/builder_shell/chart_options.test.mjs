@@ -36,7 +36,7 @@ describe("a change of type (ticket 89's rule, said)", () => {
     ]);
     assert.equal(
       dropped_words("Donut", pie.dropped),
-      "A Pie does not draw the stack to 100%, each series' mark and axis, the reference line: left out."
+      "A Pie does not draw the stack to 100%, each series' mark and axis, the reference line: put aside, back when you pick a type that draws it."
     );
     // a Line keeps the series and lines; its lines do not stack, so the stack goes, said
     const line = retype(
@@ -90,10 +90,15 @@ describe("a series", () => {
   test("says its mark and axis, and stores only what is not the chart's own", () => {
     assert.equal(series_words("Bar", {}, NET), "Bar · left axis");
     const options = set_series("Bar", {}, COUNT, { type: "line", axis: "y2" });
-    assert.deepEqual(options, {
-      series: { invoices: { type: "line", axis: "y2" } },
-    });
+    // on a Bar's right axis a line is the chart's own mark: only the axis is stored
+    assert.deepEqual(options, { series: { invoices: { axis: "y2" } } });
     assert.equal(series_words("Bar", options, COUNT), "Line · right axis");
+    assert.deepEqual(
+      set_series("Bar", {}, COUNT, { type: "bar", axis: "y2" }),
+      {
+        series: { invoices: { type: "bar", axis: "y2" } },
+      }
+    );
     assert.deepEqual(
       set_series("Bar", options, COUNT, { type: "bar", axis: "y" }),
       {}
@@ -132,6 +137,13 @@ describe("a series", () => {
       /group by a field/
     );
     assert.equal(stack_why_not("Bar", {}, [NET, COUNT]), "");
+    assert.match(
+      stack_why_not("Bar", {}, [
+        { ...NET, unit: "Currency" },
+        { ...COUNT, unit: "Number" },
+      ]),
+      /different units/
+    );
     const on_right = { series: { invoices: { type: "line", axis: "y2" } } };
     assert.equal(
       stack_why_not("Bar", on_right, [NET, COUNT]),
@@ -158,6 +170,7 @@ test("values are the result's metric columns", () => {
         show_as: undefined,
         format: undefined,
         second: false,
+        unit: "Number",
       },
     ]
   );

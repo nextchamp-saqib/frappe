@@ -1,6 +1,6 @@
 // The Chart tab's logic (grammar H1): which sections a type shows, what each option item says,
 // and what a change of type keeps. Pure, so it is tested without a browser.
-import { on_second_axis } from "../chart/chart_config.js";
+import { on_second_axis, unit_of } from "../chart/chart_config.js";
 
 // The options each chart type draws: `options.<type>.<key>` of frappe/analytics/spec.py's
 // KEY_VERSIONS, which test_spec.py checks this against. Between the markers: JSON.
@@ -135,7 +135,10 @@ export function option_words(key, value, __ = ID) {
 export function dropped_words(picked, dropped, __ = ID) {
 	if (!dropped.length) return "";
 	const type = { Donut: __("Pie"), Row: __("Row chart") }[picked] || __(picked);
-	return __("A {0} does not draw {1}: left out.", [type, dropped.join(", ")]);
+	return __("A {0} does not draw {1}: put aside, back when you pick a type that draws it.", [
+		type,
+		dropped.join(", "),
+	]);
 }
 
 /** What the tab shows for a type: the sections, in order (H1). */
@@ -162,6 +165,7 @@ export function values_of(columns = []) {
 		format: c.format,
 		// the axis it reads on unless the person puts it on one, by chart_config's rule
 		second: on_second_axis(c, metrics),
+		unit: unit_of(c),
 	}));
 }
 
@@ -173,9 +177,21 @@ export function is_split(columns = []) {
 }
 
 /** A series' own mark: the person's pick, else the chart's own. */
-export function mark_of(chart_type, options, key) {
-	const own = chart_type === "Line" ? (options.area ? "area" : "line") : "bar";
-	return options.series?.[key]?.type || own;
+export function mark_of(chart_type, options, value) {
+	const key = typeof value === "string" ? value : value.key;
+	if (options.series?.[key]?.type) return options.series[key].type;
+	return own_mark(
+		chart_type,
+		options,
+		typeof value === "string" ? "y" : axis_of(options, value)
+	);
+}
+
+// a series' mark when the person picked none: its chart's, and a line on a Bar's right axis, as
+// chart_config.js draws it
+function own_mark(chart_type, options, axis) {
+	if (chart_type === "Line") return options.area ? "area" : "line";
+	return axis === "y2" && chart_type === "Bar" ? "line" : "bar";
 }
 
 /** A series' axis: the person's pick, else the right axis for an added percent, as the chart
@@ -190,7 +206,7 @@ const MARKS = { bar: "Bar", line: "Line", area: "Area" };
 
 /** "Bar · left axis" */
 export function series_words(chart_type, options, value, __ = ID) {
-	const mark = __(MARKS[mark_of(chart_type, options, value.key)]);
+	const mark = __(MARKS[mark_of(chart_type, options, value)]);
 	return __("{0} · {1}", [
 		mark,
 		axis_of(options, value) === "y2" ? __("right axis") : __("left axis"),
@@ -199,11 +215,10 @@ export function series_words(chart_type, options, value, __ = ID) {
 
 /** Writes one series' mark and axis; a choice that is the chart's own is not stored. */
 export function set_series(chart_type, options, value, { type, axis }) {
-	const own = chart_type === "Line" ? (options.area ? "area" : "line") : "bar";
 	const auto = axis_of({}, value);
 	const entry = {};
-	if (type && type !== own) entry.type = type;
 	if (axis && axis !== auto) entry.axis = axis;
+	if (type && type !== own_mark(chart_type, options, axis || auto)) entry.type = type;
 	const series = { ...(options.series || {}) };
 	if (Object.keys(entry).length) series[value.key] = entry;
 	else delete series[value.key];
@@ -220,10 +235,12 @@ export function stack_why_not(
 	__ = ID
 ) {
 	const chart_type = type === "Area" ? "Line" : type;
-	const stacks = (v) => mark_of(chart_type, options, v.key) !== "line";
+	const stacks = (v) => mark_of(chart_type, options, v) !== "line";
 	if (type === "Line" && !values.some(stacks))
 		return __("Lines do not stack: pick Area to stack");
 	if (!grouped) return __("Each value is a bar of its own: group by a field to stack");
+	if (!split && new Set(values.map((v) => v.unit)).size > 1)
+		return __("Values in different units do not add up");
 	// one group, no time: a Bar or Row draws its groups as the parts of one bar; a Line does not
 	if (split || (one_bar && chart_type !== "Line")) return "";
 	if (values.filter((v) => stacks(v) && axis_of(options, v) === "y").length < 2)
