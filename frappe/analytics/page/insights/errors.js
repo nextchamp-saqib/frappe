@@ -10,13 +10,12 @@ export function error_text(e, __ = same) {
 	if (is_unreachable(e))
 		return __("Could not reach the site. Check the connection and try again.");
 	if (is_server_failure(e)) return __("The site could not answer this time. Try again.");
-	if (e?.exc_type === "PermissionError" && !e?.messages?.length)
+	if (e?.exc_type === "PermissionError" && !site_words(e).length)
 		return __("You do not have permission to see this. Ask your System Manager for access.");
 	if (e?.exc_type === "DoesNotExistError")
 		return __("Not found. It may have been deleted or renamed.");
-	const text = plain(
-		(e?.messages?.length ? e.messages.join(" ") : e?.message) || String(e || "")
-	);
+	const words = site_words(e);
+	const text = plain((words.length ? words.join(" ") : e?.message) || String(e || ""));
 	// Frappe's refusal to read a DocType, as the screens name it (grammar T6)
 	const refused =
 		e?.exc_type === "PermissionError" && /^Insufficient Permission for (.+)$/.exec(text);
@@ -41,14 +40,26 @@ export function plain(text) {
 	return html.replace(/<[^>]*>/g, "");
 }
 
-// no response at all: offline, the site restarting, a request cut off
+// frappe-ui's stand-in when the site sent no message of its own
+const PLACEHOLDER = "Internal Server Error";
+
+function site_words(e) {
+	return (e?.messages || []).filter((m) => m && m !== PLACEHOLDER);
+}
+
+// no response at all: offline, the site restarting, a request cut off. The browser's own words
+// for it: a fault in the page's code is a TypeError too, and no Retry mends it.
 function is_unreachable(e) {
 	return (
-		Boolean(e) && !e.response && !e.exc_type && !e.messages?.length && e.name === "TypeError"
+		Boolean(e) &&
+		!e.response &&
+		!e.exc_type &&
+		e.name === "TypeError" &&
+		/failed to fetch|networkerror|load failed|network request failed/i.test(e.message || "")
 	);
 }
 
+// the site failed on the request: what it says then is its exception, not a reason
 function is_server_failure(e) {
-	const status = e?.status ?? e?.response?.status;
-	return status >= 500 && !e?.messages?.length;
+	return (e?.status ?? e?.response?.status) >= 500;
 }

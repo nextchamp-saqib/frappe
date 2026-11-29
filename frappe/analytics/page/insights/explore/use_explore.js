@@ -494,6 +494,8 @@ export function use_explore(props, { embedded = false } = {}) {
 					})
 				);
 			}
+			// saved as charts: the screen stays, and leaving it asks nothing
+			baseline.value = JSON.stringify(steps.value);
 			clear_draft();
 			return { charts };
 		}

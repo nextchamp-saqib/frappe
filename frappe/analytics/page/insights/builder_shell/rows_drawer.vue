@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
 			<EmptyState
 				v-if="error"
 				:icon="
-					/permission|not permitted|access/i.test(error)
+					/permission|not permitted|access|^You cannot read /i.test(error)
 						? 'lucide-lock'
 						: 'lucide-circle-alert'
 				"

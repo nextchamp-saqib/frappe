@@ -18,7 +18,7 @@ export function format_value(value, column, host = {}, row = null) {
 			: fieldtype;
 	if (host.format && FORMATTED.includes(kind)) {
 		// Desk prints an Int with no separators ("1474"); a count reads as every other number here
-		const count = kind === "Int" && column?.kind !== "group";
+		const count = kind === "Int" && column?.kind === "metric";
 		const df = {
 			fieldtype: count ? "Float" : kind,
 			options: kind === "Currency" && column?.currency ? "currency" : undefined,

@@ -86,7 +86,7 @@ const is_permission = computed(() => {
 	const error = props.error;
 	if (error && typeof error === "object" && (error.permission || error.is_permission))
 		return true;
-	return /cannot read|do not have access|not permitted|insufficient permission|PermissionError/i.test(
+	return /^You cannot read |do not have access|not permitted|insufficient permission|PermissionError/i.test(
 		error_message.value || ""
 	);
 });

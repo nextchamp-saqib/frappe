@@ -22,14 +22,39 @@ test("a request that never reached the site says so, not the browser's words", (
 });
 
 test("a site that failed on the request says so, not its exception", () => {
-  const e = Object.assign(
-    new Error("TypeError: 'NoneType' object is not subscriptable"),
-    {
-      exc_type: "TypeError",
-      status: 500,
-      messages: [],
-    }
-  );
-  assert.match(error_text(e), /could not answer/);
-  assert.equal(can_retry(e), true);
+  // as frappe-ui's frappeRequest rejects: a 500 with no messages of the site's gets a placeholder
+  for (const [status, messages] of [
+    [500, ["Internal Server Error"]],
+    [502, ["Internal Server Error"]],
+    [500, ["'NoneType' object is not subscriptable"]],
+  ]) {
+    const e = Object.assign(new Error("/api/method/x TypeError"), {
+      exc_type: status === 500 ? "TypeError" : undefined,
+      status,
+      response: { status },
+      messages,
+    });
+    assert.match(error_text(e), /could not answer/);
+    assert.equal(can_retry(e), true);
+  }
+});
+
+test("a refusal with no words of the site's says the plain reason", () => {
+  const e = Object.assign(new Error("x"), {
+    exc_type: "PermissionError",
+    status: 403,
+    messages: ["Internal Server Error"],
+  });
+  assert.match(error_text(e), /do not have permission/);
+});
+
+test("a fault in the page is not a site out of reach", () => {
+  let e;
+  try {
+    null.x;
+  } catch (err) {
+    e = err;
+  }
+  assert.doesNotMatch(error_text(e), /Could not reach/);
+  assert.equal(can_retry(e), false);
 });
