@@ -877,18 +877,22 @@ OPTIONS_EXAMPLES = {
 	"Bar": {
 		"version": 1,
 		**CHART_TAB,
-		"stacked": True,
+		"stacked": "percent",
 		"color": "#2490ef",
 		"palette": "sequential",
 		"max_series": 5,
+		"series": {"net": {"type": "bar"}, "share": {"type": "line", "axis": "y2"}},
+		"reference_lines": [{"value": 25000000, "label": "Target"}],
+		"axis_to_range_end": True,
 	},
 	"Row": {
 		"version": 1,
 		**CHART_TAB,
-		"stacked": True,
+		"stacked": "percent",
 		"color": "red",
 		"palette": "categorical",
 		"max_series": 3,
+		"reference_lines": [{"value": 3}],
 	},
 	"Line": {
 		"version": 1,
@@ -897,10 +901,15 @@ OPTIONS_EXAMPLES = {
 		"palette": "diverging",
 		"max_series": 3,
 		"y_min": 10.5,
+		"area": True,
+		"stacked": "percent",
+		"series": {"net": {"type": "area", "axis": "y"}},
+		"reference_lines": [{"value": 0.5, "label": "Half"}, {"value": 1}],
+		"axis_to_range_end": False,
 	},
-	"Donut": {"version": 1, **CHART_TAB, "palette": "sequential", "max_series": 4},
+	"Donut": {"version": 1, **CHART_TAB, "palette": "sequential", "max_series": 4, "shape": "half"},
 	"Number": {"version": 1, **CHART_TAB, "color": "green", "sparkline": False},
-	"Table": {"version": 1, **CHART_TAB},
+	"Table": {"version": 1, **CHART_TAB, "totals": False, "color_scale": {"net": "sequential"}},
 	"List": {
 		"version": 1,
 		"title": "Open",
@@ -1104,8 +1113,8 @@ class TestTheVersionOnSave(IntegrationTestCase):
 		self.assertNotIn("Use one of", message)
 		refused(self, {"version": 2, "metrics": [TODO]}, "version 2", "reads up to 1")
 		for value, words in (
-			({"version": 2, "stacked": "percent"}, "options.stacked must be true or false"),
-			({"version": 2, "reference_lines": [{"value": 1}]}, "options.reference_lines"),
+			({"version": 2, "show_values": "always"}, "options.show_values must be true or false"),
+			({"version": 2, "trend_line": True}, "options.trend_line"),
 		):
 			with self.subTest(words), self.assertRaises(SpecError) as caught:
 				parse_options(value, "Bar")
@@ -1116,8 +1125,20 @@ class TestTheVersionOnSave(IntegrationTestCase):
 	def test_the_options_reader_refuses_what_its_type_does_not_draw(self):
 		for value, chart_type, words in (
 			({"limit": 5}, "Bar", "use max_series"),
-			({"stacked": "percent"}, "Bar", "must be true or false"),
-			({"stacked": True}, "Line", "is not a key of a Line chart's options"),
+			({"stacked": "normalized"}, "Bar", "is not a value of options.stacked"),
+			({"stacked": True}, "Donut", "is not a key of a Donut chart's options"),
+			({"series": {"net": {"type": "pie"}}}, "Bar", "is not a value of options.series.net.type"),
+			({"series": {"net": {"axis": "y2"}}}, "Row", "is not a key of a Row chart's options"),
+			({"series": {"Net": {"type": "bar"}}}, "Bar", "must be lower-case letters"),
+			({"series": {"net": {"mark": "bar"}}}, "Line", "options.series.net.mark"),
+			({"reference_lines": [{"label": "Target"}]}, "Bar", "options.reference_lines[0] needs a value"),
+			({"reference_lines": [{"value": "a lot"}]}, "Bar", "must be a number"),
+			({"reference_lines": [{"value": 1}] * 6}, "Line", "takes at most 5"),
+			({"reference_lines": []}, "Line", "needs at least 1"),
+			({"shape": "pie"}, "Donut", "is not a value of options.shape"),
+			({"totals": "yes"}, "Table", "must be true or false"),
+			({"color_scale": {"net": "diverging"}}, "Table", "'diverging'"),
+			({"area": True}, "Bar", "is not a key of a Bar chart's options"),
 			({"max_series": 5}, "Number", "is not a key of a Number chart's options"),
 			({"palette": "warm"}, "Donut", "'warm'"),
 			({"colors": ["red"]}, "Bar", "options.colors"),
@@ -1371,7 +1392,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertEqual(options["palette"], ["red"])
 
 	def test_a_rename_rewrites_a_chart_whose_options_this_version_cannot_read(self):
-		newer = json.dumps({"version": 2, "stacked": "percent"})
+		newer = json.dumps({"version": 2, "show_values": "always"})
 		frappe.db.set_value("Chart", self.chart.name, "options", newer)
 		frappe.rename_doc("Metric", self.OLD, self.NEW)
 		self.assertIn(self.NEW, frappe.db.get_value("Chart", self.chart.name, "spec"))
@@ -1618,8 +1639,8 @@ class TestChartDocument(IntegrationTestCase):
 				),
 				(
 					"options",
-					{"version": 2, "stacked": "percent"},
-					"This chart's drawing was made by a newer version of Frappe: options.stacked must be true or false",
+					{"version": 2, "show_values": "always"},
+					"This chart's drawing was made by a newer version of Frappe: options.show_values must be true or false",
 				),
 			):
 				with self.subTest(field):
@@ -1687,15 +1708,17 @@ class TestChartDocument(IntegrationTestCase):
 		self.assertIn("is not a value of chart_type", locked)
 
 	def test_a_new_chart_type_leaves_the_options_only_the_old_one_draws(self):
-		c = self.chart(
-			v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"stacked": True, "y_label": "N"})
-		)
+		bar = {"stacked": "percent", "series": {"todos": {"type": "line"}}, "y_label": "N"}
+		c = self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps(bar))
 		c.chart_type = "Line"
+		c.save()
+		self.assertEqual(json.loads(c.options), {"version": 1, **bar})
+		c.chart_type = "Donut"
 		c.save()
 		self.assertEqual(json.loads(c.options), {"version": 1, "y_label": "N"})
 		# a key no type draws is still refused
 		c.chart_type = "Bar"
-		c.options = json.dumps({"stacked": True, "totals": True})
+		c.options = json.dumps({"stacked": True, "trend_line": True})
 		self.assertRaises(SpecError, c.save)
 		frappe.clear_last_message()
 
@@ -1704,8 +1727,8 @@ class TestChartDocument(IntegrationTestCase):
 		self.assertEqual(json.loads(c.options), {"version": 1, "stacked": True})
 		for options, words in (
 			({"limit": 5}, "use max_series"),
-			({"stacked": "percent"}, "must be true or false"),
-			({"totals": True}, "is not a key of a Bar chart's options"),
+			({"stacked": "all"}, "is not a value of options.stacked"),
+			({"trend_line": True}, "is not a key of a Bar chart's options"),
 			({"version": 2, "max_series": 5}, "newer version of Frappe"),
 		):
 			with self.subTest(options), self.assertRaises(SpecError) as caught:

@@ -141,6 +141,19 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 			for chart_type in ("Line", "Bar", "Row", "Donut")
 			for ramp in ("sequential", "categorical", "diverging")
 		),
+		# the Chart tab's options by type (spec part 11): each series' mark and axis, every line as
+		# an area, a stack to 100%, lines at fixed values, the time axis to the range's end, a half
+		# ring, a table's total row and its colour scale
+		*("options.Bar.series", "options.Line.series", "options.Line.area", "options.Line.stacked"),
+		*("chart_series.type", "chart_series.axis"),
+		*("chart_series.type=bar", "chart_series.type=line", "chart_series.type=area"),
+		*("chart_series.axis=y", "chart_series.axis=y2"),
+		*(f"options.{chart_type}.stacked=percent" for chart_type in ("Bar", "Row", "Line")),
+		*(f"options.{chart_type}.reference_lines" for chart_type in ("Bar", "Row", "Line")),
+		*("reference_line.value", "reference_line.label"),
+		*("options.Bar.axis_to_range_end", "options.Line.axis_to_range_end"),
+		*("options.Donut.shape", "options.Donut.shape=full", "options.Donut.shape=half"),
+		*("options.Table.totals", "options.Table.color_scale", "options.Table.color_scale=sequential"),
 	),
 	1,
 )
@@ -675,6 +688,12 @@ def _int(value, where: str, least: int, most: int, required=True) -> int | None:
 		return None
 	if not isinstance(value, int) or isinstance(value, bool) or not least <= value <= most:
 		refuse(_("{0} must be a whole number from {1} to {2}").format(where, least, most))
+	return value
+
+
+def _bool(value, where: str) -> bool:
+	if not isinstance(value, bool):
+		refuse(_("{0} must be true or false").format(where))
 	return value
 
 
@@ -1590,9 +1609,43 @@ def _options(value: dict, chart_type: str) -> dict:
 				_text(v, at, most=1000)
 			case "y_min":
 				_number(v, at)
-			case "show_values" | "show_legend" | "show_period" | "stacked" | "sparkline":
+			case (
+				"show_values"
+				| "show_legend"
+				| "show_period"
+				| "sparkline"
+				| "area"
+				| "totals"
+				| "axis_to_range_end"
+			):
+				_bool(v, at)
+			case "stacked":
+				# stacked, or each category's stack to 100%
 				if not isinstance(v, bool):
-					refuse(_("{0} must be true or false").format(at))
+					_choice(v, f"{shape}.stacked", at)
+			case "series":
+				if not isinstance(v, dict) or not v:
+					refuse(_("{0} must be an object of a value's key and how it is drawn").format(at))
+				for key, how in v.items():
+					where = f"{at}.{_key(key, at)}"
+					_Reader(how, where).object("chart_series", _("a series"))
+					_choice(how.get("type"), "chart_series.type", f"{where}.type", required=False)
+					_choice(how.get("axis"), "chart_series.axis", f"{where}.axis", required=False)
+			case "reference_lines":
+				for i, line in enumerate(_list(v, at, 5, least=1)):
+					where = f"{at}[{i}]"
+					_Reader(line, where).object("reference_line", _("a reference line"))
+					if line.get("value") is None:
+						refuse(_("{0} needs a value").format(where))
+					_number(line["value"], f"{where}.value")
+					_text(line.get("label"), f"{where}.label", required=False)
+			case "shape":
+				_choice(v, f"{shape}.shape", at)
+			case "color_scale":
+				if not isinstance(v, dict) or not v:
+					refuse(_("{0} must be an object of a value's key and its scale").format(at))
+				for key, scale in v.items():
+					_choice(scale, f"{shape}.color_scale", f"{at}.{_key(key, at)}")
 			case "palette":
 				if isinstance(v, list):
 					for i, color in enumerate(_list(v, at, 20, least=1)):
