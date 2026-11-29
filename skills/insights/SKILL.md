@@ -1,0 +1,89 @@
+---
+name: insights
+description: Answer a question about the site's numbers (a total, a trend, a breakdown, a comparison), and make Charts, Metrics and Dashboards in Insights that the user can open and change. Use for any request about counts, sums, averages, charts, metrics, KPIs or dashboards.
+---
+
+# Numbers, charts, metrics and dashboards with Insights
+
+Insights counts the site's own records as the user: they see only the numbers their permissions allow. Use its tools, never `execute`, `run_report` or SQL, for a question about numbers.
+
+1. `insights_find`: the saved Metrics and DocTypes; with `doctype`, its fields and Links.
+2. `insights_query`: run a spec and read the rows. Always run a spec before you save it.
+3. `insights_save_chart`, `insights_save_metric`, `insights_add_to_dashboard`: keep the answer. Each asks the user first.
+
+If a tool says Insights is not enabled for this site, tell the user an administrator can turn it on in System Settings, and stop.
+
+## Before you write a spec
+
+- Look for a saved Metric first (`insights_find` with a word of the question). Use a certified one when it fits: its name is the number people agree on, such as Net Sales. Say which metric you used.
+- With no metric that fits, count the DocType's rows yourself with an aggregate. Read its fields with `insights_find(doctype=...)`. Never guess a fieldname.
+- A business name (Kaveri Traders) is usually a Company: filter `company`. A person or firm you sell to is a Customer.
+- A submitted document has `docstatus` 1. An aggregate of a submittable DocType (invoices, orders) needs `["docstatus", "=", 1]`, as saved metrics have.
+
+## The spec, version 1
+
+```json
+{
+  "version": 1,
+  "metrics": [{"metric": "Net Sales"}],
+  "group_by": ["customer_group"],
+  "time": {"interval": "month", "range": {"calendar": "current", "unit": "year"}},
+  "filters": [["company", "=", "Kaveri Traders"]],
+  "order_by": [{"by": "net_sales", "order": "desc"}],
+  "limit": 10
+}
+```
+
+Only `version` and `metrics` are required. An unknown key is refused by name.
+
+**A metric** is one of:
+- saved: `{"metric": "Net Sales"}`. Its key is its name in snake case (`net_sales`).
+- aggregate: `{"key": "orders", "label": "Orders", "doctype": "Sales Order", "aggregate": "count", "filters": [["docstatus", "=", 1]], "date_field": "transaction_date"}`. `aggregate` is `count`, `count_distinct`, `sum`, `avg`, `min` or `max`; all but `count` need `field`. `format` is `number`, `currency` or `percent`. A time interval or range needs `date_field`.
+- formula: `{"key": "avg_order", "label": "Average Order", "formula": "{total} / {orders}", "parts": [<two aggregates with keys total and orders>]}`.
+
+Any metric can have `show_as`: `change` or `percent_change` (against the period before; needs `time.interval`), `running_total`, `share_of_total`.
+
+**group_by**: fieldnames, or a path through a Link (`customer.territory`). At most 5. A number in ranges: `{"field": "grand_total", "key": "size", "ranges": [{"label": "Small", "to": 1000}, {"label": "Large", "from": 1001}]}`.
+
+**filters**: `[field, operator, value]`, three items. Operators: `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in` (a list), `like`, `not like`, `is` (`"set"` or `"not set"`), `between` (two values).
+
+**time**: `interval` is `day`, `week`, `month`, `quarter` or `year`; the result has a `period` column. `range` is one of:
+- this or the last calendar period: `{"calendar": "current", "unit": "year"}`, `{"calendar": "previous", "unit": "quarter"}`
+- rolling up to today: `{"last": 12, "unit": "month"}`
+- dates: `{"from": "2026-01-01", "to": "2026-03-31"}`
+
+There is no `timespan` key: a period is always `time.range`.
+
+**order_by** names a metric's key, a group's field or `period`. **limit** with order_by gives a top N.
+
+## How to say common questions
+
+- "How much this year": a metric and `time.range` `{"calendar": "current", "unit": "year"}`, chart type Number.
+- "Trend by month": `time.interval` `month` with a range, chart type Line.
+- "By customer group", "top 10 customers": `group_by`, `order_by` desc, `limit`, chart type Bar (Row for long names, Donut for a few shares).
+- "Compared with last year": a Number with `time.interval` `year` and `compare_to_date` true on `insights_query` gives this year to today against last year to the same day (in `partial.last.previous`). Per period: `show_as` `percent_change` with `time.interval` `year` and `{"last": 2, "unit": "year"}`. Say which you used.
+- Amounts of several companies in different currencies do not add up: filter one company, or group by `company`.
+
+## Answer
+
+- Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the numbers are only of those records.
+- Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Write links as Markdown, such as `[Net Sales by month](/desk/insights/charts/abc123)`.
+- If the result has `explore_gap`, tell the user that Explore can show this but not change it yet, and why.
+
+## Keep it
+
+- "Save it", "make a chart": `insights_save_chart` with a title a person would search for, and the chart type you would draw.
+- "Make a metric", or a number they will reuse: `insights_save_metric`, then use it as `{"metric": "<name>"}`. Only some roles may save a Metric. If it is refused, tell the user, and offer a chart instead.
+- A dashboard: save each chart, then `insights_add_to_dashboard` with all their names; `create` true for a new one. Ask for its name if they gave none.
+
+## What Insights cannot do yet
+
+Say so plainly and offer the nearest thing it can do. Do not work around it with `execute`, reports or SQL.
+
+- Numbers from two DocTypes joined other than through a Link field; a query over another query's result, beyond a spec's `steps`; a union of DocTypes.
+- SQL, scripts, other databases, uploaded files.
+- Pivot tables; funnel, Sankey, map and heatmap charts.
+- Forecasts and targets; alerts and scheduled emails of a chart.
+- Each month against the same month of last year, side by side.
+
+A permission error means the user may not read that data. Tell them, name the DocType, and point them to an administrator. Never widen their access.

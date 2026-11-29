@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import frappe
 from frappe import _
+from frappe.analytics.flow_tools import TOOLS as INSIGHTS_TOOLS
 from frappe.api import discovery
 from frappe.core.doctype.server_script.server_script_utils import get_server_script_map
 from frappe.database.utils import DefaultOrderBy
@@ -1325,6 +1326,7 @@ BUILTIN_TOOLS: list[Tool] = [
 	execute,
 	read_screen,
 	request_secret,
+	*INSIGHTS_TOOLS,
 ]
 
 
