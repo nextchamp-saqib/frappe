@@ -124,16 +124,56 @@ export function evaluate(tokens, value_of) {
 	}
 }
 
-/** The unit a formula gives until the person picks one (U5), as the spec's format: a ratio × 100
- * is a percent, any other ratio or product a number, a sum or difference of amounts an amount;
- * `format_of(token)` is a value's or part's own ("currency", "number", …). */
+/** The unit a formula gives until the person picks one (U5), as the spec's format. An amount ÷ a
+ * count, or × or ÷ a plain number, is an amount (an average, a share of it); an amount ÷ an amount,
+ * or a count ÷ a count, is a number, and a percent when the formula has × 100; + and − keep the
+ * unit of their parts. `format_of(token)` is a value's or part's own ("currency", "number", …). */
 export function unit_of(tokens, format_of) {
-	const divides = tokens.some((t) => t.op === "/");
-	if (divides) return tokens.some((t) => t.n === "100") ? "percent" : "number";
-	if (tokens.some((t) => t.op === "*")) return "number";
-	const operands = tokens.filter((t) => t.v || t.part !== undefined);
-	if (operands.length && operands.every((t) => format_of(t) === "currency")) return "currency";
-	return "number";
+	let k = 0;
+	// a typed number is "plain": it takes the unit of what it meets
+	function atom() {
+		const t = tokens[k++];
+		if (!t) return "plain";
+		if (t.p === "(") {
+			const u = expr();
+			k++;
+			return u;
+		}
+		if (t.op === "-") return atom();
+		if (t.v || t.part !== undefined) {
+			const f = format_of(t);
+			return f === "currency" || f === "percent" ? f : "number";
+		}
+		return "plain";
+	}
+	function term() {
+		let x = atom();
+		while (tokens[k]?.op === "*" || tokens[k]?.op === "/") {
+			const op = tokens[k++].op;
+			const y = atom();
+			if (y === "plain") continue;
+			if (op === "*") {
+				if (x === "plain") x = y;
+				else x = (x === "currency") !== (y === "currency") ? "currency" : "number";
+			} else if (x === "currency") x = y === "currency" ? "ratio" : "currency";
+			else x = x === y || (x === "ratio" && y === "number") ? "ratio" : "number";
+		}
+		return x;
+	}
+	const plain = (u) => (u === "ratio" ? "number" : u);
+	function expr() {
+		let x = term();
+		while (tokens[k]?.op === "+" || tokens[k]?.op === "-") {
+			k++;
+			const y = term();
+			if (x === "plain" || x === y) x = y;
+			else if (y !== "plain") x = plain(x) === plain(y) ? "number" : "mixed";
+		}
+		return x;
+	}
+	const u = expr();
+	if (u === "ratio") return tokens.some((t) => t.n === "100") ? "percent" : "number";
+	return u === "currency" || u === "percent" ? u : "number";
 }
 
 /** The ids of the values a formula names. */

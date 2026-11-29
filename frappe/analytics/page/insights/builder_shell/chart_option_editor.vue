@@ -22,6 +22,8 @@ const props = defineProps({
 	// series: the marks it may take, and why it may not take the right axis ("" when it may)
 	marks: { type: Array, default: () => ["bar", "line", "area"] },
 	axis_why_not: { type: String, default: "" },
+	// series: what a pick of the axis does beside it ("" for the general words)
+	axis_note: { type: String, default: "" },
 	// a line: why it is not drawn as set ("" when it is)
 	line_note: { type: String, default: "" },
 	apply_label: { type: String, default: "" },
@@ -120,6 +122,7 @@ function apply() {
 				<p class="text-sm text-ink-gray-5">
 					{{
 						axis_why_not ||
+						axis_note ||
 						__(
 							"A number of another unit (a count beside amounts) reads best on the right axis."
 						)

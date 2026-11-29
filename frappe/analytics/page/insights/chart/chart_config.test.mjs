@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  axes_of,
   chart_config,
   format_period,
   number_cards,
@@ -1155,17 +1156,57 @@ describe("the Chart tab's options (spec part 11)", () => {
     ).component_props;
     assert.deepEqual(props.y, ["billed", "net"]);
     assert.deepEqual(props.y2, ["rate"]);
-    // the person's pick wins
-    assert.equal(
-      chart_config(
-        "Bar",
-        [MONTH, BILLED, RATE],
-        rows,
-        { series: { rate: { axis: "y" } } },
-        ENV
-      ).component_props.y2,
-      undefined
+    // the person's pick moves the percent's unit to the left, and the amounts to the right: a
+    // value is never drawn on an axis of another unit
+    const picked = chart_config(
+      "Bar",
+      [MONTH, BILLED, RATE, SAME],
+      rows,
+      { series: { rate: { axis: "y" } } },
+      ENV
+    ).component_props;
+    assert.deepEqual(picked.y, ["rate"]);
+    assert.deepEqual(picked.y2, ["billed", "net"]);
+  });
+
+  test("a chart shows two units: a value in a third is not drawn, and said to be", () => {
+    const AVERAGE = {
+      name: "average",
+      label: "Average Invoice",
+      kind: "metric",
+      fieldtype: "Currency",
+      format: "Currency",
+      formula: "{net_sales} / {invoices}",
+    };
+    const CHANGE = {
+      name: "change",
+      label: "Net Sales: % change",
+      kind: "metric",
+      format: "Percent",
+      show_as: "percent_change",
+    };
+    const config = chart_config(
+      "Bar",
+      [MONTH, COUNT, SALES, CHANGE, AVERAGE],
+      [["2026-01-01", 4, 100, 5, 25]],
+      {},
+      ENV
     );
+    const props = config.component_props;
+    // the first value's unit on the left, the next unit on the right
+    assert.deepEqual(props.y, ["Invoices"]);
+    assert.deepEqual(props.y2, ["Net Sales", "average"]);
+    assert.match(props.yAxis.format(4), /^4$/);
+    assert.match(props.y2Axis.format(100), /\$/);
+    assert.deepEqual(config.notes, [
+      "Net Sales: % change is not drawn: a chart shows two units. It is in the table.",
+    ]);
+    assert.equal(props.seriesConfig.change, undefined);
+    // two amounts of one unit stay where each is put
+    const one = axes_of([SALES, AVERAGE], {
+      series: { average: { axis: "y2" } },
+    });
+    assert.deepEqual([...one.values()], ["y", "y2"]);
   });
 
   test("a stack to 100% is frappe-ui's normalized stack, on a Line's areas too (RP-E3)", () => {
@@ -1245,9 +1286,11 @@ describe("the Chart tab's options (spec part 11)", () => {
       {},
       ENV
     );
+    // a row chart has one value axis, so one unit: the count is not drawn on the amounts' axis
+    assert.deepEqual(row.component_props.y, ["Net Sales"]);
     assert.match(
       row.notes[0],
-      /share one axis here: a Bar gives Invoices an axis of its own/
+      /Invoices is not drawn: this chart has one axis, so it shows one unit/
     );
     const number = chart_config(
       "Number",

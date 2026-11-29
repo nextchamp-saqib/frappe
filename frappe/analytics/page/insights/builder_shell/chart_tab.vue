@@ -58,7 +58,7 @@ const ex = inject("explore", null);
 const columns = computed(
 	() => ex?.shown_result?.value?.columns || ex?.result?.value?.columns || []
 );
-const values = computed(() => values_of(columns.value));
+const values = computed(() => values_of(columns.value, props.options || {}));
 const has_time = computed(() => columns.value.some((c) => c.kind === "time"));
 const groups = computed(() => columns.value.filter((c) => c.kind === "group").length);
 const split = computed(() => props.split || is_split(columns.value));
@@ -237,6 +237,11 @@ function open_series(el, v) {
 			title: v.label,
 			value: { type: mark_of(chart_kind.value, o.value, v), axis: axis_of(o.value, v) },
 			axis_why_not: axis_why_not.value,
+			axis_note: v.two_units
+				? __(
+						"The values in its unit move with it, and the other unit takes the other axis."
+				  )
+				: "",
 		},
 		(how) => emit("update:options", set_series(chart_kind.value, o.value, v, how))
 	);
@@ -455,6 +460,7 @@ const MARK_ICON = {
 				:icon="MARK_ICON[mark_of(chart_kind, o, v)]"
 				:label="v.label"
 				:value="series_words(chart_kind, o, v, __)"
+				:readonly="axis_of(o, v) === null"
 				:removable="false"
 				:active="is_open('series:' + v.key)"
 				:focus_key="'chart:series:' + v.key"

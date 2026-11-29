@@ -316,7 +316,14 @@ function currencies_in(metric, records) {
 // Line, Bar, Row
 
 function axis_config(type, shape, options, fmt, env) {
-	const { time, groups, metrics, records } = shape;
+	const { time, groups, records } = shape;
+	// a split draws its first value only, and says so below; otherwise a value in a unit no axis
+	// holds is left out, and said to be
+	const split = (time ? groups : groups.slice(1)).length > 0;
+	const one_axis = type === "row" || (!time && !groups.length);
+	const axes = axes_of(shape.metrics, options, one_axis);
+	const left_out = split ? [] : shape.metrics.filter((m) => !axes.get(m.name));
+	const metrics = shape.metrics.filter((m) => !left_out.includes(m));
 	const metric = metrics[0];
 	const meta = {
 		metric: metric?.name || null,
@@ -366,6 +373,7 @@ function axis_config(type, shape, options, fmt, env) {
 					),
 			  ]
 			: [];
+		not_drawn_note(left_out, one_axis, notes, env);
 		reference_lines(props, options, metric, fmt, notes, env);
 		return { component_props: props, meta, notes };
 	}
@@ -440,14 +448,9 @@ function axis_config(type, shape, options, fmt, env) {
 			])
 		);
 	} else {
-		// a percent added column (% change, share of total) beside its counts reads on an axis of
-		// its own, as a line: on the counts' axis a -97.8 % bar dwarfs a count of 1
-		// unless the person put each value on an axis of their own (`series`)
-		const on_second = (m) =>
-			options.series?.[m.name]?.axis
-				? options.series[m.name].axis === "y2"
-				: on_second_axis(m, metrics);
-		const second = type === "row" ? [] : metrics.filter(on_second);
+		// a second unit reads on an axis of its own, as a line: on the counts' axis a -97.8 % bar
+		// dwarfs a count of 1
+		const second = metrics.filter((m) => axes.get(m.name) === "y2");
 		const first = metrics.filter((m) => !second.includes(m));
 		if (second.length && first.length) {
 			props.y = first.map((m) => m.name);
@@ -482,21 +485,7 @@ function axis_config(type, shape, options, fmt, env) {
 					.join(", "),
 			])
 		);
-	// a row chart has one value axis: a count beside an amount is a sliver there
-	if (type === "row" && !split_columns.length && new Set(metrics.map(unit_of)).size > 1)
-		notes.push(
-			translate(
-				env,
-				"{0} and {1} share one axis here: a Bar gives {1} an axis of its own.",
-				[
-					metric.label || metric.name,
-					metrics
-						.filter((m) => unit_of(m) !== unit_of(metric))
-						.map((m) => m.label || m.name)
-						.join(", "),
-				]
-			)
-		);
+	not_drawn_note(left_out, one_axis, notes, env);
 	if (several && options.stacked)
 		notes.push(
 			translate(env, "Not stacked: its amounts are in {0}, which do not add up.", [
@@ -506,6 +495,27 @@ function axis_config(type, shape, options, fmt, env) {
 	stack_notes(type, props, meta, metrics, options, notes, env);
 	reference_lines(props, options, axis_metric, fmt, notes, env);
 	return { component_props: props, meta, notes };
+}
+
+// a value is never drawn on an axis of another unit: one it has no axis for is named, and stays in
+// the table
+function not_drawn_note(left_out, one_axis, notes, env) {
+	if (!left_out.length) return;
+	const names = left_out.map((m) => m.label || m.name).join(", ");
+	const one = left_out.length === 1;
+	notes.push(
+		translate(
+			env,
+			one_axis
+				? one
+					? "{0} is not drawn: this chart has one axis, so it shows one unit. It is in the table."
+					: "{0} are not drawn: this chart has one axis, so it shows one unit. They are in the table."
+				: one
+				? "{0} is not drawn: a chart shows two units. It is in the table."
+				: "{0} are not drawn: a chart shows two units. They are in the table.",
+			[names]
+		)
+	);
 }
 
 /** What a series draws as, when it is not its chart's own mark: the person's pick, or a Line's
@@ -1175,13 +1185,30 @@ export function shade_of(scale, value) {
 // formatting
 
 /** How a column's values read: its `format`, else what its fieldtype says. */
-/** Whether a value reads on the second axis unless the person put it on one (spec part 11): an
- * added percent (% change, share of total), and a value in another unit than the first, such as a
- * count beside an amount or ticket 102's Collection rate beside Billed and Owed. */
-export function on_second_axis(metric, metrics) {
-	if (metric.show_as) return metric_format(metric) === "Percent";
-	const base = metrics.find((m) => !m.formula && !m.show_as);
-	return !!base && metric !== base && unit_of(metric) !== unit_of(base);
+/** The axis each value reads on, by name: "y", "y2", or null when it is not drawn (spec part 11).
+ * A chart has two axes, so two units: the first value's unit takes the left, the next unit the
+ * right, and a value of a third is not drawn. No value is drawn on an axis of another unit. An
+ * added percent (% change, share of total) comes after the values it is made from. A person's
+ * pick of an axis moves its value's unit there, the other unit to the other axis; values of one
+ * unit go where each is put. With `one_axis` (a Row, values side by side), one unit. */
+export function axes_of(metrics, options = {}, one_axis = false) {
+	const order = [...metrics.filter((m) => !m.show_as), ...metrics.filter((m) => m.show_as)];
+	const units = [...new Set(order.map(unit_of))].slice(0, one_axis ? 1 : 2);
+	const pick = (m) => (one_axis ? null : options.series?.[m.name]?.axis || null);
+	const at = {};
+	if (units.length === 2) {
+		const first = order.find((m) => units.includes(unit_of(m)) && pick(m));
+		const turned = first && (pick(first) === "y2") === (unit_of(first) === units[0]);
+		at[units[0]] = turned ? "y2" : "y";
+		at[units[1]] = turned ? "y" : "y2";
+	}
+	return new Map(
+		metrics.map((m) => {
+			const unit = unit_of(m);
+			if (!units.includes(unit)) return [m.name, null];
+			return [m.name, at[unit] || pick(m) || "y"];
+		})
+	);
 }
 
 /** What a value counts in: a count, an amount (in its currency field's), a percent. Two units

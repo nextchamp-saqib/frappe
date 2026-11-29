@@ -109,7 +109,7 @@ describe("a series", () => {
       label: "Share",
       show_as: "share_of_total",
       format: "Percent",
-      second: true,
+      own_axis: "y2",
     };
     assert.equal(series_words("Line", {}, share), "Line · right axis");
     assert.deepEqual(
@@ -169,8 +169,10 @@ test("values are the result's metric columns", () => {
         label: "Net Sales",
         show_as: undefined,
         format: undefined,
-        second: false,
+        axis: "y",
+        own_axis: "y",
         unit: "Number",
+        two_units: false,
       },
     ]
   );
@@ -186,6 +188,40 @@ test("values are the result's metric columns", () => {
   ]);
   assert.equal(series_words("Line", {}, billed), "Line · left axis");
   assert.equal(series_words("Line", {}, rate), "Line · right axis");
+});
+
+test("in two units a value moves with its unit, and a third unit's value says it is not drawn", () => {
+  const columns = [
+    { name: "count", label: "Count", kind: "metric", format: "Number" },
+    { name: "net", label: "Net", kind: "metric", format: "Currency" },
+    {
+      name: "change",
+      label: "Net: % change",
+      kind: "metric",
+      format: "Percent",
+      show_as: "percent_change",
+    },
+  ];
+  const [count, net, change] = values_of(columns);
+  assert.equal(series_words("Bar", {}, count), "Bar · left axis");
+  assert.equal(series_words("Bar", {}, net), "Line · right axis");
+  assert.equal(
+    series_words("Bar", {}, change),
+    "Not drawn: a chart shows two units"
+  );
+  // Net to the left takes the count to the right, and a pick of the count's axis goes
+  const options = set_series(
+    "Bar",
+    { series: { count: { axis: "y", type: "line" } } },
+    net,
+    { type: "bar", axis: "y" }
+  );
+  assert.deepEqual(options, {
+    series: { count: { type: "line" }, net: { axis: "y" } },
+  });
+  const [count2, net2] = values_of(columns, options);
+  assert.equal(series_words("Bar", options, net2), "Bar · left axis");
+  assert.equal(series_words("Bar", options, count2), "Line · right axis");
 });
 
 test("a typed number reads with its separators", () => {

@@ -1,6 +1,6 @@
 // The Chart tab's logic (grammar H1): which sections a type shows, what each option item says,
 // and what a change of type keeps. Pure, so it is tested without a browser.
-import { on_second_axis, unit_of } from "../chart/chart_config.js";
+import { axes_of, unit_of } from "../chart/chart_config.js";
 
 // The options each chart type draws: `options.<type>.<key>` of frappe/analytics/spec.py's
 // KEY_VERSIONS, which test_spec.py checks this against. Between the markers: JSON.
@@ -155,17 +155,24 @@ export function sections_of(type) {
 	};
 }
 
-/** The values a chart's series are, from the result's columns: [{key, label}]. */
-export function values_of(columns = []) {
+/** The values a chart's series are, from the result's columns: [{key, label}]. `axis` is where
+ * each reads with the chart's options, by chart_config's rule (null: not drawn, a third unit), and
+ * `own_axis` where it reads when the person put none on an axis. */
+export function values_of(columns = [], options = {}) {
 	const metrics = columns.filter((c) => c.kind === "metric");
+	const axes = axes_of(metrics, options);
+	const own = axes_of(metrics);
+	const units = new Set(metrics.filter((c) => axes.get(c.name)).map(unit_of));
 	return metrics.map((c) => ({
 		key: c.name,
 		label: c.label || c.name,
 		show_as: c.show_as,
 		format: c.format,
-		// the axis it reads on unless the person puts it on one, by chart_config's rule
-		second: on_second_axis(c, metrics),
+		axis: axes.get(c.name),
+		own_axis: own.get(c.name),
 		unit: unit_of(c),
+		// in two units each unit has an axis, and a value moves with its unit
+		two_units: units.size > 1,
 	}));
 }
 
@@ -194,18 +201,18 @@ function own_mark(chart_type, options, axis) {
 	return axis === "y2" && chart_type === "Bar" ? "line" : "bar";
 }
 
-/** A series' axis: the person's pick, else the right axis for an added percent, as the chart
- * draws it (chart_config.js), else the left. */
+/** A series' axis as the chart draws it (chart_config.js): "y", "y2", or null when it is not
+ * drawn. */
 export function axis_of(options, value) {
-	const set = options.series?.[value.key]?.axis;
-	if (set) return set;
-	return value.second ? "y2" : "y";
+	if (value.axis !== undefined) return value.axis;
+	return options.series?.[value.key]?.axis || value.own_axis || "y";
 }
 
 const MARKS = { bar: "Bar", line: "Line", area: "Area" };
 
-/** "Bar · left axis" */
+/** "Bar · left axis", or why it is not drawn */
 export function series_words(chart_type, options, value, __ = ID) {
+	if (axis_of(options, value) === null) return __("Not drawn: a chart shows two units");
 	const mark = __(MARKS[mark_of(chart_type, options, value)]);
 	return __("{0} · {1}", [
 		mark,
@@ -213,13 +220,19 @@ export function series_words(chart_type, options, value, __ = ID) {
 	]);
 }
 
-/** Writes one series' mark and axis; a choice that is the chart's own is not stored. */
+/** Writes one series' mark and axis; a choice that is the chart's own is not stored. In two
+ * units the axis is its unit's, so the other values' picks of an axis go. */
 export function set_series(chart_type, options, value, { type, axis }) {
-	const auto = axis_of({}, value);
+	const auto = value.own_axis || "y";
 	const entry = {};
 	if (axis && axis !== auto) entry.axis = axis;
 	if (type && type !== own_mark(chart_type, options, axis || auto)) entry.type = type;
 	const series = { ...(options.series || {}) };
+	if (value.two_units && axis)
+		for (const [key, { axis: _, ...rest }] of Object.entries(series)) {
+			if (Object.keys(rest).length) series[key] = rest;
+			else delete series[key];
+		}
 	if (Object.keys(entry).length) series[value.key] = entry;
 	else delete series[value.key];
 	return with_key(options, "series", Object.keys(series).length ? series : null);
