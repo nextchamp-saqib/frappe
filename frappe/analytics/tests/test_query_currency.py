@@ -182,6 +182,18 @@ class TestMixedCurrencies(IntegrationTestCase):
 		result = run({"version": 1, "metrics": [metric], "group_by": ["name"]})
 		self.assertEqual(sorted(row[-1] for row in result["rows"]), [100, 100])
 
+	def test_a_top_n_of_two_currencies_is_a_top_n_within_each(self):
+		# amounts of two currencies do not rank against each other: the limit keeps N of each
+		metric = {**self.metric(), "key": "amount"}
+		spec = {
+			"version": 1,
+			"metrics": [metric],
+			"group_by": ["name"],
+			"order_by": [{"by": "amount", "order": "desc"}],
+			"limit": 1,
+		}
+		self.assertEqual(sorted(row[-2] for row in run(spec)["rows"]), self.currencies)
+
 	def test_an_amount_of_two_currencies_beside_a_number_that_cannot_split_is_refused(self):
 		count = {"key": "ledgers", "label": "Ledgers", "doctype": self.LEDGER, "aggregate": "count"}
 		with self.assertRaisesRegex(frappe.ValidationError, "cannot be split by their currency"):

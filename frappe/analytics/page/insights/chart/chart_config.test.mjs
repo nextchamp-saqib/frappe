@@ -369,6 +369,22 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     assert.doesNotMatch(props.yAxis.format(5000), /[₹$]/);
   });
 
+  test("stacked bars of several currencies are not stacked, and none fold into Others", () => {
+    const config = chart_config(
+      "Bar",
+      [MONTH, CURRENCY, PER],
+      [
+        ["2026-11-01", "INR", 5000],
+        ["2026-11-01", "USD", 120],
+      ],
+      { stacked: true, limit: 1 },
+      ENV
+    );
+    const props = config.component_props;
+    assert.equal(props.stacked, undefined);
+    assert.equal(props.maxSeries, undefined);
+  });
+
   test("a group the person picked keeps the axis; the currency splits it", () => {
     const config = chart_config(
       "Bar",

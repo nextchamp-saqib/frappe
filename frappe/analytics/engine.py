@@ -322,7 +322,7 @@ class Query:
 		rows = self.sort(rows, columns)
 		self.show_as(rows, columns, ordered=True)
 		if self.limit:
-			rows = rows[: self.limit]
+			rows = self.first_rows(rows)
 
 		result = {
 			"columns": columns,
@@ -473,6 +473,20 @@ class Query:
 				shown = self.shares(rows, values)
 			for row, value in zip(rows, shown, strict=True):
 				row[index] = value
+
+	def first_rows(self, rows: list) -> list:
+		"""The spec's limit: the first N rows, or the first N of each currency, since amounts of
+		two currencies do not rank against each other."""
+		if not self.currency_groups:
+			return rows[: self.limit]
+		taken = {}
+		out = []
+		for row in rows:
+			currency = self.currency_of_row(row)
+			taken[currency] = taken.get(currency, 0) + 1
+			if taken[currency] <= self.limit:
+				out.append(row)
+		return out
 
 	def currency_of_row(self, row) -> tuple:
 		"""The currency columns of a row: amounts add up only within one."""

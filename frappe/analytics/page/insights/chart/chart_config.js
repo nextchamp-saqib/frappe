@@ -272,9 +272,11 @@ function axis_config(type, shape, options, fmt, env) {
 	});
 
 	// one axis under amounts of several currencies reads plain numbers; each mark says its own
-	const axis_metric = currencies_in(metric, records).length > 1 ? in_currency(metric) : metric;
+	const several = currencies_in(metric, records).length > 1;
+	const axis_metric = several ? in_currency(metric) : metric;
+	// stacked bars and an "Others" series would add one currency to another
 	const props = {
-		...axis_props(type, options, axis_metric, fmt),
+		...axis_props(type, several ? { ...options, stacked: false } : options, axis_metric, fmt),
 		data,
 		x,
 		xAxis: {
@@ -289,7 +291,7 @@ function axis_config(type, shape, options, fmt, env) {
 		meta.split = SERIES_KEY;
 		props.y = metric?.name;
 		props.splitBy = SERIES_KEY;
-		if (options.limit) props.maxSeries = Number(options.limit) + 1;
+		if (options.limit && !several) props.maxSeries = Number(options.limit) + 1;
 		// every split series is the one metric, so they print alike
 		props.seriesConfig = Object.fromEntries(
 			[...Object.keys(meta.split_values), OTHERS_KEY].map((key) => [
