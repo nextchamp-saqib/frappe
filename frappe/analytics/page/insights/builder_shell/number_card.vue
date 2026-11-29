@@ -172,7 +172,9 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 				</div>
 			</div>
 
-			<template v-if="refused">
+			<!-- in place of the figure: a refusal of currencies with its ways (a metric tile) -->
+			<slot v-if="$slots.body" name="body" />
+			<template v-else-if="refused">
 				<div
 					class="flex min-w-0 items-center gap-1.5 text-sm-medium text-ink-gray-8"
 					role="alert"

@@ -14,6 +14,7 @@ import { error_text } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { write_chart } from "../charts.js";
+import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
@@ -48,6 +49,10 @@ const number = computed(() =>
 	m.number.value
 		? number_figures(m.number.value.columns, m.number.value.rows, { locale: host.locale, __ })
 		: null
+);
+// amounts of several currencies: their ways in place of the number until one is taken
+const asks_a_way = computed(
+	() => Boolean(m.refusal.value) && !m.refusal.value.ways.some((w) => w.way === m.way.value)
 );
 const show_chart = computed(
 	() => m.has_chart.value && Boolean(m.by_month.value?.rows?.length) && !m.error.value
@@ -401,6 +406,15 @@ ask_before_leaving(host, unsaved, async () => {
 					dismissible
 					@dismiss="m.restored.value = false"
 				/>
+				<CurrencyRefusal
+					v-if="m.refusal.value && !asks_a_way"
+					class="shrink-0"
+					:refused="m.refusal.value"
+					:taken="m.way.value"
+					:taken_detail="__('Kept for you on this metric')"
+					data-metric="way"
+					@back="m.take_way(null)"
+				/>
 				<NumberCard
 					v-if="m.is_formula.value || m.doc.document_type"
 					class="shrink-0 sm:max-w-sm"
@@ -414,7 +428,9 @@ ask_before_leaving(host, unsaved, async () => {
 					"
 					:refused="m.refused.value ? m.error.value : ''"
 					:error="
-						m.refused.value ? '' : m.error.value || m.number.value?.refused?.says || ''
+						m.refused.value || asks_a_way
+							? ''
+							: m.error.value || m.number.value?.refused?.says || ''
 					"
 					:retry="!m.number.value?.refused"
 					@retry="m.refresh()"
@@ -427,6 +443,14 @@ ask_before_leaving(host, unsaved, async () => {
 							theme="blue"
 							:label="__('Certified')"
 							data-metric="certified-badge"
+						/>
+					</template>
+					<template v-if="asks_a_way" #body>
+						<CurrencyRefusal
+							:refused="m.refusal.value"
+							shape="card"
+							:taking="m.loading.value ? m.way.value : ''"
+							@take="m.take_way"
 						/>
 					</template>
 				</NumberCard>

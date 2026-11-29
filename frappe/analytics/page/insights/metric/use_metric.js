@@ -14,6 +14,7 @@ import { field_words } from "../field_words.js";
 
 import { load_meta, meta_now } from "../explore/meta.js";
 import { metric_of_doc, number_label, pick_date_field } from "../explore/state.js";
+import { keep_way, kept_way } from "./metric_ways.js";
 
 // the fields the page edits; the rest of the document stays as it is
 export const EDITED = [
@@ -260,6 +261,10 @@ export function use_metric(props) {
 	// the error is a refusal: the person may not read the source (T6)
 	const refused = ref(false);
 	const loading = ref(false);
+	// amounts of several currencies: the engine's refusal, and the way the person reads it, kept
+	// per person per metric (metric_ways.js); null until read from their settings
+	const refusal = shallowRef(null);
+	const way = ref(null);
 	const sort = ref(null);
 	const page_size = ref(20);
 	// a formula reads over time when its parts do; an aggregate when it has a date
@@ -278,6 +283,21 @@ export function use_metric(props) {
 			.slice(0, 4)
 			.concat("name");
 	}
+
+	// the engine's answer for `spec`, read by the person's way when the engine refuses it
+	async function ask(spec, mine) {
+		const answer = await call("frappe.analytics.api.query", { spec });
+		const taken = way.value && answer.refused?.ways?.find((w) => w.way === way.value);
+		if (!answer.refused?.ways?.length) return answer;
+		if (mine === request) refusal.value = answer.refused;
+		return taken ? call("frappe.analytics.api.query", { spec: taken.spec }) : answer;
+	}
+	async function take_way(w) {
+		way.value = w?.way || "";
+		if (name.value) keep_way(name.value, way.value);
+		await refresh();
+	}
+	watch(name, () => (way.value = null));
 
 	let request = 0;
 	async function refresh({ more = false } = {}) {
@@ -299,16 +319,17 @@ export function use_metric(props) {
 			const metric = definition();
 			const asks = [];
 			if (!more) {
+				if (way.value === null) way.value = name.value ? await kept_way(name.value) : "";
+				if (mine !== request) return;
+				refusal.value = null;
 				asks.push(
-					call("frappe.analytics.api.query", { spec: spec_of(metric) }).then(
-						(r) => mine === request && (number.value = r)
-					)
+					ask(spec_of(metric), mine).then((r) => mine === request && (number.value = r))
 				);
 				asks.push(
 					has_chart.value
-						? call("frappe.analytics.api.query", {
-								spec: spec_of(metric, { time: { interval: "month" } }),
-						  }).then((r) => mine === request && (by_month.value = r))
+						? ask(spec_of(metric, { time: { interval: "month" } }), mine).then(
+								(r) => mine === request && (by_month.value = r)
+						  )
 						: Promise.resolve((by_month.value = null))
 				);
 			}
@@ -452,6 +473,9 @@ export function use_metric(props) {
 		rows,
 		error,
 		refused,
+		refusal,
+		way,
+		take_way,
 		loading,
 		sort,
 		page_size,
