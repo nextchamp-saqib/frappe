@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.analytics import check_enabled
 from frappe.analytics import is_enabled as analytics_enabled
+from frappe.analytics.api import resolve_record_filters
 from frappe.model.document import Document
 from frappe.modules.export_file import export_to_files
 from frappe.query_builder import DocType
@@ -33,6 +34,7 @@ class Dashboard(Document):
 		is_default: DF.Check
 		is_standard: DF.Check
 		module: DF.Link | None
+		time_interval: DF.Literal["", "Hour", "Day", "Week", "Month", "Quarter", "Year"]
 	# end: auto-generated types
 
 	def onload(self):
@@ -112,6 +114,9 @@ class Dashboard(Document):
 			if any(c not in charts for c in applies_to):
 				f["applies_to"] = [c for c in applies_to if c in charts]
 				changed = True
+		if any(isinstance(f, dict) and (f.get("match") or f.get("fields")) for f in filters or []):
+			resolve_record_filters(filters, list(charts))
+			changed = True
 		if changed:
 			self.filters_json = json.dumps(filters, indent=1, ensure_ascii=False)
 

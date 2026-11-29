@@ -2,7 +2,7 @@
  "id": "RP-A3",
  "title": "Sales Orders of some territories, a list, a date by month",
  "user": "kaveri",
- "says": "no: a list of records is a Rows query, not a spec; and a column cannot show a date by its month",
+ "says": "yes: a List chart of the rows, the order date by its month as a `period` column",
  "specs": [],
  "rows": {
   "version": 1,
@@ -14,9 +14,17 @@
    "customer",
    "territory",
    "status",
-   "transaction_date",
+   "order_month",
    "delivery_date",
    "base_grand_total"
+  ],
+  "calculated": [
+   {
+    "key": "order_month",
+    "label": "Month",
+    "period": "transaction_date",
+    "interval": "month"
+   }
   ],
   "filters": [
    [
@@ -45,5 +53,6 @@
     "2026-02-01"
    ]
   ]
- }
+ },
+ "chart_type": "List"
 }

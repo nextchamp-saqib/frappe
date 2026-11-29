@@ -9,7 +9,7 @@ here, as the database holds it, without the session user's permissions: the call
 import json
 
 import frappe
-from frappe.analytics.spec import FORMULA_REF, parse, saved_metrics
+from frappe.analytics.spec import FORMULA_REF, parse_stored, saved_metrics
 from frappe.analytics.terms import like_text
 
 
@@ -36,7 +36,7 @@ def charts_naming(names: set[str]) -> list[dict]:
 		fields=["name", "chart_name", "chart_type", "spec"],
 	):
 		try:
-			used = saved_metrics(parse(c.spec))
+			used = saved_metrics(parse_stored(c.spec, c.chart_type))
 		except frappe.ValidationError:
 			# a spec this version cannot read names nothing it can rewrite
 			frappe.clear_last_message()

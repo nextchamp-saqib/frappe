@@ -2,7 +2,7 @@
  "id": "SQ01",
  "title": "Orders by status, in our process's order",
  "user": "kaveri",
- "says": "no: `order_by` sorts by a column; no order of a group's values of the person's choosing",
+ "says": "yes: `order_by[].values` puts the group's values in the order given, the others after them",
  "specs": [
   {
    "name": "main",
@@ -26,6 +26,18 @@
       "=",
       1
      ]
+    ],
+    "order_by": [
+     {
+      "by": "status",
+      "values": [
+       "To Deliver and Bill",
+       "To Bill",
+       "On Hold",
+       "Completed",
+       "Closed"
+      ]
+     }
     ]
    },
    "chart_type": "Bar"

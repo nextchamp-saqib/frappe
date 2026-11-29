@@ -14,6 +14,7 @@
   "module",
   "items",
   "filters_json",
+  "time_interval",
   "charts",
   "chart_options",
   "cards"
@@ -82,11 +83,19 @@
    "fieldtype": "Code",
    "label": "Filters",
    "options": "JSON"
+  },
+  {
+   "depends_on": "eval:frappe.boot.sysdefaults.enable_analytics == 1",
+   "description": "The interval a reader can show the charts by. Empty: the charts keep their own.",
+   "fieldname": "time_interval",
+   "fieldtype": "Select",
+   "label": "Time Interval",
+   "options": "\nHour\nDay\nWeek\nMonth\nQuarter\nYear"
   }
  ],
  "icon": "layout-dashboard",
  "links": [],
- "modified": "2026-11-28 18:30:00.000000",
+ "modified": "2026-11-29 19:19:54.563575",
  "modified_by": "Administrator",
  "module": "Desk",
  "name": "Dashboard",

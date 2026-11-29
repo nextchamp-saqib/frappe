@@ -2,7 +2,7 @@
  "id": "RP-B2",
  "title": "A list over a rolling window with a two-way label and days between",
  "user": "kaveri",
- "says": "yes, as a rows query (`get_rows`) over the last 4 months: a two-way label, days between, the week; a Chart of it waits on the List chart",
+ "says": "yes: a List chart over the last 4 months on its posting date: a two-way label, days between, the week",
  "specs": [],
  "rows": {
   "version": 1,
@@ -81,13 +81,14 @@
     "<=",
     100000
    ]
-  ]
+  ],
+  "date_field": "posting_date",
+  "time": {
+   "range": {
+    "last": 4,
+    "unit": "month"
+   }
+  }
  },
- "rows_options": {
-  "time_range": {
-   "last": 4,
-   "unit": "month"
-  },
-  "date_field": "posting_date"
- }
+ "chart_type": "List"
 }

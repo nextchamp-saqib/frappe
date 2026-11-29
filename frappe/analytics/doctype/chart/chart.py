@@ -7,12 +7,13 @@ import frappe
 from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.spec import (
+	Rows,
 	dump_options,
-	dumps,
+	dump_stored,
 	loads_options,
 	options_of_type,
-	parse,
 	parse_options,
+	parse_stored,
 	rename_metric,
 	saved_metrics,
 )
@@ -24,18 +25,23 @@ class Chart(Document):
 		self.chart_name = (self.chart_name or "").strip()
 		if not self.spec:
 			frappe.throw(_("A chart needs a spec"), title=_("Invalid Chart"))
-		spec = parse(self.spec)
-		# the Metric's own name, as typed: a name in another case finds it in MariaDB but not in
-		# `where_used`, the delete guard or a rename
-		for name in saved_metrics(spec):
-			real = frappe.db.get_value("Metric", name, "name")
-			if real and real != name:
-				spec = rename_metric(spec, name, real)
-		# a rename of a Metric rewrites charts the renamer may not read: their shape is checked, not their sources
-		if not self.flags.renaming_metric:
-			engine.check(spec)
+		# a List holds a list of rows, every other type a query
+		spec = parse_stored(self.spec, self.chart_type)
+		if isinstance(spec, Rows):
+			engine.check_rows(spec)
+		else:
+			# the Metric's own name, as typed: a name in another case finds it in MariaDB but not in
+			# `where_used`, the delete guard or a rename
+			for name in saved_metrics(spec):
+				real = frappe.db.get_value("Metric", name, "name")
+				if real and real != name:
+					spec = rename_metric(spec, name, real)
+			# a rename of a Metric rewrites charts the renamer may not read: their shape is checked,
+			# not their sources
+			if not self.flags.renaming_metric:
+				engine.check(spec)
 		# stored in one canonical form, so a change shows as a change in the chart's history
-		self.spec = dumps(spec)
+		self.spec = frappe.as_json(dump_stored(spec, self.chart_type), indent=1)
 		if self.options:
 			# a rename of a Metric rewrites charts whose options this version may not read
 			if self.flags.renaming_metric:

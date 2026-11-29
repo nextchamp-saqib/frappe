@@ -24,6 +24,9 @@ const FORMULA =
 // the screens that open these come with the primitives (spec-next rows 8 and 13)
 const NEW_COLUMN = "refused: a new column (calculated)";
 const ANY_OF = "refused: an any of these filter";
+// its screen comes with the mockup of 79's choice 5 (spec-next row 3)
+const OWN_ORDER =
+  "refused: an order of a group's values of the person's choosing";
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
   "RP-B1/main": [SEVERAL_SOURCES, FORMULA],
@@ -32,6 +35,7 @@ const GAPS = {
   "RP-D3/main": [NEW_COLUMN],
   "RP-D5/main": [NEW_COLUMN],
   "RP-E2/main": [SEVERAL_SOURCES],
+  "SQ01/main": [OWN_ORDER],
   "SQ02/main": [SEVERAL_SOURCES],
   "UR16/main": [NEW_COLUMN],
   "UR17/arithmetic": [NEW_COLUMN],
@@ -185,6 +189,7 @@ function causes_of(before) {
     ...before.metrics.flatMap((m) => m.parts || []),
   ];
   if (!filters.every((s) => plain(s.filters))) causes.add(ANY_OF);
+  if ((before.order_by || []).some((o) => o.values)) causes.add(OWN_ORDER);
   return causes;
 }
 

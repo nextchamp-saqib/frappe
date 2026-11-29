@@ -5,7 +5,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics.spec import FORMULA_REF, dumps, metric_of_doc, parse, rename_metric
+from frappe.analytics.spec import FORMULA_REF, dump_stored, metric_of_doc, parse_stored, rename_metric
 from frappe.analytics.usage import charts_naming, formulas_naming, metric_users
 from frappe.model.document import Document
 
@@ -102,7 +102,8 @@ class Metric(Document):
 			frappe.db.set_value("Metric", name, "formula", formula.replace(ref, "{" + new + "}"))
 		for c in charts_naming({old}):
 			chart = frappe.get_doc("Chart", c["name"])
-			chart.spec = dumps(rename_metric(parse(chart.spec), old, new))
+			renamed = rename_metric(parse_stored(chart.spec, chart.chart_type), old, new)
+			chart.spec = frappe.as_json(dump_stored(renamed, chart.chart_type), indent=1)
 			if chart.options:
 				options = json.loads(chart.options)
 				if _rename_saved_numbers(options.get("explore"), old, new):

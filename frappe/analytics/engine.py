@@ -111,6 +111,34 @@ COUNT_UPPER_BOUND = 1001
 
 
 @dataclass(frozen=True, slots=True)
+class RecordFilter:
+	"""A dashboard filter on a record (`match: "record"`): its value is a record of `doctype`, and
+	each source is filtered by the field its entry in the dashboard's `fields` map names. A Dynamic
+	Link is filtered with its type field set to `doctype` too."""
+
+	# the filter's own fieldname, as the dashboard sends it and `skipped_filters` names it
+	fieldname: str
+	doctype: str
+	operator: str
+	value: object
+	# (source DocType, field, type field or None)
+	fields: tuple[tuple[str, str, str | None], ...] = ()
+
+	def filters_for(self, source: str | None) -> list[Filter] | None:
+		"""The filters on `source`, or None when the map has no entry for it."""
+		for doctype, fieldname, type_field in self.fields:
+			if doctype == source:
+				out = [Filter(fieldname, self.operator, self.value)]
+				if type_field:
+					out.append(Filter(type_field, "=", self.doctype))
+				return out
+		return None
+
+	def as_list(self) -> list:
+		return [self.fieldname, self.operator, self.value]
+
+
+@dataclass(frozen=True, slots=True)
 class RunOptions:
 	"""What a request adds to a spec, never stored in it."""
 
@@ -121,6 +149,10 @@ class RunOptions:
 	any_time: bool = False
 	# the Number card: the last period against the same days of the period before
 	compare_to_date: bool = False
+	# a dashboard's "Show by": the interval in place of the spec's, when it has one
+	interval: str | None = None
+	# a dashboard's filters on a record, each source by its own field
+	record_filters: tuple[RecordFilter, ...] = ()
 
 
 def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
@@ -208,6 +240,8 @@ class Query:
 		self.shows_how = set()  # saved metrics shown another way: their column's label says how
 		self.requested = [self.resolve(m, m.key) for m in spec.metrics]
 		self.given = {m.key: m for m in spec.metrics}
+		self.skipped_filters = []
+		self.request_interval(options.interval)
 
 		# a Currency metric's currencies, and the path its rows' currency is read from
 		self.currencies = {}
@@ -231,9 +265,40 @@ class Query:
 		self.date_values = {}
 		self.columns_meta = {}  # group key -> column
 		self.group_orders = {}  # a group in ranges: its label -> its place among the ranges
-		self.skipped_filters = []
 		self.drill = {}
 		self._bounds = None
+
+	def request_interval(self, interval: str | None):
+		"""A dashboard's interval in place of the spec's, or, in `skipped_filters`, why not: a
+		breakdown is not turned into a trend, a Number card reads its own period, and an hour is not
+		read from a Date. A step keeps its own."""
+		if not interval or interval == self.interval:
+			return
+		reason = None
+		if not self.interval:
+			reason = "no_interval"
+		elif self.compare_to_date:
+			reason = "number"
+		elif interval == "hour" and any(
+			self.date_fieldtype(m) not in ("Datetime", None)
+			for m in self.metrics.values()
+			if isinstance(m, AggregateMetric) and m.date_field
+		):
+			reason = "days"
+		if reason:
+			self.skipped_filters.append({"interval": interval, "reason": reason})
+			return
+		self.interval = interval
+		self.spec = replace(self.spec, time=replace(self.spec.time, interval=interval))
+
+	def date_fieldtype(self, metric) -> str | None:
+		if metric.step:
+			column = load_step(metric.step, self.steps).columns.get(metric.date_field)
+			return column.get("fieldtype") if column else None
+		links = Links(metric.doctype, self.parent_of(metric))
+		if not links.can_make(metric.date_field, self.derived):
+			return None
+		return links.fieldtype_of(metric.date_field, self.derived)
 
 	# resolving: saved metrics read, formulas tied to the metrics they name
 
@@ -807,19 +872,20 @@ class Query:
 			# inside an `any` too: a filter on a record the user may not see is said, not answered
 			for f in leaves(applied):
 				self.check_permitted(metric, f, link_of(f[0]), source)
+		applied += record_filters_for(
+			metric.key,
+			self.options.record_filters,
+			source,
+			has_field,
+			self.skipped_filters,
+			self.not_permitted,
+		)
 		return applied
 
 	def check_permitted(self, metric, f: Filter, target, source):
 		"""A filter that names a record of a Link the user's User Permissions restrict, and not one
 		of theirs: the answer would be an empty result that reads as zero."""
-		field, op, value = f
-		if not target or op not in ("=", "in"):
-			return
-		values = as_list(value) if op == "in" else [value]
-		for v in not_permitted_values(target, values, source):
-			entry = {"metric": metric.key, "field": field, "doctype": target, "value": v}
-			if not any(e["field"] == field and e["value"] == v for e in self.not_permitted):
-				self.not_permitted.append(entry)
+		say_not_permitted(self.not_permitted, metric.key, f, target, source)
 
 	def parent_of(self, metric) -> str | None:
 		"""The parent a child-table metric is read through, which the spec must name."""
@@ -1383,6 +1449,11 @@ class Query:
 			index = names.index(order.by)
 			reverse = order.order == "desc"
 			rows.sort(key=sort_key(index, reverse), reverse=reverse)
+			if order.values is not None:
+				# the values a person arranged first, in their order; the others stay as sorted above
+				# read as text: a group's dates and numbers are given in JSON as text or numbers
+				place = {str(v): i for i, v in enumerate(order.values)}
+				rows.sort(key=lambda row, i=index, place=place: place.get(str(row[i]), len(place)))
 		return rows
 
 
@@ -1582,6 +1653,76 @@ def range_filters(date_field: str, start, end) -> list[Filter]:
 		return [Filter(date_field, ">=", str(start))]
 	# up to and with the last day, on a Date and on a Datetime
 	return [Filter(date_field, "<", str(add_days(end, 1)))]
+
+
+def say_not_permitted(out: list, key: str, f: Filter, target: str | None, source: str | None):
+	"""Add to `out` each record a filter names (`=`, `in`) of a Link the user's User Permissions
+	restrict, and not one of theirs: the answer would be an empty result that reads as zero."""
+	field, op, value = f
+	if not target or op not in ("=", "in"):
+		return
+	values = as_list(value) if op == "in" else [value]
+	for v in not_permitted_values(target, values, source):
+		entry = {**({"metric": key} if key else {}), "field": field, "doctype": target, "value": v}
+		if not any(e["field"] == field and e["value"] == v for e in out):
+			out.append(entry)
+
+
+def record_filters_for(
+	key: str, record_filters, source: str | None, has_field, skipped: list, not_permitted: list
+) -> list[Filter]:
+	"""The filters a dashboard's record filters put on `source`, through the dashboard's map. A
+	source the map has no field for, or a field it no longer has, skips the filter, and `skipped`
+	says so. A record the user may not see goes to `not_permitted`. The record's DocType is the
+	filter's own: a Dynamic Link names none."""
+	applied = []
+	for r in record_filters:
+		filters = r.filters_for(source)
+		if filters is None or not all(has_field(f.field) for f in filters):
+			entry = {"filter": r.as_list(), "doctype": source, "reason": "record"}
+			skipped.append({"metric": key, **entry} if key else entry)
+			continue
+		applied += filters
+		say_not_permitted(not_permitted, key, filters[0], r.doctype, source)
+	return applied
+
+
+def check_rows(rows) -> None:
+	"""What a rows query's own shape cannot say: its DocType, and every field it names, exist, and its
+	date is a date. Reads no rows."""
+	if rows.source.step:
+		if rows.calculated:
+			c = rows.calculated[0]
+			frappe.throw(
+				_("Make {0} in the first step: a new column is made on a DocType's rows").format(
+					c.label or c.key
+				),
+				title=_("Invalid List"),
+			)
+		step = rows.source.step
+		check(Spec(metrics=(AggregateMetric("rows", "rows", "count", step=step),), steps=rows.steps))
+		return
+	doctype = rows.source.doctype
+	if not frappe.db.exists("DocType", doctype, cache=True):
+		frappe.throw(
+			_("DocType {0} not found").format(doctype), frappe.DoesNotExistError, title=_("Invalid List")
+		)
+	links = Links(doctype, rows.source.parent_doctype)
+	derived = {**rows.related_by_key(), **rows.calculated_by_key()}
+	named = [*rows.columns, *filter_fields_of(*rows.filters), *(o.by for o in rows.order_by)]
+	for name in filter(None, (*named, rows.date_field)):
+		if not links.can_make(name, derived):
+			frappe.throw(
+				_("{0} has no field {1}").format(doctype, frappe.bold(name)), title=_("Invalid List")
+			)
+	for c in rows.calculated:
+		# made as the list makes it, so a kind that cannot read its fields says so
+		links.field_term(c.key, derived, for_filtering=c.key not in rows.columns)
+	if rows.date_field and kind_of(links.fieldtype_of(rows.date_field, derived)) != "date":
+		frappe.throw(
+			_("The list's period is read on {0}, which is not a date").format(frappe.bold(rows.date_field)),
+			title=_("Invalid List"),
+		)
 
 
 # formulas

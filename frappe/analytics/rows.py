@@ -224,7 +224,7 @@ class Behind:
 
 		date_df = meta.get_field(metric.date_field) if metric.date_field else None
 		filters = list(metric.filters)
-		filters += q.spec_filters_for(metric, has_field)
+		filters += q.spec_filters_for(metric, has_field, source=doctype)
 		filters += self.time_filters(
 			has_field, datetime_field=bool(date_df and date_df.fieldtype == "Datetime")
 		)

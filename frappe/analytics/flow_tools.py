@@ -19,15 +19,16 @@ from frappe.analytics.spec import (
 	DOCTYPE_FORMATS,
 	FORMULA_REF,
 	dump,
-	dumps,
+	dump_stored,
 	parse,
 	parse_source,
+	parse_stored,
 )
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.flow.lib.tool import ToolContext, tool
 from frappe.utils import strip_html
 
-ChartType = Literal["Number", "Line", "Bar", "Row", "Donut", "Table"]
+ChartType = Literal["Number", "Line", "Bar", "Row", "Donut", "Table", "List"]
 Width = Literal["Full", "Half", "Third", "Quarter"]
 Aggregate = Literal["count", "count_distinct", "sum", "avg", "min", "max"]
 Format = Literal["number", "currency", "percent"]
@@ -157,6 +158,7 @@ def insights_query(
 	"""Run a spec (version 1, as the insights skill describes it) as the user, and get its rows.
 
 	`chart_type` is how the answer would be drawn; it only matters for whether Explore can open it.
+	`List` runs a list of records (a rows query) instead: its first rows and how many there are.
 	`compare_to_date` (with `time.interval` and no group) adds the same span of the period before:
 	this year to today against last year to the same day.
 	A refused spec comes back as `error`, with the engine's message; fix the spec and run it again.
@@ -164,6 +166,8 @@ def insights_query(
 	Explore cannot open it for editing.
 	"""
 	check_enabled()
+	if chart_type == "List":
+		return _list_query(spec)
 	try:
 		parsed = parse(spec)
 		result = engine.run(parsed, api.run_options(compare_to_date=compare_to_date))
@@ -202,6 +206,30 @@ def insights_query(
 	if len(result["rows"]) > MAX_ROWS:
 		out["note"] = _("Only the first {0} rows are shown here; a chart shows them all.").format(MAX_ROWS)
 	_add_explore(out, canonical, chart_type)
+	return out
+
+
+def _list_query(spec: dict) -> dict:
+	try:
+		parsed = parse_stored(spec, "List")
+		result = api.list_rows(parsed, api.run_options(), 0, MAX_ROWS)
+	except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as e:
+		return _refused(e)
+	out = {
+		"columns": [
+			{k: c[k] for k in ("name", "label", "fieldtype", "interval") if c.get(k)}
+			for c in result["columns"]
+		],
+		"rows": result["rows"],
+		"row_count": result["total"],
+	}
+	if result.get("total_capped"):
+		out["note"] = _("There are more than {0} rows.").format(result["total"] - 1)
+	if result.get("not_permitted"):
+		out["not_permitted"] = result["not_permitted"]
+	if limited := _limited_to(parsed):
+		out["limited_to"] = limited
+	_add_explore(out, dump_stored(parsed, "List"), "List")
 	return out
 
 
@@ -267,6 +295,9 @@ def explore_gap(spec: dict, chart_type: str | None = None) -> str | None:
 
 
 def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | None:
+	# its screen comes with Save as list (spec-next row 9)
+	if chart_type == "List":
+		return _("it is a list of records, which Explore cannot open as a chart yet")
 	if depth > EXPLORE_MAX_DEPTH:
 		return _("its steps are more than {0} deep").format(EXPLORE_MAX_DEPTH)
 	# the screens for these come next (spec-next rows 8 and 13)
@@ -279,6 +310,8 @@ def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | N
 	]
 	if any(isinstance(f, dict) for fs in filters for f in fs or ()):
 		return _("it has an any of these filter, which Explore cannot edit yet")
+	if any(o.get("values") for o in spec.get("order_by") or ()):
+		return _("it puts a group's values in an order of its own, which Explore cannot edit yet")
 	sources, date_field = set(), None
 	for m in spec["metrics"]:
 		if m.get("metric"):
@@ -371,7 +404,7 @@ def insights_save_chart(
 				"chart_name": title,
 				"chart_type": chart_type,
 				"description": description,
-				"spec": dumps(parse(spec)),
+				"spec": frappe.as_json(dump_stored(parse_stored(spec, chart_type), chart_type), indent=1),
 			}
 		).insert()
 	except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as e:

@@ -26,12 +26,14 @@ from frappe.analytics.spec import (
 	dump,
 	dump_options,
 	dump_rows,
+	dump_stored,
 	key_of,
 	metric_of_doc,
 	parse,
 	parse_options,
 	parse_rows,
 	parse_steps,
+	parse_stored,
 	rename_metric,
 	saved_metrics,
 )
@@ -690,6 +692,35 @@ class TestSpecRefusals(IntegrationTestCase):
 		refused(self, v1(metrics=[TODO], order_by=[{"by": "period"}]), "not a column")
 		parse(v1(metrics=[TODO], time={"interval": "month"}, order_by=[{"by": "period"}]))
 		refused(self, v1(metrics=[TODO], order_by=[{"by": "todos"}] * 6), "at most 5")
+		own = {"by": "status", "values": ["Open", "Closed"]}
+		parse(v1(metrics=[TODO], group_by=["status"], order_by=[own]))
+		refused(self, v1(metrics=[TODO], order_by=[{**own, "by": "todos"}]), "is a number")
+		refused(
+			self,
+			v1(metrics=[TODO], time={"interval": "month"}, order_by=[{**own, "by": "period"}]),
+			"the time axis runs in its order",
+		)
+		ranges = {"field": "priority", "key": "band", "ranges": [{"label": "Low", "to": 1}]}
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=[ranges], order_by=[{**own, "by": "band"}]),
+			"keeps the order of its ranges",
+		)
+		refused(self, v1(metrics=[TODO], group_by=["status"], order_by=[{**own, "values": []}]), "at least 1")
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=["status"], order_by=[{**own, "values": ["Open", "Open"]}]),
+			"names a value twice",
+		)
+		refused(
+			self,
+			v1(metrics=[TODO], group_by=["status"], order_by=[{**own, "values": [["Open"]]}]),
+			"a text, a number or empty",
+		)
+		with self.assertRaises(SpecError) as caught:
+			parse_rows({**ROWS_EXAMPLES["doctype"], "order_by": [{"by": "item_code", "values": ["A"]}]})
+		frappe.clear_last_message()
+		self.assertIn("a list sorts by a column", str(caught.exception))
 		refused(self, v1(metrics=[TODO], limit=0), "limit must be a whole number from 1 to 100000")
 		refused(self, v1(metrics=[TODO], limit=100_001), "limit must be a whole number")
 		refused(self, v1(metrics=[TODO], limit="10"), "limit must be a whole number")
@@ -816,6 +847,14 @@ ROWS_EXAMPLES = {
 		"filters": [{"any": [["status", "=", "Closed"], ["order_month", "=", "2026-03-01"]]}],
 		"order_by": [{"by": "order_month", "order": "asc"}],
 	},
+	"list": {
+		"version": 1,
+		"source": {"doctype": "ToDo"},
+		"columns": ["name", "status"],
+		"date_field": "date",
+		"time": {"range": {"last": 3, "unit": "month"}},
+		"limit": 100,
+	},
 	"step": {
 		"version": 1,
 		"source": {"step": "by customer"},
@@ -861,6 +900,7 @@ OPTIONS_EXAMPLES = {
 	"Donut": {"version": 1, **CHART_TAB, "palette": "sequential", "max_series": 4},
 	"Number": {"version": 1, **CHART_TAB, "color": "green", "sparkline": False},
 	"Table": {"version": 1, **CHART_TAB},
+	"List": {"version": 1, "title": "Open", "description": "Mine", "explore": {"steps": [], "at": 0}},
 }
 # what reaches the places EXAMPLES do not
 MORE_EXAMPLES = {
@@ -870,6 +910,11 @@ MORE_EXAMPLES = {
 		],
 		time={"interval": "quarter", "range": {"calendar": "previous", "unit": "quarter"}},
 		filters=[["date", "is", "set"]],
+	),
+	"own order": v1(
+		metrics=[TODO],
+		group_by=["status"],
+		order_by=[{"by": "status", "values": ["Open", None, "Closed"], "order": "desc"}],
 	),
 	"years": v1(
 		metrics=[
@@ -900,6 +945,9 @@ def every_reader():
 		yield name, parse_rows, value
 	for chart_type, value in OPTIONS_EXAMPLES.items():
 		yield chart_type, lambda v, t=chart_type: parse_options(v, t), value
+	# what a Chart of each type holds
+	yield "stored list", lambda v: parse_stored(v, "List"), ROWS_EXAMPLES["doctype"]
+	yield "stored bar", lambda v: parse_stored(v, "Bar"), EXAMPLES["saved"]
 
 
 class TestTheVersionOnSave(IntegrationTestCase):
@@ -1230,6 +1278,31 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.dashboard.reload()
 		frappe.delete_doc("Metric", self.OLD)
 		self.assertFalse(frappe.db.exists("Metric", self.OLD))
+
+	def test_a_list_on_a_step_is_a_user_of_its_metric_and_renamed_with_it(self):
+		rows = {
+			"version": 1,
+			"source": {"step": "by status"},
+			"columns": ["status", "n"],
+			"steps": {"by status": {"metrics": [{"metric": self.OLD, "key": "n"}], "group_by": ["status"]}},
+		}
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "Spec test list",
+				"chart_type": "List",
+				"spec": json.dumps(rows),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		with self.assertRaises(frappe.LinkExistsError) as caught:
+			frappe.delete_doc("Metric", self.OLD)
+		frappe.clear_last_message()
+		self.assertIn("Spec test list", str(caught.exception))
+		frappe.rename_doc("Metric", self.OLD, self.NEW)
+		chart.reload()
+		self.assertEqual(saved_metrics(parse_stored(chart.spec, "List")), {self.NEW})
+		self.assertEqual(json.loads(chart.spec)["steps"]["by status"]["metrics"][0]["key"], "n")
 
 	def test_a_rename_rewrites_every_reference_and_breaks_nothing(self):
 		before = self.values(self.chart.name)
@@ -1582,6 +1655,30 @@ class TestChartDocument(IntegrationTestCase):
 		self.assertEqual(json.loads(frappe.db.get_value("Chart", "spec-doc-test-standard", "spec")), newer)
 		self.assertIn("newer version of Frappe", get_chart_data("spec-doc-test-standard")["locked"])
 
+	def test_a_standard_chart_of_a_type_this_version_does_not_draw_is_stored_and_locked(self):
+		"""The type a newer version adds does not stop `bench migrate` either: `import_doc` checks no
+		Select, and the chart is locked by its type when read."""
+		from frappe.analytics.api import get_chart_data
+		from frappe.modules.import_file import import_doc
+
+		name = "spec-doc-test-standard-type"
+		self.addCleanup(frappe.delete_doc, "Chart", name, force=True, ignore_missing=True)
+		import_doc(
+			{
+				"doctype": "Chart",
+				"name": name,
+				"chart_name": "Spec doc test standard type",
+				"chart_type": "Sankey",
+				"is_standard": 1,
+				"module": "Desk",
+				"spec": json.dumps({"version": 2, "metrics": [TODO]}),
+			}
+		)
+		self.assertEqual(frappe.db.get_value("Chart", name, "chart_type"), "Sankey")
+		locked = get_chart_data(name)["locked"]
+		self.assertIn("newer version of Frappe", locked)
+		self.assertIn("is not a value of chart_type", locked)
+
 	def test_a_new_chart_type_leaves_the_options_only_the_old_one_draws(self):
 		c = self.chart(
 			v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"stacked": True, "y_label": "N"})
@@ -1645,3 +1742,54 @@ class TestChartDocument(IntegrationTestCase):
 		spec["group_by"][0]["field"] = "todos"
 		# each day has one ToDo: every row reads 1, which both of the first two ranges hold
 		self.assertEqual(run(spec)["rows"], [["1st", 3]])
+
+
+class TestListChartsAndChartTypes(IntegrationTestCase):
+	"""A List chart holds a rows query; a Chart's type is read through the table like any value."""
+
+	def refused_stored(self, value, chart_type, *words):
+		with self.assertRaises(SpecError) as caught:
+			parse_stored(value, chart_type)
+		frappe.clear_last_message()
+		for w in words:
+			self.assertIn(w, str(caught.exception))
+
+	def test_a_list_holds_rows_and_every_other_type_a_query(self):
+		rows = ROWS_EXAMPLES["list"]
+		self.assertEqual(dump_stored(parse_stored(rows, "List"), "List"), rows)
+		self.assertEqual(
+			dump_stored(parse_stored(EXAMPLES["saved"], "Bar"), "Bar"), dump(parse(EXAMPLES["saved"]))
+		)
+		self.refused_stored(EXAMPLES["saved"], "List", "holds a list of rows")
+		self.refused_stored(rows, "Table", "is a List chart")
+
+	def test_a_lists_period_and_limit(self):
+		rows = ROWS_EXAMPLES["list"]
+		parsed = parse_stored(rows, "List")
+		self.assertEqual(
+			(parsed.date_field, parsed.range, parsed.limit), ("date", RollingRange(3, "month"), 100)
+		)
+		self.refused_stored({**rows, "time": {"interval": "month"}}, "List", "a list has no time axis")
+		without = {k: v for k, v in rows.items() if k != "date_field"}
+		self.refused_stored(without, "List", "needs date_field")
+		self.refused_stored({**rows, "limit": 0}, "List", "from 1 to 100000")
+		self.refused_stored({**rows, "limit": 100_001}, "List", "from 1 to 100000")
+
+	def test_a_chart_type_a_newer_version_adds_is_refused_as_newer(self):
+		self.refused_stored(EXAMPLES["saved"], "Sankey", "is not a value of chart_type")
+		self.refused_stored(
+			{**EXAMPLES["saved"], "version": 2}, "Sankey", "made by a newer version of Frappe"
+		)
+		identity = Upgrade(lambda value: value)
+		with (
+			patch.object(spec_module, "CURRENT_VERSION", 2),
+			patch.dict(spec_module.KEY_VERSIONS, {"chart.chart_type=List": 2}),
+			patch.dict(spec_module.UPGRADES, {k: {1: identity} for k in ("query", "rows", "options")}),
+		):
+			# a List of version 2 is stored at 2, a Bar of the same spec at 1
+			self.assertEqual(dump_stored(parse_stored(ROWS_EXAMPLES["list"], "List"), "List")["version"], 2)
+			self.assertEqual(dump_stored(parse_stored(EXAMPLES["saved"], "Bar"), "Bar")["version"], 1)
+		with patch.dict(spec_module.KEY_VERSIONS):
+			# a site whose version has no List refuses a list as a newer one
+			del spec_module.KEY_VERSIONS["chart.chart_type=List"]
+			self.refused_stored({**ROWS_EXAMPLES["list"], "version": 2}, "List", "made by a newer version")

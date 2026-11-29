@@ -2,7 +2,7 @@
  "id": "RV08",
  "title": "Orders to deliver, my columns, oldest first",
  "user": "kaveri",
- "says": "no: a list of records is a Rows query (`get_rows`); a Chart's spec has no list, so it cannot be saved",
+ "says": "yes: a List chart holds the rows query, paged through `get_chart_data`",
  "specs": [],
  "rows": {
   "version": 1,
@@ -34,5 +34,6 @@
     "order": "asc"
    }
   ]
- }
+ },
+ "chart_type": "List"
 }

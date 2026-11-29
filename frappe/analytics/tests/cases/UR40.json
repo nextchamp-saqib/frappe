@@ -2,7 +2,7 @@
  "id": "UR40",
  "title": "A dashboard's date range and customer reach every card",
  "user": "kaveri",
- "says": "the date range, yes; one filter on fields of different names, no: a dashboard filter names one fieldname, and Payment Entry's customer is `party`, so that card skips it",
+ "says": "yes: a dashboard filter on a record, resolved per DocType when the dashboard is saved: Sales Invoice by `customer`, Payment Entry by `party` of type Customer",
  "specs": [
   {
    "name": "invoices",
@@ -85,5 +85,23 @@
     ]
    }
   }
- ]
+ ],
+ "dashboard": {
+  "filters_json": [
+   {
+    "label": "Customer",
+    "fieldname": "customer",
+    "fieldtype": "Link",
+    "options": "Customer",
+    "match": "record",
+    "fields": {
+     "Sales Invoice": "customer",
+     "Payment Entry": {
+      "field": "party",
+      "type_field": "party_type"
+     }
+    }
+   }
+  ]
+ }
 }

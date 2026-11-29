@@ -307,6 +307,15 @@ class TestFlowTools(IntegrationTestCase):
 				"Bar",
 				"any of these",
 			),
+			(
+				spec(
+					todo_count(),
+					group_by=["status"],
+					order_by=[{"by": "status", "values": ["Open", "Closed"]}],
+				),
+				"Bar",
+				"an order of its own",
+			),
 			(spec(simple_ratio), "Number", None),
 			(spec({"metric": METRIC}, group_by=["status"]), "Bar", None),
 			(spec(undated, time={"interval": "month"}), "Number", None),
@@ -342,6 +351,29 @@ class TestFlowTools(IntegrationTestCase):
 			ctx=ctx(ANALYST),
 		)
 		self.assertIn("more than one source", out["explore_gap"])
+
+	def test_a_list_of_records_is_read_and_saved(self):
+		rows = {
+			"version": 1,
+			"source": {"doctype": "ToDo"},
+			"columns": ["description", "status"],
+			"filters": [["description", "like", f"{PREFIX}%"]],
+			"order_by": [{"by": "date", "order": "asc"}],
+		}
+		out = insights_query(spec=rows, chart_type="List", ctx=ctx(DESK_USER))
+		# the user's own ToDos only, oldest first
+		self.assertEqual(out["row_count"], 3)
+		self.assertEqual([r["status"] for r in out["rows"]], ["Open", "Open", "Closed"])
+		self.assertEqual([c["name"] for c in out["columns"]], ["description", "status"])
+		self.assertIn("list of records", out["explore_gap"])
+		saved = insights_save_chart(title="FT My ToDos", spec=rows, chart_type="List", ctx=ctx(DESK_USER))
+		self.assertEqual(frappe.db.get_value("Chart", saved["chart"], "chart_type"), "List")
+		self.assertIn("list of records", saved["explore_gap"])
+		# a spec of numbers is not a list
+		self.assertIn(
+			"holds a list of rows",
+			insights_query(spec=spec(), chart_type="List", ctx=ctx(DESK_USER))["error"],
+		)
 
 	def test_save_chart_refuses_a_spec_the_engine_refuses(self):
 		out = insights_save_chart(

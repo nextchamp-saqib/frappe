@@ -78,6 +78,20 @@ def fixture_spec(value):
 	return out
 
 
+def fixture_filters(filters: list) -> list:
+	"""A case dashboard's filters on this suite's DocTypes: the record a filter is on, and the
+	DocTypes of its map."""
+	out = []
+	for f in filters:
+		f = dict(f)
+		if f.get("options") in DEMO_DOCTYPES:
+			f["options"] = PREFIX + f["options"]
+		if f.get("fields"):
+			f["fields"] = {PREFIX + d if d in DEMO_DOCTYPES else d: v for d, v in f["fields"].items()}
+		out.append(f)
+	return out
+
+
 # periods, as the spec means them
 
 
@@ -439,7 +453,9 @@ def doctypes() -> list[tuple[str, list, dict]]:
 				_link("company", cs + "Company"),
 				_field("posting_date", "Date"),
 				_field("payment_type", "Select", "Receive\nPay\nInternal Transfer"),
-				_link("party", cs + "Customer"),
+				# a party of any type, as ERPNext's: a filter on a customer names the type too
+				_link("party_type", "DocType"),
+				_field("party", "Dynamic Link", "party_type"),
 				_base("base_received_amount"),
 			],
 			sub,
@@ -758,14 +774,16 @@ class Data:
 					"docstatus": docstatus,
 				}
 			)
-		for company, day, kind, party, amount, docstatus in (
-			(KAVERI, "2026-10-05", "Receive", JAIPUR, 120000, 1),
-			(KAVERI, "2026-10-18", "Receive", "Mumbai Steel Works", 80000, 1),
-			(KAVERI, "2026-10-25", "Pay", None, 50000, 1),
-			(KAVERI, "2026-09-30", "Receive", JAIPUR, 10000, 1),
-			(KAVERI, ago(0), "Receive", "Chennai Builders", 45000, 1),
-			(KAVERI, "2026-10-12", "Receive", JAIPUR, 7777, 0),
-			(HARBOR, "2026-10-10", "Receive", JAIPUR, 9999, 1),
+		customer, partner = PREFIX + "Customer", PREFIX + "Sales Partner"
+		for company, day, kind, party_type, party, amount, docstatus in (
+			(KAVERI, "2026-10-05", "Receive", customer, JAIPUR, 120000, 1),
+			(KAVERI, "2026-10-18", "Receive", customer, "Mumbai Steel Works", 80000, 1),
+			(KAVERI, "2026-10-25", "Pay", None, None, 50000, 1),
+			(KAVERI, "2026-09-30", "Receive", customer, JAIPUR, 10000, 1),
+			(KAVERI, ago(0), "Receive", customer, "Chennai Builders", 45000, 1),
+			(KAVERI, "2026-10-12", "Receive", customer, JAIPUR, 7777, 0),
+			(HARBOR, "2026-10-10", "Receive", customer, JAIPUR, 9999, 1),
+			(KAVERI, "2026-10-20", "Receive", partner, JAIPUR, 5555, 1),
 		):
 			if getdate(day) <= self.today:
 				self.pe.append(
@@ -773,6 +791,7 @@ class Data:
 						"company": company,
 						"posting_date": getdate(day),
 						"payment_type": kind,
+						"party_type": party_type,
 						"party": party,
 						"base_received_amount": amount,
 						"docstatus": docstatus,
@@ -979,9 +998,10 @@ def _(d, user):
 
 @oracle("DK18")
 def _(d, user):
-	lo, hi = rolling(d.today, 1, "quarter", "month")
+	# the reader's "Show by" week, in place of the chart's month
+	lo, hi = rolling(d.today, 1, "quarter", "week")
 	rows = [r for r in d.mine(d.si, user) if r["territory"] == "North India" and between(pd(r), lo, hi)]
-	return main(series(rows, pd, "month", [total("base_net_total")], lo=lo, hi=hi))
+	return main(series(rows, pd, "week", [total("base_net_total")], lo=lo, hi=hi))
 
 
 def assigned(r):
@@ -1114,7 +1134,7 @@ def _(d, user):
 		and r["status"] != "Cancelled"
 		and r["created"] > cut
 	]
-	return {"rows": Expect({r["name"]: r for r in rows})}
+	return {"rows": Expect({r["name"]: {**r, "order_month": start_of(td(r), "month")} for r in rows})}
 
 
 @oracle("RP-A4")
@@ -1328,7 +1348,11 @@ def _(d, user):
 
 @oracle("SQ01")
 def _(d, user):
-	return main(grouped(d.mine(d.so, user), by("status"), [count]))
+	rows = grouped(d.mine(d.so, user), by("status"), [count])
+	given = ["To Deliver and Bill", "To Bill", "On Hold", "Completed", "Closed"]
+	# the values given, in their order, then the others A to Z
+	order = [(s,) for s in given if (s,) in rows] + sorted(k for k in rows if k[0] not in given)
+	return main(rows, order=order)
 
 
 @oracle("SQ02")
@@ -1799,19 +1823,23 @@ def _(d, user):
 def _(d, user):
 	lo, hi = fixed("2026-10-01", "2026-10-31")
 	invoices = [r for r in d.mine(d.si, user) if r["customer"] == JAIPUR and between(pd(r), lo, hi)]
-	# the spec cannot say "this customer" on Payment Entry, whose field is `party`: the card skips the
-	# filter and shows every payment received in the range
-	payments = [r for r in d.mine(d.pe, user) if r["payment_type"] == "Receive" and between(pd(r), lo, hi)]
+	# the dashboard's customer reaches Payment Entry through its party, of the type Customer: not the
+	# partner of the same name
+	payments = [
+		r
+		for r in d.mine(d.pe, user)
+		if r["payment_type"] == "Receive"
+		and r["party"] == JAIPUR
+		and r["party_type"] == PREFIX + "Customer"
+		and between(pd(r), lo, hi)
+	]
 
-	def skipped(test, result):
-		test.assertIn(
-			{"metric": "received", "filter": ["customer", "=", JAIPUR]},
-			result["skipped_filters"],
-		)
+	def reached(test, result):
+		test.assertEqual(result["skipped_filters"], [])
 
 	return {
-		"invoices": Expect({(): [total("base_net_total")(invoices)]}),
-		"payments": Expect({(): [total("base_received_amount")(payments)]}, check=skipped),
+		"invoices": Expect({(): [total("base_net_total")(invoices)]}, check=reached),
+		"payments": Expect({(): [total("base_received_amount")(payments)]}, check=reached),
 	}
 
 
@@ -1871,7 +1899,8 @@ class TestCases(IntegrationTestCase):
 			user = frappe.get_doc(
 				{"doctype": "User", "email": email, "first_name": f"CS {key}", "send_welcome_email": 0}
 			).insert(ignore_permissions=True)
-			user.add_roles(ROLE)
+			# reads the case's Charts and Dashboards, as a dashboard's reader does
+			user.add_roles(ROLE, "Desk User")
 			if COMPANY_OF[key]:
 				add_user_permission(PREFIX + "Company", COMPANY_OF[key], email, ignore_permissions=True)
 		frappe.db.commit()
@@ -1907,7 +1936,8 @@ class TestCases(IntegrationTestCase):
 			new("Territory", name, parent_territory=parent)
 		for name in ("Commercial", "Retail", "Government"):
 			new("Customer Group", name)
-		for name in ("North Agents", "South Partners"):
+		# a partner of the same name as a customer: a payment from it is not the customer's
+		for name in ("North Agents", "South Partners", JAIPUR):
 			new("Sales Partner", name)
 		for name in ("Power Tools", "Hand Tools", "Services"):
 			new("Item Group", name)
@@ -1966,7 +1996,10 @@ class TestCases(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 
-	def query(self, entry, user):
+	def query(self, entry, user, case_id=None):
+		dashboard = self.cases[case_id].get("dashboard") if case_id else None
+		if dashboard:
+			return self.on_dashboard(case_id, entry, user)
 		frappe.set_user(USERS[user])
 		options = entry.get("options") or {}
 		try:
@@ -1978,6 +2011,59 @@ class TestCases(IntegrationTestCase):
 			)
 		finally:
 			frappe.set_user("Administrator")
+
+	def saved_chart(self, title, chart_type, spec) -> str:
+		"""A Chart of the case's spec, saved as Administrator, deleted after the test."""
+		doc = frappe.get_doc(
+			{"doctype": "Chart", "chart_name": title, "chart_type": chart_type, "spec": json.dumps(spec)}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", doc.name, force=True)
+		return doc.name
+
+	def case_dashboard(self, case_id) -> tuple[str, dict]:
+		"""The case's dashboard with each of its specs as a card, saved as Administrator, and its
+		charts by spec name. Made once per test."""
+		made = getattr(self, "_dashboards", {})
+		self._dashboards = made
+		if case_id not in made:
+			case = self.cases[case_id]
+			charts = {
+				e["name"]: self.saved_chart(
+					f"{case_id} {e['name']}", e["chart_type"], fixture_spec(e["spec"])
+				)
+				for e in case["specs"]
+			}
+			d = case["dashboard"]
+			doc = frappe.get_doc(
+				{
+					"doctype": "Dashboard",
+					"dashboard_name": f"{case_id} {frappe.generate_hash(length=6)}",
+					"time_interval": d.get("time_interval"),
+					"filters_json": json.dumps(fixture_filters(d.get("filters_json") or [])),
+					"items": [{"item_type": "Chart", "chart": c} for c in charts.values()],
+				}
+			).insert()
+			self.addCleanup(frappe.delete_doc, "Dashboard", doc.name, force=True)
+			made[case_id] = doc.name, charts
+		return made[case_id]
+
+	def on_dashboard(self, case_id, entry, user):
+		"""A card of the case's dashboard as its reader reads it, with the case's request."""
+		dashboard, charts = self.case_dashboard(case_id)
+		options = entry.get("options") or {}
+		frappe.set_user(USERS[user])
+		try:
+			out = api.get_chart_data(
+				charts[entry["name"]],
+				filters=options.get("filters"),
+				time_range=options.get("time_range"),
+				dashboard=dashboard,
+				interval=options.get("interval"),
+			)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertNotIn("locked", out)
+		return out["result"]
 
 	def entry(self, case_id, name):
 		return next(e for e in self.cases[case_id]["specs"] if e["name"] == name)
@@ -1994,7 +2080,7 @@ class TestCases(IntegrationTestCase):
 	def check_spec(self, case_id, name, user):
 		entry = self.entry(case_id, name)
 		expect = self.expected(case_id, name, user)
-		result = self.query(entry, user)
+		result = self.query(entry, user, case_id)
 		label = f"{case_id} {name} as {user}"
 		dims = sum(1 for c in result["columns"] if c["kind"] != "metric")
 		rows = result["rows"]
@@ -2023,7 +2109,7 @@ class TestCases(IntegrationTestCase):
 		entry = self.entry(case_id, name)
 		if not _future(entry, self.data.today):
 			self.skipTest("the range ends in today's period or before: no period after today to leave out")
-		result = self.query(entry, user)
+		result = self.query(entry, user, case_id)
 		after = [r[0] for r in result["rows"] if r[0] and getdate(r[0]) > self.data.today]
 		self.assertEqual(after, [], f"{case_id} {name}: periods after today")
 
@@ -2483,7 +2569,7 @@ class TestCases(IntegrationTestCase):
 				self.assertIn(want, behind["rows"][0])
 
 	def test_a_period_filter_with_an_empty_end_counts_as_its_date_does(self):
-		rows = fixture_spec(self.cases["RP-B2"]["rows"])
+		rows = self.rows_of_every_date("RP-B2")
 		frappe.set_user(USERS["kaveri"])
 		day = str(self.data.ago(20))
 		for week, date in (
@@ -2533,7 +2619,7 @@ class TestCases(IntegrationTestCase):
 			self.assertTrue(api.get_sources()["fiscal_year"])
 
 	def test_a_period_filter_is_a_range_of_its_date(self):
-		rows = fixture_spec(self.cases["RP-B2"]["rows"])
+		rows = self.rows_of_every_date("RP-B2")
 		week = start_of(self.data.ago(20), "week")
 		frappe.set_user(USERS["kaveri"])
 		base = {**rows, "filters": [["docstatus", "=", 1]]}
@@ -2560,6 +2646,300 @@ class TestCases(IntegrationTestCase):
 		column = next(c for c in later["columns"] if c["name"] == "posting_week")
 		self.assertEqual((column["fieldtype"], column["interval"]), ("Date", "week"))
 
+	# an order of the person's choosing
+
+	def test_an_own_order_comes_before_the_limit_and_in_a_step(self):
+		spec = fixture_spec(self.entry("SQ01", "main")["spec"])
+		given = spec["order_by"][0]["values"]
+		frappe.set_user(USERS["kaveri"])
+		top = api.query({**spec, "limit": 2})
+		self.assertEqual([r[0] for r in top["rows"]], given[:2])
+		# the others after the values given, largest first when the order says so
+		desc = {**spec, "order_by": [{**spec["order_by"][0], "values": given[:1], "order": "desc"}]}
+		rows = api.query(desc)["rows"]
+		self.assertEqual(rows[0][0], given[0])
+		self.assertEqual([r[0] for r in rows[1:]], sorted((r[0] for r in rows[1:]), reverse=True))
+		# a step sorts and cuts its own groups the same way
+		step = {k: v for k, v in spec.items() if k != "version"}
+		stepped = {
+			"version": 1,
+			"metrics": [{"key": "groups", "label": "Groups", "step": "by status", "aggregate": "count"}],
+			"group_by": ["status"],
+			"steps": {"by status": {**step, "limit": 3}},
+		}
+		self.assertEqual(sorted(r[0] for r in api.query(stepped)["rows"]), sorted(given[:3]))
+
+	# a dashboard's interval
+
+	def test_the_dashboards_interval_reaches_only_a_chart_with_one(self):
+		trend = fixture_spec(self.entry("DK18", "main")["spec"])
+		breakdown = {**{k: v for k, v in trend.items() if k != "time"}, "group_by": ["territory"]}
+		frappe.set_user(USERS["kaveri"])
+
+		def query(spec, **options):
+			return api.engine.run(api.parse(spec), api.run_options(**options))
+
+		weekly = query(trend, interval="week")
+		self.assertEqual(weekly["columns"][0]["interval"], "week")
+		self.assertEqual(weekly["skipped_filters"], [])
+		for spec, interval, options, reason in (
+			# a breakdown is not turned into a trend
+			(breakdown, "week", {}, "no_interval"),
+			# a Number card reads its own period
+			(trend, "week", {"compare_to_date": True}, "number"),
+			# an hour is not read from a Date
+			(trend, "hour", {}, "days"),
+		):
+			with self.subTest(reason):
+				result = query(spec, interval=interval, **options)
+				self.assertIn({"interval": interval, "reason": reason}, result["skipped_filters"])
+				self.assertEqual(
+					result["columns"][0].get("interval"), (spec.get("time") or {}).get("interval")
+				)
+		# the rows behind a week are that week's
+		week = next(r for r in weekly["rows"] if r[1])
+		behind = api.get_point_rows(
+			trend, point={"metric": "billed", "time": week[0]}, interval="week", limit=500
+		)
+		lo = getdate(week[0])
+		want = [
+			r
+			for r in self.data.mine(self.data.si, "kaveri")
+			if between(pd(r), lo, lo + datetime.timedelta(days=6))
+			and between(pd(r), *rolling(self.data.today, 1, "year", "month"))
+		]
+		self.assertEqual(behind["total"], len(want))
+		self.assertTrue(want)
+
+	# a list of records as a chart
+
+	def test_a_list_chart_pages_within_its_limit_and_says_1000_plus(self):
+		rows = fixture_spec(self.cases["RV08"]["rows"])
+		want = [r["name"] for r in ORACLES["RV08"](self.data, "kaveri")["rows"].rows.values()]
+		self.assertGreater(len(want), 4)
+		chart = self.saved_chart("RV08 top 4", "List", {**rows, "limit": 4})
+		frappe.set_user(USERS["kaveri"])
+		first = api.get_chart_data(chart, page_length=3)["result"]
+		self.assertEqual((first["total"], first["total_capped"]), (4, False))
+		self.assertEqual(len(first["rows"]), 3)
+		self.assertEqual(len(api.get_chart_data(chart, start=3, page_length=3)["result"]["rows"]), 1)
+		self.assertEqual(api.get_chart_data(chart, start=4, page_length=3)["result"]["rows"], [])
+		# a row opens its document, a column or not
+		no_name = self.saved_chart("RV08 no name", "List", {**rows, "columns": ["customer"]})
+		page = api.get_chart_data(no_name, page_length=500)["result"]
+		self.assertEqual(page["doctype"], PREFIX + "Sales Order")
+		self.assertEqual(sorted(r["name"] for r in page["rows"]), sorted(want))
+		with patch.object(api, "COUNT_UPPER_BOUND", 3):
+			capped = api.get_chart_data(no_name, page_length=2)["result"]
+		self.assertEqual((capped["total"], capped["total_capped"]), (3, True))
+
+	def test_a_list_chart_shows_only_the_rows_its_reader_may_read(self):
+		rows = fixture_spec(self.cases["RV08"]["rows"])
+		chart = self.saved_chart("RV08 as harbor", "List", rows)
+		frappe.set_user(USERS["harbor"])
+		got = api.get_chart_data(chart, page_length=500)["result"]
+		want = [r for r in self.data.mine(self.data.so, "harbor") if r["status"] == "To Deliver and Bill"]
+		self.assertEqual(sorted(r["name"] for r in got["rows"]), sorted(r["name"] for r in want))
+		self.assertTrue(want)
+		frappe.set_user("Administrator")
+		# a reader who may not read the source gets the lock, not the rows
+		email = "cs-no-orders@example.com"
+		self.addCleanup(frappe.delete_doc, "User", email, force=True, ignore_missing=True)
+		user = frappe.get_doc(
+			{"doctype": "User", "email": email, "first_name": "CS none", "send_welcome_email": 0}
+		).insert(ignore_permissions=True)
+		user.add_roles("Desk User")
+		frappe.set_user(email)
+		out = api.get_chart_data(chart)
+		self.assertIn(PREFIX + "Sales Order", out["locked"])
+		self.assertNotIn("result", out)
+
+	def test_a_list_chart_takes_a_dashboards_filters_period_and_says_what_it_skips(self):
+		rows = fixture_spec(self.cases["RP-B2"]["rows"])
+		chart = self.saved_chart("RP-B2 on a dashboard", "List", rows)
+		undated = self.saved_chart("RP-B2 undated", "List", self.rows_of_every_date("RP-B2"))
+		dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"List {frappe.generate_hash(length=6)}",
+				"items": [{"item_type": "Chart", "chart": c} for c in (chart, undated)],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
+		lo, hi = self.data.ago(40), self.data.today
+		filters = {"customer": JAIPUR, "payment_type": "Receive"}
+		frappe.set_user(USERS["kaveri"])
+		out = api.get_chart_data(
+			chart,
+			filters=filters,
+			time_range={"from": str(lo), "to": str(hi)},
+			dashboard=dashboard.name,
+			interval="week",
+			page_length=500,
+		)["result"]
+		want = ORACLES["RP-B2"](self.data, "kaveri")["rows"].rows
+		names = {n for n, r in want.items() if r["customer"] == JAIPUR and between(pd(r), lo, hi)}
+		self.assertEqual({r["name"] for r in out["rows"]}, names)
+		self.assertEqual(
+			out["skipped_filters"],
+			[{"filter": ["payment_type", "=", "Receive"]}, {"interval": "week", "reason": "list"}],
+		)
+		out = api.get_chart_data(undated, time_range={"last": 1, "unit": "week"}, dashboard=dashboard.name)[
+			"result"
+		]
+		self.assertIn({"filter": ["(date)", "range"]}, out["skipped_filters"])
+
+	# a dashboard filter on a record
+
+	def record_dashboard(self, charts, fields=None):
+		entry = {
+			"label": "Customer",
+			"fieldname": "customer",
+			"fieldtype": "Link",
+			"options": PREFIX + "Customer",
+			"match": "record",
+		}
+		if fields is not None:
+			entry["fields"] = fields
+		doc = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"Record {frappe.generate_hash(length=6)}",
+				"filters_json": json.dumps([entry]),
+				"items": [{"item_type": "Chart", "chart": c} for c in charts],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", doc.name, force=True)
+		return doc
+
+	def test_a_record_filter_is_resolved_when_the_dashboard_is_saved(self):
+		invoices = self.saved_chart(
+			"UR40 invoices", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"])
+		)
+		payments = self.saved_chart(
+			"UR40 payments", "Number", fixture_spec(self.entry("UR40", "payments")["spec"])
+		)
+		orders = self.saved_chart("RV08 list", "List", fixture_spec(self.cases["RV08"]["rows"]))
+		doc = self.record_dashboard([invoices, payments, orders])
+		# one Link each: resolved; a Dynamic Link waits for a person's pick
+		self.assertEqual(
+			json.loads(doc.filters_json)[0]["fields"],
+			{PREFIX + "Sales Invoice": "customer", PREFIX + "Sales Order": "customer"},
+		)
+		frappe.set_user(USERS["kaveri"])
+		out = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
+		self.assertEqual(
+			out["skipped_filters"],
+			[
+				{
+					"metric": "received",
+					"filter": ["customer", "=", JAIPUR],
+					"doctype": PREFIX + "Payment Entry",
+					"reason": "record",
+				}
+			],
+		)
+		listed = api.get_chart_data(orders, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
+		self.assertEqual({r["customer"] for r in listed["rows"]}, {JAIPUR})
+		frappe.set_user("Administrator")
+		# a pick is kept; a field that does not link the record is refused
+		dynamic = {"field": "party", "type_field": "party_type"}
+		doc = self.record_dashboard([payments], {PREFIX + "Payment Entry": dynamic})
+		self.assertEqual(json.loads(doc.filters_json)[0]["fields"], {PREFIX + "Payment Entry": dynamic})
+		# the rows behind the card's number are the record's too
+		frappe.set_user(USERS["kaveri"])
+		card = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
+		self.assertEqual(card["run"]["record_filters"], [["customer", "=", JAIPUR]])
+		behind = api.get_point_rows(
+			card["chart"]["spec"],
+			point={"metric": "received"},
+			filters=card["run"]["filters"],
+			dashboard=doc.name,
+			chart=payments,
+			record_filters=card["run"]["record_filters"],
+			limit=500,
+		)
+		mine = frappe.get_list(
+			PREFIX + "Payment Entry",
+			filters={
+				"docstatus": 1,
+				"payment_type": "Receive",
+				"party": JAIPUR,
+				"party_type": PREFIX + "Customer",
+			},
+			pluck="name",
+		)
+		self.assertTrue(mine)
+		self.assertEqual(behind["total"], len(mine))
+		frappe.set_user("Administrator")
+		# a chart on a DocType deleted since, or a map imported unchecked, skips the filter
+		gone = self.saved_chart("UR40 gone", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"]))
+		spec = json.loads(frappe.db.get_value("Chart", gone, "spec"))
+		spec["metrics"][0]["doctype"] = PREFIX + "Gone"
+		frappe.db.set_value("Chart", gone, "spec", json.dumps(spec))
+		doc = self.record_dashboard([payments, gone], {PREFIX + "Payment Entry": dynamic})
+		self.assertEqual(json.loads(doc.filters_json)[0]["fields"], {PREFIX + "Payment Entry": dynamic})
+		broken = [
+			{
+				"label": "Customer",
+				"fieldname": "customer",
+				"fieldtype": "Link",
+				"match": "record",
+				"fields": {PREFIX + "Payment Entry": {"field": "party"}},
+			}
+		]
+		frappe.db.set_value("Dashboard", doc.name, "filters_json", json.dumps(broken))
+		out = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
+		self.assertEqual([e.get("reason") for e in out["skipped_filters"]], ["record"])
+		for wrong, words in (
+			({PREFIX + "Payment Entry": "company"}, "is not a Link to"),
+			(
+				{PREFIX + "Payment Entry": {"field": "party", "type_field": "company"}},
+				"is not a Dynamic Link",
+			),
+			({PREFIX + "Payment Entry": ["party"]}, "is a fieldname or"),
+		):
+			with self.subTest(wrong), self.assertRaises(frappe.ValidationError) as caught:
+				self.record_dashboard([payments], wrong)
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
+		# two Links to one DocType are a person's pick too
+		self.assertIsNone(api._linking_field("ToDo", "User"))
+
+	def test_a_record_filter_on_a_record_the_reader_may_not_see_is_said(self):
+		invoices = self.saved_chart(
+			"UR40 invoices", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"])
+		)
+		orders = self.saved_chart("RV08 list", "List", fixture_spec(self.cases["RV08"]["rows"]))
+		entry = {
+			"label": "Company",
+			"fieldname": "company",
+			"fieldtype": "Link",
+			"options": PREFIX + "Company",
+			"match": "record",
+		}
+		doc = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"Company {frappe.generate_hash(length=6)}",
+				"filters_json": json.dumps([entry]),
+				"items": [{"item_type": "Chart", "chart": c} for c in (invoices, orders)],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", doc.name, force=True)
+		frappe.set_user(USERS["kaveri"])
+		for chart in (invoices, orders):
+			out = api.get_chart_data(chart, filters={"company": HARBOR}, dashboard=doc.name)["result"]
+			self.assertEqual(out["rows"], [])
+			if chart == orders:
+				self.assertEqual(out["total"], 0)
+			self.assertEqual([(e["field"], e["value"]) for e in out["not_permitted"]], [("company", HARBOR)])
+
+	def rows_of_every_date(self, case_id) -> dict:
+		"""A case's rows query without its own period."""
+		rows = fixture_spec(self.cases[case_id]["rows"])
+		return {k: v for k, v in rows.items() if k not in ("date_field", "time")}
+
 	def check_rows(self, case_id, user):
 		expect = self.expected(case_id, "rows", user)
 		options = self.cases[case_id].get("rows_options") or {}
@@ -2581,6 +2961,25 @@ class TestCases(IntegrationTestCase):
 			)
 		if expect.order is not None:
 			self.assertEqual([r["name"] for r in result["rows"]], expect.order, f"{case_id}: order")
+		if self.cases[case_id].get("chart_type") == "List":
+			self.check_list_chart(case_id, user, result)
+
+	def check_list_chart(self, case_id, user, rows_result):
+		"""The case's rows saved as a List chart answer the same rows through `get_chart_data`, a page
+		at a time."""
+		rows = fixture_spec(self.cases[case_id]["rows"])
+		chart = self.saved_chart(case_id, "List", rows)
+		frappe.set_user(USERS[user])
+		try:
+			first = api.get_chart_data(chart, page_length=500)
+			second = api.get_chart_data(chart, start=2, page_length=3)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertNotIn("locked", first)
+		names = [r["name"] for r in rows_result["rows"]]
+		self.assertEqual([r["name"] for r in first["result"]["rows"]], names)
+		self.assertEqual(first["result"]["total"], rows_result["total"])
+		self.assertEqual([r["name"] for r in second["result"]["rows"]], names[2:5])
 
 	def test_every_case_is_here(self):
 		cases = list(self.cases.values())

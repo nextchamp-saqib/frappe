@@ -74,6 +74,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("related.aggregate=count", "related.aggregate=count_distinct", "related.aggregate=sum"),
 		*("related.aggregate=avg", "related.aggregate=min", "related.aggregate=max"),
 		*("order.by", "order.order", "order.order=asc", "order.order=desc"),
+		# a group's values in the order a person gave
+		"order.values",
 		# the operators `frappe.database.operator_map` builds a filter with
 		*("filter.operator==", "filter.operator=!=", "filter.operator=<", "filter.operator=>"),
 		*("filter.operator=<=", "filter.operator=>=", "filter.operator=in", "filter.operator=not in"),
@@ -91,6 +93,12 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("filter.timespan=next 7 days", "filter.timespan=next 14 days", "filter.timespan=next 30 days"),
 		*("rows.version", "rows.source", "rows.columns", "rows.filters", "rows.related"),
 		*("rows.order_by", "rows.steps"),
+		# a list of records saved as a chart: its period and how many rows it shows
+		*("rows.date_field", "rows.time", "rows.limit"),
+		# what a Chart draws: a List holds a rows query, every other type a query
+		*("chart.chart_type=Number", "chart.chart_type=Line", "chart.chart_type=Bar"),
+		*("chart.chart_type=Row", "chart.chart_type=Donut", "chart.chart_type=Table"),
+		"chart.chart_type=List",
 		# conditions of several filters: an any of filters and of alls, an all of filters
 		*("any_filter.any", "all_filter.all"),
 		# new columns, made of each row: one shape for each kind
@@ -126,6 +134,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("options.Line.color", "options.Line.palette", "options.Line.max_series"),
 		*("options.Donut.palette", "options.Donut.max_series"),
 		*("options.Number.color", "options.Number.sparkline"),
+		*("options.List.version", "options.List.explore", "options.List.title"),
+		"options.List.description",
 		*(
 			f"options.{chart_type}.palette={ramp}"
 			for chart_type in ("Line", "Bar", "Row", "Donut")
@@ -213,6 +223,7 @@ MAX_CALCULATED_DEPTH = 3
 MAX_BRANCHES = 20
 MAX_FIRST_SET = 5
 MAX_ANY = 20
+MAX_ORDER_VALUES = 100
 
 
 class SpecError(frappe.ValidationError):
@@ -359,8 +370,12 @@ class Related:
 
 @dataclass(frozen=True, slots=True)
 class Order:
+	"""A sort on a column. With `values`, a group's: those values first, in that order (None is the
+	empty group), the others after them by `order`."""
+
 	by: str
 	order: str = "asc"
+	values: tuple | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -561,7 +576,7 @@ class Source:
 
 @dataclass(frozen=True, slots=True)
 class Rows:
-	"""The rows of a source, as Explore's table reads them."""
+	"""The rows of a source, as Explore's table reads them, and a List chart holds them."""
 
 	source: Source
 	columns: tuple[str, ...] = ()
@@ -570,6 +585,11 @@ class Rows:
 	order_by: tuple[Order, ...] = ()
 	steps: dict[str, Spec] = field(default_factory=dict)
 	calculated: tuple[Calculated, ...] = ()
+	# the date a period is read on: the list's own `range`, or a dashboard's in its place
+	date_field: str | None = None
+	range: TimeRange | None = None
+	# the most rows the list shows
+	limit: int | None = None
 
 	def related_by_key(self) -> dict[str, Related]:
 		return {r.key: r for r in self.related}
@@ -934,6 +954,11 @@ def parse_range(value, where: str = "time.range") -> TimeRange:
 	return DateRange(*ends)
 
 
+def parse_interval(value, where: str = "interval") -> str | None:
+	"""An interval sent on its own, as a dashboard's "Show by" sends it; None for none."""
+	return _choice(value or None, "time.interval", where, required=False)
+
+
 def _time(value, where="time") -> Time:
 	r = _Reader(value, where).object("time", "time")
 	interval = _choice(r.get("interval"), "time.interval", f"{where}.interval", required=False)
@@ -1011,11 +1036,21 @@ def _related(value, where: str) -> Related:
 	)
 
 
-def _order(value, where: str) -> Order:
+def _order(value, where: str, in_rows: bool = False) -> Order:
+	if in_rows and isinstance(value, dict) and "values" in value:
+		refuse(_("{0}: an order of your own is for a group's values: a list sorts by a column").format(where))
 	r = _Reader(value, where).object("order", "an order")
 	if not isinstance(r.get("by"), str) or not r["by"]:
 		refuse(_("{0} must name a column").format(f"{where}.by"))
-	return Order(r["by"], _choice(r.get("order", "asc"), "order.order", f"{where}.order"))
+	values = None
+	if r.get("values") is not None:
+		at = f"{where}.values"
+		values = tuple(
+			_scalar(v, f"{at}[{i}]") for i, v in enumerate(_list(r["values"], at, MAX_ORDER_VALUES, least=1))
+		)
+		if len({frappe.as_json(v) for v in values}) != len(values):
+			refuse(_("{0} names a value twice").format(at))
+	return Order(r["by"], _choice(r.get("order", "asc"), "order.order", f"{where}.order"), values)
 
 
 def _metric(value, where: str, part=False) -> Metric:
@@ -1197,12 +1232,27 @@ def _check_names(spec: Spec, where: str):
 			refuse(_("{0} compares each period with the one before: give time.interval").format(m.key))
 	_check_formula_cycles(spec)
 	columns = metric_keys | groups | ({PERIOD} if spec.interval else set())
+	labels = {m.key: m.label for m in spec.metrics}
 	for o in spec.order_by:
 		if o.by not in columns:
 			refuse(
 				_(
 					"The sort is on {0}, which is not a column of the result: sort by a value or a group"
 				).format(frappe.bold(o.by))
+			)
+		if o.values is None:
+			continue
+		if o.by in metric_keys:
+			refuse(
+				_("An order of your own is for a group's values: {0} is a number").format(
+					frappe.bold(labels[o.by])
+				)
+			)
+		if o.by not in groups:
+			refuse(_("An order of your own is for a group's values: the time axis runs in its order"))
+		if o.by in spec.range_groups():
+			refuse(
+				_("{0} keeps the order of its ranges: arrange the ranges instead").format(frappe.bold(o.by))
 			)
 
 
@@ -1408,21 +1458,69 @@ def _rows(value: dict) -> Rows:
 	if len(set(keys)) != len(keys):
 		refuse(_("related and calculated: a key is used twice"))
 	steps = _steps(r.get("steps"))
+	time_range = None
+	if r.get("time") is not None:
+		t = r["time"]
+		if isinstance(t, dict) and "interval" in t:
+			refuse(_("time.interval: a list has no time axis: show a date by its period as a new column"))
+		time_range = _time(t).range
+	date_field = _path(r.get("date_field"), "date_field", required=False)
+	if time_range and not date_field:
+		refuse(_("time.range needs date_field: the date the list's period is read on"))
 	rows = Rows(
 		source=source,
 		columns=columns,
 		filters=parse_filters(r.get("filters"), any_of=True),
 		related=related,
 		order_by=tuple(
-			_order(o, f"order_by[{i}]")
+			_order(o, f"order_by[{i}]", in_rows=True)
 			for i, o in enumerate(_list(r.get("order_by"), "order_by", MAX_ORDERS))
 		),
 		steps=steps,
 		calculated=calculated,
+		date_field=date_field,
+		range=time_range,
+		limit=_int(r.get("limit"), "limit", 1, MAX_LIMIT, required=False),
 	)
 	if source.step:
 		_check_steps(Spec(metrics=(AggregateMetric("x", "x", "count", step=source.step),)), steps)
 	return rows
+
+
+def parse_chart_type(value) -> str:
+	"""A Chart's type, as this version draws it."""
+	return _choice(value, "chart.chart_type", "chart_type")
+
+
+def parse_stored(value, chart_type: str) -> Spec | Rows:
+	"""What a Chart of `chart_type` holds: a rows query for a List, a query for any other type. Its
+	type is read as a value of the stored spec, so a type a newer version adds is refused as one."""
+
+	def read(v):
+		if parse_chart_type(chart_type) == "List":
+			return _rows(v)
+		return _query(v)
+
+	value = loads(value)
+	kind = "rows" if chart_type == "List" else "query"
+	if chart_type in values_at("chart.chart_type") and isinstance(value, dict):
+		if chart_type == "List" and "metrics" in value:
+			refuse(_("A List chart holds a list of rows, not numbers: use another chart type for them"))
+		if chart_type != "List" and "source" in value:
+			refuse(_("A list of rows is a List chart: {0} draws numbers").format(_(chart_type)))
+	return _read(value, kind, read)
+
+
+def dump_stored(stored: Spec | Rows, chart_type: str) -> dict:
+	"""What a Chart of `chart_type` stores, with the lowest version that reads it as one."""
+	out = dump_rows(stored) if isinstance(stored, Rows) else dump(stored)
+	body = {k: v for k, v in out.items() if k != "version"}
+
+	def read(v):
+		parse_chart_type(chart_type)
+		return _rows(v) if isinstance(stored, Rows) else _query(v)
+
+	return {"version": _lowest_version(read, body), **body}
 
 
 def parse_steps(value) -> dict[str, Spec]:
@@ -1538,7 +1636,10 @@ def dump_rows(rows: Rows) -> dict:
 				"calculated": [dump_column(c) for c in rows.calculated],
 				"filters": [dump_filter(f) for f in rows.filters],
 				"related": [_dump_related(r) for r in rows.related],
-				"order_by": [{"by": o.by, "order": o.order} for o in rows.order_by],
+				"order_by": [dump_order(o) for o in rows.order_by],
+				"date_field": rows.date_field,
+				"time": {"range": dump_range(rows.range)} if rows.range else None,
+				"limit": rows.limit,
 			}
 		),
 	}
@@ -1570,9 +1671,16 @@ def _dump_spec(spec: Spec) -> dict:
 	if spec.related:
 		out["related"] = [_dump_related(r) for r in spec.related]
 	if spec.order_by:
-		out["order_by"] = [{"by": o.by, "order": o.order} for o in spec.order_by]
+		out["order_by"] = [dump_order(o) for o in spec.order_by]
 	if spec.limit:
 		out["limit"] = spec.limit
+	return out
+
+
+def dump_order(o: Order) -> dict:
+	out = {"by": o.by, "order": o.order}
+	if o.values is not None:
+		out["values"] = list(o.values)
 	return out
 
 
@@ -1706,15 +1814,15 @@ def all_metrics(spec: Spec) -> Iterator[Metric]:
 		yield from getattr(m, "parts", ())
 
 
-def saved_metrics(spec: Spec) -> set[str]:
-	"""The names of the Metric documents a spec reads, its steps included."""
+def saved_metrics(spec: Spec | Rows) -> set[str]:
+	"""The names of the Metric documents a spec reads, its steps included: a list's, in its steps."""
 	names = set()
-	for s in (spec, *spec.steps.values()):
+	for s in (*((spec,) if isinstance(spec, Spec) else ()), *spec.steps.values()):
 		names |= {m.metric for m in all_metrics(s) if isinstance(m, SavedMetric)}
 	return names
 
 
-def rename_metric(spec: Spec, old: str, new: str) -> Spec:
+def rename_metric(spec: Spec | Rows, old: str, new: str) -> Spec | Rows:
 	"""The spec with every saved metric named `old` named `new`. Its key stays (`dump` writes it), so
 	the formulas, sorts and result columns that name it stay as they were."""
 
@@ -1728,7 +1836,8 @@ def rename_metric(spec: Spec, old: str, new: str) -> Spec:
 	def in_spec(s: Spec) -> Spec:
 		return replace(s, metrics=tuple(renamed(m) for m in s.metrics))
 
-	return replace(in_spec(spec), steps={name: in_spec(s) for name, s in spec.steps.items()})
+	steps = {name: in_spec(s) for name, s in spec.steps.items()}
+	return replace(in_spec(spec) if isinstance(spec, Spec) else spec, steps=steps)
 
 
 # a Metric document as a metric of the spec

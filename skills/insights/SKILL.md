@@ -69,12 +69,15 @@ An `hour` interval, or `{"last": 24, "unit": "hour"}`, needs a Datetime `date_fi
 
 There is no `timespan` key: a period is always `time.range`.
 
-**order_by** names a metric's key, a group's field or `period`. **limit** with order_by gives a top N.
+**order_by** names a metric's key, a group's field or `period`. **limit** with order_by gives a top N. A group's values in an order the user gives (a process's steps, not A to Z): `{"by": "status", "values": ["To Deliver and Bill", "To Bill", "Completed"]}`. Those come first, in that order, the others after them; `null` is the Not set group. Only a group takes `values`, never a number, `period` or a group in ranges.
+
+**A list of records** (chart type `List`): not a spec but a rows query: `{"version": 1, "source": {"doctype": "Sales Order"}, "columns": ["name", "customer", "delivery_date"], "filters": [...], "order_by": [{"by": "delivery_date", "order": "asc"}]}`. It takes `calculated` too: a date by its period is `{"key": "order_month", "label": "Month", "period": "transaction_date", "interval": "month"}`, only in a list. `date_field` with `"time": {"range": ...}` gives its period, and `limit` the most rows it shows. A list has no `time.interval`. Run it with `insights_query` and `chart_type` `List`; save it with `insights_save_chart` and `chart_type` `List`.
 
 ## How to say common questions
 
 - "How much this year": a metric and `time.range` `{"calendar": "current", "unit": "year"}`, chart type Number.
 - "Trend by month": `time.interval` `month` with a range, chart type Line.
+- "The orders to deliver", "list the invoices that ...": a list of records, chart type List.
 - "By customer group", "top 10 customers": `group_by`, `order_by` desc, `limit`, chart type Bar (Row for long names, Donut for a few shares). Over one period, give `time.range` only: an `interval` adds a period column, splitting each group.
 - "Compared with last year": a Number (no `show_as`) with `time.interval` `year` and `compare_to_date` true on `insights_query` gives this year to today against last year to the same day (in `partial.last.previous`). Per period: `show_as` `percent_change` with `time.interval` `year` and `{"last": 2, "unit": "year"}`. Say which you used.
 - Amounts in different currencies never add up. A sum over rows in more than one currency comes back as one row per currency: the column with `currency_group` holds each row's currency, and the amount's column names it as `currency_field`.

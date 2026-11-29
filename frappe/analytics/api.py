@@ -30,15 +30,19 @@ from frappe.analytics.spec import (
 	Spec,
 	SpecError,
 	dump,
+	dump_rows,
 	key_of,
+	leaves,
 	loads,
 	parse,
 	parse_filters,
+	parse_interval,
 	parse_options,
 	parse_range,
 	parse_rows,
 	parse_source,
 	parse_steps,
+	parse_stored,
 	refuse,
 	steps_read,
 )
@@ -84,10 +88,12 @@ MAX_PAGE = 500
 SEARCH_LIMIT = 100
 
 
-def run_options(filters=None, time_range=None, compare_to_date=False) -> RunOptions:
+def run_options(
+	filters=None, time_range=None, compare_to_date=False, interval=None, record_filters=()
+) -> RunOptions:
 	"""What a request adds to a spec: a dashboard's filter values (`{fieldname: value}` or a list
-	of `[field, operator, value]`), its time range (a range of the spec, or `"any"`), and the
-	Number card's comparison."""
+	of `[field, operator, value]`), its time range (a range of the spec, or `"any"`), the Number
+	card's comparison, and the dashboard's interval."""
 	filters = loads(filters)
 	if isinstance(filters, dict):
 		filters = [[k, "=", v] for k, v in filters.items() if v not in (None, "")]
@@ -97,6 +103,8 @@ def run_options(filters=None, time_range=None, compare_to_date=False) -> RunOpti
 		time_range=parse_range(time_range, "time_range") if isinstance(time_range, dict) else None,
 		any_time=time_range == ANY_TIME,
 		compare_to_date=bool(frappe.utils.cint(compare_to_date)),
+		interval=parse_interval(interval),
+		record_filters=tuple(record_filters),
 	)
 
 
@@ -126,16 +134,24 @@ def get_point_rows(
 	limit: int = 50,
 	filters: str | dict | list | None = None,
 	time_range: str | dict | None = None,
+	interval: str | None = None,
+	dashboard: str | None = None,
+	chart: str | None = None,
+	record_filters: str | list | None = None,
 ) -> dict:
-	"""The rows behind a point of a chart (see `frappe.analytics.rows`). `metric` is a key."""
+	"""The rows behind a point of a chart (see `frappe.analytics.rows`). `metric` is a key. A card's
+	`record_filters` (its `run`'s) reach each source as on the card, by the map of `dashboard`."""
 	check_enabled()
+	records = ()
+	if dashboard and chart and record_filters:
+		_plain, records = filters_for_chart(dashboard, chart, loads(record_filters))
 	return point_rows.rows(
 		parse(spec),
 		loads(point),
 		metric,
 		start=start,
 		limit=limit,
-		options=run_options(filters, time_range),
+		options=run_options(filters, time_range, interval=interval, record_filters=records),
 	)
 
 
@@ -154,6 +170,9 @@ def get_chart(name: str) -> dict:
 		out["locked"] = refused
 	elif denied := chart_access(spec):
 		out["locked"] = _locked_message(denied)
+	elif isinstance(spec, Rows):
+		# its screen comes with Save as list (spec-next row 9)
+		out["locked"] = _("Explore cannot open a list of records yet. It shows on its dashboard.")
 	return out
 
 
@@ -168,12 +187,13 @@ def chart_of(doc) -> dict:
 	}
 
 
-def read_chart(doc) -> tuple[Spec | None, str | None]:
-	"""A stored Chart's spec, or why this version cannot show it: its spec or its options are not
-	ones it reads, such as a chart made by a newer version of Frappe or a standard chart an app
-	update imported as it is. Read on every read, so it opens once the site reads it."""
+def read_chart(doc) -> tuple[Spec | Rows | None, str | None]:
+	"""A stored Chart's spec (a rows query for a List), or why this version cannot show it: its type,
+	its spec or its options are not ones it reads, such as a chart made by a newer version of Frappe
+	or a standard chart an app update imported as it is. Read on every read, so it opens once the
+	site reads it."""
 	try:
-		spec = parse(doc.spec)
+		spec = parse_stored(doc.spec, doc.chart_type)
 		parse_options(doc.options, doc.chart_type)
 	except SpecError as e:
 		frappe.clear_last_message()
@@ -188,21 +208,40 @@ def get_chart_data(
 	filters: str | dict | list | None = None,
 	time_range: str | dict | None = None,
 	dashboard: str | None = None,
+	interval: str | None = None,
+	start: int = 0,
+	page_length: int = 20,
 ) -> dict:
 	"""A saved Chart and its result. A dashboard's time range, when it has one, replaces the chart's
-	own, and `any` reads every date. With `dashboard`, a filter that does not apply to this chart is
-	left out. A Number chart compares its last period with the same days of the one before. A
-	user who cannot read a source gets the lock, which the dashboard shows in place of the chart."""
+	own, and `any` reads every date; its `interval` replaces the chart's, where the chart has one.
+	With `dashboard`, a filter that does not apply to this chart is left out, and a filter on a
+	record reaches each source by the field the dashboard names for it. A Number chart compares its
+	last period with the same days of the one before. A List chart answers a page of its rows from
+	`start`. A user who cannot read a source gets the lock, which the dashboard shows in place of
+	the chart."""
 	check_enabled()
 	filters = loads(filters)
+	record_filters = ()
 	if dashboard:
-		filters = filters_for_chart(dashboard, chart, filters)
+		filters, record_filters = filters_for_chart(dashboard, chart, filters)
 	doc = frappe.read_doc("Chart", chart)
-	options = run_options(filters, time_range, compare_to_date=doc.chart_type == "Number")
+	options = run_options(
+		filters,
+		time_range,
+		compare_to_date=doc.chart_type == "Number",
+		interval=interval,
+		record_filters=record_filters,
+	)
 	out = {
 		"chart": chart_of(doc),
-		# what the rows behind a point are asked with
-		"run": {"filters": [list(f) for f in options.filters], "time_range": time_range or None},
+		# what the rows behind a point are asked with (`get_point_rows` takes the same keys)
+		"run": {
+			"filters": [list(f) for f in options.filters],
+			"time_range": time_range or None,
+			"interval": options.interval,
+			# for `get_point_rows`, with `dashboard` and `chart`: the spec cannot hold them as filters
+			"record_filters": [r.as_list() for r in record_filters],
+		},
 	}
 	spec, refused = read_chart(doc)
 	# a locked chart is an answer, not a failed request: the card shows the lock and no error
@@ -211,7 +250,10 @@ def get_chart_data(
 	if denied := chart_access(spec):
 		return {**out, "locked": _locked_message(denied)}
 	try:
-		result = engine.run(spec, options)
+		if isinstance(spec, Rows):
+			result = list_rows(spec, options, start, page_length)
+		else:
+			result = engine.run(spec, options)
 	except frappe.PermissionError:
 		denied = _denied_sources(spec)
 		if not denied:
@@ -221,10 +263,90 @@ def get_chart_data(
 	return {**out, "result": result}
 
 
-def chart_access(spec: Spec) -> list[str]:
+def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict:
+	"""A page of a List chart's rows, as `get_rows` reads them, with a dashboard's request on them:
+	its filters where the source has the field, its record filters through the dashboard's map,
+	and its time range on the list's date field in place of the list's own. What does not reach the
+	list is in `skipped_filters`. The list's `limit` caps every page."""
+	start = max(0, int(start or 0))
+	page_length = max(1, min(int(page_length or 20), MAX_PAGE))
+	skipped, not_permitted = [], []
+	source = query.source.doctype
+	if source:
+		links_ = Links(source, query.source.parent_doctype)
+		derived = {**query.related_by_key(), **query.calculated_by_key()}
+
+		def has_field(name):
+			return links_.can_make(name, derived)
+
+		def link_of(name):
+			df = frappe.get_meta(source).get_field(name) if "." not in name else None
+			return df.options if df and df.fieldtype == "Link" else None
+	else:
+		columns = engine.load_step(query.source.step, query.steps).columns
+		related = query.related_by_key()
+
+		def has_field(name):
+			return name in columns or name in related
+
+		def link_of(name):
+			c = columns.get(name)
+			return c.options if c and c.fieldtype == "Link" else None
+
+	filters = list(query.filters)
+	for f in options.filters:
+		if all(has_field(name) for name in engine.filter_fields_of(f)):
+			filters.append(f)
+		else:
+			skipped.append({"filter": list(f)})
+	# inside an `any` too: a filter on a record the user may not see is said, not answered
+	for f in leaves(filters):
+		engine.say_not_permitted(not_permitted, None, f, link_of(f[0]), source)
+	filters += engine.record_filters_for(
+		None, options.record_filters, source, has_field, skipped, not_permitted
+	)
+	time_range = None if options.any_time else options.time_range or query.range
+	if time_range:
+		if query.date_field:
+			bounds = engine.range_bounds(time_range, None, filters)
+			filters += engine.range_filters(query.date_field, *bounds)
+		else:
+			skipped.append({"filter": ["(date)", "range"]})
+	if options.interval:
+		# a list has no time axis to show by
+		skipped.append({"interval": options.interval, "reason": "list"})
+	query = replace(query, filters=tuple(filters))
+	limit = page_length
+	if query.limit:
+		limit = max(0, min(page_length, query.limit - start))
+	if not_permitted or not limit:
+		out = list_page(query, start, 1)
+		out.update(rows=[], limit=page_length)
+		if not_permitted:
+			out["total"] = 0
+	else:
+		out = list_page(query, start, limit)
+		out["limit"] = page_length
+	if query.limit and out["total"] >= query.limit:
+		out.update(total=query.limit, total_capped=False)
+	out["skipped_filters"] = skipped
+	if not_permitted:
+		out["not_permitted"] = not_permitted
+	return out
+
+
+def list_page(query: Rows, start: int, limit: int) -> dict:
+	if query.source.step:
+		return step_rows(query, start, limit)
+	out = doctype_rows(query, start, limit, with_name=True)
+	out["doctype"] = query.source.doctype
+	return out
+
+
+def chart_access(spec: Spec | Rows) -> list[str]:
 	"""What the user lacks to compute a chart's spec: the DocTypes behind its metrics (through
-	formulas and earlier steps) they may not read. Empty when they can compute it. The one rule
-	home's counts, the dashboard page and each chart's data follow."""
+	formulas and earlier steps), or behind a List's rows, they may not read. Empty when they can
+	compute it. The one rule home's counts, the dashboard page and each chart's data follow."""
 	try:
 		return _denied_sources(spec)
 	except (frappe.DoesNotExistError, frappe.ValidationError):
@@ -232,9 +354,16 @@ def chart_access(spec: Spec) -> list[str]:
 		return []
 
 
-def _denied_sources(spec: Spec, within: tuple = ()) -> list[str]:
-	"""The DocTypes behind the spec's metrics, through formulas and earlier steps, that the user
-	cannot read. `within` holds the steps being visited."""
+def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
+	"""The DocTypes behind the spec's metrics, through formulas and earlier steps, or behind a rows
+	query's source, that the user cannot read. `within` holds the steps being visited."""
+	if isinstance(spec, Rows):
+		if spec.source.step:
+			step = AggregateMetric("rows", "rows", "count", step=spec.source.step)
+			return _denied_sources(Spec(metrics=(step,), steps=spec.steps))
+		if engine.can_select(spec.source.doctype, spec.source.parent_doctype):
+			return []
+		return [spec.source.doctype]
 	denied = []
 
 	def visit(m, depth=0):
@@ -313,6 +442,8 @@ def get_dashboard(name: str) -> dict:
 		"name": doc.name,
 		"dashboard_name": doc.dashboard_name,
 		"filters": _filters_for_user(loads(doc.get("filters_json")) or []),
+		# the interval the bar's "Show by" starts on; none shows no "Show by"
+		"time_interval": (doc.get("time_interval") or "").lower() or None,
 		"items": items,
 		"can_write": frappe.has_permission("Dashboard", "write", doc),
 		"can_delete": frappe.has_permission("Dashboard", "delete", doc),
@@ -340,7 +471,12 @@ def get_dashboards() -> dict:
 
 # what a dashboard filter keeps; anything else is the editor's own state. `applies_to` names the
 # dashboard's charts the filter reaches; without it, it reaches every chart whose source has the field.
-FILTER_KEYS = ("label", "fieldname", "fieldtype", "options", "default", "note", "applies_to")
+# `match: "record"` filters each chart on the record its rows link to, by the field `fields` names
+# for its DocType (`Dashboard.validate` resolves them); without it, on the field named `fieldname`.
+FILTER_KEYS = (
+	*("label", "fieldname", "fieldtype", "options", "default", "note", "applies_to"),
+	*("match", "fields"),
+)
 
 
 def clean_filters(filters: list) -> list[dict]:
@@ -351,20 +487,159 @@ def clean_filters(filters: list) -> list[dict]:
 	]
 
 
-def filters_for_chart(dashboard: str, chart: str, filters: dict | list | None) -> dict | list | None:
-	"""The dashboard filter values a chart of the dashboard takes: a filter whose `applies_to`
-	does not name the chart is left out. `filters` is `{fieldname: value}` or a filter list."""
+def filters_for_chart(
+	dashboard: str, chart: str, filters: dict | list | None
+) -> tuple[dict | list | None, tuple[engine.RecordFilter, ...]]:
+	"""The dashboard filter values a chart of the dashboard takes, and its filters on a record: a
+	filter whose `applies_to` does not name the chart is left out, and a filter on a record is read
+	with the dashboard's map of the field each DocType links it by. `filters` is
+	`{fieldname: value}` or a filter list."""
 	doc = frappe.read_doc("Dashboard", dashboard)
+	entries = clean_filters(loads(doc.get("filters_json")) or [])
 	left_out = {
 		f["fieldname"]
-		for f in clean_filters(loads(doc.get("filters_json")) or [])
+		for f in entries
 		if isinstance(f.get("applies_to"), list) and chart not in f["applies_to"]
 	}
-	if not left_out or not filters:
-		return filters
+	records = {f["fieldname"]: f for f in entries if f.get("match") == "record"}
+	if not filters:
+		return filters, ()
 	if isinstance(filters, dict):
-		return {k: v for k, v in filters.items() if k not in left_out}
-	return [f for f in filters if isinstance(f, list | tuple) and f and f[0] not in left_out]
+		items = [[k, "=", v] for k, v in filters.items() if v not in (None, "")]
+	else:
+		items = [list(f) for f in filters if isinstance(f, list | tuple) and len(f) == 3]
+	plain, record_filters = [], []
+	for field, op, value in items:
+		if field in left_out:
+			continue
+		if field not in records:
+			plain.append([field, op, value])
+			continue
+		entry = records[field]
+		parse_filters([[field, op, value]], "filters")
+		# a map imported unchecked (a standard dashboard skips validate): what it cannot say, it skips
+		fields = entry.get("fields") if entry.get("options") else None
+		record_filters.append(
+			engine.RecordFilter(
+				field,
+				entry.get("options"),
+				op,
+				value,
+				tuple(
+					(doctype, f, None) if isinstance(f, str) else (doctype, f["field"], f["type_field"])
+					for doctype, f in (fields if isinstance(fields, dict) else {}).items()
+					if isinstance(f, str) or (isinstance(f, dict) and f.get("field") and f.get("type_field"))
+				),
+			)
+		)
+	return plain, tuple(record_filters)
+
+
+def resolve_record_filters(filters: list, charts: list[str]) -> list:
+	"""The dashboard's filters with each filter on a record (`match: "record"`) given its `fields`:
+	for each DocType the charts read, the field that links its rows to the filter's record. A field
+	stored there is kept when it still links them; else the DocType itself is matched by `name`,
+	and one Link field to the record's DocType is taken. Two such fields, or a Dynamic Link, are a
+	person's pick, which the editor stores; until then that DocType has no entry, and its charts
+	skip the filter and say so."""
+	doctypes = set()
+	for name in charts:
+		row = frappe.db.get_value("Chart", name, ["spec", "chart_type"], as_dict=True)
+		if row and (spec := _parsed(row.spec, row.chart_type)):
+			# a chart on a DocType deleted since skips the filter
+			doctypes |= {d for d in record_doctypes(spec) if frappe.db.exists("DocType", d, cache=True)}
+	title = _("Invalid Filter")
+	for f in filters:
+		if not isinstance(f, dict) or f.get("match") in (None, "", "fieldname"):
+			if isinstance(f, dict) and f.get("fields"):
+				frappe.throw(
+					_("The filter {0} names fields only when it is on a record").format(f.get("label")),
+					title=title,
+				)
+			continue
+		label = f.get("label") or f.get("fieldname")
+		if f["match"] != "record":
+			frappe.throw(
+				_("The filter {0} matches by fieldname or record, not {1}").format(label, f["match"]),
+				title=title,
+			)
+		target = f.get("options")
+		if f.get("fieldtype") != "Link" or not target or not frappe.db.exists("DocType", target):
+			frappe.throw(
+				_("The filter {0} is on a record: it needs a Link to a DocType").format(label), title=title
+			)
+		stored = f.get("fields") or {}
+		if not isinstance(stored, dict):
+			frappe.throw(
+				_("The filter {0}: fields must map a DocType to its field").format(label), title=title
+			)
+		fields = {}
+		for doctype in sorted(doctypes):
+			if doctype in stored:
+				fields[doctype] = _record_field(doctype, target, stored[doctype], label)
+			elif (found := _linking_field(doctype, target)) is not None:
+				fields[doctype] = found
+		f["fields"] = fields
+	return filters
+
+
+def record_doctypes(spec: Spec | Rows) -> set[str]:
+	"""The DocTypes a filter on a record reaches in a chart: those its metrics read, through saved
+	metrics and formulas, or a list's own. A metric on a step reads the step's rows, which it skips."""
+	if isinstance(spec, Rows):
+		return {spec.source.doctype} - {None}
+	out = set()
+	for m in spec.metrics:
+		for part in (m, *getattr(m, "parts", ())):
+			if isinstance(part, SavedMetric):
+				out |= engine.metric_doctypes(part.metric)
+			elif isinstance(part, AggregateMetric) and part.doctype:
+				out.add(part.doctype)
+	return out
+
+
+def _linking_field(doctype: str, target: str) -> str | None:
+	"""The one field of `doctype` that holds a record of `target`, or None when it has none or two."""
+	if doctype == target:
+		return "name"
+	found = [df.fieldname for df in frappe.get_meta(doctype).get_link_fields() if df.options == target]
+	return found[0] if len(found) == 1 else None
+
+
+def _record_field(doctype: str, target: str, value, label: str):
+	"""A stored field of the map, checked: `name` of the DocType itself, a Link to `target`, or a
+	Dynamic Link with its type field."""
+	title = _("Invalid Filter")
+	meta = frappe.get_meta(doctype)
+	if isinstance(value, str):
+		df = meta.get_field(value)
+		if (value == "name" and doctype == target) or (
+			df and df.fieldtype == "Link" and df.options == target
+		):
+			return value
+		frappe.throw(
+			_("The filter {0}: {1} of {2} is not a Link to {3}").format(
+				label, frappe.bold(value), _(doctype), _(target)
+			),
+			title=title,
+		)
+	if isinstance(value, dict) and set(value) == {"field", "type_field"}:
+		df = meta.get_field(value["field"]) if isinstance(value["field"], str) else None
+		type_df = meta.get_field(value["type_field"]) if isinstance(value["type_field"], str) else None
+		if df and type_df and df.fieldtype == "Dynamic Link" and df.options == value["type_field"]:
+			return {"field": value["field"], "type_field": value["type_field"]}
+		frappe.throw(
+			_("The filter {0}: {1} of {2} is not a Dynamic Link whose type is {3}").format(
+				label, frappe.bold(value.get("field")), _(doctype), frappe.bold(value.get("type_field"))
+			),
+			title=title,
+		)
+	frappe.throw(
+		_('The filter {0}: the field of {1} is a fieldname or {{"field", "type_field"}}').format(
+			label, _(doctype)
+		),
+		title=title,
+	)
 
 
 def _filters_for_user(filters: list) -> list[dict]:
@@ -413,7 +688,7 @@ def get_dashboard_filter_fields(charts: str | list) -> list[dict]:
 	for chart in loads(charts) or []:
 		if not frappe.has_permission("Chart", "read", chart):
 			continue
-		spec = _parsed(frappe.db.get_value("Chart", chart, "spec"))
+		spec = _parsed(*frappe.db.get_value("Chart", chart, ["spec", "chart_type"]))
 		if not spec:
 			continue
 		seen = set()
@@ -446,10 +721,11 @@ def get_dashboard_filter_fields(charts: str | list) -> list[dict]:
 	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
 
 
-def spec_doctypes(spec: Spec) -> set[str]:
-	"""The DocTypes a spec's metrics read, through saved metrics, formulas and steps."""
-	out = set()
-	for s in (spec, *spec.steps.values()):
+def spec_doctypes(spec: Spec | Rows) -> set[str]:
+	"""The DocTypes a spec's metrics, or a rows query, read, through saved metrics, formulas and
+	steps."""
+	out = {spec.source.doctype} - {None} if isinstance(spec, Rows) else set()
+	for s in (*(() if isinstance(spec, Rows) else (spec,)), *spec.steps.values()):
 		for m in s.metrics:
 			for part in (m, *getattr(m, "parts", ())):
 				if isinstance(part, SavedMetric):
@@ -658,8 +934,10 @@ def get_rows(
 	the server can bound (a fiscal year, the last hours), as a request adds it to a query."""
 	check_enabled()
 	query = parse_rows(rows)
+	time_range = parse_range(loads(time_range), "time_range") if time_range else query.range
+	date_field = date_field or query.date_field
 	if time_range and date_field:
-		bounds = engine.range_bounds(parse_range(loads(time_range), "time_range"), None, query.filters)
+		bounds = engine.range_bounds(time_range, None, query.filters)
 		# the period is a filter of the rows' own, checked as each of them is
 		period = engine.range_filters(date_field, *bounds)
 		query = replace(query, filters=(*query.filters, *period))
@@ -703,7 +981,9 @@ def preview_column(
 		return {"reason": strip_html(str(e))}
 
 
-def doctype_rows(query: Rows, start: int, limit: int) -> dict:
+def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -> dict:
+	"""A page of a DocType's rows. `with_name`: each row holds its document's name, a column or not,
+	so it can open it."""
 	from pypika import Order
 
 	doctype = query.source.doctype
@@ -757,6 +1037,9 @@ def doctype_rows(query: Rows, start: int, limit: int) -> dict:
 
 	currencies = engine.currency_columns(meta, links_, out_columns, columns, derived)
 	fields += [links_.field_term(path, {}).as_(f"_x{j}") for j, path in enumerate(currencies)]
+	with_name = with_name and "name" not in columns
+	if with_name:
+		fields.append(frappe.qb.DocType(doctype).name.as_("_name"))
 
 	for name in engine.filter_fields_of(*query.filters):
 		if not links_.can_make(name, derived):
@@ -809,6 +1092,7 @@ def doctype_rows(query: Rows, start: int, limit: int) -> dict:
 			{
 				**{c: as_json_value(r.get(f"_c{i}")) for i, c in enumerate(columns)},
 				**{path: r.get(f"_x{j}") for j, path in enumerate(currencies)},
+				**({"name": r.get("_name")} if with_name else {}),
 			}
 			for r in data
 		],
@@ -1069,7 +1353,8 @@ def get_home(text: str | None = None) -> dict:
 		limit=200,
 	):
 		spec = read_chart(chart)[0]
-		for name in {m.metric for m in spec.metrics if isinstance(m, SavedMetric)} if spec else ():
+		metrics = spec.metrics if isinstance(spec, Spec) else ()
+		for name in {m.metric for m in metrics if isinstance(m, SavedMetric)}:
 			uses[name] = uses.get(name, 0) + 1
 		if len(charts) < 8 and can_use_spec(spec):
 			charts.append(
@@ -1116,11 +1401,11 @@ def get_home(text: str | None = None) -> dict:
 	return home
 
 
-def _parsed(text) -> Spec | None:
-	"""A stored spec, or None when it is not one this version reads (shown as nothing, not an
-	error, on pages that list many)."""
+def _parsed(text, chart_type: str) -> Spec | Rows | None:
+	"""A stored Chart's spec, or None when it is not one this version reads (shown as nothing, not
+	an error, on pages that list many)."""
 	try:
-		return parse(text)
+		return parse_stored(text, chart_type)
 	except frappe.ValidationError:
 		frappe.clear_last_message()
 		return None
@@ -1131,10 +1416,10 @@ def _spec_checker():
 	dashboard page follows (`chart_access`), with each answer kept for the request."""
 	usable = {}
 
-	def can_use_spec(spec: Spec | None):
+	def can_use_spec(spec: Spec | Rows | None):
 		if not spec:
 			return False
-		key = frappe.as_json(dump(spec))
+		key = frappe.as_json(dump_rows(spec) if isinstance(spec, Rows) else dump(spec))
 		if key not in usable:
 			usable[key] = not chart_access(spec)
 		return usable[key]
@@ -1219,8 +1504,8 @@ def _dashboard_doctypes(dashboard: str) -> set[str]:
 		pluck="chart",
 	)
 	doctypes = set()
-	for text in frappe.get_all("Chart", filters={"name": ["in", charts or [""]]}, pluck="spec"):
-		if spec := _parsed(text):
+	for c in frappe.get_all("Chart", filters={"name": ["in", charts or [""]]}, fields=["spec", "chart_type"]):
+		if spec := _parsed(c.spec, c.chart_type):
 			doctypes |= spec_doctypes(spec)
 	return doctypes
 

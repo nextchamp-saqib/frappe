@@ -2,7 +2,7 @@
  "id": "DK18",
  "title": "The reader changes period, interval and a filter",
  "user": "kaveri",
- "says": "the period and a filter, yes (request options); the interval, no: a request cannot change `time.interval`",
+ "says": "yes: the dashboard's interval (`time_interval`, sent as `interval`) shows the chart by week, with its period and a filter",
  "specs": [
   {
    "name": "main",
@@ -46,8 +46,20 @@
       "=",
       "North India"
      ]
-    ]
+    ],
+    "interval": "week"
    }
   }
- ]
+ ],
+ "dashboard": {
+  "time_interval": "Month",
+  "filters_json": [
+   {
+    "label": "Territory",
+    "fieldname": "territory",
+    "fieldtype": "Link",
+    "options": "Territory"
+   }
+  ]
+ }
 }
