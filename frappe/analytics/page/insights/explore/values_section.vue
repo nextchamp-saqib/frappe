@@ -4,12 +4,14 @@
 // go on to their field, a saved metric, a formula over the other values (an editor step, choice
 // 13). A click on a value
 // opens it on its choice now, with what can be done to it: Save as Metric, Duplicate, and the
-// columns that go beside it (% of total, % change, running total).
+// columns that go beside it (% of total, % change, running total), and Rename: a name of the
+// person's, or the product's when left empty.
 import { computed, inject, ref, watch } from "vue";
-import { Button, call, Dialog } from "frappe-ui";
+import { Button, call, Dialog, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
+import EditorStep from "../builder_shell/editor_step.vue";
 import FormulaEditor from "../builder_shell/formula_editor.vue";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
@@ -18,7 +20,15 @@ import { values_level } from "../builder_shell/levels.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
 import { list_rows } from "./result_columns.js";
-import { number_keys, numbers_of, show_as_short, value_label, with_id } from "./state.js";
+import {
+	number_keys,
+	numbers_of,
+	own_value_name,
+	renamed,
+	show_as_short,
+	value_label,
+	with_id,
+} from "./state.js";
 
 const ex = inject("explore");
 const host = useHost();
@@ -102,7 +112,6 @@ function blocked(n) {
 	if (!n) return "";
 	if (can_save_metric.value === false) return __("No permission");
 	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
-	if (n.kind === "saved") return __("This is a Metric already");
 	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
 	if (n.doctype) return "";
@@ -120,21 +129,30 @@ function blocked(n) {
 function actions(n) {
 	const own = [
 		{
-			key: "act:save_metric",
-			label: __("Save as Metric"),
-			icon: "lucide-circle-check",
-			disabled: Boolean(blocked(n)),
-			title: blocked(n),
-			action: "save_metric",
+			key: "act:name",
+			label: __("Rename…"),
+			icon: "lucide-pencil",
+			next: () => ({ kind: "editor", editor: "name", title: __("Rename") }),
 		},
 	];
+	// a saved metric is one already
 	if (n.kind !== "saved")
-		own.push({
-			key: "act:duplicate",
-			label: __("Duplicate"),
-			icon: "lucide-copy",
-			action: "duplicate",
-		});
+		own.push(
+			{
+				key: "act:save_metric",
+				label: __("Save as Metric"),
+				icon: "lucide-circle-check",
+				disabled: Boolean(blocked(n)),
+				title: blocked(n),
+				action: "save_metric",
+			},
+			{
+				key: "act:duplicate",
+				label: __("Duplicate"),
+				icon: "lucide-copy",
+				action: "duplicate",
+			}
+		);
 	const groups = [{ label: __("This value"), items: own }];
 	if (!n.show_as)
 		groups.push({
@@ -176,7 +194,7 @@ const root = computed(() => {
 });
 function current_of(n) {
 	if (n.kind === "formula") return { current: ["formula"], depth: 1 };
-	if (n.kind === "saved") return { current: ["saved", `saved:${n.name}`], depth: 0 };
+	if (n.kind === "saved") return { current: ["saved", `saved:${n.name}`], depth: 1 };
 	// a value of another DocType is none of this source's
 	if (n.doctype) return { current: [], depth: 0 };
 	const agg = n.aggregate || "Count";
@@ -191,6 +209,9 @@ function edit(el, k) {
 	open.value = { anchor: el, opener: el, index: k, ...current_of(shown.value[k]) };
 }
 const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));
+// the name being written in the value's Name step: its own, or empty for the product's
+const naming = ref("");
+watch(editing, (n) => (naming.value = own_name(n)), { immediate: true });
 
 // each value has an id, so a formula names it by that and a rename follows
 function set_numbers(numbers) {
@@ -201,20 +222,37 @@ function picked({ item, value, path }) {
 	const numbers = [...shown.value];
 	const last = path[path.length - 1] || item;
 	if (last?.action) return act(last.action, k);
+	if (value && "rename" in value) return rename(k, value.rename);
 	let n = value && typeof value === "object" && value.kind ? value : last?.number;
 	if (!n) return;
 	const old = k >= 0 ? numbers[k] : null;
 	// an added column keeps what it shows when its value changes
 	if (old?.show_as) n = { ...n, show_as: old.show_as };
-	// a changed value is the same value: what names it follows the change
-	if (old) numbers[k] = { ...n, id: old.id };
-	else numbers.push(n);
+	// a changed value is the same value: what names it follows the change, a name the person
+	// wrote stays theirs
+	if (old) {
+		const named = own_name(old);
+		numbers[k] = { ...n, id: old.id, ...(named ? { label: named, key: old.key } : {}) };
+		if (!numbers[k].key) delete numbers[k].key;
+	} else numbers.push(n);
 	set_numbers(numbers);
+}
+
+// -- a value's name (grammar I2, U5): the person's, or the product's ("Sum of Net Total") when
+// none
+function product_name(n) {
+	return value_label({ ...n, label: undefined }, label_of, __);
+}
+function own_name(n) {
+	return own_value_name(n, label_of, __);
+}
+function rename(k, text) {
+	set_numbers(renamed(step.value, k, text, label_of, __));
 }
 function act(action, k) {
 	const n = shown.value[k];
 	const numbers = [...shown.value];
-	const { id, ...copy } = n;
+	const { id, key, ...copy } = n;
 	if (action === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, copy));
 	// the metric's page, new, with this value's fields: it is named and saved there
 	if (action === "save_metric") return go(host, new_metric_href(metric_doc(n)));
@@ -389,8 +427,27 @@ function metric_doc(n) {
 		@close="open = null"
 	>
 		<template #editor="{ level, done, pick_field }">
+			<EditorStep
+				v-if="level.editor === 'name'"
+				:why_not="''"
+				@apply="done({ rename: naming })"
+			>
+				<label class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{ __("Name") }}</span>
+					<TextInput
+						v-model="naming"
+						size="sm"
+						:placeholder="product_name(editing)"
+						data-step-focus
+						data-value-name
+					/>
+				</label>
+				<p class="text-sm text-ink-gray-5">
+					{{ __("Left empty, it is named {0}.", [product_name(editing)]) }}
+				</p>
+			</EditorStep>
 			<FormulaEditor
-				v-if="level.editor === 'formula'"
+				v-else-if="level.editor === 'formula'"
 				:number="editing?.kind === 'formula' ? editing : null"
 				:values="others"
 				:part_label="part_label"

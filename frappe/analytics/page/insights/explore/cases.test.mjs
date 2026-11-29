@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { steps_from_spec, to_spec } from "./state.js";
+import { renamed, steps_from_spec, to_spec } from "./state.js";
 import { keys_of, retype, tab_type } from "../builder_shell/chart_options.js";
 
 const CASES = path.join(
@@ -239,4 +239,44 @@ test("the Chart tab's cases keep their options through their own type", () => {
     assert.deepEqual(kept, { chart_type, options, dropped: [] }, id);
     assert.ok(round_trip(entry), `the builder opens ${id}`);
   }
+});
+
+// a value renamed (ticket 107): the name is its label, its key stays, the formula over it still
+// reads it; saved and read again it holds; cleared, the product's name is back
+test("UR17: a value renamed and cleared comes back through the spec", () => {
+  const entry = cases
+    .find((c) => c.id === "UR17")
+    .specs.find((e) => e.name === "main");
+  const fields = fields_of(entry.spec);
+  const label_of = (f) => ({ base_net_total: "Net Total" }[f] || f);
+  const ctx = (steps) => ({
+    fields: steps.map(() => fields),
+    label_of: (i, f) => label_of(f),
+  });
+  const write = (steps) => to_spec(steps, steps.length - 1, ctx(steps));
+  const steps = steps_from_spec(entry.spec, () => null);
+  const step = steps[steps.length - 1];
+  step.numbers = renamed(step, 1, "Net Sales", label_of);
+  const spec = write(steps);
+  assert.deepEqual(
+    spec.metrics.map((m) => [m.key, m.label, m.formula]),
+    [
+      ["grand", "Grand", undefined],
+      ["net", "Net Sales", undefined],
+      ["tax", "Tax", "{grand} - {net}"],
+    ]
+  );
+  // saved, left and reopened: the same spec, the name the person's
+  const again = steps_from_spec(spec, () => null);
+  assert.deepEqual(write(again), spec);
+  const net = again[again.length - 1].numbers[1];
+  assert.equal(net.label, "Net Sales");
+  // cleared: the product's name, the key and the formula as they were
+  const last = again[again.length - 1];
+  last.numbers = renamed(last, 1, "", label_of);
+  const cleared = write(again);
+  assert.deepEqual(cleared.metrics[1].label, "Sum of Net Total");
+  assert.equal(cleared.metrics[1].key, "net");
+  assert.equal(cleared.metrics[2].formula, "{grand} - {net}");
+  assert.deepEqual(write(steps_from_spec(cleared, () => null)), cleared);
 });

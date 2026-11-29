@@ -134,13 +134,42 @@ export function number_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) 
 
 /** A number without its Show as: what the panel's row names it. */
 export function value_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
-	if (n.kind === "saved") return n.name;
 	if (n.kind === "formula" && !n.label) return __("Formula");
 	if (n.label && !n.show_as) return n.label;
 	// an added column beside a named value: "Average invoice: Running total" → "Average invoice"
 	const suffix = `: ${show_as_short(n.show_as, __)}`;
 	if (n.label && n.label.endsWith(suffix)) return n.label.slice(0, -suffix.length);
+	if (n.kind === "saved") return n.name;
 	return plain_number_label(n, label_of, __);
+}
+
+/** The name the person gave a value, or "" when it has the product's. A reopened chart's value
+ * holds the name the product wrote as its label: that is not theirs. */
+export function own_value_name(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
+	if (!n?.label || n.show_as || n.kind === "formula") return "";
+	return n.label === value_label({ ...n, label: undefined }, label_of, __) ? "" : n.label;
+}
+
+/** A step's numbers with value k named `text`, or the product's name when empty. It keeps its key,
+ * so what reads it by key (a series' axis, a later step) follows; a formula names it by id. A
+ * column beside it is named after it: "Net Sales: % change". */
+export function renamed(step, k, text, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
+	const numbers = [...numbers_of(step)];
+	const keys = number_keys(step, label_of, __);
+	const n = numbers[k];
+	const product = value_label({ ...n, label: undefined }, label_of, __);
+	const was = value_label(n, label_of, __);
+	const name = String(text || "").trim();
+	const { label, ...rest } = n;
+	numbers[k] = { ...rest, key: keys[k], ...(name && name !== product ? { label: name } : {}) };
+	const now = value_label(numbers[k], label_of, __);
+	numbers.forEach((x, j) => {
+		if (j === k || !x.show_as || value_label(x, label_of, __) !== was) return;
+		const { label, ...plain } = x;
+		numbers[j] = { ...plain, key: keys[j] };
+		if (now !== product) numbers[j].label = `${now}: ${show_as_short(x.show_as, __)}`;
+	});
+	return numbers;
 }
 
 /** A number of the step, as the panel makes one: with an id a formula can name it by. */
@@ -280,7 +309,13 @@ export function period_grain(steps, i) {
 export function number_keys(step, label_of, __) {
 	// a grouping by an earlier result's number ("count") holds its key: the number takes another
 	const taken = new Set((step.group || []).map((g) => g.field));
-	return number_labels(step, label_of, __).map((label) => unique_key(key_of(label), taken));
+	// a renamed value keeps the key it had, so what names it by key (a series' axis, a later
+	// step) follows the rename
+	const shown = numbers_of(step);
+	const pinned = shown.map((n) => (n.key ? unique_key(n.key, taken) : null));
+	return number_labels(step, label_of, __).map(
+		(label, k) => pinned[k] || unique_key(key_of(label), taken)
+	);
 }
 
 function unique_key(key, taken) {
@@ -1027,6 +1062,10 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			return from?.format || "number";
 		};
 		if ((n.format || "number") === unit_of(n.tokens, format_of)) delete n.format;
+	});
+	// a key that is not its label's was kept through a rename: it stays
+	spec.metrics.forEach((m, k) => {
+		if (m.key && m.key !== key_of(m.label || m.metric)) numbers[k].key = m.key;
 	});
 	// the step reads its first value's DocType; a value of another DocType says its own and its
 	// own date (U3, choice 6): the chart's period and grain apply to each by its own date
