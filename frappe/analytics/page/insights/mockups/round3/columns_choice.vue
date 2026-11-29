@@ -182,7 +182,27 @@ function add({ anchor, opener }) {
 }
 function edit(el, it) {
 	const anchor = el.closest("section")?.querySelector("[data-section-head]") || el;
-	if (!it.made) return; // a field shown as it is: nothing to change but its place (Alt+↑/↓)
+	if (!it.made) {
+		// a field shown as it is opens on itself; another field picked takes its place
+		const fields = Object.keys(SO)
+			.filter((k) => !k.includes(".") && (k === it.key || !shown.value.includes(k)))
+			.map((k) => ({ key: k, label: SO[k].label, icon: SO[k].icon }));
+		if (it.key === "name")
+			fields.unshift({ key: "name", label: __("ID"), icon: "lucide-hash" });
+		open.value = {
+			anchor,
+			opener: el,
+			column: null,
+			swap: it.key,
+			current: [it.key],
+			root: {
+				title: __("Column"),
+				placeholder: __("Show instead…"),
+				groups: [{ label: __("Fields of Sales Order"), items: fields }],
+			},
+		};
+		return;
+	}
 	open.value = {
 		anchor,
 		opener: el,
@@ -207,15 +227,24 @@ function document_section() {
 function picked({ item, value }) {
 	if (value && value.columns) {
 		const before = open.value?.column;
-		const keep = columns.value.filter(
-			(c) => c.key !== before?.key && c.part_of !== before?.key
-		);
+		// a column reopened is replaced with the columns that fed it; a new one adds to the rest
+		const keep = before
+			? columns.value.filter((c) => c.key !== before.key && c.part_of !== before.key)
+			: columns.value;
 		columns.value = [...keep, ...value.columns];
 		if (!before && as.value === "list" && props.idea !== "B")
 			shown.value = [...shown.value, value.key];
 		return;
 	}
-	if (item?.path && !shown.value.includes(item.path)) shown.value = [...shown.value, item.path];
+	const key = item?.key;
+	if (!key || key === "__formula") return;
+	// a shown field opened from its item is swapped for the one picked, in its place
+	const at = open.value?.swap ? shown.value.indexOf(open.value.swap) : -1;
+	if (at >= 0) {
+		const l = shown.value.filter((k) => k !== key || k === open.value.swap);
+		l[l.indexOf(open.value.swap)] = key;
+		shown.value = l;
+	} else if (!shown.value.includes(key)) shown.value = [...shown.value, key];
 }
 
 // ---- remove: what rests on it is named first (A4)
@@ -377,8 +406,9 @@ const row_label = (r) => r.name;
 			</Section>
 			<Section
 				:title="__('Columns')"
+				@add="add"
 				:add_label="as === 'list' ? __('Add a column') : __('Add a new column')"
-				:adding="!!open && !open.column"
+				:adding="!!open && !open.column && !open.swap"
 				:count="items.length"
 				:empty="
 					as === 'grouped'
@@ -470,6 +500,7 @@ const row_label = (r) => r.name;
 			:opener="open.opener"
 			width="anchor"
 			:root="open.root"
+			:current="open.current || []"
 			@pick="picked"
 			@close="open = null"
 		>

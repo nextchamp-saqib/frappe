@@ -123,7 +123,7 @@ const words_tokens = computed(() => {
 });
 async function pick_cond(b, k, e) {
 	const row = await props.pick_field(field_level(others.value, { __ }));
-	if (row) b.conds[k].path = row.path;
+	if (row) b.conds[k].path = row.key;
 	nextTick(() => e?.target?.closest?.("button")?.focus?.());
 }
 
@@ -212,7 +212,7 @@ function keys(e) {
 }
 async function pick_into_line() {
 	const row = await props.pick_field(field_level(others.value, { __ }));
-	if (row) push(col_of(row.path) ? { c: row.path } : { f: row.path });
+	if (row) push(col_of(row.key) ? { c: row.key } : { f: row.key });
 	else focus_input();
 }
 
@@ -250,7 +250,11 @@ const preview = computed(() => {
 	const all = [...others.value, ...read.value.columns];
 	return props.rows.slice(0, 4).map((r) => {
 		const v = value_of(ctx.value.key, r, all, props.fields);
-		return v === null || v === "" ? __("empty") : String(v);
+		if (v === null || v === "") return __("empty");
+		if (typeof v !== "number") return String(v);
+		// an arithmetic over amounts of one currency is in it (spec part 1, currency)
+		const money = read.value.column?.arithmetic?.match(/\{(base_[a-z_]+)\}/);
+		return (money ? "₹ " : "") + v.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 	});
 });
 function apply() {

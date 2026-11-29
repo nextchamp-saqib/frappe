@@ -27,9 +27,14 @@ const SHOW = [
 	{ label: __("All"), value: "all" },
 	{ label: __("The first few"), value: "some" },
 ];
+// "some" holds while the number is typed again, so an empty box stays a box to type in
+if (model.value.some === undefined) model.value.some = !!model.value.limit;
 const show = computed({
-	get: () => (model.value.limit ? "some" : "all"),
-	set: (v) => (model.value.limit = v === "all" ? 0 : model.value.limit || 10),
+	get: () => (model.value.some ? "some" : "all"),
+	set: (v) => {
+		model.value.some = v === "some";
+		model.value.limit = v === "all" ? 0 : model.value.limit || 10;
+	},
 });
 const list = ref(null);
 const dragging = ref(null);
@@ -58,7 +63,10 @@ const first_words = computed(() => (model.value.order === "desc" ? __("Top") : _
 			<span class="text-xs text-ink-gray-5">{{ __("Order") }}</span>
 			<Select v-model="model.order" size="sm" :options="ORDERS" data-step-focus />
 		</label>
-		<div v-if="parts.includes('order') && model.order === 'mine'" class="flex flex-col gap-1">
+		<div
+			v-if="parts.includes('mine') || (parts.includes('order') && model.order === 'mine')"
+			class="flex flex-col gap-1"
+		>
 			<ul
 				ref="list"
 				class="flex max-h-48 flex-col gap-1 overflow-y-auto"
@@ -97,7 +105,7 @@ const first_words = computed(() => (model.value.order === "desc" ? __("Top") : _
 					:options="SHOW"
 					:aria-label="__('Show')"
 				/>
-				<template v-if="model.limit">
+				<template v-if="model.some">
 					<span class="text-sm text-ink-gray-6">{{ first_words }}</span>
 					<TextInput
 						v-model.number="model.limit"
@@ -110,7 +118,7 @@ const first_words = computed(() => (model.value.order === "desc" ? __("Top") : _
 				</template>
 			</div>
 			<Checkbox
-				v-if="model.limit"
+				v-if="model.some"
 				v-model="model.other"
 				size="sm"
 				:label="__('The rest as one bar, Other')"

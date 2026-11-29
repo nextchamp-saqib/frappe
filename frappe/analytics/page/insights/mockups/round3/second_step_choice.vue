@@ -95,12 +95,16 @@ const result = computed(() => {
 	const by = new Map();
 	for (const r of rows) by.set(r[g], (by.get(r[g]) || 0) + 1);
 	return {
-		columns: [COLS[g], { ...COLS.count, label: __("Count of months") }],
+		columns: [COLS[g], { ...COLS.count, label: count_label.value }],
 		rows: [...by.entries()]
 			.map(([k, n]) => ({ name: k, [g]: k, count: n }))
 			.sort((a, b) => b.count - a.count),
 	};
 });
+// what the count counts: the rows of the result left in each group
+const count_label = computed(() =>
+	after.value?.group === "month" ? __("Count of customers") : __("Count of months")
+);
 const filter_words = computed(() =>
 	after.value?.filter
 		? filter_summary(after.value.filter, { kind: "number", fmt: (v) => inr(v, false), __ })
@@ -151,20 +155,25 @@ const own_fields = (kinds) => ({
 	].map((i) => ({ ...i, disabled: true, hint: NOT_DRAWN })),
 });
 function root_for(where) {
+	// only A ends the first step's pickers with the way to a second step
+	const a = props.idea === "A";
 	if (where === "filters1")
 		return {
 			title: __("Filters"),
 			placeholder: __("Filter by…"),
 			groups: [
 				own_fields("filter"),
-				{ label: __("The result's values"), items: [result_value()] },
+				...(a ? [{ label: __("The result's values"), items: [result_value()] }] : []),
 			],
 		};
 	if (where === "group1")
 		return {
 			title: __("Group By"),
 			placeholder: __("Group by…"),
-			groups: [own_fields("group"), { label: __("The result"), items: [regroup()] }],
+			groups: [
+				own_fields("group"),
+				...(a ? [{ label: __("The result"), items: [regroup()] }] : []),
+			],
 		};
 	if (where === "more")
 		return {
@@ -330,6 +339,7 @@ const line = __("Then, of the result by Customer, Month");
 			</div>
 			<ResultList
 				class="min-h-0 flex-1"
+				:class="idea === 'C' ? 'analytics-heads-above' : ''"
 				:columns="result.columns"
 				:rows="result.rows"
 				:state="result.rows.length ? 'rows' : 'empty'"
@@ -350,7 +360,6 @@ const line = __("Then, of the result by Customer, Month");
 			:title="__('Filters')"
 			:count="1"
 			:adding="open?.where === 'filters1'"
-			:can_add="idea === 'A'"
 			@add="(e) => open_at(e.opener, 'filters1')"
 		>
 			<Item
@@ -364,7 +373,6 @@ const line = __("Then, of the result by Customer, Month");
 			:title="__('Group By')"
 			:count="2"
 			:adding="open?.where === 'group1'"
-			:can_add="idea === 'A'"
 			@add="(e) => open_at(e.opener, 'group1')"
 		>
 			<Item icon="lucide-link" :label="__('Customer')" :removable="false" />
@@ -445,7 +453,7 @@ const line = __("Then, of the result by Customer, Month");
 				<Item
 					v-if="after.group"
 					icon="lucide-sigma"
-					:label="__('Count of months')"
+					:label="count_label"
 					:removable="false"
 				/>
 			</Section>
@@ -469,3 +477,10 @@ const line = __("Then, of the result by Customer, Month");
 		@close="open = null"
 	/>
 </template>
+
+<style>
+/* C: the menu heads above stand for the list's own header row, so it is not drawn twice */
+.analytics-heads-above [data-slot="list-header"] {
+	display: none;
+}
+</style>

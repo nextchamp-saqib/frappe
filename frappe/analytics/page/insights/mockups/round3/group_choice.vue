@@ -42,7 +42,7 @@ const CASES = {
 	status: {
 		tab: __("SQ01 Orders by status"),
 		source: __("Sales Order"),
-		rows: __("1,495 rows"),
+		rows: __("1,067 rows"),
 		field: "status",
 		field_label: __("Status"),
 		field_icon: "lucide-list",
@@ -129,8 +129,15 @@ const FIELDS = computed(() => ({
 		{
 			label: __("Often used"),
 			items: [
-				{ key: "status", label: __("Status"), icon: "lucide-list" },
-				{ key: "customer", label: __("Customer"), icon: "lucide-link" },
+				// each case's source has its own sample: the other case's field is not on it
+				...[
+					{ key: "status", label: __("Status"), icon: "lucide-list" },
+					{ key: "customer", label: __("Customer"), icon: "lucide-link" },
+				].map((f) =>
+					f.key === which.value
+						? f
+						: { ...f, disabled: true, hint: __("not in this mockup") }
+				),
 				{
 					key: "territory",
 					label: __("Territory"),
@@ -233,11 +240,19 @@ function picked({ item, value }) {
 		which.value = value.field;
 	} else if (item?.key?.startsWith("limit:")) {
 		const n = Number(item.key.slice(6));
-		Object.assign(orders[which.value], { limit: n, other: true });
+		Object.assign(orders[which.value], { limit: n, other: true, some: n > 0 });
 	} else if (item?.key && ORDER_WORDS[item.key]) {
 		orders[which.value].order = item.key;
 	}
 	draft.value = null;
+}
+// how many show is a whole number from 1, said before Apply (Std 4)
+function limit_problem(d) {
+	if (!d?.some) return "";
+	const n = Number(d.limit);
+	if (d.limit === "" || !Number.isInteger(n) || n < 1)
+		return __("Type how many show: a whole number from 1");
+	return "";
 }
 async function change_field(pick_field, d) {
 	const row = await pick_field(FIELDS.value, which.value);
@@ -322,20 +337,18 @@ const tab = ref("Data");
 					:removable="false"
 				/>
 			</Section>
-			<Section
-				:title="__('Filters')"
-				:count="which === 'customer' ? 1 : 0"
-				:empty="__('All orders')"
-			>
+			<Section :title="__('Filters')" :count="1" :can_add="false">
+				<!-- the period is the first filter, always (S6) -->
 				<Item
-					v-if="which === 'customer'"
 					icon="lucide-calendar"
-					:label="__('Posting Date')"
-					:value="__('This year')"
+					:label="which === 'customer' ? __('Posting Date') : __('Date')"
+					:value="c.period"
+					:removable="false"
 				/>
 			</Section>
-			<Section :title="__('Group By')" :count="1" :adding="false">
+			<Section :title="__('Group By')" :count="1" :can_add="false">
 				<Item
+					:removable="false"
 					:icon="c.field_icon"
 					:label="c.field_label"
 					:value="group_value"
@@ -344,8 +357,13 @@ const tab = ref("Data");
 					@open="open_group"
 				/>
 			</Section>
-			<Section :title="__('Values')" :count="1">
-				<Item icon="lucide-sigma" :label="c.value" :value="c.value_hint || ''" />
+			<Section :title="__('Values')" :count="1" :can_add="false">
+				<Item
+					icon="lucide-sigma"
+					:label="c.value"
+					:value="c.value_hint || ''"
+					:removable="false"
+				/>
 			</Section>
 			<Section v-if="idea === 'C'" :title="__('Order')" :can_add="false" :count="2">
 				<Item
@@ -422,6 +440,7 @@ const tab = ref("Data");
 				<EditorStep
 					v-if="level.editor === 'group'"
 					:apply_label="__('Apply')"
+					:why_not="idea === 'A' ? limit_problem(draft) : ''"
 					@apply="done({ ...begin('group') })"
 				>
 					<div class="flex flex-col gap-1.5">
@@ -436,11 +455,7 @@ const tab = ref("Data");
 							@click="change_field(pick_field, begin('group'))"
 						/>
 					</div>
-					<OrderParts
-						v-if="idea === 'A' && (begin('group').field || which) === which"
-						v-model="draft"
-						:parts="['order', 'limit']"
-					/>
+					<OrderParts v-if="idea === 'A'" v-model="draft" :parts="['order', 'limit']" />
 					<p v-else-if="idea !== 'A'" class="text-sm text-ink-gray-5">
 						{{
 							idea === "B"
@@ -452,6 +467,7 @@ const tab = ref("Data");
 				<EditorStep
 					v-else
 					:apply_label="__('Apply')"
+					:why_not="limit_problem(draft)"
 					@apply="
 						done({
 							...begin(level.editor),
@@ -461,7 +477,7 @@ const tab = ref("Data");
 				>
 					<OrderParts
 						:model-value="begin(level.editor)"
-						:parts="level.editor === 'mine' ? ['order'] : ['limit']"
+						:parts="level.editor === 'mine' ? ['mine'] : ['limit']"
 						@update:model-value="(v) => (draft = v)"
 					/>
 				</EditorStep>
