@@ -32,6 +32,8 @@ const props = defineProps({
 	// `{fieldname: label}` of the dashboard's filters
 	filter_labels: { type: Object, default: () => ({}) },
 	timespan: { type: String, default: null },
+	// the dashboard's "Show by" (its `time_interval`): a chart over time reads in it
+	interval: { type: String, default: null },
 	refresh_key: { type: Number, default: 0 },
 	editing: { type: Boolean, default: false },
 	selected: { type: Boolean, default: false },
@@ -84,6 +86,7 @@ const request_key = computed(() =>
 		live_spec.value,
 		props.values,
 		props.timespan,
+		props.interval,
 		props.refresh_key,
 		props.editing,
 	])
@@ -149,6 +152,7 @@ async function run_saved() {
 		filters: run_filters(),
 		// no pick: each chart reads its own period
 		time_range: range_of(props.timespan) || undefined,
+		interval: props.interval || undefined,
 		// the saved dashboard's own rule for which filter reaches which chart; in Edit the draft's
 		// rule is already in `values`
 		dashboard: props.editing ? undefined : props.dashboard,
@@ -156,18 +160,29 @@ async function run_saved() {
 	if (answer.locked) return answer;
 	const skipped = answer.result?.skipped_filters || [];
 	const spec = spec_as_run(answer.chart.spec, answer.run, skipped);
-	return { ...answer, spec: as_covered(spec, answer.result?.covers) };
+	// a filter on a record is not a spec filter: the rows behind a point take it by the dashboard's
+	// map, which the server reads again
+	const rows_run = answer.run.record_filters?.length
+		? {
+				dashboard: props.dashboard,
+				chart: props.item.chart,
+				record_filters: answer.run.record_filters,
+		  }
+		: null;
+	return { ...answer, spec: as_covered(spec, answer.result?.covers), rows_run };
 }
 
 async function run_live() {
 	const run = {
 		filters: run_filters(),
 		time_range: range_of(props.timespan),
+		interval: props.interval,
 	};
 	const result = await call("frappe.analytics.api.query", {
 		spec: live_spec.value,
 		filters: run.filters,
 		time_range: run.time_range || undefined,
+		interval: run.interval || undefined,
 		compare_to_date: chart_type.value === "Number" ? 1 : 0,
 	});
 	const spec = spec_as_run(live_spec.value, run, result.skipped_filters || []);
@@ -306,6 +321,7 @@ function on_point_click(point) {
 	if (props.editing || !data.value?.spec) return;
 	emit("drill", {
 		spec: data.value.spec,
+		run: data.value.rows_run || null,
 		point,
 		columns: data.value.result?.columns || [],
 		title: title.value,

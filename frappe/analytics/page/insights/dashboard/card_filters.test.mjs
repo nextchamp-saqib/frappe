@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describe_filters, filters_after_removal } from "./card_filters.js";
+import {
+  clean_filter,
+  describe_filters,
+  filters_after_removal,
+  spec_as_run,
+} from "./card_filters.js";
 
 const company = { fieldname: "company", label: "Company" };
 
@@ -87,5 +92,45 @@ test("any of several conditions is said, each joined by or", () => {
       },
     ]),
     ["territory is North or customer_group is Retail"]
+  );
+});
+
+test("a filter on a record keeps its match and its map of fields when the editor saves it", () => {
+  const record = {
+    label: "Customer",
+    fieldname: "customer",
+    fieldtype: "Link",
+    options: "Customer",
+    match: "record",
+    fields: {
+      "Sales Invoice": "customer",
+      "Payment Entry": { field: "party", type_field: "party_type" },
+    },
+    _open: true,
+  };
+  const { _open, ...kept } = record;
+  assert.deepEqual(clean_filter(record), kept);
+});
+
+test("the rows behind a point read the card's interval where its chart has one", () => {
+  const trend = {
+    metrics: [{ metric: "Net Sales" }],
+    time: { interval: "month" },
+  };
+  assert.deepEqual(spec_as_run(trend, { interval: "week" }).time, {
+    interval: "week",
+  });
+  // a breakdown is not turned into a trend
+  const breakdown = {
+    metrics: [{ metric: "Net Sales" }],
+    group_by: ["territory"],
+  };
+  assert.equal(spec_as_run(breakdown, { interval: "week" }).time, undefined);
+  // an interval the run skipped is not the card's
+  assert.deepEqual(
+    spec_as_run(trend, { interval: "hour" }, [
+      { interval: "hour", reason: "days" },
+    ]).time,
+    { interval: "month" }
   );
 });

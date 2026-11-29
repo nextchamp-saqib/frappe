@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { period_key, period_label, range_label, range_of } from "./periods.js";
+import {
+  address_period,
+  opening_period,
+  period_key,
+  period_label,
+  range_label,
+  range_of,
+} from "./periods.js";
 
 test("every preset reads as a range the spec takes", () => {
   assert.deepEqual(range_of("this year"), {
@@ -52,4 +59,22 @@ test("the bar and a card say a period in words", () => {
     "This fiscal year"
   );
   assert.equal(range_label(null), "Any time");
+});
+
+test("a dashboard opens on its saved period; the address overrides it for one visit", () => {
+  assert.equal(opening_period(null, "this quarter"), "this quarter");
+  assert.equal(opening_period("last year", "this quarter"), "last year");
+  // an empty period in the address is each card's own, over a saved one
+  assert.equal(opening_period("", "this quarter"), null);
+  assert.equal(opening_period(null, null), null);
+  // a saved period this version does not know opens as each card's own
+  assert.equal(opening_period(null, "next decade"), null);
+});
+
+test("the address names the period only when it is not the saved one", () => {
+  assert.equal(address_period("this quarter", "this quarter"), null);
+  assert.equal(address_period("last year", "this quarter"), "last year");
+  assert.equal(address_period(null, "this quarter"), "");
+  assert.equal(address_period(null, null), null);
+  assert.equal(address_period("any", null), "any");
 });

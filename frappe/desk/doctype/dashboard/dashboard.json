@@ -15,6 +15,7 @@
   "items",
   "filters_json",
   "time_interval",
+  "timespan",
   "charts",
   "chart_options",
   "cards"
@@ -91,11 +92,18 @@
    "fieldtype": "Select",
    "label": "Time Interval",
    "options": "\nHour\nDay\nWeek\nMonth\nQuarter\nYear"
+  },
+  {
+   "depends_on": "eval:frappe.boot.sysdefaults.enable_analytics == 1",
+   "description": "The period the dashboard opens on, as its address names it: \"this year\", \"any\" or \"2026-01-01..2026-03-31\". Empty: each chart keeps its own.",
+   "fieldname": "timespan",
+   "fieldtype": "Data",
+   "label": "Timespan"
   }
  ],
  "icon": "layout-dashboard",
  "links": [],
- "modified": "2026-11-29 19:19:54.563575",
+ "modified": "2026-11-29 15:08:01.417311",
  "modified_by": "Administrator",
  "module": "Desk",
  "name": "Dashboard",

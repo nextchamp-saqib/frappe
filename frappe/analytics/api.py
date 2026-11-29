@@ -118,10 +118,11 @@ def query(
 	filters: str | dict | list | None = None,
 	time_range: str | dict | None = None,
 	compare_to_date: bool | int = False,
+	interval: str | None = None,
 ) -> dict:
-	"""A spec's result, as the session user."""
+	"""A spec's result, as the session user. `interval` replaces the spec's, where it has one."""
 	check_enabled()
-	return engine.run(parse(spec), run_options(filters, time_range, compare_to_date))
+	return engine.run(parse(spec), run_options(filters, time_range, compare_to_date, interval=interval))
 
 
 @frappe.whitelist()
@@ -444,6 +445,8 @@ def get_dashboard(name: str) -> dict:
 		"filters": _filters_for_user(loads(doc.get("filters_json")) or []),
 		# the interval the bar's "Show by" starts on; none shows no "Show by"
 		"time_interval": (doc.get("time_interval") or "").lower() or None,
+		# the period the bar opens on; the address overrides it for one visit
+		"timespan": doc.get("timespan") or None,
 		"items": items,
 		"can_write": frappe.has_permission("Dashboard", "write", doc),
 		"can_delete": frappe.has_permission("Dashboard", "delete", doc),

@@ -35,6 +35,7 @@ class Dashboard(Document):
 		is_standard: DF.Check
 		module: DF.Link | None
 		time_interval: DF.Literal["", "Hour", "Day", "Week", "Month", "Quarter", "Year"]
+		timespan: DF.Data | None
 	# end: auto-generated types
 
 	def onload(self):

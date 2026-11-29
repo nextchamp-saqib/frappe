@@ -196,6 +196,13 @@ class TestDashboard(IntegrationTestCase):
 		board = api.get_dashboard(DASHBOARD)
 		self.assertEqual(board["filters"][0]["applies_to"], self.names(["ADB Count"]))
 
+	def test_the_dashboard_keeps_its_period(self):
+		doc = self.make_dashboard()
+		self.assertIsNone(api.get_dashboard(DASHBOARD)["timespan"])
+		doc.timespan = "this quarter"
+		doc.save()
+		self.assertEqual(api.get_dashboard(DASHBOARD)["timespan"], "this quarter")
+
 	def test_a_chart_that_left_the_dashboard_leaves_its_filters(self):
 		self.make_dashboard(applies_to=["ADB Total", "ADB Count"], charts=("ADB Count",))
 		filters = json.loads(frappe.db.get_value("Dashboard", DASHBOARD, "filters_json"))

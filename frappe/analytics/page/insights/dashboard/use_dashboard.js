@@ -6,48 +6,13 @@ import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text as plain_error_text } from "../errors.js";
 
-import { filters_after_removal } from "./card_filters.js";
-import { ANY_TIME, period_key } from "./periods.js";
+import { clean_filter, filters_after_removal } from "./card_filters.js";
+import { address_period, opening_period } from "./periods.js";
 
-/** A spec with what a run added to it (a dashboard's filter values and time range), as a spec of its
- * own: what the rows behind a point and Open in Explore read. A filter the run skipped for some
- * metric is left out, as the run left it out. */
-export function spec_as_run(spec, { filters = [], time_range = null } = {}, skipped = []) {
-	const out = JSON.parse(JSON.stringify(spec));
-	const left_out = new Set(skipped.map((s) => JSON.stringify(s.filter)));
-	const kept = filters.filter((f) => !left_out.has(JSON.stringify(f)));
-	if (kept.length) out.filters = [...(out.filters || []), ...kept];
-	if (
-		time_range === ANY_TIME ||
-		(time_range && left_out.has(JSON.stringify(["(date)", "range"])))
-	) {
-		if (time_range === ANY_TIME && out.time) delete out.time.range;
-	} else if (time_range) out.time = { ...(out.time || {}), range: time_range };
-	if (out.time && !Object.keys(out.time).length) delete out.time;
-	return out;
-}
+export { spec_as_run } from "./card_filters.js";
 
 export const WIDTHS = ["Quarter", "Third", "Half", "Full"];
 export const WIDTH_SHARE = { Quarter: 0.25, Third: 1 / 3, Half: 0.5, Full: 1 };
-
-// a filter as a dashboard keeps it; anything else is the editor's own state
-const FILTER_KEYS = [
-	"label",
-	"fieldname",
-	"fieldtype",
-	"options",
-	"default",
-	"note",
-	"applies_to",
-];
-export function clean_filter(f) {
-	return Object.fromEntries(
-		FILTER_KEYS.filter((k) => f[k] !== undefined && f[k] !== null && f[k] !== "").map((k) => [
-			k,
-			f[k],
-		])
-	);
-}
 
 /** A card's title: what was typed on it, else its chart's title (a chart's name is made for it). */
 export function card_title(item) {
@@ -113,13 +78,14 @@ export function use_dashboard(name) {
 			if (v) out[f.fieldname] = v;
 		}
 		values.value = out;
-		timespan.value = period_key(params.get("timespan"));
+		timespan.value = opening_period(params.get("timespan"), dash.value.timespan);
 	}
 
 	function write_url_state() {
 		if (!dash.value) return;
 		const params = new URLSearchParams();
-		if (timespan.value) params.set("timespan", timespan.value);
+		const period = address_period(timespan.value, dash.value.timespan);
+		if (period !== null) params.set("timespan", period);
 		for (const f of filters.value) {
 			const v = values.value[f.fieldname];
 			if (v) params.set(f.fieldname, v);
@@ -185,7 +151,13 @@ export function use_dashboard(name) {
 		editing.value = false;
 		draft.value = null;
 		note.value = null;
+		timespan.value = opening_period(null, dash.value.timespan);
 	}
+
+	/** Whether the period on the bar is not the one saved with the dashboard: Save keeps it. */
+	const period_changed = computed(
+		() => editing.value && address_period(timespan.value, dash.value?.timespan) !== null
+	);
 
 	function add_item(item, at = null) {
 		const added = keyed({ item_type: "Chart", width: "Half", ...item });
@@ -258,6 +230,8 @@ export function use_dashboard(name) {
 				}
 			}
 			const doc = await call("frappe.client.get", { doctype: "Dashboard", name: name() });
+			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
+			doc.timespan = timespan.value || "";
 			const kept = new Set(doc.items.map((i) => i.name));
 			doc.items = items.map((i, idx) => ({
 				// a row that was there keeps its name
@@ -328,6 +302,7 @@ export function use_dashboard(name) {
 		timespan,
 		refresh_key,
 		editing,
+		period_changed,
 		draft,
 		note,
 		saving,

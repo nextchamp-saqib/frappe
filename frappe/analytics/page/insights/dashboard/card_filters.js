@@ -1,5 +1,53 @@
 // What a dashboard's filters reach. Pure, so it is tested with `node --test`.
 
+import { ANY_TIME } from "./periods.js";
+
+/** A spec with what a run added to it (a dashboard's filter values, time range and interval), as a
+ * spec of its own: what the rows behind a point and Open in Explore read. A filter the run skipped
+ * for some metric is left out, as the run left it out; an interval reaches a chart that has one. */
+export function spec_as_run(
+	spec,
+	{ filters = [], time_range = null, interval = null } = {},
+	skipped = []
+) {
+	const out = JSON.parse(JSON.stringify(spec));
+	const left_out = new Set(skipped.map((s) => JSON.stringify(s.filter)));
+	const kept = filters.filter((f) => !left_out.has(JSON.stringify(f)));
+	if (kept.length) out.filters = [...(out.filters || []), ...kept];
+	if (
+		time_range === ANY_TIME ||
+		(time_range && left_out.has(JSON.stringify(["(date)", "range"])))
+	) {
+		if (time_range === ANY_TIME && out.time) delete out.time.range;
+	} else if (time_range) out.time = { ...(out.time || {}), range: time_range };
+	if (interval && out.time?.interval && !skipped.some((s) => s.interval))
+		out.time.interval = interval;
+	if (out.time && !Object.keys(out.time).length) delete out.time;
+	return out;
+}
+
+// a filter as a dashboard keeps it, as `frappe.analytics.api.FILTER_KEYS` does; anything else is
+// the editor's own state. `match` and `fields` make a filter on a record (spec-next part 9b).
+const FILTER_KEYS = [
+	"label",
+	"fieldname",
+	"fieldtype",
+	"options",
+	"default",
+	"note",
+	"applies_to",
+	"match",
+	"fields",
+];
+export function clean_filter(f) {
+	return Object.fromEntries(
+		FILTER_KEYS.filter((k) => f[k] !== undefined && f[k] !== null && f[k] !== "").map((k) => [
+			k,
+			f[k],
+		])
+	);
+}
+
 /**
  * The filters after the last card of `chart` leaves `items` (the items left): a filter no longer
  * names it, and a filter that reached only cards that are gone goes too. Returns the filters

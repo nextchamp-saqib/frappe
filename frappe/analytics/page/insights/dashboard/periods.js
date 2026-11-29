@@ -36,6 +36,21 @@ export function period_key(value) {
 	return preset_of(k) ? k : null;
 }
 
+/** The period a dashboard opens on: the address's for one visit (`""` there is each card's own),
+ * else the one saved with the dashboard. `param` is null when the address names none. */
+export function opening_period(param, saved) {
+	return param === null || param === undefined ? period_key(saved) : period_key(param);
+}
+
+/** What the address says of the period on screen: nothing when it is the saved one, `""` for each
+ * card's own over a saved one, else its key. */
+export function address_period(now, saved) {
+	now = period_key(now);
+	saved = period_key(saved);
+	if (now === saved) return null;
+	return now || "";
+}
+
 export function between_key(from, to) {
 	return `${from}..${to}`;
 }

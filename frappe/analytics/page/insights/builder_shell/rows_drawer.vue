@@ -20,6 +20,9 @@ import ResultState from "./result_state.vue";
 const props = defineProps({
 	// the spec the chart ran, with the dashboard's filters and time range in it (spec v1)
 	spec: { type: Object, required: true },
+	// a dashboard card's filters on a record: `{dashboard, chart, record_filters}`, which the server
+	// reads through the dashboard's map
+	run: { type: Object, default: null },
 	// as the chart emits it: {metric, time, group, value, others}; null for the whole chart
 	point: { type: Object, default: null },
 	// the result's columns, for the labels of the group values
@@ -59,6 +62,7 @@ async function load(start = 0) {
 			metric: at.metric,
 			start,
 			limit: PAGE,
+			...(props.run || {}),
 		});
 		if (id !== request) return;
 		answer.value = r;

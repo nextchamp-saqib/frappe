@@ -292,6 +292,7 @@ function has_changes() {
 	return (
 		plain(draft.value?.items) !== plain(dash.value?.items) ||
 		plain(draft.value?.filters) !== plain(dash.value?.filters) ||
+		d.period_changed.value ||
 		Object.values(editors.value).some((e) => e?.changed?.())
 	);
 }
@@ -621,6 +622,7 @@ const SPAN = {
 							:left_out="d.left_out_for(item.chart)"
 							:filter_labels="filter_labels"
 							:timespan="d.timespan.value"
+							:interval="dash.time_interval || null"
 							:refresh_key="d.refresh_key.value"
 							:editing="editing"
 							:selected="editing && selected === item._key"
@@ -669,6 +671,7 @@ const SPAN = {
 			v-if="drill"
 			:key="JSON.stringify(drill.point)"
 			:spec="drill.spec"
+			:run="drill.run"
 			:point="drill.point"
 			:columns="drill.columns"
 			:title="drill.title || ''"
