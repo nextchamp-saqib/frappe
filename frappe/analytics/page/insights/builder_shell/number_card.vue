@@ -170,35 +170,30 @@ const TONE = { good: "text-ink-green-7", bad: "text-ink-red-7", neutral: "text-i
 					>
 				</component>
 				<div
-					v-if="delta_text || subtitle"
+					v-if="delta_text"
 					class="flex min-w-0 items-center gap-1 text-sm text-ink-gray-5"
 				>
-					<template v-if="delta_text">
-						<span
-							v-if="delta.value !== 0"
-							class="size-4 shrink-0"
-							:class="[
-								TONE[delta.tone] || TONE.neutral,
-								delta.value > 0
-									? 'lucide-arrow-up-right'
-									: 'lucide-arrow-down-left',
-							]"
-							aria-hidden="true"
-						/>
-						<span
-							class="shrink-0 whitespace-nowrap text-sm-medium tabular-nums"
-							:class="TONE[delta.tone] || TONE.neutral"
-							data-number-delta
-							>{{ delta_text }}</span
-						>
-						<span v-if="delta.caption" class="shrink-0 whitespace-nowrap">{{
-							delta.caption
-						}}</span>
-						<span v-if="subtitle" aria-hidden="true">·</span>
-					</template>
-					<span v-if="subtitle" class="min-w-0 truncate" :title="subtitle">{{
-						subtitle
+					<span
+						v-if="delta.value !== 0"
+						class="size-4 shrink-0"
+						:class="[
+							TONE[delta.tone] || TONE.neutral,
+							delta.value > 0 ? 'lucide-arrow-up-right' : 'lucide-arrow-down-left',
+						]"
+						aria-hidden="true"
+					/>
+					<span
+						class="shrink-0 whitespace-nowrap text-sm-medium tabular-nums"
+						:class="TONE[delta.tone] || TONE.neutral"
+						data-number-delta
+						>{{ delta_text }}</span
+					>
+					<span v-if="delta.caption" class="min-w-0 truncate" :title="delta.caption">{{
+						delta.caption
 					}}</span>
+				</div>
+				<div v-if="subtitle" class="truncate text-sm text-ink-gray-5" :title="subtitle">
+					{{ subtitle }}
 				</div>
 			</template>
 		</div>

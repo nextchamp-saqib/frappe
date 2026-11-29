@@ -72,9 +72,10 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 			partial?.last &&
 			String(last).slice(0, 10) === String(partial.last.period).slice(0, 10);
 		if (is_partial) {
-			if (partial.previous) {
-				then = number(partial.previous.values?.[metric.name]);
-				caption = __("vs {0}", [day_range(partial.previous, locale)]);
+			const previous = partial.last.previous;
+			if (previous) {
+				then = number(previous.values?.[metric.name]);
+				caption = __("vs {0}", [day_range(previous, locale)]);
 			}
 		} else if (before !== null) {
 			const prior = sums(before);
