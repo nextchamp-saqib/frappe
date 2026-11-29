@@ -37,12 +37,21 @@ test("a range the list does not hold is said in words", () => {
   assert.equal(period_words({ last: 1, unit: "year" }), "Last 12 months");
   assert.equal(
     period_words(
-      { from: "2026-04-01", to: "2026-09-30" },
+      { from: "2026-04-02", to: "2026-09-30" },
       { day: (d) => d.slice(5) }
     ),
-    "04-01 to 09-30"
+    "04-02 to 09-30"
   );
   assert.equal(period_words({ from: "2026-04-01" }), "From 2026-04-01");
+  // whole months read as months, short enough for the item
+  const months = (from, to) =>
+    period_words({ from, to }, { day: (d) => d, locale: "en-US" });
+  assert.equal(months("2025-01-01", "2026-10-31"), "Jan 2025 – Oct 2026");
+  assert.equal(months("2026-02-01", "2026-02-28"), "Feb 2026");
+  assert.equal(months("2026-04-01", "2026-09-30"), "Apr – Sep 2026");
+  assert.equal(months("2024-02-01", "2024-02-29"), "Feb 2024");
+  assert.equal(months("2025-01-01", "2026-10-30"), "2025-01-01 to 2026-10-30");
+  assert.equal(months("2025-01-02", "2026-10-31"), "2025-01-02 to 2026-10-31");
 });
 
 test("two days are a range between them", () => {

@@ -79,11 +79,44 @@ export function range_of_period(value) {
 	return hit ? { ...hit[1] } : null;
 }
 
-/** What the item says for a range: the preset's words, the two days, or "Last 5 weeks". */
-export function period_words(range, { day = (d) => d, __ = ID } = {}) {
+/** Two days that cover whole months, as months: "Jan 2025 – Oct 2026", "Jan – Mar 2026", "Oct
+ * 2026"; null when
+ * they do not start on a month's first day and end on a month's last. */
+export function month_span(from, to, locale) {
+	const at = (v) => /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+	const a = at(from);
+	const b = at(to);
+	if (!a || !b || a[3] !== "01") return null;
+	const end = new Date(Date.UTC(+b[1], +b[2], 0)).getUTCDate();
+	if (+b[3] !== end) return null;
+	const month = (y, m) =>
+		new Intl.DateTimeFormat(locale, {
+			month: "short",
+			year: "numeric",
+			timeZone: "UTC",
+		}).format(new Date(Date.UTC(+y, +m - 1, 1)));
+	const last = month(b[1], b[2]);
+	if (a[1] === b[1] && a[2] === b[2]) return last;
+	// in one year the year is said once: "Jan – Mar 2026"
+	const first =
+		a[1] === b[1]
+			? new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" }).format(
+					new Date(Date.UTC(+a[1], +a[2] - 1, 1))
+			  )
+			: month(a[1], a[2]);
+	return `${first} – ${last}`;
+}
+
+/** What the item says for a range: the preset's words, the two days (whole months as months), or
+ * "Last 5 weeks". */
+export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
 	const key = period_key(range);
 	if (typeof key === "string") return __(key);
-	if (key?.between) return __("{0} to {1}", [day(key.between[0]), day(key.between[1])]);
+	if (key?.between)
+		return (
+			month_span(...key.between, locale) ||
+			__("{0} to {1}", [day(key.between[0]), day(key.between[1])])
+		);
 	if (range.from) return __("From {0}", [day(range.from)]);
 	if (range.to) return __("Up to {0}", [day(range.to)]);
 	if (range.last) {

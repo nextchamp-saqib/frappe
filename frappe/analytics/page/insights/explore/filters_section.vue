@@ -165,7 +165,7 @@ function edit_period(el) {
 		current: [date_field.value],
 		depth: 1,
 		value: period_key(period_range.value) ?? {
-			other: period_words(period_range.value, { day, __ }),
+			other: period_words(period_range.value, { day, __, locale: host.locale }),
 		},
 	};
 }
@@ -254,7 +254,11 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
 			v-if="date_field"
 			:icon="'lucide-calendar'"
 			:label="label_of(date_field)"
-			:value="has_period ? period_words(period_range, { day, __ }) : __('Any time')"
+			:value="
+				has_period
+					? period_words(period_range, { day, __, locale: host.locale })
+					: __('Any time')
+			"
 			:removable="has_period && !readonly"
 			:readonly="readonly"
 			:active="open?.index === 'period'"

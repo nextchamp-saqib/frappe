@@ -6,6 +6,7 @@
 import {
 	ANY_TIME as ANY_WORDS,
 	BETWEEN,
+	month_span,
 	period_groups,
 	period_words,
 	range_of_period,
@@ -90,6 +91,8 @@ export function picker_groups({ fiscal = false } = {}, __ = ID) {
 }
 
 function day_span(from, to, locale) {
+	const months = from && to ? month_span(from, to, locale) : null;
+	if (months) return months;
 	const d = (v) => (v ? new Date(`${v}T00:00:00`) : null);
 	const a = d(from);
 	const b = d(to);

@@ -53,7 +53,11 @@ test("the bar and a card say a period in words", () => {
   assert.equal(period_label("last 30 days"), "Last 30 days");
   assert.equal(
     period_label("2026-01-01..2026-03-31", { locale: "en-GB" }),
-    "1 Jan – 31 Mar 2026"
+    "Jan – Mar 2026"
+  );
+  assert.equal(
+    period_label("2026-01-02..2026-03-31", { locale: "en-GB" }),
+    "2 Jan – 31 Mar 2026"
   );
   assert.equal(range_label({ last: 12, unit: "month" }), "Last 12 months");
   assert.equal(range_label({ last: 1, unit: "year" }), "Last 12 months");

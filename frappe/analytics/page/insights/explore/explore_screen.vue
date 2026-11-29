@@ -215,7 +215,7 @@ const narrowed_by = computed(() => {
 	const s = step.value;
 	if (!s) return [];
 	const out = (s.filters || []).map((f) => ex.label_of(ex.at.value, f[0]));
-	if (s.range) out.unshift(period_words(s.range, { __ }));
+	if (s.range) out.unshift(period_words(s.range, { __, locale: host.locale }));
 	return out;
 });
 const table_words = computed(() => {
