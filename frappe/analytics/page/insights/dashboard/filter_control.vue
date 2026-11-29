@@ -11,7 +11,8 @@ import { Button, call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import BarButton from "./bar_button.vue";
-import { BETWEEN, between_key, period_label, range_of } from "./periods.js";
+import { ANY, NOT, picked } from "./filter_pick.js";
+import { BETWEEN, period_label, range_of } from "./periods.js";
 import { field_said, is_record } from "./record_filters.js";
 
 const props = defineProps({
@@ -25,7 +26,6 @@ const props = defineProps({
 });
 const emit = defineEmits(["value", "applies_to", "remove", "field"]);
 
-const ANY = "__any";
 const name = computed(() => __(props.filter.label));
 // a date filter holds two days, "2026-01-01..2026-03-31" (a dashboard's own date is its period,
 // so + Filter offers no date; one saved before keeps working)
@@ -117,7 +117,6 @@ const applied = computed(() => {
 	return new Set(Array.isArray(named) ? named : props.cards.map((c) => c.chart));
 });
 const target = computed(() => __(props.filter.options || props.filter.label));
-const NOT = "__not";
 // what the filter does to a card: its field there, a field to pick, or nothing
 function said_of(card) {
 	if (!applied.value.has(card.chart)) return { text: __("Not filtered"), reached: false };
@@ -323,28 +322,24 @@ function set_card(chart, on) {
 	emit("applies_to", charts.length === props.cards.length ? null : charts);
 }
 
-function pick({ item, value, path }) {
-	if (path?.[0]?.key === "where" && item && path.length === 3) {
-		const chart = path[1].key;
-		if (item.key === NOT) set_card(chart, false);
-		else {
-			if (item.doctype) emit("field", item.doctype, item.field ?? null);
-			if (!applied.value.has(chart)) set_card(chart, true);
-		}
-		back_to_where.value = true;
-		nextTick(() => {
-			bar.value?.open();
-			// the picker mounts on the next render, on Where it applies
-			nextTick(() => (back_to_where.value = false));
-		});
+function pick(event) {
+	const out = picked(event);
+	if (!out) return;
+	if (!("where" in out)) {
+		emit("value", out.value);
 		return;
 	}
-	if (value?.between) {
-		emit("value", between_key(value.between[0], value.between[1]));
-		return;
+	if (!out.on) set_card(out.where, false);
+	else {
+		if (out.field) emit("field", ...out.field);
+		if (!applied.value.has(out.where)) set_card(out.where, true);
 	}
-	if (!item || item.key === BETWEEN) return;
-	emit("value", item.key === ANY ? null : item.key);
+	back_to_where.value = true;
+	nextTick(() => {
+		bar.value?.open();
+		// the picker mounts on the next render, on Where it applies
+		nextTick(() => (back_to_where.value = false));
+	});
 }
 </script>
 
