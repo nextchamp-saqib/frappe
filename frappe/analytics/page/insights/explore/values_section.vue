@@ -166,7 +166,7 @@ function actions(n) {
 			key: "act:name",
 			label: __("Rename…"),
 			icon: "lucide-pencil",
-			next: () => ({ kind: "editor", editor: "name", title: __("Rename") }),
+			next: () => ({ kind: "editor", editor: "name", title: __("Rename"), full: 190 }),
 		});
 	if (n.kind !== "saved")
 		own.push(

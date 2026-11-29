@@ -10,8 +10,9 @@
 //                  current?: the key it holds now, where `current` cannot say it (one list for each
 //                  of several rows above it) }
 //   a condition  { kind: "condition", title, field: { label, fieldtype, choices? } }
-//   an editor    { kind: "editor", title, ... }: the `editor` slot draws it, with `pick_field`
-//                to open a list as a step of its own and get the row picked, Back to the editor
+//   an editor    { kind: "editor", title, full?, ... }: the `editor` slot draws it, with `pick_field`
+//                to open a list as a step of its own and get the row picked, Back to the editor;
+//                `full` is the height it needs, when it is short (one or two fields)
 // A list may be { loading: true | "words" } or { error: "words", retry?: () => {} } while its
 // options are not there.
 // An item is { key, label, icon?, hint?, disabled?, next?: () => level, into?: () => level }.
@@ -111,7 +112,7 @@ function focus_step() {
 	el?.focus({ preventScroll: true });
 }
 onMounted(() => {
-	emit("step", { depth: depth.value, kind: kind.value });
+	emit("step", { depth: depth.value, kind: kind.value, full: level.value.full });
 	land();
 });
 let typed = null;
@@ -155,13 +156,13 @@ function push(next, it, extra = {}) {
 		...extra,
 	});
 	query.value = "";
-	emit("step", { depth: depth.value, kind: kind.value });
+	emit("step", { depth: depth.value, kind: kind.value, full: level.value.full });
 	land();
 }
 function pop() {
 	const gone = stack.value.pop();
 	query.value = "";
-	emit("step", { depth: depth.value, kind: kind.value });
+	emit("step", { depth: depth.value, kind: kind.value, full: level.value.full });
 	land();
 	// back in an editor, the part that asked for a field takes the focus again
 	if (gone.return_focus?.isConnected !== false)

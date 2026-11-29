@@ -50,13 +50,13 @@ const asking = ref(false);
 // its search and its foot stay in the window.
 const FULL = 440;
 const LIST = 320;
-function choose_side() {
+function choose_side(full = props.full) {
 	const r = props.anchor?.getBoundingClientRect?.();
 	if (!r) return { side: "bottom", height: 0, list: LIST };
 	const below = window.innerHeight - r.bottom - 14;
-	if (props.full < FULL)
+	if (full < FULL)
 		return {
-			side: below >= props.full || below >= r.top ? "bottom" : "top",
+			side: below >= full || below >= r.top ? "bottom" : "top",
 			height: 0,
 			list: LIST,
 		};
@@ -65,7 +65,16 @@ function choose_side() {
 	const height = Math.min(FULL, r.top - 14);
 	return { side: "top", height, list: fit(height) };
 }
-const { side, height, list } = choose_side();
+const placed = ref(choose_side());
+const side = computed(() => placed.value.side);
+const height = computed(() => placed.value.height);
+const list = computed(() => placed.value.list);
+// a short step (a name, one or two fields) is as tall as it is, and opens under its item when it
+// fits there; a list step keeps the side the picker opened on
+function on_step(e) {
+	wide.value = e.kind === "editor";
+	placed.value = choose_side(e.full || props.full);
+}
 
 function close() {
 	emit("close");
@@ -108,7 +117,7 @@ function pick(e) {
 				:hints="hints"
 				:max_height="list"
 				@pick="pick"
-				@step="wide = $event.kind === 'editor'"
+				@step="on_step"
 				@asking="asking = $event"
 			>
 				<template v-if="$slots.editor" #editor="scope">
