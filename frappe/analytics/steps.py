@@ -121,23 +121,31 @@ class StepSource:
 
 	dialect = "duckdb"
 
-	def __init__(self, name: str, spec, result: dict, currency_paths=()):
+	def __init__(self, name: str, spec, result: dict, currency_paths=(), unread_mixed=()):
 		self.name = name
 		self.label = name
 		self.spec = spec
 		self.result = result
-		# the columns the step's amounts are split by when they span currencies, which its spec did
-		# not ask for: present only when the rows mix currencies, so never a column a later step names
-		own = {g.key for g in spec.group_by}
-		self.currency_columns = {column_name(p) for p in currency_paths if p not in own}
-		# the amount columns whose rows are in several currencies the user may not read
-		self.unread_mixed = set()
 		self.skipped_filters = [
 			{"filter": s["filter"], "via": f"{self.label}: {s['metric']}"} for s in result["skipped_filters"]
 		]
 		names = column_names(result["columns"])
 		self.names = names
 		self.result_columns = dict(zip(names, result["columns"], strict=True))
+		# the columns the step's amounts are split by when they span currencies, which its spec did
+		# not ask for: present only when the rows mix currencies, so never a column a later step names
+		own = {g.key for g in spec.group_by}
+		self.currency_columns = {
+			n
+			for n in (column_name(p) for p in currency_paths if p not in own)
+			if n not in self.result_columns or self.result_columns[n].get("currency_group")
+		}
+		# the amount columns whose rows are in several currencies the user may not read
+		self.unread_mixed = {
+			n
+			for n, c in self.result_columns.items()
+			if c.get("kind") == "metric" and c["name"] in unread_mixed
+		}
 		self.columns = {c["column_name"]: frappe._dict(c) for c in step_columns(result["columns"])}
 		self.qb = PlainQuery
 		self.table = Table("ds")

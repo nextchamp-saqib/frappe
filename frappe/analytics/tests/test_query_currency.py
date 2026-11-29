@@ -664,3 +664,18 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(len(currency), 1, names)
 		self.assertEqual(sorted(row[currency[0]] for row in result["rows"]), self.currencies)
 		self.assertEqual([row[-1] for row in result["rows"]], [expected, expected])
+
+	def test_a_later_step_may_filter_to_one_currency(self):
+		# what the refusal of two currencies asks for: a filter on the field that says the currency
+		spec = self.two_steps({})
+		spec["steps"]["first"]["metrics"] = [{**self.metric("own_amount"), "key": "amount"}]
+		result = run({**spec, "filters": [["currency", "=", self.currencies[0]]]})
+		self.assertEqual(result["rows"], [[self.currencies[0], 5]])
+
+	def test_the_rows_behind_a_point_keep_a_currency_the_spec_groups_by(self):
+		from frappe.analytics.api import get_point_rows
+
+		spec = {"version": 1, "metrics": [self.metric()], "group_by": ["ledger.currency"]}
+		behind = get_point_rows(spec, point={"group": {"ledger.currency": self.currencies[0]}})
+		self.assertIn("ledger.currency", [c["name"] for c in behind["columns"]])
+		self.assertEqual({r["ledger.currency"] for r in behind["rows"]}, {self.currencies[0]})

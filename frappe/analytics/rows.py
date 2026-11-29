@@ -275,7 +275,7 @@ class Behind:
 			if g in q.each:
 				add(q.each[g].field, q.each[g].field)
 				continue
-			if g in q.currency_groups:
+			if g in q.currency_groups and g not in q.own_group_keys and metric.format == "currency":
 				# said beside the amount it is the currency of (`currency_columns`)
 				continue
 			aliases[f"_g{i}"] = g

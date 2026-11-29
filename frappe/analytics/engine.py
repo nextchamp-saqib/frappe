@@ -428,7 +428,10 @@ class Query:
 					).format(frappe.bold(metric.label)),
 					title=_("Several currencies"),
 				)
-			if metric.show_as in ("share_of_total", "running_total"):
+			# a running total along time adds within each group; one along the rows adds across them
+			if metric.show_as == "share_of_total" or (
+				metric.show_as == "running_total" and not self.interval
+			):
 				self.refuse_several_currencies(metric)
 
 	def is_mixed(self, metric) -> bool:
@@ -1249,8 +1252,8 @@ class Query:
 		currencies (`StepSource.currency_columns`): it would break when a filter leaves one."""
 		if not step.currency_columns:
 			return
-		names = [metric.field, metric.date_field, *self.own_group_keys]
-		names += filter_fields_of(*metric.filters, *self.filters)
+		# the spec's own filters may name it: one on the step's fields is pushed down into the step
+		names = [metric.field, metric.date_field, *self.own_group_keys, *filter_fields_of(*metric.filters)]
 		for d in self.derived.values():
 			if is_calculated(d):
 				names += d.names()
@@ -1925,13 +1928,8 @@ def run_step(name: str, steps: dict, pushed: list | None = None) -> StepSource:
 	finally:
 		frappe.local.analytics_step_depth = depth
 	paths = {p for m in inner.requested for p in inner.currency_paths_of(m) if p}
-	source = StepSource(name, spec, result, paths)
-	source.unread_mixed = {
-		column
-		for column, m in zip(source.names[-len(inner.requested) :], inner.requested, strict=True)
-		if len(inner.unread_currencies_of(m)) > 1
-	}
-	return source
+	unread_mixed = {m.key for m in inner.requested if len(inner.unread_currencies_of(m)) > 1}
+	return StepSource(name, spec, result, paths, unread_mixed)
 
 
 def load_step(name: str, steps: dict) -> StepSource:
