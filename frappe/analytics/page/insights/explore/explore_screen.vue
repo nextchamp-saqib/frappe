@@ -19,6 +19,7 @@ import ResultTable from "../builder_shell/result_table.vue";
 import { split_level } from "../builder_shell/use_field_picker.js";
 import NewDashboardDialog from "../new_dashboard_dialog.vue";
 import { chart_href, dashboard_href, go } from "../explore_link.js";
+import { report_view_href, rows_counted } from "../report_view.js";
 import About from "./about.vue";
 import AddToDashboard from "./add_to_dashboard.vue";
 import FixedChart from "./fixed_chart.vue";
@@ -216,9 +217,24 @@ async function copy_link() {
 		host.notify?.(link, "blue");
 	}
 }
+// the rows the chart counts, with its filters and its time range; a condition Desk's list cannot
+// say is said, not dropped for a list that shows other rows
+const NOT_IN_REPORT_VIEW = {
+	condition: () =>
+		__(
+			"Report View cannot show these rows: a filter is on a linked record's field or a derived value, which its filters cannot say."
+		),
+	several: () =>
+		__("Report View cannot show these rows: the chart's values each count different rows."),
+	child: () => __("Report View cannot show these rows: they are rows of a child table."),
+	none: () => __("Report View cannot show these rows: they are not one DocType's rows."),
+};
 function open_report_view() {
-	const s = ex.steps.value[0];
-	if (s?.source.type === "DocType") host.navigate?.(`List/${s.source.name}/Report`);
+	const target = rows_counted(
+		current_mode.value === "rows" ? { rows: rows.value } : { result: result.value }
+	);
+	if (target.reason) return host.notify?.(NOT_IN_REPORT_VIEW[target.reason](), "orange");
+	host.navigate?.(report_view_href(target.doctype, target.filters));
 }
 
 const page_title = computed(() => chart_ref.value?.title || __("Explore"));

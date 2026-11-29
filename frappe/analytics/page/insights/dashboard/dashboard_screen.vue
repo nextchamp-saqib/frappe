@@ -323,8 +323,10 @@ async function delete_dashboard() {
 
 const drill = ref(null);
 
+// the chart as the card shows it: its own type, title and options, with the dashboard's filters
+// and period over it as unsaved work (use_explore.js reads `chart` with `spec`)
 function open_in_explore(item, spec) {
-	host.navigate?.(explore_href(spec ? { spec } : { chart: item.chart }));
+	host.navigate?.(explore_href({ chart: item.chart || undefined, spec: spec || undefined }));
 }
 
 // -- a click outside a card, in Edit, closes its panel

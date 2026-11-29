@@ -39,3 +39,21 @@ export const metric_href = (name) => `/desk/insights/metrics/${encodeURIComponen
 export function new_metric_href(doc) {
 	return `/desk/insights/metrics/new?doc=${encodeURIComponent(JSON.stringify(doc))}`;
 }
+
+// A value as JSON with its keys in order, so two specs that say the same compare equal.
+function stable(value) {
+	if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+	if (value && typeof value === "object")
+		return `{${Object.keys(value)
+			.sort()
+			.map((k) => `${JSON.stringify(k)}:${stable(value[k])}`)
+			.join(",")}}`;
+	return JSON.stringify(value);
+}
+
+/** What a dashboard's run adds to a saved chart, as Explore opens it from a card: the spec the card
+ * showed, or null when it is the chart's own (no filter or period of the dashboard's). */
+export function run_over_chart(chart_spec, shown_spec) {
+	if (!shown_spec || !chart_spec) return shown_spec || null;
+	return stable(shown_spec) === stable(chart_spec) ? null : shown_spec;
+}

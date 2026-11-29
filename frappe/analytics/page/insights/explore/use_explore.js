@@ -11,6 +11,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { write_chart } from "../charts.js";
+import { run_over_chart } from "../explore_link.js";
 import { load_meta, meta_now } from "./meta.js";
 import {
 	SEP,
@@ -593,6 +594,24 @@ export function use_explore(props, { embedded = false } = {}) {
 				if (!next) {
 					steps.value = [];
 					fixed.value = c;
+					return;
+				}
+				// from a dashboard's card: the chart with the dashboard's filters and period over it,
+				// as unsaved work; its type, title and options stay the chart's
+				const over = run_over_chart(c.spec, parse(q.spec));
+				const shown = over ? await steps_for_spec(over, c.chart_type) : null;
+				if (shown) {
+					const { explore, ...options } = c.options || {};
+					Object.assign(shown[shown.length - 1], { chart_type: c.chart_type, options });
+					saved_steps.value = JSON.stringify(next);
+					steps.value = shown;
+					at.value = shown.length - 1;
+					note.value = {
+						text: __(
+							"Shown with the dashboard's filters and period, which the chart does not have."
+						),
+					};
+					load_sources().catch(() => null);
 					return;
 				}
 				take_saved = true;
