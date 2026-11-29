@@ -710,6 +710,7 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       donut.component_props.data.map((d) => d.category),
       ["Commercial", "Government"]
     );
+    // a table's column is not a name: it stays, as every row's company
     const table = chart_config(
       "Table",
       [GROUP, COMPANY, ONE],
@@ -719,14 +720,30 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     ).table;
     assert.deepEqual(
       table.columns.map((c) => c.name),
-      ["customer_group", "Net Sales"]
+      ["customer_group", "company", "Net Sales"]
     );
-    // a group the person picked that is not one that keeps currencies apart stays
-    const plain = { ...COMPANY, currency_apart: undefined };
-    assert.equal(
-      chart_config("Table", [GROUP, plain, ONE], rows, {}, ENV).table.columns
-        .length,
-      3
+  });
+
+  test("a group that keeps currencies apart and is all the chart is grouped by stays", () => {
+    const COMPANY = {
+      name: "company",
+      label: "Company",
+      kind: "group",
+      fieldtype: "Link",
+      currency_apart: true,
+    };
+    const ONE = { ...SALES, currency: "INR" };
+    const bar = chart_config(
+      "Bar",
+      [COMPANY, ONE],
+      [["Kaveri Traders", 5000]],
+      {},
+      ENV
+    );
+    assert.equal(bar.component_props.x, "company");
+    assert.deepEqual(
+      bar.component_props.data.map((d) => d.company),
+      ["Kaveri Traders"]
     );
   });
 

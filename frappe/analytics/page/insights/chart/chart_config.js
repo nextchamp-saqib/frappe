@@ -90,7 +90,7 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 	}
 	options = options || {};
 	const fmt = formatters(env);
-	const shape = read_shape(columns || [], rows || [], env);
+	const shape = read_shape(columns || [], rows || [], env, type);
 
 	// amounts of several currencies that this chart would draw on one scale: the table instead
 	const apart = one_scale_currencies(type, shape);
@@ -218,18 +218,26 @@ export function sort_rows(rows, by, order = "asc") {
 // ---------------------------------------------------------------------------
 // the result, read once
 
-function read_shape(columns, rows, env) {
+function read_shape(columns, rows, env, type) {
 	let records = rows.map((row) =>
 		Object.fromEntries(columns.map((column, i) => [column.name, row[i]]))
 	);
 	// a group that keeps currencies apart and holds one value here (a reader of one company)
-	// names nothing, and an amount whose rows are all in one currency is in that currency
+	// is left out of names, a legend and labels, but not a table's columns, nor a chart it is
+	// all the rows are told apart by; an amount whose rows are all in one currency is in it
 	const one_value = (c) =>
 		c.kind === "group" &&
 		(c.currency_apart || c.currency_group) &&
 		new Set(records.map((r) => r[c.name])).size <= 1;
+	const dropped = new Set(
+		type === "table" || !records.length ? [] : columns.filter(one_value).map((c) => c.name)
+	);
+	const others = columns.filter(
+		(c) => (c.kind === "group" || c.kind === "time") && !dropped.has(c.name)
+	);
+	if (!others.length) dropped.clear();
 	columns = columns
-		.filter((c) => !(records.length && one_value(c)))
+		.filter((c) => !dropped.has(c.name))
 		.map((c) => {
 			if (c.kind !== "metric" || !currency_column(c)) return c;
 			const currencies = currencies_in(c, records);
