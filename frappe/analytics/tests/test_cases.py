@@ -25,7 +25,7 @@ import frappe
 from frappe.analytics import api
 from frappe.permissions import add_user_permission
 from frappe.tests import IntegrationTestCase
-from frappe.utils import getdate
+from frappe.utils import get_datetime, getdate, now_datetime
 from frappe.utils.data import get_first_day_of_the_week
 
 CASES_DIR = os.path.join(os.path.dirname(__file__), "cases")
@@ -40,6 +40,7 @@ DEMO_DOCTYPES = (
 	"Payment Entry",
 	"Customer",
 	"Bin",
+	"Scheduled Job Log",
 )
 ROLE = "CS Reader"
 USERS = {
@@ -296,6 +297,16 @@ SO_STATUSES = [
 	"Cancelled",
 ]
 JAIPUR, DELHI = "Jaipur Timber Works", "Delhi Hardware Mart"
+# `_assign` and `_user_tags` of the invoices, in turn: none, one, two, Desk's empty list
+ASSIGNED = [
+	None,
+	json.dumps([USERS["kaveri"]]),
+	json.dumps([USERS["kaveri"], USERS["admin"]]),
+	"[]",
+	"",
+	json.dumps(["Administrator", USERS["kaveri"], USERS["kaveri"]]),
+]
+TAGS = [None, ",urgent", ",urgent,export", "", ",export", ",", ",export,urgent-2"]
 
 
 def _link(fieldname, doctype):
@@ -403,6 +414,7 @@ def doctypes() -> list[tuple[str, list, dict]]:
 			],
 			sub,
 		),
+		(cs + "Scheduled Job Log", [_field("status", "Data")], {}),
 		(
 			cs + "Payment Entry",
 			[
@@ -431,6 +443,8 @@ class Data:
 		self.warehouses = dict(WAREHOUSES)
 		self.bins = [{"item_code": i, "warehouse": w, "stock_value": v} for i, w, v in BINS]
 		self.si, self.so, self.qtn, self.po, self.pe = [], [], [], [], []
+		self.now = now_datetime()
+		self.jobs = []
 		self.month = start_of(today, "month")
 		self.prev_month = start_of(self.month - datetime.timedelta(days=1), "month")
 		# the last day of last month that a like-for-like comparison with this month reaches
@@ -443,6 +457,7 @@ class Data:
 		self._invoices()
 		self._orders()
 		self._others()
+		self._jobs()
 
 	def ago(self, days):
 		return self.today - datetime.timedelta(days=days)
@@ -534,6 +549,9 @@ class Data:
 				"base_discount_amount": round(net * 0.05 / rate, 2) * rate if len(self.si) % 3 == 0 else 0,
 				"docstatus": kw.get("docstatus", 1),
 				"owner": kw.get("owner", "Administrator"),
+				# the framework's list columns, as Desk writes them
+				"_assign": kw.get("assign"),
+				"_user_tags": kw.get("tags"),
 				"items": self._lines(1 + len(self.si) % 3, usd=rate != 1, no_item=kw.get("no_item", False)),
 			}
 		)
@@ -556,6 +574,8 @@ class Data:
 				statuses[i % len(statuses)],
 				round(self.rng.uniform(20000, 950000), 2),
 				owner=owners[i % 3],
+				assign=ASSIGNED[i % len(ASSIGNED)],
+				tags=TAGS[(i + 1) % len(TAGS)],
 				**({"due_date": None} if i % 9 == 4 else {}),
 			)
 		# one by one, the rows a filter or a range must take or leave
@@ -734,6 +754,15 @@ class Data:
 					}
 				)
 
+	def _jobs(self):
+		"""Runs of scheduled jobs over the last day and before it, by when they were made."""
+		hour = self.now.replace(minute=0, second=0, microsecond=0)
+		at = [self.now - datetime.timedelta(minutes=m) for m in (0, 1, 70, 75, 200, 330, 331, 332, 1300)]
+		# the first hour of the last day, and before it
+		at += [hour - datetime.timedelta(hours=24) + datetime.timedelta(minutes=1)]
+		at += [hour - datetime.timedelta(hours=24, minutes=1), self.now - datetime.timedelta(hours=30)]
+		self.jobs = [{"status": "Complete", "creation": c} for c in at]
+
 	# what a user reads
 
 	def mine(self, rows, user, submitted=True):
@@ -907,12 +936,37 @@ def _(d, user):
 	return main(series(rows, pd, "month", [total("base_net_total")], lo=lo, hi=hi))
 
 
+def assigned(r):
+	return sorted(set(json.loads(r["_assign"]) if r["_assign"] else [])) or [None]
+
+
+def tagged(r):
+	return sorted({t for t in (r["_user_tags"] or "").split(",") if t}) or [None]
+
+
+def by_each(rows, members):
+	"""A count for each member: a record with two counts in both; one with none in the None group."""
+	out = defaultdict(int)
+	for r in rows:
+		for m in members(r):
+			out[(m,)] += 1
+	return {k: [v] for k, v in out.items()}
+
+
 @oracle("LS01")
 def _(d, user):
 	rows = in_2026(d, user)
+
+	def no_total(test, result):
+		# the groups add up to more than the records: a table adds no total
+		test.assertIsNone(result["columns"][-1]["aggregate"])
+		test.assertTrue(result["columns"][0]["multiplies"])
+
 	return {
 		"status": Expect(grouped(rows, by("status"), [count])),
 		"owner": Expect(grouped(rows, by("owner"), [count])),
+		"assigned_to": Expect(by_each(rows, assigned), check=no_total),
+		"tags": Expect(by_each(rows, tagged), check=no_total),
 	}
 
 
@@ -1382,11 +1436,12 @@ def _(d, user):
 	def since(start):
 		return Expect({(): [len([r for r in d.mine(d.si, user) if between(pd(r), start, d.today)])]})
 
-	# today less the span: six months back from today, not from the 1st of that month
+	# today less the span
 	return {
 		"30_days": since(d.today - relativedelta(days=30)),
 		"90_days": since(d.today - relativedelta(days=90)),
-		"6_months": since(d.today - relativedelta(months=6)),
+		# with this month to date: from the 1st of the month five before this one
+		"6_months": since(start_of(d.today - relativedelta(months=5), "month")),
 	}
 
 
@@ -1532,16 +1587,51 @@ def _(d, user):
 	return main(out)
 
 
+def fiscal_year_of(day, filters):
+	"""The suite's `analytics_fiscal_year`: Kaveri Traders' year starts on 1 April, when a filter
+	names it; the others are answered by no app, so they read the calendar year."""
+	if {f[2] for f in filters if f[0] == "company" and f[1] == "="} != {KAVERI}:
+		return None
+	day = getdate(day)
+	start = datetime.date(day.year if day.month >= 4 else day.year - 1, 4, 1)
+	return start, start + relativedelta(years=1) - datetime.timedelta(days=1)
+
+
 @oracle("UR32")
 def _(d, user):
-	lo, hi = fixed("2026-04-01", "2027-03-31")
-	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
-	rows = series(rows, pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today))
-	out, running = {}, 0
-	for k in sorted(rows):
-		running += rows[k][0]
-		out[k] = [running]
-	return main(out)
+	def running(lo, hi):
+		rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+		rows = series(rows, pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today))
+		out, so_far = {}, 0
+		for k in sorted(rows):
+			so_far += rows[k][0]
+			out[k] = [so_far]
+		return out
+
+	return {
+		"main": Expect(running(*calendar(d.today, "current", "year"))),
+		"kaveri": Expect(running(*fiscal_year_of(d.today, [["company", "=", KAVERI]]))),
+	}
+
+
+@oracle("UR35")
+def _(d, user):
+	now = now_datetime()
+	hour = now.replace(minute=0, second=0, microsecond=0)
+	start = hour - datetime.timedelta(hours=24)
+	counts = {start + datetime.timedelta(hours=h): 0 for h in range(25)}
+	for job in d.jobs:
+		if start <= job["creation"] <= now:
+			counts[job["creation"].replace(minute=0, second=0, microsecond=0)] += 1
+
+	def hours(test, result):
+		period = result["columns"][0]
+		test.assertEqual(
+			(period["fieldtype"], period["time_zone"]), ("Datetime", frappe.utils.get_system_timezone())
+		)
+		test.assertEqual(result["partial"]["last"]["period"], hour.strftime("%Y-%m-%d %H:00:00"))
+
+	return main({(k.strftime("%Y-%m-%d %H:00:00"),): [v] for k, v in counts.items()}, check=hours)
 
 
 @oracle("UR33")
@@ -1632,6 +1722,10 @@ class TestCases(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		# the suite's own fiscal years, whatever app the site has
+		cls.enterClassContext(
+			cls.patch_hooks({"analytics_fiscal_year": ["frappe.analytics.tests.test_cases.fiscal_year_of"]})
+		)
 		cls.cases = {c["id"]: c for c in load_cases()}
 		cls.data = Data(getdate())
 		cls.drop()
@@ -1709,8 +1803,13 @@ class TestCases(IntegrationTestCase):
 			return doc
 
 		for row in d.si:
-			doc = submitted("Sales Invoice", row)
-			frappe.db.set_value(doc.doctype, doc.name, "owner", row["owner"], update_modified=False)
+			doc = submitted("Sales Invoice", row, skip=("_assign", "_user_tags"))
+			frappe.db.set_value(
+				doc.doctype,
+				doc.name,
+				{"owner": row["owner"], "_assign": row["_assign"], "_user_tags": row["_user_tags"]},
+				update_modified=False,
+			)
 		for row in d.so:
 			doc = submitted("Sales Order", row)
 			if row["creation"]:
@@ -1719,6 +1818,9 @@ class TestCases(IntegrationTestCase):
 		for doctype, rows in (("Quotation", d.qtn), ("Purchase Order", d.po), ("Payment Entry", d.pe)):
 			for row in rows:
 				submitted(doctype, row)
+		for row in d.jobs:
+			doc = new("Scheduled Job Log", status=row["status"])
+			frappe.db.set_value(doc.doctype, doc.name, "creation", row["creation"], update_modified=False)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -1814,6 +1916,119 @@ class TestCases(IntegrationTestCase):
 			self.assertEqual(result["partial"]["last"]["period"], str(start))
 			self.assertEqual(result["partial"]["last"]["to"], str(today))
 
+	def by_each_spec(self, metrics, **spec):
+		return fixture_spec(
+			{
+				"version": 1,
+				"metrics": metrics,
+				"group_by": [{"field": "_assign", "each": True, "key": "assigned_to"}],
+				"time": {"range": {"from": "2026-01-01", "to": "2026-12-31"}},
+				"filters": [["docstatus", "=", 1]],
+				**spec,
+			}
+		)
+
+	def test_each_member_adds_up_counts_sums_and_extremes(self):
+		count_ = {
+			"key": "n",
+			"label": "N",
+			"doctype": "Sales Invoice",
+			"aggregate": "count",
+			"date_field": "posting_date",
+		}
+		net = {**count_, "key": "net", "label": "Net", "aggregate": "sum", "field": "base_net_total"}
+		low = {**net, "key": "low", "label": "Low", "aggregate": "min"}
+		high = {**net, "key": "high", "label": "High", "aggregate": "max"}
+		frappe.set_user(USERS["kaveri"])
+		result = api.query(self.by_each_spec([count_, net, low, high]))
+		rows = in_2026(self.data, "kaveri")
+		want = defaultdict(list)
+		for r in rows:
+			for m in assigned(r):
+				want[m].append(r["base_net_total"])
+		got = {row[0]: row[1:] for row in result["rows"]}
+		self.assertEqual(set(got), set(want))
+		for member, values in want.items():
+			self.assertEqual(got[member][0], len(values), member)
+			for value, expected in zip(got[member][1:], (sum(values), min(values), max(values)), strict=True):
+				self.assertTrue(_same(value, expected), (member, value, expected))
+		# Administrator's list names a member twice: the invoice counts once for them
+		self.assertIn("Administrator", got)
+
+		# the database cannot cut the groups before they are split: the top two members by count
+		top_two = api.query(self.by_each_spec([count_], order_by=[{"by": "n", "order": "desc"}], limit=2))
+		counts = sorted(((len(v), m) for m, v in want.items()), key=lambda x: -x[0])[:2]
+		self.assertEqual([r[1] for r in top_two["rows"]], [c for c, _m in counts])
+
+	def test_each_member_refuses_what_does_not_add_up(self):
+		frappe.set_user(USERS["kaveri"])
+		base = {
+			"key": "v",
+			"label": "Average net",
+			"doctype": "Sales Invoice",
+			"field": "base_net_total",
+			"date_field": "posting_date",
+		}
+		for aggregate in ("avg", "count_distinct"):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				api.query(self.by_each_spec([{**base, "aggregate": aggregate}]))
+			self.assertIn("cannot be read by each of Assigned To", str(caught.exception))
+		with self.assertRaises(frappe.ValidationError) as caught:
+			api.query(self.by_each_spec([{**base, "aggregate": "sum", "show_as": "share_of_total"}]))
+		self.assertIn("share of the total", str(caught.exception))
+		# a child table is neither assigned nor tagged
+		line = {"key": "n", "label": "N", "doctype": "Sales Invoice Item", "aggregate": "count"}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			api.query(self.by_each_spec([{**line, "parent_doctype": "Sales Invoice"}], time=None))
+		self.assertIn("has no Assigned To", str(caught.exception))
+		frappe.clear_last_message()
+
+	def test_the_rows_behind_a_member_and_behind_none(self):
+		count_ = {"key": "n", "label": "N", "doctype": "Sales Invoice", "aggregate": "count"}
+		spec = self.by_each_spec([{**count_, "date_field": "posting_date"}])
+		frappe.set_user(USERS["kaveri"])
+		result = api.query(spec)
+		self.assertIn(None, [r[0] for r in result["rows"]])
+		for member, n in result["rows"]:
+			point = {"metric": "n", "group": {"assigned_to": member}}
+			behind = api.get_point_rows(spec, "n", point, 0, 500)
+			self.assertEqual(behind["total"], n, member)
+		# tags: a tag between two commas, or the last one, and not a longer tag it starts
+		tags = fixture_spec({**spec, "group_by": [{"field": "_user_tags", "each": True, "key": "tags"}]})
+		for tag, n in api.query(tags)["rows"]:
+			behind = api.get_point_rows(tags, "n", {"metric": "n", "group": {"tags": tag}}, 0, 500)
+			self.assertEqual(behind["total"], n, tag)
+
+	def test_an_hour_is_read_from_a_datetime(self):
+		entry = self.entry("UR35", "main")
+		frappe.set_user(USERS["admin"])
+		dated = json.loads(json.dumps(fixture_spec(self.entry("UR13", "30_days")["spec"])))
+		dated["time"] = {"interval": "hour", "range": {"last": 24, "unit": "hour"}}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			api.query(dated)
+		self.assertIn("holds days", str(caught.exception))
+		frappe.clear_last_message()
+		# each hour against the hour before, and the rows behind an hour
+		changes = fixture_spec(entry["spec"])
+		changes["metrics"] = [{**changes["metrics"][0], "show_as": "change"}]
+		plain = {r[0]: r[1] for r in api.query(fixture_spec(entry["spec"]))["rows"]}
+		hours = sorted(plain)
+		for row in api.query(changes)["rows"]:
+			i = hours.index(row[0])
+			self.assertEqual(row[1], plain[row[0]] - plain[hours[i - 1]] if i else None, row[0])
+		busiest = max(hours, key=lambda h: plain[h])
+		behind = api.get_point_rows(fixture_spec(entry["spec"]), "runs", {"metric": "runs", "time": busiest})
+		self.assertEqual(behind["total"], plain[busiest])
+
+	def test_a_dashboards_company_filter_reads_that_companys_fiscal_year(self):
+		entry = self.entry("UR32", "main")
+		frappe.set_user(USERS["kaveri"])
+		calendar_year = api.query(fixture_spec(entry["spec"]))
+		self.assertEqual(calendar_year["covers"]["from"], str(start_of(self.data.today, "year")))
+		filtered = api.query(fixture_spec(entry["spec"]), filters=[["company", "=", KAVERI]])
+		start, _end = fiscal_year_of(self.data.today, [["company", "=", KAVERI]])
+		self.assertEqual(filtered["covers"]["from"], str(start))
+
 	def check_rows(self, case_id, user):
 		expect = self.expected(case_id, "rows", user)
 		frappe.set_user(USERS[user])
@@ -1838,7 +2053,7 @@ class TestCases(IntegrationTestCase):
 	def test_every_case_is_here(self):
 		cases = list(self.cases.values())
 		self.assertEqual(len(cases), 101)
-		self.assertEqual(sum(len(c["specs"]) for c in cases), 101)
+		self.assertEqual(sum(len(c["specs"]) for c in cases), 105)
 		self.assertEqual(sum(1 for c in cases if c.get("rows")), 2)
 		# every spec and rows query has an oracle, and so a test
 		for c in cases:

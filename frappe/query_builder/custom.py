@@ -324,11 +324,12 @@ class CountDistinct(DistinctOptionFunction):
 		self._distinct = True
 
 
-DATE_TRUNC_UNITS = ("day", "week", "month", "quarter", "year")
+DATE_TRUNC_UNITS = ("hour", "day", "week", "month", "quarter", "year")
 
 
 class DateTrunc(Function):
-	"""The first day of the day, week, month, quarter or year a date falls in, as a DATE.
+	"""The first day of the day, week, month, quarter or year a date falls in, as a DATE; for an
+	hour, the start of the hour a datetime falls in, as a DATETIME (on SQLite, its text).
 
 	Weeks start on System Settings' `first_day_of_the_week`."""
 
@@ -351,6 +352,13 @@ class DateTrunc(Function):
 	def get_function_sql(self, **kwargs):
 		f = self.args[0].get_sql(with_alias=False, subquery=True, **kwargs)
 		unit, start = self._unit, self._week_start
+		if unit == "hour":
+			if self._postgres:
+				return f"DATE_TRUNC('hour', CAST({f} AS TIMESTAMP))"
+			if self._sqlite:
+				return f"STRFTIME('%Y-%m-%d %H:00:00', {f})"
+			# no DATE_FORMAT: its `%` would read as a placeholder
+			return f"(CAST(DATE({f}) AS DATETIME) + INTERVAL HOUR({f}) HOUR)"
 		if self._postgres:
 			# a DATE, so a literal has a type and EXTRACT one signature; MOD, as `%` reads as a placeholder
 			d = f"CAST({f} AS DATE)"

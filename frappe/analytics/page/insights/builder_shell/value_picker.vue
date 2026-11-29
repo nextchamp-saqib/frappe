@@ -29,7 +29,12 @@ const KINDS = [
 	{ key: "Average", label: __("Average of…"), accept: number },
 	{ key: "Min", label: __("Minimum of…"), accept: (f) => number(f) || is_date(f) },
 	{ key: "Max", label: __("Maximum of…"), accept: (f) => number(f) || is_date(f) },
-	{ key: "Count Distinct", label: __("Unique count of…"), accept: (f) => f.can_group !== false },
+	// a list column's whole value is no member: Assigned To is grouped by each
+	{
+		key: "Count Distinct",
+		label: __("Unique count of…"),
+		accept: (f) => f.can_group !== false && !f.each,
+	},
 ];
 
 const rows = computed(() => [

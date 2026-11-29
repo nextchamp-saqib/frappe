@@ -44,13 +44,17 @@ Only `version` and `metrics` are required. An unknown key is refused by name.
 Any metric can have `show_as`: `change` or `percent_change` (against the period before; needs `time.interval`), `running_total`, `share_of_total`.
 
 **group_by**: fieldnames, or a path through a Link (`customer.territory`). At most 5. A number in ranges: `{"field": "grand_total", "key": "size", "ranges": [{"label": "Small", "to": 1000}, {"label": "Large", "from": 1000}]}`. Both ends are in a range, and a value takes the first range it falls in.
+Assigned To and Tags (Desk's list columns `_assign` and `_user_tags`): `{"field": "_assign", "each": true, "key": "assigned_to", "label": "Assigned To"}`. A record counts for each member it holds, so one with two assignees is in both groups, and records with none are in one group of `null` ("Not assigned", "No tags"). Only `count`, `sum`, `min` and `max` work with it, and no `share_of_total`; the groups add up to more than the records (`multiplies` on the column), so never give their total.
 
 **filters**: `[field, operator, value]`, three items. Operators: `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in` (a list), `like`, `not like`, `is` (`"set"` or `"not set"`), `between` (two values).
 
-**time**: `interval` is `day`, `week`, `month`, `quarter` or `year`; the result has a `period` column. `range` is one of:
+**time**: `interval` is `hour`, `day`, `week`, `month`, `quarter` or `year`; the result has a `period` column. `range` is one of:
 - this or the last calendar period: `{"calendar": "current", "unit": "year"}`, `{"calendar": "previous", "unit": "quarter"}`
-- rolling up to today: `{"last": 12, "unit": "month"}`
+- this or the last fiscal year: `{"calendar": "current", "unit": "fiscal_year"}`. The site's app says when it starts (ERPNext: its Fiscal Year, for the Company a filter names, else the user's default Company); with no such app it is the calendar year. A fiscal year is never `last`, and never an interval.
+- rolling up to today: `{"last": 12, "unit": "month"}`, today less 12 months. With `"periods": "to_date"` it is this period to date and the ones before it: `{"last": 6, "unit": "month", "periods": "to_date"}` runs from the 1st of the month five before this one.
 - dates: `{"from": "2026-01-01", "to": "2026-03-31"}`
+
+An `hour` interval, or `{"last": 24, "unit": "hour"}`, needs a Datetime `date_field` (`creation`, not `posting_date`). Hours are in the site's time zone, which the period column names in `time_zone`: say it.
 
 There is no `timespan` key: a period is always `time.range`.
 

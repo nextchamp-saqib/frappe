@@ -5,6 +5,8 @@ earlier step a metric on it read, or a formula's parts. `rows(spec, point, metri
 of the chart and the point as the chart emits it (`{metric, time, group: {key: value}}`), where
 `metric` is a metric's key."""
 
+import datetime
+import json
 from dataclasses import replace
 
 from pypika import Order
@@ -14,7 +16,7 @@ from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.links import Links
 from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
-from frappe.analytics.terms import as_json_value, column_of
+from frappe.analytics.terms import as_json_value, column_of, like_text
 from frappe.utils import add_days, getdate
 from frappe.utils.dateutils import get_period_ending
 
@@ -103,6 +105,13 @@ def readable_formula(formula: str, labels: dict | None = None) -> str:
 	return " ".join("".join(out).split())
 
 
+def as_moment(value, end=False):
+	"""A bound as a datetime: a day starts at its first moment, or, as an end, runs to its last."""
+	if value is None or isinstance(value, datetime.datetime):
+		return value
+	return datetime.datetime.combine(value, datetime.time.max if end else datetime.time.min)
+
+
 def point_key(q, point) -> tuple:
 	key = []
 	if q.interval:
@@ -126,7 +135,10 @@ class Behind:
 		q = self.q
 		start, end = q.date_bounds()
 		period = None
-		if q.interval and self.point.get("time"):
+		if q.interval == "hour" and self.point.get("time"):
+			first = engine.hour_of(self.point["time"])
+			period = (first, first + engine.HOUR - datetime.timedelta(microseconds=1))
+		elif q.interval and self.point.get("time"):
 			first = getdate(self.point["time"])
 			last = (
 				add_days(first, 6)
@@ -134,6 +146,11 @@ class Behind:
 				else getdate(get_period_ending(first, engine.DESK_INTERVALS[q.interval]))
 			)
 			period = (first, last)
+		if q.hourly():
+			# a range or a period of hours: every bound a datetime, a day's end its last moment
+			start, end = as_moment(start), as_moment(end, end=True)
+			if period:
+				period = (as_moment(period[0]), as_moment(period[1], end=True))
 		if period:
 			return max(period[0], start or period[0]), min(period[1], end or period[1])
 		if start and end:
@@ -152,18 +169,38 @@ class Behind:
 			return []
 		if not metric.date_field:
 			frappe.throw(_("Metric {0} has no date field").format(metric.label))
-		first, last = (d.isoformat() for d in time_range)
-		if datetime_field:
+		first, last = (str(d) for d in time_range)
+		if datetime_field and not isinstance(time_range[1], datetime.datetime):
 			last = f"{last} 23:59:59.999999"
 		return [[metric.date_field, "between", [first, last]]]
 
 	def group_filters(self):
 		out = []
 		for g in self.q.group_keys:
-			if g not in self.group:
+			if g not in self.group or g in self.q.each:
 				continue
 			value = self.group[g]
 			out.append([g, "is", "not set"] if value in (None, "") else [g, "=", value])
+		return out
+
+	def each_conditions(self, doctype: str) -> list:
+		"""A point's member of a list column: the records that hold it, or, for the empty group, the
+		ones that hold none."""
+		table = frappe.qb.DocType(doctype)
+		out = []
+		for key, g in self.q.each.items():
+			if key not in self.group:
+				continue
+			column, member = table[g.field], self.group[key]
+			if member in (None, ""):
+				# what Desk leaves when the last member goes, or never wrote one
+				out.append(column.isnull() | column.isin(["", "[]" if g.field == "_assign" else ","]))
+			elif g.field == "_assign":
+				out.append(column.like(f'%"{like_text(json.dumps(member)[1:-1])}"%'))
+			else:
+				# `,a,b`: a tag between two commas, or the last one
+				tag = like_text(member)
+				out.append(column.like(f"%,{tag},%") | column.like(f"%,{tag}"))
 		return out
 
 	# a metric on a DocType
@@ -191,6 +228,7 @@ class Behind:
 				frappe.throw(_("{0} has no field {1}").format(doctype, f[0]))
 			filters.append(f)
 		plain, conditions = engine.split_derived(filters, derived, terms)
+		conditions += self.each_conditions(doctype)
 		if parent_doctype:
 			plain.append(["parenttype", "=", parent_doctype])
 
@@ -227,6 +265,9 @@ class Behind:
 		if metric.field:
 			add(metric.field, metric.field)
 		for i, g in enumerate(q.group_keys):
+			if g in q.each:
+				add(q.each[g].field, q.each[g].field)
+				continue
 			aliases[f"_g{i}"] = g
 			add(g, f"_g{i}" if engine.is_term(g, derived) else g)
 		for j, path in enumerate(engine.currency_columns(meta, links, columns, names)):

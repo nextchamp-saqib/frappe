@@ -182,6 +182,8 @@ def insights_query(
 				"currency_group",
 				"currencies",
 				"show_as",
+				"time_zone",
+				"multiplies",
 			)
 			if c.get(k)
 		}

@@ -2,7 +2,7 @@
  "id": "UR13",
  "title": "The last 30 days, the last 90, the last 6 months",
  "user": "kaveri",
- "says": "30 and 90 days, yes; the last 6 months with this one (from 1 Jun), no: a rolling range without an interval starts at today less the span (29 May)",
+ "says": "yes: the 30 and 90 days as a span up to today, the last 6 months with this one to date (from 1 Jun) as `periods: \"to_date\"`",
  "specs": [
   {
    "name": "30_days",
@@ -78,7 +78,8 @@
     "time": {
      "range": {
       "last": 6,
-      "unit": "month"
+      "unit": "month",
+      "periods": "to_date"
      }
     },
     "filters": [

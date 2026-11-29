@@ -16,6 +16,8 @@
 import { add_months } from "../dates.js";
 
 export const INTERVALS = [
+	// an hour only of a Datetime: a Date holds days
+	{ value: "Hourly", label: "Hour", datetime: true },
 	{ value: "Daily", label: "Day" },
 	{ value: "Weekly", label: "Week" },
 	{ value: "Monthly", label: "Month" },
@@ -44,6 +46,7 @@ const SPEC_AGGREGATES = {
 	Max: "max",
 };
 const SPEC_UNITS = {
+	Hourly: "hour",
 	Daily: "day",
 	Weekly: "week",
 	Monthly: "month",
@@ -55,6 +58,16 @@ const SCREEN_AGGREGATES = invert(SPEC_AGGREGATES);
 const SCREEN_INTERVALS = invert(SPEC_UNITS);
 // the column of an earlier step's result that holds its period
 export const PERIOD = "period";
+// the framework's list columns a group reads each member of (`spec.EACH_FIELDS`), with the key and
+// label the spec writes for them
+export const EACH_FIELDS = {
+	_assign: { key: "assigned_to", label: "Assigned To" },
+	_user_tags: { key: "tags", label: "Tags" },
+};
+/** A group's column in its step's result: a list column's is its key, a field's its path. */
+export function group_column(g) {
+	return EACH_FIELDS[g.field] ? g.key || EACH_FIELDS[g.field].key : g.field;
+}
 // a step's name in the spec, at most this long
 const MAX_STEP_NAME = 140;
 
@@ -419,7 +432,7 @@ function step_spec(steps, i, ctx) {
 		time.interval = SPEC_UNITS[step.compare];
 	if (step.range && date_field) time.range = { ...step.range };
 	if (Object.keys(time).length) spec.time = time;
-	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g.field));
+	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g));
 	if (groups.length) spec.group_by = groups;
 	if (step.filters.length) spec.filters = step.filters.map((f) => [...f]);
 	const related = related_of(step);
@@ -474,8 +487,17 @@ function filter_step_spec(steps, i, ctx) {
 	return spec;
 }
 
-/** A group as the spec takes it: a field's path, or a number of a result in ranges. */
-function group_of(step, field) {
+/** A group as the spec takes it: a field's path, each member of a list column, or a number of a
+ * result in ranges. */
+function group_of(step, g) {
+	const field = g.field;
+	if (EACH_FIELDS[field])
+		return {
+			field,
+			each: true,
+			key: g.key || EACH_FIELDS[field].key,
+			label: g.label || EACH_FIELDS[field].label,
+		};
 	const c = step.calculated.find((x) => x.fieldname === field && x.ui?.ranges);
 	if (!c) return field;
 	return {
@@ -589,7 +611,7 @@ export function result_columns(steps, i, ctx = {}) {
 		const what = c
 			? `ranges:${of(c.ui.of)}:${JSON.stringify(c.ui.ranges)}`
 			: `group:${of(g.field)}`;
-		columns.set(step_column(g.field), what);
+		columns.set(step_column(group_column(g)), what);
 	}
 	const label_of = (f) => (ctx.label_of ? ctx.label_of(i, f) : f);
 	const keys = number_keys(step, label_of, ctx.__);
@@ -603,7 +625,8 @@ function column_labels(steps, i, ctx) {
 	if (i > 0 && is_filter_step(step)) return column_labels(steps, i - 1, ctx);
 	const label_of = (f) => (ctx.label_of ? ctx.label_of(i, f) : f);
 	const out = new Map();
-	for (const g of step.group) if (!g.interval) out.set(step_column(g.field), label_of(g.field));
+	for (const g of step.group)
+		if (!g.interval) out.set(step_column(group_column(g)), label_of(g.field));
 	const keys = number_keys(step, label_of, ctx.__);
 	number_labels(step, label_of, ctx.__).forEach((l, k) => out.set(keys[k], l));
 	return out;
@@ -743,7 +766,7 @@ function sort_names(step, i, ctx, __) {
 	const names = new Set([
 		...number_labels(step, label_of, __),
 		...number_keys(step, label_of, __),
-		...step.group.filter((g) => !g.interval).map((g) => g.field),
+		...step.group.filter((g) => !g.interval).map(group_column),
 	]);
 	if (step.group.some((g) => g.interval)) names.add(PERIOD);
 	return names;
@@ -888,6 +911,15 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			step.group.push({ field: g });
 			continue;
 		}
+		if (g.each) {
+			const own = EACH_FIELDS[g.field];
+			const group = { field: g.field };
+			// a key or label of the spec's own, kept as it was written
+			if (g.key && g.key !== own?.key) group.key = g.key;
+			if (g.label && g.label !== own?.label) group.label = g.label;
+			step.group.push(group);
+			continue;
+		}
 		step.group.push({ field: g.key });
 		step.calculated.push({
 			fieldname: g.key,
@@ -944,10 +976,17 @@ function reads_rows_again(spec, before) {
 export function condition_of_range(range, date_field) {
 	if (!date_field || !range) return null;
 	if (range.last) {
-		const preset = `last ${range.last} ${range.unit}s`;
+		const to_date = range.periods === "to_date" ? " to date" : "";
+		const preset = `last ${range.last} ${range.unit}s${to_date}`;
 		return ROLLING_PRESETS.includes(preset) ? [date_field, "timespan", preset] : null;
 	}
 	if (range.calendar) {
+		if (range.unit === "fiscal_year")
+			return [
+				date_field,
+				"timespan",
+				`${range.calendar === "current" ? "this" : "last"} fiscal year`,
+			];
 		const unit = range.unit === "day" ? null : range.unit;
 		if (!unit)
 			return [date_field, "timespan", range.calendar === "current" ? "today" : "yesterday"];
@@ -966,7 +1005,7 @@ export function condition_of_range(range, date_field) {
 /** The period as a filter on rows, which have no time range: a span up to today as the two days it
  * runs between. */
 export function range_as_filter(range, date_field, today) {
-	if (!range || !date_field) return null;
+	if (!range || !date_field || server_bounds(range)) return null;
 	if (!range.last) return condition_of_range(range, date_field);
 	if (!today) return null;
 	const months = { month: 1, quarter: 3, year: 12 }[range.unit];
@@ -982,8 +1021,23 @@ export function range_as_filter(range, date_field, today) {
 	return [date_field, "between", [from, today]];
 }
 
+/** Whether a range's start is the server's to say: an app's fiscal year, hours from now, and a
+ * period's start (weeks start on the site's first day). */
+function server_bounds(range) {
+	return range.unit === "fiscal_year" || range.unit === "hour" || range.periods === "to_date";
+}
+
+/** The time range a list of rows is read over on the server (`get_rows`'s own), when it cannot be
+ * said as a filter here; else null. */
+export function rows_time(steps, i, ctx = {}) {
+	const step = steps[i];
+	if (!step?.range || step.source.type !== "DocType" || !server_bounds(step.range)) return null;
+	const date_field = date_field_of(step, ctx.fields?.[i]);
+	return date_field ? { time_range: { ...step.range }, date_field } : null;
+}
+
 // the date filter's presets that are a span up to today, not a calendar period
-const ROLLING_PRESETS = ["last 6 months"];
+const ROLLING_PRESETS = ["last 6 months", "last 6 months to date", "last 24 hours"];
 
 /** The date filter's condition as a time range of the spec; null for one it cannot say. */
 export function range_of_condition([, op, value]) {
@@ -995,6 +1049,13 @@ export function range_of_condition([, op, value]) {
 	const v = String(value || "").toLowerCase();
 	if (v === "today") return { calendar: "current", unit: "day" };
 	if (v === "yesterday") return { calendar: "previous", unit: "day" };
+	const fiscal = /^(this|last) fiscal year$/.exec(v);
+	if (fiscal)
+		return { calendar: fiscal[1] === "this" ? "current" : "previous", unit: "fiscal_year" };
+	const to_date = /^last (\d+) (month|quarter|year)s? to date$/.exec(v);
+	if (to_date) return { last: Number(to_date[1]), unit: to_date[2], periods: "to_date" };
+	const hours = /^last (\d+) hours?$/.exec(v);
+	if (hours) return { last: Number(hours[1]), unit: "hour" };
 	const calendar = /^(this|last) (week|month|quarter|year)$/.exec(v);
 	if (calendar)
 		return { calendar: calendar[1] === "this" ? "current" : "previous", unit: calendar[2] };

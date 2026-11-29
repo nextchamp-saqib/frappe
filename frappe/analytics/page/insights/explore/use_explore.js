@@ -33,6 +33,7 @@ import {
 	reconcile,
 	result_name,
 	rows_args,
+	rows_time,
 	short_label,
 	show_as_short,
 	source_of,
@@ -296,6 +297,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					rows: args,
 					start,
 					limit: page_size.value,
+					...rows_time(steps.value, i, ctx.value),
 				});
 				if (mine !== request) return;
 				rows.value = more ? { ...out, rows: [...rows.value.rows, ...out.rows] } : out;

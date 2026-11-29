@@ -14,6 +14,7 @@ from frappe.analytics.spec import (
 	AggregateMetric,
 	CalendarRange,
 	DateRange,
+	EachGroup,
 	FieldGroup,
 	Filter,
 	FormulaMetric,
@@ -140,6 +141,21 @@ EXAMPLES = {
 		],
 	),
 	"dates": v1(metrics=[TODO], time={"range": {"from": "2026-01-01", "to": "2026-03-31"}}),
+	"each member": v1(
+		metrics=[TODO],
+		group_by=[
+			{"field": "_assign", "each": True, "key": "assigned_to", "label": "Assigned To"},
+			{"field": "_user_tags", "each": True, "key": "tags"},
+		],
+		time={"range": {"last": 6, "unit": "month", "periods": "to_date"}},
+	),
+	"hours": v1(
+		metrics=[{**TODO, "date_field": "creation"}],
+		time={"interval": "hour", "range": {"last": 24, "unit": "hour"}},
+	),
+	"fiscal year": v1(
+		metrics=[TODO], time={"interval": "month", "range": {"calendar": "previous", "unit": "fiscal_year"}}
+	),
 	"open end": v1(metrics=[TODO], time={"interval": "day", "range": {"from": "2026-01-01"}}),
 	"filters after counting": v1(
 		metrics=[{"key": "net", "label": "Net", "step": "by month", "aggregate": "max", "field": "net"}],
@@ -182,6 +198,29 @@ class TestSpecKeys(IntegrationTestCase):
 				self.assertEqual(parse(dump(spec)), spec)
 				self.assertEqual(parse(json.dumps(value)), spec)
 
+	def test_each_member_hours_and_fiscal_years_are_said_one_way(self):
+		def group(g):
+			return v1(metrics=[TODO], group_by=[g])
+
+		def time_range(r):
+			return v1(metrics=[TODO], time={"range": r})
+
+		# the list column as one value is a second way to say each member, which nobody means
+		refused(self, group("_assign"), "_assign", "holds a list", '"each": true')
+		refused(self, group({"field": "_user_tags", "ranges": [{"label": "a", "to": 1}]}), "holds a list")
+		refused(self, group({"field": "status", "each": True}), "each value is for", "_assign", "_user_tags")
+		refused(self, group({"field": "_assign", "each": False}), "each must be true")
+		refused(self, group({"field": "_assign", "each": True, "ranges": []}), "ranges", "is not a key")
+		self.assertEqual(
+			parse(group({"field": "_user_tags", "each": True})).group_by, (EachGroup("_user_tags", "tags"),)
+		)
+		refused(
+			self, time_range({"calendar": "current", "unit": "hour"}), "not a calendar period", '"last": 1'
+		)
+		refused(self, time_range({"last": 2, "unit": "fiscal_year"}), "this one or the last one")
+		refused(self, time_range({"last": 2, "unit": "month", "periods": "complete"}), "complete", "to_date")
+		refused(self, time_range({"from": "2026-01-01", "periods": "to_date"}), "periods", "is not a key")
+
 	def test_the_objects_of_each_key(self):
 		s = parse(EXAMPLES["aggregate"])
 		m = s.metrics[0]
@@ -209,6 +248,15 @@ class TestSpecKeys(IntegrationTestCase):
 		self.assertEqual(f.metrics[1].key, "orders")
 		self.assertEqual(f.time.range, RollingRange(12, "week"))
 		self.assertEqual(saved_metrics(f), {"Net Sales", "Orders"})
+
+		each = parse(EXAMPLES["each member"])
+		self.assertEqual(
+			each.group_by,
+			(EachGroup("_assign", "assigned_to", "Assigned To"), EachGroup("_user_tags", "tags")),
+		)
+		self.assertEqual(each.time.range, RollingRange(6, "month", "to_date"))
+		self.assertEqual(parse(EXAMPLES["hours"]).time.range, RollingRange(24, "hour"))
+		self.assertEqual(parse(EXAMPLES["fiscal year"]).time.range, CalendarRange("previous", "fiscal_year"))
 
 		g = parse(EXAMPLES["ranges"]).group_by[0]
 		self.assertIsInstance(g, RangeGroup)

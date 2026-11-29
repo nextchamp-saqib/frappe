@@ -112,8 +112,13 @@ function row_open(el, k, g) {
 		? { kind: "period", anchor: el, index: k }
 		: { kind: "replace", anchor: el, index: k };
 }
+// an hour only of a Datetime: a Date holds days
+const holds_time = (name) =>
+	field_of(name).fieldtype === "Datetime" || ["creation", "modified"].includes(name);
 const period_rows = computed(() => [
-	...INTERVALS.map((i) => ({ key: i.value, label: __(i.label) })),
+	...INTERVALS.filter(
+		(i) => !i.datetime || holds_time(step.value.group[open.value?.index]?.field)
+	).map((i) => ({ key: i.value, label: __(i.label) })),
 	{ key: "__field", label: __("Field"), into: true },
 ]);
 const sub = ref(null);

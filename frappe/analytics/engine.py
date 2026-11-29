@@ -13,6 +13,7 @@ Number card's comparison) comes as `RunOptions`.
 
 import dataclasses
 import datetime
+import itertools
 import json
 import operator
 from collections.abc import Collection
@@ -27,6 +28,7 @@ import frappe
 from frappe import _, _lt
 from frappe.analytics.links import Links, parent_of, related_fieldtype, select_terms
 from frappe.analytics.spec import (
+	EACH_FIELDS,
 	FORMULA_REF,
 	NEEDS_TIME,
 	PERIOD,
@@ -34,6 +36,7 @@ from frappe.analytics.spec import (
 	AggregateMetric,
 	CalendarRange,
 	DateRange,
+	EachGroup,
 	FieldGroup,
 	Filter,
 	FormulaMetric,
@@ -62,8 +65,8 @@ from frappe.analytics.terms import (
 )
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.query_builder.custom import DateTrunc
-from frappe.utils import add_days, add_to_date, getdate
-from frappe.utils.dateutils import get_period_beginning, get_period_ending
+from frappe.utils import add_days, add_to_date, get_datetime, get_system_timezone, getdate, now_datetime
+from frappe.utils.dateutils import get_period_beginning, get_period_ending, get_year_ending, get_year_start
 
 # the spec's units, as the framework's date helpers name them
 DESK_INTERVALS = {
@@ -74,6 +77,7 @@ DESK_INTERVALS = {
 	"year": "Yearly",
 }
 INTERVAL_LABELS = {
+	"hour": _lt("Hour"),
 	"day": _lt("Day"),
 	"week": _lt("Week"),
 	"month": _lt("Month"),
@@ -86,6 +90,12 @@ FORMAT_FIELDTYPES = {"number": "Number", "currency": "Currency", "percent": "Per
 MAX_ROWS = 100_000
 # a time series is filled with empty periods only up to this many rows
 MAX_FILLED_ROWS = 5000
+HOUR = datetime.timedelta(hours=1)
+# an hour's key in a result, as every database's hour is read back
+HOUR_FORMAT = "%Y-%m-%d %H:00:00"
+# a group by each member cannot be added up from the SQL groups for these: a record with two
+# members is in two of them
+NOT_BY_EACH = frozenset({"avg", "count_distinct"})
 # how a number is shown: computed in Python on the merged result, where every value is
 # the database's own, so it is exact
 SHOW_AS_LABELS = {
@@ -131,7 +141,8 @@ def number_for_period(spec: Spec, options: RunOptions) -> Spec:
 	if not spec.interval or spec.group_by or any(m.show_as in NEEDS_TIME for m in spec.metrics):
 		return spec
 	r = options.time_range
-	interval = r.unit if isinstance(r, CalendarRange) else None
+	# a fiscal year is a range, not an interval
+	interval = r.unit if isinstance(r, CalendarRange) and r.unit != "fiscal_year" else None
 	if interval == spec.interval:
 		return spec
 	time = Time(interval, spec.range) if interval or spec.range else None
@@ -142,9 +153,12 @@ def check(spec: Spec) -> None:
 	"""What the spec's own shape cannot say: every saved Metric and DocType it names exists, a
 	child table names its parent, and each field it names is one of its source's. Reads no rows."""
 	q = Query(spec)
+	q.check_each_shares()
 	for metric in q.metrics.values():
 		if isinstance(metric, AggregateMetric) and metric.doctype:
 			q.check_doctype_metric(metric)
+		elif isinstance(metric, AggregateMetric):
+			q.check_each(metric)
 
 
 class Query:
@@ -165,6 +179,8 @@ class Query:
 		self.group_keys = [g.key for g in spec.group_by]
 		# values the spec makes of a row: related values and groups in ranges, by key
 		self.derived = {**spec.related_by_key(), **spec.range_groups()}
+		# groups by each member of a list column, by key
+		self.each = spec.each_groups()
 		# the spec's own filters apply to every metric; a request's may be skipped
 		self.filters = spec.filters
 		self.extra_filters = options.filters
@@ -217,6 +233,7 @@ class Query:
 		self.group_orders = {}  # a group in ranges: its label -> its place among the ranges
 		self.skipped_filters = []
 		self.drill = {}
+		self._bounds = None
 
 	# resolving: saved metrics read, formulas tied to the metrics they name
 
@@ -340,6 +357,7 @@ class Query:
 		for metric in self.metrics.values():
 			if isinstance(metric, FormulaMetric):
 				self.refuse_unread_mix(metric)
+		self.check_each_shares()
 		if paths := self.mixed_currency_paths():
 			self.group_by_currency(paths)
 		for metric in self.requested:
@@ -388,9 +406,10 @@ class Query:
 		if self.range:
 			# the days the numbers cover, for a card to say
 			start, end = self.date_bounds()
+			now = now_datetime() if isinstance(end, datetime.datetime) else getdate()
 			result["covers"] = {
-				"from": str(start) if start else None,
-				"to": str(min(end, getdate())) if end else str(getdate()),
+				"from": moment(start),
+				"to": moment(min(end, now) if end else now),
 				"interval": self.interval,
 			}
 		return result
@@ -463,8 +482,10 @@ class Query:
 		periods = sorted({k[0] for k in keys if k and k[0]})
 		if not periods:
 			return None
+		if self.interval == "hour":
+			return self.partial_hours(periods)
 		desk = DESK_INTERVALS[self.interval]
-		start, end = self.date_bounds()
+		start, end = self.period_bounds()
 		today = getdate()
 		end = min(end, today) if end else today
 		out = {}
@@ -493,6 +514,21 @@ class Query:
 		first = getdate(periods[0])
 		if start and first < start <= getdate(get_period_ending(first, desk)):
 			out["first"] = {"period": periods[0], "from": str(start)}
+		return out or None
+
+	def partial_hours(self, periods) -> dict | None:
+		"""The hour in progress, and a first hour the range starts inside. An hour's number is not
+		compared to date: the Number card reads days."""
+		start, end = self.date_bounds()
+		now = now_datetime()
+		end = min(get_datetime(end), now) if end and isinstance(end, datetime.datetime) else now
+		out = {}
+		last = get_datetime(periods[-1])
+		if last <= end < last + HOUR:
+			out["last"] = {"period": periods[-1], "from": periods[-1], "to": moment(end)}
+		first = get_datetime(periods[0])
+		if isinstance(start, datetime.datetime) and first < start < first + HOUR:
+			out["first"] = {"period": periods[0], "from": moment(start)}
 		return out or None
 
 	# showing a number another way
@@ -537,6 +573,8 @@ class Query:
 		return tuple(row[start + self.group_keys.index(p)] for p in self.currency_groups)
 
 	def previous_period(self, period: str) -> str:
+		if self.interval == "hour":
+			return period_key(get_datetime(period) - HOUR, "hour")
 		day = getdate(period)
 		if self.interval == "day":
 			return add_days(day, -1).isoformat()
@@ -627,8 +665,58 @@ class Query:
 		return metric.aggregate in ZERO_WHEN_EMPTY
 
 	def date_bounds(self) -> tuple[datetime.date | None, datetime.date | None]:
-		"""The first and last day the time range covers; an open end is None."""
-		return range_bounds(self.range, self.interval)
+		"""The first and last day the time range covers (datetimes for a range of hours); an open end
+		is None. Read once, so every part of a result reads one now and one fiscal year."""
+		if self._bounds is None:
+			filters = (*self.filters, *self.extra_filters)
+			self._bounds = range_bounds(self.range, self.interval, filters)
+		return self._bounds
+
+	def hourly(self) -> bool:
+		return self.interval == "hour" or (isinstance(self.range, RollingRange) and self.range.unit == "hour")
+
+	def period_bounds(self):
+		"""The time range's bounds in the interval's own terms: datetimes of hours for an hour (a
+		day's end is its last hour), else days. An open end is None."""
+		start, end = self.date_bounds()
+		if self.interval != "hour":
+			return (getdate(start) if start else None), (getdate(end) if end else None)
+		if start is not None and not isinstance(start, datetime.datetime):
+			start = get_datetime(start)
+		if end is not None and not isinstance(end, datetime.datetime):
+			end = get_datetime(end) + datetime.timedelta(hours=23)
+		return (hour_of(start) if start else None), (hour_of(end) if end else None)
+
+	def period_of(self, key):
+		"""A result's period key as a date, or the datetime of its hour."""
+		return get_datetime(key) if self.interval == "hour" else getdate(key)
+
+	def now(self):
+		"""Today, or this hour, in the interval's terms."""
+		return hour_of(now_datetime()) if self.interval == "hour" else getdate()
+
+	def period_start(self, value):
+		if self.interval == "hour":
+			return hour_of(value)
+		return getdate(get_period_beginning(value, DESK_INTERVALS[self.interval]))
+
+	def period_last(self, start):
+		"""The last day (or the hour itself) of the period that starts at `start`."""
+		if self.interval == "hour":
+			return start
+		if self.interval == "week":
+			return add_days(start, 6)
+		return getdate(get_period_ending(start, DESK_INTERVALS[self.interval]))
+
+	def check_date_field(self, metric, fieldtype: str | None):
+		"""An hour is read from a Datetime: a Date holds days."""
+		if self.hourly() and fieldtype not in ("Datetime", None):
+			frappe.throw(
+				_("{0} holds days: pick Day or longer for {1}").format(
+					frappe.bold(metric.date_field), frappe.bold(metric.label)
+				),
+				title=_("Not an hour"),
+			)
 
 	def fill_periods(self, keys: set):
 		"""Periods with no rows read 0 for counts and sums, as Desk's own charts do: every period of
@@ -638,12 +726,12 @@ class Query:
 			return
 		if not self.interval or not any(self.zero_when_empty(m) for m in self.requested):
 			return
-		seen = sorted(getdate(k[0]) for k in keys if k and k[0])
-		start, end = self.date_bounds()
+		seen = sorted(self.period_of(k[0]) for k in keys if k and k[0])
+		start, end = self.period_bounds()
 		if end is not None or start is not None:
 			# a range that runs on past today stops at today's period, or at the last period with
 			# rows (a due date can be ahead): a period that has not come is not a period of nothing
-			last = max(getdate(), seen[-1]) if seen else getdate()
+			last = max(self.now(), seen[-1]) if seen else self.now()
 			end = min(end, last) if end else last
 		start = start or (seen[0] if seen else None)
 		end = end or (seen[-1] if seen else None)
@@ -653,22 +741,25 @@ class Query:
 		if not groups:
 			return
 
-		desk = DESK_INTERVALS[self.interval]
-		if self.interval == "week" and seen:
+		if self.interval == "hour":
+			start = hour_of(start)
+		elif self.interval == "week" and seen:
 			# weeks start where the database's truncation started them
 			start = getdate(start) - datetime.timedelta(days=(getdate(start) - seen[0]).days % 7)
 		else:
-			start = get_period_beginning(start, desk)
+			start = self.period_start(start)
 		periods = []
 		while start <= end:
-			periods.append(start.isoformat())
+			periods.append(period_key(start, self.interval))
 			if len(periods) * len(groups) > MAX_FILLED_ROWS:
 				self.empty_periods_not_filled = True
 				return
-			if self.interval == "week" and seen:
+			if self.interval == "hour":
+				start += HOUR
+			elif self.interval == "week" and seen:
 				start = add_days(start, 7)
 			else:
-				start = add_days(get_period_ending(start, desk), 1)
+				start = add_days(self.period_last(start), 1)
 		for period in periods:
 			for group in groups:
 				keys.add((period, *group))
@@ -688,7 +779,7 @@ class Query:
 				)
 			self.skipped_filters.append({"metric": metric.key, "filter": ["(date)", "range"]})
 			return
-		filters.extend(range_filters(date_field, self.range, self.interval))
+		filters.extend(range_filters(date_field, *self.date_bounds()))
 
 	def spec_filters_for(self, metric, has_field, link_of=None, source=None) -> list:
 		"""The spec's filters, each of which the metric must take, and the request's, which it takes
@@ -751,12 +842,17 @@ class Query:
 			return name in self.derived or links.has(name)
 
 		named = [metric.field, metric.date_field, *(f.field for f in (*metric.filters, *self.filters))]
-		named += [g.field for g in self.group_by]
+		named += [g.field for g in self.group_by if not isinstance(g, EachGroup)]
+		for g in self.each.values():
+			check_list_column(metric.doctype, g.field)
 		for name in filter(None, named):
 			if not has_field(name):
 				frappe.throw(
 					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
 				)
+		if metric.date_field and metric.date_field not in self.derived:
+			self.check_date_field(metric, links.column(metric.date_field)["fieldtype"])
+		self.check_each(metric)
 		if self.range and not metric.date_field:
 			frappe.throw(
 				_("Metric {0} has no date field for the query's time range").format(frappe.bold(metric.label))
@@ -794,6 +890,9 @@ class Query:
 				frappe.throw(
 					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(f.field), metric.label)
 				)
+		if metric.date_field and read.has_field(metric.date_field) and metric.date_field not in self.derived:
+			self.check_date_field(metric, links.column(metric.date_field)["fieldtype"])
+		self.check_each(metric)
 		filters = list(metric.filters)
 		filters += self.spec_filters_for(metric, read.has_field, link_of, doctype)
 		self.time_filter(metric, filters, read.has_field)
@@ -820,6 +919,15 @@ class Query:
 				group_by.append("_period")
 		for i, g in enumerate(self.group_by):
 			name = g.key
+			if isinstance(g, EachGroup):
+				check_list_column(doctype, g.field)
+				# the framework's own column, not a field of the DocType: checked as `get_list` does
+				links.check_field(doctype, g.field)
+				# the whole value, split into its members after it is read (`split_members`)
+				fields.append(f"{g.field} as _g{i}")
+				group_by.append(g.field)
+				self.columns_meta.setdefault(name, each_column(g))
+				continue
 			if isinstance(g, FieldGroup) and not read.has_field(g.field):
 				frappe.throw(_("{0} has no field {1} to group {2} by").format(doctype, g.field, metric.label))
 			if is_term(name, self.derived):
@@ -863,12 +971,12 @@ class Query:
 			q = q.orderby(*(Field(f"_g{i}") for i in range(len(self.group_by)))).limit(self.limit)
 		else:
 			q = q.limit(MAX_ROWS + 1)
-		values = self.collect(q.run(as_dict=True))
+		values = self.split_members(self.collect(q.run(as_dict=True)), metric.aggregate)
 		if self.keeps_empty_groups(metric):
 			keys = read.query(
 				fields[:-1], read.filters[read.own :], group_by=group_by, extra_groups=extra_groups
 			)
-			for key in self.collect(keys.limit(MAX_ROWS + 1).run(as_dict=True)):
+			for key in self.split_members(self.collect(keys.limit(MAX_ROWS + 1).run(as_dict=True))):
 				values.setdefault(key, None)
 
 		plain, conditions = read.split(read.filters)
@@ -1020,8 +1128,11 @@ class Query:
 		return source, on_result
 
 	def run_step_metric(self, metric) -> dict:
+		self.check_each(metric)
 		source, on_result = self.step_plan(metric)
 		query = StepQuery(self, source, self.derived, metric)
+		if metric.date_field:
+			self.check_date_field(metric, query.fieldtype_of(metric.date_field))
 		if metric.aggregate in ("min", "max") and metric.field:
 			self.keep_date_type(metric, query.fieldtype_of(metric.field))
 		values = self.collect(query.aggregate(on_result))
@@ -1079,12 +1190,64 @@ class Query:
 			"related": True,
 		}
 
+	def check_each(self, metric):
+		"""A group by each member of a list column puts a record with two members in two groups, so
+		only numbers that add up from the SQL groups are read by it."""
+		if not self.each:
+			return
+		lists = ", ".join(str(EACH_FIELDS[g.field]) for g in self.each.values())
+		if metric.step:
+			frappe.throw(
+				_("{0} is read from a DocType's own records, not from a step's: {1}").format(
+					lists, frappe.bold(metric.label)
+				)
+			)
+		if metric.aggregate in NOT_BY_EACH:
+			frappe.throw(
+				_(
+					"{0} cannot be read by each of {1}: a record with several is in several groups. Count or sum them."
+				).format(frappe.bold(metric.label), lists),
+				title=_("Each value"),
+			)
+
+	def check_each_shares(self):
+		for m in self.requested:
+			if self.each and m.show_as == "share_of_total":
+				frappe.throw(
+					_(
+						"{0} cannot be a share of the total by each of {1}: a record with several is counted in each."
+					).format(
+						frappe.bold(m.label), ", ".join(str(EACH_FIELDS[g.field]) for g in self.each.values())
+					),
+					title=_("Each value"),
+				)
+
+	def split_members(self, values: dict, aggregate: str | None = None) -> dict:
+		"""The SQL groups of whole list values as groups of each member they hold: a record with two
+		assignees adds to both. A value with no member is in the one empty group, None."""
+		offset = 1 if self.interval else 0
+		at = [(offset + i, g.field) for i, g in enumerate(self.group_by) if isinstance(g, EachGroup)]
+		if not at:
+			return values
+		out = {}
+		for key, value in values.items():
+			for chosen in itertools.product(*(members_of(field, key[i]) for i, field in at)):
+				k = list(key)
+				for (i, _field), member in zip(at, chosen, strict=True):
+					k[i] = member
+				k = tuple(k)
+				out[k] = merge(aggregate, out[k], value) if k in out else value
+		return out
+
 	def sql_order(self, metric):
 		"""The order the database reads `metric`'s groups in when it can apply the spec's limit
 		itself: the spec's one metric, a count (never empty, so no database's order of NULLs
 		matters), sorted by its value, with nothing that needs every group (a time axis, `show_as`,
 		or the groups a number's own filters keep at 0). None otherwise."""
 		if not self.limit or len(self.order_by) != 1 or self.requested != [metric] or self.interval:
+			return None
+		if self.each:
+			# a SQL group is a whole list: a limit would cut it before it is split into members
 			return None
 		if metric.aggregate not in ("count", "count_distinct") or metric.show_as:
 			return None
@@ -1107,7 +1270,7 @@ class Query:
 		for r in rows:
 			key = []
 			if self.interval:
-				key.append(as_json_value(r.get("_period")))
+				key.append(period_key(r.get("_period"), self.interval))
 			for i in range(len(self.group_by)):
 				key.append(as_json_value(r.get(f"_g{i}")))
 			value = r.get("_value")
@@ -1119,15 +1282,17 @@ class Query:
 	def result_columns(self):
 		columns = []
 		if self.interval:
-			columns.append(
-				{
-					"name": PERIOD,
-					"label": str(INTERVAL_LABELS[self.interval]),
-					"kind": "time",
-					"fieldtype": "Date",
-					"interval": self.interval,
-				}
-			)
+			column = {
+				"name": PERIOD,
+				"label": str(INTERVAL_LABELS[self.interval]),
+				"kind": "time",
+				"fieldtype": "Date",
+				"interval": self.interval,
+			}
+			if self.interval == "hour":
+				# hours as the database stores them: in the system's time zone, which a chart says
+				column.update(fieldtype="Datetime", time_zone=get_system_timezone())
+			columns.append(column)
 		for key in self.group_keys:
 			column = self.columns_meta.get(key) or {
 				"name": key,
@@ -1211,6 +1376,9 @@ def metric_column(metric, query):
 		# what made the number: a table adds up a column only when its numbers add up
 		"aggregate": aggregate,
 	}
+	if query.each:
+		# a record with several members is in several rows: the rows add up to more than the records
+		column["aggregate"] = None
 	if metric.name:
 		column["metric"] = metric.name
 	if metric.good_direction:
@@ -1291,32 +1459,84 @@ def currency_columns(meta, links: Links, columns: list[dict], shown: Collection[
 # time ranges
 
 
-def range_bounds(r: TimeRange | None, interval: str | None = None):
-	"""The first and last day a time range covers; an open end is None. A rolling range starts at
-	its interval's period when the query has one, as Desk's chart timespans do."""
+def range_bounds(r: TimeRange | None, interval: str | None = None, filters=()):
+	"""The first and last day a time range covers; an open end is None. A range of hours covers
+	datetimes: from the start of its first hour to now. A rolling range starts at its interval's
+	period when the query has one, as Desk's chart timespans do; with `periods: "to_date"`, at the
+	start of its first period. A fiscal year is the one `fiscal_year` reads for the `filters`."""
 	if r is None:
 		return None, None
 	today = getdate()
 	if isinstance(r, DateRange):
 		return (getdate(r.start) if r.start else None), (getdate(r.end) if r.end else None)
 	if isinstance(r, RollingRange):
-		unit = {"day": "days", "week": "weeks", "month": "months", "year": "years"}
-		if r.unit == "quarter":
-			start = add_to_date(today, months=-3 * r.last)
-		else:
-			start = add_to_date(today, **{unit[r.unit]: -r.last})
-		start = getdate(start)
-		if interval:
+		to_date = r.periods == "to_date"
+		if r.unit == "hour":
+			now = now_datetime()
+			return hour_of(now) - HOUR * (r.last - 1 if to_date else r.last), now
+		if to_date:
+			back = add_to_date(today, **span(r.unit, r.last - 1))
+			return getdate(get_period_beginning(back, DESK_INTERVALS[r.unit])), today
+		start = getdate(add_to_date(today, **span(r.unit, r.last)))
+		if interval and interval != "hour":
 			start = getdate(get_period_beginning(start, DESK_INTERVALS[interval]))
 		return start, today
+	if r.unit == "fiscal_year":
+		start, end = fiscal_year(today, filters)
+		if r.calendar == "previous":
+			start, end = fiscal_year(add_days(start, -1), filters)
+		return start, end
 	desk = DESK_INTERVALS[r.unit]
 	day = today if r.calendar == "current" else add_days(get_period_beginning(today, desk), -1)
 	return getdate(get_period_beginning(day, desk)), getdate(get_period_ending(day, desk))
 
 
-def range_filters(date_field: str, r: TimeRange, interval: str | None = None) -> list[Filter]:
-	"""A time range as filters on a date field. A Datetime runs to the end of its last day."""
-	start, end = range_bounds(r, interval)
+def span(unit: str, n: int) -> dict:
+	"""`add_to_date`'s arguments for n units back."""
+	if unit == "quarter":
+		return {"months": -3 * n}
+	return {f"{unit}s": -n}
+
+
+def fiscal_year(day: datetime.date, filters=()) -> tuple[datetime.date, datetime.date]:
+	"""The first and last day of the fiscal year `day` falls in. The framework keeps no fiscal year:
+	an app answers through the hook `analytics_fiscal_year(date, filters)`, given the query's
+	filters as `[field, operator, value]` (so it can read a Company filter); the last app that
+	answers wins. With no answer, the calendar year."""
+	filters = [list(f) for f in filters]
+	for method in reversed(frappe.get_hooks("analytics_fiscal_year")):
+		answer = frappe.get_attr(method)(day, filters)
+		if answer:
+			start, end = (getdate(d) for d in answer)
+			if not start <= getdate(day) <= end:
+				frappe.throw(_("{0} gave a fiscal year that does not hold {1}").format(method, day))
+			return start, end
+	return getdate(get_year_start(day)), getdate(get_year_ending(day))
+
+
+def moment(value) -> str | None:
+	"""A day, or a datetime to the second, as a result says it."""
+	if isinstance(value, datetime.datetime):
+		value = value.replace(microsecond=0)
+	return None if value is None else str(value)
+
+
+def hour_of(value) -> datetime.datetime:
+	"""The start of the hour a datetime falls in."""
+	return get_datetime(value).replace(minute=0, second=0, microsecond=0)
+
+
+def period_key(value, interval: str | None):
+	"""A period as a result holds it: a day as `YYYY-MM-DD`, an hour as `YYYY-MM-DD HH:00:00`,
+	whatever type the database gave it in."""
+	if interval == "hour" and value is not None:
+		return hour_of(value).strftime(HOUR_FORMAT)
+	return as_json_value(value)
+
+
+def range_filters(date_field: str, start, end) -> list[Filter]:
+	"""A time range's bounds as filters on a date field. A Datetime runs to the end of its last day;
+	bounds in hours are datetimes."""
 	if start and end:
 		return [Filter(date_field, "between", [str(start), str(end)])]
 	if start:
@@ -1373,6 +1593,53 @@ def group_column(meta, g):
 		"fieldtype": df.fieldtype if df else "Data",
 		"options": df.options if df and df.fieldtype in ("Link", "Select", "Dynamic Link") else None,
 	}
+
+
+def each_column(g: EachGroup) -> dict:
+	return {
+		"name": g.key,
+		"label": g.label or str(EACH_FIELDS[g.field]),
+		"kind": "group",
+		"fieldtype": "Link" if g.field == "_assign" else "Data",
+		"options": "User" if g.field == "_assign" else None,
+		"each": g.field,
+		# a record with several members is in several groups: the groups add up to more than it
+		"multiplies": True,
+		"empty_label": _("Not assigned") if g.field == "_assign" else _("No tags"),
+	}
+
+
+def check_list_column(doctype: str, field: str):
+	"""A child table has no list columns: its rows are neither assigned nor tagged."""
+	if frappe.get_meta(doctype).istable or not frappe.db.has_column(doctype, field):
+		frappe.throw(_("{0} has no {1}").format(_(doctype), _(str(EACH_FIELDS[field]))))
+
+
+def members_of(field: str, value) -> list:
+	"""The members a list column's value holds: `_assign` is a JSON list of users, `_user_tags`
+	comma text. None stands for a value with none (NULL, `''`, `'[]'`)."""
+	if field == "_assign":
+		try:
+			members = json.loads(value) if value else []
+		except ValueError:
+			members = []
+		if not isinstance(members, list):
+			members = []
+	else:
+		members = str(value or "").split(",")
+	members = sorted({str(m).strip() for m in members if m is not None and str(m).strip()})
+	return members or [None]
+
+
+def merge(aggregate: str | None, a, b):
+	"""Two SQL groups' values of one aggregate, as the value of the group they both fall in."""
+	if a is None or b is None:
+		return b if a is None else a
+	if aggregate == "min":
+		return min(a, b)
+	if aggregate == "max":
+		return max(a, b)
+	return a + b
 
 
 def can_select(doctype: str, parent_doctype: str | None = None) -> bool:

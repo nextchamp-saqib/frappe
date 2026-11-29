@@ -207,6 +207,23 @@ class TestFlowTools(IntegrationTestCase):
 		opened = json.loads(unquote(out["explore"].split("?spec=", 1)[1]))
 		self.assertEqual(opened, dump(parse(s)))
 
+	def test_query_says_the_hours_time_zone_and_groups_that_multiply(self):
+		mine = [["description", "like", f"{PREFIX}%"]]
+		hourly = spec(
+			todo_count(date_field="creation"),
+			filters=mine,
+			time={"interval": "hour", "range": {"last": 24, "unit": "hour"}},
+		)
+		out = insights_query(spec=hourly, chart_type="Bar", ctx=ctx(DESK_USER))
+		self.assertEqual(out["columns"][0]["time_zone"], frappe.utils.get_system_timezone())
+		self.assertEqual(sum(r[1] for r in out["rows"]), 3)
+		by_assignee = spec(
+			todo_count(), filters=mine, group_by=[{"field": "_assign", "each": True, "key": "assigned_to"}]
+		)
+		out = insights_query(spec=by_assignee, chart_type="Row", ctx=ctx(DESK_USER))
+		self.assertTrue(out["columns"][0]["multiplies"])
+		self.assertEqual(out["rows"], [[None, 3]])
+
 	def test_a_refused_spec_comes_back_with_the_engines_message(self):
 		for bad, words in (
 			(spec(group_by=["no_such_field"]), "no_such_field"),

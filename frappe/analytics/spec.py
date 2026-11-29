@@ -26,7 +26,7 @@ from datetime import date
 from typing import Any, NamedTuple
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 
 CURRENT_VERSION = 1
 
@@ -55,19 +55,20 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("formula.show_as=change", "formula.show_as=percent_change", "formula.show_as=running_total"),
 		"formula.show_as=share_of_total",
 		*("formula.format=number", "formula.format=currency", "formula.format=percent"),
-		*("group.field", "group.ranges", "group.key", "group.label"),
+		*("group.field", "group.ranges", "group.each", "group.key", "group.label"),
 		*("group_range.label", "group_range.from", "group_range.to"),
 		*("time.interval", "time.range"),
 		*("time.interval=day", "time.interval=week", "time.interval=month", "time.interval=quarter"),
-		"time.interval=year",
+		*("time.interval=year", "time.interval=hour"),
 		*("date_range.from", "date_range.to"),
-		*("rolling_range.last", "rolling_range.unit"),
-		*("rolling_range.unit=day", "rolling_range.unit=week", "rolling_range.unit=month"),
-		*("rolling_range.unit=quarter", "rolling_range.unit=year"),
+		*("rolling_range.last", "rolling_range.unit", "rolling_range.periods"),
+		*("rolling_range.unit=hour", "rolling_range.unit=day", "rolling_range.unit=week"),
+		*("rolling_range.unit=month", "rolling_range.unit=quarter", "rolling_range.unit=year"),
+		"rolling_range.periods=to_date",
 		*("calendar_range.calendar", "calendar_range.unit"),
 		*("calendar_range.calendar=current", "calendar_range.calendar=previous"),
 		*("calendar_range.unit=day", "calendar_range.unit=week", "calendar_range.unit=month"),
-		*("calendar_range.unit=quarter", "calendar_range.unit=year"),
+		*("calendar_range.unit=quarter", "calendar_range.unit=year", "calendar_range.unit=fiscal_year"),
 		*("related.key", "related.label", "related.doctype", "related.link_field", "related.aggregate"),
 		*("related.field", "related.filters", "related.via", "related.parent_doctype"),
 		*("related.aggregate=count", "related.aggregate=count_distinct", "related.aggregate=sum"),
@@ -173,6 +174,8 @@ PATH = re.compile(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,6}")
 FORMULA_REF = re.compile(r"\{([^{}]+)\}")
 # the time axis's column in a result
 PERIOD = "period"
+# the framework's list columns a group reads each member of, with what a person calls them
+EACH_FIELDS = {"_assign": _lt("Assigned To"), "_user_tags": _lt("Tags")}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 MAX_METRICS = 20
@@ -232,7 +235,17 @@ class RangeGroup:
 	label: str | None = None
 
 
-Group = FieldGroup | RangeGroup
+@dataclass(frozen=True, slots=True)
+class EachGroup:
+	"""Each member of a list column (`EACH_FIELDS`): a record counts in the group of every member it
+	holds, and in the one empty group when it holds none."""
+
+	field: str
+	key: str
+	label: str | None = None
+
+
+Group = FieldGroup | RangeGroup | EachGroup
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,15 +256,18 @@ class DateRange:
 
 @dataclass(frozen=True, slots=True)
 class RollingRange:
-	"""The `last` units up to today."""
+	"""The `last` units up to today; with `periods: "to_date"`, the current period and the `last` - 1
+	before it, from the first one's start."""
 
 	last: int
 	unit: str
+	periods: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class CalendarRange:
-	"""This (`current`) or the previous calendar period."""
+	"""This (`current`) or the previous calendar period; a fiscal year is the one an app names
+	(`engine.fiscal_year`)."""
 
 	calendar: str
 	unit: str
@@ -362,6 +378,9 @@ class Spec:
 
 	def range_groups(self) -> dict[str, RangeGroup]:
 		return {g.key: g for g in self.group_by if isinstance(g, RangeGroup)}
+
+	def each_groups(self) -> dict[str, EachGroup]:
+		return {g.key: g for g in self.group_by if isinstance(g, EachGroup)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,12 +564,19 @@ def _is_date(value) -> bool:
 def parse_range(value, where: str = "time.range") -> TimeRange:
 	if isinstance(value, dict) and "last" in value:
 		r = _Reader(value, where).object("rolling_range", "a rolling range")
+		if r.get("unit") == "fiscal_year":
+			refuse(_("{0}: a fiscal year is this one or the last one: pick the dates for more").format(where))
 		return RollingRange(
 			_int(r.get("last"), f"{where}.last", 1, 1000),
 			_choice(r.get("unit"), "rolling_range.unit", f"{where}.unit"),
+			_choice(r.get("periods"), "rolling_range.periods", f"{where}.periods", required=False),
 		)
 	if isinstance(value, dict) and "calendar" in value:
 		r = _Reader(value, where).object("calendar_range", "a calendar range")
+		if r.get("unit") == "hour":
+			refuse(
+				_('{0}: this hour is not a calendar period: use {{"last": 1, "unit": "hour"}}').format(where)
+			)
 		return CalendarRange(
 			_choice(r.get("calendar"), "calendar_range.calendar", f"{where}.calendar"),
 			_choice(r.get("unit"), "calendar_range.unit", f"{where}.unit"),
@@ -578,11 +604,35 @@ def _time(value, where="time") -> Time:
 	return Time(interval, time_range)
 
 
+def _each_message(fieldname: str) -> str:
+	return _('{0} holds a list: group by each of its values, as {{"field": "{1}", "each": true}}').format(
+		frappe.bold(fieldname), fieldname
+	)
+
+
 def _group(value, where: str) -> Group:
 	if isinstance(value, str):
+		if value in EACH_FIELDS:
+			refuse(_each_message(value))
 		return FieldGroup(_path(value, where))
-	r = _Reader(value, where).object("group", "a group in ranges")
+	if isinstance(value, dict) and "each" in value:
+		r = _Reader(value, where).object("group", "a group by each value", ("ranges",))
+		fieldname = _path(r.get("field"), f"{where}.field")
+		if r["each"] is not True:
+			refuse(_("{0} must be true").format(f"{where}.each"))
+		if fieldname not in EACH_FIELDS:
+			refuse(
+				_("{0}: each value is for {1} only").format(
+					f"{where}.field", ", ".join(f"{v!s} ({k})" for k, v in EACH_FIELDS.items())
+				)
+			)
+		label = _text(r.get("label"), f"{where}.label", required=False)
+		key = _key(r["key"], f"{where}.key") if r.get("key") is not None else key_of(EACH_FIELDS[fieldname])
+		return EachGroup(fieldname, key, label)
+	r = _Reader(value, where).object("group", "a group in ranges", ("each",))
 	fieldname = _path(r.get("field"), f"{where}.field")
+	if fieldname in EACH_FIELDS:
+		refuse(_each_message(fieldname))
 	ranges = []
 	for i, item in enumerate(_list(r.get("ranges"), f"{where}.ranges", MAX_RANGES, least=1)):
 		at = f"{where}.ranges[{i}]"
@@ -1218,6 +1268,8 @@ def dump_metric(m: Metric) -> dict:
 def _dump_group(g: Group):
 	if isinstance(g, FieldGroup):
 		return g.field
+	if isinstance(g, EachGroup):
+		return _clean({"field": g.field, "each": True, "key": g.key, "label": g.label})
 	return _clean(
 		{
 			"field": g.field,
@@ -1230,7 +1282,7 @@ def _dump_group(g: Group):
 
 def dump_range(r: TimeRange) -> dict:
 	if isinstance(r, RollingRange):
-		return {"last": r.last, "unit": r.unit}
+		return _clean({"last": r.last, "unit": r.unit, "periods": r.periods})
 	if isinstance(r, CalendarRange):
 		return {"calendar": r.calendar, "unit": r.unit}
 	return _clean({"from": r.start, "to": r.end})

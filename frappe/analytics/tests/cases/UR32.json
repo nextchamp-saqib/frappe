@@ -2,7 +2,7 @@
  "id": "UR32",
  "title": "Net sales so far this fiscal year, month by month",
  "user": "kaveri",
- "says": "as fixed dates, yes; as \"this fiscal year\", no: `time.range` has calendar units only, no fiscal year",
+ "says": "yes: `{\"calendar\": \"current\", \"unit\": \"fiscal_year\"}`, the year an app's hook `analytics_fiscal_year` names (ERPNext's Fiscal Year), for the Company a filter names",
  "specs": [
   {
    "name": "main",
@@ -23,8 +23,8 @@
     "time": {
      "interval": "month",
      "range": {
-      "from": "2026-04-01",
-      "to": "2027-03-31"
+      "calendar": "current",
+      "unit": "fiscal_year"
      }
     },
     "filters": [
@@ -32,6 +32,44 @@
       "docstatus",
       "=",
       1
+     ]
+    ]
+   },
+   "chart_type": "Line"
+  },
+  {
+   "name": "kaveri",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "net_sales",
+      "label": "Net sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_net_total",
+      "date_field": "posting_date",
+      "format": "currency",
+      "show_as": "running_total"
+     }
+    ],
+    "time": {
+     "interval": "month",
+     "range": {
+      "calendar": "current",
+      "unit": "fiscal_year"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ],
+     [
+      "company",
+      "=",
+      "Kaveri Traders"
      ]
     ]
    },

@@ -17,6 +17,8 @@ const props = defineProps({
 	condition: { type: Array, default: null },
 	// a date filter offers presets; "Any time" removes it
 	date: { type: Boolean, default: false },
+	// the step's period, a time range: it also offers what only a range says (a fiscal year)
+	period: { type: Boolean, default: false },
 });
 const emit = defineEmits(["apply", "remove", "close"]);
 
@@ -32,6 +34,21 @@ const PRESETS = [
 	"Last 6 months",
 	"Last Year",
 ];
+// what only a period says, each after the line it is next to; the hours only of a Datetime
+const PERIOD_PRESETS = {
+	Today: ["Last 24 hours"],
+	"This Year": ["This Fiscal Year"],
+	"Last 6 months": ["Last 6 months to date"],
+	"Last Year": ["Last Fiscal Year"],
+};
+const presets = computed(() => {
+	if (!props.period) return PRESETS;
+	const hours = props.field.fieldtype === "Datetime";
+	return PRESETS.flatMap((p) => [
+		p,
+		...(PERIOD_PRESETS[p] || []).filter((q) => hours || !q.endsWith("hours")),
+	]);
+});
 const name = props.field.fieldname;
 const type = props.field.fieldtype;
 const kind = computed(() => {
@@ -53,7 +70,7 @@ const value_rows = computed(() => {
 	if (kind.value === "date" && !between.value)
 		return [
 			{ key: "", label: __("Any time") },
-			...PRESETS.map((p) => ({ key: p.toLowerCase(), label: __(p) })),
+			...presets.value.map((p) => ({ key: p.toLowerCase(), label: __(p) })),
 			{ key: "__between", label: __("Between"), icon: "lucide-calendar-range", into: true },
 		];
 	if (kind.value === "docstatus")

@@ -1186,6 +1186,18 @@ class TestDateTruncAndCountDistinct(IntegrationTestCase):
 		with self.change_settings("System Settings", first_day_of_the_week="Wednesday"):
 			self.assertEqual(str(self.select_literals(DateTrunc("week", "2024-05-15"))[0]), "2024-05-15")
 
+	def test_date_trunc_gives_the_start_of_the_hour(self):
+		from frappe.utils import get_datetime
+
+		values = self.select_literals(
+			DateTrunc("hour", "2024-05-15 13:47:12"), DateTrunc("hour", "2024-05-15 00:00:00")
+		)
+		# MariaDB and Postgres give a DATETIME, SQLite its text: each reads as the same datetime
+		self.assertEqual(
+			[get_datetime(v) for v in values],
+			[datetime(2024, 5, 15, 13), datetime(2024, 5, 15)],
+		)
+
 	def test_date_trunc_refuses_an_unknown_unit(self):
 		with self.assertRaises(frappe.ValidationError):
 			DateTrunc("decade", "2024-05-15")

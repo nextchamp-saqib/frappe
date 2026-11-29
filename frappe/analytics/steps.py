@@ -79,8 +79,9 @@ def step_columns(result_columns: list[dict]) -> list[dict]:
 
 
 class DuckDateTrunc(Term):
-	"""The first day of the period a date falls in, in DuckDB. Weeks start on System Settings'
-	`first_day_of_the_week`, as the engine's own truncation does."""
+	"""The first day of the period a date falls in, in DuckDB; for an hour, its start as a
+	TIMESTAMP. Weeks start on System Settings' `first_day_of_the_week`, as the engine's own
+	truncation does."""
 
 	def __init__(self, unit: str, term: Term, alias=None):
 		super().__init__(alias=alias)
@@ -93,8 +94,11 @@ class DuckDateTrunc(Term):
 			self.shift = (7 - days.index(get_first_day_of_the_week())) % 7
 
 	def get_sql(self, with_alias=False, **kwargs):
-		inner = f"CAST({self.term.get_sql(with_alias=False, **kwargs)} AS DATE)"
-		if self.shift:
+		term = self.term.get_sql(with_alias=False, **kwargs)
+		inner = f"CAST({term} AS DATE)"
+		if self.unit == "hour":
+			sql = f"date_trunc('hour', CAST({term} AS TIMESTAMP))"
+		elif self.shift:
 			sql = (
 				f"CAST(date_trunc('{self.unit}', {inner} + INTERVAL {self.shift} DAY)"
 				f" - INTERVAL {self.shift} DAY AS DATE)"

@@ -10,6 +10,7 @@ import {
   new_step,
   range_as_filter,
   range_of_condition,
+  rows_time,
   same_work,
   result_name,
   steps_for,
@@ -1041,4 +1042,67 @@ test("a draft that differs only by the sort the list took is no work to bring ba
   assert.equal(same_work(JSON.parse(JSON.stringify(sorted)), fresh), true);
   const filtered = [{ ...sorted[0], filters: [["status", "=", "Paid"]] }];
   assert.equal(same_work(filtered, fresh), false);
+});
+
+test("the periods to date, the fiscal year and the last hours: said, kept and read back as written", () => {
+  for (const [range, preset] of [
+    [{ last: 6, unit: "month", periods: "to_date" }, "last 6 months to date"],
+    [{ calendar: "current", unit: "fiscal_year" }, "this fiscal year"],
+    [{ calendar: "previous", unit: "fiscal_year" }, "last fiscal year"],
+    [{ last: 24, unit: "hour" }, "last 24 hours"],
+  ]) {
+    const condition = ["posting_date", "timespan", preset];
+    assert.deepEqual(condition_of_range(range, "posting_date"), condition);
+    assert.deepEqual(range_of_condition(condition), range);
+    // the server says where they start: a list of rows is read over them there, never unfiltered
+    assert.equal(range_as_filter(range, "posting_date", "2026-11-29"), null);
+    const s = new_step(SI);
+    s.range = range;
+    s.date_field = "posting_date";
+    assert.deepEqual(rows_time([s], 0, ctx), {
+      time_range: range,
+      date_field: "posting_date",
+    });
+  }
+  const s = new_step(SI);
+  s.range = { last: 6, unit: "month" };
+  assert.equal(rows_time([s], 0, ctx), null);
+});
+
+test("Assigned To and Tags group by each member, by the names the spec gives them", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "_assign" }];
+  const spec = to_spec([s], 0, ctx);
+  assert.deepEqual(spec.group_by, [
+    { field: "_assign", each: true, key: "assigned_to", label: "Assigned To" },
+  ]);
+  const [back] = steps_from_spec(spec, {}, "Row");
+  assert.deepEqual(back.group, [{ field: "_assign" }]);
+  // a key and a label of the spec's own come back as they were
+  const own = {
+    ...spec,
+    group_by: [
+      { field: "_user_tags", each: true, key: "labels", label: "Labels" },
+    ],
+  };
+  const [kept] = steps_from_spec(own, {}, "Row");
+  assert.deepEqual(to_spec([kept], 0, ctx).group_by, own.group_by);
+  // its result column is the key: a sort on it stays a sort on it
+  kept.sort = { by: "labels", order: "desc" };
+  assert.deepEqual(to_spec([kept], 0, ctx).order_by, [
+    { by: "labels", order: "desc" },
+  ]);
+});
+
+test("an hour is one more grain, read back as an hour", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "creation", interval: "Hourly" }];
+  s.range = { last: 24, unit: "hour" };
+  const spec = to_spec([s], 0, ctx);
+  assert.deepEqual(spec.time, {
+    interval: "hour",
+    range: { last: 24, unit: "hour" },
+  });
+  const [back] = steps_from_spec(spec, {}, "Bar");
+  assert.deepEqual(back.group, [{ field: "creation", interval: "Hourly" }]);
 });

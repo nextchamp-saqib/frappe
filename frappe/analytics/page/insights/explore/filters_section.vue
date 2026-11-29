@@ -110,6 +110,7 @@ function picked(field) {
 // a span up to today with no preset of its own ("the last 12 months"), as a chart saved from a
 // dashboard has
 const LAST = {
+	hour: (n) => (n === 1 ? __("Last 1 hour") : __("Last {0} hours", [n])),
 	day: (n) => (n === 1 ? __("Last 1 day") : __("Last {0} days", [n])),
 	week: (n) => (n === 1 ? __("Last 1 week") : __("Last {0} weeks", [n])),
 	month: (n) => (n === 1 ? __("Last 1 month") : __("Last {0} months", [n])),
@@ -172,6 +173,7 @@ const levels = computed(() => split_level(ex.fields.value));
 		:deeper="levels.deeper"
 		:related="ex.related.value"
 		:self="step?.source.type === 'DocType' ? step.source.name : null"
+		:accept="(f) => !f.each"
 		:lead="ex.date_field.value ? [ex.date_field.value] : []"
 		@pick="picked"
 		@close="open = null"
@@ -181,6 +183,7 @@ const levels = computed(() => split_level(ex.fields.value));
 		:anchor="open.anchor"
 		:field="open.field"
 		date
+		period
 		:condition="period_condition"
 		@apply="apply_period"
 		@remove="remove_period"

@@ -9,6 +9,7 @@ checks them; `Dashboard.add_chart` adds a chart to a dashboard.
 """
 
 import itertools
+from dataclasses import replace
 
 import frappe
 from frappe import _
@@ -18,6 +19,7 @@ from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count
 from frappe.analytics.links import Links
 from frappe.analytics.rows import readable_formula
 from frappe.analytics.spec import (
+	EACH_FIELDS,
 	FORMULA_REF,
 	AggregateMetric,
 	Filter,
@@ -551,6 +553,8 @@ def describe(source, steps: dict) -> dict:
 			d["label"] = f"{f['label']}: {t['label']}"
 			d["via"] = f["fieldname"]
 			fields.append(d)
+	if not parent:
+		fields += list_columns(doctype)
 	out = {
 		"source": {"doctype": doctype},
 		"fields": fields,
@@ -564,6 +568,17 @@ def describe(source, steps: dict) -> dict:
 
 # a tree's bookkeeping, nothing a reader groups or counts by
 TREE_FIELDS = {"lft", "rgt", "old_parent"}
+
+
+def list_columns(doctype: str) -> list[dict]:
+	"""Assigned To and Tags, the framework's list columns of a DocType's records: grouped by each
+	member they hold (`each`), never as one value."""
+	out = []
+	for fieldname, label in EACH_FIELDS.items():
+		if frappe.db.has_column(doctype, fieldname):
+			d = _describe({"fieldname": fieldname, "label": _(str(label)), "fieldtype": "Data"})
+			out.append({**d, "can_group": True, "each": True})
+	return out
 
 
 def _permitted_fields(doctype, standard=True, parent_doctype=None):
@@ -608,12 +623,24 @@ def _describe(f: dict) -> dict:
 
 @frappe.whitelist()
 @frappe.read_only()
-def get_rows(rows: str | dict, start: int = 0, limit: int = 20) -> dict:
+def get_rows(
+	rows: str | dict,
+	start: int = 0,
+	limit: int = 20,
+	time_range: str | dict | None = None,
+	date_field: str | None = None,
+) -> dict:
 	"""The rows of a source as the session user, as Report View shows them: the picked columns
 	(fields, a linked record's field by its path at any depth, related values), the filters, a
-	sort, a page, and a count of the matching rows."""
+	sort, a page, and a count of the matching rows. `time_range` on `date_field` is a period only
+	the server can bound (a fiscal year, the last hours), as a request adds it to a query."""
 	check_enabled()
 	query = parse_rows(rows)
+	if time_range and date_field:
+		bounds = engine.range_bounds(parse_range(loads(time_range), "time_range"), None, query.filters)
+		# the period is a filter of the rows' own, checked as each of them is
+		period = engine.range_filters(date_field, *bounds)
+		query = replace(query, filters=(*query.filters, *period))
 	start = max(0, int(start or 0))
 	limit = max(1, min(int(limit or 20), MAX_PAGE))
 	if query.source.step:
