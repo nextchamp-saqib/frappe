@@ -197,14 +197,14 @@ function checklist_keys(e) {
 	list_keys(e, values_flat.value, hl.value, (k) => (hl.value = k), toggle, search.value);
 }
 // on a value the list does not hold nothing is highlighted, so Enter does not replace it
-const period_hl = ref(
+const period_at = () =>
 	other
 		? -1
 		: Math.max(
 				period_flat.value.findIndex((p) => p.key === period_now.value),
 				0
-		  )
-);
+		  );
+const period_hl = ref(period_at());
 function period_keys(e) {
 	list_keys(
 		e,
@@ -215,7 +215,11 @@ function period_keys(e) {
 		period_query.value
 	);
 }
-watch(period_query, () => (period_hl.value = Math.max(step(period_flat.value, -1, 1), 0)));
+// a search cleared is the list as it opened
+watch(
+	period_query,
+	(q) => (period_hl.value = q ? Math.max(step(period_flat.value, -1, 1), 0) : period_at())
+);
 
 onMounted(() => {
 	nextTick(() => {

@@ -39,9 +39,9 @@ const shown = computed(() => (props.broken ? { text: props.broken, more: 0 } : s
 const name = computed(() => spoken(props.label || props.placeholder, shown.value, __));
 const button = ref(null);
 // the name's first word stays whole; the rest gives way before the value does
-const head = computed(() => String(props.label || "").split(" ")[0]);
+const head = computed(() => String(props.label || props.placeholder).split(" ")[0]);
 const rest = computed(() => {
-	const words = String(props.label || "").split(" ");
+	const words = String(props.label || props.placeholder).split(" ");
 	return words.length > 1 ? ` ${words.slice(1).join(" ")}` : "";
 });
 const LINE = {
@@ -147,8 +147,11 @@ defineExpose({ focus: () => button.value?.focus() });
 			/>
 			<span
 				v-if="shown.text"
-				class="grid min-w-0 flex-1 items-center text-ink-gray-8"
-				:class="rest ? LINE.rest : LINE.one"
+				class="grid min-w-0 flex-1 items-center"
+				:class="[
+					rest ? LINE.rest : LINE.one,
+					label ? 'text-ink-gray-8' : 'text-ink-gray-4',
+				]"
 			>
 				<span class="truncate" :title="label">{{ head }}</span>
 				<span class="truncate whitespace-pre" :title="label">{{ rest }}</span>

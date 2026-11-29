@@ -22,6 +22,12 @@ function word_start(text, q) {
 	return false;
 }
 
+// a row's `terms` are words a search finds it by that it does not show ("Sales Invoice" for its
+// Items, under the heading "Rows of Sales Invoice")
+function rank_item(it, q) {
+	return rank(it.label, q, [it.hint, it.terms].filter(Boolean).join(" · "));
+}
+
 // the groups a search leaves, headings kept, each group's rows by rank and then in their order;
 // rows only a search reaches (fields of linked records) come last under their own heading
 export function search_groups(level, query, further_label = "Fields of linked records") {
@@ -30,11 +36,11 @@ export function search_groups(level, query, further_label = "Fields of linked re
 		.toLowerCase();
 	const keep = (items) =>
 		items
-			.map((it, k) => ({ it, k, r: rank(it.label, q, it.hint) }))
+			.map((it, k) => ({ it, k, r: rank_item(it, q) }))
 			.filter((x) => x.r >= 0)
 			.sort((a, b) => (q ? a.r - b.r : 0) || a.k - b.k)
 			.map((x) => x.it);
-	const best = (items) => Math.min(...items.map((it) => rank(it.label, q, it.hint)));
+	const best = (items) => Math.min(...items.map((it) => rank_item(it, q)));
 	const groups = (level.groups || [])
 		.map((g) => ({ ...g, items: keep(g.items || []) }))
 		.filter((g) => g.items.length);

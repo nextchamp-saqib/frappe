@@ -174,7 +174,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 								why_not(r.item)
 							}}</span>
 						</span>
-						<!-- a hint gives way to the name: "Advances of Sales Invoice" stays whole -->
+						<!-- a hint gives way to the name: "Sales Taxes and Charges" stays whole -->
 						<span
 							v-else-if="show_hint(r)"
 							class="flex min-w-0 items-center gap-2"

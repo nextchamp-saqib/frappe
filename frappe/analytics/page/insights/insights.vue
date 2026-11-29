@@ -81,5 +81,9 @@ watch(
 		@title="emit('title', $event)"
 		@actions="emit('actions', $event)"
 	/>
-	<Home v-else @title="emit('title', $event)" @actions="emit('actions', $event)" />
+	<Home
+		v-else-if="route[0] !== 'charts'"
+		@title="emit('title', $event)"
+		@actions="emit('actions', $event)"
+	/>
 </template>

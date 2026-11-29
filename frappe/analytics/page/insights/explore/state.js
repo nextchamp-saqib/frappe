@@ -144,32 +144,52 @@ export function value_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
 }
 
 /** The name the person gave a value, or "" when it has the product's. A reopened chart's value
- * holds the name the product wrote as its label: that is not theirs. */
+ * holds the name the product wrote as its label, with " (2)" on a second of the same: that is
+ * not theirs. */
 export function own_value_name(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
 	if (!n?.label || n.show_as || n.kind === "formula") return "";
-	return n.label === value_label({ ...n, label: undefined }, label_of, __) ? "" : n.label;
+	const product = value_label({ ...n, label: undefined }, label_of, __);
+	return [n.label, n.label.replace(/ \(\d+\)$/, "")].includes(product) ? "" : n.label;
 }
 
 /** A step's numbers with value k named `text`, or the product's name when empty. It keeps its key,
- * so what reads it by key (a series' axis, a later step) follows; a formula names it by id. A
- * column beside it is named after it: "Net Sales: % change". */
+ * so what reads it by key (a series' axis, a later step) follows; a formula names it by id. The
+ * columns added beside it, which follow it, are named after it: "Net Sales: % change". */
 export function renamed(step, k, text, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
 	const numbers = [...numbers_of(step)];
 	const keys = number_keys(step, label_of, __);
 	const n = numbers[k];
 	const product = value_label({ ...n, label: undefined }, label_of, __);
-	const was = value_label(n, label_of, __);
 	const name = String(text || "").trim();
-	const { label, ...rest } = n;
-	numbers[k] = { ...rest, key: keys[k], ...(name && name !== product ? { label: name } : {}) };
+	numbers[k] = with_label(n, name && name !== product ? name : null, keys[k]);
 	const now = value_label(numbers[k], label_of, __);
+	// a column added beside a value is a copy of it, right after it
+	const plain = ({ id, key, label, show_as, ...x }) => JSON.stringify(x);
+	for (let j = k + 1; j < numbers.length && numbers[j].show_as; j++) {
+		const x = numbers[j];
+		if (plain(x) !== plain(n)) break;
+		const shows = `${now}: ${show_as_short(x.show_as, __)}`;
+		numbers[j] = with_label(x, now !== product ? shows : null, keys[j]);
+	}
+	// a key the new names give anyway is not kept, so a rename undone is no change
+	const pinned = number_keys({ ...step, numbers }, label_of, __);
 	numbers.forEach((x, j) => {
-		if (j === k || !x.show_as || value_label(x, label_of, __) !== was) return;
-		const { label, ...plain } = x;
-		numbers[j] = { ...plain, key: keys[j] };
-		if (now !== product) numbers[j].label = `${now}: ${show_as_short(x.show_as, __)}`;
+		if (!x.key) return;
+		const { key, ...free } = x;
+		const all = numbers.map((y, i) => (i === j ? free : y));
+		if (number_keys({ ...step, numbers: all }, label_of, __)[j] === pinned[j])
+			numbers[j] = free;
 	});
 	return numbers;
+}
+
+/** A number with its label (none when null) and key, its other fields in the order they were. */
+function with_label(n, label, key) {
+	const out = {};
+	for (const [f, v] of Object.entries(n)) if (f !== "label" && f !== "key") out[f] = v;
+	if (label) out.label = label;
+	out.key = key;
+	return out;
 }
 
 /** A number of the step, as the panel makes one: with an id a formula can name it by. */
@@ -510,9 +530,10 @@ function step_spec(steps, i, ctx) {
 		const key = keys[k];
 		if (n.kind === "saved") {
 			const out = { metric: n.name, ...show_as(n) };
-			if (key !== key_of(n.name)) out.key = key;
 			// a column beside a saved metric says what it shows: "Sales Invoices: % change"
 			if (labels[k] !== n.name) out.label = labels[k];
+			// the engine keys it by its label, else its name: a named one says its key
+			if (out.label || key !== key_of(n.name)) out.key = key;
 			metrics[k] = out;
 		} else if (n.kind !== "formula")
 			metrics[k] = { ...aggregate_def(n, labels[k], key), ...show_as(n) };
@@ -1031,7 +1052,9 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	const reads = [];
 	// each number's id, by its key, so a formula names the others it reads
 	const ids = spec.metrics.map((m) => with_id({}).id);
-	const by_key = new Map(spec.metrics.map((m, k) => [m.key || key_of(m.metric), ids[k]]));
+	const by_key = new Map(
+		spec.metrics.map((m, k) => [m.key || key_of(m.label || m.metric), ids[k]])
+	);
 	for (const [k, m] of spec.metrics.entries()) {
 		if (m.metric) {
 			const s = metric_info(m.metric);
@@ -1581,13 +1604,20 @@ export function same_steps(a, b) {
 	const plain = (steps) =>
 		steps.map((s) => {
 			const place = new Map((s.numbers || []).map((n, k) => [n.id, k]));
+			// a value's fields in one order: a rename writes its label and key after the rest
 			const numbers = (s.numbers || []).map(({ id, ...n }) =>
-				n.tokens
-					? {
-							...n,
-							tokens: n.tokens.map((t) => (t.v ? { v: place.get(t.v) ?? -1 } : t)),
-					  }
-					: n
+				Object.fromEntries(
+					Object.entries(
+						n.tokens
+							? {
+									...n,
+									tokens: n.tokens.map((t) =>
+										t.v ? { v: place.get(t.v) ?? -1 } : t
+									),
+							  }
+							: n
+					).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				)
 			);
 			// a join not yet set is "and"; a draft kept before joins has none
 			const joins = (s.filters || []).map((_, k) =>

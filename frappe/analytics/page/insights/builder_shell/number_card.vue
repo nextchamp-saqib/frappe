@@ -117,6 +117,8 @@ watch(figure, (now) => {
 });
 onBeforeUnmount(() => observer.disconnect());
 watch(() => shown.value.map(text).join("|"), fit);
+// a figure measured before the page's font came is measured again
+document.fonts?.ready.then(() => fit());
 const spoken = computed(() =>
 	texts.value.map((t) => (t.label ? `${t.label} ${t.whole}` : t.whole)).join(__(" and "))
 );

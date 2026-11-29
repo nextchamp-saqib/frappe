@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { renamed, steps_from_spec, to_spec } from "./state.js";
+import { own_value_name, renamed, steps_from_spec, to_spec } from "./state.js";
 import { keys_of, retype, tab_type } from "../builder_shell/chart_options.js";
 
 const CASES = path.join(
@@ -241,8 +241,8 @@ test("the Chart tab's cases keep their options through their own type", () => {
   }
 });
 
-// a value renamed (ticket 107): the name is its label, its key stays, the formula over it still
-// reads it; saved and read again it holds; cleared, the product's name is back
+// a value renamed: the name is its label, its key stays, the formula over it still reads it;
+// saved and read again it holds; cleared, the product's name is back
 test("UR17: a value renamed and cleared comes back through the spec", () => {
   const entry = cases
     .find((c) => c.id === "UR17")
@@ -279,4 +279,81 @@ test("UR17: a value renamed and cleared comes back through the spec", () => {
   assert.equal(cleared.metrics[1].key, "net");
   assert.equal(cleared.metrics[2].formula, "{grand} - {net}");
   assert.deepEqual(write(steps_from_spec(cleared, () => null)), cleared);
+});
+
+test("a renamed value's twin, its column and a saved metric keep their names and keys", () => {
+  const net = {
+    doctype: "Sales Invoice",
+    aggregate: "sum",
+    field: "base_net_total",
+    date_field: "posting_date",
+    format: "currency",
+  };
+  const label_of = (f) => ({ base_net_total: "Net Total" }[f] || f);
+  const write = (steps) =>
+    to_spec(steps, steps.length - 1, {
+      fields: steps.map(() => fields_of({ metrics: [net] })),
+      label_of: (i, f) => label_of(f),
+    });
+  const steps = steps_from_spec(
+    {
+      version: 1,
+      metrics: [
+        { ...net, key: "sum_of_net_total", label: "Sum of Net Total" },
+        { ...net, key: "sum_of_net_total_2", label: "Sum of Net Total (2)" },
+        {
+          ...net,
+          key: "sum_of_net_total_percent_change",
+          label: "Sum of Net Total: % change",
+          show_as: "percent_change",
+        },
+        { metric: "Sales Invoices" },
+      ],
+      time: { interval: "month" },
+    },
+    () => ({ doctype: "Sales Invoice", date_field: "posting_date" })
+  );
+  const step = steps[0];
+  const before = write(steps);
+  // the second of two is the product's name, not the person's
+  assert.equal(own_value_name(step.numbers[1], label_of), "");
+  // the first renamed: the column beside the second is not its
+  step.numbers = renamed(step, 0, "Net Sales", label_of);
+  assert.deepEqual(
+    write(steps).metrics.map((m) => [m.key, m.label || m.metric]),
+    [
+      ["sum_of_net_total", "Net Sales"],
+      ["sum_of_net_total_2", "Sum of Net Total (2)"],
+      ["sum_of_net_total_percent_change", "Sum of Net Total: % change"],
+      [undefined, "Sales Invoices"],
+    ]
+  );
+  // undone, the chart is as it was
+  step.numbers = renamed(step, 0, "", label_of);
+  assert.deepEqual(write(steps), before);
+  assert.equal(step.numbers[0].key, undefined);
+  // the second renamed: its column follows
+  step.numbers = renamed(step, 1, "Returns", label_of);
+  assert.deepEqual(
+    write(steps)
+      .metrics.slice(1, 3)
+      .map((m) => [m.key, m.label]),
+    [
+      ["sum_of_net_total_2", "Returns"],
+      ["sum_of_net_total_percent_change", "Returns: % change"],
+    ]
+  );
+  // a saved metric renamed keeps the key what reads it uses, read again too
+  step.numbers = renamed(step, 3, "Revenue", label_of);
+  const spec = write(steps);
+  assert.deepEqual(spec.metrics[3], {
+    metric: "Sales Invoices",
+    label: "Revenue",
+    key: "sales_invoices",
+  });
+  const again = steps_from_spec(spec, () => ({
+    doctype: "Sales Invoice",
+    date_field: "posting_date",
+  }));
+  assert.deepEqual(write(again), spec);
 });

@@ -158,15 +158,15 @@ function blocked(n) {
 	return "";
 }
 function actions(n) {
-	const own = [
-		{
+	const own = [];
+	// a formula is named in its own editor, and an added column after its value
+	if (n.kind !== "formula" && !n.show_as)
+		own.push({
 			key: "act:name",
 			label: __("Rename…"),
 			icon: "lucide-pencil",
 			next: () => ({ kind: "editor", editor: "name", title: __("Rename") }),
-		},
-	];
-	// a saved metric is one already
+		});
 	if (n.kind !== "saved")
 		own.push(
 			{
@@ -184,7 +184,7 @@ function actions(n) {
 				action: "duplicate",
 			}
 		);
-	const groups = [{ label: __("This value"), items: own }];
+	const groups = own.length ? [{ label: __("This value"), items: own }] : [];
 	if (!n.show_as)
 		groups.push({
 			label: __("Add a column beside it"),

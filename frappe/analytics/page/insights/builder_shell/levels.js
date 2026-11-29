@@ -593,6 +593,7 @@ export function source_level(
 				// the group's heading names the record they are rows of
 				label: __(t.label || t.doctype),
 				hint: t.label && t.label !== t.doctype ? __(t.doctype) : "",
+				terms: __(current),
 				icon: "lucide-table-2",
 				source: { type: "DocType", name: t.doctype, parent_doctype: current },
 			})),
