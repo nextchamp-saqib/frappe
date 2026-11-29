@@ -9,10 +9,12 @@ import { Button, call, Dialog, Popover } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
+import DiscardDialog from "../discard_dialog.vue";
 import EmptyState from "../empty_state.vue";
 import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import ListMenu from "../builder_shell/list_menu.vue";
 import { explore_href } from "../explore_link.js";
+import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import AddChartMenu from "./add_chart_menu.vue";
 import CardEditor from "./card_editor.vue";
 import DashboardCard from "./dashboard_card.vue";
@@ -199,9 +201,11 @@ function discard() {
 	report();
 }
 // Discard throws away the draft and the cards changed in the panel: it asks first when there is
-// anything to lose
+// anything to lose, and so does every way off the page (leave_guard.js)
 const discarding = ref(false);
+const discard_question = pending_question(discarding);
 function has_changes() {
+	if (!editing.value || !draft.value) return false;
 	const plain = (v) => JSON.stringify(v);
 	return (
 		plain(draft.value?.items) !== plain(dash.value?.items) ||
@@ -209,10 +213,15 @@ function has_changes() {
 		Object.values(editors.value).some((e) => e?.changed?.())
 	);
 }
-function ask_discard() {
-	if (has_changes()) discarding.value = true;
-	else discard();
+async function ask_discard() {
+	if (!has_changes()) return discard();
+	if (await discard_question.ask()) discard();
 }
+ask_before_leaving(host, has_changes, async () => {
+	if (!(await discard_question.ask())) return false;
+	discard();
+	return true;
+});
 async function save() {
 	try {
 		await d.save(save_cards);
@@ -515,26 +524,12 @@ const SPAN = {
 			:columns="drill.columns"
 			@close="drill = null"
 		/>
-		<Dialog v-model:open="discarding" :title="__('Discard your changes?')">
-			<p class="text-p-base text-ink-gray-7">
-				{{ __("The dashboard goes back to how it was saved.") }}
-			</p>
-			<template #actions>
-				<div class="flex justify-end gap-2">
-					<Button :label="__('Cancel')" @click="discarding = false" />
-					<Button
-						variant="solid"
-						theme="red"
-						:label="__('Discard')"
-						data-discard-confirm
-						@click="
-							discarding = false;
-							discard();
-						"
-					/>
-				</div>
-			</template>
-		</Dialog>
+		<DiscardDialog
+			:open="discarding"
+			:description="__('The dashboard goes back to how it was saved.')"
+			@update:open="(v) => !v && discard_question.answer(false)"
+			@discard="discard_question.answer(true)"
+		/>
 		<Dialog v-model:open="deleting" :title="__('Delete this dashboard?')">
 			<p class="text-p-base text-ink-gray-7">
 				{{ __("Its charts are kept.") }}

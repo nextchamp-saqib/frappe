@@ -6,13 +6,14 @@
 // nothing to change.
 //
 // Mounted by the Insights page for /desk/insights/metrics/<name> and /desk/insights/metrics/new.
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { Alert, Badge, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { write_chart } from "../charts.js";
+import DiscardDialog from "../discard_dialog.vue";
 import EmptyState from "../empty_state.vue";
 import BuilderPage from "../builder_shell/builder_page.vue";
 import ResultTable from "../builder_shell/result_table.vue";
@@ -20,6 +21,7 @@ import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
 import NewDashboardDialog from "../new_dashboard_dialog.vue";
 import AddToDashboard from "../explore/add_to_dashboard.vue";
 import { dashboard_href, explore_href, go, metric_href } from "../explore_link.js";
+import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
@@ -167,6 +169,8 @@ function save_new() {
 }
 function named(name) {
 	host.notify?.(__("Saved as Metric {0}", [name]), "green");
+	// what was typed is saved, as this metric or as a copy: nothing is left to ask about
+	saved_as.value = name;
 	// a new metric takes the place of the address it was made at, as a saved new form; a copy of
 	// a saved one is a step Back can undo
 	go(host, metric_href(name), { replace: m.is_new.value });
@@ -257,14 +261,26 @@ watch(
 	{ immediate: true }
 );
 
-// a reload or a closed tab asks first while there are changes
-function warn_unsaved(event) {
-	if (!m.dirty.value || !m.can_write.value || m.is_new.value) return;
-	event.preventDefault();
-	event.returnValue = "";
+// -- unsaved work: every way off the page asks first, with the dashboard's question
+// (leave_guard.js). A saved metric's changes; a new one's, once it has a source or a formula.
+const saved_as = ref(null);
+watch(
+	() => m.name.value,
+	() => (saved_as.value = null)
+);
+const discarding = ref(false);
+const discard_question = pending_question(discarding);
+function unsaved() {
+	if (!m.ready.value || !m.can_write.value || saved_as.value) return false;
+	if (m.is_new.value) return Boolean(m.doc.document_type || m.doc.formula);
+	return m.dirty.value;
 }
-window.addEventListener("beforeunload", warn_unsaved);
-onBeforeUnmount(() => window.removeEventListener("beforeunload", warn_unsaved));
+ask_before_leaving(host, unsaved, async () => {
+	if (!(await discard_question.ask())) return false;
+	// the kept draft goes too, so it does not come back as "your unsaved changes"
+	if (!m.is_new.value) m.discard();
+	return true;
+});
 </script>
 
 <template>
@@ -386,6 +402,16 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warn_unsaved));
 			:name="naming?.name || ''"
 			@saved="named"
 			@update:open="(v) => !v && (naming = null)"
+		/>
+		<DiscardDialog
+			:open="discarding"
+			:description="
+				m.is_new.value
+					? __('The new metric is not saved.')
+					: __('The metric goes back to how it was saved.')
+			"
+			@update:open="(v) => !v && discard_question.answer(false)"
+			@discard="discard_question.answer(true)"
 		/>
 		<ChangeWarning
 			v-model:open="warning"
