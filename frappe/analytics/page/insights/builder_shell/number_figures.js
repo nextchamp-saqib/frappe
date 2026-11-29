@@ -27,8 +27,11 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 	const time = columns.find((c) => c.kind === "time");
 	const t = time ? at(time.name) : -1;
 	const c = metric.currency_field ? at(metric.currency_field) : -1;
+	const by = metric.currency_by;
+	const b = by ? at(by.field) : -1;
 	const fixed = metric_format(metric) === "Currency" ? metric.currency || null : null;
-	const currency_of = (row) => (c >= 0 ? row[c] || null : fixed);
+	const currency_of = (row) =>
+		c >= 0 ? row[c] || null : b >= 0 ? by.currencies[row[b]] || null : fixed;
 	const format = metric_format(metric);
 	const kind =
 		format === "Percent" ? "percent" : metric.fieldtype === "Int" ? "count" : "number";

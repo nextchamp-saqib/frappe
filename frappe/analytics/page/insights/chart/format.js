@@ -24,8 +24,12 @@ export function format_value(value, column, host = {}, row = null) {
 			options: kind === "Currency" && column?.currency ? "currency" : undefined,
 			precision: count ? 0 : column?.precision ?? (kind === "Float" ? 2 : undefined),
 		};
-		// a record's amount is in its own currency field's currency, which the rows name (`currency_field`)
-		const own = column?.currency_field && row?.[column.currency_field];
+		// a record's amount is in its own currency field's currency, which the rows name (`currency_field`),
+		// or in that of the record a row is grouped by (`currency_by`)
+		const by = column?.currency_by;
+		const own =
+			(column?.currency_field && row?.[column.currency_field]) ||
+			(by && by.currencies[row?.[by.field]]);
 		const currency = own || column?.currency;
 		if (own) df.options = "currency";
 		const doc = currency ? { currency } : undefined;

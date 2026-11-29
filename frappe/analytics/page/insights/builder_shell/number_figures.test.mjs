@@ -113,3 +113,29 @@ test("no change between figures of two currencies", () => {
   assert.equal(out.figures.length, 1);
   assert.equal(out.delta, null);
 });
+
+test("an amount grouped by the record that says its currency is a figure in each one's currency", () => {
+  const company = { name: "company", kind: "group", currency_group: true };
+  const by_company = {
+    ...amount,
+    currency_field: null,
+    currency_by: {
+      field: "company",
+      currencies: { "Kaveri Traders": "INR", "Harbor Supply": "USD" },
+    },
+  };
+  const out = number_figures(
+    [company, by_company],
+    [
+      ["Harbor Supply", 5],
+      ["Kaveri Traders", 300],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [f.value, f.currency]),
+    [
+      [300, "INR"],
+      [5, "USD"],
+    ]
+  );
+});

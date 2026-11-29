@@ -416,6 +416,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:error="
 						m.refused.value ? '' : m.error.value || m.number.value?.refused?.says || ''
 					"
+					:retry="!m.number.value?.refused"
 					@retry="m.refresh()"
 					:locale="host.locale"
 					:formats="host.number_formats"

@@ -294,6 +294,51 @@ class TestMixedCurrencies(IntegrationTestCase):
 			self.by_group(run(ways["per_company"]["spec"]), "ledger"), dict.fromkeys(self.ledgers, 10)
 		)
 
+	def formula(self, formula, parts, fmt="currency"):
+		return {
+			"version": 1,
+			"metrics": [{"key": "f", "label": "F", "formula": formula, "format": fmt, "parts": parts}],
+		}
+
+	def test_a_formula_of_any_format_adds_no_amounts_of_two_currencies(self):
+		parts = [
+			{**self.metric(), "key": key, "filters": [["ledger", "=", ledger]]}
+			for key, ledger in zip(("a", "b"), self.ledgers, strict=True)
+		]
+		for fmt in ("number", "percent", "currency"):
+			refused = self.refused(self.formula("{a} + {b}", parts, fmt))
+			self.assertEqual(refused["currencies"], self.currencies)
+
+	def test_a_formula_over_two_currency_paths_is_read_only_in_each_ledgers_currency(self):
+		# Base Own is in the ledger's currency, Own in the amount's own: one row of "per currency"
+		# would hold one of each, so only "in each ledger's currency" applies, reading Own as Base Own
+		spec = self.formula(
+			"{a} - {b}",
+			[{**self.metric("base_own_amount"), "key": "a"}, {**self.metric("own_amount"), "key": "b"}],
+		)
+		spec["filters"] = [["name", "in", self.amounts]]
+		ways = self.ways(self.refused(spec))
+		self.assertEqual(list(ways), ["per_company"])
+		self.assertEqual(
+			self.by_group(run(ways["per_company"]["spec"]), "ledger"), dict.fromkeys(self.ledgers, 0)
+		)
+		spec["group_by"] = ["ledger.currency", "currency"]
+		self.refused(spec)
+
+	def test_the_rows_behind_a_refused_formula_are_refused(self):
+		from frappe.analytics.rows import rows
+
+		spec = self.formula(
+			"{a} / {n}",
+			[
+				{**self.metric(), "key": "a"},
+				{"key": "n", "label": "N", "doctype": self.DOCTYPE, "aggregate": "count"},
+			],
+		)
+		out = rows(spec, point={})
+		self.assertEqual(out["refused"]["reason"], "several_currencies")
+		self.assertNotIn("parts", out)
+
 	def test_a_share_of_two_currencies_is_a_share_within_each(self):
 		metric = {**self.metric(), "show_as": "share_of_total"}
 		spec = {"version": 1, "metrics": [metric], "group_by": ["name"]}
@@ -847,3 +892,23 @@ class TestMixedCurrencies(IntegrationTestCase):
 		saved = frappe.parse_json(frappe.db.get_value("Chart", chart.name, "spec"))
 		self.assertNotIn("group_by", saved)
 		self.assertEqual(saved["metrics"][0]["field"], "own_amount")
+
+	def test_a_share_by_ledger_is_within_each_currency_not_each_ledger(self):
+		ledger = frappe.get_doc(
+			{"doctype": self.LEDGER, "ledger_name": "AQC third", "currency": self.currencies[0]}
+		).insert()
+		third = frappe.get_doc({"doctype": self.DOCTYPE, "ledger": ledger.name, "amount": 30}).insert()
+		self.addCleanup(frappe.delete_doc, self.LEDGER, ledger.name, force=True)
+		self.addCleanup(frappe.delete_doc, self.DOCTYPE, third.name, force=True)
+		spec = {
+			"version": 1,
+			"metrics": [{**self.metric(), "show_as": "share_of_total"}],
+			"group_by": ["ledger"],
+			"filters": [["name", "in", [*self.amounts, third.name]]],
+		}
+		shares = self.by_group(run(spec), "ledger")
+		# two ledgers in one currency share it; the other currency's ledger is all of its own
+		self.assertEqual(shares, {self.ledgers[0]: 25, ledger.name: 75, self.ledgers[1]: 100})
+		one = run({**spec, "filters": [["name", "in", [self.amounts[0], third.name]]]})
+		self.assertNotIn("currency_group", one["columns"][0])
+		self.assertEqual(self.by_group(one, "ledger"), {self.ledgers[0]: 25, ledger.name: 75})

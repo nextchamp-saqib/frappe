@@ -286,9 +286,10 @@ class Query:
 		self.currency_unread = set()
 		# the currencies of amounts the user may not read the currency of: only ever counted
 		self._unread_currencies = {}
-		# the spec's groups that keep an amount's currencies apart: its path, or a Link on the path.
-		# Within each value of them a number is ranked, limited, shared and totalled
+		# the spec's groups that keep apart the currencies of an amount that spans several: its path,
+		# or the record that says it. Within each currency a number is ranked, limited and shared
 		self.currency_groups = ()
+		self.group_currencies = {}
 		# a number would add amounts of several currencies: why, by the id of the metric refused
 		self._refusals = {}
 		self.ways = ()
@@ -409,7 +410,7 @@ class Query:
 	def refuse_unread_mix(self, formula):
 		"""A formula adds no amounts in different currencies, also when the user may not read
 		which currency some of them are in."""
-		if FORMAT_FIELDTYPES[formula.format] != "Currency" or not self.currency_unknown(formula):
+		if not self.currency_unknown(formula):
 			return
 		seen, unknown = set(), False
 		for part in self.leaf_parts(formula):
@@ -452,8 +453,7 @@ class Query:
 				self.refuse(metric, UNREAD)
 
 	def is_mixed(self, metric) -> bool:
-		if FORMAT_FIELDTYPES[metric.format] != "Currency":
-			return False
+		# whatever a formula prints as, a part of ₹ and a part of $ are not added, divided or compared
 		currencies = self.currencies_of(metric)
 		return bool(currencies and len(currencies) > 1)
 
@@ -463,7 +463,7 @@ class Query:
 
 	def mixed_leaves(self, metric) -> list:
 		"""The amounts of a metric that span currencies: each such amount, or every amount of a
-		Currency formula whose amounts are in different currencies."""
+		formula whose amounts are in different currencies."""
 		leaves = self.currency_leaves(metric)
 		if self.is_mixed(metric) and isinstance(metric, FormulaMetric):
 			return leaves
@@ -489,17 +489,22 @@ class Query:
 			if isinstance(metric, FormulaMetric):
 				self.refuse_unread_mix(metric)
 		self.check_each_shares()
-		found = {
-			keeps_apart(self.amount_paths.get(p.key), self.group_keys)
-			for m in self.requested
-			for p in self.leaf_parts(m)
-		}
+		found = {}
+		for m in self.requested:
+			for p in self.leaf_parts(m):
+				spans = len(self.currencies.get(p.key) or self._unread_currencies.get(p.key) or ()) > 1
+				if spans and (key := keeps_apart(self.amount_paths.get(p.key), self.group_keys)):
+					found.setdefault(key, {}).update(self.head_currencies.get(p.key) or {})
 		self.currency_groups = tuple(k for k in self.group_keys if k in found)
+		# a group by the record that says the currency is ranked and shared by that currency
+		self.group_currencies = found
 		self.refuse_unread_across()
 		for metric in self.requested:
-			if not all(
+			keys = {
 				keeps_apart(self.amount_paths.get(p.key), self.group_keys) for p in self.mixed_leaves(metric)
-			):
+			}
+			# a formula's amounts are each in one currency on a row only when one group keeps them all apart
+			if None in keys or (isinstance(metric, FormulaMetric) and len(keys) > 1):
 				self.refuse(metric, READ)
 
 	def run(self) -> dict:
@@ -614,8 +619,9 @@ class Query:
 		sources = {w for w in whys if isinstance(w, StepSource)}
 		if sources:
 			# an earlier step is refused: its ways, with each later step grouped by what they add
-			(source, *more) = sources
-			self.ways = () if more or len(whys) > 1 else self.step_ways(source)
+			source = next(iter(sources))
+			one = len({s.name for s in sources}) == 1 and whys == sources
+			self.ways = self.step_ways(source) if one else ()
 			out = {**source.result["refused"], "metrics": [m.key for m in metrics]}
 			out["ways"] = [self.dump_way(w) for w in self.ways]
 			return out
@@ -674,7 +680,7 @@ class Query:
 			and (p.step or self.doctype_read(p).links.can_read(self.amount_paths[p.key]))
 			for p in need
 		)
-		if readable and self.can_group_all(paths):
+		if readable and self.can_group_all(paths) and self.one_per_row(metrics, self.amount_paths):
 			currencies = sorted(set().union(*(self.currencies.get(p.key) or () for p in need)))
 			symbols = [currency_symbols(currencies)[c] for c in currencies]
 			leads_to = (
@@ -695,9 +701,11 @@ class Query:
 		if need and all(heads):
 			groups = list(dict.fromkeys(h["head"] for h in heads))
 			swaps = {p.key: h["twin"] for p, h in zip(need, heads, strict=True) if h["twin"]}
-			if self.can_group_all(groups):
+			by = {p.key: h["head"] for p, h in zip(need, heads, strict=True)}
+			if self.can_group_all(groups) and self.one_per_row(metrics, by):
 				first = heads[0]
-				if unread:
+				# a reader who may not read the head's currency is not told it here either
+				if unread or not (need[0].step or self.doctype_read(need[0]).links.can_read(first["path"])):
 					leads_to = _("A number for each {0}").format(first["label"].lower())
 				else:
 					leads_to = self.head_leads_to(need[0], first)
@@ -711,6 +719,20 @@ class Query:
 					)
 				)
 		return tuple(ways)
+
+	def one_per_row(self, metrics, group_of: dict) -> bool:
+		"""Whether a way's groups leave each row of every formula in one currency: all its amounts
+		grouped by the same path or record (`group_of`, by amount id; kept apart by the spec else)."""
+		for metric in metrics:
+			if not isinstance(metric, FormulaMetric):
+				continue
+			keys = {
+				group_of.get(p.key) or keeps_apart(self.amount_paths.get(p.key), self.group_keys)
+				for p in self.currency_leaves(metric)
+			}
+			if len(keys) > 1:
+				return False
+		return True
 
 	def head_way(self, metric) -> dict | None:
 		"""How an amount is kept apart by the record that says its currency: the Link on its path to
@@ -982,9 +1004,14 @@ class Query:
 		return out
 
 	def currency_of_row(self, row) -> tuple:
-		"""The values of a row's groups that keep currencies apart: amounts add up only within one."""
+		"""The currencies of a row, by the groups that keep them apart: amounts add up only within one.
+		A record whose currency is not known to the user stands for its own."""
 		start = 1 if self.interval else 0
-		return tuple(row[start + self.group_keys.index(p)] for p in self.currency_groups)
+		return tuple(
+			self.group_currencies[k].get(v, v)
+			for k in self.currency_groups
+			for v in [row[start + self.group_keys.index(k)]]
+		)
 
 	def previous_period(self, period: str) -> str:
 		if self.interval == "hour":
@@ -1505,7 +1532,7 @@ class Query:
 		head, field = path.rsplit(".", 1)
 		table = frappe.qb.DocType(links.link_target(head))
 		pairs = frappe.qb.from_(table).select(table.name, table[field]).where(table.name.isin(heads))
-		return {name: currency for name, currency in pairs.limit(MAX_ROWS + 1).run() if currency}
+		return {name: currency for name, currency in pairs.run() if currency}
 
 	def step_source(self, name: str, pushed: list):
 		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
@@ -1915,15 +1942,11 @@ def head_term(links: Links, head: str):
 
 
 def keeps_apart(path: str | None, keys) -> str | None:
-	"""The group among `keys` that keeps an amount's currencies apart: its path itself, or a Link
-	on the path (`company` of `company.default_currency`). None when no group does."""
+	"""The group among `keys` that keeps an amount's currencies apart: its path itself, or the
+	record whose field says it (`company` of `company.default_currency`). None when no group does."""
 	if not path:
 		return None
-	parts = path.split(".")
-	for i in range(len(parts), 0, -1):
-		if (key := ".".join(parts[:i])) in keys:
-			return key
-	return None
+	return next((k for k in (path, currency_head(path)) if k in keys), None)
 
 
 def amount_head(fields, path: str | None) -> str | None:

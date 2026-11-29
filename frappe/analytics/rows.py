@@ -60,7 +60,8 @@ def rows(spec: Spec, point=None, metric=None, start=0, limit=50, options=None) -
 
 
 def formula_parts(q, m, point) -> dict:
-	q.run()
+	if refused := q.run().get("refused"):
+		return {"metric": m.key, "kind": "formula", "refused": refused}
 	q.compute(m)
 	key = point_key(q, point)
 	parts = []

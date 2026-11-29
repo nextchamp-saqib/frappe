@@ -74,6 +74,7 @@ function on_click(event) {
 			:delta="number?.delta || null"
 			:loading="loading"
 			:error="result?.refused?.says || ''"
+			:retry="!result?.refused"
 			:locale="host.locale"
 			:formats="host.number_formats"
 		>
