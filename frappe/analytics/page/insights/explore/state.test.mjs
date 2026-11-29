@@ -1113,3 +1113,13 @@ test("an hour is one more grain, read back as an hour", () => {
   const [back] = steps_from_spec(spec, {}, "Bar");
   assert.deepEqual(back.group, [{ field: "creation", interval: "Hourly" }]);
 });
+
+test("a later step grouped by the earlier Count counts under another key", () => {
+  const a = new_step({ type: "DocType", name: "Sales Invoice" });
+  a.group = [{ field: "customer" }];
+  const b = new_step({ type: "Result" });
+  b.group = [{ field: "count" }];
+  const spec = to_spec([a, b], 1, { __: (s) => s });
+  assert.deepEqual(spec.group_by, ["count"]);
+  assert.notEqual(spec.metrics[0].key, "count");
+});

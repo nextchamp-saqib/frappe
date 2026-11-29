@@ -244,7 +244,8 @@ export function key_of(text) {
 
 /** The keys of a step's numbers, in order: each label's key, made unique. */
 export function number_keys(step, label_of, __) {
-	const taken = new Set();
+	// a grouping by an earlier result's number ("count") holds its key: the number takes another
+	const taken = new Set((step.group || []).map((g) => g.field));
 	return number_labels(step, label_of, __).map((label) => unique_key(key_of(label), taken));
 }
 

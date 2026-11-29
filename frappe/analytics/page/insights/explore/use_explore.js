@@ -23,8 +23,10 @@ import {
 	offered_date_field,
 	distinct_labels,
 	is_empty_step,
+	INTERVALS,
 	is_numeric,
 	key_of,
+	plural,
 	list_filters,
 	mode,
 	new_step,
@@ -40,7 +42,6 @@ import {
 	steps_for,
 	steps_from_spec,
 	to_spec,
-	trail,
 	same_work,
 	value_label,
 } from "./state.js";
@@ -472,11 +473,21 @@ export function use_explore(props, { embedded = false } = {}) {
 	const several = computed(() =>
 		current_mode.value === "number" && chart_type.value === "Number" ? labels.value.length : 1
 	);
+	// the name a person would give it: "Sales Invoices by Status", "Sum of Total by Month"
 	const save_title = computed(() => {
 		if (!step.value) return "";
-		const what = labels.value.join(", ") || __("Rows");
-		const on = trail(steps.value, label_of_step).join(" ");
-		return `${what} · ${on}`.slice(0, 120);
+		const first = steps.value[0].source;
+		const many = plural(__(first.label || first.name));
+		const count = labels.value.length === 1 && labels.value[0] === __("Count");
+		const what = count || !labels.value.length ? many : labels.value.join(__(" and "));
+		const by = step.value.group.map((g) => {
+			const grain = INTERVALS.find((i) => i.value === g.interval);
+			return grain
+				? __(grain.label)
+				: short_label(label_of(shown.value, g.field)).split(" › ").pop();
+		});
+		const title = by.length ? __("{0} by {1}", [what, by.join(__(" and "))]) : what;
+		return title.slice(0, 120);
 	});
 	async function save({ title, chart }) {
 		title = String(title || "").trim();

@@ -326,20 +326,20 @@ function report() {
 			kind: "icon",
 			onClick: (el) => toggle_menu("about", el),
 		});
-	actions.push(
-		{
-			label: __("Refresh"),
-			icon: "refresh-cw",
-			kind: "icon",
-			onClick: () => (ex.fixed.value ? fixed_el.value?.refresh() : ex.refresh()),
-		},
-		{
+	actions.push({
+		label: __("Refresh"),
+		icon: "refresh-cw",
+		kind: "icon",
+		onClick: () => (ex.fixed.value ? fixed_el.value?.refresh() : ex.refresh()),
+	});
+	// no panel on the first landing: nothing to hide
+	if (step.value || ex.fixed.value)
+		actions.push({
 			label: panel_open.value ? __("Hide panel") : __("Show panel"),
 			icon: panel_open.value ? "panel-right-close" : "panel-right-open",
 			kind: "icon",
 			onClick: () => (panel_open.value = !panel_open.value),
-		}
-	);
+		});
 	if (c)
 		actions.push({
 			label: __("Add to Dashboard"),
