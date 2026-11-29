@@ -7,6 +7,7 @@ import {
   confusable,
   flatten,
   key_action,
+  page,
   no_match,
   rank,
   search_groups,
@@ -176,6 +177,8 @@ describe("keys", () => {
     assert.equal(key_action({ key: "ArrowDown" }), "down");
     assert.equal(key_action({ key: "ArrowUp" }), "up");
     assert.equal(key_action({ key: "Enter" }), "pick");
+    assert.equal(key_action({ key: "PageDown" }), "page_down");
+    assert.equal(key_action({ key: "PageUp" }), "page_up");
     assert.equal(
       key_action({ key: "ArrowRight" }, { item: { into: () => ({}) } }),
       "into"
@@ -247,5 +250,20 @@ describe("focus back", () => {
       add
     );
     assert.ok(add.focused);
+  });
+});
+
+describe("PageDown and PageUp", () => {
+  const rows = Array.from({ length: 25 }, (_, k) => ({
+    key: k,
+    disabled: k === 10,
+  }));
+  test("move a page, stop at the ends, and land on a row that can be picked", () => {
+    assert.equal(page(rows, 0, 1), 11);
+    assert.equal(page(rows, 11, 1), 21);
+    assert.equal(page(rows, 21, 1), 24);
+    assert.equal(page(rows, 24, -1), 14);
+    assert.equal(page(rows, 3, -1), 0);
+    assert.equal(page([], 0, 1), -1);
   });
 });

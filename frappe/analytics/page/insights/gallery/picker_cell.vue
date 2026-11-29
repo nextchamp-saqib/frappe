@@ -21,6 +21,7 @@ const props = defineProps({
 	open_depth: { type: Number, default: 0 },
 	placement: { type: String, default: "below" },
 	add_disabled: { type: String, default: "" },
+	add_label: { type: String, default: "" },
 	hints: { type: Boolean, default: true },
 	divider: { type: Boolean, default: false },
 });
@@ -62,10 +63,16 @@ function pick({ item, value, path }) {
 					kind: kind_of(f),
 					fmt: (v) => new Intl.NumberFormat("en-IN").format(v),
 			  });
+	// a step that names what is picked under it ("Sum of…" → "Sum of Grand Total") gives the
+	// item its name, and the field's hint ("invoice currency") is its value (I2)
+	const namer = path.find((p) => p.name);
+	const named = namer && path[path.length - 1] !== namer;
 	held.value = {
-		icon: fieldish?.icon,
-		label: value?.label || path.map((p) => p.label).join(" › ") || item?.label,
-		value: text,
+		icon: named ? namer.icon : fieldish?.icon,
+		label: named
+			? namer.name(fieldish)
+			: value?.label || path.map((p) => p.label).join(" › ") || item?.label,
+		value: named && !text.text ? { text: fieldish.hint || "", more: 0 } : text,
 		current: path.map((p) => p.key),
 		value_now: value ?? null,
 		key: path.map((p) => p.key).join("."),
@@ -87,6 +94,7 @@ const anchor_width = computed(() => (props.placement === "below" ? "anchor" : 27
 			:count="held ? 1 : 0"
 			:adding="!!open && !open.current.length"
 			:add_disabled="add_disabled"
+			:add_label="add_label"
 			:divider="false"
 			@add="from_add"
 		>

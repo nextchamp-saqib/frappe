@@ -33,6 +33,9 @@ const rows = computed(() => flatten(props.groups));
 const items = computed(() => rows.value.filter((r) => r.kind === "item"));
 const hinted = computed(() => confusable(props.level));
 const show_hint = (it) => it.hint && (props.level.hints === "always" || hinted.value.has(it.key));
+// a row that cannot be picked says why, in view, where the hint goes (N3); a title alone is
+// never seen by keys or touch
+const why_not = (it) => (it.disabled && it.title) || "";
 const is_current = (it) => props.current != null && it.key === props.current;
 const is_checked = (it) => !!props.checked?.has(it.key);
 
@@ -126,6 +129,8 @@ defineExpose({ scroll_to, scroll_to_current, items });
 					role="option"
 					:aria-selected="checked ? is_checked(r.item) : is_current(r.item)"
 					:aria-disabled="r.item.disabled || undefined"
+					:aria-description="why_not(r.item) || undefined"
+					:title="why_not(r.item) || undefined"
 					:data-k="r.index"
 					:data-state="is_current(r.item) ? 'checked' : undefined"
 					:data-highlighted="r.index === highlight ? '' : undefined"
@@ -167,12 +172,22 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							>{{ r.item.label }}</span
 						>
 						<template
-							v-if="show_hint(r.item) || is_current(r.item) || r.item.into"
+							v-if="
+								show_hint(r.item) ||
+								why_not(r.item) ||
+								is_current(r.item) ||
+								r.item.into
+							"
 							#suffix
 						>
 							<span class="flex items-center gap-1.5">
 								<span
-									v-if="show_hint(r.item)"
+									v-if="why_not(r.item)"
+									class="max-w-[10rem] truncate text-sm text-ink-gray-5"
+									>{{ why_not(r.item) }}</span
+								>
+								<span
+									v-else-if="show_hint(r.item)"
 									class="max-w-[9rem] truncate text-sm text-ink-gray-5"
 									>{{ r.item.hint }}</span
 								>

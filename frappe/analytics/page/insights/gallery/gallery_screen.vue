@@ -4,7 +4,7 @@
 // <primitive>-<state>]`, so a pair sheet can be made of it against its reference
 // (`/desk/insights/reference`, `[data-ref=…]`). States a person makes with a hand (hover,
 // focus, pressed, open, typed, keys) are made by the pair tool on the cell at rest.
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import Item from "../builder_shell/item.vue";
 import NumberCard from "../builder_shell/number_card.vue";
@@ -17,6 +17,7 @@ import PickerCell from "./picker_cell.vue";
 import {
 	RESULT_COLUMNS,
 	RESULT_ROWS,
+	FORMATS,
 	account_level,
 	disabled_level,
 	empty_level,
@@ -89,6 +90,16 @@ const source_si = {
 const tab = ref("Data");
 const tab_disabled = ref("Data");
 const sort = ref({ key: "amount", direction: "desc" });
+// the sorted table is sorted: the gallery does what the screen's query would
+const sorted_rows = computed(() => {
+	const { key, direction } = sort.value;
+	const d = direction === "asc" ? 1 : -1;
+	return [...RESULT_ROWS].sort((a, b) =>
+		typeof a[key] === "number"
+			? d * (a[key] - b[key])
+			: d * String(a[key]).localeCompare(b[key])
+	);
+});
 const retried = ref(0);
 const opened = ref("");
 const first_pick = ref("");
@@ -139,6 +150,7 @@ function move(k, d) {
 							<PickerCell
 								title="Account"
 								empty="Any account"
+								add_label="Pick an account"
 								:root="account_level"
 							/>
 						</div>
@@ -463,7 +475,9 @@ function move(k, d) {
 								<Item
 									v-for="(m, k) in moves"
 									:key="m"
-									icon="lucide-link"
+									:icon="
+										m === 'Posting Date' ? 'lucide-calendar' : 'lucide-link'
+									"
 									:label="m"
 									@open="opened = m"
 									@remove="moves = moves.filter((x) => x !== m)"
@@ -607,13 +621,19 @@ function move(k, d) {
 				<h2 class="text-lg-semibold text-ink-gray-9">The result table</h2>
 				<div class="flex flex-col gap-6">
 					<div data-gallery="table-rest" class="rounded border border-outline-gray-1">
-						<ResultList :columns="RESULT_COLUMNS" :rows="RESULT_ROWS" locale="en-IN" />
-					</div>
-					<div data-gallery="table-sorted" class="rounded border border-outline-gray-1">
 						<ResultList
 							:columns="RESULT_COLUMNS"
 							:rows="RESULT_ROWS"
 							locale="en-IN"
+							:formats="FORMATS"
+						/>
+					</div>
+					<div data-gallery="table-sorted" class="rounded border border-outline-gray-1">
+						<ResultList
+							:columns="RESULT_COLUMNS"
+							:rows="sorted_rows"
+							locale="en-IN"
+							:formats="FORMATS"
 							sortable
 							:sort="sort"
 							open_rows
@@ -667,7 +687,12 @@ function move(k, d) {
 						data-gallery="table-narrow"
 						class="w-[26rem] rounded border border-outline-gray-1"
 					>
-						<ResultList :columns="RESULT_COLUMNS" :rows="RESULT_ROWS" locale="en-IN" />
+						<ResultList
+							:columns="RESULT_COLUMNS"
+							:rows="RESULT_ROWS"
+							locale="en-IN"
+							:formats="FORMATS"
+						/>
 					</div>
 				</div>
 			</section>
@@ -790,6 +815,7 @@ function move(k, d) {
 							subtitle="This year"
 							:figures="[{ value: 2924214.6, currency: 'INR' }]"
 							locale="en-IN"
+							:formats="FORMATS"
 						/>
 					</div>
 					<div data-gallery="number-two">
@@ -801,6 +827,7 @@ function move(k, d) {
 								{ value: 88015761.94, currency: 'USD' },
 							]"
 							locale="en-IN"
+							:formats="FORMATS"
 						/>
 					</div>
 					<div data-gallery="number-twelve">
@@ -809,6 +836,7 @@ function move(k, d) {
 							subtitle="Any time"
 							:figures="[{ value: 999999999999.99, currency: 'INR' }]"
 							locale="en-IN"
+							:formats="FORMATS"
 						/>
 					</div>
 					<div data-gallery="number-long">
@@ -832,8 +860,16 @@ function move(k, d) {
 						<NumberCard
 							title="Failed"
 							subtitle="This year"
-							error="You do not have permission to read Sales Invoice"
+							error="Grand Total is no longer a field of Sales Invoice."
 							:retry="false"
+							:formats="FORMATS"
+						/>
+					</div>
+					<div data-gallery="number-refused">
+						<NumberCard
+							title="Purchases"
+							subtitle="This year"
+							refused="You cannot read Purchase Invoice"
 						/>
 					</div>
 					<div data-gallery="number-retry">

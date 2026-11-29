@@ -51,6 +51,20 @@ const px = computed(() => {
 // an editor step is 320px wide (P8)
 const wide = ref(false);
 
+// The side is chosen once, at open, from the room there is. Left to the popper, it flips back
+// below as soon as a search shortens the list, and the search jumps under the pointer. Opened
+// above, it keeps its full height for every step, so its search stays where it was.
+const FULL = 440;
+function choose_side() {
+	if (props.placement === "beside") return { side: "left", height: 0 };
+	const r = props.anchor?.getBoundingClientRect?.();
+	if (!r) return { side: "bottom", height: 0 };
+	const below = window.innerHeight - r.bottom;
+	if (below >= FULL || below >= r.top) return { side: "bottom", height: 0 };
+	return { side: "top", height: Math.min(FULL, r.top - 14) };
+}
+const { side, height } = choose_side();
+
 function close() {
 	emit("close");
 	focus_back(props.opener || props.anchor, { root: page, fallback });
@@ -67,14 +81,23 @@ function pick(e) {
 		:open="true"
 		trigger="manual"
 		:reference="reference"
-		:side="placement === 'beside' ? 'left' : 'bottom'"
+		:side="side"
 		align="start"
 		:offset="placement === 'beside' ? 8 : 4"
 		@update:open="(v) => v || close()"
 	>
 		<template #trigger><span class="hidden" /></template>
-		<div :style="{ width: (wide ? Math.max(px, 320) : px) + 'px' }" data-picker-popover>
+		<div
+			class="flex flex-col"
+			:style="{
+				width: (wide ? Math.max(px, 320) : px) + 'px',
+				minHeight: height ? height + 'px' : undefined,
+			}"
+			data-picker-popover
+			:data-side="side"
+		>
 			<StepPicker
+				class="flex-1"
 				:root="root"
 				:current="current"
 				:value="value"

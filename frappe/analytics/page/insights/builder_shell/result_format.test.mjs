@@ -28,6 +28,32 @@ describe("a cell", () => {
     assert.equal(cell_text(5, { type: "currency" }), "5.00");
   });
 
+  test("with the site's formats, an amount takes its currency's own grouping, as Desk", () => {
+    const formats = {
+      number_format: "#,##,###.##",
+      currencies: { USD: "#,###.##", INR: "#,##,###.##" },
+    };
+    const col = { type: "currency", currency_key: "currency" };
+    assert.equal(
+      cell_text(88015761.94, col, { currency: "USD" }, "en-IN", formats),
+      "$ 88,015,761.94"
+    );
+    assert.equal(
+      cell_text(13693670, col, { currency: "INR" }, "en-IN", formats),
+      "₹ 1,36,93,670.00"
+    );
+    assert.equal(
+      cell_text(13693670, { type: "count" }, {}, "en-IN", formats),
+      "1,36,93,670"
+    );
+    assert.equal(
+      cell_text(1234, { type: "count" }, {}, "en-US", {
+        number_format: "#.###,##",
+      }),
+      "1.234"
+    );
+  });
+
   test("an empty cell is none, so the table can say so; zero is a number", () => {
     assert.equal(cell_text(null, { type: "text" }), null);
     assert.equal(cell_text("", { type: "text" }), null);

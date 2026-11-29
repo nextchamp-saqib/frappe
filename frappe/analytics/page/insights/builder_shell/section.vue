@@ -33,7 +33,9 @@ const DEFAULT_ADD = {
 	Values: __("Add a value"),
 	Columns: __("Add a column"),
 };
-const label = computed(() => props.add_label || DEFAULT_ADD[props.title] || __("Add"));
+const label = computed(
+	() => props.add_label || DEFAULT_ADD[props.title] || __("Add to {0}", [props.title])
+);
 const id = `sec${Math.random().toString(36).slice(2, 8)}`;
 
 function add(e) {

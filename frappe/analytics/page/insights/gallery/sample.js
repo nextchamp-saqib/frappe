@@ -86,8 +86,9 @@ export function condition_level(o) {
 	};
 }
 
-// a Link's own fields, one step deeper (→), and its paths for a search
-function linked(o) {
+// a Link's own fields, one step deeper (→), and its paths for a search; a pick there does what
+// a pick at the top does: a filter goes on to its condition, a grouping is picked
+function linked(o, mode) {
 	const fields = LINKED_FIELDS[o.field.options] || [];
 	if (!fields.length) return null;
 	return () => ({
@@ -97,9 +98,7 @@ function linked(o) {
 		groups: [
 			{
 				label: o.label,
-				items: fields.map((f) =>
-					with_steps({ ...as_option(f), label: f.label }, "filter")
-				),
+				items: fields.map((f) => with_steps({ ...as_option(f), label: f.label }, mode)),
 			},
 		],
 	});
@@ -107,7 +106,7 @@ function linked(o) {
 function with_steps(o, mode) {
 	const out = { ...o };
 	if (mode === "filter") out.next = () => condition_level(o);
-	const into = linked(o);
+	const into = linked(o, mode);
 	if (into && mode !== "value") out.into = into;
 	return out;
 }
@@ -283,12 +282,20 @@ export function values_level() {
 				label: "",
 				items: [
 					{ key: "count", label: "Count of invoices", icon: "lucide-hash" },
-					{ key: "sum", label: "Sum of…", icon: "lucide-sigma", next: of("Sum") },
+					{
+						key: "sum",
+						label: "Sum of…",
+						icon: "lucide-sigma",
+						next: of("Sum"),
+						// the item a pick makes reads "Sum of Grand Total", with its currency
+						name: (f) => `Sum of ${f.label}`,
+					},
 					{
 						key: "avg",
 						label: "Average of…",
 						icon: "lucide-divide",
 						next: of("Average"),
+						name: (f) => `Average of ${f.label}`,
 					},
 					{
 						key: "days",
@@ -314,6 +321,13 @@ export const date_fields = () => ({
 });
 
 export const field = (key) => by_key[key];
+
+// the site's number formats, as ifw.localhost has them: an Indian site that takes each
+// currency's own format (System Settings' use_number_format_from_currency)
+export const FORMATS = {
+	number_format: "#,##,###.##",
+	currencies: { INR: "#,##,###.##", USD: "#,###.##" },
+};
 
 // the result table
 export const RESULT_COLUMNS = [

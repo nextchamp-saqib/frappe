@@ -24,8 +24,8 @@ function enter(e) {
 </script>
 
 <template>
-	<div class="flex min-w-0 flex-col" data-editor-step @keydown.enter.exact="enter">
-		<div class="flex flex-col gap-3 p-3">
+	<div class="flex min-w-0 flex-1 flex-col" data-editor-step @keydown.enter.exact="enter">
+		<div class="flex flex-1 flex-col gap-3 p-3">
 			<slot />
 		</div>
 		<div

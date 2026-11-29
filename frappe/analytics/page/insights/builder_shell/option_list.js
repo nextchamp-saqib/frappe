@@ -75,6 +75,17 @@ export function step(items, from, delta) {
 	return -1;
 }
 
+// PageDown and PageUp: a page of rows (ten, about what the 320px list shows), stopping at the
+// ends instead of wrapping, on the nearest row that can be picked
+export function page(items, from, delta, size = 10) {
+	const n = items.length;
+	if (!n) return -1;
+	let at = Math.min(Math.max(from + delta * size, 0), n - 1);
+	for (; at >= 0 && at < n; at += delta) if (!items[at]?.disabled) return at;
+	for (at = from + delta; at >= 0 && at < n; at -= delta) if (!items[at]?.disabled) return at;
+	return from;
+}
+
 // what a key does in a list: move, pick, open a row's deeper list, go back a step, or nothing
 export function key_action(e, { query = "", depth = 0, item = null } = {}) {
 	if (e.altKey || e.ctrlKey || e.metaKey) return null;
@@ -87,6 +98,10 @@ export function key_action(e, { query = "", depth = 0, item = null } = {}) {
 			return query ? null : "first";
 		case "End":
 			return query ? null : "last";
+		case "PageDown":
+			return "page_down";
+		case "PageUp":
+			return "page_up";
 		case "Enter":
 			return "pick";
 		case "ArrowRight":

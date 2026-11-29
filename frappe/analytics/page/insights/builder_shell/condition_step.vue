@@ -10,7 +10,7 @@ import { Button, Select, TabButtons, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import OptionList from "./option_list.vue";
-import { key_action, search_groups, step } from "./option_list.js";
+import { key_action, page, search_groups, step } from "./option_list.js";
 import { OPERATORS, parse_number } from "./item_summary.js";
 
 const props = defineProps({
@@ -40,9 +40,19 @@ const IS = [
 	{ label: __("is not"), value: "not" },
 ];
 const search = ref("");
-const values_level = computed(() => ({
-	groups: [{ label: "", items: (props.field.choices || []).map((c) => ({ key: c, label: c })) }],
-}));
+// opened on a choice, the chosen values come first, all of them in view, and the rest after
+// (A1); the split is the one at open, so a tick does not move a row under the pointer
+const chosen_at_open = new Set(picked.value);
+const values_level = computed(() => {
+	const all = (props.field.choices || []).map((c) => ({ key: c, label: c }));
+	if (!chosen_at_open.size) return { groups: [{ label: "", items: all }] };
+	return {
+		groups: [
+			{ label: __("Chosen"), items: all.filter((o) => chosen_at_open.has(o.key)) },
+			{ label: __("The rest"), items: all.filter((o) => !chosen_at_open.has(o.key)) },
+		],
+	};
+});
 const values_shown = computed(() => search_groups(values_level.value, search.value));
 const values_flat = computed(() => values_shown.value.flatMap((g) => g.items));
 const values_empty = computed(() =>
@@ -130,6 +140,11 @@ function list_keys(e, flat, highlight, set, on_pick, query = "") {
 	if (action === "into") return;
 	e.preventDefault();
 	if (action === "pick") return on_pick(flat[highlight]);
+	if (action === "page_down" || action === "page_up") {
+		const k = page(flat, highlight, action === "page_down" ? 1 : -1);
+		set(k);
+		return list.value?.scroll_to(k);
+	}
 	const delta = action === "down" || action === "first" ? 1 : -1;
 	const from_k = action === "first" ? -1 : action === "last" ? 0 : highlight;
 	const k = step(flat, from_k, delta);
@@ -170,7 +185,7 @@ onMounted(() => {
 </script>
 
 <template>
-	<div ref="root" class="flex min-w-0 flex-col" data-condition :data-kind="kind">
+	<div ref="root" class="flex min-w-0 flex-1 flex-col" data-condition :data-kind="kind">
 		<!-- a list of values -->
 		<template v-if="kind === 'list'">
 			<div class="border-b border-outline-gray-1 p-1.5">
@@ -207,7 +222,7 @@ onMounted(() => {
 				@pick="toggle"
 			/>
 			<div
-				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				data-step-foot
 			>
 				<span
@@ -272,7 +287,7 @@ onMounted(() => {
 			</div>
 			<div
 				v-if="between"
-				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				data-step-foot
 			>
 				<span class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5">{{
@@ -325,7 +340,7 @@ onMounted(() => {
 				</div>
 			</div>
 			<div
-				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				data-step-foot
 			>
 				<span

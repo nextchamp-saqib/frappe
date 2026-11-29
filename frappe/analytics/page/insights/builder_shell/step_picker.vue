@@ -20,7 +20,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ConditionStep from "./condition_step.vue";
 import OptionList from "./option_list.vue";
-import { key_action, no_match, search_groups, step } from "./option_list.js";
+import { key_action, no_match, page, search_groups, step } from "./option_list.js";
 
 const props = defineProps({
 	root: { type: Object, required: true },
@@ -171,6 +171,9 @@ function keys(e) {
 	} else if (action === "first" || action === "last") {
 		highlight.value = action === "first" ? step(flat.value, -1, 1) : step(flat.value, 0, -1);
 		list.value?.scroll_to(highlight.value);
+	} else if (action === "page_down" || action === "page_up") {
+		highlight.value = page(flat.value, highlight.value, action === "page_down" ? 1 : -1);
+		list.value?.scroll_to(highlight.value);
 	} else if (action === "pick") choose(it);
 	else if (action === "into") push(it.into(), it);
 	else if (action === "back") back();
@@ -286,10 +289,11 @@ defineExpose({ back, done, depth });
 			/>
 			<div
 				v-if="hints"
-				class="flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
+				class="mt-auto flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
 				data-step-keys
 			>
-				<span
+				<!-- no Enter when there is nothing to pick: an empty, loading or failed list -->
+				<span v-if="flat.length && !level.loading && !level.error"
 					><kbd class="font-sans">Enter</kbd>
 					{{ flat[highlight]?.next ? __("Next") : __("Pick") }}</span
 				>

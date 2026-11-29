@@ -36,6 +36,8 @@ const props = defineProps({
 	// a row opens its document
 	open_rows: { type: Boolean, default: false },
 	locale: { type: String, default: undefined },
+	// the site's number formats: { number_format, currencies: { code: number_format } }
+	formats: { type: Object, default: null },
 	row_key: { type: String, default: "name" },
 });
 const emit = defineEmits(["sort", "open", "action"]);
@@ -47,7 +49,7 @@ function toggle(c) {
 	const now = dir(c);
 	emit("sort", { key: c.key, direction: now === "desc" ? "asc" : "desc" });
 }
-const text = (r, c) => cell_text(r[c.key], c, r, props.locale);
+const text = (r, c) => cell_text(r[c.key], c, r, props.locale, props.formats);
 
 // one Tab stop for all rows: the row that has it moves with ↑ ↓
 const roving = ref(0);

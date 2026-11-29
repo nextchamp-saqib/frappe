@@ -2,6 +2,15 @@
 // own currency's sign, a number at the right under a header at the right, an empty cell said.
 // A column is { key, label, type: "text" | "count" | "number" | "currency" | "date",
 // currency?: code, or currency_key: the row's field that holds it }.
+//
+// Given the site's formats ({ number_format, currencies: { code: number_format } }), a cell is
+// written as Desk writes it: an amount in its currency's own grouping when the site takes the
+// number format from the currency ("$ 88,015,761.94" on an Indian site), else the site's. With
+// none, it falls back to the browser's locale.
+import {
+	formatCurrency,
+	formatNumber,
+} from "../../../../../ui/src/components/FormLayout/formatNumber.ts";
 
 const NUMERIC = new Set(["count", "number", "currency", "percent"]);
 
@@ -34,14 +43,21 @@ function nf(locale, options) {
 }
 
 // null when the cell holds nothing: the table says "empty" in grey
-export function cell_text(value, column, row = {}, locale = "en-US") {
+export function cell_text(value, column, row = {}, locale = "en-US", formats = null) {
 	if (value === null || value === undefined || value === "") return null;
+	const currency =
+		column.type === "currency" ? column.currency || row[column.currency_key] : null;
+	const site = formats && (formats.currencies?.[currency] || formats.number_format);
+	if (site && column.type === "count")
+		return formatNumber(value, { numberFormat: site, precision: 0 });
+	if (site && column.type === "number") return formatNumber(value, { numberFormat: site });
+	if (site && column.type === "currency")
+		return formatCurrency(value, { numberFormat: site, currency, precision: 2 });
 	if (column.type === "count") return nf(locale, { maximumFractionDigits: 0 }).format(value);
 	if (column.type === "number") return nf(locale, { maximumFractionDigits: 2 }).format(value);
 	if (column.type === "percent")
 		return nf(locale, { style: "percent", maximumFractionDigits: 1 }).format(value / 100);
 	if (column.type === "currency") {
-		const currency = column.currency || row[column.currency_key];
 		if (!currency)
 			return nf(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
 				value
