@@ -133,6 +133,9 @@ export function fields_level(
 	{ mode = "pick", accept = () => true, title = "", placeholder, noun, fiscal = false } = {}
 ) {
 	const self = self_of(v);
+	// a step just made: its fields are on their way (the picker is drawn again when they come)
+	if (!v.fields.value.length)
+		return { title, placeholder: placeholder || __("Loading…"), loading: true, groups: [] };
 	const own = v.fields.value.filter((f) => !f.via);
 	const deeper = v.fields.value.filter((f) => f.via);
 	const date_field = v.date_field?.value || null;

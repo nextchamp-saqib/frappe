@@ -260,6 +260,7 @@ function metric_doc(n) {
 	</Section>
 	<PickerPopover
 		v-if="open && root"
+		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
 		:placement="placement"

@@ -222,6 +222,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
 	</Section>
 	<PickerPopover
 		v-if="open && root"
+		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
 		:placement="placement"

@@ -13,7 +13,7 @@ import RangesEditor from "../builder_shell/ranges_editor.vue";
 import Section from "../builder_shell/section.vue";
 import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
-import { INTERVALS, range_words, ranges_column } from "./state.js";
+import { INTERVALS, is_numeric, range_words, ranges_column } from "./state.js";
 
 const props = defineProps({
 	placement: { type: String, default: "beside" },
@@ -23,7 +23,12 @@ const ex = inject("explore");
 const step = computed(() => ex.step.value);
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
-const groupable = (f) => (f.can_group !== false || is_date(f)) && !f.via_related;
+// a number of an earlier result groups by each value or in ranges (levels.js grouping_level)
+const groupable = (f) =>
+	(f.can_group !== false ||
+		is_date(f) ||
+		(step.value?.source.type === "Result" && is_numeric(f.fieldtype))) &&
+	!f.via_related;
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
 const label_of = (name) => field_of(name)?.label || ex.label_of(ex.at.value, name);
 const ranges_of = (name) =>
@@ -175,6 +180,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 	</Section>
 	<PickerPopover
 		v-if="open && root"
+		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
 		:placement="placement"
