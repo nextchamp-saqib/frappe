@@ -68,6 +68,7 @@ from frappe.analytics.terms import (
 	as_json_value,
 	as_list,
 	filter_criterion,
+	is_tree,
 	local_dict,
 	range_case,
 	source_has_field,
@@ -159,6 +160,7 @@ class RecordFilter:
 		for doctype, fieldname, type_field in self.fields:
 			if doctype == source:
 				if type_field and self.operator == DESCENDANTS:
+					# a Dynamic Link names no tree to read the group in: the source says it is not filtered
 					return None
 				out = [Filter(fieldname, self.operator, self.value)]
 				if type_field:
@@ -1326,9 +1328,10 @@ class Query:
 			return
 		filters.extend(range_filters(date_field, *self.date_bounds()))
 
-	def spec_filters_for(self, metric, has_field, link_of=None, source=None) -> list:
+	def spec_filters_for(self, metric, has_field, link_of=None, source=None, tree_of=None) -> list:
 		"""The spec's filters, each of which the metric must take, and the request's, which it takes
-		where its source has the field."""
+		where its source has the field. A request's filter on a group of a tree takes a field that
+		links to a tree (`tree_of`, the DocType a field links to)."""
 		applied = []
 		for f in self.filters:
 			for name in filter_fields(f):
@@ -1340,7 +1343,7 @@ class Query:
 					)
 			applied.append(f)
 		for f in self.extra_filters:
-			if all(has_field(name) for name in filter_fields(f)):
+			if all(has_field(name) for name in filter_fields(f)) and reads_tree(f, tree_of):
 				applied.append(f)
 			else:
 				self.skipped_filters.append({"metric": metric.key, "filter": dump_filter(f)})
@@ -1443,7 +1446,13 @@ class Query:
 		filters = list(metric.filters)
 		for f in leaves(metric.filters):
 			self.check_permitted(metric, f, link_of(f[0]), doctype)
-		filters += self.spec_filters_for(metric, read.has_field, link_of, doctype)
+		filters += self.spec_filters_for(
+			metric,
+			read.has_field,
+			link_of,
+			doctype,
+			tree_of=lambda name: links.link_target_of(name, self.derived),
+		)
 		self.time_filter(metric, filters, read.has_field)
 		read.own, read.filters = len(metric.filters), filters
 		self._doctype_reads[metric.key] = read
@@ -1675,7 +1684,10 @@ class Query:
 			# the number's own condition: one it cannot apply is refused, never skipped
 			if not local(name):
 				frappe.throw(_("{0} has no column {1}").format(step.label, frappe.bold(name)))
-		filters += self.spec_filters_for(metric, has_field, link_of)
+		# a field of the step's DocType, pushed down, is read there
+		filters += self.spec_filters_for(
+			metric, has_field, link_of, tree_of=lambda name: (link_of(name) or "") if local(name) else None
+		)
 		if time_filters is None:
 			self.time_filter(metric, filters, has_field)
 		else:
@@ -2460,6 +2472,22 @@ def split_derived(filters: list, derived: dict, terms) -> tuple[list, list]:
 		else:
 			plain.append(list(f))
 	return plain, conditions
+
+
+def reads_tree(f, tree_of) -> bool:
+	"""Whether a request's filter can be read on a source: one on a group of a tree needs a Link to
+	a tree there (`tree_of(field)`: the DocType it links to, "" for none, None when it cannot tell)."""
+	if isinstance(f, AnyOf | AllOf) or str(f[1]).lower() != DESCENDANTS or tree_of is None:
+		return True
+	target = tree_of(f[0])
+	return target is None or is_tree(target)
+
+
+def is_tree_filter(f, derived: dict) -> bool:
+	"""A filter on a group of a tree, on a field of the source DocType itself."""
+	return (
+		not isinstance(f, AnyOf | AllOf) and str(f[1]).lower() == DESCENDANTS and not is_term(f[0], derived)
+	)
 
 
 def is_condition(f, derived: dict) -> bool:

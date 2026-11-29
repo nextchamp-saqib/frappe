@@ -225,7 +225,9 @@ class Behind:
 
 		date_df = meta.get_field(metric.date_field) if metric.date_field else None
 		filters = list(metric.filters)
-		filters += q.spec_filters_for(metric, has_field, source=doctype)
+		filters += q.spec_filters_for(
+			metric, has_field, source=doctype, tree_of=lambda name: links.link_target_of(name, derived)
+		)
 		filters += self.time_filters(
 			has_field, datetime_field=bool(date_df and date_df.fieldtype == "Datetime")
 		)
@@ -237,6 +239,9 @@ class Behind:
 		conditions += self.each_conditions(doctype)
 		if parent_doctype:
 			plain.append(["parenttype", "=", parent_doctype])
+		# Desk's list reads a group of a tree by the same operator, on a field of the DocType itself
+		trees = [list(f) for f in filters if engine.is_tree_filter(f, derived)]
+		desk = list_view(doctype, [*plain, *trees], len(conditions) > len(trees))
 
 		columns = [{"name": "name", "label": _("ID"), "fieldtype": "Link", "options": doctype}]
 		fields = ["name"]
@@ -329,7 +334,7 @@ class Behind:
 			"value_field": metric.field if any(c["name"] == metric.field for c in columns) else None,
 			"rows": data,
 			"total": total,
-			"list_view": list_view(doctype, plain, conditions),
+			"list_view": desk,
 		}
 
 	# a metric on an earlier step
@@ -404,7 +409,7 @@ def list_view_fields(meta, parent_doctype: str | None = None) -> list[str]:
 	return [f for f in meta.get_list_fields() if f != "name" and f in permitted]
 
 
-def list_view(doctype, filters, conditions) -> dict | None:
+def list_view(doctype, filters, conditions: bool) -> dict | None:
 	"""Where the list view shows the same documents: only plain filters on the DocType's own
 	fields, at most one per field. A condition through a Link, on a derived value, or a second
 	condition on a field cannot be put in its filters."""

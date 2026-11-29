@@ -54,6 +54,7 @@ from frappe.analytics.terms import (
 	NUMERIC_TYPES,
 	as_json_value,
 	column_of,
+	holds_groups,
 	like_text,
 )
 from frappe.analytics.usage import metric_users
@@ -573,7 +574,7 @@ def split_filters(
 		if field in left_out:
 			continue
 		target = by_field.get(field, {}).get("options")
-		if op == "=" and by_field.get(field, {}).get("fieldtype") == "Link" and is_tree(target):
+		if op == "=" and by_field.get(field, {}).get("fieldtype") == "Link" and holds_groups(target):
 			# a group holds the records under it, matched in the query: no name is read or sent back
 			op = DESCENDANTS
 		if field not in records:
@@ -597,12 +598,6 @@ def split_filters(
 			)
 		)
 	return plain, tuple(record_filters)
-
-
-def is_tree(doctype: str | None) -> bool:
-	return bool(
-		doctype and frappe.db.exists("DocType", doctype, cache=True) and frappe.get_meta(doctype).is_tree
-	)
 
 
 def resolve_record_filters(filters: list, charts: list[str], doctypes: set[str] | None = None) -> list:

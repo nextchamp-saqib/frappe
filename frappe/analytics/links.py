@@ -150,6 +150,13 @@ class Links:
 		_hops, doctype, fieldname = self.walk(path)
 		return self.target(doctype, fieldname)
 
+	def link_target_of(self, name: str, derived: dict) -> str:
+		"""The DocType a field or a path links to, its own DocType for `name`; "" when it is no Link."""
+		if name in derived or not self.has(name):
+			return ""
+		column = self.column(name)
+		return column["options"] if column["fieldtype"] == "Link" else ""
+
 	def column(self, path: str) -> dict:
 		"""A group column for a path: the field's own label, and `path_label` with every hop."""
 		hops, doctype, fieldname = self.walk(path)

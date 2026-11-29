@@ -25,6 +25,7 @@ from dateutil.relativedelta import relativedelta
 import frappe
 from frappe.analytics import api
 from frappe.analytics.spec import dump, parse
+from frappe.analytics.terms import DESCENDANTS
 from frappe.permissions import add_user_permission, remove_user_permission
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime, getdate, now_datetime
@@ -3082,6 +3083,20 @@ class TestCases(IntegrationTestCase):
 		self.assertTrue(
 			_same(api.query(on_step)["rows"][0][0], want(lambda r: r["territory"] in under_india))
 		)
+		# Desk's list of the same rows takes the group by the same operator
+		frappe.set_user(USERS["admin"])
+		try:
+			spec = {
+				"version": 1,
+				"metrics": [
+					{"key": "n", "label": "N", "doctype": PREFIX + "Sales Invoice", "aggregate": "count"}
+				],
+				"filters": [["territory", tree, "India"]],
+			}
+			listed = api.get_point_rows(spec)["list_view"]
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(listed["filters"], [[PREFIX + "Sales Invoice", "territory", tree, "India"]])
 		# a field that is no Link to a tree is refused, not read as an equal
 		for field in ("customer_group", "status"):
 			with self.assertRaises(frappe.ValidationError) as caught:
@@ -3160,6 +3175,15 @@ class TestCases(IntegrationTestCase):
 				if user == "kaveri":
 					said = json.dumps([out, point], default=str)
 					self.assertEqual([n for n in unseen if n in said], [], match)
+			# a dashboard's filter whose field links to no tree on a source is not filtered there, and
+			# the card says so
+			if match == "fieldname":
+				out = api.get_chart_data(
+					chart, filters=[["customer_group", DESCENDANTS, "India"]], dashboard=doc.name
+				)["result"]
+				self.assertEqual(
+					[s["filter"] for s in out["skipped_filters"]], [["customer_group", DESCENDANTS, "India"]]
+				)
 			# a group with nothing of theirs under it is said, not answered as zero
 			frappe.set_user(USERS["kaveri"])
 			try:

@@ -110,6 +110,18 @@ def filter_criterion(
 	return OPERATOR_MAP[op](field, value)
 
 
+def is_tree(doctype: str | None) -> bool:
+	return bool(
+		doctype and frappe.db.exists("DocType", doctype, cache=True) and frappe.get_meta(doctype).is_tree
+	)
+
+
+def holds_groups(doctype: str | None) -> bool:
+	"""A tree whose records may be groups (Territory, Item Group, Account): a filter on a group holds
+	the records under it. A tree with no groups, such as Employee by Reports To, is read by its record."""
+	return is_tree(doctype) and frappe.get_meta(doctype).has_field("is_group")
+
+
 def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterion:
 	"""`term` is `value` or a record under it in the tree of `doctype`: the records between the
 	node's `lft` and `rgt`, as the framework's `descendants of (inclusive)` reads them, but inside
@@ -117,11 +129,7 @@ def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterio
 	the tree and has to be read first. A name that is no record matches nothing. With `names`, for
 	a query that cannot read the tree's table (a step's rows), the names are read here and kept in
 	the query: never in an answer."""
-	if (
-		not doctype
-		or not frappe.db.exists("DocType", doctype, cache=True)
-		or not frappe.get_meta(doctype).is_tree
-	):
+	if not is_tree(doctype):
 		frappe.throw(
 			_(
 				"{0} is not a tree: a group and the records under it are read on a Link to a tree, such as Territory"

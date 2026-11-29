@@ -67,6 +67,7 @@ test("a card says its own filters in words", () => {
         ["territory", "=", "South India"],
         ["creation", "timespan", "last month"],
         ["status", "in", ["Paid", "Unpaid", "Overdue"]],
+        ["territory", "descendants of (inclusive)", "India"],
       ],
       {
         label_of: (f) =>
@@ -79,6 +80,7 @@ test("a card says its own filters in words", () => {
       "Territory is South India",
       "Created On Last month",
       "Status is Paid, Unpaid +1",
+      "Territory is in India",
     ]
   );
 });

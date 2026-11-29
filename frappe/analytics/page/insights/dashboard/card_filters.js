@@ -84,6 +84,8 @@ const OPS = {
 	is: "is",
 	between: "between",
 	timespan: "",
+	// a group of a tree and the records under it: "Territory is in India"
+	"descendants of (inclusive)": "is in",
 };
 
 /** A chart's own filters as a card's subtitle says them: "Territory is South India",
