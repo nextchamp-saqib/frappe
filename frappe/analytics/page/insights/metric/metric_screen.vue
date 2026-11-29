@@ -41,22 +41,6 @@ const panel_open = ref(true);
 // -- what is drawn
 
 const number = computed(() => m.number.value);
-// amounts of several currencies added up with no reading per currency (a formula's parts): said
-// plainly, with what to do, and the table prints them as plain numbers, not in one currency
-const plain = (c) => (c.mixed_currency ? { ...c, fieldtype: "Float", format: "Number" } : c);
-const mixed_hint = computed(() => {
-	const r = number.value;
-	const c = r?.columns.find((x) => x.kind === "metric");
-	if (!c?.mixed_currency || r.currency_split) return null;
-	return {
-		hint: true,
-		message: m.is_formula.value
-			? __(
-					"Its parts add up amounts in several currencies. Open a part to read it by company."
-			  )
-			: __("This adds up amounts in several currencies. Add a Company filter to read one."),
-	};
-});
 const show_chart = computed(
 	() => m.has_chart.value && Boolean(m.by_month.value?.rows?.length) && !m.error.value
 );
@@ -65,7 +49,7 @@ const table = computed(() => {
 		// a formula has no rows of its own: its value by month
 		const r = m.by_month.value;
 		return r
-			? { columns: r.columns.map(plain), rows: r.rows, total: r.rows.length, records: false }
+			? { columns: r.columns, rows: r.rows, total: r.rows.length, records: false }
 			: null;
 	}
 	const r = m.rows.value;
@@ -231,7 +215,7 @@ function report() {
 			label: __("Save"),
 			icon: "save",
 			kind: "primary",
-			disabled: !m.dirty.value,
+			disabled: !m.dirty.value || Boolean(m.invalid.value),
 			onClick: save,
 		});
 	if (saved) {
@@ -252,6 +236,7 @@ watch(
 		m.load_error.value,
 		m.can_write.value,
 		m.dirty.value,
+		m.invalid.value,
 		m.is_new.value,
 		panel_open.value,
 		m.doc.document_type,
@@ -321,11 +306,10 @@ ask_before_leaving(host, unsaved, async () => {
 						chart_type="Number"
 						:columns="number?.columns || []"
 						:rows="number?.rows || []"
-						:currency_split="number?.currency_split"
 						:title="m.is_new.value ? '' : m.title.value"
 						:subtitle="__('Any time')"
 						:loading="!number && m.loading.value"
-						:error="m.error.value || mixed_hint"
+						:error="m.error.value"
 						:card="false"
 					/>
 				</div>
@@ -337,7 +321,6 @@ ask_before_leaving(host, unsaved, async () => {
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
-						:currency_split="m.by_month.value.currency_split"
 						:card="false"
 					/>
 				</div>

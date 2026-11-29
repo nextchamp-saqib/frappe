@@ -27,7 +27,7 @@ import { made_from_steps } from "./made_from.js";
 import SaveDialog from "./save_dialog.vue";
 import SourceSection from "./source_section.vue";
 import StepSections from "./step_sections.vue";
-import { is_filter_step } from "./state.js";
+import { cannot_save } from "./state.js";
 import { use_explore } from "./use_explore.js";
 
 const props = defineProps({
@@ -40,9 +40,14 @@ const host = useHost();
 const ex = use_explore(props);
 provide("explore", ex);
 const { step, current_mode, result, rows, shown_result, shown_rows } = ex;
-const savable_filter_step = computed(() =>
-	Boolean(step.value && is_filter_step(step.value) && step.value.filters.length)
-);
+// why this result is not saved as a chart, said where Save is pressed; empty when it can be
+const save_blocked = computed(() => cannot_save(ex.steps.value, ex.at.value, __));
+function unless_blocked(save) {
+	return () => {
+		if (save_blocked.value) ex.note.value = { text: save_blocked.value };
+		else save();
+	};
+}
 
 const tab = ref("Data");
 const panel_open = ref(true);
@@ -282,16 +287,13 @@ function report() {
 						icon: "save",
 						kind: "primary",
 						disabled: !ex.dirty.value,
-						onClick: save_chart,
+						onClick: unless_blocked(save_chart),
 				  }
 				: {
 						label: __("Save as Chart"),
 						icon: "save",
 						kind: "primary",
-						// a chart needs a value: rows alone are not one, except the earlier result filtered
-						// (call 6: saved as those rows read again)
-						disabled: current_mode.value === "rows" && !savable_filter_step.value,
-						onClick: () => (save_open.value = true),
+						onClick: unless_blocked(() => (save_open.value = true)),
 				  }
 		);
 		if (has_chart.value)
@@ -418,7 +420,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:columns="shown_result.columns"
 						:rows="result.rows"
 						:partial="result.partial"
-						:currency_split="result.currency_split"
 						:options="chart_options"
 						:title="ex.chart_options.value.title || chart_ref?.title || ''"
 						:card="false"

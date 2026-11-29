@@ -1007,6 +1007,7 @@ test("a list of rows says why it is not saved as a chart", () => {
   s.group = [{ field: "customer" }];
   assert.equal(cannot_save([s], 0), "");
   const { steps } = add_after([s], "filters");
+  assert.match(cannot_save(steps, 1), /Group By or a Value/);
   steps[1].filters = [["count", ">", 2]];
   assert.equal(cannot_save(steps, 1), "");
 });

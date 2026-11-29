@@ -742,11 +742,12 @@ function sort_names(step, i, ctx, __) {
 }
 
 /** Why a step's result cannot be saved as a chart, in the panel's words; empty when it can. */
-export function cannot_save(steps, i) {
+export function cannot_save(steps, i, __ = (t, a) => fill(t, a)) {
 	const step = steps[i];
 	if (!step) return "";
-	if (mode(step) === "rows" && !(i > 0 && is_filter_step(step)))
-		return "A list of rows is not saved as a chart yet: add a Group By or a Value";
+	// a later step that filters the result is saved as those rows read again (call 6)
+	if (mode(step) === "rows" && !(i > 0 && is_filter_step(step) && step.filters.length))
+		return __("A list of rows is not saved as a chart yet: add a Group By or a Value");
 	return "";
 }
 
