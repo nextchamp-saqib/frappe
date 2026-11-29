@@ -174,7 +174,8 @@ function read_shape(columns, rows, env) {
 			String(a[time.name] ?? "").localeCompare(String(b[time.name] ?? ""))
 		);
 	}
-	const grain = time ? time_grain(records.map((r) => r[time.name])) : null;
+	// the engine says its buckets' unit; a result without one is read from its dates' spacing
+	const grain = time ? time.interval || time_grain(records.map((r) => r[time.name])) : null;
 	return {
 		columns,
 		time,

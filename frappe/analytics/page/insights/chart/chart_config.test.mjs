@@ -590,3 +590,21 @@ describe("Number's sparkline", () => {
     assert.ok(off.component_props.deltaCaption);
   });
 });
+
+test("a bucket reads as the unit the engine says, not as its date's look", () => {
+  const quarter = {
+    name: "period",
+    label: "Quarter",
+    kind: "time",
+    fieldtype: "Date",
+    interval: "quarter",
+  };
+  const config = chart_config(
+    "Number",
+    [quarter, SALES],
+    [["2026-10-01", 5]],
+    {},
+    ENV
+  );
+  assert.equal(config.component_props.subtitle, "Q4 2026");
+});
