@@ -191,12 +191,15 @@ def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
 	return Query(number_for_period(spec, options), options=options, stored=spec).run()
 
 
-def totals(spec: Spec, options: RunOptions | None = None) -> dict:
+def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 	"""A Table's total row: the spec run without its groups and periods, so the total of an average
-	is the average of every row, not a sum of averages. No total for a value shown as a change or a
+	is the average of every row, not a sum of averages. Amounts kept apart by currency (a result's
+	`columns` say which groups keep them apart) total once per currency, as
+	`[{"currency", "value"}]`, never into one figure; an average over two companies of one currency
+	has none. No total for a value shown as a change or a
 	share, or under an each group (a record in several groups), where one run is not the total, nor
-	when the run does not give one row, as when amounts in several currencies are refused. Nothing
-	under a limit: its total is the sum of the rows shown, which the table adds itself."""
+	when the run gives no row, as when amounts in several currencies are refused. Nothing under a
+	limit: its total is the sum of the rows shown, which the table adds itself."""
 	if spec.each_groups() or spec.limit:
 		return {}
 	# a value shown as a change or a share goes, and so does a formula that names one gone
@@ -206,10 +209,11 @@ def totals(spec: Spec, options: RunOptions | None = None) -> dict:
 	]:
 		gone |= {m.key for m in dropped}
 		metrics = [m for m in metrics if m not in dropped]
+	apart = {c["name"] for c in columns if c.get("currency_group")}
 	whole = replace(
 		spec,
 		metrics=tuple(metrics),
-		group_by=(),
+		group_by=tuple(g for g in spec.group_by if g.key in apart),
 		time=Time(None, spec.range) if spec.range else None,
 		order_by=(),
 		limit=None,
@@ -217,10 +221,35 @@ def totals(spec: Spec, options: RunOptions | None = None) -> dict:
 	if not whole.metrics:
 		return {}
 	result = run(whole, options)
-	if len(result["rows"]) != 1:
+	rows, at = result["rows"], {c["name"]: i for i, c in enumerate(result["columns"])}
+	if not rows or (len(rows) > 1 and not whole.group_by):
 		return {}
-	row = result["rows"][0]
-	return {c["name"]: row[i] for i, c in enumerate(result["columns"]) if c["kind"] == "metric"}
+	out = {}
+	for i, c in enumerate(result["columns"]):
+		if c["kind"] != "metric":
+			continue
+		if not whole.group_by:
+			out[c["name"]] = rows[0][i]
+			continue
+
+		def currency(row, c=c):
+			if field := c.get("currency_field"):
+				return row[at[field]]
+			if by := c.get("currency_by"):
+				return by["currencies"].get(row[at[by["field"]]])
+			return c.get("currency")
+
+		by_currency = {}
+		for row in rows:
+			by_currency.setdefault(currency(row), []).append(row[i])
+		# two companies in one currency add up into its total only where their numbers add up
+		if c.get("aggregate") not in ("count", "sum") and any(len(v) > 1 for v in by_currency.values()):
+			continue
+		out[c["name"]] = [
+			{"currency": code, "value": values[0] if len(values) == 1 else sum(v or 0 for v in values)}
+			for code, values in sorted(by_currency.items(), key=lambda kv: str(kv[0]))
+		]
+	return out
 
 
 def number_for_period(spec: Spec, options: RunOptions) -> Spec:
@@ -323,6 +352,7 @@ class Query:
 		# the spec's groups that keep apart the currencies of an amount that spans several: its path,
 		# or the record that says it. Within each currency a number is ranked, limited and shared
 		self.currency_groups = ()
+		self.apart_groups = set()
 		self.group_currencies = {}
 		# a number would add amounts of several currencies: why, by the id of the metric refused
 		self._refusals = {}
@@ -549,13 +579,18 @@ class Query:
 			if isinstance(metric, FormulaMetric):
 				self.refuse_unread_mix(metric)
 		self.check_each_shares()
-		found = {}
+		found, apart = {}, set()
 		for m in self.requested:
 			for p in self.leaf_parts(m):
-				spans = len(self.currencies.get(p.key) or self._unread_currencies.get(p.key) or ()) > 1
-				if spans and (key := keeps_apart(self.amount_paths.get(p.key), self.group_keys)):
+				if not (key := keeps_apart(self.amount_paths.get(p.key), self.group_keys)):
+					continue
+				apart.add(key)
+				if len(self.currencies.get(p.key) or self._unread_currencies.get(p.key) or ()) > 1:
 					found.setdefault(key, {}).update(self.head_currencies.get(p.key) or {})
 		self.currency_groups = tuple(k for k in self.group_keys if k in found)
+		# the groups the spec keeps an amount's currencies apart by, also where its rows hold one
+		# currency: a screen leaves such a group out of a name when it holds one value
+		self.apart_groups = apart
 		# a group by the record that says the currency is ranked and shared by that currency
 		self.group_currencies = found
 		self.refuse_unread_across()
@@ -1871,6 +1906,8 @@ class Query:
 			}
 			if key in self.currency_groups:
 				column = {**column, "currency_group": True}
+			if key in self.apart_groups:
+				column = {**column, "currency_apart": True}
 			columns.append(column)
 		for metric in self.requested:
 			columns.append(metric_column(metric, self))

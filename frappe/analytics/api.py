@@ -138,7 +138,9 @@ def query(
 	result = engine.run(parsed, options)
 	if frappe.utils.cint(totals):
 		# asked, always answered: an ungrouped result's one row is its own total
-		result["totals"] = engine.totals(parsed, options) if parsed.group_by or parsed.interval else {}
+		result["totals"] = (
+			engine.totals(parsed, options, result["columns"]) if parsed.group_by or parsed.interval else {}
+		)
 	return result
 
 
@@ -276,9 +278,10 @@ def get_chart_data(
 		else:
 			result = engine.run(spec, options)
 			if way and (taken := way_of(result, way)):
-				result = {**engine.run(parse(taken["spec"]), options), "way": way}
-			elif doc.chart_type == "Table" and (spec.group_by or spec.interval) and _shows_totals(doc):
-				result["totals"] = engine.totals(spec, options)
+				spec = parse(taken["spec"])
+				result = {**engine.run(spec, options), "way": way}
+			if doc.chart_type == "Table" and (spec.group_by or spec.interval) and _shows_totals(doc):
+				result["totals"] = engine.totals(spec, options, result.get("columns", ()))
 	except frappe.PermissionError:
 		denied = _denied_sources(spec)
 		if not denied:

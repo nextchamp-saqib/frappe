@@ -3,8 +3,8 @@
 """Currency of Currency metrics, and rolling time ranges."""
 
 import frappe
-from frappe.analytics.engine import range_bounds, run
-from frappe.analytics.spec import RollingRange, parse_range
+from frappe.analytics.engine import range_bounds, run, totals
+from frappe.analytics.spec import RollingRange, parse, parse_range
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, getdate
 from frappe.utils.data import get_first_day
@@ -330,6 +330,25 @@ class TestMixedCurrencies(IntegrationTestCase):
 		]
 		self.refused(self.formula("{a} / {b}", parts, "number"))
 
+	def test_a_tables_total_of_amounts_kept_apart_is_one_total_per_currency(self):
+		for way in ("per_currency", "per_company"):
+			for aggregate in ("sum", "avg"):
+				with self.subTest(way=way, aggregate=aggregate):
+					refused = self.refused(
+						{
+							"version": 1,
+							"metrics": [{**self.metric(), "key": "amount", "aggregate": aggregate}],
+						}
+					)
+					spec = parse(self.ways(refused)[way]["spec"])
+					result = run(spec)
+					self.assertEqual(
+						totals(spec, columns=result["columns"])["amount"],
+						[{"currency": c, "value": 10} for c in self.currencies],
+					)
+		# without the columns that say it is kept apart, it is refused: no total at all
+		self.assertEqual(totals(spec), {})
+
 	def test_a_count_of_amounts_stays_a_count(self):
 		metric = {**self.metric(), "key": "n", "aggregate": "count", "format": "number"}
 		column = run({"version": 1, "metrics": [metric]})["columns"][0]
@@ -408,6 +427,9 @@ class TestMixedCurrencies(IntegrationTestCase):
 		)
 		self.assertEqual(result["columns"][-1]["currency"], self.currencies[1])
 		self.assertEqual(result["rows"], [[self.ledgers[1], 10]])
+		# the group still says it keeps currencies apart, so a screen can leave its one value out
+		self.assertNotIn("currency_group", result["columns"][0])
+		self.assertTrue(result["columns"][0]["currency_apart"])
 
 	def test_options_that_name_a_field_of_the_row(self):
 		column = run(
@@ -923,6 +945,22 @@ class TestMixedCurrencies(IntegrationTestCase):
 		saved = frappe.parse_json(frappe.db.get_value("Chart", chart.name, "spec"))
 		self.assertNotIn("group_by", saved)
 		self.assertEqual(saved["metrics"][0]["field"], "own_amount")
+
+	def test_a_tables_way_for_the_visit_has_the_engines_totals(self):
+		from frappe.analytics.api import get_chart_data
+
+		spec = {"version": 1, "metrics": [{**self.metric(), "key": "amount", "aggregate": "avg"}]}
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "AQC Table",
+				"chart_type": "Table",
+				"spec": frappe.as_json(spec),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		taken = get_chart_data(chart.name, way="per_company")["result"]
+		self.assertEqual(taken["totals"]["amount"], [{"currency": c, "value": 10} for c in self.currencies])
 
 	def test_a_share_by_ledger_is_within_each_currency_not_each_ledger(self):
 		ledger = frappe.get_doc(
