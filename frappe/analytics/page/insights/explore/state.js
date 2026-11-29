@@ -874,8 +874,10 @@ export function steps_from_spec(spec, metric_info = () => null, { chart_type = n
 
 function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
-	// a new column, or an "any of these" filter, opens only in the screens made for them
+	// a new column, an "any of these" filter, or an order of a group's values the person arranged,
+	// opens only in the screens made for them
 	if (spec.calculated?.length || !plain_filters(spec)) return null;
+	if ((spec.order_by || []).some((o) => o.values)) return null;
 	const sources = new Set();
 	const numbers = [];
 	let date_field = null;
