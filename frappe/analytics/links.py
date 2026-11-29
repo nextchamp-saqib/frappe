@@ -325,15 +325,17 @@ class Links:
 			)
 		field, op, value = item
 		d = derived.get(field)
-		ends = [value] if str(op).lower() == "=" else value if str(op).lower() == "between" else None
-		# an empty end is not a period: it is compared as the column is, below
-		if isinstance(d, PeriodColumn) and ends and all(e not in (None, "") for e in ends):
+		if isinstance(d, PeriodColumn) and str(op).lower() in ("=", "between"):
 			# the column's own checks first: its path is a date of the interval
 			self.field_term(field, derived, for_filtering=for_filtering)
-			# a period is a range of its date: the date's own filter, which its index serves
-			ends = [value, value] if str(op).lower() == "=" else list(ends)
-			first, last = period_span(d.interval, ends[0])[0], period_span(d.interval, ends[1])[1]
-			leaf = Filter(d.path, "between", [str(first), str(last)])
+			ends = [value, value] if str(op).lower() == "=" else list(value)
+			if any(e in (None, "") for e in ends):
+				# an empty end is no period: the date's own filter reads it, as it reads its own
+				leaf = Filter(d.path, op, value)
+			else:
+				# a period is a range of its date: the date's own filter, which its index serves
+				first, last = period_span(d.interval, ends[0])[0], period_span(d.interval, ends[1])[1]
+				leaf = Filter(d.path, "between", [str(first), str(last)])
 			return self.condition(leaf, derived, for_filtering=for_filtering)
 		if d is not None:
 			term = self.field_term(field, derived, for_filtering=for_filtering)
