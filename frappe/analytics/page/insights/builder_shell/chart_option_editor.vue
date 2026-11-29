@@ -58,7 +58,7 @@ function color_keys(e, k) {
 	const n = color_options.value.length;
 	const next = (k + step + n) % n;
 	color.value = color_options.value[next].value;
-	e.currentTarget.parentElement.children[next]?.focus();
+	e.currentTarget.parentElement.querySelector(`[data-color-k="${next}"]`)?.focus();
 }
 const color_label = computed(
 	() => color_options.value.find((c) => c.value === color.value)?.label || ""
@@ -157,47 +157,50 @@ function apply() {
 				</p>
 			</div>
 			<div v-if="colors" class="flex flex-col gap-1.5" data-series-colors>
-				<span class="text-xs text-ink-gray-5">
+				<span class="flex justify-between text-xs text-ink-gray-5">
 					{{ __("Colour") }}
 					<span class="text-ink-gray-7">{{ color_label }}</span>
 				</span>
+				<!-- each hue above its light partner, the palette's own by place first -->
 				<div
-					class="analytics-ramp flex flex-wrap gap-1.5"
+					class="analytics-ramp grid grid-cols-[repeat(6,1.5rem)] gap-2"
 					role="radiogroup"
 					:aria-label="__('Colour')"
 				>
-					<button
-						v-for="(c, k) in color_options"
-						:key="c.value || 'auto'"
-						type="button"
-						role="radio"
-						:aria-checked="color === c.value"
-						:tabindex="color === c.value ? 0 : -1"
-						:aria-label="c.label"
-						:title="c.label"
-						class="flex size-6 items-center justify-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-outline-gray-3"
-						:class="
-							color === c.value
-								? 'ring-2 ring-outline-gray-5 ring-offset-1 ring-offset-surface-white'
-								: 'hover:ring-2 hover:ring-outline-gray-2'
-						"
-						@click="color = c.value"
-						@keydown="color_keys($event, k)"
-					>
-						<span
-							v-if="c.value"
-							class="size-5 rounded-full"
-							:style="{ background: series_color(c.value) }"
-							aria-hidden="true"
-						/>
-						<span
-							v-else
-							class="flex size-5 items-center justify-center rounded-full border border-dashed border-outline-gray-3 text-ink-gray-5"
-							aria-hidden="true"
+					<template v-for="(c, k) in color_options" :key="c.value || 'auto'">
+						<span v-if="k === 6" aria-hidden="true" />
+						<button
+							type="button"
+							role="radio"
+							:aria-checked="color === c.value"
+							:tabindex="color === c.value ? 0 : -1"
+							:aria-label="c.label"
+							:title="c.label"
+							:data-color-k="k"
+							class="flex size-6 items-center justify-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+							:class="
+								color === c.value
+									? 'ring-2 ring-outline-gray-5 ring-offset-1 ring-offset-surface-white'
+									: 'hover:ring-2 hover:ring-outline-gray-2'
+							"
+							@click="color = c.value"
+							@keydown="color_keys($event, k)"
 						>
-							<span class="lucide-palette size-3" />
-						</span>
-					</button>
+							<span
+								v-if="c.value"
+								class="size-5 rounded-full"
+								:style="{ background: series_color(c.value) }"
+								aria-hidden="true"
+							/>
+							<span
+								v-else
+								class="flex size-5 items-center justify-center rounded-full border border-dashed border-outline-gray-3 text-ink-gray-5"
+								aria-hidden="true"
+							>
+								<span class="lucide-palette size-3" />
+							</span>
+						</button>
+					</template>
 				</div>
 			</div>
 		</template>

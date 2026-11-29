@@ -170,6 +170,10 @@ const CHART_EDITORS = [
 			axis_why_not: "One value: a second axis needs a second value",
 		},
 	],
+	[
+		"series-colour",
+		{ kind: "series", title: "Billed", value: { type: "bar", axis: "y", color: "green" } },
+	],
 	["line", { kind: "line", title: "Target", value: { value: 25000000, label: "Target" } }],
 	[
 		"line-not-drawn",
