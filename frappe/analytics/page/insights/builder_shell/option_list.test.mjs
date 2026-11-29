@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 
 import {
   confusable,
+  shows_hint,
   flatten,
   key_action,
   page,
@@ -301,4 +302,29 @@ describe("PageDown and PageUp", () => {
     assert.equal(page(rows, 3, -1), 0);
     assert.equal(page([], 0, 1), -1);
   });
+});
+
+test("a row's hint that repeats its group's heading is not shown", () => {
+  const level = {
+    hints: "always",
+    groups: [
+      {
+        label: "Often explored",
+        items: [{ key: "a", label: "Sales Invoice", hint: "Accounts" }],
+      },
+      {
+        label: "Accounts",
+        items: [{ key: "b", label: "Account", hint: "Accounts" }],
+      },
+    ],
+  };
+  const rows = flatten(level.groups).filter((r) => r.kind === "item");
+  const shown = rows.map((r) => shows_hint(r, level, confusable(level)));
+  assert.deepEqual(shown, [true, false]);
+  // shown only for two rows of one label, unless the level always shows hints
+  const plain = { groups: level.groups };
+  assert.deepEqual(
+    rows.map((r) => shows_hint(r, plain, confusable(plain))),
+    [false, false]
+  );
 });

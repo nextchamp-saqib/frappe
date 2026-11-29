@@ -65,13 +65,23 @@ export function confusable(level) {
 	);
 }
 
+// whether a row of `flatten` shows its hint: always where the level says so, else only beside a row
+// of the same label (`hinted`, from `confusable`); never when it repeats the heading over it
+// ("Accounts" under "Accounts")
+export function shows_hint(row, level, hinted) {
+	const it = row.item;
+	if (!it.hint || it.hint === row.heading) return false;
+	return level.hints === "always" || hinted.has(it.key);
+}
+
 // one line per heading and per row, for a list drawn a window at a time
 export function flatten(groups) {
 	const rows = [];
 	let index = 0;
 	groups.forEach((g, gk) => {
 		if (g.label) rows.push({ kind: "group", label: g.label, group: gk });
-		for (const it of g.items) rows.push({ kind: "item", item: it, index: index++, group: gk });
+		for (const it of g.items)
+			rows.push({ kind: "item", item: it, index: index++, group: gk, heading: g.label });
 	});
 	return rows;
 }

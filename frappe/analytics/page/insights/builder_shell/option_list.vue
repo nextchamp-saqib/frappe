@@ -9,7 +9,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { Checkbox, ItemListRow } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
-import { confusable, flatten } from "./option_list.js";
+import { confusable, flatten, shows_hint } from "./option_list.js";
 
 const props = defineProps({
 	// what the search left: [{ label, items }]
@@ -32,7 +32,7 @@ const PAD = 4;
 const rows = computed(() => flatten(props.groups));
 const items = computed(() => rows.value.filter((r) => r.kind === "item"));
 const hinted = computed(() => confusable(props.level));
-const show_hint = (it) => it.hint && (props.level.hints === "always" || hinted.value.has(it.key));
+const show_hint = (r) => shows_hint(r, props.level, hinted.value);
 // a row that cannot be picked says why, in view, where the hint goes (N3); a title alone is
 // never seen by keys or touch
 const why_not = (it) => (it.disabled && it.title) || "";
@@ -173,7 +173,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						>
 						<template
 							v-if="
-								show_hint(r.item) ||
+								show_hint(r) ||
 								why_not(r.item) ||
 								is_current(r.item) ||
 								r.item.into
@@ -187,7 +187,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 									>{{ why_not(r.item) }}</span
 								>
 								<span
-									v-else-if="show_hint(r.item)"
+									v-else-if="show_hint(r)"
 									class="max-w-[9rem] truncate text-sm text-ink-gray-5"
 									>{{ r.item.hint }}</span
 								>

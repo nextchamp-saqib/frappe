@@ -263,6 +263,9 @@ function add_after(kind) {
 
 // -- the first landing (T1): the source picker on the page
 
+// twelve whole rows of 28px and the list's padding: the foot does not cut a row in half
+const LANDING_HEIGHT = 12 * 28 + 2 * 4;
+
 const first_root = computed(() =>
 	ex.steps.value.length
 		? null
@@ -511,7 +514,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					v-if="first_root"
 					:key="first_root.loading ? 'loading' : 'ready'"
 					:root="first_root"
-					:max_height="360"
+					:max_height="LANDING_HEIGHT"
 					inline
 					@pick="first_pick"
 				/>
