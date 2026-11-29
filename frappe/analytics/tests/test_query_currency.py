@@ -31,6 +31,8 @@ class TestMixedCurrencies(IntegrationTestCase):
 
 	DOCTYPE = "AQC Amount"
 	LEDGER = "AQC Ledger"
+	LINE = "AQC Amount Line"  # a child row of an amount: its currency is read through the parent
+	ENTRY = "AQC Entry"  # links to an amount: its amounts are a linked record's
 	READER = "aqc-reader@example.com"  # reads level 0 only: not an amount's own currency
 
 	@classmethod
@@ -41,7 +43,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		if len(currencies) < 2:
 			currencies = frappe.get_all("Currency", pluck="name", order_by="name", limit=2)
 		cls.currencies = sorted(currencies)
-		for doctype in (cls.DOCTYPE, cls.LEDGER):
+		for doctype in (cls.ENTRY, cls.DOCTYPE, cls.LINE, cls.LEDGER):
 			if frappe.db.exists("DocType", doctype):
 				frappe.delete_doc("DocType", doctype, force=True)
 		if not frappe.db.exists("Role", "AQC Reader"):
@@ -78,6 +80,29 @@ class TestMixedCurrencies(IntegrationTestCase):
 		frappe.get_doc(
 			{
 				"doctype": "DocType",
+				"name": cls.LINE,
+				"module": "Core",
+				"custom": 1,
+				"istable": 1,
+				"fields": [
+					{
+						"fieldname": "line_amount",
+						"fieldtype": "Currency",
+						"options": f"{cls.LEDGER}:ledger:currency",
+						"label": "Line Amount",
+					},
+					{
+						"fieldname": "line_own",
+						"fieldtype": "Currency",
+						"options": "currency",
+						"label": "Line Own",
+					},
+				],
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
 				"name": cls.DOCTYPE,
 				"module": "Core",
 				"custom": 1,
@@ -104,6 +129,20 @@ class TestMixedCurrencies(IntegrationTestCase):
 						"label": "Own",
 					},
 					{"fieldname": "plain_amount", "fieldtype": "Currency", "label": "Plain"},
+					{"fieldname": "lines", "fieldtype": "Table", "options": cls.LINE, "label": "Lines"},
+				],
+				"permissions": permissions,
+			}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "DocType",
+				"name": cls.ENTRY,
+				"module": "Core",
+				"custom": 1,
+				"autoname": "hash",
+				"fields": [
+					{"fieldname": "of_amount", "fieldtype": "Link", "options": cls.DOCTYPE, "label": "Of"},
 				],
 				"permissions": permissions,
 			}
@@ -123,16 +162,18 @@ class TestMixedCurrencies(IntegrationTestCase):
 						"amount": 10,
 						"own_amount": 5,
 						"plain_amount": 1,
+						"lines": [{"line_amount": 3, "line_own": 2}],
 					}
 				)
 				.insert()
 				.name
 			)
+			frappe.get_doc({"doctype": cls.ENTRY, "of_amount": cls.amounts[-1]}).insert()
 
 	@classmethod
 	def tearDownClass(cls):
 		frappe.db.rollback()
-		for doctype in (cls.DOCTYPE, cls.LEDGER):
+		for doctype in (cls.ENTRY, cls.DOCTYPE, cls.LINE, cls.LEDGER):
 			frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
 		frappe.db.commit()
 		super().tearDownClass()
@@ -396,3 +437,230 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("currency", columns)
 		currency = {r["name"]: r["currency"] for r in rows["rows"]}
 		self.assertEqual([currency[name] for name in self.amounts], self.currencies)
+
+	# a child row's amount, a linked record's, a top N, a later step (ticket 97)
+
+	def child_metric(self, field="line_amount"):
+		return {**self.metric(field), "doctype": self.LINE, "parent_doctype": self.DOCTYPE}
+
+	def linked_metric(self, field="amount"):
+		return {**self.metric(f"of_amount.{field}"), "doctype": self.ENTRY}
+
+	def test_a_child_rows_amount_reads_its_currency_through_its_parent(self):
+		# the row has no ledger: Desk reads the currency of the parent's, and so does the engine
+		result = run({"version": 1, "metrics": [self.child_metric()]})
+		currency, amount = result["columns"]
+		self.assertEqual(currency["name"], "parent.ledger.currency")
+		self.assertEqual(amount["currency_field"], "parent.ledger.currency")
+		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 3) for c in self.currencies])
+
+	def test_a_linked_records_amount_is_one_number_a_currency(self):
+		result = run({"version": 1, "metrics": [self.linked_metric()]})
+		self.assertEqual(result["columns"][-1]["currency_field"], "of_amount.ledger.currency")
+		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+
+	def test_a_top_n_ranks_each_currency_alone(self):
+		first, second = self.ledgers
+		made = [
+			frappe.get_doc({"doctype": self.DOCTYPE, "ledger": ledger, "amount": amount}).insert().name
+			for ledger, amount in ((first, 20), (second, 15), (first, 1))
+		]
+		spec = {
+			"version": 1,
+			"metrics": [{**self.metric(), "key": "amount"}],
+			"group_by": ["name"],
+			"filters": [["name", "in", made]],
+			"order_by": [{"by": "amount", "order": "desc"}],
+		}
+		try:
+			ranked = run(spec)["rows"]
+			top = run({**spec, "limit": 1})["rows"]
+		finally:
+			for name in made:
+				frappe.delete_doc(self.DOCTYPE, name, force=True)
+		# never 20, 15, 1: a dollar does not rank against a rupee
+		self.assertEqual(
+			[row[1:] for row in ranked],
+			[[self.currencies[0], 20], [self.currencies[0], 1], [self.currencies[1], 15]],
+		)
+		self.assertEqual([row[1:] for row in top], [[self.currencies[0], 20], [self.currencies[1], 15]])
+
+	def two_steps(self, outer: dict, filters=()):
+		return {
+			"version": 1,
+			"metrics": [
+				{
+					"key": "total",
+					"label": "Total",
+					"aggregate": "sum",
+					"step": "first",
+					"field": "amount",
+					"format": "currency",
+					**outer,
+				}
+			],
+			"steps": {
+				"first": {
+					"metrics": [{**self.metric(), "key": "amount"}],
+					"group_by": ["name"],
+					"filters": list(filters),
+				}
+			},
+		}
+
+	def test_a_step_names_no_currency_its_earlier_step_splits_by(self):
+		from frappe.analytics.api import describe_source
+
+		# the earlier step mixes currencies, or a filter leaves one: the answer is the same either way
+		for filters in ((), [["ledger", "=", self.ledgers[0]]]):
+			spec = self.two_steps({}, filters)
+			fields = describe_source({"step": "first"}, spec["steps"])["fields"]
+			self.assertEqual([f["fieldname"] for f in fields], ["name", "amount"])
+			with self.assertRaisesRegex(frappe.ValidationError, "kept apart by currency"):
+				run({**spec, "group_by": ["ledger_currency"]})
+			frappe.clear_last_message()
+
+	def test_a_later_steps_amount_splits_by_currency_on_its_own(self):
+		result = run(self.two_steps({}))
+		self.assertTrue(result["columns"][0]["currency_group"])
+		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+		one = run(self.two_steps({}, [["ledger", "=", self.ledgers[0]]]))
+		self.assertEqual(one["columns"][0]["currency"], self.currencies[0])
+		self.assertEqual(one["rows"], [[10]])
+
+	def test_the_rows_behind_a_point_of_one_currency_are_that_currencys(self):
+		from frappe.analytics.api import get_point_rows
+
+		for metric, path in (
+			(self.metric(), "ledger.currency"),
+			(self.child_metric(), "parent.ledger.currency"),
+		):
+			for currency in self.currencies:
+				behind = get_point_rows(
+					{"version": 1, "metrics": [metric]}, point={"group": {path: currency}}
+				)
+				self.assertEqual({r[path] for r in behind["rows"]}, {currency})
+
+	def test_a_currency_the_user_may_read_the_link_to_but_not_the_field_of_is_unread(self):
+		# the reader may read the line's parent but not its currency (level 1)
+		frappe.set_user(self.READER)
+		try:
+			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency"):
+				run({"version": 1, "metrics": [self.child_metric("line_own")]})
+			result = run({"version": 1, "metrics": [self.child_metric("line_own")], "group_by": ["parent"]})
+		finally:
+			frappe.set_user("Administrator")
+			frappe.clear_last_message()
+		self.assertTrue(result["columns"][-1]["currency_unread"])
+		self.assertEqual(sorted(row[-1] for row in result["rows"]), [2, 2])
+
+	def test_a_later_step_adds_no_amounts_of_currencies_the_user_may_not_read(self):
+		spec = self.two_steps({})
+		spec["steps"]["first"]["metrics"] = [{**self.metric("own_amount"), "key": "amount"}]
+		frappe.set_user(self.READER)
+		try:
+			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency"):
+				run(spec)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.clear_last_message()
+
+	def test_a_list_names_the_currency_of_a_linked_records_amount(self):
+		from frappe.analytics.api import get_rows
+
+		rows = get_rows(
+			{"version": 1, "source": {"doctype": self.ENTRY}, "columns": ["name", "of_amount.amount"]}
+		)
+		columns = {c["name"]: c for c in rows["columns"]}
+		self.assertEqual(columns["of_amount.amount"]["currency_field"], "of_amount.ledger.currency")
+		self.assertEqual(sorted(r["of_amount.ledger.currency"] for r in rows["rows"]), self.currencies)
+
+	def test_every_number_over_two_currencies_is_one_a_currency_or_refused(self):
+		"""The sweep: every aggregate, on a field of the row, of its parent and of a linked record,
+		in one step and in two, with a top N and without, as a user who may and who may not read
+		the currency. Each record holds the same amounts, so each currency's answer is one record's."""
+		places = {
+			# where: (the metric on an amount, its value; on an amount of an unread currency, its value;
+			# the field that keeps to the fixture's own records)
+			"own": (self.metric, "amount", 10, "own_amount", 5, "name"),
+			"child": (self.child_metric, "line_amount", 3, "line_own", 2, "parent"),
+			"linked": (self.linked_metric, "amount", 10, "own_amount", 5, "of_amount"),
+		}
+		aggregates = ("sum", "avg", "min", "max", "share", "formula", "arithmetic")
+		for place, (make, field, value, unread_field, unread_value, of) in places.items():
+			for aggregate in aggregates:
+				for steps in (1, 2):
+					for top in (False, True):
+						for reads in (True, False):
+							case = f"{place} {aggregate} steps={steps} top={top} reads={reads}"
+							with self.subTest(case):
+								spec, expected = self.sweep_case(
+									make,
+									field if reads else unread_field,
+									value if reads else unread_value,
+									aggregate,
+									steps,
+									top,
+									[[of, "in", self.amounts]],
+								)
+								self.check_sweep_case(spec, expected, reads)
+
+	def sweep_case(self, make, field, value, aggregate, steps, top, filters):
+		def number(metric_field, how):
+			base = {**make(metric_field), "key": "x", "label": "X"}
+			if how == "share":
+				return {**base, "show_as": "share_of_total"}, 100
+			if how == "formula":
+				count = {k: v for k, v in base.items() if k in ("doctype", "parent_doctype")}
+				parts = [{**base, "key": "a"}, {**count, "key": "n", "label": "N", "aggregate": "count"}]
+				return {
+					"key": "x",
+					"label": "X",
+					"formula": "{a} / {n}",
+					"format": "currency",
+					"parts": parts,
+				}, value
+			if how == "arithmetic":
+				return {**base, "field": "twice"}, 2 * value
+			return {**base, "aggregate": how}, value
+
+		path = make(field)["field"]
+		calculated = [
+			{"key": "twice", "label": "Twice", "arithmetic": f"{{{path}}} * 2", "format": "currency"}
+		]
+		ranked = {"group_by": ["name"], "order_by": [{"by": "x", "order": "desc"}], "limit": 1}
+		if steps == 1:
+			metric, expected = number(field, aggregate)
+			spec = {"version": 1, "metrics": [metric], "calculated": calculated, "filters": filters}
+			return ({**spec, **ranked} if top else spec), expected
+		inner, inner_value = number(field, "sum" if aggregate == "share" else aggregate)
+		first = {"metrics": [inner], "calculated": calculated, "group_by": ["name"], "filters": filters}
+		outer = {"key": "x", "label": "X", "step": "first", "field": "x", "format": "currency"}
+		if aggregate == "share":
+			outer, expected = {**outer, "aggregate": "sum", "show_as": "share_of_total"}, 100
+		else:
+			outer["aggregate"] = aggregate if aggregate in ("avg", "min", "max") else "sum"
+			expected = inner_value
+		spec = {"version": 1, "metrics": [outer], "steps": {"first": first}}
+		return ({**spec, **ranked} if top else spec), expected
+
+	def check_sweep_case(self, spec, expected, reads):
+		if reads:
+			result = run(spec)
+		else:
+			frappe.set_user(self.READER)
+			try:
+				result = run(spec)
+			except frappe.ValidationError as refused:
+				self.assertIn("currenc", str(refused))
+				return
+			finally:
+				frappe.set_user("Administrator")
+				frappe.clear_last_message()
+			# each number is one currency's, and they are of two: none stands that adds or ranks them
+			self.fail(f"a number of amounts the user may not read the currency of: {result['rows']}")
+		names = [c["name"] for c in result["columns"]]
+		currency = [i for i, c in enumerate(result["columns"]) if c.get("currency_group")]
+		self.assertEqual(len(currency), 1, names)
+		self.assertEqual(sorted(row[currency[0]] for row in result["rows"]), self.currencies)
+		self.assertEqual([row[-1] for row in result["rows"]], [expected, expected])

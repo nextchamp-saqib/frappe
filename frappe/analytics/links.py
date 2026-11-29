@@ -300,11 +300,20 @@ class Links:
 		return Column(d, self, derived).fieldtype_of_result()
 
 	def currency_path_of(self, name: str | None, derived: dict) -> str | None:
-		"""Where each row's currency of an amount is read (`terms.currency_path`), a new column's too."""
+		"""Where each row's currency of an amount is read (`terms.currency_path`): a new column's too,
+		and a linked record's amount's, through the same Links."""
 		if name in derived:
 			d = derived[name]
 			return Column(d, self, derived).currency_path() if is_calculated(d) else None
-		return currency_path(self.meta, name)
+		if name and "." in name:
+			if not self.has(name):
+				return None
+			hops, doctype, fieldname = self.walk(name)
+			meta = frappe.get_meta(doctype)
+			path = None if meta.istable else currency_path(meta, fieldname)
+			return f"{'.'.join(s for _d, s, _t in hops)}.{path}" if path else None
+		parent = frappe.get_meta(self.parent_doctype) if self.parent_doctype else None
+		return currency_path(self.meta, name, parent)
 
 	def derived_column(self, d, derived: dict) -> dict:
 		"""The column a result shows for a new column."""

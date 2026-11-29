@@ -37,14 +37,18 @@ def quoted(identifier: str) -> str:
 	return '"' + str(identifier).replace('"', '""') + '"'
 
 
+def column_name(name: str) -> str:
+	"""A column's name in a step's result: `customer.territory` becomes `customer_territory`."""
+	name = frappe.scrub(str(name).replace(".", "_")) or "column"
+	return name if name[0].isalpha() or name[0] == "_" else f"c_{name}"
+
+
 def column_names(columns: list[dict]) -> list[str]:
 	"""The column names of a step's result: `period`, a group's field name (`customer.territory`
 	becomes `customer_territory`), a metric's label scrubbed."""
 	names = []
 	for c in columns:
-		name = frappe.scrub(str(c["name"]).replace(".", "_")) or "column"
-		if not name[0].isalpha() and name[0] != "_":
-			name = f"c_{name}"
+		name = column_name(c["name"])
 		base, n = name, 2
 		while name in names:
 			name = f"{base}_{n}"
@@ -117,11 +121,17 @@ class StepSource:
 
 	dialect = "duckdb"
 
-	def __init__(self, name: str, spec, result: dict):
+	def __init__(self, name: str, spec, result: dict, currency_paths=()):
 		self.name = name
 		self.label = name
 		self.spec = spec
 		self.result = result
+		# the columns the step's amounts are split by when they span currencies, which its spec did
+		# not ask for: present only when the rows mix currencies, so never a column a later step names
+		own = {g.key for g in spec.group_by}
+		self.currency_columns = {column_name(p) for p in currency_paths if p not in own}
+		# the amount columns whose rows are in several currencies the user may not read
+		self.unread_mixed = set()
 		self.skipped_filters = [
 			{"filter": s["filter"], "via": f"{self.label}: {s['metric']}"} for s in result["skipped_filters"]
 		]

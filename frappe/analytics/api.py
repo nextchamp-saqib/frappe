@@ -785,7 +785,7 @@ def describe(source, steps: dict) -> dict:
 	if source.step:
 		if source.step not in steps:
 			refuse(_("{0} is not a step of this query").format(source.step))
-		columns = engine.load_step(source.step, steps).columns.values()
+		step = engine.load_step(source.step, steps)
 		fields = [
 			_describe(
 				{
@@ -795,7 +795,9 @@ def describe(source, steps: dict) -> dict:
 					"options": c.options,
 				}
 			)
-			for c in columns
+			for c in step.columns.values()
+			# a currency the step's amounts are split by only while they mix: not one to name
+			if c.column_name not in step.currency_columns
 		]
 		return {"source": {"step": source.step}, "fields": fields}
 
@@ -1035,7 +1037,7 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 			fields.append(f"{c} as {alias}")
 			out_columns.append(column_of(meta, c))
 
-	currencies = engine.currency_columns(meta, links_, out_columns, columns, derived)
+	currencies = engine.currency_columns(links_, out_columns, columns, derived)
 	fields += [links_.field_term(path, {}).as_(f"_x{j}") for j, path in enumerate(currencies)]
 	with_name = with_name and "name" not in columns
 	if with_name:

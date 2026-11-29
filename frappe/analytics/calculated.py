@@ -28,7 +28,7 @@ from frappe.analytics.spec import (
 	is_date,
 	parse_formula,
 )
-from frappe.analytics.terms import DATE_TYPES, currency_path
+from frappe.analytics.terms import DATE_TYPES
 from frappe.database.query import IS_SET_EMPTY_VALUES
 from frappe.query_builder.custom import DateTrunc
 from frappe.query_builder.functions import Coalesce, DateDiff, Locate
@@ -281,7 +281,6 @@ class Column:
 		c = self.c
 		if not isinstance(c, Arithmetic):
 			return None
-		meta = self.links.meta
 
 		def of(name):
 			if name in self.derived:
@@ -291,8 +290,9 @@ class Column:
 				)
 			if self.fieldtype(name) != "Currency":
 				return None
-			# an amount through a Link has no currency this row can name
-			return currency_path(meta, name) if self.is_stored(name) else "?"
+			path = self.links.currency_path_of(name, {})
+			# an amount through a Link whose currency this row cannot name
+			return path if path or self.is_stored(name) else "?"
 
 		def walk(node):
 			kind = node[0]
@@ -325,7 +325,7 @@ class Column:
 
 		found = walk(parse_formula(c.formula))
 		if c.currency:
-			return currency_path(meta, c.currency)
+			return self.links.currency_path_of(c.currency, {})
 		return found
 
 	def column(self) -> dict:

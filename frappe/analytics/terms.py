@@ -134,18 +134,22 @@ def column_of(meta, fieldname) -> dict:
 	}
 
 
-def currency_path(meta, fieldname: str | None) -> str | None:
+def currency_path(meta, fieldname: str | None, parent_meta=None) -> str | None:
 	"""Where the currency of a Currency field's values is read, as the framework's formatter reads it
 	(`frappe.model.meta.get_field_currency`): `link.currency_field` for options
-	`DocType:link:currency_field`, else the field its options name (on a child row, the parent's
-	when the row has no such field). None when the options say nothing."""
+	`DocType:link:currency_field`, else the field its options name. On a child row that has no such
+	field, the parent's, as Desk's grid reads it from the form (`parent_meta`, the parent's meta, for
+	a Link). None when the options say nothing."""
 	df = meta.get_field(fieldname) if fieldname and "." not in fieldname else None
 	if not df or df.fieldtype != "Currency" or not df.options:
 		return None
 	parts = df.options.split(":")
 	if len(parts) == 3:
 		link = meta.get_field(parts[1])
-		return f"{parts[1]}.{parts[2]}" if link and link.fieldtype == "Link" else None
+		if link and link.fieldtype == "Link":
+			return f"{parts[1]}.{parts[2]}"
+		link = parent_meta.get_field(parts[1]) if meta.istable and parent_meta else None
+		return f"parent.{parts[1]}.{parts[2]}" if link and link.fieldtype == "Link" else None
 	if len(parts) != 1:
 		return None
 	if meta.has_field(df.options):
