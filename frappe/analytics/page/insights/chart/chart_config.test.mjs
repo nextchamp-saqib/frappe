@@ -389,23 +389,93 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     assert.equal(config.component_props.delta, undefined);
   });
 
-  test("bars by month are a series per currency, each printed in it", () => {
+  test("bars by month of two currencies: a series each, each on its own axis in its currency", () => {
     const config = chart_config(
       "Bar",
       [MONTH, CURRENCY, PER],
       [
         ["2026-11-01", "INR", 5000],
         ["2026-11-01", "USD", 120],
+        ["2026-10-01", "INR", 4000],
       ],
       {},
       ENV
     );
     const props = config.component_props;
     assert.equal(props.x, "period");
-    assert.equal(props.splitBy, "__series");
+    assert.equal(props.splitBy, undefined);
+    assert.deepEqual(props.y, ["INR"]);
+    assert.deepEqual(props.y2, ["USD"]);
+    assert.deepEqual(props.data, [
+      { period: "2026-10-01", INR: 4000 },
+      { period: "2026-11-01", INR: 5000, USD: 120 },
+    ]);
     assert.equal(props.seriesConfig.INR.format(5000), "₹5,000.00");
     assert.equal(props.seriesConfig.USD.format(120), "$120.00");
-    // the one axis under both reads plain numbers
+    assert.match(props.yAxis.format(5000), /₹/);
+    assert.match(props.y2Axis.format(120), /\$/);
+    assert.equal(props.yAxis.title, "INR");
+    assert.equal(props.y2Axis.title, "USD");
+    // a click still names the currency of its series
+    const point = point_for_event(config, {
+      name: "USD",
+      row: props.data[1],
+      value: 120,
+    });
+    assert.deepEqual(point.group, { "company.default_currency": "USD" });
+    assert.equal(point.time, "2026-11-01");
+  });
+
+  test("a split by a group and two currencies puts each currency's series on its axis", () => {
+    const TERRITORY = { ...GROUP, name: "territory", label: "Territory" };
+    const config = chart_config(
+      "Line",
+      [MONTH, TERRITORY, CURRENCY, PER],
+      [
+        ["2026-11-01", "North", "INR", 5000],
+        ["2026-11-01", "South", "INR", 3000],
+        ["2026-11-01", "West", "USD", 120],
+      ],
+      {},
+      ENV
+    );
+    const props = config.component_props;
+    assert.deepEqual(props.y, ["North · INR", "South · INR"]);
+    assert.deepEqual(props.y2, ["West · USD"]);
+  });
+
+  test("three currencies share one axis of plain numbers, a series each", () => {
+    const config = chart_config(
+      "Bar",
+      [MONTH, CURRENCY, PER],
+      [
+        ["2026-11-01", "INR", 5000],
+        ["2026-11-01", "USD", 120],
+        ["2026-11-01", "EUR", 90],
+      ],
+      {},
+      ENV
+    );
+    const props = config.component_props;
+    assert.equal(props.splitBy, "__series");
+    assert.equal(props.y2, undefined);
+    assert.equal(props.seriesConfig.INR.format(5000), "₹5,000.00");
+    assert.doesNotMatch(props.yAxis.format(5000), /[₹$]/);
+  });
+
+  test("a row chart of two currencies has one value axis: plain numbers", () => {
+    const config = chart_config(
+      "Row",
+      [GROUP, CURRENCY, PER],
+      [
+        ["Retail", "INR", 5000],
+        ["Retail", "USD", 120],
+      ],
+      {},
+      ENV
+    );
+    const props = config.component_props;
+    assert.equal(props.y2, undefined);
     assert.doesNotMatch(props.yAxis.format(5000), /[₹$]/);
   });
 

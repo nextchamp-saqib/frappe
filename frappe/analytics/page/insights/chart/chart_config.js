@@ -298,9 +298,16 @@ function axis_config(type, shape, options, fmt, env) {
 		return row;
 	});
 
-	// one axis under amounts of several currencies reads plain numbers; each mark says its own
-	const several = currencies_in(metric, records).length > 1;
-	const axis_metric = several ? in_currency(metric) : metric;
+	// two currencies take an axis each, in its own currency (grammar U1); one axis under more reads
+	// plain numbers, and each mark says its own
+	const currencies = currencies_in(metric, records);
+	const several = currencies.length > 1;
+	const two_axes =
+		currencies.length === 2 &&
+		split_columns.length > 0 &&
+		type !== "row" &&
+		metrics.length === 1;
+	const axis_metric = several && !two_axes ? in_currency(metric) : metric;
 	// stacked bars and an "Others" series would add one currency to another
 	const props = {
 		...axis_props(type, several ? { ...options, stacked: false } : options, axis_metric, fmt),
@@ -320,6 +327,7 @@ function axis_config(type, shape, options, fmt, env) {
 		// apart, so they take a hue each unless the chart names its own palette
 		if (!options.palette) props.palette = "categorical";
 		if (options.max_series && !several) props.maxSeries = Number(options.max_series) + 1;
+		if (two_axes) two_currency_axes(props, meta, metric, currencies, fmt);
 		// every split series is the one metric, so they print alike
 		props.seriesConfig = Object.fromEntries(
 			[...Object.keys(meta.split_values), OTHERS_KEY].map((key) => [
@@ -359,6 +367,31 @@ function axis_config(type, shape, options, fmt, env) {
 		);
 	}
 	return { component_props: props, meta };
+}
+
+// frappe-ui splits only `y`, and only a column of its own is on `y2`: the series are made wide here,
+// a column each, and each currency's columns go on its axis, which is titled and printed in it
+function two_currency_axes(props, meta, metric, currencies, fmt) {
+	const wide = new Map();
+	for (const row of props.data) {
+		const at = row[props.x];
+		if (!wide.has(at)) wide.set(at, { [props.x]: at });
+		wide.get(at)[row[SERIES_KEY]] = row[metric.name];
+	}
+	const keys = Object.keys(meta.split_values);
+	const on = (currency) =>
+		keys.filter((k) => meta.split_values[k][metric.currency_field] === currency);
+	const axis = (currency, base = {}) => ({
+		...base,
+		title: base.title ? `${base.title} (${currency})` : currency,
+		format: (value) => fmt.compact(value, in_currency(metric, currency)),
+	});
+	props.data = [...wide.values()];
+	delete props.splitBy;
+	props.y = on(currencies[0]);
+	props.y2 = on(currencies[1]);
+	props.yAxis = axis(currencies[0], props.yAxis);
+	props.y2Axis = axis(currencies[1]);
 }
 
 // a time axis names its periods. Weeks are a category each, named by their first day: echarts'

@@ -164,7 +164,8 @@ const split = computed(
 		(shown_result.value?.columns || []).filter((c) => c.kind === "group" || c.kind === "time")
 			.length > 1
 );
-// finding 8, still a choice: amounts of two currencies share the chart's one scale. Said, not hidden.
+// amounts of several currencies: two take an axis each (chart_config.js); more, or a row chart's
+// one value axis, share a scale of plain numbers, which is said, not hidden (grammar U1)
 const currencies = computed(() => {
 	const r = result.value;
 	if (!r || !show_chart.value || current_mode.value === "number") return [];
@@ -173,6 +174,12 @@ const currencies = computed(() => {
 	if (k < 0) return [];
 	return [...new Set(r.rows.map((row) => row[k]).filter(Boolean))];
 });
+const one_scale = computed(
+	() =>
+		["Bar", "Line", "Row"].includes(ex.chart_type.value) &&
+		(currencies.value.length > 2 ||
+			(currencies.value.length === 2 && ex.chart_type.value === "Row"))
+);
 
 // -- the table
 
@@ -606,16 +613,21 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					/>
 				</div>
 				<p
-					v-else-if="currencies.length > 1"
+					v-else-if="one_scale"
 					class="flex items-center gap-1.5 text-sm text-ink-gray-6"
 					data-explore="currencies"
 				>
 					<span class="lucide-info size-4 shrink-0" aria-hidden="true" />
 					{{
-						__(
-							"These amounts are in {0}. The chart draws them on one scale; a scale for each currency is not built yet.",
-							[currencies.join(", ")]
-						)
+						currencies.length > 2
+							? __(
+									"These amounts are in {0}. The chart draws them on one scale of plain numbers; the table gives each in its own currency.",
+									[currencies.join(", ")]
+							  )
+							: __(
+									"These amounts are in {0}. A row chart has one scale of plain numbers; a bar or line chart gives each currency its own.",
+									[currencies.join(", ")]
+							  )
 					}}
 				</p>
 
