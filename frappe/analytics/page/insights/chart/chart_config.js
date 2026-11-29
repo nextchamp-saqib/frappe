@@ -475,10 +475,16 @@ function axis_config(type, shape, options, fmt, env) {
 		} else {
 			props.y = metrics.map((m) => m.name);
 		}
+		// a value keeps its hue when it moves to the other axis
+		const hue = (m) =>
+			metrics.length > 1 && !options.palette
+				? { color: `var(--chart-categorical-${(shape.metrics.indexOf(m) % 10) + 1})` }
+				: {};
 		props.seriesConfig = Object.fromEntries(
 			metrics.map((m) => [
 				m.name,
 				{
+					...hue(m),
 					// unsplit, an amount per currency has its currencies along the axis
 					...series_style(in_currency(m), options, fmt, env, metrics.length === 1),
 					...(props.y2?.includes(m.name) && !options.series?.[m.name]?.type
@@ -721,7 +727,10 @@ function one_scale_currencies(type, shape) {
 // Several amounts are a series each per group: "Net Sales · Kaveri Traders"
 function two_currency_axes(props, meta, amounts, currencies, fmt) {
 	const metric = amounts[0];
-	const name = (m, k) => (amounts.length > 1 ? `${m.label || m.name} · ${k}` : k);
+	const label = (m) => m.label || m.name;
+	const tag = (m) =>
+		amounts.filter((a) => label(a) === label(m)).length > 1 ? m.name : label(m);
+	const name = (m, k) => (amounts.length > 1 ? `${tag(m)} · ${k}` : k);
 	const wide = new Map();
 	for (const row of props.data) {
 		const at = row[props.x];

@@ -645,6 +645,15 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     });
     assert.equal(point.metric, "orders");
     assert.deepEqual(point.group, { "company.default_currency": "USD" });
+    // two values of one name are told apart by their keys
+    const twin = chart_config(
+      "Bar",
+      [MONTH, CURRENCY, PER, { ...ORDERS, label: PER.label }],
+      [["2026-10-01", "INR", 5000, 6000]],
+      {},
+      ENV
+    ).component_props;
+    assert.equal(new Set(twin.y).size, 2);
   });
 
   test("each company's amounts are in its own currency, on an axis of its own", () => {
@@ -1224,8 +1233,20 @@ describe("the Chart tab's options (spec part 11)", () => {
       "Net Sales: % change is not drawn: a chart shows two units. It is in the table.",
     ]);
     assert.equal(props.seriesConfig.change, undefined);
-    // values that mean different things take a hue each
+    // values that mean different things take a hue each, which stays when a value changes axis
     assert.equal(props.palette, "categorical");
+    const hue = (p, key) => p.seriesConfig[key].color;
+    assert.equal(hue(props, "Invoices"), "var(--chart-categorical-1)");
+    assert.equal(hue(props, "average"), "var(--chart-categorical-4)");
+    const moved = chart_config(
+      "Bar",
+      [MONTH, COUNT, SALES, CHANGE, AVERAGE],
+      [["2026-01-01", 4, 100, 5, 25]],
+      { series: { Invoices: { axis: "y2" } } },
+      ENV
+    ).component_props;
+    assert.deepEqual(moved.y2, ["Invoices"]);
+    assert.equal(hue(moved, "Invoices"), "var(--chart-categorical-1)");
     // two amounts of one unit stay where each is put
     const one = axes_of([SALES, AVERAGE], {
       series: { average: { axis: "y2" } },

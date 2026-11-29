@@ -170,6 +170,7 @@ test("values are the result's metric columns", () => {
         show_as: undefined,
         format: undefined,
         axis: "y",
+        why: null,
         own_axis: "y",
         unit: "Number",
         two_units: false,
@@ -178,6 +179,7 @@ test("values are the result's metric columns", () => {
   );
   // UR22: a formula in another unit than the values it reads is on the right axis
   const [billed, rate] = values_of([
+    { name: "period", kind: "time" },
     { name: "billed", kind: "metric", format: "Currency" },
     {
       name: "rate",
@@ -192,6 +194,7 @@ test("values are the result's metric columns", () => {
 
 test("in two units a value moves with its unit, and a third unit's value says it is not drawn", () => {
   const columns = [
+    { name: "period", kind: "time" },
     { name: "count", label: "Count", kind: "metric", format: "Number" },
     { name: "net", label: "Net", kind: "metric", format: "Currency" },
     {
@@ -205,10 +208,7 @@ test("in two units a value moves with its unit, and a third unit's value says it
   const [count, net, change] = values_of(columns);
   assert.equal(series_words("Bar", {}, count), "Bar · left axis");
   assert.equal(series_words("Bar", {}, net), "Line · right axis");
-  assert.equal(
-    series_words("Bar", {}, change),
-    "Not drawn: a chart shows two units"
-  );
+  assert.equal(series_words("Bar", {}, change), "Not drawn: a third unit");
   // Net to the left takes the count to the right, and a pick of the count's axis goes
   const options = set_series(
     "Bar",
@@ -220,15 +220,46 @@ test("in two units a value moves with its unit, and a third unit's value says it
     series: { count: { type: "line" }, net: { axis: "y" } },
   });
   // amounts over ₹ and $: an axis per currency, and the count not drawn
-  const [count3, net3] = values_of(columns, {}, ["net"]);
-  assert.equal(series_words("Bar", {}, net3), "Bar · an axis per currency");
-  assert.equal(
-    series_words("Bar", {}, count3),
-    "Not drawn: a chart shows two units"
-  );
+  const [count3, net3] = values_of(columns, {}, { amounts: ["net"] });
+  assert.equal(series_words("Bar", {}, net3), "Bar · per currency");
+  assert.equal(series_words("Bar", {}, count3), "Not drawn: a third unit");
+  assert.equal(count3.two_units, false);
   const [count2, net2] = values_of(columns, options);
   assert.equal(series_words("Bar", options, net2), "Bar · left axis");
   assert.equal(series_words("Bar", options, count2), "Line · right axis");
+  // the same axis again keeps the other values' picks
+  assert.deepEqual(
+    set_series("Bar", options, net2, { type: "line", axis: "y" }).series.count,
+    {
+      type: "line",
+    }
+  );
+});
+
+test("the Series items say what the chart draws: one axis without time or a group, one value split", () => {
+  const metrics = [
+    { name: "count", label: "Count", kind: "metric", format: "Number" },
+    { name: "net", label: "Net", kind: "metric", format: "Currency" },
+  ];
+  const [count, net] = values_of(metrics);
+  assert.equal(series_words("Bar", {}, count), "Bar · left axis");
+  assert.equal(series_words("Bar", {}, net), "Not drawn: one axis");
+  const row = values_of(
+    [{ name: "t", kind: "group" }, ...metrics],
+    {},
+    { type: "Row" }
+  );
+  assert.equal(series_words("Row", {}, row[1]), "Not drawn: one axis");
+  const split = values_of([
+    { name: "period", kind: "time" },
+    { name: "territory", kind: "group" },
+    ...metrics,
+  ]);
+  assert.equal(series_words("Bar", {}, split[0]), "Bar · left axis");
+  assert.equal(
+    series_words("Bar", {}, split[1]),
+    "Not drawn: split, one value"
+  );
 });
 
 test("a typed number reads with its separators", () => {

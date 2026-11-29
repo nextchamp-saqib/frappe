@@ -60,15 +60,14 @@ const columns = computed(
 	() => ex?.shown_result?.value?.columns || ex?.result?.value?.columns || []
 );
 const values = computed(() =>
-	values_of(
-		columns.value,
-		props.options || {},
-		currency_amounts(
+	values_of(columns.value, props.options || {}, {
+		type: type.value,
+		amounts: currency_amounts(
 			type.value === "Area" ? "Line" : type.value,
 			columns.value,
 			ex?.shown_result?.value?.rows || ex?.result?.value?.rows || []
-		)
-	)
+		),
+	})
 );
 const has_time = computed(() => columns.value.some((c) => c.kind === "time"));
 const groups = computed(() => columns.value.filter((c) => c.kind === "group").length);
