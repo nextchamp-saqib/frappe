@@ -376,3 +376,31 @@ test("a row's hint that repeats its group's heading is not shown", () => {
     [false, false]
   );
 });
+
+test("a value found by its field's name: each kind of it, no kind picked first", () => {
+  const level = {
+    groups: [
+      {
+        label: "",
+        items: [
+          { key: "Count", label: "Count of invoices" },
+          { key: "Sum", label: "Sum of …" },
+        ],
+      },
+    ],
+    search_only: [
+      { key: "Sum:grand_total", label: "Sum of Grand Total" },
+      { key: "Sum:net_total", label: "Sum of Net Total" },
+      { key: "Average:net_total", label: "Average of Net Total" },
+      { key: "Count Distinct:customer", label: "Unique count of Customer" },
+    ],
+    search_only_label: "Of a field",
+  };
+  const found = search_groups(level, "net total");
+  assert.deepEqual(
+    found.map((g) => [g.label, g.items.map((i) => i.key)]),
+    [["Of a field", ["Sum:net_total", "Average:net_total"]]]
+  );
+  // not searched, the kinds show and the fields wait for a search
+  assert.equal(search_groups(level, "").length, 1);
+});

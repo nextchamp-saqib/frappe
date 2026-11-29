@@ -443,6 +443,7 @@ const root = computed(() => {
 		top_first: true,
 		// a column beside a value follows its value: its own list is what it shows
 		groups: n.show_as ? actions(n) : [...actions(n), { label: __("Change it to"), items }],
+		search_only: n.show_as ? [] : level.search_only,
 	};
 });
 function current_of(n) {

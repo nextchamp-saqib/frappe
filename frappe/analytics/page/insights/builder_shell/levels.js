@@ -490,6 +490,24 @@ export function values_level(v, { formula = true } = {}) {
 		["Max", [...numbers, ...dates]],
 		["Count Distinct", distinct],
 	].filter(([, list]) => list.length);
+	// searched, a field is found by its name with each kind it takes ("Sum of Net Total",
+	// "Average of Net Total"): no kind to pick first. Ranked by the list's one rule (P4).
+	const by_field = new Map();
+	for (const [agg, list] of kinds)
+		for (const f of list) {
+			if (!by_field.has(f.fieldname)) by_field.set(f.fieldname, []);
+			by_field.get(f.fieldname).push([agg, f]);
+		}
+	const search_only = [...by_field.values()].flat().map(([agg, f]) => ({
+		key: `${agg}:${f.fieldname}`,
+		label: __(AGGREGATES.find((a) => a.value === agg).of, [
+			twins.get(f.fieldname)?.label || f.label,
+		]),
+		hint: twins.get(f.fieldname)?.hint || "",
+		icon: AGG_ICONS[agg],
+		field: f,
+		number: { kind: "field", aggregate: agg, field: f.fieldname },
+	}));
 	const items = [
 		{
 			key: "Count",
@@ -565,6 +583,8 @@ export function values_level(v, { formula = true } = {}) {
 		placeholder: __("Add a value…"),
 		noun: __("value"),
 		groups: [{ label: "", items }],
+		search_only,
+		search_only_label: __("Of a field"),
 		hints: "always",
 	};
 }
