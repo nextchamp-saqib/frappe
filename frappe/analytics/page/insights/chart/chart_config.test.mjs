@@ -7,7 +7,6 @@ import {
   axes_of,
   chart_config,
   format_period,
-  number_cards,
   point_for_event,
   shade_of,
   sort_rows,
@@ -791,28 +790,6 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       ENV
     );
     assert.equal(config.table.totals, null);
-  });
-
-  test("a card of each value keeps the currency it is split by (ticket 90)", () => {
-    const cards = number_cards(
-      [CURRENCY, PER, COUNT],
-      [
-        ["INR", 13693670, 3],
-        ["USD", 88015761.94, 4],
-      ]
-    );
-    assert.deepEqual(
-      cards.map((c) => c.columns.map((col) => col.name)),
-      [[CURRENCY.name, PER.name], [COUNT.name]]
-    );
-    const config = chart_config(
-      "Number",
-      cards[0].columns,
-      cards[0].rows,
-      {},
-      ENV
-    );
-    assert.equal(config.component_props.value, "₹13.7M · $88M");
   });
 
   test("one currency keeps its symbol", () => {

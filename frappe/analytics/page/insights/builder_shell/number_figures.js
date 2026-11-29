@@ -1,6 +1,7 @@
 // A Number's result as the number card reads it: one figure per currency, never one sum of two
-// (grammar U1); the period the figures are of when the result is over time; and, for one figure,
-// its change against the period before.
+// (grammar U1), and one per value where it has several, side by side on one card; the period the
+// figures are of when the result is over time; and, for one figure, its change against the period
+// before: a percent, or from nothing the change in the value's own unit.
 import { format_period, metric_format, time_grain } from "../chart/chart_config.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
@@ -15,13 +16,30 @@ const number = (v) => {
  * @param {Array} columns  the result's columns ({name, kind, currency_field, good_direction, ...})
  * @param {Array} rows     the result's rows, each an array in the columns' order
  * @param {Object} [opts]  { partial: the result's partial buckets, locale, __ }
- * @returns {{ figures: Array<{value, currency, type}>, period: string, delta: Object|null, bucket }}
+ * @returns {{ figures: Array<{value, currency, type, label?}>, period: string, delta: Object|null, bucket }}
  *   `bucket` is the time value the figures are of (null with no time), for the rows behind them.
- *   `delta` is { value, unit: "%" | " pts", tone: "good" | "bad" | "neutral", caption }.
+ *   `delta` is { value, unit: "%" | " pts" | "", tone: "good" | "bad" | "neutral", caption }, and
+ *   `figure` ({ currency, type }) where the change is in the value's unit: from nothing.
  */
-export function number_figures(columns = [], rows = [], { partial = null, locale, __ = ID } = {}) {
-	const metric = columns.find((c) => c.kind === "metric");
-	if (!metric) return { figures: [], period: "", delta: null, bucket: null };
+export function number_figures(columns = [], rows = [], opts = {}) {
+	const metrics = columns.filter((c) => c.kind === "metric");
+	if (!metrics.length) return { figures: [], period: "", delta: null, bucket: null };
+	if (metrics.length === 1) return figures_of(columns, rows, metrics[0], opts);
+	// several values: each says whose it is; one with nothing to show says so, never left out
+	const each = metrics.map((m) => figures_of(columns, rows, m, opts));
+	const figures = each.flatMap((out, k) => {
+		const name = metrics[k].label || metrics[k].name;
+		if (!out.figures.length) return [{ value: null, type: "number", label: name }];
+		return out.figures.map((f) => ({
+			...f,
+			label: f.label ? `${name} · ${f.label}` : name,
+		}));
+	});
+	const at = each.find((out) => out.bucket !== null) || each[0];
+	return { figures, period: at.period, delta: null, bucket: at.bucket };
+}
+
+function figures_of(columns, rows, metric, { partial = null, locale, __ = ID } = {}) {
 	const at = (name) => columns.findIndex((c) => c.name === name);
 	const m = at(metric.name);
 	const time = columns.find((c) => c.kind === "time");
@@ -112,20 +130,21 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 			caption = __("vs {0}", [format_period(before, grain, { locale, __ })]);
 		}
 		const pts = format === "Percent";
+		// from nothing a percent says nothing: the change is said in the value's unit
+		const from_zero = then === 0 && !pts;
 		const value =
 			then === null
 				? null
-				: pts
+				: pts || from_zero
 				? now - then
-				: then === 0
-				? null
 				: ((now - then) / Math.abs(then)) * 100;
 		if (value !== null) {
 			const good = metric.good_direction;
 			const up = value > 0;
 			const tone =
 				!good || value === 0 ? "neutral" : (good === "Higher") === up ? "good" : "bad";
-			delta = { value, unit: pts ? " pts" : "%", tone, caption };
+			delta = { value, unit: pts ? " pts" : from_zero ? "" : "%", tone, caption };
+			if (from_zero) delta.figure = { currency: figures[0].currency, type: figures[0].type };
 		}
 	}
 	return { figures, period, delta, bucket: last };

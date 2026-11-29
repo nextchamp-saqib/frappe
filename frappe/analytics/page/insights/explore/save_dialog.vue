@@ -10,7 +10,6 @@ const props = defineProps({
 	title: { type: String, default: "" },
 	// saves and returns {charts: [names]}; throws with a message
 	save: { type: Function, required: true },
-	several: { type: Number, default: 1 },
 });
 const emit = defineEmits(["update:open", "saved"]);
 
@@ -47,9 +46,6 @@ async function do_save() {
 	<Dialog :open="open" :title="__('Save as Chart')" @update:open="(v) => emit('update:open', v)">
 		<form class="flex flex-col gap-3" @submit.prevent="do_save">
 			<FormControl v-model="name" :label="__('Title')" autofocus data-explore="chart-name" />
-			<p v-if="several > 1" class="text-p-sm text-ink-gray-5">
-				{{ __("Each of the {0} numbers is saved as its own chart.", [several]) }}
-			</p>
 			<ErrorMessage v-if="error" :message="error" />
 		</form>
 		<template #actions>

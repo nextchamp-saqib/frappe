@@ -13,7 +13,6 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { number_cards as cards_of } from "../chart/chart_config.js";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import { source_level } from "../builder_shell/levels.js";
@@ -117,8 +116,7 @@ function added(name) {
 // unsaved query, it takes that address's place, as a saved new form does; a copy of a saved chart
 // is a step Back can undo.
 function saved({ charts }) {
-	if (charts.length === 1) go(host, chart_href(charts[0]), { replace: !chart_ref.value });
-	else host.notify?.(__("Saved {0} charts", [charts.length]), "green");
+	go(host, chart_href(charts[0]), { replace: !chart_ref.value });
 }
 
 // -- the chart card: a grouped result or a number, unless the person hid it
@@ -148,26 +146,30 @@ const empty_text = computed(() =>
 		? __("Nothing matches these filters and this period. Change one in Filters.")
 		: ""
 );
-// a number grouped only to keep its currencies apart is still a number: a figure per currency
-// or company, labelled by it
-const apart_number = computed(() => {
+// a Number is one card, as a dashboard draws it: its values side by side, a figure per currency
+// or company where a group keeps them apart, and of its last period where it is grouped by its date
+const number_like = computed(() => {
 	const r = result.value;
-	if (!r || ex.chart_type.value !== "Number" || current_mode.value !== "grouped") return false;
+	if (!r || ex.chart_type.value !== "Number") return false;
+	if (current_mode.value === "number") return true;
 	const groups = r.columns.filter((c) => c.kind === "group");
-	return groups.length > 0 && groups.every((c) => c.currency_group || c.currency_apart);
+	const timed = r.columns.some((c) => c.kind === "time");
+	return (
+		(groups.length > 0 || timed) && groups.every((c) => c.currency_group || c.currency_apart)
+	);
 });
-// a row of numbers: one card each
-const number_cards = computed(() => {
+const number_card = computed(() => {
 	const r = result.value;
-	if (!r || (current_mode.value !== "number" && !apart_number.value)) return [];
-	return cards_of(r.columns, r.rows).map((card) => ({
-		...card,
-		...number_figures(card.columns, card.rows, {
-			partial: r.partial,
-			locale: host.locale,
-			__,
-		}),
-	}));
+	if (!r || !number_like.value) return null;
+	return number_figures(r.columns, r.rows, { partial: r.partial, locale: host.locale, __ });
+});
+const number_title = computed(() => {
+	const values = (result.value?.columns || []).filter((c) => c.kind === "metric");
+	return (
+		ex.chart_options.value.title ||
+		chart_ref.value?.title ||
+		(values.length === 1 ? values[0].label || values[0].name : ex.save_title.value)
+	);
 });
 const chart_options = computed(() => {
 	const { title, description, ...rest } = ex.chart_options.value;
@@ -625,31 +627,16 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				/>
 				<template v-else-if="show_chart">
 					<div
-						v-if="
-							(current_mode === 'number' || apart_number) &&
-							ex.chart_type.value === 'Number'
-						"
-						class="grid shrink-0 gap-3"
-						:class="
-							number_cards.length > 1
-								? 'grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]'
-								: 'grid-cols-1 sm:max-w-sm'
-						"
+						v-if="number_card"
+						class="grid shrink-0 grid-cols-1 gap-3"
+						:class="number_card.figures.length > 2 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
 						data-explore="chart"
 					>
 						<NumberCard
-							v-for="card in number_cards"
-							:key="card.name"
-							:title="
-								number_cards.length === 1
-									? ex.chart_options.value.title ||
-									  chart_ref?.title ||
-									  card.label
-									: card.label
-							"
-							:subtitle="card.period"
-							:figures="card.figures"
-							:delta="card.delta"
+							:title="number_title"
+							:subtitle="number_card.period"
+							:figures="number_card.figures"
+							:delta="number_card.delta"
 							:loading="ex.loading.value && !result"
 							:locale="host.locale"
 							:formats="host.number_formats"
@@ -734,7 +721,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 		<SaveDialog
 			v-model:open="save_open"
 			:title="ex.save_title.value"
-			:several="ex.several.value"
 			:save="ex.save"
 			@saved="saved"
 		/>

@@ -7,7 +7,8 @@
 // card; one that does not steps down a size, then another, and only where it still does not fit is
 // it shortened ("₹ 36.68 Cr"), its whole text on hover. No value, a load and a failure are NumberCard's own
 // three states, with Retry on a failure. A refusal is not a failure: it is said in plain ink with
-// a lock, as the page and the chart card say it (T6).
+// a lock, as the page and the chart card say it (T6). Several values are figures side by side, each
+// labelled; one with nothing to show is a dash, never left out.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Button, Skeleton } from "frappe-ui";
 import { ChartCard } from "frappe-ui/charts";
@@ -20,7 +21,7 @@ const props = defineProps({
 	title: { type: String, required: true },
 	// the period the figure covers, and any filter of the card's own
 	subtitle: { type: String, default: "" },
-	// [{ value, currency?, label? }]: one per currency, or one per company labelled by it
+	// [{ value, currency?, label? }]: one per currency, or one per company or value labelled by it
 	figures: { type: Array, default: () => [] },
 	loading: { type: Boolean, default: false },
 	// what failed, in the person's words
@@ -31,7 +32,8 @@ const props = defineProps({
 	locale: { type: String, default: undefined },
 	// the site's number formats, as the result table takes them
 	formats: { type: Object, default: null },
-	// one figure's change against the period before: { value, unit, tone, caption }
+	// one figure's change against the period before: { value, unit, tone, caption, figure? }, in
+	// the figure's own unit when `figure` ({ currency, type }) is given
 	delta: { type: Object, default: null },
 	// the figure opens what is behind it (the rows), by a click or Enter
 	opens: { type: Boolean, default: false },
@@ -39,8 +41,14 @@ const props = defineProps({
 const emit = defineEmits(["retry", "open"]);
 
 const present = (v) => v !== null && v !== undefined && !Number.isNaN(v);
-const shown = computed(() => props.figures.filter((f) => present(f.value)));
+// a labelled figure with no value is one of several: it stays, as a dash
+const shown = computed(() =>
+	props.figures.some((f) => present(f.value))
+		? props.figures.filter((f) => present(f.value) || f.label)
+		: []
+);
 function text(f) {
+	if (!present(f.value)) return "—";
 	const type = f.currency ? "currency" : f.type || "number";
 	const column = { type, currency: f.currency || undefined };
 	return cell_text(f.value, column, {}, props.locale, props.formats);
@@ -48,7 +56,7 @@ function text(f) {
 // shortened as the chart's axis writes it: Desk's own, else the browser's
 const host = useHost();
 function short_text(f) {
-	if (f.type === "percent") return text(f);
+	if (f.type === "percent" || !present(f.value)) return text(f);
 	const df = {
 		fieldtype: f.currency ? "Currency" : "Float",
 		options: f.currency ? "currency" : undefined,
@@ -129,6 +137,8 @@ const rounded = computed(() =>
 );
 const delta_text = computed(() => {
 	if (rounded.value === null) return "";
+	if (props.delta.figure)
+		return text({ ...props.delta.figure, value: Math.abs(props.delta.value) });
 	return `${Math.abs(rounded.value).toLocaleString(props.locale)}${props.delta.unit || "%"}`;
 });
 const TONE = { good: "text-ink-green-7", bad: "text-ink-red-7", neutral: "text-ink-gray-6" };

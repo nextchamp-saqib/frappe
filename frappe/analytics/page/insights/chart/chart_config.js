@@ -117,33 +117,6 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 }
 
 /**
- * A result of several values as one Number card each: the value's own column, with the result's
- * time and the currency its amount is split by, so each card reads one reading per currency.
- *
- * @returns {Array<{name, label, columns, rows}>}
- */
-export function number_cards(columns = [], rows = []) {
-	return columns
-		.filter((c) => c.kind === "metric")
-		.map((metric) => {
-			const kept = columns
-				.map((column, i) => ({ column, i }))
-				.filter(
-					({ column }) =>
-						column === metric ||
-						column.kind === "time" ||
-						(currency_column(metric) && column.name === currency_column(metric))
-				);
-			return {
-				name: metric.name,
-				label: metric.label || metric.name,
-				columns: kept.map(({ column }) => column),
-				rows: rows.map((row) => kept.map(({ i }) => row[i])),
-			};
-		});
-}
-
-/**
  * What a click on a mark means, as `{metric, time, group, value}`: the metric's name, the
  * time column's value (or null), and each group column's value, as the result holds them.
  * The "Others" slice or series carries `others: true` and no group values.

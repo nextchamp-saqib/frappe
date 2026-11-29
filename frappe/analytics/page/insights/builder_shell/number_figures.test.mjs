@@ -162,3 +162,93 @@ test("an amount grouped by the record that says its currency is a figure in each
   );
   assert.equal(two.delta, null);
 });
+
+test("several values are one card's figures, each by its name, with no one change", () => {
+  const out = number_figures(
+    [
+      { name: "biggest", label: "Biggest", kind: "metric", aggregate: "max" },
+      { name: "smallest", label: "Smallest", kind: "metric", aggregate: "min" },
+    ],
+    [[900, 12]]
+  );
+  assert.deepEqual(out.figures, [
+    { value: 900, currency: null, type: "number", label: "Biggest" },
+    { value: 12, currency: null, type: "number", label: "Smallest" },
+  ]);
+  assert.equal(out.delta, null);
+});
+
+test("a value with nothing beside one that has a figure is said, not left out", () => {
+  const out = number_figures(
+    [
+      {
+        name: "n",
+        label: "Invoices",
+        kind: "metric",
+        aggregate: "count",
+        fieldtype: "Int",
+      },
+      { name: "avg", label: "Average", kind: "metric", aggregate: "avg" },
+    ],
+    [[0, 0]]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [f.label, f.value]),
+    [
+      ["Invoices", 0],
+      ["Average", null],
+    ]
+  );
+});
+
+test("an amount in two currencies beside a count: each currency is a figure of its value", () => {
+  const out = number_figures(
+    [
+      currency,
+      amount,
+      {
+        name: "n",
+        label: "Invoices",
+        kind: "metric",
+        aggregate: "count",
+        fieldtype: "Int",
+      },
+    ],
+    [
+      ["INR", 300, 3],
+      ["USD", 5, 4],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [f.label, f.value, f.currency]),
+    [
+      ["net", 300, "INR"],
+      ["net", 5, "USD"],
+      ["Invoices", 7, null],
+    ]
+  );
+});
+
+test("a change from nothing is said in the value's unit, never a percent of zero", () => {
+  const out = number_figures(
+    [
+      month,
+      { name: "n", kind: "metric", aggregate: "count", fieldtype: "Int" },
+    ],
+    [["2026-11-01", 86]],
+    {
+      partial: {
+        last: {
+          period: "2026-11-01",
+          from: "2026-11-01",
+          to: "2026-11-29",
+          previous: { from: "2026-10-01", to: "2026-10-29", values: { n: 0 } },
+        },
+      },
+    }
+  );
+  assert.equal(out.delta.value, 86);
+  assert.equal(out.delta.unit, "");
+  assert.deepEqual(out.delta.figure, { currency: null, type: "count" });
+  assert.equal(out.delta.caption, "vs 1–29 Oct");
+});

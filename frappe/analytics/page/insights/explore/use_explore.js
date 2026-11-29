@@ -237,8 +237,11 @@ export function use_explore(props, { embedded = false } = {}) {
 	let request = 0;
 
 	const current_mode = computed(() => (step.value ? mode(step.value) : "rows"));
-	// a number without a group, with an interval: its last period against the one before
-	const compares = (s) => Boolean(s?.compare && !s.group.length);
+	// a number without a group, with an interval, and a Number grouped only by its date: its last
+	// period against the one before
+	const compares = (s) =>
+		Boolean(s?.compare && !s.group.length) ||
+		(chart_type_of(s) === "Number" && s.group.length === 1 && Boolean(s.group[0].interval));
 	const spec = computed(() =>
 		step.value && current_mode.value !== "rows"
 			? to_spec(steps.value, shown.value, ctx.value)
@@ -545,9 +548,6 @@ export function use_explore(props, { embedded = false } = {}) {
 
 	// -- saving
 
-	const several = computed(() =>
-		current_mode.value === "number" && chart_type.value === "Number" ? labels.value.length : 1
-	);
 	// the name a person would give it: "Sales Invoices by Status", "Sum of Total by Month"
 	const save_title = computed(() => {
 		if (!step.value) return "";
@@ -583,22 +583,6 @@ export function use_explore(props, { embedded = false } = {}) {
 		const saved = JSON.parse(JSON.stringify(steps.value));
 		if (typed !== undefined) saved[shown.value].options = JSON.parse(JSON.stringify(options));
 		const explore_state = { steps: saved, at: at.value };
-		if (several.value > 1) {
-			const charts = [];
-			for (const [k, metric] of base.metrics.entries()) {
-				const made = await write_chart({
-					title: `${title} · ${labels.value[k]}`,
-					chart_type: "Number",
-					spec: { ...base, metrics: [metric] },
-				});
-				charts.push(made.name);
-			}
-			drop_typed();
-			// saved as charts: the screen stays, and leaving it asks nothing
-			baseline.value = JSON.stringify(steps.value);
-			clear_draft();
-			return { charts };
-		}
 		const { name, modified } = await write_chart(
 			{
 				title,
@@ -966,7 +950,6 @@ export function use_explore(props, { embedded = false } = {}) {
 		shown_result,
 		shown_rows,
 		default_columns,
-		several,
 		save_title,
 		save,
 		sources,
