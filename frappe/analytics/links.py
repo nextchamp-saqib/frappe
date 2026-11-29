@@ -22,7 +22,8 @@ import frappe
 from frappe import _
 from frappe.analytics.spec import ZERO_WHEN_EMPTY, RangeGroup, Related
 from frappe.analytics.terms import AGGREGATES, column_of, filter_criterion, range_case
-from frappe.database.query import Engine
+from frappe.database.operator_map import func_is
+from frappe.database.query import IS_SET_EMPTY_VALUES, Engine
 from frappe.model import table_fields
 
 PATH = re.compile(r"\w+(\.\w+)*")
@@ -229,13 +230,13 @@ class Links:
 
 	def criterion(self, path: str, path_term, op, value) -> Criterion:
 		"""A filter on a linked field, with the engine's reading of an empty value: a record with
-		no linked record (or one the user may not read) is not equal to anything."""
+		no linked record (or one the user may not read) is not equal to anything, and is not set.
+		Set is read as the framework reads it on the field's own DocType, by its type."""
 		op_l = str(op or "=").lower()
+		fieldtype = self.column(path)["fieldtype"]
 		if op_l == "is":
-			if value == "set":
-				return path_term.isnotnull() & (fn.Coalesce(path_term, "") != "")
-			return path_term.isnull() | (fn.Coalesce(path_term, "") == "")
-		criterion = filter_criterion(path_term, op, value, self.column(path)["fieldtype"])
+			return func_is(path_term, value, IS_SET_EMPTY_VALUES.get(fieldtype, ""))
+		criterion = filter_criterion(path_term, op, value, fieldtype)
 		if op_l in ("!=", "not in", "not like"):
 			return path_term.isnull() | criterion
 		return criterion

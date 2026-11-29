@@ -7,6 +7,7 @@ from collections import Counter
 
 import frappe
 from frappe.analytics import api, engine
+from frappe.analytics.links import Links
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate
 
@@ -612,3 +613,44 @@ class TestLinks(IntegrationTestCase):
 			"metrics": [{"label": "N", "step": "paid", "aggregate": "count", "filters": [["paid", "=", 0]]}],
 		}
 		self.assertEqual(run(follow)["rows"], [[1]])
+
+	# 7. set and not set on a linked field, as on the field's own DocType
+
+	def test_set_on_a_linked_field_reads_the_fields_type(self):
+		"""A linked number of 0 is not set, as it is on its own DocType; a linked date is set when it
+		holds one; an invoice whose customer is gone has every field of it not set."""
+		try:
+			frappe.db.set_value(CUSTOMER, "c4", "credit_limit", 0)
+			frappe.db.set_value(CUSTOMER, "c2", "since", None)
+			frappe.get_doc(
+				{"doctype": INVOICE, "customer": "c9", "company": "LK A", "amount": 7, "status": "Paid"}
+			).insert(ignore_links=True)
+
+			def invoices(*f):
+				return run({"metrics": [self.metric(aggregate="count")], "filters": [list(f)]})["rows"][0][0]
+
+			def customers(*f):
+				spec = {"metrics": [self.metric(doctype=CUSTOMER, aggregate="count")], "filters": [list(f)]}
+				return run(spec)["rows"][0][0]
+
+			self.assertEqual(customers("credit_limit", "is", "not set"), 1)
+			# c4's one invoice and the one of the customer that is gone
+			self.assertEqual(invoices("customer.credit_limit", "is", "not set"), 2)
+			self.assertEqual(invoices("customer.credit_limit", "is", "set"), 6)
+			# c2's two invoices, and the gone customer's
+			self.assertEqual(invoices("customer.since", "is", "not set"), 3)
+			self.assertEqual(invoices("customer.since", "is", "set"), 5)
+			# a date is never compared with '' (Postgres refuses it)
+			links = Links(INVOICE)
+			criterion = links.criterion("customer.since", links.term("customer.since"), "is", "set")
+			self.assertNotIn("''", str(criterion))
+		finally:
+			frappe.db.rollback()
+
+	def test_every_number_type_can_be_summed(self):
+		for fieldtype in ("Int", "Long Int", "Float", "Currency", "Percent", "Check", "Rating", "Duration"):
+			with self.subTest(fieldtype):
+				self.assertTrue(api._describe({"fieldname": "x", "fieldtype": fieldtype})["can_aggregate"])
+		for fieldtype in ("Data", "Date", "Time", "Link", "Select"):
+			with self.subTest(fieldtype):
+				self.assertFalse(api._describe({"fieldname": "x", "fieldtype": fieldtype})["can_aggregate"])

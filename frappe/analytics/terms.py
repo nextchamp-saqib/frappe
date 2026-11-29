@@ -12,6 +12,7 @@ from pypika.terms import Case, Criterion
 import frappe
 from frappe import _
 from frappe.database.operator_map import OPERATOR_MAP, func_is
+from frappe.database.query import IS_SET_EMPTY_VALUES
 from frappe.utils.data import convert_type_for_between_filters, get_timespan_date_range
 
 # a metric's aggregate (spec.AGGREGATES) as the framework's query engine names it
@@ -25,7 +26,9 @@ AGGREGATES = {
 }
 
 
-NUMERIC_TYPES = {"Int", "Float", "Currency", "Percent", "Duration"}
+# a number is a fieldtype whose unfilled value is 0, so what counts as a number and what counts as
+# set cannot disagree
+NUMERIC_TYPES = frozenset(t for t, empty in IS_SET_EMPTY_VALUES.items() if empty == 0)
 
 
 DATE_TYPES = {"Date", "Datetime"}
