@@ -168,3 +168,29 @@ test("two currency columns say whose currency each is", () => {
   // one keeps its plain name
   assert.equal(list_columns(columns.slice(0, 2))[1].label, "Currency");
 });
+
+test("an amount in each company's currency writes each row in its company's", () => {
+  const columns = [
+    { name: "company", label: "Company", kind: "group", currency_group: true },
+    {
+      name: "net_sales",
+      label: "Net Sales",
+      kind: "metric",
+      format: "Currency",
+      currency_by: {
+        field: "company",
+        currencies: { "Kaveri Traders": "INR", "Harbor Supply": "USD" },
+      },
+    },
+  ];
+  const [, amount] = list_columns(columns);
+  assert.equal(amount.type, "currency");
+  const rows = list_rows(columns, [
+    ["Harbor Supply", 10],
+    ["Kaveri Traders", 20],
+  ]);
+  assert.deepEqual(
+    rows.map((r) => r[amount.currency_key]),
+    ["USD", "INR"]
+  );
+});

@@ -8,6 +8,8 @@ import { format_period } from "../chart/chart_config.js";
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 // the name the engine gives a step's period column (spec.py PERIOD)
 const PERIOD = "period";
+// the key a row's currency is put under, for an amount read in each company's currency
+const currency_key_of = (c) => `${c.name}:currency`;
 
 function type_of(c) {
 	if (c.name === "docstatus") return "text";
@@ -39,6 +41,7 @@ export function list_columns(columns, { __ = ID } = {}) {
 			out.label = __("Currency of {0}", [whose(c).join(", ")]);
 		if (type === "currency") {
 			if (c.currency_field) out.currency_key = c.currency_field;
+			else if (c.currency_by) out.currency_key = currency_key_of(c);
 			else if (c.currency) out.currency = c.currency;
 		}
 		// an added change has nothing to compare with in its first period
@@ -64,6 +67,10 @@ export function list_rows(columns, rows, { locale, day = String, __ = ID } = {})
 		const out = Array.isArray(r)
 			? Object.fromEntries(columns.map((c, k) => [c.name, r[k]]))
 			: { ...r };
+		// each company's currency, read before its name is written for the list
+		for (const c of columns)
+			if (c.currency_by)
+				out[currency_key_of(c)] = c.currency_by.currencies[out[c.currency_by.field]];
 		for (const c of columns) {
 			const v = out[c.name];
 			if (v === null || v === undefined || v === "") continue;
