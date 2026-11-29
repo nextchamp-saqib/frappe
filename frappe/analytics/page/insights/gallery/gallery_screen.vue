@@ -466,6 +466,24 @@ function move(k, d) {
 								},
 							],
 							[
+								'item-hint',
+								'a hint the label gives way to',
+								{
+									icon: 'lucide-sigma',
+									label: 'Sum of Grand Total',
+									value: { text: 'company currency', more: 0 },
+								},
+							],
+							[
+								'item-both-long',
+								'both long: the name to its first word, then the value cut',
+								{
+									icon: 'lucide-calendar',
+									label: 'Posting Date of the Sales Invoice',
+									value: { text: '01-01-2025 to 31-10-2026', more: 0 },
+								},
+							],
+							[
 								'item-empty',
 								'nothing chosen yet',
 								{

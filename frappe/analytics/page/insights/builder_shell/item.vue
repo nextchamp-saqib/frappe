@@ -6,6 +6,8 @@
 //   it; Alt+↑ and Alt+↓ move it. Nothing shows only on hover (N1).
 //   `broken`: it cannot be read as it stands; its value is the reason, in red (I3)
 //   `readonly`: not a control at all: no hover, no ×, no focus (I4)
+// Where the name and the value do not both fit, the name gives way first, down to its first word
+// and an ellipsis; then the value is cut. A cut text has its whole text on hover.
 import { computed, nextTick, ref } from "vue";
 import { Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -36,6 +38,16 @@ const summary = computed(() =>
 const shown = computed(() => (props.broken ? { text: props.broken, more: 0 } : summary.value));
 const name = computed(() => spoken(props.label || props.placeholder, shown.value, __));
 const button = ref(null);
+// the name's first word stays whole; the rest gives way before the value does
+const head = computed(() => String(props.label || "").split(" ")[0]);
+const rest = computed(() => {
+	const words = String(props.label || "").split(" ");
+	return words.length > 1 ? `\u00a0${words.slice(1).join(" ")}` : "";
+});
+const LINE = {
+	rest: "grid-cols-[fit-content(60%)_minmax(1.25em,1fr)_minmax(0,max-content)]",
+	one: "grid-cols-[fit-content(60%)_minmax(0,1fr)_minmax(0,max-content)]",
+};
 
 function keys(e) {
 	if (e.key === "Enter" || e.key === " ") {
@@ -88,18 +100,20 @@ defineExpose({ focus: () => button.value?.focus() });
 			aria-hidden="true"
 		/>
 		<span
-			class="min-w-0 truncate text-ink-gray-7"
-			:class="shown.text ? 'max-w-[65%] shrink-0' : 'flex-1'"
-			:title="label"
-			>{{ label }}</span
-		>
-		<span
 			v-if="shown.text"
-			class="flex min-w-0 flex-1 justify-end gap-1 text-sm text-ink-gray-5"
+			class="grid min-w-0 flex-1 items-center"
+			:class="rest ? LINE.rest : LINE.one"
 		>
-			<span class="truncate" :title="shown.text">{{ shown.text }}</span>
-			<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
+			<span class="truncate text-ink-gray-7" :title="label">{{ head }}</span>
+			<span class="truncate text-ink-gray-7" :title="label">{{ rest }}</span>
+			<span class="ml-2 flex min-w-0 justify-end gap-1 text-sm text-ink-gray-5">
+				<span class="truncate" :title="shown.text">{{ shown.text }}</span>
+				<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
+			</span>
 		</span>
+		<span v-else class="min-w-0 flex-1 truncate text-ink-gray-7" :title="label">{{
+			label
+		}}</span>
 	</div>
 
 	<div
@@ -132,27 +146,32 @@ defineExpose({ focus: () => button.value?.focus() });
 				aria-hidden="true"
 			/>
 			<span
-				class="truncate"
-				:class="[
-					label ? 'text-ink-gray-8' : 'text-ink-gray-4',
-					shown.text ? 'max-w-[65%] shrink-0' : 'min-w-0 flex-1',
-				]"
+				v-if="shown.text"
+				class="grid min-w-0 flex-1 items-center text-ink-gray-8"
+				:class="rest ? LINE.rest : LINE.one"
+			>
+				<span class="truncate" :title="label">{{ head }}</span>
+				<span class="truncate" :title="label">{{ rest }}</span>
+				<span
+					class="ml-2 flex min-w-0 justify-end gap-1 text-sm"
+					:class="broken ? 'text-ink-red-7' : 'text-ink-gray-5'"
+				>
+					<span
+						v-if="broken"
+						class="lucide-circle-alert size-3.5 shrink-0 self-center"
+						aria-hidden="true"
+					/>
+					<span class="truncate" :title="shown.text">{{ shown.text }}</span>
+					<span v-if="shown.more" class="shrink-0 tabular-nums">+{{ shown.more }}</span>
+				</span>
+			</span>
+			<span
+				v-else
+				class="min-w-0 flex-1 truncate"
+				:class="label ? 'text-ink-gray-8' : 'text-ink-gray-4'"
 				:title="label"
 				>{{ label || placeholder }}</span
 			>
-			<span
-				v-if="shown.text"
-				class="flex min-w-0 flex-1 justify-end gap-1 text-sm"
-				:class="broken ? 'text-ink-red-7' : 'text-ink-gray-5'"
-			>
-				<span
-					v-if="broken"
-					class="lucide-circle-alert size-3.5 shrink-0 self-center"
-					aria-hidden="true"
-				/>
-				<span class="truncate" :title="shown.text">{{ shown.text }}</span>
-				<span v-if="shown.more" class="shrink-0 tabular-nums">+{{ shown.more }}</span>
-			</span>
 		</button>
 		<Tooltip v-if="removable" :text="__('Remove {0}', [label])">
 			<button
