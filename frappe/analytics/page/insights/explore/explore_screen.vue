@@ -98,9 +98,8 @@ async function save_chart() {
 		// as a form's save: the changes stay, and Reload reads the chart again once they may go
 		ex.note.value = {
 			theme: "amber",
-			text: __(
-				"This chart has been modified after you opened it, so your changes were not saved. Reload to see the latest."
-			),
+			text: __("This chart has been modified after you opened it"),
+			description: __("Your changes are not saved. Reload to see the latest."),
 			action: { label: __("Reload"), onClick: reload_chart },
 		};
 	}
@@ -610,6 +609,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					v-if="ex.note.value"
 					:theme="ex.note.value.theme || 'blue'"
 					:title="ex.note.value.text"
+					:description="ex.note.value.description"
 					:primary-action="ex.note.value.action"
 					dismissible
 					@dismiss="ex.note.value = null"

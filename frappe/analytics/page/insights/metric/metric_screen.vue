@@ -415,11 +415,8 @@ ask_before_leaving(host, unsaved, async () => {
 				<Alert
 					v-if="stale"
 					theme="amber"
-					:title="
-						__(
-							'This metric has been modified after you opened it, so your changes were not saved. Reload to see the latest.'
-						)
-					"
+					:title="__('This metric has been modified after you opened it')"
+					:description="__('Your changes are not saved. Reload to see the latest.')"
 					:primary-action="{ label: __('Reload'), onClick: reload }"
 					data-metric-stale
 				/>

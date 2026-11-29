@@ -757,9 +757,10 @@ const SPAN = {
 					theme="amber"
 					:title="
 						__(
-							'This dashboard or one of its charts has been modified after you opened it, so your changes were not saved. Reload to see the latest.'
+							'This dashboard or one of its charts has been modified after you opened it'
 						)
 					"
+					:description="__('Your changes are not saved. Reload to see the latest.')"
 					:primary-action="{ label: __('Reload'), onClick: reload }"
 					data-dashboard-stale
 				/>
