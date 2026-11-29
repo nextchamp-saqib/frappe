@@ -179,7 +179,8 @@ def period_span(interval: str, value):
 
 def like_text(text: str) -> str:
 	"""`text` inside a LIKE pattern, matched as itself: its backslashes, `%` and `_` escaped with
-	the backslash both MariaDB and Postgres use by default."""
+	the backslash MariaDB and Postgres use by default, and the framework's `like` names on SQLite
+	(`query_builder.terms.LikeCriterion`)."""
 	return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 

@@ -310,7 +310,18 @@ ASSIGNED = [
 # the invoices' sales partners, in turn: an empty text falls back as a missing one does
 SI_PARTNERS = [None, "North Agents", "", "South Partners", None]
 # Desk writes `a,b`; records tagged before it hold `,a,b`
-TAGS = [None, "urgent", ",urgent,export", "", "export,urgent", ",", "urgent,export,urgent-2"]
+# a `_` of a tag is itself, not any one letter: `on_hold` is not `onxhold`, on every database
+TAGS = [
+	None,
+	"urgent",
+	",urgent,export",
+	"",
+	"export,urgent",
+	",",
+	"urgent,export,urgent-2",
+	"on_hold,export",
+	"onxhold,export",
+]
 
 
 def _link(fieldname, doctype):

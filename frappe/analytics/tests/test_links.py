@@ -360,9 +360,7 @@ class TestLinks(IntegrationTestCase):
 				(select count(*) from `tabLK Invoice` i where i.customer = c.name and i.status = 'Paid')
 			from `tabLK Customer` c"""
 		)
-		self.assertEqual(
-			got, {n: (p, float(s), d.isoformat() if d else None, i) for n, p, s, d, i in expected}
-		)
+		self.assertEqual(got, {n: (p, float(s), str(d) if d else None, i) for n, p, s, d, i in expected})
 		self.assertEqual(got["c5"], (0, 0, None, 0))
 
 		# in a filter ("customers with no invoices"), a metric's field, and a formula over two of them
@@ -423,7 +421,7 @@ class TestLinks(IntegrationTestCase):
 			)
 		)
 		self.assertEqual(
-			{r["name"]: r["first"] for r in out["rows"]}, {k: v.isoformat() for k, v in expected.items()}
+			{r["name"]: r["first"] for r in out["rows"]}, {k: str(v) for k, v in expected.items()}
 		)
 
 		# rows behind a point grouped by a related value
