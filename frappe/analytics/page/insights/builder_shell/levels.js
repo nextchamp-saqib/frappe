@@ -194,12 +194,19 @@ export function fields_level(
 // "qty" on an invoice: its item lines are a source of their own (critic 87 #15)
 function no_field_named(v) {
 	const tables = (v.related?.value || []).filter((r) => r.kind === "child");
+	// the first table names the rest: a list of all of them is a paragraph
+	const first = tables[0] ? tables[0].label || tables[0].doctype : "";
 	return (q) =>
-		tables.length
-			? __('No field of {0} named "{1}". The fields of its rows ({2}) are in Source.', [
+		tables.length > 1
+			? __(
+					'No field of {0} named "{1}". Fields of {2} and its other tables are in Source.',
+					[self_label(v), q, first]
+			  )
+			: tables.length
+			? __('No field of {0} named "{1}". Fields of {2} are in Source.', [
 					self_label(v),
 					q,
-					tables.map((t) => t.label || t.doctype).join(", "),
+					first,
 			  ])
 			: __('No field named "{0}"', [q]);
 }

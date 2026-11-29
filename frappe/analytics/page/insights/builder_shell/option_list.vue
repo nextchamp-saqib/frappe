@@ -166,15 +166,22 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							<span v-else :class="r.item.icon" class="size-4 text-ink-gray-5" />
 						</template>
 						<!-- a checklist's rows read as MultiSelect's, in its text-ink-gray-8 -->
+						<!-- a row that says why it cannot be picked keeps its name whole: the reason gives way -->
+						<span v-if="why_not(r.item)" class="flex min-w-0 items-center gap-2">
+							<span class="shrink-0 leading-tighter">{{ r.item.label }}</span>
+							<span class="ml-auto min-w-0 truncate text-sm text-ink-gray-5">{{
+								why_not(r.item)
+							}}</span>
+						</span>
 						<span
+							v-else
 							class="block truncate leading-tighter"
 							:class="checked ? 'text-ink-gray-8' : ''"
 							>{{ r.item.label }}</span
 						>
 						<template
 							v-if="
-								show_hint(r) ||
-								why_not(r.item) ||
+								(show_hint(r) && !why_not(r.item)) ||
 								is_current(r.item) ||
 								r.item.into
 							"
@@ -182,12 +189,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						>
 							<span class="flex items-center gap-1.5">
 								<span
-									v-if="why_not(r.item)"
-									class="max-w-[10rem] truncate text-sm text-ink-gray-5"
-									>{{ why_not(r.item) }}</span
-								>
-								<span
-									v-else-if="show_hint(r)"
+									v-if="show_hint(r) && !why_not(r.item)"
 									class="max-w-[9rem] truncate text-sm text-ink-gray-5"
 									>{{ r.item.hint }}</span
 								>

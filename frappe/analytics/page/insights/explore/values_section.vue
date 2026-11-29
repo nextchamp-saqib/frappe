@@ -46,6 +46,7 @@ function value(n) {
 	const other = other_doctype(n);
 	if (other) return other;
 	if (n.kind === "saved") return __("saved metric");
+	if (n.kind === "formula") return __("formula");
 	const f = n.field && n.aggregate !== "Count" ? field_of(n.field) : null;
 	if (f?.fieldtype !== "Currency") return "";
 	if (COMPANY.test(f.label)) return __("company currency");
@@ -99,7 +100,7 @@ async function check_metric_permission() {
 }
 function blocked(n) {
 	if (!n) return "";
-	if (can_save_metric.value === false) return __("You may not create a Metric");
+	if (can_save_metric.value === false) return __("No permission");
 	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
 	if (n.kind === "saved") return __("This is a Metric already");
 	if (n.kind === "formula") return __("A formula is saved with the chart");

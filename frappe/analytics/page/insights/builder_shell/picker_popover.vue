@@ -36,6 +36,8 @@ const px = computed(() => {
 });
 // an editor step is 320px wide (P8)
 const wide = ref(false);
+// a step asking a field for an editor is left by Escape back to it, not by closing (StepPicker)
+const asking = ref(false);
 
 // The side is chosen once, at open, from the room there is. Left to the popper, it flips back
 // below as soon as a search shortens the list, and the search jumps under the pointer. Opened
@@ -80,6 +82,7 @@ function pick(e) {
 		:side="side"
 		align="start"
 		:offset="4"
+		:dismissible="!asking"
 		@update:open="(v) => v || close()"
 	>
 		<template #trigger><span class="hidden" /></template>
@@ -102,6 +105,7 @@ function pick(e) {
 				:max_height="list"
 				@pick="pick"
 				@step="wide = $event.kind === 'editor'"
+				@asking="asking = $event"
 			>
 				<template v-if="$slots.editor" #editor="scope">
 					<slot name="editor" v-bind="scope" />

@@ -38,7 +38,7 @@ const props = defineProps({
 	// inline: Escape empties the search instead of closing
 	inline: { type: Boolean, default: false },
 });
-const emit = defineEmits(["pick", "close", "step"]);
+const emit = defineEmits(["pick", "close", "step", "asking"]);
 
 const uid = `sp${Math.random().toString(36).slice(2, 8)}`;
 const all_items = (level) => [
@@ -189,7 +189,18 @@ function done(value) {
 	});
 }
 
+// while a step asks for a field for an editor, Escape goes back to the editor: what it holds
+// stays (the popover is not dismissed meanwhile)
+watch(
+	() => Boolean(top.value?.resolve),
+	(v) => emit("asking", v)
+);
 function keys(e) {
+	if (e.key === "Escape" && top.value?.resolve) {
+		e.preventDefault();
+		e.stopPropagation();
+		return back();
+	}
 	if (e.key === "Escape" && props.inline) {
 		if (query.value) {
 			e.preventDefault();
