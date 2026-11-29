@@ -1,0 +1,1871 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""Every spec of `cases/*.json`, run as the case's user against this suite's own fixtures, and
+compared with an answer computed here in Python from the rows the suite made.
+
+The cases name ERPNext DocTypes. The fixtures are DocTypes of their own named `CS <DocType>`, with
+the fieldnames and fieldtypes the specs use, so a spec changes only in the DocTypes it names.
+Rows are generated from a seed with dates relative to today. Each case's oracle buckets those rows
+by what the spec says, never through the engine, and every group and every number of the result is
+compared with it.
+
+Known faults of the engine stay as expected failures that name them, so each turns red when fixed.
+"""
+
+import datetime
+import itertools
+import json
+import os
+import random
+import unittest
+from collections import defaultdict
+from dataclasses import dataclass
+from decimal import Decimal
+
+from dateutil.relativedelta import relativedelta
+
+import frappe
+from frappe.analytics import api
+from frappe.permissions import add_user_permission
+from frappe.tests import IntegrationTestCase
+from frappe.utils import getdate
+from frappe.utils.data import get_first_day_of_the_week
+
+CASES_DIR = os.path.join(os.path.dirname(__file__), "cases")
+PREFIX = "CS "
+# the DocTypes the cases name, each a fixture DocType of this suite
+DEMO_DOCTYPES = (
+	"Sales Invoice",
+	"Sales Invoice Item",
+	"Sales Order",
+	"Quotation",
+	"Purchase Order",
+	"Payment Entry",
+	"Customer",
+	"Bin",
+)
+ROLE = "CS Reader"
+USERS = {
+	"kaveri": "cs-kaveri@example.com",
+	"harbor": "cs-harbor@example.com",
+	"admin": "cs-admin@example.com",
+}
+KAVERI, HARBOR = "Kaveri Traders", "Harbor Supply"
+# the company whose records each user may read; None is every company
+COMPANY_OF = {"kaveri": KAVERI, "harbor": HARBOR, "admin": None}
+CURRENCY_OF = {KAVERI: "INR", HARBOR: "USD"}
+
+# a submitted step metric that is a `min` of a date: `steps.py` types the column as a number
+STEP_MIN_DATE = (
+	"Fault: a step whose metric is a min of a date fails with TypeError: float() argument must be "
+	"a string or a real number, not 'datetime.date' (steps.py `convert` types the column as a number)."
+)
+# a fixed range that ends after today: the engine fills the periods after today with 0
+FUTURE_PERIODS = (
+	"Fault: with a fixed range that ends after today, the periods after today are filled with 0, so a "
+	"change reads -100% and a running total runs flat into periods that have not happened."
+)
+# a metric's own filter on a step: a group with rows but none that match is left out, where a metric
+# on a DocType keeps it at 0 (`Query.run_doctype_metric`)
+STEP_OWN_FILTER = (
+	"Fault: a count with its own filter on an earlier step leaves out a group whose rows do not match, "
+	"where a count on a DocType keeps the group at 0: customers with no big month are missing, not 0."
+)
+EXPECTED_FAILURES = {
+	"UR34": STEP_MIN_DATE,
+	"RP-B1": STEP_MIN_DATE,
+	"RP-F3": STEP_MIN_DATE,
+	"UR30": STEP_OWN_FILTER,
+}
+
+
+def load_cases() -> list[dict]:
+	return [
+		json.load(open(os.path.join(CASES_DIR, name)))
+		for name in sorted(os.listdir(CASES_DIR))
+		if name.endswith(".json")
+	]
+
+
+def fixture_spec(value):
+	"""A case's spec on this suite's DocTypes: only the DocTypes it names change."""
+	if isinstance(value, list):
+		return [fixture_spec(v) for v in value]
+	if not isinstance(value, dict):
+		return value
+	out = {}
+	for k, v in value.items():
+		if k in ("doctype", "parent_doctype") and v in DEMO_DOCTYPES:
+			out[k] = PREFIX + v
+		else:
+			out[k] = fixture_spec(v)
+	return out
+
+
+# periods, as the spec means them
+
+
+def start_of(d, unit):
+	d = getdate(d)
+	if unit == "day":
+		return d
+	if unit == "week":
+		first = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].index(
+			get_first_day_of_the_week()
+		)
+		return d - datetime.timedelta(days=(d.weekday() - first) % 7)
+	if unit == "month":
+		return d.replace(day=1)
+	if unit == "quarter":
+		return d.replace(month=(d.month - 1) // 3 * 3 + 1, day=1)
+	return d.replace(month=1, day=1)
+
+
+STEP = {
+	"day": relativedelta(days=1),
+	"week": relativedelta(weeks=1),
+	"month": relativedelta(months=1),
+	"quarter": relativedelta(months=3),
+	"year": relativedelta(years=1),
+}
+
+
+def end_of(d, unit):
+	return start_of(d, unit) + STEP[unit] - datetime.timedelta(days=1)
+
+
+def periods(lo, hi, unit):
+	p, out = start_of(lo, unit), []
+	while p <= hi:
+		out.append(p)
+		p = p + STEP[unit]
+	return out
+
+
+# what a time range covers, read from the spec's words
+
+
+def rolling(today, last, unit, interval=None):
+	span = {
+		"day": relativedelta(days=last),
+		"week": relativedelta(weeks=last),
+		"month": relativedelta(months=last),
+		"quarter": relativedelta(months=3 * last),
+		"year": relativedelta(years=last),
+	}[unit]
+	start = today - span
+	return (start_of(start, interval) if interval else start), today
+
+
+def calendar(today, which, unit):
+	day = today if which == "current" else start_of(today, unit) - datetime.timedelta(days=1)
+	return start_of(day, unit), end_of(day, unit)
+
+
+def fixed(start, end):
+	return (getdate(start) if start else None), (getdate(end) if end else None)
+
+
+def between(d, lo, hi):
+	d = getdate(d)
+	return (lo is None or d >= lo) and (hi is None or d <= hi)
+
+
+# metrics over a bucket's rows
+
+
+def count(rs):
+	return len(rs)
+
+
+def total(field):
+	return lambda rs: sum(r[field] or 0 for r in rs)
+
+
+def avg(field):
+	return lambda rs: sum(r[field] or 0 for r in rs) / len(rs) if rs else None
+
+
+def mn(field):
+	return lambda rs: min(r[field] for r in rs) if rs else None
+
+
+def mx(field):
+	return lambda rs: max(r[field] for r in rs) if rs else None
+
+
+def distinct(field):
+	return lambda rs: len({r[field] for r in rs if r[field] is not None})
+
+
+def where(cond, f):
+	return lambda rs: f([r for r in rs if cond(r)])
+
+
+def div(a, b):
+	return None if a is None or b is None or not b else a / b
+
+
+def share_paid(rs):
+	return div(sum(r["status"] == "Paid" for r in rs) * 100, len(rs))
+
+
+def grouped(rows, key, metrics, keys=()):
+	"""{group tuple: [value per metric]}; `keys` are groups that exist without rows."""
+	buckets = defaultdict(list)
+	for r in rows:
+		buckets[key(r)].append(r)
+	for k in keys:
+		buckets.setdefault(k, [])
+	return {k: [m(rs) for m in metrics] for k, rs in buckets.items()}
+
+
+def series(rows, date_of, unit, metrics, group=None, lo=None, hi=None, fill=True):
+	"""A time series: one row per period (and group) with rows; with `fill`, every period from `lo`
+	(else the first with rows) to `hi` (else the last), for each group the rows have."""
+
+	def key(r):
+		return (start_of(date_of(r), unit), *(group(r) if group else ()))
+
+	buckets = defaultdict(list)
+	for r in rows:
+		buckets[key(r)].append(r)
+	if fill and (buckets or (lo and hi)):
+		seen = sorted(k[0] for k in buckets)
+		groups = {k[1:] for k in buckets} if group else {()}
+		for p in periods(lo or seen[0], hi or seen[-1], unit):
+			for g in groups:
+				buckets.setdefault((p, *g), [])
+	return {k: [m(rs) for m in metrics] for k, rs in buckets.items()}
+
+
+def top(expected, index=0, limit=None):
+	"""The groups in the order of a metric, largest first."""
+	order = sorted(expected, key=lambda k: -expected[k][index])
+	return order[:limit] if limit else order
+
+
+@dataclass
+class Expect:
+	rows: dict
+	# the groups in the result's order, when the spec sorts
+	order: list | None = None
+	# more to check on the result: a function of the test case and the result
+	check: object = None
+
+
+# the fixtures
+
+CUSTOMERS = [
+	# name, territory, customer group, disabled
+	("Jaipur Timber Works", "North India", "Commercial", 0),
+	("Delhi Hardware Mart", "North India", "Retail", 0),
+	("Lucknow Tools Trading", "North India", "Commercial", 0),
+	("Amritsar Agro", "North India", "Government", 0),
+	("Chennai Builders", "South India", "Commercial", 0),
+	("Kochi Marine Trading", "South India", "Government", 0),
+	("Bengaluru Fixtures", "South India", "Retail", 0),
+	("Madurai Mills", "South India", "Commercial", 1),
+	("Mumbai Steel Works", "West India", "Commercial", 0),
+	("Pune Machine Shop", "West India", "Government", 0),
+	("Surat Textiles Trading", "West India", "Retail", 0),
+	("Goa Fisheries", "West India", "Retail", 0),
+	("Nagpur Agro", "India", "Retail", 0),
+	("Bhopal Traders", "India", "Commercial", 0),
+	("Gulf Trading LLC", "Rest Of The World", "Commercial", 0),
+	("Dubai Imports", "Rest Of The World", "Government", 0),
+	("Colombo Spices", "Rest Of The World", "Retail", 1),
+	("Kathmandu Crafts", "Rest Of The World", "Retail", 0),
+]
+TERRITORIES = [
+	("All Territories", None),
+	("India", "All Territories"),
+	("Rest Of The World", "All Territories"),
+	("North India", "India"),
+	("South India", "India"),
+	("West India", "India"),
+]
+ITEMS = [
+	# code, item group, is a stock item
+	("DRILL-01", "Power Tools", 1),
+	("SAW-02", "Power Tools", 1),
+	("HAMMER-03", "Hand Tools", 1),
+	("INSTALL-04", "Services", 0),
+	("WRENCH-05", "Hand Tools", 1),
+]
+WAREHOUSES = [("Stores - KT", KAVERI), ("Goods - KT", KAVERI), ("Main - HS", HARBOR)]
+BINS = [
+	("DRILL-01", "Stores - KT", 125000.5),
+	("SAW-02", "Stores - KT", 80000),
+	("HAMMER-03", "Goods - KT", 15500.25),
+	("DRILL-01", "Main - HS", 9000),
+	("WRENCH-05", "Main - HS", 1200),
+]
+SI_STATUSES = [
+	"Draft",
+	"Paid",
+	"Unpaid",
+	"Overdue",
+	"Partly Paid",
+	"Return",
+	"Credit Note Issued",
+	"Cancelled",
+]
+SO_STATUSES = [
+	"Draft",
+	"To Deliver and Bill",
+	"To Bill",
+	"To Deliver",
+	"Completed",
+	"Closed",
+	"On Hold",
+	"Cancelled",
+]
+JAIPUR, DELHI = "Jaipur Timber Works", "Delhi Hardware Mart"
+
+
+def _link(fieldname, doctype):
+	return {"fieldname": fieldname, "fieldtype": "Link", "options": doctype, "label": fieldname}
+
+
+def _field(fieldname, fieldtype, options=None):
+	return {"fieldname": fieldname, "fieldtype": fieldtype, "options": options, "label": fieldname}
+
+
+def _base(fieldname):
+	# an amount in the company's currency, as ERPNext's base amounts are
+	return _field(fieldname, "Currency", f"{PREFIX}Company:company:default_currency")
+
+
+def doctypes() -> list[tuple[str, list, dict]]:
+	cs = PREFIX
+	master = {"autoname": "Prompt"}
+	sub = {"is_submittable": 1}
+	return [
+		(cs + "Company", [_link("default_currency", "Currency")], master),
+		(cs + "Territory", [_link("parent_territory", cs + "Territory")], master),
+		(cs + "Customer Group", [_field("description", "Data")], master),
+		(cs + "Sales Partner", [_field("description", "Data")], master),
+		(cs + "Item Group", [_field("description", "Data")], master),
+		(cs + "Item", [_link("item_group", cs + "Item Group"), _field("is_stock_item", "Check")], master),
+		(cs + "Warehouse", [_link("company", cs + "Company")], master),
+		(
+			cs + "Customer",
+			[
+				_link("territory", cs + "Territory"),
+				_link("customer_group", cs + "Customer Group"),
+				_field("disabled", "Check"),
+			],
+			master,
+		),
+		(
+			cs + "Bin",
+			[
+				_link("item_code", cs + "Item"),
+				_link("warehouse", cs + "Warehouse"),
+				_field("stock_value", "Currency"),
+			],
+			{},
+		),
+		(
+			cs + "Sales Invoice Item",
+			[
+				_link("item_code", cs + "Item"),
+				_link("item_group", cs + "Item Group"),
+				_field("qty", "Float"),
+				_field("rate", "Currency"),
+				_field("amount", "Currency"),
+				_field("net_amount", "Currency"),
+				_field("base_net_amount", "Currency"),
+			],
+			{"istable": 1},
+		),
+		(
+			cs + "Sales Invoice",
+			[
+				_link("company", cs + "Company"),
+				_link("customer", cs + "Customer"),
+				_link("territory", cs + "Territory"),
+				_link("customer_group", cs + "Customer Group"),
+				_field("posting_date", "Date"),
+				_field("due_date", "Date"),
+				_field("status", "Select", "\n".join(SI_STATUSES)),
+				_field("is_return", "Check"),
+				_link("currency", "Currency"),
+				_field("conversion_rate", "Float"),
+				_field("grand_total", "Currency", "currency"),
+				_base("base_net_total"),
+				_base("base_grand_total"),
+				_base("outstanding_amount"),
+				_field("items", "Table", cs + "Sales Invoice Item"),
+			],
+			sub,
+		),
+		(
+			cs + "Sales Order",
+			[
+				_link("company", cs + "Company"),
+				_link("customer", cs + "Customer"),
+				_link("territory", cs + "Territory"),
+				_field("transaction_date", "Date"),
+				_field("delivery_date", "Date"),
+				_field("status", "Select", "\n".join(SO_STATUSES)),
+				_link("sales_partner", cs + "Sales Partner"),
+				_base("base_grand_total"),
+				_base("base_rounded_total"),
+				_field("total_qty", "Float"),
+			],
+			sub,
+		),
+		(cs + "Quotation", [_link("company", cs + "Company"), _field("transaction_date", "Date")], sub),
+		(
+			cs + "Purchase Order",
+			[
+				_link("company", cs + "Company"),
+				_field("transaction_date", "Date"),
+				_base("base_rounded_total"),
+			],
+			sub,
+		),
+		(
+			cs + "Payment Entry",
+			[
+				_link("company", cs + "Company"),
+				_field("posting_date", "Date"),
+				_field("payment_type", "Select", "Receive\nPay\nInternal Transfer"),
+				_link("party", cs + "Customer"),
+				_base("base_received_amount"),
+			],
+			sub,
+		),
+	]
+
+
+class Data:
+	"""The rows the suite inserts, generated from a seed with dates relative to `today`."""
+
+	def __init__(self, today: datetime.date):
+		self.today = today
+		self.rng = random.Random(77)
+		self.customers = {
+			c[0]: {"territory": c[1], "customer_group": c[2], "disabled": c[3]} for c in CUSTOMERS
+		}
+		self.territories = dict(TERRITORIES)
+		self.items = {c[0]: {"item_group": c[1], "is_stock_item": c[2]} for c in ITEMS}
+		self.warehouses = dict(WAREHOUSES)
+		self.bins = [{"item_code": i, "warehouse": w, "stock_value": v} for i, w, v in BINS]
+		self.si, self.so, self.qtn, self.po, self.pe = [], [], [], [], []
+		self.month = start_of(today, "month")
+		self.prev_month = start_of(self.month - datetime.timedelta(days=1), "month")
+		# the last day of last month that a like-for-like comparison with this month reaches
+		self.boundary = min(
+			self.prev_month + datetime.timedelta(days=today.day - 1), self.month - datetime.timedelta(days=1)
+		)
+		after = self.boundary + datetime.timedelta(days=1)
+		self.after_boundary = after if after < self.month else None
+		self._customers_created()
+		self._invoices()
+		self._orders()
+		self._others()
+
+	def ago(self, days):
+		return self.today - datetime.timedelta(days=days)
+
+	def _customers_created(self):
+		def at(day, hour=0, minute=0):
+			return datetime.datetime.combine(day, datetime.time(hour, minute))
+
+		created = {
+			JAIPUR: at(self.today),
+			"Chennai Builders": at(self.today),
+			"Madurai Mills": at(self.today),
+			# late on the last day the comparison reaches: a Datetime counts to the end of its day
+			DELHI: at(self.boundary, 18, 30),
+			"Bhopal Traders": at(self.after_boundary, 1) if self.after_boundary else at(self.ago(45)),
+			"Kochi Marine Trading": at(self.prev_month),
+		}
+		for days, names in (
+			(70, ("Lucknow Tools Trading", "Amritsar Agro", "Bengaluru Fixtures")),
+			(160, ("Mumbai Steel Works", "Pune Machine Shop", "Colombo Spices")),
+			(400, ("Surat Textiles Trading", "Goa Fisheries")),
+			(430, ("Nagpur Agro", "Gulf Trading LLC", "Dubai Imports", "Kathmandu Crafts")),
+		):
+			for name in names:
+				created[name] = at(self.ago(days), 11)
+		for name, when in created.items():
+			self.customers[name]["creation"] = when
+
+	def _lines(self, n, usd=False, no_item=False):
+		lines = []
+		for j in range(n):
+			code, group, _stock = ITEMS[(len(self.si) + j) % len(ITEMS)]
+			qty = 1 + (len(self.si) + 2 * j) % 6
+			rate = round(self.rng.uniform(150, 4000), 2)
+			amount = round(qty * rate, 2)
+			net = round(amount * 0.9, 2)
+			lines.append(
+				{
+					"item_code": code,
+					"item_group": group,
+					"qty": qty,
+					"rate": rate,
+					"amount": amount,
+					"net_amount": net,
+					"base_net_amount": round(net * 83, 2) if usd else net,
+				}
+			)
+		if no_item:
+			lines.append(
+				{
+					"item_code": None,
+					"item_group": None,
+					"qty": 2,
+					"rate": 500,
+					"amount": 1000,
+					"net_amount": 900,
+					"base_net_amount": 900,
+				}
+			)
+		return lines
+
+	def invoice(self, company, day, customer, status, net, **kw):
+		day = getdate(day)
+		if day > self.today:
+			return
+		c = self.customers[customer]
+		grand = round(net * 1.18, 2)
+		currency = kw.get("currency", CURRENCY_OF[company])
+		rate = 83 if currency != CURRENCY_OF[company] else 1
+		outstanding = {"Paid": 0, "Return": 0, "Credit Note Issued": 0, "Partly Paid": round(grand * 0.4, 2)}
+		self.si.append(
+			{
+				"company": company,
+				"customer": customer,
+				"territory": kw.get("territory", c["territory"]),
+				"customer_group": c["customer_group"],
+				"posting_date": day,
+				"due_date": kw.get("due_date", day + datetime.timedelta(days=30)),
+				"status": status,
+				"is_return": kw.get("is_return", 0),
+				"currency": currency,
+				"conversion_rate": rate,
+				"grand_total": round(grand / rate, 2),
+				"base_net_total": net,
+				"base_grand_total": grand,
+				"outstanding_amount": outstanding.get(status, grand),
+				"docstatus": kw.get("docstatus", 1),
+				"owner": kw.get("owner", "Administrator"),
+				"items": self._lines(1 + len(self.si) % 3, usd=rate != 1, no_item=kw.get("no_item", False)),
+			}
+		)
+
+	def _invoices(self):
+		inv, ago = self.invoice, self.ago
+		others = itertools.cycle(
+			[c for c, v in self.customers.items() if c not in (JAIPUR, DELHI) and not v["disabled"]]
+		)
+		statuses = ["Paid", "Unpaid", "Overdue", "Paid", "Partly Paid", "Paid", "Overdue"]
+		owners = ["Administrator", USERS["kaveri"], USERS["admin"]]
+		offsets = [0, 0, 1, 2, 3, 4, 6, 9, 13, 20, 27, 33, 35, 44, 46, 58, 64, 75, 88, 92, 100, 120, 125]
+		offsets += [150, 165, 240, 250, 260, 320, 330, 345, 364, 366, 400, 430, 470, 520]
+		for i, days in enumerate(offsets):
+			customer = JAIPUR if i % 2 == 0 else DELHI if i % 6 == 1 else next(others)
+			inv(
+				KAVERI,
+				ago(days),
+				customer,
+				statuses[i % len(statuses)],
+				round(self.rng.uniform(20000, 950000), 2),
+				owner=owners[i % 3],
+				**({"due_date": None} if i % 9 == 4 else {}),
+			)
+		# one by one, the rows a filter or a range must take or leave
+		inv(KAVERI, ago(0), "Chennai Builders", "Paid", 64000.5, no_item=True)
+		inv(KAVERI, ago(0), "Gulf Trading LLC", "Unpaid", 410000, currency="USD")
+		inv(KAVERI, ago(1), "Nagpur Agro", "Paid", 72000, territory=None)
+		inv(KAVERI, ago(2), JAIPUR, "Return", -15000, is_return=1, owner=USERS["kaveri"])
+		inv(KAVERI, ago(2), JAIPUR, "Paid", 33000, territory="West India")
+		inv(KAVERI, ago(10), "Chennai Builders", "Return", -8000, is_return=1)
+		inv(KAVERI, self.boundary, DELHI, "Paid", 51000)
+		if self.after_boundary:
+			inv(KAVERI, self.after_boundary, DELHI, "Unpaid", 27000)
+		inv(KAVERI, self.prev_month + datetime.timedelta(days=3), "Goa Fisheries", "Unpaid", 18000)
+		inv(KAVERI, "2026-10-15", JAIPUR, "Paid", 140000)
+		inv(KAVERI, "2026-10-20", "Mumbai Steel Works", "Overdue", 260000)
+		inv(KAVERI, "2026-06-30", "Pune Machine Shop", "Paid", 99000)
+		inv(KAVERI, "2026-07-01", "Pune Machine Shop", "Unpaid", 88000)
+		inv(KAVERI, "2026-04-10", "Bhopal Traders", "Paid", 1500000)
+		inv(KAVERI, "2026-07-20", "Mumbai Steel Works", "Credit Note Issued", 210000)
+		inv(KAVERI, "2026-08-10", "Mumbai Steel Works", "Return", -40000, is_return=1)
+		inv(KAVERI, "2025-10-24", JAIPUR, "Paid", 45000)
+		inv(KAVERI, "2025-10-25", "Kochi Marine Trading", "Paid", 56000)
+		inv(KAVERI, "2025-11-12", JAIPUR, "Overdue", 47000)
+		inv(KAVERI, "2025-03-15", "Amritsar Agro", "Paid", 61000)
+		inv(KAVERI, "2025-04-01", "Amritsar Agro", "Overdue", 62000)
+		# six months back from today, and the day before: a range of the last six months takes one
+		six_months = self.today - relativedelta(months=6)
+		inv(KAVERI, six_months, "Bengaluru Fixtures", "Paid", 43000)
+		inv(KAVERI, six_months - datetime.timedelta(days=1), "Bengaluru Fixtures", "Overdue", 41000)
+		inv(KAVERI, ago(15), "Lucknow Tools Trading", "Unpaid", 300000, due_date=None)
+		inv(KAVERI, ago(25), "Lucknow Tools Trading", "Paid", 400000)
+		inv(KAVERI, ago(18), "Surat Textiles Trading", "Paid", 50000)
+		inv(KAVERI, ago(22), "Kochi Marine Trading", "Overdue", 250000)
+		# drafts and cancelled invoices, which every spec's docstatus filter leaves out
+		inv(KAVERI, ago(1), JAIPUR, "Draft", 700000, docstatus=0)
+		inv(KAVERI, "2026-10-15", JAIPUR, "Draft", 650000, docstatus=0)
+		inv(KAVERI, ago(3), "Chennai Builders", "Cancelled", 500000, docstatus=2)
+		inv(KAVERI, "2026-04-10", "Bhopal Traders", "Cancelled", 2000000, docstatus=2)
+		# the other company's, in its own currency
+		harbor_customers = itertools.cycle([JAIPUR, "Gulf Trading LLC", "Chennai Builders", "Dubai Imports"])
+		for i, days in enumerate([0, 1, 2, 5, 10, 30, 60, 200]):
+			inv(
+				HARBOR,
+				ago(days),
+				next(harbor_customers),
+				statuses[i % len(statuses)],
+				round(self.rng.uniform(500, 20000), 2),
+				owner=USERS["harbor"],
+			)
+		inv(HARBOR, "2026-10-15", JAIPUR, "Paid", 9100, owner=USERS["harbor"])
+		inv(HARBOR, ago(1), JAIPUR, "Draft", 4400, docstatus=0, owner=USERS["harbor"])
+
+	def order(self, company, day, customer, status, i, **kw):
+		day = getdate(day)
+		if day > self.today:
+			return
+		grand = round(self.rng.uniform(10000, 600000), 2)
+		self.so.append(
+			{
+				"company": company,
+				"customer": customer,
+				"territory": self.customers[customer]["territory"],
+				"transaction_date": day,
+				"delivery_date": self.today + datetime.timedelta(days=2 * len(self.so) + 1),
+				"status": status,
+				"sales_partner": kw.get("sales_partner"),
+				"base_grand_total": grand,
+				"base_rounded_total": round(grand),
+				"total_qty": 1 + (i * 7) % 40,
+				"docstatus": kw.get("docstatus", 1),
+				"creation": kw.get("creation"),
+			}
+		)
+
+	def _orders(self):
+		active = [c for c, v in self.customers.items() if not v["disabled"]]
+		statuses = [
+			"To Deliver and Bill",
+			"To Bill",
+			"To Deliver",
+			"Completed",
+			"To Deliver and Bill",
+			"Closed",
+			"On Hold",
+			"To Deliver and Bill",
+			"To Deliver",
+		]
+		partners = ["North Agents", None, "South Partners", "North Agents", None]
+		offsets = [0, 1, 3, 5, 8, 12, 15, 20, 26, 33, 40, 47, 55, 62, 70, 85, 95, 110, 140]
+		for i, days in enumerate(offsets):
+			self.order(
+				KAVERI,
+				self.ago(days),
+				active[(i * 5) % len(active)],
+				statuses[i % len(statuses)],
+				i,
+				sales_partner=partners[i % len(partners)],
+				# made before February: a filter on when a record was made leaves it out
+				creation=datetime.datetime(2026, 1, 15, 10) if i % 4 == 0 else None,
+			)
+		self.order(KAVERI, "2026-08-21", JAIPUR, "Completed", 3)
+		self.order(KAVERI, "2026-08-22", "Mumbai Steel Works", "To Bill", 4, sales_partner="South Partners")
+		self.order(KAVERI, self.ago(2), JAIPUR, "Draft", 5, docstatus=0)
+		self.order(KAVERI, self.ago(4), "Chennai Builders", "Cancelled", 6, docstatus=2)
+		for i, days in enumerate([0, 4, 30, 60]):
+			self.order(HARBOR, self.ago(days), active[i], "To Deliver and Bill", i)
+
+	def _others(self):
+		ago = self.ago
+		for company, day, docstatus in (
+			*((KAVERI, d, 1) for d in ("2025-12-20", "2026-01-12", "2026-02-03", "2026-04-20", "2026-07-07")),
+			*((KAVERI, d, 1) for d in ("2026-09-15", "2026-11-02", ago(0), ago(1))),
+			(HARBOR, ago(0), 1),
+			(HARBOR, "2026-05-05", 1),
+			(KAVERI, ago(0), 0),
+		):
+			if getdate(day) <= self.today:
+				self.qtn.append(
+					{"company": company, "transaction_date": getdate(day), "docstatus": docstatus}
+				)
+		for company, days, amount, docstatus in (
+			(KAVERI, 0, 120000, 1),
+			(KAVERI, 10, 45000, 1),
+			(KAVERI, 30, 78000, 1),
+			(KAVERI, 50, 230000, 1),
+			(KAVERI, 120, 99000, 1),
+			(HARBOR, 5, 3000, 1),
+			(HARBOR, 15, 4500, 1),
+			(KAVERI, 2, 999999, 0),
+		):
+			self.po.append(
+				{
+					"company": company,
+					"transaction_date": ago(days),
+					"base_rounded_total": amount,
+					"docstatus": docstatus,
+				}
+			)
+		for company, day, kind, party, amount, docstatus in (
+			(KAVERI, "2026-10-05", "Receive", JAIPUR, 120000, 1),
+			(KAVERI, "2026-10-18", "Receive", "Mumbai Steel Works", 80000, 1),
+			(KAVERI, "2026-10-25", "Pay", None, 50000, 1),
+			(KAVERI, "2026-09-30", "Receive", JAIPUR, 10000, 1),
+			(KAVERI, ago(0), "Receive", "Chennai Builders", 45000, 1),
+			(KAVERI, "2026-10-12", "Receive", JAIPUR, 7777, 0),
+			(HARBOR, "2026-10-10", "Receive", JAIPUR, 9999, 1),
+		):
+			if getdate(day) <= self.today:
+				self.pe.append(
+					{
+						"company": company,
+						"posting_date": getdate(day),
+						"payment_type": kind,
+						"party": party,
+						"base_received_amount": amount,
+						"docstatus": docstatus,
+					}
+				)
+
+	# what a user reads
+
+	def mine(self, rows, user, submitted=True):
+		company = COMPANY_OF[user]
+		return [
+			r
+			for r in rows
+			if (company is None or r["company"] == company) and (not submitted or r["docstatus"] == 1)
+		]
+
+	def lines(self, user):
+		"""Each submitted invoice line the user reads, with its invoice's date and name."""
+		out = []
+		for r in self.mine(self.si, user):
+			for line in r["items"]:
+				out.append({**line, "parent": r["name"], "parent_posting_date": r["posting_date"]})
+		return out
+
+
+# the oracles: case id -> function of (data, user) -> {spec name: Expect}
+
+ORACLES = {}
+
+
+def oracle(*ids):
+	def wrap(f):
+		for i in ids:
+			ORACLES[i] = f
+		return f
+
+	return wrap
+
+
+def main(rows, **kw):
+	return {"main": Expect(rows, **kw)}
+
+
+def pd(r):
+	return r["posting_date"]
+
+
+def td(r):
+	return r["transaction_date"]
+
+
+def by(*fields):
+	return lambda r: tuple(r[f] for f in fields)
+
+
+def last_year_monthly(d, user, metric):
+	lo, hi = rolling(d.today, 1, "year", "month")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	return series(rows, pd, "month", [metric], lo=lo, hi=hi)
+
+
+@oracle("DK01")
+def _(d, user):
+	return main(last_year_monthly(d, user, count))
+
+
+@oracle("DK02", "DK19", "UR36")
+def _(d, user):
+	return main(last_year_monthly(d, user, total("base_net_total")))
+
+
+@oracle("DK03")
+def _(d, user):
+	lo, hi = rolling(d.today, 3, "month", "week")
+	rows = [r for r in d.mine(d.so, user) if between(td(r), lo, hi)]
+	return main(series(rows, td, "week", [avg("base_grand_total")], fill=False))
+
+
+@oracle("DK04")
+def _(d, user):
+	lo, hi = rolling(d.today, 1, "quarter", "week")
+	rows = [r for r in d.mine(d.so, user) if between(td(r), lo, hi)]
+	return main(series(rows, td, "week", [count], lo=lo, hi=hi))
+
+
+@oracle("DK05")
+def _(d, user):
+	lo, hi = rolling(d.today, 7, "day", "day")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	return main(series(rows, pd, "day", [count], lo=lo, hi=hi))
+
+
+@oracle("DK06")
+def _(d, user):
+	rows = d.mine(d.si, user)
+	return {
+		"quarter": Expect(series(rows, pd, "quarter", [total("base_net_total")])),
+		"year": Expect(series(rows, pd, "year", [total("base_net_total")])),
+	}
+
+
+@oracle("DK07")
+def _(d, user):
+	lo, hi = fixed("2026-04-01", "2026-09-30")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	return main(series(rows, pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today)))
+
+
+@oracle("DK08")
+def _(d, user):
+	lo, hi = rolling(d.today, 1, "year", "month")
+	rows = [r for r in d.mine(d.si, user) if r["is_return"] == 1 and between(pd(r), lo, hi)]
+	return main(series(rows, pd, "month", [count], lo=lo, hi=hi))
+
+
+@oracle("DK09")
+def _(d, user):
+	return main(series(d.lines(user), lambda r: r["parent_posting_date"], "month", [total("qty")]))
+
+
+@oracle("DK10")
+def _(d, user):
+	rows = [r for r in d.mine(d.so, user) if r["status"] not in ("Closed", "Completed")]
+	return main(grouped(rows, by("status"), [count]))
+
+
+def this_year(d, user, rows=None):
+	lo, hi = calendar(d.today, "current", "year")
+	return [r for r in (rows if rows is not None else d.mine(d.si, user)) if between(pd(r), lo, hi)]
+
+
+def in_2026(d, user):
+	return [r for r in d.mine(d.si, user) if between(pd(r), *fixed("2026-01-01", "2026-12-31"))]
+
+
+@oracle("DK11")
+def _(d, user):
+	return main(grouped(this_year(d, user), by("territory"), [total("base_net_total")]))
+
+
+@oracle("DK12")
+def _(d, user):
+	return main(grouped(d.mine(d.si, user), by("customer_group"), [avg("base_grand_total")]))
+
+
+@oracle("DK13")
+def _(d, user):
+	rows = grouped(this_year(d, user), by("customer"), [total("base_net_total")])
+	return main(rows, order=top(rows))
+
+
+@oracle("DK14")
+def _(d, user):
+	return main(grouped(d.mine(d.si, user), by("owner"), [count]))
+
+
+@oracle("DK15", "UR18")
+def _(d, user):
+	return main(grouped(d.mine(d.so, user), by("sales_partner"), [count]))
+
+
+@oracle("DK16")
+def _(d, user):
+	return main(grouped(d.mine(d.si, user), by("status"), [count]))
+
+
+@oracle("DK17")
+def _(d, user):
+	lo, hi = calendar(d.today, "current", "quarter")
+	return main({(): [len([r for r in d.mine(d.so, user) if between(td(r), lo, hi)])]})
+
+
+@oracle("DK18")
+def _(d, user):
+	lo, hi = rolling(d.today, 1, "quarter", "month")
+	rows = [r for r in d.mine(d.si, user) if r["territory"] == "North India" and between(pd(r), lo, hi)]
+	return main(series(rows, pd, "month", [total("base_net_total")], lo=lo, hi=hi))
+
+
+@oracle("LS01")
+def _(d, user):
+	rows = in_2026(d, user)
+	return {
+		"status": Expect(grouped(rows, by("status"), [count])),
+		"owner": Expect(grouped(rows, by("owner"), [count])),
+	}
+
+
+@oracle("NC01")
+def _(d, user):
+	rows = [r for r in d.mine(d.so, user) if r["status"] in ("To Deliver and Bill", "To Deliver")]
+	return main({(): [len(rows)]})
+
+
+@oracle("NC02")
+def _(d, user):
+	lo, hi = calendar(d.today, "current", "quarter")
+	rows = [r for r in d.mine(d.so, user) if between(td(r), lo, hi)]
+	return main({(): [total("base_rounded_total")(rows)]})
+
+
+@oracle("NC03")
+def _(d, user):
+	lo, hi = calendar(d.today, "current", "quarter")
+	rows = [r for r in d.mine(d.po, user) if r["company"] == KAVERI and between(td(r), lo, hi)]
+	return main({(): [avg("base_rounded_total")(rows)]})
+
+
+@oracle("NC04")
+def _(d, user):
+	rows = [r for r in this_year(d, user) if r["is_return"] == 0]
+	return main({(): [mx("base_grand_total")(rows), mn("base_grand_total")(rows)]})
+
+
+def like_for_like(d, metric_key, rows, date_of, value):
+	"""A check of the Number card's comparison: the last period, this month up to today, against
+	the same days of last month."""
+
+	def check(test, result):
+		last = (result.get("partial") or {}).get("last")
+		if d.today == end_of(d.today, "month"):
+			test.assertIsNone(last, "today ends the month: the last period is whole")
+			return
+		test.assertEqual(last["period"], d.month.isoformat())
+		test.assertEqual(last["to"], d.today.isoformat())
+		previous = last["previous"]
+		test.assertEqual(
+			(previous["from"], previous["to"]), (d.prev_month.isoformat(), d.boundary.isoformat())
+		)
+		window = [r for r in rows if between(date_of(r), d.prev_month, d.boundary)]
+		test.assertAlmostEqual(previous["values"][metric_key], value(window), places=2)
+
+	return check
+
+
+@oracle("NC05")
+def _(d, user):
+	rows = [{"name": n, **c} for n, c in d.customers.items() if not c["disabled"]]
+
+	def created(r):
+		return r["creation"].date()
+
+	return main(
+		series(rows, created, "month", [count]), check=like_for_like(d, "customers", rows, created, count)
+	)
+
+
+@oracle("NC06")
+def _(d, user):
+	return main({(): [sum(b["stock_value"] for b in d.bins if d.warehouses[b["warehouse"]] == KAVERI)]})
+
+
+@oracle("NC07")
+def _(d, user):
+	lo, hi = calendar(d.today, "current", "month")
+	return main({(): [total("qty")([r for r in d.lines(user) if between(r["parent_posting_date"], lo, hi)])]})
+
+
+@oracle("NC08")
+def _(d, user):
+	rows = [r for r in d.mine(d.pe, user) if r["payment_type"] == "Receive"]
+	return main({(): [total("base_received_amount")(rows)]})
+
+
+@oracle("RP-A1")
+def _(d, user):
+	rows = grouped(
+		[r for r in d.mine(d.si, user) if pd(r) <= getdate("2026-06-30")],
+		by("territory"),
+		[avg("grand_total"), count],
+	)
+	return main(rows, order=top(rows))
+
+
+@oracle("RP-A3")
+def _(d, user):
+	cut = datetime.datetime(2026, 2, 1)
+	rows = [
+		r
+		for r in d.mine(d.so, user)
+		if r["territory"] in ("North India", "West India")
+		and r["status"] != "Cancelled"
+		and r["created"] > cut
+	]
+	return {"rows": Expect({r["name"]: r for r in rows})}
+
+
+@oracle("RP-A4")
+def _(d, user):
+	rows = [r for r in d.mine(d.so, user) if td(r) >= getdate("2026-08-22")]
+	return main(grouped(rows, by("customer"), [total("total_qty")]))
+
+
+def new_and_returning(d, user, unit):
+	everything = d.mine(d.si, user, submitted=False)
+	submitted = d.mine(d.si, user)
+	first = {}
+	for r in submitted:
+		first[r["customer"]] = min(first.get(r["customer"], pd(r)), pd(r))
+	new = defaultdict(int)
+	for day in first.values():
+		new[start_of(day, unit)] += 1
+	keys = {start_of(pd(r), unit) for r in everything} | set(new)
+	out = {}
+	for p in periods(min(keys), max(keys), unit):
+		billed = len({r["customer"] for r in submitted if start_of(pd(r), unit) == p})
+		out[(p,)] = [new.get(p, 0), billed, billed - new.get(p, 0)]
+	return main(out)
+
+
+@oracle("UR34")
+def _(d, user):
+	return new_and_returning(d, user, "month")
+
+
+@oracle("RP-B1")
+def _(d, user):
+	return new_and_returning(d, user, "week")
+
+
+@oracle("RP-B3")
+def _(d, user):
+	lo, hi = rolling(d.today, 3, "day")
+	rows = [r for r in d.mine(d.si, user) if r["territory"] and between(pd(r), lo, hi)]
+	return main(grouped(rows, lambda r: ("credit note" if r["is_return"] else "invoice",), [count]))
+
+
+@oracle("RP-B5")
+def _(d, user):
+	statuses = ["Paid", "Overdue", "Unpaid", "Return", "Credit Note Issued"]
+	metrics = [where(lambda r, s=s: r["status"] == s, count) for s in statuses]
+	return main(series(d.mine(d.si, user), pd, "week", metrics))
+
+
+@oracle("RP-C3")
+def _(d, user):
+	rows = [r for r in d.mine(d.si, user) if d.customers[r["customer"]]["territory"] == "South India"]
+	return main(
+		series(rows, pd, "month", [total("grand_total")]),
+		check=like_for_like(d, "billed", rows, pd, total("grand_total")),
+	)
+
+
+@oracle("RP-C4")
+def _(d, user):
+	lo, hi = rolling(d.today, 45, "day", "day")
+	rows = [
+		r
+		for r in d.mine(d.si, user)
+		if d.customers[r["customer"]]["customer_group"] == "Commercial" and between(pd(r), lo, hi)
+	]
+	metrics = [where(lambda r: r["is_return"] == 0, count), share_paid]
+	return main(series(rows, pd, "day", metrics, lo=lo, hi=hi))
+
+
+@oracle("RP-C5")
+def _(d, user):
+	rows = [r for r in d.mine(d.si, user) if pd(r) >= getdate("2025-04-01")]
+	metrics = [
+		where(lambda r: r["outstanding_amount"] == 0, count),
+		where(lambda r: r["outstanding_amount"] != 0, count),
+	]
+	return main(series(rows, pd, "month", metrics))
+
+
+@oracle("RP-D1")
+def _(d, user):
+	lo, hi = rolling(d.today, 4, "week", "week")
+	weeks = defaultdict(set)
+	for r in d.mine(d.si, user):
+		if between(pd(r), lo, hi):
+			weeks[r["customer"]].add(start_of(pd(r), "week"))
+	out = defaultdict(int)
+	for customer, w in weeks.items():
+		out[(len(w), d.customers[customer]["customer_group"])] += 1
+	return main({k: [v] for k, v in out.items()})
+
+
+@oracle("RP-D3", "RP-D5")
+def _(d, user):
+	rows = [
+		r
+		for r in d.mine(d.si, user)
+		if r["status"] in ("Paid", "Overdue") and r["customer_group"] not in ("Government",)
+	]
+
+	def check(test, result):
+		# a week is never compared to the same days of the week before
+		test.assertNotIn("partial", result)
+
+	metrics = [count, where(lambda r: r["status"] == "Paid", count), share_paid]
+	return main(series(rows, pd, "week", metrics), check=check)
+
+
+@oracle("RP-E2")
+def _(d, user):
+	end = getdate("2026-10-31")
+	invoices = series([r for r in d.mine(d.si, user) if pd(r) <= end], pd, "month", [count], fill=False)
+	orders = series([r for r in d.mine(d.so, user) if td(r) <= end], td, "month", [count], fill=False)
+	out, before = {}, None
+	for p in periods(min(k[0] for k in (*invoices, *orders)), end, "month"):
+		now = (invoices.get((p,), [0])[0], orders.get((p,), [0])[0])
+		change = (
+			[None, None]
+			if before is None
+			else [div((n - b) * 100, abs(b)) for n, b in zip(now, before, strict=True)]
+		)
+		out[(p,)] = [now[0], change[0], now[1], change[1]]
+		before = now
+	return main(out)
+
+
+@oracle("RP-E3")
+def _(d, user):
+	rows = [r for r in d.mine(d.si, user) if r["status"] in ("Paid", "Overdue", "Unpaid", "Return")]
+	return main(series(rows, pd, "week", [share_paid]))
+
+
+@oracle("RP-F1")
+def _(d, user):
+	lo, hi = rolling(d.today, 6, "month", "week")
+	rows = [r for r in d.mine(d.si, user) if r["owner"] != "Administrator" and between(pd(r), lo, hi)]
+	return main(series(rows, pd, "week", [count], group=by("status"), lo=lo, hi=hi))
+
+
+@oracle("RP-F3")
+def _(d, user):
+	lo, hi = calendar(d.today, "previous", "month")
+	rows = grouped(
+		[r for r in d.mine(d.si, user) if between(pd(r), lo, hi)],
+		by("customer"),
+		[where(lambda r: r["status"] != "Unpaid", count), mn("posting_date")],
+	)
+	return main({k: v for k, v in rows.items() if v[0] == 0})
+
+
+@oracle("RP-F4")
+def _(d, user):
+	lo, hi = fixed("2025-10-25", "2025-11-30")
+	rows = [r for r in d.lines(user) if between(r["parent_posting_date"], lo, hi)]
+	metrics = [mx("qty"), mx("rate"), mx("amount"), mx("net_amount")]
+	return main(series(rows, lambda r: r["parent_posting_date"], "day", metrics, fill=False))
+
+
+@oracle("RV01", "RV05")
+def _(d, user):
+	return main(grouped(this_year(d, user), by("status"), [count, total("base_grand_total")]))
+
+
+@oracle("RV02")
+def _(d, user):
+	metrics = [count, total("base_grand_total"), avg("base_grand_total")]
+	return main(grouped(d.mine(d.si, user), by("territory", "customer_group"), metrics))
+
+
+@oracle("RV03")
+def _(d, user):
+	lo, hi = fixed("2026-10-01", "2026-10-31")
+	rows = [r for r in d.lines(user) if between(r["parent_posting_date"], lo, hi)]
+	return main(grouped(rows, by("item_group"), [total("qty"), total("base_net_amount")]))
+
+
+@oracle("RV04")
+def _(d, user):
+	rows = [r for r in d.mine(d.si, user) if r["is_return"] == 0]
+	return main(grouped(rows, by("customer"), [mn("posting_date"), mx("posting_date")]))
+
+
+@oracle("RV06")
+def _(d, user):
+	return main(grouped(d.mine(d.si, user), by("territory"), [count, total("base_grand_total")]))
+
+
+@oracle("RV07")
+def _(d, user):
+	lo, hi = fixed("2026-11-01", "2026-11-30")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	return main(series(rows, pd, "day", [count], group=by("is_return"), lo=lo, hi=min(hi, d.today)))
+
+
+@oracle("RV08")
+def _(d, user):
+	rows = [r for r in d.mine(d.so, user) if r["status"] == "To Deliver and Bill"]
+	rows.sort(key=lambda r: (r["delivery_date"], r["name"]))
+	return {"rows": Expect({r["name"]: r for r in rows}, order=[r["name"] for r in rows])}
+
+
+@oracle("SQ01")
+def _(d, user):
+	return main(grouped(d.mine(d.so, user), by("status"), [count]))
+
+
+@oracle("SQ02")
+def _(d, user):
+	lo, hi = fixed("2026-01-01", "2026-12-31")
+	out = defaultdict(lambda: [0, 0, 0])
+	for p in periods(lo, min(hi, d.today), "month"):
+		out[(p,)]
+	for i, (rows, date_of) in enumerate(((d.qtn, td), (d.so, td), (d.si, pd))):
+		for r in d.mine(rows, user):
+			if between(date_of(r), lo, hi):
+				out[(start_of(date_of(r), "month"),)][i] += 1
+	return main(dict(out))
+
+
+@oracle("SQ03")
+def _(d, user):
+	lo, hi = fixed("2026-11-01", "2026-11-30")
+	return main({(): [total("base_grand_total")([r for r in d.mine(d.si, user) if between(pd(r), lo, hi)])]})
+
+
+@oracle("SQ04")
+def _(d, user):
+	rows = d.mine(d.si, user)
+
+	def check(test, result):
+		# amounts of two currencies are never added up: the result is grouped by each one's currency
+		test.assertEqual(result["columns"][0]["name"], "company.default_currency")
+
+	return main(
+		{
+			(CURRENCY_OF[c],): [total("base_grand_total")([r for r in rows if r["company"] == c])]
+			for c in (KAVERI, HARBOR)
+		},
+		check=check,
+	)
+
+
+@oracle("UR01")
+def _(d, user):
+	return main({(): [len(d.customers)]})
+
+
+@oracle("UR02")
+def _(d, user):
+	lo, hi = rolling(d.today, 8, "week", "week")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	return main(series(rows, pd, "week", [count], group=by("territory"), lo=lo, hi=hi))
+
+
+@oracle("UR03")
+def _(d, user):
+	lo, hi = fixed("2026-01-01", "2026-12-31")
+	metrics = [total("base_grand_total"), total("outstanding_amount")]
+	return main(series(in_2026(d, user), pd, "month", metrics, lo=lo, hi=min(hi, d.today)))
+
+
+@oracle("UR04")
+def _(d, user):
+	lo, hi = rolling(d.today, 1, "year", "month")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	return main(series(rows, pd, "month", [count], group=by("status"), lo=lo, hi=hi))
+
+
+@oracle("UR05")
+def _(d, user):
+	rows = grouped(in_2026(d, user), by("customer"), [total("base_net_total")])
+	order = top(rows, limit=15)
+	return main({k: rows[k] for k in order}, order=order)
+
+
+@oracle("UR06")
+def _(d, user):
+	return main(grouped(in_2026(d, user), by("territory", "customer_group"), [total("base_net_total")]))
+
+
+@oracle("UR07")
+def _(d, user):
+	metrics = [count, total("base_net_total"), avg("base_net_total")]
+	return main(grouped(in_2026(d, user), by("territory"), metrics))
+
+
+@oracle("UR08")
+def _(d, user):
+	lo, hi = fixed("2026-01-01", "2026-12-31")
+	rows = [r for r in d.lines(user) if between(r["parent_posting_date"], lo, hi)]
+	rows = grouped(rows, by("item_code"), [total("base_net_amount")])
+	return main(rows, order=top(rows))
+
+
+@oracle("UR09")
+def _(d, user):
+	rows = d.mine(d.si, user)
+	return main(
+		series(rows, pd, "month", [total("base_net_total")]),
+		check=like_for_like(d, "net_sales", rows, pd, total("base_net_total")),
+	)
+
+
+@oracle("UR10")
+def _(d, user):
+	rows = this_year(d, user)
+	metrics = [count, total("base_grand_total"), avg("base_grand_total"), total("outstanding_amount")]
+	return main({(): [m(rows) for m in metrics]})
+
+
+@oracle("UR11")
+def _(d, user):
+	rows = in_2026(d, user)
+	metrics = [count, total("base_net_total"), avg("base_net_total")]
+	return {
+		"table": Expect(grouped(rows, by("territory"), metrics)),
+		"total": Expect({(): [m(rows) for m in metrics]}),
+	}
+
+
+@oracle("UR12")
+def _(d, user):
+	rows = [
+		r
+		for r in d.mine(d.si, user)
+		if "Trading" in r["customer"]
+		and r["territory"] not in ("Rest Of The World",)
+		and r["due_date"]
+		and r["base_grand_total"] >= 100000
+	]
+	return main({(): [len(rows), total("base_grand_total")(rows)]})
+
+
+@oracle("UR13")
+def _(d, user):
+	def since(start):
+		return Expect({(): [len([r for r in d.mine(d.si, user) if between(pd(r), start, d.today)])]})
+
+	# today less the span: six months back from today, not from the 1st of that month
+	return {
+		"30_days": since(d.today - relativedelta(days=30)),
+		"90_days": since(d.today - relativedelta(days=90)),
+		"6_months": since(d.today - relativedelta(months=6)),
+	}
+
+
+@oracle("UR15")
+def _(d, user):
+	def size(r):
+		v = r["base_grand_total"]
+		return ("Small",) if v <= 99999.99 else ("Medium",) if v <= 499999.99 else ("Large",)
+
+	return main(grouped(in_2026(d, user), size, [count]))
+
+
+@oracle("UR17")
+def _(d, user):
+	metrics = [
+		total("base_grand_total"),
+		total("base_net_total"),
+		lambda rs: total("base_grand_total")(rs) - total("base_net_total")(rs),
+	]
+	return main(series(d.mine(d.si, user), pd, "month", metrics))
+
+
+@oracle("UR20")
+def _(d, user):
+	rows = [r for r in d.mine(d.si, user) if r["is_return"] == 0]
+	return main(series(rows, pd, "month", [share_paid]))
+
+
+@oracle("UR21")
+def _(d, user):
+	return main(series(d.mine(d.si, user), pd, "month", [distinct("customer")]))
+
+
+@oracle("UR22")
+def _(d, user):
+	def rate(rs):
+		billed = total("base_grand_total")(rs)
+		return div((billed - total("outstanding_amount")(rs)), billed) * 100 if billed else None
+
+	return main(series(d.mine(d.si, user), pd, "month", [rate]))
+
+
+@oracle("UR23")
+def _(d, user):
+	lo, hi = fixed("2026-01-01", "2026-12-31")
+	rows = [r for r in d.lines(user) if between(r["parent_posting_date"], lo, hi)]
+
+	def stock(r):
+		return (d.items[r["item_code"]]["is_stock_item"] if r["item_code"] else None,)
+
+	return main(grouped(rows, stock, [total("base_net_amount")]))
+
+
+def parent_territory(d):
+	return lambda r: (d.territories[d.customers[r["customer"]]["territory"]],)
+
+
+@oracle("UR24")
+def _(d, user):
+	return main(grouped(in_2026(d, user), parent_territory(d), [total("base_net_total")]))
+
+
+@oracle("UR25")
+def _(d, user):
+	return main(grouped(in_2026(d, user), parent_territory(d), [count]))
+
+
+@oracle("UR26")
+def _(d, user):
+	lo, hi = fixed("2026-01-01", "2026-12-31")
+	rows = [r for r in d.lines(user) if between(r["parent_posting_date"], lo, hi)]
+	metric = where(lambda r: r["item_group"] == "Power Tools", distinct("parent"))
+	return main(
+		series(rows, lambda r: r["parent_posting_date"], "month", [metric], lo=lo, hi=min(hi, d.today))
+	)
+
+
+@oracle("UR27")
+def _(d, user):
+	orders, invoices = d.mine(d.so, user), d.mine(d.si, user)
+	return main(
+		{
+			(name,): [
+				len([r for r in orders if r["customer"] == name]),
+				total("base_net_total")([r for r in invoices if r["customer"] == name]),
+			]
+			for name in d.customers
+		}
+	)
+
+
+def invoices_per_customer(d, user):
+	n = defaultdict(int)
+	for r in d.mine(d.si, user):
+		n[r["customer"]] += 1
+	return n
+
+
+@oracle("UR28")
+def _(d, user):
+	return main({(): [sum(1 for n in invoices_per_customer(d, user).values() if n > 20)]})
+
+
+@oracle("UR29")
+def _(d, user):
+	n = list(invoices_per_customer(d, user).values())
+	ranges = defaultdict(int)
+	for v in n:
+		ranges["1-5" if v <= 5 else "6-20" if v <= 20 else "More than 20"] += 1
+	return {
+		"average": Expect({(): [sum(n) / len(n)]}),
+		"ranges": Expect(
+			{(k,): [v] for k, v in ranges.items()},
+			order=[(k,) for k in ("1-5", "6-20", "More than 20") if k in ranges],
+		),
+	}
+
+
+@oracle("UR30")
+def _(d, user):
+	months = grouped(
+		in_2026(d, user), lambda r: (r["customer"], start_of(pd(r), "month")), [total("base_net_total")]
+	)
+	out = defaultdict(int)
+	for (customer, _month), (billed,) in months.items():
+		out[(customer,)] += billed > 1000000
+	return main({k: [v] for k, v in out.items()})
+
+
+@oracle("UR31")
+def _(d, user):
+	lo, hi = fixed("2026-01-01", "2026-12-31")
+	rows = series(in_2026(d, user), pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today))
+	out, before = {}, None
+	for k in sorted(rows):
+		v = rows[k][0]
+		out[k] = [
+			v,
+			None if before is None else v - before,
+			None if before is None else div((v - before) * 100, abs(before)),
+		]
+		before = v
+	return main(out)
+
+
+@oracle("UR32")
+def _(d, user):
+	lo, hi = fixed("2026-04-01", "2027-03-31")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	rows = series(rows, pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today))
+	out, running = {}, 0
+	for k in sorted(rows):
+		running += rows[k][0]
+		out[k] = [running]
+	return main(out)
+
+
+@oracle("UR33")
+def _(d, user):
+	rows = grouped(this_year(d, user), by("territory"), [total("base_net_total")])
+	whole = sum(v[0] for v in rows.values())
+	return main({k: [v[0] * 100 / whole] for k, v in rows.items()})
+
+
+@oracle("UR37")
+def _(d, user):
+	lo, hi = rolling(d.today, 12, "week", "week")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	return main(series(rows, pd, "week", [count], group=by("customer"), lo=lo, hi=hi))
+
+
+@oracle("UR38")
+def _(d, user):
+	return {
+		"area": ORACLES["DK02"](d, user)["main"],
+		"table": ORACLES["RV02"](d, user)["main"],
+	}
+
+
+@oracle("UR39")
+def _(d, user):
+	rows = [r for r in this_year(d, user) if r["territory"] in ("North India", "South India")]
+	return main(grouped(rows, by("territory"), [total("base_net_total")]))
+
+
+@oracle("UR40")
+def _(d, user):
+	lo, hi = fixed("2026-10-01", "2026-10-31")
+	invoices = [r for r in d.mine(d.si, user) if r["customer"] == JAIPUR and between(pd(r), lo, hi)]
+	# the spec cannot say "this customer" on Payment Entry, whose field is `party`: the card skips the
+	# filter and shows every payment received in the range
+	payments = [r for r in d.mine(d.pe, user) if r["payment_type"] == "Receive" and between(pd(r), lo, hi)]
+
+	def skipped(test, result):
+		test.assertIn(
+			{"metric": "received", "filter": ["customer", "=", JAIPUR]},
+			result["skipped_filters"],
+		)
+
+	return {
+		"invoices": Expect({(): [total("base_net_total")(invoices)]}),
+		"payments": Expect({(): [total("base_received_amount")(payments)]}, check=skipped),
+	}
+
+
+# comparing
+
+
+def _norm(v):
+	if isinstance(v, datetime.datetime):
+		return v.isoformat()
+	if isinstance(v, datetime.date):
+		return v.isoformat()
+	if isinstance(v, Decimal):
+		return float(v)
+	return v
+
+
+def _same(a, b) -> bool:
+	if a is None or b is None:
+		return a is None and b is None
+	if isinstance(a, str) or isinstance(b, str):
+		return a == b
+	return abs(float(a) - float(b)) <= max(0.005, abs(float(b)) * 1e-9)
+
+
+def _future(entry, today) -> datetime.date | None:
+	"""The end of a fixed range that runs on past today's period, on a time series the engine fills."""
+	spec = entry["spec"]
+	interval = (spec.get("time") or {}).get("interval")
+	r = (entry.get("options") or {}).get("time_range") or (spec.get("time") or {}).get("range") or {}
+	if not interval or not r.get("to"):
+		return None
+	end = getdate(r["to"])
+	return end if start_of(today, interval) + STEP[interval] <= end else None
+
+
+class TestCases(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
+		cls.cases = {c["id"]: c for c in load_cases()}
+		cls.data = Data(getdate())
+		cls.drop()
+		if not frappe.db.exists("Role", ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": ROLE}).insert()
+		for name, fields, kw in doctypes():
+			make_doctype(name, fields, **kw)
+		cls.insert(cls.data)
+		for key, email in USERS.items():
+			user = frappe.get_doc(
+				{"doctype": "User", "email": email, "first_name": f"CS {key}", "send_welcome_email": 0}
+			).insert(ignore_permissions=True)
+			user.add_roles(ROLE)
+			if COMPANY_OF[key]:
+				add_user_permission(PREFIX + "Company", COMPANY_OF[key], email, ignore_permissions=True)
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		cls.drop()
+		frappe.db.commit()
+		super().tearDownClass()
+
+	@classmethod
+	def drop(cls):
+		for email in USERS.values():
+			frappe.db.delete("User Permission", {"user": email})
+			frappe.delete_doc("User", email, force=True, ignore_missing=True)
+		for name, _fields, _kw in reversed(doctypes()):
+			drop_doctype(name)
+		frappe.delete_doc("Role", ROLE, force=True, ignore_missing=True)
+
+	@staticmethod
+	def insert(d: Data):
+		cs = PREFIX
+
+		def new(doctype, name=None, **values):
+			doc = frappe.get_doc({"doctype": cs + doctype, **({"__newname": name} if name else {}), **values})
+			return doc.insert()
+
+		for company, currency in CURRENCY_OF.items():
+			new("Company", company, default_currency=currency)
+		for name, parent in TERRITORIES:
+			new("Territory", name, parent_territory=parent)
+		for name in ("Commercial", "Retail", "Government"):
+			new("Customer Group", name)
+		for name in ("North Agents", "South Partners"):
+			new("Sales Partner", name)
+		for name in ("Power Tools", "Hand Tools", "Services"):
+			new("Item Group", name)
+		for code, group, stock in ITEMS:
+			new("Item", code, item_group=group, is_stock_item=stock)
+		for name, company in WAREHOUSES:
+			new("Warehouse", name, company=company)
+		for name, c in d.customers.items():
+			new(
+				"Customer",
+				name,
+				territory=c["territory"],
+				customer_group=c["customer_group"],
+				disabled=c["disabled"],
+			)
+			frappe.db.set_value(cs + "Customer", name, "creation", c["creation"], update_modified=False)
+		for b in d.bins:
+			new("Bin", **b)
+
+		def submitted(doctype, row, skip=()):
+			values = {k: v for k, v in row.items() if k not in ("docstatus", "owner", "creation", *skip)}
+			doc = new(doctype, docstatus=min(row["docstatus"], 1), **values)
+			if row["docstatus"] == 2:
+				doc.cancel()
+			row["name"] = doc.name
+			return doc
+
+		for row in d.si:
+			doc = submitted("Sales Invoice", row)
+			frappe.db.set_value(doc.doctype, doc.name, "owner", row["owner"], update_modified=False)
+		for row in d.so:
+			doc = submitted("Sales Order", row)
+			if row["creation"]:
+				frappe.db.set_value(doc.doctype, doc.name, "creation", row["creation"], update_modified=False)
+			row["created"] = row["creation"] or frappe.db.get_value(doc.doctype, doc.name, "creation")
+		for doctype, rows in (("Quotation", d.qtn), ("Purchase Order", d.po), ("Payment Entry", d.pe)):
+			for row in rows:
+				submitted(doctype, row)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
+	def query(self, entry, user):
+		frappe.set_user(USERS[user])
+		options = entry.get("options") or {}
+		try:
+			return api.query(
+				fixture_spec(entry["spec"]),
+				filters=options.get("filters"),
+				time_range=options.get("time_range"),
+				compare_to_date=options.get("compare_to_date", False),
+			)
+		finally:
+			frappe.set_user("Administrator")
+
+	def entry(self, case_id, name):
+		return next(e for e in self.cases[case_id]["specs"] if e["name"] == name)
+
+	def expected(self, case_id, name, user) -> Expect:
+		expect = ORACLES[case_id](self.data, user)[name]
+		# a fixture that answers nothing but zeros would not tell a right engine from a wrong one
+		values = [v for vs in expect.rows.values() for v in (vs if isinstance(vs, list) else [vs])]
+		self.assertTrue(
+			any(v not in (0, None) for v in values), f"{case_id} {name}: the fixtures give no answer to check"
+		)
+		return expect
+
+	def check_spec(self, case_id, name, user):
+		entry = self.entry(case_id, name)
+		expect = self.expected(case_id, name, user)
+		result = self.query(entry, user)
+		label = f"{case_id} {name} as {user}"
+		dims = sum(1 for c in result["columns"] if c["kind"] != "metric")
+		rows = result["rows"]
+		if _future(entry, self.data.today):
+			# the periods after today are the expected failure `..._no_period_after_today`
+			rows = [r for r in rows if not r[0] or getdate(r[0]) <= self.data.today]
+		got = {}
+		for row in rows:
+			key = tuple(_norm(v) for v in row[:dims])
+			self.assertNotIn(key, got, f"{label}: the group {key} comes twice")
+			got[key] = [_norm(v) for v in row[dims:]]
+		want = {tuple(_norm(v) for v in k): [_norm(v) for v in vs] for k, vs in expect.rows.items()}
+		missing = sorted(set(want) - set(got), key=repr)
+		extra = sorted(set(got) - set(want), key=repr)
+		self.assertFalse(missing or extra, f"{label}: groups missing {missing}, groups not expected {extra}")
+		wrong = {
+			k: (got[k], want[k])
+			for k in want
+			if len(got[k]) != len(want[k]) or not all(map(_same, got[k], want[k]))
+		}
+		self.assertFalse(wrong, f"{label}: (engine, expected) {wrong}")
+		if expect.order is not None:
+			order = [tuple(_norm(v) for v in row[:dims]) for row in rows]
+			self.assertEqual(order, [tuple(_norm(v) for v in k) for k in expect.order], f"{label}: order")
+		if expect.check:
+			expect.check(self, result)
+
+	def check_no_period_after_today(self, case_id, name, user):
+		entry = self.entry(case_id, name)
+		if not _future(entry, self.data.today):
+			self.skipTest("the range ends in today's period or before: no period after today to leave out")
+		result = self.query(entry, user)
+		after = [r[0] for r in result["rows"] if r[0] and getdate(r[0]) > self.data.today]
+		self.assertEqual(after, [], f"{case_id} {name}: periods after today")
+
+	def check_rows(self, case_id, user):
+		expect = self.expected(case_id, "rows", user)
+		frappe.set_user(USERS[user])
+		try:
+			result = api.get_rows(fixture_spec(self.cases[case_id]["rows"]), 0, 500)
+		finally:
+			frappe.set_user("Administrator")
+		columns = [c["name"] for c in result["columns"]]
+		self.assertEqual(columns, self.cases[case_id]["rows"]["columns"])
+		self.assertEqual(result["total"], len(expect.rows))
+		got = {r["name"]: r for r in result["rows"]}
+		self.assertEqual(set(got), set(expect.rows), f"{case_id}: rows")
+		for name, row in got.items():
+			want = {c: _norm(expect.rows[name][c]) for c in columns}
+			have = {c: _norm(row[c]) for c in columns}
+			self.assertTrue(
+				all(_same(have[c], want[c]) for c in columns), f"{case_id} {name}: {have} != {want}"
+			)
+		if expect.order is not None:
+			self.assertEqual([r["name"] for r in result["rows"]], expect.order, f"{case_id}: order")
+
+	def test_every_case_is_here(self):
+		cases = list(self.cases.values())
+		self.assertEqual(len(cases), 101)
+		self.assertEqual(sum(len(c["specs"]) for c in cases), 99)
+		self.assertEqual(sum(1 for c in cases if c.get("rows")), 2)
+		# every spec and rows query has an oracle, and so a test
+		for c in cases:
+			if c["specs"] or c.get("rows"):
+				self.assertIn(c["id"], ORACLES)
+				self.assertEqual(
+					set(ORACLES[c["id"]](self.data, (c.get("users") or [c["user"]])[0])),
+					{e["name"] for e in c["specs"]} | ({"rows"} if c.get("rows") else set()),
+					c["id"],
+				)
+
+
+def make_doctype(name, fields, **kw):
+	drop_doctype(name)
+	permissions = (
+		[]
+		if kw.get("istable")
+		else [
+			{"role": "System Manager", "read": 1, "write": 1, "create": 1, "submit": 1, "cancel": 1}
+			if kw.get("is_submittable")
+			else {"role": "System Manager", "read": 1, "write": 1, "create": 1},
+			{"role": ROLE, "read": 1},
+		]
+	)
+	frappe.get_doc(
+		{
+			"doctype": "DocType",
+			"name": name,
+			"module": "Core",
+			"custom": 1,
+			"autoname": "hash",
+			"fields": fields,
+			"permissions": permissions,
+			**kw,
+		}
+	).insert()
+
+
+def drop_doctype(name):
+	frappe.delete_doc("DocType", name, force=True, ignore_missing=True)
+	# deleting a DocType keeps its table and rows
+	frappe.db.sql_ddl(f"drop table if exists `tab{name}`")
+
+
+def _test_name(*parts):
+	return "test_" + "_".join(frappe.scrub(str(p).replace("-", "_")) for p in parts)
+
+
+def _add_tests():
+	machine_today = datetime.date.today()
+	for case in load_cases():
+		users = case.get("users") or [case["user"]]
+		for user in users:
+			suffix = (f"as_{user}",) if len(users) > 1 else ()
+			for entry in case["specs"]:
+
+				def test(self, case_id=case["id"], name=entry["name"], user=user):
+					self.check_spec(case_id, name, user)
+
+				test.__doc__ = f"{case['id']} {entry['name']}: {case['title']}"
+				if fault := EXPECTED_FAILURES.get(case["id"]):
+					test.__doc__ += f"\n\n{fault}"
+					test = unittest.expectedFailure(test)
+				setattr(TestCases, _test_name(case["id"], entry["name"], *suffix), test)
+				# a day early: the site's today can be ahead of the machine's; the test skips when not
+				if _future(entry, machine_today - datetime.timedelta(days=1)):
+
+					def future(self, case_id=case["id"], name=entry["name"], user=user):
+						self.check_no_period_after_today(case_id, name, user)
+
+					future.__doc__ = (
+						f"{case['id']} {entry['name']}: no period after today.\n\n{FUTURE_PERIODS}"
+					)
+					setattr(
+						TestCases,
+						_test_name(case["id"], entry["name"], *suffix, "no_period_after_today"),
+						unittest.expectedFailure(future),
+					)
+			if case.get("rows"):
+
+				def rows(self, case_id=case["id"], user=user):
+					self.check_rows(case_id, user)
+
+				rows.__doc__ = f"{case['id']} rows: {case['title']}"
+				setattr(TestCases, _test_name(case["id"], "rows", *suffix), rows)
+
+
+_add_tests()
