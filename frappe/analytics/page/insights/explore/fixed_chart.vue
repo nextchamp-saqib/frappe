@@ -196,6 +196,7 @@ defineExpose({ refresh, result, made_from });
 				:total_capped="Boolean(result?.total_capped)"
 				:doctype="is_list ? result?.doctype || null : null"
 				:more_loading="more_loading"
+				:pages="is_list"
 				@more="more"
 				@action="refresh()"
 			/>

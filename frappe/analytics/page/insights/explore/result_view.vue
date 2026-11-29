@@ -28,6 +28,8 @@ const props = defineProps({
 	// the rows are records of this DocType: a row opens its form, and the list pages
 	doctype: { type: String, default: null },
 	more_loading: { type: Boolean, default: false },
+	// the list pages though its rows open no form (a list on a step's rows, a card in Edit)
+	pages: { type: Boolean, default: false },
 });
 const emit = defineEmits(["sort", "more", "action"]);
 const host = useHost();
@@ -61,7 +63,7 @@ const count = computed(() => {
 const number = (n) => Number(n).toLocaleString(host.locale || undefined);
 const has_more = computed(
 	() =>
-		Boolean(props.doctype) &&
+		(props.pages || Boolean(props.doctype)) &&
 		props.total !== null &&
 		(props.total_capped || props.rows.length < props.total)
 );

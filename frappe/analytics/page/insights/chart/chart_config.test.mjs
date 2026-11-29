@@ -7,6 +7,7 @@ import {
   chart_config,
   format_period,
   number_cards,
+  one_scale_currencies,
   point_for_event,
   sort_rows,
   time_grain,
@@ -442,6 +443,48 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     const props = config.component_props;
     assert.deepEqual(props.y, ["North · INR", "South · INR"]);
     assert.deepEqual(props.y2, ["West · USD"]);
+  });
+
+  test("currencies along the x axis keep one scale, and the screen is told", () => {
+    const columns = [CURRENCY, GROUP, PER];
+    const rows = [
+      ["INR", "Retail", 5000],
+      ["USD", "Retail", 120],
+    ];
+    // the person grouped by currency first: it is the x axis, and no series has one currency
+    const PICKED = { ...CURRENCY, currency_group: undefined };
+    const config = chart_config(
+      "Bar",
+      [PICKED, GROUP, PER],
+      [
+        ["INR", "Retail", 5000],
+        ["USD", "Retail", 120],
+        ["USD", "Trade", 90],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.x, "company.default_currency");
+    assert.equal(config.component_props.y2, undefined);
+    assert.equal(config.component_props.splitBy, "__series");
+    assert.deepEqual(
+      one_scale_currencies(
+        "Bar",
+        [CURRENCY, PER],
+        [
+          ["INR", 5000],
+          ["USD", 120],
+        ]
+      ),
+      ["INR", "USD"]
+    );
+    // split by currency: an axis each, nothing to say
+    assert.deepEqual(one_scale_currencies("Bar", columns, rows), []);
+    assert.deepEqual(one_scale_currencies("Row", columns, rows), [
+      "INR",
+      "USD",
+    ]);
+    assert.deepEqual(one_scale_currencies("Table", columns, rows), []);
   });
 
   test("three currencies share one axis of plain numbers, a series each", () => {

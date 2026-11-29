@@ -518,6 +518,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 						:total_capped="Boolean(result.total_capped)"
 						:doctype="editing ? null : result.doctype"
 						:more_loading="more_loading"
+						:pages="true"
 						@more="more_rows"
 					/>
 				</ChartContainer>

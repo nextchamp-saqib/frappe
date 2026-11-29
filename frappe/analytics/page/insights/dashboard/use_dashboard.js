@@ -143,6 +143,7 @@ export function use_dashboard(name) {
 			items: dash.value.items.map((i) => ({ ...i })),
 			filters: dash.value.filters.map((f) => ({ ...f })),
 		};
+		period_at_edit.value = timespan.value;
 		editing.value = true;
 		note.value = null;
 	}
@@ -151,12 +152,14 @@ export function use_dashboard(name) {
 		editing.value = false;
 		draft.value = null;
 		note.value = null;
-		timespan.value = opening_period(null, dash.value.timespan);
+		timespan.value = period_at_edit.value;
 	}
 
-	/** Whether the period on the bar is not the one saved with the dashboard: Save keeps it. */
+	/** Whether the period on the bar changed in this Edit: Save keeps it as the dashboard's. One
+	 * a link brought in is the reader's for that visit, not a change. */
+	const period_at_edit = ref(null);
 	const period_changed = computed(
-		() => editing.value && address_period(timespan.value, dash.value?.timespan) !== null
+		() => editing.value && address_period(timespan.value, period_at_edit.value) !== null
 	);
 
 	function add_item(item, at = null) {
@@ -231,7 +234,7 @@ export function use_dashboard(name) {
 			}
 			const doc = await call("frappe.client.get", { doctype: "Dashboard", name: name() });
 			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
-			doc.timespan = timespan.value || "";
+			if (period_changed.value) doc.timespan = timespan.value || "";
 			const kept = new Set(doc.items.map((i) => i.name));
 			doc.items = items.map((i, idx) => ({
 				// a row that was there keeps its name

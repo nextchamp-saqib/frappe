@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { number_cards as cards_of } from "../chart/chart_config.js";
+import { number_cards as cards_of, one_scale_currencies } from "../chart/chart_config.js";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import { source_level } from "../builder_shell/levels.js";
 import NumberCard from "../builder_shell/number_card.vue";
@@ -174,12 +174,11 @@ const currencies = computed(() => {
 	if (k < 0) return [];
 	return [...new Set(r.rows.map((row) => row[k]).filter(Boolean))];
 });
-const one_scale = computed(
-	() =>
-		["Bar", "Line", "Row"].includes(ex.chart_type.value) &&
-		(currencies.value.length > 2 ||
-			(currencies.value.length === 2 && ex.chart_type.value === "Row"))
-);
+const one_scale = computed(() => {
+	const r = result.value;
+	if (!r || !show_chart.value || current_mode.value === "number") return [];
+	return one_scale_currencies(ex.chart_type.value, r.columns, r.rows);
+});
 
 // -- the table
 
@@ -616,20 +615,20 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					/>
 				</div>
 				<p
-					v-else-if="one_scale"
+					v-else-if="one_scale.length"
 					class="flex items-center gap-1.5 text-sm text-ink-gray-6"
 					data-explore="currencies"
 				>
 					<span class="lucide-info size-4 shrink-0" aria-hidden="true" />
 					{{
-						currencies.length > 2
+						ex.chart_type.value !== "Row" || one_scale.length > 2
 							? __(
 									"These amounts are in {0}. The chart draws them on one scale of plain numbers; the table gives each in its own currency.",
-									[currencies.join(", ")]
+									[one_scale.join(", ")]
 							  )
 							: __(
 									"These amounts are in {0}. A row chart has one scale of plain numbers; a bar or line chart gives each currency its own.",
-									[currencies.join(", ")]
+									[one_scale.join(", ")]
 							  )
 					}}
 				</p>

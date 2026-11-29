@@ -300,13 +300,8 @@ function axis_config(type, shape, options, fmt, env) {
 
 	// two currencies take an axis each, in its own currency (grammar U1); one axis under more reads
 	// plain numbers, and each mark says its own
-	const currencies = currencies_in(metric, records);
+	const { currencies, two: two_axes } = currency_axes(type, shape);
 	const several = currencies.length > 1;
-	const two_axes =
-		currencies.length === 2 &&
-		split_columns.length > 0 &&
-		type !== "row" &&
-		metrics.length === 1;
 	const axis_metric = several && !two_axes ? in_currency(metric) : metric;
 	// stacked bars and an "Others" series would add one currency to another
 	const props = {
@@ -367,6 +362,32 @@ function axis_config(type, shape, options, fmt, env) {
 		);
 	}
 	return { component_props: props, meta };
+}
+
+// two currencies of one amount take an axis each when they split its series; the x axis by
+// currency, a row chart's one value axis, or two amounts keep one scale
+function currency_axes(type, shape) {
+	const { time, groups, metrics, records } = shape;
+	const metric = metrics[0];
+	const currencies = currencies_in(metric, records);
+	const split = time ? groups : groups.slice(1);
+	const two =
+		currencies.length === 2 &&
+		type !== "row" &&
+		metrics.length === 1 &&
+		split.some((c) => c.name === metric.currency_field);
+	return { currencies, two };
+}
+
+/** The currencies a Line, Bar or Row chart of this result draws on one scale of plain numbers,
+ * for the screen to say so; none when each currency has its own axis or there is one. */
+export function one_scale_currencies(chart_type, columns = [], rows = []) {
+	const type = String(chart_type || "").toLowerCase();
+	if (!["line", "bar", "row"].includes(type)) return [];
+	const shape = read_shape(columns, rows, {});
+	if (currency_axes(type, shape).two) return [];
+	const all = new Set(shape.metrics.flatMap((m) => currencies_in(m, shape.records)));
+	return all.size > 1 ? [...all].sort() : [];
 }
 
 // frappe-ui splits only `y`, and only a column of its own is on `y2`: the series are made wide here,
