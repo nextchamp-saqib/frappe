@@ -376,13 +376,16 @@ class TestDashboard(IntegrationTestCase):
 		frappe.clear_last_message()
 
 	def test_keep_counts_every_dashboard_the_chart_is_on_and_names_none(self):
-		self.make_dashboard()
+		frappe.set_user(READER)
+		mine = self.readers_chart().name
+		frappe.set_user("Administrator")
+		self.make_dashboard(charts=(mine,))
 		hidden = frappe.get_doc(
 			{
 				"doctype": "Dashboard",
 				"dashboard_name": OTHER_DASHBOARD,
 				"module": HIDDEN_MODULE,
-				"items": [{"item_type": "Chart", "chart": self.charts["ADB Count"], "width": "Half"}],
+				"items": [{"item_type": "Chart", "chart": mine, "width": "Half"}],
 			}
 		).insert()
 		user = frappe.get_doc("User", READER)
@@ -393,8 +396,9 @@ class TestDashboard(IntegrationTestCase):
 			readable = frappe.get_list("Dashboard", pluck="name")
 			self.assertIn(DASHBOARD, readable)
 			self.assertNotIn(hidden.name, readable)
-			keep = api.get_keep(self.charts["ADB Count"])
-			self.assertEqual(keep, {"can_write": False, "dashboards": 2})
+			self.assertEqual(api.get_keep(mine), {"can_write": True, "dashboards": 2})
+			# one who may not Keep is told nothing of where the chart is
+			self.assertEqual(api.get_keep(self.charts["ADB Count"]), {"can_write": False})
 		finally:
 			frappe.set_user("Administrator")
 			user.reload()

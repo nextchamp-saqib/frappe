@@ -427,7 +427,7 @@ const subtitle = computed(() =>
 			figure: figure_period.value,
 			range: period_text.value,
 			of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
-			read: !["loading", "currencies"].includes(state.value),
+			read: state.value === "number",
 		}),
 		reached: reached_text.value,
 		own: own_filters_text.value,

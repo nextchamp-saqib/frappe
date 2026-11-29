@@ -6,7 +6,7 @@
 // chart is its rows, a page at a time, as its dashboard card reads them; its editor waits on
 // choice 12, so the panel says where it can be changed meanwhile. Amounts of several currencies
 // are refused with the engine's ways: one is shown for the visit, and kept by one who may write.
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -46,6 +46,10 @@ const taking = ref("");
 const keeping = ref(false);
 // Keep refused: the chart changed since this page read it
 const keep_stale = ref(false);
+watch(
+	() => props.chart,
+	() => (keep_stale.value = false)
+);
 const asks_a_way = computed(() => Boolean(refusal.value) && !way.value);
 
 async function read(start = 0, spec = props.chart.spec) {
@@ -73,7 +77,6 @@ async function refresh() {
 	retry.value = false;
 	refusal.value = null;
 	way.value = "";
-	keep_stale.value = false;
 	try {
 		const answer = await read();
 		if (mine !== request) return;

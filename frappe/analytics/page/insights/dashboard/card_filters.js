@@ -189,8 +189,8 @@ export function skip_notes(
 }
 
 /** The period a card's subtitle names. A number over time is the figure of its last period, which
- * its figures name (`figure`); until they are read, as while it loads or is refused for adding
- * several currencies, it names none: its range is not its figure's period. Any other card names its
+ * its figures name (`figure`); until they are read, as while it loads, fails or is refused for
+ * adding several currencies, it names none: its range is not its figure's period. Any other card names its
  * range. */
 export function card_period({ figure = "", range = "", of_last = false, read = true }) {
 	if (figure) return figure;

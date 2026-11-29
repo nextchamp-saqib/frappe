@@ -301,6 +301,7 @@ def keep_way(chart: str, spec: str | dict, modified: str) -> dict:
 	chart's as the screen read it: a chart changed since is not overwritten, and the save raises
 	`frappe.TimestampMismatchError`, as a form's does."""
 	check_enabled()
+	# saved, not read: `save` checks write, and a doc read for reading cannot be saved
 	doc = frappe.get_doc("Chart", chart)
 	doc.modified = modified
 	doc.spec = frappe.as_json(loads(spec))
@@ -311,11 +312,13 @@ def keep_way(chart: str, spec: str | dict, modified: str) -> dict:
 @frappe.whitelist()
 @frappe.read_only()
 def get_keep(chart: str) -> dict:
-	"""What Keep on a chart's way changes: whether the user may write the chart, and the number of
-	dashboards it is on. Every dashboard counts, also one the user may not read, since the chart
-	changes on each; no dashboard's name is sent."""
+	"""What Keep on a chart's way changes, for one who may write the chart: the number of dashboards
+	it is on. Every dashboard counts, also one the user may not read, since the chart changes on
+	each; no dashboard's name is sent."""
 	check_enabled()
 	doc = frappe.read_doc("Chart", chart)
+	if not frappe.has_permission("Chart", "write", doc):
+		return {"can_write": False}
 	dashboards = frappe.get_all(
 		"Dashboard Item",
 		filters={"parenttype": "Dashboard", "chart": chart},
@@ -323,7 +326,7 @@ def get_keep(chart: str) -> dict:
 		distinct=True,
 		pluck="parent",
 	)
-	return {"can_write": frappe.has_permission("Chart", "write", doc), "dashboards": len(dashboards)}
+	return {"can_write": True, "dashboards": len(dashboards)}
 
 
 def _shows_totals(doc) -> bool:
