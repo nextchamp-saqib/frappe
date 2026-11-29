@@ -22,7 +22,8 @@ def who_can_change(doctype: str, name: str) -> dict:
 		if not p.write or p.permlevel:
 			continue
 		if p.if_owner:
-			owner = get_fullname(doc.owner)
+			if p.role in frappe.get_roles(doc.owner):
+				owner = get_fullname(doc.owner)
 		elif p.role not in roles:
 			roles.append(p.role)
 	return {"roles": [_(r) for r in roles], "owner": owner}

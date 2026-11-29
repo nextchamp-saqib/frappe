@@ -193,7 +193,10 @@ function filter_root() {
 				hint: f.charts === total ? "" : __("{0} of {1} cards", [f.charts, total]),
 				field: f,
 			});
-			const free = (fields || []).filter((f) => !taken.has(f.fieldname));
+			// a date is the period's (S6): a dashboard filter holds one value, so it could pick one day
+			const free = (fields || []).filter(
+				(f) => !taken.has(f.fieldname) && !["Date", "Datetime"].includes(f.fieldtype)
+			);
 			const first = free.filter((f) => often.has(f.fieldname));
 			const rest = free.filter((f) => !often.has(f.fieldname));
 			level.groups = [

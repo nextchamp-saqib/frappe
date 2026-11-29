@@ -44,6 +44,12 @@ export function describe_filters(
 ) {
 	const out = [];
 	for (const f of filters || []) {
+		// any of several conditions: each said, joined by "or"
+		if (f && !Array.isArray(f) && Array.isArray(f.any)) {
+			const parts = describe_filters(f.any, { __, label_of });
+			if (parts.length) out.push(parts.join(` ${__("or")} `));
+			continue;
+		}
 		if (!Array.isArray(f) || f.length < 3) continue;
 		const [field, op, value] = f;
 		const label = label_of(field);

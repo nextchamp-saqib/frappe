@@ -75,3 +75,17 @@ test("a card says its own filters in words", () => {
     ]
   );
 });
+
+test("any of several conditions is said, each joined by or", () => {
+  assert.deepEqual(
+    describe_filters([
+      {
+        any: [
+          ["territory", "=", "North"],
+          ["customer_group", "=", "Retail"],
+        ],
+      },
+    ]),
+    ["territory is North or customer_group is Retail"]
+  );
+});

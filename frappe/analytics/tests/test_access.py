@@ -40,6 +40,23 @@ class TestWhoCanChange(IntegrationTestCase):
 		).insert()
 		self.assertEqual(who_can_change("Chart", chart.name)["owner"], "Administrator")
 
+	def test_an_owner_without_the_role_that_writes_their_own_is_not_named(self):
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "ACC Chart of a website user",
+				"chart_type": "Number",
+				"spec": '{"version": 1, "metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}]}',
+			}
+		).insert()
+		website = "acc-website@example.com"
+		if not frappe.db.exists("User", website):
+			frappe.get_doc(
+				{"doctype": "User", "email": website, "first_name": "Web", "user_type": "Website User"}
+			).insert()
+		chart.db_set("owner", website)
+		self.assertIsNone(who_can_change("Chart", chart.name)["owner"])
+
 	def test_only_insights_doctypes(self):
 		with self.assertRaises(frappe.PermissionError):
 			who_can_change("User", "Administrator")

@@ -33,25 +33,34 @@ function values_level() {
 	});
 	const rows = (list) => [{ label: "", items: [{ key: ANY, label: any_label.value }, ...list] }];
 	if (props.filter.fieldtype === "Link") {
-		call("frappe.desk.search.search_link", {
-			doctype: props.filter.options,
-			txt: "",
-			page_length: 500,
-		})
-			.then((out) => {
-				level.groups = rows(
-					(out || []).map((r) => ({
-						key: r.value,
-						label: r.label || r.value,
-						hint: r.description && r.description !== r.value ? r.description : "",
-					}))
-				);
-				level.loading = false;
+		// the records a search names, asked of the server as it is typed: a DocType can hold more
+		// than any one list (step_picker calls a level's `search`, as condition_step does)
+		let asked = 0;
+		level.search = (txt = "") => {
+			const mine = ++asked;
+			return call("frappe.desk.search.search_link", {
+				doctype: props.filter.options,
+				txt,
+				page_length: 50,
 			})
-			.catch(() => {
-				level.loading = false;
-				level.error = __("The values of {0} could not load.", [name.value]);
-			});
+				.then((out) => {
+					if (mine !== asked) return;
+					level.groups = rows(
+						(out || []).map((r) => ({
+							key: r.value,
+							label: r.label || r.value,
+							hint: r.description && r.description !== r.value ? r.description : "",
+						}))
+					);
+					level.loading = false;
+				})
+				.catch(() => {
+					if (mine !== asked) return;
+					level.loading = false;
+					level.error = __("The values of {0} could not load.", [name.value]);
+				});
+		};
+		level.search("");
 	} else {
 		level.groups = rows(
 			String(props.filter.options || "")
