@@ -9,6 +9,7 @@ import {
   number_cards,
   one_scale_currencies,
   point_for_event,
+  shade_of,
   sort_rows,
   time_grain,
 } from "./chart_config.js";
@@ -895,5 +896,255 @@ describe("a weekly axis (ticket 90)", () => {
     const x = config.component_props.xAxis;
     assert.equal(x.type, "category");
     assert.equal(x.format("2026-09-06"), "Sep 6");
+  });
+});
+
+describe("the Chart tab's options (spec part 11)", () => {
+  const STATUS = {
+    name: "status",
+    label: "Status",
+    kind: "group",
+    fieldtype: "Select",
+  };
+  const by_status = [
+    ["Paid", 6],
+    ["Unpaid", 3],
+    ["Overdue", 1],
+  ];
+
+  test("a series is drawn as the person picked, on the axis they picked (RP-C4)", () => {
+    const props = chart_config(
+      "Bar",
+      [MONTH, SALES, COUNT],
+      monthly,
+      { series: { Invoices: { type: "line", axis: "y2" } } },
+      ENV
+    ).component_props;
+    assert.deepEqual(props.y, ["Net Sales"]);
+    assert.deepEqual(props.y2, ["Invoices"]);
+    assert.equal(props.seriesConfig.Invoices.type, "line");
+    assert.equal(props.seriesConfig["Net Sales"].type, undefined);
+    // a picked mark on the first axis, and a Line's areas
+    const area = chart_config(
+      "Line",
+      [MONTH, SALES, COUNT],
+      monthly,
+      { area: true },
+      ENV
+    );
+    assert.equal(area.component_props.seriesConfig["Net Sales"].type, "area");
+    assert.equal(area.component_props.y2, undefined);
+  });
+
+  test("a stack to 100% is frappe-ui's normalized stack, on a Line's areas too (RP-E3)", () => {
+    const rows = [
+      ["2026-01-01", "A", 1],
+      ["2026-01-01", "B", 3],
+      ["2026-02-01", "A", 2],
+      ["2026-02-01", "B", 2],
+    ];
+    for (const [type, options] of [
+      ["Bar", { stacked: "percent" }],
+      ["Line", { stacked: "percent", area: true }],
+    ]) {
+      const config = chart_config(
+        type,
+        [MONTH, GROUP, COUNT],
+        rows,
+        options,
+        ENV
+      );
+      assert.equal(config.component_props.stacked, "normalized", type);
+      assert.deepEqual(config.notes, []);
+    }
+    assert.equal(
+      chart_config("Bar", [MONTH, GROUP, COUNT], rows, { stacked: true }, ENV)
+        .component_props.stacked,
+      true
+    );
+  });
+
+  test("a stack with nothing to stack says so and draws unstacked", () => {
+    const one = chart_config(
+      "Bar",
+      [MONTH, SALES],
+      monthly.map((r) => r.slice(0, 2)),
+      { stacked: "percent" },
+      ENV
+    );
+    assert.equal(one.component_props.stacked, undefined);
+    assert.match(one.notes[0], /one series/);
+    const lines = chart_config(
+      "Line",
+      [MONTH, SALES, COUNT],
+      monthly,
+      { stacked: true },
+      ENV
+    );
+    assert.equal(lines.component_props.stacked, undefined);
+    assert.match(lines.notes[0], /lines do not stack/);
+  });
+
+  test("one group and no time, stacked: the groups are one bar (DK16)", () => {
+    const config = chart_config(
+      "Row",
+      [STATUS, COUNT],
+      by_status,
+      { stacked: "percent" },
+      ENV
+    );
+    const props = config.component_props;
+    assert.deepEqual(props.y, ["Paid", "Unpaid", "Overdue"]);
+    assert.equal(props.data.length, 1);
+    assert.equal(props.data[0].Paid, 6);
+    assert.equal(props.stacked, "normalized");
+    assert.equal(props.horizontal, true);
+    // a click on a part is that status
+    const point = point_for_event(config, {
+      name: "Unpaid",
+      row: props.data[0],
+      value: 3,
+    });
+    assert.deepEqual(point.group, { status: "Unpaid" });
+  });
+
+  test("a reference line sits at its value, and is not drawn on a stack to 100% (UR36)", () => {
+    const options = { reference_lines: [{ value: 250, label: "Target" }] };
+    const drawn = chart_config(
+      "Bar",
+      [MONTH, SALES],
+      monthly.map((r) => r.slice(0, 2)),
+      options,
+      ENV
+    );
+    assert.deepEqual(drawn.component_props.referenceLines, [
+      { value: 250, label: "Target $250" },
+    ]);
+    const rows = [
+      ["2026-01-01", "A", 1],
+      ["2026-01-01", "B", 3],
+    ];
+    const hidden = chart_config(
+      "Bar",
+      [MONTH, GROUP, COUNT],
+      rows,
+      { ...options, stacked: "percent" },
+      ENV
+    );
+    assert.equal(hidden.component_props.referenceLines, undefined);
+    assert.match(hidden.notes[0], /Not drawn at 100%: Target 250/);
+  });
+
+  test("the time axis runs to the range's end, its later periods empty", () => {
+    const config = chart_config(
+      "Bar",
+      [MONTH, SALES],
+      monthly.map((r) => r.slice(0, 2)),
+      { axis_to_range_end: true },
+      { ...ENV, range_end: "2026-06-30" }
+    );
+    const xs = config.component_props.data.map((r) => r.period);
+    assert.deepEqual(xs, [
+      "2026-01-01",
+      "2026-02-01",
+      "2026-03-01",
+      "2026-04-01",
+      "2026-05-01",
+      "2026-06-01",
+    ]);
+    assert.equal(config.component_props.data[5]["Net Sales"], undefined);
+    // without the range's end nothing is added
+    assert.equal(
+      chart_config(
+        "Bar",
+        [MONTH, SALES],
+        monthly.map((r) => r.slice(0, 2)),
+        { axis_to_range_end: true },
+        ENV
+      ).component_props.data.length,
+      3
+    );
+  });
+
+  test("a pie is a whole ring or a half one, and says which values it leaves out (DK16, RV06)", () => {
+    const half = chart_config(
+      "Donut",
+      [STATUS, COUNT],
+      by_status,
+      { shape: "half" },
+      ENV
+    );
+    assert.equal(half.component_props.variant, "half");
+    assert.equal(
+      chart_config("Donut", [STATUS, COUNT], by_status, {}, ENV).component_props
+        .variant,
+      undefined
+    );
+    const two = chart_config(
+      "Donut",
+      [STATUS, COUNT, SALES],
+      by_status.map((r) => [...r, 10]),
+      {},
+      ENV
+    );
+    assert.match(
+      two.notes[0],
+      /A pie shows one value, Invoices: Net Sales left out/
+    );
+  });
+
+  test("a table's total row: off when asked, and the engine's total of an average (UR11)", () => {
+    const AVG = {
+      name: "avg",
+      label: "Average",
+      kind: "metric",
+      aggregate: "avg",
+      fieldtype: "Currency",
+      format: "Currency",
+    };
+    const rows = [
+      ["A", 2, 10],
+      ["B", 2, 30],
+    ];
+    const plain = chart_config(
+      "Table",
+      [GROUP, COUNT, AVG],
+      rows,
+      {},
+      ENV
+    ).table;
+    assert.deepEqual(plain.totals, { Invoices: 4 });
+    const given = chart_config(
+      "Table",
+      [GROUP, COUNT, AVG],
+      rows,
+      { totals: true },
+      { ...ENV, totals: { avg: 17.5 } }
+    ).table;
+    assert.deepEqual(given.totals, { Invoices: 4, avg: 17.5 });
+    assert.equal(
+      chart_config("Table", [GROUP, COUNT, AVG], rows, { totals: false }, ENV)
+        .table.totals,
+      null
+    );
+  });
+
+  test("a table's colour scale tints each cell by its place in the column (UR38)", () => {
+    const config = chart_config(
+      "Table",
+      [STATUS, COUNT],
+      by_status,
+      { color_scale: { Invoices: "sequential" } },
+      ENV
+    );
+    const scale = config.table.shade.Invoices;
+    assert.deepEqual(scale, { lo: 1, hi: 6 });
+    assert.equal(shade_of(scale, 6), 1);
+    assert.equal(shade_of(scale, 1), 0);
+    assert.equal(shade_of(undefined, 3), null);
+    assert.deepEqual(
+      chart_config("Table", [STATUS, COUNT], by_status, {}, ENV).table.shade,
+      {}
+    );
   });
 });

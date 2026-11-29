@@ -13,7 +13,18 @@
  *
  * `options`, all optional, and only what a dashboard card needs:
  *
- *   stacked      Boolean. Bar, Row and Line with several series: stack them.
+ *   stacked      true, or "percent": each category's stack to 100%. Bar, Row, and the areas of a
+ *                Line. With no time and one group, the groups are one bar (Desk's Percentage).
+ *   series       {value's key: {type: "bar" | "line" | "area", axis: "y" | "y2"}}. Bar and Line:
+ *                how each value is drawn, and which value axis it reads against.
+ *   area         Boolean. Line: every series as an area.
+ *   reference_lines  [{value, label?}]. Bar, Row, Line: a rule across the plot at each value.
+ *   axis_to_range_end  Boolean. Bar, Line: the time axis runs to the range's end
+ *                (`env.range_end`), its periods past the last row drawn empty.
+ *   shape        "full" | "half". Donut: a whole ring or a half one.
+ *   totals       Boolean, default true. Table: the total row.
+ *   color_scale  {value's key: "sequential"}. Table: each cell of the value tinted by its place
+ *                between the column's least and most.
  *   show_legend  Boolean, default true. Shows the legend when there is more than one series.
  *   show_values  Boolean. Prints each value on its mark (Bar, Row, Line) or each slice's
  *                share (Donut).
@@ -42,7 +53,10 @@
  * currency is then a series, a reading or a row of its own, printed in its own currency, and
  * nothing adds them up: no total, no donut's hole.
  *
- * The returned config is `{type, component_props, table, meta}`. `type` is one of
+ * What a type cannot draw as set is said, not dropped in silence: `notes` lists it in words, for a
+ * line under the chart (grammar H1, N3).
+ *
+ * The returned config is `{type, component_props, table, meta, notes}`. `type` is one of
  * number | line | bar | row | donut | table; `component_props` are the frappe-ui chart's
  * props; `table` is set for Table; `meta` is what `point_for_event` reads to tell a click.
  */
@@ -78,7 +92,7 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 	const config = build
 		? build(shape, options, fmt, env)
 		: axis_config(type, shape, options, fmt, env);
-	return { type, ...config };
+	return { type, notes: [], ...config };
 }
 
 /**
@@ -252,6 +266,10 @@ function axis_config(type, shape, options, fmt, env) {
 		split_values: {},
 	};
 
+	// no time, one group, stacked: the groups are one bar, each a part of it (DK16)
+	if (!time && groups.length === 1 && metrics.length === 1 && options.stacked && type !== "line")
+		return one_bar(type, shape, options, fmt, env, meta);
+
 	// no time and no group: each metric is a bar of its own
 	if (!time && !groups.length) {
 		const x = "__metric";
@@ -298,6 +316,12 @@ function axis_config(type, shape, options, fmt, env) {
 		return row;
 	});
 
+	const padded = time && options.axis_to_range_end ? pad_to_range_end(data, x, shape, env) : 0;
+	if (padded && split_columns.length) {
+		const first = data.find((row) => row[SERIES_KEY] != null)?.[SERIES_KEY];
+		for (const row of data.slice(-padded)) row[SERIES_KEY] = first;
+	}
+
 	// two currencies take an axis each, in its own currency (grammar U1); one axis under more reads
 	// plain numbers, and each mark says its own
 	const { currencies, two: two_axes } = currency_axes(type, shape);
@@ -333,13 +357,18 @@ function axis_config(type, shape, options, fmt, env) {
 						options,
 						fmt
 					),
+					...mark_style(type, metric, options),
 				},
 			])
 		);
 	} else {
 		// a percent added column (% change, share of total) beside its counts reads on an axis of
 		// its own, as a line: on the counts' axis a -97.8 % bar dwarfs a count of 1
-		const on_second = (m) => m.show_as && metric_format(m) === "Percent";
+		// unless the person put each value on an axis of their own (`series`)
+		const on_second = (m) =>
+			options.series?.[m.name]?.axis
+				? options.series[m.name].axis === "y2"
+				: m.show_as && metric_format(m) === "Percent";
 		const second = type === "row" ? [] : metrics.filter(on_second);
 		const first = metrics.filter((m) => !second.includes(m));
 		if (second.length && first.length) {
@@ -356,13 +385,136 @@ function axis_config(type, shape, options, fmt, env) {
 				{
 					// unsplit, an amount per currency has its currencies along the axis
 					...series_style(in_currency(m), options, fmt, env, metrics.length === 1),
-					...(props.y2?.includes(m.name) ? { type: "line", showDataPoints: true } : {}),
+					...(props.y2?.includes(m.name) && !options.series?.[m.name]?.type
+						? { type: "line", showDataPoints: true }
+						: mark_style(type, m, options)),
 				},
 			])
 		);
 	}
-	return { component_props: props, meta };
+	const notes = [];
+	stack_notes(type, props, meta, metrics, options, notes, env);
+	reference_lines(props, options, axis_metric, fmt, notes, env);
+	return { component_props: props, meta, notes };
 }
+
+/** What a series draws as, when it is not its chart's own mark: the person's pick, or a Line's
+ * areas. A Row draws bars only. */
+function mark_style(type, metric, options) {
+	if (type === "row") return {};
+	const own = type === "line" ? (options.area ? "area" : "line") : "bar";
+	const mark = options.series?.[metric?.name]?.type || own;
+	return mark === type ? {} : { type: mark };
+}
+
+// a stack needs two series that stack (bars or areas on the first axis); with fewer it says so
+function stack_notes(type, props, meta, metrics, options, notes, env) {
+	if (!options.stacked || !props.stacked) return;
+	const marks = (name) => props.seriesConfig?.[name]?.type || (type === "line" ? "line" : "bar");
+	const stacking = meta.split
+		? Object.keys(meta.split_values).filter((k) => marks(k) !== "line")
+		: (Array.isArray(props.y) ? props.y : [props.y]).filter((k) => k && marks(k) !== "line");
+	if (stacking.length > 1) return;
+	delete props.stacked;
+	notes.push(
+		translate(
+			env,
+			type === "line" && !options.area
+				? "Not stacked: lines do not stack; draw them as areas to stack them."
+				: "Not stacked: there is one series. Group by a second field, or add a value, to stack."
+		)
+	);
+}
+
+// a rule at each value on the value axis; a stack to 100% has shares there, not amounts, so a line
+// at an amount is not drawn, and the note says which
+function reference_lines(props, options, metric, fmt, notes, env) {
+	const lines = (options.reference_lines || []).filter((l) => is_number(l?.value));
+	if (!lines.length) return;
+	const words = (l) =>
+		[l.label, metric ? fmt.compact(l.value, metric) : String(l.value)]
+			.filter(Boolean)
+			.join(" ");
+	if (props.stacked === "normalized") {
+		notes.push(
+			translate(
+				env,
+				"Not drawn at 100%: {0}. Each bar is a share of its whole, not an amount.",
+				[lines.map(words).join(", ")]
+			)
+		);
+		return;
+	}
+	props.referenceLines = lines.map((l) => ({ value: Number(l.value), label: words(l) }));
+}
+
+/** One bar of a group's parts: each group value a series of one category, stacked. */
+function one_bar(type, shape, options, fmt, env, meta) {
+	const { groups, metrics, records } = shape;
+	const [group] = groups;
+	const [metric] = metrics;
+	const x = "__all";
+	const row = { [x]: metric.label || metric.name };
+	meta.x = x;
+	meta.x_values[row[x]] = {};
+	meta.split = "__part";
+	const series = {};
+	for (const record of records) {
+		const key =
+			record[group.name] == null ? not_set(group, shape) : String(record[group.name]);
+		row[key] = (row[key] || 0) + (to_number(record[metric.name]) || 0);
+		meta.split_values[key] = { [group.name]: record[group.name] };
+		series[key] = { format: value_format(metric, options, fmt) };
+	}
+	const props = {
+		...axis_props(type, options, metric, fmt),
+		data: [row],
+		x,
+		y: Object.keys(series),
+		seriesConfig: series,
+		xAxis: { title: options.x_label || undefined },
+	};
+	if (!options.palette) props.palette = "categorical";
+	const notes = [];
+	reference_lines(props, options, metric, fmt, notes, env);
+	return { component_props: props, meta, notes };
+}
+
+// the time axis to the range's end: a row of no values for each period past the last, so a target
+// line or a plan reads against the whole range (spec part 6); the number of rows added
+function pad_to_range_end(data, x, shape, env) {
+	const end = String(env.range_end || "").slice(0, 10);
+	const last = data.length ? String(data[data.length - 1][x]).slice(0, 10) : "";
+	if (!end || !last || !STEP[shape.grain]) return 0;
+	let added = 0;
+	for (let at = STEP[shape.grain](last); at <= end && added < 400; at = STEP[shape.grain](at)) {
+		data.push({ [x]: at });
+		added++;
+	}
+	return added;
+}
+
+const ymd = (d) =>
+	`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+		d.getDate()
+	).padStart(2, "0")}`;
+const add_days = (n) => (iso) => {
+	const d = to_date(iso);
+	d.setDate(d.getDate() + n);
+	return ymd(d);
+};
+const add_months = (n) => (iso) => {
+	const d = to_date(iso);
+	return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1));
+};
+// the start of the period after one, by grain
+const STEP = {
+	day: add_days(1),
+	week: add_days(7),
+	month: add_months(1),
+	quarter: add_months(3),
+	year: add_months(12),
+};
 
 // two currencies of one amount take an axis each when they split its series; the x axis by
 // currency, a row chart's one value axis, or two amounts keep one scale
@@ -504,7 +656,7 @@ function axis_props(type, options, metric, fmt) {
 		// clips the first letter of the longest name
 		props.echartOptions = { grid: { left: 16, bottom: 4 } };
 	}
-	if (options.stacked && type !== "line") props.stacked = true;
+	if (options.stacked) props.stacked = options.stacked === "percent" ? "normalized" : true;
 	if (options.show_values) props.showDataLabels = true;
 	if (options.palette) props.palette = options.palette;
 	return props;
@@ -603,7 +755,21 @@ function donut_config(shape, options, fmt, env) {
 	if (options.max_series) props.maxSlices = Number(options.max_series) + 1;
 	if (options.show_values) props.showDataLabels = true;
 	if (options.palette) props.palette = options.palette;
-	return { component_props: props, meta };
+	if (options.shape === "half") props.variant = "half";
+	// a ring is the parts of one value: the others are left out, and said to be
+	const notes =
+		category_columns.length && metrics.length > 1
+			? [
+					translate(env, "A pie shows one value, {0}: {1} left out.", [
+						metric.label || metric.name,
+						metrics
+							.slice(1)
+							.map((m) => m.label || m.name)
+							.join(", "),
+					]),
+			  ]
+			: [];
+	return { component_props: props, meta, notes };
 }
 
 // ---------------------------------------------------------------------------
@@ -754,7 +920,12 @@ function table_config(shape, options, fmt, env) {
 	// counts and sums add up; an average, a distinct count, a formula or a percent does not
 	const adds_up = (m) =>
 		"aggregate" in m ? ["count", "sum"].includes(m.aggregate) : metric_format(m) !== "Percent";
-	const adding = records.length > 1 ? metrics.filter(adds_up) : [];
+	// the engine's totals (the spec run without its groups) are right for an average too
+	const given = env.totals || {};
+	const adding =
+		records.length > 1 && options.totals !== false
+			? metrics.filter((m) => adds_up(m) && !(m.name in given))
+			: [];
 	const sum = (m, rows) => rows.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0);
 	const totals = {};
 	// amounts of several currencies total once per currency, never into one figure (U1); a
@@ -772,8 +943,12 @@ function table_config(shape, options, fmt, env) {
 				fmt.full(sum(m, rows), in_currency(m, currencies[k]))
 			);
 	}
+	if (records.length > 1 && options.totals !== false)
+		for (const m of metrics) if (given[m.name] != null) totals[m.name] = given[m.name];
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
+	const notes = [];
+	const shade = color_scale(metrics, records, options, notes, env);
 
 	return {
 		component_props: {},
@@ -783,7 +958,9 @@ function table_config(shape, options, fmt, env) {
 			totals: has_totals ? totals : null,
 			total_texts: has_totals ? total_texts : null,
 			total_label: translate(env, "Total"),
+			shade,
 		},
+		notes,
 		meta: {
 			metric: metrics[0]?.name || null,
 			metrics: metrics.map((m) => m.name),
@@ -792,6 +969,35 @@ function table_config(shape, options, fmt, env) {
 		},
 		empty: !records.length,
 	};
+}
+
+// each scaled value's least and most, which tint its cells from none to the ramp's stop; amounts
+// of several currencies are not one scale, and say so
+function color_scale(metrics, records, options, notes, env) {
+	const shade = {};
+	for (const m of metrics) {
+		if (options.color_scale?.[m.name] !== "sequential") continue;
+		if (currencies_in(m, records).length > 1) {
+			notes.push(
+				translate(env, "No colour scale on {0}: its amounts are in {1}.", [
+					m.label || m.name,
+					currencies_in(m, records).join(", "),
+				])
+			);
+			continue;
+		}
+		const xs = records.map((r) => to_number(r[m.name])).filter((v) => v != null);
+		if (!xs.length) continue;
+		shade[m.name] = { lo: Math.min(...xs), hi: Math.max(...xs) };
+	}
+	return shade;
+}
+
+/** Where a value sits on its column's colour scale, 0 to 1; null when it has none. */
+export function shade_of(scale, value) {
+	const v = to_number(value);
+	if (!scale || v == null) return null;
+	return scale.hi === scale.lo ? 1 : (v - scale.lo) / (scale.hi - scale.lo);
 }
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,10 @@ const props = defineProps({
 	rows: { type: Array, default: () => [] },
 	// the result's partial buckets (frappe.analytics.engine), when it has them
 	partial: { type: Object, default: null },
+	// the result's totals, the spec run without its groups, for a Table's total row
+	totals: { type: Object, default: null },
+	// the last day of the result's range, for `options.axis_to_range_end`
+	range_end: { type: String, default: null },
 	options: { type: Object, default: () => ({}) },
 	title: { type: String, default: "" },
 	// small text under the title, such as the range the numbers cover
@@ -65,6 +69,8 @@ const parsed = computed(() => {
 			config: chart_config(props.chart_type, props.columns, props.rows, props.options, {
 				...env,
 				partial: props.partial,
+				totals: props.totals || undefined,
+				range_end: props.range_end || undefined,
 			}),
 		};
 	} catch (e) {
@@ -134,6 +140,10 @@ const chart_props = computed(() => {
 });
 
 const fills_height = computed(() => !["number"].includes(config.value?.type));
+// what the chart cannot draw as set, said under it (grammar H1, N3); not over a failure
+const notes = computed(() =>
+	props.loading || error_message.value ? [] : config.value?.notes || []
+);
 const show_legend = computed(() => props.options?.show_legend !== false);
 
 function on_select(event) {
@@ -149,63 +159,79 @@ function on_number_click() {
 </script>
 
 <template>
-	<ChartCard
-		:card="card"
-		class="analytics-chart analytics-ramp h-full"
-		:class="{
-			'no-legend': !show_legend,
-			'min-h-[240px]': fills_height && config?.type !== 'table',
-			'cursor-pointer': onPointClick && config?.type === 'number',
-			'neutral-delta': config?.neutral_delta,
-		}"
-	>
-		<ResultTable
-			v-if="config?.type === 'table'"
-			:config="config"
-			:permission="is_permission || is_hint"
-			v-bind="shared"
-			@row-click="on_select"
+	<div class="flex h-full min-h-0 flex-col gap-1.5" data-chart>
+		<ChartCard
+			:card="card"
+			class="analytics-chart analytics-ramp min-h-0 flex-1"
+			:class="{
+				'no-legend': !show_legend,
+				'min-h-[240px]': fills_height && config?.type !== 'table',
+				'cursor-pointer': onPointClick && config?.type === 'number',
+				'neutral-delta': config?.neutral_delta,
+			}"
 		>
-			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
-		</ResultTable>
-		<component
-			:is="component"
-			v-else
-			v-bind="chart_props"
-			@select="on_select"
-			@click="config?.type === 'number' ? on_number_click() : null"
-		>
-			<!-- the period a Number reads (else the range it sums), beside what it is -->
-			<template
-				v-if="
-					config?.type === 'number' &&
-					(config.component_props.subtitle || subtitle || $slots.title_suffix)
-				"
-				#title-suffix
+			<ResultTable
+				v-if="config?.type === 'table'"
+				:config="config"
+				:permission="is_permission || is_hint"
+				v-bind="shared"
+				@row-click="on_select"
 			>
-				<slot name="title_suffix" />
-				<span v-if="config.component_props.subtitle || subtitle" class="text-ink-gray-4">{{
-					config.component_props.subtitle || subtitle
-				}}</span>
-			</template>
-			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
-			<template v-if="empty_text && config?.type !== 'number'" #empty>
-				<span class="max-w-sm text-p-sm text-ink-gray-5">{{ empty_text }}</span>
-			</template>
-			<template v-if="onRetry && !is_permission && !is_hint" #error="{ error }">
-				<div class="flex flex-col items-center gap-2 text-center" data-chart-failed>
-					<span class="max-w-sm text-p-sm text-ink-gray-6">{{ error }}</span>
-					<Button size="sm" :label="__('Retry')" @click.stop="onRetry()" />
-				</div>
-			</template>
-			<template v-else-if="is_permission || is_hint" #error="{ error }">
-				<div class="flex flex-col items-center gap-1 text-center">
-					<span v-if="is_permission" class="lucide-lock size-4 text-ink-gray-4" />
-					<span class="max-w-sm text-p-sm text-ink-gray-6">{{ error }}</span>
-				</div>
-			</template>
-		</component>
-	</ChartCard>
+				<template v-if="$slots.actions" #actions><slot name="actions" /></template>
+			</ResultTable>
+			<component
+				:is="component"
+				v-else
+				v-bind="chart_props"
+				@select="on_select"
+				@click="config?.type === 'number' ? on_number_click() : null"
+			>
+				<!-- the period a Number reads (else the range it sums), beside what it is -->
+				<template
+					v-if="
+						config?.type === 'number' &&
+						(config.component_props.subtitle || subtitle || $slots.title_suffix)
+					"
+					#title-suffix
+				>
+					<slot name="title_suffix" />
+					<span
+						v-if="config.component_props.subtitle || subtitle"
+						class="text-ink-gray-4"
+						>{{ config.component_props.subtitle || subtitle }}</span
+					>
+				</template>
+				<template v-if="$slots.actions" #actions><slot name="actions" /></template>
+				<template v-if="empty_text && config?.type !== 'number'" #empty>
+					<span class="max-w-sm text-p-sm text-ink-gray-5">{{ empty_text }}</span>
+				</template>
+				<template v-if="onRetry && !is_permission && !is_hint" #error="{ error }">
+					<div class="flex flex-col items-center gap-2 text-center" data-chart-failed>
+						<span class="max-w-sm text-p-sm text-ink-gray-6">{{ error }}</span>
+						<Button size="sm" :label="__('Retry')" @click.stop="onRetry()" />
+					</div>
+				</template>
+				<template v-else-if="is_permission || is_hint" #error="{ error }">
+					<div class="flex flex-col items-center gap-1 text-center">
+						<span v-if="is_permission" class="lucide-lock size-4 text-ink-gray-4" />
+						<span class="max-w-sm text-p-sm text-ink-gray-6">{{ error }}</span>
+					</div>
+				</template>
+			</component>
+		</ChartCard>
+		<p
+			v-for="note in notes"
+			:key="note"
+			class="flex shrink-0 items-start gap-1.5 text-p-sm text-ink-gray-6"
+			data-chart-note
+		>
+			<span
+				class="lucide-info mt-0.5 size-3.5 shrink-0 text-ink-gray-5"
+				aria-hidden="true"
+			/>
+			<span>{{ note }}</span>
+		</p>
+	</div>
 </template>
 
 <style>

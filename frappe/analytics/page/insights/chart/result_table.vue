@@ -9,7 +9,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ScrollShades from "../builder_shell/scroll_shades.vue";
 import { use_scroll_edges } from "../builder_shell/scroll_edges.js";
-import { sort_rows } from "./chart_config.js";
+import { shade_of, sort_rows } from "./chart_config.js";
 
 const props = defineProps({
 	config: { type: Object, required: true },
@@ -62,6 +62,17 @@ function total_lines(column) {
 	if (table.value.total_texts?.[column.name]) return table.value.total_texts[column.name];
 	const total = table.value.totals?.[column.name];
 	return total == null ? [] : [column.format(total)];
+}
+
+// a colour scale's tint: the cell's place between its column's least and most, as a share of the
+// sequential ramp's deep stop, so the text stays readable on either theme
+function tint(column, item) {
+	const share = shade_of(table.value.shade?.[column.name], item[column.name]);
+	if (share == null) return undefined;
+	const pct = Math.round(8 + share * 40);
+	return {
+		backgroundColor: `color-mix(in srgb, var(--chart-sequential-3) ${pct}%, transparent)`,
+	};
 }
 
 function toggle(column) {
@@ -117,6 +128,8 @@ function direction(column) {
 								:key="column.name"
 								@click="on_cell(column)"
 								:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
+								:style="tint(column, item)"
+								:data-shade="table.shade?.[column.name] ? '' : undefined"
 							>
 								<span
 									class="truncate"
