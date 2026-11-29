@@ -668,8 +668,12 @@ class Query:
 		"""The first and last day the time range covers (datetimes for a range of hours); an open end
 		is None. Read once, so every part of a result reads one now and one fiscal year."""
 		if self._bounds is None:
-			filters = (*self.filters, *self.extra_filters)
-			self._bounds = range_bounds(self.range, self.interval, filters)
+			# a Company filter every number holds names the fiscal year as one on the query does
+			first, *rest = [getattr(m, "filters", ()) for m in self.requested] or [()]
+			held = tuple(f for f in first if all(f in other for other in rest))
+			self._bounds = range_bounds(
+				self.range, self.interval, (*self.filters, *self.extra_filters, *held)
+			)
 		return self._bounds
 
 	def hourly(self) -> bool:
@@ -1200,7 +1204,8 @@ class Query:
 			frappe.throw(
 				_("{0} is read from a DocType's own records, not from a step's: {1}").format(
 					lists, frappe.bold(metric.label)
-				)
+				),
+				title=_("Each value"),
 			)
 		if metric.aggregate in NOT_BY_EACH:
 			frappe.throw(
@@ -1509,7 +1514,10 @@ def fiscal_year(day: datetime.date, filters=()) -> tuple[datetime.date, datetime
 		if answer:
 			start, end = (getdate(d) for d in answer)
 			if not start <= getdate(day) <= end:
-				frappe.throw(_("{0} gave a fiscal year that does not hold {1}").format(method, day))
+				frappe.throw(
+					_("{0} gave a fiscal year that does not hold {1}").format(method, day),
+					title=_("Not a fiscal year"),
+				)
 			return start, end
 	return getdate(get_year_start(day)), getdate(get_year_ending(day))
 
@@ -1612,7 +1620,9 @@ def each_column(g: EachGroup) -> dict:
 def check_list_column(doctype: str, field: str):
 	"""A child table has no list columns: its rows are neither assigned nor tagged."""
 	if frappe.get_meta(doctype).istable or not frappe.db.has_column(doctype, field):
-		frappe.throw(_("{0} has no {1}").format(_(doctype), _(str(EACH_FIELDS[field]))))
+		frappe.throw(
+			_("{0} has no {1}").format(_(doctype), _(str(EACH_FIELDS[field]))), title=_("Each value")
+		)
 
 
 def members_of(field: str, value) -> list:

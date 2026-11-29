@@ -324,6 +324,23 @@ class TestLadder(IntegrationTestCase):
 		columns = {f["fieldname"]: f for f in fields}
 		self.assertEqual((columns["company"]["fieldtype"], columns["company"]["options"]), ("Link", COMPANY))
 		self.assertEqual(columns["period"]["fieldtype"], "Date")
+		# a step by the hour keeps the hour
+		by_hour = {
+			"AL By Hour": {
+				"metrics": [
+					{
+						"key": "n",
+						"label": "N",
+						"doctype": ORDER,
+						"aggregate": "count",
+						"date_field": "creation",
+					}
+				],
+				"time": {"interval": "hour"},
+			}
+		}
+		fields = api.describe_source({"step": "AL By Hour"}, steps=by_hour)["fields"]
+		self.assertEqual({f["fieldname"]: f["fieldtype"] for f in fields}["period"], "Datetime")
 
 	def test_metric_group_in_ranges_and_chart_on_a_step(self):
 		per_customer = defaultdict(lambda: [0, 0])

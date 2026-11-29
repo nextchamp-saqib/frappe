@@ -198,9 +198,14 @@ class Behind:
 			elif g.field == "_assign":
 				out.append(column.like(f'%"{like_text(json.dumps(member)[1:-1])}"%'))
 			else:
-				# `,a,b`: a tag between two commas, or the last one
+				# Desk writes `a,b`; older records hold `,a,b`
 				tag = like_text(member)
-				out.append(column.like(f"%,{tag},%") | column.like(f"%,{tag}"))
+				out.append(
+					(column == member)
+					| column.like(f"{tag},%")
+					| column.like(f"%,{tag},%")
+					| column.like(f"%,{tag}")
+				)
 		return out
 
 	# a metric on a DocType

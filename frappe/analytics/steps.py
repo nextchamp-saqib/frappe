@@ -60,7 +60,8 @@ def step_columns(result_columns: list[dict]) -> list[dict]:
 	for name, c in zip(column_names(result_columns), result_columns, strict=True):
 		fieldtype = c.get("fieldtype") or "Data"
 		if c.get("kind") == "time":
-			fieldtype = "Date"
+			# an hour keeps its time
+			fieldtype = "Datetime" if fieldtype == "Datetime" else "Date"
 		elif fieldtype in ("Percent",):
 			fieldtype = "Float"
 		elif fieldtype == "Check":

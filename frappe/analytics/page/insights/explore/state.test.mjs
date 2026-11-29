@@ -1074,10 +1074,17 @@ test("Assigned To and Tags group by each member, by the names the spec gives the
   s.group = [{ field: "_assign" }];
   const spec = to_spec([s], 0, ctx);
   assert.deepEqual(spec.group_by, [
-    { field: "_assign", each: true, key: "assigned_to", label: "Assigned To" },
+    { field: "_assign", each: true, key: "assigned_to" },
   ]);
   const [back] = steps_from_spec(spec, {}, "Row");
   assert.deepEqual(back.group, [{ field: "_assign" }]);
+  // a label written in the spec stays, as the server shows it
+  const named = {
+    ...spec,
+    group_by: [{ ...spec.group_by[0], label: "Assigned To" }],
+  };
+  const [as_named] = steps_from_spec(named, {}, "Row");
+  assert.deepEqual(to_spec([as_named], 0, ctx).group_by, named.group_by);
   // a key and a label of the spec's own come back as they were
   const own = {
     ...spec,

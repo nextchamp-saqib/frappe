@@ -174,8 +174,10 @@ PATH = re.compile(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,6}")
 FORMULA_REF = re.compile(r"\{([^{}]+)\}")
 # the time axis's column in a result
 PERIOD = "period"
-# the framework's list columns a group reads each member of, with what a person calls them
+# the framework's list columns a group reads each member of, with what a person calls them, and the
+# key of their result column, the same in every language
 EACH_FIELDS = {"_assign": _lt("Assigned To"), "_user_tags": _lt("Tags")}
+EACH_KEYS = {"_assign": "assigned_to", "_user_tags": "tags"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 MAX_METRICS = 20
@@ -627,7 +629,7 @@ def _group(value, where: str) -> Group:
 				)
 			)
 		label = _text(r.get("label"), f"{where}.label", required=False)
-		key = _key(r["key"], f"{where}.key") if r.get("key") is not None else key_of(EACH_FIELDS[fieldname])
+		key = _key(r["key"], f"{where}.key") if r.get("key") is not None else EACH_KEYS[fieldname]
 		return EachGroup(fieldname, key, label)
 	r = _Reader(value, where).object("group", "a group in ranges", ("each",))
 	fieldname = _path(r.get("field"), f"{where}.field")

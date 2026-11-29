@@ -306,7 +306,8 @@ ASSIGNED = [
 	"",
 	json.dumps(["Administrator", USERS["kaveri"], USERS["kaveri"]]),
 ]
-TAGS = [None, ",urgent", ",urgent,export", "", ",export", ",", ",export,urgent-2"]
+# Desk writes `a,b`; records tagged before it hold `,a,b`
+TAGS = [None, "urgent", ",urgent,export", "", "export,urgent", ",", "urgent,export,urgent-2"]
 
 
 def _link(fieldname, doctype):
@@ -1993,7 +1994,7 @@ class TestCases(IntegrationTestCase):
 			point = {"metric": "n", "group": {"assigned_to": member}}
 			behind = api.get_point_rows(spec, "n", point, 0, 500)
 			self.assertEqual(behind["total"], n, member)
-		# tags: a tag between two commas, or the last one, and not a longer tag it starts
+		# tags: a tag alone, first, between two commas, or last, and not a longer tag it starts
 		tags = fixture_spec({**spec, "group_by": [{"field": "_user_tags", "each": True, "key": "tags"}]})
 		for tag, n in api.query(tags)["rows"]:
 			behind = api.get_point_rows(tags, "n", {"metric": "n", "group": {"tags": tag}}, 0, 500)
@@ -2028,6 +2029,10 @@ class TestCases(IntegrationTestCase):
 		filtered = api.query(fixture_spec(entry["spec"]), filters=[["company", "=", KAVERI]])
 		start, _end = fiscal_year_of(self.data.today, [["company", "=", KAVERI]])
 		self.assertEqual(filtered["covers"]["from"], str(start))
+		# a Company filter every number holds names the year too
+		held = fixture_spec(entry["spec"])
+		held["metrics"] = [{**m, "filters": [["company", "=", KAVERI]]} for m in held["metrics"]]
+		self.assertEqual(api.query(held)["covers"]["from"], str(start))
 
 	def check_rows(self, case_id, user):
 		expect = self.expected(case_id, "rows", user)

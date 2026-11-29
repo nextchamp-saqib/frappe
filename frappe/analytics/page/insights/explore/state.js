@@ -58,8 +58,8 @@ const SCREEN_AGGREGATES = invert(SPEC_AGGREGATES);
 const SCREEN_INTERVALS = invert(SPEC_UNITS);
 // the column of an earlier step's result that holds its period
 export const PERIOD = "period";
-// the framework's list columns a group reads each member of (`spec.EACH_FIELDS`), with the key and
-// label the spec writes for them
+// the framework's list columns a group reads each member of (`spec.EACH_FIELDS`), with the key the
+// spec writes for them and the label the builder shows
 export const EACH_FIELDS = {
 	_assign: { key: "assigned_to", label: "Assigned To" },
 	_user_tags: { key: "tags", label: "Tags" },
@@ -496,7 +496,8 @@ function group_of(step, g) {
 			field,
 			each: true,
 			key: g.key || EACH_FIELDS[field].key,
-			label: g.label || EACH_FIELDS[field].label,
+			// no label of its own: the server names it in the reader's language
+			...(g.label ? { label: g.label } : {}),
 		};
 	const c = step.calculated.find((x) => x.fieldname === field && x.ui?.ranges);
 	if (!c) return field;
@@ -916,7 +917,7 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			const group = { field: g.field };
 			// a key or label of the spec's own, kept as it was written
 			if (g.key && g.key !== own?.key) group.key = g.key;
-			if (g.label && g.label !== own?.label) group.label = g.label;
+			if (g.label) group.label = g.label;
 			step.group.push(group);
 			continue;
 		}
