@@ -1,63 +1,82 @@
 <script setup>
-// The panel's Source: the DocType the rows come from. A click opens the capped list of DocTypes,
-// most used first; a pick opens Explore on it. (The first beta ships no Datasets.)
+// The panel's Source (grammar S1, I1, P1 to P4): the DocType the rows come from, one item. A click
+// opens the step picker on the DocTypes: the rows of this one's tables first ("Items of Sales
+// Invoice"), then the often explored, then every other by its module. A pick opens Explore on it.
+// With nothing chosen the item is empty with its placeholder, and the page holds the same picker
+// (explore_screen.vue, T1).
 import { computed, inject, ref } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
-import ListMenu from "../builder_shell/list_menu.vue";
-import PanelRow from "../builder_shell/panel_row.vue";
-import PanelSection from "../builder_shell/panel_section.vue";
-import SideMenu from "../builder_shell/side_menu.vue";
+import Item from "../builder_shell/item.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
+import Section from "../builder_shell/section.vue";
+import { source_level } from "../builder_shell/levels.js";
 import { source_icon } from "../builder_shell/use_field_picker.js";
 
+const props = defineProps({
+	placement: { type: String, default: "beside" },
+});
 const ex = inject("explore");
-const menu = ref(null); // the row it opened from
+const open = ref(null);
 
 const first = computed(() => ex.steps.value[0]?.source || null);
-const groups = computed(() => {
-	const s = ex.sources.value;
-	if (!s) return [];
-	const used = [...s.doctypes].sort((a, b) => (b.visits || 0) - (a.visits || 0));
-	return [
-		{
-			label: __("DocTypes"),
-			items: used.map((d) => ({
-				key: `DocType:${d.name}`,
-				label: d.label || d.name,
-				hint: d.label && d.label !== d.name ? d.name : "",
-				search: `${d.name} ${d.module || ""}`,
-				icon: "lucide-file-text",
-			})),
-		},
-	];
+const label = computed(() => {
+	const s = first.value;
+	if (!s) return "";
+	if (s.parent_doctype) return __("{0} of {1}", [__(s.name), __(s.parent_doctype)]);
+	return __(s.label || s.name);
 });
-async function open(el) {
-	menu.value = el;
+const tables = computed(() =>
+	first.value && !first.value.parent_doctype
+		? (ex.related.value || []).filter((r) => r.kind === "child")
+		: []
+);
+const root = computed(() =>
+	open.value
+		? source_level(ex.sources.value, {
+				current: first.value?.name || null,
+				tables: tables.value,
+		  })
+		: null
+);
+const current = computed(() => {
+	const s = first.value;
+	if (!s) return [];
+	return [s.parent_doctype ? `Table:${s.name}` : `DocType:${s.name}`];
+});
+function show(el) {
+	open.value = { anchor: el, opener: el };
 	ex.load_sources().catch(() => null);
 }
-function pick(item) {
-	menu.value = null;
-	const [type, ...rest] = item.key.split(":");
-	ex.go_to_source(type, rest.join(":"));
+function picked({ item }) {
+	const s = item?.source;
+	if (s) ex.go_to_source(s.type, s.name, s.parent_doctype || null);
 }
 </script>
 
 <template>
-	<PanelSection :title="__('Source')" :foldable="false" data_section="source">
-		<PanelRow
-			:icon="source_icon(first)"
-			:name="first?.label || first?.name || ''"
-			:active="Boolean(menu)"
-			data_row="source"
-			@open="open"
+	<Section :title="__('Source')" :can_add="false" :count="1" data-section-source>
+		<Item
+			:icon="first ? source_icon(first) : 'lucide-file-text'"
+			:label="label"
+			:placeholder="__('Pick what to explore')"
+			:removable="false"
+			:active="Boolean(open)"
+			focus_key="source"
+			data-row="source"
+			@open="show"
 		/>
-	</PanelSection>
-	<SideMenu v-if="menu" :anchor="menu" @close="menu = null">
-		<ListMenu
-			:groups="groups"
-			:loading="!ex.sources.value"
-			:placeholder="__('Search')"
-			@pick="pick"
-		/>
-	</SideMenu>
+	</Section>
+	<PickerPopover
+		v-if="open && root"
+		:key="root.loading ? 'loading' : 'ready'"
+		:anchor="open.anchor"
+		:opener="open.opener"
+		:placement="placement"
+		:width="placement === 'below' ? 'anchor' : 320"
+		:root="root"
+		:current="current"
+		@pick="picked"
+		@close="open = null"
+	/>
 </template>

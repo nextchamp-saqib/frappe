@@ -1,0 +1,72 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { list_columns, list_rows } from "./result_columns.js";
+
+const COLUMNS = [
+  { name: "posting_date", label: "Month", kind: "time", interval: "month" },
+  {
+    name: "assigned_to",
+    label: "Assigned To",
+    kind: "group",
+    empty_label: "Not assigned",
+  },
+  { name: "currency", label: "Currency", kind: "group" },
+  {
+    name: "sum_total",
+    label: "Total",
+    kind: "metric",
+    fieldtype: "Currency",
+    currency_field: "currency",
+  },
+  {
+    name: "count",
+    label: "Count",
+    kind: "metric",
+    fieldtype: "Int",
+    format: "Number",
+  },
+];
+
+test("each column says how the list writes it", () => {
+  const cols = list_columns(COLUMNS);
+  assert.deepEqual(
+    cols.map((c) => c.type),
+    ["text", "text", "text", "currency", "count"]
+  );
+  assert.equal(cols[3].currency_key, "currency");
+  assert.equal(cols[1].blank, "Not assigned");
+  assert.equal(cols[2].blank, "Not Set");
+});
+
+test("a period reads as the axis reads it, an hour with its hour", () => {
+  const rows = list_rows(COLUMNS, [["2026-11-01", null, "INR", 10, 2]], {
+    locale: "en-GB",
+  });
+  assert.equal(rows[0].posting_date, "Nov 2026");
+  assert.equal(rows[0].assigned_to, null);
+  assert.equal(rows[0].sum_total, 10);
+  const hourly = [
+    { name: "creation", label: "Hour", kind: "time", interval: "hour" },
+  ];
+  assert.match(
+    list_rows(hourly, [["2026-11-29 14:00:00"]], { locale: "en-GB" })[0]
+      .creation,
+    /14:00/
+  );
+});
+
+test("a record's status and a Check read in words", () => {
+  const cols = [
+    { name: "docstatus", label: "Status", fieldtype: "Int" },
+    { name: "is_return", label: "Is Return", fieldtype: "Check" },
+  ];
+  assert.deepEqual(
+    list_rows(cols, [{ name: "X", docstatus: 1, is_return: 0 }])[0],
+    {
+      name: "X",
+      docstatus: "Submitted",
+      is_return: "No",
+    }
+  );
+});

@@ -1,22 +1,25 @@
 <script setup>
-// One step's sections in the panel. The first step: Source, Filters, Group By, Values. A later
-// step (the panel foot's +), under a line: the sections it was given, Filters
-// on the result's rows, and Group By again with its Values. Each section reads its own step: this
-// provides the explore state as that step sees it (use_explore `view`).
+// One step's sections in the panel. The first step: Source, Filters, Group By, Values, and Columns while it
+// is a list of rows. A later step (grammar S5, choice 7 pick A) is told from the
+// first by a line that names it and what it works on ("Then, of the result by Customer, Month"),
+// with a × that removes it, always shown (N1); its sections are headed as the first's. Each
+// section reads its own step: this provides the explore state as that step sees it.
 import { computed, inject, nextTick, onMounted, provide, ref, watch } from "vue";
 import { Button } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
+import ColumnsSection from "./columns_section.vue";
 import FiltersSection from "./filters_section.vue";
 import GroupBySection from "./group_by_section.vue";
 import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
-import { is_empty_step } from "./state.js";
+import { is_empty_step, mode } from "./state.js";
 
 const props = defineProps({
 	index: { type: Number, required: true },
 	// "filters" | "group": open that section's + once drawn (the step was just made for it)
 	opening: { type: String, default: null },
+	placement: { type: String, default: "beside" },
 });
 const emit = defineEmits(["opened"]);
 
@@ -35,6 +38,25 @@ const has_group = computed(
 		step.value?.group.length ||
 		step.value?.numbers.length
 );
+// a list of the first step's rows: its columns are what Values would be
+const is_rows = computed(
+	() =>
+		props.index === 0 &&
+		step.value &&
+		mode(step.value) === "rows" &&
+		step.value.source.type === "DocType"
+);
+const before = computed(() => {
+	if (props.index < 1) return "";
+	const prev = ex.steps.value[props.index - 1];
+	if (!prev?.group.length) return "";
+	return __("by {0}", [prev.group.map((g) => ex.label_of(props.index - 1, g.field)).join(", ")]);
+});
+const line = computed(() =>
+	step.value && step.value.group.length
+		? __("Then, group the result {0}", [before.value || __("before")])
+		: __("Then, of the result {0}", [before.value || __("before")])
+);
 
 // the last step, emptied of what it held, goes (a step before it is removed with its ×)
 let filled = false;
@@ -47,8 +69,7 @@ watch(
 	},
 	{ immediate: true }
 );
-
-// a step made by + and left empty when its picker closes (Escape, a click outside)
+// a step made by the foot's row and left empty when its picker closes (Escape, a click outside)
 function closed() {
 	if (props.index > 0 && props.index === ex.steps.value.length - 1 && is_empty_step(step.value))
 		ex.remove_step(props.index);
@@ -57,8 +78,8 @@ function closed() {
 const root = ref(null);
 async function open_section(kind) {
 	await nextTick();
-	const name = kind === "group" ? "group_by" : "filters";
-	root.value?.querySelector(`[data-section-add="${name}"]`)?.click();
+	const name = kind === "group" ? "[data-section-group]" : "[data-section-filters]";
+	root.value?.querySelector(`${name} [data-add]`)?.click();
 	emit("opened");
 }
 onMounted(() => props.opening && open_section(props.opening));
@@ -72,16 +93,23 @@ watch(
 	<div ref="root" :data-step="index">
 		<div
 			v-if="index > 0"
-			class="group/step -mx-1 flex h-4 items-center gap-1 pt-2"
+			class="flex min-h-7 items-center gap-1 border-t border-outline-gray-2 pt-3"
 			data-step-line
 		>
-			<div class="flex-1 border-t border-outline-gray-2" />
+			<span
+				class="lucide-corner-down-right size-4 shrink-0 text-ink-gray-5"
+				aria-hidden="true"
+			/>
+			<h3 class="min-w-0 flex-1 text-sm font-semibold text-ink-gray-8">{{ line }}</h3>
 			<Button
 				variant="ghost"
 				size="sm"
 				icon="lucide-x"
-				class="!size-5 opacity-0 focus:opacity-100 group-hover/step:opacity-100"
-				:aria-label="__('Remove this step')"
+				:aria-label="
+					index < ex.steps.value.length - 1
+						? __('Remove this step and the steps after it')
+						: __('Remove this step')
+				"
 				:tooltip="
 					index < ex.steps.value.length - 1
 						? __('Remove this step and the steps after it')
@@ -91,12 +119,13 @@ watch(
 				@click="ex.remove_step(index)"
 			/>
 		</div>
-		<SourceSection v-if="index === 0" />
+		<SourceSection v-if="index === 0" :placement="placement" />
 		<template v-if="step">
-			<FiltersSection v-if="has_filters" @closed="closed" />
+			<FiltersSection v-if="has_filters" :placement="placement" @closed="closed" />
 			<template v-if="has_group">
-				<GroupBySection @closed="closed" />
-				<ValuesSection />
+				<GroupBySection :placement="placement" @closed="closed" />
+				<ValuesSection :placement="placement" />
+				<ColumnsSection v-if="is_rows" :placement="placement" />
 			</template>
 		</template>
 	</div>

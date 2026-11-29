@@ -1,0 +1,547 @@
+// The step picker's levels for the builder's sections (grammar P1 to P6), made from a step's
+// fields as use_explore describes them. A level is what step_picker.vue draws: groups of rows,
+// rows that go on to a next step (`next`) or into a Link's own fields (`into`). A level that has to
+// be asked for (a Link's fields, a Link's values, the saved metrics) is returned at once, loading,
+// and filled when the answer comes.
+//
+// `v` is a step's view of the explore state: { step, fields, related, date_field, label_of, at }.
+import { reactive } from "vue";
+import { call } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import { AGGREGATES, INTERVALS, is_numeric, plural } from "../explore/state.js";
+import { meta_now } from "../explore/meta.js";
+import { condition_kind, DATE_FILTER_PERIODS } from "./conditions.js";
+import { currency_noun, field_groups, number_fields } from "./field_groups.js";
+import { period_groups } from "./periods.js";
+import {
+	field_icon,
+	linked_level,
+	related_field,
+	related_rows,
+	related_values,
+} from "./use_field_picker.js";
+import { followable } from "../explore/links.js";
+
+const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
+const holds_time = (f) =>
+	f &&
+	(f.fieldtype === "Datetime" ||
+		["creation", "modified"].includes(String(f.fieldname).split(".").pop()));
+export const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
+
+function self_of(v) {
+	const s = v.step.value?.source;
+	return s?.type === "DocType" ? s.name : null;
+}
+function self_label(v) {
+	const s = v.step.value?.source;
+	if (!s) return "";
+	if (s.type === "DocType") return __(s.label || s.name);
+	return __("The result before");
+}
+
+/** A level that comes later: loading now, its groups once `load` answers. */
+function later(head, load) {
+	const level = reactive({ ...head, loading: true, groups: [] });
+	const run = () => {
+		level.loading = true;
+		level.error = null;
+		load().then(
+			(out) => {
+				Object.assign(level, out, { loading: false });
+			},
+			() => {
+				level.loading = false;
+				level.error = __("Could not load this list. The site did not answer.");
+				level.retry = run;
+			}
+		);
+	};
+	run();
+	return level;
+}
+
+// -- a field's condition (P6)
+
+/** The condition step of a filter on `field`. `period`: the step's own period, which takes the
+ * whole list of periods; a date filter takes those Desk's lists read. */
+export function condition_level(field, { fiscal = false, period = false } = {}) {
+	const kind = condition_kind(field);
+	const head = { kind: "condition", title: field.label, or: false };
+	if (kind === "date") {
+		let periods = period_groups({ fiscal, hours: holds_time(field) }, __);
+		if (!period)
+			periods = periods
+				.map((g) => ({
+					...g,
+					items: g.items.filter(
+						(i) =>
+							DATE_FILTER_PERIODS.includes(i.key) ||
+							i.key === "Between…" ||
+							i.key === "Any time"
+					),
+				}))
+				.filter((g) => g.items.length);
+		return { ...head, field: { label: field.label, fieldtype: "Date", kind, periods } };
+	}
+	if (kind !== "list")
+		return { ...head, field: { label: field.label, fieldtype: field.fieldtype, kind } };
+	const f = reactive({ label: field.label, fieldtype: field.fieldtype, kind, choices: [] });
+	if (field.fieldname === "docstatus")
+		f.choices = Object.entries(DOCSTATUS).map(([key, label]) => ({ key, label: __(label) }));
+	else if (field.fieldtype === "Check")
+		f.choices = [
+			{ key: "1", label: __("Yes") },
+			{ key: "0", label: __("No") },
+		];
+	else if (field.fieldtype === "Select")
+		f.choices = String(field.options || "")
+			.split("\n")
+			.filter(Boolean)
+			.map((o) => ({ key: o, label: __(o) }));
+	else if (field.fieldtype === "Link" && field.options)
+		call("frappe.desk.search.search_link", {
+			doctype: field.options,
+			txt: "",
+			page_length: 1000,
+		})
+			.then(
+				(out) => (f.choices = (out || []).map((r) => ({ key: r.value, label: r.value })))
+			)
+			.catch(() => null);
+	return { ...head, field: f };
+}
+
+/** A list's value as the filter holds it: a Check's "1" is 1, a Document Status's "1" is 1. */
+export function raw_value(field) {
+	if (field.fieldtype === "Check" || field.fieldname === "docstatus") return (v) => Number(v);
+	return (v) => v;
+}
+
+// -- the fields of a level
+
+/**
+ * The rows of a step's fields for one job:
+ *   mode "filter": a pick goes on to its condition
+ *   mode "group":  a date goes on to its grain; a number of an earlier result, to how it groups
+ *   mode "pick":   a pick is the field (a column, a value's field)
+ * `accept` keeps the rows that can be picked; a Link that is not picked can still be followed.
+ */
+export function fields_level(
+	v,
+	{ mode = "pick", accept = () => true, title = "", placeholder, noun, fiscal = false } = {}
+) {
+	const self = self_of(v);
+	const own = v.fields.value.filter((f) => !f.via);
+	const deeper = v.fields.value.filter((f) => f.via);
+	const date_field = v.date_field?.value || null;
+	if (
+		mode === "filter" &&
+		self &&
+		!own.some((f) => f.fieldname === "docstatus") &&
+		meta_now(self)?.is_submittable
+	)
+		own.push({ fieldname: "docstatus", label: __("Document Status"), fieldtype: "Int" });
+	return {
+		title,
+		placeholder: placeholder || __("Search the fields of {0}", [self_label(v)]),
+		noun: noun || __("field"),
+		groups: grouped(own, {
+			v,
+			self,
+			mode,
+			accept,
+			lead: date_field ? [date_field] : [],
+			fiscal,
+		}),
+		search_only: deeper
+			.filter(accept)
+			.map((f) => row_of({ ...f, label: f.label }, { v, mode, fiscal })),
+		no_match: no_field_named(v),
+	};
+}
+
+// "qty" on an invoice: its item lines are a source of their own (critic 87 #15)
+function no_field_named(v) {
+	const tables = (v.related?.value || []).filter((r) => r.kind === "child");
+	return (q) =>
+		tables.length
+			? __('No field of {0} named "{1}". The fields of its rows ({2}) are in Source.', [
+					self_label(v),
+					q,
+					tables.map((t) => t.label || t.doctype).join(", "),
+			  ])
+			: __('No field named "{0}"', [q]);
+}
+
+function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null }) {
+	const meta = self ? meta_now(self) : null;
+	const keep = (f) => accept(f) || followable({ ...f, via: undefined }, self);
+	const groups = field_groups(fields.filter(keep), {
+		meta,
+		lead,
+		self_label: linked?.label || self_label(v),
+		__,
+	});
+	return groups.map((g) => ({
+		...g,
+		items: g.items.map((it) =>
+			row_of(it.field, {
+				v,
+				mode,
+				fiscal,
+				label: it.label,
+				hint: it.hint,
+				pickable: accept(it.field),
+				self,
+			})
+		),
+	}));
+}
+
+function row_of(f, { v, mode, fiscal, label = f.label, hint = "", pickable = true, self = null }) {
+	const row = {
+		key: f.fieldname,
+		label,
+		hint,
+		icon: field_icon(f),
+		field: f,
+		disabled: !pickable && !followable({ ...f, via: undefined }, self),
+	};
+	if (pickable) {
+		if (mode === "filter") row.next = () => condition_level(f, { fiscal, period: false });
+		if (mode === "group" && is_date(f)) row.next = () => grain_level(f);
+		if (
+			mode === "group" &&
+			v.step.value?.source.type === "Result" &&
+			is_numeric(f.fieldtype) &&
+			!f.calculated
+		)
+			row.next = () => grouping_level(f);
+	}
+	if (followable({ ...f, via: undefined }, self) && f.fieldtype === "Link" && f.options) {
+		row.into = () => link_level(f, { v, mode, fiscal });
+	}
+	if (!pickable && row.into) row.next = row.into;
+	return row;
+}
+
+// a Link's own fields, one step further: a pick there does what a pick at the top does
+function link_level(link, { v, mode, fiscal }) {
+	const labels = String(link.label).split(" › ");
+	return later(
+		{
+			title: __("Fields of {0}", [link.label]),
+			placeholder: __("Search the fields of {0}", [labels[labels.length - 1]]),
+			noun: __("field"),
+		},
+		async () => {
+			const out = await linked_level(link.options, link.fieldname, labels);
+			const accept =
+				mode === "group" ? (f) => f.can_group !== false || is_date(f) : (f) => !f.each;
+			const rows = grouped(out.own, {
+				v,
+				self: link.options,
+				mode,
+				accept,
+				lead: [],
+				fiscal,
+				linked: { label: __(link.options) },
+			});
+			// a linked level's own field by its own name: the step's title says whose it is
+			for (const g of rows)
+				for (const r of g.items) r.label = String(r.label).split(" › ").pop();
+			return {
+				groups: rows,
+				search_only: out.deeper.filter(accept).map((f) => row_of(f, { v, mode, fiscal })),
+			};
+		}
+	);
+}
+
+/** A date grouped by a grain (Hour only of a field that holds a time). */
+export function grain_level(field) {
+	return {
+		title: field.label,
+		placeholder: __("Group {0} by…", [field.label]),
+		noun: __("period"),
+		groups: [
+			{
+				label: "",
+				items: INTERVALS.filter((i) => !i.datetime || holds_time(field)).map((i) => ({
+					key: i.value,
+					label: __(i.label),
+					icon: "lucide-calendar",
+				})),
+			},
+		],
+	};
+}
+
+/** A number of an earlier result: each value, or in ranges (an editor). */
+function grouping_level(field) {
+	return {
+		title: field.label,
+		placeholder: __("Group {0} by…", [field.label]),
+		groups: [
+			{
+				label: "",
+				items: [
+					{ key: "each", label: __("Each value"), icon: "lucide-hash" },
+					{
+						key: "ranges",
+						label: __("In ranges…"),
+						icon: "lucide-ruler",
+						next: () => ({
+							kind: "editor",
+							editor: "ranges",
+							title: __("{0} in ranges", [field.label]),
+							field,
+						}),
+					},
+				],
+			},
+		],
+	};
+}
+
+// -- related records, in Group By: a value of each record's related list, as a new column
+
+export function related_level(v, accept) {
+	const rows = related_rows(v.related.value);
+	return {
+		title: __("Related records"),
+		placeholder: __("Search the records related to {0}", [self_label(v)]),
+		noun: __("related list"),
+		groups: [
+			{
+				label: "",
+				items: rows.map((r) => ({
+					...r,
+					next: () =>
+						later(
+							{ title: r.label, placeholder: __("What of {0}?", [r.label]) },
+							async () => {
+								const out = await related_values(r.entry);
+								const as_row = (x) => {
+									const field = related_field(x.make());
+									return {
+										key: x.key,
+										label: x.label,
+										icon: x.icon,
+										field,
+										disabled: !accept(field),
+									};
+								};
+								return {
+									groups: [
+										{
+											label: "",
+											items: [...out.rows, ...out.sums, ...out.averages].map(
+												as_row
+											),
+										},
+									],
+									search_only: out.search.map(as_row),
+								};
+							}
+						),
+					into: undefined,
+				})),
+			},
+		],
+	};
+}
+
+// -- Values
+
+const AGG_ICONS = {
+	Sum: "lucide-sigma",
+	Average: "lucide-divide",
+	Min: "lucide-arrow-down-to-line",
+	Max: "lucide-arrow-up-to-line",
+	"Count Distinct": "lucide-fingerprint",
+};
+
+/** Count, "Sum of…" and the rest, a saved metric, a custom expression. Opened on a value, the
+ * actions on it too: Save as Metric, Duplicate, and the columns that can go beside it. */
+export function values_level(v, { actions = null, expression = true } = {}) {
+	const self = self_of(v);
+	const fields = v.fields.value.filter((f) => !f.via);
+	const noun = currency_noun(self_label(v));
+	const numbers = number_fields(fields);
+	const twins_hint = (f) => {
+		const label = String(f.label);
+		if (/ \(Company Currency\)$/.test(label)) return __("company currency");
+		if (
+			f.fieldtype === "Currency" &&
+			fields.some((x) => x.label === `${label} (Company Currency)`)
+		)
+			return __("{0} currency", [noun]);
+		return "";
+	};
+	const of = (agg, list) => () => ({
+		title: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
+		placeholder: __("Search the number fields"),
+		noun: __("number field"),
+		groups: [
+			{
+				label: "",
+				items: list.map((f) => ({
+					key: `${agg}:${f.fieldname}`,
+					label: String(f.label).replace(/ \(Company Currency\)$/, ""),
+					hint: twins_hint(f),
+					icon: field_icon(f),
+					field: f,
+					number: { kind: "field", aggregate: agg, field: f.fieldname },
+				})),
+			},
+		],
+	});
+	const dates = fields.filter(is_date);
+	const distinct = fields.filter((f) => f.can_group !== false && !f.each);
+	const kinds = [
+		["Sum", numbers],
+		["Average", numbers],
+		["Min", [...numbers, ...dates]],
+		["Max", [...numbers, ...dates]],
+		["Count Distinct", distinct],
+	].filter(([, list]) => list.length);
+	const items = [
+		{
+			key: "Count",
+			label: __("Count of {0}", [plural_noun(v)]),
+			icon: "lucide-hash",
+			number: { kind: "field", aggregate: "Count" },
+		},
+		...kinds.map(([agg, list]) => ({
+			key: agg,
+			label: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
+			icon: AGG_ICONS[agg],
+			next: of(agg, list),
+		})),
+	];
+	if (self)
+		items.push({
+			key: "saved",
+			label: __("A saved metric…"),
+			icon: "lucide-circle-check",
+			next: () =>
+				later(
+					{
+						title: __("Saved metrics"),
+						placeholder: __("Search the metrics of {0}", [self]),
+						noun: __("metric"),
+					},
+					async () => {
+						const found = await call("frappe.analytics.api.search_metrics", {
+							doctype: self,
+						});
+						return {
+							groups: [
+								{
+									label: "",
+									items: (found || []).map((m) => ({
+										key: `saved:${m.name}`,
+										label: m.metric_name || m.name,
+										hint: m.certified ? __("certified") : "",
+										icon: "lucide-circle-check",
+										number: { kind: "saved", name: m.name },
+									})),
+								},
+							],
+							empty: __("No saved metric reads {0}", [self]),
+						};
+					}
+				),
+		});
+	if (expression)
+		items.push({
+			key: "expression",
+			label: __("Custom expression…"),
+			icon: "lucide-square-function",
+			next: () => ({ kind: "editor", editor: "expression", title: __("Custom expression") }),
+		});
+	const groups = [{ label: "", items }];
+	if (actions) groups.push(...actions);
+	return { placeholder: __("Add a value…"), noun: __("value"), groups, hints: "always" };
+}
+
+function plural_noun(v) {
+	return nouns(v.step.value?.source).many;
+}
+
+/** What one row of a source is called, and many: "invoice", "invoices"; a result's "rows". */
+export function nouns(source) {
+	if (source?.type !== "DocType") return { one: __("row"), many: __("rows") };
+	const word = String(__(source.name)).split(" ").pop().toLowerCase();
+	return { one: word, many: plural(word) };
+}
+
+// -- Source
+
+/** The DocTypes Explore can open: the rows of the current source's tables first, then the often
+ * explored, then every other by its module. */
+export function source_level(sources, { current = null, tables = [] } = {}) {
+	if (!sources) return { loading: true, placeholder: __("Search DocTypes"), groups: [] };
+	const doctypes = sources.doctypes || [];
+	// the product's own and the framework's records are not where a person starts (critic 87 #13)
+	const OWN = new Set([
+		"Analytics",
+		"Core",
+		"Desk",
+		"Custom",
+		"Email",
+		"Printing",
+		"Website",
+		"Workflow",
+		"Integrations",
+		"Automation",
+		"Social",
+		"Geo",
+		"Contacts",
+	]);
+	const row = (d) => ({
+		key: `DocType:${d.name}`,
+		label: d.label || d.name,
+		hint: d.module ? __(d.module) : "",
+		icon: "lucide-file-text",
+		source: { type: "DocType", name: d.name },
+	});
+	const visited = doctypes
+		.filter((d) => d.visits > 0 && !OWN.has(d.module))
+		.sort((a, b) => b.visits - a.visits)
+		.slice(0, 8);
+	const shown = new Set(visited.map((d) => d.name));
+	const modules = new Map();
+	for (const d of doctypes) {
+		if (shown.has(d.name)) continue;
+		if (!modules.has(d.module)) modules.set(d.module, []);
+		modules.get(d.module).push(d);
+	}
+	const order = [...modules.keys()].sort(
+		(a, b) => OWN.has(a) - OWN.has(b) || String(a).localeCompare(String(b))
+	);
+	const groups = [];
+	if (current && tables.length)
+		groups.push({
+			label: __("Rows of {0}", [__(current)]),
+			items: tables.map((t) => ({
+				key: `Table:${t.doctype}`,
+				label: __("{0} of {1}", [t.label || t.doctype, __(current)]),
+				hint: __(t.doctype),
+				icon: "lucide-table-2",
+				source: { type: "DocType", name: t.doctype, parent_doctype: current },
+			})),
+		});
+	if (visited.length) groups.push({ label: __("Often explored"), items: visited.map(row) });
+	for (const m of order)
+		groups.push({ label: __(m || "Other"), items: modules.get(m).map(row) });
+	return {
+		placeholder: __("Search DocTypes"),
+		noun: __("DocType"),
+		hints: "always",
+		groups,
+	};
+}

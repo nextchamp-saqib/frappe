@@ -262,6 +262,8 @@ frappe.views.Page = class Page {
 				page.add_menu_item(action.label, click);
 			}
 			button?.prop("disabled", Boolean(action.disabled));
+			// why it cannot be pressed now, on hover
+			if (action.title) button?.attr("title", action.title);
 		});
 	}
 

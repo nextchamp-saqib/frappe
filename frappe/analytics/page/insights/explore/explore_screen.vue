@@ -1,7 +1,9 @@
 <script setup>
-// Explore: the builder page with the chart card over Desk's list, and the panel on the
-// right: Source, Filters, Group By, Values on Data; the chart's options on Chart. The state and the
-// calls are use_explore.js; each section is its own file.
+// Explore: the chart card over the result list, and the panel on the right (grammar S4): Source,
+// Filters, Group By, Values (and Columns, for a list of rows) on Data; the chart's options on Chart.
+// The panel comes first in the page's order, so Tab reaches it before the list's rows; it is drawn
+// on the right. With nothing chosen the page asks what to explore and holds the source picker (T1).
+// The state and the calls are use_explore.js; each section is its own file.
 //
 // Mounted by the Insights page (frappe/analytics/page/insights) for /desk/insights/explore.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
@@ -12,13 +14,14 @@ import { error_text } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { number_cards as cards_of } from "../chart/chart_config.js";
-import EmptyState from "../empty_state.vue";
-import BuilderPage from "../builder_shell/builder_page.vue";
 import ChartTab from "../builder_shell/chart_tab.vue";
-import ColumnsMenu from "../builder_shell/columns_menu.vue";
-import FootMenu from "../builder_shell/foot_menu.vue";
-import ResultTable from "../builder_shell/result_table.vue";
-import { split_level } from "../builder_shell/use_field_picker.js";
+import { source_level } from "../builder_shell/levels.js";
+import NumberCard from "../builder_shell/number_card.vue";
+import { number_figures } from "../builder_shell/number_figures.js";
+import PanelTabs from "../builder_shell/panel_tabs.vue";
+import { period_words } from "../builder_shell/periods.js";
+import ResultState from "../builder_shell/result_state.vue";
+import StepPicker from "../builder_shell/step_picker.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import NewDashboardDialog from "../new_dashboard_dialog.vue";
@@ -28,10 +31,10 @@ import About from "./about.vue";
 import AddToDashboard from "./add_to_dashboard.vue";
 import FixedChart from "./fixed_chart.vue";
 import { made_from_steps } from "./made_from.js";
+import ResultView from "./result_view.vue";
 import SaveDialog from "./save_dialog.vue";
-import SourceSection from "./source_section.vue";
 import StepSections from "./step_sections.vue";
-import { cannot_save } from "./state.js";
+import { cannot_save, plural } from "./state.js";
 import { use_explore } from "./use_explore.js";
 
 const props = defineProps({
@@ -54,6 +57,8 @@ function unless_blocked(save) {
 }
 
 const tab = ref("Data");
+// choice 2, still open: a section's picker opens beside the panel ("beside") or under its item ("below")
+const placement = "beside";
 const panel_open = ref(true);
 const save_open = ref(false);
 const fixed_el = ref(null);
@@ -128,7 +133,14 @@ const empty_text = computed(() =>
 const number_cards = computed(() => {
 	const r = result.value;
 	if (!r || current_mode.value !== "number") return [];
-	return cards_of(r.columns, r.rows);
+	return cards_of(r.columns, r.rows).map((card) => ({
+		...card,
+		...number_figures(card.columns, card.rows, {
+			partial: r.partial,
+			locale: host.locale,
+			__,
+		}),
+	}));
 });
 const chart_options = computed(() => {
 	const { title, description, ...rest } = ex.chart_options.value;
@@ -139,6 +151,21 @@ const types = computed(() =>
 		? ["Number", "Table"]
 		: ["Bar", "Row", "Line", "Donut", "Number", "Table"]
 );
+// a second grouping splits the series: bars can stack
+const split = computed(
+	() =>
+		(shown_result.value?.columns || []).filter((c) => c.kind === "group" || c.kind === "time")
+			.length > 1
+);
+// finding 8, still a choice: amounts of two currencies share the chart's one scale. Said, not hidden.
+const currencies = computed(() => {
+	const r = result.value;
+	if (!r || !show_chart.value || current_mode.value === "number") return [];
+	const metric = r.columns.find((c) => c.kind === "metric" && c.currency_field);
+	const k = metric ? r.columns.findIndex((c) => c.name === metric.currency_field) : -1;
+	if (k < 0) return [];
+	return [...new Set(r.rows.map((row) => row[k]).filter(Boolean))];
+});
 
 // -- the table
 
@@ -152,34 +179,79 @@ const table = computed(() => {
 	const r = shown_result.value;
 	return r ? { columns: r.columns, rows: r.rows, total: r.rows.length } : null;
 });
-const records = computed(
-	() => current_mode.value === "rows" && step.value?.source.type === "DocType"
+const records_of = computed(() =>
+	current_mode.value === "rows" && step.value?.source.type === "DocType"
+		? step.value.source.name
+		: null
 );
-const columns_open = ref(null);
-const levels = computed(() => split_level(ex.fields.value));
-const shown_columns = computed(() =>
-	current_mode.value === "rows" ? shown_rows.value?.columns || [] : []
-);
-function add_column(field) {
-	const name = ex.take(field);
-	const cols = step.value.columns || shown_columns.value.map((c) => c.name);
-	if (!cols.includes(name)) step.value.columns = [...cols, name];
+// the list's state: a first load draws the rows' shape; no rows names what left nothing (T3)
+const table_state = computed(() => {
+	if (ex.error.value) return "failed";
+	if (!table.value) return "loading";
+	if (ex.loading.value && !table.value.rows.length) return "loading";
+	return table.value.rows.length ? "rows" : "empty";
+});
+const many = computed(() => {
+	const s = ex.steps.value[0]?.source;
+	return s ? plural(__(s.name)) : __("rows");
+});
+const narrowed_by = computed(() => {
+	const s = step.value;
+	if (!s) return [];
+	const out = (s.filters || []).map((f) => ex.label_of(ex.at.value, f[0]));
+	if (s.range) out.unshift(period_words(s.range, { __ }));
+	return out;
+});
+const table_words = computed(() => {
+	if (table_state.value === "failed")
+		return {
+			message: ex.error.value,
+			actions: ex.error_retry.value
+				? [{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" }]
+				: [],
+		};
+	if (table_state.value !== "empty") return {};
+	if (!narrowed_by.value.length) return { message: __("There are no {0} yet.", [many.value]) };
+	return {
+		message: __("No {0} match these filters.", [many.value]),
+		detail: narrowed_by.value.join(" · "),
+		actions: [{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" }],
+	};
+});
+function table_action(key) {
+	if (key === "retry") return ex.refresh();
+	if (key === "filters") open_last_filter();
 }
-function remove_column(name) {
-	const cols = step.value.columns || shown_columns.value.map((c) => c.name);
-	step.value.columns = cols.filter((c) => c !== name);
+// the last filter of the step shown, else its period: opened as a click on it would
+function open_last_filter() {
+	tab.value = "Data";
+	panel_open.value = true;
+	const at = `[data-step="${ex.at.value}"] [data-section-filters]`;
+	const rows = root_el.value?.querySelectorAll(`${at} [data-row] [data-item-open]`) || [];
+	rows[rows.length - 1]?.click();
 }
 
-// -- the panel foot's +: Filters or Group By on the result, the next step (state.js add_after)
+// -- the panel foot: Filters or Group By on the result, the next step (state.js add_after)
 
-const foot = ref(null);
 const opening = ref(null); // {index, kind}: the step's section whose + opens once it is drawn
 const can_add_after = computed(
 	() => current_mode.value === "grouped" || ex.steps.value.length > 1
 );
+const after_why = computed(() =>
+	can_add_after.value ? "" : __("Group the rows first: these work on the grouped result.")
+);
 function add_after(kind) {
-	foot.value = null;
 	opening.value = { index: ex.add_after(kind), kind };
+}
+
+// -- the first landing (T1): the source picker on the page
+
+const first_root = computed(() =>
+	ex.steps.value.length ? null : source_level(ex.sources.value, { current: null, tables: [] })
+);
+function first_pick({ item }) {
+	const s = item?.source;
+	if (s) ex.go_to_source(s.type, s.name, s.parent_doctype || null);
 }
 
 // -- the page head: Desk's, from what Explore reports
@@ -284,13 +356,17 @@ function report() {
 						label: __("Save"),
 						icon: "save",
 						kind: "primary",
-						disabled: !ex.dirty.value,
+						disabled: !ex.dirty.value || Boolean(save_blocked.value),
+						title: save_blocked.value || undefined,
 						onClick: unless_blocked(save_chart),
 				  }
 				: {
 						label: __("Save as Chart"),
 						icon: "save",
 						kind: "primary",
+						// finding 25: a list of rows says why before Save is pressed, not after
+						disabled: Boolean(save_blocked.value),
+						title: save_blocked.value || undefined,
 						onClick: unless_blocked(() => (save_open.value = true)),
 				  }
 		);
@@ -318,6 +394,7 @@ watch(
 		Boolean(ex.fixed.value),
 		Boolean(ex.load_error.value),
 		current_mode.value === "rows",
+		save_blocked.value,
 	],
 	report,
 	{ immediate: true }
@@ -359,31 +436,31 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 
 <template>
 	<div ref="root_el" class="h-full" data-explore="root">
-		<EmptyState
+		<ResultState
 			v-if="ex.load_error.value && ex.load_kind.value === 'refused'"
-			icon="lucide-lock"
-			:title="ex.load_error.value"
-			:description="
-				__('Ask your System Manager for access, or explore something you can read.')
-			"
+			kind="refused"
+			:message="ex.load_error.value"
+			:detail="__('Ask your System Manager for access, or explore something you can read.')"
+			:actions="[
+				{ key: 'home', label: __('Home') },
+				{ key: 'explore', label: __('Explore') },
+			]"
 			data-explore="refused"
-		>
-			<Button :label="__('Home')" @click="go(host, '/desk/insights')" />
-			<Button :label="__('Explore')" @click="go(host, explore_href())" />
-		</EmptyState>
-		<EmptyState
+			@action="(k) => go(host, k === 'home' ? '/desk/insights' : explore_href())"
+		/>
+		<ResultState
 			v-else-if="ex.load_error.value"
-			icon="lucide-circle-alert"
-			:title="__('Explore could not open this')"
-			:description="ex.load_error.value"
+			kind="failed"
+			:message="__('Explore could not open this')"
+			:detail="ex.load_error.value"
+			:actions="
+				ex.load_kind.value === 'failed'
+					? [{ key: 'retry', label: __('Retry'), icon: 'lucide-rotate-cw' }]
+					: [{ key: 'explore', label: __('Explore something else') }]
+			"
 			data-explore="failed"
-		>
-			<Button
-				v-if="ex.load_kind.value === 'failed'"
-				:label="__('Retry')"
-				@click="ex.reopen()"
-			/>
-		</EmptyState>
+			@action="(k) => (k === 'retry' ? ex.reopen() : go(host, explore_href()))"
+		/>
 		<FixedChart
 			v-else-if="ex.fixed.value"
 			ref="fixed_el"
@@ -391,8 +468,107 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			:title="page_title"
 			:panel_open="panel_open"
 		/>
-		<BuilderPage v-else v-model:tab="tab" :panel_open="panel_open" :show_chart="show_chart">
-			<template #notes>
+		<!-- T1: nothing chosen yet; the page asks, and holds the picker -->
+		<div
+			v-else-if="!ex.steps.value.length"
+			class="mx-auto flex h-full max-w-md flex-col px-4 pt-[12vh]"
+			data-explore="first"
+		>
+			<ResultState
+				kind="first"
+				class="!h-auto !py-0"
+				:message="__('What do you want to explore?')"
+				:detail="
+					__(
+						'Pick the records to count, sum or list. You can filter and group them next.'
+					)
+				"
+			/>
+			<div class="mt-4 rounded-5 border border-outline-gray-2 bg-surface-base shadow-sm">
+				<StepPicker
+					v-if="first_root"
+					:key="first_root.loading ? 'loading' : 'ready'"
+					:root="first_root"
+					:max_height="360"
+					inline
+					@pick="first_pick"
+				/>
+			</div>
+		</div>
+		<!-- the panel first, so Tab reaches it before the rows; drawn on the right -->
+		<div
+			v-else
+			class="flex h-full min-h-0 w-full flex-row-reverse bg-surface-base"
+			data-builder-page
+		>
+			<PanelTabs
+				v-if="panel_open"
+				v-model="tab"
+				:disabled="{ Chart: step ? '' : __('Pick a source first') }"
+			>
+				<template #Data>
+					<StepSections
+						v-for="(s, i) in ex.steps.value"
+						:key="i"
+						:index="i"
+						:opening="opening?.index === i ? opening.kind : null"
+						:placement="placement"
+						@opened="opening = null"
+					/>
+					<!-- S5: the steps after the values, each said, disabled with why (N3) -->
+					<div
+						v-if="step"
+						class="flex flex-col gap-0.5 border-t border-outline-gray-1 py-3"
+						data-explore="foot"
+					>
+						<Button
+							v-for="row in [
+								{
+									kind: 'filters',
+									label: __('Filter the result'),
+									icon: 'lucide-filter',
+								},
+								{
+									kind: 'group',
+									label: __('Group the result again'),
+									icon: 'lucide-group',
+								},
+							]"
+							:key="row.kind"
+							variant="ghost"
+							:icon-left="row.icon"
+							:label="row.label"
+							class="!justify-start !text-ink-gray-7"
+							:disabled="!can_add_after"
+							:data-foot="row.kind"
+							@click="add_after(row.kind)"
+						/>
+						<p v-if="after_why" class="px-2 text-sm text-ink-gray-5" data-foot-why>
+							{{ after_why }}
+						</p>
+					</div>
+				</template>
+				<template #Chart>
+					<ChartTab
+						v-if="step"
+						:chart_type="ex.chart_type.value"
+						:options="ex.chart_options.value"
+						:types="types"
+						:why_not="__('A single number draws as a Number or a Table')"
+						:split="split"
+						:y_placeholder="ex.labels.value[0] || ''"
+						:title_placeholder="chart_ref?.title || ''"
+						@update:chart_type="(v) => (ex.chart_type.value = v)"
+						@update:options="(v) => (ex.chart_options.value = v)"
+					/>
+				</template>
+			</PanelTabs>
+
+			<main
+				class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3"
+				:aria-label="__('Result')"
+				data-builder-main
+			>
 				<Alert
 					v-if="ex.note.value"
 					theme="blue"
@@ -401,25 +577,34 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					dismissible
 					@dismiss="ex.note.value = null"
 				/>
-			</template>
-
-			<template #chart>
-				<div
-					v-if="current_mode === 'number' && ex.chart_type.value === 'Number'"
-					class="grid h-full gap-3"
-					:class="number_cards.length > 1 ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-1'"
-					data-explore="chart"
+				<p
+					v-if="currencies.length > 1"
+					class="flex items-center gap-1.5 text-sm text-ink-gray-6"
+					data-explore="currencies"
 				>
+					<span class="lucide-info size-4 shrink-0" aria-hidden="true" />
+					{{
+						__(
+							"These amounts are in {0}. The chart draws them on one scale; a scale for each currency is not built yet.",
+							[currencies.join(", ")]
+						)
+					}}
+				</p>
+
+				<template v-if="show_chart">
 					<div
-						v-for="card in number_cards"
-						:key="card.name"
-						class="h-36 overflow-hidden"
+						v-if="current_mode === 'number' && ex.chart_type.value === 'Number'"
+						class="grid shrink-0 gap-3"
+						:class="
+							number_cards.length > 1
+								? 'grid-cols-2 lg:grid-cols-4'
+								: 'grid-cols-1 sm:max-w-sm'
+						"
+						data-explore="chart"
 					>
-						<AnalyticsChart
-							chart_type="Number"
-							:columns="card.columns"
-							:rows="card.rows"
-							:partial="result.partial"
+						<NumberCard
+							v-for="card in number_cards"
+							:key="card.name"
 							:title="
 								number_cards.length === 1
 									? ex.chart_options.value.title ||
@@ -427,114 +612,71 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 									  card.label
 									: card.label
 							"
+							:subtitle="card.period"
+							:figures="card.figures"
+							:delta="card.delta"
+							:loading="ex.loading.value && !result"
+							:locale="host.locale"
+							:formats="host.number_formats"
+						/>
+					</div>
+					<div
+						v-else
+						class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden rounded-5 border border-outline-gray-2 p-3"
+						data-explore="chart"
+					>
+						<AnalyticsChart
+							v-if="rows_chart"
+							:chart_type="rows_chart.chart_type"
+							:columns="rows_chart.columns"
+							:rows="rows_chart.rows"
+							:options="chart_options"
+							:title="ex.chart_options.value.title || ''"
+							:empty_text="empty_text"
+							:card="false"
+						/>
+						<AnalyticsChart
+							v-else
+							:chart_type="ex.chart_type.value"
+							:columns="shown_result.columns"
+							:rows="result.rows"
+							:partial="result.partial"
+							:options="chart_options"
+							:title="ex.chart_options.value.title || chart_ref?.title || ''"
+							:empty_text="empty_text"
 							:card="false"
 						/>
 					</div>
-				</div>
-				<div v-else-if="rows_chart" class="h-full" data-explore="chart">
-					<AnalyticsChart
-						:chart_type="rows_chart.chart_type"
-						:columns="rows_chart.columns"
-						:rows="rows_chart.rows"
-						:options="chart_options"
-						:title="ex.chart_options.value.title || ''"
-						:empty_text="empty_text"
-						:card="false"
-					/>
-				</div>
-				<div v-else class="h-full" data-explore="chart">
-					<AnalyticsChart
-						:chart_type="ex.chart_type.value"
-						:columns="shown_result.columns"
-						:rows="result.rows"
-						:partial="result.partial"
-						:options="chart_options"
-						:title="ex.chart_options.value.title || chart_ref?.title || ''"
-						:empty_text="empty_text"
-						:card="false"
-					/>
-				</div>
-			</template>
+				</template>
 
-			<EmptyState
-				v-if="ex.error.value"
-				icon="lucide-circle-alert"
-				:title="__('Could not show this')"
-				:description="ex.error.value"
-				data-explore="failed"
-			>
-				<Button v-if="ex.error_retry.value" :label="__('Retry')" @click="ex.refresh()" />
-			</EmptyState>
-			<ResultTable
-				v-else-if="step"
-				:columns="table?.columns || []"
-				:rows="table?.rows || []"
-				:total="table ? table.total : null"
-				:total_capped="!!table?.total_capped"
-				:sort="step.sort"
-				:loading="ex.loading.value"
-				:records="records"
-				:page_size="ex.page_size.value"
-				:can_set_columns="current_mode === 'rows'"
-				data-explore="table"
-				@sort="(v) => (step.sort = v)"
-				@more="ex.refresh({ more: true })"
-				@page-size="(n) => (ex.page_size.value = n)"
-				@columns="(el) => (columns_open = el)"
-			/>
-
-			<template #data_tab>
-				<SourceSection v-if="!ex.steps.value.length" />
-				<StepSections
-					v-for="(s, i) in ex.steps.value"
-					:key="i"
-					:index="i"
-					:opening="opening?.index === i ? opening.kind : null"
-					@opened="opening = null"
-				/>
-				<div v-if="step" class="py-2">
-					<Button
-						variant="ghost"
-						icon="lucide-plus"
-						:disabled="!can_add_after"
-						:class="foot ? '!bg-surface-gray-3' : ''"
-						:aria-label="__('Add')"
-						:tooltip="
-							can_add_after
-								? __('Filters or Group By, after the values')
-								: __('Group By first, then filter or group the result')
-						"
-						data-explore="foot-add"
-						@click="(e) => (foot = e.currentTarget)"
-					/>
-				</div>
-			</template>
-			<template #chart_tab>
-				<ChartTab
+				<p
+					v-if="save_blocked && !chart_ref"
+					class="-mb-1 text-sm text-ink-gray-5"
+					data-explore="save-why"
+				>
+					{{ save_blocked }}
+				</p>
+				<ResultView
 					v-if="step"
-					:chart_type="ex.chart_type.value"
-					:options="ex.chart_options.value"
-					:types="types"
-					:y_placeholder="ex.labels.value[0] || ''"
-					@update:chart_type="(v) => (ex.chart_type.value = v)"
-					@update:options="(v) => (ex.chart_options.value = v)"
+					:columns="table?.columns || []"
+					:rows="table?.rows || []"
+					:state="table_state"
+					:message="table_words.message || ''"
+					:detail="table_words.detail || ''"
+					:actions="table_words.actions || null"
+					:total="table ? table.total : null"
+					:total_capped="!!table?.total_capped"
+					:sort="step.sort"
+					sortable
+					:doctype="records_of"
+					:more_loading="ex.loading.value && Boolean(table?.rows.length)"
+					@sort="(v) => (step.sort = v)"
+					@more="ex.refresh({ more: true })"
+					@action="table_action"
 				/>
-			</template>
-		</BuilderPage>
+			</main>
+		</div>
 
-		<FootMenu v-if="foot" :anchor="foot" @pick="add_after" @close="foot = null" />
-		<ColumnsMenu
-			v-if="columns_open"
-			:anchor="columns_open"
-			:columns="shown_columns"
-			:own="levels.own"
-			:deeper="levels.deeper"
-			:related="ex.related.value"
-			:self="step?.source.type === 'DocType' ? step.source.name : null"
-			@remove="remove_column"
-			@add="add_column"
-			@close="columns_open = null"
-		/>
 		<SaveDialog
 			v-model:open="save_open"
 			:title="ex.save_title.value"

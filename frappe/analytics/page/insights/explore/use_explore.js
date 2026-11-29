@@ -556,8 +556,10 @@ export function use_explore(props, { embedded = false } = {}) {
 	async function load_sources() {
 		if (!sources.value) sources.value = await call("frappe.analytics.api.get_sources");
 	}
-	function go_to_source(type, name) {
-		const href = `/desk/insights/explore/${encodeURIComponent(name)}`;
+	// a child table's rows name the document they belong to: /explore/Sales Invoice Item?parent=Sales Invoice
+	function go_to_source(type, name, parent_doctype = null) {
+		const parent = parent_doctype ? `?parent=${encodeURIComponent(parent_doctype)}` : "";
+		const href = `/desk/insights/explore/${encodeURIComponent(name)}${parent}`;
 		host.navigate ? host.navigate(href) : (window.location.href = href);
 	}
 
@@ -682,6 +684,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				take_baseline = true;
 			} else if (doctype || q.metric) {
 				let source = doctype ? { type: "DocType", name: doctype } : null;
+				if (source && q.parent) source.parent_doctype = q.parent;
 				// with a DocType given, the metric's date only picks the grouping: a failed lookup opens it ungrouped
 				const info = q.metric ? metric_info([q.metric]) : null;
 				const known = info

@@ -78,11 +78,11 @@ function row_keys(e, k) {
 					<ListHeaderCellSort
 						v-if="sortable && state === 'rows'"
 						:direction="dir(c)"
-						:class="is_numeric(c) ? 'justify-end' : ''"
+						:class="is_numeric(c) ? 'justify-end pr-4' : ''"
 						@click="toggle(c)"
 						>{{ c.label }}</ListHeaderCellSort
 					>
-					<ListHeaderCell v-else :class="is_numeric(c) ? 'justify-end' : ''">{{
+					<ListHeaderCell v-else :class="is_numeric(c) ? 'justify-end pr-4' : ''">{{
 						c.label
 					}}</ListHeaderCell>
 				</template>
@@ -109,10 +109,10 @@ function row_keys(e, k) {
 					<ListCell
 						v-for="c in columns"
 						:key="c.key"
-						:class="is_numeric(c) ? 'justify-end tabular-nums' : ''"
+						:class="is_numeric(c) ? 'justify-end pr-4 tabular-nums' : ''"
 					>
 						<span v-if="text(item, c) === null" class="text-ink-gray-4">{{
-							__("empty")
+							c.blank || __("empty")
 						}}</span>
 						<span
 							v-else
@@ -134,7 +134,7 @@ function row_keys(e, k) {
 					<ListCell
 						v-for="c in columns"
 						:key="c.key"
-						:class="is_numeric(c) ? 'justify-end' : ''"
+						:class="is_numeric(c) ? 'justify-end pr-4' : ''"
 					>
 						<Skeleton
 							class="h-3.5 rounded-4"

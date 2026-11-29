@@ -1,0 +1,107 @@
+<script setup>
+// The result under the chart: frappe-ui's List (ResultList) with each column written as the chart
+// reads it (result_columns.js), and its foot: how many rows of how many, and Load More while a
+// list of records has more. Explore and a saved chart that Explore cannot change draw on it.
+import { computed } from "vue";
+import { Button } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import ResultList from "../builder_shell/result_list.vue";
+import { format_value } from "../chart/format.js";
+import { list_columns, list_rows } from "./result_columns.js";
+
+const props = defineProps({
+	// the engine's columns and rows (objects for records, arrays for a grouped result)
+	columns: { type: Array, default: () => [] },
+	rows: { type: Array, default: () => [] },
+	// "rows" | "loading" | "empty" | "failed"
+	state: { type: String, default: "rows" },
+	message: { type: String, default: "" },
+	detail: { type: String, default: "" },
+	actions: { type: Array, default: null },
+	total: { type: Number, default: null },
+	total_capped: { type: Boolean, default: false },
+	// the step's sort, { by, order }; null: the list cannot be sorted from its head
+	sort: { type: Object, default: null },
+	sortable: { type: Boolean, default: false },
+	// the rows are records of this DocType: a row opens its form, and the list pages
+	doctype: { type: String, default: null },
+	more_loading: { type: Boolean, default: false },
+});
+const emit = defineEmits(["sort", "more", "action"]);
+const host = useHost();
+
+const columns = computed(() => list_columns(props.columns, { __ }));
+const rows = computed(() =>
+	list_rows(props.columns, props.rows, {
+		locale: host.locale,
+		day: (v, c) => format_value(v, c, host),
+		__,
+	})
+);
+const sort = computed(() =>
+	props.sort?.by ? { key: props.sort.by, direction: props.sort.order || "asc" } : null
+);
+function sorted({ key, direction }) {
+	emit("sort", { by: key, order: direction });
+}
+function open(row) {
+	if (!props.doctype || !row.name) return;
+	host.navigate?.(
+		`/desk/Form/${encodeURIComponent(props.doctype)}/${encodeURIComponent(row.name)}`
+	);
+}
+
+// a capped count reads as Desk's list reads it: the bound is one past what it promises, "1,000+"
+const count = computed(() => {
+	const n = props.total ?? props.rows.length;
+	return props.total_capped ? n - 1 : n;
+});
+const number = (n) => Number(n).toLocaleString(host.locale || undefined);
+const has_more = computed(
+	() =>
+		Boolean(props.doctype) &&
+		props.total !== null &&
+		(props.total_capped || props.rows.length < props.total)
+);
+</script>
+
+<template>
+	<div class="flex min-h-0 flex-1 flex-col" data-explore="table">
+		<ResultList
+			class="flex-1 rounded-5 border border-outline-gray-1"
+			:columns="columns"
+			:rows="rows"
+			:state="state"
+			:message="message"
+			:detail="detail"
+			:actions="actions"
+			:sort="sort"
+			:sortable="sortable"
+			:open_rows="Boolean(doctype)"
+			:locale="host.locale"
+			:formats="host.number_formats"
+			@sort="sorted"
+			@open="open"
+			@action="(k) => emit('action', k)"
+		/>
+		<div
+			v-if="state === 'rows'"
+			class="flex h-8 shrink-0 items-center justify-end gap-3 whitespace-nowrap pt-2 text-sm text-ink-gray-5"
+			data-result-foot
+		>
+			<Button
+				v-if="has_more"
+				size="sm"
+				:label="__('Load More')"
+				:loading="more_loading"
+				data-load-more
+				@click="emit('more')"
+			/>
+			<span aria-live="polite">{{
+				__("{0} of {1}", [number(rows.length), number(count) + (total_capped ? "+" : "")])
+			}}</span>
+		</div>
+	</div>
+</template>

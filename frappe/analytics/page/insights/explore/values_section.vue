@@ -1,52 +1,187 @@
 <script setup>
-// The panel's Values: the numbers the step shows, Count when it groups and none is picked. + and
-// a click open the value picker; its foot's Custom Expression and a click on an expression open
-// the expression's dialog. A value's ⋯: Save as Metric, Duplicate, Remove, Add Column.
+// The panel's Values (grammar S1 to S3, I1, I2, A1 to A3, P1 to P5): the numbers the step shows,
+// Count when it groups and none is picked. + opens the step picker: Count, "Sum of…" and the rest
+// go on to their field, a saved metric, a custom expression (an editor step). A click on a value
+// opens it on its choice now, with what can be done to it: Save as Metric, Duplicate, and the
+// columns that go beside it (% of total, % change, running total).
 import { computed, inject, ref, watch } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import CustomExpression from "../builder_shell/custom_expression.vue";
-import PanelRow from "../builder_shell/panel_row.vue";
-import PanelSection from "../builder_shell/panel_section.vue";
-import ValueMenu from "../builder_shell/value_menu.vue";
-import ValuePicker from "../builder_shell/value_picker.vue";
-import { split_level } from "../builder_shell/use_field_picker.js";
+import ExpressionEditor from "../builder_shell/expression_editor.vue";
+import Item from "../builder_shell/item.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
+import Section from "../builder_shell/section.vue";
+import { values_level } from "../builder_shell/levels.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { numbers_of, show_as_short } from "./state.js";
 
+const props = defineProps({
+	placement: { type: String, default: "beside" },
+});
 const ex = inject("explore");
 const host = useHost();
 const step = computed(() => ex.step.value);
 const shown = computed(() => (step.value ? numbers_of(step.value) : []));
-const levels = computed(() => split_level(ex.fields.value));
-// a row names the value; an added column says what it shows at the right
 const names = computed(() => ex.values?.value || ex.labels.value);
 const dated = computed(() => Boolean(step.value?.group.some((g) => g.interval)));
-const label_of = (f) => ex.label_of(ex.at.value, f);
+const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
+const label_of = (name) => ex.label_of(ex.at.value, name);
+const COMPANY = / \(Company Currency\)$/;
+
 function icon(n) {
 	if (n.show_as) return "lucide-percent";
-	if (n.divide_by) return "lucide-divide";
+	if (n.divide_by) return "lucide-square-function";
 	if (n.kind === "saved") return "lucide-circle-check";
+	if (n.aggregate && n.aggregate !== "Count") return "lucide-sigma";
 	return "lucide-hash";
 }
+// the name keeps the field's; an amount says its currency at the right, as its twin would (I2)
+function label(n, k) {
+	return String(names.value[k] || "").replace(COMPANY, "");
+}
+function value(n) {
+	if (n.show_as) return show_as_short(n.show_as, __);
+	if (n.kind === "saved") return __("saved metric");
+	const f = n.field && n.aggregate !== "Count" ? field_of(n.field) : null;
+	if (f?.fieldtype !== "Currency") return "";
+	if (COMPANY.test(f.label)) return __("company currency");
+	const twin = ex.fields.value.some((x) => x.label === `${f.label} (Company Currency)`);
+	return twin
+		? __("{0} currency", [String(step.value.source.name).split(" ").pop().toLowerCase()])
+		: "";
+}
+
+// -- what can be done to a value, in its picker
+const can_save_metric = ref(null);
+async function check_metric_permission() {
+	if (can_save_metric.value !== null) return;
+	try {
+		const out = await call("frappe.client.has_permission", {
+			doctype: "Metric",
+			docname: "",
+			perm_type: "create",
+		});
+		can_save_metric.value = Boolean(out?.has_permission);
+	} catch {
+		can_save_metric.value = false;
+	}
+}
+function blocked(n) {
+	if (!n) return "";
+	if (can_save_metric.value === false) return __("You may not create a Metric");
+	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
+	if (n.kind === "saved") return __("This is a Metric already");
+	if (n.divide_by) return __("A custom expression is saved with the chart");
+	if (n.show_as) return __("An added column is saved with the chart");
+	const own = (name) =>
+		name === "docstatus" || (!name.includes(".") && !field_of(name)?.calculated);
+	if (n.field && !own(n.field)) return __("A field of another record is saved with the chart");
+	const filters = [...step.value.filters, ...(n.where || [])];
+	if (filters.some((f) => !own(f[0])))
+		return __("A filter on another record is saved with the chart");
+	return "";
+}
+function actions(n) {
+	const own = [
+		{
+			key: "act:save_metric",
+			label: __("Save as Metric"),
+			icon: "lucide-circle-check",
+			disabled: Boolean(blocked(n)),
+			title: blocked(n),
+			action: "save_metric",
+		},
+	];
+	if (n.kind !== "saved")
+		own.push({
+			key: "act:duplicate",
+			label: __("Duplicate"),
+			icon: "lucide-copy",
+			action: "duplicate",
+		});
+	const groups = [{ label: __("This value"), items: own }];
+	if (!n.show_as && n.kind !== "saved")
+		groups.push({
+			label: __("Add a column beside it"),
+			items: [
+				{
+					key: "act:share_of_total",
+					label: __("% of total"),
+					icon: "lucide-percent",
+					action: "share_of_total",
+				},
+				{
+					key: "act:percent_change",
+					label: __("% change"),
+					icon: "lucide-trending-up",
+					action: "percent_change",
+					disabled: !dated.value,
+					title: dated.value ? "" : __("Needs a date in Group By"),
+				},
+				{
+					key: "act:running_total",
+					label: __("Running total"),
+					icon: "lucide-sigma",
+					action: "running_total",
+				},
+			],
+		});
+	return groups;
+}
+
+// -- the picker
+const open = ref(null); // {anchor, opener, index, current, depth}
+const root = computed(() => {
+	if (!open.value) return null;
+	const n = open.value.index >= 0 ? shown.value[open.value.index] : null;
+	// a value's actions: read when can_save_metric is known, so a refused Save says so
+	void can_save_metric.value;
+	return values_level(ex, { actions: n ? actions(n) : null });
+});
+function current_of(n) {
+	if (n.divide_by) return { current: ["expression"], depth: 1 };
+	if (n.kind === "saved") return { current: ["saved", `saved:${n.name}`], depth: 0 };
+	const agg = n.aggregate || "Count";
+	if (agg === "Count") return { current: ["Count"], depth: 0 };
+	return { current: [agg, `${agg}:${n.field}`], depth: 1 };
+}
+function add({ anchor, opener }) {
+	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
+}
+function edit(el, k) {
+	check_metric_permission();
+	open.value = { anchor: el, opener: el, index: k, ...current_of(shown.value[k]) };
+}
+const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));
 
 function set_numbers(numbers) {
 	step.value.numbers = numbers;
 }
-
-// {anchor, index}: index -1 adds
-const open = ref(null);
-function picked(n) {
-	const numbers = [...numbers_of(step.value)];
-	const old = open.value.index >= 0 ? numbers[open.value.index] : null;
+function picked({ item, value, path }) {
+	const k = open.value.index;
+	const numbers = [...shown.value];
+	const last = path[path.length - 1] || item;
+	if (last?.action) return act(last.action, k);
+	let n = value && typeof value === "object" && value.kind ? value : last?.number;
+	if (!n) return;
+	const old = k >= 0 ? numbers[k] : null;
 	// an added column keeps what it shows when its value changes
 	if (old?.show_as && n.kind !== "saved") n = { ...n, show_as: old.show_as };
-	if (old) numbers[open.value.index] = n;
+	if (old) numbers[k] = n;
 	else numbers.push(n);
 	set_numbers(numbers);
-	open.value = null;
+}
+function act(action, k) {
+	const n = shown.value[k];
+	const numbers = [...shown.value];
+	if (action === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, { ...n }));
+	// the metric's page, new, with this value's fields: it is named and saved there
+	if (action === "save_metric") return go(host, new_metric_href(metric_doc(n)));
+	const added = { ...n, show_as: action };
+	if (n.label) added.label = `${n.label}: ${show_as_short(action, __)}`;
+	set_numbers(numbers.toSpliced(k + 1, 0, added));
 }
 function remove(k) {
 	// the Count a grouped result shows when no value is picked is not removed: it would come back
@@ -58,79 +193,18 @@ function remove(k) {
 		};
 		return;
 	}
-	set_numbers(numbers_of(step.value).filter((_, i) => i !== k));
+	set_numbers(shown.value.filter((_, i) => i !== k));
 }
-function row_open(el, k) {
-	const n = shown.value[k];
-	if (n.divide_by && !n.show_as) expression.value = { index: k, number: n };
-	else open.value = { anchor: el, index: k };
-}
-
-// -- Custom Expression: {index, number}; index -1 adds
-const expression = ref(null);
-function to_expression() {
-	expression.value = { index: open.value?.index ?? -1, number: null };
-	open.value = null;
-}
-function expression_saved(n) {
-	const numbers = [...numbers_of(step.value)];
-	if (expression.value.index >= 0) numbers[expression.value.index] = n;
-	else numbers.push(n);
+function move(k, delta) {
+	if (!step.value.numbers.length) return;
+	const numbers = [...shown.value];
+	const to = k + delta;
+	if (to < 0 || to >= numbers.length) return;
+	[numbers[k], numbers[to]] = [numbers[to], numbers[k]];
 	set_numbers(numbers);
 }
+watch(open, (o) => o && check_metric_permission());
 
-// -- a value's ⋯: {anchor, index}
-const menu = ref(null);
-const menu_number = computed(() => (menu.value ? shown.value[menu.value.index] : null));
-function act(key) {
-	const k = menu.value.index;
-	const n = shown.value[k];
-	const numbers = [...shown.value];
-	menu.value = null;
-	if (key === "remove") return remove(k);
-	if (key === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, { ...n }));
-	// the metric's page, new, with this value's fields: it is named and saved there
-	if (key === "save_metric") return go(host, new_metric_href(metric_doc(n)));
-	// Add Column: the value stays, the new one goes beside it
-	const added = { ...n, show_as: key };
-	if (n.label) added.label = `${n.label}: ${show_as_short(key, __)}`;
-	set_numbers(numbers.toSpliced(k + 1, 0, added));
-}
-
-// -- Save as Metric: a plain value of a DocType's rows, with the step's filters but its dates (a
-// Metric is read over any period), opened on the metric's page to be named and saved.
-// a Metric is made by those who may create one (System Manager by default)
-const can_save_metric = ref(null);
-watch(menu, async (m) => {
-	if (!m || can_save_metric.value !== null) return;
-	try {
-		const out = await call("frappe.client.has_permission", {
-			doctype: "Metric",
-			docname: "",
-			perm_type: "create",
-		});
-		can_save_metric.value = Boolean(out?.has_permission);
-	} catch {
-		can_save_metric.value = false;
-	}
-});
-function blocked(n) {
-	if (!n) return "";
-	if (can_save_metric.value === false) return __("You may not create a Metric");
-	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
-	if (n.kind === "saved") return __("This is a Metric already");
-	if (n.divide_by) return __("A Custom Expression is saved with the Chart");
-	if (n.show_as) return __("An added column is saved with the Chart");
-	const own = (name) =>
-		name === "docstatus" ||
-		(!name.includes(".") && !ex.fields.value.find((f) => f.fieldname === name)?.calculated);
-	if (n.field && !own(n.field)) return __("A field of another record is saved with the Chart");
-	// a Metric's filters are on its DocType's own fields
-	const filters = [...step.value.filters, ...(n.where || [])];
-	if (filters.some((f) => !own(f[0])))
-		return __("A filter on another record is saved with the Chart");
-	return "";
-}
 function metric_doc(n) {
 	const s = step.value;
 	const date_field = ex.date_field.value;
@@ -140,7 +214,7 @@ function metric_doc(n) {
 		),
 		...(n.where || []),
 	];
-	const field = ex.fields.value.find((f) => f.fieldname === n.field);
+	const field = field_of(n.field);
 	const doc = {
 		type: "Aggregate",
 		document_type: s.source.name,
@@ -153,63 +227,58 @@ function metric_doc(n) {
 	};
 	if (n.field && doc.aggregate !== "Count") doc.field = n.field;
 	// a date of another record or a step's column is not the DocType's: the Metric has no date
-	const own_date = date_field && ex.fields.value.find((f) => f.fieldname === date_field);
+	const own_date = date_field && field_of(date_field);
 	if (own_date && !own_date.calculated && !date_field.includes(".")) doc.date_field = date_field;
 	return doc;
 }
 </script>
 
 <template>
-	<PanelSection
+	<Section
 		:title="__('Values')"
-		can_add
+		:add_label="__('Add a value')"
 		:adding="open?.index === -1"
-		data_section="values"
-		@add="(el) => (open = { anchor: el, index: -1 })"
+		:count="shown.length"
+		:empty="__('Rows, not counted: add a value or a group')"
+		data-section-values
+		@add="add"
 	>
-		<template v-if="shown.length">
-			<PanelRow
-				v-for="(n, k) in shown"
-				:key="k"
-				:icon="icon(n)"
-				:name="names[k]"
-				:value="n.show_as ? show_as_short(n.show_as, __) : ''"
-				removable
-				has_menu
-				:active="open?.index === k || menu?.index === k"
-				:data_row="`value:${k}`"
-				@open="(el) => row_open(el, k)"
-				@menu="(el) => (menu = { anchor: el.closest('[data-panel-row]') || el, index: k })"
-				@remove="remove(k)"
+		<Item
+			v-for="(n, k) in shown"
+			:key="k"
+			:icon="icon(n)"
+			:label="label(n, k)"
+			:value="value(n)"
+			:removable="Boolean(step.numbers.length)"
+			:active="open?.index === k"
+			:focus_key="`value:${ex.at.value}:${k}`"
+			:data-row="`value:${k}`"
+			@open="(el) => edit(el, k)"
+			@remove="remove(k)"
+			@move="(d) => move(k, d)"
+		/>
+	</Section>
+	<PickerPopover
+		v-if="open && root"
+		:anchor="open.anchor"
+		:opener="open.opener"
+		:placement="placement"
+		:width="placement === 'below' ? 'anchor' : 288"
+		:root="root"
+		:current="open.current"
+		:open_depth="open.depth"
+		@pick="picked"
+		@close="open = null"
+	>
+		<template #editor="{ level, done, pick_field }">
+			<ExpressionEditor
+				v-if="level.editor === 'expression'"
+				:number="editing?.divide_by ? editing : null"
+				:parts="() => values_level(ex, { expression: false })"
+				:pick_field="pick_field"
+				:done="done"
+				:label_of="label_of"
 			/>
 		</template>
-	</PanelSection>
-	<ValuePicker
-		v-if="open"
-		:anchor="open.anchor"
-		:own="levels.own"
-		:self="step?.source.type === 'DocType' ? step.source.name : null"
-		@pick="picked"
-		@expression="to_expression"
-		@close="open = null"
-	/>
-	<ValueMenu
-		v-if="menu"
-		:anchor="menu.anchor"
-		:save_blocked="blocked(menu_number)"
-		:dated="dated"
-		:added="Boolean(menu_number?.show_as)"
-		:saved="menu_number?.kind === 'saved'"
-		@action="act"
-		@close="menu = null"
-	/>
-	<CustomExpression
-		:open="Boolean(expression)"
-		:number="expression?.number || null"
-		:own="levels.own"
-		:self="step?.source.type === 'DocType' ? step.source.name : null"
-		:label_of="label_of"
-		@save="expression_saved"
-		@update:open="(v) => !v && (expression = null)"
-	/>
+	</PickerPopover>
 </template>

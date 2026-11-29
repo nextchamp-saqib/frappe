@@ -1,7 +1,7 @@
 // How the result table writes a cell: counts and amounts with separators, an amount with its
 // own currency's sign, a number at the right under a header at the right, an empty cell said.
 // A column is { key, label, type: "text" | "count" | "number" | "currency" | "date",
-// currency?: code, or currency_key: the row's field that holds it }.
+// currency?: code, or currency_key: the row's field that holds it, blank?: what an empty cell says }.
 //
 // Given the site's formats ({ number_format, currencies: { code: number_format } }), a cell is
 // written as Desk writes it: an amount in its currency's own grouping when the site takes the

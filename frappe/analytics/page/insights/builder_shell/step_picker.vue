@@ -62,7 +62,16 @@ const editor_entry = computed(
 	() => [...stack.value].reverse().find((e) => e.level.kind === "editor") || null
 );
 
-const query = ref("");
+// a current pick found only by a search (a linked record's field) opens searched for, so it shows, marked
+function initial_query() {
+	const d = stack.value.length - 1;
+	const cur = props.current[d];
+	const at = stack.value[d].level;
+	if (!cur || (at.groups || []).some((g) => (g.items || []).some((i) => i.key === cur)))
+		return "";
+	return (at.search_only || []).find((i) => i.key === cur)?.label || "";
+}
+const query = ref(initial_query());
 const highlight = ref(0);
 const input = ref(null);
 const list = ref(null);
@@ -105,10 +114,17 @@ watch(query, () => {
 function choose(it) {
 	if (!it || it.disabled) return;
 	if (top.value.resolve) {
-		// a field picked inside an editor goes back to the editor
-		const { resolve } = top.value;
+		// a row that goes on ("Sum of…") takes the editor's question with it
+		if (it.next) {
+			const { resolve, return_focus, pops = 1 } = top.value;
+			top.value.resolve = null;
+			return push(it.next(), it, { resolve, return_focus, pops: pops + 1 });
+		}
+		// a field picked inside an editor goes back to the editor, with the rows it went through
+		const { resolve, pops = 1, crumbs } = top.value;
+		for (let k = 1; k < pops; k++) stack.value.pop();
 		pop();
-		return resolve(it);
+		return resolve({ ...it, path: [...crumbs.slice(-(pops - 1) || crumbs.length), it] });
 	}
 	if (it.next) return push(it.next(), it);
 	emit("pick", { item: it, path: [...top.value.crumbs, it] });
@@ -134,9 +150,11 @@ function pop() {
 }
 function back() {
 	if (stack.value.length < 2) return;
-	const { resolve } = top.value;
+	const { resolve, return_focus, pops = 1 } = top.value;
 	pop();
-	resolve?.(null);
+	// back from a row an editor's question went through: the question stays open a step up
+	if (resolve && pops > 1) Object.assign(top.value, { resolve, return_focus, pops: pops - 1 });
+	else resolve?.(null);
 }
 // an editor asks for a field: the list is a step of its own, and the row picked comes back
 function pick_field(field_level, current = null) {

@@ -1,0 +1,65 @@
+// A result (columns and rows as the engine gives them) as the result list takes it (ResultList):
+// each column's type, and each row an object by column key. A period reads as the chart's axis
+// reads it ("Nov 2026", "29 Nov, 14:00"), an empty group as its column names it ("Not assigned"),
+// a document status and a Check in words. Amounts stay numbers: the list writes them in their
+// currency's own format.
+import { format_period, time_grain } from "../chart/chart_config.js";
+
+const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
+
+function type_of(c) {
+	if (c.name === "docstatus") return "text";
+	if (c.kind === "time" || c.kind === "group") return "text";
+	// a metric says its format ("Number", "Currency", "Percent") beside its fieldtype
+	const format = c.format === "Currency" || c.format === "Percent" ? c.format : c.fieldtype;
+	if (format === "Currency") return "currency";
+	if (format === "Percent") return "percent";
+	if (format === "Int") return "count";
+	if (["Float", "Duration"].includes(format) || c.kind === "metric") return "number";
+	if (["Date", "Datetime"].includes(c.fieldtype)) return "date";
+	return "text";
+}
+
+/** The list's columns. */
+export function list_columns(columns, { __ = ID } = {}) {
+	return columns.map((c) => {
+		const type = type_of(c);
+		const out = { key: c.name, label: c.label || c.name, type };
+		if (type === "currency") {
+			if (c.currency_field) out.currency_key = c.currency_field;
+			else if (c.currency) out.currency = c.currency;
+		}
+		// an added change has nothing to compare with in its first period
+		if (c.show_as) out.blank = "—";
+		else if (c.kind === "group" || c.kind === "time")
+			out.blank = c.empty_label || __("Not Set");
+		return out;
+	});
+}
+
+/** The list's rows: objects by column key, arrays (a grouped result) read in column order. */
+export function list_rows(columns, rows, { locale, day = String, __ = ID } = {}) {
+	const DOCSTATUS = { 0: __("Draft"), 1: __("Submitted"), 2: __("Cancelled") };
+	const grains = {};
+	columns.forEach((c, k) => {
+		if (c.kind === "time")
+			grains[c.name] =
+				c.interval || time_grain(rows.map((r) => (Array.isArray(r) ? r[k] : r[c.name])));
+	});
+	return rows.map((r) => {
+		const out = Array.isArray(r)
+			? Object.fromEntries(columns.map((c, k) => [c.name, r[k]]))
+			: { ...r };
+		for (const c of columns) {
+			const v = out[c.name];
+			if (v === null || v === undefined || v === "") continue;
+			if (c.name === "docstatus") out[c.name] = DOCSTATUS[v] ?? String(v);
+			else if (c.kind === "time")
+				out[c.name] = format_period(v, grains[c.name], { locale, __ });
+			else if (c.fieldtype === "Check") out[c.name] = v ? __("Yes") : __("No");
+			else if (["Date", "Datetime"].includes(c.fieldtype) && c.kind !== "metric")
+				out[c.name] = day(v, c);
+		}
+		return out;
+	});
+}

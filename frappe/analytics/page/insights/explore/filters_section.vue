@@ -1,203 +1,236 @@
 <script setup>
-// The panel's Filters: the date range first (the step's date field, "Any time" until one is
-// picked), then each condition, a label over its value. + picks a field and opens its value.
+// The panel's Filters (grammar S1 to S3, I1 to I4, A1 to A3, P1 to P6). The period comes first:
+// the date the numbers read and its period ("Any time" until one is picked; choice 9 keeps it the
+// first filter). Then each condition, one item each. The section's + opens the step picker on the
+// fields, a pick goes on to its condition; a click on an item opens it on its condition now, with
+// Back to its field.
+//
+// Mounted by Explore and by the metric screen. It reads inject("explore"): { step, fields,
+// label_of, at, take, date_field, related, sources? }, one step of one source.
 import { computed, inject, ref, watch } from "vue";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import FilterMenu from "../builder_shell/filter_menu.vue";
-import PanelRow from "../builder_shell/panel_row.vue";
-import PanelSection from "../builder_shell/panel_section.vue";
-import Picker from "../builder_shell/picker.vue";
-import { split_level } from "../builder_shell/use_field_picker.js";
-import { condition_of_range, range_of_condition } from "./state.js";
+import Item from "../builder_shell/item.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
+import Section from "../builder_shell/section.vue";
+import {
+	condition_kind,
+	condition_summary,
+	condition_value,
+	filter_of,
+} from "../builder_shell/conditions.js";
+import {
+	condition_level,
+	DOCSTATUS,
+	fields_level,
+	nouns,
+	raw_value,
+} from "../builder_shell/levels.js";
+import { period_key, period_words, range_of_period } from "../builder_shell/periods.js";
+import { field_icon } from "../builder_shell/use_field_picker.js";
+import { cell_text } from "../builder_shell/result_format.js";
+import { range_of_condition } from "./state.js";
 
 const props = defineProps({
-	// shown, not changed: a reader of a saved metric
+	// shown, not changed: a reader of a saved metric (I4)
 	readonly: { type: Boolean, default: false },
+	readonly_note: { type: String, default: "" },
+	// where the picker opens (grammar P2, choice 2): "beside" the panel, or "below" the +
+	placement: { type: String, default: "beside" },
 });
+const emit = defineEmits(["closed"]);
 const ex = inject("explore");
 const host = useHost();
 
 const step = computed(() => ex.step.value);
 const date_field = computed(() => ex.date_field.value);
-const is_date_field = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
-const field_of = (name) =>
-	name === "docstatus"
-		? { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Int" }
-		: ex.fields.value.find((f) => f.fieldname === name) || {
-				fieldname: name,
-				label: ex.label_of(ex.at.value, name),
-				fieldtype: "Data",
-		  };
+// a site where an app says what its fiscal year is (ticket 92): only there the list offers it
+const fiscal = computed(() => Boolean(ex.sources?.value?.fiscal_year));
 
-// the period: the step's time range on the date field the numbers read. A chart saved before the
-// period was its own holds it as a timespan or Between filter on that field, shown here too.
+function field_of(name) {
+	if (name === "docstatus")
+		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Int" };
+	return ex.fields.value.find((f) => f.fieldname === name) || null;
+}
+const label_of = (name) => field_of(name)?.label || ex.label_of(ex.at.value, name);
+
+// a chart saved before the period was its own holds it as a timespan or Between filter on the
+// date field: read as the period, written back as a range when changed
 const date_index = computed(() =>
 	(step.value?.filters || []).findIndex(
 		(f) => f[0] === date_field.value && ["timespan", "between"].includes(f[1])
 	)
 );
-const rows = computed(() =>
+const period_range = computed(() => {
+	if (date_index.value >= 0) return range_of_condition(step.value.filters[date_index.value]);
+	return step.value?.range || null;
+});
+const has_period = computed(() => Boolean(period_range.value || date_index.value >= 0));
+const items = computed(() =>
 	(step.value?.filters || []).map((f, k) => ({ f, k })).filter(({ k }) => k !== date_index.value)
 );
 
-const PRESET = (v) =>
-	String(v || "")
-		.split(" ")
-		.map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-		.join(" ");
-const DOCSTATUS = { 0: __("Draft"), 1: __("Submitted"), 2: __("Cancelled") };
-function value_words([field, op, value]) {
-	if (op === "timespan") return __(PRESET(value));
-	if (op === "between" && Array.isArray(value)) {
-		const day = (v) => (host.format ? host.format(v, { fieldtype: "Date" }) : v);
-		return `${day(value[0])} – ${day(value[1])}`;
-	}
-	if (field === "docstatus" && op === "=") return DOCSTATUS[value] ?? String(value);
-	const f = field_of(field);
-	if (f.fieldtype === "Check" && op === "=") return Number(value) ? __("Yes") : __("No");
-	if (op === "is") return value === "set" ? __("Set") : __("Not Set");
-	const v = Array.isArray(value) ? value.join(", ") : String(value ?? "");
-	if (op === "=") return v;
-	if (op === "like") return `${__("Like")} ${v.replace(/^%|%$/g, "")}`;
-	return `${op} ${v}`;
+const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
+const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);
+function summary(f) {
+	const field = field_of(f[0]);
+	const kind = condition_kind(field || { fieldtype: "Data" });
+	const label = (v) => {
+		if (f[0] === "docstatus") return __(DOCSTATUS[v] ?? v);
+		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
+		return __(String(v));
+	};
+	return condition_summary(f, kind, { label, fmt, day, __ });
+}
+// a filter on a field the source no longer has is shown with its reason, never dropped (I3)
+function broken(f) {
+	if (field_of(f[0])) return "";
+	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
 
-// what is open: {kind: "pick", anchor} | {kind: "edit", anchor, index, field, date} |
-// {kind: "period", anchor, field}
+// -- the picker: {anchor, opener, index (-1 adds, "period"), current, depth, value}
 const open = ref(null);
-// the step's sections tell when a picker closes: an empty step made for it then goes
-const emit = defineEmits(["closed"]);
 watch(open, (now, before) => before && !now && emit("closed"));
-function edit(anchor, index, field, date = false) {
-	if (props.readonly) return;
-	open.value = { kind: "edit", anchor, index, field, date };
-}
-function edit_period(anchor) {
-	if (props.readonly) return;
-	open.value = { kind: "period", anchor, field: field_of(date_field.value) };
-}
-const period_condition = computed(() =>
-	date_index.value >= 0
-		? step.value.filters[date_index.value]
-		: condition_of_range(step.value?.range, date_field.value)
+const root = computed(() =>
+	open.value
+		? with_period(
+				fields_level(ex, {
+					mode: "filter",
+					accept: (f) => !f.each,
+					placeholder: __("Filter by…"),
+					fiscal: fiscal.value,
+				})
+		  )
+		: null
 );
-function without_date_filter() {
-	return step.value.filters.filter((_, k) => k !== date_index.value);
+// the date the numbers read goes on to the whole list of periods: it sets the step's period
+function with_period(level) {
+	const d = date_field.value;
+	const all = [...level.groups.flatMap((g) => g.items), ...(level.search_only || [])];
+	for (const row of all)
+		if (row.key === d && row.field)
+			row.next = () => condition_level(row.field, { fiscal: fiscal.value, period: true });
+	return level;
 }
-function apply_period(condition) {
-	const range = range_of_condition(condition);
-	if (range) {
-		step.value.filters = without_date_filter();
-		step.value.range = range;
-		step.value.date_field = date_field.value;
-	}
-	open.value = null;
+
+function add({ anchor, opener }) {
+	if (props.readonly) return;
+	open.value = { anchor, opener, index: -1, current: [], depth: 0, value: null };
 }
-function remove_period() {
-	step.value.filters = without_date_filter();
-	step.value.range = null;
-	open.value = null;
+function edit(el, index) {
+	if (props.readonly) return;
+	const f = step.value.filters[index];
+	const field = field_of(f[0]);
+	open.value = {
+		anchor: el,
+		opener: el,
+		index,
+		current: [f[0]],
+		depth: field ? 1 : 0,
+		value: field ? condition_value(f, condition_kind(field)) : null,
+	};
 }
-function picked(field) {
-	const anchor = open.value?.anchor;
-	const name = ex.take(field);
-	const f = { ...field, fieldname: name };
-	if (name === date_field.value) return edit_period(anchor);
-	open.value = { kind: "edit", anchor, index: -1, field: f, date: is_date_field(f) };
+function edit_period(el) {
+	if (props.readonly) return;
+	open.value = {
+		anchor: el,
+		opener: el,
+		index: "period",
+		current: [date_field.value],
+		depth: 1,
+		value: period_key(period_range.value),
+	};
 }
-// a span up to today with no preset of its own ("the last 12 months"), as a chart saved from a
-// dashboard has
-const LAST = {
-	hour: (n) => (n === 1 ? __("Last 1 hour") : __("Last {0} hours", [n])),
-	day: (n) => (n === 1 ? __("Last 1 day") : __("Last {0} days", [n])),
-	week: (n) => (n === 1 ? __("Last 1 week") : __("Last {0} weeks", [n])),
-	month: (n) => (n === 1 ? __("Last 1 month") : __("Last {0} months", [n])),
-};
-const IN_MONTHS = { quarter: 3, year: 12 };
-const period_words = computed(() => {
-	if (period_condition.value) return value_words(period_condition.value);
-	const r = step.value?.range;
-	if (!r?.last) return __("Any time");
-	if (IN_MONTHS[r.unit]) return LAST.month(r.last * IN_MONTHS[r.unit]);
-	return LAST[r.unit]?.(r.last) || __("Any time");
-});
-function apply(condition) {
+
+function picked({ value, path }) {
+	const row = [...path].reverse().find((p) => p.field);
+	if (!row) return;
+	const name = ex.take(row.field);
+	const field = { ...row.field, fieldname: name };
+	if (name === date_field.value) return set_period(range_of_period(value));
+	const filter = filter_of(name, condition_kind(field), value, raw_value(field));
 	const filters = [...step.value.filters];
-	const { index } = open.value;
-	if (index >= 0) filters[index] = condition;
-	else filters.push(condition);
+	const at = typeof open.value?.index === "number" ? open.value.index : -1;
+	if (!filter) {
+		if (at >= 0) filters.splice(at, 1);
+	} else if (at >= 0) filters[at] = filter;
+	else filters.push(filter);
 	step.value.filters = filters;
-	open.value = null;
+}
+function set_period(range) {
+	const filters = step.value.filters.filter((_, k) => k !== date_index.value);
+	step.value.filters = filters;
+	step.value.range = range || null;
+	if (range) step.value.date_field = date_field.value;
 }
 function remove(index) {
-	if (index >= 0) step.value.filters = step.value.filters.filter((_, k) => k !== index);
-	open.value = null;
+	step.value.filters = step.value.filters.filter((_, k) => k !== index);
 }
-const levels = computed(() => split_level(ex.fields.value));
+function move(index, delta) {
+	const filters = [...step.value.filters];
+	const to = index + delta;
+	if (to < 0 || to >= filters.length || to === date_index.value) return;
+	[filters[index], filters[to]] = [filters[to], filters[index]];
+	step.value.filters = filters;
+}
+
+const empty_words = computed(() => __("All {0}", [nouns(step.value?.source).many]));
+defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
 </script>
 
 <template>
-	<PanelSection
+	<Section
 		:title="__('Filters')"
-		:can_add="!readonly"
-		:adding="open?.kind === 'pick'"
-		data_section="filters"
-		@add="(el) => (open = { kind: 'pick', anchor: el })"
+		:add_label="__('Add a filter')"
+		:adding="open?.index === -1"
+		:count="(date_field ? 1 : 0) + items.length"
+		:empty="empty_words"
+		:readonly="readonly"
+		:readonly_note="readonly_note"
+		data-section-filters
+		@add="add"
 	>
-		<PanelRow
+		<Item
 			v-if="date_field"
-			:label="field_of(date_field).label"
-			:name="period_words"
-			:active="open?.kind === 'period'"
-			data_row="date"
+			:icon="'lucide-calendar'"
+			:label="label_of(date_field)"
+			:value="has_period ? period_words(period_range, { day, __ }) : __('Any time')"
+			:removable="has_period && !readonly"
+			:readonly="readonly"
+			:active="open?.index === 'period'"
+			:focus_key="`filter:period:${ex.at.value}`"
+			data-row="date"
 			@open="edit_period"
+			@remove="set_period(null)"
 		/>
-		<PanelRow
-			v-for="{ f, k } in rows"
+		<Item
+			v-for="{ f, k } in items"
 			:key="k"
-			:label="field_of(f[0]).label"
-			:name="value_words(f)"
-			:removable="!readonly"
-			:active="open?.kind === 'edit' && open.index === k"
-			:data_row="`filter:${f[0]}`"
-			@open="(el) => edit(el, k, field_of(f[0]), ['timespan', 'between'].includes(f[1]))"
+			:icon="field_of(f[0]) ? field_icon(field_of(f[0])) : 'lucide-circle-alert'"
+			:label="label_of(f[0])"
+			:value="summary(f)"
+			:broken="broken(f)"
+			:readonly="readonly"
+			:active="open?.index === k"
+			:focus_key="`filter:${ex.at.value}:${f[0]}`"
+			:data-row="`filter:${f[0]}`"
+			@open="(el) => edit(el, k)"
 			@remove="remove(k)"
+			@move="(d) => move(k, d)"
 		/>
-	</PanelSection>
-	<Picker
-		v-if="open?.kind === 'pick'"
+	</Section>
+	<PickerPopover
+		v-if="open && root"
 		:anchor="open.anchor"
-		:own="levels.own"
-		:deeper="levels.deeper"
-		:related="ex.related.value"
-		:self="step?.source.type === 'DocType' ? step.source.name : null"
-		:accept="(f) => !f.each"
-		:lead="ex.date_field.value ? [ex.date_field.value] : []"
+		:opener="open.opener"
+		:placement="placement"
+		:width="placement === 'below' ? 'anchor' : 288"
+		:root="root"
+		:current="open.current"
+		:value="open.value"
+		:open_depth="open.depth"
 		@pick="picked"
-		@close="open = null"
-	/>
-	<FilterMenu
-		v-if="open?.kind === 'period'"
-		:anchor="open.anchor"
-		:field="open.field"
-		date
-		period
-		:condition="period_condition"
-		@apply="apply_period"
-		@remove="remove_period"
-		@close="open = null"
-	/>
-	<FilterMenu
-		v-else-if="open?.kind === 'edit'"
-		:key="`${open.index}:${open.field.fieldname}`"
-		:anchor="open.anchor"
-		:field="open.field"
-		:date="open.date"
-		:condition="open.index >= 0 ? step.filters[open.index] : null"
-		@apply="apply"
-		@remove="remove(open.index)"
 		@close="open = null"
 	/>
 </template>

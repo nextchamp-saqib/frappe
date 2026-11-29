@@ -1,212 +1,196 @@
 <script setup>
-// The panel's Group By: one row a field, a date with its period ("Month"). + picks a field from
-// the capped picker (Links, search across levels, Related records at the foot). A click on a date
-// row picks its period; on another row, another field. On a later step (Group By again) a number
-// groups in ranges: the range editor opens, and a click on the row opens it again.
+// The panel's Group By (grammar S1 to S3, I1, A1 to A3, P1 to P5): one item a group. + opens the
+// step picker on the fields; a date goes on to its grain, a number of an earlier result to how it
+// groups (each value, or in ranges); Related records at the foot bring a value of each record's
+// related list as a new column. A click on an item opens it on its choice now: a date on its
+// grain, with Back to its field.
 import { computed, inject, ref, watch } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
-import ListMenu from "../builder_shell/list_menu.vue";
-import PanelRow from "../builder_shell/panel_row.vue";
-import PanelSection from "../builder_shell/panel_section.vue";
-import Picker from "../builder_shell/picker.vue";
-import Ranges from "../builder_shell/ranges.vue";
-import SideMenu from "../builder_shell/side_menu.vue";
-import { field_icon, split_level } from "../builder_shell/use_field_picker.js";
-import { INTERVALS, is_numeric, range_words, ranges_column } from "./state.js";
+import Item from "../builder_shell/item.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
+import RangesEditor from "../builder_shell/ranges_editor.vue";
+import Section from "../builder_shell/section.vue";
+import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
+import { field_icon } from "../builder_shell/use_field_picker.js";
+import { INTERVALS, range_words, ranges_column } from "./state.js";
 
+const props = defineProps({
+	placement: { type: String, default: "beside" },
+});
+const emit = defineEmits(["closed"]);
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
-const levels = computed(() => split_level(ex.fields.value));
-// a date groups by a period even where its value alone does not (Created On)
-const groupable = (f) => f.can_group !== false || is_date(f);
+
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
-const field_of = (name) =>
-	ex.fields.value.find((f) => f.fieldname === name) || {
-		fieldname: name,
-		label: ex.label_of(ex.at.value, name),
-	};
-const interval_label = (v) => __(INTERVALS.find((i) => i.value === v)?.label || "");
-
-// -- ranges: a number of a result, grouped in ranges, is a new column (state.js ranges_column)
-const DEFAULT_RANGES = [
-	[1, 5],
-	[6, 20],
-	[21, ""],
-];
-const in_ranges = (f) =>
-	step.value?.source.type === "Result" &&
-	f &&
-	!is_date(f) &&
-	!f.calculated &&
-	is_numeric(f.fieldtype);
+const groupable = (f) => (f.can_group !== false || is_date(f)) && !f.via_related;
+const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
+const label_of = (name) => field_of(name)?.label || ex.label_of(ex.at.value, name);
 const ranges_of = (name) =>
-	step.value?.calculated.find((c) => c.fieldname === name && c.ui?.ranges);
-// the ranges a field had, when it is picked again
-const ranges_on = (of) => step.value?.calculated.find((c) => c.ui?.ranges && c.ui.of === of);
-function set_ranges(of, label, ranges) {
-	const c = ranges_column(of, label, ranges, __);
-	step.value.calculated = [
-		...step.value.calculated.filter((x) => x.fieldname !== c.fieldname),
-		c,
-	];
-	return c.fieldname;
-}
-function row_value(g) {
-	if (g.interval) return interval_label(g.interval);
+	step.value?.calculated.find((c) => c.fieldname === name && c.ui?.ranges) || null;
+
+function value_of(g) {
+	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
-	// a range keeps the label it was saved with ("No orders"), else says its ends
-	return c ? c.ui.ranges.map((r) => r[2] || range_words(r, __)).join(", ") : "";
+	// a range keeps the name it was given ("No orders"), else says its ends
+	if (c) return c.ui.ranges.map((r) => r[2] || range_words(r, __)).join(", ");
+	return "";
+}
+function icon_of(g) {
+	if (ranges_of(g.field)) return "lucide-ruler";
+	const f = field_of(g.field);
+	return f ? field_icon(f) : "lucide-circle-alert";
+}
+function name_of(g) {
+	const c = ranges_of(g.field);
+	return c ? label_of(c.ui.of) : label_of(g.field);
+}
+function broken(g) {
+	if (field_of(g.field) || ranges_of(g.field)) return "";
+	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
 
-// {kind: "add" | "replace" | "period", anchor, index}
-const open = ref(null);
-// the step's sections tell when a picker closes: an empty step made for it then goes
-const emit = defineEmits(["closed"]);
+// -- the picker
+const open = ref(null); // {anchor, opener, index (-1 adds), current, depth}
 watch(open, (now, before) => before && !now && emit("closed"));
+const root = computed(() => {
+	if (!open.value) return null;
+	const level = fields_level(ex, {
+		mode: "group",
+		accept: groupable,
+		placeholder: __("Group by…"),
+	});
+	if (ex.related.value?.length)
+		level.groups.push({
+			label: __("Related records"),
+			items: [
+				{
+					key: "__related",
+					label: __("A value of related records…"),
+					icon: "lucide-git-branch",
+					hint: String(ex.related.value.length),
+					next: () => related_level(ex, groupable),
+				},
+			],
+		});
+	return level;
+});
+function add({ anchor, opener }) {
+	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
+}
+function edit(el, k) {
+	const g = step.value.group[k];
+	const c = ranges_of(g.field);
+	if (c)
+		open.value = { anchor: el, opener: el, index: k, current: [c.ui.of, "ranges"], depth: 2 };
+	else if (g.interval)
+		open.value = {
+			anchor: el,
+			opener: el,
+			index: k,
+			current: [g.field, g.interval],
+			depth: 1,
+		};
+	else open.value = { anchor: el, opener: el, index: k, current: [g.field], depth: 0 };
+}
+
 function set_group(group) {
 	step.value.group = group;
-	if (!group.length) {
-		step.value.sort = null;
-		step.value.limit = null;
-	} else {
-		step.value.compare = null;
-		// a sort on a column the result no longer has
-		step.value.sort = null;
-	}
+	// a sort on a column the result no longer has, a limit of a grouping that went
+	step.value.sort = null;
+	if (!group.length) step.value.limit = null;
+	else step.value.compare = null;
 }
-function picked(field) {
-	let name = ex.take(field);
-	const f = ex.fields.value.find((x) => x.fieldname === name) || field;
-	const ranged = in_ranges(f);
-	// its own label: the result's column keeps "Count"
-	if (ranged)
-		name = set_ranges(
-			name,
-			__("{0} in ranges", [f.label]),
-			ranges_on(name)?.ui.ranges || DEFAULT_RANGES
-		);
-	const g = { field: name };
-	// one period at a time: a second date groups by its value
-	if (is_date(f) && !step.value.group.some((x) => x.interval)) g.interval = "Monthly";
+function picked({ item, value, path }) {
+	const row = [...path].reverse().find((p) => p.field);
+	if (!row) return;
+	let name = ex.take(row.field);
+	const k = open.value.index;
+	const before = k >= 0 ? step.value.group[k] : null;
+	let g = { field: name };
+	const last = path[path.length - 1];
+	if (is_date(row.field) && last !== row) g.interval = last.key;
+	// a ranges column goes when its group is replaced; picked again, its ranges come back
+	if (value !== undefined && item?.key === "ranges") {
+		const c = ranges_column(name, __("{0} in ranges", [row.field.label]), value, __);
+		step.value.calculated = [
+			...step.value.calculated.filter((x) => x.fieldname !== c.fieldname),
+			c,
+		];
+		g = { field: c.fieldname };
+	}
 	const group = [...step.value.group];
-	if (open.value.kind === "replace") group[open.value.index] = g;
+	if (k >= 0) group[k] = g;
 	else group.push(g);
 	set_group(group);
-	const index = open.value.kind === "replace" ? open.value.index : group.length - 1;
-	open.value = ranged ? { kind: "ranges", anchor: open.value.anchor, index } : null;
+	if (before && before.field !== g.field) drop_ranges(before.field);
 }
-function remove(k) {
-	const c = ranges_of(step.value.group[k]?.field);
-	set_group(step.value.group.filter((_, i) => i !== k));
-	// a range column goes with its group; its ranges come back when the field is picked again
-	if (c && !step.value.group.some((g) => g.field === c.fieldname))
+function drop_ranges(field) {
+	const c = ranges_of(field);
+	if (c && !step.value.group.some((x) => x.field === c.fieldname))
 		step.value.calculated = step.value.calculated.filter((x) => x !== c);
 }
-function row_open(el, k, g) {
-	if (ranges_of(g.field)) {
-		open.value = { kind: "ranges", anchor: el, index: k };
-		return;
-	}
-	open.value = g.interval
-		? { kind: "period", anchor: el, index: k }
-		: { kind: "replace", anchor: el, index: k };
+function remove(k) {
+	const g = step.value.group[k];
+	set_group(step.value.group.filter((_, i) => i !== k));
+	drop_ranges(g.field);
 }
-// an hour only of a Datetime: a Date holds days
-const holds_time = (name) =>
-	field_of(name).fieldtype === "Datetime" || ["creation", "modified"].includes(name);
-const period_rows = computed(() => [
-	...INTERVALS.filter(
-		(i) => !i.datetime || holds_time(step.value.group[open.value?.index]?.field)
-	).map((i) => ({ key: i.value, label: __(i.label) })),
-	{ key: "__field", label: __("Field"), into: true },
-]);
-const sub = ref(null);
-function period(row, el) {
-	if (row.key === "__field") {
-		sub.value = el;
-		return;
-	}
+function move(k, delta) {
 	const group = [...step.value.group];
-	group[open.value.index] = { ...group[open.value.index], interval: row.key };
+	const to = k + delta;
+	if (to < 0 || to >= group.length) return;
+	[group[k], group[to]] = [group[to], group[k]];
 	set_group(group);
-	open.value = null;
 }
+const empty_words = computed(() =>
+	__("Not grouped: one row per {0}", [nouns(step.value?.source).one])
+);
+defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 </script>
 
 <template>
-	<PanelSection
+	<Section
 		:title="__('Group By')"
-		can_add
-		:adding="open?.kind === 'add'"
-		data_section="group_by"
-		@add="(el) => (open = { kind: 'add', anchor: el })"
+		:add_label="__('Add a grouping')"
+		:adding="open?.index === -1"
+		:count="step?.group.length || 0"
+		:empty="empty_words"
+		data-section-group
+		@add="add"
 	>
-		<template v-if="step?.group.length">
-			<PanelRow
-				v-for="(g, k) in step.group"
-				:key="k"
-				:name="field_of(g.field).label"
-				:icon="ranges_of(g.field) ? 'lucide-hash' : field_icon(field_of(g.field))"
-				:value="row_value(g)"
-				removable
-				:active="open?.index === k && open.kind !== 'add'"
-				:data_row="`group:${g.field}`"
-				@open="(el) => row_open(el, k, g)"
-				@remove="remove(k)"
-			/>
-		</template>
-	</PanelSection>
-	<Picker
-		v-if="open && (open.kind === 'add' || open.kind === 'replace')"
-		:key="open.kind + open.index"
+		<Item
+			v-for="(g, k) in step.group"
+			:key="k"
+			:icon="icon_of(g)"
+			:label="name_of(g)"
+			:value="value_of(g)"
+			:broken="broken(g)"
+			:active="open?.index === k"
+			:focus_key="`group:${ex.at.value}:${k}`"
+			:data-row="`group:${g.field}`"
+			@open="(el) => edit(el, k)"
+			@remove="remove(k)"
+			@move="(d) => move(k, d)"
+		/>
+	</Section>
+	<PickerPopover
+		v-if="open && root"
 		:anchor="open.anchor"
-		:own="levels.own"
-		:deeper="levels.deeper"
-		:related="ex.related.value"
-		:self="step?.source.type === 'DocType' ? step.source.name : null"
-		:accept="groupable"
-		with_related
-		:lead="ex.date_field.value ? [ex.date_field.value] : []"
+		:opener="open.opener"
+		:placement="placement"
+		:width="placement === 'below' ? 'anchor' : 288"
+		:root="root"
+		:current="open.current"
+		:open_depth="open.depth"
 		@pick="picked"
 		@close="open = null"
-	/>
-	<Ranges
-		v-if="open?.kind === 'ranges' && ranges_of(step.group[open.index]?.field)"
-		:key="`ranges:${open.index}`"
-		:anchor="open.anchor"
-		:ranges="ranges_of(step.group[open.index].field).ui.ranges"
-		:label="field_of(ranges_of(step.group[open.index].field).ui.of).label"
-		@update="
-			(r) => {
-				const c = ranges_of(step.group[open.index].field);
-				set_ranges(c.ui.of, c.label, r);
-			}
-		"
-		@close="open = null"
-	/>
-	<template v-if="open?.kind === 'period'">
-		<SideMenu :anchor="open.anchor" :width="220" @close="(open = null), (sub = null)">
-			<ListMenu
-				:groups="[{ items: period_rows }]"
-				:searchable="false"
-				:cut="10"
-				:open_key="sub ? '__field' : step.group[open.index]?.interval"
-				@pick="period"
-				@into="period"
+	>
+		<template #editor="{ level, done }">
+			<RangesEditor
+				v-if="level.editor === 'ranges'"
+				:ranges="ranges_of(step.group[open.index]?.field)?.ui.ranges || []"
+				:done="done"
 			/>
-		</SideMenu>
-		<Picker
-			v-if="sub"
-			:anchor="sub"
-			:own="levels.own"
-			:deeper="levels.deeper"
-			:related="ex.related.value"
-			:self="step?.source.type === 'DocType' ? step.source.name : null"
-			:accept="groupable"
-			with_related
-			@pick="(f) => ((open = { ...open, kind: 'replace' }), (sub = null), picked(f))"
-			@close="sub = null"
-		/>
-	</template>
+		</template>
+	</PickerPopover>
 </template>
