@@ -37,15 +37,20 @@ const wide = ref(false);
 // The side is chosen once, at open, from the room there is. Left to the popper, it flips back
 // below as soon as a search shortens the list, and the search jumps under the pointer. Opened
 // above, it keeps its full height for every step, so its search stays where it was.
+// Where neither side has its full height, its list is as tall as the room on the side it opens:
+// its search and its foot stay in the window.
 const FULL = 440;
+const LIST = 320;
 function choose_side() {
 	const r = props.anchor?.getBoundingClientRect?.();
-	if (!r) return { side: "bottom", height: 0 };
-	const below = window.innerHeight - r.bottom;
-	if (below >= FULL || below >= r.top) return { side: "bottom", height: 0 };
-	return { side: "top", height: Math.min(FULL, r.top - 14) };
+	if (!r) return { side: "bottom", height: 0, list: LIST };
+	const below = window.innerHeight - r.bottom - 14;
+	const fit = (room) => Math.max(120, Math.min(LIST, room - (FULL - LIST)));
+	if (below >= FULL || below >= r.top) return { side: "bottom", height: 0, list: fit(below) };
+	const height = Math.min(FULL, r.top - 14);
+	return { side: "top", height, list: fit(height) };
 }
-const { side, height } = choose_side();
+const { side, height, list } = choose_side();
 
 function close() {
 	emit("close");
@@ -85,6 +90,7 @@ function pick(e) {
 				:value="value"
 				:open_depth="open_depth"
 				:hints="hints"
+				:max_height="list"
 				@pick="pick"
 				@step="wide = $event.kind === 'editor'"
 			>
