@@ -15,6 +15,7 @@ import { error_text } from "../errors.js";
 import AnalyticsChart from "../chart/chart.vue";
 import { number_cards as cards_of } from "../chart/chart_config.js";
 import ChartTab from "../builder_shell/chart_tab.vue";
+import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import { source_level } from "../builder_shell/levels.js";
 import NumberCard from "../builder_shell/number_card.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
@@ -117,7 +118,8 @@ const has_chart = computed(
 	() =>
 		(current_mode.value !== "rows" || Boolean(rows_chart.value)) &&
 		ex.chart_type.value !== "Table" &&
-		!ex.error.value
+		!ex.error.value &&
+		!ex.refused.value
 );
 // a result with no rows keeps its card, which says so
 // nothing to draw: the result list below says so once, with the filters that left nothing (T3)
@@ -590,7 +592,16 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					dismissible
 					@dismiss="ex.note.value = null"
 				/>
-				<template v-if="show_chart">
+				<!-- a number that would add two currencies: the ways in place of the result -->
+				<CurrencyRefusal
+					v-if="ex.refused.value"
+					class="min-h-[240px] flex-1 rounded-5 border border-outline-gray-2"
+					:refused="ex.refused.value"
+					:taking="ex.taking.value"
+					data-explore="currency-refusal"
+					@take="ex.take_way"
+				/>
+				<template v-else-if="show_chart">
 					<div
 						v-if="current_mode === 'number' && ex.chart_type.value === 'Number'"
 						class="grid shrink-0 gap-3"
@@ -657,7 +668,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					{{ save_blocked }}
 				</p>
 				<div
-					v-if="step && table_card"
+					v-if="step && table_card && !ex.refused.value"
 					class="flex min-h-[240px] flex-1 flex-col overflow-hidden rounded-5 border border-outline-gray-2 p-3"
 					data-explore="table-card"
 				>
@@ -672,7 +683,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					/>
 				</div>
 				<ResultView
-					v-else-if="step"
+					v-else-if="step && !ex.refused.value"
 					:columns="table?.columns || []"
 					:rows="table?.rows || []"
 					:state="table_state"

@@ -34,6 +34,37 @@ const ex = inject("explore");
 const host = useHost();
 const step = computed(() => ex.step.value);
 const shown = computed(() => (step.value ? numbers_of(step.value) : []));
+// a value the engine refused for adding amounts of several currencies: "₹ and $" in red (U1)
+const refused_keys = computed(() => new Set(ex.refused?.value?.metrics || []));
+const mixed = computed(() => {
+	const codes = ex.refused?.value?.currencies || [];
+	const symbol = (code) => {
+		try {
+			return (
+				new Intl.NumberFormat(host.locale || undefined, {
+					style: "currency",
+					currency: code,
+					currencyDisplay: "narrowSymbol",
+				})
+					.formatToParts(0)
+					.find((p) => p.type === "currency")?.value || code
+			);
+		} catch {
+			return code;
+		}
+	};
+	const symbols = codes.map(symbol);
+	return symbols.length === 2
+		? __("{0} and {1}", symbols)
+		: symbols.length
+		? symbols.join(", ")
+		: __("several currencies");
+});
+function refused_at(k) {
+	if (!refused_keys.value.size || !step.value) return "";
+	const keys = number_keys(step.value, label_of, __);
+	return refused_keys.value.has(keys[k]) ? mixed.value : "";
+}
 const names = computed(() => ex.values?.value || ex.labels.value);
 const dated = computed(() => Boolean(step.value?.group.some((g) => g.interval)));
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
@@ -398,6 +429,7 @@ function metric_doc(n) {
 			:icon="icon(n)"
 			:label="label(n, k)"
 			:value="value(n)"
+			:broken="refused_at(k)"
 			:removable="Boolean(step.numbers.length)"
 			:active="open?.index === k"
 			:focus_key="`value:${ex.at.value}:${k}`"
@@ -406,6 +438,13 @@ function metric_doc(n) {
 			@remove="remove(k)"
 			@move="(d) => move(k, d)"
 		/>
+		<p
+			v-if="ex.refused?.value?.ways?.length"
+			class="text-sm text-ink-red-7"
+			data-values-refused
+		>
+			{{ __("Adds amounts of several currencies: choose how to show them.") }}
+		</p>
 		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
 			{{
 				__(

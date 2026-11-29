@@ -103,6 +103,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	const error_retry = ref(false);
 	// "refused": the step asks what cannot be answered as it stands, which the person changes
 	const error_kind = ref(null);
+	// the engine refused a number that would add amounts of several currencies, with its ways
+	const refused = shallowRef(null);
+	const taking = ref("");
 	function load_failed(e) {
 		load_error.value = plain_error(e);
 		load_kind.value =
@@ -272,6 +275,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		error.value = null;
 		error_retry.value = false;
 		error_kind.value = null;
+		refused.value = null;
 		if (!more) {
 			if (i !== shown_at) result.value = rows.value = null;
 			else if (mode(steps.value[i]) === "rows") result.value = null;
@@ -342,11 +346,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				if (mine !== request) return;
 				result.value = out;
 				rows.value = null;
-				// amounts of several currencies are not added: the engine says so, in words
-				if (out.refused) {
-					error.value = out.refused.says;
-					error_kind.value = "refused";
-				}
+				// amounts of several currencies are not added: the engine says so, with its ways
+				refused.value = out.refused || null;
 			}
 		} catch (e) {
 			if (mine !== request) return;
@@ -418,6 +419,30 @@ export function use_explore(props, { embedded = false } = {}) {
 	const date_field = computed(() =>
 		step.value ? offered_date_field(step.value, base_fields(shown.value)) : null
 	);
+
+	// a way of a refusal is an edit like any other: its spec's steps in place of the ones it
+	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
+	async function take_way(way) {
+		const i = shown.value;
+		taking.value = way.way;
+		try {
+			const next = await steps_for_spec(way.spec, steps.value[i]?.chart_type || null);
+			if (!next) {
+				error.value = __("Explore cannot show this way. Open the chart's own page.");
+				return;
+			}
+			next.forEach((s, k) => {
+				const before = steps.value[k];
+				if (!before) return;
+				s.chart_type = before.chart_type;
+				if (before.options) s.options = before.options;
+			});
+			steps.value = [...next, ...steps.value.slice(i + 1)];
+			at.value = Math.min(at.value, steps.value.length - 1);
+		} finally {
+			taking.value = "";
+		}
+	}
 
 	// a field of a linked record reads as its path in a heading: "Customer › Territory"
 	function heading(c) {
@@ -902,6 +927,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_kind,
 		error_retry,
 		error_kind,
+		refused,
+		taking,
+		take_way,
 		reopen: () => open().catch(load_failed),
 		opening,
 		page_size,
