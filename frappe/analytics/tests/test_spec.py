@@ -4,6 +4,7 @@
 Metrics a Chart names."""
 
 import json
+import os
 from unittest.mock import patch
 
 import frappe
@@ -20,10 +21,14 @@ from frappe.analytics.spec import (
 	RollingRange,
 	SavedMetric,
 	SpecError,
+	Upgrade,
 	dump,
+	dump_options,
+	dump_rows,
 	key_of,
 	metric_of_doc,
 	parse,
+	parse_options,
 	parse_rows,
 	parse_steps,
 	rename_metric,
@@ -601,7 +606,7 @@ class TestSpecVersions(IntegrationTestCase):
 			return value
 
 		with (
-			patch.object(spec_module, "UPGRADES", {0: from_0, 1: from_1}),
+			patch.dict(spec_module.UPGRADES["query"], {0: Upgrade(from_0), 1: Upgrade(from_1)}),
 			patch.object(spec_module, "CURRENT_VERSION", 2),
 		):
 			old = {"version": 0, "metrics": [TODO], "when": {"interval": "month"}}
@@ -610,13 +615,308 @@ class TestSpecVersions(IntegrationTestCase):
 			self.assertEqual(spec.interval, "month")
 			# what the caller sent is not changed
 			self.assertIn("when", old)
-			self.assertEqual(dump(spec)["version"], 2)
+			# nothing it holds is newer than version 1, so version 1 still reads it
+			self.assertEqual(dump(spec)["version"], 1)
 
 	def test_every_stored_chart_reads_as_this_version(self):
 		for name, text in frappe.get_all("Chart", fields=["name", "spec"], as_list=True):
 			with self.subTest(name):
 				spec = parse(text)
 				self.assertEqual(parse(dump(spec)), spec)
+
+
+# a rows query and a chart's options of each shape, as `dump_rows` and `dump_options` write them
+ROWS_EXAMPLES = {
+	"doctype": {
+		"version": 1,
+		"source": {"doctype": "Sales Invoice Item", "parent_doctype": "Sales Invoice"},
+		"columns": ["item_code", "parent.customer"],
+		"filters": [["docstatus", "=", 1]],
+		"related": [
+			{"key": "notes", "label": "Notes", "doctype": "Note", "link_field": "item", "aggregate": "count"}
+		],
+		"order_by": [{"by": "item_code", "order": "desc"}],
+	},
+	"step": {
+		"version": 1,
+		"source": {"step": "by customer"},
+		"steps": {"by customer": {"metrics": [TODO], "group_by": ["owner"], "limit": 5}},
+	},
+}
+# what the Chart tab writes on every type
+CHART_TAB = {
+	"title": "Sales",
+	"description": "Net of returns",
+	"x_label": "Month",
+	"y_label": "Net",
+	"y_min": 0,
+	"show_values": True,
+	"show_legend": False,
+	"explore": {"steps": [], "at": 0},
+}
+OPTIONS_EXAMPLES = {
+	"Bar": {
+		"version": 1,
+		**CHART_TAB,
+		"stacked": True,
+		"color": "#2490ef",
+		"palette": "sequential",
+		"max_series": 5,
+	},
+	"Row": {
+		"version": 1,
+		**CHART_TAB,
+		"stacked": True,
+		"color": "red",
+		"palette": "categorical",
+		"max_series": 3,
+	},
+	"Line": {
+		"version": 1,
+		**CHART_TAB,
+		"color": "red",
+		"palette": "diverging",
+		"max_series": 3,
+		"y_min": 10.5,
+	},
+	"Donut": {"version": 1, **CHART_TAB, "palette": "sequential", "max_series": 4},
+	"Number": {"version": 1, **CHART_TAB, "color": "green", "sparkline": False},
+	"Table": {"version": 1, **CHART_TAB},
+}
+# what reaches the places EXAMPLES do not
+MORE_EXAMPLES = {
+	"calendar": v1(
+		metrics=[
+			{**TODO, "date_field": "date", "precision": 1, "format": "percent", "show_as": "running_total"}
+		],
+		time={"interval": "quarter", "range": {"calendar": "previous", "unit": "quarter"}},
+		filters=[["date", "is", "set"]],
+	),
+	"years": v1(
+		metrics=[
+			{"metric": "Net Sales", "show_as": "change"},
+			{"key": "f", "label": "F", "formula": "{net_sales} * 2", "precision": 0, "show_as": "change"},
+		],
+		time={"interval": "year", "range": {"last": 2, "unit": "year"}},
+	),
+}
+
+
+def places_read(read, value) -> set[str]:
+	"""The places and values of `KEY_VERSIONS` that `read(value)` meets."""
+	seen = set()
+	token = spec_module._seen.set(seen)
+	try:
+		read(value)
+	finally:
+		spec_module._seen.reset(token)
+	return seen
+
+
+def every_reader():
+	"""Each example with what reads it."""
+	for name, value in {**EXAMPLES, **MORE_EXAMPLES}.items():
+		yield name, parse, value
+	for name, value in ROWS_EXAMPLES.items():
+		yield name, parse_rows, value
+	for chart_type, value in OPTIONS_EXAMPLES.items():
+		yield chart_type, lambda v, t=chart_type: parse_options(v, t), value
+
+
+class TestTheVersionOnSave(IntegrationTestCase):
+	"""A stored value's version is the lowest version of Frappe that reads it (`KEY_VERSIONS`)."""
+
+	def test_the_readers_read_only_the_table(self):
+		reached = set()
+		for name, read, value in every_reader():
+			for place in places_read(read, value):
+				reached.add(place)
+				with self.subTest(name, place=place), patch.dict(spec_module.KEY_VERSIONS):
+					del spec_module.KEY_VERSIONS[place]
+					self.assertRaises(SpecError, read, value)
+					frappe.clear_last_message()
+		keys = {p for p in spec_module.KEY_VERSIONS if "=" not in p}
+		self.assertEqual(sorted(keys - reached), [], "a key no example reads")
+		choices = {p.split("=")[0] for p in spec_module.KEY_VERSIONS if "=" in p}
+		self.assertEqual(sorted(choices - {p.split("=")[0] for p in reached if "=" in p}), [])
+		# every value of a choice, read or not by an example, is accepted only with its entry
+		for pair in (p for p in spec_module.KEY_VERSIONS if "=" in p):
+			place, value = pair.split("=", 1)
+			with self.subTest(pair):
+				self.assertEqual(spec_module._choice(value, place, "x"), value)
+				with patch.dict(spec_module.KEY_VERSIONS), self.assertRaises(SpecError):
+					del spec_module.KEY_VERSIONS[pair]
+					spec_module._choice(value, place, "x")
+				frappe.clear_last_message()
+
+	def test_rows_and_options_round_trip(self):
+		for name, value in ROWS_EXAMPLES.items():
+			with self.subTest(name):
+				self.assertEqual(dump_rows(parse_rows(value)), value)
+		for chart_type, value in OPTIONS_EXAMPLES.items():
+			with self.subTest(chart_type):
+				self.assertEqual(dump_options(parse_options(value, chart_type), chart_type), value)
+				# options stored before they had a version are version 1
+				unversioned = {k: v for k, v in value.items() if k != "version"}
+				self.assertEqual(parse_options(json.dumps(unversioned), chart_type), unversioned)
+		colors = {"version": 1, "palette": ["red", "#2490ef"]}
+		self.assertEqual(dump_options(parse_options(colors, "Donut"), "Donut"), colors)
+		self.assertEqual(parse_options("", "Bar"), {})
+		self.assertEqual(dump_options({"version": 1}, "Bar"), {})
+
+	def test_dump_writes_the_lowest_version(self):
+		"""Under a version 2 that adds the hour, a new timespan and a palette: what uses none of them
+		is still stored as version 1, which every site reads."""
+		identity = Upgrade(lambda value: value)
+		added = {"time.interval=hour": 2, "filter.timespan=last 3 days": 2, "options.Bar.palette=warm": 2}
+		with (
+			patch.object(spec_module, "CURRENT_VERSION", 2),
+			patch.dict(spec_module.KEY_VERSIONS, added),
+			patch.dict(spec_module.UPGRADES, {k: {1: identity} for k in ("query", "rows", "options")}),
+		):
+			hourly = v1(metrics=[TODO], time={"interval": "hour"})
+			self.assertEqual(dump(parse(v1(metrics=[TODO], time={"interval": "day"})))["version"], 1)
+			self.assertEqual(dump(parse(hourly))["version"], 2)
+			self.assertEqual(dump(parse({**hourly, "version": 2}))["version"], 2)
+			# a newer value inside a step is newer too
+			stepped = v1(
+				metrics=[{"key": "n", "label": "N", "step": "s", "aggregate": "count"}],
+				steps={"s": {"metrics": [TODO], "time": {"interval": "hour"}}},
+			)
+			self.assertEqual(dump(parse(stepped))["version"], 2)
+			rows = ROWS_EXAMPLES["doctype"]
+			self.assertEqual(dump_rows(parse_rows(rows))["version"], 1)
+			recent = {**rows, "filters": [["creation", "timespan", "last 3 days"]]}
+			self.assertEqual(dump_rows(parse_rows(recent))["version"], 2)
+			self.assertEqual(dump_options({"palette": "sequential"}, "Bar")["version"], 1)
+			self.assertEqual(dump_options({"palette": "warm"}, "Bar")["version"], 2)
+
+	def test_an_upgrade_runs_once(self):
+		"""Each registered upgrade turns its example into the one it says, stores it above the
+		version it upgrades from, and does not run on what it wrote. A made-up version 2 of each kind
+		shows the test catches an upgrade whose `writes` misses a place."""
+		weekly = v1(metrics=[TODO], time={"interval": "week"})
+		made_up = {
+			"query": (
+				"time.interval=iso_week",
+				lambda v: {**v, "time": {**v["time"], "interval": "iso_week"}},
+				weekly,
+				{**weekly, "version": 2, "time": {"interval": "iso_week"}},
+			),
+			"rows": (
+				"order.order=descending",
+				lambda v: {**v, "order_by": [{**o, "order": "descending"} for o in v["order_by"]]},
+				ROWS_EXAMPLES["doctype"],
+				{
+					**ROWS_EXAMPLES["doctype"],
+					"version": 2,
+					"order_by": [{"by": "item_code", "order": "descending"}],
+				},
+			),
+			"options": (
+				"options.Bar.palette=blues",
+				lambda v: {**v, "palette": "blues"},
+				{"palette": "sequential"},
+				{"version": 2, "palette": "blues"},
+			),
+		}
+		for kind, upgrades in spec_module.UPGRADES.items():
+			for n, upgrade in upgrades.items():
+				with self.subTest(kind, version=n):
+					self.assertTrue(check_upgrade(kind, n, upgrade))
+		for kind, (place, rewrite, before, after) in made_up.items():
+			with self.subTest(kind):
+				calls = []
+
+				def counted(value, rewrite=rewrite):
+					calls.append(1)
+					return rewrite(value)
+
+				upgrade = Upgrade(counted, writes=(place,), before=before, after=after)
+				with (
+					patch.object(spec_module, "CURRENT_VERSION", 2),
+					patch.dict(spec_module.UPGRADES, {kind: {1: upgrade}}),
+					patch.dict(spec_module.KEY_VERSIONS, {place: 2}),
+				):
+					self.assertTrue(check_upgrade(kind, 1, upgrade))
+					self.assertEqual(len(calls), 1)
+				# the same upgrade with its place left at version 1: stored as 1, upgraded again
+				with (
+					patch.object(spec_module, "CURRENT_VERSION", 2),
+					patch.dict(spec_module.UPGRADES, {kind: {1: upgrade}}),
+					patch.dict(spec_module.KEY_VERSIONS, {place: 1}),
+				):
+					self.assertFalse(check_upgrade(kind, 1, upgrade))
+
+	def test_released_versions_are_frozen(self):
+		"""No entry at or below a released version differs from that version's snapshot."""
+		path = frappe.get_app_path("frappe", "analytics", "versions.json")
+		if not os.path.exists(path):
+			self.skipTest("no version has been released")
+		with open(path) as f:
+			released = {int(v): set(places) for v, places in json.load(f).items()}
+		last = max(released)
+		for place, version in spec_module.KEY_VERSIONS.items():
+			if version <= last:
+				with self.subTest(place):
+					self.assertIn(place, released[version])
+		for version, places in released.items():
+			for place in places:
+				self.assertEqual(spec_module.KEY_VERSIONS.get(place), version, place)
+
+	def test_a_newer_value_is_refused_by_what_this_version_cannot_read(self):
+		message = refused(self, {"version": 2, "metrics": [TODO], "calculated": []}, "newer version")
+		self.assertIn("<strong>calculated</strong> is not a key of a query", message)
+		self.assertNotIn("Use one of", message)
+		refused(self, {"version": 2, "metrics": [TODO]}, "version 2", "reads up to 1")
+		for value, words in (
+			({"version": 2, "stacked": "percent"}, "options.stacked must be true or false"),
+			({"version": 2, "reference_lines": [{"value": 1}]}, "options.reference_lines"),
+		):
+			with self.subTest(words), self.assertRaises(SpecError) as caught:
+				parse_options(value, "Bar")
+			frappe.clear_last_message()
+			self.assertIn("This chart's drawing was made by a newer version of Frappe", str(caught.exception))
+			self.assertIn(words, str(caught.exception))
+
+	def test_the_options_reader_refuses_what_its_type_does_not_draw(self):
+		for value, chart_type, words in (
+			({"limit": 5}, "Bar", "use max_series"),
+			({"stacked": "percent"}, "Bar", "must be true or false"),
+			({"stacked": True}, "Line", "is not a key of a Line chart's options"),
+			({"max_series": 5}, "Number", "is not a key of a Number chart's options"),
+			({"palette": "warm"}, "Donut", "'warm'"),
+			({"colors": ["red"]}, "Bar", "options.colors"),
+			({"version": 1, "explore": []}, "Bar", "options.explore must be an object"),
+			({"title": "x"}, "Pie", "is not a chart type"),
+			("[1]", "Bar", "must be an object"),
+			("{", "Bar", "valid JSON"),
+		):
+			with self.subTest(value), self.assertRaises(SpecError) as caught:
+				parse_options(value, chart_type)
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
+
+
+def check_upgrade(kind: str, n: int, upgrade: Upgrade) -> bool:
+	"""The upgrade gives its `after` from its `before`, stores it above version n, and reading
+	what it wrote does not run it again."""
+	read, write = {
+		"query": (parse, dump),
+		"rows": (parse_rows, dump_rows),
+		"options": (lambda v: parse_options(v, "Bar"), lambda o: dump_options(o, "Bar")),
+	}[kind]
+	after = write(read(upgrade.before))
+	if after != upgrade.after or after["version"] <= n:
+		return False
+	calls = []
+	original = spec_module.UPGRADES[kind][n]
+	spec_module.UPGRADES[kind][n] = Upgrade(lambda v: calls.append(1) or original.rewrite(v), *original[1:])
+	try:
+		read(after)
+	finally:
+		spec_module.UPGRADES[kind][n] = original
+	return not calls
 
 
 def _metric(name, **fields):
@@ -802,22 +1102,22 @@ class TestMetricIntegrity(IntegrationTestCase):
 			"at": 0,
 		}
 		frappe.db.set_value(
-			"Chart", self.chart.name, "options", json.dumps({"explore": explore, "colors": ["red"]})
+			"Chart", self.chart.name, "options", json.dumps({"explore": explore, "palette": ["red"]})
 		)
 		frappe.rename_doc("Metric", self.OLD, self.NEW)
 		options = json.loads(frappe.db.get_value("Chart", self.chart.name, "options"))
 		self.assertEqual(options["explore"]["steps"][0]["numbers"][0], {"kind": "saved", "name": self.NEW})
-		self.assertEqual(options["colors"], ["red"])
+		self.assertEqual(options["palette"], ["red"])
 
 	def test_a_spec_changed_without_its_explore_steps_drops_them(self):
 		chart = frappe.get_doc("Chart", self.chart.name)
-		chart.options = json.dumps({"explore": {"steps": [{"numbers": []}]}, "colors": ["red"]})
+		chart.options = json.dumps({"explore": {"steps": [{"numbers": []}]}, "palette": ["red"]})
 		chart.save()
 		self.assertIn("explore", json.loads(chart.options))
 		# the form or the API changes the spec only: Explore reopens it from the spec
 		chart.spec = json.dumps(v1(metrics=[{"metric": self.OLD}]))
 		chart.save()
-		self.assertEqual(json.loads(chart.options), {"colors": ["red"]})
+		self.assertEqual(json.loads(chart.options), {"version": 1, "palette": ["red"]})
 
 	def test_a_saved_metric_is_stored_by_its_own_name(self):
 		chart = frappe.get_doc("Chart", self.chart.name)
@@ -1019,6 +1319,85 @@ class TestChartDocument(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.chart(v1(metrics=[TODO]), options="[1]")
 		frappe.clear_last_message()
+
+	def test_a_chart_this_version_cannot_read_is_locked_with_the_reason(self):
+		"""A chart a newer Frappe saved (here its spec or its options set to version 2 in the
+		database) is locked wherever it shows, with what this version cannot read, and opens again
+		once it reads it."""
+		from frappe.analytics.api import get_chart, get_chart_data, get_dashboard
+
+		c = self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"color": "red"}))
+		board = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"Spec doc test {frappe.generate_hash(length=6)}",
+				"items": [{"item_type": "Chart", "chart": c.name, "width": "Full"}],
+			}
+		).insert()
+		stored = {"spec": c.spec, "options": c.options}
+		try:
+			for field, value, reason in (
+				(
+					"spec",
+					{"version": 2, "metrics": [TODO], "calculated": []},
+					"This query was made by a newer version of Frappe: calculated is not a key of a query",
+				),
+				(
+					"options",
+					{"version": 2, "stacked": "percent"},
+					"This chart's drawing was made by a newer version of Frappe: options.stacked must be true or false",
+				),
+			):
+				with self.subTest(field):
+					frappe.db.set_value("Chart", c.name, field, json.dumps(value))
+					frappe.clear_document_cache("Chart", c.name)
+					self.assertEqual(get_chart_data(c.name)["locked"], reason)
+					self.assertEqual(get_chart(c.name)["locked"], reason)
+					dashboard = get_dashboard(board.name)
+					self.assertEqual(dashboard["items"][0]["locked"], reason)
+					# the dashboard's own lock says what access to ask for; none would open this
+					self.assertNotIn("locked", dashboard)
+					frappe.db.set_value("Chart", c.name, field, stored[field])
+					frappe.clear_document_cache("Chart", c.name)
+			self.assertNotIn("locked", get_chart_data(c.name))
+			self.assertNotIn("locked", get_chart(c.name))
+		finally:
+			frappe.delete_doc("Dashboard", board.name, force=True)
+
+	def test_a_standard_chart_this_version_cannot_read_imports_and_is_locked(self):
+		"""`bench migrate` imports an app's standard Chart without `validate`: one of a newer version
+		is stored as it is, and locked when read."""
+		from frappe.analytics.api import get_chart_data
+		from frappe.modules.import_file import import_doc
+
+		newer = {"version": 2, "metrics": [TODO], "calculated": []}
+		import_doc(
+			{
+				"doctype": "Chart",
+				"name": "spec-doc-test-standard",
+				"chart_name": "Spec doc test standard",
+				"chart_type": "Number",
+				"is_standard": 1,
+				"module": "Desk",
+				"spec": json.dumps(newer),
+			}
+		)
+		self.assertEqual(json.loads(frappe.db.get_value("Chart", "spec-doc-test-standard", "spec")), newer)
+		self.assertIn("newer version of Frappe", get_chart_data("spec-doc-test-standard")["locked"])
+
+	def test_the_stored_options_are_canonical_and_checked(self):
+		c = self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"stacked": True}))
+		self.assertEqual(json.loads(c.options), {"version": 1, "stacked": True})
+		for options, words in (
+			({"limit": 5}, "use max_series"),
+			({"stacked": "percent"}, "must be true or false"),
+			({"sparkline": False}, "is not a key of a Bar chart's options"),
+			({"version": 2, "max_series": 5}, "newer version of Frappe"),
+		):
+			with self.subTest(options), self.assertRaises(SpecError) as caught:
+				self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps(options))
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
 
 	def test_a_range_with_only_a_start_counts_from_it(self):
 		marked = [["description", "=", MARK]]

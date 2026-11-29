@@ -579,6 +579,10 @@ export function use_explore(props, { embedded = false } = {}) {
 		try {
 			if (q.chart) {
 				const c = await call("frappe.analytics.api.get_chart", { name: q.chart });
+				if (c.locked) {
+					load_error.value = c.locked;
+					return;
+				}
 				if (c.options?.explore?.steps?.length) {
 					next = c.options.explore.steps;
 					next_at = c.options.explore.at ?? next.length - 1;

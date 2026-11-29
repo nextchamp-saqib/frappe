@@ -7,8 +7,12 @@ refusing a key or a value it does not know with a message that names it; `dump` 
 canonical JSON back. It reads no database: whether a DocType, a field, a step's column or a saved
 Metric exists is checked where the spec runs (`frappe.analytics.engine.check`).
 
-A spec carries `version`. A spec of an older version is upgraded through `UPGRADES` before it is
-parsed; one of a newer version is refused.
+A spec, a rows query and a chart's options carry `version`: the lowest version of Frappe that reads
+them as they are stored. `KEY_VERSIONS` says, for each place a value sits and for each value a place
+takes from a fixed list, the version in which it last changed form or meaning; the readers accept
+exactly what it lists, and `dump` writes the highest entry among what it holds. A value of an older
+version is upgraded through `UPGRADES` before it is read; one of a newer version is refused with the
+first thing this version cannot read.
 """
 
 import ast
@@ -16,6 +20,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, NamedTuple
@@ -25,10 +30,128 @@ from frappe import _
 
 CURRENT_VERSION = 1
 
-# version n -> a function that turns a spec of version n into one of version n + 1
-UPGRADES: dict[int, Callable[[dict], dict]] = {}
+# A place is `<shape>.<key>`, a value of a fixed list `<shape>.<key>=<value>`. A shape is what the
+# readers read wherever it sits: a step and a formula's part are a query and a metric. A filter is a
+# list: its operator is `filter.operator`, and the values of `is` and `timespan` are named by them. A
+# chart's options are read by its type, `options.<chart type>`. A release that adds a place or a
+# value, or changes one, gives it the release's version, and never edits an entry of a released one.
+KEY_VERSIONS: dict[str, int] = dict.fromkeys(
+	(
+		*("query.version", "query.metrics", "query.group_by", "query.time", "query.filters"),
+		*("query.related", "query.order_by", "query.limit", "query.steps"),
+		*("saved_metric.metric", "saved_metric.key", "saved_metric.label", "saved_metric.show_as"),
+		*("saved_metric.show_as=change", "saved_metric.show_as=percent_change"),
+		*("saved_metric.show_as=running_total", "saved_metric.show_as=share_of_total"),
+		*("metric.key", "metric.label", "metric.show_as", "metric.doctype", "metric.step"),
+		*("metric.parent_doctype", "metric.aggregate", "metric.field", "metric.filters"),
+		*("metric.date_field", "metric.format", "metric.precision"),
+		*("metric.show_as=change", "metric.show_as=percent_change", "metric.show_as=running_total"),
+		"metric.show_as=share_of_total",
+		*("metric.aggregate=count", "metric.aggregate=count_distinct", "metric.aggregate=sum"),
+		*("metric.aggregate=avg", "metric.aggregate=min", "metric.aggregate=max"),
+		*("metric.format=number", "metric.format=currency", "metric.format=percent"),
+		*("formula.key", "formula.label", "formula.show_as", "formula.formula", "formula.parts"),
+		*("formula.format", "formula.precision"),
+		*("formula.show_as=change", "formula.show_as=percent_change", "formula.show_as=running_total"),
+		"formula.show_as=share_of_total",
+		*("formula.format=number", "formula.format=currency", "formula.format=percent"),
+		*("group.field", "group.ranges", "group.key", "group.label"),
+		*("group_range.label", "group_range.from", "group_range.to"),
+		*("time.interval", "time.range"),
+		*("time.interval=day", "time.interval=week", "time.interval=month", "time.interval=quarter"),
+		"time.interval=year",
+		*("date_range.from", "date_range.to"),
+		*("rolling_range.last", "rolling_range.unit"),
+		*("rolling_range.unit=day", "rolling_range.unit=week", "rolling_range.unit=month"),
+		*("rolling_range.unit=quarter", "rolling_range.unit=year"),
+		*("calendar_range.calendar", "calendar_range.unit"),
+		*("calendar_range.calendar=current", "calendar_range.calendar=previous"),
+		*("calendar_range.unit=day", "calendar_range.unit=week", "calendar_range.unit=month"),
+		*("calendar_range.unit=quarter", "calendar_range.unit=year"),
+		*("related.key", "related.label", "related.doctype", "related.link_field", "related.aggregate"),
+		*("related.field", "related.filters", "related.via", "related.parent_doctype"),
+		*("related.aggregate=count", "related.aggregate=count_distinct", "related.aggregate=sum"),
+		*("related.aggregate=avg", "related.aggregate=min", "related.aggregate=max"),
+		*("order.by", "order.order", "order.order=asc", "order.order=desc"),
+		# the operators `frappe.database.operator_map` builds a filter with
+		*("filter.operator==", "filter.operator=!=", "filter.operator=<", "filter.operator=>"),
+		*("filter.operator=<=", "filter.operator=>=", "filter.operator=in", "filter.operator=not in"),
+		*("filter.operator=like", "filter.operator=not like", "filter.operator=is"),
+		*("filter.operator=between", "filter.operator=timespan"),
+		*("filter.is=set", "filter.is=not set"),
+		# the timespans `frappe.utils.data.get_timespan_date_range` reads
+		*("filter.timespan=today", "filter.timespan=yesterday", "filter.timespan=tomorrow"),
+		*("filter.timespan=this week", "filter.timespan=this month", "filter.timespan=this quarter"),
+		*("filter.timespan=this year", "filter.timespan=last week", "filter.timespan=last month"),
+		*("filter.timespan=last quarter", "filter.timespan=last 6 months", "filter.timespan=last year"),
+		*("filter.timespan=last 7 days", "filter.timespan=last 14 days", "filter.timespan=last 30 days"),
+		*("filter.timespan=last 90 days", "filter.timespan=next week", "filter.timespan=next month"),
+		*("filter.timespan=next quarter", "filter.timespan=next 6 months", "filter.timespan=next year"),
+		*("filter.timespan=next 7 days", "filter.timespan=next 14 days", "filter.timespan=next 30 days"),
+		*("rows.version", "rows.source", "rows.columns", "rows.filters", "rows.related"),
+		*("rows.order_by", "rows.steps"),
+		*("source.doctype", "source.parent_doctype", "source.step"),
+		# what each chart type draws, and what the Chart tab writes on every type
+		*(
+			f"options.{chart_type}.{key}"
+			for chart_type in ("Number", "Line", "Bar", "Row", "Donut", "Table")
+			for key in (
+				*("version", "explore", "title", "description", "x_label", "y_label", "y_min"),
+				*("show_values", "show_legend"),
+			)
+		),
+		*("options.Bar.stacked", "options.Bar.color", "options.Bar.palette", "options.Bar.max_series"),
+		*("options.Row.stacked", "options.Row.color", "options.Row.palette", "options.Row.max_series"),
+		*("options.Line.color", "options.Line.palette", "options.Line.max_series"),
+		*("options.Donut.palette", "options.Donut.max_series"),
+		*("options.Number.color", "options.Number.sparkline"),
+		*(
+			f"options.{chart_type}.palette={ramp}"
+			for chart_type in ("Line", "Bar", "Row", "Donut")
+			for ramp in ("sequential", "categorical", "diverging")
+		),
+	),
+	1,
+)
 
-AGGREGATES = ("count", "count_distinct", "sum", "avg", "min", "max")
+
+class Upgrade(NamedTuple):
+	"""Turns a stored value of version n into one of version n + 1. `writes` names the places the
+	rewrite writes; each has n + 1 in `KEY_VERSIONS`, so what it rewrote is stored at n + 1 and never
+	upgraded again. `before` and `after` are its example: `dump(parse(before)) == after`."""
+
+	rewrite: Callable[[dict], dict]
+	writes: tuple[str, ...] = ()
+	before: dict | None = None
+	after: dict | None = None
+
+
+# what is stored -> version n -> its upgrade to n + 1
+UPGRADES: dict[str, dict[int, Upgrade]] = {"query": {}, "rows": {}, "options": {}}
+
+# the places and values read while `dump` reads what it writes, to learn its version
+_seen: ContextVar[set | None] = ContextVar("analytics_spec_seen", default=None)
+# while a value of a newer version is read for the first thing this version cannot read
+_newer: ContextVar[bool] = ContextVar("analytics_spec_newer", default=False)
+
+
+def keys_at(shape: str) -> tuple[str, ...]:
+	"""The keys `KEY_VERSIONS` lists for a shape."""
+	start = f"{shape}."
+	return tuple(p[len(start) :] for p in KEY_VERSIONS if p.startswith(start) and "=" not in p)
+
+
+def values_at(place: str) -> tuple[str, ...]:
+	"""The values `KEY_VERSIONS` lists for a place that takes one of a fixed list."""
+	start = f"{place}="
+	return tuple(p[len(start) :] for p in KEY_VERSIONS if p.startswith(start))
+
+
+def _use(place: str):
+	if (seen := _seen.get()) is not None:
+		seen.add(place)
+
+
 # no rows means 0 for these; for the others no rows means no value
 ZERO_WHEN_EMPTY = frozenset({"count", "count_distinct", "sum"})
 # the Metric DocType's Select shows Desk's words; they mean these
@@ -40,58 +163,10 @@ DOCTYPE_AGGREGATES = {
 	"Min": "min",
 	"Max": "max",
 }
-FORMATS = ("number", "currency", "percent")
 DOCTYPE_FORMATS = {"Number": "number", "Currency": "currency", "Percent": "percent"}
-SHOW_AS = ("change", "percent_change", "running_total", "share_of_total")
 # a change compares each period with the one before
 NEEDS_TIME = frozenset({"change", "percent_change"})
-UNITS = ("day", "week", "month", "quarter", "year")
-CALENDAR = ("current", "previous")
-ORDERS = ("asc", "desc")
 GOOD_DIRECTIONS = ("Higher", "Lower")
-# the operators `frappe.database.operator_map` builds a filter with
-OPERATORS = (
-	"=",
-	"!=",
-	"<",
-	">",
-	"<=",
-	">=",
-	"in",
-	"not in",
-	"like",
-	"not like",
-	"is",
-	"between",
-	"timespan",
-)
-# the timespans `frappe.utils.data.get_timespan_date_range` reads
-TIMESPANS = (
-	"today",
-	"yesterday",
-	"tomorrow",
-	"this week",
-	"this month",
-	"this quarter",
-	"this year",
-	"last week",
-	"last month",
-	"last quarter",
-	"last 6 months",
-	"last year",
-	"last 7 days",
-	"last 14 days",
-	"last 30 days",
-	"last 90 days",
-	"next week",
-	"next month",
-	"next quarter",
-	"next 6 months",
-	"next year",
-	"next 7 days",
-	"next 14 days",
-	"next 30 days",
-)
 
 KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 PATH = re.compile(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,6}")
@@ -273,7 +348,6 @@ class Spec:
 	order_by: tuple[Order, ...] = ()
 	limit: int | None = None
 	steps: dict[str, "Spec"] = field(default_factory=dict)
-	version: int = CURRENT_VERSION
 
 	@property
 	def interval(self) -> str | None:
@@ -327,16 +401,21 @@ class _Reader:
 			return f"{self.where}[{part}]"
 		return f"{self.where}.{part}" if self.where else part
 
-	def object(self, keys: tuple[str, ...], what: str) -> dict:
+	def object(self, shape: str, what: str, without: tuple[str, ...] = ()) -> dict:
+		"""The object, holding only keys `KEY_VERSIONS` lists for its shape."""
 		if not isinstance(self.value, dict):
 			refuse(_("{0} must be an object").format(self.where or what))
+		keys = tuple(k for k in keys_at(shape) if k not in without)
 		for k in self.value:
 			if k not in keys:
+				if _newer.get():
+					refuse(_("{0} is not a key of {1}").format(frappe.bold(self.at(k)), what))
 				refuse(
 					_("{0} is not a key of {1}. Use one of: {2}").format(
 						frappe.bold(self.at(k)), what, ", ".join(keys)
 					)
 				)
+			_use(f"{shape}.{k}")
 		return self.value
 
 
@@ -362,15 +441,20 @@ def _text(value, where: str, required=True, most: int = 140) -> str | None:
 	return value
 
 
-def _choice(value, choices: tuple, where: str, required=True):
+def _choice(value, place: str, where: str, required=True):
+	"""One of the values `KEY_VERSIONS` lists for the place."""
 	if value is None and not required:
 		return None
-	if value not in choices:
+	choices = values_at(place)
+	if not isinstance(value, str) or value not in choices:
+		if _newer.get():
+			refuse(_("{0} is not a value of {1}").format(frappe.bold(repr(value)), where))
 		refuse(
 			_("{0} is not a value of {1}. Use one of: {2}").format(
 				frappe.bold(repr(value)), where, ", ".join(choices)
 			)
 		)
+	_use(f"{place}={value}")
 	return value
 
 
@@ -427,16 +511,16 @@ def parse_filter(value, where: str) -> Filter:
 		refuse(_("{0} must be [field, operator, value]: {1}").format(where, frappe.as_json(value)))
 	fieldname = _path(value[0], f"{where}[0]")
 	op = value[1].lower() if isinstance(value[1], str) else value[1]
-	_choice(op, OPERATORS, f"{where}[1]")
+	_choice(op, "filter.operator", f"{where}[1]")
 	v = value[2]
 	if op in ("in", "not in"):
 		v = [_scalar(x, f"{where}[2]") for x in _list(v, f"{where}[2]", least=1)]
 	elif op == "between":
 		v = [_scalar(x, f"{where}[2]") for x in _list(v, f"{where}[2]", most=2, least=2)]
 	elif op == "is":
-		_choice(v, ("set", "not set"), f"{where}[2]")
+		_choice(v, "filter.is", f"{where}[2]")
 	elif op == "timespan":
-		_choice(v, TIMESPANS, f"{where}[2]")
+		_choice(v, "filter.timespan", f"{where}[2]")
 	elif op in ("like", "not like"):
 		_text(v, f"{where}[2]")
 	else:
@@ -460,17 +544,18 @@ def _is_date(value) -> bool:
 
 def parse_range(value, where: str = "time.range") -> TimeRange:
 	if isinstance(value, dict) and "last" in value:
-		r = _Reader(value, where).object(("last", "unit"), "a rolling range")
+		r = _Reader(value, where).object("rolling_range", "a rolling range")
 		return RollingRange(
-			_int(r.get("last"), f"{where}.last", 1, 1000), _choice(r.get("unit"), UNITS, f"{where}.unit")
+			_int(r.get("last"), f"{where}.last", 1, 1000),
+			_choice(r.get("unit"), "rolling_range.unit", f"{where}.unit"),
 		)
 	if isinstance(value, dict) and "calendar" in value:
-		r = _Reader(value, where).object(("calendar", "unit"), "a calendar range")
+		r = _Reader(value, where).object("calendar_range", "a calendar range")
 		return CalendarRange(
-			_choice(r.get("calendar"), CALENDAR, f"{where}.calendar"),
-			_choice(r.get("unit"), UNITS, f"{where}.unit"),
+			_choice(r.get("calendar"), "calendar_range.calendar", f"{where}.calendar"),
+			_choice(r.get("unit"), "calendar_range.unit", f"{where}.unit"),
 		)
-	r = _Reader(value, where).object(("from", "to"), "a range")
+	r = _Reader(value, where).object("date_range", "a range")
 	ends = []
 	for end in ("from", "to"):
 		v = r.get(end)
@@ -485,8 +570,8 @@ def parse_range(value, where: str = "time.range") -> TimeRange:
 
 
 def _time(value, where="time") -> Time:
-	r = _Reader(value, where).object(("interval", "range"), "time")
-	interval = _choice(r.get("interval"), UNITS, f"{where}.interval", required=False)
+	r = _Reader(value, where).object("time", "time")
+	interval = _choice(r.get("interval"), "time.interval", f"{where}.interval", required=False)
 	time_range = parse_range(r["range"], f"{where}.range") if r.get("range") is not None else None
 	if not interval and not time_range:
 		refuse(_("{0} needs an interval, a range or both").format(where))
@@ -496,12 +581,12 @@ def _time(value, where="time") -> Time:
 def _group(value, where: str) -> Group:
 	if isinstance(value, str):
 		return FieldGroup(_path(value, where))
-	r = _Reader(value, where).object(("field", "ranges", "key", "label"), "a group in ranges")
+	r = _Reader(value, where).object("group", "a group in ranges")
 	fieldname = _path(r.get("field"), f"{where}.field")
 	ranges = []
 	for i, item in enumerate(_list(r.get("ranges"), f"{where}.ranges", MAX_RANGES, least=1)):
 		at = f"{where}.ranges[{i}]"
-		x = _Reader(item, at).object(("label", "from", "to"), "a range")
+		x = _Reader(item, at).object("group_range", "a range")
 		start, end = _number(x.get("from"), f"{at}.from"), _number(x.get("to"), f"{at}.to")
 		if start is None and end is None:
 			refuse(_("{0} needs from, to or both").format(at))
@@ -516,11 +601,8 @@ def _group(value, where: str) -> Group:
 
 
 def _related(value, where: str) -> Related:
-	r = _Reader(value, where).object(
-		("key", "label", "doctype", "link_field", "aggregate", "field", "filters", "via", "parent_doctype"),
-		"a related value",
-	)
-	aggregate = _choice(r.get("aggregate"), AGGREGATES, f"{where}.aggregate")
+	r = _Reader(value, where).object("related", "a related value")
+	aggregate = _choice(r.get("aggregate"), "related.aggregate", f"{where}.aggregate")
 	fieldname = _path(r.get("field"), f"{where}.field", required=aggregate != "count")
 	if fieldname and "." in fieldname:
 		refuse(_("{0} must be a field of the related DocType itself").format(f"{where}.field"))
@@ -541,26 +623,10 @@ def _related(value, where: str) -> Related:
 
 
 def _order(value, where: str) -> Order:
-	r = _Reader(value, where).object(("by", "order"), "an order")
+	r = _Reader(value, where).object("order", "an order")
 	if not isinstance(r.get("by"), str) or not r["by"]:
 		refuse(_("{0} must name a column").format(f"{where}.by"))
-	return Order(r["by"], _choice(r.get("order", "asc"), ORDERS, f"{where}.order"))
-
-
-SHARED_METRIC_KEYS = ("key", "label", "show_as")
-AGGREGATE_KEYS = (
-	*SHARED_METRIC_KEYS,
-	"doctype",
-	"step",
-	"parent_doctype",
-	"aggregate",
-	"field",
-	"filters",
-	"date_field",
-	"format",
-	"precision",
-)
-FORMULA_KEYS = (*SHARED_METRIC_KEYS, "formula", "parts", "format", "precision")
+	return Order(r["by"], _choice(r.get("order", "asc"), "order.order", f"{where}.order"))
 
 
 def _metric(value, where: str, part=False) -> Metric:
@@ -572,7 +638,8 @@ def _metric(value, where: str, part=False) -> Metric:
 		)
 	if not isinstance(value, dict):
 		refuse(_("{0} must be an object").format(where))
-	show_as = _choice(value.get("show_as"), SHOW_AS, f"{where}.show_as", required=False)
+	shape = "saved_metric" if "metric" in value else "formula" if "formula" in value else "metric"
+	show_as = _choice(value.get("show_as"), f"{shape}.show_as", f"{where}.show_as", required=False)
 	if part and show_as:
 		refuse(_("{0}: a part of a formula has no show_as; give it to the formula").format(where))
 	label = _text(value.get("label"), f"{where}.label", required=False)
@@ -585,14 +652,14 @@ def _metric(value, where: str, part=False) -> Metric:
 		return key_of(default)
 
 	if "metric" in value:
-		_Reader(value, where).object(("metric", *SHARED_METRIC_KEYS), "a saved metric")
+		_Reader(value, where).object("saved_metric", "a saved metric")
 		name = _text(value.get("metric"), f"{where}.metric")
 		return SavedMetric(name, key(label or name), label, show_as)
 
 	if "formula" in value:
 		if part:
 			refuse(_("{0}: a part of a formula cannot be a formula").format(where))
-		r = _Reader(value, where).object(FORMULA_KEYS, "a formula")
+		r = _Reader(value, where).object("formula", "a formula")
 		formula = _text(r.get("formula"), f"{where}.formula", most=1000)
 		parse_formula(formula)
 		parts = tuple(
@@ -607,13 +674,13 @@ def _metric(value, where: str, part=False) -> Metric:
 			label=label or k,
 			formula=formula,
 			parts=parts,
-			format=_choice(r.get("format", "number"), FORMATS, f"{where}.format"),
+			format=_choice(r.get("format", "number"), "formula.format", f"{where}.format"),
 			precision=_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
 			show_as=show_as,
 		)
 
-	r = _Reader(value, where).object(AGGREGATE_KEYS, "a metric")
-	aggregate = _choice(r.get("aggregate"), AGGREGATES, f"{where}.aggregate")
+	r = _Reader(value, where).object("metric", "a metric")
+	aggregate = _choice(r.get("aggregate"), "metric.aggregate", f"{where}.aggregate")
 	doctype = _text(r.get("doctype"), f"{where}.doctype", required=False)
 	step = _text(r.get("step"), f"{where}.step", required=False, most=MAX_STEP_NAME)
 	if bool(doctype) == bool(step):
@@ -633,13 +700,12 @@ def _metric(value, where: str, part=False) -> Metric:
 		field=_path(r.get("field"), f"{where}.field", required=aggregate != "count"),
 		filters=parse_filters(r.get("filters"), f"{where}.filters"),
 		date_field=_path(r.get("date_field"), f"{where}.date_field", required=False),
-		format=_choice(r.get("format", "number"), FORMATS, f"{where}.format"),
+		format=_choice(r.get("format", "number"), "metric.format", f"{where}.format"),
 		precision=_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
 		show_as=show_as,
 	)
 
 
-SPEC_KEYS = ("version", "metrics", "group_by", "time", "filters", "related", "order_by", "limit", "steps")
 # the keys of the format before version 1, refused by name
 OLD_KEYS = {
 	"time_interval": "time.interval",
@@ -662,8 +728,7 @@ def _spec(value, where: str, in_step: bool, step_name: str | None = None) -> Spe
 				if new
 				else _("{0} is not a key of this version").format(frappe.bold(old))
 			)
-	keys = tuple(k for k in SPEC_KEYS if not (in_step and k in ("steps", "version")))
-	r = _Reader(value, where).object(keys, "a query")
+	r = _Reader(value, where).object("query", "a query", ("steps", "version") if in_step else ())
 	at = (lambda k: f"{where}.{k}") if where else (lambda k: k)
 	if not r.get("metrics"):
 		# what every screen shows when a part of a query went: say it as the panel says it
@@ -820,33 +885,84 @@ def _check_steps(spec: Spec, steps: dict[str, Spec]):
 		depth(name, ())
 
 
-def _version(value) -> dict:
+def _stored(kind: str) -> dict:
+	"""What the messages call a stored value of each kind."""
+	return {
+		"query": {
+			"what": _("A query"),
+			"newer": _("This query was made by a newer version of Frappe: {0}"),
+			"newer_version": _(
+				"This query is of version {0}, made by a newer version of Frappe; this one reads up to {1}"
+			),
+			"old": _("A query of version {0} cannot be read"),
+		},
+		"rows": {
+			"what": _("A rows query"),
+			"newer": _("This rows query was made by a newer version of Frappe: {0}"),
+			"newer_version": _(
+				"This rows query is of version {0}, made by a newer version of Frappe; this one reads up to {1}"
+			),
+			"old": _("A rows query of version {0} cannot be read"),
+		},
+		"options": {
+			"what": _("A chart's options"),
+			"newer": _("This chart's drawing was made by a newer version of Frappe: {0}"),
+			"newer_version": _(
+				"This chart's drawing is of version {0}, made by a newer version of Frappe; this one draws up to {1}"
+			),
+			"old": _("A chart's options of version {0} cannot be read"),
+		},
+	}[kind]
+
+
+def _read(value, kind: str, read: Callable[[dict], Any]):
+	"""`read` of a stored or posted value, upgraded first when it is of an older version. One of a
+	newer version is refused with the first thing this version's reader refuses in it, or, when it
+	reads it all, with the two versions: a newer version can change what a place means."""
+	words = _stored(kind)
 	if not isinstance(value, dict):
-		refuse(_("A query must be an object"))
-	if "version" not in value:
-		refuse(_("A query needs its version: {0}").format(frappe.bold('"version": 1')))
-	version = value["version"]
+		refuse(_("{0} must be an object").format(words["what"]))
+	if "version" not in value and kind != "options":
+		refuse(_("{0} needs its version: {1}").format(words["what"], frappe.bold('"version": 1')))
+	# options stored before they had a version are version 1
+	version = value.get("version", 1)
 	if not isinstance(version, int) or isinstance(version, bool) or version < 0:
 		refuse(_("version must be a whole number: {0}").format(repr(version)))
 	if version > CURRENT_VERSION:
-		refuse(
-			_(
-				"This query is of version {0}, made by a newer version of Frappe; this one reads up to {1}"
-			).format(version, CURRENT_VERSION)
-		)
-	return upgrade(value)
+		token = _newer.set(True)
+		try:
+			read(value)
+		except SpecError as e:
+			frappe.clear_last_message()
+			refuse(words["newer"].format(str(e)))
+		finally:
+			_newer.reset(token)
+		refuse(words["newer_version"].format(version, CURRENT_VERSION))
+	return read(upgrade(value, kind))
 
 
-def upgrade(value: dict) -> dict:
-	"""A spec of an older version, brought to the current one, one version at a time."""
-	version = value["version"]
+def upgrade(value: dict, kind: str = "query") -> dict:
+	"""A stored value of an older version, brought to the current one, one version at a time."""
+	version = value.get("version", 1)
 	while version < CURRENT_VERSION:
-		if version not in UPGRADES:
-			refuse(_("A query of version {0} cannot be read").format(version))
-		value = UPGRADES[version](dict(value))
+		if version not in UPGRADES[kind]:
+			refuse(_stored(kind)["old"].format(version))
+		value = UPGRADES[kind][version].rewrite(dict(value))
 		version += 1
 		value["version"] = version
 	return value
+
+
+def _lowest_version(read: Callable[[dict], Any], body: dict) -> int:
+	"""The lowest version of Frappe that reads `body`: the highest `KEY_VERSIONS` entry among the
+	places and values its reader meets in it."""
+	seen = set()
+	token = _seen.set(seen)
+	try:
+		read(body)
+	finally:
+		_seen.reset(token)
+	return max((KEY_VERSIONS[p] for p in seen), default=1)
 
 
 def loads(value):
@@ -863,8 +979,11 @@ def loads(value):
 
 def parse(value) -> Spec:
 	"""A spec, stored or posted, as typed objects. Refuses what is not this version's shape."""
-	value = _version(loads(value))
-	spec = _spec({k: v for k, v in value.items() if k not in ("version", "steps")}, "", in_step=False)
+	return _read(loads(value), "query", _query)
+
+
+def _query(value: dict) -> Spec:
+	spec = _spec(value, "", in_step=False)
 	steps = _steps(value.get("steps"))
 	spec = replace(spec, steps=steps)
 	_check_steps(spec, steps)
@@ -872,7 +991,7 @@ def parse(value) -> Spec:
 
 
 def parse_source(value, where="source") -> Source:
-	r = _Reader(value, where).object(("doctype", "parent_doctype", "step"), "a source")
+	r = _Reader(value, where).object("source", "a source")
 	doctype = _text(r.get("doctype"), f"{where}.doctype", required=False)
 	step = _text(r.get("step"), f"{where}.step", required=False, most=MAX_STEP_NAME)
 	if bool(doctype) == bool(step):
@@ -882,10 +1001,11 @@ def parse_source(value, where="source") -> Source:
 
 def parse_rows(value) -> Rows:
 	"""What a table of a source's rows reads."""
-	value = _version(loads(value))
-	r = _Reader(value, "").object(
-		("version", "source", "columns", "filters", "related", "order_by", "steps"), "a rows query"
-	)
+	return _read(loads(value), "rows", _rows)
+
+
+def _rows(value: dict) -> Rows:
+	r = _Reader(value, "").object("rows", "a rows query")
 	source = parse_source(r.get("source"))
 	columns = tuple(_path(c, f"columns[{i}]") for i, c in enumerate(_list(r.get("columns"), "columns", 200)))
 	related = tuple(
@@ -919,15 +1039,108 @@ def parse_steps(value) -> dict[str, Spec]:
 	return steps
 
 
+# a chart's options
+
+# the options' keys before version 1, refused by name
+OLD_OPTION_KEYS = {"limit": "max_series"}
+
+
+def parse_options(value, chart_type: str) -> dict:
+	"""A chart's options as its type draws them, `{}` when it has none. Refuses a key or a value its
+	type does not draw: an option ignored in silence draws other numbers."""
+	if isinstance(value, str):
+		if not value.strip():
+			return {}
+		try:
+			value = json.loads(value)
+		except ValueError as e:
+			refuse(_("Options must be valid JSON: {0}").format(str(e)))
+	if value is None or value == {}:
+		return {}
+	return _read(value, "options", lambda v: _options(v, chart_type))
+
+
+def _options(value: dict, chart_type: str) -> dict:
+	shape = f"options.{chart_type}"
+	if not keys_at(shape):
+		refuse(_("{0} is not a chart type").format(frappe.bold(repr(chart_type))))
+	for old, new in OLD_OPTION_KEYS.items():
+		if old in value:
+			refuse(_("{0} is not a key of this version: use {1}").format(frappe.bold(f"options.{old}"), new))
+	r = _Reader(value, "options").object(shape, _("a {0} chart's options").format(_(chart_type)))
+	out = {}
+	for k, v in r.items():
+		at = f"options.{k}"
+		match k:
+			case "version":
+				continue
+			case "explore":
+				# Explore's own state, which reopens the chart's steps; it draws nothing
+				if not isinstance(v, dict):
+					refuse(_("{0} must be an object").format(at))
+			case "title" | "x_label" | "y_label" | "color":
+				_text(v, at)
+			case "description":
+				_text(v, at, most=1000)
+			case "y_min":
+				_number(v, at)
+			case "show_values" | "show_legend" | "stacked" | "sparkline":
+				if not isinstance(v, bool):
+					refuse(_("{0} must be true or false").format(at))
+			case "palette":
+				if isinstance(v, list):
+					for i, color in enumerate(_list(v, at, 20, least=1)):
+						_text(color, f"{at}[{i}]")
+				else:
+					_choice(v, f"{shape}.palette", at)
+			case "max_series":
+				_int(v, at, 1, 1000)
+			case _:
+				refuse(_("{0} has no reader").format(at))
+		out[k] = v
+	return out
+
+
 # writing
 
 
 def dump(spec: Spec) -> dict:
-	"""The canonical JSON of a spec: `parse(dump(spec)) == spec`."""
-	out = {"version": CURRENT_VERSION, **_dump_spec(spec)}
+	"""The canonical JSON of a spec, `parse(dump(spec)) == spec`, with the lowest version that
+	reads it."""
+	out = _dump_spec(spec)
 	if spec.steps:
 		out["steps"] = {name: _dump_spec(s) for name, s in spec.steps.items()}
-	return out
+	return {"version": _lowest_version(_query, out), **out}
+
+
+def dump_rows(rows: Rows) -> dict:
+	"""The canonical JSON of a rows query, `parse_rows(dump_rows(rows)) == rows`, with the lowest
+	version that reads it."""
+	out = {
+		"source": _clean(
+			{
+				"doctype": rows.source.doctype,
+				"parent_doctype": rows.source.parent_doctype,
+				"step": rows.source.step,
+			}
+		),
+		**_clean(
+			{
+				"columns": list(rows.columns),
+				"filters": [f.as_list() for f in rows.filters],
+				"related": [_dump_related(r) for r in rows.related],
+				"order_by": [{"by": o.by, "order": o.order} for o in rows.order_by],
+			}
+		),
+	}
+	if rows.steps:
+		out["steps"] = {name: _dump_spec(s) for name, s in rows.steps.items()}
+	return {"version": _lowest_version(_rows, out), **out}
+
+
+def dump_step(spec: Spec) -> dict:
+	"""The canonical JSON of a step's query, as it sits in a spec's `steps`: no version of its own."""
+	return _dump_spec(spec)
 
 
 def _dump_spec(spec: Spec) -> dict:
@@ -1025,6 +1238,14 @@ def _dump_related(r: Related) -> dict:
 	)
 
 
+def dump_options(options: dict, chart_type: str) -> dict:
+	"""A chart's options as stored, with the lowest version that reads them; none stay `{}`."""
+	out = {k: v for k, v in options.items() if k != "version"}
+	if not out:
+		return {}
+	return {"version": _lowest_version(lambda v: _options(v, chart_type), out), **out}
+
+
 def dumps(spec: Spec) -> str:
 	return frappe.as_json(dump(spec), indent=1)
 
@@ -1074,9 +1295,15 @@ def metric_of_doc(doc) -> AggregateMetric | FormulaMetric:
 	name = d.name or d.metric_name
 	where = _("Metric {0}").format(name)
 	label = name
-	fmt = _choice(DOCTYPE_FORMATS.get(d.format or "Number"), FORMATS, f"{where}: format")
+	fmt = _choice(DOCTYPE_FORMATS.get(d.format or "Number"), "metric.format", f"{where}: format")
 	precision = int(d.precision) if d.precision not in (None, "") else None
-	good = _choice(d.good_direction or None, GOOD_DIRECTIONS, f"{where}: good_direction", required=False)
+	good = d.good_direction or None
+	if good not in (None, *GOOD_DIRECTIONS):
+		refuse(
+			_("{0} is not a value of {1}. Use one of: {2}").format(
+				frappe.bold(repr(good)), f"{where}: good_direction", ", ".join(GOOD_DIRECTIONS)
+			)
+		)
 	key = key_of(name)
 	if d.type == "Formula":
 		formula = _text(d.formula, f"{where}: formula", most=1000)
@@ -1098,7 +1325,9 @@ def metric_of_doc(doc) -> AggregateMetric | FormulaMetric:
 			good_direction=good,
 			name=name,
 		)
-	aggregate = _choice(DOCTYPE_AGGREGATES.get(d.aggregate or "Count"), AGGREGATES, f"{where}: aggregate")
+	aggregate = _choice(
+		DOCTYPE_AGGREGATES.get(d.aggregate or "Count"), "metric.aggregate", f"{where}: aggregate"
+	)
 	filters = loads(d.filters) if isinstance(d.filters, str) else d.filters
 	return AggregateMetric(
 		key=key,

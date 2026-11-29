@@ -76,7 +76,7 @@ describe("axis charts", () => {
       "Bar",
       [MONTH, GROUP, SALES],
       rows,
-      { stacked: true, limit: 5 },
+      { stacked: true, max_series: 5 },
       ENV
     );
     const props = config.component_props;
@@ -225,7 +225,7 @@ describe("Donut", () => {
         ["B", 2],
         ["A", 3],
       ],
-      { limit: 4 },
+      { max_series: 4 },
       ENV
     );
     const props = config.component_props;
@@ -377,7 +377,7 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
         ["2026-11-01", "INR", 5000],
         ["2026-11-01", "USD", 120],
       ],
-      { stacked: true, limit: 1 },
+      { stacked: true, max_series: 1 },
       ENV
     );
     const props = config.component_props;

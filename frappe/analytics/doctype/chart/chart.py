@@ -6,7 +6,7 @@ import json
 import frappe
 from frappe import _
 from frappe.analytics import engine
-from frappe.analytics.spec import dumps, parse, rename_metric, saved_metrics
+from frappe.analytics.spec import dump_options, dumps, parse, parse_options, rename_metric, saved_metrics
 from frappe.model.document import Document
 
 
@@ -28,12 +28,7 @@ class Chart(Document):
 		# stored in one canonical form, so a change shows as a change in the chart's history
 		self.spec = dumps(spec)
 		if self.options:
-			try:
-				options = json.loads(self.options)
-			except ValueError as e:
-				frappe.throw(_("Options must be valid JSON: {0}").format(str(e)), title=_("Invalid Chart"))
-			if not isinstance(options, dict):
-				frappe.throw(_("Options must be a JSON object"), title=_("Invalid Chart"))
+			options = parse_options(self.options, self.chart_type)
 			# Explore reopens a chart from the steps it saved with it; a spec changed without them
 			# (in the form, through the API) would reopen as it was
 			if (
@@ -42,4 +37,4 @@ class Chart(Document):
 				and not self.has_value_changed("options")
 			):
 				del options["explore"]
-				self.options = json.dumps(options)
+			self.options = json.dumps(dump_options(options, self.chart_type)) if options else None

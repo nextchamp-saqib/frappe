@@ -25,11 +25,13 @@ from frappe.analytics.spec import (
 	Rows,
 	SavedMetric,
 	Spec,
+	SpecError,
 	dump,
 	key_of,
 	loads,
 	parse,
 	parse_filters,
+	parse_options,
 	parse_range,
 	parse_rows,
 	parse_source,
@@ -49,6 +51,7 @@ from frappe.analytics.usage import metric_users
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read
+from frappe.utils import strip_html
 
 GROUPABLE_TYPES = {
 	"Link",
@@ -142,7 +145,10 @@ def get_chart(name: str) -> dict:
 	"""A saved Chart as Explore opens it, without its result."""
 	check_enabled()
 	doc = frappe.read_doc("Chart", name)
-	return {**chart_of(doc), "can_write": frappe.has_permission("Chart", "write", doc)}
+	out = {**chart_of(doc), "can_write": frappe.has_permission("Chart", "write", doc)}
+	if refused := read_chart(doc)[1]:
+		out["locked"] = refused
+	return out
 
 
 def chart_of(doc) -> dict:
@@ -154,6 +160,19 @@ def chart_of(doc) -> dict:
 		"options": loads(doc.options) or {},
 		"spec": loads(doc.spec) or {},
 	}
+
+
+def read_chart(doc) -> tuple[Spec | None, str | None]:
+	"""A stored Chart's spec, or why this version cannot show it: its spec or its options are not
+	ones it reads, such as a chart made by a newer version of Frappe or a standard chart an app
+	update imported as it is. Read on every read, so it opens once the site reads it."""
+	try:
+		spec = parse(doc.spec)
+		parse_options(doc.options, doc.chart_type)
+	except SpecError as e:
+		frappe.clear_last_message()
+		return None, strip_html(str(e))
+	return spec, None
 
 
 @frappe.whitelist()
@@ -173,14 +192,16 @@ def get_chart_data(
 	if dashboard:
 		filters = filters_for_chart(dashboard, chart, filters)
 	doc = frappe.read_doc("Chart", chart)
-	spec = parse(doc.spec)
 	options = run_options(filters, time_range, compare_to_date=doc.chart_type == "Number")
 	out = {
 		"chart": chart_of(doc),
 		# what the rows behind a point are asked with
 		"run": {"filters": [list(f) for f in options.filters], "time_range": time_range or None},
 	}
+	spec, refused = read_chart(doc)
 	# a locked chart is an answer, not a failed request: the card shows the lock and no error
+	if refused:
+		return {**out, "locked": refused}
 	if denied := chart_access(spec):
 		return {**out, "locked": _locked_message(denied)}
 	try:
@@ -256,7 +277,7 @@ def get_dashboard(name: str) -> dict:
 	doc = frappe.read_doc("Dashboard", name)
 	items = []
 	denied_everywhere = []
-	charts = locked = 0
+	charts = locked = refused = 0
 	for item in doc.get("items") or []:
 		row = {
 			"name": item.name,
@@ -271,15 +292,16 @@ def get_dashboard(name: str) -> dict:
 			if frappe.has_permission("Chart", "read", item.chart):
 				chart = frappe.get_cached_doc("Chart", item.chart)
 				row["chart_doc"] = chart_of(chart)
-				spec = _parsed(chart.spec)
-				# a chart this version cannot read is locked, the others still show
-				denied = chart_access(spec) if spec else [_("the chart {0}").format(chart.chart_name)]
+				spec, why = read_chart(chart)
+				denied = chart_access(spec) if spec else []
 			else:
-				denied = [_("the chart {0}").format(item.chart)]
-			if denied:
-				# the same rule as home's counts: computed here, not learnt from a failed request
+				why, denied = None, [_("the chart {0}").format(item.chart)]
+			if why or denied:
+				# the same rule as home's counts: computed here, not learnt from a failed request. A
+				# chart this version cannot read is locked with the reason, the others still show
 				locked += 1
-				row["locked"] = _locked_message(denied)
+				refused += bool(why)
+				row["locked"] = why or _locked_message(denied)
 				denied_everywhere += denied
 		items.append(row)
 	out = {
@@ -292,7 +314,8 @@ def get_dashboard(name: str) -> dict:
 		"charts": charts,
 		"usable": charts - locked,
 	}
-	if charts and locked == charts:
+	# the dashboard's own lock names what to ask for, which a chart this version cannot read is not
+	if charts and locked == charts and not refused:
 		out["locked"] = _locked_message(list(dict.fromkeys(denied_everywhere)), dashboard=True)
 	return out
 

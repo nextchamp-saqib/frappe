@@ -44,7 +44,7 @@ from frappe.analytics.spec import (
 	Spec,
 	Time,
 	TimeRange,
-	dump,
+	dump_step,
 	metric_of_doc,
 	parse,
 	parse_formula,
@@ -1417,7 +1417,7 @@ def load_step(name: str, steps: dict) -> StepSource:
 	if name not in steps:
 		frappe.throw(_("{0} is not a step of this query").format(frappe.bold(name)))
 	cache = local_dict("analytics_step_sources")
-	everything = json.dumps({n: dump(s) for n, s in steps.items()}, sort_keys=True, default=str)
+	everything = json.dumps({n: dump_step(s) for n, s in steps.items()}, sort_keys=True, default=str)
 	key = (frappe.session.user, name, everything)
 	if key not in cache:
 		cache[key] = run_step(name, steps)

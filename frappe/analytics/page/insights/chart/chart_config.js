@@ -20,7 +20,7 @@
  *   color        A CSS color. The color of a one-series chart, or of Number's reading.
  *   palette      "sequential" | "categorical" | "diverging", or a list of CSS colors. The
  *                ramp series and slices take their colors from. frappe-ui's default when unset.
- *   limit        Number. Donut: the slices shown before the rest are summed into "Others".
+ *   max_series   Number. Donut: the slices shown before the rest are summed into "Others".
  *                Bar, Row, Line split by a group: the series shown before "Others".
  *   x_label      Title of the category or time axis.
  *   y_label      Title of the value axis.
@@ -291,7 +291,7 @@ function axis_config(type, shape, options, fmt, env) {
 		meta.split = SERIES_KEY;
 		props.y = metric?.name;
 		props.splitBy = SERIES_KEY;
-		if (options.limit && !several) props.maxSeries = Number(options.limit) + 1;
+		if (options.max_series && !several) props.maxSeries = Number(options.max_series) + 1;
 		// every split series is the one metric, so they print alike
 		props.seriesConfig = Object.fromEntries(
 			[...Object.keys(meta.split_values), OTHERS_KEY].map((key) => [
@@ -482,7 +482,7 @@ function donut_config(shape, options, fmt, env) {
 		// a time category keeps its order; any other reads biggest first
 		order: !groups.length && time ? "rows" : "size",
 	};
-	if (options.limit) props.maxSlices = Number(options.limit) + 1;
+	if (options.max_series) props.maxSlices = Number(options.max_series) + 1;
 	if (options.show_values) props.showDataLabels = true;
 	if (options.palette) props.palette = options.palette;
 	return { component_props: props, meta };
