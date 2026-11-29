@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   ANY_TIME,
+  own_step,
   period_groups,
   period_key,
   period_words,
@@ -20,7 +21,7 @@ test("the fiscal year is offered only where the site has one, the hours only on 
 
 test("every preset reads back as itself", () => {
   for (const key of keys(period_groups({ fiscal: true, hours: true }))) {
-    if (key === "Between…") continue;
+    if (key.endsWith("…")) continue;
     assert.equal(period_key(range_of_period(key)), key, key);
   }
 });
@@ -29,7 +30,58 @@ test("a range saved from Desk opens on the preset it is", () => {
   assert.equal(period_key({ last: 1, unit: "year" }), "Last 12 months");
   assert.equal(period_key({ last: 1, unit: "quarter" }), "Last 3 months");
   assert.equal(period_key(null), ANY_TIME);
-  assert.equal(period_key({ last: 5, unit: "week" }), null);
+  assert.deepEqual(period_key({ last: 5, unit: "week" }), {
+    last: 5,
+    unit: "week",
+    to_date: false,
+  });
+});
+
+test("a period of one's own: last N of a unit, before a day, after a day", () => {
+  const own = [
+    [{ last: 8, unit: "week" }, "Last 8 weeks", "last"],
+    [
+      { last: 12, unit: "week", periods: "to_date" },
+      "Last 12 weeks to date",
+      "last",
+    ],
+    [{ last: 45, unit: "day" }, "Last 45 days", "last"],
+    [{ last: 2, unit: "quarter" }, "Last 6 months", null],
+    [{ to: "2026-06-30" }, "Up to 2026-06-30", "before"],
+    [{ from: "2026-08-22" }, "From 2026-08-22", "after"],
+  ];
+  for (const [range, words, step] of own) {
+    const key = period_key(range);
+    assert.equal(period_words(range), words);
+    assert.equal(own_step(key), step, words);
+    // what the item opens on is what Apply writes back
+    const back = range_of_period(key);
+    assert.equal(period_words(back), words);
+  }
+  assert.deepEqual(range_of_period({ last: 8, unit: "week", to_date: false }), {
+    last: 8,
+    unit: "week",
+  });
+  // to date on a day is the day itself: not kept
+  assert.deepEqual(range_of_period({ last: 3, unit: "day", to_date: true }), {
+    last: 3,
+    unit: "day",
+  });
+  // one of a unit keeps its number, apart from the calendar's "Last week"
+  assert.equal(period_words({ last: 1, unit: "week" }), "Last 1 week");
+  assert.equal(
+    period_words({ calendar: "previous", unit: "week" }),
+    "Last week"
+  );
+});
+
+test("the list's own rows follow its presets; Is set only on a date filter", () => {
+  const last = (o) =>
+    period_groups(o)
+      .at(-1)
+      .items.map((i) => i.key);
+  assert.deepEqual(last(), ["Last…", "Before…", "After…", "Between…"]);
+  assert.deepEqual(last({ set: true }).slice(-2), ["Is set", "Is not set"]);
 });
 
 test("a range the list does not hold is said in words", () => {

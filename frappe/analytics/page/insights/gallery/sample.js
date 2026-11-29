@@ -81,6 +81,9 @@ export function condition_level(o) {
 			label: f.label,
 			fieldtype: f.fieldtype,
 			choices: f.choices || CHOICES[f.options] || [],
+			// as the builder's: a Link's and a Select's words, and whether it is set (ticket 112)
+			contains: ["Link", "Select"].includes(f.fieldtype),
+			set: true,
 		},
 		or: true,
 	};

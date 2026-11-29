@@ -3,9 +3,13 @@
 //   a list    [values] | { not: true, values }   ↔  "=", "!=", "in", "not in", and on a tree that
 //                                                   holds groups one value is it or under it, the
 //                                                   framework's "descendants of (inclusive)"
+//             { op: "like" | "not like", value }  ↔  "like", "not like" (a Link's, a Select's)
 //   a number  { op, value, to? }                  ↔  "=", "!=", ">", ">=", "<", "<=", "between"
 //   a text    { op, value }                       ↔  "=", "!=", "like", "not like" (the words, no %)
 //   a date    a period's words | { between }      ↔  "timespan" (Desk's), "between"
+//             { before } | { after }              ↔  "<=", ">=" (the day itself is in)
+//   any kind  { set: true | false }               ↔  "is", "set" | "not set": what empty is, is
+//                                                   the engine's (IS_SET_EMPTY_VALUES)
 import { OPERATORS } from "./item_summary.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
@@ -27,13 +31,28 @@ export function condition_kind(field) {
 	return "text";
 }
 
+/** Whether a list's step offers "contains": a Link's records and a Select's words are words; a
+ * Check and the Document Status are not. */
+export function has_contains(field) {
+	return (
+		field?.fieldname !== "docstatus" &&
+		(field?.fieldtype === "Select" || (field?.fieldtype === "Link" && !!field.options))
+	);
+}
+
+/** Whether a field's step offers "is set": a Check is always set (0 is No), so is the status. */
+export function has_set(field) {
+	return field?.fieldname !== "docstatus" && field?.fieldtype !== "Check";
+}
+
 /** How a filter is matched: its field's kind, unless its operator needs another. A "contains" on
  * a Link or a Select is matched as words, an "any of" on a number as a list, so that opening it and
  * pressing Apply keeps it as it was. */
 export function filter_kind(field, filter) {
 	const kind = condition_kind(field);
 	const op = filter?.[1];
-	if (kind === "list" && (op === "like" || op === "not like")) return "text";
+	if (kind === "list" && (op === "like" || op === "not like") && !has_contains(field))
+		return "text";
 	if (kind === "number" && (op === "in" || op === "not in")) return "list";
 	return kind;
 }
@@ -53,21 +72,23 @@ export const DATE_FILTER_PERIODS = [
 	"Last year",
 ];
 
+// as the period's item says them ("From 22-08-2026"), so a date reads one way everywhere
 const DATE_WORDS = {
-	"=": "on",
-	"!=": "not on",
-	">": "after",
-	">=": "on or after",
-	"<": "before",
-	"<=": "on or before",
+	"=": "on {0}",
+	"!=": "not on {0}",
+	">": "after {0}",
+	">=": "From {0}",
+	"<": "before {0}",
+	"<=": "Up to {0}",
 };
 
 /** The condition step's value for a filter; null for a new one. */
 export function condition_value(filter, kind) {
 	if (!filter) return null;
 	const [, op, value] = filter;
-	// "is set" and "is not set", from Desk: the step has no such choice, a pick makes a new filter
-	if (op === "is") return null;
+	if (op === "is") return { set: String(value).toLowerCase() === "set" };
+	if (kind === "list" && (op === "like" || op === "not like"))
+		return { op, value: String(value ?? "").replace(/^%|%$/g, "") };
 	if (kind === "list") {
 		const values = Array.isArray(value) ? value.map(String) : [String(value)];
 		return op === "!=" || op === "not in" ? { not: true, values } : values;
@@ -79,6 +100,8 @@ export function condition_value(filter, kind) {
 	}
 	if (kind === "date") {
 		if (op === "between" && Array.isArray(value)) return { between: [...value] };
+		if (op === "<=") return { before: String(value) };
+		if (op === ">=") return { after: String(value) };
 		if (op === "timespan") {
 			const v = String(value || "").toLowerCase();
 			return DATE_FILTER_PERIODS.find((p) => p.toLowerCase() === v) || null;
@@ -93,6 +116,11 @@ export function condition_value(filter, kind) {
  * "1" is 1). `tree`: the field links to a tree that holds groups. */
 export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false } = {}) {
 	if (value == null) return null;
+	if (typeof value.set === "boolean") return [fieldname, "is", value.set ? "set" : "not set"];
+	if (kind === "list" && (value.op === "like" || value.op === "not like")) {
+		if (!String(value.value ?? "").trim()) return null;
+		return [fieldname, value.op, `%${String(value.value).trim()}%`];
+	}
 	if (kind === "list") {
 		const not = !Array.isArray(value) && value.not;
 		const values = (Array.isArray(value) ? value : value.values || []).map(raw);
@@ -108,6 +136,8 @@ export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false
 	}
 	if (kind === "date") {
 		if (value.between) return [fieldname, "between", [...value.between]];
+		if (value.before) return [fieldname, "<=", value.before];
+		if (value.after) return [fieldname, ">=", value.after];
 		if (typeof value === "string" && DATE_FILTER_PERIODS.includes(value))
 			return [fieldname, "timespan", value.toLowerCase()];
 		return null;
@@ -132,13 +162,18 @@ export function condition_summary(
 		};
 	// a date compared with a day, or a Desk timespan the period list does not hold
 	if (kind === "date" && !["between", "timespan"].includes(op))
-		return { text: `${__(DATE_WORDS[op] || op)} ${day(raw)}`, more: 0 };
+		return { text: __(DATE_WORDS[op] || `${op} {0}`, [day(raw)]), more: 0 };
 	if (kind === "date" && op === "timespan" && condition_value(filter, kind) == null) {
 		const words = String(raw || "");
 		return { text: __(words.charAt(0).toUpperCase() + words.slice(1)), more: 0 };
 	}
 	const value = condition_value(filter, kind);
 	if (value == null) return { text: "", more: 0 };
+	if (kind === "list" && value.op)
+		return {
+			text: __(value.op === "like" ? "contains {0}" : "does not contain {0}", [value.value]),
+			more: 0,
+		};
 	if (kind === "list") {
 		const values = (Array.isArray(value) ? value : value.values).map(label);
 		if (op === UNDER) return { text: __("{0} or under it", [values[0]]), more: 0 };

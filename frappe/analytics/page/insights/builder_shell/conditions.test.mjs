@@ -8,6 +8,8 @@ import {
   condition_value,
   filter_kind,
   filter_of,
+  has_contains,
+  has_set,
   UNDER,
 } from "./conditions.js";
 
@@ -109,11 +111,6 @@ test("the item says what the filter does, short", () => {
 
 test("a filter the step cannot edit is still said", () => {
   assert.equal(
-    condition_summary(["customer", "is", "set"], "list").text,
-    "is set"
-  );
-  assert.equal(condition_value(["customer", "is", "set"], "list"), null);
-  assert.equal(
     condition_summary(["posting_date", ">", "2026-01-01"], "date").text,
     "after 2026-01-01"
   );
@@ -127,7 +124,7 @@ test("a filter the step cannot edit is still said", () => {
   );
 });
 
-test("a contains on a Link and an any-of on a number come back as they were", () => {
+test("a contains on a Link is the Link's own step, and an any-of on a number comes back as it was", () => {
   const customer = {
     fieldname: "customer",
     fieldtype: "Link",
@@ -136,14 +133,27 @@ test("a contains on a Link and an any-of on a number come back as they were", ()
   for (const op of ["like", "not like"]) {
     const filter = ["customer", op, "%Trading%"];
     const kind = filter_kind(customer, filter);
-    assert.equal(kind, "text");
+    assert.equal(kind, "list");
     const value = condition_value(filter, kind);
+    assert.deepEqual(value, { op, value: "Trading" });
     assert.deepEqual(filter_of("customer", kind, value), filter);
   }
   assert.equal(
-    condition_summary(["customer", "not like", "%Trading%"], "text").text,
+    condition_summary(["customer", "not like", "%Trading%"], "list").text,
     "does not contain Trading"
   );
+  assert.equal(
+    condition_summary(["customer", "like", "%Trading%"], "list").text,
+    "contains Trading"
+  );
+  // words with nothing typed say nothing: the filter goes
+  assert.equal(filter_of("customer", "list", { op: "like", value: " " }), null);
+  // a Check's "contains", made in Desk, stays words: its step has no such choice
+  const check = { fieldname: "is_return", fieldtype: "Check" };
+  assert.equal(filter_kind(check, ["is_return", "like", "%1%"]), "text");
+  assert.ok(has_contains({ fieldtype: "Select" }));
+  assert.ok(!has_contains(check));
+  assert.ok(!has_contains({ fieldname: "docstatus", fieldtype: "Select" }));
   const total = { fieldname: "grand_total", fieldtype: "Currency" };
   const filter = ["grand_total", "in", [100, 200]];
   const kind = filter_kind(total, filter);
@@ -151,6 +161,43 @@ test("a contains on a Link and an any-of on a number come back as they were", ()
   assert.equal(condition_summary(filter, kind).text, "100, 200");
   const value = condition_value(filter, kind);
   assert.deepEqual(filter_of("grand_total", kind, value, Number), filter);
+});
+
+test("is set and is not set, on every kind, by the engine's rule of what empty is", () => {
+  for (const kind of ["list", "number", "text", "date"]) {
+    for (const words of ["set", "not set"]) {
+      const f = ["territory", "is", words];
+      const value = condition_value(f, kind);
+      assert.deepEqual(value, { set: words === "set" });
+      assert.deepEqual(filter_of("territory", kind, value), f);
+      assert.equal(
+        condition_summary(f, kind).text,
+        words === "set" ? "is set" : "is not set"
+      );
+    }
+  }
+  assert.ok(has_set({ fieldtype: "Link", options: "Territory" }));
+  assert.ok(!has_set({ fieldtype: "Check" }));
+  assert.ok(!has_set({ fieldname: "docstatus", fieldtype: "Select" }));
+});
+
+test("a date on or before, on or after a day: the day is in, said as the period says it", () => {
+  const before = ["due_date", "<=", "2026-06-30"];
+  const after = ["due_date", ">=", "2026-08-22"];
+  assert.deepEqual(condition_value(before, "date"), { before: "2026-06-30" });
+  assert.deepEqual(condition_value(after, "date"), { after: "2026-08-22" });
+  assert.deepEqual(
+    filter_of("due_date", "date", { before: "2026-06-30" }),
+    before
+  );
+  assert.deepEqual(
+    filter_of("due_date", "date", { after: "2026-08-22" }),
+    after
+  );
+  assert.equal(condition_summary(before, "date").text, "Up to 2026-06-30");
+  assert.equal(condition_summary(after, "date").text, "From 2026-08-22");
+  // a strict one, from Desk, is said and not held
+  assert.equal(condition_value(["due_date", "<", "2026-06-30"], "date"), null);
 });
 
 test("a group of a tree is it or under it, in words, and keeps that when edited", () => {

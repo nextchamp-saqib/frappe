@@ -36,20 +36,33 @@ const YEARS = [
 ];
 const ALL = [...DAYS, ...MONTHS, ...QUARTERS, ...YEARS];
 export const ANY_TIME = "Any time";
+// the rows that go on to a step of their own: a number and a unit, one day, or two days
+export const LAST = "Last…";
+export const BEFORE = "Before…";
+export const AFTER = "After…";
 export const BETWEEN = "Between…";
+// a date filter's, not a period's: whether the field holds a date at all
+export const IS_SET = "Is set";
+export const NOT_SET = "Is not set";
+export const OWN = [LAST, BEFORE, AFTER, BETWEEN];
+
+// the units of "Last…", as the rolling presets have them; the hours only on a time
+export const UNITS = ["day", "week", "month", "quarter", "year"];
 
 /** The list of periods as the condition step's groups: `fiscal` where the site has a fiscal
- * year, `hours` on a Datetime. */
-export function period_groups({ fiscal = false, hours = false } = {}, __ = ID) {
+ * year, `hours` on a Datetime, `set` ("Is set", "Is not set") on a date filter. */
+export function period_groups({ fiscal = false, hours = false, set = false } = {}, __ = ID) {
 	const keep = ([, , needs]) => !needs || (needs === "fiscal" ? fiscal : hours);
 	const items = (list) => list.filter(keep).map(([key]) => ({ key, label: __(key) }));
+	const own = OWN.map((key) => ({ key, label: __(key) }));
+	if (set) own.push(...[IS_SET, NOT_SET].map((key) => ({ key, label: __(key) })));
 	return [
 		{ label: "", items: [{ key: ANY_TIME, label: __(ANY_TIME) }] },
 		{ label: __("Days"), items: items(DAYS) },
 		{ label: __("Months"), items: items(MONTHS) },
 		{ label: __("Quarters"), items: items(QUARTERS) },
 		{ label: __("Years"), items: items(YEARS) },
-		{ label: "", items: [{ key: BETWEEN, label: __(BETWEEN) }] },
+		{ label: "", items: own },
 	];
 }
 
@@ -61,22 +74,46 @@ function months(range) {
 const same = (a, b) =>
 	["calendar", "last", "unit", "periods"].every((k) => (a[k] ?? null) === (b[k] ?? null));
 
-/** The list's key for a range: a preset's words, `{ between: [from, to] }`, or null for no range
- * and for a range the list does not hold. */
+/** The list's key for a range: a preset's words, `{ between: [from, to] }`, `{ after: from }`,
+ * `{ before: to }`, `{ last, unit, to_date }` for a span of one's own, or null for a range the
+ * list does not hold (a rolling fiscal year). */
 export function period_key(range) {
 	if (!range) return ANY_TIME;
 	if (range.from && range.to) return { between: [range.from, range.to] };
+	if (range.from) return { after: range.from };
+	if (range.to) return { before: range.to };
 	const r = range.last ? months(range) : range;
 	const hit = ALL.find(([, preset]) => same(preset.last ? months(preset) : preset, r));
-	return hit ? hit[0] : null;
+	if (hit) return hit[0];
+	if (range.last && (UNITS.includes(range.unit) || range.unit === "hour"))
+		return { last: range.last, unit: range.unit, to_date: range.periods === "to_date" };
+	return null;
 }
 
 /** The range a pick of the list means: null for Any time. */
 export function range_of_period(value) {
 	if (!value || value === ANY_TIME) return null;
 	if (value.between) return { from: value.between[0], to: value.between[1] };
+	if (value.after) return { from: value.after };
+	if (value.before) return { to: value.before };
+	if (value.last) {
+		const r = { last: value.last, unit: value.unit };
+		// to date has no meaning for a day or an hour: the period is the day
+		if (value.to_date && !["day", "hour"].includes(value.unit)) r.periods = "to_date";
+		return r;
+	}
 	const hit = ALL.find(([key]) => key === value);
 	return hit ? { ...hit[1] } : null;
+}
+
+/** The step a key opens on: "between", "before", "after", "last", or null for a pick of the
+ * list. */
+export function own_step(value) {
+	if (value === BETWEEN || value?.between) return "between";
+	if (value === BEFORE || value?.before) return "before";
+	if (value === AFTER || value?.after) return "after";
+	if (value === LAST || value?.last) return "last";
+	return null;
 }
 
 /** Two days that cover whole months, as months: "Jan 2025 – Oct 2026", "Jan – Mar 2026", "Oct
@@ -120,17 +157,18 @@ export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
 	if (range.from) return __("From {0}", [day(range.from)]);
 	if (range.to) return __("Up to {0}", [day(range.to)]);
 	if (range.last) {
-		// whole sentences, so each is translated as one
-		const LAST = {
-			hour: ["Last hour", "Last {0} hours"],
-			day: ["Last day", "Last {0} days"],
-			week: ["Last week", "Last {0} weeks"],
-			month: ["Last month", "Last {0} months"],
-			quarter: ["Last quarter", "Last {0} quarters"],
-			year: ["Last year", "Last {0} years"],
-			fiscal_year: ["Last fiscal year", "Last {0} fiscal years"],
+		// whole sentences, so each is translated as one. One of a unit keeps its number: "Last
+		// week" is the calendar's week before this one, a list's row of its own (N4)
+		const WORDS = {
+			hour: ["Last 1 hour", "Last {0} hours"],
+			day: ["Last 1 day", "Last {0} days"],
+			week: ["Last 1 week", "Last {0} weeks"],
+			month: ["Last 1 month", "Last {0} months"],
+			quarter: ["Last 1 quarter", "Last {0} quarters"],
+			year: ["Last 1 year", "Last {0} years"],
+			fiscal_year: ["Last 1 fiscal year", "Last {0} fiscal years"],
 		}[range.unit] || ["Last {0}", "Last {0}"];
-		const words = __(range.last === 1 ? LAST[0] : LAST[1], [range.last]);
+		const words = __(range.last === 1 ? WORDS[0] : WORDS[1], [range.last]);
 		return range.periods === "to_date" ? __("{0} to date", [words]) : words;
 	}
 	return __(ANY_TIME);

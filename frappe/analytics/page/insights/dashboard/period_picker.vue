@@ -1,21 +1,22 @@
 <script setup>
 // The dashboard's period on its bar: each card's own (no pick), Any time, a preset every card
-// reads its rows in on its own date field, or Between two days. The one list of periods
-// (grammar P6), in one picker opened on the period now (P1, A1).
+// reads its rows in on its own date field, or one of the list's own rows: Last…, Before…,
+// After…, Between…. The one list of periods (grammar P6), in one picker opened on the period now
+// (P1, A1); an own row goes on to its step, which opens on the period now when it is that kind.
 import { computed, reactive, ref } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import BarButton from "./bar_button.vue";
+import { OWN, own_step } from "../builder_shell/periods.js";
 import {
-	BETWEEN,
-	between_key,
+	own_key,
+	own_value,
 	period_key,
 	period_label,
 	picker_groups,
 	preset_of,
-	range_of,
 } from "./periods.js";
 
 const model = defineModel({ type: String, default: null });
@@ -27,10 +28,14 @@ const bar = ref(null);
 defineExpose({ open: () => bar.value?.open() });
 const now = computed(() => period_key(model.value));
 const label = computed(() => period_label(now.value, { __, locale: host.locale }));
-const between = computed(() => {
-	const r = range_of(now.value);
-	return r?.from ? [r.from, r.to] : null;
-});
+// the period now, when it is one of the list's own rows: what its step opens on
+const own = computed(() => own_value(now.value));
+const OWN_ICON = {
+	"Last…": "lucide-history",
+	"Before…": "lucide-arrow-left-to-line",
+	"After…": "lucide-arrow-right-to-line",
+	"Between…": "lucide-calendar-range",
+};
 
 // whether the site has a fiscal year (an app answers the hook): asked once a page load
 let fiscal = null;
@@ -47,20 +52,18 @@ function root() {
 			items: g.items.map((i) => ({
 				...i,
 				key: i.key ?? EACH,
-				icon:
-					i.key === null
-						? "lucide-layers"
-						: i.key === BETWEEN
-						? "lucide-calendar-range"
-						: "lucide-calendar",
-				next:
-					i.key === BETWEEN
-						? () => ({
-								kind: "condition",
-								title: __("Between two days"),
-								field: { label: __("Period"), fieldtype: "Date" },
-						  })
-						: undefined,
+				icon: i.key === null ? "lucide-layers" : OWN_ICON[i.key] || "lucide-calendar",
+				next: OWN.includes(i.key)
+					? () => ({
+							kind: "condition",
+							title: i.label.replace(/…$/, ""),
+							field: {
+								label: __("Period"),
+								fieldtype: "Date",
+								step: own_step(i.key),
+							},
+					  })
+					: undefined,
 			})),
 		}));
 	};
@@ -75,15 +78,16 @@ function root() {
 	return level;
 }
 const current = computed(() => {
-	if (between.value) return [BETWEEN];
+	if (own.value) return [OWN.find((k) => own_step(k) === own_step(own.value))];
 	if (!now.value) return [EACH];
 	return [now.value === "any" ? "Any time" : preset_of(now.value)];
 });
-const value = computed(() => ({ between: between.value || ["", ""] }));
+const value = computed(() => own.value);
 
 function pick({ item, value: v }) {
-	if (v?.between) model.value = between_key(v.between[0], v.between[1]);
-	else if (item && item.key !== BETWEEN)
+	const key = own_key(v);
+	if (key) model.value = key;
+	else if (item && !OWN.includes(item.key))
 		model.value = item.key === EACH ? null : period_key(item.key);
 }
 </script>

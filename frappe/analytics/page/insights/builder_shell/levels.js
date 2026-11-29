@@ -11,9 +11,9 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { AGGREGATES, INTERVALS, is_numeric, plural } from "../explore/state.js";
 import { meta_now } from "../explore/meta.js";
-import { condition_kind, DATE_FILTER_PERIODS } from "./conditions.js";
+import { condition_kind, DATE_FILTER_PERIODS, has_contains, has_set } from "./conditions.js";
 import { currency_noun, currency_twins, field_groups, number_fields } from "./field_groups.js";
-import { period_groups } from "./periods.js";
+import { AFTER, BEFORE, BETWEEN, IS_SET, NOT_SET, period_groups } from "./periods.js";
 import {
 	field_icon,
 	linked_level,
@@ -64,36 +64,50 @@ function later(head, load) {
 
 // -- a field's condition (P6)
 
+// the rows a date filter keeps of the period list: Desk's timespans, one day or two, and whether
+// it is set. "Last…" is the period's own: a filter has no rolling span of its own (Desk's
+// timespans are the presets)
+const DATE_FILTER_OWN = [BEFORE, AFTER, BETWEEN, IS_SET, NOT_SET, "Any time"];
+
 /** The condition step of a filter on `field`. `period`: the step's own period, which takes the
  * whole list of periods; a date filter takes those Desk's lists read. `kind`: how the filter being
- * edited is matched, when its operator needs another than its field's (filter_kind). */
-export function condition_level(field, { fiscal = false, period = false, kind = null } = {}) {
+ * edited is matched, when its operator needs another than its field's (filter_kind). `doctype`: the
+ * step's DocType, when the field is its own. */
+export function condition_level(
+	field,
+	{ fiscal = false, period = false, kind = null, doctype = null } = {}
+) {
 	kind = kind || condition_kind(field);
 	const head = { kind: "condition", title: field.label, or: false };
+	const hours = holds_time(field);
 	if (kind === "date") {
-		let periods = period_groups({ fiscal, hours: holds_time(field) }, __);
+		let periods = period_groups({ fiscal, hours, set: !period }, __);
 		if (!period)
 			periods = periods
 				.map((g) => ({
 					...g,
 					items: g.items.filter(
 						(i) =>
-							DATE_FILTER_PERIODS.includes(i.key) ||
-							i.key === "Between…" ||
-							i.key === "Any time"
+							DATE_FILTER_PERIODS.includes(i.key) || DATE_FILTER_OWN.includes(i.key)
 					),
 				}))
 				.filter((g) => g.items.length);
-		return { ...head, field: { label: field.label, fieldtype: "Date", kind, periods } };
+		return {
+			...head,
+			field: { label: field.label, fieldtype: "Date", kind, periods, hours },
+		};
 	}
+	const set = has_set(field);
 	if (kind !== "list")
-		return { ...head, field: { label: field.label, fieldtype: field.fieldtype, kind } };
+		return { ...head, field: { label: field.label, fieldtype: field.fieldtype, kind, set } };
 	const f = reactive({
 		label: field.label,
 		fieldtype: field.fieldtype,
 		kind,
 		choices: [],
 		tree: !!field.tree,
+		contains: has_contains(field),
+		set,
 	});
 	if (field.fieldname === "docstatus")
 		f.choices = Object.entries(DOCSTATUS).map(([key, label]) => ({ key, label: __(label) }));
@@ -107,7 +121,32 @@ export function condition_level(field, { fiscal = false, period = false, kind = 
 			.split("\n")
 			.filter(Boolean)
 			.map((o) => ({ key: o, label: __(o) }));
-	else if (field.fieldtype === "Link" && field.options) {
+	else if (field.fieldtype === "Link" && field.options === "User" && doctype && !field.via) {
+		// the users that occur in the rows, as Desk's sidebar counts them: a link search of User
+		// hides the standard users (Administrator) from all but Administrator, though they made
+		// records (User's permission query, STANDARD_USERS)
+		let asked = 0;
+		f.search = (txt = "") => {
+			const mine = ++asked;
+			return call("frappe.desk.listview.get_group_by_count", {
+				doctype,
+				current_filters: txt ? [[field.fieldname, "like", `%${txt}%`]] : [],
+				field: field.fieldname,
+			})
+				.then((out) => {
+					if (mine === asked)
+						f.choices = (out || [])
+							.filter((r) => r.name)
+							.map((r) => ({
+								key: r.name,
+								label: r.name,
+								hint: r.title && r.title !== r.name ? r.title : "",
+							}));
+				})
+				.catch(() => null);
+		};
+		f.search("");
+	} else if (field.fieldtype === "Link" && field.options) {
 		// the records a search names, asked of the server as it is typed: a DocType can hold more
 		// than any one list (critic: a customer past the first page could not be found)
 		let asked = 0;
@@ -256,7 +295,9 @@ function row_of(
 		disabled: !pickable && !followable({ ...f, via: undefined }, self),
 	};
 	if (pickable) {
-		if (mode === "filter") row.next = () => condition_level(f, { fiscal, period: false });
+		if (mode === "filter")
+			row.next = () =>
+				condition_level(f, { fiscal, period: false, doctype: f.via ? null : self });
 		// one period at a time: with a date grouped by its grain, another date groups by its value
 		if (mode === "group" && is_date(f) && grains) row.next = () => grain_level(f);
 		if (

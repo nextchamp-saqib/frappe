@@ -1,24 +1,41 @@
 <script setup>
 // The last step of a filter (grammar P6): how its field is matched, opened on its value now.
-//   a list of values (a Select, a Link): "is" or "is not", a checklist with search, "n chosen",
-//     Clear and Apply; Space ticks the highlighted value, Enter applies
-//   a date: a list of periods; a pick applies, "Between…" asks for two dates in the same step
-//   a number: an operator in words and a value (two for "between"); typed or pasted with its
-//     separators; Enter applies, and the foot says what is missing before it can
+//   a list of values (a Select, a Link): how it is matched on top ("is", "is not", and where the
+//     field takes them "contains", "does not contain", "is set", "is not set"); for "is" and "is
+//     not" a checklist with search, "n chosen", Clear and Apply; Space ticks the highlighted value,
+//     Enter applies
+//   a date: a list of periods; a pick applies. The list's own rows ask in the same step: "Last…"
+//     a number and a unit, "Before…" and "After…" one day, "Between…" two
+//   a number, a text: an operator in words and a value (two for "between"); typed or pasted with
+//     its separators; Enter applies, and the foot says what is missing before it can
+// "Is set" and "is not set" are offered where the field says `set`; what empty is, is the
+// engine's (IS_SET_EMPTY_VALUES).
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { Button, Select, TabButtons, TextInput } from "frappe-ui";
+import { Button, Checkbox, Select, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import OptionList from "./option_list.vue";
 import { key_action, no_match, page, search_groups, step } from "./option_list.js";
 import { OPERATORS, parse_number } from "./item_summary.js";
-import { BETWEEN, period_groups } from "./periods.js";
+import {
+	ANY_TIME,
+	IS_SET,
+	NOT_SET,
+	OWN,
+	UNITS,
+	own_step,
+	period_groups,
+	period_words,
+	range_of_period,
+} from "./periods.js";
 
 const props = defineProps({
 	// { label, fieldtype, choices?: [value | { key, label }], periods?: period_groups(...),
-	//   kind?: "list" | "date" | "number" | "text" }
+	//   kind?: "list" | "date" | "number" | "text", contains?: a list takes words, set?: "is set",
+	//   hours?: "Last…" takes hours, step?: a date's own step to open on ("last", "before", …) }
 	field: { type: Object, required: true },
-	// a list [..] or { not, values }; a period's name or { between: [from, to] }; { op, value, to }
+	// a list [..] or { not, values } or { op: "like", value }; a period's name or { between },
+	// { before }, { after }, { last, unit, to_date }; { op, value, to }; on any { set }
 	value: { default: null },
 	// "Or…" at the foot: apply, and add a condition this may meet instead (grammar F1)
 	or: { type: Boolean, default: false },
@@ -36,19 +53,46 @@ const uid = `cs${Math.random().toString(36).slice(2, 8)}`;
 const root = ref(null);
 const list = ref(null);
 
+// is set, is not set: the same two words on every kind
+const SET_OPS = props.field.set
+	? [
+			{ label: __("is set"), value: "set" },
+			{ label: __("is not set"), value: "not set" },
+	  ]
+	: [];
+const set_now = typeof props.value?.set === "boolean" ? (props.value.set ? "set" : "not set") : "";
+const is_set_op = (o) => o === "set" || o === "not set";
+const set_value = (o) => ({ set: o === "set" });
+
 // ── a list of values
 const picked = ref(new Set(Array.isArray(props.value) ? props.value : props.value?.values || []));
-const negate = ref(props.value?.not ? "not" : "is");
+const MATCH = [
+	{ label: __("is"), value: "is" },
+	{ label: __("is not"), value: "not" },
+	...(props.field.contains
+		? [
+				{ label: __("contains"), value: "like" },
+				{ label: __("does not contain"), value: "not like" },
+		  ]
+		: []),
+	...SET_OPS,
+];
+const match = ref(
+	set_now ||
+		(["like", "not like"].includes(props.value?.op) ? props.value.op : "") ||
+		(props.value?.not ? "not" : "is")
+);
+const negate = computed(() => (match.value === "not" ? "not" : "is"));
+const checklist = computed(() => match.value === "is" || match.value === "not");
+const words = ref(["like", "not like"].includes(props.value?.op) ? props.value.value ?? "" : "");
 // a group takes in what is under it, one group a condition
 const tree_many = computed(() =>
-	props.field.tree && negate.value !== "not" && picked.value.size > 1
+	props.field.tree && match.value === "is" && picked.value.size > 1
 		? __("A group takes in what is under it: pick one, and Or… for the next")
 		: ""
 );
-const IS = [
-	{ label: __("is"), value: "is" },
-	{ label: __("is not"), value: "not" },
-];
+// a new way of matching takes the focus to what it asks for
+watch(match, () => nextTick(() => root.value?.querySelector("[data-match-body] input")?.focus()));
 const search = ref("");
 // opened on a choice, the chosen values come first, all of them in view, and the rest after
 // (A1); the split is the one at open, so a tick does not move a row under the pointer
@@ -96,14 +140,58 @@ function toggle(it) {
 	s.has(it.key) ? s.delete(it.key) : s.add(it.key);
 	picked.value = s;
 }
-const list_value = () =>
-	negate.value === "not" ? { not: true, values: [...picked.value] } : [...picked.value];
+const list_value = () => {
+	if (is_set_op(match.value)) return set_value(match.value);
+	if (!checklist.value) return { op: match.value, value: String(words.value).trim() };
+	return negate.value === "not" ? { not: true, values: [...picked.value] } : [...picked.value];
+};
 
-// ── a date
+// ── a date: the list, or one of its own steps ("between", "before", "after", "last")
 const PERIODS = props.field.periods || period_groups({}, __);
-const between = ref(!!props.value?.between);
-const from = ref(props.value?.between?.[0] || "");
-const to = ref(props.value?.between?.[1] || "");
+const own = ref(props.field.step || own_step(props.value));
+const from = ref(props.value?.between?.[0] || props.value?.after || "");
+const to = ref(props.value?.between?.[1] || props.value?.before || "");
+const last_n = ref(props.value?.last ? String(props.value.last) : "");
+const last_unit = ref(props.value?.unit || "week");
+const to_date = ref(Boolean(props.value?.to_date));
+const UNIT_WORDS = {
+	hour: __("hours"),
+	day: __("days"),
+	week: __("weeks"),
+	month: __("months"),
+	quarter: __("quarters"),
+	year: __("years"),
+};
+const LAST_UNITS = [...(props.field.hours ? ["hour"] : []), ...UNITS].map((u) => ({
+	label: UNIT_WORDS[u],
+	value: u,
+}));
+// to date has no meaning for a day or an hour: the period is the day
+const can_to_date = computed(() => !["day", "hour"].includes(last_unit.value));
+const last_count = computed(() => {
+	const t = String(last_n.value).trim();
+	return /^\d+$/.test(t) && +t >= 1 && +t <= 1000 ? +t : null;
+});
+const own_value = computed(() => {
+	if (own.value === "between") return { between: [from.value, to.value] };
+	if (own.value === "before") return { before: to.value };
+	if (own.value === "after") return { after: from.value };
+	return {
+		last: last_count.value,
+		unit: last_unit.value,
+		to_date: can_to_date.value && to_date.value,
+	};
+});
+// what the step will make, in the item's words: "Last 8 weeks to date"
+const own_words = computed(() =>
+	why_not.value ? "" : period_words(range_of_period(own_value.value), { __ })
+);
+const OWN_TITLE = {
+	last: __("The last days, weeks or months"),
+	before: __("On or before a day"),
+	after: __("On or after a day"),
+	between: __("Between two days"),
+};
 // searched as every list of the picker is: "quarter", "fiscal"
 const period_query = ref("");
 const periods_shown = computed(() => search_groups({ groups: PERIODS }, period_query.value));
@@ -111,14 +199,19 @@ const period_flat = computed(() => periods_shown.value.flatMap((g) => g.items));
 const no_period = computed(() => no_match({ noun: __("period") }, period_query.value, __));
 // a value the list does not hold ({ other: its words }) is said above it, and nothing is marked
 const other = props.value?.other || "";
-const period_now = computed(() =>
-	props.value?.between ? BETWEEN : other ? null : props.value || "Any time"
-);
+const OWN_KEYS = { between: OWN[3], before: OWN[1], after: OWN[2], last: OWN[0] };
+const period_now = computed(() => {
+	if (other) return null;
+	if (set_now) return set_now === "set" ? IS_SET : NOT_SET;
+	return OWN_KEYS[own_step(props.value)] || props.value || ANY_TIME;
+});
 function pick_period(it) {
 	if (!it) return;
-	if (it.key === BETWEEN) {
-		between.value = true;
-		return nextTick(() => root.value?.querySelector("input")?.focus());
+	if (it.key === IS_SET || it.key === NOT_SET) return emit("done", { set: it.key === IS_SET });
+	const step = own_step(it.key);
+	if (step) {
+		own.value = step;
+		return nextTick(() => root.value?.querySelector("[data-own] input")?.focus());
 	}
 	emit("done", it.key);
 }
@@ -129,13 +222,17 @@ const TEXT_OPS = [
 	{ label: __("is not"), value: "!=" },
 	{ label: __("contains"), value: "like" },
 	{ label: __("does not contain"), value: "not like" },
+	...SET_OPS,
 ];
-const text_op = ref(kind.value === "text" ? props.value?.op || "=" : "=");
+const text_op = ref(kind.value === "text" ? set_now || props.value?.op || "=" : "=");
 const text = ref(kind.value === "text" ? props.value?.value ?? "" : "");
 
 // ── a number
-const OPS = Object.entries(OPERATORS).map(([value, label]) => ({ label: __(label), value }));
-const op = ref(props.value?.op || ">");
+const OPS = [
+	...Object.entries(OPERATORS).map(([value, label]) => ({ label: __(label), value })),
+	...SET_OPS,
+];
+const op = ref(set_now || props.value?.op || ">");
 const num = ref(props.value?.value ?? "");
 const num2 = ref(props.value?.to ?? "");
 const number_value = computed(() => ({
@@ -144,14 +241,28 @@ const number_value = computed(() => ({
 	to: op.value === "between" ? parse_number(num2.value) : undefined,
 }));
 const why_not = computed(() => {
-	if (kind.value === "date" && between.value) {
+	if (kind.value === "date" && own.value) {
+		if (own.value === "last") {
+			if (!String(last_n.value).trim()) return __("Type how many");
+			return last_count.value ? "" : __("Type a whole number from 1 to 1000");
+		}
+		if (own.value === "before") return to.value ? "" : __("Pick a day");
+		if (own.value === "after") return from.value ? "" : __("Pick a day");
 		if (!from.value || !to.value) return __("Pick both dates");
 		if (from.value > to.value) return __("The first date is after the second");
 		return "";
 	}
-	if (kind.value === "text") return String(text.value).trim() ? "" : __("Type a value");
-	if (kind.value === "list") return tree_many.value;
+	if (kind.value === "text") {
+		if (is_set_op(text_op.value)) return "";
+		return String(text.value).trim() ? "" : __("Type a value");
+	}
+	if (kind.value === "list") {
+		if (checklist.value) return tree_many.value;
+		if (is_set_op(match.value)) return "";
+		return String(words.value).trim() ? "" : __("Type a value");
+	}
 	if (kind.value !== "number") return "";
+	if (is_set_op(op.value)) return "";
 	if (number_value.value.value == null)
 		return String(num.value).trim() ? __("Type a number") : __("Type a value");
 	if (op.value === "between" && number_value.value.to == null)
@@ -162,10 +273,16 @@ const why_not = computed(() => {
 function apply() {
 	if (why_not.value) return;
 	if (kind.value === "list") emit("done", list_value());
-	else if (kind.value === "number") emit("done", number_value.value);
+	else if (kind.value === "number")
+		emit("done", is_set_op(op.value) ? set_value(op.value) : number_value.value);
 	else if (kind.value === "text")
-		emit("done", { op: text_op.value, value: String(text.value).trim() });
-	else if (between.value) emit("done", { between: [from.value, to.value] });
+		emit(
+			"done",
+			is_set_op(text_op.value)
+				? set_value(text_op.value)
+				: { op: text_op.value, value: String(text.value).trim() }
+		);
+	else if (own.value) emit("done", own_value.value);
 }
 
 // keys of the two lists: the checklist's search and the period list take ↑ ↓ Enter
@@ -247,59 +364,90 @@ onMounted(() => {
 		>
 			{{ __("Now: {0}", [other]) }}
 		</p>
-		<!-- a list of values -->
+		<!-- a list of values: how it is matched, then its values or its words -->
 		<template v-if="kind === 'list'">
 			<div class="border-b border-outline-gray-1 p-1.5">
-				<TabButtons v-model="negate" :options="IS" />
-			</div>
-			<div
-				class="flex items-center gap-2 border-b border-outline-gray-1 px-3"
-				data-slot="search"
-			>
-				<span class="lucide-search size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
-				<input
-					v-model="search"
-					type="text"
-					role="combobox"
-					aria-expanded="true"
-					:aria-controls="uid"
-					:aria-activedescendant="values_flat.length ? `${uid}-${hl}` : undefined"
-					class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
-					:placeholder="__('Search {0}', [field.label])"
-					:aria-label="__('Search {0}', [field.label])"
-					autocomplete="off"
-					data-step-focus
-					@keydown="checklist_keys"
+				<Select
+					v-model="match"
+					size="sm"
+					:options="MATCH"
+					:aria-label="__('How {0} is matched', [field.label])"
+					data-match
 				/>
 			</div>
-			<OptionList
-				:id="uid"
-				ref="list"
-				v-model:highlight="hl"
-				:groups="values_shown"
-				:checked="picked"
-				:max_height="240"
-				:empty_text="values_empty"
-				@pick="toggle"
-			/>
-			<p
-				v-if="tree_many"
-				class="mt-auto border-t border-outline-gray-1 px-2.5 py-1.5 text-sm text-ink-gray-6"
-				role="status"
-				data-step-why
-			>
-				{{ tree_many }}
-			</p>
+			<template v-if="checklist">
+				<div
+					class="flex items-center gap-2 border-b border-outline-gray-1 px-3"
+					data-slot="search"
+				>
+					<span
+						class="lucide-search size-4 shrink-0 text-ink-gray-5"
+						aria-hidden="true"
+					/>
+					<input
+						v-model="search"
+						type="text"
+						role="combobox"
+						aria-expanded="true"
+						:aria-controls="uid"
+						:aria-activedescendant="values_flat.length ? `${uid}-${hl}` : undefined"
+						class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
+						:placeholder="__('Search {0}', [field.label])"
+						:aria-label="__('Search {0}', [field.label])"
+						autocomplete="off"
+						data-step-focus
+						@keydown="checklist_keys"
+					/>
+				</div>
+				<OptionList
+					:id="uid"
+					ref="list"
+					v-model:highlight="hl"
+					:groups="values_shown"
+					:checked="picked"
+					:max_height="240"
+					:empty_text="values_empty"
+					@pick="toggle"
+				/>
+				<p
+					v-if="tree_many"
+					class="mt-auto border-t border-outline-gray-1 px-2.5 py-1.5 text-sm text-ink-gray-6"
+					role="status"
+					data-step-why
+				>
+					{{ tree_many }}
+				</p>
+			</template>
+			<div v-else class="flex flex-col gap-2 p-2" data-match-body>
+				<TextInput
+					v-if="!is_set_op(match)"
+					v-model="words"
+					size="sm"
+					type="text"
+					:placeholder="__('Value')"
+					:aria-label="__('Value')"
+					@keydown.enter.prevent="apply"
+				/>
+				<p v-else class="px-1 text-sm text-ink-gray-6">
+					{{
+						match === "set"
+							? __("Every row where {0} is filled in", [field.label])
+							: __("Every row where {0} is empty", [field.label])
+					}}
+				</p>
+			</div>
 			<div
 				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
-				:class="{ 'mt-auto': !tree_many }"
+				:class="{ 'mt-auto': !tree_many || !checklist }"
 				data-step-foot
 			>
 				<span
 					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
 					aria-live="polite"
 					>{{
-						picked.size
+						!checklist
+							? why_not
+							: picked.size
 							? __("{0} chosen", [picked.size])
 							: __("Any {0}", [field.label])
 					}}</span
@@ -311,10 +459,11 @@ onMounted(() => {
 					icon-left="lucide-split"
 					:label="__('Or…')"
 					:tooltip="__('Apply, and add a condition this may meet instead')"
-					:disabled="!!tree_many"
+					:disabled="!!why_not"
 					@click="emit('or', list_value())"
 				/>
 				<Button
+					v-if="checklist"
 					size="sm"
 					:label="__('Clear')"
 					:disabled="!picked.size"
@@ -324,7 +473,7 @@ onMounted(() => {
 					size="sm"
 					variant="solid"
 					:label="__('Apply')"
-					:disabled="!!tree_many"
+					:disabled="!!why_not"
 					@click="apply"
 				/>
 			</div>
@@ -332,7 +481,7 @@ onMounted(() => {
 
 		<!-- a date: a period, or two dates -->
 		<template v-else-if="kind === 'date'">
-			<template v-if="!between">
+			<template v-if="!own">
 				<div
 					class="flex items-center gap-2 border-b border-outline-gray-1 px-3"
 					data-slot="search"
@@ -379,25 +528,70 @@ onMounted(() => {
 					<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
 				</div>
 			</template>
-			<div v-else class="flex flex-col gap-2 p-2" @keydown.enter.prevent="apply">
-				<label class="flex flex-col gap-1.5 text-xs text-ink-gray-5">
-					{{ __("From") }}
+			<div
+				v-else
+				class="flex flex-col gap-2 p-2"
+				:data-own="own"
+				@keydown.enter.prevent="apply"
+			>
+				<p class="px-0.5 text-sm font-medium text-ink-gray-8">{{ OWN_TITLE[own] }}</p>
+				<template v-if="own === 'last'">
+					<div class="flex items-center gap-2">
+						<TextInput
+							v-model="last_n"
+							size="sm"
+							type="text"
+							inputmode="numeric"
+							class="w-16 shrink-0"
+							:placeholder="__('8')"
+							:aria-label="__('How many')"
+						/>
+						<Select
+							v-model="last_unit"
+							size="sm"
+							class="min-w-0 flex-1"
+							:options="LAST_UNITS"
+							:aria-label="__('Unit')"
+						/>
+					</div>
+					<Checkbox
+						v-if="can_to_date"
+						v-model="to_date"
+						size="sm"
+						:label="
+							__('To date: from the first day of the first {0}', [
+								UNIT_WORDS[last_unit].replace(/s$/, ''),
+							])
+						"
+					/>
+				</template>
+				<label
+					v-if="own === 'between' || own === 'after'"
+					class="flex flex-col gap-1.5 text-xs text-ink-gray-5"
+				>
+					{{ own === "after" ? __("On or after") : __("From") }}
 					<TextInput v-model="from" size="sm" type="date" />
 				</label>
-				<label class="flex flex-col gap-1.5 text-xs text-ink-gray-5">
-					{{ __("To") }}
+				<label
+					v-if="own === 'between' || own === 'before'"
+					class="flex flex-col gap-1.5 text-xs text-ink-gray-5"
+				>
+					{{ own === "before" ? __("On or before") : __("To") }}
 					<TextInput v-model="to" size="sm" type="date" />
 				</label>
 			</div>
 			<div
-				v-if="between"
+				v-if="own"
 				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				data-step-foot
 			>
-				<span class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5">{{
-					why_not
-				}}</span>
-				<Button size="sm" :label="__('Periods')" @click="between = false" />
+				<span
+					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
+					aria-live="polite"
+					:data-own-words="own_words || undefined"
+					>{{ why_not || own_words }}</span
+				>
+				<Button size="sm" :label="__('Periods')" @click="own = null" />
 				<Button
 					size="sm"
 					variant="solid"
@@ -418,6 +612,7 @@ onMounted(() => {
 					:aria-label="__('How {0} is matched', [field.label])"
 				/>
 				<TextInput
+					v-if="!is_set_op(text_op)"
 					v-model="text"
 					size="sm"
 					type="text"
@@ -455,7 +650,7 @@ onMounted(() => {
 					:options="OPS"
 					:aria-label="__('How {0} is matched', [field.label])"
 				/>
-				<div class="flex items-center gap-2">
+				<div v-if="!is_set_op(op)" class="flex items-center gap-2">
 					<TextInput
 						v-model="num"
 						size="sm"

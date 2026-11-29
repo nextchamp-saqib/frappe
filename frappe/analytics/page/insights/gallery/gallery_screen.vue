@@ -74,6 +74,21 @@ const filter_date = {
 	current: ["posting_date"],
 	value_now: "This year",
 };
+// a period of one's own (ticket 112): Last 8 weeks, and a Link's "contains"
+const filter_last = {
+	icon: "lucide-calendar",
+	label: "Posting Date",
+	value: { text: "Last 8 weeks", more: 0 },
+	current: ["posting_date"],
+	value_now: { last: 8, unit: "week", to_date: false },
+};
+const filter_contains = {
+	icon: "lucide-link",
+	label: "Customer",
+	value: { text: "contains Trading", more: 0 },
+	current: ["customer"],
+	value_now: { op: "like", value: "Trading" },
+};
 const filter_total = {
 	icon: "lucide-hash",
 	label: "Grand Total",
@@ -365,6 +380,30 @@ function move(k, d) {
 						<div data-gallery="picker-period">
 							<PickerCell
 								:item="filter_date"
+								:root="() => field_level('filter')"
+								:open_depth="1"
+							/>
+						</div>
+					</figure>
+					<figure>
+						<figcaption class="mb-2 text-sm text-ink-gray-5">
+							a period of one's own, on Last 8 weeks
+						</figcaption>
+						<div data-gallery="picker-period-last">
+							<PickerCell
+								:item="filter_last"
+								:root="() => field_level('filter')"
+								:open_depth="1"
+							/>
+						</div>
+					</figure>
+					<figure>
+						<figcaption class="mb-2 text-sm text-ink-gray-5">
+							a Link, on contains Trading
+						</figcaption>
+						<div data-gallery="picker-contains">
+							<PickerCell
+								:item="filter_contains"
 								:root="() => field_level('filter')"
 								:open_depth="1"
 							/>

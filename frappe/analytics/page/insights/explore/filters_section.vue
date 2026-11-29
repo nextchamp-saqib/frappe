@@ -52,6 +52,9 @@ const step = computed(() => ex.step.value);
 const date_field = computed(() => ex.date_field.value);
 // a site where an app says what its fiscal year is (ticket 92): only there the list offers it
 const fiscal = computed(() => Boolean(ex.sources?.value?.fiscal_year));
+const self_doctype = computed(() =>
+	step.value?.source?.type === "DocType" ? step.value.source.name : null
+);
 
 function field_of(name) {
 	if (name === "docstatus")
@@ -133,7 +136,12 @@ function with_period(level) {
 		if (row.key === d)
 			row.next = () => condition_level(row.field, { fiscal: fiscal.value, period: true });
 		else if (kind && row.key === current[0])
-			row.next = () => condition_level(row.field, { fiscal: fiscal.value, kind });
+			row.next = () =>
+				condition_level(row.field, {
+					fiscal: fiscal.value,
+					kind,
+					doctype: row.field.via ? null : self_doctype.value,
+				});
 	}
 	return level;
 }

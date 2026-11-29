@@ -1,11 +1,18 @@
 // The dashboard's period, on the one list of periods (builder_shell/periods.js): each card's own
-// (no pick), Any time, a preset every card reads its rows in on its own date field, or two days.
-// What is the dashboard's own is the address key: the preset's words in lower case ("this year",
-// as old addresses had "This Year"), "any", or "2026-01-01..2026-03-31". Pure, so it is tested.
+// (no pick), Any time, a preset every card reads its rows in on its own date field, a span of
+// one's own, or one day or two. What is the dashboard's own is the address key: the preset's words
+// in lower case ("this year", as old addresses had "This Year"), "any", "last 8 weeks", "last 3
+// months to date", "2026-01-01..2026-03-31", "..2026-06-30" (up to) or "2026-08-22.." (from).
+// Pure, so it is tested.
 
 import {
+	AFTER,
 	ANY_TIME as ANY_WORDS,
+	BEFORE,
 	BETWEEN,
+	LAST,
+	OWN,
+	UNITS,
 	month_span,
 	period_groups,
 	period_words,
@@ -15,12 +22,15 @@ import {
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
 export const ANY_TIME = "any";
-export { BETWEEN };
+export { AFTER, BEFORE, BETWEEN, LAST };
 
-const BETWEEN_KEY = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
+// one or both ends: "2026-01-01..2026-03-31", "..2026-06-30", "2026-08-22.."
+const DAY = "\\d{4}-\\d{2}-\\d{2}";
+const BETWEEN_KEY = new RegExp(`^(${DAY})?\\.\\.(${DAY})?$`);
+const LAST_KEY = new RegExp(`^last (\\d{1,4}) (${UNITS.join("|")})s?( to date)?$`);
 const PRESETS = period_groups({ fiscal: true })
 	.flatMap((g) => g.items.map((i) => i.key))
-	.filter((k) => k !== ANY_WORDS && k !== BETWEEN);
+	.filter((k) => k !== ANY_WORDS && !OWN.includes(k));
 
 /** The preset's words of an address key, or null. */
 export function preset_of(key) {
@@ -31,10 +41,45 @@ export function preset_of(key) {
 export function period_key(value) {
 	if (value === null || value === undefined || value === "") return null;
 	const v = String(value).trim();
-	if (BETWEEN_KEY.test(v)) return v;
+	const ends = BETWEEN_KEY.exec(v);
+	if (ends && (ends[1] || ends[2])) return v;
 	const k = v.toLowerCase();
 	if (k === ANY_TIME || k === ANY_WORDS.toLowerCase()) return ANY_TIME;
-	return preset_of(k) ? k : null;
+	if (preset_of(k)) return k;
+	const last = LAST_KEY.exec(k);
+	if (last && +last[1] >= 1 && +last[1] <= 1000) return last_key(last_value(last));
+	return null;
+}
+
+function last_value(m) {
+	return { last: +m[1], unit: m[2], to_date: Boolean(m[3]) };
+}
+
+/** The address key of a span of one's own: "last 8 weeks", "last 3 months to date". */
+export function last_key({ last, unit, to_date }) {
+	const range = range_of_period({ last, unit, to_date });
+	return `last ${last} ${unit}s${range.periods === "to_date" ? " to date" : ""}`;
+}
+
+/** The address key of a step's own value: { between }, { before }, { after }, { last, … }. */
+export function own_key(value) {
+	if (value?.between) return between_key(value.between[0], value.between[1]);
+	if (value?.before) return between_key("", value.before);
+	if (value?.after) return between_key(value.after, "");
+	if (value?.last) return last_key(value);
+	return null;
+}
+
+/** The step's value of a key of one's own, to open its step on it; null for a preset. */
+export function own_value(key) {
+	key = period_key(key);
+	const ends = key && BETWEEN_KEY.exec(key);
+	if (ends) {
+		if (ends[1] && ends[2]) return { between: [ends[1], ends[2]] };
+		return ends[1] ? { after: ends[1] } : { before: ends[2] };
+	}
+	const last = key && !preset_of(key) && LAST_KEY.exec(key);
+	return last ? last_value(last) : null;
 }
 
 /** The period a dashboard opens on: the address's for one visit (`""` there is each card's own),
@@ -60,9 +105,7 @@ export function between_key(from, to) {
 export function range_of(key) {
 	key = period_key(key);
 	if (!key || key === ANY_TIME) return key;
-	const between = BETWEEN_KEY.exec(key);
-	if (between) return { from: between[1], to: between[2] };
-	return range_of_period(preset_of(key));
+	return range_of_period(own_value(key) || preset_of(key));
 }
 
 /** A period as the bar and a card's subtitle say it: "This year", "1 Jan – 31 Mar 2026". */
@@ -70,8 +113,9 @@ export function period_label(key, { __ = ID, locale } = {}) {
 	key = period_key(key);
 	if (!key) return __("Each card's period");
 	if (key === ANY_TIME) return __("Any time");
-	const between = BETWEEN_KEY.exec(key);
-	if (between) return day_span(between[1], between[2], locale);
+	const own = own_value(key);
+	if (own?.between) return day_span(own.between[0], own.between[1], locale);
+	if (own) return range_label(range_of_period(own), { __, locale });
 	return __(preset_of(key));
 }
 

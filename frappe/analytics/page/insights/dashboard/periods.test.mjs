@@ -8,6 +8,8 @@ import {
   opening_interval,
   stored_interval,
   opening_period,
+  own_key,
+  own_value,
   period_key,
   period_label,
   range_label,
@@ -111,4 +113,50 @@ test("the field stores an interval in Desk's words", () => {
   assert.equal(stored_interval(null), "");
   assert.equal(interval_label("quarter"), "Show by quarter");
   assert.equal(interval_label(null), "Each card's interval");
+});
+
+test("a period of one's own is an address key, a range and words, and opens its step", () => {
+  const own = [
+    [
+      "last 8 weeks",
+      { last: 8, unit: "week" },
+      "Last 8 weeks",
+      { last: 8, unit: "week", to_date: false },
+    ],
+    [
+      "last 3 months to date",
+      { last: 3, unit: "month", periods: "to_date" },
+      "Last 3 months to date",
+      { last: 3, unit: "month", to_date: true },
+    ],
+    [
+      "..2026-06-30",
+      { to: "2026-06-30" },
+      "Up to 30 Jun 2026",
+      { before: "2026-06-30" },
+    ],
+    [
+      "2026-08-22..",
+      { from: "2026-08-22" },
+      "From 22 Aug 2026",
+      { after: "2026-08-22" },
+    ],
+  ];
+  for (const [key, range, words, value] of own) {
+    assert.equal(period_key(key), key);
+    assert.deepEqual(range_of(key), range);
+    assert.equal(period_label(key, { locale: "en-GB" }), words);
+    assert.deepEqual(own_value(key), value);
+    assert.equal(own_key(value), key);
+  }
+  // to date on days is the days: the key drops it
+  assert.equal(own_key({ last: 3, unit: "day", to_date: true }), "last 3 days");
+  assert.equal(period_key("last 0 weeks"), null);
+  assert.equal(period_key(".."), null);
+  // a preset stays a preset
+  assert.equal(own_value("last 6 months"), null);
+  assert.equal(
+    own_key({ between: ["2026-01-01", "2026-03-31"] }),
+    "2026-01-01..2026-03-31"
+  );
 });
