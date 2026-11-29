@@ -326,6 +326,30 @@ class TestQuery(IntegrationTestCase):
 		result = run({**spec, "metrics": [self.inline("Average", "avg")], "group_by": []})
 		self.assertEqual(len(result["rows"]), 4)
 
+	def test_a_tables_totals_are_the_spec_without_its_groups(self):
+		"""UR11: the total of an average is the average of every row, not a sum of the groups'."""
+		from frappe.analytics import api
+		from frappe.analytics.engine import totals
+		from frappe.analytics.spec import parse
+
+		spec = {
+			"version": 1,
+			"metrics": [
+				self.inline(),
+				self.inline("Average", "avg"),
+				self.inline("Change", show_as="change"),
+			],
+			"group_by": ["customer_group"],
+			"time": {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-12-31"}},
+		}
+		whole = run(
+			{**spec, "metrics": spec["metrics"][:2], "group_by": [], "time": {"range": spec["time"]["range"]}}
+		)
+		[[total, average]] = whole["rows"]
+		self.assertEqual(totals(parse(spec)), {"total": total, "average": average})
+		self.assertEqual(api.query(spec, totals=1)["totals"], {"total": total, "average": average})
+		self.assertNotIn("totals", api.query(spec))
+
 	def test_a_change_from_zero_and_a_share_of_a_total_of_zero(self):
 		time = {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-04-30"}}
 

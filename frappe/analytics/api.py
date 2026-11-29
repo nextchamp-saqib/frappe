@@ -34,6 +34,7 @@ from frappe.analytics.spec import (
 	key_of,
 	leaves,
 	loads,
+	loads_options,
 	parse,
 	parse_filters,
 	parse_interval,
@@ -119,10 +120,17 @@ def query(
 	time_range: str | dict | None = None,
 	compare_to_date: bool | int = False,
 	interval: str | None = None,
+	totals: bool | int = False,
 ) -> dict:
-	"""A spec's result, as the session user. `interval` replaces the spec's, where it has one."""
+	"""A spec's result, as the session user. `interval` replaces the spec's, where it has one.
+	`totals`: with a Table's total row, the spec run without its groups (`engine.totals`)."""
 	check_enabled()
-	return engine.run(parse(spec), run_options(filters, time_range, compare_to_date, interval=interval))
+	parsed = parse(spec)
+	options = run_options(filters, time_range, compare_to_date, interval=interval)
+	result = engine.run(parsed, options)
+	if frappe.utils.cint(totals) and (parsed.group_by or parsed.interval):
+		result["totals"] = engine.totals(parsed, options)
+	return result
 
 
 @frappe.whitelist()
@@ -256,6 +264,8 @@ def get_chart_data(
 			result = engine.run(spec, options)
 			if way and (taken := way_of(result, way)):
 				result = {**engine.run(parse(taken["spec"]), options), "way": way}
+			elif doc.chart_type == "Table" and (spec.group_by or spec.interval) and _shows_totals(doc):
+				result["totals"] = engine.totals(spec, options)
 	except frappe.PermissionError:
 		denied = _denied_sources(spec)
 		if not denied:
@@ -263,6 +273,11 @@ def get_chart_data(
 		frappe.clear_messages()
 		return {**out, "locked": _locked_message(denied)}
 	return {**out, "result": result}
+
+
+def _shows_totals(doc) -> bool:
+	"""A Table shows its total row unless its options turn it off."""
+	return loads_options(doc.options or "").get("totals") is not False
 
 
 def way_of(result: dict, way: str) -> dict | None:

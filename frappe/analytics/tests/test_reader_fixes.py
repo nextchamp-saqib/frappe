@@ -218,7 +218,8 @@ class TestReaderFixes(IntegrationTestCase):
 		result = run(monthly, RunOptions(time_range=days, compare_to_date=True))
 		self.assertEqual(result["rows"], [[117]])
 		self.assertEqual(
-			result["covers"], {"from": str(self.last_month), "to": str(getdate()), "interval": None}
+			result["covers"],
+			{"from": str(self.last_month), "to": str(getdate()), "end": str(getdate()), "interval": None},
 		)
 		# a calendar period: one bucket of the period's own unit
 		result = run(monthly, RunOptions(time_range=CalendarRange("current", "day"), compare_to_date=True))

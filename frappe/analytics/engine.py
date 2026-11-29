@@ -189,6 +189,30 @@ def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
 	return Query(number_for_period(spec, options), options=options, stored=spec).run()
 
 
+def totals(spec: Spec, options: RunOptions | None = None) -> dict:
+	"""A Table's total row: the spec run without its groups and periods, so the total of an average
+	is the average of every row, not a sum of averages. None for a value shown as a change or a
+	share, or under an each group (a record in several groups), where one run is not the total; none
+	when the run does not give one row, as when amounts in several currencies are refused."""
+	if spec.each_groups():
+		return {}
+	whole = replace(
+		spec,
+		metrics=tuple(m for m in spec.metrics if not m.show_as),
+		group_by=(),
+		time=Time(None, spec.range) if spec.range else None,
+		order_by=(),
+		limit=None,
+	)
+	if not whole.metrics:
+		return {}
+	result = run(whole, options)
+	if len(result["rows"]) != 1:
+		return {}
+	row = result["rows"][0]
+	return {c["name"]: row[i] for i, c in enumerate(result["columns"]) if c["kind"] == "metric"}
+
+
 def number_for_period(spec: Spec, options: RunOptions) -> Spec:
 	"""A Number card read on a dashboard's period reads that period, not its own latest bucket in
 	it: under a calendar period (this quarter, last month, today) its interval is the period's
@@ -561,6 +585,8 @@ class Query:
 			result["covers"] = {
 				"from": moment(start),
 				"to": moment(min(end, now) if end else now),
+				# the range's own last day, past today for "this year": a chart may draw its axis there
+				"end": moment(end),
 				"interval": self.interval,
 			}
 		return result
