@@ -5,7 +5,8 @@
 // same surface, under a header with Back and the step's name.
 //
 // A level is one of
-//   a list       { title, placeholder, groups, search_only?, noun?, no_match?, empty?, hints? }
+//   a list       { title, placeholder, groups, search_only?, noun?, no_match?, empty?, hints?,
+//                  search?(txt): asks the server as the search is typed and replaces groups }
 //   a condition  { kind: "condition", title, field: { label, fieldtype, choices? } }
 //   an editor    { kind: "editor", title, ... }: the `editor` slot draws it, with `pick_field`
 //                to open a list as a step of its own and get the row picked, Back to the editor
@@ -14,7 +15,7 @@
 // An item is { key, label, icon?, hint?, disabled?, next?: () => level, into?: () => level }.
 //
 // Drawn inside a popover (picker_popover.vue) or inline on a page (Explore's first landing).
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button, Spinner } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -77,11 +78,13 @@ const input = ref(null);
 const list = ref(null);
 const body = ref(null);
 
-const shown = computed(() =>
-	kind.value === "list"
-		? search_groups(level.value, query.value, __("Fields of linked records"))
-		: []
-);
+// a level that searches on the server (a Link's records, level.search(txt)) is shown as the
+// server answered, as condition_step shows a Link's values
+const shown = computed(() => {
+	if (kind.value !== "list") return [];
+	if (level.value.search) return (level.value.groups || []).filter((g) => g.items?.length);
+	return search_groups(level.value, query.value, __("Fields of linked records"));
+});
 const flat = computed(() => shown.value.flatMap((g) => g.items));
 const current_key = computed(() => top.value.current ?? props.current[depth.value] ?? null);
 const empty_text = computed(() => no_match(level.value, query.value, __));
@@ -107,9 +110,21 @@ onMounted(() => {
 	emit("step", { depth: depth.value, kind: kind.value });
 	land();
 });
-watch(query, () => {
+let typed = null;
+watch(query, (q) => {
 	highlight.value = Math.max(step(flat.value, -1, 1), 0);
+	if (!level.value.search) return;
+	clearTimeout(typed);
+	typed = setTimeout(() => level.value.search?.(q.trim()), 250);
 });
+onBeforeUnmount(() => clearTimeout(typed));
+// the server's answer comes after the typing: the highlight goes to its first row
+watch(
+	() => level.value.search && level.value.groups,
+	() => {
+		if (level.value.search) highlight.value = Math.max(step(flat.value, -1, 1), 0);
+	}
+);
 
 function choose(it) {
 	if (!it || it.disabled) return;
