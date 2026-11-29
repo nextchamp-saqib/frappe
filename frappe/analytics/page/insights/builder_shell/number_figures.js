@@ -1,0 +1,115 @@
+// A Number's result as the number card reads it: one figure per currency, never one sum of two
+// (grammar U1); the period the figures are of when the result is over time; and, for one figure,
+// its change against the period before.
+import { format_period, metric_format, time_grain } from "../chart/chart_config.js";
+
+const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
+
+const number = (v) => {
+	if (v === null || v === undefined || v === "") return null;
+	const n = Number(v);
+	return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * @param {Array} columns  the result's columns ({name, kind, currency_field, good_direction, ...})
+ * @param {Array} rows     the result's rows, each an array in the columns' order
+ * @param {Object} [opts]  { partial: the result's partial buckets, locale, __ }
+ * @returns {{ figures: Array<{value, currency, type}>, period: string, delta: Object|null }}
+ *   `delta` is { value, unit: "%" | " pts", tone: "good" | "bad" | "neutral", caption }.
+ */
+export function number_figures(columns = [], rows = [], { partial = null, locale, __ = ID } = {}) {
+	const metric = columns.find((c) => c.kind === "metric");
+	if (!metric) return { figures: [], period: "", delta: null };
+	const at = (name) => columns.findIndex((c) => c.name === name);
+	const m = at(metric.name);
+	const time = columns.find((c) => c.kind === "time");
+	const t = time ? at(time.name) : -1;
+	const c = metric.currency_field ? at(metric.currency_field) : -1;
+	const fixed = metric_format(metric) === "Currency" ? metric.currency || null : null;
+	const currency_of = (row) => (c >= 0 ? row[c] || null : fixed);
+	const format = metric_format(metric);
+	const kind =
+		format === "Percent" ? "percent" : metric.fieldtype === "Int" ? "count" : "number";
+
+	const times = t >= 0 ? [...new Set(rows.map((r) => r[t]).filter((v) => v != null))] : [];
+	times.sort((a, b) => String(a).localeCompare(String(b)));
+	const last = times.length ? times[times.length - 1] : null;
+	const before = times.length > 1 ? times[times.length - 2] : null;
+	const grain = time ? time.interval || time_grain(times) : null;
+
+	// the figures of one period (or of all rows when there is no time), one per currency
+	function sums(when) {
+		const by = new Map();
+		for (const row of rows) {
+			if (t >= 0 && row[t] !== when) continue;
+			const v = number(row[m]);
+			if (v === null) continue;
+			const cur = currency_of(row);
+			by.set(cur, (by.get(cur) || 0) + v);
+		}
+		return [...by.entries()]
+			.sort(([a], [b]) => String(a ?? "").localeCompare(String(b ?? "")))
+			.map(([currency, value]) => ({ value, currency, type: currency ? "currency" : kind }));
+	}
+
+	const figures = sums(last);
+	let period = "";
+	if (last !== null) {
+		period = format_period(last, grain, { locale, __ });
+		const iso = String(last).slice(0, 10);
+		if (partial?.last && iso === String(partial.last.period).slice(0, 10))
+			period = __("{0} (to date)", [period]);
+	}
+
+	// a change only for one figure: two currencies have no one change (U1)
+	let delta = null;
+	if (figures.length === 1 && last !== null) {
+		const now = figures[0].value;
+		let then = null;
+		let caption = "";
+		const is_partial =
+			partial?.last &&
+			String(last).slice(0, 10) === String(partial.last.period).slice(0, 10);
+		if (is_partial) {
+			if (partial.previous) {
+				then = number(partial.previous.values?.[metric.name]);
+				caption = __("vs {0}", [day_range(partial.previous, locale)]);
+			}
+		} else if (before !== null) {
+			const prior = sums(before);
+			then = prior.length === 1 ? prior[0].value : null;
+			caption = __("vs {0}", [format_period(before, grain, { locale, __ })]);
+		}
+		const pts = format === "Percent";
+		const value =
+			then === null
+				? null
+				: pts
+				? now - then
+				: then === 0
+				? null
+				: ((now - then) / Math.abs(then)) * 100;
+		if (value !== null) {
+			const good = metric.good_direction;
+			const up = value > 0;
+			const tone =
+				!good || value === 0 ? "neutral" : (good === "Higher") === up ? "good" : "bad";
+			delta = { value, unit: pts ? " pts" : "%", tone, caption };
+		}
+	}
+	return { figures, period, delta };
+}
+
+function day_range(range, locale) {
+	const d = (v) => (v ? new Date(`${String(v).slice(0, 10)}T00:00:00`) : null);
+	const from = d(range.from);
+	const to = d(range.to);
+	if (!from || !to) return "";
+	const month = new Intl.DateTimeFormat(locale, { month: "short" }).format(to);
+	if (from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear())
+		return `${from.getDate()}–${to.getDate()} ${month}`;
+	const day = (x) =>
+		new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(x);
+	return `${day(from)} – ${day(to)}`;
+}

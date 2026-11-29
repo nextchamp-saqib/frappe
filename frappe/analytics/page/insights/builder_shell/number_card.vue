@@ -28,13 +28,18 @@ const props = defineProps({
 	locale: { type: String, default: undefined },
 	// the site's number formats, as the result table takes them
 	formats: { type: Object, default: null },
+	// one figure's change against the period before: { value, unit, tone, caption }
+	delta: { type: Object, default: null },
+	// the figure opens what is behind it (the rows), by a click or Enter
+	opens: { type: Boolean, default: false },
 });
-const emit = defineEmits(["retry"]);
+const emit = defineEmits(["retry", "open"]);
 
 const present = (v) => v !== null && v !== undefined && !Number.isNaN(v);
 const shown = computed(() => props.figures.filter((f) => present(f.value)));
 function text(f) {
-	const column = f.currency ? { type: "currency", currency: f.currency } : { type: "number" };
+	const type = f.currency ? "currency" : f.type || "number";
+	const column = { type, currency: f.currency || undefined };
 	return cell_text(f.value, column, {}, props.locale, props.formats);
 }
 const texts = computed(() => shown.value.map((f) => ({ ...f, text: text(f) })));
@@ -46,6 +51,13 @@ const size = computed(() => {
 	return "text-xl-semibold";
 });
 const spoken = computed(() => texts.value.map((t) => t.text).join(__(" and ")));
+const delta_text = computed(() => {
+	const d = props.delta;
+	if (!d || d.value == null) return "";
+	const n = Math.round(Math.abs(d.value) * 10) / 10;
+	return `${n.toLocaleString(props.locale)}${d.unit || "%"}`;
+});
+const TONE = { good: "text-ink-green-7", bad: "text-ink-red-7", neutral: "text-ink-gray-6" };
 </script>
 
 <template>
@@ -64,11 +76,17 @@ const spoken = computed(() => texts.value.map((t) => t.text).join(__(" and ")));
 		"
 	>
 		<div class="relative flex min-w-0 flex-col gap-1.5">
-			<div
-				class="flex min-w-0 items-center gap-1.5 text-sm text-ink-gray-5"
-				data-slot="chart-header"
-			>
-				<span class="min-w-0 truncate" :title="title">{{ title }}</span>
+			<div class="flex min-w-0 items-center justify-between gap-3" data-slot="chart-header">
+				<div class="flex min-w-0 items-center gap-1.5 text-sm text-ink-gray-5">
+					<span class="min-w-0 truncate" :title="title">{{ title }}</span>
+					<span v-if="$slots['title-suffix']" class="flex h-0 shrink-0 items-center">
+						<slot name="title-suffix" />
+					</span>
+				</div>
+				<!-- zero height, as NumberCard's: a button here does not push the figure down -->
+				<div v-if="$slots.actions" class="flex h-0 shrink-0 items-center justify-end">
+					<slot name="actions" />
+				</div>
 			</div>
 
 			<template v-if="refused">
@@ -128,10 +146,20 @@ const spoken = computed(() => texts.value.map((t) => t.text).join(__(" and ")));
 			</template>
 
 			<template v-else>
-				<div
-					class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums text-ink-gray-9"
-					:class="size"
-					:aria-label="spoken"
+				<component
+					:is="opens ? 'button' : 'div'"
+					:type="opens ? 'button' : undefined"
+					class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-2 text-left tabular-nums text-ink-gray-9"
+					:class="[
+						size,
+						opens
+							? 'cursor-pointer outline-none hover:text-ink-gray-7 focus-visible:ring-2 focus-visible:ring-outline-gray-3'
+							: '',
+					]"
+					:aria-label="opens ? __('{0}: see the rows behind it', [spoken]) : spoken"
+					:title="opens ? __('See the rows behind this number') : undefined"
+					data-number-open
+					@click="opens && emit('open')"
 				>
 					<span
 						v-for="(t, k) in texts"
@@ -140,9 +168,37 @@ const spoken = computed(() => texts.value.map((t) => t.text).join(__(" and ")));
 						:title="t.text"
 						>{{ t.text }}</span
 					>
-				</div>
-				<div v-if="subtitle" class="truncate text-sm text-ink-gray-5" :title="subtitle">
-					{{ subtitle }}
+				</component>
+				<div
+					v-if="delta_text || subtitle"
+					class="flex min-w-0 items-center gap-1 text-sm text-ink-gray-5"
+				>
+					<template v-if="delta_text">
+						<span
+							v-if="delta.value !== 0"
+							class="size-4 shrink-0"
+							:class="[
+								TONE[delta.tone] || TONE.neutral,
+								delta.value > 0
+									? 'lucide-arrow-up-right'
+									: 'lucide-arrow-down-left',
+							]"
+							aria-hidden="true"
+						/>
+						<span
+							class="shrink-0 whitespace-nowrap text-sm-medium tabular-nums"
+							:class="TONE[delta.tone] || TONE.neutral"
+							data-number-delta
+							>{{ delta_text }}</span
+						>
+						<span v-if="delta.caption" class="shrink-0 whitespace-nowrap">{{
+							delta.caption
+						}}</span>
+						<span v-if="subtitle" aria-hidden="true">·</span>
+					</template>
+					<span v-if="subtitle" class="min-w-0 truncate" :title="subtitle">{{
+						subtitle
+					}}</span>
 				</div>
 			</template>
 		</div>

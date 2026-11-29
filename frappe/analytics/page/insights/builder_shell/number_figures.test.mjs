@@ -1,0 +1,83 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { number_figures } from "./number_figures.js";
+
+const amount = {
+  name: "net",
+  kind: "metric",
+  fieldtype: "Currency",
+  currency_field: "currency",
+};
+const month = { name: "month", kind: "time", interval: "month" };
+const currency = { name: "currency", kind: "group", currency_group: true };
+
+test("two currencies are two figures, never one sum, and have no change", () => {
+  const out = number_figures(
+    [month, currency, amount],
+    [
+      ["2026-10-01", "INR", 100],
+      ["2026-11-01", "INR", 300],
+      ["2026-11-01", "USD", 5],
+    ]
+  );
+  assert.deepEqual(out.figures, [
+    { value: 300, currency: "INR", type: "currency" },
+    { value: 5, currency: "USD", type: "currency" },
+  ]);
+  assert.equal(out.delta, null);
+  assert.equal(out.period, "Nov 2026");
+});
+
+test("one figure over time reads its last period and its change against the one before", () => {
+  const out = number_figures(
+    [
+      month,
+      {
+        ...amount,
+        currency_field: null,
+        currency: "INR",
+        good_direction: "Higher",
+      },
+    ],
+    [
+      ["2026-11-01", 150],
+      ["2026-10-01", 100],
+    ]
+  );
+  assert.deepEqual(out.figures, [
+    { value: 150, currency: "INR", type: "currency" },
+  ]);
+  assert.equal(out.delta.value, 50);
+  assert.equal(out.delta.tone, "good");
+  assert.equal(out.delta.caption, "vs Oct 2026");
+});
+
+test("a month to date is compared with the same days of the month before", () => {
+  const out = number_figures(
+    [month, { name: "n", kind: "metric" }],
+    [
+      ["2026-10-01", 10],
+      ["2026-11-01", 6],
+    ],
+    {
+      partial: {
+        last: { period: "2026-11-01" },
+        previous: { from: "2026-10-01", to: "2026-10-29", values: { n: 4 } },
+      },
+    }
+  );
+  assert.equal(out.period, "Nov 2026 (to date)");
+  assert.equal(out.delta.value, 50);
+  assert.equal(out.delta.tone, "neutral");
+  assert.match(out.delta.caption, /^vs 1–29 Oct$/);
+});
+
+test("no time: the sum of the rows; no rows: no figure", () => {
+  const count = { name: "n", kind: "metric" };
+  assert.deepEqual(number_figures([count], [[3]]).figures, [
+    { value: 3, currency: null, type: "number" },
+  ]);
+  assert.deepEqual(number_figures([count], []).figures, []);
+  assert.deepEqual(number_figures([count], [[null]]).figures, []);
+});
