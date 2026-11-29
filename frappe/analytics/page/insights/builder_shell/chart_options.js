@@ -182,6 +182,8 @@ export function values_of(columns = [], options = {}, { amounts = null, type = n
 		own_axis: amounts ? axes.get(c.name) : own.get(c.name),
 		unit: unit_of(c),
 		two_units: !split && !amounts && units.size > 1,
+		// its groups are the series, and take the palette's colours
+		split,
 	}));
 }
 
@@ -262,7 +264,7 @@ export function series_words(chart_type, options, value, __ = ID) {
 					mark,
 					axis_of(options, value) === "y2" ? __("right axis") : __("left axis"),
 			  ]);
-	const color = color_of(options, value);
+	const color = value.split ? null : color_of(options, value);
 	return color ? __("{0} · {1}", [words, __(COLOR_WORDS[color])]) : words;
 }
 

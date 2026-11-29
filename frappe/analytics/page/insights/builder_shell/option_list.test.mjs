@@ -163,6 +163,8 @@ describe("search", () => {
     assert.deepEqual(keys("warehouse company"), ["warehouse.company"]);
     assert.deepEqual(keys("warehouse › company"), ["warehouse.company"]);
     assert.deepEqual(keys("territory"), []);
+    // each typed word is a word of its own: "company company" is the linked record's Company
+    assert.deepEqual(keys("company company"), ["company.company_name"]);
     assert.deepEqual(
       search_groups(LEVEL, "customer terr").flatMap((g) =>
         g.items.map((i) => i.key)

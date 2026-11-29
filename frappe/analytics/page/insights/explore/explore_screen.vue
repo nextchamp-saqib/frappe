@@ -518,6 +518,17 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			class="mx-auto flex h-full max-w-md flex-col px-4 pt-[12vh]"
 			data-explore="first"
 		>
+			<!-- work left unsaved elsewhere, offered (use_explore.js `offer_kept`) -->
+			<Alert
+				v-if="ex.note.value"
+				class="mb-6"
+				:theme="ex.note.value.theme || 'blue'"
+				:title="ex.note.value.text"
+				:description="ex.note.value.description"
+				:primary-action="ex.note.value.action"
+				dismissible
+				@dismiss="ex.note.value = null"
+			/>
 			<ResultState
 				kind="first"
 				class="!h-auto !py-0"

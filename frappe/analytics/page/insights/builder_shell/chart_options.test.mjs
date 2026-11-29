@@ -205,8 +205,20 @@ test("values are the result's metric columns", () => {
         own_axis: "y",
         unit: "Number",
         two_units: false,
+        split: false,
       },
     ]
+  );
+  // split by a group, its groups are the series: no colour of its own is said
+  const [split] = values_of([
+    { name: "period", kind: "time" },
+    { name: "territory", kind: "group" },
+    { name: "net", label: "Net Sales", kind: "metric" },
+  ]);
+  assert.equal(split.split, true);
+  assert.equal(
+    series_words("Bar", { series: { net: { color: "green" } } }, split),
+    "Bar · left axis"
   );
   // UR22: a formula in another unit than the values it reads is on the right axis
   const [billed, rate] = values_of([

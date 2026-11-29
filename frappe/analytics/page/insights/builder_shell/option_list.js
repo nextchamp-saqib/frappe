@@ -19,9 +19,20 @@ export function rank(label, q, hint = "") {
 	if (last.startsWith(q) || flat.startsWith(q)) return 1;
 	if (word_start(l, q)) return 2;
 	const words = q.split(/\s+/);
-	if (words.length > 1 && words.every((w) => word_start(flat, w))) return 3;
+	if (words.length > 1 && words_start(flat, words)) return 3;
 	if (hint && word_start(String(hint).toLowerCase(), q)) return 4;
 	return -1;
+}
+
+// each typed word starts a word of its own in the text ("company company" is not "Company")
+function words_start(text, words) {
+	const left = text.split(WORD).filter(Boolean);
+	return words.every((w) => {
+		const k = left.findIndex((part) => part.startsWith(w));
+		if (k < 0) return false;
+		left.splice(k, 1);
+		return true;
+	});
 }
 
 function word_start(text, q) {

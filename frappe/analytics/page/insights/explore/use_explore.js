@@ -680,16 +680,21 @@ export function use_explore(props, { embedded = false } = {}) {
 		replace = false
 	) {
 		const parent = parent_doctype ? `?parent=${encodeURIComponent(parent_doctype)}` : "";
+		// the source on screen picked again: nothing opens, so nothing is marked
+		if (is_here(name, parent_doctype) && !how.kept) return;
 		explore_intent(name, how);
 		go(host, `/desk/insights/explore/${encodeURIComponent(name)}${parent}`, { replace });
+	}
+	function is_here(name, parent_doctype = null) {
+		const here = props.route?.[0] ? decodeURIComponent(props.route[0]) : null;
+		return here === name && (props.query?.parent || null) === (parent_doctype || null);
 	}
 	// kept work, opened on its source; on the source on screen, in place (the address is the same),
 	// and the work on screen moves aside
 	function open_kept({ key, draft }, replace = false) {
 		const s = kept_source(draft);
 		if (!s) return;
-		const here = props.route?.[0] ? decodeURIComponent(props.route[0]) : null;
-		if (here === s.name && (props.query?.parent || null) === (s.parent_doctype || null)) {
+		if (is_here(s.name, s.parent_doctype)) {
 			save_draft();
 			explore_intent(s.name, { kept: key });
 			open().catch(load_failed);
@@ -697,16 +702,15 @@ export function use_explore(props, { embedded = false } = {}) {
 		}
 		go_to_source(s.type, s.name, s.parent_doctype || null, { kept: key }, replace);
 	}
-	// "Your unsaved work on Sales Invoice is kept": the newest, besides what is on screen
+	// "Your unsaved work is kept · On Sales Invoice": the newest, besides what is on screen
 	function offer_kept(except) {
 		const store = browser_storage();
 		const kept = store && newest_kept(store, except);
 		if (!kept) return null;
 		const s = kept_source(kept.draft);
 		return {
-			text: __("Your unsaved work on {0} is kept.", [
-				kept.draft.chart?.title || __(s?.name || ""),
-			]),
+			text: __("Your unsaved work is kept"),
+			description: __("On {0}", [kept.draft.chart?.title || __(s?.name || "")]),
 			action: { label: __("Open it"), onClick: () => open_kept(kept) },
 		};
 	}
@@ -754,6 +758,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		draft_key = null;
 		const q = props.query || {};
 		const doctype = props.route[0] ? decodeURIComponent(props.route[0]) : null;
+		// the pick that opened this, taken at once, so a mark never outlives its opening
+		const intent = embedded ? null : take_explore_intent(doctype);
 		let next = null;
 		let next_at = 0;
 		try {
@@ -881,14 +887,13 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 				draft_key = `${source.type}:${source.name}`;
 				const plain = !embedded && !filters && !q.metric;
-				const intent = plain ? take_explore_intent(source.name) : null;
-				const store = intent ? browser_storage() : null;
+				const store = plain && intent ? browser_storage() : null;
 				// picked: a fresh start, with what was kept offered; asked for: the kept work
 				if (intent?.fresh && store) keep_aside(store, draft_key);
 				if (intent?.kept && store) take_kept(store, intent.kept, draft_key);
 				const draft = plain && !intent?.fresh ? read_draft(draft_key) : null;
 				take_baseline = true;
-				if (intent?.fresh) note.value = offer_kept(draft_key);
+				if (plain && intent?.fresh) note.value = offer_kept(draft_key);
 				if (draft?.steps?.length && !same_work(draft.steps, next)) {
 					take_baseline = false;
 					baseline.value = JSON.stringify(next);
@@ -901,13 +906,15 @@ export function use_explore(props, { embedded = false } = {}) {
 					};
 				}
 			} else {
-				// Explore with no source: the newest kept work comes back, on its source
+				// Explore with no source: the newest kept work comes back, on its source; asked for
+				// the list of sources (Home's Explore), the list, with that work offered
 				const store = embedded ? null : browser_storage();
-				const kept = store && newest_kept(store);
+				const kept = store && !intent?.fresh && newest_kept(store);
 				if (kept) {
 					open_kept(kept, true);
 					return;
 				}
+				if (intent?.fresh) note.value = offer_kept(null);
 				steps.value = [];
 				await load_sources();
 				return;

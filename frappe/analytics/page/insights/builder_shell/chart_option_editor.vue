@@ -50,13 +50,16 @@ const color_options = computed(() => [
 	{ value: null, label: __("By its place") },
 	...series_colors(__),
 ]);
-// a radio group: the arrows move the pick, as a radio group's do
+// a radio group: the arrows move the pick, as a radio group's do; up and down move between a hue
+// and its light partner below it (the grid: By its place, five hues, then the five light ones)
 function color_keys(e, k) {
-	const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-	if (!step) return;
-	e.preventDefault();
 	const n = color_options.value.length;
-	const next = (k + step + n) % n;
+	const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+	const down = { ArrowDown: 5, ArrowUp: -5 }[e.key];
+	if (!step && !down) return;
+	e.preventDefault();
+	let next = step ? (k + step + n) % n : k + down;
+	if (down && (k === 0 || next < 1 || next >= n)) next = k;
 	color.value = color_options.value[next].value;
 	e.currentTarget.parentElement.querySelector(`[data-color-k="${next}"]`)?.focus();
 }

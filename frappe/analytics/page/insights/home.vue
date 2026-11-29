@@ -186,9 +186,9 @@ function follow(event, then) {
 	then();
 }
 const open_explore = (target) => {
-	// a DocType picked here starts fresh: work left unsaved on it is offered, not laid over it
-	if (target.doctype && !target.filters && !target.metric)
-		explore_intent(target.doctype, { fresh: true });
+	// a DocType picked here starts fresh, and Explore asked for here shows its sources: work left
+	// unsaved is offered, not laid over them
+	if (!target.filters && !target.metric) explore_intent(target.doctype || null, { fresh: true });
 	go(host, explore_href(target));
 };
 const open_dashboard = (dashboard) => go(host, dashboard_href(dashboard.name));

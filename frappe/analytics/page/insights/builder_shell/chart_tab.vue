@@ -254,6 +254,7 @@ function open_series(el, v) {
 				color: color_of(o.value, v),
 			},
 			axis_why_not: axis_why_not.value,
+			colors: !v.split,
 			axis_note: v.two_units
 				? __(
 						"The values in its unit move with it, and the other unit takes the other axis."

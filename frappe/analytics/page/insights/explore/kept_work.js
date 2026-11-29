@@ -1,6 +1,6 @@
 // Explore's unsaved work, kept in the browser per source ("DocType:Sales Invoice") and per chart
 // ("chart:<name>"). A source the person picks starts fresh: what was kept on it moves aside under
-// "kept:<key>" and stays offered, newest first, instead of being laid over the new start (ticket
+// "kept:<key>:<when>", each its own, and stays offered, newest first, instead of being laid over the new start (ticket
 // 111, trip 7). `storage` is localStorage, or anything with its four calls; it may throw (a
 // private window), and then nothing is kept. Pure, so it is tested with `node --test`.
 
@@ -15,16 +15,34 @@ function read(storage, key) {
 	}
 }
 
-/** Moves the work kept on `key` aside, so a fresh start there does not write over it. */
+// work moved aside is kept up to this many pieces, the oldest dropped first
+const MOST_ASIDE = 20;
+
+/** Moves the work kept on `key` aside, each piece under a key of its own, so a fresh start there
+ * writes over nothing. */
 export function keep_aside(storage, key) {
 	const draft = read(storage, key);
 	if (!draft?.steps?.length) return;
 	try {
-		storage.setItem(DRAFT + ASIDE + key, JSON.stringify(draft));
+		let at = `${ASIDE}${key}:${draft.when || Date.now()}`;
+		while (storage.getItem(DRAFT + at) !== null) at += "+";
+		storage.setItem(DRAFT + at, JSON.stringify(draft));
 		storage.removeItem(DRAFT + key);
+		drop_oldest(storage);
 	} catch {
 		// nothing kept
 	}
+}
+
+function drop_oldest(storage) {
+	const aside = [];
+	for (let i = 0; i < storage.length; i++) {
+		const full = storage.key(i);
+		if (full?.startsWith(DRAFT + ASIDE))
+			aside.push([full, read(storage, full.slice(DRAFT.length))?.when || 0]);
+	}
+	aside.sort((a, b) => b[1] - a[1]);
+	for (const [full] of aside.slice(MOST_ASIDE)) storage.removeItem(full);
 }
 
 /** The newest work kept on a source, other than `except`'s, as `{key, draft}`, or null. A chart's
@@ -47,17 +65,16 @@ export function newest_kept(storage, except = null) {
 	return best;
 }
 
-/** Takes kept work back onto its source's key (`into`): what is kept there now moves aside in its
- * place. Returns the draft, or null when it is gone. */
+/** Takes kept work back onto its source's key (`into`): what is kept there now moves aside.
+ * Returns the draft, or null when it is gone. */
 export function take_kept(storage, key, into) {
 	const draft = read(storage, key);
 	if (!draft?.steps?.length) return null;
 	if (key === into) return draft;
-	const now = read(storage, into);
+	keep_aside(storage, into);
 	try {
 		storage.setItem(DRAFT + into, JSON.stringify(draft));
-		if (now?.steps?.length) storage.setItem(DRAFT + ASIDE + into, JSON.stringify(now));
-		if (!(now?.steps?.length && key === ASIDE + into)) storage.removeItem(DRAFT + key);
+		storage.removeItem(DRAFT + key);
 	} catch {
 		// it stays where it was
 	}
