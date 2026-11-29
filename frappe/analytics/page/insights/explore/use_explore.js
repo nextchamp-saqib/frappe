@@ -40,8 +40,8 @@ import {
 	steps_from_spec,
 	to_spec,
 	trail,
-	value_label,
 	same_work,
+	value_label,
 } from "./state.js";
 
 // v1: a draft kept before spec v1 holds shapes the spec refuses, so it is not offered back
@@ -74,7 +74,6 @@ export function use_explore(props, { embedded = false } = {}) {
 	const dirty = computed(
 		() => Boolean(chart_ref.value) && JSON.stringify(steps.value) !== saved_steps.value
 	);
-	const note = ref(null); // {text, action?}
 	// the steps as the screen opened, once its first result settled them (a default sort, a
 	// date field): work the person did is what differs from them, and only that is kept or asked
 	// about on the way out
@@ -87,8 +86,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			steps.value.length > 0 &&
 			JSON.stringify(steps.value) !== baseline.value
 	);
+	const note = ref(null); // {text, action?}
 	const load_error = ref(null);
-	const opening = ref(false);
 	// what load_error is: "refused" (the person may not read it), "failed" (a Retry may mend it)
 	const load_kind = ref(null);
 	const error_retry = ref(false);
@@ -97,6 +96,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_kind.value =
 			e?.exc_type === "PermissionError" ? "refused" : can_retry(e) ? "failed" : null;
 	}
+	const opening = ref(false);
 	const page_size = ref(20);
 
 	// -- fields of each step's source (describe_source), by source
@@ -255,8 +255,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		const i = shown.value;
 		loading.value = true;
 		error.value = null;
-		if (!more) {
 		error_retry.value = false;
+		if (!more) {
 			if (i !== shown_at) result.value = rows.value = null;
 			else if (mode(steps.value[i]) === "rows") result.value = null;
 			else rows.value = null;
@@ -324,12 +324,12 @@ export function use_explore(props, { embedded = false } = {}) {
 				take_saved = false;
 				saved_steps.value = JSON.stringify(steps.value);
 			}
-		}
-	}
 			if (take_baseline && mine === request) {
 				take_baseline = false;
 				baseline.value = JSON.stringify(steps.value);
 			}
+		}
+	}
 
 	let timer = null;
 	// the steps as the last change left them, made whole: what the next change is held against
@@ -588,17 +588,17 @@ export function use_explore(props, { embedded = false } = {}) {
 		settled = null;
 		opening.value = true;
 		load_error.value = null;
+		load_kind.value = null;
 		note.value = null;
 		draft_ready = false;
-		load_kind.value = null;
 		chart_ref.value = null;
 		fixed.value = null;
 		saved_steps.value = null;
 		take_saved = false;
-		draft_key = null;
-		const q = props.query || {};
 		baseline.value = null;
 		take_baseline = false;
+		draft_key = null;
+		const q = props.query || {};
 		const doctype = props.route[0] ? decodeURIComponent(props.route[0]) : null;
 		let next = null;
 		let next_at = 0;
@@ -607,9 +607,9 @@ export function use_explore(props, { embedded = false } = {}) {
 				const c = await call("frappe.analytics.api.get_chart", { name: q.chart });
 				if (c.locked) {
 					load_error.value = c.locked;
+					load_kind.value = "refused";
 					return;
 				}
-					load_kind.value = "refused";
 				if (c.options?.explore?.steps?.length) {
 					next = c.options.explore.steps;
 					next_at = c.options.explore.at ?? next.length - 1;
@@ -641,9 +641,9 @@ export function use_explore(props, { embedded = false } = {}) {
 					const { explore, ...options } = c.options || {};
 					Object.assign(shown[shown.length - 1], { chart_type: c.chart_type, options });
 					saved_steps.value = JSON.stringify(next);
+					take_baseline = true;
 					steps.value = shown;
 					at.value = shown.length - 1;
-					take_baseline = true;
 					note.value = {
 						text: __(
 							"Shown with the dashboard's filters and period, which the chart does not have."
@@ -675,9 +675,9 @@ export function use_explore(props, { embedded = false } = {}) {
 					return;
 				}
 				next_at = next.length - 1;
+				take_baseline = true;
 			} else if (doctype || q.metric) {
 				let source = doctype ? { type: "DocType", name: doctype } : null;
-				take_baseline = true;
 				// with a DocType given, the metric's date only picks the grouping: a failed lookup opens it ungrouped
 				const info = q.metric ? metric_info([q.metric]) : null;
 				const known = info
@@ -751,10 +751,10 @@ export function use_explore(props, { embedded = false } = {}) {
 			return;
 		}
 		const first = steps.value[0];
-		steps.value = [
-			new_step(
 		baseline.value = null;
 		take_baseline = true;
+		steps.value = [
+			new_step(
 				first.source.type === "Result"
 					? { type: "DocType", name: first.source.name }
 					: first.source
@@ -797,15 +797,15 @@ export function use_explore(props, { embedded = false } = {}) {
 		chart_ref,
 		fixed,
 		dirty,
-		note,
-		load_error,
 		changed,
 		discard: clear_draft,
-		opening,
-		page_size,
+		note,
+		load_error,
 		load_kind,
 		error_retry,
 		reopen: () => open().catch(load_failed),
+		opening,
+		page_size,
 		fields,
 		related,
 		base_fields,

@@ -149,10 +149,10 @@ def get_chart(name: str) -> dict:
 	spec, refused = read_chart(doc)
 	if refused:
 		out["locked"] = refused
-	return out
-
 	elif denied := chart_access(spec):
 		out["locked"] = _locked_message(denied)
+	return out
+
 
 def chart_of(doc) -> dict:
 	return {
