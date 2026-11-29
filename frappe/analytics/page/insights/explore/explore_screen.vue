@@ -491,6 +491,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			:chart="ex.fixed.value"
 			:title="page_title"
 			:panel_open="panel_open"
+			@kept="ex.reopen()"
 		/>
 		<!-- T1: nothing chosen yet; the page asks, and holds the picker -->
 		<div

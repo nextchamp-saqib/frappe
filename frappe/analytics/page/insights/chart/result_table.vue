@@ -53,7 +53,10 @@ const tracks = computed(() =>
 		values.push(...total_lines(c));
 		const widest = Math.max(c.label.length + 2, ...values.map((v) => String(v).length));
 		const ch = Math.min(widest + 1, c.kind === "metric" ? 24 : 32);
-		return c.kind === "metric" ? `${ch}ch` : `minmax(${Math.min(ch, 12)}ch, 1fr)`;
+		// in rem, not ch: a ch is as wide as each row's own font, and the header, the rows and the
+		// Total each have theirs, so columns sized in ch do not line up (a digit is about 0.55rem)
+		const rem = (n) => `${(n * 0.55).toFixed(2)}rem`;
+		return c.kind === "metric" ? rem(ch) : `minmax(${rem(Math.min(ch, 12))}, 1fr)`;
 	})
 );
 

@@ -4,12 +4,15 @@
 // section saying what it is made from and why it cannot be changed here (finding 10, still a
 // choice). A person can still see it, add it to a dashboard, export it, and read About. A List
 // chart is its rows, a page at a time, as its dashboard card reads them; its editor waits on
-// choice 12, so the panel says where it can be changed meanwhile.
+// choice 12, so the panel says where it can be changed meanwhile. Amounts of several currencies
+// are refused with the engine's ways: one is shown for the visit, and kept by one who may write.
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { call } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
+import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
@@ -26,6 +29,8 @@ const props = defineProps({
 	title: { type: String, default: "" },
 	panel_open: { type: Boolean, default: true },
 });
+const emit = defineEmits(["kept"]);
+const host = useHost();
 
 const result = shallowRef(null);
 const error = ref(null);
@@ -34,11 +39,17 @@ const loading = ref(false);
 const more_loading = ref(false);
 const is_list = computed(() => props.chart.chart_type === "List");
 const PAGE = 20;
+// amounts of several currencies: the engine's refusal, and the way shown for the visit
+const refusal = shallowRef(null);
+const way = ref("");
+const taking = ref("");
+const keeping = ref(false);
+const asks_a_way = computed(() => Boolean(refusal.value) && !way.value);
 
-async function read(start = 0) {
+async function read(start = 0, spec = props.chart.spec) {
 	if (!is_list.value)
 		return call("frappe.analytics.api.query", {
-			spec: props.chart.spec,
+			spec,
 			// a Number card compares its last period with the one before
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
 		});
@@ -55,10 +66,13 @@ async function refresh() {
 	loading.value = true;
 	error.value = null;
 	retry.value = false;
+	refusal.value = null;
+	way.value = "";
 	try {
 		result.value = await read();
-		// amounts of several currencies are not added: the engine says so, in words
-		if (result.value?.refused) error.value = result.value.refused.says;
+		// amounts of several currencies are not added: their ways, else the engine's words
+		if (result.value?.refused?.ways?.length) refusal.value = result.value.refused;
+		else if (result.value?.refused) error.value = result.value.refused.says;
 	} catch (e) {
 		error.value = error_text(e, __);
 		retry.value = can_retry(e);
@@ -67,6 +81,38 @@ async function refresh() {
 	}
 }
 onMounted(refresh);
+
+async function take(w) {
+	taking.value = w.way;
+	try {
+		result.value = await read(0, w.spec);
+		way.value = w.way;
+	} catch (e) {
+		error.value = error_text(e, __);
+		retry.value = can_retry(e);
+	} finally {
+		taking.value = "";
+	}
+}
+async function keep() {
+	const w = refusal.value?.ways.find((x) => x.way === way.value);
+	if (!w) return;
+	keeping.value = true;
+	try {
+		await call("frappe.client.set_value", {
+			doctype: "Chart",
+			name: props.chart.name,
+			fieldname: "spec",
+			value: JSON.stringify(w.spec),
+		});
+		host.notify?.(__("Kept: {0} reads {1}", [props.title, w.label.toLowerCase()]), "green");
+		emit("kept");
+	} catch (e) {
+		host.notify?.(error_text(e, __), "red");
+	} finally {
+		keeping.value = false;
+	}
+}
 
 async function more() {
 	if (!result.value || more_loading.value) return;
@@ -194,8 +240,21 @@ defineExpose({ refresh, result, made_from });
 			:aria-label="__('Result')"
 			data-builder-main
 		>
+			<CurrencyRefusal v-if="asks_a_way" :refused="refusal" :taking="taking" @take="take" />
+			<CurrencyRefusal
+				v-else-if="refusal"
+				class="shrink-0"
+				:refused="refusal"
+				:taken="way"
+				:taken_detail="chart.can_write ? '' : __('For this visit')"
+				:can_keep="Boolean(chart.can_write)"
+				:keep_detail="__('Save this way to the chart')"
+				:keeping="keeping"
+				@back="refresh()"
+				@keep="keep"
+			/>
 			<div
-				v-if="show_chart"
+				v-if="show_chart && !asks_a_way"
 				class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden rounded-5 border border-outline-gray-2 p-3"
 				data-explore="chart"
 			>
@@ -212,6 +271,7 @@ defineExpose({ refresh, result, made_from });
 				/>
 			</div>
 			<ResultView
+				v-if="!asks_a_way"
 				:columns="result?.columns || []"
 				:rows="result?.rows || []"
 				:state="

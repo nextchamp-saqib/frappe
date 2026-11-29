@@ -8,6 +8,7 @@ import { computed, onMounted, ref } from "vue";
 
 import ChartOptionEditor from "../builder_shell/chart_option_editor.vue";
 import ChartTypes from "../builder_shell/chart_types.vue";
+import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import FormulaEditor from "../builder_shell/formula_editor.vue";
 import Item from "../builder_shell/item.vue";
 import JoinedRows from "../builder_shell/joined_rows.vue";
@@ -165,6 +166,31 @@ const CHART_EDITORS = [
 		},
 	],
 ];
+// amounts of two currencies, refused (currency_refusal.vue): the engine's words and ways
+const REFUSED = {
+	reason: "several_currencies",
+	says: "Net Sales adds amounts in ₹ and $.",
+	currencies: ["INR", "USD"],
+	ways: [
+		{
+			way: "per_currency",
+			label: "One number per currency",
+			leads_to: "A number in ₹ and a number in $",
+			changes: "Groups the numbers by currency",
+		},
+		{
+			way: "per_company",
+			label: "In each company's currency",
+			leads_to: "Harbor Supply in $, Kaveri Traders in ₹",
+			changes: "Groups the numbers by company",
+		},
+	],
+};
+const REFUSED_NO_WAY = {
+	reason: "several_currencies",
+	says: "Outstanding Amount adds amounts in more than one currency, and you may not read the field that says which.",
+	ways: [],
+};
 const opened = ref("");
 const first_pick = ref("");
 const moves = ref(["Customer", "Territory", "Posting Date"]);
@@ -894,6 +920,55 @@ function move(k, d) {
 							detail="The rest of this dashboard is yours to read."
 							:actions="[]"
 						/>
+					</div>
+				</div>
+			</section>
+
+			<!-- amounts of several currencies, refused -->
+			<section id="gallery-currency" class="flex flex-col gap-4">
+				<h2 class="text-lg-semibold text-ink-gray-9">The refusal of currencies</h2>
+				<div class="grid grid-cols-2 gap-4">
+					<div
+						data-gallery="currency-refusal-page"
+						class="h-72 rounded-4 border border-outline-gray-1"
+					>
+						<CurrencyRefusal :refused="REFUSED" />
+					</div>
+					<div
+						data-gallery="currency-refusal-no-way"
+						class="h-72 rounded-4 border border-outline-gray-1"
+					>
+						<CurrencyRefusal :refused="REFUSED_NO_WAY" />
+					</div>
+					<div data-gallery="currency-refusal-card">
+						<NumberCard title="Net Sales" :figures="[]">
+							<template #body>
+								<CurrencyRefusal :refused="REFUSED" shape="card" taking="" />
+							</template>
+						</NumberCard>
+					</div>
+					<div class="flex flex-col gap-4">
+						<div
+							data-gallery="currency-taken-reader"
+							class="rounded-4 border border-outline-gray-1 p-3"
+						>
+							<CurrencyRefusal
+								:refused="REFUSED"
+								taken="per_company"
+								taken_detail="For this visit"
+							/>
+						</div>
+						<div
+							data-gallery="currency-taken-editor"
+							class="rounded-4 border border-outline-gray-1 p-3"
+						>
+							<CurrencyRefusal
+								:refused="REFUSED"
+								taken="per_currency"
+								can_keep
+								keep_detail="Changes Net Sales on 2 dashboards"
+							/>
+						</div>
 					</div>
 				</div>
 			</section>
