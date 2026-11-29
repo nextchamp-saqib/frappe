@@ -205,6 +205,14 @@ const table_state = computed(() => {
 	if (ex.loading.value && !table.value.rows.length) return "loading";
 	return table.value.rows.length ? "rows" : "empty";
 });
+// a grouped result drawn as a Table is that table, as a card draws it: its total row and colour
+// scale (the Chart tab's Table options) show where they are set, not only on a dashboard
+const table_card = computed(
+	() =>
+		ex.chart_type.value === "Table" &&
+		!["rows", "number"].includes(current_mode.value) &&
+		table_state.value === "rows"
+);
 const many = computed(() => {
 	const s = ex.steps.value[0]?.source;
 	return s ? plural(__(s.name)) : __("rows");
@@ -680,6 +688,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:columns="shown_result.columns"
 							:rows="result.rows"
 							:partial="result.partial"
+							:range_end="result.covers?.end || null"
 							:options="chart_options"
 							:title="ex.chart_options.value.title || chart_ref?.title || ''"
 							:empty_text="empty_text"
@@ -695,8 +704,23 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				>
 					{{ save_blocked }}
 				</p>
+				<div
+					v-if="step && table_card"
+					class="flex min-h-[240px] flex-1 flex-col overflow-hidden rounded-5 border border-outline-gray-2 p-3"
+					data-explore="table-card"
+				>
+					<AnalyticsChart
+						chart_type="Table"
+						:columns="shown_result.columns"
+						:rows="shown_result.rows"
+						:totals="shown_result.totals || null"
+						:options="chart_options"
+						:title="ex.chart_options.value.title || chart_ref?.title || ''"
+						:card="false"
+					/>
+				</div>
 				<ResultView
-					v-if="step"
+					v-else-if="step"
 					:columns="table?.columns || []"
 					:rows="table?.rows || []"
 					:state="table_state"

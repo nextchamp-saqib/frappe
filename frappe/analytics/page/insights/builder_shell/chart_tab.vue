@@ -1,12 +1,37 @@
 <script setup>
-// The panel's Chart tab, on the panel's sections (grammar S1): Chart (its type, three a row, a
-// type this result cannot draw disabled with why; Title, the chart's name as its placeholder;
-// Description), X Axis › Title, Y Axis › Title and Y-Min, Show (data labels, stacked bars, a
-// donut's slices before Others). Options are chart_config.js's.
-import { Button, Switch, TextInput, Textarea } from "frappe-ui";
+// The panel's Chart tab (grammar H1, choice 15 A): the type as a row of icons, then only the
+// sections that type uses, each option an item (I1) that opens its few choices in the step
+// picker (P1, P8). A change of type keeps what the new type draws and says what it left out,
+// with Undo. What the chart cannot draw as set stays listed and says why (N3); the chart says it
+// too, under itself (chart_config.js `notes`). The options are spec.py's `options.<type>`.
+import { computed, inject, ref } from "vue";
+import { Button } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
+import ChartOptionEditor from "./chart_option_editor.vue";
+import ChartTypes from "./chart_types.vue";
+import Item from "./item.vue";
+import PickerPopover from "./picker_popover.vue";
 import Section from "./section.vue";
+import {
+	axis_of,
+	dropped_words,
+	is_split,
+	line_words,
+	mark_of,
+	retype,
+	sections_of,
+	series_words,
+	set_series,
+	stack_key,
+	stack_why_not,
+	stack_words,
+	STACKS,
+	tab_type,
+	values_of,
+	with_key,
+} from "./chart_options.js";
 
 const props = defineProps({
 	chart_type: { type: String, default: "Bar" },
@@ -19,150 +44,550 @@ const props = defineProps({
 	types: { type: Array, default: () => ["Bar", "Row", "Line", "Donut", "Number", "Table"] },
 	// why a type is not in `types`, said on it
 	why_not: { type: String, default: "" },
-	// the result splits its series (a second grouping): bars can stack
+	// the result splits its series (a second grouping)
 	split: { type: Boolean, default: false },
 });
 const emit = defineEmits(["update:chart_type", "update:options"]);
 
-const ICONS = {
-	Bar: "lucide-chart-column",
-	Row: "lucide-chart-bar",
-	Line: "lucide-chart-line",
-	Donut: "lucide-chart-pie",
-	Number: "lucide-hash",
-	Table: "lucide-table",
-};
-const ORDER = ["Bar", "Row", "Line", "Donut", "Number", "Table"];
-const AXES = ["Bar", "Row", "Line"];
+const host = useHost();
+// the result the chart draws, for its values and what it groups by
+const ex = inject("explore", null);
+const columns = computed(
+	() => ex?.shown_result?.value?.columns || ex?.result?.value?.columns || []
+);
+const values = computed(() => values_of(columns.value));
+const has_time = computed(() => columns.value.some((c) => c.kind === "time"));
+const groups = computed(() => columns.value.filter((c) => c.kind === "group").length);
+const split = computed(() => props.split || is_split(columns.value));
+const one_bar = computed(() => !has_time.value && groups.value === 1 && values.value.length === 1);
+// the range's last day, which the engine names when the range runs past the last row
+const range_end = computed(() => ex?.result?.value?.covers?.end || null);
+
+const type = computed(() => tab_type(props.chart_type, props.options));
+const shows = computed(() => sections_of(type.value));
+const o = computed(() => props.options || {});
 
 function set(key, value) {
-	const next = { ...props.options, [key]: value };
-	if (value === "" || value === null || value === false) delete next[key];
-	emit("update:options", next);
+	emit("update:options", with_key(o.value, key, value));
 }
+
+// -- a change of type, and what it left out
+const left_out = ref(null); // { text, undo: {chart_type, options} }
+function pick_type(t) {
+	const before = { chart_type: props.chart_type, options: o.value };
+	const next = retype(props.chart_type, o.value, t, __);
+	left_out.value = next.dropped.length
+		? { text: dropped_words(t, next.dropped, __), undo: before }
+		: null;
+	emit("update:chart_type", next.chart_type);
+	emit("update:options", next.options);
+}
+function undo() {
+	const { chart_type, options } = left_out.value.undo;
+	left_out.value = null;
+	emit("update:chart_type", chart_type);
+	emit("update:options", options);
+}
+
+// -- the picker each item opens
+const open = ref(null); // { anchor, opener, item, root, current, set, editor? }
+function show(el, item, spec) {
+	if (open.value?.item === item) return (open.value = null);
+	// under the item it opens (P2); a section's + opens under its heading (S2)
+	const anchor = el?.matches?.("[data-add]") ? el.closest("[data-section-head]") : el;
+	open.value = { anchor, opener: el, item, current: [], ...spec };
+}
+function choices(el, item, title, entries, current, on) {
+	show(el, item, {
+		root: {
+			title,
+			placeholder: title,
+			groups: [
+				{
+					label: "",
+					items: entries.map(([key, label, extra]) => ({ key, label, ...extra })),
+				},
+			],
+		},
+		current: [current],
+		on,
+	});
+}
+function editor(el, item, editor_props, on) {
+	show(el, item, { root: { kind: "editor", title: editor_props.title }, editor_props, on });
+}
+function picked({ item, value }) {
+	const s = open.value;
+	if (!s) return;
+	if (s.editor_props) s.on(value);
+	else s.on(item.key);
+}
+const is_open = (item) => open.value?.item === item;
+
+// -- what each item says
+const number = (v) =>
+	v == null || v === "" ? "" : Number(v).toLocaleString(host.locale || undefined);
+const lines = computed(() => o.value.reference_lines || []);
+const stack_reason = computed(() =>
+	stack_why_not(
+		type.value,
+		o.value,
+		values.value,
+		{ split: split.value, one_bar: one_bar.value },
+		__
+	)
+);
+const axis_why_not = computed(() =>
+	split.value
+		? __("Each series is one group of the same value: they share one axis")
+		: values.value.length < 2
+		? __("One value: a second axis needs a second value")
+		: ""
+);
+const chart_kind = computed(() => (type.value === "Area" ? "Line" : type.value));
+const YES_NO = (yes, no) => [
+	["yes", yes],
+	["no", no],
+];
+
+// -- the items' actions
+function open_title(el) {
+	editor(
+		el,
+		"title",
+		{
+			kind: "text",
+			title: __("Title"),
+			value: o.value.title,
+			placeholder: props.title_placeholder,
+		},
+		(v) => set("title", v)
+	);
+}
+function open_description(el) {
+	editor(
+		el,
+		"description",
+		{
+			kind: "long_text",
+			title: __("Description"),
+			value: o.value.description,
+			placeholder: __("What it shows, for whoever reads it"),
+		},
+		(v) => set("description", v)
+	);
+}
+function open_series(el, v) {
+	editor(
+		el,
+		"series:" + v.key,
+		{
+			kind: "series",
+			title: v.label,
+			value: { type: mark_of(chart_kind.value, o.value, v.key), axis: axis_of(o.value, v) },
+			axis_why_not: axis_why_not.value,
+		},
+		(how) => emit("update:options", set_series(chart_kind.value, o.value, v, how))
+	);
+}
+function open_stack(el) {
+	choices(
+		el,
+		"stack",
+		__("Stack"),
+		STACKS.map((k) => [k, stack_words(k, __)]),
+		stack_key(o.value),
+		(k) => set("stacked", k === "none" ? null : k === "percent" ? "percent" : true)
+	);
+}
+function open_line(el, k = -1) {
+	const line = k >= 0 ? lines.value[k] : null;
+	editor(
+		el,
+		"line:" + k,
+		{
+			kind: "line",
+			title: line ? line.label || __("Reference line") : __("New reference line"),
+			value: line,
+			apply_label: line ? __("Apply") : __("Add line"),
+			line_note:
+				o.value.stacked === "percent"
+					? __(
+							"To 100% each bar is a share, not an amount: the line is not drawn while the stack is to 100%."
+					  )
+					: "",
+		},
+		({ label, value }) => {
+			const next = [...lines.value];
+			const entry = label ? { value, label } : { value };
+			if (k >= 0) next[k] = entry;
+			else next.push(entry);
+			set("reference_lines", next);
+		}
+	);
+}
+function remove_line(k) {
+	const next = lines.value.filter((_, i) => i !== k);
+	set("reference_lines", next.length ? next : null);
+}
+function move_line(k, d) {
+	const to = k + d;
+	if (to < 0 || to >= lines.value.length) return;
+	const next = [...lines.value];
+	[next[k], next[to]] = [next[to], next[k]];
+	set("reference_lines", next);
+}
+function open_axis_title(el, key, title, placeholder) {
+	editor(el, key, { kind: "text", title, value: o.value[key], placeholder }, (v) => set(key, v));
+}
+function open_y_min(el) {
+	editor(
+		el,
+		"y_min",
+		{
+			kind: "number",
+			title: __("Y axis starts at"),
+			value: o.value.y_min,
+			placeholder: __("Empty: it follows the data"),
+		},
+		(v) => set("y_min", v === null ? null : v)
+	);
+}
+function open_range_end(el) {
+	choices(
+		el,
+		"range_end",
+		__("The time axis"),
+		YES_NO(__("To the range's end"), __("To the last period with rows")),
+		o.value.axis_to_range_end ? "yes" : "no",
+		(k) => set("axis_to_range_end", k === "yes")
+	);
+}
+function open_labels(el) {
+	choices(
+		el,
+		"labels",
+		__("Data labels"),
+		YES_NO(__("Shown on each mark"), __("Not shown")),
+		o.value.show_values ? "yes" : "no",
+		(k) => set("show_values", k === "yes")
+	);
+}
+function open_shape(el) {
+	choices(
+		el,
+		"shape",
+		__("Shape"),
+		[
+			["full", __("Ring")],
+			["half", __("Half ring")],
+		],
+		o.value.shape === "half" ? "half" : "full",
+		(k) => set("shape", k === "half" ? "half" : null)
+	);
+}
+function open_slices(el) {
+	editor(
+		el,
+		"max_series",
+		{
+			kind: "number",
+			title: __("Slices before Others"),
+			value: o.value.max_series,
+			least: 1,
+			placeholder: __("Empty: all of them"),
+		},
+		(v) => set("max_series", v === null ? null : Math.round(v))
+	);
+}
+function open_totals(el) {
+	choices(
+		el,
+		"totals",
+		__("Totals"),
+		YES_NO(__("A total row"), __("No total row")),
+		o.value.totals === false ? "no" : "yes",
+		// the total row is shown unless it is turned off
+		(k) => {
+			const next = { ...o.value, totals: false };
+			if (k === "yes") delete next.totals;
+			emit("update:options", next);
+		}
+	);
+}
+function open_scale(el, v) {
+	choices(
+		el,
+		"scale:" + v.key,
+		__("Colour scale of {0}", [v.label]),
+		[
+			["none", __("None")],
+			["sequential", __("Light to dark")],
+		],
+		o.value.color_scale?.[v.key] || "none",
+		(k) => {
+			const scale = { ...(o.value.color_scale || {}) };
+			if (k === "none") delete scale[v.key];
+			else scale[v.key] = k;
+			set("color_scale", Object.keys(scale).length ? scale : null);
+		}
+	);
+}
+const MARK_ICON = {
+	bar: "lucide-chart-column",
+	line: "lucide-chart-line",
+	area: "lucide-chart-area",
+};
 </script>
 
 <template>
 	<div class="flex flex-col" data-chart-tab>
-		<Section :title="__('Chart')" :can_add="false" :count="1">
-			<div class="grid grid-cols-3 gap-1" role="group" :aria-label="__('Chart type')">
-				<Button
-					v-for="t in ORDER"
-					:key="t"
-					:variant="chart_type === t ? 'outline' : 'subtle'"
-					:icon-left="ICONS[t]"
-					:label="__(t)"
-					class="!justify-start !gap-1.5 !px-1.5"
-					:disabled="!types.includes(t)"
-					:tooltip="!types.includes(t) ? why_not || undefined : undefined"
-					:aria-pressed="chart_type === t"
-					:data-chart-type="t"
-					@click="emit('update:chart_type', t)"
-				/>
-			</div>
-			<label class="grid grid-cols-[5rem_1fr] items-center gap-2 pt-1">
-				<span class="text-sm text-ink-gray-5">{{ __("Title") }}</span>
-				<TextInput
-					:model-value="options.title || ''"
-					:placeholder="title_placeholder || __('Title')"
-					:debounce="400"
-					data-option="title"
-					@update:model-value="(v) => set('title', String(v).trim())"
-				/>
-			</label>
-			<label class="grid grid-cols-[5rem_1fr] items-start gap-2">
-				<span class="pt-1.5 text-sm text-ink-gray-5">{{ __("Description") }}</span>
-				<Textarea
-					:model-value="options.description || ''"
-					:rows="2"
-					:debounce="400"
-					data-option="description"
-					@update:model-value="(v) => set('description', String(v).trim())"
-				/>
-			</label>
+		<Section :title="__('Type')" :can_add="false" :count="1" data-section-type>
+			<ChartTypes :value="type" :types="types" :why_not="why_not" @pick="pick_type" />
+			<p
+				v-if="left_out"
+				class="flex items-start gap-2 text-sm text-ink-gray-6"
+				aria-live="polite"
+				data-left-out
+			>
+				<span class="min-w-0 flex-1">{{ left_out.text }}</span>
+				<Button size="sm" variant="ghost" :label="__('Undo')" data-undo @click="undo" />
+			</p>
 		</Section>
-		<template v-if="AXES.includes(chart_type)">
-			<Section :title="__('X Axis')" :can_add="false" :count="1">
-				<label class="grid grid-cols-[5rem_1fr] items-center gap-2">
-					<span class="text-sm text-ink-gray-5">{{ __("Title") }}</span>
-					<TextInput
-						:model-value="options.x_label || ''"
-						:placeholder="__('Title')"
-						:debounce="400"
-						data-option="x_label"
-						@update:model-value="(v) => set('x_label', String(v).trim())"
-					/>
-				</label>
+
+		<Section :title="__('Chart')" :can_add="false" :count="1">
+			<Item
+				icon="lucide-type"
+				:label="__('Title')"
+				:value="o.title || title_placeholder"
+				:removable="!!o.title"
+				:active="is_open('title')"
+				focus_key="chart:title"
+				data-option="title"
+				@open="open_title"
+				@remove="set('title', null)"
+			/>
+			<Item
+				icon="lucide-text"
+				:label="__('Description')"
+				:value="o.description || __('None')"
+				:removable="!!o.description"
+				:active="is_open('description')"
+				focus_key="chart:description"
+				data-option="description"
+				@open="open_description"
+				@remove="set('description', null)"
+			/>
+		</Section>
+
+		<Section
+			v-if="shows.series && values.length"
+			:title="__('Series')"
+			:can_add="false"
+			:count="values.length"
+		>
+			<Item
+				v-for="v in values"
+				:key="v.key"
+				:icon="MARK_ICON[mark_of(chart_kind, o, v.key)]"
+				:label="v.label"
+				:value="series_words(chart_kind, o, v, __)"
+				:removable="false"
+				:active="is_open('series:' + v.key)"
+				:focus_key="'chart:series:' + v.key"
+				:data-option="'series:' + v.key"
+				@open="(el) => open_series(el, v)"
+			/>
+		</Section>
+
+		<Section v-if="shows.stack" :title="__('Stack')" :can_add="false" :count="1">
+			<Item
+				v-if="stack_reason"
+				icon="lucide-layers"
+				:label="__('Stack')"
+				:value="stack_reason"
+				readonly
+				data-option="stacked"
+			/>
+			<Item
+				v-else
+				icon="lucide-layers"
+				:label="type === 'Area' ? __('Areas') : __('Bars')"
+				:value="stack_words(stack_key(o), __)"
+				:removable="false"
+				:active="is_open('stack')"
+				focus_key="chart:stack"
+				data-option="stacked"
+				@open="open_stack"
+			/>
+		</Section>
+
+		<Section
+			v-if="shows.reference_lines"
+			:title="__('Reference lines')"
+			:add_label="__('Add a reference line')"
+			:add_disabled="lines.length >= 5 ? __('Five lines at most') : ''"
+			:adding="is_open('line:-1')"
+			:count="lines.length"
+			:empty="__('None: a target or a threshold')"
+			data-section-lines
+			@add="({ opener }) => open_line(opener)"
+		>
+			<Item
+				v-for="(line, k) in lines"
+				:key="k"
+				icon="lucide-minus"
+				:label="line.label || __('Line')"
+				:value="line_words(line, o, number, __)"
+				:active="is_open('line:' + k)"
+				:focus_key="'chart:line:' + k"
+				:data-option="'line:' + k"
+				@open="(el) => open_line(el, k)"
+				@remove="remove_line(k)"
+				@move="(d) => move_line(k, d)"
+			/>
+		</Section>
+
+		<Section v-if="shows.slices" :title="__('Slices')" :can_add="false" :count="1">
+			<Item
+				icon="lucide-chart-pie"
+				:label="__('Shape')"
+				:value="o.shape === 'half' ? __('Half ring') : __('Ring')"
+				:removable="false"
+				:active="is_open('shape')"
+				focus_key="chart:shape"
+				data-option="shape"
+				@open="open_shape"
+			/>
+			<Item
+				icon="lucide-list-ordered"
+				:label="__('Slices before Others')"
+				:value="o.max_series ? number(o.max_series) : __('All')"
+				:removable="!!o.max_series"
+				:active="is_open('max_series')"
+				focus_key="chart:max_series"
+				data-option="max_series"
+				@open="open_slices"
+				@remove="set('max_series', null)"
+			/>
+		</Section>
+
+		<template v-if="shows.table">
+			<Section :title="__('Totals')" :can_add="false" :count="1">
+				<Item
+					icon="lucide-sigma"
+					:label="__('Total row')"
+					:value="o.totals === false ? __('Not shown') : __('Shown')"
+					:removable="false"
+					:active="is_open('totals')"
+					focus_key="chart:totals"
+					data-option="totals"
+					@open="open_totals"
+				/>
 			</Section>
-			<Section :title="__('Y Axis')" :can_add="false" :count="1">
-				<label class="grid grid-cols-[5rem_1fr] items-center gap-2">
-					<span class="text-sm text-ink-gray-5">{{ __("Title") }}</span>
-					<TextInput
-						:model-value="options.y_label || ''"
-						:placeholder="y_placeholder || __('Title')"
-						:debounce="400"
-						data-option="y_label"
-						@update:model-value="(v) => set('y_label', String(v).trim())"
-					/>
-				</label>
-				<label class="grid grid-cols-[5rem_1fr] items-center gap-2">
-					<span class="text-sm text-ink-gray-5">{{ __("Y-Min") }}</span>
-					<TextInput
-						class="!w-20"
-						type="number"
-						:model-value="options.y_min ?? ''"
-						placeholder="0"
-						:debounce="400"
-						data-option="y_min"
-						@update:model-value="
-							(v) => set('y_min', v === '' || v === null ? '' : Number(v))
-						"
-					/>
-				</label>
+			<Section
+				v-if="values.length"
+				:title="__('Colour scale')"
+				:can_add="false"
+				:count="values.length"
+			>
+				<Item
+					v-for="v in values"
+					:key="v.key"
+					icon="lucide-palette"
+					:label="v.label"
+					:value="o.color_scale?.[v.key] ? __('Light to dark') : __('None')"
+					:removable="false"
+					:active="is_open('scale:' + v.key)"
+					:focus_key="'chart:scale:' + v.key"
+					:data-option="'color_scale:' + v.key"
+					@open="(el) => open_scale(el, v)"
+				/>
 			</Section>
 		</template>
-		<Section
-			v-if="chart_type !== 'Table' && chart_type !== 'Number'"
-			:title="__('Show')"
-			:can_add="false"
-			:count="1"
-		>
-			<label class="flex h-7 items-center justify-between">
-				<span class="text-base text-ink-gray-8">{{ __("Data labels") }}</span>
-				<Switch
-					:model-value="Boolean(options.show_values)"
-					data-option="show_values"
-					@update:model-value="(v) => set('show_values', v)"
-				/>
-			</label>
-			<label
-				v-if="split && (chart_type === 'Bar' || chart_type === 'Row')"
-				class="flex h-7 items-center justify-between"
-			>
-				<span class="text-base text-ink-gray-8">{{ __("Stacked") }}</span>
-				<Switch
-					:model-value="Boolean(options.stacked)"
-					data-option="stacked"
-					@update:model-value="(v) => set('stacked', v)"
-				/>
-			</label>
-			<label
-				v-if="chart_type === 'Donut'"
-				class="grid grid-cols-[1fr_5rem] items-center gap-2"
-			>
-				<span class="text-base text-ink-gray-8">{{ __("Slices before Others") }}</span>
-				<TextInput
-					type="number"
-					:model-value="options.max_series ?? ''"
-					:placeholder="__('All')"
-					:debounce="400"
-					data-option="max_series"
-					@update:model-value="
-						(v) =>
-							set('max_series', v === '' || v === null ? '' : Math.max(1, Number(v)))
-					"
-				/>
-			</label>
+
+		<Section v-if="shows.axes" :title="__('Axes')" :can_add="false" :count="1">
+			<Item
+				icon="lucide-move-horizontal"
+				:label="__('X axis title')"
+				:value="o.x_label || __('None')"
+				:removable="!!o.x_label"
+				:active="is_open('x_label')"
+				focus_key="chart:x_label"
+				data-option="x_label"
+				@open="(el) => open_axis_title(el, 'x_label', __('X axis title'), '')"
+				@remove="set('x_label', null)"
+			/>
+			<Item
+				icon="lucide-move-vertical"
+				:label="__('Y axis title')"
+				:value="o.y_label || y_placeholder || __('None')"
+				:removable="!!o.y_label"
+				:active="is_open('y_label')"
+				focus_key="chart:y_label"
+				data-option="y_label"
+				@open="(el) => open_axis_title(el, 'y_label', __('Y axis title'), y_placeholder)"
+				@remove="set('y_label', null)"
+			/>
+			<Item
+				icon="lucide-arrow-up-from-line"
+				:label="__('Y axis starts at')"
+				:value="
+					o.stacked === 'percent'
+						? __('0%, to 100%')
+						: o.y_min != null
+						? number(o.y_min)
+						: __('Follows the data')
+				"
+				:removable="o.y_min != null"
+				:active="is_open('y_min')"
+				focus_key="chart:y_min"
+				data-option="y_min"
+				@open="open_y_min"
+				@remove="set('y_min', null)"
+			/>
+			<Item
+				v-if="has_time && chart_kind !== 'Row' && range_end"
+				icon="lucide-calendar-range"
+				:label="__('Time axis')"
+				:value="o.axis_to_range_end ? __('To the range\'s end') : __('To the last period')"
+				:removable="false"
+				:active="is_open('range_end')"
+				focus_key="chart:range_end"
+				data-option="axis_to_range_end"
+				@open="open_range_end"
+			/>
 		</Section>
+
+		<Section v-if="shows.labels" :title="__('Show')" :can_add="false" :count="1">
+			<Item
+				icon="lucide-tag"
+				:label="__('Data labels')"
+				:value="o.show_values ? __('Shown') : __('Not shown')"
+				:removable="false"
+				:active="is_open('labels')"
+				focus_key="chart:labels"
+				data-option="show_values"
+				@open="open_labels"
+			/>
+		</Section>
+
+		<PickerPopover
+			v-if="open"
+			:key="open.item"
+			:anchor="open.anchor"
+			:opener="open.opener"
+			placement="below"
+			width="anchor"
+			:root="open.root"
+			:current="open.current"
+			:hints="!open.editor_props"
+			@pick="picked"
+			@close="open = null"
+		>
+			<template #editor="{ done }">
+				<ChartOptionEditor v-bind="open.editor_props" :done="done" />
+			</template>
+		</PickerPopover>
 	</div>
 </template>

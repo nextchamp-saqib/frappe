@@ -1,0 +1,188 @@
+// node --test frappe/analytics/page/insights/builder_shell/chart_options.test.mjs
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+  keys_of,
+  read_number,
+  retype,
+  dropped_words,
+  sections_of,
+  series_words,
+  set_series,
+  stack_why_not,
+  tab_type,
+  values_of,
+} from "./chart_options.js";
+
+const NET = { key: "net", label: "Net Sales" };
+const COUNT = { key: "invoices", label: "Invoices" };
+
+describe("a change of type (ticket 89's rule, said)", () => {
+  test("keeps what the new type draws and names what it left out", () => {
+    const options = {
+      title: "Paid",
+      stacked: "percent",
+      series: { invoices: { type: "line", axis: "y2" } },
+      reference_lines: [{ value: 5 }],
+    };
+    const pie = retype("Bar", options, "Donut");
+    assert.equal(pie.chart_type, "Donut");
+    assert.deepEqual(pie.options, { title: "Paid" });
+    assert.deepEqual(pie.dropped, [
+      "the stack to 100%",
+      "each series' mark and axis",
+      "the reference line",
+    ]);
+    assert.equal(
+      dropped_words("Donut", pie.dropped),
+      "A Pie does not draw the stack to 100%, each series' mark and axis, the reference line: left out."
+    );
+    // a Line keeps the series and lines; its lines do not stack, so the stack goes, said
+    const line = retype(
+      "Bar",
+      { stacked: true, series: { net: { type: "line" } } },
+      "Line"
+    );
+    assert.deepEqual(line.options, { series: { net: { type: "line" } } });
+    assert.deepEqual(line.dropped, ["the stack"]);
+    // an area keeps its stack
+    const area = retype("Bar", { stacked: "percent" }, "Area");
+    assert.deepEqual(area, {
+      chart_type: "Line",
+      options: { stacked: "percent", area: true },
+      dropped: [],
+    });
+    assert.equal(tab_type(area.chart_type, area.options), "Area");
+    assert.deepEqual(retype("Line", area.options, "Bar").options, {
+      stacked: "percent",
+    });
+  });
+
+  test("says nothing of what holds nothing", () => {
+    assert.deepEqual(
+      retype("Table", { totals: true, explore: { steps: [] } }, "Bar").dropped,
+      []
+    );
+    assert.deepEqual(retype("Table", { totals: false }, "Bar").dropped, [
+      "no total row",
+    ]);
+  });
+});
+
+test("each type shows only its sections (H1)", () => {
+  assert.equal(sections_of("Bar").series, true);
+  assert.equal(sections_of("Row").series, false);
+  assert.equal(sections_of("Donut").reference_lines, false);
+  assert.equal(sections_of("Donut").slices, true);
+  assert.equal(sections_of("Table").table, true);
+  assert.equal(sections_of("Table").axes, false);
+  assert.deepEqual(
+    Object.values(sections_of("Number")).filter(Boolean),
+    [],
+    "a Number has only its title"
+  );
+  assert.ok(keys_of("Line").includes("area"));
+  assert.ok(!keys_of("Row").includes("series"));
+});
+
+describe("a series", () => {
+  test("says its mark and axis, and stores only what is not the chart's own", () => {
+    assert.equal(series_words("Bar", {}, NET), "Bar · left axis");
+    const options = set_series("Bar", {}, COUNT, { type: "line", axis: "y2" });
+    assert.deepEqual(options, {
+      series: { invoices: { type: "line", axis: "y2" } },
+    });
+    assert.equal(series_words("Bar", options, COUNT), "Line · right axis");
+    assert.deepEqual(
+      set_series("Bar", options, COUNT, { type: "bar", axis: "y" }),
+      {}
+    );
+    // an added percent is on the right axis unless the person says otherwise
+    const share = {
+      key: "share",
+      label: "Share",
+      show_as: "share_of_total",
+      format: "Percent",
+    };
+    assert.equal(series_words("Line", {}, share), "Line · right axis");
+    assert.deepEqual(
+      set_series("Line", {}, share, { type: "line", axis: "y" }),
+      {
+        series: { share: { axis: "y" } },
+      }
+    );
+  });
+
+  test("a stack needs two series that stack, and says why not", () => {
+    assert.equal(
+      stack_why_not("Bar", {}, [NET]),
+      "One series: nothing to stack"
+    );
+    assert.equal(stack_why_not("Bar", {}, [NET], { split: true }), "");
+    assert.equal(stack_why_not("Row", {}, [NET], { one_bar: true }), "");
+    assert.equal(stack_why_not("Bar", {}, [NET, COUNT]), "");
+    const on_right = { series: { invoices: { type: "line", axis: "y2" } } };
+    assert.equal(
+      stack_why_not("Bar", on_right, [NET, COUNT]),
+      "One series: nothing to stack"
+    );
+    assert.equal(
+      stack_why_not("Line", {}, [NET, COUNT]),
+      "Lines do not stack: pick Area to stack"
+    );
+    assert.equal(stack_why_not("Area", { area: true }, [NET, COUNT]), "");
+  });
+});
+
+test("values are the result's metric columns", () => {
+  assert.deepEqual(
+    values_of([
+      { name: "period", kind: "time" },
+      { name: "net", label: "Net Sales", kind: "metric" },
+    ]),
+    [{ key: "net", label: "Net Sales", show_as: undefined, format: undefined }]
+  );
+});
+
+test("a typed number reads with its separators", () => {
+  assert.equal(read_number("2,50,00,000"), 25000000);
+  assert.equal(read_number(" 2.5e7 "), 25000000);
+  assert.equal(read_number("a lot"), null);
+  assert.equal(read_number(""), null);
+});
+
+// spec-next part 11's proofs: each case's options, as the Chart tab writes them, are kept by their
+// own type, and chart_config draws each with nothing left unsaid
+const PROOFS = {
+  DK16: { chart_type: "Row", stacked: "percent" },
+  "DK16 pie": { chart_type: "Donut", shape: "half" },
+  RV06: { chart_type: "Donut" },
+  UR11: { chart_type: "Table" },
+  UR36: {
+    chart_type: "Bar",
+    reference_lines: [{ value: 25000000, label: "Target" }],
+  },
+  "UR38 area": {
+    chart_type: "Line",
+    area: true,
+    palette: ["#2490EF"],
+    y_label: "Net sales",
+  },
+  "UR38 table": { chart_type: "Table", color_scale: { billed: "sequential" } },
+  "RP-C4": {
+    chart_type: "Bar",
+    series: { paid_share: { type: "line", axis: "y2" } },
+  },
+  "RP-E3": { chart_type: "Bar", stacked: "percent" },
+};
+test("the seven Chart cases' options are kept by their type (DK16 … RP-E3)", () => {
+  for (const [id, { chart_type, ...options }] of Object.entries(PROOFS)) {
+    const picked = tab_type(chart_type, options);
+    const kept = retype(chart_type, options, picked);
+    assert.deepEqual(kept.options, options, id);
+    assert.deepEqual(kept.dropped, [], id);
+    for (const key of Object.keys(options))
+      assert.ok(keys_of(chart_type).includes(key), `${id} ${key}`);
+  }
+});

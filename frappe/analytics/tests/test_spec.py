@@ -5,6 +5,8 @@ Metrics a Chart names."""
 
 import json
 import os
+import re
+from pathlib import Path
 from unittest.mock import patch
 
 import frappe
@@ -1121,6 +1123,27 @@ class TestTheVersionOnSave(IntegrationTestCase):
 			frappe.clear_last_message()
 			self.assertIn("This chart's drawing was made by a newer version of Frappe", str(caught.exception))
 			self.assertIn(words, str(caught.exception))
+
+	def test_the_chart_tab_knows_the_keys_each_type_draws(self):
+		"""The Chart tab drops, on a change of type, what the new type does not draw: its list is
+		this table's."""
+		source = (
+			Path(frappe.get_app_path("frappe")) / "analytics/page/insights/builder_shell/chart_options.js"
+		).read_text()
+		block = source.split("// OPTION_KEYS:start")[1].split("// OPTION_KEYS:end")[0]
+		block = block[block.index("{") : block.rindex("}") + 1]
+		tab = json.loads(
+			re.sub(
+				r",(\s*[}\]])",
+				r"\1",
+				re.sub(r'([{,]\s*)([A-Za-z*]+|"\*"):', lambda m: f'{m[1]}"{m[2].strip(chr(34))}":', block),
+			)
+		)
+		for chart_type in ("Number", "Line", "Bar", "Row", "Donut", "Table"):
+			with self.subTest(chart_type):
+				self.assertEqual(
+					set(tab["*"]) | set(tab[chart_type]), set(spec_module.keys_at(f"options.{chart_type}"))
+				)
 
 	def test_the_options_reader_refuses_what_its_type_does_not_draw(self):
 		for value, chart_type, words in (

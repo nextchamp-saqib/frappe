@@ -1,0 +1,262 @@
+// The Chart tab's logic (grammar H1): which sections a type shows, what each option item says,
+// and what a change of type keeps. Pure, so it is tested without a browser.
+
+// The options each chart type draws: `options.<type>.<key>` of frappe/analytics/spec.py's
+// KEY_VERSIONS, which test_spec.py checks this against. Between the markers: JSON.
+// OPTION_KEYS:start
+export const OPTION_KEYS = {
+	"*": [
+		"version",
+		"explore",
+		"title",
+		"description",
+		"x_label",
+		"y_label",
+		"y_min",
+		"show_values",
+		"show_legend",
+		"show_period",
+	],
+	Bar: [
+		"stacked",
+		"color",
+		"palette",
+		"max_series",
+		"series",
+		"reference_lines",
+		"axis_to_range_end",
+	],
+	Row: ["stacked", "color", "palette", "max_series", "reference_lines"],
+	Line: [
+		"color",
+		"palette",
+		"max_series",
+		"series",
+		"area",
+		"stacked",
+		"reference_lines",
+		"axis_to_range_end",
+	],
+	Donut: ["palette", "max_series", "shape"],
+	Number: ["color", "sparkline"],
+	Table: ["totals", "color_scale"],
+};
+// OPTION_KEYS:end
+
+const ID = (text, args) => (args ? text.replace(/\{(\d+)\}/g, (_, i) => args[i]) : text);
+
+/** The keys a chart of this type keeps. */
+export function keys_of(chart_type) {
+	return [...OPTION_KEYS["*"], ...(OPTION_KEYS[chart_type] || [])];
+}
+
+// the types the tab offers: an Area is a Line whose series are areas (`options.area`)
+export const TYPES = ["Bar", "Row", "Line", "Area", "Donut", "Number", "Table"];
+
+/** The tab's type of a chart: its chart type, or Area for a Line drawn as areas. */
+export function tab_type(chart_type, options = {}) {
+	return chart_type === "Line" && options.area ? "Area" : chart_type;
+}
+
+/** The chart type and options a pick in the type row gives, and what was dropped, in words. */
+export function retype(chart_type, options = {}, picked, __ = ID) {
+	const to = picked === "Area" ? "Line" : picked;
+	const next = {};
+	const dropped = [];
+	const keep = new Set(keys_of(to));
+	for (const [key, value] of Object.entries(options || {})) {
+		if (keep.has(key)) next[key] = value;
+		else if (said(key, value)) dropped.push(option_words(key, value, __));
+	}
+	if (picked === "Area") next.area = true;
+	else delete next.area;
+	// a line chart's lines do not stack: a stack goes with them, and is said
+	if (picked === "Line" && next.stacked && !has_areas(next)) {
+		dropped.push(option_words("stacked", next.stacked, __));
+		delete next.stacked;
+	}
+	return { chart_type: to, options: next, dropped: dropped.filter(Boolean) };
+}
+
+const has_areas = (options) =>
+	Object.values(options.series || {}).some((s) => s.type === "area" || s.type === "bar");
+
+// a key that holds nothing a person set is not worth a word
+function said(key, value) {
+	if (["version", "explore"].includes(key)) return false;
+	// a total row is shown unless it is turned off
+	if (key === "totals") return value === false;
+	if (value === false || value === "" || value == null) return false;
+	if (typeof value === "object" && !Object.keys(value).length) return false;
+	return true;
+}
+
+/** An option as the note after a change of type names it: "the stack to 100%". */
+export function option_words(key, value, __ = ID) {
+	switch (key) {
+		case "stacked":
+			return value === "percent" ? __("the stack to 100%") : __("the stack");
+		case "series":
+			return __("each series' mark and axis");
+		case "reference_lines":
+			return value.length === 1
+				? __("the reference line")
+				: __("{0} reference lines", [value.length]);
+		case "axis_to_range_end":
+			return __("the time axis to the range's end");
+		case "shape":
+			return value === "half" ? __("the half ring") : "";
+		case "totals":
+			return value === false ? __("no total row") : "";
+		case "color_scale":
+			return __("the colour scale");
+		case "max_series":
+			return __("the most series shown");
+		case "color":
+		case "palette":
+			return __("the colours");
+		case "sparkline":
+			return __("the line under the number");
+		case "show_values":
+			return __("data labels");
+		case "x_label":
+			return __("the X axis title");
+		case "y_label":
+			return __("the Y axis title");
+		case "y_min":
+			return __("where the Y axis starts");
+		default:
+			return "";
+	}
+}
+
+/** "Dropped what a Pie does not draw: the stack, each series' mark and axis." */
+export function dropped_words(picked, dropped, __ = ID) {
+	if (!dropped.length) return "";
+	const type = { Donut: __("Pie"), Row: __("Row chart") }[picked] || __(picked);
+	return __("A {0} does not draw {1}: left out.", [type, dropped.join(", ")]);
+}
+
+/** What the tab shows for a type: the sections, in order (H1). */
+export function sections_of(type) {
+	const axis = ["Bar", "Row", "Line", "Area"].includes(type);
+	return {
+		series: ["Bar", "Line", "Area"].includes(type),
+		stack: ["Bar", "Row", "Area"].includes(type) || type === "Line",
+		reference_lines: axis,
+		axes: axis,
+		slices: type === "Donut",
+		table: type === "Table",
+		labels: axis || type === "Donut",
+	};
+}
+
+/** The values a chart's series are, from the result's columns: [{key, label}]. */
+export function values_of(columns = []) {
+	return columns
+		.filter((c) => c.kind === "metric")
+		.map((c) => ({
+			key: c.name,
+			label: c.label || c.name,
+			show_as: c.show_as,
+			format: c.format,
+		}));
+}
+
+/** The result splits its one value by a group, or by a second one beside its time: one series a
+ * group value, so a mark and an axis are the value's, not the series'. */
+export function is_split(columns = []) {
+	const axes = columns.filter((c) => c.kind === "time" || c.kind === "group").length;
+	return axes > 1;
+}
+
+/** A series' own mark: the person's pick, else the chart's own. */
+export function mark_of(chart_type, options, key) {
+	const own = chart_type === "Line" ? (options.area ? "area" : "line") : "bar";
+	return options.series?.[key]?.type || own;
+}
+
+/** A series' axis: the person's pick, else the right axis for an added percent, as the chart
+ * draws it (chart_config.js), else the left. */
+export function axis_of(options, value) {
+	const set = options.series?.[value.key]?.axis;
+	if (set) return set;
+	return value.show_as && value.format === "Percent" ? "y2" : "y";
+}
+
+const MARKS = { bar: "Bar", line: "Line", area: "Area" };
+
+/** "Bar · left axis" */
+export function series_words(chart_type, options, value, __ = ID) {
+	const mark = __(MARKS[mark_of(chart_type, options, value.key)]);
+	return __("{0} · {1}", [
+		mark,
+		axis_of(options, value) === "y2" ? __("right axis") : __("left axis"),
+	]);
+}
+
+/** Writes one series' mark and axis; a choice that is the chart's own is not stored. */
+export function set_series(chart_type, options, value, { type, axis }) {
+	const own = chart_type === "Line" ? (options.area ? "area" : "line") : "bar";
+	const auto = axis_of({}, value);
+	const entry = {};
+	if (type && type !== own) entry.type = type;
+	if (axis && axis !== auto) entry.axis = axis;
+	const series = { ...(options.series || {}) };
+	if (Object.keys(entry).length) series[value.key] = entry;
+	else delete series[value.key];
+	return with_key(options, "series", Object.keys(series).length ? series : null);
+}
+
+/** Why a stack cannot be set now, or "": it needs two series that stack, or one value split by
+ * a group (each group a series), or one group and no time (its groups make one bar, DK16). */
+export function stack_why_not(
+	type,
+	options,
+	values,
+	{ split = false, one_bar = false } = {},
+	__ = ID
+) {
+	const chart_type = type === "Area" ? "Line" : type;
+	const stacks = (v) => mark_of(chart_type, options, v.key) !== "line";
+	if (type === "Line" && !values.some(stacks))
+		return __("Lines do not stack: pick Area to stack");
+	if (split || one_bar) return "";
+	if (values.filter((v) => stacks(v) && axis_of(options, v) === "y").length < 2)
+		return __("One series: nothing to stack");
+	return "";
+}
+
+export const STACKS = ["none", "stacked", "percent"];
+
+export function stack_key(options) {
+	return options.stacked === "percent" ? "percent" : options.stacked ? "stacked" : "none";
+}
+
+export function stack_words(key, __ = ID) {
+	return { none: __("Side by side"), stacked: __("Stacked"), percent: __("To 100%") }[key];
+}
+
+/** The options with one key set, or gone when it holds nothing. */
+export function with_key(options, key, value) {
+	const next = { ...options };
+	if (value === null || value === undefined || value === "" || value === false) delete next[key];
+	else next[key] = value;
+	return next;
+}
+
+/** A reference line as its item says it: "Target · 2.5 Cr", or "not drawn at 100%". */
+export function line_words(line, options, format = (v) => String(v), __ = ID) {
+	if (options.stacked === "percent") return __("not drawn at 100%");
+	return format(line.value);
+}
+
+/** Reads a typed number, "2,50,00,000" or "2.5e7"; null when it is not one. */
+export function read_number(text) {
+	const t = String(text ?? "")
+		.trim()
+		.replace(/[,\s_]/g, "");
+	if (!t) return null;
+	const n = Number(t);
+	return Number.isFinite(n) ? n : null;
+}

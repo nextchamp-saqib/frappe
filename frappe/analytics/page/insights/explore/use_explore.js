@@ -336,6 +336,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				const out = await call("frappe.analytics.api.query", {
 					spec: spec.value,
 					compare_to_date: compares(s) ? 1 : 0,
+					// a Table's total row: the spec run without its groups, right for an average too
+					totals: chart_type_of(s) === "Table" ? 1 : 0,
 				});
 				if (mine !== request) return;
 				result.value = out;
@@ -400,6 +402,10 @@ export function use_explore(props, { embedded = false } = {}) {
 	const chart_type = computed({
 		get: () => (step.value ? chart_type_of(step.value) : "Bar"),
 		set: (v) => (step.value.chart_type = v),
+	});
+	// a result drawn as a Table asks again for its totals
+	watch(chart_type, (now) => {
+		if (now === "Table" && result.value && !result.value.totals) refresh();
 	});
 	const chart_options = computed({
 		get: () => step.value?.options || {},
