@@ -244,6 +244,8 @@ frappe.views.Page = class Page {
 		page.clear_icons();
 		page.clear_custom_actions();
 		let has_primary = false;
+		let rows = 0;
+		let buttons = 0;
 		this.island_actions.forEach((action) => {
 			const click = action.href
 				? () => window.open(action.href, "_blank")
@@ -258,13 +260,19 @@ frappe.views.Page = class Page {
 				button = page.add_action_icon(action.icon, click, "", action.label);
 			} else if (action.kind === "button") {
 				button = page.add_button(action.label, click, { icon: action.icon });
+				buttons++;
 			} else {
 				page.add_menu_item(action.label, click);
+				rows++;
 			}
 			button?.prop("disabled", Boolean(action.disabled));
 			// why it cannot be pressed now, on hover; gone with the reason (the button is reused)
 			button?.attr("title", action.title || null);
 		});
+		// a button's menu row is for a narrow screen only (add_button): with no row of its own the
+		// menu shows only there, and with neither it does not show, rather than say "No options"
+		page.menu_btn_group.toggleClass("hide", !rows && !buttons);
+		page.menu_btn_group.toggleClass("hidden-xl", !rows && Boolean(buttons));
 	}
 
 	/**

@@ -106,5 +106,5 @@ test("the field stores an interval in Desk's words", () => {
   assert.equal(stored_interval("week"), "Week");
   assert.equal(stored_interval(null), "");
   assert.equal(interval_label("quarter"), "Show by quarter");
-  assert.equal(interval_label(null), "Show by each card's own");
+  assert.equal(interval_label(null), "Each card's interval");
 });

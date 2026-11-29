@@ -89,7 +89,10 @@ const options = computed(() => {
 		data.value?.chart?.options || props.item.chart_doc?.options || {};
 	return rest;
 });
-const title = computed(() => card_title(props.item) || __("Untitled chart"));
+// a card with no title yet shows the name Save gives it, so Save does not rename it unsaid
+const title = computed(
+	() => card_title(props.item) || props.editor?.ex.save_title.value || __("Untitled chart")
+);
 // the chart's own spec, before the bar's filters and period were added to it
 const own_spec = computed(
 	() => live_spec.value || data.value?.chart?.spec || props.item.chart_doc?.spec || null
@@ -411,7 +414,7 @@ const reached_text = computed(() => {
 	const own_interval = own_spec.value?.time?.interval || null;
 	const series = !is_number.value && !is_list.value;
 	if (series && props.interval && props.interval !== own_interval && !missed.has("(interval)"))
-		out.unshift(__("by {0}", [__(props.interval)]));
+		out.unshift(__("By {0}", [__(props.interval)]));
 	return out;
 });
 const subtitle = computed(() =>

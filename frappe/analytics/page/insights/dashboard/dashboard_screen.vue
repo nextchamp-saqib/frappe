@@ -369,7 +369,19 @@ function filter_root() {
 						...options.filter((f) => often.has(f.fieldname)).map(row),
 					],
 				},
-				{ label: __("Records"), items: all.filter((r) => !r.often).map(record_row) },
+				// a heading between the records every card takes and the rest (Letter Head, Print
+				// Heading: setup records no field marks, so they are kept, after the others)
+				...(() => {
+					const rest = all.filter((r) => !r.often);
+					const every = rest.filter((r) => r.charts === total);
+					const some = rest.filter((r) => r.charts !== total);
+					if (!every.length || !some.length)
+						return [{ label: __("Records"), items: rest.map(record_row) }];
+					return [
+						{ label: __("Records on every card"), items: every.map(record_row) },
+						{ label: __("Records on some cards"), items: some.map(record_row) },
+					];
+				})(),
 				{
 					label: __("Options"),
 					items: options.filter((f) => !often.has(f.fieldname)).map(row),
@@ -529,7 +541,8 @@ watch(
 );
 const access_text = computed(() => {
 	if (!dash.value || editing.value) return "";
-	if (dash.value.can_write) return __("You can change this dashboard");
+	// who may change it is said to a reader only: a writer has Edit
+	if (dash.value.can_write) return "";
 	const who = [...(changers.value?.roles || [])];
 	if (changers.value?.owner) who.unshift(changers.value.owner);
 	return who.length

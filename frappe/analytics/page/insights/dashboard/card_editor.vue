@@ -113,6 +113,7 @@ onMounted(() => emit("ready", markRaw({ ex, changed })));
 					v-if="ex.step.value"
 					:chart_type="ex.current_mode.value === 'rows' ? 'Table' : ex.chart_type.value"
 					:options="{ ...ex.chart_options.value, title: card_title(item) }"
+					:title_placeholder="ex.save_title.value"
 					:types="ex.current_mode.value === 'number' ? ['Number', 'Table'] : types"
 					:y_placeholder="ex.labels.value[0] || ''"
 					period
