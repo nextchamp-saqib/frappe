@@ -103,10 +103,10 @@ MAX_FILLED_ROWS = 5000
 HOUR = datetime.timedelta(hours=1)
 # an hour's key in a result, as every database's hour is read back
 HOUR_FORMAT = "%Y-%m-%d %H:00:00"
-# a group by each member cannot be added up from the SQL groups for these: a record with two
-# members is in two of them
 # the aggregates that add, average or compare amounts: a count of them is a count
 AMOUNT_AGGREGATES = frozenset({"sum", "avg", "min", "max"})
+# a group by each member cannot be added up from the SQL groups for these: a record with two
+# members is in two of them
 NOT_BY_EACH = frozenset({"avg", "count_distinct"})
 # how a number is shown: computed in Python on the merged result, where every value is
 # the database's own, so it is exact
@@ -214,24 +214,54 @@ def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 	]:
 		gone |= {m.key for m in dropped}
 		metrics = [m for m in metrics if m not in dropped]
+	# the groups that keep amounts apart, and the amounts they keep apart: those total per currency,
+	# grouped by them; every other value totals once, from a run without any group
 	apart = {c["name"] for c in columns if c.get("currency_group")}
+	kept = {
+		c["name"]
+		for c in columns
+		if c.get("kind") == "metric" and (c.get("currency_field") or c.get("currency_by"))
+	}
+	by_key = {m.key: m for m in metrics}
+
+	def with_parts(keys: set) -> set:
+		# a formula runs with the values it names
+		out, todo = set(), list(keys)
+		while todo:
+			key = todo.pop()
+			if key in out or key not in by_key:
+				continue
+			out.add(key)
+			todo += FORMULA_REF.findall(getattr(by_key[key], "formula", None) or "")
+		return out
+
+	plain = {m.key for m in metrics if not with_parts({m.key}) & kept}
+	out = {}
+	if plain:
+		out.update(_totals_of(spec, metrics, with_parts(plain), plain, (), options))
+	if kept and apart:
+		out.update(_totals_of(spec, metrics, with_parts(kept), kept, apart, options))
+	return out
+
+
+def _totals_of(spec: Spec, metrics: list, run_keys: set, keys: set, apart: set, options) -> dict:
+	"""The totals of the values `keys`, run with `run_keys` and grouped by the groups `apart` (one
+	total per currency of each), or by none (one total each)."""
 	whole = replace(
 		spec,
-		metrics=tuple(metrics),
+		metrics=tuple(m for m in metrics if m.key in run_keys),
 		group_by=tuple(g for g in spec.group_by if g.key in apart),
 		time=Time(None, spec.range) if spec.range else None,
 		order_by=(),
 		limit=None,
 	)
-	if not whole.metrics:
-		return {}
 	result = run(whole, options)
 	rows, at = result["rows"], {c["name"]: i for i, c in enumerate(result["columns"])}
 	if not rows or (len(rows) > 1 and not whole.group_by):
 		return {}
 	out = {}
 	for i, c in enumerate(result["columns"]):
-		if c["kind"] != "metric":
+		if c["kind"] != "metric" or c["name"] not in keys:
 			continue
 		if not whole.group_by:
 			out[c["name"]] = rows[0][i]
@@ -247,13 +277,20 @@ def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 		by_currency = {}
 		for row in rows:
 			by_currency.setdefault(currency(row), []).append(row[i])
-		# two companies in one currency add up into its total only where their numbers add up
-		if c.get("aggregate") not in ("count", "sum") and any(len(v) > 1 for v in by_currency.values()):
+		# a row whose currency is not known is in no currency's total, so the value has none
+		if None in by_currency:
 			continue
-		out[c["name"]] = [
-			{"currency": code, "value": values[0] if len(values) == 1 else sum(v or 0 for v in values)}
-			for code, values in sorted(by_currency.items(), key=lambda kv: str(kv[0]))
-		]
+		# two companies in one currency make that currency's total only where their numbers add
+		# up or compare: an average of averages is not the average
+		combine = {"count": sum, "sum": sum, "min": min, "max": max}.get(c.get("aggregate"))
+		if not combine and any(len(v) > 1 for v in by_currency.values()):
+			continue
+		total = []
+		for code, values in sorted(by_currency.items()):
+			present = [v for v in values if v is not None]
+			value = (present[0] if len(present) == 1 else combine(present)) if present else None
+			total.append({"currency": code, "value": value})
+		out[c["name"]] = total
 	return out
 
 
@@ -453,15 +490,18 @@ class Query:
 			)
 		return resolved
 
-	def as_amount(self, metric):
+	def as_amount(self, metric, steps: bool = False):
 		"""An aggregate of a Currency field reads amounts, whatever its `format` says: a sum, an
-		average or a comparison of ₹ and $ is refused, and a spec that leaves `format` out shows
-		the field's currency."""
+		average or a comparison of ₹ and $ is refused, and a spec that leaves `format` out (its
+		default is "number") shows the field's currency. A percent is said on purpose and stays. An
+		earlier step's column is read only with `steps`, when the query runs: building a query, as
+		`check` does, runs no step."""
 		if (
 			not isinstance(metric, AggregateMetric)
-			or metric.format == "currency"
+			or metric.format in ("currency", "percent")
 			or metric.aggregate not in AMOUNT_AGGREGATES
 			or not metric.field
+			or bool(metric.step) != steps
 		):
 			return metric
 		if metric.step:
@@ -575,6 +615,10 @@ class Query:
 	def prepare(self):
 		"""The currencies of every amount, before any number is computed, and whether a number
 		would add amounts of several (`refusal`)."""
+		for key, metric in list(self.metrics.items()):
+			if (amount := self.as_amount(metric, steps=True)) is not metric:
+				self.metrics[key] = amount
+				self.requested = [amount if m is metric else m for m in self.requested]
 		for metric in self.metrics.values():
 			if isinstance(metric, AggregateMetric):
 				if metric.step and (source := self.step_plan(metric)[0]).result.get("refused"):

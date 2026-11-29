@@ -349,6 +349,39 @@ class TestMixedCurrencies(IntegrationTestCase):
 		# without the columns that say it is kept apart, it is refused: no total at all
 		self.assertEqual(totals(spec), {})
 
+	def test_a_tables_total_beside_amounts_kept_apart(self):
+		# a second ledger in the first currency: its amounts add into that currency's total, its
+		# largest is the largest of the two, and an average over the two is not their total
+		ledger = frappe.get_doc(
+			{"doctype": self.LEDGER, "ledger_name": "AQC Second", "currency": self.currencies[0]}
+		).insert()
+		amount = frappe.get_doc({"doctype": self.DOCTYPE, "ledger": ledger.name, "amount": 4}).insert()
+		self.addCleanup(frappe.delete_doc, self.LEDGER, ledger.name, force=True)
+		self.addCleanup(frappe.delete_doc, self.DOCTYPE, amount.name, force=True)
+		metrics = [
+			{**self.metric(), "key": key, "aggregate": aggregate}
+			for key, aggregate in (("total", "sum"), ("most", "max"), ("mean", "avg"))
+		]
+		count = {"label": "Count", "doctype": self.DOCTYPE, "aggregate": "count", "key": "n"}
+		refused = self.refused({"version": 1, "metrics": [*metrics, count]})
+		spec = parse(self.ways(refused)["per_company"]["spec"])
+		got = totals(spec, columns=run(spec)["columns"])
+		first, second = self.currencies
+		self.assertEqual(got["total"], [{"currency": first, "value": 14}, {"currency": second, "value": 10}])
+		self.assertEqual(got["most"], [{"currency": first, "value": 10}, {"currency": second, "value": 10}])
+		self.assertNotIn("mean", got)
+		# a count has no currency: one number, of every row
+		self.assertEqual(got["n"], 3)
+
+	def test_a_step_is_not_run_to_build_a_query(self):
+		from unittest.mock import patch
+
+		from frappe.analytics import engine
+
+		spec = self.two_steps({"aggregate": "max", "format": "number"})
+		with patch.object(engine, "run_step", side_effect=AssertionError("a step was run")):
+			engine.check(parse(spec))
+
 	def test_a_count_of_amounts_stays_a_count(self):
 		metric = {**self.metric(), "key": "n", "aggregate": "count", "format": "number"}
 		column = run({"version": 1, "metrics": [metric]})["columns"][0]
