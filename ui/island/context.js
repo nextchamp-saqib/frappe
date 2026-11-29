@@ -14,6 +14,11 @@ import { inject } from "vue";
  * @property {(route: string, options?: { replace?: boolean }) => void} [navigate]
  *           route the host to one of its own pages; `replace` takes the place of the
  *           address on screen instead of adding one, so Back skips it
+ * @property {(ask: (to: string) => boolean|Promise<boolean>) => () => void} [before_leave]
+ *           while the island holds unsaved work: the host calls `ask` before it goes from the
+ *           page to `to` (a link, its sidebar, Back, `navigate`), and stays when it answers false;
+ *           a reload or a closed tab gets the browser's own prompt. Returns the release, which the
+ *           island calls once the work is saved or gone. See decisions/0020.
  * @property {string} [theme]  the host's live theme, added by `mountVueIsland`
  * @property {(value: any, df: Object, doc?: Object) => string} [format]  a value
  *           as the host prints a field of `df`'s type, as text

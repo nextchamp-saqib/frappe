@@ -172,6 +172,9 @@ frappe.views.Page = class Page {
 			route: frappe.get_route().slice(1),
 			query: Object.fromEntries(new URLSearchParams(window.location.search)),
 		};
+		// the router copied the query into route options for a list to read; the island has it
+		// above, and the next set_route would otherwise write it into another page's address
+		frappe.route_options = null;
 
 		if (this.island) {
 			this.island.update(props);

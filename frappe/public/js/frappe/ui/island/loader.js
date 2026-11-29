@@ -90,18 +90,20 @@ function build_desk_context() {
 		// retargets a click inside a shadow root to the island's host element.
 		// Desk's anchor delegation then never matches, and a plain link reloads
 		// the page.
-		// set_route also copies an address's query into route_options, which the next list
-		// view would read as its filters; an island reads its query from the address itself.
+		// The route's query is the next page's to read: a list takes its filters from it, through
+		// the route options the router copies from the address. A page island reads its query
+		// from the address and leaves none behind (pageview.js).
 		// `replace` takes the place of the address on screen, so Back skips it (decisions/0019).
 		navigate: (route, { replace = false } = {}) => {
-			// an island sets no route options: what is left is the page's own query from when Desk
-			// opened it, and set_route would carry it into the next route's
+			// an island sets no route options: set_route would write any left over into this
+			// route's address
 			frappe.route_options = null;
 			if (replace) frappe.route_flags.replace_route = true;
-			const done = frappe.set_route(route);
-			frappe.route_options = null;
-			return done;
+			return frappe.set_route(route);
 		},
+		// While an island holds unsaved work, desk asks it before it routes anywhere else, and the
+		// browser asks on a reload or a close (decisions/0020).
+		before_leave: (ask) => frappe.router.hold_leave(ask),
 
 		// A value as desk prints a field of its type, as text. `doc` is what a fieldtype's
 		// `options` read, such as the field a Currency names for its currency.
