@@ -26,7 +26,7 @@ class TestRollingTimespans(IntegrationTestCase):
 
 class TestMixedCurrencies(IntegrationTestCase):
 	"""A Currency metric's currency is read where its field's options say, as the formatter reads
-	it; amounts in different currencies, added up, say so. The fixture is the test's own: a ledger
+	it; amounts in different currencies are one number each, never their sum. The fixture is the test's own: a ledger
 	that holds a currency, and amounts whose options name it."""
 
 	DOCTYPE = "AQC Amount"
@@ -146,15 +146,47 @@ class TestMixedCurrencies(IntegrationTestCase):
 			"format": "currency",
 		}
 
-	def test_two_currencies_added_up_are_marked(self):
+	def test_two_currencies_are_never_one_number(self):
 		result = run({"version": 1, "metrics": [self.metric()]})
-		column = result["columns"][0]
-		self.assertTrue(column["mixed_currency"])
-		self.assertEqual(column["currencies"], self.currencies)
-		self.assertNotIn("currency", column)
-		split = result["currency_split"]
-		self.assertEqual(split["group"], "ledger.currency")
-		self.assertEqual(sorted(r[0] for r in split["rows"]), self.currencies)
+		currency, amount = result["columns"]
+		self.assertEqual(currency["name"], "ledger.currency")
+		self.assertTrue(currency["currency_group"])
+		self.assertEqual(amount["currency_field"], "ledger.currency")
+		self.assertEqual(amount["currencies"], self.currencies)
+		self.assertNotIn("currency", amount)
+		self.assertNotIn("currency_split", result)
+		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+
+	def test_a_formula_over_amounts_of_two_currencies_is_one_number_each(self):
+		spec = {
+			"version": 1,
+			"metrics": [
+				{
+					"key": "each",
+					"label": "Each",
+					"formula": "{amount} / {n}",
+					"format": "currency",
+					"parts": [
+						{**self.metric(), "key": "amount"},
+						{"key": "n", "label": "N", "doctype": self.DOCTYPE, "aggregate": "count"},
+					],
+				}
+			],
+		}
+		result = run(spec)
+		self.assertEqual(result["columns"][-1]["currency_field"], "ledger.currency")
+		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+
+	def test_a_share_of_two_currencies_is_a_share_within_each(self):
+		metric = {**self.metric(), "show_as": "share_of_total"}
+		result = run({"version": 1, "metrics": [metric], "group_by": ["name"]})
+		self.assertEqual(sorted(row[-1] for row in result["rows"]), [100, 100])
+
+	def test_an_amount_of_two_currencies_beside_a_number_that_cannot_split_is_refused(self):
+		count = {"key": "ledgers", "label": "Ledgers", "doctype": self.LEDGER, "aggregate": "count"}
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot be split by their currency"):
+			run({"version": 1, "metrics": [self.metric(), count]})
+		frappe.clear_last_message()
 
 	def test_rows_of_one_ledger_keep_its_currency(self):
 		column = run(
@@ -164,8 +196,9 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("mixed_currency", column)
 
 	def test_options_that_name_a_field_of_the_row(self):
-		column = run({"version": 1, "metrics": [self.metric("own_amount")]})["columns"][0]
+		column = run({"version": 1, "metrics": [self.metric("own_amount")]})["columns"][-1]
 		self.assertEqual(column["currencies"], self.currencies)
+		self.assertEqual(column["currency_field"], "currency")
 		column = run(
 			{
 				"version": 1,

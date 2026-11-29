@@ -136,6 +136,7 @@ class Query:
 		options: RunOptions | None = None,
 		label: str | None = None,
 		fill_empty_periods: bool = True,
+		currency_groups: tuple[str, ...] = (),
 	):
 		self.spec = spec
 		self.steps = spec.steps if steps is None else steps
@@ -178,6 +179,8 @@ class Query:
 		self.currency_paths = {}
 		# Currency metrics whose currency field the user may not read: no currency is said
 		self.currency_unread = set()
+		# the paths this query groups by because an amount spans currencies: each row is in one
+		self.currency_groups = currency_groups
 		# filter values the user's User Permissions exclude: reported, never answered as zero
 		self.not_permitted = []
 		# set on the sub-queries this query runs itself, so they do not run their own
@@ -250,11 +253,22 @@ class Query:
 			return out
 		return self.currencies.get(metric.key)
 
-	def currency_path_of(self, metric) -> str | None:
+	def currency_paths_of(self, metric) -> set[str | None]:
+		"""The paths a Currency metric's amounts read their currency from: one for an aggregate
+		(None when its source does not say), its amounts' for a formula."""
 		if isinstance(metric, FormulaMetric):
-			paths = {self.currency_path_of(p) for p in self.parts_of(metric)}
-			return paths.pop() if len(paths) == 1 else None
-		return self.currency_paths.get(metric.key)
+			out = set()
+			for part in self.parts_of(metric):
+				if self.currencies_of(part):
+					out |= self.currency_paths_of(part)
+			return out
+		return {self.currency_paths.get(metric.key)}
+
+	def is_mixed(self, metric) -> bool:
+		if FORMAT_FIELDTYPES[metric.format] != "Currency":
+			return False
+		currencies = self.currencies_of(metric)
+		return bool(currencies and len(currencies) > 1)
 
 	def run(self) -> dict:
 		for metric in self.requested:
@@ -271,6 +285,9 @@ class Query:
 			for metric in self.requested:
 				row.append(self.value_of(metric, key))
 			rows.append(row)
+
+		if not self.currency_groups and (paths := self.mixed_currency_paths()):
+			return self.split_by_currency(paths)
 
 		columns = self.result_columns()
 		if self.not_permitted:
@@ -300,8 +317,6 @@ class Query:
 			return result
 		if partial := self.partial_periods(keys):
 			result["partial"] = partial
-		if split := self.currency_split(columns):
-			result["currency_split"] = split
 		return result
 
 	def sub_query(self, spec: Spec, options: RunOptions) -> dict:
@@ -313,32 +328,60 @@ class Query:
 		q.is_sub_query = True
 		return q.run()
 
-	def currency_split(self, columns) -> dict | None:
-		"""Currency metrics whose rows are in different currencies, computed again grouped by the
-		path their currency is read from, so no screen shows rupees and dollars added up. None when
-		nothing is mixed, or the mixed metrics read their currency from different paths."""
-		mixed = [c["name"] for c in columns if c.get("mixed_currency")]
-		paths = {self.currency_path_of(self.metrics[key]) for key in mixed}
-		if not mixed or len(paths) != 1 or None in paths:
-			return None
-		group = paths.pop()
-		if group in self.group_keys:
-			return None
-		# the other metrics may be formulas over the mixed ones: keep them all, show only the mixed
-		spec = replace(self.spec, group_by=(*self.spec.group_by, FieldGroup(group)))
-		try:
-			result = self.sub_query(spec, self.options)
-		except frappe.PermissionError:
-			# the split is a reading aid: a user who may not group by the currency gets the note only
-			frappe.clear_last_message()
-			return None
-		dims = len(result["columns"]) - len(self.requested)
-		keep = list(range(dims)) + [dims + i for i, m in enumerate(self.requested) if m.key in mixed]
-		return {
-			"group": group,
-			"columns": [result["columns"][i] for i in keep],
-			"rows": [[row[i] for i in keep] for row in result["rows"]],
-		}
+	def mixed_currency_paths(self) -> tuple[str, ...]:
+		"""The paths of the currencies the requested amounts span, when one spans more than one:
+		the query is then grouped by them, so every row's amount is in one currency. Refuses a
+		mixed amount whose currency cannot be grouped by."""
+		paths = []
+		for metric in self.requested:
+			if not self.is_mixed(metric):
+				continue
+			mine = self.currency_paths_of(metric)
+			if None in mine or len(mine) != 1:
+				frappe.throw(
+					_(
+						"{0} adds amounts in {1}, and their currency cannot be told row by row. Filter to one currency."
+					).format(frappe.bold(metric.label), ", ".join(sorted(self.currencies_of(metric)))),
+					title=_("Several currencies"),
+				)
+			paths += [p for p in sorted(mine) if p not in paths]
+		return tuple(paths)
+
+	def split_by_currency(self, paths: tuple[str, ...]) -> dict:
+		"""The result again, grouped also by the currency of each amount: one number a currency,
+		never their sum."""
+		for metric in self.metrics.values():
+			if isinstance(metric, FormulaMetric):
+				continue
+			for path in paths:
+				if not self.source_has(metric, path):
+					amounts = next(m for m in self.requested if self.is_mixed(m))
+					frappe.throw(
+						_(
+							"{0} adds amounts in {1}, and {2} cannot be split by their currency. Filter to one currency."
+						).format(
+							frappe.bold(amounts.label),
+							", ".join(sorted(self.currencies_of(amounts))),
+							frappe.bold(metric.label),
+						),
+						title=_("Several currencies"),
+					)
+		added = tuple(FieldGroup(p) for p in paths if p not in self.group_keys)
+		q = Query(
+			replace(self.spec, group_by=(*self.spec.group_by, *added)),
+			steps=self.steps,
+			options=self.options,
+			label=self.label,
+			fill_empty_periods=self.fill_empty_periods,
+			currency_groups=paths,
+		)
+		q.is_sub_query = self.is_sub_query
+		return q.run()
+
+	def source_has(self, metric, path: str) -> bool:
+		if metric.step:
+			return path in load_step(metric.step, self.steps).columns
+		return Links(metric.doctype, self.parent_of(metric)).has(path)
 
 	def partial_periods(self, keys) -> dict | None:
 		"""Buckets of a time series that hold fewer days than their period: the last one when the
@@ -358,6 +401,7 @@ class Query:
 		last = getdate(periods[-1])
 		if last <= end < getdate(get_period_ending(last, desk)):
 			out["last"] = {"period": periods[-1], "from": str(last), "to": str(end)}
+			# an amount per currency has no one reading to compare
 			if self.compare_to_date and not self.group_by:
 				previous_start = getdate(get_period_beginning(add_days(last, -1), desk))
 				previous_end = min(
@@ -402,6 +446,11 @@ class Query:
 			for row, value in zip(rows, shown, strict=True):
 				row[index] = value
 
+	def currency_of_row(self, row) -> tuple:
+		"""The currency columns of a row: amounts add up only within one."""
+		start = 1 if self.interval else 0
+		return tuple(row[start + self.group_keys.index(p)] for p in self.currency_groups)
+
 	def previous_period(self, period: str) -> str:
 		day = getdate(period)
 		if self.interval == "day":
@@ -433,7 +482,7 @@ class Query:
 		out = [None] * len(rows)
 		totals = {}
 		for i in order:
-			group = tuple(rows[i][1:dims]) if self.interval else ()
+			group = tuple(rows[i][1:dims]) if self.interval else self.currency_of_row(rows[i])
 			totals[group] = totals.get(group, 0) + (values[i] or 0)
 			out[i] = totals[group]
 		return out
@@ -441,14 +490,17 @@ class Query:
 	def shares(self, rows, values) -> list:
 		"""A value's share of the result's total, in percent; with a group beside the time axis, of
 		its period's total."""
-		per_period = bool(self.interval and self.group_by)
+		per_period = bool(self.interval and len(self.group_by) > len(self.currency_groups))
+
+		def key(row):
+			return (row[0] if per_period else None, self.currency_of_row(row))
+
 		totals = {}
 		for row, value in zip(rows, values, strict=True):
-			key = row[0] if per_period else None
-			totals[key] = totals.get(key, 0) + (value or 0)
+			totals[key(row)] = totals.get(key(row), 0) + (value or 0)
 		out = []
 		for row, value in zip(rows, values, strict=True):
-			total = totals[row[0] if per_period else None]
+			total = totals[key(row)]
 			out.append(value * 100 / total if value is not None and total else None)
 		return out
 
@@ -816,6 +868,10 @@ class Query:
 			self.currencies[metric.key] = set(
 				inner.get("currencies") or ([inner["currency"]] if inner.get("currency") else [])
 			)
+			if inner.get("currency_field"):
+				# the step's rows are each in one currency: the column that says which
+				by_name = {c["name"]: name for name, c in source.result_columns.items()}
+				self.currency_paths[metric.key] = by_name.get(inner["currency_field"])
 		return self.collect(rows)
 
 	def doctype_currencies(self, path: str, keys, links) -> set[str]:
@@ -902,10 +958,15 @@ class Query:
 				}
 			)
 		for key in self.group_keys:
-			columns.append(
-				self.columns_meta.get(key)
-				or {"name": key, "label": key, "kind": "group", "fieldtype": "Data"}
-			)
+			column = self.columns_meta.get(key) or {
+				"name": key,
+				"label": key,
+				"kind": "group",
+				"fieldtype": "Data",
+			}
+			if key in self.currency_groups:
+				column = {**column, "label": _("Currency"), "currency_group": True}
+			columns.append(column)
 		for metric in self.requested:
 			columns.append(metric_column(metric, self))
 		return columns
@@ -996,8 +1057,9 @@ def metric_column(metric, query):
 	if fieldtype == "Currency":
 		currencies = query.currencies_of(metric)
 		if currencies and len(currencies) > 1:
-			# amounts of several currencies added up: no one symbol is right
-			column["mixed_currency"] = True
+			# each row is in one currency (`split_by_currency`): the column that says which
+			(path,) = query.currency_paths_of(metric)
+			column["currency_field"] = path
 			column["currencies"] = sorted(currencies)
 		elif currencies:
 			column["currency"] = next(iter(currencies))

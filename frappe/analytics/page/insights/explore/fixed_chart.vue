@@ -61,7 +61,6 @@ defineExpose({ refresh, result, made_from });
 					:columns="result.columns"
 					:rows="result.rows"
 					:partial="result.partial"
-					:currency_split="result.currency_split"
 					:options="options"
 					:title="title"
 					:card="false"

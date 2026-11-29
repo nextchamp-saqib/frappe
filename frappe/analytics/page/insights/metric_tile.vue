@@ -27,8 +27,8 @@ const loading = ref(true);
 const column = ref(null);
 // this month to date against the same days of last month (frappe.analytics.engine `partial`)
 const to_date = ref(null);
-// a Currency metric over companies of different currencies: its readings per currency
-const split = ref(null);
+// a Currency metric over companies of different currencies: its rows, one per month and currency
+const per_currency_rows = ref(null);
 const series = ref([]); // [{period: "2026-11-01", value}], oldest first, one per month
 
 const this_month = month_start(today(host.timezone));
@@ -46,9 +46,21 @@ async function load() {
 		const time_index = result.columns.findIndex((c) => c.kind === "time");
 		column.value = result.columns[metric_index];
 		to_date.value = result.partial?.last || null;
-		split.value = result.currency_split || null;
+		const currency_index = column.value?.currency_field
+			? result.columns.findIndex((c) => c.name === column.value.currency_field)
+			: -1;
+		per_currency_rows.value =
+			currency_index >= 0
+				? result.rows.map((row) => ({
+						period: month_start(row[time_index]),
+						currency: row[currency_index],
+						value: row[metric_index],
+				  }))
+				: null;
 		const by_month = new Map(
-			result.rows.map((row) => [month_start(row[time_index]), row[metric_index]])
+			currency_index >= 0
+				? []
+				: result.rows.map((row) => [month_start(row[time_index]), row[metric_index]])
 		);
 		const additive =
 			props.metric.type !== "Formula" && ADDITIVE.includes(props.metric.aggregate);
@@ -104,27 +116,22 @@ const month_name = (period) =>
 
 // one reading per currency, this month's
 const per_currency = computed(() => {
-	if (!mixed.value || !split.value) return null;
-	const names = split.value.columns.map((c) => c.name);
-	const at_time = split.value.columns.findIndex((c) => c.kind === "time");
-	const at_currency = names.indexOf(split.value.group);
-	const at_value = names.indexOf(column.value?.name);
-	if (at_time < 0 || at_currency < 0 || at_value < 0) return null;
+	if (!mixed.value) return null;
 	const out = [];
-	for (const row of split.value.rows) {
-		if (month_start(row[at_time]) !== this_month || row[at_value] == null) continue;
+	for (const row of per_currency_rows.value) {
+		if (row.period !== this_month || row.value == null) continue;
 		const df = {
 			fieldtype: "Currency",
 			options: "currency",
 			precision: column.value?.precision,
 		};
-		const doc = { currency: row[at_currency] };
+		const doc = { currency: row.currency };
 		out.push(
-			Math.abs(row[at_value]) >= 100000 && host.format_axis_number
-				? host.format_axis_number(row[at_value], df, doc)
+			Math.abs(row.value) >= 100000 && host.format_axis_number
+				? host.format_axis_number(row.value, df, doc)
 				: host.format
-				? host.format(row[at_value], df, doc)
-				: String(row[at_value])
+				? host.format(row.value, df, doc)
+				: String(row.value)
 		);
 	}
 	return out.length ? out.join(" · ") : null;
@@ -150,12 +157,12 @@ function kind(col) {
 	return col?.format || col?.fieldtype || "Number";
 }
 
-// amounts in several currencies added up print as plain numbers, never as one currency
-const mixed = computed(() => column.value?.mixed_currency && column.value.currencies?.join(", "));
+// amounts in several currencies: a reading each, never one
+const mixed = computed(() => per_currency_rows.value && column.value.currencies?.join(", "));
 
 function desk_df(col) {
-	let fieldtype = { Currency: "Currency", Percent: "Percent", Int: "Int" }[kind(col)] || "Float";
-	if (fieldtype === "Currency" && col?.mixed_currency) fieldtype = "Float";
+	const fieldtype =
+		{ Currency: "Currency", Percent: "Percent", Int: "Int" }[kind(col)] || "Float";
 	return {
 		fieldtype,
 		options: fieldtype === "Currency" ? "currency" : undefined,

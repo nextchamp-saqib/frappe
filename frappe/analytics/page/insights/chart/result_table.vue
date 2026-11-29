@@ -45,7 +45,7 @@ const rows = computed(() =>
 // rather than from the browser; a name column takes the space left.
 const tracks = computed(() =>
 	columns.value.map((c) => {
-		const values = table.value.rows.map((row) => c.format(row[c.name]));
+		const values = table.value.rows.map((row) => c.format(row[c.name], row));
 		if (table.value.totals?.[c.name] != null)
 			values.push(c.format(table.value.totals[c.name]));
 		const widest = Math.max(c.label.length + 2, ...values.map((v) => String(v).length));
@@ -114,7 +114,7 @@ function direction(column) {
 										: 'text-ink-gray-7'
 								"
 							>
-								{{ column.format(item[column.name]) }}
+								{{ column.format(item[column.name], item) }}
 							</span>
 						</ListCell>
 					</ListRow>

@@ -16,9 +16,8 @@ const props = defineProps({
 	chart_type: { type: String, default: "Bar" },
 	columns: { type: Array, default: () => [] },
 	rows: { type: Array, default: () => [] },
-	// the result's partial buckets and per-currency split (frappe.analytics.engine), when it has them
+	// the result's partial buckets (frappe.analytics.engine), when it has them
 	partial: { type: Object, default: null },
-	currency_split: { type: Object, default: null },
 	options: { type: Object, default: () => ({}) },
 	title: { type: String, default: "" },
 	// small text under the title, such as the range the numbers cover
@@ -64,7 +63,6 @@ const parsed = computed(() => {
 			config: chart_config(props.chart_type, props.columns, props.rows, props.options, {
 				...env,
 				partial: props.partial,
-				currency_split: props.currency_split,
 			}),
 		};
 	} catch (e) {
@@ -96,25 +94,7 @@ const is_hint = computed(
 	() => !!(props.error && typeof props.error === "object" && props.error.hint)
 );
 
-// amounts of several currencies added up
-const mixed_note = computed(() => {
-	if (!config.value?.mixed_currency) return "";
-	// a Number shows no reading then: say why, and what to do
-	return config.value.type === "number"
-		? __("Spans {0}: filter to one currency", [config.value.mixed_currency.join(", ")])
-		: __("mixed currencies");
-});
-const mixed_title = computed(() =>
-	config.value?.mixed_currency
-		? __(
-				"Amounts in {0} are added up as plain numbers. Filter to one currency to read them in it.",
-				[config.value.mixed_currency.join(", ")]
-		  )
-		: ""
-);
-const subtitle_text = computed(
-	() => [props.subtitle, mixed_note.value].filter(Boolean).join(" · ") || undefined
-);
+const subtitle_text = computed(() => props.subtitle || undefined);
 
 const COMPONENTS = {
 	number: NumberCard,
@@ -172,7 +152,6 @@ function on_number_click() {
 			'no-legend': !show_legend,
 			'min-h-[240px]': fills_height && config?.type !== 'table',
 			'cursor-pointer': onPointClick && config?.type === 'number',
-			'has-note': config?.type === 'number' && mixed_note,
 			'neutral-delta': config?.neutral_delta,
 		}"
 	>
@@ -212,14 +191,6 @@ function on_number_click() {
 				</div>
 			</template>
 		</component>
-		<!-- a Number's title row has no room for it, so the note sits under the reading -->
-		<div
-			v-if="config?.type === 'number' && mixed_note && !error_message && !loading"
-			class="analytics-note mt-1 text-xs text-ink-gray-5"
-			:title="mixed_title"
-		>
-			{{ mixed_note }}
-		</div>
 	</ChartCard>
 </template>
 
@@ -232,11 +203,8 @@ function on_number_click() {
 .analytics-chart svg {
 	letter-spacing: normal;
 }
-.analytics-chart > *:not(.analytics-note) {
+.analytics-chart > * {
 	height: 100%;
-}
-.analytics-chart.has-note > *:not(.analytics-note) {
-	height: auto;
 }
 /* a metric that does not say which way is good: its change is not good or bad news. frappe-ui's
    NumberCard has only negativeIsBetter, so the tone is overridden here */

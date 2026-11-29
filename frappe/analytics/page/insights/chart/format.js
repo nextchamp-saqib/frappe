@@ -13,11 +13,6 @@ export function format_value(value, column, host = {}, row = null) {
 	const kind =
 		column?.format === "Percent"
 			? "Percent"
-			: column?.mixed_currency
-			? // amounts of several currencies added up have no one symbol
-			  fieldtype === "Currency"
-				? "Float"
-				: fieldtype
 			: column?.format === "Currency"
 			? "Currency"
 			: fieldtype;

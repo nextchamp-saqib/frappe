@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
 """Numbers a reader must not misread. A filter value outside the user's User
-Permissions is reported, not answered as zero; amounts of several currencies are split per
+Permissions is reported, not answered as zero; amounts of several currencies are one row per
 currency; a partial last bucket is compared with the same days before it; a child table is read
 through its parent; a locked chart is an answer, not a failed request."""
 
@@ -165,19 +165,18 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertNotIn("not_permitted", own)
 		self.assertEqual(own["rows"], [[117]])
 
-	def test_amounts_of_two_currencies_come_split_per_currency(self):
+	def test_amounts_of_two_currencies_come_one_row_per_currency(self):
 		result = run({"version": 1, "metrics": [self.metric()]})
-		self.assertTrue(result["columns"][0].get("mixed_currency"))
-		split = result["currency_split"]
-		self.assertEqual(split["group"], "company.default_currency")
+		self.assertEqual(result["columns"][1]["currency_field"], "company.default_currency")
 		self.assertEqual(
-			{row[0]: row[1] for row in split["rows"]}, {c: 117 for c, _company in self.companies}
+			{row[0]: row[1] for row in result["rows"]}, {c: 117 for c, _company in self.companies}
 		)
-		# one company: one currency, nothing to split
+		# one company: one currency, one row
 		one = run(
 			{"version": 1, "metrics": [self.metric()], "filters": [["company", "=", self.companies[0][1]]]}
 		)
-		self.assertNotIn("currency_split", one)
+		self.assertEqual(one["rows"], [[117]])
+		self.assertEqual(one["columns"][0]["currency"], self.companies[0][0])
 
 	def test_a_partial_last_month_is_compared_with_the_same_days_before(self):
 		this_year = {"calendar": "current", "unit": "year"}

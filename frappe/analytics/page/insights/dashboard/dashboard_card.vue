@@ -335,7 +335,6 @@ function on_click(event) {
 					:columns="result?.columns || []"
 					:rows="result?.rows || []"
 					:partial="result?.partial || null"
-					:currency_split="result?.currency_split || null"
 					:options="is_number ? { ...options, sparkline: false } : options"
 					:title="is_number && !selected ? title : ''"
 					:card="false"

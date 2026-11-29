@@ -299,33 +299,124 @@ describe("periods", () => {
   });
 });
 
-describe("mixed currencies", () => {
-  test("amounts of several currencies print as plain numbers and the config names them", () => {
-    const mixed = {
-      ...SALES,
-      mixed_currency: true,
-      currencies: ["USD", "INR"],
-    };
-    // no split to read from: no added-up reading either
-    const config = chart_config("Number", [mixed], [[1234.5]], {}, ENV);
-    assert.deepEqual(config.mixed_currency, ["INR", "USD"]);
-    assert.equal(config.component_props.value, "Pick a company");
-    const table = chart_config(
-      "Table",
-      [GROUP, mixed],
+describe("amounts of several currencies (ticket 80): one number each, never their sum", () => {
+  const CURRENCY = {
+    name: "company.default_currency",
+    label: "Currency",
+    kind: "group",
+    fieldtype: "Link",
+    currency_group: true,
+  };
+  const MONTH = {
+    name: "period",
+    label: "Month",
+    kind: "time",
+    fieldtype: "Date",
+  };
+  const PER = {
+    ...SALES,
+    currency_field: CURRENCY.name,
+    currencies: ["INR", "USD"],
+  };
+
+  test("a Number reads one value per currency, each in its own", () => {
+    const config = chart_config(
+      "Number",
+      [CURRENCY, PER],
       [
-        ["A", 10],
-        ["B", 20],
+        ["USD", 120],
+        ["INR", 5000],
       ],
       {},
       ENV
     );
-    assert.equal(table.table.columns[1].format(10), "10");
+    assert.equal(config.component_props.value, "₹5,000.00 · $120.00");
   });
 
-  test("one currency keeps its symbol and no note", () => {
+  test("a Number over months reads the last month's, per currency", () => {
+    const config = chart_config(
+      "Number",
+      [MONTH, CURRENCY, PER],
+      [
+        ["2026-10-01", "INR", 1],
+        ["2026-11-01", "INR", 5000],
+        ["2026-11-01", "USD", 120],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.value, "₹5,000.00 · $120.00");
+    assert.equal(config.component_props.delta, undefined);
+  });
+
+  test("bars by month are a series per currency, each printed in it", () => {
+    const config = chart_config(
+      "Bar",
+      [MONTH, CURRENCY, PER],
+      [
+        ["2026-11-01", "INR", 5000],
+        ["2026-11-01", "USD", 120],
+      ],
+      {},
+      ENV
+    );
+    const props = config.component_props;
+    assert.equal(props.x, "period");
+    assert.equal(props.splitBy, "__series");
+    assert.equal(props.seriesConfig.INR.format(5000), "₹5,000.00");
+    assert.equal(props.seriesConfig.USD.format(120), "$120.00");
+    // the one axis under both reads plain numbers
+    assert.doesNotMatch(props.yAxis.format(5000), /[₹$]/);
+  });
+
+  test("a group the person picked keeps the axis; the currency splits it", () => {
+    const config = chart_config(
+      "Bar",
+      [CURRENCY, GROUP, PER],
+      [
+        ["INR", "Retail", 5000],
+        ["USD", "Retail", 120],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.x, "customer_group");
+  });
+
+  test("a table prints each row in its currency and adds no total across them", () => {
+    const config = chart_config(
+      "Table",
+      [CURRENCY, PER],
+      [
+        ["INR", 5000],
+        ["USD", 120],
+      ],
+      {},
+      ENV
+    );
+    const column = config.table.columns[1];
+    assert.equal(column.format(120, config.table.rows[1]), "$120.00");
+    assert.equal(column.format(5000, config.table.rows[0]), "₹5,000.00");
+    assert.equal(config.table.totals?.["Net Sales"], undefined);
+  });
+
+  test("a donut of several currencies is drawn as a table: its hole would add them", () => {
+    const config = chart_config(
+      "Donut",
+      [CURRENCY, PER],
+      [
+        ["INR", 5000],
+        ["USD", 120],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.type, "table");
+    assert.ok(config.table);
+  });
+
+  test("one currency keeps its symbol", () => {
     const config = chart_config("Number", [SALES], [[1234.5]], {}, ENV);
-    assert.equal(config.mixed_currency, null);
     assert.equal(config.component_props.format(1234.5), "$1,234.50");
   });
 });
@@ -362,34 +453,6 @@ describe("numbers a reader must not misread", () => {
     kind: "time",
     fieldtype: "Date",
   };
-
-  test("a mixed-currency Number reads one value per currency from the split", () => {
-    const mixed = {
-      ...SALES,
-      mixed_currency: true,
-      currencies: ["USD", "INR"],
-    };
-    const currency_split = {
-      group: "company.default_currency",
-      columns: [
-        { name: "company.default_currency", kind: "group" },
-        { ...SALES },
-      ],
-      rows: [
-        ["USD", 120],
-        ["INR", 5000],
-      ],
-    };
-    const config = chart_config(
-      "Number",
-      [mixed],
-      [[5120]],
-      {},
-      { ...ENV, currency_split }
-    );
-    assert.equal(config.mixed_currency, null);
-    assert.match(config.component_props.value, /₹5,000\.00 · \$120\.00/);
-  });
 
   test("a month to date is compared with the same days of the month before", () => {
     const partial = {

@@ -28,22 +28,14 @@ const kinds = computed(() => used_in_kinds(props.used).filter((k) => k.items.len
 const kind = ref(null);
 const open_kind = computed(() => kinds.value.find((k) => k.key === kind.value) || null);
 
-// a number at any time, in full; one a currency when companies of several currencies add up
+// a number at any time, in full; one a currency when companies of several currencies are read
 function reading(result) {
 	if (!result) return "…";
 	const k = result.columns.findIndex((c) => c.kind === "metric");
 	if (k < 0 || !result.rows.length) return "–";
 	const column = result.columns[k];
-	const split = result.currency_split;
-	if (column.mixed_currency && split?.rows) {
-		const v = split.columns.findIndex((c) => c.name === column.name);
-		const cur = split.columns.findIndex((c) => c.name === split.group);
-		if (v >= 0 && cur >= 0)
-			return split.rows
-				.map((r) => format(r[v], { ...column, mixed_currency: false, currency: r[cur] }))
-				.join(" · ");
-	}
-	return format(result.rows[0][k], column);
+	const record = (row) => Object.fromEntries(result.columns.map((c, i) => [c.name, row[i]]));
+	return result.rows.map((row) => format(row[k], column, record(row))).join(" · ");
 }
 function follow(item) {
 	emit("update:open", false);

@@ -37,10 +37,12 @@
  *   format_compact(value, column)  A shortened one, such as "₹ 12.3 L", for axes and Number.
  *   __(text)          Translates a label.
  *
- * A metric column with `mixed_currency` (amounts of several currencies added up) prints as a
- * plain number, and the config's `mixed_currency` lists the currencies for a note.
+ * Amounts of several currencies are never one number: the result has a row per currency, its
+ * `currency_group` column says which, and the metric column names it as `currency_field`. Each
+ * currency is then a series, a reading or a row of its own, printed in its own currency, and
+ * nothing adds them up: no total, no donut's hole.
  *
- * The returned config is `{type, component_props, table, meta, mixed_currency}`. `type` is one of
+ * The returned config is `{type, component_props, table, meta}`. `type` is one of
  * number | line | bar | row | donut | table; `component_props` are the frappe-ui chart's
  * props; `table` is set for Table; `meta` is what `point_for_event` reads to tell a click.
  */
@@ -61,7 +63,7 @@ const SERIES_KEY = "__series";
  * @param {Array<Object>} columns
  * @param {Array<Array>} rows
  * @param {Object} [options]
- * @param {Object} [env]  also the result's `partial` and `currency_split`, when it has them
+ * @param {Object} [env]  also the result's `partial`, when it has one
  */
 export function chart_config(chart_type, columns = [], rows = [], options = {}, env = {}) {
 	const type = String(chart_type || "Bar").toLowerCase();
@@ -76,12 +78,7 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 	const config = build
 		? build(shape, options, fmt, env)
 		: axis_config(type, shape, options, fmt, env);
-	return {
-		type,
-		...config,
-		// a reading per currency is not a sum of currencies: no "mixed" note under it
-		mixed_currency: config.per_currency ? null : shape.mixed_currency,
-	};
+	return { type, ...config };
 }
 
 /**
@@ -161,15 +158,12 @@ export function sort_rows(rows, by, order = "asc") {
 // the result, read once
 
 function read_shape(columns, rows, env) {
-	// amounts of several currencies added up print as plain numbers: no one symbol is right
-	const mixed = columns.filter((c) => c.kind === "metric" && c.mixed_currency);
-	if (mixed.length) {
-		columns = columns.map((c) =>
-			c.mixed_currency ? { ...c, format: "Number", fieldtype: "Float", currency: null } : c
-		);
-	}
 	const time = columns.find((c) => c.kind === "time") || null;
-	const groups = columns.filter((c) => c.kind === "group");
+	// a currency splits what the person grouped by, never takes the axis from it
+	const groups = [
+		...columns.filter((c) => c.kind === "group" && !c.currency_group),
+		...columns.filter((c) => c.kind === "group" && c.currency_group),
+	];
 	const metrics = columns.filter((c) => c.kind === "metric");
 	let records = rows.map((row) =>
 		Object.fromEntries(columns.map((column, i) => [column.name, row[i]]))
@@ -189,11 +183,28 @@ function read_shape(columns, rows, env) {
 		records,
 		grain,
 		not_set: translate(env, "Not Set"),
-		// the currencies added up, when a metric's amounts mix them: ["INR", "USD"]
-		mixed_currency: mixed.length
-			? [...new Set(mixed.flatMap((c) => c.currencies || []))].sort()
-			: null,
 	};
+}
+
+/** A metric's column as it prints in one currency: the row's, for an amount whose rows each name
+ * their own (`currency_field`); a plain number where no one currency is right. */
+function in_currency(metric, currency) {
+	if (!metric?.currency_field) return metric;
+	return currency
+		? { ...metric, currency, currency_field: null }
+		: {
+				...metric,
+				format: "Number",
+				fieldtype: "Float",
+				currency: null,
+				currency_field: null,
+		  };
+}
+
+/** The currencies an amount's rows are in, when it has a row per currency. */
+function currencies_in(metric, records) {
+	if (!metric?.currency_field) return [];
+	return [...new Set(records.map((r) => r[metric.currency_field]).filter(Boolean))].sort();
 }
 
 // ---------------------------------------------------------------------------
@@ -259,8 +270,10 @@ function axis_config(type, shape, options, fmt, env) {
 		return row;
 	});
 
+	// one axis under amounts of several currencies reads plain numbers; each mark says its own
+	const axis_metric = currencies_in(metric, records).length > 1 ? in_currency(metric) : metric;
 	const props = {
-		...axis_props(type, options, metric, fmt),
+		...axis_props(type, options, axis_metric, fmt),
 		data,
 		x,
 		xAxis: {
@@ -280,7 +293,13 @@ function axis_config(type, shape, options, fmt, env) {
 		props.seriesConfig = Object.fromEntries(
 			[...Object.keys(meta.split_values), OTHERS_KEY].map((key) => [
 				key,
-				{ format: value_format(metric, options, fmt) },
+				{
+					format: value_format(
+						in_currency(metric, meta.split_values[key]?.[metric?.currency_field]),
+						options,
+						fmt
+					),
+				},
 			])
 		);
 	} else {
@@ -301,7 +320,8 @@ function axis_config(type, shape, options, fmt, env) {
 			metrics.map((m) => [
 				m.name,
 				{
-					...series_style(m, options, fmt, env, metrics.length === 1),
+					// unsplit, an amount per currency has its currencies along the axis
+					...series_style(in_currency(m), options, fmt, env, metrics.length === 1),
 					...(props.y2?.includes(m.name) ? { type: "line", showDataPoints: true } : {}),
 				},
 			])
@@ -401,6 +421,9 @@ function value_format(metric, options, fmt) {
 function donut_config(shape, options, fmt, env) {
 	const { time, groups, metrics, records } = shape;
 	const metric = metrics[0];
+	// a donut's slices are shares of one whole, and its hole their sum: not of several currencies
+	if (currencies_in(metric, records).length > 1)
+		return { ...table_config(shape, options, fmt, env), type: "table" };
 	const category_columns = groups.length ? groups : time ? [time] : [];
 	const meta = {
 		metric: metric?.name || null,
@@ -478,23 +501,31 @@ function number_config(shape, options, fmt, env) {
 	if (metric.good_direction === "Lower") props.negativeIsBetter = true;
 	const neutral_delta = !metric.good_direction;
 
-	if (metric.mixed_currency) {
-		// rupees and dollars never add up to one reading: one per currency, else none
+	const currencies = currencies_in(metric, records);
+	if (currencies.length > 1) {
+		// rupees and dollars never add up to one reading: one per currency, in its own
 		const last_time = by_period?.length ? by_period[by_period.length - 1][0] : null;
 		if (last_time != null) {
 			meta.last_time = last_time;
 			props.subtitle = period_label(last_time, shape.grain, env);
 		}
-		const readings = per_currency(metric, last_time, fmt, env);
-		props.value = readings ? readings.join(" · ") : translate(env, "Pick a company");
-		return {
-			component_props: props,
-			meta,
-			empty: false,
-			per_currency: Boolean(readings),
-			neutral_delta,
-		};
+		const at_last = time ? records.filter((r) => r[time.name] === last_time) : records;
+		props.value = currencies
+			.map((currency) => {
+				const rows = at_last.filter((r) => r[metric.currency_field] === currency);
+				const v = rows.reduce((t, r) => t + (to_number(r[metric.name]) || 0), 0);
+				const column = in_currency(metric, currency);
+				return rows.length
+					? Math.abs(v) >= COMPACT_FROM
+						? fmt.compact(v, column)
+						: fmt.full(v, column)
+					: null;
+			})
+			.filter(Boolean)
+			.join(" · ");
+		return { component_props: props, meta, empty: !props.value, neutral_delta };
 	}
+	const one = in_currency(metric, currencies[0]);
 
 	if (by_period && by_period.length) {
 		const [last_time, last] = by_period[by_period.length - 1];
@@ -540,47 +571,9 @@ function number_config(shape, options, fmt, env) {
 	}
 
 	props.value = value ?? null;
-	props.format = (v) =>
-		Math.abs(v) >= COMPACT_FROM ? fmt.compact(v, metric) : fmt.full(v, metric);
+	props.format = (v) => (Math.abs(v) >= COMPACT_FROM ? fmt.compact(v, one) : fmt.full(v, one));
 	if (options.color) props.color = options.color;
 	return { component_props: props, meta, empty: value == null, neutral_delta };
-}
-
-/**
- * A mixed-currency metric's reading per currency, from the result's `currency_split` (the same
- * query grouped by the company's currency): ["₹ 2.53 Cr", "$ 120.5 K"]. Null without a split.
- */
-function per_currency(metric, time_value, fmt, env) {
-	const split = env.currency_split;
-	if (!split?.columns || !split.rows) return null;
-	const names = split.columns.map((c) => c.name);
-	const at = (name) => names.indexOf(name);
-	const value_at = at(metric.name);
-	const currency_at = at(split.group);
-	const time_at = split.columns.findIndex((c) => c.kind === "time");
-	if (value_at < 0 || currency_at < 0) return null;
-	const sums = new Map();
-	for (const row of split.rows) {
-		if (time_value != null && time_at >= 0 && String(row[time_at]) !== String(time_value))
-			continue;
-		const currency = row[currency_at];
-		const v = to_number(row[value_at]);
-		if (!currency || v == null) continue;
-		sums.set(currency, (sums.get(currency) || 0) + v);
-	}
-	if (!sums.size) return null;
-	return [...sums.entries()]
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([currency, v]) => {
-			const column = {
-				...metric,
-				format: "Currency",
-				fieldtype: "Currency",
-				currency,
-				mixed_currency: false,
-			};
-			return Math.abs(v) >= COMPACT_FROM ? fmt.compact(v, column) : fmt.full(v, column);
-		});
 }
 
 /** "1–24 Oct" for {from, to} in one month, else both days in full. */
@@ -618,7 +611,10 @@ function table_config(shape, options, fmt, env) {
 		align: column.kind === "metric" ? "end" : "start",
 		format:
 			column.kind === "metric"
-				? (value) => (value == null ? "" : fmt.full(value, column))
+				? (value, row) =>
+						value == null
+							? ""
+							: fmt.full(value, in_currency(column, row?.[column.currency_field]))
 				: column.kind === "time"
 				? (value) =>
 						value == null ? shape.not_set : format_period(value, shape.grain, env)
@@ -627,7 +623,10 @@ function table_config(shape, options, fmt, env) {
 
 	// counts and sums add up; an average, a distinct count, a formula or a percent does not
 	const adds_up = (m) =>
-		"aggregate" in m ? ["count", "sum"].includes(m.aggregate) : metric_format(m) !== "Percent";
+		currencies_in(m, records).length < 2 &&
+		("aggregate" in m
+			? ["count", "sum"].includes(m.aggregate)
+			: metric_format(m) !== "Percent");
 	const totals =
 		records.length > 1 && metrics.length
 			? Object.fromEntries(
