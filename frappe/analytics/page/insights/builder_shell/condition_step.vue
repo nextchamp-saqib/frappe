@@ -39,6 +39,12 @@ const list = ref(null);
 // ── a list of values
 const picked = ref(new Set(Array.isArray(props.value) ? props.value : props.value?.values || []));
 const negate = ref(props.value?.not ? "not" : "is");
+// a group takes in what is under it, one group a condition
+const tree_many = computed(() =>
+	props.field.tree && negate.value !== "not" && picked.value.size > 1
+		? __("A group takes in what is under it: pick one, and Or… for the next")
+		: ""
+);
 const IS = [
 	{ label: __("is"), value: "is" },
 	{ label: __("is not"), value: "not" },
@@ -144,6 +150,7 @@ const why_not = computed(() => {
 		return "";
 	}
 	if (kind.value === "text") return String(text.value).trim() ? "" : __("Type a value");
+	if (kind.value === "list") return tree_many.value;
 	if (kind.value !== "number") return "";
 	if (number_value.value.value == null)
 		return String(num.value).trim() ? __("Type a number") : __("Type a value");
@@ -283,9 +290,10 @@ onMounted(() => {
 					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
 					aria-live="polite"
 					>{{
-						picked.size
+						tree_many ||
+						(picked.size
 							? __("{0} chosen", [picked.size])
-							: __("Any {0}", [field.label])
+							: __("Any {0}", [field.label]))
 					}}</span
 				>
 				<Button
@@ -295,6 +303,7 @@ onMounted(() => {
 					icon-left="lucide-split"
 					:label="__('Or…')"
 					:tooltip="__('Apply, and add a condition this may meet instead')"
+					:disabled="!!tree_many"
 					@click="emit('or', list_value())"
 				/>
 				<Button
@@ -303,7 +312,13 @@ onMounted(() => {
 					:disabled="!picked.size"
 					@click="picked = new Set()"
 				/>
-				<Button size="sm" variant="solid" :label="__('Apply')" @click="apply" />
+				<Button
+					size="sm"
+					variant="solid"
+					:label="__('Apply')"
+					:disabled="!!tree_many"
+					@click="apply"
+				/>
 			</div>
 		</template>
 

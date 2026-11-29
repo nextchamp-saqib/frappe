@@ -65,7 +65,8 @@ function choose_side(full = props.full) {
 	const height = Math.min(FULL, r.top - 14);
 	return { side: "top", height, list: fit(height) };
 }
-const placed = ref(choose_side());
+const opened = choose_side();
+const placed = ref(opened);
 const side = computed(() => placed.value.side);
 const height = computed(() => placed.value.height);
 const list = computed(() => placed.value.list);
@@ -73,7 +74,7 @@ const list = computed(() => placed.value.list);
 // fits there; a list step keeps the side the picker opened on
 function on_step(e) {
 	wide.value = e.kind === "editor";
-	placed.value = choose_side(e.full || props.full);
+	placed.value = e.full ? choose_side(e.full) : opened;
 }
 
 function close() {

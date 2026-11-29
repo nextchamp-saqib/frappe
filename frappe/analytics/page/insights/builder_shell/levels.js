@@ -88,7 +88,13 @@ export function condition_level(field, { fiscal = false, period = false, kind = 
 	}
 	if (kind !== "list")
 		return { ...head, field: { label: field.label, fieldtype: field.fieldtype, kind } };
-	const f = reactive({ label: field.label, fieldtype: field.fieldtype, kind, choices: [] });
+	const f = reactive({
+		label: field.label,
+		fieldtype: field.fieldtype,
+		kind,
+		choices: [],
+		tree: !!field.tree,
+	});
 	if (field.fieldname === "docstatus")
 		f.choices = Object.entries(DOCSTATUS).map(([key, label]) => ({ key, label: __(label) }));
 	else if (field.fieldtype === "Check")
