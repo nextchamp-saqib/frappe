@@ -922,7 +922,7 @@ test("removing a value a result filter uses takes the filter with it, and says s
   after[0].numbers = after[0].numbers.slice(1);
   const { steps, gone } = reconcile(before, after, tctx);
   assert.deepEqual(steps[1].filters, []);
-  assert.deepEqual(gone, ["the filter on count"]);
+  assert.deepEqual(gone, ["the filter on Count"]);
   // the result before has no count column: the spec would have named one
   assert.equal(result_columns(steps, 0, tctx).has("count"), false);
 });
@@ -962,7 +962,7 @@ test("removing the first Group By under a second one takes the second with it", 
   const { steps, gone } = reconcile(built, after, tctx);
   // the first step shows rows now, which no later step reads
   assert.equal(steps.length, 1);
-  assert.deepEqual(gone, ["the steps after it"]);
+  assert.deepEqual(gone, ["the Filters and Group By after it"]);
 });
 
 test("a grouping of another field under ranges keeps the ranges, on the new result's Count", () => {

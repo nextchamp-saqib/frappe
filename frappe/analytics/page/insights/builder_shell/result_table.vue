@@ -112,9 +112,13 @@ function period(value, c) {
 const list_rows = computed(() =>
 	props.rows.map((r, i) => {
 		const out = { __key: String(i) };
-		props.columns.forEach((c, k) => {
-			const raw = Array.isArray(r) ? r[k] : r[c.name];
-			out[c.name] = shown(raw, c, Array.isArray(r) ? null : r);
+		// an amount reads its currency from another column of its row (`currency_field`)
+		const record = Array.isArray(r)
+			? Object.fromEntries(props.columns.map((c, k) => [c.name, r[k]]))
+			: r;
+		props.columns.forEach((c) => {
+			const raw = record[c.name];
+			out[c.name] = shown(raw, c, record);
 			// an added column (% change, a change) reads as a change: a fall in red, and a
 			// dash where there is no period before to compare with
 			if (c.show_as) {

@@ -589,6 +589,18 @@ export function result_columns(steps, i, ctx = {}) {
 	return columns;
 }
 
+/** The labels of the columns step i's result gives the step after it, by name. */
+function column_labels(steps, i, ctx) {
+	const step = steps[i];
+	if (i > 0 && is_filter_step(step)) return column_labels(steps, i - 1, ctx);
+	const label_of = (f) => (ctx.label_of ? ctx.label_of(i, f) : f);
+	const out = new Map();
+	for (const g of step.group) if (!g.interval) out.set(step_column(g.field), label_of(g.field));
+	const keys = number_keys(step, label_of, ctx.__);
+	number_labels(step, label_of, ctx.__).forEach((l, k) => out.set(keys[k], l));
+	return out;
+}
+
 function number_identity(n, of) {
 	if (n.kind === "saved") return `metric:${n.name}`;
 	const plain = (x) => ({
@@ -618,7 +630,7 @@ export function reconcile(before, after, ctx = {}) {
 		if (j > 0 && steps[j].source.type === "Result") {
 			const now = result_columns(steps, j - 1, ctx);
 			if (!now) {
-				gone.push(__("the steps after it"));
+				gone.push(__("the Filters and Group By after it"));
 				steps.splice(j);
 				break;
 			}
@@ -630,7 +642,10 @@ export function reconcile(before, after, ctx = {}) {
 				for (const [k, v] of now) if (v === what) return k;
 				return null;
 			};
-			const label = (name) => (ctx.label_of ? ctx.label_of(j, name) : name);
+			// a column is named as the step before named it
+			const named = before?.[j - 1] ? column_labels(before, j - 1, ctx) : new Map();
+			const label = (name) =>
+				named.get(name) || (ctx.label_of ? ctx.label_of(j, name) : name);
 			gone.push(...follow_columns(steps[j], follow, label, __));
 		}
 		gone.push(...drop_dangling_sort(steps[j], before?.[j], j, ctx, __));
