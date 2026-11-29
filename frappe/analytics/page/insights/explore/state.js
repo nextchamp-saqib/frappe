@@ -117,6 +117,30 @@ export function numbers_of(step) {
 	return step.group.length ? [{ kind: "field", aggregate: "Count", id: "count" }] : [];
 }
 
+/** Step i's numbers with `n` added. The Count a grouped step shows while none is picked is the
+ * product's, so the first value takes its place; it stays where a formula being added names it, or
+ * a later step reads it. */
+export function numbers_with(steps, i, n, ctx = {}) {
+	const step = steps[i];
+	const now = numbers_of(step);
+	if (step.numbers.length || !now.length) return [...now, n];
+	if (resting_on([n], [now[0].id]).length) return [...now, n];
+	const next = steps[i + 1];
+	if (next?.source.type === "Result") {
+		const after = steps.map((s, j) => (j === i ? { ...s, numbers: [n] } : s));
+		if (reconcile(steps, after, ctx).gone.length) return [...now, n];
+	}
+	return [n];
+}
+
+/** A later step's numbers once its last group goes: the Count it showed while grouped stays, so
+ * it counts the result's rows and the step is not left empty. Null where nothing changes. */
+export function numbers_without_group(step) {
+	if (step.source.type !== "Result" || step.numbers.length || step.group.length !== 1)
+		return null;
+	return [...numbers_of(step)];
+}
+
 export function aggregate_word(aggregate) {
 	return AGGREGATES.find((a) => a.value === aggregate) || AGGREGATES[0];
 }

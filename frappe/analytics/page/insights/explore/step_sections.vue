@@ -70,10 +70,12 @@ watch(
 	},
 	{ immediate: true }
 );
-// a step made by the foot's row and left empty when its picker closes (Escape, a click outside)
+// a step made by the foot's row and left empty when its picker closes (Escape, a click outside);
+// one made to group the result again stays, with its Values: the result's rows can be counted or
+// averaged without a group
 function closed() {
 	if (props.index > 0 && props.index === ex.steps.value.length - 1 && is_empty_step(step.value))
-		ex.remove_step(props.index);
+		if (!has_group.value) ex.remove_step(props.index);
 }
 
 const root = ref(null);

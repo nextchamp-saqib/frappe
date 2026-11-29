@@ -13,7 +13,13 @@ import RangesEditor from "../builder_shell/ranges_editor.vue";
 import Section from "../builder_shell/section.vue";
 import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
-import { INTERVALS, is_numeric, range_words, ranges_column } from "./state.js";
+import {
+	INTERVALS,
+	is_numeric,
+	numbers_without_group,
+	range_words,
+	ranges_column,
+} from "./state.js";
 
 const emit = defineEmits(["closed"]);
 const ex = inject("explore");
@@ -137,6 +143,9 @@ function drop_ranges(field) {
 }
 function remove(k) {
 	const g = step.value.group[k];
+	// a later step's Count stays when its group goes: it counts the result's rows
+	const kept = numbers_without_group(step.value);
+	if (kept) step.value.numbers = kept;
 	set_group(step.value.group.filter((_, i) => i !== k));
 	drop_ranges(g.field);
 }

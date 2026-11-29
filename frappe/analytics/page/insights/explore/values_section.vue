@@ -3,9 +3,10 @@
 // Count when it groups and none is picked. + opens the step picker: Count, "Sum of…" and the rest
 // go on to their field, a saved metric, a formula over the other values (an editor step, choice
 // 13). A click on a value
-// opens it on its choice now, with what can be done to it: Save as Metric, Duplicate, and the
-// columns that go beside it (% of total, % change, running total), and Rename: a name of the
-// person's, or the product's when left empty.
+// opens its list with what can be done to it on top: Rename (a name of the person's, or the
+// product's when left empty), Only where (a filter of its own, the Filters section's steps), Save
+// as Metric, Duplicate, and the columns that go beside it; then the values it can change to, its
+// own marked. The Count a grouping shows is the product's: the first value takes its place.
 import { computed, inject, ref, watch } from "vue";
 import { Button, call, Dialog, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -16,12 +17,28 @@ import FormulaEditor from "../builder_shell/formula_editor.vue";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
-import { values_level } from "../builder_shell/levels.js";
+import {
+	condition_level,
+	fields_level,
+	raw_value,
+	values_level,
+} from "../builder_shell/levels.js";
+import {
+	condition_kind,
+	condition_value,
+	filter_kind,
+	filter_of,
+	UNDER,
+} from "../builder_shell/conditions.js";
+import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
 import { list_rows } from "./result_columns.js";
 import {
+	condition_words,
+	INTERVALS,
 	number_keys,
+	numbers_with,
 	numbers_of,
 	own_value_name,
 	renamed,
@@ -82,6 +99,18 @@ function icon(n) {
 // the name keeps the field's; an amount says its currency at the right, as its twin would (I2)
 function label(n, k) {
 	return String(names.value[k] || "").replace(COMPANY, "");
+}
+// the item names a value of its own filter by what it counts, its filter at the right: "Count ·
+// where Status is Paid"
+function item_label(n, k) {
+	if (!n.where?.length || n.show_as || own_name(n)) return label(n, k);
+	return product_name({ ...n, where: [] }).replace(COMPANY, "");
+}
+function item_value(n) {
+	const was = value(n);
+	if (!n.where?.length || n.show_as || own_name(n)) return was;
+	const where = __("where {0}", [where_words(n.where)]);
+	return was ? __("{0} · {1}", [where, was]) : where;
 }
 function value(n) {
 	if (n.show_as) return show_as_short(n.show_as, __);
@@ -189,24 +218,28 @@ function actions(n) {
 				action: "duplicate",
 			}
 		);
+	// a filter of its own, on the step's fields: a value of another DocType or a saved metric has
+	// its own, a formula's are its parts'
+	if (n.kind === "field" && !n.doctype && !n.show_as)
+		own.splice(1, 0, {
+			key: "act:where",
+			label: __("Only where…"),
+			hint: n.where?.length ? where_words(n.where) : "",
+			icon: "lucide-filter",
+			next: () => where_level(n),
+		});
 	const groups = own.length ? [{ label: __("This value"), items: own }] : [];
 	if (!n.show_as)
 		groups.push({
 			label: __("Add a column beside it"),
 			items: [
+				change_row("percent_change", __("% change"), "lucide-trending-up"),
+				change_row("change", __("Change"), "lucide-move-vertical"),
 				{
 					key: "act:share_of_total",
 					label: __("% of total"),
 					icon: "lucide-percent",
 					action: "share_of_total",
-				},
-				{
-					key: "act:percent_change",
-					label: __("% change"),
-					icon: "lucide-trending-up",
-					action: "percent_change",
-					disabled: !dated.value,
-					title: dated.value ? "" : __("Needs a date in Group By"),
 				},
 				{
 					key: "act:running_total",
@@ -218,6 +251,111 @@ function actions(n) {
 		});
 	return groups;
 }
+// a change from the period before needs a date in Group By: the row says which it adds, by month
+const date_label = computed(() => {
+	const d = ex.date_field.value;
+	return d ? field_of(d)?.label || label_of(d) : "";
+});
+function change_row(action, words, icon) {
+	const row = { key: `act:${action}`, label: words, icon, action };
+	if (dated.value) return row;
+	if (!date_label.value)
+		return { ...row, disabled: true, title: __("Needs a date field to group by") };
+	return {
+		...row,
+		hint: __("adds {0} by month", [date_label.value]),
+		title: __("Groups by {0}, by month, to compare each month with the one before", [
+			date_label.value,
+		]),
+	};
+}
+
+// -- a value's own filter (ticket 113): the Filters section's steps, a field then its condition,
+// several joined by "and"
+function cond_field(name) {
+	if (name === "docstatus")
+		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Select" };
+	return field_of(name);
+}
+const cond_label = (name) => cond_field(name)?.label || label_of(name);
+function where_words(where) {
+	return where.map((f) => condition_words(f, cond_label)).join(__(" and "));
+}
+const filter_fields = () =>
+	fields_level(ex, {
+		mode: "filter",
+		accept: (f) => !f.each,
+		title: __("Only where…"),
+		placeholder: __("Only where…"),
+	});
+function where_level(n) {
+	if (!n.where?.length) return filter_fields();
+	return {
+		title: __("Only where…"),
+		placeholder: __("Search the conditions"),
+		noun: __("condition"),
+		hints: "always",
+		groups: [
+			{
+				label: "",
+				items: [
+					...n.where.map((f, i) => {
+						const field = cond_field(f[0]) || { fieldname: f[0], label: f[0] };
+						const kind = filter_kind(field, f);
+						return {
+							key: `where:${i}`,
+							label: condition_words(f, cond_label),
+							icon: field_icon(field),
+							field,
+							next: () => ({
+								...condition_level(field, { kind }),
+								value: condition_value(f, kind),
+							}),
+						};
+					}),
+					{
+						key: "where:add",
+						label: __("And where…"),
+						icon: "lucide-plus",
+						next: filter_fields,
+					},
+				],
+			},
+		],
+	};
+}
+// the filter a condition step made: on the row's field, kept as it was matched when it was opened
+function condition_from(path, value, old = null) {
+	const row = [...path].reverse().find((p) => p.field);
+	if (!row) return undefined;
+	const name = row.field.fieldname === "docstatus" ? "docstatus" : ex.take(row.field);
+	const field = { ...row.field, fieldname: name };
+	const same = old && old[0] === name;
+	const kind = same ? filter_kind(field, old) : condition_kind(field);
+	const tree = field.tree || (same && old[1] === UNDER);
+	return filter_of(name, kind, value, raw_value(field), { tree });
+}
+function set_where(k, value, path) {
+	const n = shown.value[k];
+	const at = path.find((p) => /^where:\d+$/.test(p.key));
+	const i = at ? Number(at.key.slice("where:".length)) : -1;
+	const where = [...(n.where || [])];
+	const filter = condition_from(path, value, i >= 0 ? where[i] : null);
+	if (filter === undefined) return;
+	if (i >= 0 && filter) where[i] = filter;
+	else if (i >= 0) where.splice(i, 1);
+	else if (filter) where.push(filter);
+	else return;
+	// the columns beside it are copies of it, and count the same rows
+	const plain = ({ id, key, label, show_as, ...x }) => JSON.stringify(x);
+	const numbers = [...shown.value];
+	numbers[k] = { ...n, where };
+	for (let j = k + 1; j < numbers.length && numbers[j].show_as; j++) {
+		if (plain(numbers[j]) !== plain(n)) break;
+		numbers[j] = { ...numbers[j], where };
+	}
+	set_numbers(numbers);
+}
 
 // -- the picker
 const open = ref(null); // {anchor, opener, index, current, depth}
@@ -226,8 +364,19 @@ const root = computed(() => {
 	const n = open.value.index >= 0 ? shown.value[open.value.index] : null;
 	// a value's actions: read when can_save_metric is known, so a refused Save says so
 	void can_save_metric.value;
-	const level = values_level(ex, { actions: n ? actions(n) : null });
-	return n ? { ...level, placeholder: __("Change the value…") } : level;
+	const level = values_level(ex);
+	if (!n) return level;
+	// what can be done to it first, then what it can change to, its own marked with its field
+	const current = open.value.current;
+	const field = current.length > 1 && n.kind === "field" ? field_of(n.field) : null;
+	const items = level.groups[0].items.map((it) =>
+		it.key === current[0] && field ? { ...it, hint: field.label } : it
+	);
+	return {
+		...level,
+		placeholder: __("Change the value…"),
+		groups: [...actions(n), { label: __("Change it to"), items }, ...level.groups.slice(1)],
+	};
 });
 function current_of(n) {
 	if (n.kind === "formula") return { current: ["formula"], depth: 1 };
@@ -243,7 +392,8 @@ function add({ anchor, opener }) {
 }
 function edit(el, k) {
 	check_metric_permission();
-	open.value = { anchor: el, opener: el, index: k, ...current_of(shown.value[k]) };
+	// opened at its top, so what can be done to it is one step away (ticket 113)
+	open.value = { anchor: el, opener: el, index: k, ...current_of(shown.value[k]), depth: 0 };
 }
 const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));
 // the name being written in the value's Name step: its own, or empty for the product's
@@ -258,6 +408,7 @@ function picked({ item, value, path }) {
 	const k = open.value.index;
 	const numbers = [...shown.value];
 	const last = path[path.length - 1] || item;
+	if (path[0]?.key === "act:where") return set_where(k, value, path);
 	if (last?.action) return act(last.action, k);
 	if (value && "rename" in value) return rename(k, value.rename);
 	let n = value && typeof value === "object" && value.kind ? value : last?.number;
@@ -271,8 +422,11 @@ function picked({ item, value, path }) {
 		const named = own_name(old);
 		numbers[k] = { ...n, id: old.id, ...(named ? { label: named, key: old.key } : {}) };
 		if (!numbers[k].key) delete numbers[k].key;
-	} else numbers.push(n);
-	set_numbers(numbers);
+		return set_numbers(numbers);
+	}
+	set_numbers(
+		numbers_with(ex.steps.value, ex.at.value, with_id(n), { label_of: ex.label_of, __ })
+	);
 }
 
 // -- a value's name (grammar I2, U5): the person's, or the product's ("Sum of Net Total") when
@@ -295,6 +449,11 @@ function act(action, k) {
 	if (action === "save_metric") return go(host, new_metric_href(metric_doc(n)));
 	const added = { ...copy, show_as: action };
 	if (n.label) added.label = `${n.label}: ${show_as_short(action, __)}`;
+	// a change from the period before groups by the date the numbers read, by month
+	if (["change", "percent_change"].includes(action) && !dated.value) {
+		const month = INTERVALS.find((i) => i.label === "Month").value;
+		step.value.group = [...step.value.group, { field: ex.date_field.value, interval: month }];
+	}
 	set_numbers(numbers.toSpliced(k + 1, 0, added));
 }
 function remove(k) {
@@ -349,10 +508,34 @@ function format_of(n) {
 	return f?.fieldtype === "Currency" ? "currency" : "number";
 }
 const part_label = (p) => (p ? value_label(p, label_of, __) : "");
-// a value of the formula's own, picked as a step of the same picker, named by what it is
+// a value of the formula's own, picked as a step of the same picker, named by what it is. "Only
+// where…" first gives it a filter of its own, as a value's own list does
 async function pick_own_part(pick_field) {
-	const level = { ...values_level(ex, { formula: false }), title: __("Value of its own") };
-	return (await pick_field(level, null))?.number || null;
+	const where = [];
+	for (;;) {
+		const got = await pick_field(own_part_level(where), null);
+		if (!got) return null;
+		if (got.path?.[0]?.key !== "own:where")
+			return got.number ? (where.length ? { ...got.number, where } : got.number) : null;
+		const filter = condition_from(got.path, got.value);
+		if (filter) where.push(filter);
+	}
+}
+function own_part_level(where) {
+	const level = values_level(ex, { formula: false });
+	const row = {
+		key: "own:where",
+		label: where.length ? __("And where…") : __("Only where…"),
+		icon: "lucide-filter",
+		next: filter_fields,
+	};
+	return {
+		...level,
+		title: where.length
+			? __("Value of its own, where {0}", [where_words(where)])
+			: __("Value of its own"),
+		groups: [{ label: "", items: [row] }, ...level.groups],
+	};
 }
 const sample = computed(() => {
 	const r = ex.result?.value;
@@ -442,8 +625,8 @@ function metric_doc(n) {
 			v-for="(n, k) in shown"
 			:key="k"
 			:icon="icon(n)"
-			:label="label(n, k)"
-			:value="refused_at(k) || value(n)"
+			:label="item_label(n, k)"
+			:value="refused_at(k) || item_value(n)"
 			:removable="Boolean(step.numbers.length)"
 			:active="open?.index === k"
 			:focus_key="`value:${ex.at.value}:${k}`"

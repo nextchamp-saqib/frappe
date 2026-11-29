@@ -9,7 +9,8 @@
 //                  search?(txt): asks the server as the search is typed and replaces groups,
 //                  current?: the key it holds now, where `current` cannot say it (one list for each
 //                  of several rows above it) }
-//   a condition  { kind: "condition", title, field: { label, fieldtype, choices? } }
+//   a condition  { kind: "condition", title, field: { label, fieldtype, choices? }, value?: the
+//                condition it holds now, where `value` cannot say it (one of a value's several) }
 //   an editor    { kind: "editor", title, full?, ... }: the `editor` slot draws it, with `pick_field`
 //                to open a list as a step of its own and get the row picked, Back to the editor;
 //                `full` is the height it needs, when it is short (one or two fields)
@@ -188,8 +189,15 @@ function pick_field(field_level, current = null) {
 	const return_focus = body.value?.getRootNode?.().activeElement || null;
 	return new Promise((resolve) => push(field_level, null, { resolve, current, return_focus }));
 }
-// an editor or a condition step ends with its value
+// an editor or a condition step ends with its value; a condition an editor asked for answers it
 function done(value) {
+	if (top.value.resolve) {
+		const { resolve, pops = 1, crumbs } = top.value;
+		for (let k = 1; k < pops; k++) stack.value.pop();
+		pop();
+		const path = pops > 1 ? crumbs.slice(-(pops - 1)) : [];
+		return resolve({ ...path[path.length - 1], value, path });
+	}
 	emit("pick", {
 		item: top.value.crumbs[top.value.crumbs.length - 1],
 		value,
@@ -264,7 +272,7 @@ defineExpose({ back, done, depth });
 			v-if="kind === 'condition'"
 			:key="'c' + depth"
 			:field="level.field"
-			:value="value"
+			:value="level.value !== undefined ? level.value : value"
 			:or="!!level.or"
 			@done="done"
 			@back="back"

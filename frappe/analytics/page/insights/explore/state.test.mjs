@@ -1391,3 +1391,67 @@ test("the formulas that rest on a value, through other formulas", () => {
   assert.deepEqual(resting_on([x, a, b, c], ["x"]), [a, b]);
   assert.deepEqual(resting_on([x, a, b, c], ["a"]), [b]);
 });
+
+import { numbers_with, numbers_without_group } from "./state.js";
+
+test("the Count a grouping shows gives way to the first value, and comes back with none", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  const sum = {
+    kind: "field",
+    aggregate: "Sum",
+    field: "grand_total",
+    id: "s",
+  };
+  assert.deepEqual(numbers_with([s], 0, sum), [sum]);
+  // a Count the person picked is theirs
+  s.numbers = [{ kind: "field", aggregate: "Count", id: "c" }];
+  assert.deepEqual(
+    numbers_with([s], 0, sum).map((n) => n.id),
+    ["c", "s"]
+  );
+  // not grouped: there is no Count to give way
+  const flat = new_step(SI);
+  assert.deepEqual(numbers_with([flat], 0, sum), [sum]);
+});
+
+test("the Count stays when the formula added names it, or a later step reads it", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  const share = {
+    kind: "formula",
+    id: "f",
+    label: "Share",
+    tokens: [{ v: "count" }, { op: "/" }, { n: "2" }],
+  };
+  assert.deepEqual(
+    numbers_with([s], 0, share).map((n) => n.id),
+    ["count", "f"]
+  );
+  const later = new_step({ type: "Result" });
+  later.filters = [["count", ">", 20]];
+  later.shows = ["filters"];
+  const sum = {
+    kind: "field",
+    aggregate: "Sum",
+    field: "grand_total",
+    id: "s",
+  };
+  assert.deepEqual(
+    numbers_with([s, later], 0, sum).map((n) => n.id),
+    ["count", "s"]
+  );
+});
+
+test("a later step's last group goes, and its Count stays: it counts the result's rows", () => {
+  const later = new_step({ type: "Result" });
+  later.group = [{ field: "customer" }];
+  assert.deepEqual(numbers_without_group(later), [
+    { kind: "field", aggregate: "Count", id: "count" },
+  ]);
+  later.numbers = [{ kind: "field", aggregate: "Average", field: "count" }];
+  assert.equal(numbers_without_group(later), null);
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  assert.equal(numbers_without_group(first), null);
+});
