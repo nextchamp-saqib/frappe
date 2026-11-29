@@ -704,45 +704,65 @@ function change(now, before, metric) {
 
 function table_config(shape, options, fmt, env) {
 	const { time, groups, metrics, records } = shape;
-	const columns = shape.columns.map((column) => ({
-		name: column.name,
-		label: column.label || column.name,
-		kind: column.kind,
-		align: column.kind === "metric" ? "end" : "start",
-		format:
-			column.kind === "metric"
-				? (value, row) =>
-						value == null
-							? ""
-							: fmt.full(value, in_currency(column, row?.[column.currency_field]))
-				: column.kind === "time"
-				? (value) =>
-						value == null
-							? not_set(column, shape)
-							: format_period(value, shape.grain, env)
-				: (value) => (value == null ? not_set(column, shape) : String(value)),
-	}));
+	// a column that only says an amount's currency is not drawn: the amount prints in it
+	const printed = new Set(metrics.map((m) => m.currency_field).filter(Boolean));
+	const columns = shape.columns
+		.filter((column) => !(column.currency_group && printed.has(column.name)))
+		.map((column) => ({
+			name: column.name,
+			label: column.label || column.name,
+			kind: column.kind,
+			align: column.kind === "metric" ? "end" : "start",
+			format:
+				column.kind === "metric"
+					? (value, row) =>
+							value == null
+								? ""
+								: fmt.full(
+										value,
+										in_currency(column, row?.[column.currency_field])
+								  )
+					: column.kind === "time"
+					? (value) =>
+							value == null
+								? not_set(column, shape)
+								: format_period(value, shape.grain, env)
+					: (value) => (value == null ? not_set(column, shape) : String(value)),
+		}));
 
 	// counts and sums add up; an average, a distinct count, a formula or a percent does not
 	const adds_up = (m) =>
-		currencies_in(m, records).length < 2 &&
-		("aggregate" in m
-			? ["count", "sum"].includes(m.aggregate)
-			: metric_format(m) !== "Percent");
+		"aggregate" in m ? ["count", "sum"].includes(m.aggregate) : metric_format(m) !== "Percent";
 	const adding = records.length > 1 ? metrics.filter(adds_up) : [];
+	const sum = (m, rows) => rows.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0);
+	const totals = {};
+	// amounts of several currencies total once per currency, never into one figure (U1); a
+	// currency of one row has nothing to add
+	const total_texts = {};
+	for (const m of adding) {
+		const currencies = currencies_in(m, records);
+		if (currencies.length < 2) {
+			totals[m.name] = sum(m, records);
+			continue;
+		}
+		const of = currencies.map((c) => records.filter((r) => r[m.currency_field] === c));
+		if (of.some((rows) => rows.length > 1))
+			total_texts[m.name] = of.map((rows, k) =>
+				fmt.full(sum(m, rows), in_currency(m, currencies[k]))
+			);
+	}
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
-	const totals = adding.length
-		? Object.fromEntries(
-				adding.map((m) => [
-					m.name,
-					records.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0),
-				])
-		  )
-		: null;
+	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
 
 	return {
 		component_props: {},
-		table: { columns, rows: records, totals, total_label: translate(env, "Total") },
+		table: {
+			columns,
+			rows: records,
+			totals: has_totals ? totals : null,
+			total_texts: has_totals ? total_texts : null,
+			total_label: translate(env, "Total"),
+		},
 		meta: {
 			metric: metrics[0]?.name || null,
 			metrics: metrics.map((m) => m.name),

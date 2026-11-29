@@ -26,9 +26,17 @@ function type_of(c) {
 
 /** The list's columns. */
 export function list_columns(columns, { __ = ID } = {}) {
+	// two columns that say a currency name the amounts whose currency each is
+	const several = columns.filter((c) => c.currency_group).length > 1;
+	const whose = (c) =>
+		columns
+			.filter((m) => m.kind === "metric" && m.currency_field === c.name)
+			.map((m) => m.label || m.name);
 	return columns.map((c) => {
 		const type = type_of(c);
 		const out = { key: c.name, label: c.label || c.name, type };
+		if (several && c.currency_group && whose(c).length)
+			out.label = __("Currency of {0}", [whose(c).join(", ")]);
 		if (type === "currency") {
 			if (c.currency_field) out.currency_key = c.currency_field;
 			else if (c.currency) out.currency = c.currency;

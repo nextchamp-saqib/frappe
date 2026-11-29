@@ -133,3 +133,38 @@ test("a later step's month reads as a month", () => {
   });
   assert.equal(days[0].posting_date, "day 2026-06-01");
 });
+
+test("two currency columns say whose currency each is", () => {
+  const cur = (name) => ({
+    name,
+    label: "Currency",
+    kind: "group",
+    currency_group: true,
+  });
+  const amount = (name, label, field) => ({
+    name,
+    label,
+    kind: "metric",
+    format: "Currency",
+    currency_field: field,
+  });
+  const columns = [
+    { name: "customer", label: "Customer", kind: "group" },
+    cur("company.default_currency"),
+    cur("party_account_currency"),
+    amount("net_sales", "Net Sales", "company.default_currency"),
+    amount("outstanding", "Outstanding Amount", "party_account_currency"),
+  ];
+  assert.deepEqual(
+    list_columns(columns).map((c) => c.label),
+    [
+      "Customer",
+      "Currency of Net Sales",
+      "Currency of Outstanding Amount",
+      "Net Sales",
+      "Outstanding Amount",
+    ]
+  );
+  // one keeps its plain name
+  assert.equal(list_columns(columns.slice(0, 2))[1].label, "Currency");
+});

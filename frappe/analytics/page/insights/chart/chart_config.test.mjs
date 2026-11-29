@@ -520,10 +520,52 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       {},
       ENV
     );
-    const column = config.table.columns[1];
+    const column = config.table.columns.find((c) => c.name === "Net Sales");
     assert.equal(column.format(120, config.table.rows[1]), "$120.00");
     assert.equal(column.format(5000, config.table.rows[0]), "₹5,000.00");
     assert.equal(config.table.totals?.["Net Sales"], undefined);
+  });
+
+  test("a top N over two currencies: no column says Currency twice, and each amount totals per currency", () => {
+    const PARTY = {
+      name: "party_account_currency",
+      label: "Currency",
+      kind: "group",
+      fieldtype: "Link",
+      currency_group: true,
+    };
+    const OWED = {
+      ...SALES,
+      name: "Outstanding",
+      label: "Outstanding",
+      currency_field: PARTY.name,
+    };
+    const config = chart_config(
+      "Table",
+      [GROUP, CURRENCY, PARTY, PER, COUNT, OWED],
+      [
+        ["Retail", "INR", "INR", 5000, 3, 100],
+        ["Retail", "USD", "USD", 120, 2, 20],
+        ["Gulf", "INR", "USD", 80, 1, 0],
+      ],
+      {},
+      ENV
+    );
+    // each amount prints its own currency: the columns that only say it are not drawn
+    assert.deepEqual(
+      config.table.columns.map((c) => c.name),
+      ["customer_group", "Net Sales", "Invoices", "Outstanding"]
+    );
+    assert.equal(config.table.totals.Invoices, 6);
+    assert.equal(config.table.totals["Net Sales"], undefined);
+    assert.deepEqual(config.table.total_texts["Net Sales"], [
+      "₹5,080.00",
+      "$120.00",
+    ]);
+    assert.deepEqual(config.table.total_texts.Outstanding, [
+      "₹100.00",
+      "$20.00",
+    ]);
   });
 
   test("a donut of several currencies stays a donut that says why it is not drawn", () => {

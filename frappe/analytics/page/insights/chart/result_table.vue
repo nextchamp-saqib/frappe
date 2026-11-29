@@ -46,13 +46,19 @@ const rows = computed(() =>
 const tracks = computed(() =>
 	columns.value.map((c) => {
 		const values = table.value.rows.map((row) => c.format(row[c.name], row));
-		if (table.value.totals?.[c.name] != null)
-			values.push(c.format(table.value.totals[c.name]));
+		values.push(...total_lines(c));
 		const widest = Math.max(c.label.length + 2, ...values.map((v) => String(v).length));
 		const ch = Math.min(widest + 1, c.kind === "metric" ? 24 : 32);
 		return c.kind === "metric" ? `${ch}ch` : `minmax(${Math.min(ch, 12)}ch, 1fr)`;
 	})
 );
+
+// a total, or an amount's one total per currency, a line each (chart_config.js)
+function total_lines(column) {
+	if (table.value.total_texts?.[column.name]) return table.value.total_texts[column.name];
+	const total = table.value.totals?.[column.name];
+	return total == null ? [] : [column.format(total)];
+}
 
 function toggle(column) {
 	if (sort.value.by !== column.name) {
@@ -129,15 +135,15 @@ function direction(column) {
 						:key="column.name"
 						:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
 					>
-						<span class="truncate text-ink-gray-8">
-							{{
-								column.name in table.totals
-									? column.format(table.totals[column.name])
-									: i === 0
-									? table.total_label || __("Total")
-									: ""
-							}}
+						<span
+							v-if="total_lines(column).length"
+							class="flex flex-col items-end text-ink-gray-8"
+						>
+							<span v-for="line in total_lines(column)" :key="line">{{ line }}</span>
 						</span>
+						<span v-else-if="i === 0" class="truncate text-ink-gray-8">{{
+							table.total_label || __("Total")
+						}}</span>
 					</ListCell>
 				</ListRow>
 			</List>
