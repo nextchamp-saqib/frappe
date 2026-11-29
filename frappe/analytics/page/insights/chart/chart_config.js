@@ -52,9 +52,10 @@
  * record that says it (a company), its `currency_group` column says which, and the metric column
  * names it as `currency_field` (the currency itself) or `currency_by` (the record, with each one's
  * currency). Each currency is then a series, a reading or a row of its own, printed in its own
- * currency, and nothing adds them up: no total, no donut's hole. Two currencies take an axis
- * each; a chart that cannot give each its own axis (a Row, a Donut, more than two) is drawn as
- * the table. A group that keeps currencies apart (`currency_apart`) and holds one value names
+ * currency, and nothing adds them up: no total, no donut's hole. A currency is a unit: two
+ * currencies take an axis each, several amounts a series each per group, and a value that is not
+ * an amount is not drawn; a chart that cannot give each its own axis (a Row, a Donut, more than
+ * two) is drawn as the table. A group that keeps currencies apart (`currency_apart`) and holds one value names
  * nothing: it is left out of the series' names.
  *
  * What a type cannot draw as set is said, not dropped in silence: `notes` lists it in words, for a
@@ -188,6 +189,7 @@ export function point_for_event(config, event) {
 	if (meta.split) {
 		if (event.name === OTHERS_KEY) return { ...point, others: true };
 		Object.assign(point.group, meta.split_values[event.name] || {});
+		if (meta.series_metric?.[event.name]) point.metric = meta.series_metric[event.name];
 	} else if (meta.metrics.includes(event.name)) {
 		point.metric = event.name;
 	}
@@ -321,8 +323,15 @@ function axis_config(type, shape, options, fmt, env) {
 	// holds is left out, and said to be
 	const split = (time ? groups : groups.slice(1)).length > 0;
 	const one_axis = type === "row" || (!time && !groups.length);
+	// a currency is a unit: amounts split by their currencies take an axis each, and a value
+	// that is not an amount is a third unit
+	const { currencies, two: two_axes, amounts } = currency_axes(type, shape);
 	const axes = axes_of(shape.metrics, options, one_axis);
-	const left_out = split ? [] : shape.metrics.filter((m) => !axes.get(m.name));
+	const left_out = two_axes
+		? shape.metrics.filter((m) => !amounts.includes(m))
+		: split
+		? []
+		: shape.metrics.filter((m) => !axes.get(m.name));
 	const metrics = shape.metrics.filter((m) => !left_out.includes(m));
 	const metric = metrics[0];
 	const meta = {
@@ -410,7 +419,6 @@ function axis_config(type, shape, options, fmt, env) {
 
 	// two currencies take an axis each, in its own currency (grammar U1); one axis under more reads
 	// plain numbers, and each mark says its own
-	const { currencies, two: two_axes } = currency_axes(type, shape);
 	const several = currencies.length > 1;
 	const axis_metric = several && !two_axes ? in_currency(metric) : metric;
 	// stacked bars and an "Others" series would add one currency to another
@@ -432,18 +440,23 @@ function axis_config(type, shape, options, fmt, env) {
 		// apart, so they take a hue each unless the chart names its own palette
 		if (!options.palette) props.palette = "categorical";
 		if (options.max_series && !several) props.maxSeries = Number(options.max_series) + 1;
-		if (two_axes) two_currency_axes(props, meta, metric, currencies, fmt);
-		// every split series is the one metric, so they print alike
+		if (two_axes) two_currency_axes(props, meta, metrics, currencies, fmt);
+		// a split series is the one metric, or with two currencies each value's own
+		const metric_of = (key) =>
+			metrics.find((m) => m.name === meta.series_metric?.[key]) || metric;
 		props.seriesConfig = Object.fromEntries(
 			[...Object.keys(meta.split_values), OTHERS_KEY].map((key) => [
 				key,
 				{
 					format: value_format(
-						in_currency(metric, currency_of(metric, meta.split_values[key])),
+						in_currency(
+							metric_of(key),
+							currency_of(metric_of(key), meta.split_values[key])
+						),
 						options,
 						fmt
 					),
-					...mark_style(type, metric, options),
+					...mark_style(type, metric_of(key), options),
 				},
 			])
 		);
@@ -476,7 +489,7 @@ function axis_config(type, shape, options, fmt, env) {
 		);
 	}
 	const notes = [];
-	if (split_columns.length && metrics.length > 1)
+	if (split_columns.length && metrics.length > 1 && !two_axes)
 		notes.push(
 			translate(env, "Split by {0}, the chart draws one value, {1}: {2} left out.", [
 				split_columns.map((c) => c.label || c.name).join(", "),
@@ -653,17 +666,27 @@ const STEP = {
 
 // two currencies of one amount take an axis each when they split its series; the x axis by
 // currency, a row chart's one value axis, or two amounts keep one scale
+/** The amounts a chart draws on an axis per currency (their names), or null when its values
+ * take the axes by unit: each currency is a unit, and a value that is not an amount is not
+ * drawn. */
+export function currency_amounts(chart_type, columns = [], rows = []) {
+	const type = String(chart_type || "Bar").toLowerCase();
+	const { two, amounts } = currency_axes(type, read_shape(columns, rows, {}, type));
+	return two ? amounts.map((m) => m.name) : null;
+}
+
+// several amounts too, on a Line or a Bar: each currency's series on its axis
 function currency_axes(type, shape) {
 	const { time, groups, metrics, records } = shape;
-	const metric = metrics[0];
-	const currencies = currencies_in(metric, records);
+	const amounts = metrics.filter((m) => currency_column(m));
+	const currencies = [...new Set(amounts.flatMap((m) => currencies_in(m, records)))].sort();
 	const split = time ? groups : groups.slice(1);
 	const two =
 		currencies.length === 2 &&
 		type !== "row" &&
-		metrics.length === 1 &&
-		split.some((c) => c.name === currency_column(metric));
-	return { currencies, two };
+		(metrics.length === 1 || type === "line" || type === "bar") &&
+		amounts.every((m) => split.some((c) => c.name === currency_column(m)));
+	return { currencies, two, amounts: two ? amounts : [] };
 }
 
 // currencies said by their signs, as a list: "₹ and $"
@@ -695,16 +718,28 @@ function one_scale_currencies(type, shape) {
 
 // frappe-ui splits only `y`, and only a column of its own is on `y2`: the series are made wide here,
 // a column each, and each currency's columns go on its axis, which is titled and printed in it
-function two_currency_axes(props, meta, metric, currencies, fmt) {
+// Several amounts are a series each per group: "Net Sales · Kaveri Traders"
+function two_currency_axes(props, meta, amounts, currencies, fmt) {
+	const metric = amounts[0];
+	const name = (m, k) => (amounts.length > 1 ? `${m.label || m.name} · ${k}` : k);
 	const wide = new Map();
 	for (const row of props.data) {
 		const at = row[props.x];
 		if (!wide.has(at)) wide.set(at, { [props.x]: at });
-		wide.get(at)[row[SERIES_KEY]] = row[metric.name];
+		for (const m of amounts) wide.get(at)[name(m, row[SERIES_KEY])] = row[m.name];
 	}
-	const keys = Object.keys(meta.split_values);
-	const on = (currency) =>
-		keys.filter((k) => currency_of(metric, meta.split_values[k]) === currency);
+	const series = amounts.flatMap((m) =>
+		Object.entries(meta.split_values).map(([k, group]) => ({
+			key: name(m, k),
+			metric: m.name,
+			group,
+			currency: currency_of(m, group),
+		}))
+	);
+	meta.split_values = Object.fromEntries(series.map((s) => [s.key, s.group]));
+	if (amounts.length > 1)
+		meta.series_metric = Object.fromEntries(series.map((s) => [s.key, s.metric]));
+	const on = (currency) => series.filter((s) => s.currency === currency).map((s) => s.key);
 	const axis = (currency, base = {}) => ({
 		...base,
 		title: base.title ? `${base.title} (${currency})` : currency,

@@ -9,6 +9,7 @@ import { Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
+import { currency_amounts } from "../chart/chart_config.js";
 import ChartOptionEditor from "./chart_option_editor.vue";
 import ChartTypes from "./chart_types.vue";
 import Item from "./item.vue";
@@ -58,7 +59,17 @@ const ex = inject("explore", null);
 const columns = computed(
 	() => ex?.shown_result?.value?.columns || ex?.result?.value?.columns || []
 );
-const values = computed(() => values_of(columns.value, props.options || {}));
+const values = computed(() =>
+	values_of(
+		columns.value,
+		props.options || {},
+		currency_amounts(
+			type.value === "Area" ? "Line" : type.value,
+			columns.value,
+			ex?.shown_result?.value?.rows || ex?.result?.value?.rows || []
+		)
+	)
+);
 const has_time = computed(() => columns.value.some((c) => c.kind === "time"));
 const groups = computed(() => columns.value.filter((c) => c.kind === "group").length);
 const split = computed(() => props.split || is_split(columns.value));
@@ -174,7 +185,9 @@ const stack_reason = computed(() =>
 	)
 );
 const axis_why_not = computed(() =>
-	split.value
+	values.value.some((v) => v.axis === "currency")
+		? __("Each currency has an axis of its own")
+		: split.value
 		? __("Each series is one group of the same value: they share one axis")
 		: values.value.length < 2
 		? __("One value: a second axis needs a second value")

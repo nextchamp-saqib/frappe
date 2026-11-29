@@ -158,18 +158,22 @@ export function sections_of(type) {
 /** The values a chart's series are, from the result's columns: [{key, label}]. `axis` is where
  * each reads with the chart's options, by chart_config's rule (null: not drawn, a third unit), and
  * `own_axis` where it reads when the person put none on an axis. */
-export function values_of(columns = [], options = {}) {
+export function values_of(columns = [], options = {}, amounts = null) {
 	const metrics = columns.filter((c) => c.kind === "metric");
-	const axes = axes_of(metrics, options);
+	// amounts over two currencies: each currency an axis ("currency"), any other value none
+	const axes = amounts
+		? new Map(metrics.map((c) => [c.name, amounts.includes(c.name) ? "currency" : null]))
+		: axes_of(metrics, options);
 	const own = axes_of(metrics);
 	const units = new Set(metrics.filter((c) => axes.get(c.name)).map(unit_of));
+	if (amounts) units.add("currency");
 	return metrics.map((c) => ({
 		key: c.name,
 		label: c.label || c.name,
 		show_as: c.show_as,
 		format: c.format,
 		axis: axes.get(c.name),
-		own_axis: own.get(c.name),
+		own_axis: amounts ? axes.get(c.name) : own.get(c.name),
 		unit: unit_of(c),
 		// in two units each unit has an axis, and a value moves with its unit
 		two_units: units.size > 1,
@@ -214,6 +218,7 @@ const MARKS = { bar: "Bar", line: "Line", area: "Area" };
 export function series_words(chart_type, options, value, __ = ID) {
 	if (axis_of(options, value) === null) return __("Not drawn: a chart shows two units");
 	const mark = __(MARKS[mark_of(chart_type, options, value)]);
+	if (axis_of(options, value) === "currency") return __("{0} · an axis per currency", [mark]);
 	return __("{0} · {1}", [
 		mark,
 		axis_of(options, value) === "y2" ? __("right axis") : __("left axis"),

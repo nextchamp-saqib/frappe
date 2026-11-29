@@ -219,6 +219,13 @@ test("in two units a value moves with its unit, and a third unit's value says it
   assert.deepEqual(options, {
     series: { count: { type: "line" }, net: { axis: "y" } },
   });
+  // amounts over ₹ and $: an axis per currency, and the count not drawn
+  const [count3, net3] = values_of(columns, {}, ["net"]);
+  assert.equal(series_words("Bar", {}, net3), "Bar · an axis per currency");
+  assert.equal(
+    series_words("Bar", {}, count3),
+    "Not drawn: a chart shows two units"
+  );
   const [count2, net2] = values_of(columns, options);
   assert.equal(series_words("Bar", options, net2), "Bar · left axis");
   assert.equal(series_words("Bar", options, count2), "Line · right axis");

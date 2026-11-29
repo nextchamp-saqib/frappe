@@ -606,23 +606,45 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     assert.equal(config.table.totals, null);
   });
 
-  test("two values over two currencies say why they show as a table, in their signs", () => {
+  test("a currency is a unit: two values over ₹ and $ take an axis per currency, and a count is a third", () => {
     const ORDERS = { ...PER, name: "orders", label: "Order Value" };
     const config = chart_config(
       "Bar",
-      [MONTH, CURRENCY, PER, ORDERS],
+      [MONTH, CURRENCY, PER, ORDERS, COUNT],
       [
-        ["2026-10-01", "INR", 5000, 6000],
-        ["2026-10-01", "USD", 120, 130],
+        ["2026-10-01", "INR", 5000, 6000, 4],
+        ["2026-10-01", "USD", 120, 130, 2],
       ],
       {},
       ENV
     );
-    assert.equal(config.type, "table");
-    assert.equal(
-      config.notes[0],
-      "These amounts are in ₹ and $, and a chart of more than one value draws them on one scale: they show as a table."
-    );
+    const props = config.component_props;
+    assert.equal(config.type, "bar");
+    assert.deepEqual(props.y, ["Net Sales · INR", "Order Value · INR"]);
+    assert.deepEqual(props.y2, ["Net Sales · USD", "Order Value · USD"]);
+    assert.equal(props.yAxis.title, "INR");
+    assert.equal(props.y2Axis.title, "USD");
+    assert.deepEqual(props.data, [
+      {
+        period: "2026-10-01",
+        "Net Sales · INR": 5000,
+        "Order Value · INR": 6000,
+        "Net Sales · USD": 120,
+        "Order Value · USD": 130,
+      },
+    ]);
+    assert.match(props.seriesConfig["Order Value · USD"].format(130), /\$130/);
+    assert.match(props.seriesConfig["Order Value · INR"].format(6000), /₹/);
+    assert.deepEqual(config.notes, [
+      "Invoices is not drawn: a chart shows two units. It is in the table.",
+    ]);
+    // a click on a series is its value and its group
+    const point = point_for_event(config, {
+      name: "Order Value · USD",
+      row: props.data[0],
+    });
+    assert.equal(point.metric, "orders");
+    assert.deepEqual(point.group, { "company.default_currency": "USD" });
   });
 
   test("each company's amounts are in its own currency, on an axis of its own", () => {
