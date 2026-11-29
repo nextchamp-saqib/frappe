@@ -82,6 +82,8 @@ const pct = (now, before) => Math.round(((now - before) / before) * 1000) / 10;
 								usd: {
 									label: mode === 'A' ? __('In $') : __('Harbor Supply ($)'),
 									type: 'line',
+									// a ramp's light stop is faint on a dark card: a colour of its own
+									color: 'var(--chart-categorical-7)',
 								},
 							}"
 							:y-axis="{ format: fmt_inr }"

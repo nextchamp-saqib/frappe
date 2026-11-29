@@ -4,7 +4,8 @@
 // An item is { key, label, icon?, hint?, next?: () => level, into?: () => level }: `next` is
 // the step a pick goes on to (a filter's condition), `into` a deeper list the row opens by its
 // chevron or → (a Link's own fields), while Enter picks the row itself. A level with `editor`
-// draws the `editor` slot in place of the list (an operator and a value).
+// draws the `editor` slot in place of the list (an operator and a value). An editor level may
+// set its own `title` and `on_back` while it shows a step of its own, so Back closes that first.
 //
 // - search on top, its placeholder names the step; groups keep their headings while searching;
 //   rows of a deeper level (a Link's fields) join the search under their own heading
@@ -113,6 +114,8 @@ function go(it, into = false) {
 	});
 }
 function back() {
+	// an editor step that has a step of its own open (a field inside a new column) closes that first
+	if (level.value.on_back?.()) return;
 	if (stack.value.length < 2) return;
 	stack.value.pop();
 	query.value = "";

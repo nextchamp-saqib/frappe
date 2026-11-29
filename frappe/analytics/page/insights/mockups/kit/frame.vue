@@ -57,5 +57,7 @@ const tab = defineModel("tab", { default: "Data" });
 				</TabPanel>
 			</Tabs>
 		</aside>
+		<!-- popovers a tab opens, kept mounted whichever tab shows -->
+		<slot name="panel_extra" />
 	</div>
 </template>

@@ -2,7 +2,7 @@
 // A section of the panel: its heading, and the control that adds to it. `add` places that
 // control: "head" puts a + at the right of the heading (it adds to the section it heads);
 // "foot" puts a full-width "Add …" under the last item (it adds after it). Sections never fold.
-import { computed } from "vue";
+import { computed, getCurrentInstance } from "vue";
 import { Button } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -24,6 +24,11 @@ const DEFAULT_ADD = {
 	Values: __("Add a value"),
 };
 const label = computed(() => props.add_label || DEFAULT_ADD[props.title] || __("Add"));
+// a mockup that does not draw adding to this section gets a + that says so, not a dead one (N3)
+const can_add = !!getCurrentInstance()?.vnode.props?.onAdd;
+const tip = computed(() =>
+	can_add ? label.value : __("{0}: not part of this mockup", [label.value])
+);
 </script>
 
 <template>
@@ -41,8 +46,9 @@ const label = computed(() => props.add_label || DEFAULT_ADD[props.title] || __("
 				size="sm"
 				icon="lucide-plus"
 				:class="adding ? '!bg-surface-gray-3' : ''"
-				:aria-label="label"
-				:tooltip="label"
+				:aria-label="tip"
+				:tooltip="tip"
+				:disabled="!can_add"
 				data-add
 				@click="emit('add', $event.currentTarget)"
 			/>

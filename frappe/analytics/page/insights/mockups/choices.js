@@ -286,4 +286,203 @@ export const CHOICES = [
 		touches:
 			"spec: `time.range` read back as the period, not a filter (state.js, ticket 77's top cause), filters_section.vue, a new period section.",
 	},
+
+	// ---- the second round (ticket 84): the screens the spec's next parts need (mvp/spec-next.md)
+	{
+		id: "column",
+		round: 2,
+		wide: true,
+		title: "A new column",
+		ask: "Spec part 1: a column each row works out, of five kinds: a label by conditions, the days between two dates, the first value that is set, arithmetic on each row, a word of a text. UR18 groups orders by 'Partner or Direct', UR16 averages the days to delivery; UR25's 'Domestic or Export' and UR17's tax are one + away. Make one, open it again, change it, and use it as a group, a filter or a value: the table works it out on eight sample orders.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A section of its own, each kind a step of the picker",
+				for: "New columns sit under Source, one item each, saying what they give ('Sales Partner, else Direct'). The + asks what the column holds, then shows that kind's few parts and what it gives on four orders. Every picker then lists the new columns first.",
+				cost: "A fifth section; five small editors to keep as polished as the picker; what the five kinds cannot say (a date plus 30 days) waits for a sixth kind.",
+			},
+			{
+				letter: "B",
+				name: "Made where it is used",
+				for: "No section: each picker ends with 'New column…', and the column made there is used there at once. Its item shows what it gives; a click opens its editor.",
+				cost: "No one place lists the columns: one used as a group and a value is changed from either, and a column that nothing uses any more has nowhere to be seen.",
+			},
+			{
+				letter: "C",
+				name: "A formula box, as Insights has",
+				for: "The section of A, but the + opens a dialog with a formula, a name and a type, as Insights' 'Create Column'. Anyone who writes spreadsheet formulas is at home.",
+				cost: "It reopens only as text; a typo is found after typing; function names to learn; the spec's typed kinds must read the text back, or the spec takes free expressions (part 1's rejected alternative).",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "The column is a field of the source, so it has one place, beside the source, and is then picked like any field. The kinds keep every column openable as parts, not text (standard 6), and the preview shows what it gives before it is used. C is drawn for comparison: it is quicker to type and slower to read back.",
+		},
+		touches:
+			"spec part 1 (`calculated`), a new_columns section, the step picker's editor step (grammar P8), every field level (a 'New columns' group), state.js's round trip.",
+	},
+	{
+		id: "any",
+		round: 2,
+		title: "Any of these: a filter joined by 'or'",
+		ask: "Spec part 2. UR14: Kaveri Traders' invoices that are overdue, or that owe more than a lakh. The Company filter must still hold: 'Company is Kaveri Traders and (Overdue or owing > 1 L)'. The number at the top is worked out from the filters as they stand.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A group in Filters: 'Any of these'",
+				for: "A filter's condition step has 'Or…' at its foot; it wraps that filter and the next into a framed group headed 'Any of these', with its own add row. The other filters stay 'and'.",
+				cost: "A second shape in Filters (a frame around items); a group in a group is not offered, which the spec allows.",
+			},
+			{
+				letter: "B",
+				name: "All or any, for the whole section",
+				for: "One switch at the top of Filters: 'All of these' or 'Any of these', as many tools have. Nothing new to learn in the items.",
+				cost: "It cannot say UR14: 'any' also loosens Company, so the number counts other companies' invoices. Mixed and/or needs a group anyway.",
+			},
+			{
+				letter: "C",
+				name: "'and' or 'or' between the rows",
+				for: "A small word between each two filters; a click turns 'and' into 'or', and the rows it joins are bracketed by a line at their left.",
+				cost: "Which binds first is a question every reader must answer ('a and b or c'); a word between rows is a small target; reordering a row changes the meaning.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "It says UR14 exactly, reads at a glance (the frame is the brackets), and keeps every item in its one shape. The 'Or…' starts from the filter the person is already in.",
+		},
+		touches:
+			"spec part 2 (`{any: [...]}`), filters_section.vue (a group item and its add row), the condition step's foot, state.js's round trip.",
+	},
+	{
+		id: "list",
+		round: 2,
+		wide: true,
+		title: "A saved list of records",
+		ask: "Spec part 8. RV08: the orders still to deliver, the columns the person wants, oldest delivery first; RP-A3 shows an order's date by its month. Explore's rows are saved as a chart of type List, and the list is then a card on a dashboard.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Not grouped is a list: Columns in place of Values",
+				for: "With nothing in Group By the result is the rows; Values gives way to Columns (each an item: reorder, a date by its month), and Save says 'Save as list'. The card shows the first rows and pages.",
+				cost: "The panel changes shape when the last grouping goes; a person who wanted a count of all rows adds a value and gets a number, not a list.",
+			},
+			{
+				letter: "B",
+				name: "List is a chart type",
+				for: "The Chart tab's type picker has List beside Bar and Table; picking it swaps Group By and Values for Columns. The choice of a list is made where a chart's look is.",
+				cost: "A type that changes the Data tab, unlike every other type; a grouping made before is put aside, and must be said to be.",
+			},
+			{
+				letter: "C",
+				name: "Report View keeps the list; the card links to it",
+				for: "A list stays Desk's own: Save opens Report View with the filters and columns, saved as a report. The dashboard shows a number card, '42 orders to deliver', that opens it.",
+				cost: "No column past a child table, no new column, no month of a date; the list is not on the dashboard, only its count.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "Grammar S3 already says 'Not grouped: one row per order', so a list is what Explore shows anyway; A only lets it be saved and gives its columns the item shape. The card is a real list where the reader is.",
+		},
+		touches:
+			"spec part 8 (`chart_type: List`, a Rows with columns by interval), group_by and values sections (Columns when not grouped), the Save menu, dashboard_card.vue (a list card that pages), get_chart_data.",
+	},
+	{
+		id: "formula",
+		round: 2,
+		wide: true,
+		title: "A formula over the chart's values",
+		ask: "Spec part 10. UR22: collection rate each month, (billed − owed) ÷ billed × 100; UR17: the tax charged, billed less net. A value names the chart's other values. Rename a value, or remove one the formula uses, and see what happens.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Values as chips in the formula",
+				for: "A value of kind Formula: its editor is one line where the other values are chips (click one, or type its name and Enter) between + − × ÷ and brackets. A renamed value is renamed in the formula.",
+				cost: "A small editor of our own (chips in a line), to keep as polished as a text input, keys included.",
+			},
+			{
+				letter: "B",
+				name: "A text formula with the values' names",
+				for: "The formula is plain text, '(Billed − Owed) / Billed × 100', with the values' names offered as the person types, as a spreadsheet does.",
+				cost: "A name with an operator in it needs quotes; a rename breaks the text unless it is stored over keys and re-written; a typo is found after typing.",
+			},
+			{
+				letter: "C",
+				name: "Ready-made shapes",
+				for: "No formula to write: pick a shape ('A as a share of B', 'A less B', 'A ÷ B') and the values for A and B. Every formula reads in words.",
+				cost: "Only the listed shapes: UR22 is 'Billed less Owed, as a share of Billed', one shape more; a formula of three values needs two steps.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "A formula is made of the chart's own values, so it shows them as the items they are; a chip cannot be misspelt, follows a rename, and a removal asks first (A4). Typing a name and Enter keeps it as fast as B.",
+		},
+		touches:
+			"values_section.vue (a Formula value and its editor step), the chips editor (a new primitive on frappe-ui's TextInput and Badge), state.js (stops refusing a formula), chart_config.js (a formula on y2 when its unit differs).",
+	},
+	{
+		id: "bar",
+		round: 2,
+		wide: true,
+		title: "The dashboard's bar",
+		ask: "Spec part 9. UR40: one customer and one period reach every card, though Sales Invoice calls the customer 'Customer' and Payment Entry 'Party'. DK18: the reader shows the quarter by week, not by month. A card the customer or the week does not reach says so. Change the bar's period, interval and customer.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A row of buttons; a skipped filter in the card's subtitle",
+				for: "Period, 'Show by' and Customer are frappe-ui Buttons over the cards; each opens the step picker. A card says what it skipped after its period ('not by week'), with the reason in its tooltip. 'Where Customer applies' lists the field each card's DocType is filtered by (Payment Entry: Party, when Party Type is Customer).",
+				cost: "A subtitle that grows on the cards a filter misses; the reader must read the cards to learn what the bar reached.",
+			},
+			{
+				letter: "B",
+				name: "A sentence",
+				for: "The bar reads 'Last 3 months, by week, for Agra Builders': each part a chip that opens its step. A card that a part misses wears a grey badge, 'all customers'.",
+				cost: "A sentence grows awkward past three filters; a chip in a sentence is a new control beside frappe-ui's buttons.",
+			},
+			{
+				letter: "C",
+				name: "The bar says how far each filter reaches",
+				for: "Each filter in the bar counts the cards it reaches ('Customer · 3 of 4 cards'); a card it misses is dimmed while the filter is open. The cards themselves stay clean.",
+				cost: "The card printed or shared alone does not say what it skipped; dimming is a state nobody sees once the bar is closed.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "It uses frappe-ui's buttons and the subtitle rule U4 already set (a card says its period, always), so a skipped filter is said in the same place, on the card, wherever the card is seen.",
+		},
+		touches:
+			"spec part 9 (the interval request, `match: record`), dashboard filter bar, dashboard_card.vue (subtitle from skipped_filters), the filter's edit dialog (a field per DocType), use_dashboard.js.",
+	},
+	{
+		id: "chart_tab",
+		round: 2,
+		wide: true,
+		title: "The Chart tab",
+		ask: "Spec part 11. Paid and unpaid each month with the count of invoices: a series as bar, line or area and on the right axis (RP-C4), stacked or to 100% (RP-E3), a target line (UR36), a pie (DK16), a table's totals and colour scale (UR11, UR38). The options the cases need, without a wall of settings. The chart is frappe-ui's, redrawn as you change them.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Sections by type; each option an item",
+				for: "The type is a row of icons; under it only the sections that type uses: Series (one item per value: 'Bar · left'), Stack, Reference lines (+), or for a table Totals and Colour scale. Each item opens its few choices, as a filter does.",
+				cost: "A click to see a series' settings; the panel changes as the type changes.",
+			},
+			{
+				letter: "B",
+				name: "On the chart itself",
+				for: "The tab keeps only the type and title. A click on a series in the legend sets its mark and axis; '+ Line' on the axis adds a target; a table's head holds its totals and colours.",
+				cost: "A setting is found only by knowing where to click; the panel no longer says how the chart is drawn (standard 6); targets on a small card.",
+			},
+			{
+				letter: "C",
+				name: "Shapes first, details under",
+				for: "A gallery of named shapes made from the chart's values ('Stacked bars and a line', 'Bars to 100%', 'Pie of the period'); one click sets them all, and a short Adjust list follows.",
+				cost: "Thumbnails to draw and keep; a combination outside the gallery needs Adjust anyway, so there are two ways to one setting.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "Every option is an item, opened and changed the way a filter is, so the Chart tab adds no new grammar; showing only the type's sections keeps it short. frappe-ui's charts already draw every option (series type and axis, stacked and normalized, reference lines), so nothing here is drawn by us.",
+		},
+		touches:
+			"spec part 11 (`Chart.options`, a strict reader), chart_tab.vue (sections by type), chart_config.js (series, stacked, referenceLines from options), the table's totals and colour scale.",
+	},
 ];

@@ -12,8 +12,10 @@ const props = defineProps({
 	field: { type: Object, required: true },
 	// the current value: a list of choices, a period, or { op, value }
 	value: { default: null },
+	// "Or…" at the foot: the filter is applied and joined by "or" to the next (ticket 84, choice 11)
+	or: { type: Boolean, default: false },
 });
-const emit = defineEmits(["done"]);
+const emit = defineEmits(["done", "or"]);
 
 const LINK_VALUES = {
 	Customer: [
@@ -81,6 +83,13 @@ onMounted(() => {
 	root.value?.querySelector("input")?.focus();
 });
 
+function value_now() {
+	if (kind.value === "list")
+		return negate.value === "not"
+			? { not: true, values: [...picked.value] }
+			: [...picked.value];
+	return { op: op.value, value: num.value, to: op.value === "between" ? num2.value : undefined };
+}
 function apply() {
 	if (kind.value === "list")
 		emit(
@@ -131,6 +140,16 @@ function apply() {
 				<span class="flex-1 px-1 text-sm text-ink-gray-5">{{
 					picked.size ? __("{0} chosen", [picked.size]) : __("Any {0}", [field.label])
 				}}</span>
+				<Button
+					v-if="or"
+					size="sm"
+					variant="ghost"
+					icon-left="lucide-split"
+					:label="__('Or…')"
+					:tooltip="__('Apply, and add a condition this may meet instead')"
+					data-or
+					@click="emit('or', value_now())"
+				/>
 				<Button
 					size="sm"
 					:label="__('Clear')"
@@ -191,7 +210,18 @@ function apply() {
 					/>
 				</template>
 			</div>
-			<div class="flex justify-end">
+			<div class="flex justify-end gap-2">
+				<Button
+					v-if="or"
+					size="sm"
+					variant="ghost"
+					icon-left="lucide-split"
+					:label="__('Or…')"
+					:tooltip="__('Apply, and add a condition this may meet instead')"
+					data-or
+					@click="emit('or', value_now())"
+				/>
+				<span class="flex-1" />
 				<Button size="sm" variant="solid" :label="__('Apply')" @click="apply" />
 			</div>
 		</div>

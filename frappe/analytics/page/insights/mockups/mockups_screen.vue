@@ -27,6 +27,13 @@ const VIEWS = {
 	step: defineAsyncComponent(() => import("./choices/step.vue")),
 	card: defineAsyncComponent(() => import("./choices/card.vue")),
 	period: defineAsyncComponent(() => import("./choices/period.vue")),
+	// the second round (ticket 84): what the spec's next parts ask of the screens
+	column: defineAsyncComponent(() => import("./choices/column.vue")),
+	any: defineAsyncComponent(() => import("./choices/any.vue")),
+	list: defineAsyncComponent(() => import("./choices/list.vue")),
+	formula: defineAsyncComponent(() => import("./choices/formula.vue")),
+	bar: defineAsyncComponent(() => import("./choices/bar.vue")),
+	chart_tab: defineAsyncComponent(() => import("./choices/chart_tab.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -35,6 +42,20 @@ const shown = computed(() => (one.value ? [one.value] : CHOICES));
 const only = computed(() => props.query?.idea || null);
 
 onMounted(() => emit("title", one.value ? __("Mockups: {0}", [one.value.title]) : __("Mockups")));
+// the second round (ticket 84) draws what the spec's next parts ask of the screens
+const ROUNDS = [
+	{
+		n: 1,
+		title: __("First round: the builder's grammar"),
+		choices: CHOICES.filter((c) => !c.round),
+	},
+	{
+		n: 2,
+		title: __("Second round: what the spec's next parts add"),
+		choices: CHOICES.filter((c) => c.round === 2),
+	},
+];
+const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -49,17 +70,20 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						)
 					}}
 				</p>
-				<ol class="grid grid-cols-1 gap-x-8 gap-y-1 text-base sm:grid-cols-2">
-					<li v-for="(c, k) in CHOICES" :key="c.id">
-						<button
-							type="button"
-							class="text-left text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-4 hover:decoration-ink-gray-7"
-							@click="go(host, href(c.id))"
-						>
-							{{ k + 1 }}. {{ c.title }}
-						</button>
-					</li>
-				</ol>
+				<div v-for="r in ROUNDS" :key="r.n" class="flex flex-col gap-1.5">
+					<h2 class="text-base font-semibold text-ink-gray-8">{{ r.title }}</h2>
+					<ol class="grid grid-cols-1 gap-x-8 gap-y-1 text-base sm:grid-cols-2">
+						<li v-for="c in r.choices" :key="c.id">
+							<button
+								type="button"
+								class="text-left text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-4 hover:decoration-ink-gray-7"
+								@click="go(host, href(c.id))"
+							>
+								{{ CHOICES.indexOf(c) + 1 }}. {{ c.title }}
+							</button>
+						</li>
+					</ol>
+				</div>
 			</header>
 			<Button
 				v-else
@@ -76,7 +100,28 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 				class="flex flex-col gap-4"
 				:data-choice="c.id"
 			>
+				<div
+					v-if="!one && c.id === first_of_round_2"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="2"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Second round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"The screens the spec's next parts need (mvp/spec-next.md). They build on the first round's designer's picks: an item is one line, a picker is one popover with steps. A different pick there re-skins these, it does not redraw them."
+							)
+						}}
+					</p>
+				</div>
 				<div class="flex max-w-4xl flex-col gap-1.5">
+					<span
+						v-if="one && c.round === 2"
+						class="text-sm font-medium uppercase tracking-wide text-ink-gray-5"
+						>{{ __("Second round") }}</span
+					>
 					<h2 class="text-xl font-semibold text-ink-gray-9">
 						{{ CHOICES.indexOf(c) + 1 }}. {{ c.title }}
 					</h2>

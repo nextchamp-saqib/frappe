@@ -55,10 +55,10 @@ function keys(e, part) {
 		>
 			<span v-if="icon" :class="icon" class="size-4 shrink-0 text-ink-gray-5" />
 			<span
-				class="shrink-0 truncate"
+				class="truncate"
 				:class="[
 					label ? 'text-ink-gray-8' : 'text-ink-gray-4',
-					value || broken ? 'max-w-[65%]' : 'max-w-full',
+					value || broken ? 'max-w-[65%] shrink-0' : 'min-w-0 flex-1',
 				]"
 				:title="label"
 			>
