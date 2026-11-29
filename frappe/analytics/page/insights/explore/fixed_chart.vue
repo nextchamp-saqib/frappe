@@ -16,7 +16,7 @@ import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
-import { can_retry, error_text } from "../errors.js";
+import { can_retry, error_text, is_changed_since } from "../errors.js";
 import { describe_filters } from "../dashboard/card_filters.js";
 import { range_label } from "../dashboard/periods.js";
 import { field_words } from "../field_words.js";
@@ -44,6 +44,8 @@ const refusal = shallowRef(null);
 const way = ref("");
 const taking = ref("");
 const keeping = ref(false);
+// Keep refused: the chart changed since this page read it
+const keep_stale = ref(false);
 const asks_a_way = computed(() => Boolean(refusal.value) && !way.value);
 
 async function read(start = 0, spec = props.chart.spec) {
@@ -111,16 +113,16 @@ async function keep() {
 	if (!w) return;
 	keeping.value = true;
 	try {
-		await call("frappe.client.set_value", {
-			doctype: "Chart",
-			name: props.chart.name,
-			fieldname: "spec",
-			value: JSON.stringify(w.spec),
+		await call("frappe.analytics.api.keep_way", {
+			chart: props.chart.name,
+			spec: w.spec,
+			modified: props.chart.modified,
 		});
 		host.notify?.(__("Kept: {0} reads {1}", [props.title, w.label.toLowerCase()]), "green");
 		emit("kept");
 	} catch (e) {
-		host.notify?.(error_text(e, __), "red");
+		if (is_changed_since(e)) keep_stale.value = true;
+		else host.notify?.(error_text(e, __), "red");
 	} finally {
 		keeping.value = false;
 	}
@@ -258,8 +260,14 @@ defineExpose({ refresh, result, made_from });
 				class="shrink-0"
 				:refused="refusal"
 				:taken="way"
-				:taken_detail="chart.can_write ? '' : __('For this visit')"
-				:can_keep="Boolean(chart.can_write)"
+				:taken_detail="
+					keep_stale
+						? __('This chart changed since you opened it. Reload to see it.')
+						: chart.can_write
+						? ''
+						: __('For this visit')
+				"
+				:can_keep="Boolean(chart.can_write) && !keep_stale"
 				:keep_detail="__('Save this way to the chart')"
 				:keeping="keeping"
 				@back="refresh()"

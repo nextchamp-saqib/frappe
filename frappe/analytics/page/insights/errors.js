@@ -27,6 +27,11 @@ export function can_retry(e) {
 	return is_unreachable(e) || is_server_failure(e);
 }
 
+/** A save refused because the document changed since the screen read it (`check_if_latest`). */
+export function is_changed_since(e) {
+	return e?.exc_type === "TimestampMismatchError";
+}
+
 export function is_permission_error(e) {
 	return e?.exc_type === "PermissionError" || /not permitted|permission/i.test(error_text(e));
 }

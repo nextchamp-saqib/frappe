@@ -15,6 +15,9 @@ COMPANY = "ADB Company"
 READER_ROLE = "ADB Reader"
 READER = "adb-reader@example.com"
 DASHBOARD = "ADB Dashboard"
+OTHER_DASHBOARD = "ADB Other Dashboard"
+# a module the reader is blocked from: its dashboards are not theirs to read
+HIDDEN_MODULE = "Automation"
 TITLES = ("ADB Total", "ADB Count")
 
 # (company, status, amount, cost)
@@ -117,7 +120,8 @@ class TestDashboard(IntegrationTestCase):
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
 		frappe.db.rollback()
-		frappe.delete_doc("Dashboard", DASHBOARD, force=True, ignore_missing=True)
+		for dashboard in (DASHBOARD, OTHER_DASHBOARD):
+			frappe.delete_doc("Dashboard", dashboard, force=True, ignore_missing=True)
 		_delete_charts()
 		frappe.delete_doc("User", READER, force=True, ignore_missing=True)
 		frappe.db.delete("User Permission", {"user": READER})
@@ -131,7 +135,8 @@ class TestDashboard(IntegrationTestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
-		frappe.delete_doc("Dashboard", DASHBOARD, force=True, ignore_missing=True)
+		for dashboard in (DASHBOARD, OTHER_DASHBOARD):
+			frappe.delete_doc("Dashboard", dashboard, force=True, ignore_missing=True)
 		_delete_charts()
 		# a Chart's name is generated: the tests name a chart by its title
 		self.charts = {}
@@ -332,6 +337,72 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(allow("ADB X", "ADB Y"), ("ADB X", "Pick a company"))
 		# two others, none their default: no value, so the board does not read zeros
 		self.assertEqual(allow("ADB Y", "ADB Z"), ("", "Pick a company"))
+
+	# Keep on a refused chart's way
+
+	def test_keep_saves_the_way_over_the_chart_as_it_was_read(self):
+		frappe.set_user(READER)
+		chart = self.readers_chart()
+		read = api.get_chart(chart.name)
+		way = {**read["spec"], "group_by": ["company"]}
+		kept = api.keep_way(chart.name, json.dumps(way), read["modified"])
+		self.assertEqual(kept["spec"]["group_by"], ["company"])
+		self.assertNotEqual(kept["modified"], read["modified"])
+		self.assertEqual(api.get_chart(chart.name)["spec"]["group_by"], ["company"])
+
+	def test_keep_does_not_overwrite_a_chart_changed_since_it_was_read(self):
+		frappe.set_user(READER)
+		chart = self.readers_chart()
+		read = api.get_chart(chart.name)
+		# changed in another tab after this one read it
+		chart.reload()
+		chart.chart_name = "ADB Renamed"
+		chart.save()
+		way = {**read["spec"], "group_by": ["company"]}
+		with self.assertRaises(frappe.TimestampMismatchError):
+			api.keep_way(chart.name, json.dumps(way), read["modified"])
+		frappe.clear_last_message()
+		stored = api.get_chart(chart.name)
+		self.assertEqual((stored["title"], stored["spec"].get("group_by")), ("ADB Renamed", None))
+
+	def test_keep_needs_write_on_the_chart(self):
+		frappe.set_user(READER)
+		read = api.get_chart(self.charts["ADB Count"])
+		with self.assertRaises(frappe.PermissionError):
+			api.keep_way(read["name"], json.dumps(read["spec"]), read["modified"])
+		frappe.clear_last_message()
+
+	def test_keep_counts_every_dashboard_the_chart_is_on_and_names_none(self):
+		self.make_dashboard()
+		hidden = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": OTHER_DASHBOARD,
+				"module": HIDDEN_MODULE,
+				"items": [{"item_type": "Chart", "chart": self.charts["ADB Count"], "width": "Half"}],
+			}
+		).insert()
+		user = frappe.get_doc("User", READER)
+		user.append("block_modules", {"module": HIDDEN_MODULE})
+		user.save()
+		try:
+			frappe.set_user(READER)
+			readable = frappe.get_list("Dashboard", pluck="name")
+			self.assertIn(DASHBOARD, readable)
+			self.assertNotIn(hidden.name, readable)
+			keep = api.get_keep(self.charts["ADB Count"])
+			self.assertEqual(keep, {"can_write": False, "dashboards": 2})
+		finally:
+			frappe.set_user("Administrator")
+			user.reload()
+			user.block_modules = []
+			user.save()
+
+	def readers_chart(self):
+		spec = {"version": 1, "metrics": [{"label": "Orders", "doctype": ORDER, "aggregate": "count"}]}
+		return frappe.get_doc(
+			{"doctype": "Chart", "chart_name": "ADB Mine", "chart_type": "Bar", "spec": json.dumps(spec)}
+		).insert()
 
 	# the rows behind a point
 

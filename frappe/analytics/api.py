@@ -203,6 +203,8 @@ def chart_of(doc) -> dict:
 		"description": doc.description,
 		"options": loads(doc.options) or {},
 		"spec": loads(doc.spec) or {},
+		# what a save sends back, so it cannot overwrite a change made since this read (`keep_way`)
+		"modified": str(doc.modified),
 	}
 
 
@@ -291,6 +293,37 @@ def get_chart_data(
 		frappe.clear_messages()
 		return {**out, "locked": _locked_message(denied)}
 	return {**out, "result": result}
+
+
+@frappe.whitelist(methods=["POST"])
+def keep_way(chart: str, spec: str | dict, modified: str) -> dict:
+	"""Save a refused chart's way as its spec, for one who may write the chart. `modified` is the
+	chart's as the screen read it: a chart changed since is not overwritten, and the save raises
+	`frappe.TimestampMismatchError`, as a form's does."""
+	check_enabled()
+	doc = frappe.get_doc("Chart", chart)
+	doc.modified = modified
+	doc.spec = frappe.as_json(loads(spec))
+	doc.save()
+	return chart_of(doc)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_keep(chart: str) -> dict:
+	"""What Keep on a chart's way changes: whether the user may write the chart, and the number of
+	dashboards it is on. Every dashboard counts, also one the user may not read, since the chart
+	changes on each; no dashboard's name is sent."""
+	check_enabled()
+	doc = frappe.read_doc("Chart", chart)
+	dashboards = frappe.get_all(
+		"Dashboard Item",
+		filters={"parenttype": "Dashboard", "chart": chart},
+		fields=["parent"],
+		distinct=True,
+		pluck="parent",
+	)
+	return {"can_write": frappe.has_permission("Chart", "write", doc), "dashboards": len(dashboards)}
 
 
 def _shows_totals(doc) -> bool:

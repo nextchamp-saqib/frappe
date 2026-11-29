@@ -22,10 +22,11 @@ import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import CardActions from "./card_actions.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
-import { card_subtitle, describe_filters, skip_notes } from "./card_filters.js";
+import { card_period, card_subtitle, describe_filters, skip_notes } from "./card_filters.js";
 import { period_label, range_label, range_of } from "./periods.js";
 import { field_words } from "../field_words.js";
 import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
+import { is_changed_since } from "../errors.js";
 
 const props = defineProps({
 	item: { type: Object, required: true },
@@ -69,6 +70,8 @@ const taking = ref("");
 const can_keep = ref(false);
 const keep_detail = ref("");
 const keeping = ref(false);
+// Keep refused: the chart changed since the refusal was read
+const keep_stale = ref(false);
 
 const is_chart = computed(() => props.item.item_type === "Chart");
 const ex = computed(() => props.editor?.ex || null);
@@ -149,7 +152,10 @@ async function load() {
 			// amounts of several currencies are not added: the engine says so, with its ways
 			data.value = null;
 			refusal.value = answer.result.refused;
-			if (!ex.value && !way.value) know_keep();
+			if (!ex.value && !way.value) {
+				refused_modified = answer.chart.modified;
+				know_keep();
+			}
 			return;
 		}
 		data.value = answer;
@@ -243,6 +249,8 @@ async function run_live() {
 // Edit it is the panel's change, as in Explore; an editor of the chart may Keep it
 
 let refusal_kept = null;
+// the chart's `modified` its refusal was read at, whose ways Keep saves
+let refused_modified = null;
 async function take(w) {
 	if (ex.value) return ex.value.take_way(w);
 	refusal_kept = refusal.value;
@@ -261,51 +269,42 @@ function back() {
 }
 async function know_keep() {
 	can_keep.value = false;
+	keep_stale.value = false;
 	keep_detail.value = "";
 	const chart = props.item.chart;
 	try {
-		const [write, boards] = await Promise.all([
-			call("frappe.client.has_permission", {
-				doctype: "Chart",
-				docname: chart,
-				perm_type: "write",
-			}),
-			call("frappe.client.get_list", {
-				doctype: "Dashboard",
-				filters: [["Dashboard Item", "chart", "=", chart]],
-				fields: ["name"],
-				limit_page_length: 0,
-			}),
-		]);
+		const keep = await call("frappe.analytics.api.get_keep", { chart });
 		if (chart !== props.item.chart) return;
-		can_keep.value = Boolean(write?.has_permission);
+		can_keep.value = Boolean(keep.can_write);
 		keep_detail.value =
-			(boards || []).length > 1
-				? __("Changes {0} on {1} dashboards", [title.value, boards.length])
+			keep.dashboards > 1
+				? __("Changes {0} on {1} dashboards", [title.value, keep.dashboards])
 				: __("Changes {0} for everyone who reads it", [title.value]);
 	} catch {
 		can_keep.value = false;
 	}
 }
-// Keep saves the way's spec as the chart's; Explore then reads the chart from it, not from the
-// steps it kept of the spec before
+// Keep saves the way's spec as the chart's, unless the chart changed since its refusal was read:
+// then the way stays shown for the visit, and the card says why it was not kept
 async function keep() {
 	const w = (refusal.value?.ways || []).find((x) => x.way === way.value);
 	if (!w) return;
 	keeping.value = true;
 	try {
-		const { explore, ...options } = data.value?.chart?.options || {};
-		await call("frappe.client.set_value", {
-			doctype: "Chart",
-			name: props.item.chart,
-			fieldname: { spec: JSON.stringify(w.spec), options: JSON.stringify(options) },
+		await call("frappe.analytics.api.keep_way", {
+			chart: props.item.chart,
+			spec: w.spec,
+			modified: refused_modified,
 		});
 		way.value = "";
 		refusal_kept = null;
 		host.notify?.(__("Kept: {0} reads {1}", [title.value, w.label.toLowerCase()]), "green");
 		await load();
 	} catch (e) {
-		host.notify?.(error_text(e), "red");
+		if (is_changed_since(e)) {
+			keep_stale.value = true;
+			can_keep.value = false;
+		} else host.notify?.(error_text(e), "red");
 	} finally {
 		keeping.value = false;
 	}
@@ -424,7 +423,12 @@ const subtitle = computed(() =>
 	card_subtitle({
 		description: own_options.value.description,
 		show_period: own_options.value.show_period !== false,
-		period: figure_period.value || period_text.value,
+		period: card_period({
+			figure: figure_period.value,
+			range: period_text.value,
+			of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
+			read: !["loading", "currencies"].includes(state.value),
+		}),
 		reached: reached_text.value,
 		own: own_filters_text.value,
 		notes: notes.value,
@@ -767,7 +771,13 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:can_keep="can_keep"
 					:keep_detail="keep_detail"
 					:keeping="keeping"
-					:taken_detail="can_keep ? '' : __('For this visit')"
+					:taken_detail="
+						keep_stale
+							? __('This chart changed since you opened it. Reload to see it.')
+							: can_keep
+							? ''
+							: __('For this visit')
+					"
 					@back="back"
 					@keep="keep"
 				/>
