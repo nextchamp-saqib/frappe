@@ -26,7 +26,7 @@ const props = defineProps({
 	checked: { type: Object, default: null },
 	id: { type: String, default: "" },
 });
-const emit = defineEmits(["pick", "into", "update:highlight"]);
+const emit = defineEmits(["pick", "into", "remove", "update:highlight"]);
 
 const ROW = 28;
 const PAD = 4;
@@ -195,7 +195,10 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							:class="checked ? 'text-ink-gray-8' : ''"
 							>{{ r.item.label }}</span
 						>
-						<template v-if="is_current(r.item) || r.item.into" #suffix>
+						<template
+							v-if="is_current(r.item) || r.item.into || r.item.remove"
+							#suffix
+						>
 							<span class="flex items-center gap-1.5">
 								<span
 									v-if="is_current(r.item) && !checked"
@@ -211,6 +214,18 @@ defineExpose({ scroll_to, scroll_to_current, items });
 									@click.stop="emit('into', r.item)"
 								>
 									<span class="lucide-chevron-right size-4" />
+								</button>
+								<button
+									v-if="r.item.remove"
+									type="button"
+									tabindex="-1"
+									class="-my-1 -mr-1 grid size-5 place-items-center rounded-3 text-ink-gray-5 hover:bg-surface-gray-4 hover:text-ink-gray-8"
+									:aria-label="__('Remove {0}', [r.item.label])"
+									:title="__('Remove')"
+									data-row-remove
+									@click.stop="emit('remove', r.item)"
+								>
+									<span class="lucide-x size-4" />
 								</button>
 							</span>
 						</template>

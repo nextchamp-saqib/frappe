@@ -25,6 +25,7 @@ import {
 	FORMATS,
 	account_level,
 	disabled_level,
+	removable_level,
 	empty_level,
 	failed_level,
 	field_level,
@@ -299,6 +300,14 @@ function move(k, d) {
 								empty="Not grouped: one row per invoice"
 								:root="disabled_level"
 							/>
+						</div>
+					</figure>
+					<figure>
+						<figcaption class="mb-2 text-sm text-ink-gray-5">
+							rows that can go: a value's conditions
+						</figcaption>
+						<div data-gallery="list-removable">
+							<PickerCell title="Count" :root="removable_level" />
 						</div>
 					</figure>
 					<figure>

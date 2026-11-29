@@ -198,6 +198,32 @@ export const long_level = () => ({
 	],
 });
 
+// a value's own conditions: each row goes by its × or Delete, the list stays open
+export function removable_level() {
+	const rows = ["Status is Paid", "Grand Total more than 1,00,000.00"];
+	const level = () => ({
+		title: "Only where…",
+		noun: "condition",
+		groups: [
+			{
+				label: "",
+				items: [
+					...rows.map((label, i) => ({
+						key: `where:${i}`,
+						label,
+						icon: i ? "lucide-hash" : "lucide-list",
+						remove: () => {
+							rows.splice(i, 1);
+							return rows.length ? level() : null;
+						},
+					})),
+					{ key: "where:add", label: "And where…", icon: "lucide-plus" },
+				],
+			},
+		],
+	});
+	return level();
+}
 export const disabled_level = () => ({
 	placeholder: "Group by…",
 	noun: "field",

@@ -92,8 +92,15 @@ const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || 
 const label_of = (name) => ex.label_of(ex.at.value, name);
 const COMPANY = / \(Company Currency\)$/;
 
+// a column beside a value has the icon of the row that added it
+const SHOW_AS_ICON = {
+	percent_change: "lucide-trending-up",
+	change: "lucide-move-vertical",
+	share_of_total: "lucide-percent",
+	running_total: "lucide-sigma",
+};
 function icon(n) {
-	if (n.show_as) return "lucide-percent";
+	if (n.show_as) return SHOW_AS_ICON[n.show_as] || "lucide-percent";
 	if (n.kind === "formula") return "lucide-square-function";
 	if (n.kind === "saved") return "lucide-circle-check";
 	if (n.aggregate && n.aggregate !== "Count") return "lucide-sigma";
@@ -210,7 +217,8 @@ function actions(n) {
 				key: "act:save_metric",
 				label: __("Save as Metric"),
 				icon: "lucide-circle-check",
-				disabled: Boolean(blocked(n)),
+				// not offered before the permission is known: taking it leaves Explore
+				disabled: can_save_metric.value !== true || Boolean(blocked(n)),
 				title: blocked(n),
 				action: "save_metric",
 			},
@@ -232,27 +240,38 @@ function actions(n) {
 			next: () => where_level(n),
 		});
 	const groups = own.length ? [{ label: __("This value"), items: own }] : [];
-	if (!n.show_as)
-		groups.push({
-			label: __("Add a column beside it"),
-			items: [
-				change_row("percent_change", __("% change"), "lucide-trending-up"),
-				change_row("change", __("Change"), "lucide-move-vertical"),
-				{
-					key: "act:share_of_total",
-					label: __("% of total"),
-					icon: "lucide-percent",
-					action: "share_of_total",
-				},
-				{
-					key: "act:running_total",
-					label: __("Running total"),
-					icon: "lucide-sigma",
-					action: "running_total",
-				},
-			],
-		});
+	// a column beside a value is one of each kind; a column's own list changes its kind
+	const base = n.show_as ? base_of(n) : n;
+	const rows = column_rows(n.show_as ? "as:" : "act:").map((row) => {
+		if (row.show_as === n.show_as) return row;
+		if (!base || !beside(base, row.show_as)) return row;
+		return { ...row, disabled: true, hint: __("beside it"), title: __("Already beside it") };
+	});
+	groups.push({
+		label: n.show_as ? __("Show it as") : __("Add a column beside it"),
+		items: rows,
+	});
 	return groups;
+}
+function column_rows(prefix) {
+	const row = (action, words) => {
+		const r = change_row(action, words, SHOW_AS_ICON[action]);
+		return { ...r, key: `${prefix}${action}`, action: `${prefix}${action}`, show_as: action };
+	};
+	return [
+		row("percent_change", __("% change")),
+		row("change", __("Change")),
+		{ ...row("share_of_total", __("% of total")), hint: "", disabled: false, title: "" },
+		{ ...row("running_total", __("Running total")), hint: "", disabled: false, title: "" },
+	];
+}
+// what a column beside a value is made of, but for how it shows and what names it
+const plain = ({ id, key, label, show_as, ...x }) => JSON.stringify(x);
+function base_of(col) {
+	return shown.value.find((m) => !m.show_as && plain(m) === plain(col)) || null;
+}
+function beside(n, kind) {
+	return shown.value.find((m) => m.show_as === kind && plain(m) === plain(n)) || null;
 }
 // a change from the period before needs a date in Group By: the row says which it adds, by month
 const date_label = computed(() => {
@@ -334,6 +353,13 @@ function where_level(n) {
 						return {
 							key: `where:${i}`,
 							label: where_one(f),
+							// × on the row, or Delete: the condition goes, the list stays open
+							remove: () => {
+								const k = open.value.index;
+								write_where(k, shown.value[k].where.toSpliced(i, 1));
+								const now = shown.value[k];
+								return now.where?.length ? where_level(now) : null;
+							},
 							icon: field_icon(field),
 							field,
 							next: () => ({
@@ -382,8 +408,11 @@ function set_where(k, value, path) {
 	else if (i >= 0) where.splice(i, 1);
 	else if (filter) where.push(filter);
 	else return;
+	write_where(k, where);
+}
+function write_where(k, where) {
+	const n = shown.value[k];
 	// the columns beside it are copies of it, and count the same rows
-	const plain = ({ id, key, label, show_as, ...x }) => JSON.stringify(x);
 	const numbers = [...shown.value];
 	numbers[k] = { ...n, where };
 	for (let j = k + 1; j < numbers.length && numbers[j].show_as; j++) {
@@ -412,10 +441,12 @@ const root = computed(() => {
 		...level,
 		placeholder: __("Change the value…"),
 		top_first: true,
-		groups: [...actions(n), { label: __("Change it to"), items }],
+		// a column beside a value follows its value: its own list is what it shows
+		groups: n.show_as ? actions(n) : [...actions(n), { label: __("Change it to"), items }],
 	};
 });
 function current_of(n) {
+	if (n.show_as) return [`as:${n.show_as}`];
 	if (n.kind === "formula") return ["formula"];
 	if (n.kind === "saved") return ["saved", `saved:${n.name}`];
 	// a value of another DocType is none of this source's
@@ -435,7 +466,8 @@ function edit(el, k) {
 		opener: el,
 		index: k,
 		current: current_of(shown.value[k]),
-		depth: 0,
+		// a formula opens in its editor, its list a Back away
+		depth: shown.value[k].kind === "formula" && !shown.value[k].show_as ? 1 : 0,
 	};
 }
 const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));
@@ -497,17 +529,48 @@ function act(action, k) {
 	if (action === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, copy));
 	// the metric's page, new, with this value's fields: it is named and saved there
 	if (action === "save_metric") return go(host, new_metric_href(metric_doc(n)));
+	if (action.startsWith("as:")) return show_as(k, action.slice("as:".length));
+	if (action.startsWith("act:")) action = action.slice("act:".length);
+	if (beside(n, action)) return;
 	const added = { ...copy, show_as: action };
 	if (n.label) added.label = `${n.label}: ${show_as_short(action, __)}`;
 	// a change from the period before groups by the date the numbers read, by month
-	if (["change", "percent_change"].includes(action) && !dated.value) {
-		const month = INTERVALS.find((i) => i.label === "Month").value;
-		step.value.group = [...step.value.group, { field: ex.date_field.value, interval: month }];
-	}
+	if (["change", "percent_change"].includes(action)) add_month();
 	// after the columns already beside it, in the order they were added
 	let at = k + 1;
 	while (at < numbers.length && numbers[at].show_as) at++;
 	set_numbers(numbers.toSpliced(at, 0, added));
+}
+// the month a change added to Group By goes with the last change column, as it came
+let month_added = null;
+function add_month() {
+	if (dated.value) return;
+	const month = INTERVALS.find((i) => i.label === "Month").value;
+	month_added = { field: ex.date_field.value, interval: month };
+	step.value.group = [...step.value.group, month_added];
+}
+function drop_month() {
+	if (!month_added) return;
+	if (shown.value.some((m) => ["change", "percent_change"].includes(m.show_as))) return;
+	const { field, interval } = month_added;
+	month_added = null;
+	step.value.group = step.value.group.filter(
+		(g) => !(g.field === field && g.interval === interval)
+	);
+}
+// a column beside a value changes what it shows; a name the person gave it says the new kind
+function show_as(k, kind) {
+	const n = shown.value[k];
+	if (kind === n.show_as) return;
+	if (["change", "percent_change"].includes(kind)) add_month();
+	const was = `: ${show_as_short(n.show_as, __)}`;
+	const label = n.label?.endsWith(was)
+		? `${n.label.slice(0, -was.length)}: ${show_as_short(kind, __)}`
+		: n.label;
+	const numbers = [...shown.value];
+	numbers[k] = { ...n, show_as: kind, ...(label ? { label } : {}) };
+	set_numbers(numbers);
+	drop_month();
 }
 function remove(k) {
 	// the Count a grouped result shows when no value is picked is not removed: it would come back
@@ -524,6 +587,7 @@ function remove(k) {
 	const resting = gone.id ? resting_on(shown.value, [gone.id]) : [];
 	if (resting.length) return (asking.value = { k, resting });
 	set_numbers(shown.value.filter((_, i) => i !== k));
+	drop_month();
 }
 const asking = ref(null);
 function remove_with_formulas() {

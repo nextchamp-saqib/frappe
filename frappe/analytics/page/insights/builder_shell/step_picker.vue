@@ -59,6 +59,11 @@ function initial_stack() {
 	return out;
 }
 const stack = ref(initial_stack());
+// the first list says the item as it is now: a change made from a step under it shows on Back
+watch(
+	() => props.root,
+	(root) => (stack.value[0] = { ...stack.value[0], level: root })
+);
 const top = computed(() => stack.value[stack.value.length - 1]);
 const level = computed(() => top.value.level);
 const depth = computed(() => stack.value.length - 1);
@@ -159,6 +164,13 @@ function choose(it) {
 	if (it.next) return push(it.next(), it);
 	emit("pick", { item: it, path: [...top.value.crumbs, it] });
 }
+// a row that can go (a value's condition): its level, as it is without it; none left goes Back
+function remove(it) {
+	const next = it.remove();
+	if (!next) return back();
+	stack.value[stack.value.length - 1] = { ...top.value, level: next };
+	land();
+}
 // into a Link's fields: an editor's question goes along, as with a row that goes on
 function into(it) {
 	if (!top.value.resolve) return push(it.into(), it);
@@ -234,6 +246,10 @@ function keys(e) {
 		return;
 	}
 	const it = flat.value[highlight.value];
+	if (it?.remove && (e.key === "Delete" || (e.key === "Backspace" && !query.value))) {
+		e.preventDefault();
+		return remove(it);
+	}
 	const at_end =
 		e.target?.selectionStart != null && e.target.selectionStart === query.value.length;
 	const action = key_action(e, { query: query.value, depth: depth.value, item: it, at_end });
@@ -361,6 +377,7 @@ defineExpose({ back, done, depth });
 				:empty_text="empty_text"
 				@pick="choose"
 				@into="into"
+				@remove="remove"
 			/>
 			<div
 				v-if="hints"
