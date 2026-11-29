@@ -106,6 +106,25 @@ describe("search", () => {
     ]);
   });
 
+  test("the group with the closest match comes first", () => {
+    const level = {
+      groups: [
+        {
+          label: "Often used",
+          items: [{ key: "customer_item_code", label: "Customer's Item Code" }],
+        },
+        {
+          label: "Sales Invoice Item",
+          items: [{ key: "item_code", label: "Item Code" }],
+        },
+      ],
+    };
+    assert.deepEqual(
+      search_groups(level, "item code").map((g) => g.label),
+      ["Sales Invoice Item", "Often used"]
+    );
+  });
+
   test("rank says how a label meets the search", () => {
     assert.equal(rank("Status", "status"), 0);
     assert.equal(rank("Status", "sta"), 1);
@@ -203,6 +222,13 @@ describe("keys", () => {
         { query: "st", item: { into: () => ({}) } }
       ),
       null
+    );
+    assert.equal(
+      key_action(
+        { key: "ArrowRight" },
+        { query: "st", at_end: true, item: { into: () => ({}) } }
+      ),
+      "into"
     );
     assert.equal(key_action({ key: "Home" }, { query: "st" }), null);
   });

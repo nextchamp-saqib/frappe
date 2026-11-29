@@ -179,7 +179,9 @@ function keys(e) {
 		return;
 	}
 	const it = flat.value[highlight.value];
-	const action = key_action(e, { query: query.value, depth: depth.value, item: it });
+	const at_end =
+		e.target?.selectionStart != null && e.target.selectionStart === query.value.length;
+	const action = key_action(e, { query: query.value, depth: depth.value, item: it, at_end });
 	if (!action) return;
 	e.preventDefault();
 	if (action === "down" || action === "up") {

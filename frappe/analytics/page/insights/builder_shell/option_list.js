@@ -26,9 +26,13 @@ export function search_groups(level, query, further_label = "Fields of linked re
 			.filter((x) => x.r >= 0)
 			.sort((a, b) => (q ? a.r - b.r : 0) || a.k - b.k)
 			.map((x) => x.it);
+	const best = (items) => Math.min(...items.map((it) => rank(it.label, q)));
 	const groups = (level.groups || [])
 		.map((g) => ({ ...g, items: keep(g.items || []) }))
 		.filter((g) => g.items.length);
+	// searched, the group holding the closest match comes first ("item code": Item Code, not
+	// an earlier group's Customer's Item Code)
+	if (q) groups.sort((a, b) => best(a.items) - best(b.items));
 	if (q && level.search_only?.length) {
 		const extra = keep(level.search_only);
 		if (extra.length)
@@ -87,7 +91,7 @@ export function page(items, from, delta, size = 10) {
 }
 
 // what a key does in a list: move, pick, open a row's deeper list, go back a step, or nothing
-export function key_action(e, { query = "", depth = 0, item = null } = {}) {
+export function key_action(e, { query = "", depth = 0, item = null, at_end = false } = {}) {
 	if (e.altKey || e.ctrlKey || e.metaKey) return null;
 	switch (e.key) {
 		case "ArrowDown":
@@ -105,7 +109,8 @@ export function key_action(e, { query = "", depth = 0, item = null } = {}) {
 		case "Enter":
 			return "pick";
 		case "ArrowRight":
-			return item?.into && !query ? "into" : null;
+			// typed "customer", → at the end of the words goes into its fields; inside them it moves the caret
+			return item?.into && (!query || at_end) ? "into" : null;
 		case "ArrowLeft":
 		case "Backspace":
 			return !query && depth > 0 ? "back" : null;

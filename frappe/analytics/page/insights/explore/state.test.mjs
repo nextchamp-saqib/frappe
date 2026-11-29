@@ -1123,3 +1123,22 @@ test("a later step grouped by the earlier Count counts under another key", () =>
   assert.deepEqual(spec.group_by, ["count"]);
   assert.notEqual(spec.metrics[0].key, "count");
 });
+
+import { offered_date_field } from "./state.js";
+
+test("a child table's rows are dated by their document", () => {
+  const s = new_step({
+    type: "DocType",
+    name: "Sales Invoice Item",
+    parent_doctype: "Sales Invoice",
+  });
+  const fields = [
+    { fieldname: "creation", is_date: true },
+    { fieldname: "parent.posting_date", is_date: true, via: "parent" },
+  ];
+  assert.equal(offered_date_field(s, fields), "parent.posting_date");
+  assert.equal(
+    offered_date_field(new_step({ type: "DocType", name: "ToDo" }), fields),
+    "creation"
+  );
+});

@@ -293,15 +293,22 @@ export function date_field_of(step, fields = []) {
 	const dated = step.group.find((g) => g.interval);
 	if (dated) return dated.field;
 	if (step.date_field) return step.date_field;
-	return step.picks_date_field === false ? null : pick_date_field(fields);
+	return step.picks_date_field === false ? null : pick_date_field(fields, step);
 }
 
 /** The date field the panel offers for the step's period: its own, else the source's usual one. */
 export function offered_date_field(step, fields = []) {
-	return date_field_of(step, fields) || pick_date_field(fields);
+	return date_field_of(step, fields) || pick_date_field(fields, step);
 }
 
-export function pick_date_field(fields) {
+export function pick_date_field(fields, step = null) {
+	// a child table's rows are dated by their document: an invoice's items by its posting date
+	if (step?.source?.parent_doctype) {
+		for (const name of PREFERRED_DATE_FIELDS.filter((n) => n !== "creation")) {
+			const f = fields.find((x) => x.fieldname === `parent.${name}`);
+			if (f?.is_date) return f.fieldname;
+		}
+	}
 	const dates = fields.filter((f) => f.is_date && !f.fieldname.includes(".") && !f.calculated);
 	for (const name of PREFERRED_DATE_FIELDS) {
 		if (dates.some((f) => f.fieldname === name)) return name;
