@@ -1,0 +1,101 @@
+// The fields a picker lists, in the order a person looks for them (grammar P3, P4): "Often used"
+// (the date the step reads, the title, the status, the list view's and the standard filters'
+// fields), then every other field in the form's order, then the record's own bookkeeping. Two
+// fields that read alike are told apart by a hint ("company currency"). Kept apart from the
+// components so it is tested.
+
+const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
+
+// a tree's bookkeeping is nobody's field
+const BOOKKEEPING = new Set(["lft", "rgt", "old_parent"]);
+// the record's own: last, under their own heading
+const RECORD = ["name", "owner", "creation", "modified", "modified_by", "docstatus", "idx"];
+const NUMERIC = new Set(["Int", "Float", "Currency", "Percent", "Duration"]);
+const COMPANY = / \(Company Currency\)$/;
+
+const base = (f) => String(f.fieldname).split(".").pop();
+
+/** A field's label without its currency, and the hint that tells it from its twin: "Grand
+ * Total" in "company currency" or in the document's own ("invoice currency"). */
+export function currency_twins(fields, noun = "document", __ = ID) {
+	const labels = new Set(fields.map((f) => String(f.label)));
+	const out = new Map();
+	for (const f of fields) {
+		const label = String(f.label);
+		if (COMPANY.test(label)) {
+			out.set(f.fieldname, {
+				label: label.replace(COMPANY, ""),
+				hint: __("company currency"),
+			});
+		} else if (f.fieldtype === "Currency" && labels.has(`${label} (Company Currency)`)) {
+			out.set(f.fieldname, { label, hint: __("{0} currency", [noun]) });
+		}
+	}
+	return out;
+}
+
+/** The noun a document's own currency is named by: "invoice" of Sales Invoice. */
+export function currency_noun(doctype) {
+	const words = String(doctype || "")
+		.trim()
+		.split(/\s+/);
+	return (words[words.length - 1] || "document").toLowerCase();
+}
+
+/** [{ label, items: [{ key, label, hint, field }] }]: the fields of one level, grouped. `meta` is
+ * the DocType's (its list view, standard filters, title); `lead` the fieldnames that go first. */
+export function field_groups(fields, { meta = null, lead = [], self_label = "", __ = ID } = {}) {
+	const kept = fields.filter((f) => !BOOKKEEPING.has(base(f)));
+	const often = new Set(lead);
+	if (meta?.title_field) often.add(meta.title_field);
+	for (const df of meta?.fields || [])
+		if (df.in_list_view || df.in_standard_filter) often.add(df.fieldname);
+	if (kept.some((f) => f.fieldname === "status")) often.add("status");
+	const twins = currency_twins(kept, currency_noun(self_label), __);
+	const row = (f) => {
+		const twin = twins.get(f.fieldname);
+		return {
+			key: f.fieldname,
+			label: twin?.label || f.label,
+			hint: twin?.hint || "",
+			field: f,
+		};
+	};
+	const is_record = (f) => RECORD.includes(f.fieldname);
+	const first = kept
+		.filter((f) => often.has(f.fieldname) && !is_record(f))
+		.sort((a, b) => rank(lead, a) - rank(lead, b));
+	const rest = kept.filter((f) => !often.has(f.fieldname) && !is_record(f));
+	const record = RECORD.map((n) => kept.find((f) => f.fieldname === n)).filter(Boolean);
+	return [
+		{ label: __("Often used"), items: first.map(row) },
+		{ label: self_label, items: rest.map(row) },
+		{ label: __("Record"), items: record.map(row) },
+	].filter((g) => g.items.length);
+}
+// the lead fields first, in their order; the rest keep the form's
+function rank(lead, f) {
+	const k = lead.indexOf(f.fieldname);
+	return k < 0 ? lead.length : k;
+}
+
+/** The fields a sum or an average reads, the ones a person means first: amounts (the company's
+ * currency before the document's), then other numbers, and rates and percentages last, since a
+ * sum of an exchange rate means nothing (critic 87 #18). */
+export function number_fields(fields) {
+	const weight = (f) => {
+		const label = String(f.label);
+		if (/rate|percent|discount|exchange|conversion/i.test(label) || f.fieldtype === "Percent")
+			return 3;
+		if (f.fieldtype === "Currency") return COMPANY.test(label) ? 0 : 1;
+		return 2;
+	};
+	return fields
+		.filter(
+			(f) =>
+				f.can_aggregate !== false && NUMERIC.has(f.fieldtype) && !BOOKKEEPING.has(base(f))
+		)
+		.map((f, k) => ({ f, k }))
+		.sort((a, b) => weight(a.f) - weight(b.f) || a.k - b.k)
+		.map(({ f }) => f);
+}

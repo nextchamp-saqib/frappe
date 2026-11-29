@@ -1,0 +1,66 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { currency_noun, field_groups, number_fields } from "./field_groups.js";
+
+const F = [
+  { fieldname: "name", label: "ID", fieldtype: "Data" },
+  { fieldname: "customer", label: "Customer", fieldtype: "Link" },
+  { fieldname: "posting_date", label: "Posting Date", fieldtype: "Date" },
+  { fieldname: "status", label: "Status", fieldtype: "Select" },
+  { fieldname: "conversion_rate", label: "Exchange Rate", fieldtype: "Float" },
+  { fieldname: "grand_total", label: "Grand Total", fieldtype: "Currency" },
+  {
+    fieldname: "base_grand_total",
+    label: "Grand Total (Company Currency)",
+    fieldtype: "Currency",
+  },
+  { fieldname: "total_qty", label: "Total Quantity", fieldtype: "Float" },
+  { fieldname: "lft", label: "Left", fieldtype: "Int" },
+  { fieldname: "owner", label: "Created By", fieldtype: "Link" },
+];
+const META = {
+  title_field: "customer",
+  fields: [{ fieldname: "grand_total", in_list_view: 1 }],
+};
+
+test("the date the step reads, the title, the status and the list view's fields come first", () => {
+  const g = field_groups(F, {
+    meta: META,
+    lead: ["posting_date"],
+    self_label: "Sales Invoice",
+  });
+  assert.deepEqual(
+    g.map((x) => x.label),
+    ["Often used", "Sales Invoice", "Record"]
+  );
+  assert.deepEqual(
+    g[0].items.map((i) => i.key),
+    ["posting_date", "customer", "status", "grand_total"]
+  );
+  assert.deepEqual(
+    g[2].items.map((i) => i.key),
+    ["name", "owner"]
+  );
+  assert.ok(!g.flatMap((x) => x.items).some((i) => i.key === "lft"));
+});
+
+test("two amounts of one name carry their currency", () => {
+  const items = field_groups(F, { self_label: "Sales Invoice" }).flatMap(
+    (g) => g.items
+  );
+  const own = items.find((i) => i.key === "grand_total");
+  const base = items.find((i) => i.key === "base_grand_total");
+  assert.equal(own.label, "Grand Total");
+  assert.equal(base.label, "Grand Total");
+  assert.equal(own.hint, "invoice currency");
+  assert.equal(base.hint, "company currency");
+  assert.equal(currency_noun("Sales Order"), "order");
+});
+
+test("a sum is offered on amounts first, rates last", () => {
+  assert.deepEqual(
+    number_fields(F).map((f) => f.fieldname),
+    ["base_grand_total", "grand_total", "total_qty", "conversion_rate"]
+  );
+});

@@ -12,8 +12,11 @@ import { translate as __ } from "@framework/ui/utils";
 import OptionList from "./option_list.vue";
 import { key_action, page, search_groups, step } from "./option_list.js";
 import { OPERATORS, parse_number } from "./item_summary.js";
+import { BETWEEN, period_groups } from "./periods.js";
 
 const props = defineProps({
+	// { label, fieldtype, choices?: [value | { key, label }], periods?: period_groups(...),
+	//   kind?: "list" | "date" | "number" | "text" }
 	field: { type: Object, required: true },
 	// a list [..] or { not, values }; a period's name or { between: [from, to] }; { op, value, to }
 	value: { default: null },
@@ -23,6 +26,7 @@ const props = defineProps({
 const emit = defineEmits(["done", "or", "back"]);
 
 const kind = computed(() => {
+	if (props.field.kind) return props.field.kind;
 	const t = props.field.fieldtype;
 	if (t === "Date" || t === "Datetime") return "date";
 	if (["Currency", "Float", "Int", "Percent"].includes(t)) return "number";
@@ -44,7 +48,9 @@ const search = ref("");
 // (A1); the split is the one at open, so a tick does not move a row under the pointer
 const chosen_at_open = new Set(picked.value);
 const values_level = computed(() => {
-	const all = (props.field.choices || []).map((c) => ({ key: c, label: c }));
+	const all = (props.field.choices || []).map((c) =>
+		typeof c === "object" ? { key: c.key, label: c.label } : { key: c, label: String(c) }
+	);
 	if (!chosen_at_open.size) return { groups: [{ label: "", items: all }] };
 	return {
 		groups: [
@@ -71,32 +77,29 @@ const list_value = () =>
 	negate.value === "not" ? { not: true, values: [...picked.value] } : [...picked.value];
 
 // ── a date
-const PERIODS = [
-	{ label: "", items: ["Any time"] },
-	{ label: __("Days"), items: ["Today", "Yesterday", "Last 7 days", "Last 30 days"] },
-	{
-		label: __("Months"),
-		items: ["This month", "Last month", "Last 3 months", "Last 6 months", "Last 12 months"],
-	},
-	{ label: __("Quarters"), items: ["This quarter", "Last quarter"] },
-	{
-		label: __("Years"),
-		items: ["This year", "Last year", "This fiscal year", "Last fiscal year"],
-	},
-	{ label: "", items: ["Between…"] },
-].map((g) => ({ ...g, items: g.items.map((p) => ({ key: p, label: __(p) })) }));
+const PERIODS = props.field.periods || period_groups({}, __);
 const between = ref(!!props.value?.between);
 const from = ref(props.value?.between?.[0] || "");
 const to = ref(props.value?.between?.[1] || "");
 const period_flat = PERIODS.flatMap((g) => g.items);
-const period_now = computed(() => (props.value?.between ? "Between…" : props.value || "Any time"));
+const period_now = computed(() => (props.value?.between ? BETWEEN : props.value || "Any time"));
 function pick_period(it) {
-	if (it.key === "Between…") {
+	if (it.key === BETWEEN) {
 		between.value = true;
 		return nextTick(() => root.value?.querySelector("input")?.focus());
 	}
 	emit("done", it.key);
 }
+
+// ── a text
+const TEXT_OPS = [
+	{ label: __("is"), value: "=" },
+	{ label: __("is not"), value: "!=" },
+	{ label: __("contains"), value: "like" },
+	{ label: __("does not contain"), value: "not like" },
+];
+const text_op = ref(kind.value === "text" ? props.value?.op || "=" : "=");
+const text = ref(kind.value === "text" ? props.value?.value ?? "" : "");
 
 // ── a number
 const OPS = Object.entries(OPERATORS).map(([value, label]) => ({ label: __(label), value }));
@@ -114,6 +117,7 @@ const why_not = computed(() => {
 		if (from.value > to.value) return __("The first date is after the second");
 		return "";
 	}
+	if (kind.value === "text") return String(text.value).trim() ? "" : __("Type a value");
 	if (kind.value !== "number") return "";
 	if (number_value.value.value == null)
 		return String(num.value).trim() ? __("Type a number") : __("Type a value");
@@ -126,6 +130,8 @@ function apply() {
 	if (why_not.value) return;
 	if (kind.value === "list") emit("done", list_value());
 	else if (kind.value === "number") emit("done", number_value.value);
+	else if (kind.value === "text")
+		emit("done", { op: text_op.value, value: String(text.value).trim() });
 	else if (between.value) emit("done", { between: [from.value, to.value] });
 }
 
@@ -294,6 +300,44 @@ onMounted(() => {
 					why_not
 				}}</span>
 				<Button size="sm" :label="__('Periods')" @click="between = false" />
+				<Button
+					size="sm"
+					variant="solid"
+					:label="__('Apply')"
+					:disabled="!!why_not"
+					@click="apply"
+				/>
+			</div>
+		</template>
+
+		<!-- a text: how it is matched, and the words -->
+		<template v-else-if="kind === 'text'">
+			<div class="flex flex-col gap-2 p-2">
+				<Select
+					v-model="text_op"
+					size="sm"
+					:options="TEXT_OPS"
+					:aria-label="__('How {0} is matched', [field.label])"
+				/>
+				<TextInput
+					v-model="text"
+					size="sm"
+					type="text"
+					:placeholder="__('Value')"
+					:aria-label="__('Value')"
+					data-step-focus
+					@keydown.enter.prevent="apply"
+				/>
+			</div>
+			<div
+				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				data-step-foot
+			>
+				<span
+					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
+					aria-live="polite"
+					>{{ why_not }}</span
+				>
 				<Button
 					size="sm"
 					variant="solid"
