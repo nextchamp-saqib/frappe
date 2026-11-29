@@ -173,7 +173,16 @@ def insights_query(
 	columns = [
 		{
 			k: c[k]
-			for k in ("name", "label", "fieldtype", "currency", "mixed_currency", "currencies", "show_as")
+			for k in (
+				"name",
+				"label",
+				"fieldtype",
+				"currency",
+				"currency_field",
+				"currency_group",
+				"currencies",
+				"show_as",
+			)
 			if c.get(k)
 		}
 		for c in result["columns"]
@@ -183,7 +192,7 @@ def insights_query(
 		"rows": result["rows"][:MAX_ROWS],
 		"row_count": len(result["rows"]),
 	}
-	for key in ("skipped_filters", "partial", "currency_split", "not_permitted", "empty_periods_not_filled"):
+	for key in ("skipped_filters", "partial", "not_permitted", "empty_periods_not_filled"):
 		if result.get(key):
 			out[key] = result[key]
 	if limited := _limited_to(parsed):
