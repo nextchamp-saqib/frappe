@@ -485,4 +485,105 @@ export const CHOICES = [
 		touches:
 			"spec part 11 (`Chart.options`, a strict reader), chart_tab.vue (sections by type), chart_config.js (series, stacked, referenceLines from options), the table's totals and colour scale.",
 	},
+
+	// ---- the third round (ticket 100): Saqib's picks of 29 Nov asked for three drawings
+	{
+		id: "group_editor",
+		round: 3,
+		wide: true,
+		title: "The group's editor, and where order and top N live",
+		ask: "Choice 5 again. Saqib: 'in A, the group by item need to open the group by editor, it opening order picker is weird'. In every idea a click on a group opens the group's own editor, on its field. The ideas differ in where the order (largest, A to Z, my order) and the top N with Other live. Try both cases: SQ01, the statuses in the process's order, and a top 10 of customers. The Chart tab holds the card's description and the switch for its period line (his answer to choice 8).",
+		ideas: [
+			{
+				letter: "A",
+				name: "In the group's editor, under the field",
+				for: "One place for everything about a grouping: its field, then its order, then how many show and whether the rest are Other. The item says it back: 'my order', 'largest first · top 10, Other'. SQ01 is the editor's My order list; the top 10 is two choices in the same editor.",
+				cost: "The editor is taller (320px with My order's list). A person who looks for the order on the result does not find it there; a click on a column head would have to write into this editor (U2).",
+			},
+			{
+				letter: "B",
+				name: "On the result's column head",
+				for: "The group's editor holds only the field. The order and how many are a small menu on the result's column head, where a list or a spreadsheet keeps them; the item still says them.",
+				cost: "A chart has no column heads, so the result needs a table under it, or the menu has no home on a bar chart and on a card. The setting lives away from the panel that holds every other setting (standard 6).",
+			},
+			{
+				letter: "C",
+				name: "An Order section, under Values",
+				for: "The group's editor holds only the field. Order and Show are two items of their own section, each opened as a filter is, so both are seen without a click.",
+				cost: "A section for two settings that most charts leave as they are; with two groupings it must say which grouping each order is for. One more section on a 19rem panel.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "It is Saqib's words: the group opens its own editor, and the order and the top N are part of the grouping, so they sit under its field. Nothing new on the panel. B's column-head menu can come later as a shortcut that writes into the same setting (U2), not as a second home.",
+		},
+		touches:
+			"group_by_section.vue (the item opens an editor step, not the field list), a group editor step on builder_shell/editor_step.vue (field, order, show), state.js (order_by with values, limit and Other on the grouping), item_summary.js group_summary (its order and top N). Spec: nothing new (part 3 and limit exist; 'Other' needs a `limit_other` flag or the rest computed by the screen: not in the spec yet).",
+	},
+	{
+		id: "columns",
+		round: 3,
+		wide: true,
+		title: "One Columns section, and a formula box over a row's fields",
+		ask: "Choices 10 and 12 as one. Saqib: 'formula box (like 13's) but what if the new column need a field from another related table, and isn't this similar to 12's column section? if yes, then a single \"column\" section is fine after source'. One Columns section after Source holds a list's shown columns and the new columns a formula makes; switch the result between a list and grouped. The box is choice 13's chips over fields: + Field… opens the step picker, a linked record's field too (UR25: Customer › Territory › Parent Territory); the functions are the kinds the engine has (ticket 93). Each idea keeps a formula in those kinds and says how, under the box. Open a case's formula from the row above the frame, or type one.",
+		ideas: [
+			{
+				letter: "A",
+				name: "One line, functions inside functions",
+				for: 'Any formula the kinds can hold, as one line: if (days between (Date, Delivery Date) > 14, "Late", "On time"). It is kept as two columns, the first feeding the second, and reopens as the line it was. In a list the new columns sit among the shown ones, where the person puts them; grouped, the section lists the new columns only.',
+				cost: "The spec needs one key: `part_of` on a column that feeds another, so the screen shows one item and reopens one line (a KEY_VERSIONS entry). Up to 3 deep. A long line wraps in a 320px box.",
+			},
+			{
+				letter: "B",
+				name: "One function a column",
+				for: "Each column is one function over fields and other new columns, so it is kept as exactly one of the engine's kinds and the spec needs nothing new. To nest, a person makes the inner column first and uses its chip: Late or on time over Days to delivery. The section keeps new columns at its end, under 'New columns'.",
+				cost: "A formula inside a formula is refused with what to do ('make days between (Date, Delivery Date) a column of its own first'). A column that only feeds another shows in the list too.",
+			},
+			{
+				letter: "C",
+				name: "A formula, and an if as condition rows",
+				for: "Numbers, dates and words are typed as in A; 'Words by conditions' makes an if as rows: a field, how it compares, a value, 'and'/'or' between rows (as 11C), and the word it gives. Kept as one if with its conditions as the spec's filters, any-of for 'or'.",
+				cost: "Two ways to write an if in one box. A condition on a computed value (days between > 14) needs that value as a column first. A condition row is the filter's grammar drawn again inside the editor (the step picker cannot open a condition step from an editor yet).",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "It is the box Saqib asked for: one line, like 13's, with fields reached through the picker, and a formula is written as a person thinks it. The kinds stay the only thing the engine runs, so nothing in the engine changes; the cost is one key in the spec, `part_of`, to keep a nested formula one item. B is the fallback with no spec change.",
+		},
+		touches:
+			"a Columns section after Source (explore/columns_section.vue grows the new columns; values_section.vue gives way in a list as L1), a formula box editor step (a chips line on builder_shell's editor step, the functions, + Field… through pick_field), a reader from chips to the kinds and back (round3/row_formula.js is the drawing of it), every field level (a 'New columns' group). Spec: A adds `part_of` (B and C nothing). builder_shell/step_picker.vue: → into a Link's fields inside an editor's field step loses the editor's question; fixed when this is built (round3/fields3.js says how).",
+	},
+	{
+		id: "second_step",
+		round: 3,
+		wide: true,
+		title: "The way to a second step",
+		ask: "Saqib on choice 7: 'A is fine but \"then of N customers\" would need extra query, a split is fine, but i don't like the \"+ group again\" because it would be a rarely done action shown always'. The divider names the step by what it works on, without a count. The ideas differ in where 'Filter the result' and 'Group the result again' live before a second step exists: not shown always, and still found by the person who needs it. UR30: invoices by customer and month; then only the months over ₹ 10 L; then those months counted per customer (RP-D1 is the same path by week).",
+		ideas: [
+			{
+				letter: "A",
+				name: "In the pickers a person already opens",
+				for: "Filters' + lists the fields, then 'The result's values' (Sum of Net Total: more than ₹ 10 L filters the result). Group By's + ends with 'Group the result again…', as it ends with Related records. The person who wants it is already in that list.",
+				cost: "A result filter and a row filter start in one list, told apart by their group heading; the person who does not open a + never learns the second step exists.",
+			},
+			{
+				letter: "B",
+				name: "A ⋯ menu on the Values heading",
+				for: "One small button beside Values' +, with a tooltip: 'Work on the result: filter it, group it again'. Both ways in one place, next to what they work on.",
+				cost: "A menu that says nothing until opened; a ⋯ on one section and not the others breaks the one-control-per-section rule (N7).",
+			},
+			{
+				letter: "C",
+				name: "On the result's column heads",
+				for: "Each head of the result is a menu: sort it, filter by it ('only months over ₹ 10 L'), group these rows again. The person who looks at the numbers acts on them where they are.",
+				cost: "Found only by clicking a head; a chart has no heads (the table under it, or the legend, would carry them). The panel shows the second step only after it is made.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "It adds no control: the way to a second step is one more group in pickers that exist (P4), the shape Related records already has. Filters and Group By are where a person goes with 'only the big months' and 'count them per customer'. C can come later as a shortcut from the result, writing the same step.",
+		},
+		touches:
+			"explore_screen.vue (the foot's two buttons go), filters_section.vue and group_by_section.vue (a last group in their root level that starts the next step), step_sections.vue (the divider without a count, already 'Then, of the result …'), use_explore.js add_after.",
+	},
 ];

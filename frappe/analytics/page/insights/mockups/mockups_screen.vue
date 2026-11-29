@@ -34,6 +34,10 @@ const VIEWS = {
 	formula: defineAsyncComponent(() => import("./choices/formula.vue")),
 	bar: defineAsyncComponent(() => import("./choices/bar.vue")),
 	chart_tab: defineAsyncComponent(() => import("./choices/chart_tab.vue")),
+	// the third round (ticket 100): Saqib's picks asked for three drawings, on ticket 91's primitives
+	group_editor: defineAsyncComponent(() => import("./round3/group_choice.vue")),
+	columns: defineAsyncComponent(() => import("./round3/columns_choice.vue")),
+	second_step: defineAsyncComponent(() => import("./round3/second_step_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -54,8 +58,14 @@ const ROUNDS = [
 		title: __("Second round: what the spec's next parts add"),
 		choices: CHOICES.filter((c) => c.round === 2),
 	},
+	{
+		n: 3,
+		title: __("Third round: what Saqib's picks asked to see drawn"),
+		choices: CHOICES.filter((c) => c.round === 3),
+	},
 ];
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
+const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -116,11 +126,27 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						}}
 					</p>
 				</div>
+				<div
+					v-if="!one && c.id === first_of_round_3"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="3"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Third round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"Saqib picked among the fifteen choices on 29 Nov (mvp/grammar.md). Three of his answers asked for a drawing first: these. They are made of ticket 91's primitives (builder_shell), the parts the screens are built of now, so they look as the product will."
+							)
+						}}
+					</p>
+				</div>
 				<div class="flex max-w-4xl flex-col gap-1.5">
 					<span
-						v-if="one && c.round === 2"
+						v-if="one && c.round"
 						class="text-sm font-medium uppercase tracking-wide text-ink-gray-5"
-						>{{ __("Second round") }}</span
+						>{{ c.round === 3 ? __("Third round") : __("Second round") }}</span
 					>
 					<h2 class="text-xl font-semibold text-ink-gray-9">
 						{{ CHOICES.indexOf(c) + 1 }}. {{ c.title }}
