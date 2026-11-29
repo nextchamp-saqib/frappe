@@ -282,18 +282,26 @@ onMounted(() => {
 				:empty_text="values_empty"
 				@pick="toggle"
 			/>
+			<p
+				v-if="tree_many"
+				class="mt-auto border-t border-outline-gray-1 px-2.5 py-1.5 text-sm text-ink-gray-6"
+				role="status"
+				data-step-why
+			>
+				{{ tree_many }}
+			</p>
 			<div
-				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				:class="{ 'mt-auto': !tree_many }"
 				data-step-foot
 			>
 				<span
 					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
 					aria-live="polite"
 					>{{
-						tree_many ||
-						(picked.size
+						picked.size
 							? __("{0} chosen", [picked.size])
-							: __("Any {0}", [field.label]))
+							: __("Any {0}", [field.label])
 					}}</span
 				>
 				<Button
