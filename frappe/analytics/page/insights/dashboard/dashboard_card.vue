@@ -1,22 +1,25 @@
 <script setup>
-// One card of a dashboard: a chart, a number, a table as Desk's list, or a text block.
-// The reader's ⋯ has Open in Explore, View rows and Download; a click on a bar or a point opens the
-// rows behind it. In Edit a click selects the card; the selected card's title is typed on it, its
-// grip moves it and its right edge resizes it. A card changed in the panel draws from the panel.
+// One card of a dashboard: a chart, a number, or a text block. Every card says its period and
+// any filter of its own in frappe-ui's subtitle, and what the bar did not reach (grammar U4).
+// A number is the builder's number card, one figure per currency; a chart is drawn by
+// chart.vue; when there is nothing to draw, the card says why in the builder's card states
+// (loading, failed with Retry, refused, no rows: T3 to T6). The ⋯ has Open in Explore, View
+// rows and Download; a click on a bar, a point or a number opens the rows behind it.
+// In Edit a click selects the card and opens it in the panel; its grip moves it, its × removes
+// it, both always in view (N1), and its right edge resizes it once it is selected.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Button, Dropdown, LoadingIndicator, TextInput, Textarea, Tooltip, call } from "frappe-ui";
+import { Button, Textarea, call } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { format_period } from "../chart/chart_config.js";
-import ResultTable from "../builder_shell/result_table.vue";
-import {
-	card_title,
-	error_text,
-	is_permission_error,
-	spec_as_run,
-	time_range_of,
-} from "./use_dashboard.js";
+import NumberCard from "../builder_shell/number_card.vue";
+import ResultState from "../builder_shell/result_state.vue";
+import CardActions from "./card_actions.vue";
+import { number_figures } from "../builder_shell/number_figures.js";
+import { describe_filters } from "./card_filters.js";
+import { period_label, range_label, range_of } from "./periods.js";
+import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
 
 const props = defineProps({
 	item: { type: Object, required: true },
@@ -36,14 +39,15 @@ const props = defineProps({
 });
 const emit = defineEmits([
 	"select",
-	"title",
 	"text",
 	"remove",
 	"drill",
 	"explore",
 	"resize",
 	"grip",
+	"open_filter",
 ]);
+const host = useHost();
 
 const data = ref(null);
 const error = ref(null);
@@ -52,7 +56,6 @@ let request = 0;
 
 const is_chart = computed(() => props.item.item_type === "Chart");
 const ex = computed(() => props.editor?.ex || null);
-// a card changed in the panel shows the panel's rows, or its spec run with the dashboard's filters
 const rows_mode = computed(() => ex.value && ex.value.current_mode.value === "rows");
 const live_spec = computed(() => (ex.value && !rows_mode.value ? ex.value.spec.value : null));
 
@@ -68,7 +71,11 @@ const options = computed(() => {
 	const { explore, ...rest } = data.value?.chart?.options || props.item.chart_doc?.options || {};
 	return rest;
 });
-const title = computed(() => card_title(props.item));
+const title = computed(() => card_title(props.item) || __("Untitled chart"));
+// the chart's own spec, before the bar's filters and period were added to it
+const own_spec = computed(
+	() => live_spec.value || data.value?.chart?.spec || props.item.chart_doc?.spec || null
+);
 
 const request_key = computed(() =>
 	JSON.stringify([
@@ -129,11 +136,12 @@ async function run_saved() {
 		chart: props.item.chart,
 		filters: props.values,
 		// no pick: each chart reads its own period
-		time_range: time_range_of(props.timespan) || undefined,
+		time_range: range_of(props.timespan) || undefined,
 		// the saved dashboard's own rule for which filter reaches which chart; in Edit the draft's
 		// rule is already in `values`
 		dashboard: props.editing ? undefined : props.dashboard,
 	});
+	if (answer.locked) return answer;
 	const skipped = answer.result?.skipped_filters || [];
 	const spec = spec_as_run(answer.chart.spec, answer.run, skipped);
 	return { ...answer, spec: as_covered(spec, answer.result?.covers) };
@@ -142,7 +150,7 @@ async function run_saved() {
 async function run_live() {
 	const run = {
 		filters: Object.entries(props.values).map(([k, v]) => [k, "=", v]),
-		time_range: time_range_of(props.timespan),
+		time_range: range_of(props.timespan),
 	};
 	const result = await call("frappe.analytics.api.query", {
 		spec: live_spec.value,
@@ -167,15 +175,9 @@ function as_covered(spec, covers) {
 watch(request_key, load, { immediate: true });
 onBeforeUnmount(() => request++);
 
-// -- what the card draws
+// -- what the card says under its title (U4)
 
 const result = computed(() => {
-	if (rows_mode.value) {
-		const r = ex.value.shown_rows.value;
-		return r
-			? { columns: r.columns, rows: r.rows, total: r.total, total_capped: r.total_capped }
-			: null;
-	}
 	if (ex.value && data.value?.result) {
 		// the panel's headings: "Customer › Territory", a period by its date field
 		const shown = ex.value.shown_result.value?.columns || [];
@@ -186,38 +188,96 @@ const result = computed(() => {
 	}
 	return data.value?.result || null;
 });
-// the dashboard's filters that did not reach this chart: left out by the dashboard, or a field
-// the chart's source does not have. The card says so, or its numbers read as filtered.
-const not_applied = computed(() => {
-	const skipped = (data.value?.result?.skipped_filters || [])
-		.map((s) => s.filter?.[0])
-		.filter((f) => f in props.values || (f === "(date)" && props.timespan))
-		.map((f) => (f === "(date)" ? __("Date") : props.filter_labels[f] || f));
-	return [...new Set([...props.left_out, ...skipped])];
-});
-// the days the card's numbers cover, as every card says them
-const covers_text = computed(() => {
-	const r = data.value?.result;
-	if (!r || rows_mode.value) return "";
-	if (!r.covers) return __("Any time");
-	const day = (v) => (v ? format_period(v, "day") : "…");
-	const { from, to } = r.covers;
-	return from === to ? day(from) : `${day(from)} – ${day(to)}`;
-});
-const not_applied_text = computed(() =>
-	not_applied.value.length ? __("Not filtered by {0}", [not_applied.value.join(", ")]) : ""
+const skipped = computed(() =>
+	(data.value?.result?.skipped_filters || []).map((s) => s.filter?.[0])
 );
-const is_table = computed(() => chart_type.value === "Table");
-const is_number = computed(() => chart_type.value === "Number");
-
-const height_class = computed(() => {
-	if (!is_chart.value) return "";
-	if (is_number.value) return "h-[84px]";
-	if (is_table.value) return "h-[380px]";
-	return "h-[280px]";
+// the dashboard's filters that did not reach this chart: left out by the dashboard, or a field
+// the chart's source does not have. The card says so, or its numbers read as filtered (std 4).
+const not_applied = computed(() => {
+	const fields = skipped.value
+		.filter((f) => f in props.values)
+		.map((f) => props.filter_labels[f] || f);
+	return [...new Set([...props.left_out, ...fields])];
 });
+const period_text = computed(() => {
+	if (rows_mode.value) return "";
+	const date_skipped = skipped.value.includes("(date)");
+	if (props.timespan && !date_skipped)
+		return period_label(props.timespan, { __, locale: host.locale });
+	const own = range_label(own_spec.value?.time?.range || null, { __, locale: host.locale });
+	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
+});
+const own_filters_text = computed(() =>
+	describe_filters(own_spec.value?.filters || [], { __, label_of: humanize })
+);
+// a Number over time reads its last period: the card says that one ("Nov 2026 (to date)")
+const subtitle = computed(() =>
+	[
+		(state.value === "number" && figures.value?.figures.length && figures.value.period) ||
+			period_text.value,
+		...own_filters_text.value,
+		not_applied.value.length ? __("not by {0}", [not_applied.value.join(", ")]) : "",
+	]
+		.filter(Boolean)
+		.join(" · ")
+);
+function humanize(fieldname) {
+	const known = {
+		docstatus: "Document Status",
+		creation: "Created On",
+		modified: "Last Updated On",
+	};
+	if (known[fieldname]) return __(known[fieldname]);
+	return __(fieldname.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()));
+}
 
-// -- the reader's ⋯
+const is_number = computed(() => chart_type.value === "Number");
+const figures = computed(() =>
+	result.value
+		? number_figures(result.value.columns, result.value.rows, {
+				partial: result.value.partial,
+				locale: host.locale,
+				__,
+		  })
+		: null
+);
+
+// a result whose every value is empty or nought draws nothing: a series of empty buckets is said
+// as no rows, not drawn as bare axes (T3)
+function has_values(r) {
+	const at = r.columns.map((c, k) => (c.kind === "metric" ? k : -1)).filter((k) => k >= 0);
+	if (!at.length) return r.rows.length > 0;
+	return r.rows.some((row) =>
+		at.some((k) => {
+			const v = Array.isArray(row) ? row[k] : row[r.columns[k].name];
+			return v !== null && v !== undefined && v !== "" && Number(v) !== 0;
+		})
+	);
+}
+
+// what is drawn: a state, the number, or the chart
+const state = computed(() => {
+	if (error.value) return error.value.permission ? "refused" : "failed";
+	if (ex.value && !live_spec.value) return rows_mode.value ? "rows" : "pick";
+	if (!result.value) return "loading";
+	if (is_number.value) return "number";
+	return has_values(result.value) ? "chart" : "empty";
+});
+// no rows: what left nothing, with the one control to change named (T3)
+const empty_message = computed(() => {
+	const by = Object.entries(props.values).map(([k, v]) => `${props.filter_labels[k] || k} ${v}`);
+	return __("No data for {0}", [[period_text.value, ...by].join(" · ")]);
+});
+const empty_actions = computed(() =>
+	props.timespan && !props.editing
+		? [{ key: "period", label: __("Change the period"), icon: "lucide-calendar" }]
+		: []
+);
+const height_class = computed(() =>
+	chart_type.value === "Table" ? "h-[380px]" : is_number.value ? "" : "h-[280px]"
+);
+
+// -- the ⋯
 
 function on_point_click(point) {
 	if (props.editing || !data.value?.spec) return;
@@ -261,151 +321,145 @@ const menu = computed(() => [
 	{ label: __("Download"), icon: "lucide-download", onClick: download, disabled: !result.value },
 ]);
 
-// -- Edit: selected, the title, move and resize
-
 function on_click(event) {
 	if (!props.editing) return;
 	event.stopPropagation();
 	emit("select");
 }
+function on_state_action(key) {
+	if (key === "retry") load();
+	else if (key === "period") emit("open_filter", "timespan");
+}
+
+const FRAME = "rounded-4 border bg-surface-elevation-2";
 </script>
 
 <template>
 	<div
-		class="group relative flex h-full min-w-0 flex-col rounded-5 border bg-surface-base"
-		:class="[
-			selected
-				? 'border-outline-gray-4 ring-1 ring-outline-gray-4'
-				: 'border-outline-gray-2',
-			editing ? 'cursor-pointer' : '',
-			is_chart && !is_number ? 'p-4' : 'px-4 py-3',
-		]"
+		class="relative h-full min-w-0"
+		:class="editing ? 'cursor-pointer' : ''"
 		:data-card="item.chart || item._key"
+		:data-card-state="is_chart ? state : 'text'"
 		@click="on_click"
 	>
 		<template v-if="is_chart">
 			<div
-				v-if="!is_number || editing"
-				class="flex h-7 min-w-0 items-center gap-1"
-				data-card-head
+				:class="[
+					is_number && state === 'number' ? 'rounded-4' : `${FRAME} px-4 py-3`,
+					selected
+						? 'border-outline-gray-4 ring-1 ring-outline-gray-4'
+						: 'border-outline-gray-1',
+					height_class || 'h-full',
+				]"
+				class="flex min-w-0 flex-col"
 			>
-				<span
-					v-if="editing"
-					class="lucide-grip-vertical size-4 shrink-0 cursor-grab text-ink-gray-4"
-					:title="__('Drag to move')"
-					data-grip
-					@pointerdown="emit('grip')"
-				/>
-				<TextInput
-					v-if="selected"
-					class="title-input min-w-0 flex-1"
-					variant="ghost"
-					:model-value="title"
-					:placeholder="__('Title')"
-					data-card-title
-					@update:model-value="(v) => emit('title', v)"
-					@click.stop
-				/>
-				<span
-					v-else-if="!is_number"
-					class="min-w-0 flex-1 truncate text-base font-semibold text-ink-gray-8"
-					>{{ title }}</span
+				<NumberCard
+					v-if="is_number && state === 'number'"
+					class="h-full"
+					:class="selected ? '!border-outline-gray-4' : ''"
+					:title="title"
+					:subtitle="subtitle"
+					:figures="figures?.figures || []"
+					:delta="figures?.delta || null"
+					:locale="host.locale"
+					:formats="host.number_formats || null"
+					:opens="!editing && Boolean(figures?.figures.length)"
+					data-card-number
+					@open="on_point_click(null)"
 				>
-				<span v-else class="flex-1" />
-				<span
-					v-if="covers_text && !is_number && !selected"
-					class="shrink-0 text-sm text-ink-gray-5"
-					data-card-period
-					>{{ covers_text }}</span
-				>
-				<Tooltip v-if="not_applied_text && !is_number" :text="not_applied_text">
-					<span
-						class="lucide-filter-x size-3.5 shrink-0 text-ink-gray-5"
-						:aria-label="not_applied_text"
-						data-card-not-filtered
-					/>
-				</Tooltip>
-				<LoadingIndicator v-if="loading && result" class="size-3.5 text-ink-gray-4" />
-				<Button
-					v-if="selected"
-					variant="ghost"
-					size="sm"
-					icon="lucide-x"
-					:tooltip="__('Remove from dashboard')"
-					:aria-label="__('Remove from dashboard')"
-					data-card-remove
-					@click.stop="emit('remove')"
-				/>
-				<Dropdown v-if="!editing" :options="menu" align="end">
-					<template #trigger>
-						<Button
-							variant="ghost"
-							size="sm"
-							icon="lucide-more-horizontal"
-							:aria-label="__('Chart menu')"
-							data-card-menu
+					<template #actions>
+						<CardActions
+							:title="title"
+							:editing="editing"
+							:loading="loading"
+							:menu="menu"
+							@grip="emit('grip')"
+							@remove="emit('remove')"
 						/>
 					</template>
-				</Dropdown>
-			</div>
-			<div class="relative min-h-0" :class="[height_class, is_table ? 'flex flex-col' : '']">
-				<ResultTable
-					v-if="is_table && !error"
-					:columns="result?.columns || []"
-					:rows="result?.rows || []"
-					:total="result ? result.total ?? result.rows.length : null"
-					:total_capped="!!result?.total_capped"
-					:loading="loading || (rows_mode && ex.loading.value)"
-				/>
+				</NumberCard>
+
 				<AnalyticsChart
-					v-else
+					v-else-if="state === 'chart'"
 					:chart_type="chart_type"
-					:columns="result?.columns || []"
-					:rows="result?.rows || []"
-					:partial="result?.partial || null"
-					:options="is_number ? { ...options, sparkline: false } : options"
-					:title="is_number && !selected ? title : ''"
-					:subtitle="is_number ? covers_text : ''"
+					:columns="result.columns"
+					:rows="result.rows"
+					:partial="result.partial || null"
+					:options="options"
+					:title="title"
+					:subtitle="subtitle"
 					:card="false"
-					:loading="(loading || ex?.loading.value) && !result && !error"
-					:error="
-						error ||
-						(ex && !live_spec && !rows_mode
-							? { hint: true, message: __('Pick a value') }
-							: null)
-					"
 					:on-point-click="editing ? null : on_point_click"
-					:on-retry="error && !error.permission ? load : null"
-				/>
-				<Tooltip v-if="not_applied_text && is_number" :text="not_applied_text">
-					<span
-						class="lucide-filter-x !absolute right-8 top-0.5 size-3.5 text-ink-gray-5"
-						:aria-label="not_applied_text"
-						data-card-not-filtered
-					/>
-				</Tooltip>
-				<Dropdown
-					v-if="is_number && !editing"
-					:options="menu"
-					align="end"
-					class="!absolute -top-1 right-0"
 				>
-					<template #trigger>
-						<Button
-							variant="ghost"
-							size="sm"
-							icon="lucide-more-horizontal"
-							:aria-label="__('Chart menu')"
-							class="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-							data-card-menu
+					<template #actions>
+						<CardActions
+							:title="title"
+							:editing="editing"
+							:loading="loading"
+							:menu="menu"
+							@grip="emit('grip')"
+							@remove="emit('remove')"
 						/>
 					</template>
-				</Dropdown>
+				</AnalyticsChart>
+
+				<ResultState
+					v-else
+					shape="card"
+					:card="false"
+					:kind="
+						state === 'pick' || state === 'rows'
+							? 'empty'
+							: state === 'chart' || state === 'number'
+							? 'loading'
+							: state
+					"
+					:title="title"
+					:subtitle="state === 'refused' ? '' : subtitle"
+					:message="
+						state === 'refused' || state === 'failed'
+							? error.message
+							: state === 'pick'
+							? __('Pick a value in the panel')
+							: state === 'rows'
+							? __(
+									'This lists rows: pick a value or a Group By to put it on a dashboard'
+							  )
+							: state === 'empty'
+							? empty_message
+							: ''
+					"
+					:detail="state === 'refused' ? __('Ask your System Manager for access') : ''"
+					:actions="state === 'empty' ? empty_actions : null"
+					:class="is_number ? 'min-h-[100px]' : ''"
+					@action="on_state_action"
+				>
+					<template #actions>
+						<CardActions
+							:title="title"
+							:editing="editing"
+							:loading="loading"
+							:menu="state === 'empty' ? menu : null"
+							@grip="emit('grip')"
+							@remove="emit('remove')"
+						/>
+					</template>
+				</ResultState>
 			</div>
 		</template>
 
-		<div v-else-if="selected" class="flex items-start gap-1">
+		<div
+			v-else
+			:class="[
+				FRAME,
+				selected
+					? 'border-outline-gray-4 ring-1 ring-outline-gray-4'
+					: 'border-outline-gray-1',
+			]"
+			class="flex h-full items-start gap-1 px-4 py-3"
+		>
 			<Textarea
+				v-if="selected"
 				class="flex-1"
 				:model-value="item.text"
 				:rows="3"
@@ -413,18 +467,31 @@ function on_click(event) {
 				@update:model-value="(text) => emit('text', text)"
 				@click.stop
 			/>
-			<Button
-				variant="ghost"
-				size="sm"
-				icon="lucide-x"
-				:tooltip="__('Remove from dashboard')"
-				:aria-label="__('Remove from dashboard')"
-				@click.stop="emit('remove')"
-			/>
+			<p
+				v-else
+				class="flex-1 whitespace-pre-line text-p-base text-ink-gray-7"
+				data-card-text
+			>
+				{{ item.text }}
+			</p>
+			<template v-if="editing">
+				<span
+					class="lucide-grip-vertical mt-1.5 size-4 shrink-0 cursor-grab text-ink-gray-4"
+					:title="__('Drag to move')"
+					data-grip
+					@pointerdown="emit('grip')"
+				/>
+				<Button
+					variant="ghost"
+					size="sm"
+					icon="lucide-x"
+					:tooltip="__('Remove from dashboard')"
+					:aria-label="__('Remove the text from the dashboard')"
+					data-card-remove
+					@click.stop="emit('remove')"
+				/>
+			</template>
 		</div>
-		<p v-else class="whitespace-pre-line text-p-base text-ink-gray-7" data-card-text>
-			{{ item.text }}
-		</p>
 
 		<!-- the right edge: drag to Quarter, Third, Half or Full -->
 		<div
@@ -438,10 +505,3 @@ function on_click(event) {
 		</div>
 	</div>
 </template>
-
-<style scoped>
-.title-input :deep(input) {
-	font-weight: 600;
-	padding-left: 0.25rem;
-}
-</style>

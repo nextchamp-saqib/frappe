@@ -4,22 +4,24 @@
 // on a bar or a point, or View rows in a card's ⋯, opens the rows behind it in a drawer.
 // Edit is the same page, as wide: Add Chart in the page head, + Filter on the bar, and a click on a
 // card opens the builder panel for it on the right; a click outside closes it. Discard or Save.
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Button, call, Dialog, Popover } from "frappe-ui";
+import { computed, markRaw, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { Button, call, Dialog } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import DiscardDialog from "../discard_dialog.vue";
-import EmptyState from "../empty_state.vue";
+import ResultState from "../builder_shell/result_state.vue";
 import RowsDrawer from "../builder_shell/rows_drawer.vue";
-import ListMenu from "../builder_shell/list_menu.vue";
+import { field_icon } from "../builder_shell/use_field_picker.js";
 import { explore_href } from "../explore_link.js";
+import { load_meta } from "../explore/meta.js";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import AddChartMenu from "./add_chart_menu.vue";
+import BarButton from "./bar_button.vue";
 import CardEditor from "./card_editor.vue";
 import DashboardCard from "./dashboard_card.vue";
-import DateFilter from "./date_filter.vue";
 import FilterControl from "./filter_control.vue";
+import PeriodPicker from "./period_picker.vue";
 import { WIDTH_SHARE, card_title, error_text, use_dashboard } from "./use_dashboard.js";
 
 const props = defineProps({
@@ -131,10 +133,18 @@ function start_resize(item, event) {
 // -- Add Chart
 
 const adding = ref(false);
+const period_picker = ref(null);
+function open_add_chart() {
+	selected.value = null;
+	adding.value = true;
+}
 function add_chart(from) {
 	adding.value = false;
-	const item = d.add_item({ from, title: from.metric || "" });
-	selected.value = item._key;
+	const item = from.chart
+		? d.add_item({ chart: from.chart, chart_doc: { title: from.title } })
+		: d.add_item({ from, title: from.metric || "" });
+	// a saved chart is on as it is; a new one opens in the panel to be made
+	if (!from.chart) selected.value = item._key;
 	setTimeout(() => {
 		root.value
 			?.querySelector(`[data-grid-item="${item._key}"]`)
@@ -142,40 +152,89 @@ function add_chart(from) {
 	}, 50);
 }
 
-// -- + Filter: a field the dashboard's charts share
+// -- + Filter: a field the dashboard's charts share, the ones every card takes first
 
-const filter_fields = ref(null);
-const adding_filter = ref(false);
-async function load_filter_fields() {
-	filter_fields.value = null;
-	try {
-		filter_fields.value = await call("frappe.analytics.api.get_dashboard_filter_fields", {
-			charts: chart_cards.value.map((c) => c.chart),
-		});
-	} catch {
-		filter_fields.value = [];
-	}
-}
-watch(adding_filter, (open) => open && load_filter_fields());
-const filter_groups = computed(() => {
-	const taken = new Set(filters.value.map((f) => f.fieldname));
-	const total = chart_cards.value.length;
-	return [
-		{
-			items: (filter_fields.value || [])
-				.filter((f) => !taken.has(f.fieldname))
-				.map((f) => ({
-					key: f.fieldname,
-					label: __(f.label),
-					hint: f.charts === total ? "" : __("{0} of {1}", [f.charts, total]),
-					field: f,
-				})),
-		},
-	];
+const unsaved_cards = computed(
+	() => items.value.filter((i) => i.item_type === "Chart" && !i.chart).length
+);
+const add_filter_reason = computed(() => {
+	if (chart_cards.value.length) return "";
+	return unsaved_cards.value
+		? __("Save first: a filter is picked from the saved cards' fields")
+		: __("Add a chart first");
 });
-function add_filter(row) {
-	d.add_filter(row.field);
-	adding_filter.value = false;
+function filter_root() {
+	const level = reactive({
+		title: __("Filter"),
+		placeholder: __("Filter by…"),
+		noun: __("field"),
+		hints: "always",
+		loading: true,
+		groups: [],
+	});
+	Promise.all([
+		call("frappe.analytics.api.get_dashboard_filter_fields", {
+			charts: chart_cards.value.map((c) => c.chart),
+		}),
+		often_filtered(),
+	])
+		.then(([fields, often]) => {
+			const taken = new Set(filters.value.map((f) => f.fieldname));
+			const total = chart_cards.value.length;
+			const row = (f) => ({
+				key: f.fieldname,
+				label: __(f.label),
+				icon: field_icon(f),
+				hint: f.charts === total ? "" : __("{0} of {1} cards", [f.charts, total]),
+				field: f,
+			});
+			const free = (fields || []).filter((f) => !taken.has(f.fieldname));
+			const first = free.filter((f) => often.has(f.fieldname));
+			const rest = free.filter((f) => !often.has(f.fieldname));
+			level.groups = [
+				{ label: __("Often used"), items: first.map(row) },
+				{
+					label: __("On every card"),
+					items: rest.filter((f) => f.charts === total).map(row),
+				},
+				{
+					label: __("On some cards"),
+					items: rest.filter((f) => f.charts < total).map(row),
+				},
+			].filter((g) => g.items.length);
+			level.empty = __("The cards share no other field to filter on.");
+			level.loading = false;
+		})
+		.catch((e) => {
+			level.loading = false;
+			level.error = error_text(e);
+		});
+	return level;
+}
+// the fields a person filters the cards' DocTypes by: their list view's and standard filters'
+async function often_filtered() {
+	const specs = items.value.map((i) => i.chart_doc?.spec).filter(Boolean);
+	const doctypes = new Set();
+	const metrics = [];
+	for (const spec of specs)
+		for (const m of spec.metrics || []) {
+			if (m.doctype) doctypes.add(m.doctype);
+			else if (m.metric) metrics.push(m.metric);
+		}
+	if (metrics.length) {
+		const found = await call("frappe.analytics.api.search_metrics", { names: metrics }).catch(
+			() => []
+		);
+		for (const m of found || []) if (m.doctype) doctypes.add(m.doctype);
+	}
+	const out = new Set();
+	for (const meta of await Promise.all([...doctypes].map((d) => load_meta(d))))
+		for (const df of meta?.fields || [])
+			if (df.in_standard_filter || df.in_list_view) out.add(df.fieldname);
+	return out;
+}
+function add_filter({ item }) {
+	if (item?.field) d.add_filter(item.field);
 }
 
 // a filter's label by its field, for a card to name a filter it could not apply
@@ -264,6 +323,30 @@ async function save_cards() {
 	return { renamed, added };
 }
 
+// -- who may change it, said on the screen (std 8)
+
+const changers = ref(null);
+watch(
+	() => dash.value?.name,
+	async (n) => {
+		changers.value = null;
+		if (!n || dash.value.can_write) return;
+		changers.value = await call("frappe.analytics.access.who_can_change", {
+			doctype: "Dashboard",
+			name: n,
+		}).catch(() => null);
+	}
+);
+const access_text = computed(() => {
+	if (!dash.value || editing.value) return "";
+	if (dash.value.can_write) return __("You can change this dashboard");
+	const who = [...(changers.value?.roles || [])];
+	if (changers.value?.owner) who.unshift(changers.value.owner);
+	return who.length
+		? __("You can read this dashboard; {0} can change it", [who.join(__(" or "))])
+		: __("You can read this dashboard");
+});
+
 // -- the page head
 
 function report() {
@@ -274,10 +357,7 @@ function report() {
 			label: __("Add Chart"),
 			icon: "plus",
 			kind: "button",
-			onClick: () => {
-				selected.value = null;
-				adding.value = true;
-			},
+			onClick: open_add_chart,
 		});
 		actions.push({ label: __("Discard"), kind: "button", onClick: ask_discard });
 		actions.push({ label: __("Save"), icon: "save", kind: "primary", onClick: save });
@@ -377,26 +457,26 @@ const SPAN = {
 <template>
 	<div ref="root" class="dashboard-screen flex h-full min-h-0 w-full" data-dashboard>
 		<div class="dashboard-main min-h-0 min-w-0 flex-1 overflow-y-auto" @click="on_main_click">
-			<div v-if="d.load_error.value" class="p-4">
-				<EmptyState
-					icon="lucide-circle-alert"
-					:title="__('This dashboard could not load')"
-					:description="d.load_error.value"
-				/>
-				<div class="mt-2 flex justify-center">
-					<Button :label="__('Retry')" data-dashboard-retry @click="open()" />
-				</div>
-			</div>
-			<div v-else-if="dash?.locked && !editing" class="p-4" data-dashboard-locked>
-				<EmptyState
-					icon="lucide-lock"
-					:title="__('You cannot see this dashboard\'s numbers')"
-					:description="dash.locked"
-				/>
-			</div>
+			<ResultState
+				v-if="d.load_error.value"
+				kind="failed"
+				:message="__('This dashboard could not load')"
+				:detail="d.load_error.value"
+				data-dashboard-retry
+				@action="open()"
+			/>
+			<ResultState
+				v-else-if="dash?.locked && !editing"
+				kind="refused"
+				:message="__('You cannot see this dashboard\'s numbers')"
+				:detail="dash.locked"
+				:actions="[{ key: 'home', label: __('Go to Insights'), icon: 'lucide-house' }]"
+				data-dashboard-locked
+				@action="host.navigate?.('/desk/insights')"
+			/>
 			<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
 				<div class="flex flex-wrap items-center gap-2" data-filter-bar>
-					<DateFilter v-model="d.timespan.value" />
+					<PeriodPicker ref="period_picker" v-model="d.timespan.value" />
 					<FilterControl
 						v-for="f in filters"
 						:key="f.fieldname"
@@ -410,53 +490,72 @@ const SPAN = {
 						@applies_to="(v) => (f.applies_to = v ?? undefined)"
 						@remove="d.remove_filter(f.fieldname)"
 					/>
-					<Popover
-						v-if="editing"
-						v-model:open="adding_filter"
-						side="bottom"
-						align="start"
-					>
-						<template #trigger>
-							<Button
-								variant="ghost"
-								icon-left="lucide-plus"
-								:label="__('Filter')"
-								data-add-filter
-							/>
-						</template>
-						<div class="flex max-h-[360px] w-[280px] flex-col overflow-hidden p-1">
-							<ListMenu
-								:groups="filter_groups"
-								:loading="filter_fields === null"
-								:placeholder="__('Search')"
-								:empty="
-									chart_cards.length
-										? __('The charts share no other field to filter on.')
-										: __('Add a chart first.')
-								"
-								@pick="add_filter"
-							/>
-						</div>
-					</Popover>
+					<template v-if="editing">
+						<BarButton
+							v-if="!add_filter_reason"
+							variant="ghost"
+							icon="lucide-plus"
+							:label="__('Filter')"
+							:name="__('Add a filter')"
+							:root="filter_root"
+							data-add-filter
+							@pick="add_filter"
+						/>
+						<Button
+							v-else
+							variant="ghost"
+							icon-left="lucide-plus"
+							:label="__('Filter')"
+							:tooltip="add_filter_reason"
+							disabled
+							data-add-filter
+						/>
+						<span v-if="add_filter_reason" class="text-sm text-ink-gray-5">{{
+							add_filter_reason
+						}}</span>
+					</template>
+					<span class="flex-1" />
+					<span class="text-sm text-ink-gray-5" data-dashboard-access>{{
+						access_text
+					}}</span>
 				</div>
 				<p v-if="d.note.value" class="-mt-2 text-p-sm text-ink-gray-5" data-dashboard-note>
 					{{ d.note.value }}
 				</p>
 
 				<!-- the product's own words, never stored as a card: gone once there is one -->
-				<EmptyState
+				<div
 					v-if="!items.length"
-					icon="lucide-layout-dashboard"
-					:title="__('This dashboard is empty')"
-					:description="
-						editing
-							? __('Add a chart from the page head.')
-							: dash.can_write
-							? __('Click Edit to add charts.')
-							: ''
-					"
+					class="rounded-4 border border-dashed border-outline-gray-2"
 					data-dashboard-empty
-				/>
+				>
+					<ResultState
+						kind="empty"
+						:message="__('This dashboard is empty')"
+						:detail="
+							editing
+								? __('Add a saved chart, a metric or a DocType with Add Chart.')
+								: dash.can_write
+								? __('Edit it to add charts.')
+								: ''
+						"
+						:actions="
+							editing
+								? [
+										{
+											key: 'add',
+											label: __('Add Chart'),
+											icon: 'lucide-plus',
+											variant: 'solid',
+										},
+								  ]
+								: dash.can_write
+								? [{ key: 'edit', label: __('Edit'), icon: 'lucide-pencil' }]
+								: null
+						"
+						@action="(k) => (k === 'add' ? open_add_chart() : start_editing())"
+					/>
+				</div>
 
 				<div class="dashboard-grid">
 					<div
@@ -488,13 +587,13 @@ const SPAN = {
 							:selected="editing && selected === item._key"
 							:editor="editors[item._key] || null"
 							@select="select(item)"
-							@title="(t) => set_title(item, t)"
 							@text="(t) => (item.text = t)"
 							@remove="remove(item)"
 							@grip="pressed_grip = true"
 							@resize="(e) => start_resize(item, e)"
 							@drill="(at) => (drill = at)"
 							@explore="(spec) => open_in_explore(item, spec)"
+							@open_filter="period_picker?.open()"
 						/>
 					</div>
 				</div>
@@ -520,7 +619,13 @@ const SPAN = {
 			</template>
 		</aside>
 
-		<AddChartMenu v-if="adding" :corner="root" @pick="add_chart" @close="adding = false" />
+		<AddChartMenu
+			v-if="adding"
+			:corner="root"
+			:on_dashboard="chart_cards.map((c) => c.chart)"
+			@pick="add_chart"
+			@close="adding = false"
+		/>
 		<RowsDrawer
 			v-if="drill"
 			:key="JSON.stringify(drill.point)"

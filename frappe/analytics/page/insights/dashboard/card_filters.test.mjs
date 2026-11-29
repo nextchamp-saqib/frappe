@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { filters_after_removal } from "./card_filters.js";
+import { describe_filters, filters_after_removal } from "./card_filters.js";
 
 const company = { fieldname: "company", label: "Company" };
 
@@ -51,4 +51,27 @@ test("a filter that reaches no card stays when another chart's card goes", () =>
     filters: [none],
     gone: [],
   });
+});
+
+test("a card says its own filters in words", () => {
+  assert.deepEqual(
+    describe_filters(
+      [
+        ["territory", "=", "South India"],
+        ["creation", "timespan", "last month"],
+        ["status", "in", ["Paid", "Unpaid", "Overdue"]],
+      ],
+      {
+        label_of: (f) =>
+          ({ territory: "Territory", creation: "Created On", status: "Status" }[
+            f
+          ]),
+      }
+    ),
+    [
+      "Territory is South India",
+      "Created On Last month",
+      "Status is Paid, Unpaid +1",
+    ]
+  );
 });

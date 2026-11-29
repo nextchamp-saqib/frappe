@@ -7,30 +7,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text as plain_error_text } from "../errors.js";
 
 import { filters_after_removal } from "./card_filters.js";
-
-// "Any time" reads every date, past a chart's own timespan; no pick keeps each chart's own
-export const ANY_TIME = "any";
-
-// the presets of the date filter, as the reader reads them and the address keeps them
-export const DATE_PRESETS = [
-	"Today",
-	"This Week",
-	"This Month",
-	"This Quarter",
-	"This Year",
-	"Last Month",
-	"Last Quarter",
-	"Last Year",
-];
-
-/** A preset as the time range of spec v1: "This Year" is the current calendar year, "Last Month" the
- * calendar month before this one. `any` stays `any`; no pick is none. */
-export function time_range_of(preset) {
-	if (!preset || preset === ANY_TIME) return preset || null;
-	if (preset === "Today") return { calendar: "current", unit: "day" };
-	const [which, unit] = preset.toLowerCase().split(" ");
-	return { calendar: which === "this" ? "current" : "previous", unit };
-}
+import { ANY_TIME, period_key } from "./periods.js";
 
 /** A spec with what a run added to it (a dashboard's filter values and time range), as a spec of its
  * own: what the rows behind a point and Open in Explore read. A filter the run skipped for some
@@ -136,8 +113,7 @@ export function use_dashboard(name) {
 			if (v) out[f.fieldname] = v;
 		}
 		values.value = out;
-		const t = params.get("timespan");
-		timespan.value = t === ANY_TIME || DATE_PRESETS.includes(t) ? t : null;
+		timespan.value = period_key(params.get("timespan"));
 	}
 
 	function write_url_state() {
