@@ -29,6 +29,19 @@ const FIXTURE_MODULE = `
 	}
 `;
 
+// holds the desk on its page while `window.__may_leave` is false, and lists where it was asked to go
+const GUARDED_MODULE = `
+	export function mount(el, context) {
+		window.__asked = [];
+		window.__may_leave = false;
+		const release = context.host.before_leave((to) => {
+			window.__asked.push(to);
+			return Promise.resolve(window.__may_leave);
+		});
+		return Promise.resolve({ update() {}, unmount: release });
+	}
+`;
+
 function page_doc() {
 	return {
 		docs: [
@@ -49,7 +62,7 @@ function page_doc() {
 	};
 }
 
-async function visit_page(page, desk, { build = true, route = [] } = {}) {
+async function visit_page(page, desk, { build = true, route = [], module = FIXTURE_MODULE } = {}) {
 	await page.goto("/app/website");
 	await desk.ready();
 
@@ -65,7 +78,7 @@ async function visit_page(page, desk, { build = true, route = [] } = {}) {
 			frappe.boot.ui_islands = [...(frappe.boot.ui_islands || []), island];
 			frappe.set_route(page_name, ...route);
 		},
-		[PAGE, ISLAND, FIXTURE_MODULE, build, route]
+		[PAGE, ISLAND, module, build, route]
 	);
 	await getpage;
 }
@@ -112,6 +125,49 @@ test.describe("Frappe UI page", () => {
 		await expect(page.locator(".page-island-fixture")).toHaveText("");
 		await page.evaluate((page_name) => frappe.set_route(page_name, "later"), PAGE);
 		await expect(page.locator(".page-island-fixture")).toHaveText("later");
+	});
+
+	test("asks the island before set_route leaves, and stays when it says no", async ({
+		page,
+		desk,
+	}) => {
+		await visit_page(page, desk, { module: GUARDED_MODULE });
+		await expect.poll(() => page.evaluate(() => frappe.router.leave_guards.size)).toBe(1);
+		const here = new URL(page.url()).pathname;
+
+		await page.evaluate(() => frappe.set_route("todo"));
+		const asked = await page.evaluate(() => window.__asked);
+		expect(asked).toHaveLength(1);
+		expect(asked[0]).toMatch(/\/todo$/);
+		expect(new URL(page.url()).pathname).toBe(here);
+
+		await page.evaluate(() => (window.__may_leave = true));
+		await page.evaluate(() => frappe.set_route("todo"));
+		await expect(page).toHaveURL(/\/todo$/);
+	});
+
+	test("puts the page back when the island refuses Back", async ({ page, desk }) => {
+		await visit_page(page, desk, { module: GUARDED_MODULE });
+		await expect.poll(() => page.evaluate(() => frappe.router.leave_guards.size)).toBe(1);
+		const here = new URL(page.url()).pathname;
+
+		await page.goBack();
+		await expect.poll(() => page.evaluate(() => window.__asked.length)).toBe(1);
+		await expect.poll(() => new URL(page.url()).pathname).toBe(here);
+		await expect(page.locator(`#page-${PAGE}`)).toBeVisible();
+
+		await page.evaluate(() => (window.__may_leave = true));
+		await page.goBack();
+		await expect(page).toHaveURL(/\/website$/);
+	});
+
+	test("set_route stays synchronous while no island holds the page", async ({ page, desk }) => {
+		await visit_page(page, desk);
+		const moved = await page.evaluate(() => {
+			frappe.set_route("todo");
+			return window.location.pathname;
+		});
+		expect(moved).toMatch(/\/todo$/);
 	});
 
 	test("says the page is unbuilt when its bundle is missing", async ({ page, desk }) => {
