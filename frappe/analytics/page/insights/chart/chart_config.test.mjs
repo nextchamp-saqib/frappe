@@ -295,6 +295,44 @@ describe("periods", () => {
     assert.equal(format_period("2026-10-01", "quarter"), "Q4 2026");
   });
 
+  test("an hourly bucket keeps its hour", () => {
+    assert.equal(
+      time_grain(["2026-11-29 13:00:00", "2026-11-29 14:00:00"]),
+      "hour"
+    );
+    assert.equal(
+      time_grain(["2026-11-29 00:00:00", "2026-11-30 00:00:00"]),
+      "day"
+    );
+    assert.match(
+      format_period("2026-11-29 14:00:00", "hour", { locale: "en-GB" }),
+      /29 Nov.*14:00/
+    );
+  });
+
+  test("an empty group reads as its column names it", () => {
+    const config = chart_config(
+      "Bar",
+      [
+        {
+          name: "assigned_to",
+          label: "Assigned To",
+          kind: "group",
+          empty_label: "Not assigned",
+        },
+        { name: "count", label: "Count", kind: "metric", fieldtype: "Int" },
+      ],
+      [
+        ["a@example.com", 2],
+        [null, 3],
+      ],
+      {},
+      ENV
+    );
+    assert.ok(JSON.stringify(config).includes("Not assigned"));
+    assert.ok(!JSON.stringify(config).includes("Not Set"));
+  });
+
   test("an unknown chart type throws", () => {
     assert.throws(() => chart_config("Pie", [], []), /Unknown chart type Pie/);
   });

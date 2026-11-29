@@ -283,12 +283,12 @@ function axis_config(type, shape, options, fmt, env) {
 	const data = records.map((record) => {
 		const row = { ...record };
 		const x_raw = record[x];
-		const x_key = x_raw == null ? shape.not_set : time ? x_raw : String(x_raw);
+		const x_key = x_raw == null ? not_set(x_column, shape) : time ? x_raw : String(x_raw);
 		row[x] = x_key;
 		meta.x_values[x_key] = time ? { time: x_raw } : { group: { [x]: x_raw } };
 		if (split_columns.length) {
 			const key = split_columns
-				.map((c) => (record[c.name] == null ? shape.not_set : String(record[c.name])))
+				.map((c) => (record[c.name] == null ? not_set(c, shape) : String(record[c.name])))
 				.join(" · ");
 			row[SERIES_KEY] = key;
 			meta.split_values[key] = Object.fromEntries(
@@ -406,6 +406,7 @@ function period_label(value, grain, env, name = null) {
 		const d = new Date(value);
 		const pad = (n) => String(n).padStart(2, "0");
 		value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+		if (grain === "hour") value += ` ${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 	}
 	const label = name ? name(value, env) : format_period(value, grain, env);
 	const iso = String(value ?? "").slice(0, 10);
@@ -506,7 +507,7 @@ function donut_config(shape, options, fmt, env) {
 			const label = category_columns
 				.map((c) =>
 					record[c.name] == null
-						? shape.not_set
+						? not_set(c, shape)
 						: c.kind === "time"
 						? format_period(record[c.name], shape.grain, env)
 						: String(record[c.name])
@@ -675,8 +676,10 @@ function table_config(shape, options, fmt, env) {
 							: fmt.full(value, in_currency(column, row?.[column.currency_field]))
 				: column.kind === "time"
 				? (value) =>
-						value == null ? shape.not_set : format_period(value, shape.grain, env)
-				: (value) => (value == null ? shape.not_set : String(value)),
+						value == null
+							? not_set(column, shape)
+							: format_period(value, shape.grain, env)
+				: (value) => (value == null ? not_set(column, shape) : String(value)),
 	}));
 
 	// counts and sums add up; an average, a distinct count, a formula or a percent does not
@@ -780,6 +783,8 @@ function formatters(env) {
 
 /** The grain a list of ISO dates is spaced at, from the smallest gap between them. */
 export function time_grain(values) {
+	// an hourly bucket carries its hour (ticket 92: "14:00", not the day alone)
+	if (values.some((v) => /[ T](?!00:00)\d{2}:\d{2}/.test(String(v ?? "")))) return "hour";
 	const days = [...new Set(values.filter(Boolean).map(String))]
 		.map((v) => to_date(v))
 		.filter(Boolean)
@@ -815,6 +820,8 @@ export function format_period(value, grain, env = {}) {
 			return `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
 		case "month":
 			return date({ month: "short", year: "numeric" });
+		case "hour":
+			return date({ day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 		case "week":
 			return translate(env, "Week of {0}", [
 				date({ day: "numeric", month: "short", year: "numeric" }),
@@ -865,11 +872,17 @@ function sum_by(records, key, value_key) {
 }
 
 /** An ISO date or datetime, read as a local calendar day so no zone moves it. */
+// a group's empty value: its column's own name for it ("Not assigned", "No tags"), else "Not Set"
+function not_set(column, shape) {
+	return column?.empty_label || shape.not_set;
+}
+
 function to_date(value) {
 	if (value instanceof Date) return value;
-	const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ""));
+	const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(String(value ?? ""));
 	if (!match) return null;
-	return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+	const [, y, m, d, h = 0, min = 0] = match;
+	return new Date(Number(y), Number(m) - 1, Number(d), Number(h), Number(min));
 }
 
 function to_number(value) {
