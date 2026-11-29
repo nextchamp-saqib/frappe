@@ -526,13 +526,16 @@ export function use_explore(props, { embedded = false } = {}) {
 	async function save({ title, chart }) {
 		title = String(title || "").trim();
 		if (!title) throw new Error(__("Give the chart a name"));
-		// the name given here is the chart's one name: a title typed in the Chart tab was its draft
-		if (step.value.options?.title) {
-			const { title: typed, ...rest } = step.value.options;
-			step.value.options = rest;
-		}
+		// the name given here is the chart's one name: a title typed in the Chart tab was its draft,
+		// dropped once the chart is saved (a failed save keeps it)
+		const { title: typed, ...options } = step.value.options || {};
+		const drop_typed = () => {
+			if (typed !== undefined) step.value.options = options;
+		};
 		const base = to_spec(steps.value, shown.value, ctx.value);
-		const explore_state = { steps: JSON.parse(JSON.stringify(steps.value)), at: at.value };
+		const saved = JSON.parse(JSON.stringify(steps.value));
+		if (typed !== undefined) saved[shown.value].options = JSON.parse(JSON.stringify(options));
+		const explore_state = { steps: saved, at: at.value };
 		if (several.value > 1) {
 			const charts = [];
 			for (const [k, metric] of base.metrics.entries()) {
@@ -544,6 +547,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					})
 				);
 			}
+			drop_typed();
 			// saved as charts: the screen stays, and leaving it asks nothing
 			baseline.value = JSON.stringify(steps.value);
 			clear_draft();
@@ -554,10 +558,11 @@ export function use_explore(props, { embedded = false } = {}) {
 				title,
 				chart_type: current_mode.value === "rows" ? "Table" : chart_type.value,
 				spec: base,
-				options: { ...(step.value.options || {}), explore: explore_state },
+				options: { ...options, explore: explore_state },
 			},
 			chart && chart_ref.value?.can_write ? chart : null
 		);
+		drop_typed();
 		chart_ref.value = { name, title, can_write: true };
 		saved_steps.value = baseline.value = JSON.stringify(steps.value);
 		clear_draft();
