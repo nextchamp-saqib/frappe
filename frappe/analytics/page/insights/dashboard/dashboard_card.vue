@@ -468,6 +468,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 		:class="editing ? 'cursor-pointer' : ''"
 		:data-card="item.chart || item._key"
 		:data-card-state="is_chart ? state : 'text'"
+		:data-card-period-off="own_options.show_period === false || undefined"
 		@click="on_click"
 	>
 		<template v-if="is_chart">
