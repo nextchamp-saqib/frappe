@@ -18,6 +18,7 @@ import { load_meta, meta_now } from "./meta.js";
 import {
 	SEP,
 	add_after as next_steps,
+	as_formula,
 	chart_type_of,
 	date_field_of,
 	offered_date_field,
@@ -39,7 +40,9 @@ import {
 	rows_args,
 	rows_time,
 	short_label,
+	same_steps,
 	spec_filters,
+	with_id,
 	show_as_short,
 	source_of,
 	steps_for,
@@ -598,7 +601,11 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 	function read_draft(key) {
 		try {
-			return JSON.parse(localStorage.getItem(DRAFT + key) || "null");
+			const draft = JSON.parse(localStorage.getItem(DRAFT + key) || "null");
+			// a draft kept before formulas were chips holds a custom expression of two parts
+			for (const st of draft?.steps || [])
+				st.numbers = (st.numbers || []).map((n) => with_id(as_formula(n)));
+			return draft;
 		} catch {
 			return null;
 		}
@@ -735,7 +742,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				draft_key = `chart:${c.name}`;
 				// changes left unsaved when the person went elsewhere come back, still to be saved
 				const draft = embedded ? null : read_draft(draft_key);
-				if (draft?.steps?.length && JSON.stringify(draft.steps) !== JSON.stringify(next)) {
+				if (draft?.steps?.length && !same_steps(draft.steps, next)) {
 					take_saved = take_baseline = false;
 					saved_steps.value = baseline.value = JSON.stringify(next);
 					next = draft.steps;
@@ -789,7 +796,7 @@ export function use_explore(props, { embedded = false } = {}) {
 									  ),
 						};
 				}
-				if (q.metric) next[0].numbers = [{ kind: "saved", name: q.metric }];
+				if (q.metric) next[0].numbers = [with_id({ kind: "saved", name: q.metric })];
 				// a metric opens as its page draws it: by month along its date
 				if (known?.date_field && known.doctype === source.name) {
 					next[0].group = [{ field: known.date_field, interval: "Monthly" }];

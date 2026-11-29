@@ -4,6 +4,7 @@
 // default slot); a grey line shows what it gives on a few rows; the foot says, in words, why it
 // cannot be applied yet, beside one solid button. A field it needs is picked as a step of its
 // own in the same popover (step_picker's `pick_field`), never a second surface.
+import { onMounted, ref } from "vue";
 import { Button } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -17,6 +18,17 @@ const props = defineProps({
 });
 const emit = defineEmits(["apply"]);
 
+// opened under what opened it near the screen's foot, its parts scroll and its foot stays in view
+const body = ref(null);
+const max_height = ref(null);
+onMounted(() => {
+	const el = body.value;
+	const popover = el?.closest("[data-picker-popover]");
+	if (!popover || popover.dataset.side === "top") return;
+	const room = window.innerHeight - el.getBoundingClientRect().top - 96;
+	max_height.value = `${Math.max(160, room)}px`;
+});
+
 // Enter in a typed part applies; on a button it opens what the button opens
 function enter(e) {
 	if (e.target.matches?.("input") && !props.why_not) emit("apply");
@@ -25,7 +37,11 @@ function enter(e) {
 
 <template>
 	<div class="flex min-w-0 flex-1 flex-col" data-editor-step @keydown.enter.exact="enter">
-		<div class="flex flex-1 flex-col gap-3 p-3">
+		<div
+			ref="body"
+			class="flex flex-1 flex-col gap-3 overflow-y-auto p-3"
+			:style="{ maxHeight: max_height }"
+		>
 			<slot />
 		</div>
 		<div

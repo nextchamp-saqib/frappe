@@ -1,21 +1,24 @@
 <script setup>
 // The panel's Values (grammar S1 to S3, I1, I2, A1 to A3, P1 to P5): the numbers the step shows,
 // Count when it groups and none is picked. + opens the step picker: Count, "Sum of…" and the rest
-// go on to their field, a saved metric, a custom expression (an editor step). A click on a value
+// go on to their field, a saved metric, a formula over the other values (an editor step, choice
+// 13). A click on a value
 // opens it on its choice now, with what can be done to it: Save as Metric, Duplicate, and the
 // columns that go beside it (% of total, % change, running total).
 import { computed, inject, ref, watch } from "vue";
-import { call } from "frappe-ui";
+import { Button, call, Dialog } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import ExpressionEditor from "../builder_shell/expression_editor.vue";
+import FormulaEditor from "../builder_shell/formula_editor.vue";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import { values_level } from "../builder_shell/levels.js";
 import { go, new_metric_href } from "../explore_link.js";
-import { numbers_of, show_as_short } from "./state.js";
+import { names_of } from "./formula.js";
+import { list_rows } from "./result_columns.js";
+import { number_keys, numbers_of, show_as_short, value_label, with_id } from "./state.js";
 
 const ex = inject("explore");
 const host = useHost();
@@ -29,7 +32,7 @@ const COMPANY = / \(Company Currency\)$/;
 
 function icon(n) {
 	if (n.show_as) return "lucide-percent";
-	if (n.divide_by) return "lucide-square-function";
+	if (n.kind === "formula") return "lucide-square-function";
 	if (n.kind === "saved") return "lucide-circle-check";
 	if (n.aggregate && n.aggregate !== "Count") return "lucide-sigma";
 	return "lucide-hash";
@@ -70,7 +73,7 @@ function blocked(n) {
 	if (can_save_metric.value === false) return __("You may not create a Metric");
 	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
 	if (n.kind === "saved") return __("This is a Metric already");
-	if (n.divide_by) return __("A custom expression is saved with the chart");
+	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
 	const own = (name) =>
 		name === "docstatus" || (!name.includes(".") && !field_of(name)?.calculated);
@@ -141,7 +144,7 @@ const root = computed(() => {
 	return values_level(ex, { actions: n ? actions(n) : null });
 });
 function current_of(n) {
-	if (n.divide_by) return { current: ["expression"], depth: 1 };
+	if (n.kind === "formula") return { current: ["formula"], depth: 1 };
 	if (n.kind === "saved") return { current: ["saved", `saved:${n.name}`], depth: 0 };
 	const agg = n.aggregate || "Count";
 	if (agg === "Count") return { current: ["Count"], depth: 0 };
@@ -156,8 +159,9 @@ function edit(el, k) {
 }
 const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));
 
+// each value has an id, so a formula names it by that and a rename follows
 function set_numbers(numbers) {
-	step.value.numbers = numbers;
+	step.value.numbers = numbers.map(with_id);
 }
 function picked({ item, value, path }) {
 	const k = open.value.index;
@@ -169,17 +173,19 @@ function picked({ item, value, path }) {
 	const old = k >= 0 ? numbers[k] : null;
 	// an added column keeps what it shows when its value changes
 	if (old?.show_as && n.kind !== "saved") n = { ...n, show_as: old.show_as };
-	if (old) numbers[k] = n;
+	// a changed value is the same value: what names it follows the change
+	if (old) numbers[k] = { ...n, id: old.id };
 	else numbers.push(n);
 	set_numbers(numbers);
 }
 function act(action, k) {
 	const n = shown.value[k];
 	const numbers = [...shown.value];
-	if (action === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, { ...n }));
+	const { id, ...copy } = n;
+	if (action === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, copy));
 	// the metric's page, new, with this value's fields: it is named and saved there
 	if (action === "save_metric") return go(host, new_metric_href(metric_doc(n)));
-	const added = { ...n, show_as: action };
+	const added = { ...copy, show_as: action };
 	if (n.label) added.label = `${n.label}: ${show_as_short(action, __)}`;
 	set_numbers(numbers.toSpliced(k + 1, 0, added));
 }
@@ -193,7 +199,64 @@ function remove(k) {
 		};
 		return;
 	}
+	const gone = shown.value[k];
+	const resting = shown.value.filter((x) => gone.id && names_of(x).has(gone.id));
+	// a formula that names it goes with it, asked first (A4)
+	if (resting.length) return (asking.value = { k, resting });
 	set_numbers(shown.value.filter((_, i) => i !== k));
+}
+const asking = ref(null);
+function remove_with_formulas() {
+	const { k, resting } = asking.value;
+	asking.value = null;
+	set_numbers(shown.value.filter((x, i) => i !== k && !resting.includes(x)));
+}
+const asking_words = computed(() => {
+	if (!asking.value) return "";
+	const { k, resting } = asking.value;
+	const names = resting.map((x) => label(x, shown.value.indexOf(x)));
+	return names.length === 1
+		? __("Remove {0} and the formula {1}?", [label(shown.value[k], k), names[0]])
+		: __("Remove {0} and the formulas {1}?", [label(shown.value[k], k), names.join(", ")]);
+});
+
+// -- a formula's editor: the other values, each by its id, and the result's last row
+const others = computed(() =>
+	shown.value
+		.map((n, k) => ({ n, k }))
+		.filter(({ n }) => n !== editing.value)
+		.map(({ n, k }) => ({ id: n.id, label: label(n, k), format: format_of(n) }))
+);
+function format_of(n) {
+	if (n.kind === "formula") return n.format || "number";
+	const f =
+		n.field && !["Count", "Count Distinct"].includes(n.aggregate) ? field_of(n.field) : null;
+	return f?.fieldtype === "Currency" ? "currency" : "number";
+}
+const part_label = (p) => (p ? value_label(p, label_of, __) : "");
+const sample = computed(() => {
+	const r = ex.result?.value;
+	const row = r?.rows?.[r.rows.length - 1];
+	if (!row || !step.value || ex.at.value !== ex.steps.value.indexOf(step.value)) return null;
+	const keys = number_keys(step.value, label_of, __);
+	const at = (name) => r.columns.findIndex((c) => c.name === name);
+	const cell = (name) => (Array.isArray(row) ? row[at(name)] : row[name]);
+	const head = r.columns.find((c) => c.kind !== "metric");
+	// the row's name as the result writes it: "Nov 2026"
+	const shown_head =
+		head &&
+		list_rows([head], [{ [head.name]: cell(head.name) }], { locale: host.locale, __ })[0];
+	return {
+		label: head ? String(shown_head[head.name] ?? "") : __("Now"),
+		value_of: (t) => {
+			const k = shown.value.findIndex((x) => x.id === t.v);
+			return k >= 0 && at(keys[k]) >= 0 ? cell(keys[k]) : null;
+		},
+	};
+});
+function format_value(x, unit) {
+	const n = x.toLocaleString(host.locale || undefined, { maximumFractionDigits: 2 });
+	return unit === "percent" ? `${n}%` : n;
 }
 function move(k, delta) {
 	if (!step.value.numbers.length) return;
@@ -271,14 +334,40 @@ function metric_doc(n) {
 		@close="open = null"
 	>
 		<template #editor="{ level, done, pick_field }">
-			<ExpressionEditor
-				v-if="level.editor === 'expression'"
-				:number="editing?.divide_by ? editing : null"
-				:parts="() => values_level(ex, { expression: false })"
-				:pick_field="pick_field"
+			<FormulaEditor
+				v-if="level.editor === 'formula'"
+				:number="editing?.kind === 'formula' ? editing : null"
+				:values="others"
+				:part_label="part_label"
+				:part_format="format_of"
+				:pick_part="
+					async () =>
+						(await pick_field(values_level(ex, { formula: false }), null))?.number ||
+						null
+				"
+				:sample="sample"
+				:format_value="format_value"
 				:done="done"
-				:label_of="label_of"
 			/>
 		</template>
 	</PickerPopover>
+	<Dialog
+		:open="Boolean(asking)"
+		:title="__('Remove a value a formula uses')"
+		@update:open="(v) => v || (asking = null)"
+	>
+		<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking_words }}</p>
+		<template #actions>
+			<div class="flex justify-end gap-2">
+				<Button :label="__('Cancel')" @click="asking = null" />
+				<Button
+					variant="solid"
+					theme="red"
+					:label="__('Remove')"
+					data-confirm-remove
+					@click="remove_with_formulas"
+				/>
+			</div>
+		</template>
+	</Dialog>
 </template>

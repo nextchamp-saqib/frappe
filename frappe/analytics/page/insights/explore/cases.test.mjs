@@ -19,8 +19,7 @@ const CASES = path.join(
 
 const SEVERAL_SOURCES =
   "refused: numbers from several DocTypes, or from a DocType and a step";
-const FORMULA =
-  "refused: a formula over the spec's other numbers, or of more than two parts";
+const FORMULA = "refused: a formula over a part that is a step or a formula";
 // the screens that open these come with the primitives (spec-next rows 8 and 13)
 const NEW_COLUMN = "refused: a new column (calculated)";
 const ANY_OF = "refused: an any of these filter the panel cannot draw";
@@ -29,7 +28,7 @@ const OWN_ORDER =
   "refused: an order of a group's values of the person's choosing";
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
-  "RP-B1/main": [SEVERAL_SOURCES, FORMULA],
+  "RP-B1/main": [SEVERAL_SOURCES],
   "RP-B4/main": [NEW_COLUMN],
   "RP-C2/main": [NEW_COLUMN],
   "RP-D3/main": [NEW_COLUMN],
@@ -39,12 +38,10 @@ const GAPS = {
   "SQ02/main": [SEVERAL_SOURCES],
   "UR16/main": [NEW_COLUMN],
   "UR17/arithmetic": [NEW_COLUMN],
-  "UR17/main": [FORMULA],
   "UR18/main": [NEW_COLUMN],
   "UR19/main": [NEW_COLUMN],
-  "UR22/main": [FORMULA],
   "UR25/main": [NEW_COLUMN],
-  "UR34/main": [SEVERAL_SOURCES, FORMULA],
+  "UR34/main": [SEVERAL_SOURCES],
 };
 
 /** What describe_source would give for the fields a spec names: its date fields, and the
@@ -170,13 +167,9 @@ function causes_of(before) {
   for (const m of before.metrics) {
     if (!m.formula) sources.add(m.doctype || m.step);
     else {
-      for (const p of m.parts || []) sources.add(p.doctype || p.step);
-      const parts = m.parts || [];
-      if (
-        parts.length !== 2 ||
-        !/^\{[^{}]+\}( \* 100 \/| [-+*/]) \{[^{}]+\}$/.test(m.formula)
-      )
-        odd_formula = true;
+      for (const p of m.parts || [])
+        sources.add(p.doctype || p.step || `metric ${p.metric}`);
+      if ((m.parts || []).some((p) => p.step || p.formula)) odd_formula = true;
     }
   }
   if (sources.size > 1) causes.add(SEVERAL_SOURCES);

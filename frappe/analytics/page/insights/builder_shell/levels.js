@@ -401,9 +401,9 @@ const AGG_ICONS = {
 	"Count Distinct": "lucide-fingerprint",
 };
 
-/** Count, "Sum of…" and the rest, a saved metric, a custom expression. Opened on a value, the
+/** Count, "Sum of…" and the rest, a saved metric, a formula. Opened on a value, the
  * actions on it too: Save as Metric, Duplicate, and the columns that can go beside it. */
-export function values_level(v, { actions = null, expression = true } = {}) {
+export function values_level(v, { actions = null, formula = true } = {}) {
 	const self = self_of(v);
 	const fields = v.fields.value.filter((f) => !f.via);
 	const noun = currency_noun(self_label(v));
@@ -484,12 +484,13 @@ export function values_level(v, { actions = null, expression = true } = {}) {
 					}
 				),
 		});
-	if (expression)
+	if (formula)
 		items.push({
-			key: "expression",
-			label: __("Custom expression…"),
+			key: "formula",
+			label: __("A formula…"),
+			hint: "+ − × ÷",
 			icon: "lucide-square-function",
-			next: () => ({ kind: "editor", editor: "expression", title: __("Custom expression") }),
+			next: () => ({ kind: "editor", editor: "formula", title: __("Formula") }),
 		});
 	const groups = [{ label: "", items }];
 	if (actions) groups.push(...actions);

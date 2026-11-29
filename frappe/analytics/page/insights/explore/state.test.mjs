@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  as_formula,
   condition_of_range,
   key_of,
   list_filters,
@@ -80,26 +81,32 @@ test("only where, and a ratio as a formula with its own parts, by key", () => {
   s.group = [{ field: "customer" }];
   s.numbers = [
     {
-      kind: "field",
-      aggregate: "Count",
-      where: [["status", "=", "Paid"]],
-      divide_by: { aggregate: "Count" },
-      percent: true,
+      kind: "formula",
+      tokens: [
+        { part: 0 },
+        { op: "*" },
+        { n: "100" },
+        { op: "/" },
+        { part: 1 },
+      ],
+      parts: [
+        { kind: "field", aggregate: "Count", where: [["status", "=", "Paid"]] },
+        { kind: "field", aggregate: "Count" },
+      ],
+      label: "Paid share",
     },
     { kind: "field", aggregate: "Sum", field: "grand_total" },
   ];
   const [ratio, sum] = to_spec([s], 0, ctx).metrics;
   assert.equal(ratio.type, undefined);
+  // × 100 of a ratio is a percent, until the person picks another unit
   assert.equal(ratio.format, "percent");
   assert.deepEqual(
     ratio.parts.map((p) => p.key),
-    [`${ratio.key}_above`, `${ratio.key}_below`]
+    ["paid_share_1", "paid_share_2"]
   );
   assert.deepEqual(ratio.parts[0].filters, [["status", "=", "Paid"]]);
-  assert.equal(
-    ratio.formula,
-    `{${ratio.key}_above} * 100 / {${ratio.key}_below}`
-  );
+  assert.equal(ratio.formula, "{paid_share_1} * 100 / {paid_share_2}");
   assert.equal(sum.label, "Sum of grand_total");
   assert.equal(sum.key, "sum_of_grand_total");
   assert.equal(sum.aggregate, "sum");
@@ -171,7 +178,10 @@ test("a saved metric by month opens as a group on its date field", () => {
   assert.deepEqual(steps[0].group, [
     { field: "posting_date", interval: "Monthly" },
   ]);
-  assert.deepEqual(steps[0].numbers, [{ kind: "saved", name: "Net Sales" }]);
+  assert.deepEqual(
+    steps[0].numbers.map(({ id, ...n }) => n),
+    [{ kind: "saved", name: "Net Sales" }]
+  );
   // the time range is the step's period, not a filter: a dashboard's period takes its place
   assert.deepEqual(steps[0].filters, [["company", "=", "Kaveri Traders"]]);
   assert.deepEqual(steps[0].range, { calendar: "current", unit: "year" });
@@ -597,72 +607,111 @@ test("a sort by a number's label is sent by its key; a limit sorts by the first 
   assert.equal(back[0].limit, 10);
 });
 
-test("Custom Expression: two parts, an operator and a format, and back from the spec", () => {
+test("a formula names the chart's values as chips; a rename follows, the unit follows the formula (choice 13)", () => {
   const s = new_step(SI);
-  s.group = [{ field: "customer" }];
+  s.group = [{ field: "posting_date", interval: "Monthly" }];
   s.numbers = [
     {
       kind: "field",
       aggregate: "Sum",
       field: "grand_total",
-      divide_by: { kind: "field", aggregate: "Count" },
-      op: "-",
-      format: "Currency",
-      label: "Average invoice",
+      label: "Billed",
+      id: "a",
+    },
+    {
+      kind: "field",
+      aggregate: "Sum",
+      field: "grand_total",
+      label: "Grand",
+      id: "b",
+    },
+    {
+      kind: "formula",
+      id: "c",
+      label: "Tax",
+      tokens: [{ v: "a" }, { op: "-" }, { v: "b" }],
     },
   ];
-  const [m] = to_spec([s], 0, ctx).metrics;
-  assert.equal(m.key, "average_invoice");
-  assert.equal(m.label, "Average invoice");
-  assert.equal(m.formula, "{average_invoice_above} - {average_invoice_below}");
-  assert.deepEqual(
-    m.parts.map((p) => p.label),
-    ["Average invoice: above", "Average invoice: below"]
-  );
-  assert.equal(m.format, "currency");
+  const tax = to_spec([s], 0, ctx).metrics[2];
+  // a difference of amounts is an amount
+  assert.deepEqual(tax, {
+    key: "tax",
+    label: "Tax",
+    formula: "{billed} - {grand}",
+    format: "currency",
+    precision: 2,
+  });
+  // a renamed value is renamed in the formula: it names the value, not its words
+  s.numbers[0] = { ...s.numbers[0], label: "Invoiced" };
+  assert.equal(to_spec([s], 0, ctx).metrics[2].formula, "{invoiced} - {grand}");
+  // a ratio of them is a number; the person's pick of unit stays
+  s.numbers[2] = {
+    ...s.numbers[2],
+    tokens: [{ v: "a" }, { op: "/" }, { v: "b" }],
+  };
+  assert.equal(to_spec([s], 0, ctx).metrics[2].format, "number");
+  s.numbers[2].format = "percent";
+  assert.equal(to_spec([s], 0, ctx).metrics[2].format, "percent");
+  // and back: the formula reads its values by id again, its own unit not kept as a pick
   const back = steps_from_spec(to_spec([s], 0, ctx));
-  assert.equal(back[0].numbers[0].op, "-");
-  assert.equal(back[0].numbers[0].format, "Currency");
-  assert.equal(back[0].numbers[0].label, "Average invoice");
-  assert.deepEqual(to_spec(back, 0, ctx), to_spec([s], 0, ctx));
-  // without a label it names its parts, the operator as people write it
-  delete s.numbers[0].label;
-  s.numbers[0].op = "/";
-  assert.equal(value_label(s.numbers[0]), "Sum of grand_total ÷ Count");
-  const plain = to_spec([s], 0, ctx).metrics[0];
-  assert.equal(plain.key, "sum_of_grand_total_count");
+  const f = back[0].numbers[2];
+  assert.equal(f.kind, "formula");
+  assert.deepEqual(f.tokens, [
+    { v: back[0].numbers[0].id },
+    { op: "/" },
+    { v: back[0].numbers[1].id },
+  ]);
+  assert.equal(f.format, "percent");
+  s.numbers[2].format = undefined;
   assert.equal(
-    plain.formula,
-    "{sum_of_grand_total_count_above} / {sum_of_grand_total_count_below}"
-  );
-  // a formula over a saved Metric is not Explore's to split
-  assert.equal(
-    steps_from_spec(
-      {
-        version: 1,
-        metrics: [
-          {
-            key: "r",
-            label: "R",
-            formula: "{a} / {b}",
-            parts: [
-              { metric: "Net Sales", key: "a" },
-              {
-                key: "b",
-                label: "B",
-                doctype: "Sales Invoice",
-                aggregate: "count",
-              },
-            ],
-          },
-        ],
-      },
-      NET_SALES
-    ),
-    null
+    steps_from_spec(to_spec([s], 0, ctx))[0].numbers[2].format,
+    undefined
   );
 });
 
+test("a custom expression of a kept draft reads as a formula of two parts", () => {
+  const old = {
+    kind: "field",
+    aggregate: "Sum",
+    field: "grand_total",
+    divide_by: { kind: "field", aggregate: "Count" },
+    percent: true,
+    label: "Share",
+  };
+  const n = as_formula(old);
+  assert.equal(n.kind, "formula");
+  assert.deepEqual(n.tokens, [
+    { part: 0 },
+    { op: "*" },
+    { n: "100" },
+    { op: "/" },
+    { part: 1 },
+  ]);
+  assert.deepEqual(n.parts, [
+    { kind: "field", aggregate: "Sum", field: "grand_total" },
+    { kind: "field", aggregate: "Count" },
+  ]);
+  assert.equal(n.format, undefined);
+  assert.equal(as_formula({ kind: "field", aggregate: "Count" }).kind, "field");
+  // a formula over a part that is a step is not the builder's
+  assert.equal(
+    steps_from_spec({
+      version: 1,
+      metrics: [
+        {
+          key: "r",
+          label: "R",
+          formula: "{a} / {b}",
+          parts: [
+            { key: "a", step: "x", aggregate: "count" },
+            { key: "b", doctype: "Sales Invoice", aggregate: "count" },
+          ],
+        },
+      ],
+    }),
+    null
+  );
+});
 test("Filters after counting: a step on the result, its filter on the result's column", () => {
   const first = new_step(SI);
   first.group = [{ field: "customer" }];

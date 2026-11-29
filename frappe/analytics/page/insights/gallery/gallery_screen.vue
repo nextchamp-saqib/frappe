@@ -6,6 +6,7 @@
 // focus, pressed, open, typed, keys) are made by the pair tool on the cell at rest.
 import { computed, onMounted, ref } from "vue";
 
+import FormulaEditor from "../builder_shell/formula_editor.vue";
 import Item from "../builder_shell/item.vue";
 import JoinedRows from "../builder_shell/joined_rows.vue";
 import NumberCard from "../builder_shell/number_card.vue";
@@ -87,6 +88,32 @@ const source_si = {
 	value: "1,688 rows",
 	current: ["Sales Invoice"],
 };
+
+// a formula over two values, the collection rate of UR22 (choice 13, A)
+const formula_values = [
+	{ id: "billed", label: "Billed", format: "currency" },
+	{ id: "owed", label: "Owed", format: "currency" },
+];
+const formula_rate = {
+	kind: "formula",
+	label: "Collection rate",
+	tokens: [
+		{ p: "(" },
+		{ v: "billed" },
+		{ op: "-" },
+		{ v: "owed" },
+		{ p: ")" },
+		{ op: "/" },
+		{ v: "billed" },
+		{ op: "*" },
+		{ n: "100" },
+	],
+};
+const formula_sample = {
+	label: "Nov 2026",
+	value_of: (t) => ({ billed: 24980979.3, owed: 3120400 }[t.v]),
+};
+const formula_done = () => {};
 
 // rows joined by "and" or "or" (choice 11, C): a click turns a join
 const joined = [filter_customer, filter_status, filter_total];
@@ -319,6 +346,24 @@ function move(k, d) {
 								empty="Not grouped: one row per invoice"
 								add_disabled="A chart has at most two groupings."
 								:root="() => field_level('group')"
+							/>
+						</div>
+					</figure>
+					<figure v-for="(n, k) in [formula_rate, null]" :key="k">
+						<figcaption class="mb-2 text-sm text-ink-gray-5">
+							{{ n ? "a formula, opened on it" : "a new formula" }}
+						</figcaption>
+						<div
+							:data-gallery="n ? 'formula-open' : 'formula-new'"
+							class="flex w-80 rounded-6 bg-surface-modal shadow-xl ring-1 ring-black/5"
+						>
+							<FormulaEditor
+								:number="n"
+								:values="formula_values"
+								:part_label="(p) => p?.label || ''"
+								:pick_part="async () => null"
+								:sample="formula_sample"
+								:done="formula_done"
 							/>
 						</div>
 					</figure>

@@ -14,6 +14,7 @@
  * trail. The screen keeps its own words (Count, Sum, Monthly); only these two speak the spec's.
  */
 import { add_months } from "../dates.js";
+import { parse_text, spec_text, unit_of } from "./formula.js";
 
 export const INTERVALS = [
 	// an hour only of a Datetime: a Date holds days
@@ -88,9 +89,9 @@ export function new_step(source) {
 		calculated: [],
 		linked: [], // fields of linked records the picker reached: {fieldname: path, label, fieldtype, ...}
 		group: [], // {field, interval?}: a date field carries an interval
-		// {kind: "saved", name} | {kind: "field", aggregate, field, where, show_as, label}; a Custom
-		// Expression is two parts with an operator: `divide_by` holds the second part (its name is
-		// older than `op`, and saved charts keep it), `op` is + - * or / (/ when absent), `format`
+		// {kind: "saved", name} | {kind: "field", aggregate, field, where, show_as, label} |
+		// {kind: "formula", tokens, parts, label, format}: formula.js says its tokens. Each has an
+		// `id` a formula names it by
 		numbers: [],
 		compare: null, // no group: an interval to compare the last period with the one before
 		date_field: null, // the date a number or a comparison reads, when no group names one
@@ -112,7 +113,8 @@ export function mode(step) {
 /** The numbers a step computes: Count when it groups and the user picked none, as Report View. */
 export function numbers_of(step) {
 	if (step.numbers.length) return step.numbers;
-	return step.group.length ? [{ kind: "field", aggregate: "Count" }] : [];
+	// its id is its own: a formula can name it before it is the person's
+	return step.group.length ? [{ kind: "field", aggregate: "Count", id: "count" }] : [];
 }
 
 export function aggregate_word(aggregate) {
@@ -132,20 +134,41 @@ export function number_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) 
 /** A number without its Show as: what the panel's row names it. */
 export function value_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
 	if (n.kind === "saved") return n.name;
+	if (n.kind === "formula" && !n.label) return __("Formula");
 	if (n.label && !n.show_as) return n.label;
 	// an added column beside a named value: "Average invoice: Running total" → "Average invoice"
 	const suffix = `: ${show_as_short(n.show_as, __)}`;
 	if (n.label && n.label.endsWith(suffix)) return n.label.slice(0, -suffix.length);
-	const base = plain_number_label(n, label_of, __);
-	if (n.divide_by) {
-		const below = plain_number_label({ ...n.divide_by }, label_of, __);
-		return `${base} ${OPERATORS[n.op || "/"]} ${below}`;
-	}
-	return base;
+	return plain_number_label(n, label_of, __);
 }
 
-// a Custom Expression's operators, as the engine writes them and as the screen shows them
-export const OPERATORS = { "+": "+", "-": "−", "*": "×", "/": "÷" };
+/** A number of the step, as the panel makes one: with an id a formula can name it by. */
+let ids = 0;
+export function with_id(n) {
+	return n.id ? n : { ...n, id: `v${Date.now().toString(36)}${(ids++).toString(36)}` };
+}
+
+/** A value made by the builder before formulas were chips: two parts and an operator, `divide_by`
+ * the second, `percent` × 100 of a ratio. Kept in a person's draft; read as a formula. */
+export function as_formula(n) {
+	if (!n?.divide_by) return n;
+	const { divide_by, op, percent, format, ...top } = n;
+	const tokens = [{ part: 0 }, { op: op || "/" }, { part: 1 }];
+	if (percent) tokens.splice(1, 0, { op: "*" }, { n: "100" });
+	const part = ({ label, show_as, precision, id, ...p }) => ({ kind: "field", ...p });
+	return {
+		kind: "formula",
+		id: n.id,
+		tokens,
+		parts: [part(top), part(divide_by)],
+		...(n.label ? { label: n.label } : {}),
+		...(format && format !== (percent ? "Percent" : "Number")
+			? { format: String(format).toLowerCase() }
+			: {}),
+		...(n.show_as ? { show_as: n.show_as } : {}),
+		...(n.precision !== undefined && n.precision !== null ? { precision: n.precision } : {}),
+	};
+}
 
 // Add Column's kinds, as the panel names them
 const SHOW_AS_SHORT = {
@@ -410,36 +433,51 @@ function step_spec(steps, i, ctx) {
 
 	const show_as = (n) =>
 		n.show_as && show_as_fits(n.show_as, step) ? { show_as: n.show_as } : {};
-	const metrics = numbers_of(step).map((n, k) => {
+	const shown = numbers_of(step);
+	const metrics = [];
+	const formula_def = (n, k) => {
+		const key = keys[k];
+		const label = labels[k];
+		const parts = (n.parts || []).map((p, j) =>
+			p.kind === "saved"
+				? { metric: p.name, key: unique_key(`${key.slice(0, 56)}_${j + 1}`, taken) }
+				: aggregate_def(
+						p,
+						`${label}: ${value_label(p, label_of, __)}`,
+						unique_key(`${key.slice(0, 56)}_${j + 1}`, taken)
+				  )
+		);
+		const at = (t) => shown.findIndex((x) => x.id === t.v);
+		const key_of_token = (t) => (t.v ? keys[at(t)] : parts[t.part]?.key);
+		const format_of = (t) => {
+			if (t.part !== undefined) return parts[t.part]?.format || "number";
+			const k = at(t);
+			return metrics[k]?.format || (k >= 0 ? def_format(shown[k]) : "number");
+		};
+		const out = {
+			...show_as(n),
+			key,
+			label,
+			formula: spec_text(n.tokens, key_of_token),
+			format: n.format || unit_of(n.tokens, format_of),
+			precision: n.precision ?? 2,
+		};
+		if (parts.length) out.parts = parts;
+		return out;
+	};
+	const def_format = (n) =>
+		n.kind === "field" ? aggregate_def(n, "", "").format || "number" : "number";
+	shown.forEach((n, k) => {
 		const key = keys[k];
 		if (n.kind === "saved") {
 			const out = { metric: n.name };
 			if (key !== key_of(n.name)) out.key = key;
-			return out;
-		}
-		const label = labels[k];
-		if (!n.divide_by) return { ...aggregate_def(n, label, key), ...show_as(n) };
-		const top = aggregate_def(
-			{ ...n, divide_by: null, precision: null },
-			`${label}: ${__("above")}`,
-			unique_key(`${key.slice(0, 58)}_above`, taken)
-		);
-		const below = aggregate_def(
-			n.divide_by,
-			`${label}: ${__("below")}`,
-			unique_key(`${key.slice(0, 58)}_below`, taken)
-		);
-		return {
-			...show_as(n),
-			key,
-			label,
-			formula: n.percent
-				? `{${top.key}} * 100 / {${below.key}}`
-				: `{${top.key}} ${n.op || "/"} {${below.key}}`,
-			format: String(n.format || (n.percent ? "Percent" : "Number")).toLowerCase(),
-			precision: n.precision ?? 2,
-			parts: [top, below],
-		};
+			metrics[k] = out;
+		} else if (n.kind !== "formula")
+			metrics[k] = { ...aggregate_def(n, labels[k], key), ...show_as(n) };
+	});
+	shown.forEach((n, k) => {
+		if (n.kind === "formula") metrics[k] = formula_def(n, k);
 	});
 
 	const spec = { metrics };
@@ -688,13 +726,13 @@ function number_identity(n, of) {
 		field: x.field ? of(x.field) : null,
 		where: (x.where || []).map(([f, op, v]) => [of(f), op, v]),
 	});
-	return JSON.stringify({
-		...plain(n),
-		divide_by: n.divide_by ? plain(n.divide_by) : null,
-		op: n.op || null,
-		percent: Boolean(n.percent),
-		show_as: n.show_as || null,
-	});
+	if (n.kind === "formula")
+		return JSON.stringify({
+			tokens: n.tokens,
+			parts: (n.parts || []).map((p) => (p.kind === "saved" ? p.name : plain(p))),
+			show_as: n.show_as || null,
+		});
+	return JSON.stringify({ ...plain(n), show_as: n.show_as || null });
 }
 
 /** What `after` (the steps as one change left them) still rests on, made whole against `before`
@@ -796,11 +834,9 @@ function follow_number(n, follow) {
 		}
 		return { ...x, field: x.field ? field : x.field, where };
 	};
-	const top = part(n);
-	if (!top) return null;
-	if (!n.divide_by) return top;
-	const below = part(n.divide_by);
-	return below ? { ...top, divide_by: below } : null;
+	if (n.kind !== "formula") return part(n);
+	const parts = (n.parts || []).map((p) => (p.kind === "saved" ? p : part(p)));
+	return parts.every(Boolean) ? { ...n, parts } : null;
 }
 
 /** A grouped step's sort names one of its columns: a value (by its label or its key), a group or
@@ -926,21 +962,34 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	const sources = new Set();
 	const numbers = [];
 	let date_field = null;
-	for (const m of spec.metrics) {
+	// each number's id, by its key, so a formula names the others it reads
+	const ids = spec.metrics.map((m) => with_id({}).id);
+	const by_key = new Map(spec.metrics.map((m, k) => [m.key || key_of(m.metric), ids[k]]));
+	for (const [k, m] of spec.metrics.entries()) {
 		if (m.metric) {
 			const s = metric_info(m.metric);
 			if (!s?.doctype) return null;
 			sources.add(source_key(s));
 			date_field = date_field || s.date_field || null;
-			numbers.push({ kind: "saved", name: m.metric });
+			numbers.push({ kind: "saved", name: m.metric, id: ids[k] });
 			continue;
 		}
-		const parsed = number_from_metric(m);
+		const parsed = number_from_metric(m, (key) => (by_key.has(key) ? by_key.get(key) : null));
 		if (!parsed) return null;
 		parsed.sources.forEach((s) => sources.add(s));
 		date_field = date_field || parsed.date_field;
-		numbers.push(parsed.number);
+		numbers.push({ ...parsed.number, id: ids[k] });
 	}
+	// a formula's unit is the person's only where it is not the one the formula gives (U5)
+	spec.metrics.forEach((m, k) => {
+		const n = numbers[k];
+		if (n.kind !== "formula") return;
+		const format_of = (t) => {
+			const from = t.v ? spec.metrics[ids.indexOf(t.v)] : m.parts[t.part];
+			return from?.format || "number";
+		};
+		if ((n.format || "number") === unit_of(n.tokens, format_of)) delete n.format;
+	});
 	if (sources.size !== 1) return null;
 	const [kind, name, parent_doctype] = [...sources][0].split("\u0000");
 
@@ -1158,14 +1207,13 @@ function is_default_count(numbers, spec) {
 		numbers[0].kind === "field" &&
 		numbers[0].aggregate === "Count" &&
 		!numbers[0].where?.length &&
-		!numbers[0].divide_by &&
 		!numbers[0].label &&
 		!numbers[0].show_as &&
 		(spec.group_by?.length || spec.time?.interval)
 	);
 }
 
-function number_from_metric(m) {
+function number_from_metric(m, id_of = () => null) {
 	const plain = (d) => ({
 		kind: "field",
 		aggregate: SCREEN_AGGREGATES[d.aggregate] || "Count",
@@ -1175,28 +1223,27 @@ function number_from_metric(m) {
 	const precision = Number.isInteger(m.precision) ? { precision: m.precision } : {};
 	if (m.formula) {
 		const parts = m.parts || [];
-		const match = /^\{([a-z0-9_]+)\}( \* 100 \/| [-+*/]) \{([a-z0-9_]+)\}$/.exec(m.formula);
-		if (!match || parts.length !== 2) return null;
-		const top = parts.find((p) => p.key === match[1]);
-		const below = parts.find((p) => p.key === match[3]);
-		if (!top || !below || top.metric || below.metric) return null;
-		const percent = match[2] === " * 100 /";
-		const op = percent ? "/" : match[2].trim();
-		const format = m.format && m.format !== (percent ? "percent" : "number") ? m.format : null;
-		const number = {
-			...plain(top),
-			divide_by: plain(below),
-			percent,
-			...(op !== "/" ? { op } : {}),
-			...(format ? { format: format.charAt(0).toUpperCase() + format.slice(1) } : {}),
-			...(m.show_as ? { show_as: m.show_as } : {}),
-			...precision,
-		};
-		const generated = number_label(number) === m.label;
+		if (parts.some((p) => p.formula || p.step)) return null;
+		const tokens = parse_text(m.formula, (key) => {
+			const k = parts.findIndex((p) => p.key === key);
+			if (k >= 0) return { part: k };
+			const id = id_of(key);
+			return id ? { v: id } : null;
+		});
+		if (!tokens) return null;
+		const shown = parts.map((p) => (p.metric ? { kind: "saved", name: p.metric } : plain(p)));
 		return {
-			sources: [source_key(top), source_key(below)],
-			date_field: top.date_field || null,
-			number: { ...number, ...(generated ? {} : { label: m.label }) },
+			sources: parts.filter((p) => !p.metric).map(source_key),
+			date_field: parts.find((p) => p.date_field)?.date_field || null,
+			number: {
+				kind: "formula",
+				tokens,
+				parts: shown,
+				label: m.label,
+				...(m.format ? { format: m.format } : {}),
+				...(m.show_as ? { show_as: m.show_as } : {}),
+				...precision,
+			},
 		};
 	}
 	const number = { ...plain(m), ...(m.show_as ? { show_as: m.show_as } : {}), ...precision };
@@ -1422,5 +1469,24 @@ export function row_noun(source) {
 export function same_work(draft, fresh) {
 	const unsorted = (list) =>
 		list.map((s, i) => (fresh[i] && !fresh[i].sort ? { ...s, sort: undefined } : s));
-	return JSON.stringify(unsorted(draft)) === JSON.stringify(unsorted(fresh));
+	return same_steps(unsorted(draft), unsorted(fresh));
+}
+
+/** Whether two lists of steps say the same: the ids their values are named by aside, which a
+ * spec read again makes anew. */
+export function same_steps(a, b) {
+	const plain = (steps) =>
+		steps.map((s) => {
+			const place = new Map((s.numbers || []).map((n, k) => [n.id, k]));
+			const numbers = (s.numbers || []).map(({ id, ...n }) =>
+				n.tokens
+					? {
+							...n,
+							tokens: n.tokens.map((t) => (t.v ? { v: place.get(t.v) ?? -1 } : t)),
+					  }
+					: n
+			);
+			return { ...s, numbers };
+		});
+	return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 }

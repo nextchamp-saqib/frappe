@@ -1,0 +1,142 @@
+// A Formula value (grammar U5, choice 13 pick A): one line of tokens over the chart's other
+// values and its own parts, signs, brackets and numbers. A token is
+//   { v: id }       another value of the step, by its id: a rename follows it
+//   { part: k }     the formula's own k-th part, a value not shown on its own
+//   { op: "+" | "-" | "*" | "/" } | { p: "(" | ")" } | { n: "100" }
+// The spec keeps it as text over keys, "({billed} - {owed}) / {billed} * 100" (spec part 10).
+
+export const SIGN = { "+": "+", "-": "−", "*": "×", "/": "÷" };
+const ID = (s, a = []) => String(s).replace(/\{(\d+)\}/g, (_, k) => a[k] ?? "");
+
+/** The tokens as text: each value or part named by `name(token)`, signs as `sign` writes them. */
+export function text_of(tokens, name, sign = (op) => SIGN[op]) {
+	return tokens
+		.map((t) => (t.v || t.part !== undefined ? name(t) : t.op ? sign(t.op) : t.p ?? t.n))
+		.join(" ")
+		.replace(/\( /g, "(")
+		.replace(/ \)/g, ")");
+}
+
+/** The spec's text: `{key}` for each value and part, signs as the spec writes them. */
+export function spec_text(tokens, key) {
+	return text_of(
+		tokens,
+		(t) => `{${key(t)}}`,
+		(op) => op
+	);
+}
+
+/** The spec's text as tokens; `ref(key)` gives a key's token ({ v } or { part }), or null for a
+ * key the formula cannot name. Null when the text is not one. */
+export function parse_text(text, ref) {
+	const tokens = [];
+	const re = /\s*(\{([^{}]+)\}|\d+(?:\.\d+)?|[-+*/()])/y;
+	let at = 0;
+	const s = String(text || "");
+	while (!/^\s*$/.test(s.slice(at))) {
+		re.lastIndex = at;
+		const m = re.exec(s);
+		if (!m) return null;
+		at = re.lastIndex;
+		if (m[2] !== undefined) {
+			const t = ref(m[2]);
+			if (!t) return null;
+			tokens.push(t);
+		} else if (/^\d/.test(m[1])) tokens.push({ n: m[1] });
+		else if ("()".includes(m[1])) tokens.push({ p: m[1] });
+		else tokens.push({ op: m[1] });
+	}
+	return problem(tokens) ? null : tokens;
+}
+
+/** Why the tokens are not a formula, in words; "" when they are. */
+export function problem(tokens, __ = ID) {
+	if (!tokens.length) return __("Add a value to start.");
+	let depth = 0;
+	let want = "operand";
+	for (const t of tokens) {
+		if (t.p === "(") {
+			if (want !== "operand") return __("Put + − × or ÷ before a bracket.");
+			depth++;
+		} else if (t.p === ")") {
+			if (want === "operand") return __("A bracket closes after a value.");
+			if (--depth < 0) return __("A bracket closes that was not opened.");
+		} else if (t.op) {
+			if (want === "operand" && t.op !== "-")
+				return __("{0} needs a value before it.", [SIGN[t.op]]);
+			want = "operand";
+		} else {
+			if (want !== "operand") return __("Put + − × or ÷ between two values.");
+			want = "operator";
+		}
+	}
+	if (want === "operand") return __("The formula ends with a sign: add a value.");
+	if (depth) return __("A bracket is not closed.");
+	return "";
+}
+
+/** The tokens' value, each value or part read by `value_of(token)`; null when it cannot be worked
+ * out (÷ 0, a value with no number). */
+export function evaluate(tokens, value_of) {
+	let k = 0;
+	const peek = () => tokens[k];
+	function atom() {
+		const t = tokens[k++];
+		if (!t) throw new Error("end");
+		if (t.p === "(") {
+			const x = expr();
+			if (tokens[k++]?.p !== ")") throw new Error("bracket");
+			return x;
+		}
+		if (t.op === "-") return -atom();
+		if (t.v || t.part !== undefined) {
+			const x = value_of(t);
+			if (x === null || x === undefined || x === "") throw new Error("gap");
+			return Number(x);
+		}
+		if (t.n !== undefined) return Number(t.n);
+		throw new Error("token");
+	}
+	function term() {
+		let x = atom();
+		while (peek()?.op === "*" || peek()?.op === "/") {
+			const op = tokens[k++].op;
+			const y = atom();
+			x = op === "*" ? x * y : y ? x / y : NaN;
+		}
+		return x;
+	}
+	function expr() {
+		let x = term();
+		while (peek()?.op === "+" || peek()?.op === "-") {
+			const op = tokens[k++].op;
+			const y = term();
+			x = op === "+" ? x + y : x - y;
+		}
+		return x;
+	}
+	try {
+		const x = expr();
+		if (k < tokens.length) return null;
+		return Number.isFinite(x) ? x : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The unit a formula gives until the person picks one (U5), as the spec's format: a ratio × 100
+ * is a percent, any other ratio or product a number, a sum or difference of amounts an amount;
+ * `format_of(token)` is a value's or part's own ("currency", "number", …). */
+export function unit_of(tokens, format_of) {
+	const divides = tokens.some((t) => t.op === "/");
+	if (divides) return tokens.some((t) => t.n === "100") ? "percent" : "number";
+	if (tokens.some((t) => t.op === "*")) return "number";
+	const operands = tokens.filter((t) => t.v || t.part !== undefined);
+	if (operands.length && operands.every((t) => format_of(t) === "currency")) return "currency";
+	return "number";
+}
+
+/** The ids of the values a formula names. */
+export function names_of(n) {
+	return new Set((n?.tokens || []).filter((t) => t.v).map((t) => t.v));
+}

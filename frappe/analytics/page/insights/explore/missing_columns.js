@@ -10,7 +10,7 @@ export function missing_columns(step, fields, values = []) {
 	const used = [
 		...(step.group || []).map((g) => g.field),
 		...(step.filters || []).map((f) => f[0]),
-		...(step.numbers || []).flatMap((n) => [n.field, n.divide_by?.field]),
+		...(step.numbers || []).flatMap((n) => [n.field, ...(n.parts || []).map((p) => p.field)]),
 		...(step.columns || []),
 		step.sort?.by,
 	];
