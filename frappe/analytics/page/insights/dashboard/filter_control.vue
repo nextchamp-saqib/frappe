@@ -323,7 +323,7 @@ function set_card(chart, on) {
 	emit("applies_to", charts.length === props.cards.length ? null : charts);
 }
 
-function pick({ item, path }) {
+function pick({ item, value, path }) {
 	if (path?.[0]?.key === "where" && item && path.length === 3) {
 		const chart = path[1].key;
 		if (item.key === NOT) set_card(chart, false);
