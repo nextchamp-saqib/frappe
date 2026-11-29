@@ -294,10 +294,15 @@ export function use_metric(props) {
 	}
 	async function take_way(w) {
 		way.value = w?.way || "";
-		if (name.value) keep_way(name.value, way.value);
+		// shown either way; a way that could not be kept is asked again on the next visit
+		if (name.value) keep_way(name.value, way.value).catch(() => {});
 		await refresh();
 	}
-	watch(name, () => (way.value = null));
+	// another metric reads its own way; a new metric's first save keeps the way taken on it
+	watch(name, (now, before) => {
+		if (!before && now && way.value) keep_way(now, way.value).catch(() => {});
+		else way.value = null;
+	});
 
 	let request = 0;
 	async function refresh({ more = false } = {}) {

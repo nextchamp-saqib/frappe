@@ -62,36 +62,48 @@ async function read(start = 0, spec = props.chart.spec) {
 	return answer.result;
 }
 
+// a request's answer is shown only while it is the last one asked (a way, then Back)
+let request = 0;
 async function refresh() {
+	const mine = ++request;
 	loading.value = true;
 	error.value = null;
 	retry.value = false;
 	refusal.value = null;
 	way.value = "";
 	try {
-		result.value = await read();
+		const answer = await read();
+		if (mine !== request) return;
+		result.value = answer;
 		// amounts of several currencies are not added: their ways, else the engine's words
-		if (result.value?.refused?.ways?.length) refusal.value = result.value.refused;
-		else if (result.value?.refused) error.value = result.value.refused.says;
+		if (answer?.refused?.ways?.length) refusal.value = answer.refused;
+		else if (answer?.refused) error.value = answer.refused.says;
 	} catch (e) {
+		if (mine !== request) return;
 		error.value = error_text(e, __);
 		retry.value = can_retry(e);
 	} finally {
-		loading.value = false;
+		if (mine === request) loading.value = false;
 	}
 }
 onMounted(refresh);
 
 async function take(w) {
+	const mine = ++request;
 	taking.value = w.way;
 	try {
-		result.value = await read(0, w.spec);
+		const answer = await read(0, w.spec);
+		if (mine !== request) return;
+		result.value = answer;
 		way.value = w.way;
 	} catch (e) {
+		if (mine !== request) return;
+		// the way failed: its error, with Retry reading the chart again
+		refusal.value = null;
 		error.value = error_text(e, __);
-		retry.value = can_retry(e);
+		retry.value = true;
 	} finally {
-		taking.value = "";
+		if (mine === request) taking.value = "";
 	}
 }
 async function keep() {

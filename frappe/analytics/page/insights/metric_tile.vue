@@ -72,7 +72,8 @@ async function take(w) {
 	try {
 		result.value = await ask(w.spec);
 		way.value = w;
-		keep_way(props.metric.name, w.way);
+		// shown either way; one that could not be kept is asked again on the next visit
+		keep_way(props.metric.name, w.way).catch(() => {});
 	} catch {
 		emit("denied", props.metric.name);
 	} finally {

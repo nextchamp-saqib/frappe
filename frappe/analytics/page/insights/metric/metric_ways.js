@@ -9,20 +9,28 @@ const KEY = "analytics_ways";
 
 let loaded = null;
 
+// the person's ways; a failed read is not taken for none, so nothing is written over them
 function ways() {
-	if (!loaded)
-		loaded = call("frappe.model.utils.user_settings.get", { doctype: DOCTYPE })
-			.then((s) => {
+	if (!loaded) {
+		const now = call("frappe.model.utils.user_settings.get", { doctype: DOCTYPE }).then(
+			(s) => {
 				const ways = JSON.parse(s || "{}")[KEY];
 				return ways && typeof ways === "object" ? ways : {};
-			})
-			.catch(() => ({}));
+			}
+		);
+		loaded = now;
+		now.catch(() => loaded === now && (loaded = null));
+	}
 	return loaded;
 }
 
 // the name of the way kept for `metric`, or ""
 export async function kept_way(metric) {
-	return (await ways())[metric] || "";
+	try {
+		return (await ways())[metric] || "";
+	} catch {
+		return "";
+	}
 }
 
 // the way kept for `metric`, if the engine still offers it for this refusal
@@ -50,6 +58,11 @@ export function keep_way(metric, way) {
 				doctype: DOCTYPE,
 				user_settings: JSON.stringify({ [KEY]: map }),
 			})
-		);
+		)
+		.catch((e) => {
+			// not kept: what is kept is read again
+			if (loaded === now) loaded = null;
+			throw e;
+		});
 	return saving;
 }

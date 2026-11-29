@@ -159,6 +159,9 @@ async function load() {
 		if (id !== request) return;
 		data.value = null;
 		error.value = { message: error_text(e), permission: is_permission_error(e) };
+		// a way that failed, or is no longer offered, is not asked again: Retry reads the refusal
+		way.value = "";
+		refusal_kept = null;
 	} finally {
 		if (id === request) loading.value = false;
 	}
