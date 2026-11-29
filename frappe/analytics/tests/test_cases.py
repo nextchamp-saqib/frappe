@@ -3006,6 +3006,14 @@ class TestCases(IntegrationTestCase):
 		plain, _ = api.split_filters(group, None, {"customer_group": "Retail"})
 		self.assertEqual(plain, [["customer_group", "=", "Retail"]])
 
+	def test_a_field_that_links_to_a_tree_of_groups_says_so(self):
+		# Explore offers a group "or under it" on such a field only
+		fields = {
+			f["fieldname"]: f for f in api.describe_source({"doctype": PREFIX + "Sales Invoice"})["fields"]
+		}
+		self.assertIs(fields["territory"].get("tree"), True)
+		self.assertNotIn("tree", fields["customer"])
+
 	def test_a_tree_filter_reads_the_tree_in_the_query(self):
 		under_india = {"India", "North India", "South India", "West India"}
 

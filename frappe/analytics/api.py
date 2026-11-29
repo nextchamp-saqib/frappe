@@ -1018,6 +1018,8 @@ def _describe(f: dict) -> dict:
 		"is_date": fieldtype in DATE_TYPES,
 		# what a new column reads it as (`calculated.kind_of`): number, text, date or time
 		"kind": kind_of(fieldtype),
+		# a Link to a tree of groups: a group holds the records under it
+		**({"tree": True} if fieldtype == "Link" and holds_groups(f.get("options")) else {}),
 	}
 
 
