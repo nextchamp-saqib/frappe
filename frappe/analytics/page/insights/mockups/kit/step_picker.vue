@@ -91,13 +91,21 @@ onMounted(() => {
 	nextTick(focus_input);
 });
 function focus_input() {
-	list.value?.parentElement?.querySelector("input")?.focus();
+	// the page must not jump to a picker drawn inline (choice 3 on the picking page)
+	list.value?.parentElement?.querySelector("input")?.focus({ preventScroll: true });
 }
 watch(q, () => (hl.value = 0));
 
 function scroll_to(k, block = "nearest") {
 	const el = list.value?.querySelector(`[data-k="${k}"]`);
-	el?.scrollIntoView?.({ block });
+	// scroll the list alone, never the page around it
+	const box = list.value;
+	if (!el || !box) return;
+	const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+	if (block === "center") box.scrollTop = top - box.clientHeight / 2 + el.offsetHeight / 2;
+	else if (top < box.scrollTop) box.scrollTop = top;
+	else if (top + el.offsetHeight > box.scrollTop + box.clientHeight)
+		box.scrollTop = top + el.offsetHeight - box.clientHeight;
 }
 
 function choose(it) {
