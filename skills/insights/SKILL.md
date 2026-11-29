@@ -43,7 +43,7 @@ Only `version` and `metrics` are required. An unknown key is refused by name.
 
 Any metric can have `show_as`: `change` or `percent_change` (against the period before; needs `time.interval`), `running_total`, `share_of_total`.
 
-**group_by**: fieldnames, or a path through a Link (`customer.territory`). At most 5. A number in ranges: `{"field": "grand_total", "key": "size", "ranges": [{"label": "Small", "to": 1000}, {"label": "Large", "from": 1001}]}`.
+**group_by**: fieldnames, or a path through a Link (`customer.territory`). At most 5. A number in ranges: `{"field": "grand_total", "key": "size", "ranges": [{"label": "Small", "to": 1000}, {"label": "Large", "from": 1000}]}`. Both ends are in a range, and a value takes the first range it falls in.
 
 **filters**: `[field, operator, value]`, three items. Operators: `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in` (a list), `like`, `not like`, `is` (`"set"` or `"not set"`), `between` (two values).
 
@@ -66,7 +66,8 @@ There is no `timespan` key: a period is always `time.range`.
 
 ## Answer
 
-- Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the numbers are only of those records.
+- Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the user's permissions limit the numbers to those records.
+- If a column has `mixed_currency`, its total adds amounts in different currencies: say so, and offer one company, or a group by `company`.
 - Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Write links as Markdown, such as `[Net Sales by month](/desk/insights/charts/abc123)`.
 - If the result has `explore_gap`, Explore cannot open it: give no Explore link, and tell the user why. Saved as a chart, it shows on its own page but cannot be changed there yet.
 

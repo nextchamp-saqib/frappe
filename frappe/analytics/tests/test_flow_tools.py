@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 import frappe
 from frappe.analytics.flow_tools import (
+	SKILL,
 	TOOLS,
 	explore_gap,
 	insights_add_to_dashboard,
@@ -19,7 +20,8 @@ from frappe.analytics.flow_tools import (
 from frappe.analytics.spec import dump, parse
 from frappe.flow import ToolContext
 from frappe.flow.daemon.callback import confirm_prompt
-from frappe.flow.tools.builtins import BUILTIN_TOOLS
+from frappe.flow.doctype.flow_skill.flow_skill import sync_skills
+from frappe.flow.tools.builtins import BUILTIN_TOOLS, SKILL_TOOL_SLUG, builtin_name, sync_builtin_tools
 from frappe.tests import IntegrationTestCase
 
 DESK_USER = "flow-tools-desk@example.com"  # Desk User only
@@ -131,13 +133,24 @@ class TestFlowTools(IntegrationTestCase):
 	def test_every_confirmation_says_what_it_saves(self):
 		prompts = (
 			(insights_save_chart, {"title": "FT Chart", "chart_type": "Bar", "spec": spec()}),
-			(insights_save_metric, {"name": "FT Metric", "doctype": "ToDo", "aggregate": "count"}),
+			(
+				insights_save_metric,
+				{
+					"name": "FT Metric",
+					"doctype": "ToDo",
+					"aggregate": "count",
+					"filters": [["status", "=", "Closed"]],
+				},
+			),
 			(insights_add_to_dashboard, {"charts": ["abc"], "dashboard": "FT Board", "create": True}),
 		)
 		for tool, args in prompts:
 			with self.subTest(tool=tool.name):
 				text = confirm_prompt(tool, args)
 				self.assertIn(args.get("title") or args.get("name") or args["dashboard"], text)
+				for words in ('"status", "=", "Closed"', "abc"):
+					if words in json.dumps(args):
+						self.assertIn(words, text)
 
 	# finding
 
@@ -222,7 +235,7 @@ class TestFlowTools(IntegrationTestCase):
 		self.addCleanup(frappe.delete_doc, "User Permission", permission.name, ignore_permissions=True)
 		frappe.set_user(DESK_USER)
 		out = insights_query(spec=spec(), ctx=ctx(DESK_USER))
-		self.assertEqual(out["limited_to"], {"Role": ["Desk User"]})
+		self.assertEqual(out["limited_to"]["Role"], {"records": ["Desk User"], "count": 1})
 		self.assertEqual(out["rows"], [[3]])
 
 	# what Explore can open
@@ -278,10 +291,11 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertIn("more than one source", out["explore_gap"])
 
 	def test_save_chart_refuses_a_spec_the_engine_refuses(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "no_such_field"):
-			insights_save_chart(
-				title="FT Bad", spec=spec(group_by=["no_such_field"]), chart_type="Bar", ctx=ctx(DESK_USER)
-			)
+		out = insights_save_chart(
+			title="FT Bad", spec=spec(group_by=["no_such_field"]), chart_type="Bar", ctx=ctx(DESK_USER)
+		)
+		self.assertIn("no_such_field", out["error"])
+		self.assertFalse(frappe.db.exists("Chart", {"chart_name": "FT Bad"}))
 
 	def test_a_desk_user_cannot_save_a_metric(self):
 		with self.assertRaisesRegex(frappe.PermissionError, "may not create a Metric"):
@@ -355,6 +369,22 @@ class TestFlowTools(IntegrationTestCase):
 			insights_add_to_dashboard(charts=[chart["chart"]], dashboard="FT Nowhere", ctx=ctx(MANAGER))
 
 	# the setting
+
+	def test_an_agent_goes_without_the_tools_and_skill_while_insights_is_off(self):
+		frappe.set_user("Administrator")
+		sync_builtin_tools()
+		sync_skills()
+		agent = frappe.new_doc("Flow Agent")
+		for t in TOOLS:
+			agent.append("tools", {"tool": builtin_name(t.name)})
+		agent.append("tools", {"tool": builtin_name(SKILL_TOOL_SLUG)})
+		agent.append("skills", {"skill": SKILL})
+		names = {t.name for t in TOOLS}
+		self.assertTrue(names <= {t.name for t in agent.client_tools()})
+		self.assertIn(SKILL, [s["name"] for s in agent.visible_skills()])
+		with self.change_settings("System Settings", enable_analytics=0):
+			self.assertFalse(names & {t.name for t in agent.client_tools()})
+			self.assertNotIn(SKILL, [s["name"] for s in agent.visible_skills()])
 
 	def test_every_tool_refuses_while_insights_is_off(self):
 		calls = (

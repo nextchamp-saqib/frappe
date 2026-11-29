@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import frappe
 from frappe import _
-from frappe.analytics import api, check_enabled, engine
+from frappe.analytics import api, check_enabled, engine, is_enabled
 from frappe.analytics.spec import (
 	DOCTYPE_AGGREGATES,
 	DOCTYPE_FORMATS,
@@ -36,6 +36,9 @@ Format = Literal["number", "currency", "percent"]
 MAX_ROWS = 100
 MAX_DOCTYPES = 25
 MAX_RELATED = 40
+MAX_LIMITED_TO = 10
+# the skill `skills/insights/SKILL.md`, as Flow names an app's skill
+SKILL = "frappe/insights"
 # the formulas Explore shows as one number over another (state.js, `number_from_metric`)
 EXPLORE_FORMULA = re.compile(r"^\{([a-z0-9_]+)\}( \* 100 \/| [-+*/]) \{([a-z0-9_]+)\}$")
 EXPLORE_MAX_DEPTH = 3
@@ -62,12 +65,12 @@ def explore_href(spec: dict) -> str:
 # finding what can be counted
 
 
-@tool(display_template="Looking up {{ search }}{{ doctype }} in Insights")
+@tool(display_template="Looking up data in Insights")
 def insights_find(search: str | None = None, doctype: str | None = None, *, ctx: ToolContext) -> dict:
 	"""Find what Insights can count for this user.
 
-	With `search` (one or two words, such as "sales" or "invoice"): the saved Metrics that match,
-	certified first, and the DocTypes the user may read whose name matches. With neither: the
+	With `search` (a word or a few, such as "sales" or "invoice"): the saved Metrics that match any
+	word, certified first, and the DocTypes the user may read whose name matches one. With neither: the
 	certified Metrics and the DocTypes the user works with most.
 	With `doctype`: its fields (each marked group, number or date when it can be one of them), its
 	Link fields with the DocType each reaches (look that DocType up for its fields, then use the path
@@ -76,12 +79,15 @@ def insights_find(search: str | None = None, doctype: str | None = None, *, ctx:
 	check_enabled()
 	if doctype:
 		return _describe(doctype)
-	metrics = api.search_metrics(text=search or None)
-	if not search:
-		metrics = [m for m in metrics if m.certified] or metrics
+	words = (search or "").lower().split()
+	if words:
+		# a metric matches on its name or description as one phrase: look for each word
+		found = {m["name"]: m for word in words for m in api.search_metrics(text=word)}
+		metrics = sorted(found.values(), key=lambda m: (not m["certified"], m["metric_name"]))
+	else:
+		metrics = [m for m in api.search_metrics() if m.certified]
 	doctypes = api.get_sources()["doctypes"]
-	if search:
-		words = search.lower().split()
+	if words:
 		doctypes = [d for d in doctypes if any(w in d["label"].lower() for w in words)]
 	return {
 		"metrics": [_metric(m) for m in metrics],
@@ -115,7 +121,12 @@ def _describe(doctype: str) -> dict:
 			if yes
 		]
 		fields.append(f"{f['fieldname']}: {f['label']} ({', '.join([f['fieldtype'], *uses])})")
-		if f["fieldtype"] == "Link" and f.get("options") and f["fieldname"] not in BOOKKEEPING_LINKS:
+		if (
+			f["fieldtype"] == "Link"
+			and f.get("options")
+			and f["fieldname"] not in BOOKKEEPING_LINKS
+			and frappe.has_permission(f["options"], "select")
+		):
 			links.append({"field": f["fieldname"], "doctype": f["options"]})
 	out = {
 		"doctype": doctype,
@@ -160,7 +171,11 @@ def insights_query(
 		return _refused(e)
 	canonical = dump(parsed)
 	columns = [
-		{k: c[k] for k in ("name", "label", "fieldtype", "currency", "show_as") if c.get(k)}
+		{
+			k: c[k]
+			for k in ("name", "label", "fieldtype", "currency", "mixed_currency", "currencies", "show_as")
+			if c.get(k)
+		}
 		for c in result["columns"]
 	]
 	out = {
@@ -180,23 +195,35 @@ def insights_query(
 
 
 def _limited_to(spec) -> dict:
-	"""The user's own User Permissions that narrow the spec's DocTypes, by the DocType they name:
-	the numbers are of these records only."""
+	"""The user's own User Permissions that narrow the spec's DocTypes, by the DocType they name,
+	each with its first few values and how many there are."""
 	permissions = get_user_permissions()
 	if not permissions:
 		return {}
-	out = {}
+	allowed: dict[str, set] = {}
 	for doctype in api.spec_doctypes(spec):
-		for df in frappe.get_meta(doctype).get_link_fields():
-			if df.ignore_user_permissions or df.options not in permissions:
+		links = [
+			(df.options, df.ignore_user_permissions) for df in frappe.get_meta(doctype).get_link_fields()
+		]
+		# the DocType's own records are narrowed through `name`
+		for target, ignored in [(doctype, False), *links]:
+			if ignored or target not in permissions:
 				continue
-			docs = [
+			docs = {
 				p["doc"]
-				for p in permissions[df.options]
+				for p in permissions[target]
 				if not p.get("applicable_for") or p["applicable_for"] == doctype
-			]
+			}
 			if docs:
-				out[df.options] = sorted(set(docs) | set(out.get(df.options, [])))
+				allowed.setdefault(target, set()).update(docs)
+	if not allowed:
+		return {}
+	out = {
+		target: {"records": sorted(docs)[:MAX_LIMITED_TO], "count": len(docs)}
+		for target, docs in allowed.items()
+	}
+	if not frappe.get_system_settings("apply_strict_user_permissions"):
+		out["note"] = _("Rows with no value in these fields are counted too.")
 	return out
 
 
@@ -235,6 +262,8 @@ def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | N
 	for m in spec["metrics"]:
 		if m.get("metric"):
 			doctypes = engine.metric_doctypes(m["metric"])
+			if not doctypes:
+				return _("there is no saved metric {0}").format(m["metric"])
 			if len(doctypes) != 1:
 				return _("the saved metric {0} reads more than one DocType").format(m["metric"])
 			sources.add(("doctype", next(iter(doctypes)), ""))
@@ -290,8 +319,7 @@ def _metric_date_field(name: str) -> str | None:
 
 
 def _spec_words(args: dict) -> str:
-	spec = args.get("spec")
-	return json.dumps(spec, indent=1, default=str)[:600] if spec else ""
+	return json.dumps(args.get("spec"), separators=(", ", ": "), default=str)
 
 
 @tool(
@@ -311,32 +339,43 @@ def insights_save_chart(
 ) -> dict:
 	"""Save a spec as a Chart the user owns. Run it with insights_query first.
 
-	Returns the chart's name, its `link` (where it opens in Explore) and, when Explore can only show
+	A refused spec or save comes back as `error`. Otherwise: the chart's name, its `link` (where it opens in Explore) and, when Explore can only show
 	it and not change it, `explore_gap`: tell the user so.
 	"""
 	check_enabled()
-	doc = frappe.get_doc(
-		{
-			"doctype": "Chart",
-			"chart_name": title,
-			"chart_type": chart_type,
-			"description": description,
-			"spec": dumps(parse(spec)),
-		}
-	).insert()
+	try:
+		doc = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": title,
+				"chart_type": chart_type,
+				"description": description,
+				"spec": dumps(parse(spec)),
+			}
+		).insert()
+	except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as e:
+		return _refused(e)
 	out = {"chart": doc.name, "title": doc.chart_name, "link": chart_href(doc.name)}
 	if gap := explore_gap(json.loads(doc.spec), chart_type):
 		out["explore_gap"] = _("Explore shows this chart but cannot change it: {0}.").format(gap)
 	return out
 
 
+def _metric_words(args: dict) -> str:
+	what = args.get("formula") or " ".join(
+		str(args.get(k)) for k in ("aggregate", "field", "doctype") if args.get(k)
+	)
+	lines = [_("Save the metric {0}: {1}").format(args.get("name", "?"), what)]
+	if args.get("filters"):
+		lines.append(_("Where: {0}").format(json.dumps(args["filters"], default=str)))
+	if args.get("date_field"):
+		lines.append(_("Dated by: {0}").format(args["date_field"]))
+	return "\n".join(lines)
+
+
 @tool(
 	requires_confirmation=True,
-	confirm_prompt=lambda args: _("Save the metric {0}: {1}").format(
-		args.get("name", "?"),
-		args.get("formula")
-		or " ".join(str(args.get(k)) for k in ("aggregate", "field", "doctype") if args.get(k)),
-	),
+	confirm_prompt=lambda args: _metric_words(args),
 	display_template="Saving the metric {{ name }}",
 )
 def insights_save_metric(
@@ -389,7 +428,7 @@ def insights_save_metric(
 	confirm_prompt=lambda args: _("{0} the dashboard {1} and add: {2}").format(
 		_("Make") if args.get("create") else _("Open"),
 		args.get("dashboard", "?"),
-		", ".join(args.get("charts") or []),
+		", ".join(_chart_title(c) for c in args.get("charts") or []),
 	),
 	display_template="Adding charts to {{ dashboard }}",
 )
@@ -404,6 +443,7 @@ def insights_add_to_dashboard(
 	"""Put saved Charts (by the names insights_save_chart gave) at the end of a dashboard, in order.
 	With `create`, make the dashboard first; without it, the dashboard must exist."""
 	check_enabled()
+	charts = list(dict.fromkeys(charts))
 	if create:
 		_check_create("Dashboard")
 		doc = frappe.get_doc(
@@ -420,9 +460,17 @@ def insights_add_to_dashboard(
 		doc.insert()
 		added = list(charts)
 	else:
+		# not read_doc: it drops the fields the user may not read, and the save would refuse
 		doc = frappe.get_doc("Dashboard", dashboard)
+		doc.check_permission("read")
 		added = [c for c in charts if doc.add_chart(c, width)["added"]]
 	return {"dashboard": doc.name, "added": added, "link": dashboard_href(doc.name)}
+
+
+def _chart_title(name: str) -> str:
+	"""A chart as a person knows it: its title, then its name, which is a hash."""
+	title = frappe.db.get_value("Chart", name, "chart_name") if isinstance(name, str) else None
+	return f"{title} ({name})" if title else str(name)
 
 
 def _check_create(doctype: str) -> None:
@@ -435,6 +483,18 @@ def _check_create(doctype: str) -> None:
 			frappe.PermissionError,
 			title=_("Not Permitted"),
 		)
+
+
+def insights_tool_names() -> set[str]:
+	"""The Flow Tools of Insights an agent goes without while Insights is off: none while it is on."""
+	from frappe.flow.tools.builtins import builtin_name
+
+	return set() if is_enabled() else {builtin_name(t.name) for t in TOOLS}
+
+
+def insights_skill_names() -> list[str]:
+	"""The Flow Skills of Insights an agent goes without while Insights is off: none while it is on."""
+	return [] if is_enabled() else [SKILL]
 
 
 TOOLS = [insights_find, insights_query, insights_save_chart, insights_save_metric, insights_add_to_dashboard]

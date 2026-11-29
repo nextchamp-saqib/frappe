@@ -194,8 +194,9 @@ class FlowAgent(Document):
 
 	def client_tools(self, session: str | None = None) -> list[Tool]:
 		"""This agent's enabled tools, bound to `session` where needed. Attachment search is left
-		out until an embedding model is set, since nothing is indexed without one, and execute
-		and Script tools while server scripts are off."""
+		out until an embedding model is set, since nothing is indexed without one, execute
+		and Script tools while server scripts are off, and the Insights tools while Insights is off."""
+		from frappe.analytics.flow_tools import insights_tool_names
 		from frappe.flow.doctype.flow_knowledge_settings.flow_knowledge_settings import (
 			embeddings_configured,
 		)
@@ -218,11 +219,14 @@ class FlowAgent(Document):
 
 		daemon_builtins = {builtin_name(slug) for slug in SERVER_TOOL_SLUGS}
 		scripts_off = not is_safe_exec_enabled()
+		hidden = insights_tool_names()
 		resolved: list[Tool] = []
 		for tool_doc in self._enabled_tool_docs():
 			if tool_doc.name in daemon_builtins or tool_doc.type == "Server":
 				continue
 			if scripts_off and (tool_doc.type == "Script" or tool_doc.name == builtin_name(EXECUTE_SLUG)):
+				continue
+			if tool_doc.name in hidden:
 				continue
 			if tool_doc.name == builtin_name(KNOWLEDGE_SEARCH_SLUG):
 				resolved.append(bind_search_knowledge([kb.knowledge_base for kb in self.knowledge_bases]))
@@ -364,8 +368,12 @@ class FlowAgent(Document):
 		]
 
 	def _skills(self, fields: tuple[str, ...], **filters: Any) -> list[dict[str, Any]]:
+		from frappe.analytics.flow_tools import insights_skill_names
+
 		bound = ["name", "in", [row.skill for row in self.skills]]
 		or_filters = [bound] if frappe.session.user == "Guest" else [["is_global", "=", 1], bound]
+		if hidden := insights_skill_names():
+			filters["name"] = ["not in", hidden]
 		return frappe.get_all(
 			"Flow Skill",
 			filters={"enabled": 1, **filters},
