@@ -121,7 +121,7 @@ class StepSource:
 
 	dialect = "duckdb"
 
-	def __init__(self, name: str, spec, result: dict, currency_paths=(), unread_mixed=()):
+	def __init__(self, name: str, spec, result: dict, unread_mixed=(), ways=()):
 		self.name = name
 		self.label = name
 		self.spec = spec
@@ -132,14 +132,8 @@ class StepSource:
 		names = column_names(result["columns"])
 		self.names = names
 		self.result_columns = dict(zip(names, result["columns"], strict=True))
-		# the columns the step's amounts are split by when they span currencies, which its spec did
-		# not ask for: present only when the rows mix currencies, so never a column a later step names
-		own = {g.key for g in spec.group_by}
-		self.currency_columns = {
-			n
-			for n in (column_name(p) for p in currency_paths if p not in own)
-			if n not in self.result_columns or self.result_columns[n].get("currency_group")
-		}
+		# when the step is refused for adding amounts of several currencies, its ways (`engine.Way`)
+		self.ways = ways
 		# the amount columns whose rows are in several currencies the user may not read
 		self.unread_mixed = {
 			n

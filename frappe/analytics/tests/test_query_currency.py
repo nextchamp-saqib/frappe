@@ -97,6 +97,12 @@ class TestMixedCurrencies(IntegrationTestCase):
 						"options": "currency",
 						"label": "Line Own",
 					},
+					{
+						"fieldname": "base_line_own",
+						"fieldtype": "Currency",
+						"options": f"{cls.LEDGER}:ledger:currency",
+						"label": "Base Line Own",
+					},
 				],
 			}
 		).insert()
@@ -127,6 +133,12 @@ class TestMixedCurrencies(IntegrationTestCase):
 						"fieldtype": "Currency",
 						"options": "currency",
 						"label": "Own",
+					},
+					{
+						"fieldname": "base_own_amount",
+						"fieldtype": "Currency",
+						"options": f"{cls.LEDGER}:ledger:currency",
+						"label": "Base Own",
 					},
 					{"fieldname": "plain_amount", "fieldtype": "Currency", "label": "Plain"},
 					{"fieldname": "lines", "fieldtype": "Table", "options": cls.LINE, "label": "Lines"},
@@ -161,8 +173,9 @@ class TestMixedCurrencies(IntegrationTestCase):
 						"currency": currency,
 						"amount": 10,
 						"own_amount": 5,
+						"base_own_amount": 7,
 						"plain_amount": 1,
-						"lines": [{"line_amount": 3, "line_own": 2}],
+						"lines": [{"line_amount": 3, "line_own": 2, "base_line_own": 4}],
 					}
 				)
 				.insert()
@@ -187,18 +200,77 @@ class TestMixedCurrencies(IntegrationTestCase):
 			"format": "currency",
 		}
 
-	def test_two_currencies_are_never_one_number(self):
-		result = run({"version": 1, "metrics": [self.metric()]})
+	def refused(self, spec) -> dict:
+		"""The refusal of a spec that would add amounts of several currencies: no rows, no number."""
+		result = run(spec)
+		self.assertEqual(result["rows"], [], result)
+		self.assertEqual(result["refused"]["reason"], "several_currencies")
+		return result["refused"]
+
+	def ways(self, refused) -> dict:
+		return {w["way"]: w for w in refused["ways"]}
+
+	def by_group(self, result, group: str) -> dict:
+		"""A result's last column by the values of one group."""
+		at = [c["name"] for c in result["columns"]].index(group)
+		return {row[at]: row[-1] for row in result["rows"]}
+
+	def test_two_currencies_are_refused_with_the_two_ways(self):
+		refused = self.refused({"version": 1, "metrics": [{**self.metric(), "key": "amount"}]})
+		self.assertEqual(refused["metrics"], ["amount"])
+		self.assertEqual(refused["currencies"], self.currencies)
+		self.assertTrue(refused["says"].startswith("Amount adds amounts in "), refused["says"])
+		ways = self.ways(refused)
+		self.assertEqual(list(ways), ["per_currency", "per_company"])
+
+		per_currency = ways["per_currency"]
+		self.assertEqual(per_currency["label"], "One number per currency")
+		self.assertEqual(per_currency["spec"]["group_by"], ["ledger.currency"])
+		result = run(per_currency["spec"])
 		currency, amount = result["columns"]
-		self.assertEqual(currency["name"], "ledger.currency")
 		self.assertTrue(currency["currency_group"])
 		self.assertEqual(amount["currency_field"], "ledger.currency")
-		self.assertEqual(amount["currencies"], self.currencies)
-		self.assertNotIn("currency", amount)
-		self.assertNotIn("currency_split", result)
-		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+		self.assertEqual(self.by_group(result, "ledger.currency"), dict.fromkeys(self.currencies, 10))
 
-	def test_a_formula_over_amounts_of_two_currencies_is_one_number_each(self):
+		per_ledger = ways["per_company"]
+		self.assertEqual(per_ledger["label"], "In each ledger's currency")
+		self.assertEqual(per_ledger["spec"]["group_by"], ["ledger"])
+		self.assertEqual(
+			per_ledger["leads_to"],
+			f"AQC {self.currencies[0]} in {self.symbol(0)}, AQC {self.currencies[1]} in {self.symbol(1)}",
+		)
+		result = run(per_ledger["spec"])
+		ledger, amount = result["columns"]
+		self.assertTrue(ledger["currency_group"])
+		self.assertNotIn("currency_field", amount)
+		self.assertEqual(
+			amount["currency_by"],
+			{"field": "ledger", "currencies": dict(zip(self.ledgers, self.currencies, strict=True))},
+		)
+		self.assertEqual(self.by_group(result, "ledger"), dict.fromkeys(self.ledgers, 10))
+
+	def symbol(self, i: int) -> str:
+		symbols = [frappe.db.get_value("Currency", c, "symbol") or c for c in self.currencies]
+		return symbols[i] if len(set(symbols)) == 2 else self.currencies[i]
+
+	def test_an_amount_in_its_documents_currency_is_read_as_its_twin_in_each_ledger(self):
+		spec = {
+			"version": 1,
+			"metrics": [self.metric("own_amount")],
+			"filters": [["name", "in", self.amounts]],
+		}
+		refused = self.refused(spec)
+		ways = self.ways(refused)
+		self.assertEqual(ways["per_currency"]["spec"]["group_by"], ["currency"])
+		per_ledger = ways["per_company"]
+		self.assertIn("reads Base Own in place of Own", per_ledger["changes"])
+		self.assertEqual(per_ledger["spec"]["metrics"][0]["field"], "base_own_amount")
+		self.assertEqual(self.by_group(run(per_ledger["spec"]), "ledger"), dict.fromkeys(self.ledgers, 7))
+		self.assertEqual(
+			self.by_group(run(ways["per_currency"]["spec"]), "currency"), dict.fromkeys(self.currencies, 5)
+		)
+
+	def test_a_formula_over_amounts_of_two_currencies_is_refused_and_read_apart(self):
 		spec = {
 			"version": 1,
 			"metrics": [
@@ -214,44 +286,59 @@ class TestMixedCurrencies(IntegrationTestCase):
 				}
 			],
 		}
-		result = run(spec)
+		ways = self.ways(self.refused(spec))
+		result = run(ways["per_currency"]["spec"])
 		self.assertEqual(result["columns"][-1]["currency_field"], "ledger.currency")
-		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+		self.assertEqual(self.by_group(result, "ledger.currency"), dict.fromkeys(self.currencies, 10))
+		self.assertEqual(
+			self.by_group(run(ways["per_company"]["spec"]), "ledger"), dict.fromkeys(self.ledgers, 10)
+		)
 
 	def test_a_share_of_two_currencies_is_a_share_within_each(self):
 		metric = {**self.metric(), "show_as": "share_of_total"}
-		result = run({"version": 1, "metrics": [metric], "group_by": ["name"]})
-		self.assertEqual(sorted(row[-1] for row in result["rows"]), [100, 100])
+		spec = {"version": 1, "metrics": [metric], "group_by": ["name"]}
+		for way in self.ways(self.refused(spec)).values():
+			self.assertEqual(sorted(row[-1] for row in run(way["spec"])["rows"]), [100, 100])
 
 	def test_a_top_n_of_two_currencies_is_a_top_n_within_each(self):
-		# amounts of two currencies do not rank against each other: the limit keeps N of each
-		metric = {**self.metric(), "key": "amount"}
 		spec = {
 			"version": 1,
-			"metrics": [metric],
+			"metrics": [{**self.metric(), "key": "amount"}],
 			"group_by": ["name"],
 			"order_by": [{"by": "amount", "order": "desc"}],
 			"limit": 1,
 		}
-		self.assertEqual(sorted(row[-2] for row in run(spec)["rows"]), self.currencies)
+		ways = self.ways(self.refused(spec))
+		self.assertEqual(
+			sorted(row[-2] for row in run(ways["per_currency"]["spec"])["rows"]), self.currencies
+		)
+		self.assertEqual(sorted(row[-2] for row in run(ways["per_company"]["spec"])["rows"]), self.ledgers)
 
-	def test_an_amount_of_two_currencies_beside_a_number_that_cannot_split_is_refused(self):
+	def test_an_amount_beside_a_number_that_cannot_be_read_apart_has_no_way(self):
 		count = {"key": "ledgers", "label": "Ledgers", "doctype": self.LEDGER, "aggregate": "count"}
-		with self.assertRaisesRegex(frappe.ValidationError, "cannot be split by their currency"):
-			run({"version": 1, "metrics": [self.metric(), count]})
-		frappe.clear_last_message()
+		refused = self.refused({"version": 1, "metrics": [self.metric(), count]})
+		self.assertEqual(refused["ways"], [])
+		self.assertTrue(refused["says"].endswith("Filter to one ledger or one currency."), refused["says"])
 
 	def test_rows_of_one_ledger_keep_its_currency(self):
 		column = run(
 			{"version": 1, "metrics": [self.metric()], "filters": [["ledger", "=", self.ledgers[1]]]}
 		)["columns"][0]
 		self.assertEqual(column["currency"], self.currencies[1])
-		self.assertNotIn("mixed_currency", column)
+
+	def test_one_currency_grouped_by_its_ledger_says_that_currency(self):
+		result = run(
+			{
+				"version": 1,
+				"metrics": [self.metric()],
+				"group_by": ["ledger"],
+				"filters": [["ledger", "=", self.ledgers[1]]],
+			}
+		)
+		self.assertEqual(result["columns"][-1]["currency"], self.currencies[1])
+		self.assertEqual(result["rows"], [[self.ledgers[1], 10]])
 
 	def test_options_that_name_a_field_of_the_row(self):
-		column = run({"version": 1, "metrics": [self.metric("own_amount")]})["columns"][-1]
-		self.assertEqual(column["currencies"], self.currencies)
-		self.assertEqual(column["currency_field"], "currency")
 		column = run(
 			{
 				"version": 1,
@@ -264,7 +351,6 @@ class TestMixedCurrencies(IntegrationTestCase):
 	def test_a_field_without_options_is_in_the_site_currency(self):
 		column = run({"version": 1, "metrics": [self.metric("plain_amount")]})["columns"][0]
 		self.assertEqual(column.get("currency"), frappe.db.get_default("currency"))
-		self.assertNotIn("mixed_currency", column)
 
 	def test_a_zero_amount_adds_no_currency_to_a_sum(self):
 		zero = frappe.get_doc({"doctype": self.DOCTYPE, "ledger": self.ledgers[1], "amount": 0}).insert()
@@ -276,32 +362,53 @@ class TestMixedCurrencies(IntegrationTestCase):
 			}
 		)["columns"][0]
 		self.assertEqual(column["currency"], self.currencies[0])
-		self.assertNotIn("mixed_currency", column)
 
-	def test_amounts_in_currencies_the_user_may_not_read_are_never_added(self):
+	def as_reader(self, spec) -> dict:
 		frappe.set_user(self.READER)
 		try:
-			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency") as refused:
-				run({"version": 1, "metrics": [self.metric("own_amount")]})
+			return run(spec)
 		finally:
 			frappe.set_user("Administrator")
-			frappe.clear_last_message()
-		# the refusal names no currency the reader may not read
-		for currency in self.currencies:
-			self.assertNotIn(currency, str(refused.exception))
+
+	def assert_names_no_currency(self, refused):
+		self.assertNotIn("currencies", refused)
+		for way in refused["ways"]:
+			for currency in self.currencies:
+				self.assertNotIn(currency, way["leads_to"] + refused["says"])
+
+	def test_amounts_in_currencies_the_user_may_not_read_are_refused_with_the_ways_they_may_take(self):
+		result = self.as_reader({"version": 1, "metrics": [self.metric("own_amount")]})
+		refused = result["refused"]
+		self.assertEqual(result["rows"], [])
+		self.assert_names_no_currency(refused)
+		self.assertIn("you may not read the field that says which", refused["says"])
+		# one number per currency reads the currency field: only the ledger's way, by its twin
+		self.assertEqual([w["way"] for w in refused["ways"]], ["per_company"])
+		self.assertEqual(refused["ways"][0]["leads_to"], "A number for each ledger")
+		way = self.as_reader(refused["ways"][0]["spec"])
+		self.assertEqual(self.by_group(way, "ledger"), dict.fromkeys(self.ledgers, 7))
+
+	def test_amounts_the_user_may_read_neither_way_have_no_way(self):
+		# the amount's own currency is at level 1, and a new column over it has no twin to read
+		spec = {
+			"version": 1,
+			"metrics": [{**self.metric("twice")}],
+			"calculated": [
+				{"key": "twice", "label": "Twice", "arithmetic": "{own_amount} * 2", "format": "currency"}
+			],
+		}
+		refused = self.as_reader(spec)["refused"]
+		self.assert_names_no_currency(refused)
+		self.assertEqual(refused["ways"], [])
 
 	def test_amounts_in_one_currency_the_user_may_not_read_add_up_and_say_none(self):
-		frappe.set_user(self.READER)
-		try:
-			result = run(
-				{
-					"version": 1,
-					"metrics": [self.metric("own_amount")],
-					"filters": [["name", "=", self.amounts[0]]],
-				}
-			)
-		finally:
-			frappe.set_user("Administrator")
+		result = self.as_reader(
+			{
+				"version": 1,
+				"metrics": [self.metric("own_amount")],
+				"filters": [["name", "=", self.amounts[0]]],
+			}
+		)
 		(column,) = result["columns"]
 		self.assertNotIn("currencies", column)
 		self.assertNotIn("currency", column)
@@ -311,11 +418,9 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(result["rows"], [[5]])
 
 	def test_groups_each_in_one_currency_the_user_may_not_read_stand(self):
-		frappe.set_user(self.READER)
-		try:
-			result = run({"version": 1, "metrics": [self.metric("own_amount")], "group_by": ["ledger"]})
-		finally:
-			frappe.set_user("Administrator")
+		result = self.as_reader(
+			{"version": 1, "metrics": [self.metric("own_amount")], "group_by": ["ledger"]}
+		)
 		column = result["columns"][-1]
 		self.assertNotIn("currency", column)
 		self.assertTrue(column["currency_unread"])
@@ -343,14 +448,9 @@ class TestMixedCurrencies(IntegrationTestCase):
 		}
 
 	def test_a_formula_adds_no_amounts_of_another_currency_to_ones_the_user_may_not_read(self):
-		frappe.set_user(self.READER)
-		try:
-			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency"):
-				run(self.unread_plus_read(self.amounts[1]))
-			same = run(self.unread_plus_read(self.amounts[0]))
-		finally:
-			frappe.set_user("Administrator")
-			frappe.clear_last_message()
+		refused = self.as_reader(self.unread_plus_read(self.amounts[1]))["refused"]
+		self.assert_names_no_currency(refused)
+		same = self.as_reader(self.unread_plus_read(self.amounts[0]))
 		(column,) = same["columns"]
 		self.assertNotIn("currency", column)
 		self.assertEqual(column["fieldtype"], "Float")
@@ -378,26 +478,27 @@ class TestMixedCurrencies(IntegrationTestCase):
 				}
 			},
 		}
-		frappe.set_user(self.READER)
-		try:
-			result = run(spec)
-		finally:
-			frappe.set_user("Administrator")
+		result = self.as_reader(spec)
 		(column,) = result["columns"]
 		self.assertNotIn("currency", column)
 		self.assertEqual((column["fieldtype"], column["format"]), ("Float", "Number"))
 		self.assertEqual(result["rows"], [[5]])
 
-	def test_flow_reads_the_currency_of_each_row(self):
+	def test_flow_reads_the_refusal_and_its_ways(self):
 		from frappe.analytics.flow_tools import insights_query
 		from frappe.flow import ToolContext
 
 		context = ToolContext(session_id="aqc-test", agent="Test Agent", user="Administrator")
 		out = insights_query(spec={"version": 1, "metrics": [self.metric()]}, ctx=context)
-		currency, amount = out["columns"]
+		self.assertEqual(out["rows"], [])
+		self.assertEqual([w["way"] for w in out["refused"]["ways"]], ["per_currency", "per_company"])
+		way = insights_query(spec=out["refused"]["ways"][0]["spec"], ctx=context)
+		currency, amount = way["columns"]
 		self.assertTrue(currency["currency_group"])
 		self.assertEqual(amount["currency_field"], "ledger.currency")
-		self.assertEqual(sorted(map(tuple, out["rows"])), [(c, 10) for c in self.currencies])
+		self.assertEqual(sorted(map(tuple, way["rows"])), [(c, 10) for c in self.currencies])
+		by = insights_query(spec=out["refused"]["ways"][1]["spec"], ctx=context)
+		self.assertEqual(by["columns"][-1]["currency_by"]["field"], "ledger")
 
 	def test_rows_name_where_each_amount_says_its_currency(self):
 		from frappe.analytics.api import get_point_rows, get_rows
@@ -448,16 +549,26 @@ class TestMixedCurrencies(IntegrationTestCase):
 
 	def test_a_child_rows_amount_reads_its_currency_through_its_parent(self):
 		# the row has no ledger: Desk reads the currency of the parent's, and so does the engine
-		result = run({"version": 1, "metrics": [self.child_metric()]})
+		ways = self.ways(self.refused({"version": 1, "metrics": [self.child_metric()]}))
+		result = run(ways["per_currency"]["spec"])
 		currency, amount = result["columns"]
 		self.assertEqual(currency["name"], "parent.ledger.currency")
 		self.assertEqual(amount["currency_field"], "parent.ledger.currency")
-		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 3) for c in self.currencies])
+		self.assertEqual(self.by_group(result, "parent.ledger.currency"), dict.fromkeys(self.currencies, 3))
+		self.assertEqual(ways["per_company"]["spec"]["group_by"], ["parent.ledger"])
+		self.assertEqual(
+			self.by_group(run(ways["per_company"]["spec"]), "parent.ledger"), dict.fromkeys(self.ledgers, 3)
+		)
 
-	def test_a_linked_records_amount_is_one_number_a_currency(self):
-		result = run({"version": 1, "metrics": [self.linked_metric()]})
+	def test_a_linked_records_amount_is_read_apart_by_its_ledger(self):
+		ways = self.ways(self.refused({"version": 1, "metrics": [self.linked_metric()]}))
+		result = run(ways["per_currency"]["spec"])
 		self.assertEqual(result["columns"][-1]["currency_field"], "of_amount.ledger.currency")
-		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+		self.assertEqual(ways["per_company"]["spec"]["group_by"], ["of_amount.ledger"])
+		self.assertEqual(
+			self.by_group(run(ways["per_company"]["spec"]), "of_amount.ledger"),
+			dict.fromkeys(self.ledgers, 10),
+		)
 
 	def test_a_top_n_ranks_each_currency_alone(self):
 		first, second = self.ledgers
@@ -468,13 +579,14 @@ class TestMixedCurrencies(IntegrationTestCase):
 		spec = {
 			"version": 1,
 			"metrics": [{**self.metric(), "key": "amount"}],
-			"group_by": ["name"],
+			"group_by": ["name", "ledger.currency"],
 			"filters": [["name", "in", made]],
 			"order_by": [{"by": "amount", "order": "desc"}],
 		}
 		try:
 			ranked = run(spec)["rows"]
 			top = run({**spec, "limit": 1})["rows"]
+			self.refused({**spec, "group_by": ["name"]})
 		finally:
 			for name in made:
 				frappe.delete_doc(self.DOCTYPE, name, force=True)
@@ -485,7 +597,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		)
 		self.assertEqual([row[1:] for row in top], [[self.currencies[0], 20], [self.currencies[1], 15]])
 
-	def two_steps(self, outer: dict, filters=()):
+	def two_steps(self, outer: dict, filters=(), group_by=("name",)):
 		return {
 			"version": 1,
 			"metrics": [
@@ -502,28 +614,43 @@ class TestMixedCurrencies(IntegrationTestCase):
 			"steps": {
 				"first": {
 					"metrics": [{**self.metric(), "key": "amount"}],
-					"group_by": ["name"],
+					"group_by": list(group_by),
 					"filters": list(filters),
 				}
 			},
 		}
 
-	def test_a_step_names_no_currency_its_earlier_step_splits_by(self):
+	def test_a_way_of_a_refused_step_fixes_both_steps(self):
+		refused = self.refused(self.two_steps({}))
+		self.assertEqual(refused["metrics"], ["total"])
+		# the refusal names the earlier step's amount
+		self.assertTrue(refused["says"].startswith("Amount adds amounts in"), refused["says"])
+		ways = self.ways(refused)
+		per_currency = ways["per_currency"]["spec"]
+		self.assertEqual(per_currency["steps"]["first"]["group_by"], ["name", "ledger.currency"])
+		self.assertEqual(per_currency["group_by"], ["ledger_currency"])
+		result = run(per_currency)
+		self.assertEqual(result["columns"][-1]["currency_field"], "ledger_currency")
+		self.assertEqual(self.by_group(result, "ledger_currency"), dict.fromkeys(self.currencies, 10))
+		per_ledger = ways["per_company"]["spec"]
+		self.assertEqual(per_ledger["steps"]["first"]["group_by"], ["name", "ledger"])
+		result = run(per_ledger)
+		self.assertEqual(result["columns"][-1]["currency_by"]["field"], "ledger")
+		self.assertEqual(self.by_group(result, "ledger"), dict.fromkeys(self.ledgers, 10))
+
+	def test_a_later_step_is_offered_the_earlier_steps_currency_and_reads_it_apart(self):
 		from frappe.analytics.api import describe_source
 
-		# the earlier step mixes currencies, or a filter leaves one: the answer is the same either way
-		for filters in ((), [["ledger", "=", self.ledgers[0]]]):
-			spec = self.two_steps({}, filters)
-			fields = describe_source({"step": "first"}, spec["steps"])["fields"]
-			self.assertEqual([f["fieldname"] for f in fields], ["name", "amount"])
-			with self.assertRaisesRegex(frappe.ValidationError, "kept apart by currency"):
-				run({**spec, "group_by": ["ledger_currency"]})
-			frappe.clear_last_message()
-
-	def test_a_later_steps_amount_splits_by_currency_on_its_own(self):
-		result = run(self.two_steps({}))
-		self.assertTrue(result["columns"][0]["currency_group"])
-		self.assertEqual(sorted(map(tuple, result["rows"])), [(c, 10) for c in self.currencies])
+		spec = self.two_steps({}, group_by=("name", "ledger.currency"))
+		fields = describe_source({"step": "first"}, spec["steps"])["fields"]
+		self.assertEqual([f["fieldname"] for f in fields], ["name", "ledger_currency", "amount"])
+		# summed across it, it is refused with the way that groups by it
+		refused = self.refused(spec)
+		self.assertEqual([w["spec"]["group_by"] for w in refused["ways"]], [["ledger_currency"]])
+		self.assertEqual(
+			self.by_group(run({**spec, "group_by": ["ledger_currency"]}), "ledger_currency"),
+			dict.fromkeys(self.currencies, 10),
+		)
 		one = run(self.two_steps({}, [["ledger", "=", self.ledgers[0]]]))
 		self.assertEqual(one["columns"][0]["currency"], self.currencies[0])
 		self.assertEqual(one["rows"], [[10]])
@@ -537,33 +664,26 @@ class TestMixedCurrencies(IntegrationTestCase):
 		):
 			for currency in self.currencies:
 				behind = get_point_rows(
-					{"version": 1, "metrics": [metric]}, point={"group": {path: currency}}
+					{"version": 1, "metrics": [metric], "group_by": [path]}, point={"group": {path: currency}}
 				)
 				self.assertEqual({r[path] for r in behind["rows"]}, {currency})
 
 	def test_a_currency_the_user_may_read_the_link_to_but_not_the_field_of_is_unread(self):
 		# the reader may read the line's parent but not its currency (level 1)
-		frappe.set_user(self.READER)
-		try:
-			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency"):
-				run({"version": 1, "metrics": [self.child_metric("line_own")]})
-			result = run({"version": 1, "metrics": [self.child_metric("line_own")], "group_by": ["parent"]})
-		finally:
-			frappe.set_user("Administrator")
-			frappe.clear_last_message()
+		self.assertEqual(
+			self.as_reader({"version": 1, "metrics": [self.child_metric("line_own")]})["rows"], []
+		)
+		result = self.as_reader(
+			{"version": 1, "metrics": [self.child_metric("line_own")], "group_by": ["parent"]}
+		)
 		self.assertTrue(result["columns"][-1]["currency_unread"])
 		self.assertEqual(sorted(row[-1] for row in result["rows"]), [2, 2])
 
 	def test_a_later_step_adds_no_amounts_of_currencies_the_user_may_not_read(self):
 		spec = self.two_steps({})
 		spec["steps"]["first"]["metrics"] = [{**self.metric("own_amount"), "key": "amount"}]
-		frappe.set_user(self.READER)
-		try:
-			with self.assertRaisesRegex(frappe.ValidationError, "more than one currency"):
-				run(spec)
-		finally:
-			frappe.set_user("Administrator")
-			frappe.clear_last_message()
+		refused = self.as_reader(spec)["refused"]
+		self.assert_names_no_currency(refused)
 
 	def test_a_list_names_the_currency_of_a_linked_records_amount(self):
 		from frappe.analytics.api import get_rows
@@ -575,19 +695,21 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(columns["of_amount.amount"]["currency_field"], "of_amount.ledger.currency")
 		self.assertEqual(sorted(r["of_amount.ledger.currency"] for r in rows["rows"]), self.currencies)
 
-	def test_every_number_over_two_currencies_is_one_a_currency_or_refused(self):
+	def test_every_number_over_two_currencies_is_refused_and_each_way_reads_it_apart(self):
 		"""The sweep: every aggregate, on a field of the row, of its parent and of a linked record,
 		in one step and in two, with a top N and without, as a user who may and who may not read
-		the currency. Each record holds the same amounts, so each currency's answer is one record's."""
+		the currency. Nothing chosen, each is refused; each way it offers gives each currency's (or
+		each ledger's) number. Each record holds the same amounts, so each group's answer is one
+		record's: 10 a record, 3 a line; the twins of the unread amounts 7 and 4."""
 		places = {
-			# where: (the metric on an amount, its value; on an amount of an unread currency, its value;
-			# the field that keeps to the fixture's own records)
-			"own": (self.metric, "amount", 10, "own_amount", 5, "name"),
-			"child": (self.child_metric, "line_amount", 3, "line_own", 2, "parent"),
-			"linked": (self.linked_metric, "amount", 10, "own_amount", 5, "of_amount"),
+			# where: (the metric on an amount, the field and its value; the field of an unread
+			# currency, its twin's value; the field that keeps to the fixture's own records)
+			"own": (self.metric, "amount", 10, "own_amount", 7, "name"),
+			"child": (self.child_metric, "line_amount", 3, "line_own", 4, "parent"),
+			"linked": (self.linked_metric, "amount", 10, "own_amount", 7, "of_amount"),
 		}
 		aggregates = ("sum", "avg", "min", "max", "share", "formula", "arithmetic")
-		for place, (make, field, value, unread_field, unread_value, of) in places.items():
+		for place, (make, field, value, unread_field, twin_value, of) in places.items():
 			for aggregate in aggregates:
 				for steps in (1, 2):
 					for top in (False, True):
@@ -597,19 +719,20 @@ class TestMixedCurrencies(IntegrationTestCase):
 								spec, expected = self.sweep_case(
 									make,
 									field if reads else unread_field,
-									value if reads else unread_value,
 									aggregate,
 									steps,
 									top,
 									[[of, "in", self.amounts]],
 								)
-								self.check_sweep_case(spec, expected, reads)
+								self.check_sweep_case(spec, expected(value if reads else twin_value), reads)
 
-	def sweep_case(self, make, field, value, aggregate, steps, top, filters):
+	def sweep_case(self, make, field, aggregate, steps, top, filters):
+		"""A spec, and its number of one record's value (`expected(value)`)."""
+
 		def number(metric_field, how):
 			base = {**make(metric_field), "key": "x", "label": "X"}
 			if how == "share":
-				return {**base, "show_as": "share_of_total"}, 100
+				return {**base, "show_as": "share_of_total"}, lambda v: 100
 			if how == "formula":
 				count = {k: v for k, v in base.items() if k in ("doctype", "parent_doctype")}
 				parts = [{**base, "key": "a"}, {**count, "key": "n", "label": "N", "aggregate": "count"}]
@@ -619,10 +742,10 @@ class TestMixedCurrencies(IntegrationTestCase):
 					"formula": "{a} / {n}",
 					"format": "currency",
 					"parts": parts,
-				}, value
+				}, lambda v: v
 			if how == "arithmetic":
-				return {**base, "field": "twice"}, 2 * value
-			return {**base, "aggregate": how}, value
+				return {**base, "field": "twice"}, lambda v: 2 * v
+			return {**base, "aggregate": how}, lambda v: v
 
 		path = make(field)["field"]
 		calculated = [
@@ -637,7 +760,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		first = {"metrics": [inner], "calculated": calculated, "group_by": ["name"], "filters": filters}
 		outer = {"key": "x", "label": "X", "step": "first", "field": "x", "format": "currency"}
 		if aggregate == "share":
-			outer, expected = {**outer, "aggregate": "sum", "show_as": "share_of_total"}, 100
+			outer, expected = {**outer, "aggregate": "sum", "show_as": "share_of_total"}, lambda v: 100
 		else:
 			outer["aggregate"] = aggregate if aggregate in ("avg", "min", "max") else "sum"
 			expected = inner_value
@@ -645,32 +768,30 @@ class TestMixedCurrencies(IntegrationTestCase):
 		return ({**spec, **ranked} if top else spec), expected
 
 	def check_sweep_case(self, spec, expected, reads):
+		result = run(spec) if reads else self.as_reader(spec)
+		self.assertEqual(result["rows"], [], "a number of amounts of two currencies")
+		refused = result["refused"]
+		ways = self.ways(refused)
 		if reads:
-			result = run(spec)
+			self.assertEqual(refused["currencies"], self.currencies)
+			self.assertEqual(list(ways), ["per_currency", "per_company"])
 		else:
-			frappe.set_user(self.READER)
-			try:
-				result = run(spec)
-			except frappe.ValidationError as refused:
-				self.assertIn("currenc", str(refused))
-				return
-			finally:
-				frappe.set_user("Administrator")
-				frappe.clear_last_message()
-			# each number is one currency's, and they are of two: none stands that adds or ranks them
-			self.fail(f"a number of amounts the user may not read the currency of: {result['rows']}")
-		names = [c["name"] for c in result["columns"]]
-		currency = [i for i, c in enumerate(result["columns"]) if c.get("currency_group")]
-		self.assertEqual(len(currency), 1, names)
-		self.assertEqual(sorted(row[currency[0]] for row in result["rows"]), self.currencies)
-		self.assertEqual([row[-1] for row in result["rows"]], [expected, expected])
+			self.assert_names_no_currency(refused)
+			self.assertNotIn("per_currency", ways)
+		for name, way in ways.items():
+			result = run(way["spec"]) if reads else self.as_reader(way["spec"])
+			apart = [c["name"] for c in result["columns"] if c.get("currency_group")]
+			self.assertEqual(len(apart), 1, (name, [c["name"] for c in result["columns"]]))
+			by = self.by_group(result, apart[0]) if not result["rows"] or len(result["rows"]) == 2 else {}
+			groups = self.currencies if name == "per_currency" else self.ledgers
+			self.assertEqual(by, dict.fromkeys(groups, expected), (name, result["rows"]))
 
 	def test_a_later_step_may_filter_to_one_currency(self):
-		# what the refusal of two currencies asks for: a filter on the field that says the currency
+		# what a refusal without a way asks for: a filter on the field that says the currency
 		spec = self.two_steps({})
 		spec["steps"]["first"]["metrics"] = [{**self.metric("own_amount"), "key": "amount"}]
 		result = run({**spec, "filters": [["currency", "=", self.currencies[0]]]})
-		self.assertEqual(result["rows"], [[self.currencies[0], 5]])
+		self.assertEqual(result["rows"], [[5]])
 
 	def test_the_rows_behind_a_point_keep_a_currency_the_spec_groups_by(self):
 		from frappe.analytics.api import get_point_rows
@@ -679,3 +800,50 @@ class TestMixedCurrencies(IntegrationTestCase):
 		behind = get_point_rows(spec, point={"group": {"ledger.currency": self.currencies[0]}})
 		self.assertIn("ledger.currency", [c["name"] for c in behind["columns"]])
 		self.assertEqual({r["ledger.currency"] for r in behind["rows"]}, {self.currencies[0]})
+
+	def test_the_rows_behind_a_point_of_one_ledger_are_that_ledgers(self):
+		from frappe.analytics.api import get_point_rows
+
+		spec = {
+			"version": 1,
+			"metrics": [self.metric()],
+			"group_by": ["ledger"],
+			"filters": [["name", "in", self.amounts]],
+		}
+		behind = get_point_rows(spec, point={"group": {"ledger": self.ledgers[1]}})
+		self.assertEqual({r["name"] for r in behind["rows"]}, {self.amounts[1]})
+
+	def test_a_reader_takes_a_way_of_a_saved_chart_for_the_visit_only(self):
+		from frappe.analytics.api import get_chart_data
+
+		spec = {
+			"version": 1,
+			"metrics": [self.metric("own_amount")],
+			"filters": [["name", "in", self.amounts]],
+		}
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "AQC Own",
+				"chart_type": "Number",
+				"spec": frappe.as_json(spec),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		frappe.set_user(self.READER)
+		try:
+			refused = get_chart_data(chart.name)["result"]["refused"]
+			taken = get_chart_data(chart.name, way="per_company")["result"]
+			# a way the reader is not offered is not run
+			with self.assertRaisesRegex(frappe.ValidationError, "not a way this chart offers"):
+				get_chart_data(chart.name, way="per_currency")
+		finally:
+			frappe.set_user("Administrator")
+			frappe.clear_last_message()
+		self.assertEqual([w["way"] for w in refused["ways"]], ["per_company"])
+		self.assertEqual(taken["way"], "per_company")
+		self.assertEqual(self.by_group(taken, "ledger"), dict.fromkeys(self.ledgers, 7))
+		# nothing is saved: the chart still reads the amount ungrouped
+		saved = frappe.parse_json(frappe.db.get_value("Chart", chart.name, "spec"))
+		self.assertNotIn("group_by", saved)
+		self.assertEqual(saved["metrics"][0]["field"], "own_amount")

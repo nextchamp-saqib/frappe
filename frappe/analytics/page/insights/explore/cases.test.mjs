@@ -148,10 +148,10 @@ const cases = fs
   .sort()
   .map((f) => JSON.parse(fs.readFileSync(path.join(CASES, f), "utf8")));
 
-test("the case list has its 101 cases", () => {
-  assert.equal(cases.length, 101);
+test("the case list has its 102 cases", () => {
+  assert.equal(cases.length, 102);
   const ids = new Set(cases.map((c) => c.id));
-  assert.equal(ids.size, 101);
+  assert.equal(ids.size, 102);
 });
 
 test("every gap names a spec of the cases", () => {

@@ -80,12 +80,12 @@ There is no `timespan` key: a period is always `time.range`.
 - "The orders to deliver", "list the invoices that ...": a list of records, chart type List.
 - "By customer group", "top 10 customers": `group_by`, `order_by` desc, `limit`, chart type Bar (Row for long names, Donut for a few shares). Over one period, give `time.range` only: an `interval` adds a period column, splitting each group.
 - "Compared with last year": a Number (no `show_as`) with `time.interval` `year` and `compare_to_date` true on `insights_query` gives this year to today against last year to the same day (in `partial.last.previous`). Per period: `show_as` `percent_change` with `time.interval` `year` and `{"last": 2, "unit": "year"}`. Say which you used.
-- Amounts in different currencies never add up. A sum over rows in more than one currency comes back as one row per currency: the column with `currency_group` holds each row's currency, and the amount's column names it as `currency_field`.
+- Amounts in different currencies never add up. A number over rows in more than one currency comes back with no rows and `refused`: what it `says`, and `ways`, each with a `label`, what it `leads_to` and a whole `spec`. In a way's answer the column with `currency_group` keeps the currencies apart, and the amount's column says each row's currency by `currency_field` (the column that holds it) or `currency_by` (the record whose currency it is).
 
 ## Answer
 
 - Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the user's permissions limit the numbers to those records.
-- Give an amount of several currencies as one figure per currency, each with its currency. Never add them up, and never convert one into another.
+- If the result has `refused` for several currencies, do not choose. Say that the amounts are in several currencies. Give each way's `label` and `leads_to`, and ask which way. Run the spec of the way the person takes, and save that spec. If the person's words already say ("per company", "in each currency"), take that way and say which you took. Never add currencies and never convert them.
 - Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Write links as Markdown, such as `[Net Sales by month](/desk/insights/charts/abc123)`.
 - If the result has `explore_gap`, Explore cannot open it: give no Explore link, and tell the user why. Saved as a chart, it shows on its own page but cannot be changed there yet.
 

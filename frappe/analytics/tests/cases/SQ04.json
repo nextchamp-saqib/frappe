@@ -28,7 +28,63 @@
     ]
    },
    "chart_type": "Number"
+  },
+  {
+   "name": "per_currency",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ],
+    "group_by": [
+     "company.default_currency"
+    ]
+   },
+   "chart_type": "Number"
+  },
+  {
+   "name": "per_company",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ],
+    "group_by": [
+     "company"
+    ]
+   },
+   "chart_type": "Number"
   }
  ],
- "note": "The result's currency_split gives one sum per currency."
+ "note": "Nothing chosen, the sum is refused (`refused`) with its two ways; per_currency and per_company are those ways' specs."
 }

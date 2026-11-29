@@ -209,6 +209,7 @@ def get_chart_data(
 	interval: str | None = None,
 	start: int = 0,
 	page_length: int = 20,
+	way: str | None = None,
 ) -> dict:
 	"""A saved Chart and its result. A dashboard's time range, when it has one, replaces the chart's
 	own, and `any` reads every date; its `interval` replaces the chart's, where the chart has one.
@@ -216,7 +217,8 @@ def get_chart_data(
 	record reaches each source by the field the dashboard names for it. A Number chart compares its
 	last period with the same days of the one before. A List chart answers a page of its rows from
 	`start`. A user who cannot read a source gets the lock, which the dashboard shows in place of
-	the chart."""
+	the chart. A chart refused for adding amounts of several currencies answers, with `way`, that
+	way's result for this request only: as the user, with the chart's request, nothing saved."""
 	check_enabled()
 	filters = loads(filters)
 	record_filters = ()
@@ -252,6 +254,8 @@ def get_chart_data(
 			result = list_rows(spec, options, start, page_length)
 		else:
 			result = engine.run(spec, options)
+			if way and (taken := way_of(result, way)):
+				result = {**engine.run(parse(taken["spec"]), options), "way": way}
 	except frappe.PermissionError:
 		denied = _denied_sources(spec)
 		if not denied:
@@ -259,6 +263,16 @@ def get_chart_data(
 		frappe.clear_messages()
 		return {**out, "locked": _locked_message(denied)}
 	return {**out, "result": result}
+
+
+def way_of(result: dict, way: str) -> dict | None:
+	"""A refused result's way by its name, or None when the result is not refused."""
+	for w in (result.get("refused") or {}).get("ways", ()):
+		if w["way"] == way:
+			return w
+	if result.get("refused"):
+		refuse(_("{0} is not a way this chart offers").format(way))
+	return None
 
 
 def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict:
@@ -796,8 +810,6 @@ def describe(source, steps: dict) -> dict:
 				}
 			)
 			for c in step.columns.values()
-			# a currency the step's amounts are split by only while they mix: not one to name
-			if c.column_name not in step.currency_columns
 		]
 		return {"source": {"step": source.step}, "fields": fields}
 

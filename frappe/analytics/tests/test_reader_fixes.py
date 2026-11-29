@@ -165,8 +165,9 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertNotIn("not_permitted", own)
 		self.assertEqual(own["rows"], [[117]])
 
-	def test_amounts_of_two_currencies_come_one_row_per_currency(self):
-		result = run({"version": 1, "metrics": [self.metric()]})
+	def test_amounts_of_two_currencies_are_refused_and_read_one_row_per_currency(self):
+		refused = run({"version": 1, "metrics": [self.metric()]})["refused"]
+		result = run(refused["ways"][0]["spec"])
 		self.assertEqual(result["columns"][1]["currency_field"], "company.default_currency")
 		self.assertEqual(
 			{row[0]: row[1] for row in result["rows"]}, {c: 117 for c, _company in self.companies}

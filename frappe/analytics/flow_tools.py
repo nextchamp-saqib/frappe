@@ -162,6 +162,7 @@ def insights_query(
 	`compare_to_date` (with `time.interval` and no group) adds the same span of the period before:
 	this year to today against last year to the same day.
 	A refused spec comes back as `error`, with the engine's message; fix the spec and run it again.
+	A number that would add amounts of several currencies comes back as `refused`, with its ways.
 	The answer has `explore`, the link that opens this spec in Explore, or `explore_gap` when
 	Explore cannot open it for editing.
 	"""
@@ -184,6 +185,7 @@ def insights_query(
 				"currency",
 				"currency_field",
 				"currency_group",
+				"currency_by",
 				"currencies",
 				"show_as",
 				"time_zone",
@@ -198,7 +200,7 @@ def insights_query(
 		"rows": result["rows"][:MAX_ROWS],
 		"row_count": len(result["rows"]),
 	}
-	for key in ("skipped_filters", "partial", "not_permitted", "empty_periods_not_filled"):
+	for key in ("skipped_filters", "partial", "not_permitted", "refused", "empty_periods_not_filled"):
 		if result.get(key):
 			out[key] = result[key]
 	if limited := _limited_to(parsed):

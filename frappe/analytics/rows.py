@@ -43,8 +43,6 @@ def rows(spec: Spec, point=None, metric=None, start=0, limit=50, options=None) -
 
 	if isinstance(m, FormulaMetric):
 		return formula_parts(q, m, point)
-	# a point of amounts in several currencies is in one of them: its rows are that currency's
-	q.prepare()
 	behind = Behind(q, m, point, group)
 	if m.step:
 		out = behind.step_rows(start, limit)
@@ -274,9 +272,6 @@ class Behind:
 		for i, g in enumerate(q.group_keys):
 			if g in q.each:
 				add(q.each[g].field, q.each[g].field)
-				continue
-			if g in q.currency_groups and g not in q.own_group_keys and metric.format == "currency":
-				# said beside the amount it is the currency of (`currency_columns`)
 				continue
 			aliases[f"_g{i}"] = g
 			add(g, f"_g{i}" if engine.is_term(g, derived) else g)

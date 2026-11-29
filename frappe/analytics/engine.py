@@ -27,7 +27,7 @@ from pypika.terms import Criterion, Field
 import frappe
 from frappe import _, _lt
 from frappe.analytics.calculated import is_calculated, kind_of
-from frappe.analytics.links import Links, parent_of, related_fieldtype, select_terms
+from frappe.analytics.links import PARENT, Links, parent_of, related_fieldtype, select_terms
 from frappe.analytics.spec import (
 	EACH_FIELDS,
 	FORMULA_REF,
@@ -50,6 +50,7 @@ from frappe.analytics.spec import (
 	Spec,
 	Time,
 	TimeRange,
+	dump,
 	dump_filter,
 	dump_step,
 	filter_fields,
@@ -58,7 +59,7 @@ from frappe.analytics.spec import (
 	parse,
 	parse_formula,
 )
-from frappe.analytics.steps import StepSource
+from frappe.analytics.steps import StepSource, column_name
 from frappe.analytics.terms import (
 	AGGREGATES,
 	DESK_INTERVALS,
@@ -72,7 +73,15 @@ from frappe.analytics.terms import (
 )
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.query_builder.custom import DateTrunc
-from frappe.utils import add_days, add_to_date, get_datetime, get_system_timezone, getdate, now_datetime
+from frappe.utils import (
+	add_days,
+	add_to_date,
+	comma_and,
+	get_datetime,
+	get_system_timezone,
+	getdate,
+	now_datetime,
+)
 from frappe.utils.dateutils import get_period_beginning, get_period_ending, get_year_ending, get_year_start
 
 INTERVAL_LABELS = {
@@ -107,6 +116,25 @@ SHOW_AS_LABELS = {
 MAX_STEP_DEPTH = 3
 # a count stops reading here, as Desk's list view counts (`count_upper_bound`): this many means more
 COUNT_UPPER_BOUND = 1001
+# why a number is refused (`Query.refuse`): it adds amounts of several currencies; the user may not
+# read which currency some of them are in; it ranks such amounts against each other
+READ, UNREAD, RANKS = "read", "unread", "ranks"
+# a way's `leads_to` names at most this many records
+MAX_NAMED = 3
+
+
+@dataclass(frozen=True, slots=True)
+class Way:
+	"""One way to read a refused number's amounts apart: the query's spec read that way, and the
+	steps it reads, with the groups it adds."""
+
+	way: str
+	label: str
+	leads_to: str
+	changes: str
+	spec: Spec
+	steps: dict
+	groups: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +186,7 @@ def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
 	if not isinstance(spec, Spec):
 		spec = parse(spec)
 	options = options or RunOptions()
-	return Query(number_for_period(spec, options), options=options).run()
+	return Query(number_for_period(spec, options), options=options, stored=spec).run()
 
 
 def number_for_period(spec: Spec, options: RunOptions) -> Spec:
@@ -201,15 +229,16 @@ class Query:
 		options: RunOptions | None = None,
 		label: str | None = None,
 		fill_empty_periods: bool = True,
+		stored: Spec | None = None,
 	):
 		self.spec = spec
+		# the spec as it is saved, before a request changes it: the ways of a refusal are made of it
+		self.stored = stored or spec
 		self.steps = spec.steps if steps is None else steps
 		self.options = options = options or RunOptions()
 		self.interval = spec.interval
 		self.group_by = spec.group_by
 		self.group_keys = [g.key for g in spec.group_by]
-		# the spec's own groups, before any currency is added to them (`group_by_currency`)
-		self.own_group_keys = tuple(self.group_keys)
 		# values the spec makes of a row: related values, groups in ranges and new columns, by key
 		self.derived = {**spec.related_by_key(), **spec.range_groups(), **spec.calculated_by_key()}
 		# groups by each member of a list column, by key
@@ -244,15 +273,25 @@ class Query:
 		self.skipped_filters = []
 		self.request_interval(options.interval)
 
-		# a Currency metric's currencies, and the path its rows' currency is read from
+		# a Currency amount's currencies, by its id
 		self.currencies = {}
-		self.currency_paths = {}
+		# where each row of an amount says its currency (`terms.currency_path`), read or not; on an
+		# earlier step, its column that says it, or that names the record whose currency it is
+		self.amount_paths = {}
+		# the amounts whose path on a step names a record, not a currency (`currency_by`)
+		self.head_paths = set()
+		# each value of an amount's path's head (`currency_head`) and the currency it says, when read
+		self.head_currencies = {}
 		# Currency metrics whose currency field the user may not read: no currency is said
 		self.currency_unread = set()
 		# the currencies of amounts the user may not read the currency of: only ever counted
 		self._unread_currencies = {}
-		# the paths this query groups by because an amount spans currencies: each row is in one
+		# the spec's groups that keep an amount's currencies apart: its path, or a Link on the path.
+		# Within each value of them a number is ranked, limited, shared and totalled
 		self.currency_groups = ()
+		# a number would add amounts of several currencies: why, by the id of the metric refused
+		self._refusals = {}
+		self.ways = ()
 		# filter values the user's User Permissions exclude: reported, never answered as zero
 		self.not_permitted = []
 		# set on the sub-queries this query runs itself, so they do not run their own
@@ -361,17 +400,6 @@ class Query:
 			return out
 		return self.currencies.get(metric.key)
 
-	def currency_paths_of(self, metric) -> set[str | None]:
-		"""The paths a Currency metric's amounts read their currency from: one for an aggregate
-		(None when its source does not say), its amounts' for a formula."""
-		if isinstance(metric, FormulaMetric):
-			out = set()
-			for part in self.parts_of(metric):
-				if self.currencies_of(part):
-					out |= self.currency_paths_of(part)
-			return out
-		return {self.currency_paths.get(metric.key)}
-
 	def currency_unknown(self, metric) -> bool:
 		"""Whether some of a metric's amounts are in a currency the user may not read."""
 		if isinstance(metric, FormulaMetric):
@@ -392,7 +420,7 @@ class Query:
 			else:
 				seen |= self.currencies.get(part.key) or set()
 		if len(seen) > 1 or (unknown and seen):
-			self.refuse_several_currencies(formula)
+			self.refuse(formula, UNREAD)
 
 	def unread_currencies_of(self, metric) -> set[str]:
 		"""The currencies of a metric's amounts that the user may not read the currency of."""
@@ -403,36 +431,25 @@ class Query:
 			return [leaf for part in self.parts_of(metric) for leaf in self.leaf_parts(part)]
 		return [metric]
 
-	def refuse_several_currencies(self, metric):
-		if self.not_permitted:
-			# the answer is already "a record you may not see": it gives no amounts to add
-			return
-		frappe.throw(
-			_(
-				"{0} adds amounts in more than one currency, and you may not read the field that says which."
-			).format(frappe.bold(metric.label)),
-			title=_("Several currencies"),
-		)
+	def refuse(self, metric, why):
+		"""Note that `metric` would add amounts of several currencies: the result is refused
+		(`refusal`), and no number is computed."""
+		self._refusals.setdefault(metric.key, why)
 
 	def refuse_unread_across(self):
 		"""Numbers each in one currency the user may not read, of several currencies, are not ranked
-		against each other or added into a share's total: their currencies cannot be kept apart."""
+		against each other or added into a share's total, unless a group keeps them apart."""
 		ranked = {o.by for o in self.order_by} if self.limit else set()
 		for metric in self.requested:
-			if len(self.unread_currencies_of(metric)) < 2 or self.not_permitted:
+			if len(self.unread_currencies_of(metric)) < 2 or self.kept_apart(metric):
 				continue
 			if metric.key in ranked:
-				frappe.throw(
-					_(
-						"{0} ranks amounts in more than one currency, and you may not read the field that says which."
-					).format(frappe.bold(metric.label)),
-					title=_("Several currencies"),
-				)
+				self.refuse(metric, RANKS)
 			# a running total along time adds within each group; one along the rows adds across them
-			if metric.show_as == "share_of_total" or (
+			elif metric.show_as == "share_of_total" or (
 				metric.show_as == "running_total" and not self.interval
 			):
-				self.refuse_several_currencies(metric)
+				self.refuse(metric, UNREAD)
 
 	def is_mixed(self, metric) -> bool:
 		if FORMAT_FIELDTYPES[metric.format] != "Currency":
@@ -440,22 +457,55 @@ class Query:
 		currencies = self.currencies_of(metric)
 		return bool(currencies and len(currencies) > 1)
 
+	def currency_leaves(self, metric) -> list:
+		"""A metric's amounts that say their currencies."""
+		return [p for p in self.leaf_parts(metric) if p.format == "currency" and self.currencies.get(p.key)]
+
+	def mixed_leaves(self, metric) -> list:
+		"""The amounts of a metric that span currencies: each such amount, or every amount of a
+		Currency formula whose amounts are in different currencies."""
+		leaves = self.currency_leaves(metric)
+		if self.is_mixed(metric) and isinstance(metric, FormulaMetric):
+			return leaves
+		return [p for p in leaves if len(self.currencies[p.key]) > 1]
+
+	def kept_apart(self, metric) -> bool:
+		"""Whether the spec's groups keep apart the currencies of every amount of a metric."""
+		return all(
+			keeps_apart(self.amount_paths.get(p.key), self.group_keys)
+			for p in self.leaf_parts(metric)
+			if p.format == "currency"
+		)
+
 	def prepare(self):
-		"""The groups the numbers are read by: the spec's, and the currency of each amount when the
-		amounts span several (`group_by_currency`)."""
+		"""The currencies of every amount, before any number is computed, and whether a number
+		would add amounts of several (`refusal`)."""
 		for metric in self.metrics.values():
 			if isinstance(metric, AggregateMetric):
+				if metric.step and (source := self.step_plan(metric)[0]).result.get("refused"):
+					self.refuse(metric, source)
 				self.resolve_currency(metric)
 		for metric in self.metrics.values():
 			if isinstance(metric, FormulaMetric):
 				self.refuse_unread_mix(metric)
 		self.check_each_shares()
+		found = {
+			keeps_apart(self.amount_paths.get(p.key), self.group_keys)
+			for m in self.requested
+			for p in self.leaf_parts(m)
+		}
+		self.currency_groups = tuple(k for k in self.group_keys if k in found)
 		self.refuse_unread_across()
-		if paths := self.mixed_currency_paths():
-			self.group_by_currency(paths)
+		for metric in self.requested:
+			if not all(
+				keeps_apart(self.amount_paths.get(p.key), self.group_keys) for p in self.mixed_leaves(metric)
+			):
+				self.refuse(metric, READ)
 
 	def run(self) -> dict:
 		self.prepare()
+		if self._refusals:
+			return self.refused_result()
 		for metric in self.requested:
 			self.compute(metric)
 
@@ -519,49 +569,317 @@ class Query:
 		q.is_sub_query = True
 		return q.run()
 
-	def mixed_currency_paths(self) -> tuple[str, ...]:
-		"""The paths of the currencies the requested amounts span, when one spans more than one:
-		the query is then grouped by them, so every row's amount is in one currency. Refuses a
-		mixed amount whose currency cannot be grouped by."""
-		paths = []
-		for metric in self.requested:
-			if not self.is_mixed(metric):
-				continue
-			mine = self.currency_paths_of(metric)
-			if None in mine or len(mine) != 1:
-				frappe.throw(
-					_(
-						"{0} adds amounts in {1}, and their currency cannot be told row by row. Filter to one currency."
-					).format(frappe.bold(metric.label), ", ".join(sorted(self.currencies_of(metric)))),
-					title=_("Several currencies"),
-				)
-			paths += [p for p in sorted(mine) if p not in paths]
-		return tuple(paths)
+	# amounts of several currencies: refused, with the ways to read them apart
 
-	def group_by_currency(self, paths: tuple[str, ...]):
-		"""Group the query also by the currency of each amount, before any number is computed: one
-		number a currency, never their sum."""
+	def refused_result(self) -> dict:
+		"""The result of a spec whose number would add amounts of several currencies: its columns,
+		no rows, and `refused`, the reason and the ways. No number is computed. A filter on a record
+		the user may not see is said first."""
+		self.group_columns()
+		out = {
+			"columns": self.result_columns(),
+			"rows": [],
+			"skipped_filters": self.skipped_filters,
+			"drill": {},
+		}
+		if self.not_permitted:
+			out["not_permitted"] = self.not_permitted
+			return out
+		out["refused"] = self.refusal()
+		return out
+
+	def group_columns(self):
+		"""The group columns a result would have, read without a row."""
 		for metric in self.metrics.values():
-			if isinstance(metric, FormulaMetric):
+			if not isinstance(metric, AggregateMetric):
 				continue
-			for path in paths:
-				if not self.source_has(metric, path):
-					amounts = next(m for m in self.requested if self.is_mixed(m))
-					frappe.throw(
-						_(
-							"{0} adds amounts in {1}, and {2} cannot be split by their currency. Filter to one currency."
-						).format(
-							frappe.bold(amounts.label),
-							", ".join(sorted(self.currencies_of(amounts))),
-							frappe.bold(metric.label),
-						),
-						title=_("Several currencies"),
+			if not metric.step:
+				self.doctype_groups(metric, self.doctype_read(metric))
+				continue
+			query = StepQuery(self, self.step_plan(metric)[0], self.derived, metric)
+			for g in self.group_by:
+				query.term(g.key)
+				self.columns_meta.setdefault(g.key, query.column_meta(g.key))
+
+	def refusal(self) -> dict:
+		"""What a refused result says, and its ways: each a whole spec that reads the amounts apart,
+		what it leads to and what it changes. A reader who may not read an amount's currency is
+		told no currency, and offered only the ways their permissions allow."""
+		metrics = [
+			m
+			for m in self.requested
+			if m.key in self._refusals or any(p.key in self._refusals for p in self.leaf_parts(m))
+		]
+		whys = set(self._refusals.values())
+		sources = {w for w in whys if isinstance(w, StepSource)}
+		if sources:
+			# an earlier step is refused: its ways, with each later step grouped by what they add
+			(source, *more) = sources
+			self.ways = () if more or len(whys) > 1 else self.step_ways(source)
+			out = {**source.result["refused"], "metrics": [m.key for m in metrics]}
+			out["ways"] = [self.dump_way(w) for w in self.ways]
+			return out
+		unread = bool(whys & {UNREAD, RANKS}) or any(self.currency_unknown(m) for m in metrics)
+		self.ways = self.currency_ways(metrics, unread)
+		label = metrics[0].label if len(metrics) == 1 else comma_and([m.label for m in metrics], False)
+		out = {"reason": "several_currencies", "metrics": [m.key for m in metrics]}
+		if RANKS in whys:
+			out["says"] = _(
+				"{0} ranks amounts in more than one currency, and you may not read the field that says which."
+			).format(label)
+		elif unread:
+			out["says"] = _(
+				"{0} adds amounts in more than one currency, and you may not read the field that says which."
+			).format(label)
+		else:
+			currencies = sorted(set().union(*(self.currencies_of(m) or () for m in metrics)))
+			symbols = currency_symbols(currencies)
+			out["says"] = _("{0} adds amounts in {1}.").format(
+				label, comma_and([symbols[c] for c in currencies], False)
+			)
+			out["currencies"] = currencies
+			if not self.ways:
+				out["says"] += " " + self.filter_hint(metrics)
+		out["ways"] = [self.dump_way(w) for w in self.ways]
+		return out
+
+	def filter_hint(self, metrics) -> str:
+		"""What to do when no way applies: filter to one record that says the currency, or to one."""
+		for metric in metrics:
+			for p in self.mixed_leaves(metric):
+				if not p.step and (head := amount_head(self.fields_of(p), self.amount_paths.get(p.key))):
+					label = self.doctype_read(p).links.column(head)["label"]
+					return _("Filter to one {0} or one currency.").format(label.lower())
+		return _("Filter to one currency.")
+
+	def currency_ways(self, metrics, unread: bool) -> tuple:
+		"""The ways to read the amounts of `metrics` apart: one number per currency (a group by
+		each amount's path), and in each record's currency (a group by the Link on the path, with an
+		amount in its document's own currency read as its twin `base_` field). A way is offered only
+		when it applies to every amount, every metric can be grouped by it, and the user may read
+		what it reads."""
+		need = []
+		for metric in metrics:
+			for p in self.leaf_parts(metric):
+				if p.format == "currency" and not keeps_apart(self.amount_paths.get(p.key), self.group_keys):
+					if p not in need:
+						need.append(p)
+		if any(p.key not in self.amount_paths for p in need):
+			# an amount whose rows do not say their currency cannot be read apart
+			return ()
+		ways = []
+		paths = list(dict.fromkeys(self.amount_paths[p.key] for p in need))
+		readable = not unread and all(
+			p.key not in self.head_paths
+			and (p.step or self.doctype_read(p).links.can_read(self.amount_paths[p.key]))
+			for p in need
+		)
+		if readable and self.can_group_all(paths):
+			currencies = sorted(set().union(*(self.currencies.get(p.key) or () for p in need)))
+			symbols = [currency_symbols(currencies)[c] for c in currencies]
+			leads_to = (
+				_("A number in {0} and a number in {1}").format(*symbols)
+				if len(symbols) == 2
+				else _("A number in each of {0}").format(comma_and(symbols, False))
+			)
+			ways.append(
+				self.way(
+					"per_currency",
+					_("One number per currency"),
+					leads_to,
+					paths,
+					{},
+				)
+			)
+		heads = [self.head_way(p) for p in need]
+		if need and all(heads):
+			groups = list(dict.fromkeys(h["head"] for h in heads))
+			swaps = {p.key: h["twin"] for p, h in zip(need, heads, strict=True) if h["twin"]}
+			if self.can_group_all(groups):
+				first = heads[0]
+				if unread:
+					leads_to = _("A number for each {0}").format(first["label"].lower())
+				else:
+					leads_to = self.head_leads_to(need[0], first)
+				ways.append(
+					self.way(
+						"per_company",
+						_("In each {0}'s currency").format(first["label"].lower()),
+						leads_to,
+						groups,
+						swaps,
 					)
-		added = tuple(FieldGroup(p) for p in paths if p not in self.group_keys)
-		self.spec = replace(self.spec, group_by=(*self.spec.group_by, *added))
-		self.group_by = self.spec.group_by
-		self.group_keys = [g.key for g in self.group_by]
-		self.currency_groups = paths
+				)
+		return tuple(ways)
+
+	def head_way(self, metric) -> dict | None:
+		"""How an amount is kept apart by the record that says its currency: the Link on its path to
+		group by, and its twin `base_` field when its own document says its currency. None when it
+		has neither, or the user may not read them."""
+		path = self.amount_paths[metric.key]
+		if metric.step:
+			if metric.key not in self.head_paths:
+				return None
+			column = load_step(metric.step, self.steps).columns[path]
+			return {"head": path, "twin": None, "label": column.label or path, "path": path}
+		links = self.doctype_read(metric).links
+		twin = None
+		head = amount_head(self.fields_of(metric), path)
+		if head is None:
+			twin = self.twin_of(metric, links)
+			if not twin:
+				return None
+			path = links.currency_path_of(twin, {})
+			head = amount_head([twin], path)
+			if head is None or not links.can_read(twin):
+				return None
+		if not links.can_read(head):
+			return None
+		return {"head": head, "twin": twin, "label": links.column(head)["label"], "path": path}
+
+	def fields_of(self, metric) -> list[str]:
+		"""The fields an aggregate's amount is read from: its field, or those of its new column."""
+		made = self.derived.get(metric.field)
+		return list(made.names()) if is_calculated(made) else [metric.field]
+
+	def twin_of(self, metric, links) -> str | None:
+		"""An amount's twin in its company's currency: `base_<field>` beside it, as the builder pairs
+		them (`currency_twins`). Only an amount the spec itself holds can be swapped for it."""
+		field = metric.field
+		if not field or field in self.derived or metric.key not in self.editable_amounts():
+			return None
+		prefix, dot, last = field.rpartition(".")
+		if last.startswith("base_"):
+			return None
+		twin = f"{prefix}{dot}base_{last}"
+		if not links.has(twin) or links.fieldtype_of(twin, {}) != "Currency":
+			return None
+		return twin
+
+	def editable_amounts(self) -> set[str]:
+		"""The ids of the aggregates the spec holds itself, not through a saved Metric."""
+		out = set()
+		for m in self.stored.metrics:
+			if isinstance(m, AggregateMetric):
+				out.add(m.key)
+			elif isinstance(m, FormulaMetric):
+				out |= {p.key for p in m.parts if isinstance(p, AggregateMetric)}
+		return out
+
+	def head_leads_to(self, metric, head: dict) -> str:
+		""" "Kaveri Traders in ₹, Harbor Supply in $": each record of the head and its currency."""
+		of_head = self.head_currencies.get(metric.key)
+		if of_head is None:
+			read = self.doctype_read(metric)
+			field = head["twin"] or metric.field
+			amounts = [Filter(field, "!=", 0)] if metric.aggregate == "sum" else []
+			keys = read.query([head_term(read.links, head["head"])], [*read.filters, *amounts], distinct=True)
+			of_head = self.currency_by_key(head["path"], keys, read.links)
+		symbols = currency_symbols(set(of_head.values()))
+		named = [
+			_("{0} in {1}").format(name, symbols[currency]) for name, currency in sorted(of_head.items())
+		]
+		if len(named) > MAX_NAMED:
+			named = [*named[:MAX_NAMED], _("{0} more").format(len(named) - MAX_NAMED)]
+		return ", ".join(named)
+
+	def can_group_all(self, groups) -> bool:
+		return all(
+			self.source_has(m, g)
+			for m in self.metrics.values()
+			if isinstance(m, AggregateMetric)
+			for g in groups
+		)
+
+	def way(self, way: str, label: str, leads_to: str, groups, swaps: dict) -> "Way":
+		"""A way as a whole spec: the saved spec grouped also by `groups`, its amounts swapped."""
+		spec = self.stored
+		have = {g.key for g in spec.group_by}
+		group_by = (*spec.group_by, *(FieldGroup(g) for g in groups if g not in have))
+		metrics = tuple(swap_fields(m, swaps) for m in spec.metrics)
+		labels = [self.group_label(g) for g in groups]
+		changes = _("Groups by {0}").format(comma_and(labels, False))
+		for key, twin in swaps.items():
+			metric = self.metrics[key]
+			links = self.doctype_read(metric).links
+			twin_label, label = links.column(twin)["label"], links.column(metric.field)["label"]
+			if twin_label == label:
+				# ERPNext labels an amount and its twin alike: say the twin by what it is in
+				changes = _("{0}, and reads {1} in the {2}'s currency").format(
+					changes, label, labels[0].lower()
+				)
+			else:
+				changes = _("{0}, and reads {1} in place of {2}").format(changes, twin_label, label)
+		return Way(
+			way,
+			label,
+			leads_to,
+			changes,
+			replace(spec, group_by=group_by, metrics=metrics),
+			self.steps,
+			tuple(groups),
+		)
+
+	def group_label(self, key: str) -> str:
+		for metric in self.metrics.values():
+			if not isinstance(metric, AggregateMetric) or not self.source_has(metric, key):
+				continue
+			if metric.step:
+				column = load_step(metric.step, self.steps).columns[key]
+				return column.label or key
+			return self.doctype_read(metric).links.column(key)["path_label"]
+		return key
+
+	def step_ways(self, source) -> tuple:
+		"""The ways of a refused earlier step, each one press for both steps: the earlier step read
+		that way, and this one grouped also by the columns it adds."""
+		out = []
+		for w in source.ways:
+			groups = tuple(column_name(g) for g in w.groups)
+			others = [
+				m for m in self.metrics.values() if isinstance(m, AggregateMetric) and m.step != source.name
+			]
+			if not all(self.source_has(m, g) for m in others for g in groups):
+				continue
+			have = {g.key for g in self.stored.group_by}
+			group_by = (*self.stored.group_by, *(FieldGroup(g) for g in groups if g not in have))
+			steps = {**w.steps, source.name: w.spec}
+			out.append(replace(w, spec=replace(self.stored, group_by=group_by), steps=steps, groups=groups))
+		return tuple(out)
+
+	def dump_way(self, w) -> dict:
+		return {
+			"way": w.way,
+			"label": w.label,
+			"leads_to": w.leads_to,
+			"changes": w.changes,
+			"spec": dump(replace(w.spec, steps=w.steps)),
+		}
+
+	def currency_source(self, metric) -> dict:
+		"""How each row of an amount kept apart by currency says its currency: the column that holds
+		it (`currency_field`), or the column of the record whose currency it is (`currency_by`, each
+		of its values and its currency). Empty when no one column says it."""
+		out = {}
+		for p in self.currency_leaves(metric):
+			path = self.amount_paths.get(p.key)
+			key = keeps_apart(path, self.group_keys)
+			if key and key == path and p.key not in self.head_paths:
+				mine = {"currency_field": key}
+			elif key and key in (path, currency_head(path)) and p.key in self.head_currencies:
+				mine = {"currency_by": {"field": key, "currencies": self.head_currencies[p.key]}}
+			else:
+				return {}
+			if not out:
+				out = mine
+			elif "currency_by" in out and "currency_by" in mine and out["currency_by"]["field"] == key:
+				out["currency_by"]["currencies"] = {
+					**out["currency_by"]["currencies"],
+					**mine["currency_by"]["currencies"],
+				}
+			elif out != mine:
+				return {}
+		return out
 
 	def source_has(self, metric, path: str) -> bool:
 		if metric.step:
@@ -600,7 +918,7 @@ class Query:
 					replace(self.spec, time=None, group_by=()),
 					replace(self.options, time_range=DateRange(str(previous_start), str(previous_end))),
 				)
-				if not result.get("not_permitted"):
+				if not result.get("not_permitted") and not result.get("refused"):
 					row = result["rows"][0] if result["rows"] else [None] * len(self.requested)
 					out["last"]["previous"] = {
 						"from": str(previous_start),
@@ -650,8 +968,8 @@ class Query:
 				row[index] = value
 
 	def first_rows(self, rows: list) -> list:
-		"""The spec's limit: the first N rows, or the first N of each currency, since amounts of
-		two currencies do not rank against each other."""
+		"""The spec's limit: the first N rows, or the first N in each value of the groups that keep
+		currencies apart, since amounts of two currencies do not rank against each other."""
 		if not self.currency_groups:
 			return rows[: self.limit]
 		taken = {}
@@ -664,7 +982,7 @@ class Query:
 		return out
 
 	def currency_of_row(self, row) -> tuple:
-		"""The currency columns of a row: amounts add up only within one."""
+		"""The values of a row's groups that keep currencies apart: amounts add up only within one."""
 		start = 1 if self.interval else 0
 		return tuple(row[start + self.group_keys.index(p)] for p in self.currency_groups)
 
@@ -1104,7 +1422,7 @@ class Query:
 			if inner.get("currency_unread"):
 				if metric.field in source.unread_mixed:
 					# its rows are in several currencies no column says: a number of them adds them
-					self.refuse_several_currencies(metric)
+					self.refuse(metric, UNREAD)
 					return
 				# the step's amounts are in a currency the user may not read: none is said here either
 				self.currency_unread.add(metric.key)
@@ -1112,29 +1430,41 @@ class Query:
 			self.currencies[metric.key] = set(
 				inner.get("currencies") or ([inner["currency"]] if inner.get("currency") else [])
 			)
+			by_name = {c["name"]: name for name, c in source.result_columns.items()}
 			if inner.get("currency_field"):
 				# the step's rows are each in one currency: the column that says which
-				by_name = {c["name"]: name for name, c in source.result_columns.items()}
-				self.currency_paths[metric.key] = by_name.get(inner["currency_field"])
+				self.amount_paths[metric.key] = by_name.get(inner["currency_field"])
+			elif by := inner.get("currency_by"):
+				# or the column of the record whose currency each row is in
+				self.amount_paths[metric.key] = by_name.get(by["field"])
+				self.head_paths.add(metric.key)
+				self.head_currencies[metric.key] = by["currencies"]
 			return
 		read = self.doctype_read(metric)
 		path = read.links.currency_path_of(metric.field, self.derived)
 		if not path:
 			return
+		self.amount_paths[metric.key] = path
 		head = currency_head(path)
 		# a sum is in the currencies of the amounts it adds: a zero amount adds none
 		amounts = [Filter(metric.field, "!=", 0)] if metric.aggregate == "sum" else []
 		if read.links.can_read(head):
 			keys = read.query([head_term(read.links, head)], [*read.filters, *amounts], distinct=True)
-			currencies = self.doctype_currencies(path, keys, read.links)
-			# amounts of several currencies are split by the path, which the user must read
+			if head != path and keeps_apart(path, self.group_keys) == head:
+				# kept apart by the head: each row's currency is its head's (`currency_by`)
+				of_head = self.currency_by_key(path, keys, read.links)
+				currencies = set(of_head.values())
+			else:
+				of_head, currencies = None, self.doctype_currencies(path, keys, read.links)
+			# amounts of several currencies are kept apart by the path, which the user must read
 			if len(currencies) < 2 or read.links.can_read(path):
-				self.currency_paths[metric.key] = path
 				self.currencies[metric.key] = currencies
+				if of_head is not None:
+					self.head_currencies[metric.key] = of_head
 				return
 		currencies = self.unread_currencies(metric, read, path, amounts)
 		if currencies is None:
-			self.refuse_several_currencies(metric)
+			self.refuse(metric, UNREAD)
 			return
 		# each number in one currency, which the user may not read: it stands, and no currency is said
 		self.currency_unread.add(metric.key)
@@ -1156,7 +1486,7 @@ class Query:
 			.limit(MAX_ROWS + 1)
 			.run(as_dict=True)
 		)
-		of_head = self.currency_by_key(path, {r["_head"] for r in rows if r["_head"]}, read.links)
+		of_head = self.currency_by_key(path, [r["_head"] for r in rows if r["_head"]], read.links)
 		by_number = {}
 		for r in rows:
 			if currency := of_head.get(r["_head"]):
@@ -1165,17 +1495,17 @@ class Query:
 			return None
 		return set().union(*by_number.values())
 
-	def currency_by_key(self, path: str, heads: set, links) -> dict:
-		"""Each value of the path's head (`currency_head`), and the currency it says."""
+	def currency_by_key(self, path: str, heads, links) -> dict:
+		"""Each value of the path's head (`currency_head`), and the currency it says: `heads` is a
+		list of them, or a query that selects them."""
+		if isinstance(heads, list) and not heads:
+			return {}
 		if "." not in path:
 			return {h: h for h in heads}
-		if not heads:
-			return {}
 		head, field = path.rsplit(".", 1)
 		table = frappe.qb.DocType(links.link_target(head))
-		return dict(
-			frappe.qb.from_(table).select(table.name, table[field]).where(table.name.isin(list(heads))).run()
-		)
+		pairs = frappe.qb.from_(table).select(table.name, table[field]).where(table.name.isin(heads))
+		return {name: currency for name, currency in pairs.limit(MAX_ROWS + 1).run() if currency}
 
 	def step_source(self, name: str, pushed: list):
 		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
@@ -1195,7 +1525,6 @@ class Query:
 		if time_filters is None and metric.key in self._step_plans:
 			return self._step_plans[metric.key]
 		step = load_step(metric.step, self.steps)
-		self.check_currency_columns(metric, step)
 		columns = step.columns
 		pushable = inner_has_field(self.steps[metric.step], self.steps)
 
@@ -1246,29 +1575,6 @@ class Query:
 		if time_filters is None:
 			self._step_plans[metric.key] = source, on_result
 		return source, on_result
-
-	def check_currency_columns(self, metric, step):
-		"""A step names no column its earlier step has only while that step's amounts mix
-		currencies (`StepSource.currency_columns`): it would break when a filter leaves one."""
-		if not step.currency_columns:
-			return
-		# the spec's own filters may name it: one on the step's fields is pushed down into the step
-		names = [metric.field, metric.date_field, *self.own_group_keys, *filter_fields_of(*metric.filters)]
-		for d in self.derived.values():
-			if is_calculated(d):
-				names += d.names()
-			elif isinstance(d, RangeGroup):
-				names.append(d.field)
-			elif isinstance(d, Related):
-				names.append(d.via)
-		for name in filter(None, names):
-			if name.split(".", 1)[0] in step.currency_columns:
-				frappe.throw(
-					_(
-						"{0} has no column {1} to use: its amounts are kept apart by currency on their own. To group by currency, group {0} by a currency field."
-					).format(frappe.bold(step.label), frappe.bold(name)),
-					title=_("Several currencies"),
-				)
 
 	def run_step_metric(self, metric) -> dict:
 		self.check_each(metric)
@@ -1475,7 +1781,7 @@ class Query:
 				"fieldtype": "Data",
 			}
 			if key in self.currency_groups:
-				column = {**column, "label": _("Currency"), "currency_group": True}
+				column = {**column, "currency_group": True}
 			columns.append(column)
 		for metric in self.requested:
 			columns.append(metric_column(metric, self))
@@ -1515,7 +1821,7 @@ class Query:
 				place = {str(v): i for i, v in enumerate(order.values)}
 				rows.sort(key=lambda row, i=index, place=place: place.get(str(row[i]), len(place)))
 		if self.currency_groups and any(o.by in self.given for o in self.order_by):
-			# amounts of two currencies do not rank against each other: each currency is ranked alone
+			# amounts of two currencies do not rank against each other: each is ranked within its group
 			rows.sort(key=lambda row: tuple((c is None, str(c or "")) for c in self.currency_of_row(row)))
 		return rows
 
@@ -1584,9 +1890,8 @@ def metric_column(metric, query):
 	elif fieldtype == "Currency":
 		currencies = query.currencies_of(metric)
 		if currencies and len(currencies) > 1:
-			# each row is in one currency (`group_by_currency`): the column that says which
-			(path,) = query.currency_paths_of(metric)
-			column["currency_field"] = path
+			# each row is in one currency, kept apart by a group: what says which
+			column.update(query.currency_source(metric))
 			column["currencies"] = sorted(currencies)
 		elif currencies:
 			column["currency"] = next(iter(currencies))
@@ -1607,6 +1912,46 @@ def head_term(links: Links, head: str):
 	*hops, fieldname = head.split(".")
 	table, _doctype = links.table_of(hops)
 	return table[fieldname]
+
+
+def keeps_apart(path: str | None, keys) -> str | None:
+	"""The group among `keys` that keeps an amount's currencies apart: its path itself, or a Link
+	on the path (`company` of `company.default_currency`). None when no group does."""
+	if not path:
+		return None
+	parts = path.split(".")
+	for i in range(len(parts), 0, -1):
+		if (key := ".".join(parts[:i])) in keys:
+			return key
+	return None
+
+
+def amount_head(fields, path: str | None) -> str | None:
+	"""The Link on an amount's currency path whose record says its currency (`company`), which
+	"in each company's currency" groups by. None when the document of the amount's `fields` says
+	it: its own currency field, or its parent's."""
+	if not path or "." not in path:
+		return None
+	head = currency_head(path)
+	owns = {f.rpartition(".")[0] for f in fields}
+	return None if head in {*owns, PARENT} | {f"{o}.{PARENT}" for o in owns} else head
+
+
+def currency_symbols(currencies) -> dict:
+	"""Each currency's symbol, as a person reads it; the codes when two share a symbol."""
+	symbols = {c: frappe.db.get_value("Currency", c, "symbol", cache=True) or c for c in currencies}
+	if len(set(symbols.values())) < len(symbols):
+		return {c: c for c in currencies}
+	return symbols
+
+
+def swap_fields(metric, swaps: dict):
+	"""A spec's metric with the field of each aggregate named in `swaps` (by id) swapped."""
+	if isinstance(metric, AggregateMetric) and metric.key in swaps:
+		return replace(metric, field=swaps[metric.key])
+	if isinstance(metric, FormulaMetric) and swaps:
+		return replace(metric, parts=tuple(swap_fields(p, swaps) for p in metric.parts))
+	return metric
 
 
 def currency_columns(
@@ -1927,9 +2272,8 @@ def run_step(name: str, steps: dict, pushed: list | None = None) -> StepSource:
 		result = inner.run()
 	finally:
 		frappe.local.analytics_step_depth = depth
-	paths = {p for m in inner.requested for p in inner.currency_paths_of(m) if p}
 	unread_mixed = {m.key for m in inner.requested if len(inner.unread_currencies_of(m)) > 1}
-	return StepSource(name, spec, result, paths, unread_mixed)
+	return StepSource(name, spec, result, unread_mixed, inner.ways)
 
 
 def load_step(name: str, steps: dict) -> StepSource:

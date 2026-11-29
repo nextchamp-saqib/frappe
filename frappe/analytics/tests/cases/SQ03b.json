@@ -1,0 +1,108 @@
+{
+ "id": "SQ03b",
+ "title": "Sales in the invoices' own currencies, though some invoices are in dollars",
+ "user": "kaveri",
+ "says": "yes",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ]
+   },
+   "chart_type": "Number"
+  },
+  {
+   "name": "per_currency",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ],
+    "group_by": [
+     "currency"
+    ]
+   },
+   "chart_type": "Number"
+  },
+  {
+   "name": "per_company",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "sales",
+      "label": "Sales",
+      "doctype": "Sales Invoice",
+      "aggregate": "sum",
+      "field": "base_grand_total",
+      "date_field": "posting_date",
+      "format": "currency"
+     }
+    ],
+    "time": {
+     "range": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+     }
+    },
+    "filters": [
+     [
+      "docstatus",
+      "=",
+      1
+     ]
+    ],
+    "group_by": [
+     "company"
+    ]
+   },
+   "chart_type": "Number"
+  }
+ ],
+ "note": "SQ03 with each invoice's own amount: one Kaveri invoice is in dollars, so the sum is refused; per_company reads base_grand_total by company, SQ03's answer."
+}

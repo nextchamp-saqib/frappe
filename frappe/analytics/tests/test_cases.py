@@ -24,6 +24,7 @@ from dateutil.relativedelta import relativedelta
 
 import frappe
 from frappe.analytics import api
+from frappe.analytics.spec import dump, parse
 from frappe.permissions import add_user_permission
 from frappe.tests import IntegrationTestCase
 from frappe.utils import get_datetime, getdate, now_datetime
@@ -242,6 +243,8 @@ class Expect:
 	order: list | None = None
 	# more to check on the result: a function of the test case and the result
 	check: object = None
+	# refused for adding amounts of several currencies: each way, and the case's spec it gives
+	refused: dict | None = None
 
 
 # the fixtures
@@ -1374,21 +1377,39 @@ def _(d, user):
 	return main({(): [total("base_grand_total")([r for r in d.mine(d.si, user) if between(pd(r), lo, hi)])]})
 
 
+# a sum over two currencies is refused, with its two ways; each way's spec is one of the case's
+WAYS = {"per_currency": "per_currency", "per_company": "per_company"}
+
+
+@oracle("SQ03b")
+def _(d, user):
+	lo, hi = fixed("2026-11-01", "2026-11-30")
+	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
+	currencies = {r["currency"] for r in rows}
+	return {
+		"main": Expect({}, refused=WAYS),
+		"per_currency": Expect(
+			{(c,): [total("grand_total")([r for r in rows if r["currency"] == c])] for c in currencies}
+		),
+		"per_company": Expect({(COMPANY_OF[user],): [total("base_grand_total")(rows)]}),
+	}
+
+
 @oracle("SQ04")
 def _(d, user):
 	rows = d.mine(d.si, user)
+	of = {c: [r for r in rows if r["company"] == c] for c in (KAVERI, HARBOR)}
 
-	def check(test, result):
-		# amounts of two currencies are never added up: the result is grouped by each one's currency
-		test.assertEqual(result["columns"][0]["name"], "company.default_currency")
+	def says_currency(test, result):
+		test.assertTrue(result["columns"][0]["currency_group"])
 
-	return main(
-		{
-			(CURRENCY_OF[c],): [total("base_grand_total")([r for r in rows if r["company"] == c])]
-			for c in (KAVERI, HARBOR)
-		},
-		check=check,
-	)
+	return {
+		"main": Expect({}, refused=WAYS),
+		"per_currency": Expect(
+			{(CURRENCY_OF[c],): [total("base_grand_total")(of[c])] for c in of}, check=says_currency
+		),
+		"per_company": Expect({(c,): [total("base_grand_total")(of[c])] for c in of}, check=says_currency),
+	}
 
 
 @oracle("UR01")
@@ -2070,6 +2091,8 @@ class TestCases(IntegrationTestCase):
 
 	def expected(self, case_id, name, user) -> Expect:
 		expect = ORACLES[case_id](self.data, user)[name]
+		if expect.refused is not None:
+			return expect
 		# a fixture that answers nothing but zeros would not tell a right engine from a wrong one
 		values = [v for vs in expect.rows.values() for v in (vs if isinstance(vs, list) else [vs])]
 		self.assertTrue(
@@ -2082,6 +2105,15 @@ class TestCases(IntegrationTestCase):
 		expect = self.expected(case_id, name, user)
 		result = self.query(entry, user, case_id)
 		label = f"{case_id} {name} as {user}"
+		if expect.refused is not None:
+			self.assertEqual(result["rows"], [], label)
+			ways = {w["way"]: w["spec"] for w in result["refused"]["ways"]}
+			want = {
+				way: dump(parse(fixture_spec(self.entry(case_id, spec)["spec"])))
+				for way, spec in expect.refused.items()
+			}
+			self.assertEqual(ways, want, label)
+			return
 		dims = sum(1 for c in result["columns"] if c["kind"] != "metric")
 		rows = result["rows"]
 		got = {}
@@ -2983,8 +3015,8 @@ class TestCases(IntegrationTestCase):
 
 	def test_every_case_is_here(self):
 		cases = list(self.cases.values())
-		self.assertEqual(len(cases), 101)
-		self.assertEqual(sum(len(c["specs"]) for c in cases), 110)
+		self.assertEqual(len(cases), 102)
+		self.assertEqual(sum(len(c["specs"]) for c in cases), 115)
 		self.assertEqual(sum(1 for c in cases if c.get("rows")), 3)
 		# every spec and rows query has an oracle, and so a test
 		for c in cases:
