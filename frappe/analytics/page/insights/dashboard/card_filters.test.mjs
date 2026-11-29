@@ -134,3 +134,18 @@ test("the rows behind a point read the card's interval where its chart has one",
     { interval: "month" }
   );
 });
+
+test("a document's status reads in words", () => {
+  assert.deepEqual(
+    describe_filters([["docstatus", "=", 1]], {
+      label_of: () => "Document Status",
+    }),
+    ["Document Status is Submitted"]
+  );
+  assert.deepEqual(
+    describe_filters([["docstatus", "in", [0, 1]]], {
+      label_of: () => "Document Status",
+    }),
+    ["Document Status is Draft, Submitted"]
+  );
+});

@@ -103,7 +103,12 @@ export function describe_filters(
 		const label = label_of(field);
 		const words = OPS[op] ?? op;
 		let v = value;
-		if (op === "between" && Array.isArray(value)) v = __("{0} to {1}", value);
+		// a document's status in words, as Desk's list says it
+		const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
+		if (field === "docstatus") {
+			const words_of = (x) => __(DOCSTATUS[x] ?? String(x));
+			v = Array.isArray(value) ? value.map(words_of).join(", ") : words_of(value);
+		} else if (op === "between" && Array.isArray(value)) v = __("{0} to {1}", value);
 		else if (Array.isArray(value))
 			v = value.slice(0, 2).join(", ") + (value.length > 2 ? ` +${value.length - 2}` : "");
 		else if (op === "is") v = value === "set" ? __("set") : __("not set");
