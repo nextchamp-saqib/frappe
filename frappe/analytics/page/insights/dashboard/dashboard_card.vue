@@ -127,6 +127,16 @@ async function load() {
 			};
 			return;
 		}
+		if (answer.result?.refused) {
+			// amounts of several currencies are not added: the engine says so, in words
+			data.value = null;
+			error.value = {
+				message: answer.result.refused.says,
+				permission: true,
+				currencies: true,
+			};
+			return;
+		}
 		data.value = answer;
 	} catch (e) {
 		if (id !== request) return;
@@ -447,8 +457,8 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:figures="figures?.figures || []"
 					:delta="figures?.delta || null"
 					:loading="state === 'loading'"
-					:error="state === 'failed' ? error.message : ''"
-					:refused="state === 'refused' ? error.message : ''"
+					:error="state === 'failed' || error?.currencies ? error.message : ''"
+					:refused="state === 'refused' && !error.currencies ? error.message : ''"
 					:locale="host.locale"
 					:formats="host.number_formats || null"
 					:opens="!editing && state === 'number' && Boolean(figures?.figures.length)"
@@ -549,7 +559,11 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 							? empty_message
 							: ''
 					"
-					:detail="state === 'refused' ? __('Ask your System Manager for access') : ''"
+					:detail="
+						state === 'refused' && !error.currencies
+							? __('Ask your System Manager for access')
+							: ''
+					"
 					:actions="state === 'empty' ? empty_actions : null"
 					:class="is_number ? 'min-h-[100px]' : ''"
 					@action="on_state_action"

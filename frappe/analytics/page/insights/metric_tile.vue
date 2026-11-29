@@ -73,6 +73,7 @@ function on_click(event) {
 			:figures="number?.figures || []"
 			:delta="number?.delta || null"
 			:loading="loading"
+			:error="result?.refused?.says || ''"
 			:locale="host.locale"
 			:formats="host.number_formats"
 		>

@@ -57,6 +57,8 @@ async function refresh() {
 	retry.value = false;
 	try {
 		result.value = await read();
+		// amounts of several currencies are not added: the engine says so, in words
+		if (result.value?.refused) error.value = result.value.refused.says;
 	} catch (e) {
 		error.value = error_text(e, __);
 		retry.value = can_retry(e);

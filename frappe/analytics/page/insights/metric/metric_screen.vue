@@ -413,7 +413,9 @@ ask_before_leaving(host, unsaved, async () => {
 						!number && !m.error.value && (m.is_formula.value || !!m.doc.document_type)
 					"
 					:refused="m.refused.value ? m.error.value : ''"
-					:error="m.refused.value ? '' : m.error.value || ''"
+					:error="
+						m.refused.value ? '' : m.error.value || m.number.value?.refused?.says || ''
+					"
 					@retry="m.refresh()"
 					:locale="host.locale"
 					:formats="host.number_formats"

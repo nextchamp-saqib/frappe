@@ -335,6 +335,11 @@ export function use_explore(props, { embedded = false } = {}) {
 				if (mine !== request) return;
 				result.value = out;
 				rows.value = null;
+				// amounts of several currencies are not added: the engine says so, in words
+				if (out.refused) {
+					error.value = out.refused.says;
+					error_kind.value = "refused";
+				}
 			}
 		} catch (e) {
 			if (mine !== request) return;
