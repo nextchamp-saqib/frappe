@@ -9,7 +9,7 @@ import { Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import { currency_amounts } from "../chart/chart_config.js";
+import { currency_amounts, series_color } from "../chart/chart_config.js";
 import ChartOptionEditor from "./chart_option_editor.vue";
 import ChartTypes from "./chart_types.vue";
 import Item from "./item.vue";
@@ -18,6 +18,7 @@ import Section from "./section.vue";
 import {
 	axis_of,
 	color_of,
+	place_color,
 	dropped_words,
 	is_split,
 	keys_of,
@@ -255,6 +256,16 @@ function open_series(el, v) {
 			},
 			axis_why_not: axis_why_not.value,
 			colors: !v.split,
+			place_color: place_color(o.value, values.value, v),
+			// the other series' colours, so a colour two share is said
+			others: values.value
+				.filter((x) => x.key !== v.key && axis_of(o.value, x) !== null)
+				.map((x) => ({
+					label: x.label,
+					color:
+						series_color(color_of(o.value, x)) ||
+						place_color(o.value, values.value, x),
+				})),
 			axis_note: v.two_units
 				? __(
 						"The values in its unit move with it, and the other unit takes the other axis."

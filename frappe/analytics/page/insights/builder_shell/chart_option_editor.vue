@@ -26,8 +26,11 @@ const props = defineProps({
 	axis_why_not: { type: String, default: "" },
 	// series: what a pick of the axis does beside it ("" for the general words)
 	axis_note: { type: String, default: "" },
-	// series: whether it takes a colour of its own (a split's series take the palette's)
+	// series: whether it takes a colour of its own (a split's series take the palette's), the
+	// colour its place gives it (null under a named palette), and the other series' [{label, color}]
 	colors: { type: Boolean, default: true },
+	place_color: { type: String, default: null },
+	others: { type: Array, default: () => [] },
 	// a line: why it is not drawn as set ("" when it is)
 	line_note: { type: String, default: "" },
 	apply_label: { type: String, default: "" },
@@ -63,6 +66,11 @@ function color_keys(e, k) {
 	color.value = color_options.value[next].value;
 	e.currentTarget.parentElement.querySelector(`[data-color-k="${next}"]`)?.focus();
 }
+// a colour another series has too: two series one colour read as one
+const shared_with = computed(() => {
+	const css = color.value ? series_color(color.value) : props.place_color;
+	return css ? props.others.filter((o) => o.color === css).map((o) => o.label) : [];
+});
 const color_label = computed(
 	() => color_options.value.find((c) => c.value === color.value)?.label || ""
 );
@@ -180,11 +188,11 @@ function apply() {
 							:aria-label="c.label"
 							:title="c.label"
 							:data-color-k="k"
-							class="flex size-6 items-center justify-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+							class="flex size-6 items-center justify-center rounded-full outline-none transition-shadow"
 							:class="
 								color === c.value
-									? 'ring-2 ring-outline-gray-5 ring-offset-1 ring-offset-surface-white'
-									: 'hover:ring-2 hover:ring-outline-gray-2'
+									? 'ring-2 ring-outline-gray-5 ring-offset-1 ring-offset-surface-white focus-visible:ring-ink-gray-9'
+									: 'hover:ring-2 hover:ring-outline-gray-3 focus-visible:ring-2 focus-visible:ring-outline-gray-5'
 							"
 							@click="color = c.value"
 							@keydown="color_keys($event, k)"
@@ -195,6 +203,15 @@ function apply() {
 								:style="{ background: series_color(c.value) }"
 								aria-hidden="true"
 							/>
+							<!-- by its place: the colour that gives now, or the palette's mark under a named one -->
+							<span
+								v-else-if="place_color"
+								class="flex size-5 items-center justify-center rounded-full text-white"
+								:style="{ background: place_color }"
+								aria-hidden="true"
+							>
+								<span class="lucide-palette size-3" />
+							</span>
 							<span
 								v-else
 								class="flex size-5 items-center justify-center rounded-full border border-dashed border-outline-gray-3 text-ink-gray-5"
@@ -205,6 +222,13 @@ function apply() {
 						</button>
 					</template>
 				</div>
+				<p v-if="shared_with.length" class="text-sm text-ink-gray-5" data-colour-shared>
+					{{
+						shared_with.length === 1
+							? __("{0} has this colour too", [shared_with[0]])
+							: __("{0} have this colour too", [shared_with.join(", ")])
+					}}
+				</p>
 			</div>
 		</template>
 		<template v-else-if="kind === 'line'">

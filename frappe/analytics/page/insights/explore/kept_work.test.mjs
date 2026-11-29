@@ -86,14 +86,16 @@ describe("a source picked starts fresh; kept work stays offered (111 trip 7)", (
       "kept:DocType:Sales Invoice:20",
       "DocType:Sales Invoice"
     );
-    assert.equal(back.when, 20);
+    assert.ok(back.when > 25, "taken back, it is the newest");
     assert.deepEqual(s.keys(), [
       "DocType:Sales Invoice",
       "kept:DocType:Sales Invoice:25",
     ]);
+    assert.equal(newest_kept(s).key, "DocType:Sales Invoice");
+    assert.equal(newest_kept(s).count, 2);
     assert.equal(
-      JSON.parse(s.getItem(DRAFT + "DocType:Sales Invoice")).when,
-      20
+      JSON.parse(s.getItem(DRAFT + "DocType:Sales Invoice")).steps.length,
+      1
     );
     assert.equal(take_kept(s, "kept:DocType:Gone:1", "DocType:Gone"), null);
   });

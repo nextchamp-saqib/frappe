@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 
 import {
   keys_of,
+  place_color,
   read_number,
   retype,
   dropped_words,
@@ -345,4 +346,16 @@ test("the seven Chart cases' options are kept by their type (DK16 … RP-E3)", (
     for (const key of Object.keys(options))
       assert.ok(keys_of(chart_type).includes(key), `${id} ${key}`);
   }
+});
+
+describe("the colour a series takes by its place (ticket 114's review)", () => {
+  test("one value the chart's own, several a hue each, none under a named palette", () => {
+    assert.equal(place_color({}, [NET], NET), "var(--chart-sequential-1)");
+    assert.equal(place_color({ color: "#123456" }, [NET], NET), "#123456");
+    assert.equal(
+      place_color({}, [NET, COUNT], COUNT),
+      "var(--chart-categorical-2)"
+    );
+    assert.equal(place_color({ palette: "warm" }, [NET, COUNT], NET), null);
+  });
 });

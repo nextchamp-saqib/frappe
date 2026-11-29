@@ -45,10 +45,12 @@ function drop_oldest(storage) {
 	for (const [full] of aside.slice(MOST_ASIDE)) storage.removeItem(full);
 }
 
-/** The newest work kept on a source, other than `except`'s, as `{key, draft}`, or null. A chart's
+/** The newest work kept on a source, other than `except`'s, as `{key, draft, count}` (`count`: all
+ * the pieces kept besides `except`'s), or null. A chart's
  * unsaved changes come back on the chart itself, so they are not offered here. */
 export function newest_kept(storage, except = null) {
 	let best = null;
+	let count = 0;
 	try {
 		for (let i = 0; i < storage.length; i++) {
 			const full = storage.key(i);
@@ -57,12 +59,13 @@ export function newest_kept(storage, except = null) {
 			if (key === except || key.startsWith("chart:")) continue;
 			const draft = read(storage, key);
 			if (!draft?.steps?.length) continue;
+			count++;
 			if (!best || (draft.when || 0) > (best.draft.when || 0)) best = { key, draft };
 		}
 	} catch {
 		return null;
 	}
-	return best;
+	return best && { ...best, count };
 }
 
 /** Takes kept work back onto its source's key (`into`): what is kept there now moves aside.
@@ -72,6 +75,8 @@ export function take_kept(storage, key, into) {
 	if (!draft?.steps?.length) return null;
 	if (key === into) return draft;
 	keep_aside(storage, into);
+	// taken back, it is the work last on screen: Explore with no source opens it first
+	draft.when = Date.now();
 	try {
 		storage.setItem(DRAFT + into, JSON.stringify(draft));
 		storage.removeItem(DRAFT + key);

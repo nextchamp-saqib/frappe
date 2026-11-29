@@ -710,7 +710,13 @@ export function use_explore(props, { embedded = false } = {}) {
 		const s = kept_source(kept.draft);
 		return {
 			text: __("Your unsaved work is kept"),
-			description: __("On {0}", [kept.draft.chart?.title || __(s?.name || "")]),
+			description:
+				kept.count > 1
+					? __("On {0}, and {1} more", [
+							kept.draft.chart?.title || __(s?.name || ""),
+							kept.count - 1,
+					  ])
+					: __("On {0}", [kept.draft.chart?.title || __(s?.name || "")]),
 			action: { label: __("Open it"), onClick: () => open_kept(kept) },
 		};
 	}
@@ -890,6 +896,11 @@ export function use_explore(props, { embedded = false } = {}) {
 				const store = plain && intent ? browser_storage() : null;
 				// picked: a fresh start, with what was kept offered; asked for: the kept work
 				if (intent?.fresh && store) keep_aside(store, draft_key);
+				// the work on screen, if any, moves aside for the work asked for: the note says so
+				const swapped =
+					intent?.kept &&
+					intent.kept !== draft_key &&
+					read_draft(draft_key)?.steps?.length;
 				if (intent?.kept && store) take_kept(store, intent.kept, draft_key);
 				const draft = plain && !intent?.fresh ? read_draft(draft_key) : null;
 				take_baseline = true;
@@ -902,6 +913,9 @@ export function use_explore(props, { embedded = false } = {}) {
 					chart_ref.value = draft.chart || null;
 					note.value = {
 						text: __("Your unsaved work here is back."),
+						description: swapped
+							? __("The work you had open is kept too.")
+							: undefined,
 						action: { label: __("Start over"), onClick: start_over },
 					};
 				}

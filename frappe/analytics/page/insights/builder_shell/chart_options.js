@@ -240,6 +240,16 @@ export function series_colors(__ = ID) {
 	return SERIES_COLORS.map((value) => ({ value, label: __(COLOR_WORDS[value]) }));
 }
 
+/** The colour a value takes by its place when none is picked, as chart_config.js draws it: one
+ * value the chart's own colour (frappe-ui's first deep stop), several a hue each by their order;
+ * null under a palette the chart names. */
+export function place_color(options, values, value) {
+	if (options.palette) return null;
+	const k = values.findIndex((v) => v.key === value.key);
+	if (values.length === 1) return options.color || "var(--chart-sequential-1)";
+	return `var(--chart-categorical-${(k % 10) + 1})`;
+}
+
 /** A series' colour the person picked, or null: it takes the palette's by its place. */
 export function color_of(options, value) {
 	const key = typeof value === "string" ? value : value.key;
