@@ -680,14 +680,17 @@ function two_currency_axes(props, meta, metric, currencies, fmt) {
 
 // a time axis names its periods. Weeks are a category each, named by their first day: echarts'
 // own ticks fall between them and read as bare day numbers
+// A time axis is frappe-ui's, told its grain, so its ticks never go finer than the buckets: it
+// thins them to the room it has, flat, as its chartcard-bar does (`format` reaches the tooltip).
+// One bucket is a category named as that bucket ("Oct 2026"), not a timeline of days around it.
+// Weeks stay categories, named by their first day: echarts' time ticks fall on month starts, not on
+// the weeks (ticket 90); frappe-ui thins them too, and they are never turned.
 function time_axis(shape, count, env) {
-	if (shape.grain !== "week")
-		return { format: (value) => period_label(value, shape.grain, env) };
-	return {
-		type: "category",
-		format: (value) => period_label(value, shape.grain, env, week_label),
-		...category_axis("bar", count),
-	};
+	const name = shape.grain === "week" ? week_label : null;
+	const format = (value) => period_label(value, shape.grain, env, name);
+	if (count === 1) return { type: "category", format };
+	if (shape.grain !== "week") return { type: "time", timeGrain: shape.grain, format };
+	return { type: "category", format, echartOptions: { axisLabel: { rotate: 0 } } };
 }
 
 function week_label(value, env) {
@@ -746,6 +749,8 @@ function period_label(value, grain, env, name = null) {
 					month: "short",
 			  }).format(from)
 			: "";
+		// a week is named by its first day, which the range cut: it reads from the day it starts
+		if (name === week_label) return translate(env, "from {0}", [day]);
 		return `${label} (${translate(env, "from {0}", [day])})`;
 	}
 	return label;

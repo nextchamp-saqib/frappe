@@ -977,6 +977,62 @@ describe("a weekly axis (ticket 90)", () => {
     const x = config.component_props.xAxis;
     assert.equal(x.type, "category");
     assert.equal(x.format("2026-09-06"), "Sep 6");
+    // frappe-ui thins them to the room it has, and never turns them
+    assert.equal(x.echartOptions.axisLabel.rotate, 0);
+    assert.equal(x.echartOptions.axisLabel.interval, undefined);
+  });
+
+  test("a week the range cut reads from its first day in the range, whole", () => {
+    const WEEK = { ...MONTH, interval: "week" };
+    const partial = {
+      first: { period: "2026-03-29", from: "2026-04-01" },
+      last: { period: "2026-11-29" },
+    };
+    const config = chart_config(
+      "Bar",
+      [WEEK, COUNT],
+      [
+        ["2026-03-29", 1],
+        ["2026-04-05", 2],
+        ["2026-11-29", 3],
+      ],
+      {},
+      { ...ENV, partial }
+    );
+    const format = config.component_props.xAxis.format;
+    assert.equal(format("2026-03-29"), "from Apr 1");
+    assert.equal(format("2026-11-29"), "Nov 29 (to date)");
+  });
+});
+
+describe("a time axis (ticket 106)", () => {
+  test("is told its grain, so its ticks are never finer than its buckets", () => {
+    const config = chart_config(
+      "Bar",
+      [MONTH, COUNT],
+      [
+        ["2026-09-01", 1],
+        ["2026-10-01", 2],
+      ],
+      {},
+      ENV
+    );
+    const x = config.component_props.xAxis;
+    assert.equal(x.type, "time");
+    assert.equal(x.timeGrain, "month");
+  });
+
+  test("one bucket is named as that bucket, not drawn on a timeline of days", () => {
+    const config = chart_config(
+      "Bar",
+      [MONTH, COUNT],
+      [["2026-10-01", 4]],
+      {},
+      ENV
+    );
+    const x = config.component_props.xAxis;
+    assert.equal(x.type, "category");
+    assert.equal(x.format("2026-10-01"), "Oct 2026");
   });
 });
 
