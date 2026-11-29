@@ -477,14 +477,17 @@ export function use_explore(props, { embedded = false } = {}) {
 	const save_title = computed(() => {
 		if (!step.value) return "";
 		const first = steps.value[0].source;
-		const many = plural(__(first.label || first.name));
+		const word = (i, field) => short_label(label_of(i, field)).split(" › ").pop();
+		// a later step counts what the step before grouped by: its customers, not the invoices
+		const before = shown.value > 0 ? steps.value[shown.value - 1].group[0] : null;
+		const many = plural(
+			before ? word(shown.value - 1, before.field) : __(first.label || first.name)
+		);
 		const count = labels.value.length === 1 && labels.value[0] === __("Count");
 		const what = count || !labels.value.length ? many : labels.value.join(__(" and "));
 		const by = step.value.group.map((g) => {
 			const grain = INTERVALS.find((i) => i.value === g.interval);
-			return grain
-				? __(grain.label)
-				: short_label(label_of(shown.value, g.field)).split(" › ").pop();
+			return grain ? __(grain.label) : word(shown.value, g.field);
 		});
 		const title = by.length ? __("{0} by {1}", [what, by.join(__(" and "))]) : what;
 		return title.slice(0, 120);

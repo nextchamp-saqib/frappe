@@ -871,12 +871,12 @@ function sum_by(records, key, value_key) {
 	return [...sums];
 }
 
-/** An ISO date or datetime, read as a local calendar day so no zone moves it. */
 // a group's empty value: its column's own name for it ("Not assigned", "No tags"), else "Not Set"
 function not_set(column, shape) {
 	return column?.empty_label || shape.not_set;
 }
 
+/** An ISO date or datetime, read in local time (its day, and its hour when it has one), so no zone moves it. */
 function to_date(value) {
 	if (value instanceof Date) return value;
 	const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(String(value ?? ""));

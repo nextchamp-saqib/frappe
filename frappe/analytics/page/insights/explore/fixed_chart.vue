@@ -69,7 +69,7 @@ defineExpose({ refresh, result, made_from });
 					readonly
 					:readonly_note="
 						__(
-							'This chart reads more than one DocType. Explore cannot change it yet: you can view it, export it and add it to a dashboard.'
+							'Explore cannot change this chart yet: it reads more than one DocType, or a formula of its numbers. You can view it, export it and add it to a dashboard.'
 						)
 					"
 					data-explore="fixed-note"

@@ -103,3 +103,23 @@ test("the item says what the filter does, short", () => {
     "This month"
   );
 });
+
+test("a filter the step cannot edit is still said", () => {
+  assert.equal(
+    condition_summary(["customer", "is", "set"], "list").text,
+    "is set"
+  );
+  assert.equal(condition_value(["customer", "is", "set"], "list"), null);
+  assert.equal(
+    condition_summary(["posting_date", ">", "2026-01-01"], "date").text,
+    "after 2026-01-01"
+  );
+  assert.equal(
+    condition_summary(["posting_date", "timespan", "last 7 days"], "date").text,
+    "Last 7 days"
+  );
+  assert.equal(
+    condition_kind({ fieldname: "reference_name", fieldtype: "Dynamic Link" }),
+    "text"
+  );
+});

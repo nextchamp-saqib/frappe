@@ -100,16 +100,29 @@ export function condition_level(field, { fiscal = false, period = false } = {}) 
 			.split("\n")
 			.filter(Boolean)
 			.map((o) => ({ key: o, label: __(o) }));
-	else if (field.fieldtype === "Link" && field.options)
-		call("frappe.desk.search.search_link", {
-			doctype: field.options,
-			txt: "",
-			page_length: 1000,
-		})
-			.then(
-				(out) => (f.choices = (out || []).map((r) => ({ key: r.value, label: r.value })))
-			)
-			.catch(() => null);
+	else if (field.fieldtype === "Link" && field.options) {
+		// the records a search names, asked of the server as it is typed: a DocType can hold more
+		// than any one list (critic: a customer past the first page could not be found)
+		let asked = 0;
+		f.search = (txt = "") => {
+			const mine = ++asked;
+			return call("frappe.desk.search.search_link", {
+				doctype: field.options,
+				txt,
+				page_length: 50,
+			})
+				.then((out) => {
+					if (mine === asked)
+						f.choices = (out || []).map((r) => ({
+							key: r.value,
+							label: r.value,
+							hint: r.description || "",
+						}));
+				})
+				.catch(() => null);
+		};
+		f.search("");
+	}
 	return { ...head, field: f };
 }
 
@@ -130,7 +143,15 @@ export function raw_value(field) {
  */
 export function fields_level(
 	v,
-	{ mode = "pick", accept = () => true, title = "", placeholder, noun, fiscal = false } = {}
+	{
+		mode = "pick",
+		accept = () => true,
+		title = "",
+		placeholder,
+		noun,
+		fiscal = false,
+		grains = true,
+	} = {}
 ) {
 	const self = self_of(v);
 	// a step just made: its fields are on their way (the picker is drawn again when they come)
@@ -157,10 +178,11 @@ export function fields_level(
 			accept,
 			lead: date_field ? [date_field] : [],
 			fiscal,
+			grains,
 		}),
 		search_only: deeper
 			.filter(accept)
-			.map((f) => row_of({ ...f, label: f.label }, { v, mode, fiscal })),
+			.map((f) => row_of({ ...f, label: f.label }, { v, mode, fiscal, grains })),
 		no_match: no_field_named(v),
 	};
 }
@@ -178,7 +200,7 @@ function no_field_named(v) {
 			: __('No field named "{0}"', [q]);
 }
 
-function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null }) {
+function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null, grains = true }) {
 	const meta = self ? meta_now(self) : null;
 	const keep = (f) => accept(f) || followable({ ...f, via: undefined }, self);
 	const groups = field_groups(fields.filter(keep), {
@@ -194,6 +216,7 @@ function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null })
 				v,
 				mode,
 				fiscal,
+				grains,
 				label: it.label,
 				hint: it.hint,
 				pickable: accept(it.field),
@@ -203,7 +226,10 @@ function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null })
 	}));
 }
 
-function row_of(f, { v, mode, fiscal, label = f.label, hint = "", pickable = true, self = null }) {
+function row_of(
+	f,
+	{ v, mode, fiscal, grains = true, label = f.label, hint = "", pickable = true, self = null }
+) {
 	const row = {
 		key: f.fieldname,
 		label,
@@ -214,7 +240,8 @@ function row_of(f, { v, mode, fiscal, label = f.label, hint = "", pickable = tru
 	};
 	if (pickable) {
 		if (mode === "filter") row.next = () => condition_level(f, { fiscal, period: false });
-		if (mode === "group" && is_date(f)) row.next = () => grain_level(f);
+		// one period at a time: with a date grouped by its grain, another date groups by its value
+		if (mode === "group" && is_date(f) && grains) row.next = () => grain_level(f);
 		if (
 			mode === "group" &&
 			v.step.value?.source.type === "Result" &&
@@ -224,14 +251,14 @@ function row_of(f, { v, mode, fiscal, label = f.label, hint = "", pickable = tru
 			row.next = () => grouping_level(f);
 	}
 	if (followable({ ...f, via: undefined }, self) && f.fieldtype === "Link" && f.options) {
-		row.into = () => link_level(f, { v, mode, fiscal });
+		row.into = () => link_level(f, { v, mode, fiscal, grains });
 	}
 	if (!pickable && row.into) row.next = row.into;
 	return row;
 }
 
 // a Link's own fields, one step further: a pick there does what a pick at the top does
-function link_level(link, { v, mode, fiscal }) {
+function link_level(link, { v, mode, fiscal, grains = true }) {
 	const labels = String(link.label).split(" › ");
 	return later(
 		{
@@ -250,6 +277,7 @@ function link_level(link, { v, mode, fiscal }) {
 				accept,
 				lead: [],
 				fiscal,
+				grains,
 				linked: { label: __(link.options) },
 			});
 			// a linked level's own field by its own name: the step's title says whose it is
@@ -257,7 +285,9 @@ function link_level(link, { v, mode, fiscal }) {
 				for (const r of g.items) r.label = String(r.label).split(" › ").pop();
 			return {
 				groups: rows,
-				search_only: out.deeper.filter(accept).map((f) => row_of(f, { v, mode, fiscal })),
+				search_only: out.deeper
+					.filter(accept)
+					.map((f) => row_of(f, { v, mode, fiscal, grains })),
 			};
 		}
 	);

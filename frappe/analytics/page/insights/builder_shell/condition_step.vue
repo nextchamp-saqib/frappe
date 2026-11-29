@@ -49,8 +49,13 @@ const search = ref("");
 const chosen_at_open = new Set(picked.value);
 const values_level = computed(() => {
 	const all = (props.field.choices || []).map((c) =>
-		typeof c === "object" ? { key: c.key, label: c.label } : { key: c, label: String(c) }
+		typeof c === "object"
+			? { key: c.key, label: c.label, hint: c.hint }
+			: { key: c, label: String(c) }
 	);
+	// a chosen value the list does not hold now (a Link's search found others) stays in view
+	for (const k of chosen_at_open)
+		if (!all.some((o) => o.key === k)) all.unshift({ key: k, label: String(k) });
 	if (!chosen_at_open.size) return { groups: [{ label: "", items: all }] };
 	return {
 		groups: [
@@ -59,7 +64,12 @@ const values_level = computed(() => {
 		],
 	};
 });
-const values_shown = computed(() => search_groups(values_level.value, search.value));
+// the server already searched a Link's records, by more than their name: shown as it answered
+const values_shown = computed(() =>
+	props.field.search
+		? values_level.value.groups.filter((g) => g.items.length)
+		: search_groups(values_level.value, search.value)
+);
 const values_flat = computed(() => values_shown.value.flatMap((g) => g.items));
 const values_empty = computed(() =>
 	search.value.trim()
@@ -68,6 +78,13 @@ const values_empty = computed(() =>
 );
 const hl = ref(0);
 watch(search, () => (hl.value = 0));
+// a Link's values come from the server as the search is typed
+let typed = null;
+watch(search, (q) => {
+	if (!props.field.search) return;
+	clearTimeout(typed);
+	typed = setTimeout(() => props.field.search(q.trim()), 250);
+});
 function toggle(it) {
 	const s = new Set(picked.value);
 	s.has(it.key) ? s.delete(it.key) : s.add(it.key);

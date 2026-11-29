@@ -9,7 +9,7 @@ import { OPERATORS } from "./item_summary.js";
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
 const NUMERIC = new Set(["Int", "Float", "Currency", "Percent", "Duration"]);
-const LISTED = new Set(["Select", "Link", "Check", "Dynamic Link"]);
+const LISTED = new Set(["Select", "Check"]);
 
 /** How a field is matched: "list", "number", "text" or "date". */
 export function condition_kind(field) {
@@ -18,6 +18,8 @@ export function condition_kind(field) {
 	if (field.is_date || ["Date", "Datetime"].includes(field.fieldtype)) return "date";
 	if (NUMERIC.has(field.fieldtype)) return "number";
 	if (LISTED.has(field.fieldtype)) return "list";
+	// a Link lists its DocType's records; a Dynamic Link's DocType changes by row: typed
+	if (field.fieldtype === "Link" && field.options) return "list";
 	return "text";
 }
 
@@ -36,10 +38,21 @@ export const DATE_FILTER_PERIODS = [
 	"Last year",
 ];
 
+const DATE_WORDS = {
+	"=": "on",
+	"!=": "not on",
+	">": "after",
+	">=": "on or after",
+	"<": "before",
+	"<=": "on or before",
+};
+
 /** The condition step's value for a filter; null for a new one. */
 export function condition_value(filter, kind) {
 	if (!filter) return null;
 	const [, op, value] = filter;
+	// "is set" and "is not set", from Desk: the step has no such choice, a pick makes a new filter
+	if (op === "is") return null;
 	if (kind === "list") {
 		const values = Array.isArray(value) ? value.map(String) : [String(value)];
 		return op === "!=" || op === "not in" ? { not: true, values } : values;
@@ -94,6 +107,19 @@ export function condition_summary(
 	kind,
 	{ label = String, fmt = String, day = String, __ = ID } = {}
 ) {
+	const [, op, raw] = filter;
+	if (op === "is")
+		return {
+			text: String(raw).toLowerCase() === "set" ? __("is set") : __("is not set"),
+			more: 0,
+		};
+	// a date compared with a day, or a Desk timespan the period list does not hold
+	if (kind === "date" && !["between", "timespan"].includes(op))
+		return { text: `${__(DATE_WORDS[op] || op)} ${day(raw)}`, more: 0 };
+	if (kind === "date" && op === "timespan" && condition_value(filter, kind) == null) {
+		const words = String(raw || "");
+		return { text: __(words.charAt(0).toUpperCase() + words.slice(1)), more: 0 };
+	}
 	const value = condition_value(filter, kind);
 	if (value == null) return { text: "", more: 0 };
 	if (kind === "list") {

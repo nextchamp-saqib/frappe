@@ -148,10 +148,14 @@ function picked({ value, path }) {
 	if (!row) return;
 	const name = ex.take(row.field);
 	const field = { ...row.field, fieldname: name };
-	if (name === date_field.value) return set_period(range_of_period(value));
+	const at = typeof open.value?.index === "number" ? open.value.index : -1;
+	if (name === date_field.value) {
+		// a filter changed to the date field is the period now: it is not kept as well
+		if (at >= 0) step.value.filters = step.value.filters.filter((_, k) => k !== at);
+		return set_period(range_of_period(value));
+	}
 	const filter = filter_of(name, condition_kind(field), value, raw_value(field));
 	const filters = [...step.value.filters];
-	const at = typeof open.value?.index === "number" ? open.value.index : -1;
 	if (!filter) {
 		if (at >= 0) filters.splice(at, 1);
 	} else if (at >= 0) filters[at] = filter;

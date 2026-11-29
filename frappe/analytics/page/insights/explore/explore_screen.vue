@@ -179,8 +179,11 @@ const table = computed(() => {
 	const r = shown_result.value;
 	return r ? { columns: r.columns, rows: r.rows, total: r.rows.length } : null;
 });
+// the rows open their form; a child table's rows have none of their own
 const records_of = computed(() =>
-	current_mode.value === "rows" && step.value?.source.type === "DocType"
+	current_mode.value === "rows" &&
+	step.value?.source.type === "DocType" &&
+	!step.value.source.parent_doctype
 		? step.value.source.name
 		: null
 );

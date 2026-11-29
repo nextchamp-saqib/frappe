@@ -64,6 +64,8 @@ const root = computed(() => {
 		mode: "group",
 		accept: groupable,
 		placeholder: __("Group by…"),
+		// one date by its grain: another grouping holds it already
+		grains: !step.value.group.some((g, k) => g.interval && k !== open.value.index),
 	});
 	if (ex.related.value?.length)
 		level.groups.push({
