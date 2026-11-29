@@ -7,7 +7,14 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text as plain_error_text } from "../errors.js";
 
 import { clean_filter, filters_after_removal } from "./card_filters.js";
-import { address_period, opening_period } from "./periods.js";
+import {
+	address_interval,
+	address_period,
+	opening_interval,
+	opening_period,
+	stored_interval,
+} from "./periods.js";
+import { filters_for, is_record } from "./record_filters.js";
 
 export { spec_as_run } from "./card_filters.js";
 
@@ -30,11 +37,16 @@ const OPEN_IN_EDIT = "frappe.analytics.dashboard.new_chart";
 let next_key = 0;
 const keyed = (item) => ({ ...item, _key: item._key || item.name || `new-${++next_key}` });
 
+/** The key a filter on a record of `doctype` holds its value by, in the address and the request. */
+export const record_fieldname = (doctype) => String(doctype).toLowerCase().replace(/ /g, "_");
+
 export function use_dashboard(name) {
 	const dash = shallowRef(null);
 	const load_error = ref(null);
 	const values = ref({});
 	const timespan = ref(null);
+	// "Show by": the interval every card over time reads in; null is each card's own
+	const interval = ref(null);
 	const refresh_key = ref(0);
 
 	const editing = ref(false);
@@ -79,6 +91,7 @@ export function use_dashboard(name) {
 		}
 		values.value = out;
 		timespan.value = opening_period(params.get("timespan"), dash.value.timespan);
+		interval.value = opening_interval(params.get("interval"), dash.value.time_interval);
 	}
 
 	function write_url_state() {
@@ -86,6 +99,8 @@ export function use_dashboard(name) {
 		const params = new URLSearchParams();
 		const period = address_period(timespan.value, dash.value.timespan);
 		if (period !== null) params.set("timespan", period);
+		const by = address_interval(interval.value, dash.value.time_interval);
+		if (by !== null) params.set("interval", by);
 		for (const f of filters.value) {
 			const v = values.value[f.fieldname];
 			if (v) params.set(f.fieldname, v);
@@ -110,12 +125,14 @@ export function use_dashboard(name) {
 		return Object.fromEntries(Object.entries(values.value).filter(([k]) => known.has(k)));
 	});
 	/** The filter values a card takes: a filter whose `applies_to` leaves the chart out is not
-	 * sent. The server applies the saved dashboard's rule too; this is the draft's. */
+	 * sent. The server applies the saved dashboard's rule too; this is the draft's. In Edit a filter
+	 * on a record is not sent by its fieldname: `edit_filters_for` sends it by the draft's map. */
 	function values_for(chart) {
 		const out = {};
 		for (const f of filters.value) {
 			const v = active_values.value[f.fieldname];
 			if (!v) continue;
+			if (editing.value && is_record(f)) continue;
 			// a card not saved yet has no chart to name: a filter reaches it until Save
 			if (chart && Array.isArray(f.applies_to) && !f.applies_to.includes(chart)) continue;
 			out[f.fieldname] = v;
@@ -123,7 +140,7 @@ export function use_dashboard(name) {
 		return out;
 	}
 
-	/** The labels of the filters with a value that `chart` does not take (its `applies_to`). */
+	/** The fieldnames of the filters with a value that `chart` does not take (its `applies_to`). */
 	function left_out_for(chart) {
 		if (!chart) return [];
 		return filters.value
@@ -133,7 +150,30 @@ export function use_dashboard(name) {
 					Array.isArray(f.applies_to) &&
 					!f.applies_to.includes(chart)
 			)
-			.map((f) => f.label || f.fieldname);
+			.map((f) => f.fieldname);
+	}
+
+	/** In Edit, the filters on a record as a card's DocTypes take them by the draft's map
+	 * (`fields_of(filter, doctype)` gives the field, as the server will store it): `filters` to send,
+	 * and `unmapped`, the DocTypes no field reaches yet, which the card says. Outside Edit the
+	 * server reads the saved map. */
+	function edit_filters_for(chart, doctypes, fields_of) {
+		const out = { filters: [], unmapped: [] };
+		if (!editing.value) return out;
+		for (const f of filters.value) {
+			const v = active_values.value[f.fieldname];
+			if (!v || !is_record(f)) continue;
+			if (chart && Array.isArray(f.applies_to) && !f.applies_to.includes(chart)) continue;
+			for (const dt of doctypes) {
+				const field = fields_of(f, dt);
+				// not known yet (its meta is loading): neither sent nor said
+				if (field === undefined) continue;
+				const got = filters_for(field, f.options, v);
+				if (got) out.filters.push(...got);
+				else out.unmapped.push({ fieldname: f.fieldname, doctype: dt });
+			}
+		}
+		return out;
 	}
 
 	// -- Edit
@@ -144,6 +184,8 @@ export function use_dashboard(name) {
 			filters: dash.value.filters.map((f) => ({ ...f })),
 		};
 		period_at_edit.value = timespan.value;
+		interval_at_edit.value = interval.value;
+		values_at_edit.value = { ...values.value };
 		editing.value = true;
 		note.value = null;
 	}
@@ -153,6 +195,8 @@ export function use_dashboard(name) {
 		draft.value = null;
 		note.value = null;
 		timespan.value = period_at_edit.value;
+		interval.value = interval_at_edit.value;
+		values.value = values_at_edit.value;
 	}
 
 	/** Whether the period on the bar changed in this Edit: Save keeps it as the dashboard's. One
@@ -161,6 +205,22 @@ export function use_dashboard(name) {
 	const period_changed = computed(
 		() => editing.value && address_period(timespan.value, period_at_edit.value) !== null
 	);
+	/** And "Show by": Save keeps it as the dashboard's `time_interval`. */
+	const interval_at_edit = ref(null);
+	const interval_changed = computed(
+		() => editing.value && address_interval(interval.value, interval_at_edit.value) !== null
+	);
+	/** And a filter's value: Save keeps it as the filter's default, the value it opens on. */
+	const values_at_edit = ref({});
+	const changed_values = computed(() => {
+		if (!editing.value) return {};
+		const out = {};
+		for (const f of draft.value.filters) {
+			const now = values.value[f.fieldname] || "";
+			if (now !== (values_at_edit.value[f.fieldname] || "")) out[f.fieldname] = now;
+		}
+		return out;
+	});
 
 	function add_item(item, at = null) {
 		const added = keyed({ item_type: "Chart", width: "Half", ...item });
@@ -204,6 +264,32 @@ export function use_dashboard(name) {
 		);
 	}
 
+	/** A filter on a record of `doctype` (Customer): each card takes it by the field its DocType
+	 * links a Customer by; `fields` holds the picks the server cannot make alone. */
+	function add_record_filter(doctype, fields = {}) {
+		draft.value.filters.push(
+			clean_filter({
+				label: doctype,
+				fieldname: record_fieldname(doctype),
+				fieldtype: "Link",
+				options: doctype,
+				match: "record",
+				fields: Object.keys(fields).length ? fields : undefined,
+			})
+		);
+	}
+
+	/** A filter's field for one DocType, the person's pick; null takes the server's rule again. */
+	function set_record_field(fieldname, doctype, field) {
+		const f = draft.value.filters.find((x) => x.fieldname === fieldname);
+		if (!f) return;
+		const fields = { ...(f.fields || {}) };
+		if (field === null) delete fields[doctype];
+		else fields[doctype] = field;
+		if (Object.keys(fields).length) f.fields = fields;
+		else delete f.fields;
+	}
+
 	function remove_filter(fieldname) {
 		draft.value.filters = draft.value.filters.filter((f) => f.fieldname !== fieldname);
 	}
@@ -235,6 +321,7 @@ export function use_dashboard(name) {
 			const doc = await call("frappe.client.get", { doctype: "Dashboard", name: name() });
 			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
 			if (period_changed.value) doc.timespan = timespan.value || "";
+			if (interval_changed.value) doc.time_interval = stored_interval(interval.value);
 			const kept = new Set(doc.items.map((i) => i.name));
 			doc.items = items.map((i, idx) => ({
 				// a row that was there keeps its name
@@ -255,9 +342,14 @@ export function use_dashboard(name) {
 				if (i.chart) parts_of[i.chart] = added[i._key];
 				else new_charts.push(...added[i._key]);
 			}
+			const defaults = changed_values.value;
 			doc.filters_json = JSON.stringify(
 				draft.value.filters.map((f) => {
 					const out = clean_filter(f);
+					if (f.fieldname in defaults) {
+						if (defaults[f.fieldname]) out.default = defaults[f.fieldname];
+						else delete out.default;
+					}
 					// its box in Applies to unticks a new card
 					if (Array.isArray(out.applies_to))
 						out.applies_to = [
@@ -303,9 +395,12 @@ export function use_dashboard(name) {
 		left_out_for,
 		values,
 		timespan,
+		interval,
 		refresh_key,
 		editing,
 		period_changed,
+		interval_changed,
+		changed_values,
 		draft,
 		note,
 		saving,
@@ -313,6 +408,7 @@ export function use_dashboard(name) {
 		filters,
 		active_values,
 		values_for,
+		edit_filters_for,
 		load,
 		write_url_state,
 		start_editing,
@@ -321,6 +417,8 @@ export function use_dashboard(name) {
 		remove_item,
 		move_item,
 		add_filter,
+		add_record_filter,
+		set_record_field,
 		remove_filter,
 		save,
 		has_desk_widgets,

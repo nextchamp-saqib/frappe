@@ -2,6 +2,8 @@
 
 import { ANY_TIME } from "./periods.js";
 
+const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
+
 /** A spec with what a run added to it (a dashboard's filter values, time range and interval), as a
  * spec of its own: what the rows behind a point and Open in Explore read. A filter the run skipped
  * for some metric is left out, as the run left it out; an interval reaches a chart that has one. */
@@ -116,4 +118,103 @@ export function describe_filters(
 		out.push([label, words && __(words), v].filter(Boolean).join(" "));
 	}
 	return out;
+}
+
+const WHY_INTERVAL = {
+	no_interval: "{0} is a breakdown, not a trend: Show by does not change it.",
+	days: "{0} counts by day: its date holds no time of day.",
+};
+
+/**
+ * What the bar did not reach on a card (grammar U6), each as `{key, short, why}`: the subtitle
+ * says `short` ("not by week", "every customer") and the info mark by the title says `why`.
+ * `skipped` is the result's `skipped_filters`; `values` the bar's values the card was sent
+ * (`{fieldname: value}`); `filters` the dashboard's; `left_out` the fieldnames whose
+ * `applies_to` leaves the card out; `unmapped` the record filters Edit's draft could not send,
+ * `[{fieldname, doctype}]`; `interval` the bar's "Show by", said only on a card that draws a
+ * series (`series`): a number or a list never reads by week.
+ */
+export function skip_notes(
+	{
+		skipped = [],
+		values = {},
+		filters = [],
+		left_out = [],
+		unmapped = [],
+		interval = null,
+		series = true,
+		title = "",
+	} = {},
+	__ = ID
+) {
+	const out = [];
+	const seen = new Set();
+	const by_field = Object.fromEntries(filters.map((f) => [f.fieldname, f]));
+	const label_of = (k) => __(by_field[k]?.label || k);
+	const every = (k, why) => {
+		if (seen.has(k)) return;
+		seen.add(k);
+		out.push({ key: k, short: __("every {0}", [label_of(k).toLowerCase()]), why });
+	};
+	for (const s of skipped) {
+		if (s.interval) {
+			if (!series || !interval || seen.has("(interval)")) continue;
+			seen.add("(interval)");
+			out.push({
+				key: "(interval)",
+				short: __("not by {0}", [__(s.interval)]),
+				why: __(WHY_INTERVAL[s.reason] || "Show by does not reach {0}.", [
+					title || __("this card"),
+				]),
+			});
+			continue;
+		}
+		const k = s.filter?.[0];
+		if (!k || !(k in values)) continue;
+		const f = by_field[k];
+		if (s.reason === "record")
+			every(
+				k,
+				__(
+					"{0} is not set up for the {1} filter: no field of it is picked to match {2}.",
+					[__(s.doctype || ""), label_of(k), __(f?.options || label_of(k))]
+				)
+			);
+		else every(k, __("This card's data has no field {0}.", [label_of(k)]));
+	}
+	for (const u of unmapped)
+		if (u.fieldname in values)
+			every(
+				u.fieldname,
+				__("{0} has no field picked to match {1}: Save, or pick one in the filter.", [
+					__(u.doctype),
+					__(by_field[u.fieldname]?.options || label_of(u.fieldname)),
+				])
+			);
+	for (const k of left_out)
+		if (k in values)
+			every(k, __("The {0} filter does not apply to this card.", [label_of(k)]));
+	return out;
+}
+
+/** A card's subtitle (grammar U4, choice 8): its description, then its period unless the person
+ * turned the period line off, what the bar reached, its own filters, then what the bar did not
+ * reach. A filter is always said: a filtered card never reads as unfiltered. */
+export function card_subtitle({
+	description = "",
+	show_period = true,
+	period = "",
+	reached = [],
+	own = [],
+	notes = [],
+}) {
+	return [
+		String(description || "").trim(),
+		show_period ? period : "",
+		...reached,
+		...own,
+		...notes.map((n) => n.short),
+	]
+		.filter(Boolean)
+		.join(" · ");
 }

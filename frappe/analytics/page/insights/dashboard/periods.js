@@ -105,3 +105,44 @@ function day_span(from, to, locale) {
 	const short = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(a);
 	return `${short} – ${full(b)}`;
 }
+
+// -- "Show by": the interval every card over time reads in, or each card's own (no pick). The
+// dashboard's `time_interval` is what it opens on; the address's `interval` overrides it for one
+// visit, as `timespan` does the period.
+
+export const INTERVALS = ["day", "week", "month", "quarter", "year"];
+
+/** The interval a stored or picked value reads as, in lower case; null for each card's own. */
+export function interval_key(value) {
+	const v = String(value ?? "")
+		.trim()
+		.toLowerCase();
+	return INTERVALS.includes(v) ? v : null;
+}
+
+/** The interval a dashboard opens on: the address's for one visit (`""` there is each card's
+ * own), else its saved one. `param` is null when the address names none. */
+export function opening_interval(param, saved) {
+	return interval_key(param === null || param === undefined ? saved : param);
+}
+
+/** What the address says of the interval on screen: nothing when it is the saved one, `""` for
+ * each card's own over a saved one, else its key. */
+export function address_interval(now, saved) {
+	now = interval_key(now);
+	saved = interval_key(saved);
+	if (now === saved) return null;
+	return now || "";
+}
+
+/** The interval as the Dashboard's `time_interval` field stores it: "Week", or "" for none. */
+export function stored_interval(key) {
+	key = interval_key(key);
+	return key ? key[0].toUpperCase() + key.slice(1) : "";
+}
+
+/** "Show by" as the bar says it: "Show by week", "Show by each card's own". */
+export function interval_label(key, __ = ID) {
+	key = interval_key(key);
+	return key ? __("Show by {0}", [__(key)]) : __("Show by each card's own");
+}

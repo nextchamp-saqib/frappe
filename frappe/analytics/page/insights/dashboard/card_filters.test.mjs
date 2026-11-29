@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  card_subtitle,
   clean_filter,
   describe_filters,
   filters_after_removal,
+  skip_notes,
   spec_as_run,
 } from "./card_filters.js";
 
@@ -148,4 +150,123 @@ test("a document's status reads in words", () => {
     }),
     ["Document Status is Draft, Submitted"]
   );
+});
+
+const CUSTOMER = {
+  label: "Customer",
+  fieldname: "customer",
+  fieldtype: "Link",
+  options: "Customer",
+  match: "record",
+};
+const TERRITORY = { label: "Territory", fieldname: "territory" };
+
+test("a card says what the bar did not reach, each with its reason", () => {
+  const notes = skip_notes({
+    skipped: [
+      { interval: "week", reason: "no_interval" },
+      {
+        metric: "paid",
+        filter: ["customer", "=", "Agra Builders"],
+        doctype: "Purchase Invoice",
+        reason: "record",
+      },
+      { metric: "paid", filter: ["territory", "=", "North India"] },
+    ],
+    values: { customer: "Agra Builders", territory: "North India" },
+    filters: [CUSTOMER, TERRITORY],
+    interval: "week",
+    title: "Outstanding by age",
+  });
+  assert.deepEqual(
+    notes.map((n) => n.short),
+    ["not by week", "every customer", "every territory"]
+  );
+  assert.match(notes[0].why, /Outstanding by age is a breakdown/);
+  assert.match(
+    notes[1].why,
+    /Purchase Invoice is not set up for the Customer filter/
+  );
+});
+
+test("a number or a list does not say it is not by week", () => {
+  const skipped = [{ interval: "week", reason: "number" }];
+  assert.deepEqual(
+    skip_notes({ skipped, interval: "week", series: false }),
+    []
+  );
+  assert.equal(skip_notes({ skipped, interval: "week" }).length, 1);
+});
+
+test("a filter with no value, or one said already, is not said again", () => {
+  const notes = skip_notes({
+    skipped: [
+      { filter: ["customer", "=", "x"], reason: "record", doctype: "X" },
+    ],
+    values: {},
+    filters: [CUSTOMER],
+    left_out: ["customer"],
+  });
+  assert.deepEqual(notes, []);
+  const twice = skip_notes({
+    skipped: [
+      {
+        metric: "a",
+        filter: ["customer", "=", "x"],
+        reason: "record",
+        doctype: "X",
+      },
+      {
+        metric: "b",
+        filter: ["customer", "=", "x"],
+        reason: "record",
+        doctype: "Y",
+      },
+    ],
+    values: { customer: "x" },
+    filters: [CUSTOMER],
+    left_out: ["customer"],
+    unmapped: [{ fieldname: "customer", doctype: "Z" }],
+  });
+  assert.equal(twice.length, 1);
+});
+
+test("Edit says a record filter it could not send, and one left out by Applies to", () => {
+  const notes = skip_notes({
+    values: { customer: "x", territory: "y" },
+    filters: [CUSTOMER, TERRITORY],
+    unmapped: [{ fieldname: "customer", doctype: "Payment Entry" }],
+    left_out: ["territory"],
+  });
+  assert.deepEqual(
+    notes.map((n) => [n.short, n.why]),
+    [
+      [
+        "every customer",
+        "Payment Entry has no field picked to match Customer: Save, or pick one in the filter.",
+      ],
+      ["every territory", "The Territory filter does not apply to this card."],
+    ]
+  );
+});
+
+test("the subtitle leads with the description, and the period line can be off", () => {
+  const parts = {
+    description: "Where our open orders stand",
+    period: "This year",
+    reached: ["Agra Builders"],
+    own: ["Territory is South India"],
+    notes: [{ short: "not by week" }],
+  };
+  assert.equal(
+    card_subtitle(parts),
+    "Where our open orders stand · This year · Agra Builders · Territory is South India · not by week"
+  );
+  // off: the period goes, a filter of the card's own and what the bar did still show
+  assert.equal(
+    card_subtitle({ ...parts, show_period: false }),
+    "Where our open orders stand · Agra Builders · Territory is South India · not by week"
+  );
+  assert.equal(card_subtitle({ period: "Last 12 months" }), "Last 12 months");
+  assert.equal(card_subtitle({ description: "  ", period: "" }), "");
 });

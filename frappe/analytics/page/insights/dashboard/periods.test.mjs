@@ -2,7 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  address_interval,
   address_period,
+  interval_label,
+  opening_interval,
+  stored_interval,
   opening_period,
   period_key,
   period_label,
@@ -77,4 +81,28 @@ test("the address names the period only when it is not the saved one", () => {
   assert.equal(address_period(null, "this quarter"), "");
   assert.equal(address_period(null, null), null);
   assert.equal(address_period("any", null), "any");
+});
+
+test("Show by opens on the address's interval, else the dashboard's", () => {
+  assert.equal(opening_interval(null, "Month"), "month");
+  assert.equal(opening_interval("week", "Month"), "week");
+  // an empty interval in the address is each card's own over a saved one
+  assert.equal(opening_interval("", "Month"), null);
+  assert.equal(opening_interval(null, ""), null);
+  assert.equal(opening_interval("fortnight", "Month"), null);
+});
+
+test("the address says the interval only when it is not the saved one", () => {
+  assert.equal(address_interval("month", "Month"), null);
+  assert.equal(address_interval("week", "Month"), "week");
+  assert.equal(address_interval(null, "Month"), "");
+  assert.equal(address_interval(null, null), null);
+  assert.equal(address_interval("week", null), "week");
+});
+
+test("the field stores an interval in Desk's words", () => {
+  assert.equal(stored_interval("week"), "Week");
+  assert.equal(stored_interval(null), "");
+  assert.equal(interval_label("quarter"), "Show by quarter");
+  assert.equal(interval_label(null), "Show by each card's own");
 });

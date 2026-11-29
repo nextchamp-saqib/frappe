@@ -1,6 +1,8 @@
 <script setup>
-// One card of a dashboard: a chart, a number, or a text block. Every card says its period and
-// any filter of its own in frappe-ui's subtitle, and what the bar did not reach (grammar U4).
+// One card of a dashboard: a chart, a number, or a text block. Every card says in frappe-ui's
+// subtitle its description, its period (unless its chart turns the period line off), what the
+// bar reached, any filter of its own, and what the bar did not reach, with the reason on an info
+// mark (grammar U4, U6; choice 8).
 // A number is the builder's number card, one figure per currency; a chart is drawn by
 // chart.vue; when there is nothing to draw, the card says why in the builder's card states
 // (loading, failed with Retry, refused, no rows: T3 to T6). The ⋯ has Open in Explore, View
@@ -19,7 +21,7 @@ import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import CardActions from "./card_actions.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
-import { describe_filters } from "./card_filters.js";
+import { card_subtitle, describe_filters, skip_notes } from "./card_filters.js";
 import { period_label, range_label, range_of } from "./periods.js";
 import { field_words } from "../field_words.js";
 import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
@@ -29,10 +31,12 @@ const props = defineProps({
 	dashboard: { type: String, required: true },
 	// the dashboard filter values this card takes, `{fieldname: value}`
 	values: { type: Object, default: () => ({}) },
-	// the labels of the filters with a value this card does not take (their `applies_to`)
+	// the fieldnames of the filters with a value this card does not take (their `applies_to`)
 	left_out: { type: Array, default: () => [] },
-	// `{fieldname: label}` of the dashboard's filters
-	filter_labels: { type: Object, default: () => ({}) },
+	// the dashboard's filters (the draft's in Edit)
+	filters: { type: Array, default: () => [] },
+	// in Edit, its filters on a record by the draft's map: {filters, unmapped, values}
+	edit_records: { type: Object, default: null },
 	timespan: { type: String, default: null },
 	// the dashboard's "Show by" (its `time_interval`): a chart over time reads in it
 	interval: { type: String, default: null },
@@ -70,10 +74,12 @@ const chart_type = computed(() => {
 });
 const options = computed(() => {
 	if (ex.value) {
-		const { title, description, explore, ...rest } = ex.value.chart_options.value;
+		const { title, description, show_period, explore, ...rest } = ex.value.chart_options.value;
 		return rest;
 	}
-	const { explore, ...rest } = data.value?.chart?.options || props.item.chart_doc?.options || {};
+	// the description and the period line are the card's subtitle's
+	const { explore, description, show_period, ...rest } =
+		data.value?.chart?.options || props.item.chart_doc?.options || {};
 	return rest;
 });
 const title = computed(() => card_title(props.item) || __("Untitled chart"));
@@ -87,6 +93,7 @@ const request_key = computed(() =>
 		props.item.chart,
 		live_spec.value,
 		props.values,
+		props.edit_records?.filters,
 		props.timespan,
 		props.interval,
 		props.refresh_key,
@@ -155,7 +162,8 @@ function run_filters() {
 		.map(([k, v]) => {
 			const days = /\.\./.test(v) ? range_of(v) : null;
 			return days?.from ? [k, "between", [days.from, days.to]] : [k, "=", v];
-		});
+		})
+		.concat(props.edit_records?.filters || []);
 }
 
 function saved_args() {
@@ -254,16 +262,34 @@ const result = computed(() => {
 	}
 	return data.value?.result || null;
 });
-const skipped = computed(() =>
-	(data.value?.result?.skipped_filters || []).map((s) => s.filter?.[0])
+const skipped_filters = computed(() => data.value?.result?.skipped_filters || []);
+const skipped = computed(() => skipped_filters.value.map((s) => s.filter?.[0]));
+const filter_labels = computed(() =>
+	Object.fromEntries(props.filters.map((f) => [f.fieldname, f.label || f.fieldname]))
 );
-// the dashboard's filters that did not reach this chart: left out by the dashboard, or a field
-// the chart's source does not have. The card says so, or its numbers read as filtered (std 4).
-const not_applied = computed(() => {
-	const fields = skipped.value
-		.filter((f) => f in props.values)
-		.map((f) => props.filter_labels[f] || f);
-	return [...new Set([...props.left_out, ...fields])];
+// the bar's parts that did not reach this chart: left out by the dashboard, a field the chart's
+// source does not have, a DocType no field links to the record, an interval a breakdown does not
+// take. The card says so, or its numbers read as the bar's (std 4).
+const notes = computed(() =>
+	skip_notes(
+		{
+			skipped: skipped_filters.value,
+			values: { ...props.values, ...record_values.value },
+			filters: props.filters,
+			left_out: props.left_out,
+			unmapped: props.edit_records?.unmapped || [],
+			interval: props.interval,
+			series: !is_number.value && !is_list.value,
+			title: title.value,
+		},
+		__
+	)
+);
+// in Edit the record filters' values are sent by the draft's map, not by their fieldname
+const record_values = computed(() => props.edit_records?.values || {});
+const own_options = computed(() => {
+	if (ex.value) return ex.value.chart_options.value || {};
+	return data.value?.chart?.options || props.item.chart_doc?.options || {};
 });
 const period_text = computed(() => {
 	if (rows_mode.value) return "";
@@ -285,21 +311,28 @@ const figure_period = computed(() => {
 		? __("{0}, not the dashboard's period", [p])
 		: p;
 });
-// the bar's values that reached this card, so a filtered card never reads as unfiltered (U6)
-const reached_text = computed(() =>
-	Object.entries(props.values)
-		.filter(([k, v]) => v && !skipped.value.includes(k))
-		.map(([, v]) => (v.includes("..") ? period_label(v, { __, locale: host.locale }) : __(v)))
-);
+// the bar's values and interval that reached this card, so a filtered card never reads as
+// unfiltered (U6)
+const reached_text = computed(() => {
+	const missed = new Set(notes.value.map((n) => n.key));
+	const out = Object.entries({ ...props.values, ...record_values.value })
+		.filter(([k, v]) => v && !missed.has(k))
+		.map(([, v]) => (v.includes("..") ? period_label(v, { __, locale: host.locale }) : __(v)));
+	const own_interval = own_spec.value?.time?.interval || null;
+	const series = !is_number.value && !is_list.value;
+	if (series && props.interval && props.interval !== own_interval && !missed.has("(interval)"))
+		out.unshift(__("by {0}", [__(props.interval)]));
+	return out;
+});
 const subtitle = computed(() =>
-	[
-		figure_period.value || period_text.value,
-		...reached_text.value,
-		...own_filters_text.value,
-		not_applied.value.length ? __("not by {0}", [not_applied.value.join(", ")]) : "",
-	]
-		.filter(Boolean)
-		.join(" · ")
+	card_subtitle({
+		description: own_options.value.description,
+		show_period: own_options.value.show_period !== false,
+		period: figure_period.value || period_text.value,
+		reached: reached_text.value,
+		own: own_filters_text.value,
+		notes: notes.value,
+	})
 );
 const humanize = (fieldname) => field_words(fieldname, __);
 
@@ -339,7 +372,7 @@ const state = computed(() => {
 });
 // no rows: what left nothing, with the one control to change named (T3)
 const empty_message = computed(() => {
-	const by = Object.entries(props.values).map(([k, v]) => `${props.filter_labels[k] || k} ${v}`);
+	const by = Object.entries(props.values).map(([k, v]) => `${filter_labels.value[k] || k} ${v}`);
 	return __("No data for {0}", [[period_text.value, ...by].join(" · ")]);
 });
 const empty_actions = computed(() =>
@@ -470,6 +503,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
+							:notes="notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -494,6 +528,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
+							:notes="notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -512,6 +547,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
+							:notes="notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -570,6 +606,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
+							:notes="notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"

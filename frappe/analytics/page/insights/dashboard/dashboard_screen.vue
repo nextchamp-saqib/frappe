@@ -1,6 +1,7 @@
 <script setup>
 // A dashboard at /desk/insights/dashboards/<name>, drawn by the Insights page.
-// The reader: the date filter and the dashboard's own filters on one bar, then the cards. A click
+// The reader: the period, "Show by" and the dashboard's own filters on one bar of buttons (grammar
+// D1), then the cards. A click
 // on a bar or a point, or View rows in a card's ⋯, opens the rows behind it in a drawer.
 // Edit is the same page, as wide: Add Chart in the page head, + Filter on the bar, and a click on a
 // card opens the builder panel for it on the right; a click outside closes it. Discard or Save.
@@ -21,8 +22,22 @@ import BarButton from "./bar_button.vue";
 import CardEditor from "./card_editor.vue";
 import DashboardCard from "./dashboard_card.vue";
 import FilterControl from "./filter_control.vue";
+import IntervalPicker from "./interval_picker.vue";
 import PeriodPicker from "./period_picker.vue";
-import { WIDTH_SHARE, card_title, error_text, use_dashboard } from "./use_dashboard.js";
+import {
+	candidates,
+	card_doctypes,
+	fields_to_store,
+	is_record,
+	resolve,
+} from "./record_filters.js";
+import {
+	WIDTH_SHARE,
+	card_title,
+	error_text,
+	record_fieldname,
+	use_dashboard,
+} from "./use_dashboard.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -88,6 +103,91 @@ function remove(item) {
 	delete editors.value[item._key];
 	if (selected.value === item._key) selected.value = null;
 }
+
+// -- what each card reads: its DocTypes and their meta, for a filter on a record in Edit
+
+const metas = reactive({});
+const metric_doctypes = reactive({});
+const spec_of = (item) =>
+	editors.value[item._key]?.ex?.spec?.value || item.chart_doc?.spec || null;
+const item_doctypes = (item) => card_doctypes(spec_of(item), metric_doctypes);
+async function ensure_sources() {
+	const named = new Set();
+	for (const item of items.value)
+		for (const m of spec_of(item)?.metrics || [])
+			for (const part of [m, ...(m.parts || [])])
+				if (part.metric && !(part.metric in metric_doctypes)) named.add(part.metric);
+	if (named.size) {
+		const found = await call("frappe.analytics.api.search_metrics", {
+			names: [...named],
+		}).catch(() => []);
+		for (const m of found || []) metric_doctypes[m.name] = m.doctype || null;
+		for (const n of named) if (!(n in metric_doctypes)) metric_doctypes[n] = null;
+	}
+	const wanted = [...new Set(items.value.flatMap(item_doctypes))].filter((dt) => !(dt in metas));
+	await Promise.all(wanted.map(async (dt) => (metas[dt] = await load_meta(dt))));
+}
+watch(
+	() => editing.value && JSON.stringify(items.value.map(spec_of)),
+	(on) => on && ensure_sources(),
+	{ immediate: true }
+);
+// a DocType's field for a filter on a record: undefined while its meta loads
+function fields_of(f, dt) {
+	if (!(dt in metas)) return undefined;
+	return resolve(dt, metas[dt], f.options, f.fields?.[dt], __).field;
+}
+// Where it applies: each DocType the cards read, the cards that read it, and how it is reached
+function reach_of(f) {
+	const by = new Map();
+	for (const item of items.value) {
+		if (item.item_type !== "Chart") continue;
+		for (const dt of item_doctypes(item)) {
+			if (!by.has(dt)) by.set(dt, []);
+			by.get(dt).push(card_title(item) || __("Untitled chart"));
+		}
+	}
+	return [...by.entries()]
+		.filter(([dt]) => dt in metas)
+		.map(([doctype, cards]) => ({
+			doctype,
+			cards,
+			r: resolve(doctype, metas[doctype], f.options, f.fields?.[doctype], __),
+		}));
+}
+function edit_records(item) {
+	if (!editing.value || item.item_type !== "Chart") return null;
+	const { filters: sent, unmapped } = d.edit_filters_for(
+		item.chart,
+		item_doctypes(item),
+		fields_of
+	);
+	const values = Object.fromEntries(
+		filters.value
+			.filter((f) => is_record(f) && d.active_values.value[f.fieldname])
+			.map((f) => [f.fieldname, d.active_values.value[f.fieldname]])
+	);
+	return { filters: sent, unmapped, values };
+}
+// the picks a filter on a record keeps, and a tie's Link named as the record, which the server
+// does not pick alone: stored on Save so the person's map is the one that runs
+function fill_record_fields() {
+	const doctypes = items.value.flatMap(item_doctypes);
+	for (const f of d.draft.value.filters)
+		if (is_record(f)) {
+			const fields = fields_to_store(doctypes, metas, f.options, f.fields);
+			if (Object.keys(fields).length) f.fields = fields;
+			else delete f.fields;
+		}
+}
+
+// "Show by" reaches a chart over time: the bar offers it when one is on the dashboard, and in Edit
+const shows_interval = computed(
+	() =>
+		editing.value ||
+		Boolean(d.interval.value) ||
+		items.value.some((i) => spec_of(i)?.time?.interval)
+);
 
 // -- move: drag a card by its grip onto another
 
@@ -187,9 +287,16 @@ function filter_root() {
 			charts: chart_cards.value.map((c) => c.chart),
 		}),
 		often_filtered(),
+		ensure_sources(),
 	])
 		.then(([fields, often]) => {
 			const taken = new Set(filters.value.map((f) => f.fieldname));
+			// a record on the bar already: as a record, or by a field that links to it
+			const records_taken = new Set(
+				filters.value
+					.filter((f) => is_record(f) || f.fieldtype === "Link")
+					.map((f) => f.options)
+			);
 			const total = chart_cards.value.length;
 			const row = (f) => ({
 				key: f.fieldname,
@@ -205,26 +312,56 @@ function filter_root() {
 				field: f,
 			});
 			// a date is the period's (S6): a dashboard filter holds one value, so it could pick one day.
-			// Records (a Link) first, then fixed options; Amended From is Desk's own bookkeeping.
-			const RANK = { Link: 0, "Dynamic Link": 0, Select: 1 };
-			const free = (fields || [])
-				.filter(
-					(f) =>
-						!["Date", "Datetime"].includes(f.fieldtype) &&
-						f.fieldname !== "amended_from"
-				)
-				.sort((a, b) => (RANK[a.fieldtype] ?? 2) - (RANK[b.fieldtype] ?? 2));
-			const first = free.filter((f) => often.has(f.fieldname));
-			const rest = free.filter((f) => !often.has(f.fieldname));
+			// A Link is a filter on its record (spec-next 9b), which reaches each card by the field its
+			// DocType links the record by: one row for each DocType linked, however many fields link it.
+			// Then fixed options. Amended From is Desk's own bookkeeping.
+			// A record reaches the cards whose DocType has a Link to it (two are picked from in Where
+			// it applies); one held by a Dynamic Link (Payment Entry's Party) is picked there too. A
+			// DocType record is Desk's own bookkeeping (a Dynamic Link's type).
+			const records = new Map();
+			const options = [];
+			for (const f of fields || []) {
+				if (f.fieldname === "amended_from") continue;
+				if (f.fieldtype === "Link" && f.options && f.options !== "DocType") {
+					const r = records.get(f.options) || { doctype: f.options };
+					r.often ||= often.has(f.fieldname);
+					records.set(f.options, r);
+				} else if (f.fieldtype === "Select") options.push(f);
+			}
+			const chart_items = items.value.filter((i) => i.item_type === "Chart" && i.chart);
+			for (const r of records.values())
+				r.charts = chart_items.filter((i) =>
+					item_doctypes(i).some(
+						(dt) =>
+							dt === r.doctype ||
+							candidates(dt, metas[dt], r.doctype, __).some((c) => !c.dynamic)
+					)
+				).length;
+			const record_row = (r) => ({
+				key: `record:${r.doctype}`,
+				label: __(r.doctype),
+				icon: "lucide-link",
+				hint: records_taken.has(r.doctype)
+					? __("on the bar")
+					: r.charts === total
+					? ""
+					: __("{0} of {1} cards", [r.charts, total]),
+				disabled: records_taken.has(r.doctype) || taken.has(record_fieldname(r.doctype)),
+				record: r.doctype,
+			});
+			const all = [...records.values()].sort((a, b) => b.charts - a.charts);
 			level.groups = [
-				{ label: __("Often used"), items: first.map(row) },
 				{
-					label: __("On every card"),
-					items: rest.filter((f) => f.charts === total).map(row),
+					label: __("Often used"),
+					items: [
+						...all.filter((r) => r.often).map(record_row),
+						...options.filter((f) => often.has(f.fieldname)).map(row),
+					],
 				},
+				{ label: __("Records"), items: all.filter((r) => !r.often).map(record_row) },
 				{
-					label: __("On some cards"),
-					items: rest.filter((f) => f.charts < total).map(row),
+					label: __("Options"),
+					items: options.filter((f) => !often.has(f.fieldname)).map(row),
 				},
 			].filter((g) => g.items.length);
 			level.empty = __("The cards share no other field to filter on.");
@@ -258,14 +395,13 @@ async function often_filtered() {
 			if (df.in_standard_filter || df.in_list_view) out.add(df.fieldname);
 	return out;
 }
-function add_filter({ item }) {
-	if (item?.field) d.add_filter(item.field);
+async function add_filter({ item }) {
+	if (item?.record) {
+		await ensure_sources();
+		const doctypes = items.value.flatMap(item_doctypes);
+		d.add_record_filter(item.record, fields_to_store(doctypes, metas, item.record));
+	} else if (item?.field) d.add_filter(item.field);
 }
-
-// a filter's label by its field, for a card to name a filter it could not apply
-const filter_labels = computed(() =>
-	Object.fromEntries(d.filters.value.map((f) => [f.fieldname, f.label || f.fieldname]))
-);
 
 // -- Save and Discard
 
@@ -295,6 +431,8 @@ function has_changes() {
 		plain(draft.value?.items) !== plain(dash.value?.items) ||
 		plain(draft.value?.filters) !== plain(dash.value?.filters) ||
 		d.period_changed.value ||
+		d.interval_changed.value ||
+		Object.keys(d.changed_values.value).length > 0 ||
 		Object.values(editors.value).some((e) => e?.changed?.())
 	);
 }
@@ -309,6 +447,8 @@ ask_before_leaving(host, has_changes, async () => {
 });
 async function save() {
 	try {
+		await ensure_sources();
+		fill_record_fields();
 		await d.save(save_cards);
 		selected.value = null;
 		editors.value = {};
@@ -486,7 +626,7 @@ onBeforeUnmount(() => {
 });
 
 watch(name, open, { immediate: true });
-watch([d.values, d.timespan], () => d.write_url_state(), { deep: true });
+watch([d.values, d.timespan, d.interval], () => d.write_url_state(), { deep: true });
 
 const SPAN = {
 	Full: "span-full",
@@ -519,6 +659,7 @@ const SPAN = {
 			<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
 				<div class="flex flex-wrap items-center gap-2" data-filter-bar>
 					<PeriodPicker ref="period_picker" v-model="d.timespan.value" />
+					<IntervalPicker v-if="shows_interval" v-model="d.interval.value" />
 					<FilterControl
 						v-for="f in filters"
 						:key="f.fieldname"
@@ -526,11 +667,13 @@ const SPAN = {
 						:value="d.values.value[f.fieldname] || null"
 						:editing="editing"
 						:cards="chart_cards"
+						:reach="editing && is_record(f) ? reach_of(f) : []"
 						@value="
 							(v) => (d.values.value = { ...d.values.value, [f.fieldname]: v || '' })
 						"
 						@applies_to="(v) => (f.applies_to = v ?? undefined)"
 						@remove="d.remove_filter(f.fieldname)"
+						@field="(dt, field) => d.set_record_field(f.fieldname, dt, field)"
 					/>
 					<template v-if="editing">
 						<BarButton
@@ -622,9 +765,10 @@ const SPAN = {
 							:dashboard="dash.name"
 							:values="d.values_for(item.chart)"
 							:left_out="d.left_out_for(item.chart)"
-							:filter_labels="filter_labels"
+							:filters="filters"
+							:edit_records="edit_records(item)"
 							:timespan="d.timespan.value"
-							:interval="dash.time_interval || null"
+							:interval="d.interval.value"
 							:refresh_key="d.refresh_key.value"
 							:editing="editing"
 							:selected="editing && selected === item._key"
