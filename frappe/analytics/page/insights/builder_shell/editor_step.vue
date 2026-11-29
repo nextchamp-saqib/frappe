@@ -1,0 +1,55 @@
+<script setup>
+// An editor step of the step picker (grammar P8): a step that takes several parts (a new
+// column, a formula, a series' mark and axis). Its parts are small labelled controls (the
+// default slot); a grey line shows what it gives on a few rows; the foot says, in words, why it
+// cannot be applied yet, beside one solid button. A field it needs is picked as a step of its
+// own in the same popover (step_picker's `pick_field`), never a second surface.
+import { Button } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+const props = defineProps({
+	// what it gives on a few rows: ["12 days", "3 days", …]
+	preview: { type: Array, default: () => [] },
+	preview_label: { type: String, default: "" },
+	// why it cannot be applied yet; empty when it can
+	why_not: { type: String, default: "" },
+	apply_label: { type: String, default: "" },
+});
+const emit = defineEmits(["apply"]);
+
+// Enter in a typed part applies; on a button it opens what the button opens
+function enter(e) {
+	if (e.target.matches?.("input") && !props.why_not) emit("apply");
+}
+</script>
+
+<template>
+	<div class="flex min-w-0 flex-col" data-editor-step @keydown.enter.exact="enter">
+		<div class="flex flex-col gap-3 p-3">
+			<slot />
+		</div>
+		<div
+			v-if="preview.length"
+			class="border-t border-outline-gray-1 px-3 py-2 text-sm text-ink-gray-5"
+			data-editor-preview
+		>
+			<span v-if="preview_label">{{ preview_label }}: </span>
+			<span class="tabular-nums">{{ preview.join(" · ") }}</span>
+		</div>
+		<div class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5" data-step-foot>
+			<span
+				class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
+				aria-live="polite"
+				:title="why_not"
+				>{{ why_not }}</span
+			>
+			<Button
+				size="sm"
+				variant="solid"
+				:label="apply_label || __('Apply')"
+				:disabled="!!why_not"
+				@click="emit('apply')"
+			/>
+		</div>
+	</div>
+</template>

@@ -1,0 +1,57 @@
+// node --test frappe/analytics/page/insights/builder_shell/result_format.test.mjs
+
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import { cell_text, is_numeric, min_width, track } from "./result_format.js";
+
+describe("a cell", () => {
+  test("counts and amounts carry separators", () => {
+    assert.equal(cell_text(1474, { type: "count" }), "1,474");
+    assert.equal(cell_text(1395, { type: "count" }, {}, "en-IN"), "1,395");
+    assert.equal(
+      cell_text(13693670, { type: "count" }, {}, "en-IN"),
+      "1,36,93,670"
+    );
+  });
+
+  test("an amount takes its own currency's sign, from the column or the row", () => {
+    assert.equal(
+      cell_text(13693670, { type: "currency", currency: "INR" }, {}, "en-IN"),
+      "₹1,36,93,670.00"
+    );
+    const col = { type: "currency", currency_key: "currency" };
+    assert.equal(
+      cell_text(88015761.94, col, { currency: "USD" }),
+      "$88,015,761.94"
+    );
+    assert.equal(cell_text(5, { type: "currency" }), "5.00");
+  });
+
+  test("an empty cell is none, so the table can say so; zero is a number", () => {
+    assert.equal(cell_text(null, { type: "text" }), null);
+    assert.equal(cell_text("", { type: "text" }), null);
+    assert.equal(cell_text(0, { type: "count" }), "0");
+  });
+
+  test("text is itself", () => {
+    assert.equal(cell_text("Agra Builders", { type: "text" }), "Agra Builders");
+  });
+});
+
+describe("the columns", () => {
+  test("numbers are numeric and get a fixed width; text takes the room", () => {
+    assert.ok(is_numeric({ type: "currency" }));
+    assert.ok(!is_numeric({ type: "text" }));
+    assert.equal(track({ type: "count" }), "7rem");
+    assert.equal(track({ type: "text" }), "minmax(8rem, 1fr)");
+    assert.equal(track({ type: "text", width: "12rem" }), "12rem");
+  });
+
+  test("a narrow window scrolls the table instead of crushing it", () => {
+    assert.equal(
+      min_width([{ type: "text" }, { type: "count" }, { type: "currency" }]),
+      "26.5rem"
+    );
+  });
+});

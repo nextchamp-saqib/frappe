@@ -1,0 +1,355 @@
+<script setup>
+// The last step of a filter (grammar P6): how its field is matched, opened on its value now.
+//   a list of values (a Select, a Link): "is" or "is not", a checklist with search, "n chosen",
+//     Clear and Apply; Space ticks the highlighted value, Enter applies
+//   a date: a list of periods; a pick applies, "Between…" asks for two dates in the same step
+//   a number: an operator in words and a value (two for "between"); typed or pasted with its
+//     separators; Enter applies, and the foot says what is missing before it can
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { Button, Select, TabButtons, TextInput } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import OptionList from "./option_list.vue";
+import { key_action, search_groups, step } from "./option_list.js";
+import { OPERATORS, parse_number } from "./item_summary.js";
+
+const props = defineProps({
+	field: { type: Object, required: true },
+	// a list [..] or { not, values }; a period's name or { between: [from, to] }; { op, value, to }
+	value: { default: null },
+	// "Or…" at the foot: apply, and add a condition this may meet instead (grammar F1)
+	or: { type: Boolean, default: false },
+});
+const emit = defineEmits(["done", "or", "back"]);
+
+const kind = computed(() => {
+	const t = props.field.fieldtype;
+	if (t === "Date" || t === "Datetime") return "date";
+	if (["Currency", "Float", "Int", "Percent"].includes(t)) return "number";
+	return "list";
+});
+const uid = `cs${Math.random().toString(36).slice(2, 8)}`;
+const root = ref(null);
+const list = ref(null);
+
+// ── a list of values
+const picked = ref(new Set(Array.isArray(props.value) ? props.value : props.value?.values || []));
+const negate = ref(props.value?.not ? "not" : "is");
+const IS = [
+	{ label: __("is"), value: "is" },
+	{ label: __("is not"), value: "not" },
+];
+const search = ref("");
+const values_level = computed(() => ({
+	groups: [{ label: "", items: (props.field.choices || []).map((c) => ({ key: c, label: c })) }],
+}));
+const values_shown = computed(() => search_groups(values_level.value, search.value));
+const values_flat = computed(() => values_shown.value.flatMap((g) => g.items));
+const values_empty = computed(() =>
+	search.value.trim()
+		? __('No {0} named "{1}"', [props.field.label, search.value.trim()])
+		: __("No values yet")
+);
+const hl = ref(0);
+watch(search, () => (hl.value = 0));
+function toggle(it) {
+	const s = new Set(picked.value);
+	s.has(it.key) ? s.delete(it.key) : s.add(it.key);
+	picked.value = s;
+}
+const list_value = () =>
+	negate.value === "not" ? { not: true, values: [...picked.value] } : [...picked.value];
+
+// ── a date
+const PERIODS = [
+	{ label: "", items: ["Any time"] },
+	{ label: __("Days"), items: ["Today", "Yesterday", "Last 7 days", "Last 30 days"] },
+	{
+		label: __("Months"),
+		items: ["This month", "Last month", "Last 3 months", "Last 6 months", "Last 12 months"],
+	},
+	{ label: __("Quarters"), items: ["This quarter", "Last quarter"] },
+	{
+		label: __("Years"),
+		items: ["This year", "Last year", "This fiscal year", "Last fiscal year"],
+	},
+	{ label: "", items: ["Between…"] },
+].map((g) => ({ ...g, items: g.items.map((p) => ({ key: p, label: __(p) })) }));
+const between = ref(!!props.value?.between);
+const from = ref(props.value?.between?.[0] || "");
+const to = ref(props.value?.between?.[1] || "");
+const period_flat = PERIODS.flatMap((g) => g.items);
+const period_now = computed(() => (props.value?.between ? "Between…" : props.value || "Any time"));
+function pick_period(it) {
+	if (it.key === "Between…") {
+		between.value = true;
+		return nextTick(() => root.value?.querySelector("input")?.focus());
+	}
+	emit("done", it.key);
+}
+
+// ── a number
+const OPS = Object.entries(OPERATORS).map(([value, label]) => ({ label: __(label), value }));
+const op = ref(props.value?.op || ">");
+const num = ref(props.value?.value ?? "");
+const num2 = ref(props.value?.to ?? "");
+const number_value = computed(() => ({
+	op: op.value,
+	value: parse_number(num.value),
+	to: op.value === "between" ? parse_number(num2.value) : undefined,
+}));
+const why_not = computed(() => {
+	if (kind.value === "date" && between.value) {
+		if (!from.value || !to.value) return __("Pick both dates");
+		if (from.value > to.value) return __("The first date is after the second");
+		return "";
+	}
+	if (kind.value !== "number") return "";
+	if (number_value.value.value == null)
+		return String(num.value).trim() ? __("Type a number") : __("Type a value");
+	if (op.value === "between" && number_value.value.to == null)
+		return __("Type the second value");
+	return "";
+});
+
+function apply() {
+	if (why_not.value) return;
+	if (kind.value === "list") emit("done", list_value());
+	else if (kind.value === "number") emit("done", number_value.value);
+	else if (between.value) emit("done", { between: [from.value, to.value] });
+}
+
+// keys of the two lists: the checklist's search and the period list take ↑ ↓ Enter
+function list_keys(e, flat, highlight, set, on_pick, query = "") {
+	const action = key_action(e, { query, depth: 1 });
+	if (!action) return;
+	if (action === "back") {
+		e.preventDefault();
+		return emit("back");
+	}
+	if (action === "into") return;
+	e.preventDefault();
+	if (action === "pick") return on_pick(flat[highlight]);
+	const delta = action === "down" || action === "first" ? 1 : -1;
+	const from_k = action === "first" ? -1 : action === "last" ? 0 : highlight;
+	const k = step(flat, from_k, delta);
+	if (k >= 0) {
+		set(k);
+		list.value?.scroll_to(k);
+	}
+}
+function checklist_keys(e) {
+	if (e.key === " " && !search.value && values_flat.value[hl.value]) {
+		e.preventDefault();
+		return toggle(values_flat.value[hl.value]);
+	}
+	if (e.key === "Enter") {
+		e.preventDefault();
+		return apply();
+	}
+	list_keys(e, values_flat.value, hl.value, (k) => (hl.value = k), toggle, search.value);
+}
+const period_hl = ref(
+	Math.max(
+		period_flat.findIndex((p) => p.key === period_now.value),
+		0
+	)
+);
+function period_keys(e) {
+	list_keys(e, period_flat, period_hl.value, (k) => (period_hl.value = k), pick_period);
+}
+
+onMounted(() => {
+	nextTick(() => {
+		list.value?.scroll_to_current?.();
+		const el =
+			root.value?.querySelector("[data-step-focus]") || root.value?.querySelector("input");
+		el?.focus({ preventScroll: true });
+	});
+});
+</script>
+
+<template>
+	<div ref="root" class="flex min-w-0 flex-col" data-condition :data-kind="kind">
+		<!-- a list of values -->
+		<template v-if="kind === 'list'">
+			<div class="border-b border-outline-gray-1 p-1.5">
+				<TabButtons v-model="negate" :options="IS" />
+			</div>
+			<div
+				class="flex items-center gap-2 border-b border-outline-gray-1 px-3"
+				data-slot="search"
+			>
+				<span class="lucide-search size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
+				<input
+					v-model="search"
+					type="text"
+					role="combobox"
+					aria-expanded="true"
+					:aria-controls="uid"
+					:aria-activedescendant="values_flat.length ? `${uid}-${hl}` : undefined"
+					class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
+					:placeholder="__('Search {0}', [field.label])"
+					:aria-label="__('Search {0}', [field.label])"
+					autocomplete="off"
+					data-step-focus
+					@keydown="checklist_keys"
+				/>
+			</div>
+			<OptionList
+				:id="uid"
+				ref="list"
+				v-model:highlight="hl"
+				:groups="values_shown"
+				:checked="picked"
+				:max_height="240"
+				:empty_text="values_empty"
+				@pick="toggle"
+			/>
+			<div
+				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				data-step-foot
+			>
+				<span
+					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
+					aria-live="polite"
+					>{{
+						picked.size
+							? __("{0} chosen", [picked.size])
+							: __("Any {0}", [field.label])
+					}}</span
+				>
+				<Button
+					v-if="or"
+					size="sm"
+					variant="ghost"
+					icon-left="lucide-split"
+					:label="__('Or…')"
+					:tooltip="__('Apply, and add a condition this may meet instead')"
+					@click="emit('or', list_value())"
+				/>
+				<Button
+					size="sm"
+					:label="__('Clear')"
+					:disabled="!picked.size"
+					@click="picked = new Set()"
+				/>
+				<Button size="sm" variant="solid" :label="__('Apply')" @click="apply" />
+			</div>
+		</template>
+
+		<!-- a date: a period, or two dates -->
+		<template v-else-if="kind === 'date'">
+			<div
+				v-if="!between"
+				class="p-0 outline-none"
+				tabindex="0"
+				role="group"
+				:aria-label="__('Periods')"
+				:aria-activedescendant="`${uid}-${period_hl}`"
+				data-step-focus
+				@keydown="period_keys"
+			>
+				<OptionList
+					:id="uid"
+					ref="list"
+					v-model:highlight="period_hl"
+					:groups="PERIODS"
+					:current="period_now"
+					:max_height="320"
+					@pick="pick_period"
+				/>
+			</div>
+			<div v-else class="flex flex-col gap-2 p-2" @keydown.enter.prevent="apply">
+				<label class="flex flex-col gap-1.5 text-xs text-ink-gray-5">
+					{{ __("From") }}
+					<TextInput v-model="from" size="sm" type="date" />
+				</label>
+				<label class="flex flex-col gap-1.5 text-xs text-ink-gray-5">
+					{{ __("To") }}
+					<TextInput v-model="to" size="sm" type="date" />
+				</label>
+			</div>
+			<div
+				v-if="between"
+				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				data-step-foot
+			>
+				<span class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5">{{
+					why_not
+				}}</span>
+				<Button size="sm" :label="__('Periods')" @click="between = false" />
+				<Button
+					size="sm"
+					variant="solid"
+					:label="__('Apply')"
+					:disabled="!!why_not"
+					@click="apply"
+				/>
+			</div>
+		</template>
+
+		<!-- a number -->
+		<template v-else>
+			<div class="flex flex-col gap-2 p-2">
+				<Select
+					v-model="op"
+					size="sm"
+					:options="OPS"
+					:aria-label="__('How {0} is matched', [field.label])"
+				/>
+				<div class="flex items-center gap-2">
+					<TextInput
+						v-model="num"
+						size="sm"
+						type="text"
+						inputmode="decimal"
+						class="min-w-0 flex-1"
+						:placeholder="__('Value')"
+						:aria-label="__('Value')"
+						data-step-focus
+						@keydown.enter.prevent="apply"
+					/>
+					<template v-if="op === 'between'">
+						<span class="text-sm text-ink-gray-5">{{ __("and") }}</span>
+						<TextInput
+							v-model="num2"
+							size="sm"
+							type="text"
+							inputmode="decimal"
+							class="min-w-0 flex-1"
+							:aria-label="__('Second value')"
+							@keydown.enter.prevent="apply"
+						/>
+					</template>
+				</div>
+			</div>
+			<div
+				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
+				data-step-foot
+			>
+				<span
+					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
+					aria-live="polite"
+					>{{ why_not }}</span
+				>
+				<Button
+					v-if="or"
+					size="sm"
+					variant="ghost"
+					icon-left="lucide-split"
+					:label="__('Or…')"
+					:disabled="!!why_not"
+					@click="emit('or', number_value)"
+				/>
+				<Button
+					size="sm"
+					variant="solid"
+					:label="__('Apply')"
+					:disabled="!!why_not"
+					@click="apply"
+				/>
+			</div>
+		</template>
+	</div>
+</template>

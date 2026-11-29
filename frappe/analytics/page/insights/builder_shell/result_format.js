@@ -1,0 +1,54 @@
+// How the result table writes a cell: counts and amounts with separators, an amount with its
+// own currency's sign, a number at the right under a header at the right, an empty cell said.
+// A column is { key, label, type: "text" | "count" | "number" | "currency" | "date",
+// currency?: code, or currency_key: the row's field that holds it }.
+
+const NUMERIC = new Set(["count", "number", "currency", "percent"]);
+
+export const is_numeric = (column) => NUMERIC.has(column.type);
+
+// the grid's track per column: text takes the room, numbers a fixed width
+export function track(column) {
+	if (column.width) return column.width;
+	if (column.type === "count") return "7rem";
+	if (is_numeric(column)) return "10rem";
+	if (column.type === "date") return "8rem";
+	return "minmax(8rem, 1fr)";
+}
+
+// the narrowest the table can be before it scrolls sideways instead of crushing its columns
+export function min_width(columns) {
+	const rem = columns.reduce((sum, c) => {
+		const t = track(c);
+		const m = /^(?:minmax\()?(\d+(?:\.\d+)?)rem/.exec(t);
+		return sum + (m ? Number(m[1]) : 8);
+	}, 0);
+	return `${rem + 1.5}rem`;
+}
+
+const formats = new Map();
+function nf(locale, options) {
+	const key = locale + JSON.stringify(options);
+	if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(locale, options));
+	return formats.get(key);
+}
+
+// null when the cell holds nothing: the table says "empty" in grey
+export function cell_text(value, column, row = {}, locale = "en-US") {
+	if (value === null || value === undefined || value === "") return null;
+	if (column.type === "count") return nf(locale, { maximumFractionDigits: 0 }).format(value);
+	if (column.type === "number") return nf(locale, { maximumFractionDigits: 2 }).format(value);
+	if (column.type === "percent")
+		return nf(locale, { style: "percent", maximumFractionDigits: 1 }).format(value / 100);
+	if (column.type === "currency") {
+		const currency = column.currency || row[column.currency_key];
+		if (!currency)
+			return nf(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
+				value
+			);
+		return nf(locale, { style: "currency", currency, currencyDisplay: "narrowSymbol" }).format(
+			value
+		);
+	}
+	return String(value);
+}

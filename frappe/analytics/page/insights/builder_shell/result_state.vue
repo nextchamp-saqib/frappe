@@ -1,0 +1,146 @@
+<script setup>
+// Where the result would be, when there is none to show (grammar T1, T3 to T6). One shape per
+// place: `page` fills the builder's result area, `card` is frappe-ui's chart card with its own
+// loading, error and empty states, so a dashboard card and a page say the same thing.
+//   first    Explore with nothing chosen: a heading, a line, and the source picker (the slot)
+//   empty    no rows: which filter left nothing, and a button that opens it
+//   loading  frappe-ui's placeholder; nothing it does not have yet
+//   failed   what failed in the person's words, and Retry
+//   refused  what is refused, and a way out
+import { computed } from "vue";
+import { Button, Skeleton } from "frappe-ui";
+import { ChartCard, ChartContainer } from "frappe-ui/charts";
+import { translate as __ } from "@framework/ui/utils";
+
+const props = defineProps({
+	kind: { type: String, required: true },
+	shape: { type: String, default: "page" },
+	// a card's title and its period (U4)
+	title: { type: String, default: "" },
+	subtitle: { type: String, default: "" },
+	// the main line: "No invoices are Overdue this month", "You cannot read Sales Invoice"
+	message: { type: String, default: "" },
+	// the line under it: what to do next
+	detail: { type: String, default: "" },
+	// [{ label, icon?, variant?, key }]; failed defaults to Retry
+	actions: { type: Array, default: null },
+});
+const emit = defineEmits(["action"]);
+
+const ICONS = {
+	empty: "lucide-filter-x",
+	failed: "lucide-cloud-alert",
+	refused: "lucide-lock",
+	first: "lucide-telescope",
+};
+const buttons = computed(() => {
+	if (props.actions) return props.actions;
+	if (props.kind === "failed")
+		return [{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" }];
+	return [];
+});
+const role = computed(() =>
+	props.kind === "failed" || props.kind === "refused" ? "alert" : "status"
+);
+</script>
+
+<template>
+	<!-- a card: frappe-ui's own chart states, with our words and buttons in their slots -->
+	<ChartCard v-if="shape === 'card'" class="h-full" :data-result-state="kind">
+		<ChartContainer
+			:title="title"
+			:subtitle="subtitle"
+			:loading="kind === 'loading'"
+			:error="kind === 'failed' || kind === 'refused' ? message || ' ' : undefined"
+			:empty="kind === 'empty' || kind === 'first'"
+		>
+			<template #error>
+				<div class="flex max-w-xs flex-col items-center gap-1 px-2" :role="role">
+					<span
+						class="text-sm-medium"
+						:class="kind === 'refused' ? 'text-ink-gray-8' : 'text-ink-red-7'"
+						>{{ message }}</span
+					>
+					<span v-if="detail" class="text-p-sm text-ink-gray-5">{{ detail }}</span>
+					<div v-if="buttons.length" class="mt-1 flex gap-2">
+						<Button
+							v-for="b in buttons"
+							:key="b.key"
+							size="sm"
+							:variant="b.variant || 'subtle'"
+							:icon-left="b.icon"
+							:label="b.label"
+							@click="emit('action', b.key)"
+						/>
+					</div>
+				</div>
+			</template>
+			<template #empty>
+				<div class="flex max-w-xs flex-col items-center gap-1 px-2" role="status">
+					<span class="text-p-sm text-ink-gray-7">{{
+						message || __("No data to show")
+					}}</span>
+					<span v-if="detail" class="text-p-sm text-ink-gray-5">{{ detail }}</span>
+					<div v-if="buttons.length" class="mt-1 flex gap-2">
+						<Button
+							v-for="b in buttons"
+							:key="b.key"
+							size="sm"
+							:variant="b.variant || 'subtle'"
+							:icon-left="b.icon"
+							:label="b.label"
+							@click="emit('action', b.key)"
+						/>
+					</div>
+				</div>
+			</template>
+		</ChartContainer>
+	</ChartCard>
+
+	<!-- a page: where the result would be -->
+	<div
+		v-else-if="kind === 'loading'"
+		class="flex h-full min-h-0 flex-col gap-3 p-4"
+		role="status"
+		:aria-label="__('Loading the result')"
+		:data-result-state="kind"
+	>
+		<Skeleton class="h-4 w-40 rounded-4" />
+		<Skeleton class="min-h-[12rem] w-full flex-1 rounded-4" />
+	</div>
+	<div
+		v-else
+		class="flex h-full min-h-0 flex-col items-center justify-center px-6 py-12 text-center"
+		:role="kind === 'first' ? undefined : role"
+		:data-result-state="kind"
+	>
+		<div class="grid size-10 place-items-center rounded-4 bg-surface-gray-2">
+			<span
+				:class="[ICONS[kind], kind === 'failed' ? 'text-ink-red-7' : 'text-ink-gray-5']"
+				class="size-5"
+				aria-hidden="true"
+			/>
+		</div>
+		<component
+			:is="kind === 'first' ? 'h2' : 'div'"
+			class="mt-3 text-base-medium"
+			:class="kind === 'failed' ? 'text-ink-red-7' : 'text-ink-gray-8'"
+		>
+			{{ message }}
+		</component>
+		<p v-if="detail" class="mt-1 max-w-md text-p-base text-ink-gray-5">{{ detail }}</p>
+		<div v-if="$slots.default" class="mt-4 w-full max-w-sm text-left">
+			<slot />
+		</div>
+		<div v-if="buttons.length" class="mt-4 flex gap-2">
+			<Button
+				v-for="b in buttons"
+				:key="b.key"
+				:variant="b.variant || 'subtle'"
+				:icon-left="b.icon"
+				:label="b.label"
+				@click="emit('action', b.key)"
+			/>
+		</div>
+	</div>
+</template>

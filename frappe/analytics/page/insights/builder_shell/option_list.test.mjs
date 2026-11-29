@@ -1,0 +1,251 @@
+// node --test frappe/analytics/page/insights/builder_shell/option_list.test.mjs
+
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+  confusable,
+  flatten,
+  key_action,
+  no_match,
+  rank,
+  search_groups,
+  step,
+} from "./option_list.js";
+import { focus_back } from "./focus_back.js";
+
+const it = (key, label, extra = {}) => ({ key, label, ...extra });
+const LEVEL = {
+  groups: [
+    {
+      label: "Often used",
+      items: [
+        it("status", "Status"),
+        it("customer", "Customer"),
+        it("posting_date", "Posting Date"),
+      ],
+    },
+    {
+      label: "Sales Invoice",
+      items: [
+        it("territory", "Territory"),
+        it("grand_total", "Grand Total", { hint: "invoice currency" }),
+        it("base_grand_total", "Grand Total", { hint: "company currency" }),
+        it("customer_name", "Customer Name"),
+      ],
+    },
+  ],
+  search_only: [it("customer.territory", "Customer › Territory")],
+};
+const labels = (groups) =>
+  groups.map((g) => [g.label, g.items.map((i) => i.key)]);
+
+describe("search", () => {
+  test("no search keeps every group and its order", () => {
+    assert.deepEqual(labels(search_groups(LEVEL, "")), [
+      ["Often used", ["status", "customer", "posting_date"]],
+      [
+        "Sales Invoice",
+        ["territory", "grand_total", "base_grand_total", "customer_name"],
+      ],
+    ]);
+  });
+
+  test("a search keeps the headings of the groups it leaves rows in", () => {
+    assert.deepEqual(labels(search_groups(LEVEL, "cust")), [
+      ["Often used", ["customer"]],
+      ["Sales Invoice", ["customer_name"]],
+      ["Fields of linked records", ["customer.territory"]],
+    ]);
+  });
+
+  test("a whole-word start ranks before a match inside a word", () => {
+    const level = {
+      groups: [
+        {
+          label: "",
+          items: [
+            it("a", "Discount Amount"),
+            it("b", "Amount"),
+            it("c", "Net Amount Due"),
+          ],
+        },
+      ],
+    };
+    assert.deepEqual(
+      search_groups(level, "amount")[0].items.map((i) => i.key),
+      ["b", "a", "c"]
+    );
+    const inside = {
+      groups: [
+        { label: "", items: [it("a", "Prepaid"), it("b", "Paid Amount")] },
+      ],
+    };
+    assert.deepEqual(
+      search_groups(inside, "paid")[0].items.map((i) => i.key),
+      ["b", "a"]
+    );
+  });
+
+  test("linked-record rows show only for a search", () => {
+    assert.ok(
+      !search_groups(LEVEL, "").some(
+        (g) => g.label === "Fields of linked records"
+      )
+    );
+    assert.deepEqual(labels(search_groups(LEVEL, "terr")).at(-1), [
+      "Fields of linked records",
+      ["customer.territory"],
+    ]);
+  });
+
+  test("case and spaces around the search do not matter", () => {
+    assert.deepEqual(labels(search_groups(LEVEL, "  GRAND ")), [
+      ["Sales Invoice", ["grand_total", "base_grand_total"]],
+    ]);
+  });
+
+  test("rank says how a label meets the search", () => {
+    assert.equal(rank("Status", "status"), 0);
+    assert.equal(rank("Status", "sta"), 1);
+    assert.equal(rank("Posting Date", "date"), 2);
+    assert.equal(rank("Update", "date"), 3);
+    assert.equal(rank("Status", "xyz"), -1);
+  });
+
+  test("no match names the step's noun and what was typed", () => {
+    assert.equal(
+      no_match({ noun: "field" }, "terrx"),
+      'No field named "terrx"'
+    );
+    assert.equal(
+      no_match({ no_match: (q) => `Nothing for ${q}` }, "zz"),
+      "Nothing for zz"
+    );
+    assert.equal(no_match({ empty: "No values yet" }, ""), "No values yet");
+  });
+});
+
+describe("rows that could be confused", () => {
+  test("two rows of one label both show their hint", () => {
+    assert.deepEqual([...confusable(LEVEL)].sort(), [
+      "base_grand_total",
+      "grand_total",
+    ]);
+  });
+});
+
+describe("the list drawn a window at a time", () => {
+  test("headings and rows are lines; rows keep their index in the flat list", () => {
+    const rows = flatten(search_groups(LEVEL, ""));
+    assert.equal(rows.length, 9);
+    assert.deepEqual(rows[0], { kind: "group", label: "Often used", group: 0 });
+    assert.equal(rows[4].kind, "group");
+    assert.equal(rows[5].index, 3);
+  });
+
+  test("thousands of options are all reachable", () => {
+    const many = {
+      groups: [
+        {
+          label: "All",
+          items: Array.from({ length: 5000 }, (_, k) =>
+            it(`f${k}`, `Field ${k}`)
+          ),
+        },
+      ],
+    };
+    const rows = flatten(search_groups(many, ""));
+    assert.equal(rows.length, 5001);
+    assert.equal(rows.at(-1).item.key, "f4999");
+  });
+});
+
+describe("keys", () => {
+  const items = [it("a", "A"), it("b", "B", { disabled: true }), it("c", "C")];
+
+  test("the highlight skips disabled rows and wraps", () => {
+    assert.equal(step(items, 0, 1), 2);
+    assert.equal(step(items, 2, 1), 0);
+    assert.equal(step(items, 0, -1), 2);
+    assert.equal(step([], 0, 1), -1);
+    assert.equal(step([it("x", "X", { disabled: true })], 0, 1), -1);
+  });
+
+  test("arrows move, Enter picks, → opens a deeper list, ← and Backspace go back in an empty search", () => {
+    assert.equal(key_action({ key: "ArrowDown" }), "down");
+    assert.equal(key_action({ key: "ArrowUp" }), "up");
+    assert.equal(key_action({ key: "Enter" }), "pick");
+    assert.equal(
+      key_action({ key: "ArrowRight" }, { item: { into: () => ({}) } }),
+      "into"
+    );
+    assert.equal(key_action({ key: "ArrowRight" }, { item: {} }), null);
+    assert.equal(key_action({ key: "ArrowLeft" }, { depth: 1 }), "back");
+    assert.equal(key_action({ key: "Backspace" }, { depth: 1 }), "back");
+  });
+
+  test("in a typed search the arrows and Backspace edit the text", () => {
+    assert.equal(
+      key_action({ key: "Backspace" }, { depth: 1, query: "st" }),
+      null
+    );
+    assert.equal(
+      key_action({ key: "ArrowLeft" }, { depth: 1, query: "st" }),
+      null
+    );
+    assert.equal(
+      key_action(
+        { key: "ArrowRight" },
+        { query: "st", item: { into: () => ({}) } }
+      ),
+      null
+    );
+    assert.equal(key_action({ key: "Home" }, { query: "st" }), null);
+  });
+
+  test("the first step has nothing to go back to; modifier keys are left alone", () => {
+    assert.equal(key_action({ key: "Backspace" }, { depth: 0 }), null);
+    assert.equal(key_action({ key: "ArrowDown", altKey: true }), null);
+  });
+});
+
+describe("focus back", () => {
+  function el(attrs = {}, connected = true) {
+    return {
+      isConnected: connected,
+      dataset: attrs,
+      focused: false,
+      focus() {
+        this.focused = true;
+      },
+    };
+  }
+
+  test("goes back to the opener while it is on the page", () => {
+    const opener = el();
+    assert.equal(focus_back(opener), opener);
+    assert.ok(opener.focused);
+  });
+
+  test("finds a redrawn opener again by its key", () => {
+    const fresh = el({ focusKey: "filter:status" });
+    const root = {
+      querySelector: (sel) =>
+        sel === '[data-focus-key="filter:status"]' ? fresh : null,
+    };
+    const gone = el({ focusKey: "filter:status" }, false);
+    assert.equal(focus_back(gone, { root }), fresh);
+    assert.ok(fresh.focused);
+  });
+
+  test("an opener that is gone for good gives the focus to the fallback", () => {
+    const add = el();
+    const root = { querySelector: () => null };
+    assert.equal(
+      focus_back(el({ focusKey: "x" }, false), { root, fallback: add }),
+      add
+    );
+    assert.ok(add.focused);
+  });
+});

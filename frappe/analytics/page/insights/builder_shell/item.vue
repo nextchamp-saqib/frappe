@@ -1,0 +1,169 @@
+<script setup>
+// An item of a section (grammar I1 to I4): a filter, a group, a value, an order, a column, a
+// source. One 28px row on frappe-ui's subtle input surface: the field's icon, its name, what it
+// does now in grey at the right, and a × joined to it as its own segment, always shown.
+//   a click, Enter or Space opens it on its current choice (A1); Delete or Backspace removes
+//   it; Alt+↑ and Alt+↓ move it. Nothing shows only on hover (N1).
+//   `broken`: it cannot be read as it stands; its value is the reason, in red (I3)
+//   `readonly`: not a control at all: no hover, no ×, no focus (I4)
+import { computed, nextTick, ref } from "vue";
+import { Tooltip } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import { spoken } from "./item_summary.js";
+
+const props = defineProps({
+	icon: { type: String, default: null },
+	label: { type: String, default: "" },
+	// { text, more } from item_summary.js, or the text alone
+	value: { type: [String, Object], default: "" },
+	placeholder: { type: String, default: "" },
+	// its picker is open
+	active: { type: Boolean, default: false },
+	removable: { type: Boolean, default: true },
+	readonly: { type: Boolean, default: false },
+	broken: { type: String, default: "" },
+	// finds the item again when a change redraws it, so a closing picker gives it the focus back
+	focus_key: { type: String, default: "" },
+});
+const emit = defineEmits(["open", "remove", "move"]);
+
+const summary = computed(() =>
+	typeof props.value === "string"
+		? { text: props.value, more: 0 }
+		: props.value || { text: "", more: 0 }
+);
+const shown = computed(() => (props.broken ? { text: props.broken, more: 0 } : summary.value));
+const name = computed(() => spoken(props.label || props.placeholder, shown.value, __));
+const button = ref(null);
+
+function keys(e) {
+	if (e.key === "Enter" || e.key === " ") {
+		e.preventDefault();
+		emit("open", e.currentTarget);
+	} else if ((e.key === "Delete" || e.key === "Backspace") && props.removable) {
+		e.preventDefault();
+		remove();
+	} else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+		e.preventDefault();
+		emit("move", e.key === "ArrowUp" ? -1 : 1);
+		// a move redraws the row; the keys go on acting on the same item
+		nextTick(() => button.value?.focus({ preventScroll: true }));
+	}
+}
+// after a removal the focus goes where the keys can go on: the next item, the one before, or
+// the section's add
+function remove() {
+	const btn = button.value;
+	const section = btn?.closest("section");
+	const items = section ? [...section.querySelectorAll("[data-item-open]")] : [];
+	const k = items.indexOf(btn);
+	emit("remove");
+	nextTick(() => {
+		if (btn?.isConnected) return;
+		const left = items.filter((b) => b.isConnected);
+		const to =
+			items.slice(k + 1).find((b) => b.isConnected) ||
+			left[left.length - 1] ||
+			section?.querySelector("[data-add]");
+		to?.focus({ preventScroll: true });
+	});
+}
+defineExpose({ focus: () => button.value?.focus() });
+</script>
+
+<template>
+	<!-- read-only: what it holds, as text -->
+	<div
+		v-if="readonly"
+		class="flex h-7 min-w-0 items-center gap-2 rounded-4 bg-surface-gray-1 pl-2 pr-2 text-base"
+		:aria-label="name"
+		data-item
+		data-readonly
+	>
+		<span
+			v-if="icon"
+			:class="icon"
+			class="size-4 shrink-0 text-ink-gray-4"
+			aria-hidden="true"
+		/>
+		<span
+			class="min-w-0 truncate text-ink-gray-7"
+			:class="shown.text ? 'max-w-[65%] shrink-0' : 'flex-1'"
+			:title="label"
+			>{{ label }}</span
+		>
+		<span
+			v-if="shown.text"
+			class="flex min-w-0 flex-1 justify-end gap-1 text-sm text-ink-gray-5"
+		>
+			<span class="truncate" :title="shown.text">{{ shown.text }}</span>
+			<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
+		</span>
+	</div>
+
+	<div
+		v-else
+		class="flex h-7 min-w-0 items-stretch rounded-4 bg-surface-gray-2 text-base"
+		:class="active ? 'ring-2 ring-outline-gray-3' : ''"
+		data-item
+		:data-broken="broken ? '' : undefined"
+	>
+		<button
+			ref="button"
+			type="button"
+			class="flex min-w-0 flex-1 items-center gap-2 pl-2 pr-1.5 text-left outline-none transition-colors hover:bg-surface-gray-3 focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:bg-surface-gray-4"
+			:class="removable ? 'rounded-l-4' : 'rounded-4'"
+			:aria-label="name"
+			:aria-expanded="active"
+			aria-haspopup="dialog"
+			:aria-keyshortcuts="
+				removable ? 'Delete Alt+ArrowUp Alt+ArrowDown' : 'Alt+ArrowUp Alt+ArrowDown'
+			"
+			:data-focus-key="focus_key || undefined"
+			data-item-open
+			@click="emit('open', $event.currentTarget)"
+			@keydown="keys"
+		>
+			<span
+				v-if="icon"
+				:class="icon"
+				class="size-4 shrink-0 text-ink-gray-5"
+				aria-hidden="true"
+			/>
+			<span
+				class="truncate"
+				:class="[
+					label ? 'text-ink-gray-8' : 'text-ink-gray-4',
+					shown.text ? 'max-w-[65%] shrink-0' : 'min-w-0 flex-1',
+				]"
+				:title="label"
+				>{{ label || placeholder }}</span
+			>
+			<span
+				v-if="shown.text"
+				class="flex min-w-0 flex-1 justify-end gap-1 text-sm"
+				:class="broken ? 'text-ink-red-7' : 'text-ink-gray-5'"
+			>
+				<span
+					v-if="broken"
+					class="lucide-circle-alert size-3.5 shrink-0 self-center"
+					aria-hidden="true"
+				/>
+				<span class="truncate" :title="shown.text">{{ shown.text }}</span>
+				<span v-if="shown.more" class="shrink-0 tabular-nums">+{{ shown.more }}</span>
+			</span>
+		</button>
+		<Tooltip v-if="removable" :text="__('Remove {0}', [label])">
+			<button
+				type="button"
+				class="ml-px grid w-7 shrink-0 place-items-center rounded-r-4 text-ink-gray-5 outline-none transition-colors hover:bg-surface-gray-3 hover:text-ink-gray-8 focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:bg-surface-gray-4"
+				:aria-label="__('Remove {0}', [label])"
+				data-item-remove
+				@click="remove"
+			>
+				<span class="lucide-x size-3.5" aria-hidden="true" />
+			</button>
+		</Tooltip>
+	</div>
+</template>

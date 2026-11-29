@@ -1,0 +1,304 @@
+<script setup>
+// The step picker (grammar P1, P5, P6, P8): one surface with steps inside. A search on top whose
+// placeholder names the step, the list under it, and a foot of keys. A step that follows (a
+// filter's condition, "Sum of…" then its field, an editor's field) replaces the list in the
+// same surface, under a header with Back and the step's name.
+//
+// A level is one of
+//   a list       { title, placeholder, groups, search_only?, noun?, no_match?, empty?, hints? }
+//   a condition  { kind: "condition", title, field: { label, fieldtype, choices? } }
+//   an editor    { kind: "editor", title, ... }: the `editor` slot draws it, with `pick_field`
+//                to open a list as a step of its own and get the row picked, Back to the editor
+// A list may be { loading: true | "words" } or { error: "words", retry?: () => {} } while its
+// options are not there.
+// An item is { key, label, icon?, hint?, disabled?, next?: () => level, into?: () => level }.
+//
+// Drawn inside a popover (picker_popover.vue) or inline on a page (Explore's first landing).
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { Button, Spinner } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import ConditionStep from "./condition_step.vue";
+import OptionList from "./option_list.vue";
+import { key_action, no_match, search_groups, step } from "./option_list.js";
+
+const props = defineProps({
+	root: { type: Object, required: true },
+	// the key the item holds now at each step: [source, field, …]
+	current: { type: Array, default: () => [] },
+	// a condition's value now, for the step that edits it
+	value: { default: null },
+	// open this many steps deep along `current`: a filter opens on its condition, Back is its field
+	open_depth: { type: Number, default: 0 },
+	max_height: { type: Number, default: 320 },
+	hints: { type: Boolean, default: true },
+	// inline: Escape empties the search instead of closing
+	inline: { type: Boolean, default: false },
+});
+const emit = defineEmits(["pick", "close", "step"]);
+
+const uid = `sp${Math.random().toString(36).slice(2, 8)}`;
+const all_items = (level) => [
+	...(level.groups || []).flatMap((g) => g.items || []),
+	...(level.search_only || []),
+];
+
+function initial_stack() {
+	const out = [{ level: props.root, crumbs: [] }];
+	for (let d = 0; d < props.open_depth; d++) {
+		const { level, crumbs } = out[out.length - 1];
+		const it = all_items(level).find((i) => i.key === props.current[d]);
+		if (!it?.next) break;
+		out.push({ level: it.next(), crumbs: [...crumbs, it] });
+	}
+	return out;
+}
+const stack = ref(initial_stack());
+const top = computed(() => stack.value[stack.value.length - 1]);
+const level = computed(() => top.value.level);
+const depth = computed(() => stack.value.length - 1);
+const kind = computed(() => level.value.kind || "list");
+const editor_entry = computed(
+	() => [...stack.value].reverse().find((e) => e.level.kind === "editor") || null
+);
+
+const query = ref("");
+const highlight = ref(0);
+const input = ref(null);
+const list = ref(null);
+const body = ref(null);
+
+const shown = computed(() =>
+	kind.value === "list"
+		? search_groups(level.value, query.value, __("Fields of linked records"))
+		: []
+);
+const flat = computed(() => shown.value.flatMap((g) => g.items));
+const current_key = computed(() => top.value.current ?? props.current[depth.value] ?? null);
+const empty_text = computed(() => no_match(level.value, query.value, __));
+
+function land() {
+	// open on the current choice, marked and in the middle of the list (A1)
+	const k = flat.value.findIndex((i) => i.key === current_key.value);
+	highlight.value = k >= 0 ? k : Math.max(step(flat.value, -1, 1), 0);
+	nextTick(() => {
+		if (k >= 0) list.value?.scroll_to(k, "center");
+		focus_step();
+	});
+}
+// the step's first control takes the focus; an inline picker must not scroll the page to it
+function focus_step() {
+	const el =
+		input.value ||
+		body.value?.querySelector("[data-step-focus]") ||
+		body.value?.querySelector("input, button:not([data-back])");
+	el?.focus({ preventScroll: true });
+}
+onMounted(() => {
+	emit("step", { depth: depth.value, kind: kind.value });
+	land();
+});
+watch(query, () => {
+	highlight.value = Math.max(step(flat.value, -1, 1), 0);
+});
+
+function choose(it) {
+	if (!it || it.disabled) return;
+	if (top.value.resolve) {
+		// a field picked inside an editor goes back to the editor
+		const { resolve } = top.value;
+		pop();
+		return resolve(it);
+	}
+	if (it.next) return push(it.next(), it);
+	emit("pick", { item: it, path: [...top.value.crumbs, it] });
+}
+function push(next, it, extra = {}) {
+	stack.value.push({
+		level: next,
+		crumbs: it ? [...top.value.crumbs, it] : top.value.crumbs,
+		...extra,
+	});
+	query.value = "";
+	emit("step", { depth: depth.value, kind: kind.value });
+	land();
+}
+function pop() {
+	const gone = stack.value.pop();
+	query.value = "";
+	emit("step", { depth: depth.value, kind: kind.value });
+	land();
+	// back in an editor, the part that asked for a field takes the focus again
+	if (gone.return_focus?.isConnected !== false)
+		nextTick(() => nextTick(() => gone.return_focus?.focus?.({ preventScroll: true })));
+}
+function back() {
+	if (stack.value.length < 2) return;
+	const { resolve } = top.value;
+	pop();
+	resolve?.(null);
+}
+// an editor asks for a field: the list is a step of its own, and the row picked comes back
+function pick_field(field_level, current = null) {
+	const return_focus = body.value?.getRootNode?.().activeElement || null;
+	return new Promise((resolve) => push(field_level, null, { resolve, current, return_focus }));
+}
+// an editor or a condition step ends with its value
+function done(value) {
+	emit("pick", {
+		item: top.value.crumbs[top.value.crumbs.length - 1],
+		value,
+		path: top.value.crumbs,
+	});
+}
+
+function keys(e) {
+	if (e.key === "Escape" && props.inline) {
+		if (query.value) {
+			e.preventDefault();
+			query.value = "";
+		}
+		return;
+	}
+	const it = flat.value[highlight.value];
+	const action = key_action(e, { query: query.value, depth: depth.value, item: it });
+	if (!action) return;
+	e.preventDefault();
+	if (action === "down" || action === "up") {
+		const to = step(flat.value, highlight.value, action === "down" ? 1 : -1);
+		if (to >= 0) highlight.value = to;
+		list.value?.scroll_to(highlight.value);
+	} else if (action === "first" || action === "last") {
+		highlight.value = action === "first" ? step(flat.value, -1, 1) : step(flat.value, 0, -1);
+		list.value?.scroll_to(highlight.value);
+	} else if (action === "pick") choose(it);
+	else if (action === "into") push(it.into(), it);
+	else if (action === "back") back();
+}
+defineExpose({ back, done, depth });
+</script>
+
+<template>
+	<div ref="body" class="flex w-full min-w-0 flex-col" data-step-picker :data-depth="depth">
+		<div
+			v-if="depth"
+			class="flex h-8 shrink-0 items-center gap-1 border-b border-outline-gray-1 px-1"
+			data-step-head
+		>
+			<Button
+				variant="ghost"
+				size="sm"
+				icon="lucide-chevron-left"
+				:aria-label="__('Back')"
+				:tooltip="__('Back')"
+				data-back
+				@click="back"
+			/>
+			<span class="min-w-0 truncate text-sm font-medium text-ink-gray-8">{{
+				level.title
+			}}</span>
+		</div>
+
+		<ConditionStep
+			v-if="kind === 'condition'"
+			:key="'c' + depth"
+			:field="level.field"
+			:value="value"
+			:or="!!level.or"
+			@done="done"
+			@back="back"
+		/>
+
+		<!-- an editor stays mounted while a field it asked for is picked, so its parts are kept -->
+		<div v-if="editor_entry" v-show="kind === 'editor'" class="contents">
+			<slot
+				name="editor"
+				:level="editor_entry.level"
+				:crumbs="editor_entry.crumbs"
+				:done="done"
+				:back="back"
+				:pick_field="pick_field"
+			/>
+		</div>
+
+		<template v-if="kind === 'list'">
+			<!-- the search row as frappe-ui's Combobox draws it in button mode -->
+			<div
+				class="flex items-center gap-2 border-b border-outline-gray-1 px-3"
+				data-slot="search"
+			>
+				<span class="lucide-search size-4 shrink-0 text-ink-gray-5" aria-hidden="true" />
+				<input
+					ref="input"
+					v-model="query"
+					type="text"
+					role="combobox"
+					aria-autocomplete="list"
+					aria-expanded="true"
+					:aria-controls="uid"
+					:aria-activedescendant="flat.length ? `${uid}-${highlight}` : undefined"
+					class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
+					:placeholder="level.placeholder || __('Search')"
+					:aria-label="level.placeholder || __('Search')"
+					autocomplete="off"
+					spellcheck="false"
+					@keydown="keys"
+				/>
+			</div>
+			<div
+				v-if="level.loading"
+				class="flex items-center gap-2 px-3 py-2 text-base text-ink-gray-5"
+				role="status"
+				data-slot="loading"
+			>
+				<Spinner class="size-4" />
+				<span>{{ level.loading === true ? __("Loading…") : level.loading }}</span>
+			</div>
+			<div
+				v-else-if="level.error"
+				class="flex flex-col gap-2 px-3 py-2.5"
+				role="alert"
+				data-slot="error"
+			>
+				<span class="text-p-sm text-ink-gray-7">{{ level.error }}</span>
+				<Button
+					v-if="level.retry"
+					class="self-start"
+					size="sm"
+					icon-left="lucide-rotate-cw"
+					:label="__('Retry')"
+					@click="level.retry()"
+				/>
+			</div>
+			<OptionList
+				v-else
+				:id="uid"
+				ref="list"
+				v-model:highlight="highlight"
+				class="p-0"
+				:groups="shown"
+				:level="level"
+				:current="current_key"
+				:max_height="max_height"
+				:empty_text="empty_text"
+				@pick="choose"
+				@into="(it) => push(it.into(), it)"
+			/>
+			<div
+				v-if="hints"
+				class="flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
+				data-step-keys
+			>
+				<span
+					><kbd class="font-sans">Enter</kbd>
+					{{ flat[highlight]?.next ? __("Next") : __("Pick") }}</span
+				>
+				<span v-if="flat.some((i) => i.into)"
+					><kbd class="font-sans">→</kbd> {{ __("Its fields") }}</span
+				>
+				<span v-if="depth"><kbd class="font-sans">←</kbd> {{ __("Back") }}</span>
+				<span v-if="!inline"><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
+			</div>
+		</template>
+	</div>
+</template>
