@@ -6,7 +6,7 @@
 // Below its columns' width the table scrolls sideways instead of crushing them, and a shade at
 // the edge it scrolls toward says so; an amount's column is as wide as its longest value.
 // The rows are one Tab stop: ↑ ↓ move between them, so Tab goes on to the panel (std 1, keys).
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { Skeleton } from "frappe-ui";
 import {
 	List,
@@ -20,6 +20,8 @@ import {
 import { translate as __ } from "@framework/ui/utils";
 
 import ResultState from "./result_state.vue";
+import ScrollShades from "./scroll_shades.vue";
+import { use_scroll_edges } from "./scroll_edges.js";
 import { cell_text, fit_numbers, is_numeric, min_width, track } from "./result_format.js";
 
 const props = defineProps({
@@ -67,22 +69,7 @@ function row_keys(e, k) {
 }
 
 // what lies past each side of a table wider than its box
-const more_left = ref(false);
-const more_right = ref(false);
-function edges() {
-	const el = body.value;
-	if (!el) return;
-	const start = Math.abs(el.scrollLeft);
-	more_left.value = start > 1;
-	more_right.value = start + el.clientWidth < el.scrollWidth - 1;
-}
-let resized = null;
-onMounted(() => {
-	edges();
-	resized = new ResizeObserver(edges);
-	resized.observe(body.value);
-});
-onBeforeUnmount(() => resized?.disconnect());
+const { left: more_left, right: more_right, update: edges } = use_scroll_edges(body);
 watch(width, () => nextTick(edges));
 </script>
 
@@ -190,17 +177,6 @@ watch(width, () => nextTick(edges));
 				/>
 			</div>
 		</div>
-		<div
-			v-if="more_left"
-			class="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-surface-base to-transparent"
-			aria-hidden="true"
-			data-scroll-shade="left"
-		/>
-		<div
-			v-if="more_right"
-			class="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-surface-base to-transparent"
-			aria-hidden="true"
-			data-scroll-shade="right"
-		/>
+		<ScrollShades :left="more_left" :right="more_right" />
 	</div>
 </template>

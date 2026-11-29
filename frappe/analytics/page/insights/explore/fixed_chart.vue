@@ -14,6 +14,9 @@ import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
 import { can_retry, error_text } from "../errors.js";
+import { describe_filters } from "../dashboard/card_filters.js";
+import { range_label } from "../dashboard/periods.js";
+import { field_words } from "../field_words.js";
 import { made_from_spec, why_fixed } from "./made_from.js";
 import ResultView from "./result_view.vue";
 
@@ -95,6 +98,17 @@ const columns = computed(() =>
 		  }))
 		: []
 );
+// a list's filters and its period, said as its card says them, so its count reads as filtered
+const label_of = (f) =>
+	(result.value?.columns || []).find((c) => c.name === f)?.label || field_words(f, __);
+const list_filters = computed(() => {
+	if (!is_list.value) return [];
+	const spec = props.chart.spec || {};
+	const out = describe_filters(spec.filters || [], { __, label_of });
+	if (spec.date_field && spec.time?.range)
+		out.unshift(`${label_of(spec.date_field)} ${range_label(spec.time.range, { __ })}`);
+	return out;
+});
 const why = computed(() => why_fixed(props.chart.spec, __));
 const note = computed(() =>
 	is_list.value
@@ -135,6 +149,25 @@ defineExpose({ refresh, result, made_from });
 						:value="m.kind"
 						readonly
 					/>
+				</Section>
+				<Section
+					v-if="is_list"
+					:title="__('Filters')"
+					:can_add="false"
+					:count="list_filters.length"
+					readonly
+					data-explore="fixed-filters"
+				>
+					<Item
+						v-for="f in list_filters"
+						:key="f"
+						icon="lucide-filter"
+						:label="f"
+						readonly
+					/>
+					<p v-if="!list_filters.length" class="px-2 text-p-sm text-ink-gray-5">
+						{{ __("Every row of its source, of any date") }}
+					</p>
 				</Section>
 				<Section
 					v-if="columns.length"

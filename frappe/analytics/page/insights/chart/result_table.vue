@@ -7,6 +7,8 @@ import { ChartContainer } from "frappe-ui/charts";
 import { List, ListCell, ListHeader, ListHeaderCellSort, ListRow, ListRows } from "frappe-ui/list";
 import { translate as __ } from "@framework/ui/utils";
 
+import ScrollShades from "../builder_shell/scroll_shades.vue";
+import { use_scroll_edges } from "../builder_shell/scroll_edges.js";
 import { sort_rows } from "./chart_config.js";
 
 const props = defineProps({
@@ -21,6 +23,8 @@ const props = defineProps({
 const emit = defineEmits(["row-click"]);
 
 const sort = ref({ by: null, order: "asc" });
+const box = ref(null);
+const edges = use_scroll_edges(box);
 
 // the cell a click landed on: a metric cell drills into its own column's metric
 let clicked_metric = null;
@@ -90,63 +94,72 @@ function direction(column) {
 			</div>
 		</template>
 		<!-- a narrow card scrolls sideways rather than squeezing columns out of sight -->
-		<div class="h-full overflow-auto">
-			<List :columns="tracks" divider="full" class="list-row-px-2 min-w-max">
-				<ListHeader class="sticky top-0 z-10 bg-surface-elevation-2">
-					<ListHeaderCellSort
-						v-for="column in columns"
-						:key="column.name"
-						:align="column.align"
-						:direction="direction(column)"
-						@click="toggle(column)"
-					>
-						<span class="block truncate" :title="column.label">{{
-							column.label
-						}}</span>
-					</ListHeaderCellSort>
-				</ListHeader>
-				<ListRows :items="rows" row-key="__key" v-slot="{ item }">
-					<ListRow @click="on_row(item)">
-						<ListCell
+		<div class="relative h-full overflow-hidden">
+			<div ref="box" class="h-full overflow-auto" @scroll.passive="edges.update">
+				<List :columns="tracks" divider="full" class="list-row-px-2 min-w-max">
+					<ListHeader class="sticky top-0 z-10 bg-surface-elevation-2">
+						<ListHeaderCellSort
 							v-for="column in columns"
 							:key="column.name"
-							@click="on_cell(column)"
+							:align="column.align"
+							:direction="direction(column)"
+							@click="toggle(column)"
+						>
+							<span class="block truncate" :title="column.label">{{
+								column.label
+							}}</span>
+						</ListHeaderCellSort>
+					</ListHeader>
+					<ListRows :items="rows" row-key="__key" v-slot="{ item }">
+						<ListRow @click="on_row(item)">
+							<ListCell
+								v-for="column in columns"
+								:key="column.name"
+								@click="on_cell(column)"
+								:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
+							>
+								<span
+									class="truncate"
+									:class="
+										column.kind === 'metric'
+											? 'text-ink-gray-8'
+											: 'text-ink-gray-7'
+									"
+								>
+									{{ column.format(item[column.name], item) }}
+								</span>
+							</ListCell>
+						</ListRow>
+					</ListRows>
+					<ListRow
+						v-if="table.totals"
+						class="sticky bottom-0 bg-surface-elevation-2 font-medium"
+					>
+						<ListCell
+							v-for="(column, i) in columns"
+							:key="column.name"
 							:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
 						>
 							<span
-								class="truncate"
-								:class="
-									column.kind === 'metric'
-										? 'text-ink-gray-8'
-										: 'text-ink-gray-7'
-								"
+								v-if="total_lines(column).length"
+								class="flex flex-col items-end text-ink-gray-8"
 							>
-								{{ column.format(item[column.name], item) }}
+								<span v-for="line in total_lines(column)" :key="line">{{
+									line
+								}}</span>
 							</span>
+							<span v-else-if="i === 0" class="truncate text-ink-gray-8">{{
+								table.total_label || __("Total")
+							}}</span>
 						</ListCell>
 					</ListRow>
-				</ListRows>
-				<ListRow
-					v-if="table.totals"
-					class="sticky bottom-0 bg-surface-elevation-2 font-medium"
-				>
-					<ListCell
-						v-for="(column, i) in columns"
-						:key="column.name"
-						:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
-					>
-						<span
-							v-if="total_lines(column).length"
-							class="flex flex-col items-end text-ink-gray-8"
-						>
-							<span v-for="line in total_lines(column)" :key="line">{{ line }}</span>
-						</span>
-						<span v-else-if="i === 0" class="truncate text-ink-gray-8">{{
-							table.total_label || __("Total")
-						}}</span>
-					</ListCell>
-				</ListRow>
-			</List>
+				</List>
+			</div>
+			<ScrollShades
+				:left="edges.left.value"
+				:right="edges.right.value"
+				surface="from-surface-elevation-2"
+			/>
 		</div>
 	</ChartContainer>
 </template>
