@@ -136,10 +136,18 @@ const empty_text = computed(() =>
 		? __("Nothing matches these filters and this period. Change one in Filters.")
 		: ""
 );
+// a number grouped only to keep its currencies apart is still a number: a figure per currency
+// or company, labelled by it
+const apart_number = computed(() => {
+	const r = result.value;
+	if (!r || ex.chart_type.value !== "Number" || current_mode.value !== "grouped") return false;
+	const groups = r.columns.filter((c) => c.kind === "group");
+	return groups.length > 0 && groups.every((c) => c.currency_group || c.currency_apart);
+});
 // a row of numbers: one card each
 const number_cards = computed(() => {
 	const r = result.value;
-	if (!r || current_mode.value !== "number") return [];
+	if (!r || (current_mode.value !== "number" && !apart_number.value)) return [];
 	return cards_of(r.columns, r.rows).map((card) => ({
 		...card,
 		...number_figures(card.columns, card.rows, {
@@ -603,7 +611,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				/>
 				<template v-else-if="show_chart">
 					<div
-						v-if="current_mode === 'number' && ex.chart_type.value === 'Number'"
+						v-if="
+							(current_mode === 'number' || apart_number) &&
+							ex.chart_type.value === 'Number'
+						"
 						class="grid shrink-0 gap-3"
 						:class="
 							number_cards.length > 1

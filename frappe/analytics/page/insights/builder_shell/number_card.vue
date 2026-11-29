@@ -20,7 +20,7 @@ const props = defineProps({
 	title: { type: String, required: true },
 	// the period the figure covers, and any filter of the card's own
 	subtitle: { type: String, default: "" },
-	// [{ value, currency? }]: one per currency
+	// [{ value, currency?, label? }]: one per currency, or one per company labelled by it
 	figures: { type: Array, default: () => [] },
 	loading: { type: Boolean, default: false },
 	// what failed, in the person's words
@@ -117,7 +117,9 @@ watch(figure, (now) => {
 });
 onBeforeUnmount(() => observer.disconnect());
 watch(() => shown.value.map(text).join("|"), fit);
-const spoken = computed(() => texts.value.map((t) => t.whole).join(__(" and ")));
+const spoken = computed(() =>
+	texts.value.map((t) => (t.label ? `${t.label} ${t.whole}` : t.whole)).join(__(" and "))
+);
 // the change as it is written, to one decimal: its arrow and tone follow what is written, so
 // "0%" never has an arrow
 const rounded = computed(() =>
@@ -244,12 +246,21 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 				>
 					<span
 						v-for="(t, k) in texts"
-						:key="t.currency || k"
-						class="max-w-full truncate"
-						:title="t.whole"
-						data-figure
-						>{{ t.text }}</span
+						:key="t.label || t.currency || k"
+						class="flex min-w-0 max-w-full flex-col"
 					>
+						<!-- a figure of one company among several says whose it is -->
+						<span
+							v-if="t.label"
+							class="truncate text-sm font-normal text-ink-gray-5"
+							:title="t.label"
+							data-figure-label
+							>{{ t.label }}</span
+						>
+						<span class="max-w-full truncate" :title="t.whole" data-figure>{{
+							t.text
+						}}</span>
+					</span>
 				</component>
 				<div
 					v-if="delta_text"

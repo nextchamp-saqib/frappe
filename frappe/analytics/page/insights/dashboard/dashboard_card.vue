@@ -16,6 +16,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
+import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
@@ -60,6 +61,14 @@ const data = ref(null);
 const error = ref(null);
 const loading = ref(false);
 let request = 0;
+// a number that would add amounts of several currencies: the engine's refusal, with its ways; the
+// way a reader took for this visit, and whether this person may keep it on the chart
+const refusal = ref(null);
+const way = ref("");
+const taking = ref("");
+const can_keep = ref(false);
+const keep_detail = ref("");
+const keeping = ref(false);
 
 const is_chart = computed(() => props.item.item_type === "Chart");
 const ex = computed(() => props.editor?.ex || null);
@@ -115,6 +124,7 @@ async function load() {
 	const id = ++request;
 	loading.value = true;
 	error.value = null;
+	refusal.value = null;
 	try {
 		const answer = ex.value ? await run_live() : await run_saved();
 		if (id !== request) return;
@@ -133,16 +143,15 @@ async function load() {
 			return;
 		}
 		if (answer.result?.refused) {
-			// amounts of several currencies are not added: the engine says so, in words
+			// amounts of several currencies are not added: the engine says so, with its ways
 			data.value = null;
-			error.value = {
-				message: answer.result.refused.says,
-				permission: true,
-				currencies: true,
-			};
+			refusal.value = answer.result.refused;
+			if (!ex.value && !way.value) know_keep();
 			return;
 		}
 		data.value = answer;
+		// the way shown now, with the refusal it was taken from, for Back and Keep
+		if (answer.result?.way && answer.refused) refusal.value = answer.refused;
 	} catch (e) {
 		if (id !== request) return;
 		data.value = null;
@@ -177,7 +186,19 @@ function saved_args() {
 }
 
 async function run_saved() {
-	const answer = await call("frappe.analytics.api.get_chart_data", saved_args());
+	if (way.value) {
+		// a way taken for this visit: the refusal it came from is kept to go Back to, or Keep
+		const refused = refusal_kept;
+		const answer = await call("frappe.analytics.api.get_chart_data", {
+			...saved_args(),
+			way: way.value,
+		});
+		return { ...(await with_spec(answer)), refused };
+	}
+	return with_spec(await call("frappe.analytics.api.get_chart_data", saved_args()));
+}
+
+async function with_spec(answer) {
 	if (answer.locked) return answer;
 	const skipped = answer.result?.skipped_filters || [];
 	const spec = spec_as_run(answer.chart.spec, answer.run, skipped);
@@ -211,6 +232,79 @@ async function run_live() {
 	const spec = spec_as_run(live_spec.value, run, result.skipped_filters || []);
 	return { result, spec: as_covered(spec, result.covers) };
 }
+
+// -- a refusal's ways: a reader's press shows that way for the visit (get_chart_data's `way`); in
+// Edit it is the panel's change, as in Explore; an editor of the chart may Keep it
+
+let refusal_kept = null;
+async function take(w) {
+	if (ex.value) return ex.value.take_way(w);
+	refusal_kept = refusal.value;
+	taking.value = w.way;
+	way.value = w.way;
+	try {
+		await load();
+	} finally {
+		taking.value = "";
+	}
+}
+function back() {
+	way.value = "";
+	refusal_kept = null;
+	load();
+}
+async function know_keep() {
+	can_keep.value = false;
+	keep_detail.value = "";
+	const chart = props.item.chart;
+	try {
+		const [write, boards] = await Promise.all([
+			call("frappe.client.has_permission", {
+				doctype: "Chart",
+				docname: chart,
+				perm_type: "write",
+			}),
+			call("frappe.client.get_list", {
+				doctype: "Dashboard",
+				filters: [["Dashboard Item", "chart", "=", chart]],
+				fields: ["name"],
+				limit_page_length: 0,
+			}),
+		]);
+		if (chart !== props.item.chart) return;
+		can_keep.value = Boolean(write?.has_permission);
+		keep_detail.value =
+			(boards || []).length > 1
+				? __("Changes {0} on {1} dashboards", [title.value, boards.length])
+				: __("Changes {0} for everyone who reads it", [title.value]);
+	} catch {
+		can_keep.value = false;
+	}
+}
+// Keep saves the way's spec as the chart's; Explore then reads the chart from it, not from the
+// steps it kept of the spec before
+async function keep() {
+	const w = (refusal.value?.ways || []).find((x) => x.way === way.value);
+	if (!w) return;
+	keeping.value = true;
+	try {
+		const { explore, ...options } = data.value?.chart?.options || {};
+		await call("frappe.client.set_value", {
+			doctype: "Chart",
+			name: props.item.chart,
+			fieldname: { spec: JSON.stringify(w.spec), options: JSON.stringify(options) },
+		});
+		way.value = "";
+		refusal_kept = null;
+		host.notify?.(__("Kept: {0} reads {1}", [title.value, w.label.toLowerCase()]), "green");
+		await load();
+	} catch (e) {
+		host.notify?.(error_text(e), "red");
+	} finally {
+		keeping.value = false;
+	}
+}
+const shown_way = computed(() => (data.value?.result?.way && refusal.value ? way.value : ""));
 
 // the rows behind a number read the buckets it was read in: a Number on the dashboard's quarter
 // reads the quarter, not its own months (frappe.analytics.engine.number_for_period)
@@ -360,6 +454,7 @@ function has_values(r) {
 // what is drawn: a state, the number, or the chart
 const state = computed(() => {
 	if (error.value) return error.value.permission ? "refused" : "failed";
+	if (refusal.value && !data.value) return "currencies";
 	if (ex.value && !live_spec.value) return rows_mode.value ? "rows" : "pick";
 	if (!result.value) return "loading";
 	if (is_number.value) return "number";
@@ -501,8 +596,8 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:figures="figures?.figures || []"
 					:delta="figures?.delta || null"
 					:loading="state === 'loading'"
-					:error="state === 'failed' || error?.currencies ? error.message : ''"
-					:refused="state === 'refused' && !error.currencies ? error.message : ''"
+					:error="state === 'failed' ? error.message : ''"
+					:refused="state === 'refused' ? error.message : ''"
 					:locale="host.locale"
 					:formats="host.number_formats || null"
 					:opens="!editing && state === 'number' && Boolean(figures?.figures.length)"
@@ -525,12 +620,42 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					</template>
 				</NumberCard>
 
+				<!-- a number that would add two currencies: the compact refusal and its ways -->
+				<ChartContainer
+					v-else-if="state === 'currencies'"
+					:title="title"
+					:subtitle="subtitle"
+					data-card-currencies
+				>
+					<template #actions>
+						<CardActions
+							:notes="notes"
+							:title="title"
+							:editing="editing"
+							:loading="loading"
+							:menu="null"
+							@grip="emit('grip')"
+							@remove="emit('remove')"
+						/>
+					</template>
+					<div class="flex h-full items-center">
+						<CurrencyRefusal
+							:refused="refusal"
+							shape="card"
+							:taking="taking"
+							@take="take"
+						/>
+					</div>
+				</ChartContainer>
+
 				<AnalyticsChart
 					v-else-if="state === 'chart'"
 					:chart_type="chart_type"
 					:columns="result.columns"
 					:rows="result.rows"
 					:partial="result.partial || null"
+					:totals="result.totals || null"
+					:range_end="result.covers?.end || null"
 					:options="options"
 					:title="title"
 					:subtitle="subtitle"
@@ -606,11 +731,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 							? empty_message
 							: ''
 					"
-					:detail="
-						state === 'refused' && !error.currencies
-							? __('Ask your System Manager for access')
-							: ''
-					"
+					:detail="state === 'refused' ? __('Ask your System Manager for access') : ''"
 					:actions="state === 'empty' ? empty_actions : null"
 					:class="is_number ? 'min-h-[100px]' : ''"
 					@action="on_state_action"
@@ -627,6 +748,22 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 						/>
 					</template>
 				</ResultState>
+				<!-- a way shown for this visit: which, Back, and Keep for an editor of the chart -->
+				<CurrencyRefusal
+					v-if="shown_way && !editing"
+					class="shrink-0 pt-2"
+					:class="on_number_card ? 'px-1' : ''"
+					:refused="refusal"
+					:taken="shown_way"
+					:can_keep="can_keep"
+					:keep_detail="keep_detail"
+					:keeping="keeping"
+					:taken_detail="
+						can_keep ? '' : __('Only for you, now. Its editors can keep it.')
+					"
+					@back="back"
+					@keep="keep"
+				/>
 			</div>
 		</template>
 

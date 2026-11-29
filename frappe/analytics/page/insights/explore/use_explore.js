@@ -434,7 +434,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			next.forEach((s, k) => {
 				const before = steps.value[k];
 				if (!before) return;
-				s.chart_type = before.chart_type;
+				// a number stays a number: a figure per currency or company, not a bar each
+				s.chart_type = before.chart_type || (mode(before) === "number" ? "Number" : null);
 				if (before.options) s.options = before.options;
 			});
 			steps.value = [...next, ...steps.value.slice(i + 1)];
