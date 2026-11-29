@@ -204,6 +204,8 @@ defineExpose({ refresh, result, made_from });
 					:columns="result.columns"
 					:rows="result.rows"
 					:partial="result.partial"
+					:totals="result.totals || null"
+					:range_end="result.covers?.end || null"
 					:options="options"
 					:title="title"
 					:card="false"

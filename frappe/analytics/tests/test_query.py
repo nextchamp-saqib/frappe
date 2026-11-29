@@ -349,6 +349,18 @@ class TestQuery(IntegrationTestCase):
 		self.assertEqual(totals(parse(spec)), {"total": total, "average": average})
 		self.assertEqual(api.query(spec, totals=1)["totals"], {"total": total, "average": average})
 		self.assertNotIn("totals", api.query(spec))
+		self.assertEqual(
+			api.query({**spec, "metrics": spec["metrics"][:2], "group_by": [], "time": None}, totals=1)[
+				"totals"
+			],
+			{},
+		)
+		# a formula over a value shown as a share has no total either, and the rest still do
+		share = self.inline("Share", show_as="share_of_total")
+		ratio = {"label": "Ratio", "formula": "{total} / {share}"}
+		self.assertEqual(totals(parse({**spec, "metrics": [self.inline(), share, ratio]})), {"total": total})
+		# under a limit the total is the rows shown, which the table adds itself
+		self.assertEqual(totals(parse({**spec, "limit": 2})), {})
 
 	def test_a_change_from_zero_and_a_share_of_a_total_of_zero(self):
 		time = {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-04-30"}}

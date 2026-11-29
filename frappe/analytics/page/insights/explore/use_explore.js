@@ -405,7 +405,7 @@ export function use_explore(props, { embedded = false } = {}) {
 	});
 	// a result drawn as a Table asks again for its totals
 	watch(chart_type, (now) => {
-		if (now === "Table" && result.value && !result.value.totals) refresh();
+		if (now === "Table" && result.value && !("totals" in result.value)) refresh();
 	});
 	const chart_options = computed({
 		get: () => step.value?.options || {},

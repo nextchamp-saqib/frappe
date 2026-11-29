@@ -128,8 +128,9 @@ def query(
 	parsed = parse(spec)
 	options = run_options(filters, time_range, compare_to_date, interval=interval)
 	result = engine.run(parsed, options)
-	if frappe.utils.cint(totals) and (parsed.group_by or parsed.interval):
-		result["totals"] = engine.totals(parsed, options)
+	if frappe.utils.cint(totals):
+		# asked, always answered: an ungrouped result's one row is its own total
+		result["totals"] = engine.totals(parsed, options) if parsed.group_by or parsed.interval else {}
 	return result
 
 

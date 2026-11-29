@@ -1066,6 +1066,64 @@ describe("the Chart tab's options (spec part 11)", () => {
     );
   });
 
+  test("the axis is padded from its last period, whatever the rows' order or a Not set", () => {
+    const rows = monthly.map((r) => r.slice(0, 2));
+    for (const data of [[...rows].reverse(), [...rows, [null, 4]]])
+      assert.deepEqual(
+        chart_config(
+          "Bar",
+          [MONTH, SALES],
+          data,
+          { axis_to_range_end: true },
+          { ...ENV, range_end: "2026-06-30" }
+        )
+          .component_props.data.map((r) => r.period)
+          .slice(-3),
+        ["2026-04-01", "2026-05-01", "2026-06-01"]
+      );
+  });
+
+  test("values with no group draw their reference lines, and say they do not stack", () => {
+    const config = chart_config(
+      "Bar",
+      [SALES, COUNT],
+      [[250, 4]],
+      { stacked: true, reference_lines: [{ value: 100, label: "Target" }] },
+      ENV
+    );
+    assert.equal(config.component_props.referenceLines.length, 1);
+    assert.equal(config.component_props.stacked, undefined);
+    assert.match(config.notes[0], /each value is a bar of its own/);
+  });
+
+  test("amounts in two currencies are not stacked into one bar, and the chart says why", () => {
+    const CURRENCY = {
+      name: "currency",
+      label: "Currency",
+      kind: "group",
+      fieldtype: "Link",
+      currency_group: true,
+    };
+    const PER = {
+      ...SALES,
+      currency_field: "currency",
+      currencies: ["INR", "USD"],
+    };
+    const config = chart_config(
+      "Row",
+      [CURRENCY, PER],
+      [
+        ["INR", 5000],
+        ["USD", 120],
+      ],
+      { stacked: "percent" },
+      ENV
+    );
+    assert.notEqual(config.component_props.x, "__all");
+    assert.equal(config.component_props.stacked, undefined);
+    assert.match(config.notes[0], /amounts are in INR, USD/);
+  });
+
   test("a pie is a whole ring or a half one, and says which values it leaves out (DK16, RV06)", () => {
     const half = chart_config(
       "Donut",

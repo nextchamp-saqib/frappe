@@ -266,8 +266,16 @@ function axis_config(type, shape, options, fmt, env) {
 		split_values: {},
 	};
 
-	// no time, one group, stacked: the groups are one bar, each a part of it (DK16)
-	if (!time && groups.length === 1 && metrics.length === 1 && options.stacked && type !== "line")
+	// no time, one group, stacked: the groups are one bar, each a part of it (DK16); not when its
+	// amounts are in two currencies, which never add up
+	if (
+		!time &&
+		groups.length === 1 &&
+		metrics.length === 1 &&
+		options.stacked &&
+		type !== "line" &&
+		currencies_in(metric, records).length < 2
+	)
 		return one_bar(type, shape, options, fmt, env, meta);
 
 	// no time and no group: each metric is a bar of its own
@@ -279,17 +287,24 @@ function axis_config(type, shape, options, fmt, env) {
 		}));
 		metrics.forEach((m) => (meta.x_values[m.label || m.name] = {}));
 		meta.x = x;
-		return {
-			component_props: {
-				...axis_props(type, options, metric, fmt),
-				data,
-				x,
-				y: "value",
-				seriesConfig: { value: series_style(metric, options, fmt, env) },
-				xAxis: { title: options.x_label || undefined },
-			},
-			meta,
+		const props = {
+			...axis_props(type, { ...options, stacked: false }, metric, fmt),
+			data,
+			x,
+			y: "value",
+			seriesConfig: { value: series_style(metric, options, fmt, env) },
+			xAxis: { title: options.x_label || undefined },
 		};
+		const notes = options.stacked
+			? [
+					translate(
+						env,
+						"Not stacked: each value is a bar of its own. Group by a field to stack."
+					),
+			  ]
+			: [];
+		reference_lines(props, options, metric, fmt, notes, env);
+		return { component_props: props, meta, notes };
 	}
 
 	// the x axis is the time column, else the first group; the groups left split the series
@@ -393,6 +408,12 @@ function axis_config(type, shape, options, fmt, env) {
 		);
 	}
 	const notes = [];
+	if (several && options.stacked)
+		notes.push(
+			translate(env, "Not stacked: its amounts are in {0}, which do not add up.", [
+				currencies.join(", "),
+			])
+		);
 	stack_notes(type, props, meta, metrics, options, notes, env);
 	reference_lines(props, options, axis_metric, fmt, notes, env);
 	return { component_props: props, meta, notes };
@@ -484,8 +505,10 @@ function one_bar(type, shape, options, fmt, env, meta) {
 // line or a plan reads against the whole range (spec part 6); the number of rows added
 function pad_to_range_end(data, x, shape, env) {
 	const end = String(env.range_end || "").slice(0, 10);
-	const last = data.length ? String(data[data.length - 1][x]).slice(0, 10) : "";
-	if (!end || !last || !STEP[shape.grain]) return 0;
+	// from the last period with a date; rows sorted newest first are not padded, nor a "Not set"
+	const dates = data.map((row) => String(row[x] ?? "").slice(0, 10)).filter(is_ymd);
+	const last = dates.length ? dates[dates.length - 1] : "";
+	if (!end || !last || dates.some((d) => d > last) || !STEP[shape.grain]) return 0;
 	let added = 0;
 	for (let at = STEP[shape.grain](last); at <= end && added < 400; at = STEP[shape.grain](at)) {
 		data.push({ [x]: at });
@@ -494,6 +517,7 @@ function pad_to_range_end(data, x, shape, env) {
 	return added;
 }
 
+const is_ymd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 const ymd = (d) =>
 	`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
 		d.getDate()

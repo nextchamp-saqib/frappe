@@ -121,6 +121,15 @@ describe("a series", () => {
     );
     assert.equal(stack_why_not("Bar", {}, [NET], { split: true }), "");
     assert.equal(stack_why_not("Row", {}, [NET], { one_bar: true }), "");
+    // an Area's one group is not one bar; values with no group are bars of their own
+    assert.match(
+      stack_why_not("Area", { area: true }, [NET], { one_bar: true }),
+      /One series/
+    );
+    assert.match(
+      stack_why_not("Bar", {}, [NET, COUNT], { grouped: false }),
+      /group by a field/
+    );
     assert.equal(stack_why_not("Bar", {}, [NET, COUNT]), "");
     const on_right = { series: { invoices: { type: "line", axis: "y2" } } };
     assert.equal(

@@ -18,6 +18,7 @@ const props = defineProps({
 	placeholder: { type: String, default: "" },
 	// a number's least, and the words for no number ("Follows the data")
 	least: { type: Number, default: null },
+	most: { type: Number, default: null },
 	// series: the marks it may take, and why it may not take the right axis ("" when it may)
 	marks: { type: Array, default: () => ["bar", "line", "area"] },
 	axis_why_not: { type: String, default: "" },
@@ -50,7 +51,15 @@ const why_not = computed(() => {
 		const n = read_number(text.value);
 		if (n === null) return __("Type a number, or leave it empty");
 		if (props.least !== null && n < props.least) return __("At least {0}", [props.least]);
+		if (props.most !== null && n > props.most) return __("At most {0}", [props.most]);
 	}
+	// as long as the saved options take (spec.py's reader)
+	const longest = props.kind === "long_text" ? 1000 : 140;
+	if (
+		["text", "long_text", "line"].includes(props.kind) &&
+		String(text.value).trim().length > longest
+	)
+		return __("At most {0} characters", [longest]);
 	if (props.kind === "line" && read_number(at.value) === null)
 		return String(at.value).trim()
 			? __("Type a number for where it sits")

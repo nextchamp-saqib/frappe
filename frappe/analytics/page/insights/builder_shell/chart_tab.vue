@@ -133,7 +133,11 @@ const stack_reason = computed(() =>
 		type.value,
 		o.value,
 		values.value,
-		{ split: split.value, one_bar: one_bar.value },
+		{
+			split: split.value,
+			one_bar: one_bar.value,
+			grouped: has_time.value || groups.value > 0,
+		},
 		__
 	)
 );
@@ -295,6 +299,7 @@ function open_slices(el) {
 			title: __("Slices before Others"),
 			value: o.value.max_series,
 			least: 1,
+			most: 1000,
 			placeholder: __("Empty: all of them"),
 		},
 		(v) => set("max_series", v === null ? null : Math.round(v))

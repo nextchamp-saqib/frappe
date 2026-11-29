@@ -214,14 +214,16 @@ export function stack_why_not(
 	type,
 	options,
 	values,
-	{ split = false, one_bar = false } = {},
+	{ split = false, one_bar = false, grouped = true } = {},
 	__ = ID
 ) {
 	const chart_type = type === "Area" ? "Line" : type;
 	const stacks = (v) => mark_of(chart_type, options, v.key) !== "line";
 	if (type === "Line" && !values.some(stacks))
 		return __("Lines do not stack: pick Area to stack");
-	if (split || one_bar) return "";
+	if (!grouped) return __("Each value is a bar of its own: group by a field to stack");
+	// one group, no time: a Bar or Row draws its groups as the parts of one bar; a Line does not
+	if (split || (one_bar && chart_type !== "Line")) return "";
 	if (values.filter((v) => stacks(v) && axis_of(options, v) === "y").length < 2)
 		return __("One series: nothing to stack");
 	return "";

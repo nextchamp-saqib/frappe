@@ -191,14 +191,22 @@ def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
 
 def totals(spec: Spec, options: RunOptions | None = None) -> dict:
 	"""A Table's total row: the spec run without its groups and periods, so the total of an average
-	is the average of every row, not a sum of averages. None for a value shown as a change or a
-	share, or under an each group (a record in several groups), where one run is not the total; none
-	when the run does not give one row, as when amounts in several currencies are refused."""
-	if spec.each_groups():
+	is the average of every row, not a sum of averages. No total for a value shown as a change or a
+	share, or under an each group (a record in several groups), where one run is not the total, nor
+	when the run does not give one row, as when amounts in several currencies are refused. Nothing
+	under a limit: its total is the sum of the rows shown, which the table adds itself."""
+	if spec.each_groups() or spec.limit:
 		return {}
+	# a value shown as a change or a share goes, and so does a formula that names one gone
+	metrics, gone = list(spec.metrics), set()
+	while dropped := [
+		m for m in metrics if m.show_as or set(FORMULA_REF.findall(getattr(m, "formula", None) or "")) & gone
+	]:
+		gone |= {m.key for m in dropped}
+		metrics = [m for m in metrics if m not in dropped]
 	whole = replace(
 		spec,
-		metrics=tuple(m for m in spec.metrics if not m.show_as),
+		metrics=tuple(metrics),
 		group_by=(),
 		time=Time(None, spec.range) if spec.range else None,
 		order_by=(),
