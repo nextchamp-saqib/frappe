@@ -158,9 +158,6 @@ export const SHOW_AS = [
 	{ value: "share_of_total", label: "Share of total" },
 ];
 
-// shown as these, an amount reads as a percent, in no currency
-const PERCENT_SHOW_AS = ["percent_change", "share_of_total"];
-
 /** "change from the month before", "running total"; empty for the value itself. */
 export function show_as_words(show_as, interval = null, __ = (t, a) => fill(t, a)) {
 	if (!show_as) return "";
@@ -373,8 +370,7 @@ function step_spec(steps, i, ctx) {
 		if (
 			def.field &&
 			field_type(n.field) === "Currency" &&
-			!["count", "count_distinct"].includes(def.aggregate) &&
-			!PERCENT_SHOW_AS.includes(n.show_as)
+			!["count", "count_distinct"].includes(def.aggregate)
 		)
 			def.format = "currency";
 		if (n.precision !== undefined && n.precision !== null) def.precision = n.precision;
@@ -962,6 +958,8 @@ export function condition_of_range(range, date_field) {
 		];
 	}
 	if (range.from && range.to) return [date_field, "between", [range.from, range.to]];
+	if (range.from) return [date_field, ">=", range.from];
+	if (range.to) return [date_field, "<=", range.to];
 	return null;
 }
 
@@ -991,6 +989,8 @@ const ROLLING_PRESETS = ["last 6 months"];
 export function range_of_condition([, op, value]) {
 	if (op === "between" && Array.isArray(value) && value[0] && value[1])
 		return { from: value[0], to: value[1] };
+	if (op === ">=" && value) return { from: value };
+	if (op === "<=" && value) return { to: value };
 	if (op !== "timespan") return null;
 	const v = String(value || "").toLowerCase();
 	if (v === "today") return { calendar: "current", unit: "day" };

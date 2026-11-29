@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  condition_of_range,
   key_of,
   list_filters,
   mode,
   new_step,
+  range_as_filter,
+  range_of_condition,
   result_name,
   steps_for,
   steps_from_spec,
@@ -1015,4 +1018,18 @@ test("a list of rows says why it is not saved as a chart", () => {
   assert.match(cannot_save(steps, 1), /Group By or a Value/);
   steps[1].filters = [["count", ">", 2]];
   assert.equal(cannot_save(steps, 1), "");
+});
+
+test("a range open at one end is said and filtered, and comes back", () => {
+  for (const [range, condition] of [
+    [{ from: "2026-04-01" }, ["posting_date", ">=", "2026-04-01"]],
+    [{ to: "2026-09-30" }, ["posting_date", "<=", "2026-09-30"]],
+  ]) {
+    assert.deepEqual(condition_of_range(range, "posting_date"), condition);
+    assert.deepEqual(
+      range_as_filter(range, "posting_date", "2026-11-29"),
+      condition
+    );
+    assert.deepEqual(range_of_condition(condition), range);
+  }
 });

@@ -12,8 +12,9 @@ export function filters_after_removal(filters, items, chart) {
 	const gone = [];
 	for (const f of filters) {
 		const named = Array.isArray(f.applies_to) ? f.applies_to.filter((c) => c !== chart) : null;
-		if ((named && !named.length) || (!named && !charts_left))
-			gone.push(f.label || f.fieldname);
+		// a filter that named this chart and no other goes with it; one that named none stays
+		const served_only_this = named && !named.length && f.applies_to.includes(chart);
+		if (served_only_this || (!named && !charts_left)) gone.push(f.label || f.fieldname);
 		else kept.push(named ? { ...f, applies_to: named } : f);
 	}
 	return { filters: kept, gone };

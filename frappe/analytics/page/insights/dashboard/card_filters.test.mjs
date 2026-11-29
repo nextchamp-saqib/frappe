@@ -43,3 +43,12 @@ test("a chart that is still on the dashboard keeps every filter", () => {
     gone: [],
   });
 });
+
+test("a filter that reaches no card stays when another chart's card goes", () => {
+  const none = { ...company, applies_to: [] };
+  const left = [{ item_type: "Chart", chart: "Orders" }];
+  assert.deepEqual(filters_after_removal([none], left, "Sales"), {
+    filters: [none],
+    gone: [],
+  });
+});

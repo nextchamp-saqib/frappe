@@ -16,6 +16,7 @@
       "aggregate": "sum",
       "field": "base_net_total",
       "date_field": "posting_date",
+      "format": "currency",
       "show_as": "share_of_total"
      }
     ],
