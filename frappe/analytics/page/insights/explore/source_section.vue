@@ -72,6 +72,7 @@ function picked({ item }) {
 		:anchor="open.anchor"
 		:opener="open.opener"
 		width="anchor"
+		:min_width="320"
 		:root="root"
 		:current="current"
 		@pick="picked"

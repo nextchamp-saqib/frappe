@@ -619,7 +619,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						class="grid shrink-0 gap-3"
 						:class="
 							number_cards.length > 1
-								? 'grid-cols-2 lg:grid-cols-4'
+								? 'grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]'
 								: 'grid-cols-1 sm:max-w-sm'
 						"
 						data-explore="chart"

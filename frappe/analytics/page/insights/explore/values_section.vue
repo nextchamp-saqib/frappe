@@ -330,8 +330,12 @@ const others = computed(() => {
 	return shown.value
 		.map((n, k) => ({ n, k }))
 		.filter(({ n }) => n !== editing.value && !loops.includes(n))
-		.map(({ n, k }) => ({ id: n.id, label: label(n, k), format: format_of(n) }));
+		.map(({ n, k }) => ({ id: n.id, label: chip_label(n, k), format: format_of(n) }));
 });
+// a column beside a value says what it shows, so its chip is not its value's twin
+function chip_label(n, k) {
+	return n.show_as ? `${label(n, k)}: ${show_as_short(n.show_as, __)}` : label(n, k);
+}
 function format_of(n) {
 	if (n.kind === "formula") return n.format || "number";
 	if (n.doctype) return "number";

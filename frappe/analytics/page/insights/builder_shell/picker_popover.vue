@@ -14,6 +14,8 @@ const props = defineProps({
 	opener: { type: Object, default: null },
 	// a number, or "anchor" to be as wide as what it is placed against
 	width: { type: [Number, String], default: 272 },
+	// as wide as the anchor, but no narrower than this: long names (the Source's DocTypes) stay whole
+	min_width: { type: Number, default: 240 },
 	root: { type: Object, required: true },
 	current: { type: Array, default: () => [] },
 	value: { default: null },
@@ -34,7 +36,7 @@ const px = computed(() => {
 	if (props.width !== "anchor") return props.width;
 	// an item's picker is as wide as the whole item, its × too, as a section's + opens it
 	const row = props.anchor?.closest?.("[data-item]") || props.anchor;
-	return Math.max(row?.getBoundingClientRect?.().width || 272, 240);
+	return Math.max(row?.getBoundingClientRect?.().width || 272, props.min_width);
 });
 // an editor step is 320px wide (P8)
 const wide = ref(false);
