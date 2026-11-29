@@ -9,6 +9,7 @@ import { Button } from "frappe-ui";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 import { format_period } from "../chart/chart_config.js";
 import { use_format } from "../chart/format.js";
@@ -60,7 +61,7 @@ async function load(start = 0) {
 		rows.value = start ? [...rows.value, ...(r.rows || [])] : r.rows || [];
 	} catch (e) {
 		if (id !== request) return;
-		error.value = (e?.messages?.join(" ") || e?.message || "").replace(/<[^>]*>/g, "");
+		error.value = error_text(e, __);
 	} finally {
 		if (id === request) loading.value = false;
 	}

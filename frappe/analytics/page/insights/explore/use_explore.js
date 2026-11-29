@@ -11,6 +11,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { write_chart } from "../charts.js";
+import { can_retry, error_text } from "../errors.js";
 import { today } from "../dates.js";
 import { run_over_chart } from "../explore_link.js";
 import { load_meta, meta_now } from "./meta.js";
@@ -40,20 +41,14 @@ import {
 	to_spec,
 	trail,
 	value_label,
+	same_work,
 } from "./state.js";
 
 // v1: a draft kept before spec v1 holds shapes the spec refuses, so it is not offered back
 const DRAFT = "insights-explore-v1:";
 
-// What a refusal says to a person: plain words for a missing record or one they may not read,
-// else the server's own message
-function plain_error(e) {
-	if (e?.exc_type === "PermissionError")
-		return __("You do not have permission to see this. Ask your System Manager for access.");
-	if (e?.exc_type === "DoesNotExistError")
-		return __("Not found. It may have been deleted or renamed.");
-	return e?.messages?.length ? e.messages.join(" ").replace(/<[^>]*>/g, "") : e?.message;
-}
+// What a refusal or a failure says to a person (errors.js)
+const plain_error = (e) => error_text(e, __);
 
 // `embedded`: drawn inside another screen (a dashboard card in Edit): it keeps no unsaved work of
 // its own in the browser and never leaves the page.
@@ -80,8 +75,28 @@ export function use_explore(props, { embedded = false } = {}) {
 		() => Boolean(chart_ref.value) && JSON.stringify(steps.value) !== saved_steps.value
 	);
 	const note = ref(null); // {text, action?}
+	// the steps as the screen opened, once its first result settled them (a default sort, a
+	// date field): work the person did is what differs from them, and only that is kept or asked
+	// about on the way out
+	const baseline = ref(null);
+	let take_baseline = false;
+	const changed = computed(
+		() =>
+			!embedded &&
+			baseline.value !== null &&
+			steps.value.length > 0 &&
+			JSON.stringify(steps.value) !== baseline.value
+	);
 	const load_error = ref(null);
 	const opening = ref(false);
+	// what load_error is: "refused" (the person may not read it), "failed" (a Retry may mend it)
+	const load_kind = ref(null);
+	const error_retry = ref(false);
+	function load_failed(e) {
+		load_error.value = plain_error(e);
+		load_kind.value =
+			e?.exc_type === "PermissionError" ? "refused" : can_retry(e) ? "failed" : null;
+	}
 	const page_size = ref(20);
 
 	// -- fields of each step's source (describe_source), by source
@@ -241,6 +256,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		loading.value = true;
 		error.value = null;
 		if (!more) {
+		error_retry.value = false;
 			if (i !== shown_at) result.value = rows.value = null;
 			else if (mode(steps.value[i]) === "rows") result.value = null;
 			else rows.value = null;
@@ -296,8 +312,11 @@ export function use_explore(props, { embedded = false } = {}) {
 		} catch (e) {
 			if (mine !== request) return;
 			// a source the user may not read: nothing on the screen can help, so it says only that
-			if (e?.exc_type === "PermissionError") load_error.value = plain_error(e);
-			else error.value = plain_error(e);
+			if (e?.exc_type === "PermissionError") load_failed(e);
+			else {
+				error.value = plain_error(e);
+				error_retry.value = can_retry(e);
+			}
 		} finally {
 			if (mine === request) loading.value = false;
 			// a chart opens as saved once its first result has set what the screen fills in
@@ -307,6 +326,10 @@ export function use_explore(props, { embedded = false } = {}) {
 			}
 		}
 	}
+			if (take_baseline && mine === request) {
+				take_baseline = false;
+				baseline.value = JSON.stringify(steps.value);
+			}
 
 	let timer = null;
 	// the steps as the last change left them, made whole: what the next change is held against
@@ -482,7 +505,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			chart && chart_ref.value?.can_write ? chart : null
 		);
 		chart_ref.value = { name, title, can_write: true };
-		saved_steps.value = JSON.stringify(steps.value);
+		saved_steps.value = baseline.value = JSON.stringify(steps.value);
 		clear_draft();
 		return { charts: [name] };
 	}
@@ -493,8 +516,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	let draft_ready = false;
 	function save_draft() {
 		if (embedded || !draft_key || !draft_ready) return;
-		// a saved chart keeps a draft only while it differs from what was saved
-		if (chart_ref.value && draft_key.startsWith("chart:") && !dirty.value) {
+		// a draft holds only what the person changed: a screen as it opened keeps none
+		if (!changed.value) {
 			clear_draft();
 			return;
 		}
@@ -567,12 +590,15 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_error.value = null;
 		note.value = null;
 		draft_ready = false;
+		load_kind.value = null;
 		chart_ref.value = null;
 		fixed.value = null;
 		saved_steps.value = null;
 		take_saved = false;
 		draft_key = null;
 		const q = props.query || {};
+		baseline.value = null;
+		take_baseline = false;
 		const doctype = props.route[0] ? decodeURIComponent(props.route[0]) : null;
 		let next = null;
 		let next_at = 0;
@@ -583,6 +609,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					load_error.value = c.locked;
 					return;
 				}
+					load_kind.value = "refused";
 				if (c.options?.explore?.steps?.length) {
 					next = c.options.explore.steps;
 					next_at = c.options.explore.at ?? next.length - 1;
@@ -616,6 +643,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					saved_steps.value = JSON.stringify(next);
 					steps.value = shown;
 					at.value = shown.length - 1;
+					take_baseline = true;
 					note.value = {
 						text: __(
 							"Shown with the dashboard's filters and period, which the chart does not have."
@@ -624,13 +652,13 @@ export function use_explore(props, { embedded = false } = {}) {
 					load_sources().catch(() => null);
 					return;
 				}
-				take_saved = true;
+				take_saved = take_baseline = true;
 				draft_key = `chart:${c.name}`;
 				// changes left unsaved when the person went elsewhere come back, still to be saved
 				const draft = embedded ? null : read_draft(draft_key);
 				if (draft?.steps?.length && JSON.stringify(draft.steps) !== JSON.stringify(next)) {
-					take_saved = false;
-					saved_steps.value = JSON.stringify(next);
+					take_saved = take_baseline = false;
+					saved_steps.value = baseline.value = JSON.stringify(next);
 					next = draft.steps;
 					next_at = draft.at || 0;
 					note.value = {
@@ -649,6 +677,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				next_at = next.length - 1;
 			} else if (doctype || q.metric) {
 				let source = doctype ? { type: "DocType", name: doctype } : null;
+				take_baseline = true;
 				// with a DocType given, the metric's date only picks the grouping: a failed lookup opens it ungrouped
 				const info = q.metric ? metric_info([q.metric]) : null;
 				const known = info
@@ -686,7 +715,10 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 				draft_key = `${source.type}:${source.name}`;
 				const draft = !embedded && !filters && !q.metric ? read_draft(draft_key) : null;
-				if (draft?.steps?.length && JSON.stringify(draft.steps) !== JSON.stringify(next)) {
+				take_baseline = true;
+				if (draft?.steps?.length && !same_work(draft.steps, next)) {
+					take_baseline = false;
+					baseline.value = JSON.stringify(next);
 					next = draft.steps;
 					next_at = draft.at || 0;
 					chart_ref.value = draft.chart || null;
@@ -715,12 +747,14 @@ export function use_explore(props, { embedded = false } = {}) {
 		// a saved chart goes back to what was saved
 		if (draft_key?.startsWith("chart:")) {
 			note.value = null;
-			open().catch((e) => (load_error.value = plain_error(e)));
+			open().catch(load_failed);
 			return;
 		}
 		const first = steps.value[0];
 		steps.value = [
 			new_step(
+		baseline.value = null;
+		take_baseline = true;
 				first.source.type === "Result"
 					? { type: "DocType", name: first.source.name }
 					: first.source
@@ -736,7 +770,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		(key) => {
 			if (key === opened) return;
 			opened = key;
-			open().catch((e) => (load_error.value = plain_error(e)));
+			open().catch(load_failed);
 		},
 		{ immediate: true }
 	);
@@ -765,8 +799,13 @@ export function use_explore(props, { embedded = false } = {}) {
 		dirty,
 		note,
 		load_error,
+		changed,
+		discard: clear_draft,
 		opening,
 		page_size,
+		load_kind,
+		error_retry,
+		reopen: () => open().catch(load_failed),
 		fields,
 		related,
 		base_fields,

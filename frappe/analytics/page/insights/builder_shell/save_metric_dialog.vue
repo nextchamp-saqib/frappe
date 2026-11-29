@@ -5,6 +5,7 @@
 import { ref, watch } from "vue";
 import { call, Dialog, ErrorMessage, FormControl } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 const props = defineProps({
 	open: { type: Boolean, default: false },
@@ -42,7 +43,7 @@ async function save() {
 		error.value =
 			e?.exc_type === "PermissionError"
 				? __("You may not create a Metric")
-				: e.messages?.join(" ") || e.message || __("Could not save the Metric");
+				: error_text(e, __) || __("Could not save the Metric");
 	} finally {
 		saving.value = false;
 	}

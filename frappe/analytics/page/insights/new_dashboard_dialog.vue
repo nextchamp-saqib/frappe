@@ -5,6 +5,7 @@ import { ref, watch } from "vue";
 import { Button, call, Dialog, ErrorMessage, FormControl } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "./errors.js";
 
 import { new_dashboard_with } from "./charts.js";
 import { now_datetime } from "./dates.js";
@@ -71,7 +72,7 @@ async function create() {
 		emit("created", doc.name);
 		go(host, dashboard_href(doc.name));
 	} catch (e) {
-		error.value = e.messages?.join(" ") || e.message;
+		error.value = error_text(e, __);
 	} finally {
 		busy.value = false;
 	}

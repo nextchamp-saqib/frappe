@@ -10,6 +10,7 @@ import {
   new_step,
   range_as_filter,
   range_of_condition,
+  same_work,
   result_name,
   steps_for,
   steps_from_spec,
@@ -1032,4 +1033,12 @@ test("a range open at one end is said and filtered, and comes back", () => {
     );
     assert.deepEqual(range_of_condition(condition), range);
   }
+});
+
+test("a draft that differs only by the sort the list took is no work to bring back (ticket 90)", () => {
+  const fresh = [new_step({ type: "DocType", name: "Sales Invoice" })];
+  const sorted = [{ ...fresh[0], sort: { by: "creation", order: "desc" } }];
+  assert.equal(same_work(JSON.parse(JSON.stringify(sorted)), fresh), true);
+  const filtered = [{ ...sorted[0], filters: [["status", "=", "Paid"]] }];
+  assert.equal(same_work(filtered, fresh), false);
 });

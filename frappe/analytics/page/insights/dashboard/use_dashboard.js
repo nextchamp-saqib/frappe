@@ -4,6 +4,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text as plain_error_text } from "../errors.js";
 
 import { filters_after_removal } from "./card_filters.js";
 
@@ -76,15 +77,10 @@ export function card_title(item) {
 	return item.title ?? item.chart_doc?.title ?? item.chart ?? "";
 }
 
-/** A server error as one line of text: frappe-ui's error carries the server's messages. */
-export function error_text(e) {
-	const text = (e?.messages?.length ? e.messages.join(" ") : e?.message) || String(e || "");
-	return text.replace(/<[^>]*>/g, "");
-}
+export { is_permission_error } from "../errors.js";
 
-export function is_permission_error(e) {
-	return e?.exc_type === "PermissionError" || /not permitted|permission/i.test(error_text(e));
-}
+/** A server error as one line of text, in the person's words (errors.js). */
+export const error_text = (e) => plain_error_text(e, __);
 
 // a new dashboard opens in Edit: the New Dashboard dialog leaves this key in the session
 const OPEN_IN_EDIT = "frappe.analytics.dashboard.new_chart";

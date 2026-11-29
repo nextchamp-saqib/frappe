@@ -82,6 +82,33 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 }
 
 /**
+ * A result of several values as one Number card each: the value's own column, with the result's
+ * time and the currency its amount is split by, so each card reads one reading per currency.
+ *
+ * @returns {Array<{name, label, columns, rows}>}
+ */
+export function number_cards(columns = [], rows = []) {
+	return columns
+		.filter((c) => c.kind === "metric")
+		.map((metric) => {
+			const kept = columns
+				.map((column, i) => ({ column, i }))
+				.filter(
+					({ column }) =>
+						column === metric ||
+						column.kind === "time" ||
+						(metric.currency_field && column.name === metric.currency_field)
+				);
+			return {
+				name: metric.name,
+				label: metric.label || metric.name,
+				columns: kept.map(({ column }) => column),
+				rows: rows.map((row) => kept.map(({ i }) => row[i])),
+			};
+		});
+}
+
+/**
  * What a click on a mark means, as `{metric, time, group, value}`: the metric's name, the
  * time column's value (or null), and each group column's value, as the result holds them.
  * The "Others" slice or series carries `others: true` and no group values.
@@ -281,9 +308,7 @@ function axis_config(type, shape, options, fmt, env) {
 		x,
 		xAxis: {
 			title: options.x_label || undefined,
-			...(time
-				? { format: (value) => period_label(value, shape.grain, env) }
-				: category_axis(type, data.length)),
+			...(time ? time_axis(shape, data.length, env) : category_axis(type, data.length)),
 		},
 	};
 
@@ -333,6 +358,27 @@ function axis_config(type, shape, options, fmt, env) {
 	return { component_props: props, meta };
 }
 
+// a time axis names its periods. Weeks are a category each, named by their first day: echarts'
+// own ticks fall between them and read as bare day numbers
+function time_axis(shape, count, env) {
+	if (shape.grain !== "week")
+		return { format: (value) => period_label(value, shape.grain, env) };
+	return {
+		type: "category",
+		format: (value) => period_label(value, shape.grain, env, week_label),
+		...category_axis("bar", count),
+	};
+}
+
+function week_label(value, env) {
+	const d = to_date(value);
+	if (!d) return String(value ?? "");
+	return new Intl.DateTimeFormat(env.locale || undefined, {
+		day: "numeric",
+		month: "short",
+	}).format(d);
+}
+
 // every category keeps its label: a long list turns its labels and cuts each one short, where
 // echarts would drop every other label without a word
 function category_axis(type, count) {
@@ -354,14 +400,14 @@ function category_axis(type, count) {
  * A period on a time axis, with a note when its bucket holds fewer days than the period: the
  * current one "to date", a first one the timespan cut "from 26 Aug".
  */
-function period_label(value, grain, env) {
+function period_label(value, grain, env, name = null) {
 	// a time axis may hand its ticks over as epoch milliseconds
 	if (typeof value === "number") {
 		const d = new Date(value);
 		const pad = (n) => String(n).padStart(2, "0");
 		value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 	}
-	const label = format_period(value, grain, env);
+	const label = name ? name(value, env) : format_period(value, grain, env);
 	const iso = String(value ?? "").slice(0, 10);
 	const partial = env.partial || {};
 	if (partial.last && iso === String(partial.last.period).slice(0, 10))
@@ -425,8 +471,17 @@ function donut_config(shape, options, fmt, env) {
 	const { time, groups, metrics, records } = shape;
 	const metric = metrics[0];
 	// a donut's slices are shares of one whole, and its hole their sum: not of several currencies
-	if (currencies_in(metric, records).length > 1)
-		return { ...table_config(shape, options, fmt, env), type: "table" };
+	const currencies = currencies_in(metric, records);
+	if (currencies.length > 1)
+		return {
+			component_props: { data: [], category: "category", value: "value" },
+			meta: { metric: metric.name, metrics: [metric.name], groups: [] },
+			refused: translate(
+				env,
+				"These amounts are in {0}, and a donut would add them into one total. Filter to one company, or show them as a bar chart.",
+				[currencies.join(", ")]
+			),
+		};
 	const category_columns = groups.length ? groups : time ? [time] : [];
 	const meta = {
 		metric: metric?.name || null,
@@ -630,17 +685,16 @@ function table_config(shape, options, fmt, env) {
 		("aggregate" in m
 			? ["count", "sum"].includes(m.aggregate)
 			: metric_format(m) !== "Percent");
-	const totals =
-		records.length > 1 && metrics.length
-			? Object.fromEntries(
-					metrics
-						.filter(adds_up)
-						.map((m) => [
-							m.name,
-							records.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0),
-						])
-			  )
-			: null;
+	const adding = records.length > 1 ? metrics.filter(adds_up) : [];
+	// a "Total" row with no number under it is a blank answer: none when nothing adds up
+	const totals = adding.length
+		? Object.fromEntries(
+				adding.map((m) => [
+					m.name,
+					records.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0),
+				])
+		  )
+		: null;
 
 	return {
 		component_props: {},

@@ -9,6 +9,7 @@ import { computed, reactive, ref, shallowRef, watch } from "vue";
 
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 import { load_meta, meta_now } from "../explore/meta.js";
 import { metric_of_doc, number_label, pick_date_field } from "../explore/state.js";
@@ -43,13 +44,7 @@ function parse_filters(value) {
 	}
 }
 
-function plain_error(e) {
-	if (e?.exc_type === "PermissionError")
-		return __("You do not have permission to see this. Ask your System Manager for access.");
-	if (e?.exc_type === "DoesNotExistError")
-		return __("Not found. It may have been deleted or renamed.");
-	return e?.messages?.length ? e.messages.join(" ").replace(/<[^>]*>/g, "") : e?.message;
-}
+const plain_error = (e) => error_text(e, __);
 
 export function use_metric(props) {
 	const name = computed(() => {

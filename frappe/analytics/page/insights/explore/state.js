@@ -1287,3 +1287,11 @@ export function rows_of_related(source, entry, filters = []) {
 export function row_noun(source) {
 	return source?.label || source?.name || "";
 }
+
+/** Whether a kept draft holds no work of the person's against the steps a screen opens with. The
+ * sort a list takes when it first shows is the screen's, not theirs. */
+export function same_work(draft, fresh) {
+	const unsorted = (list) =>
+		list.map((s, i) => (fresh[i] && !fresh[i].sort ? { ...s, sort: undefined } : s));
+	return JSON.stringify(unsorted(draft)) === JSON.stringify(unsorted(fresh));
+}

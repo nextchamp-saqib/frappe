@@ -8,8 +8,10 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { Alert, Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
+import { number_cards as cards_of } from "../chart/chart_config.js";
 import EmptyState from "../empty_state.vue";
 import BuilderPage from "../builder_shell/builder_page.vue";
 import ChartTab from "../builder_shell/chart_tab.vue";
@@ -17,8 +19,10 @@ import ColumnsMenu from "../builder_shell/columns_menu.vue";
 import FootMenu from "../builder_shell/foot_menu.vue";
 import ResultTable from "../builder_shell/result_table.vue";
 import { split_level } from "../builder_shell/use_field_picker.js";
+import DiscardDialog from "../discard_dialog.vue";
+import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import NewDashboardDialog from "../new_dashboard_dialog.vue";
-import { chart_href, dashboard_href, go } from "../explore_link.js";
+import { chart_href, dashboard_href, explore_href, go } from "../explore_link.js";
 import { report_view_href, rows_counted } from "../report_view.js";
 import About from "./about.vue";
 import AddToDashboard from "./add_to_dashboard.vue";
@@ -85,7 +89,7 @@ async function save_chart() {
 		await ex.save({ title: c.title || c.name, chart: c.name });
 		host.notify?.(__("Saved"), "green");
 	} catch (e) {
-		host.notify?.(e.messages?.join(" ") || e.message, "red");
+		host.notify?.(error_text(e, __), "red");
 	}
 }
 function added(name) {
@@ -111,26 +115,20 @@ const has_chart = computed(
 		ex.chart_type.value !== "Table" &&
 		!ex.error.value
 );
+// a result with no rows keeps its card, which says so
 const show_chart = computed(
-	() =>
-		has_chart.value &&
-		!chart_hidden.value &&
-		Boolean((rows_chart.value || result.value)?.rows?.length)
+	() => has_chart.value && !chart_hidden.value && Boolean(rows_chart.value || result.value)
+);
+const empty_text = computed(() =>
+	step.value?.filters?.length || step.value?.range
+		? __("Nothing matches these filters and this period. Change one in Filters.")
+		: ""
 );
 // a row of numbers: one card each
 const number_cards = computed(() => {
 	const r = result.value;
 	if (!r || current_mode.value !== "number") return [];
-	const time = r.columns.filter((c) => c.kind === "time");
-	return r.columns
-		.map((c, k) => ({ c, k }))
-		.filter(({ c }) => c.kind === "metric")
-		.map(({ c, k }) => ({
-			name: c.name,
-			label: c.label || c.name,
-			columns: [...time, c],
-			rows: r.rows.map((row) => [...time.map((_, t) => row[t]), row[k]]),
-		}));
+	return cards_of(r.columns, r.rows);
 });
 const chart_options = computed(() => {
 	const { title, description, ...rest } = ex.chart_options.value;
@@ -335,15 +333,19 @@ function keep_layers(event) {
 	if (path.some((n) => n instanceof Element && n.hasAttribute("data-dismissable-layer")))
 		event.stopPropagation();
 }
-// a reload or a closed tab asks first while a saved chart has changes; a move inside Desk keeps
-// them as a draft that comes back (use_explore)
-function warn_unsaved(event) {
-	if (!ex.dirty.value) return;
-	event.preventDefault();
-	event.returnValue = "";
-}
-window.addEventListener("beforeunload", warn_unsaved);
-onBeforeUnmount(() => window.removeEventListener("beforeunload", warn_unsaved));
+// work the person did here, saved or not yet a chart: every way off the page asks first, with the
+// dashboard's question (leave_guard.js); Discard drops the draft, so it does not come back
+const discarding = ref(false);
+const discard_question = pending_question(discarding);
+ask_before_leaving(
+	host,
+	() => ex.changed.value,
+	async () => {
+		if (!(await discard_question.ask())) return false;
+		ex.discard();
+		return true;
+	}
+);
 
 onMounted(() => {
 	const r = root_el.value?.getRootNode?.();
@@ -358,11 +360,30 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 <template>
 	<div ref="root_el" class="h-full" data-explore="root">
 		<EmptyState
-			v-if="ex.load_error.value"
+			v-if="ex.load_error.value && ex.load_kind.value === 'refused'"
+			icon="lucide-lock"
+			:title="ex.load_error.value"
+			:description="
+				__('Ask your System Manager for access, or explore something you can read.')
+			"
+			data-explore="refused"
+		>
+			<Button :label="__('Home')" @click="go(host, '/desk/insights')" />
+			<Button :label="__('Explore')" @click="go(host, explore_href())" />
+		</EmptyState>
+		<EmptyState
+			v-else-if="ex.load_error.value"
 			icon="lucide-circle-alert"
 			:title="__('Explore could not open this')"
 			:description="ex.load_error.value"
-		/>
+			data-explore="failed"
+		>
+			<Button
+				v-if="ex.load_kind.value === 'failed'"
+				:label="__('Retry')"
+				@click="ex.reopen()"
+			/>
+		</EmptyState>
 		<FixedChart
 			v-else-if="ex.fixed.value"
 			ref="fixed_el"
@@ -399,7 +420,13 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:columns="card.columns"
 							:rows="card.rows"
 							:partial="result.partial"
-							:title="card.label"
+							:title="
+								number_cards.length === 1
+									? ex.chart_options.value.title ||
+									  chart_ref?.title ||
+									  card.label
+									: card.label
+							"
 							:card="false"
 						/>
 					</div>
@@ -411,6 +438,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:rows="rows_chart.rows"
 						:options="chart_options"
 						:title="ex.chart_options.value.title || ''"
+						:empty_text="empty_text"
 						:card="false"
 					/>
 				</div>
@@ -422,6 +450,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:partial="result.partial"
 						:options="chart_options"
 						:title="ex.chart_options.value.title || chart_ref?.title || ''"
+						:empty_text="empty_text"
 						:card="false"
 					/>
 				</div>
@@ -432,7 +461,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				icon="lucide-circle-alert"
 				:title="__('Could not show this')"
 				:description="ex.error.value"
-			/>
+				data-explore="failed"
+			>
+				<Button v-if="ex.error_retry.value" :label="__('Retry')" @click="ex.refresh()" />
+			</EmptyState>
 			<ResultTable
 				v-else-if="step"
 				:columns="table?.columns || []"
@@ -523,6 +555,16 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			:charts="[chart_ref.name]"
 			@new="new_dashboard = true"
 			@close="menu_closed('add')"
+		/>
+		<DiscardDialog
+			:open="discarding"
+			:description="
+				chart_ref
+					? __('Your changes to {0} are not saved.', [chart_ref.title])
+					: __('What you built here is not saved as a chart.')
+			"
+			@update:open="(v) => !v && discard_question.answer(false)"
+			@discard="discard_question.answer(true)"
 		/>
 		<NewDashboardDialog
 			v-model:open="new_dashboard"

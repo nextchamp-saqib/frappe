@@ -17,10 +17,12 @@ export function format_value(value, column, host = {}, row = null) {
 			? "Currency"
 			: fieldtype;
 	if (host.format && FORMATTED.includes(kind)) {
+		// Desk prints an Int with no separators ("1474"); a count reads as every other number here
+		const count = kind === "Int" && column?.kind !== "group";
 		const df = {
-			fieldtype: kind,
+			fieldtype: count ? "Float" : kind,
 			options: kind === "Currency" && column?.currency ? "currency" : undefined,
-			precision: column?.precision ?? (kind === "Float" ? 2 : undefined),
+			precision: count ? 0 : column?.precision ?? (kind === "Float" ? 2 : undefined),
 		};
 		// a record's amount is in its own currency field's currency, which the rows name (`currency_field`)
 		const own = column?.currency_field && row?.[column.currency_field];

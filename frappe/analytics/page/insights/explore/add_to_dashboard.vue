@@ -6,6 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 import HeadMenu from "../builder_shell/head_menu.vue";
 import ListMenu from "../builder_shell/list_menu.vue";
@@ -34,7 +35,7 @@ onMounted(async () => {
 		can_create.value = Boolean(out?.can_create);
 	} catch (e) {
 		dashboards.value = [];
-		error.value = e.messages?.join(" ") || e.message;
+		error.value = error_text(e, __);
 	}
 });
 
@@ -72,7 +73,7 @@ async function pick(item) {
 		host.notify?.(__("Added to {0}", [item.dashboard]), "green");
 		go(host, dashboard_href(item.dashboard));
 	} catch (e) {
-		error.value = e.messages?.join(" ") || e.message;
+		error.value = error_text(e, __);
 	} finally {
 		busy.value = false;
 	}

@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import {
   chart_config,
   format_period,
+  number_cards,
   point_for_event,
   sort_rows,
   time_grain,
@@ -416,7 +417,7 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     assert.equal(config.table.totals?.["Net Sales"], undefined);
   });
 
-  test("a donut of several currencies is drawn as a table: its hole would add them", () => {
+  test("a donut of several currencies stays a donut that says why it is not drawn", () => {
     const config = chart_config(
       "Donut",
       [CURRENCY, PER],
@@ -427,8 +428,46 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       {},
       ENV
     );
-    assert.equal(config.type, "table");
-    assert.ok(config.table);
+    assert.equal(config.type, "donut");
+    assert.equal(config.table, undefined);
+    assert.deepEqual(config.component_props.data, []);
+    assert.match(config.refused, /INR, USD/);
+  });
+
+  test("a table with nothing to add has no Total row", () => {
+    const config = chart_config(
+      "Table",
+      [CURRENCY, PER],
+      [
+        ["INR", 5000],
+        ["USD", 120],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.table.totals, null);
+  });
+
+  test("a card of each value keeps the currency it is split by (ticket 90)", () => {
+    const cards = number_cards(
+      [CURRENCY, PER, COUNT],
+      [
+        ["INR", 13693670, 3],
+        ["USD", 88015761.94, 4],
+      ]
+    );
+    assert.deepEqual(
+      cards.map((c) => c.columns.map((col) => col.name)),
+      [[CURRENCY.name, PER.name], [COUNT.name]]
+    );
+    const config = chart_config(
+      "Number",
+      cards[0].columns,
+      cards[0].rows,
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.value, "₹13.7M · $88M");
   });
 
   test("one currency keeps its symbol", () => {
@@ -623,4 +662,24 @@ test("a bucket reads as the unit the engine says, not as its date's look", () =>
     ENV
   );
   assert.equal(config.component_props.subtitle, "Q4 2026");
+});
+
+describe("a weekly axis (ticket 90)", () => {
+  test("names each week by its first day, not echarts' day numbers", () => {
+    const WEEK = { ...MONTH, interval: "week" };
+    const config = chart_config(
+      "Bar",
+      [WEEK, COUNT],
+      [
+        ["2026-08-23", 1],
+        ["2026-08-30", 2],
+        ["2026-09-06", 3],
+      ],
+      {},
+      ENV
+    );
+    const x = config.component_props.xAxis;
+    assert.equal(x.type, "category");
+    assert.equal(x.format("2026-09-06"), "Sep 6");
+  });
 });

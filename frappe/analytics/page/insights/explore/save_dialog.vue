@@ -3,6 +3,7 @@
 import { ref, watch } from "vue";
 import { Button, Dialog, ErrorMessage, FormControl } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 const props = defineProps({
 	open: { type: Boolean, default: false },
@@ -35,7 +36,7 @@ async function do_save() {
 		emit("update:open", false);
 		emit("saved", saved);
 	} catch (e) {
-		error.value = e.messages?.join(" ") || e.message;
+		error.value = error_text(e, __);
 	} finally {
 		saving.value = false;
 	}

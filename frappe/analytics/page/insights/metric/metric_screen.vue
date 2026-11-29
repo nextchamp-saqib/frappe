@@ -10,6 +10,7 @@ import { computed, ref, watch } from "vue";
 import { Alert, Badge, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { write_chart } from "../charts.js";
@@ -95,7 +96,7 @@ async function to_new_dashboard() {
 		new_dashboard_chart.value = (await number_chart())[0];
 		new_dashboard.value = true;
 	} catch (e) {
-		host.notify?.(e.messages?.join(" ") || e.message, "red");
+		host.notify?.(error_text(e, __), "red");
 	}
 }
 function added(name) {
@@ -129,7 +130,7 @@ async function save() {
 	try {
 		values.value = await m.before_after();
 	} catch (e) {
-		save_error.value = e.messages?.join(" ") || e.message;
+		save_error.value = error_text(e, __);
 	}
 }
 async function store() {
@@ -140,7 +141,7 @@ async function store() {
 		warning.value = false;
 		host.notify?.(__("Saved"), "green");
 	} catch (e) {
-		const text = e.messages?.join(" ") || e.message;
+		const text = error_text(e, __);
 		if (warning.value) save_error.value = text;
 		else host.notify?.(text, "red");
 	} finally {

@@ -1,15 +1,16 @@
 <script setup>
-// A saved chart Explore cannot show as steps: its first step reads more than one DocType. It is
+// A saved chart Explore cannot show as steps (several sources, a formula it cannot split). It is
 // drawn from its stored spec, read only: the chart, and its result as a table. A person can still
 // see it, add it to a dashboard, export its result, and read what it is made from in About.
 import { computed, onMounted, ref, shallowRef } from "vue";
-import { call } from "frappe-ui";
+import { Button, call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
 import EmptyState from "../empty_state.vue";
 import BuilderPage from "../builder_shell/builder_page.vue";
 import ResultTable from "../builder_shell/result_table.vue";
+import { can_retry, error_text } from "../errors.js";
 import { made_from_spec } from "./made_from.js";
 
 const props = defineProps({
@@ -21,11 +22,13 @@ const props = defineProps({
 
 const result = shallowRef(null);
 const error = ref(null);
+const retry = ref(false);
 const loading = ref(false);
 
 async function refresh() {
 	loading.value = true;
 	error.value = null;
+	retry.value = false;
 	try {
 		result.value = await call("frappe.analytics.api.query", {
 			spec: props.chart.spec,
@@ -33,7 +36,8 @@ async function refresh() {
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
 		});
 	} catch (e) {
-		error.value = e.messages?.join(" ") || e.message;
+		error.value = error_text(e, __);
+		retry.value = can_retry(e);
 	} finally {
 		loading.value = false;
 	}
@@ -73,7 +77,10 @@ defineExpose({ refresh, result, made_from });
 			icon="lucide-circle-alert"
 			:title="__('Could not show this')"
 			:description="error"
-		/>
+			data-explore="failed"
+		>
+			<Button v-if="retry" :label="__('Retry')" @click="refresh()" />
+		</EmptyState>
 		<ResultTable
 			v-else
 			:columns="result?.columns || []"
@@ -87,7 +94,9 @@ defineExpose({ refresh, result, made_from });
 			<div class="flex flex-col gap-3 py-3 text-base" data-explore="fixed-note">
 				<p class="text-p-base text-ink-gray-7">
 					{{
-						__("This chart reads more than one DocType, so it cannot be changed here.")
+						__(
+							"Explore cannot change this chart yet: it is made of the parts below, which Explore does not build as steps."
+						)
 					}}
 				</p>
 				<div class="flex flex-col gap-1">

@@ -22,6 +22,8 @@ const props = defineProps({
 	title: { type: String, default: "" },
 	// small text under the title, such as the range the numbers cover
 	subtitle: { type: String, default: "" },
+	// what a result with no rows says in place of frappe-ui's "No data to show"
+	empty_text: { type: String, default: "" },
 	loading: { type: Boolean, default: false },
 	error: { type: [String, Object], default: null },
 	// false for a host that draws its own card around the chart
@@ -73,7 +75,7 @@ const parsed = computed(() => {
 const config = computed(() => parsed.value.config);
 
 const error_message = computed(() => {
-	const error = props.error || parsed.value.error;
+	const error = props.error || parsed.value.error || config.value?.refused;
 	if (!error) return null;
 	if (typeof error === "string") return error;
 	return error.message || String(error);
@@ -84,14 +86,16 @@ const is_permission = computed(() => {
 	const error = props.error;
 	if (error && typeof error === "object" && (error.permission || error.is_permission))
 		return true;
-	return /do not have access|not permitted|insufficient permission|PermissionError/i.test(
+	return /cannot read|do not have access|not permitted|insufficient permission|PermissionError/i.test(
 		error_message.value || ""
 	);
 });
 
 // a caller's hint, such as "fill in the source", is not a failure: no red heading either
 const is_hint = computed(
-	() => !!(props.error && typeof props.error === "object" && props.error.hint)
+	() =>
+		!!(props.error && typeof props.error === "object" && props.error.hint) ||
+		(!props.error && Boolean(config.value?.refused))
 );
 
 const subtitle_text = computed(() => props.subtitle || undefined);
@@ -171,12 +175,19 @@ function on_number_click() {
 		>
 			<!-- the period a Number reads (else the range it sums), beside what it is -->
 			<template
-				v-if="config?.type === 'number' && (config.component_props.subtitle || subtitle)"
+				v-if="
+					config?.type === 'number' &&
+					(config.component_props.subtitle || subtitle || $slots.title_suffix)
+				"
 				#title-suffix
 			>
-				<span class="text-ink-gray-4">{{
+				<slot name="title_suffix" />
+				<span v-if="config.component_props.subtitle || subtitle" class="text-ink-gray-4">{{
 					config.component_props.subtitle || subtitle
 				}}</span>
+			</template>
+			<template v-if="empty_text && config?.type !== 'number'" #empty>
+				<span class="max-w-sm text-p-sm text-ink-gray-5">{{ empty_text }}</span>
 			</template>
 			<template v-if="onRetry && !is_permission && !is_hint" #error="{ error }">
 				<div class="flex flex-col items-center gap-2 text-center" data-chart-failed>

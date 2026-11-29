@@ -5,6 +5,7 @@ import { computed, onMounted, ref } from "vue";
 import { call, ItemListRow, Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
 
 import HeadMenu from "../builder_shell/head_menu.vue";
 import { long_date } from "../dates.js";
@@ -43,7 +44,7 @@ onMounted(async () => {
 		doc.value = d || {};
 		dashboards.value = used || [];
 	} catch (e) {
-		error.value = e.messages?.join(" ") || e.message;
+		error.value = error_text(e, __);
 	}
 });
 
