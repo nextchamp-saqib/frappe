@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  card_period,
   card_subtitle,
   clean_filter,
   describe_filters,
@@ -267,4 +268,20 @@ test("what the bar missed leads the subtitle, then the description; the period l
   );
   assert.equal(card_subtitle({ period: "Last 12 months" }), "Last 12 months");
   assert.equal(card_subtitle({ description: "  ", period: "" }), "");
+});
+
+test("a number over time names its figure's period, and none before its figures are read", () => {
+  const range = "Last 12 months";
+  // answered: its last month, never the range
+  assert.equal(
+    card_period({ figure: "Nov 2026", range, of_last: true }),
+    "Nov 2026"
+  );
+  // refused for adding ₹ and $, or loading: no period, since the figure will not be of the range
+  assert.equal(card_period({ range, of_last: true, read: false }), "");
+  // read and empty: nothing in the range
+  assert.equal(card_period({ range, of_last: true, read: true }), range);
+  // a number of its whole range, or a chart: the range, refused or not
+  assert.equal(card_period({ range, read: false }), range);
+  assert.equal(card_period({ range }), range);
 });

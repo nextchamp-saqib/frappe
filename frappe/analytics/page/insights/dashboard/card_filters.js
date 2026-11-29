@@ -188,6 +188,15 @@ export function skip_notes(
 	return out;
 }
 
+/** The period a card's subtitle names. A number over time is the figure of its last period, which
+ * its figures name (`figure`); until they are read, as while it loads or is refused for adding
+ * several currencies, it names none: its range is not its figure's period. Any other card names its
+ * range. */
+export function card_period({ figure = "", range = "", of_last = false, read = true }) {
+	if (figure) return figure;
+	return of_last && !read ? "" : range;
+}
+
 /** A card's subtitle (grammar U4, choice 8): what the bar did not reach, then its description,
  * its period unless the person turned the period line off, what the bar reached and its own
  * filters. A filter is always said: a filtered card never reads as unfiltered. What the bar did not
