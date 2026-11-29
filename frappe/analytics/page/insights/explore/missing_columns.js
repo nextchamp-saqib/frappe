@@ -2,8 +2,9 @@
 // added there (the currency of a sum over several currencies) goes when what made it goes, which
 // the steps alone cannot foresee. Said in words rather than sent to the engine to fail.
 
-/** The names step uses (its groups, filters, values, columns and sort) that `fields` lacks. */
-export function missing_columns(step, fields) {
+/** The names step uses (its groups, filters, values, columns and sort) that `fields` lacks.
+ * `values` are the names (labels and keys) of the step's own values, which its sort may name. */
+export function missing_columns(step, fields, values = []) {
 	const have = new Set((fields || []).map((f) => f.fieldname));
 	have.add("docstatus");
 	const used = [
@@ -15,14 +16,14 @@ export function missing_columns(step, fields) {
 	];
 	const out = [];
 	for (const name of used)
-		if (name && !have.has(name) && !out.includes(name) && !is_number_key(step, name))
+		if (name && !have.has(name) && !out.includes(name) && !is_own_value(step, name, values))
 			out.push(name);
 	return out;
 }
 
-// a sort on one of the step's own values names that value's key, not a column of its source
-function is_number_key(step, name) {
-	return step.sort?.by === name && (step.numbers || []).length > 0;
+// a sort on one of the step's own values names that value, not a column of its source
+function is_own_value(step, name, values) {
+	return step.sort?.by === name && values.includes(name);
 }
 
 /** A column's name in words when its label is gone with it: "company_default_currency" reads

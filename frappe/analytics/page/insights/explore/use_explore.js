@@ -30,6 +30,7 @@ import {
 	list_filters,
 	mode,
 	new_step,
+	number_keys,
 	number_labels,
 	numbers_of,
 	reconcile,
@@ -278,7 +279,11 @@ export function use_explore(props, { embedded = false } = {}) {
 			if (mine !== request) return;
 			const s = steps.value[i];
 			if (s.source.type === "Result") {
-				const missing = missing_columns(s, fields_of(i));
+				const label = (f) => label_of(i, f);
+				const missing = missing_columns(s, fields_of(i), [
+					...number_labels(s, label, __),
+					...number_keys(s, label, __),
+				]);
 				if (missing.length) {
 					error.value = __(
 						"This step uses {0}, which the step before no longer gives. Remove it here or pick another.",
