@@ -658,6 +658,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				<AnalyticsChart
 					v-else-if="state === 'chart'"
 					class="min-h-0 flex-1"
+					:fit="Boolean(shown_way)"
 					:chart_type="chart_type"
 					:columns="result.columns"
 					:rows="result.rows"

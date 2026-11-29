@@ -35,6 +35,8 @@ const props = defineProps({
 	onPointClick: { type: Function, default: null },
 	// a failed load the caller can run again: the error shows a Retry under it
 	onRetry: { type: Function, default: null },
+	// smaller than its least height, to leave room for a line its host puts under it
+	fit: { type: Boolean, default: false },
 });
 
 const host = useHost();
@@ -165,7 +167,7 @@ function on_number_click() {
 			class="analytics-chart analytics-ramp min-h-0 flex-1"
 			:class="{
 				'no-legend': !show_legend,
-				'min-h-[240px]': fills_height && config?.type !== 'table',
+				'min-h-[240px]': fills_height && config?.type !== 'table' && !fit,
 				'cursor-pointer': onPointClick && config?.type === 'number',
 				'neutral-delta': config?.neutral_delta,
 			}"
