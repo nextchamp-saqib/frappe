@@ -309,6 +309,32 @@ class TestMixedCurrencies(IntegrationTestCase):
 			refused = self.refused(self.formula("{a} + {b}", parts, fmt))
 			self.assertEqual(refused["currencies"], self.currencies)
 
+	def test_an_amount_is_known_by_its_field_whatever_its_format(self):
+		for aggregate in ("sum", "avg", "min", "max"):
+			for fmt in (None, "number"):
+				metric = {**self.metric(), "key": "amount", "aggregate": aggregate, "format": fmt}
+				if fmt is None:
+					del metric["format"]
+				with self.subTest(aggregate=aggregate, format=fmt):
+					refused = self.refused({"version": 1, "metrics": [metric]})
+					self.assertEqual(refused["currencies"], self.currencies)
+					result = run(self.ways(refused)["per_company"]["spec"])
+					amount = result["columns"][-1]
+					self.assertEqual(amount["fieldtype"], "Currency")
+					self.assertIn("currency_by", amount)
+
+	def test_a_formula_over_amounts_said_to_be_numbers_adds_no_two_currencies(self):
+		parts = [
+			{**self.metric(), "key": key, "format": "number", "filters": [["ledger", "=", ledger]]}
+			for key, ledger in zip(("a", "b"), self.ledgers, strict=True)
+		]
+		self.refused(self.formula("{a} / {b}", parts, "number"))
+
+	def test_a_count_of_amounts_stays_a_count(self):
+		metric = {**self.metric(), "key": "n", "aggregate": "count", "format": "number"}
+		column = run({"version": 1, "metrics": [metric]})["columns"][0]
+		self.assertEqual(column["fieldtype"], "Int")
+
 	def test_a_formula_over_two_currency_paths_is_read_only_in_each_ledgers_currency(self):
 		# Base Own is in the ledger's currency, Own in the amount's own: one row of "per currency"
 		# would hold one of each, so only "in each ledger's currency" applies, reading Own as Base Own
@@ -682,6 +708,11 @@ class TestMixedCurrencies(IntegrationTestCase):
 		result = run(per_ledger)
 		self.assertEqual(result["columns"][-1]["currency_by"]["field"], "ledger")
 		self.assertEqual(self.by_group(result, "ledger"), dict.fromkeys(self.ledgers, 10))
+
+	def test_steps_that_leave_out_the_format_add_no_two_currencies(self):
+		spec = self.two_steps({"format": "number"})
+		del spec["steps"]["first"]["metrics"][0]["format"]
+		self.refused(spec)
 
 	def test_a_later_step_is_offered_the_earlier_steps_currency_and_reads_it_apart(self):
 		from frappe.analytics.api import describe_source

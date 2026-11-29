@@ -311,7 +311,7 @@ class TestLadder(IntegrationTestCase):
 		fields = api.describe_source({"step": CUSTOMER_STEP}, steps=STEPS)["fields"]
 		self.assertEqual(
 			[(f["fieldname"], f["fieldtype"]) for f in fields],
-			[("customer", "Data"), ("al_orders", "Int"), ("al_order_total", "Float")],
+			[("customer", "Data"), ("al_orders", "Int"), ("al_order_total", "Currency")],
 		)
 		by_company = {
 			"AL By Company": {

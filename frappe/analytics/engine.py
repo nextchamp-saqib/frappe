@@ -103,6 +103,8 @@ HOUR = datetime.timedelta(hours=1)
 HOUR_FORMAT = "%Y-%m-%d %H:00:00"
 # a group by each member cannot be added up from the SQL groups for these: a record with two
 # members is in two of them
+# the aggregates that add, average or compare amounts: a count of them is a count
+AMOUNT_AGGREGATES = frozenset({"sum", "avg", "min", "max"})
 NOT_BY_EACH = frozenset({"avg", "count_distinct"})
 # how a number is shown: computed in Python on the merged result, where every value is
 # the database's own, so it is exact
@@ -390,6 +392,7 @@ class Query:
 			resolved = replace(saved, key=id, label=m.label or saved.label, show_as=m.show_as)
 		else:
 			resolved = replace(m, key=id)
+		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
 		if isinstance(resolved, FormulaMetric):
 			self.trees[id] = parse_formula(resolved.formula)
@@ -414,6 +417,31 @@ class Query:
 				_("{0} compares each period with the one before: pick a time interval").format(resolved.label)
 			)
 		return resolved
+
+	def as_amount(self, metric):
+		"""An aggregate of a Currency field reads amounts, whatever its `format` says: a sum, an
+		average or a comparison of ₹ and $ is refused, and a spec that leaves `format` out shows
+		the field's currency."""
+		if (
+			not isinstance(metric, AggregateMetric)
+			or metric.format == "currency"
+			or metric.aggregate not in AMOUNT_AGGREGATES
+			or not metric.field
+		):
+			return metric
+		if metric.step:
+			if metric.step not in self.steps:
+				return metric
+			column = load_step(metric.step, self.steps).columns.get(metric.field)
+			fieldtype = column.get("fieldtype") if column else None
+		else:
+			if not frappe.db.exists("DocType", metric.doctype, cache=True):
+				return metric
+			links = Links(metric.doctype, self.parent_of(metric))
+			if not links.can_make(metric.field, self.derived):
+				return metric
+			fieldtype = links.fieldtype_of(metric.field, self.derived)
+		return replace(metric, format="currency") if fieldtype == "Currency" else metric
 
 	def part(self, formula, ref: str):
 		return self.metrics[self.refs[formula.key][ref]]
