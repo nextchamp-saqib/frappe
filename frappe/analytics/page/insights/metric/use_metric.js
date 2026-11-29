@@ -174,7 +174,19 @@ export function use_metric(props) {
 				(f) => !f.fieldname.includes(".") && !f.calculated
 			);
 		} catch {
-			fields.value = [];
+			// a source the person may not read: the fields the metric names, in words, so its
+			// filters are not called missing (they are there; the rows are what is refused)
+			if (source !== doc.document_type) return;
+			const named = [
+				doc.field,
+				doc.date_field,
+				...parse_filters(doc.filters).map((f) => f[0]),
+			];
+			fields.value = [...new Set(named.filter((n) => n && n !== "docstatus"))].map((n) => ({
+				fieldname: n,
+				label: field_words(n, __),
+				is_date: n === doc.date_field,
+			}));
 		} finally {
 			if (source === doc.document_type) fields_ready.value = true;
 		}
