@@ -14,11 +14,22 @@ import Section from "../kit/section.vue";
 
 const props = defineProps({ idea: { type: String, required: true } });
 
+const limit = ref("all");
 const statuses = ref(ORDER_STATUSES.map((s) => s.status));
-const data = computed(() => statuses.value.map((s) => ORDER_STATUSES.find((o) => o.status === s)));
+const data = computed(() => {
+	const rows = statuses.value.map((s) => ORDER_STATUSES.find((o) => o.status === s));
+	const n = Number(limit.value);
+	if (!n || n >= rows.length) return rows;
+	const rest = rows.slice(n).reduce((t, r) => t + r.count, 0);
+	return [...rows.slice(0, n), { status: __("Other"), count: rest }];
+});
 const anchor = ref(null);
-const group_row = ref(null);
-const order_row = ref(null);
+const part = ref("order");
+const LIMIT_TEXT = { all: __("All"), 3: __("Top 3"), 10: __("Top 10"), 20: __("Top 20") };
+function open(el, p) {
+	part.value = p;
+	anchor.value = anchor.value ? null : el;
+}
 const tab = ref("Data");
 
 function drag_row(k, j) {
@@ -41,6 +52,7 @@ const dragging = ref(null);
 							class="h-full"
 							:title="__('Sales Orders by Status')"
 							:data="data"
+							horizontal
 							x="status"
 							y="count"
 							:series-config="{ count: { label: __('Count') } }"
@@ -90,30 +102,34 @@ const dragging = ref(null);
 			/>
 		</Section>
 		<Section :title="__('Group By')">
-			<div ref="group_row">
-				<ItemRow
-					icon="lucide-list"
-					:label="__('Status')"
-					:value="idea === 'A' ? __('your order') : ''"
-					:active="idea === 'A' && !!anchor"
-					@open="(el) => idea === 'A' && (anchor = anchor ? null : el)"
-				/>
-			</div>
+			<ItemRow
+				icon="lucide-list"
+				:label="__('Status')"
+				:value="idea === 'A' ? __('my order') : ''"
+				:active="idea === 'A' && !!anchor"
+				@open="(el) => idea === 'A' && open(el, 'both')"
+			/>
 		</Section>
 		<Section :title="__('Values')">
 			<ItemRow icon="lucide-sigma" :label="__('Count')" />
 		</Section>
-		<Section v-if="idea === 'B'" :title="__('Order')">
-			<div ref="order_row">
-				<ItemRow
-					icon="lucide-list-ordered"
-					:label="__('Status')"
-					:value="statuses.slice(0, 2).join(', ') + ' +3'"
-					:active="!!anchor"
-					@open="(el) => (anchor = anchor ? null : el)"
-				/>
-			</div>
-			<ItemRow icon="lucide-list-filter" :label="__('Show')" :value="__('All')" />
+		<Section v-if="idea === 'B'" :title="__('Order')" add="none">
+			<ItemRow
+				icon="lucide-list-ordered"
+				:label="__('Status')"
+				:value="__('my order')"
+				:removable="false"
+				:active="!!anchor && part === 'order'"
+				@open="(el) => open(el, 'order')"
+			/>
+			<ItemRow
+				icon="lucide-list-filter"
+				:label="__('Show')"
+				:value="LIMIT_TEXT[limit]"
+				:removable="false"
+				:active="!!anchor && part === 'limit'"
+				@open="(el) => open(el, 'limit')"
+			/>
 		</Section>
 
 		<template #chart_tab>
@@ -144,8 +160,11 @@ const dragging = ref(null);
 			<div class="w-[272px]">
 				<OrderEditor
 					:values="statuses"
-					:show_limit="idea === 'A'"
+					:show_limit="part !== 'order'"
+					:show_order="part !== 'limit'"
+					:limit="limit"
 					@change="(l) => (statuses = l)"
+					@limit="(v) => (limit = v)"
 				/>
 			</div>
 		</Popover>

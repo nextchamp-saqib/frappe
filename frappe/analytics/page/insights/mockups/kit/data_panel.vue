@@ -67,7 +67,15 @@ const AGG = {
 	max: "Maximum of",
 	distinct: "Unique count of",
 };
-const OP = { "=": "=", "!=": "≠", ">": ">", ">=": "≥", "<": "<", "<=": "≤" };
+// the operator in the same words as the condition step (grammar P6)
+const OP = {
+	"=": __("equals"),
+	"!=": __("is not"),
+	">": __("more than"),
+	">=": __("at least"),
+	"<": __("less than"),
+	"<=": __("at most"),
+};
 const num = (v) => Number(v).toLocaleString("en-IN");
 
 function value_text(it) {
@@ -77,9 +85,15 @@ function value_text(it) {
 			if (!v.length) return __("any");
 			return v.length > 2 ? __("{0}, {1} +{2}", [v[0], v[1], v.length - 2]) : v.join(", ");
 		}
+		if (v?.not) {
+			const l = v.values;
+			return l.length > 2
+				? __("not {0}, {1} +{2}", [l[0], l[1], l.length - 2])
+				: __("not {0}", [l.join(", ")]);
+		}
 		if (v && typeof v === "object")
 			return v.op === "between"
-				? `${num(v.value)} – ${num(v.to)}`
+				? __("between {0} and {1}", [num(v.value), num(v.to)])
 				: `${OP[v.op]} ${num(v.value)}`;
 		return v;
 	}
@@ -96,12 +110,18 @@ function label_text(it) {
 function words(it) {
 	if (it.kind === "filter") {
 		const v = it.value;
+		if (v?.not)
+			return [
+				{ text: it.field.label, chip: true, part: "field" },
+				{ text: v.values.length > 1 ? __("is not one of") : __("is not") },
+				{ text: v.values.join(", "), chip: true, part: "value" },
+			];
 		const verb = Array.isArray(v)
 			? v.length > 1
 				? __("is one of")
 				: __("is")
 			: typeof v === "object"
-			? __("is")
+			? ""
 			: __("in");
 		return [
 			{ text: it.field.label, chip: true, part: "field" },
@@ -141,10 +161,11 @@ function current_path(it) {
 	if (it.kind === "group") return [it.field.fieldname, it.value].filter(Boolean);
 	return it.value.agg === "count" ? ["count"] : [it.value.agg, it.field.fieldname];
 }
-function open_item(section, it, anchor) {
+function open_item(section, it, anchor, part = null) {
 	if (open.value?.item === it) return (open.value = null);
 	// an existing filter opens on its condition; anything else on its field, marked
-	const depth = section === "filters" ? 1 : 0;
+	// a sentence's field chip opens on the field
+	const depth = section === "filters" && part !== "field" ? 1 : 0;
 	open.value = {
 		anchor,
 		section,
@@ -158,6 +179,19 @@ function open_item(section, it, anchor) {
 function open_add(section, anchor) {
 	if (open.value?.anchor === anchor) return (open.value = null);
 	open.value = { anchor, section, item: null, root: ROOTS[section](), current: [], value: null };
+}
+// the Source opens on the DocType it reads, marked, as any other item (A1)
+function open_source(anchor) {
+	if (open.value?.anchor === anchor) return (open.value = null);
+	const root = source_root();
+	open.value = {
+		anchor,
+		section: "source",
+		item: null,
+		root,
+		current: ["Sales Invoice"],
+		value: null,
+	};
 }
 function on_pick({ item: picked, value, path }) {
 	const o = open.value;
@@ -247,9 +281,9 @@ function combo_done(value) {
 	else state[o.section].push({ id: next_id++, ...next });
 	open.value = null;
 }
-function on_open(section, it, anchor) {
+function on_open(section, it, anchor, part) {
 	if (props.picker === "combobox") return combo_open(section, it, anchor);
-	open_item(section, it, anchor);
+	open_item(section, it, anchor, part);
 }
 function on_add(section, anchor) {
 	if (props.picker === "combobox") return combo_open(section, null, anchor);
@@ -267,7 +301,7 @@ function on_add(section, anchor) {
 				:value="shape === 'stacked' ? __('Sales Invoice') : __('1,688 rows')"
 				:removable="false"
 				:active="open?.section === 'source'"
-				@open="(el) => (picker === 'combobox' ? null : open_add('source', el))"
+				@open="(el) => (picker === 'combobox' ? null : open_source(el))"
 			/>
 		</Section>
 		<Section
@@ -295,7 +329,7 @@ function on_add(section, anchor) {
 					:value="shape === 'stacked' ? stacked_value(it) : value_text(it)"
 					:words="words(it)"
 					:active="open?.item === it"
-					@open="(el) => on_open(s, it, el)"
+					@open="(el, part) => on_open(s, it, el, part)"
 					@remove="remove(s, it)"
 					@move="(by) => move(s, it, by)"
 				/>

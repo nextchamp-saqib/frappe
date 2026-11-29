@@ -16,6 +16,7 @@ import StepPicker from "../kit/step_picker.vue";
 defineProps({ idea: { type: String, required: true } });
 
 const picked = ref(null);
+const question = ref(null);
 const anchor = ref(null);
 const root = source_root();
 
@@ -108,7 +109,6 @@ const QUESTIONS = [
 							</span>
 						</button>
 						<button
-							ref="anchor"
 							type="button"
 							class="flex items-center gap-2.5 rounded-4 border border-dashed border-outline-gray-2 px-3 py-2.5 text-left text-base text-ink-gray-6 hover:bg-surface-gray-1"
 							@click="anchor = $event.currentTarget"
@@ -161,6 +161,8 @@ const QUESTIONS = [
 							v-for="q in QUESTIONS"
 							:key="q.text"
 							type="button"
+							:class="question === q ? 'bg-surface-gray-2' : ''"
+							@click="(question = q), (picked = q.source)"
 							class="flex items-center gap-3 rounded-4 px-2 py-2 text-left hover:bg-surface-gray-2 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
 						>
 							<span :class="q.icon" class="size-4 text-ink-gray-5" />
@@ -190,10 +192,33 @@ const QUESTIONS = [
 				:removable="false"
 				:active="!picked"
 			/>
-			<p class="text-sm text-ink-gray-5">
+			<p v-if="!question" class="text-sm text-ink-gray-5">
 				{{ __("Filters, groups and values come next, once there is a source.") }}
 			</p>
 		</Section>
+		<template v-if="question">
+			<Section :title="__('Filters')" :add_label="__('Add a filter')">
+				<ItemRow
+					v-if="question.filter"
+					icon="lucide-calendar"
+					:label="question.filter[0]"
+					:value="question.filter[1]"
+				/>
+				<p v-else class="text-sm text-ink-gray-5">{{ __("All records") }}</p>
+			</Section>
+			<Section :title="__('Group By')" :add_label="__('Add a grouping')">
+				<ItemRow
+					v-if="question.group"
+					icon="lucide-list"
+					:label="question.group[0]"
+					:value="question.group[1]"
+				/>
+				<p v-else class="text-sm text-ink-gray-5">{{ __("Not grouped") }}</p>
+			</Section>
+			<Section :title="__('Values')" :add_label="__('Add a value')">
+				<ItemRow icon="lucide-sigma" :label="question.value" />
+			</Section>
+		</template>
 		<template #chart_tab>
 			<p class="py-3 text-sm text-ink-gray-5">
 				{{ __("The chart's settings show once there is a source.") }}

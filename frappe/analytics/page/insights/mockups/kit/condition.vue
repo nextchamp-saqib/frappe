@@ -3,7 +3,7 @@
 // A list of choices (Select, Link) is a checklist with search; a date is a list of periods, a
 // pick applies it; a number is an operator and a value. "Apply" (or Enter) ends it.
 import { computed, onMounted, ref } from "vue";
-import { Button, Checkbox, ItemListRow, Select, TextInput } from "frappe-ui";
+import { Button, Checkbox, ItemListRow, Select, TabButtons, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import { PERIODS } from "../sample.js";
@@ -42,7 +42,14 @@ const kind = computed(() => {
 const choices = computed(() => props.field.choices || LINK_VALUES[props.field.options] || []);
 
 // list
-const picked = ref(new Set(Array.isArray(props.value) ? props.value : []));
+// a list is kept or left out: [..] or { not: true, values: [..] }
+const list_value = Array.isArray(props.value) ? props.value : props.value?.values || [];
+const picked = ref(new Set(list_value));
+const negate = ref(props.value?.not ? "not" : "is");
+const IS = [
+	{ label: __("is"), value: "is" },
+	{ label: __("is not"), value: "not" },
+];
 const search = ref("");
 const listed = computed(() =>
 	choices.value.filter((c) => c.toLowerCase().includes(search.value.trim().toLowerCase()))
@@ -75,7 +82,11 @@ onMounted(() => {
 });
 
 function apply() {
-	if (kind.value === "list") emit("done", [...picked.value]);
+	if (kind.value === "list")
+		emit(
+			"done",
+			negate.value === "not" ? { not: true, values: [...picked.value] } : [...picked.value]
+		);
 	else if (kind.value === "number")
 		emit("done", {
 			op: op.value,
@@ -89,6 +100,9 @@ function apply() {
 	<div ref="root" class="flex flex-col" data-condition>
 		<!-- a list of choices -->
 		<template v-if="kind === 'list'">
+			<div class="border-b border-outline-gray-1 p-1.5">
+				<TabButtons v-model="negate" :options="IS" fluid />
+			</div>
 			<div class="flex items-center gap-2 border-b border-outline-gray-1 px-3">
 				<span class="lucide-search size-4 shrink-0 text-ink-gray-5" />
 				<input

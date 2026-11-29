@@ -2,10 +2,11 @@
 // A section of the panel: its heading, and the control that adds to it. `add` places that
 // control: "head" puts a + at the right of the heading (it adds to the section it heads);
 // "foot" puts a full-width "Add …" under the last item (it adds after it). Sections never fold.
+import { computed } from "vue";
 import { Button } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
-defineProps({
+const props = defineProps({
 	title: { type: String, required: true },
 	add: { type: String, default: "head" }, // head | foot | none
 	add_label: { type: String, default: "" },
@@ -15,6 +16,14 @@ defineProps({
 	divider: { type: Boolean, default: true },
 });
 const emit = defineEmits(["add"]);
+
+// what the + adds, said once per section kind, so the same section reads the same everywhere
+const DEFAULT_ADD = {
+	Filters: __("Add a filter"),
+	"Group By": __("Add a grouping"),
+	Values: __("Add a value"),
+};
+const label = computed(() => props.add_label || DEFAULT_ADD[props.title] || __("Add"));
 </script>
 
 <template>
@@ -32,8 +41,8 @@ const emit = defineEmits(["add"]);
 				size="sm"
 				icon="lucide-plus"
 				:class="adding ? '!bg-surface-gray-3' : ''"
-				:aria-label="add_label || __('Add')"
-				:tooltip="add_label || __('Add')"
+				:aria-label="label"
+				:tooltip="label"
 				data-add
 				@click="emit('add', $event.currentTarget)"
 			/>
@@ -51,7 +60,7 @@ const emit = defineEmits(["add"]);
 			@click="emit('add', $event.currentTarget)"
 		>
 			<span class="lucide-plus size-4" />
-			{{ add_label }}
+			{{ label }}
 		</button>
 	</section>
 </template>

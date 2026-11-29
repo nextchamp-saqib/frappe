@@ -3,7 +3,7 @@
 // side, each a live mockup on fixed sample data. /desk/insights/mockups lists them all;
 // /desk/insights/mockups/<choice> shows one. A route of developer mode only (insights.vue).
 import { computed, defineAsyncComponent, onMounted } from "vue";
-import { Badge, Button } from "frappe-ui";
+import { Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -45,7 +45,7 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 				<p class="text-p-base text-ink-gray-7">
 					{{
 						__(
-							"Each choice below has two or three ideas, each a live mockup in frappe-ui on fixed sample data: click, type and use the keyboard. Nothing is saved. Pick one letter per choice; the designer's pick is marked, with the reason."
+							"Each choice below has two or three ideas, each a live mockup in frappe-ui on fixed sample data: click, type and use the keyboard. Nothing is saved. Pick one letter per choice. The designer's pick and its reason follow each choice's ideas. Wide ideas are stacked, the rest side by side."
 						)
 					}}
 				</p>
@@ -88,7 +88,7 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						only
 							? 'grid-cols-1'
 							: c.wide
-							? 'auto-cols-[minmax(min(100%,700px),1fr)] grid-flow-col overflow-x-auto pb-2'
+							? 'grid-cols-1'
 							: 'grid-cols-[repeat(auto-fit,minmax(min(100%,430px),1fr))]'
 					"
 				>
@@ -104,12 +104,6 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 								>{{ idea.letter }}</span
 							>
 							<h3 class="text-lg font-medium text-ink-gray-8">{{ idea.name }}</h3>
-							<Badge
-								v-if="c.pick.letter === idea.letter"
-								theme="green"
-								variant="subtle"
-								:label="__('Designer\'s pick')"
-							/>
 						</div>
 						<component :is="VIEWS[c.id]" :idea="idea.letter" />
 						<dl class="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1 text-p-sm">

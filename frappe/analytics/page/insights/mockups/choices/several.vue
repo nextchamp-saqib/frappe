@@ -9,13 +9,21 @@ import Frame from "../kit/frame.vue";
 import ItemRow from "../kit/item_row.vue";
 import Section from "../kit/section.vue";
 
-defineProps({ idea: { type: String, required: true } });
+const props = defineProps({ idea: { type: String, required: true } });
 
-const SERIES = {
-	quotations: { label: __("Quotations") },
-	orders: { label: __("Sales Orders") },
-	invoices: { label: __("Sales Invoices") },
-};
+// the legend uses the names the panel uses: the metrics' in C, the DocTypes' otherwise
+const SERIES =
+	props.idea === "C"
+		? {
+				quotations: { label: __("Quotations Sent") },
+				orders: { label: __("Orders Booked") },
+				invoices: { label: __("Invoices") },
+		  }
+		: {
+				quotations: { label: __("Quotations") },
+				orders: { label: __("Sales Orders") },
+				invoices: { label: __("Sales Invoices") },
+		  };
 const LAYERS = [
 	{ name: "Quotation", date: "Transaction Date" },
 	{ name: "Sales Order", date: "Transaction Date" },
@@ -72,18 +80,18 @@ const LAYERS = [
 			<Section :title="__('Values')">
 				<ItemRow
 					icon="lucide-sigma"
-					:label="__('Count of Quotation')"
-					:value="__('Transaction Date')"
+					:label="__('Quotations')"
+					:value="__('count, by Transaction Date')"
 				/>
 				<ItemRow
 					icon="lucide-sigma"
-					:label="__('Count of Sales Order')"
-					:value="__('Transaction Date')"
+					:label="__('Sales Orders')"
+					:value="__('count, by Transaction Date')"
 				/>
 				<ItemRow
 					icon="lucide-sigma"
-					:label="__('Count of Sales Invoice')"
-					:value="__('Posting Date')"
+					:label="__('Sales Invoices')"
+					:value="__('count, by Posting Date')"
 				/>
 			</Section>
 		</template>

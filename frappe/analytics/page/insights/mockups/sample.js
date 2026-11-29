@@ -84,6 +84,15 @@ export const SALES_INVOICE_FIELDS = [
 
 // one Link further: a Link field's own row opens these
 export const LINKED_FIELDS = {
+	Territory: [
+		f("territory.parent_territory", "Parent Territory", "Link", { options: "Territory" }),
+		f("territory.territory_manager", "Territory Manager", "Link", { options: "Sales Person" }),
+	],
+	"Customer Group": [
+		f("customer_group.parent_customer_group", "Parent Customer Group", "Link", {
+			options: "Customer Group",
+		}),
+	],
 	Customer: [
 		f("customer.customer_group", "Customer Group", "Link", { options: "Customer Group" }),
 		f("customer.territory", "Territory", "Link", { options: "Territory" }),
@@ -197,13 +206,17 @@ export const THREE_SOURCES = MONTHS.map((m, k) => ({
 }));
 
 // SQ03/SQ04: net sales by month in two currencies
-const INR = [212, 236, 198, 251, 244, 230, 219, 262, 240, 228, 253, 214].map((v) => v * 1e5);
-const USD = [61, 72, 58, 77, 70, 66, 64, 80, 74, 69, 78, 63].map((v) => v * 1e3);
+const INR = [212, 236, 198, 251, 244, 230, 219, 262, 240, 228, 241, 252.584114].map(
+	(v) => v * 1e5
+);
+const USD = [61, 72, 58, 77, 70, 66, 64, 80, 74, 69, 78, 63.4].map((v) => v * 1e3);
 export const TWO_CURRENCIES = MONTHS.map((m, k) => ({ month: m, inr: INR[k], usd: USD[k] }));
+// November 2026, the month the number cards read: Kaveri's is SQ03's answer
 export const TWO_CURRENCY_TOTALS = {
-	inr: 252584114.4,
-	usd: 859400.55,
-	inr_of_usd: 71330245.65,
+	inr: 25258411.4,
+	usd: 63400,
+	inr_before: 24100000,
+	usd_before: 78000,
 };
 
 // SQ01: Sales Orders by status, in the order the process runs

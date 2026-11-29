@@ -2,7 +2,7 @@
 // Choice 8: a card's period and filters, said on the card. A dashboard on "This year" for
 // Kaveri Traders; one card keeps its own period (Last 12 months), one its own filter.
 // A: a line under every title. B: a badge only where a card differs. C: a summary at the foot.
-import { Badge, Button } from "frappe-ui";
+import { Badge, Button, Popover } from "frappe-ui";
 import { BarChart, ChartCard, LineChart, NumberCard } from "frappe-ui/charts";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -19,6 +19,21 @@ const CARDS = {
 		b: __("Territory is South India"),
 		c: __("This year · 2 filters"),
 	},
+};
+// what C's foot opens: each filter the card reads, and where it comes from
+const FOOT = {
+	number: [
+		[__("Posting Date"), __("This year"), __("the dashboard")],
+		[__("Company"), __("Kaveri Traders"), __("the dashboard")],
+	],
+	line: [
+		[__("Posting Date"), __("Last 12 months"), __("this card")],
+		[__("Company"), __("Kaveri Traders"), __("the dashboard")],
+	],
+	bar: [
+		[__("Posting Date"), __("This year"), __("the dashboard")],
+		[__("Territory"), __("South India"), __("this card")],
+	],
 };
 </script>
 
@@ -47,12 +62,28 @@ const CARDS = {
 						<span class="text-ink-gray-5">· {{ CARDS.number.a }}</span>
 					</template>
 				</NumberCard>
-				<div
-					v-if="idea === 'C'"
-					class="flex items-center gap-1 px-1 text-sm text-ink-gray-5"
-				>
-					<span class="lucide-info size-3.5" />{{ CARDS.number.c }}
-				</div>
+				<Popover v-if="idea === 'C'" side="bottom" align="start">
+					<template #trigger>
+						<button
+							type="button"
+							class="flex items-center gap-1 rounded-4 px-1 text-sm text-ink-gray-5 outline-none hover:text-ink-gray-8 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+						>
+							<span class="lucide-info size-3.5" />{{ CARDS.number.c }}
+						</button>
+					</template>
+					<div class="flex w-64 flex-col gap-1 p-2 text-sm" data-card-foot>
+						<div
+							v-for="[f, v, from] in FOOT.number"
+							:key="f"
+							class="flex flex-col px-1 py-0.5"
+						>
+							<span class="text-ink-gray-8">{{ f }}: {{ v }}</span>
+							<span class="text-xs text-ink-gray-5">{{
+								__("from {0}", [from])
+							}}</span>
+						</div>
+					</div>
+				</Popover>
 			</div>
 			<div class="flex h-[260px] flex-col gap-1">
 				<ChartCard class="min-h-0 flex-1 analytics-mock-chart">
@@ -76,12 +107,28 @@ const CARDS = {
 						</template>
 					</LineChart>
 				</ChartCard>
-				<div
-					v-if="idea === 'C'"
-					class="flex items-center gap-1 px-1 text-sm text-ink-gray-5"
-				>
-					<span class="lucide-info size-3.5" />{{ CARDS.line.c }}
-				</div>
+				<Popover v-if="idea === 'C'" side="bottom" align="start">
+					<template #trigger>
+						<button
+							type="button"
+							class="flex items-center gap-1 rounded-4 px-1 text-sm text-ink-gray-5 outline-none hover:text-ink-gray-8 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+						>
+							<span class="lucide-info size-3.5" />{{ CARDS.line.c }}
+						</button>
+					</template>
+					<div class="flex w-64 flex-col gap-1 p-2 text-sm" data-card-foot>
+						<div
+							v-for="[f, v, from] in FOOT.line"
+							:key="f"
+							class="flex flex-col px-1 py-0.5"
+						>
+							<span class="text-ink-gray-8">{{ f }}: {{ v }}</span>
+							<span class="text-xs text-ink-gray-5">{{
+								__("from {0}", [from])
+							}}</span>
+						</div>
+					</div>
+				</Popover>
 			</div>
 		</div>
 		<div class="flex h-[260px] flex-col gap-1">
@@ -102,11 +149,26 @@ const CARDS = {
 					</template>
 				</BarChart>
 			</ChartCard>
-			<div v-if="idea === 'C'" class="flex items-center gap-1 px-1 text-sm text-ink-gray-5">
-				<button type="button" class="flex items-center gap-1 hover:text-ink-gray-8">
-					<span class="lucide-info size-3.5" />{{ CARDS.bar.c }}
-				</button>
-			</div>
+			<Popover v-if="idea === 'C'" side="bottom" align="start">
+				<template #trigger>
+					<button
+						type="button"
+						class="flex items-center gap-1 rounded-4 px-1 text-sm text-ink-gray-5 outline-none hover:text-ink-gray-8 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+					>
+						<span class="lucide-info size-3.5" />{{ CARDS.bar.c }}
+					</button>
+				</template>
+				<div class="flex w-64 flex-col gap-1 p-2 text-sm" data-card-foot>
+					<div
+						v-for="[f, v, from] in FOOT.bar"
+						:key="f"
+						class="flex flex-col px-1 py-0.5"
+					>
+						<span class="text-ink-gray-8">{{ f }}: {{ v }}</span>
+						<span class="text-xs text-ink-gray-5">{{ __("from {0}", [from]) }}</span>
+					</div>
+				</div>
+			</Popover>
 		</div>
 	</div>
 </template>

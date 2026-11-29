@@ -36,7 +36,7 @@ export const CHOICES = [
 	{
 		id: "picker",
 		title: "The picker",
-		ask: "One behaviour wherever something is picked: a source, a field, a field of a linked record, a saved metric, an aggregate, an operator and its value. Today's list does not scroll, a search loses its groups, and an item does not open on its current value (notes 2, 4, 15).",
+		ask: "Open an item or a + in each idea: they differ once open. One behaviour wherever something is picked: a source, a field, a field of a linked record, a saved metric, an aggregate, an operator and its value. Today's list does not scroll, a search loses its groups, and an item does not open on its current value (notes 2, 4, 15).",
 		ideas: [
 			{
 				letter: "A",
@@ -99,6 +99,7 @@ export const CHOICES = [
 	{
 		id: "currency",
 		title: "A number over two currencies",
+		wide: true,
 		ask: "SQ03: sales in rupees, though some invoices are in dollars. SQ04: sales of both companies together. Today two currencies are added and a grey 'mixed currencies' is the only sign (critics 74 #4, 75 #23).",
 		ideas: [
 			{
@@ -116,7 +117,7 @@ export const CHOICES = [
 			{
 				letter: "C",
 				name: "Refuse, and offer the two ways",
-				for: "Where a sum would add two currencies, the result says so and offers 'One number per currency' or 'In company currency'.",
+				for: "Where a sum would add two currencies, the result says so and offers 'One number per currency' or 'In each company's currency'; each button shows what it leads to.",
 				cost: "One more stop on a common path; the first answer is a message, not a number.",
 			},
 		],
@@ -136,7 +137,7 @@ export const CHOICES = [
 			{
 				letter: "A",
 				name: "In the grouping's own editor",
-				for: "The grouping item opens on its field, its order (largest first, A to Z, as I arrange) and how many to show (all, or the top N with the rest as 'Other'). The order belongs to what it orders.",
+				for: "A click on the grouping opens its order (largest, A to Z, or my order, dragged) and how many to show (all, or the top N with the rest as 'Other'). The order belongs to what it orders.",
 				cost: "An order by a value lives in the group, not the value; a second grouping has its own order.",
 			},
 			{

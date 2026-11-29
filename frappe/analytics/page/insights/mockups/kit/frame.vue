@@ -30,9 +30,10 @@ const tab = defineModel("tab", { default: "Data" });
 			"
 		>
 			<slot name="result">
-				<div class="flex h-full flex-col gap-2 p-3">
-					<div class="h-3 w-24 rounded-3 bg-surface-gray-2" />
-					<div v-for="k in 12" :key="k" class="h-2.5 rounded-3 bg-surface-gray-1" />
+				<div
+					class="m-3 flex h-[calc(100%-1.5rem)] items-center justify-center rounded-4 border border-dashed border-outline-gray-2 p-2 text-center text-sm text-ink-gray-4"
+				>
+					{{ __("Result") }}
 				</div>
 			</slot>
 		</div>

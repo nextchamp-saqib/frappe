@@ -9,23 +9,25 @@ const props = defineProps({
 	values: { type: Array, required: true },
 	order: { type: String, default: "mine" },
 	show_limit: { type: Boolean, default: true },
+	show_order: { type: Boolean, default: true },
+	limit: { type: String, default: "all" },
 });
-const emit = defineEmits(["change"]);
+const emit = defineEmits(["change", "limit"]);
 
 const order = ref(props.order);
 const list = ref([...props.values]);
-const limit = ref("all");
+const limit = ref(props.limit);
 const other = ref(true);
 const dragging = ref(null);
 
 const ORDERS = [
-	{ label: __("Largest first"), value: "desc" },
+	{ label: __("Largest"), value: "desc" },
 	{ label: __("A to Z"), value: "asc" },
-	{ label: __("As I arrange"), value: "mine" },
+	{ label: __("My order"), value: "mine" },
 ];
 const LIMITS = [
 	{ label: __("All"), value: "all" },
-	{ label: __("Top 5"), value: "5" },
+	{ label: __("Top 3"), value: "3" },
 	{ label: __("Top 10"), value: "10" },
 	{ label: __("Top 20"), value: "20" },
 ];
@@ -57,11 +59,11 @@ function keys(e, k) {
 
 <template>
 	<div class="flex flex-col gap-3 p-2" data-order-editor>
-		<div class="flex flex-col gap-1.5">
+		<div v-if="show_order" class="flex flex-col gap-1.5">
 			<span class="text-xs text-ink-gray-5">{{ __("Order") }}</span>
 			<TabButtons v-model="order" :options="ORDERS" fluid />
 		</div>
-		<div v-if="order === 'mine'" class="flex flex-col gap-1">
+		<div v-if="show_order && order === 'mine'" class="flex flex-col gap-1">
 			<div class="flex flex-col" role="list" :aria-label="__('Order of the values')">
 				<div
 					v-for="(v, k) in list"
@@ -94,9 +96,18 @@ function keys(e, k) {
 				{{ __("Drag, or Alt + ↑ ↓. A value not listed goes last.") }}
 			</p>
 		</div>
-		<div v-if="show_limit" class="flex flex-col gap-1.5 border-t border-outline-gray-1 pt-3">
+		<div
+			v-if="show_limit"
+			class="flex flex-col gap-1.5"
+			:class="show_order ? 'border-t border-outline-gray-1 pt-3' : ''"
+		>
 			<span class="text-xs text-ink-gray-5">{{ __("Show") }}</span>
-			<Select v-model="limit" size="sm" :options="LIMITS" />
+			<Select
+				v-model="limit"
+				size="sm"
+				:options="LIMITS"
+				@update:model-value="(v) => emit('limit', v)"
+			/>
 			<Checkbox
 				v-if="limit !== 'all'"
 				v-model="other"

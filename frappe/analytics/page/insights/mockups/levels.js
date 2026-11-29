@@ -1,5 +1,5 @@
 // The picker's levels for the mockups, built from the fixed sample (sample.js). A level is
-// what parts/step_picker.vue draws: { title, placeholder, groups, search_only?, editor? }.
+// what kit/step_picker.vue draws: { title, placeholder, groups, search_only?, editor? }.
 import { translate as __ } from "@framework/ui/utils";
 
 import { LINKED_FIELDS, RELATED, SALES_INVOICE_FIELDS, SOURCES } from "./sample.js";
@@ -30,9 +30,14 @@ export function field_level({
 			groups: [
 				{
 					label: "",
-					items: sub
-						.filter(accept)
-						.map((s) => row(s, { next: then && then(s) ? () => then(s) : undefined })),
+					items: sub.filter(accept).map((s) => {
+						// once picked, the field keeps its path: "Customer › Territory"
+						const pf = { ...s, label: `${fl.label} › ${s.label}` };
+						return row(s, {
+							field: pf,
+							next: then && then(pf) ? () => then(pf) : undefined,
+						});
+					}),
 				},
 			],
 		});
@@ -56,13 +61,10 @@ export function field_level({
 			})),
 		});
 	const search_only = Object.entries(LINKED_FIELDS).flatMap(([dt, subs]) =>
-		subs.filter(accept).map((s) =>
-			row(s, {
-				key: s.fieldname,
-				label: `${dt} › ${s.label}`,
-				next: then && then(s) ? () => then(s) : undefined,
-			})
-		)
+		subs.filter(accept).map((s) => {
+			const pf = { ...s, label: `${dt} › ${s.label}` };
+			return row(pf, { next: then && then(pf) ? () => then(pf) : undefined });
+		})
 	);
 	return {
 		title,
