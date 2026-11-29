@@ -914,6 +914,25 @@ function move(k, d) {
 							:formats="FORMATS"
 						/>
 					</div>
+					<!-- a figure keeps its size while it fits; a size down, then shortened, only when not -->
+					<div data-gallery="number-quarter" class="w-[17rem]">
+						<NumberCard
+							title="Sum of Grand Total (Company Currency)"
+							subtitle="Any time"
+							:figures="[{ value: 366818737.4, currency: 'INR' }]"
+							locale="en-IN"
+							:formats="FORMATS"
+						/>
+					</div>
+					<div data-gallery="number-narrow" class="w-40">
+						<NumberCard
+							title="Sum of Grand Total"
+							subtitle="Any time"
+							:figures="[{ value: 366818737.4, currency: 'INR' }]"
+							locale="en-IN"
+							:formats="FORMATS"
+						/>
+					</div>
 					<div data-gallery="number-long">
 						<NumberCard
 							title="Outstanding amount in the company's currency after every advance and credit note is allocated"

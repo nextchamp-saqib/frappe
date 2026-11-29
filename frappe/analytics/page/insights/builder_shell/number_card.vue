@@ -3,13 +3,15 @@
 // with the period under it, where a chart card says it (grammar U4, which NumberCard has no line
 // for), then the figure. A sum over
 // two currencies is one figure per currency, never one added figure (U1), each written as Desk
-// writes it when the site's formats are given. A long figure steps down a size instead of running
-// out of the card; its whole text is on hover. No value, a load and a failure are NumberCard's own
+// writes it when the site's formats are given. A figure keeps NumberCard's size while it fits the
+// card; one that does not steps down a size, then another, and only where it still does not fit is
+// it shortened ("₹ 36.68 Cr"), its whole text on hover. No value, a load and a failure are NumberCard's own
 // three states, with Retry on a failure. A refusal is not a failure: it is said in plain ink with
 // a lock, as the page and the chart card say it (T6).
-import { computed } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Button, Skeleton } from "frappe-ui";
 import { ChartCard } from "frappe-ui/charts";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { cell_text } from "./result_format.js";
@@ -43,15 +45,79 @@ function text(f) {
 	const column = { type, currency: f.currency || undefined };
 	return cell_text(f.value, column, {}, props.locale, props.formats);
 }
-const texts = computed(() => shown.value.map((f) => ({ ...f, text: text(f) })));
-// one figure at NumberCard's size; more, or a long one, a size down so they fit the card
-const size = computed(() => {
-	const longest = Math.max(0, ...texts.value.map((t) => t.text.length));
-	if (texts.value.length === 1 && longest <= 14) return "text-3xl-semibold";
-	if (longest <= 18) return "text-2xl-semibold";
-	return "text-xl-semibold";
+// shortened as the chart's axis writes it: Desk's own, else the browser's
+const host = useHost();
+function short_text(f) {
+	if (f.type === "percent") return text(f);
+	const df = {
+		fieldtype: f.currency ? "Currency" : "Float",
+		options: f.currency ? "currency" : undefined,
+	};
+	if (host?.format_axis_number)
+		return String(
+			host.format_axis_number(f.value, df, f.currency ? { currency: f.currency } : undefined)
+		);
+	try {
+		return new Intl.NumberFormat(props.locale, {
+			notation: "compact",
+			maximumFractionDigits: 2,
+			...(f.currency
+				? { style: "currency", currency: f.currency, currencyDisplay: "narrowSymbol" }
+				: {}),
+		}).format(f.value);
+	} catch {
+		return text(f);
+	}
+}
+
+// the figure's fit, measured: one figure starts at NumberCard's size, several a size down
+const SIZES = ["text-3xl-semibold", "text-2xl-semibold", "text-xl-semibold"];
+const step = ref(0);
+const shortened = ref(false);
+const first = computed(() => (shown.value.length > 1 ? 1 : 0));
+const size = computed(() => SIZES[Math.max(step.value, first.value)]);
+const texts = computed(() =>
+	shown.value.map((f) => {
+		const whole = text(f);
+		return { ...f, whole, text: shortened.value ? short_text(f) : whole };
+	})
+);
+const figure = ref(null);
+const overflows = () =>
+	[...(el_of(figure.value)?.querySelectorAll("[data-figure]") || [])].some(
+		(el) => el.scrollWidth > el.clientWidth + 1
+	);
+let fitting = 0;
+async function fit() {
+	const run = ++fitting;
+	step.value = 0;
+	shortened.value = false;
+	await nextTick();
+	while (run === fitting && overflows()) {
+		if (Math.max(step.value, first.value) < SIZES.length - 1)
+			step.value = Math.max(step.value, first.value) + 1;
+		else if (!shortened.value) shortened.value = true;
+		else break;
+		await nextTick();
+	}
+}
+// fitted again when the card's width changes, not when the figure's own size does
+let width = 0;
+const observer = new ResizeObserver(([entry]) => {
+	const now = Math.round(entry.contentRect.width);
+	if (now === width) return;
+	width = now;
+	fit();
 });
-const spoken = computed(() => texts.value.map((t) => t.text).join(__(" and ")));
+const el_of = (r) => r?.$el || r;
+watch(figure, (now) => {
+	observer.disconnect();
+	width = 0;
+	if (el_of(now)) observer.observe(el_of(now));
+});
+onBeforeUnmount(() => observer.disconnect());
+watch(() => shown.value.map(text).join("|"), fit);
+const spoken = computed(() => texts.value.map((t) => t.whole).join(__(" and ")));
 // the change as it is written, to one decimal: its arrow and tone follow what is written, so
 // "0%" never has an arrow
 const rounded = computed(() =>
@@ -161,6 +227,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 			<template v-else>
 				<component
 					:is="opens ? 'button' : 'div'"
+					ref="figure"
 					:type="opens ? 'button' : undefined"
 					class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-2 text-left tabular-nums text-ink-gray-9"
 					:class="[
@@ -172,13 +239,15 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					:aria-label="opens ? __('{0}: see the rows behind it', [spoken]) : spoken"
 					:title="opens ? __('See the rows behind this number') : undefined"
 					data-number-open
+					:data-fit="shortened ? 'short' : size"
 					@click="opens && emit('open')"
 				>
 					<span
 						v-for="(t, k) in texts"
 						:key="t.currency || k"
 						class="max-w-full truncate"
-						:title="t.text"
+						:title="t.whole"
+						data-figure
 						>{{ t.text }}</span
 					>
 				</component>
