@@ -263,7 +263,7 @@ function change_row(action, words, icon) {
 		return { ...row, disabled: true, title: __("Needs a date field to group by") };
 	return {
 		...row,
-		hint: __("adds {0} by month", [date_label.value]),
+		hint: __("adds {0}", [date_label.value]),
 		title: __("Groups by {0}, by month, to compare each month with the one before", [
 			date_label.value,
 		]),
@@ -375,6 +375,7 @@ const root = computed(() => {
 	return {
 		...level,
 		placeholder: __("Change the value…"),
+		top_first: true,
 		groups: [...actions(n), { label: __("Change it to"), items }, ...level.groups.slice(1)],
 	};
 });
@@ -454,7 +455,10 @@ function act(action, k) {
 		const month = INTERVALS.find((i) => i.label === "Month").value;
 		step.value.group = [...step.value.group, { field: ex.date_field.value, interval: month }];
 	}
-	set_numbers(numbers.toSpliced(k + 1, 0, added));
+	// after the columns already beside it, in the order they were added
+	let at = k + 1;
+	while (at < numbers.length && numbers[at].show_as) at++;
+	set_numbers(numbers.toSpliced(at, 0, added));
 }
 function remove(k) {
 	// the Count a grouped result shows when no value is picked is not removed: it would come back

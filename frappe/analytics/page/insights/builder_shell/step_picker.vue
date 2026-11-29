@@ -8,7 +8,7 @@
 //   a list       { title, placeholder, groups, search_only?, noun?, no_match?, empty?, hints?,
 //                  search?(txt): asks the server as the search is typed and replaces groups,
 //                  current?: the key it holds now, where `current` cannot say it (one list for each
-//                  of several rows above it) }
+//                  of several rows above it), top_first?: opens at its top, not on its current }
 //   a condition  { kind: "condition", title, field: { label, fieldtype, choices? }, value?: the
 //                condition it holds now, where `value` cannot say it (one of a value's several) }
 //   an editor    { kind: "editor", title, full?, ... }: the `editor` slot draws it, with `pick_field`
@@ -96,11 +96,13 @@ const current_key = computed(
 const empty_text = computed(() => no_match(level.value, query.value, __));
 
 function land() {
-	// open on the current choice, marked and in the middle of the list (A1)
+	// open on the current choice, marked and in the middle of the list (A1); a list that leads
+	// with what can be done to its item (a value's) opens at its top, its current choice marked
 	const k = flat.value.findIndex((i) => i.key === current_key.value);
-	highlight.value = k >= 0 ? k : Math.max(step(flat.value, -1, 1), 0);
+	const top_first = level.value.top_first && !query.value;
+	highlight.value = k >= 0 && !top_first ? k : Math.max(step(flat.value, -1, 1), 0);
 	nextTick(() => {
-		if (k >= 0) list.value?.scroll_to(k, "center");
+		if (k >= 0 && !top_first) list.value?.scroll_to(k, "center");
 		focus_step();
 	});
 }
