@@ -46,15 +46,20 @@ provide("explore", {
 const tab = ref("Data");
 
 // what the card was when it opened: Save saves a card that changed, or a new one
-let opened_as = null;
+// (a ref, so the leave guard's watcher sees the card settle)
+const opened_as = ref(null);
 watch(
 	() => ex.opening.value,
 	(now) => {
-		if (!now && opened_as === null) opened_as = JSON.stringify(ex.steps.value);
+		if (!now && opened_as.value === null) opened_as.value = JSON.stringify(ex.steps.value);
 	}
 );
 function changed() {
-	return !props.item.chart || opened_as === null || JSON.stringify(ex.steps.value) !== opened_as;
+	return (
+		!props.item.chart ||
+		opened_as.value === null ||
+		JSON.stringify(ex.steps.value) !== opened_as.value
+	);
 }
 
 const types = ["Bar", "Row", "Line", "Donut", "Number", "Table"];
