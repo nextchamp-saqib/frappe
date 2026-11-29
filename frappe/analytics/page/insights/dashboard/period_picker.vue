@@ -83,6 +83,8 @@ const current = computed(() => {
 	return [now.value === "any" ? "Any time" : preset_of(now.value)];
 });
 const value = computed(() => own.value);
+// a period of one's own opens on its step, as it is now (A1); Back is the list
+const open_depth = computed(() => (own.value ? 1 : 0));
 
 function pick({ item, value: v }) {
 	const key = own_key(v);
@@ -98,6 +100,7 @@ function pick({ item, value: v }) {
 		:root="root"
 		:current="current"
 		:value="value"
+		:open_depth="open_depth"
 		:width="248"
 		icon="lucide-calendar"
 		:label="label"

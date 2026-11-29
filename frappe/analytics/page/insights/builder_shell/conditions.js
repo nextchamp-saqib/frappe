@@ -3,7 +3,7 @@
 //   a list    [values] | { not: true, values }   ↔  "=", "!=", "in", "not in", and on a tree that
 //                                                   holds groups one value is it or under it, the
 //                                                   framework's "descendants of (inclusive)"
-//             { op: "like" | "not like", value }  ↔  "like", "not like" (a Link's, a Select's)
+//             { op: "like" | "not like", value }  ↔  "like", "not like" (a Link's)
 //   a number  { op, value, to? }                  ↔  "=", "!=", ">", ">=", "<", "<=", "between"
 //   a text    { op, value }                       ↔  "=", "!=", "like", "not like" (the words, no %)
 //   a date    a period's words | { between }      ↔  "timespan" (Desk's), "between"
@@ -31,13 +31,10 @@ export function condition_kind(field) {
 	return "text";
 }
 
-/** Whether a list's step offers "contains": a Link's records and a Select's words are words; a
- * Check and the Document Status are not. */
+/** Whether a list's step offers "contains": a Link's records are named by words; a Select's few
+ * values are all in its checklist. */
 export function has_contains(field) {
-	return (
-		field?.fieldname !== "docstatus" &&
-		(field?.fieldtype === "Select" || (field?.fieldtype === "Link" && !!field.options))
-	);
+	return field?.fieldname !== "docstatus" && field?.fieldtype === "Link" && !!field.options;
 }
 
 /** Whether a field's step offers "is set": a Check is always set (0 is No), so is the status. */

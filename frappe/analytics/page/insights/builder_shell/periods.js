@@ -106,6 +106,16 @@ export function range_of_period(value) {
 	return hit ? { ...hit[1] } : null;
 }
 
+/** A span typed in the search, "last 8 weeks", "last 45 d": the step's value, or null. A unit is
+ * read from its first letters; hours only where the field holds a time. */
+export function typed_period(query, { hours = false } = {}) {
+	const m = /^last\s+(\d{1,4})\s*([a-z]+)$/i.exec(String(query || "").trim());
+	if (!m || +m[1] < 1 || +m[1] > 1000) return null;
+	const units = hours ? ["hour", ...UNITS] : UNITS;
+	const unit = units.find((u) => u.startsWith(m[2].toLowerCase().replace(/s$/, "") || "-"));
+	return unit ? { last: +m[1], unit, to_date: false } : null;
+}
+
 /** The step a key opens on: "between", "before", "after", "last", or null for a pick of the
  * list. */
 export function own_step(value) {

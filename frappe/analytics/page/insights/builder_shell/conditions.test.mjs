@@ -148,10 +148,14 @@ test("a contains on a Link is the Link's own step, and an any-of on a number com
   );
   // words with nothing typed say nothing: the filter goes
   assert.equal(filter_of("customer", "list", { op: "like", value: " " }), null);
-  // a Check's "contains", made in Desk, stays words: its step has no such choice
+  // a Check's or a Select's "contains", made in Desk, stays words: its step has no such choice
   const check = { fieldname: "is_return", fieldtype: "Check" };
   assert.equal(filter_kind(check, ["is_return", "like", "%1%"]), "text");
-  assert.ok(has_contains({ fieldtype: "Select" }));
+  assert.equal(
+    filter_kind({ fieldtype: "Select" }, ["status", "like", "%Paid%"]),
+    "text"
+  );
+  assert.ok(!has_contains({ fieldtype: "Select" }));
   assert.ok(!has_contains(check));
   assert.ok(!has_contains({ fieldname: "docstatus", fieldtype: "Select" }));
   const total = { fieldname: "grand_total", fieldtype: "Currency" };

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   ANY_TIME,
   own_step,
+  typed_period,
   period_groups,
   period_key,
   period_words,
@@ -112,4 +113,31 @@ test("two days are a range between them", () => {
     to: "2026-09-30",
   });
   assert.equal(range_of_period(ANY_TIME), null);
+});
+
+test("a span typed in the search is offered as it reads", () => {
+  assert.deepEqual(typed_period("last 8 weeks"), {
+    last: 8,
+    unit: "week",
+    to_date: false,
+  });
+  assert.deepEqual(typed_period("Last 45 d"), {
+    last: 45,
+    unit: "day",
+    to_date: false,
+  });
+  assert.deepEqual(typed_period("last 2 q"), {
+    last: 2,
+    unit: "quarter",
+    to_date: false,
+  });
+  assert.equal(typed_period("last 8"), null);
+  assert.equal(typed_period("last 0 weeks"), null);
+  assert.equal(typed_period("last 3 hours"), null);
+  assert.deepEqual(typed_period("last 3 hours", { hours: true }), {
+    last: 3,
+    unit: "hour",
+    to_date: false,
+  });
+  assert.equal(typed_period("last week"), null);
 });

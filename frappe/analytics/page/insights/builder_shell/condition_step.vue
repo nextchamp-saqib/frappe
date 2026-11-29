@@ -12,6 +12,7 @@
 // engine's (IS_SET_EMPTY_VALUES).
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Button, Checkbox, Select, TextInput } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import OptionList from "./option_list.vue";
@@ -27,6 +28,7 @@ import {
 	period_groups,
 	period_words,
 	range_of_period,
+	typed_period,
 } from "./periods.js";
 
 const props = defineProps({
@@ -63,6 +65,17 @@ const SET_OPS = props.field.set
 const set_now = typeof props.value?.set === "boolean" ? (props.value.set ? "set" : "not set") : "";
 const is_set_op = (o) => o === "set" || o === "not set";
 const set_value = (o) => ({ set: o === "set" });
+// what empty is, said: a number left empty is stored as 0, so 0 is empty too (the engine's rule)
+const empty_words = (o) => {
+	const number = kind.value === "number";
+	if (o === "set")
+		return number
+			? __("Every row where {0} is filled in and not 0", [props.field.label])
+			: __("Every row where {0} is filled in", [props.field.label]);
+	return number
+		? __("Every row where {0} is 0 or empty", [props.field.label])
+		: __("Every row where {0} is empty", [props.field.label]);
+};
 
 // ── a list of values
 const picked = ref(new Set(Array.isArray(props.value) ? props.value : props.value?.values || []));
@@ -182,19 +195,32 @@ const own_value = computed(() => {
 		to_date: can_to_date.value && to_date.value,
 	};
 });
-// what the step will make, in the item's words: "Last 8 weeks to date"
+// what the step will make, in the item's words: "Last 8 weeks to date", "Up to 30-06-2026"
+const host = useHost();
+const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
 const own_words = computed(() =>
-	why_not.value ? "" : period_words(range_of_period(own_value.value), { __ })
+	why_not.value
+		? ""
+		: period_words(range_of_period(own_value.value), { __, day, locale: host.locale })
 );
 const OWN_TITLE = {
-	last: __("The last days, weeks or months"),
+	last: __("Days, weeks, months or years"),
 	before: __("On or before a day"),
 	after: __("On or after a day"),
 	between: __("Between two days"),
 };
 // searched as every list of the picker is: "quarter", "fiscal"
 const period_query = ref("");
-const periods_shown = computed(() => search_groups({ groups: PERIODS }, period_query.value));
+// "last 8 weeks" typed is a row of its own, first: it applies as the Last… step would
+const periods_shown = computed(() => {
+	const groups = search_groups({ groups: PERIODS }, period_query.value);
+	const typed = typed_period(period_query.value, { hours: props.field.hours });
+	if (!typed) return groups;
+	const label = period_words(range_of_period(typed), { __ });
+	// a preset of the same words is the row already
+	if (groups.some((g) => g.items.some((i) => i.label === label))) return groups;
+	return [{ label: "", items: [{ key: `typed:${label}`, label, value: typed }] }, ...groups];
+});
 const period_flat = computed(() => periods_shown.value.flatMap((g) => g.items));
 const no_period = computed(() => no_match({ noun: __("period") }, period_query.value, __));
 // a value the list does not hold ({ other: its words }) is said above it, and nothing is marked
@@ -207,6 +233,7 @@ const period_now = computed(() => {
 });
 function pick_period(it) {
 	if (!it) return;
+	if (it.value) return emit("done", it.value);
 	if (it.key === IS_SET || it.key === NOT_SET) return emit("done", { set: it.key === IS_SET });
 	const step = own_step(it.key);
 	if (step) {
@@ -429,11 +456,7 @@ onMounted(() => {
 					@keydown.enter.prevent="apply"
 				/>
 				<p v-else class="px-1 text-sm text-ink-gray-6">
-					{{
-						match === "set"
-							? __("Every row where {0} is filled in", [field.label])
-							: __("Every row where {0} is empty", [field.label])
-					}}
+					{{ empty_words(match) }}
 				</p>
 			</div>
 			<div
@@ -543,7 +566,6 @@ onMounted(() => {
 							type="text"
 							inputmode="numeric"
 							class="w-16 shrink-0"
-							:placeholder="__('8')"
 							:aria-label="__('How many')"
 						/>
 						<Select
@@ -587,7 +609,8 @@ onMounted(() => {
 					:data-own-words="own_words || undefined"
 					>{{ why_not || own_words }}</span
 				>
-				<Button size="sm" :label="__('Periods')" @click="own = null" />
+				<!-- a step opened from its own row elsewhere (the dashboard) goes back by its header -->
+				<Button v-if="!field.step" size="sm" :label="__('Periods')" @click="own = null" />
 				<Button
 					size="sm"
 					variant="solid"
@@ -607,8 +630,11 @@ onMounted(() => {
 					:options="TEXT_OPS"
 					:aria-label="__('How {0} is matched', [field.label])"
 				/>
+				<p v-if="is_set_op(text_op)" class="px-1 text-sm text-ink-gray-6">
+					{{ empty_words(text_op) }}
+				</p>
 				<TextInput
-					v-if="!is_set_op(text_op)"
+					v-else
 					v-model="text"
 					size="sm"
 					type="text"
@@ -646,7 +672,10 @@ onMounted(() => {
 					:options="OPS"
 					:aria-label="__('How {0} is matched', [field.label])"
 				/>
-				<div v-if="!is_set_op(op)" class="flex items-center gap-2">
+				<p v-if="is_set_op(op)" class="px-1 text-sm text-ink-gray-6">
+					{{ empty_words(op) }}
+				</p>
+				<div v-else class="flex items-center gap-2">
 					<TextInput
 						v-model="num"
 						size="sm"

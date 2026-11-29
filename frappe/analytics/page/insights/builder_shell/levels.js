@@ -137,10 +137,11 @@ export function condition_level(
 					if (mine === asked)
 						f.choices = (out || [])
 							.filter((r) => r.name)
+							// a person by their name, the ID beside it (Desk's sidebar says the name)
 							.map((r) => ({
 								key: r.name,
-								label: r.name,
-								hint: r.title && r.title !== r.name ? r.title : "",
+								label: r.title || r.name,
+								hint: r.title && r.title !== r.name ? r.name : "",
 							}));
 				})
 				.catch(() => null);
