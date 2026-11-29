@@ -63,6 +63,7 @@ const { dash, editing, draft, items, filters } = d;
 const root = ref(null);
 
 async function open() {
+	stale.value = false;
 	selected.value = null;
 	editors.value = {};
 	await d.load();
@@ -447,6 +448,9 @@ function start_editing() {
 // the charts a card already became in a Save that failed later: a retry updates them, not
 // makes them again
 let saved_cards = new Map();
+// a Save refused because the dashboard, or a card's chart, changed since it was opened: the edit
+// stays, and Reload, or Discard, reads the dashboard again once its changes may go
+const stale = ref(false);
 
 function discard() {
 	d.discard();
@@ -454,6 +458,9 @@ function discard() {
 	editors.value = {};
 	saved_cards = new Map();
 	report();
+	if (!stale.value) return;
+	stale.value = false;
+	d.load().then(() => d.refresh_key.value++);
 }
 // Discard throws away the draft and the cards changed in the panel: it asks first when there is
 // anything to lose, and so does every way off the page (leave_guard.js)
@@ -480,14 +487,14 @@ ask_before_leaving(host, has_changes, async () => {
 	discard();
 	return true;
 });
-// a Save refused because the dashboard, or a card's chart, changed since it was opened: the edit
-// stays, and Reload opens it again once its changes may go
-const stale = ref(false);
 async function save() {
 	try {
 		await ensure_sources();
 		fill_record_fields();
-		await d.save(save_cards);
+		await d.save(
+			save_cards,
+			cards_to_save().map(({ editor }) => editor.ex.chart_ref.value)
+		);
 		selected.value = null;
 		editors.value = {};
 		saved_cards = new Map();
@@ -502,18 +509,22 @@ async function save() {
 async function reload() {
 	if (has_changes() && !(await discard_question.ask())) return;
 	discard();
-	stale.value = false;
-	await d.load();
-	d.refresh_key.value++;
+}
+// the cards changed in the panel, or retitled, whose charts Save writes
+function cards_to_save() {
+	return draft.value.items
+		.map((item) => ({ item, editor: editors.value[item._key] }))
+		.filter(({ item, editor }) => {
+			const title_changed =
+				item.title !== undefined &&
+				item.title !== card_title({ ...item, title: undefined });
+			return editor && (editor.changed() || title_changed);
+		});
 }
 async function save_cards() {
 	const renamed = {};
 	const added = {};
-	for (const item of draft.value.items) {
-		const editor = editors.value[item._key];
-		const title_changed =
-			item.title !== undefined && item.title !== card_title({ ...item, title: undefined });
-		if (!editor || (!editor.changed() && !title_changed)) continue;
+	for (const { item, editor } of cards_to_save()) {
 		const { ex } = editor;
 		const title = card_title(item).trim() || ex.save_title.value;
 		// the panel could not rebuild this chart: saving it would replace its spec with nothing

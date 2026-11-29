@@ -112,12 +112,12 @@ class TestSaveAsRead(IntegrationTestCase):
 
 	# a dashboard, as its Edit saves it
 
-	def dashboard(self, charts: list[str]) -> str:
+	def dashboard(self, charts: list[str], title: str = "ASR Board") -> str:
 		return (
 			frappe.get_doc(
 				{
 					"doctype": "Dashboard",
-					"dashboard_name": "ASR Board",
+					"dashboard_name": title,
 					"items": [{"item_type": "Chart", "chart": c, "width": "Half"} for c in charts],
 				}
 			)
@@ -155,7 +155,27 @@ class TestSaveAsRead(IntegrationTestCase):
 		stored = frappe.get_doc("Dashboard", name)
 		self.assertEqual(([i.chart for i in stored.items], stored.timespan), ([one], "Last Month"))
 
-	# a metric, as its page saves it
+	def test_a_save_without_the_modified_it_read_is_refused(self):
+		one = self.chart("ASR One")
+		name = self.dashboard([one])
+		frappe.set_user(MANAGER)
+		with self.assertRaises(frappe.TimestampMismatchError):
+			api.save_as_read("Dashboard", name, {"timespan": "Last Year"})
+		frappe.clear_last_message()
+
+	def test_a_dashboard_takes_no_row_of_another_document(self):
+		one, two = self.chart("ASR One"), self.chart("ASR Two")
+		name = self.dashboard([one])
+		other = self.dashboard([two], title="ASR Other Board")
+		theirs = frappe.get_doc("Dashboard", other).items[0].name
+		frappe.set_user(MANAGER)
+		read = api.get_dashboard(name)
+		items = [{"name": theirs, "item_type": "Chart", "chart": two, "width": "Half", "parent": other}]
+		saved = api.save_as_read("Dashboard", name, {"items": items}, read["modified"])
+		self.assertNotEqual(saved["items"][0]["name"], theirs)
+		self.assertEqual(frappe.db.get_value("Dashboard Item", theirs, "parent"), other)
+
+	# a metric, as its page saves it (only a System Manager may write a Metric)
 
 	def metric(self) -> frappe._dict:
 		return frappe.get_doc(

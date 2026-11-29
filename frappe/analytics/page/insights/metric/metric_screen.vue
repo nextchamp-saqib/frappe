@@ -189,6 +189,10 @@ const save_error = ref("");
 // a Save refused because the metric changed since it was opened: the changes stay, and Reload
 // reads it again once they may go
 const stale = ref(false);
+watch(
+	() => m.name.value,
+	() => (stale.value = false)
+);
 async function reload() {
 	if (unsaved() && !(await discard_question.ask())) return;
 	stale.value = false;

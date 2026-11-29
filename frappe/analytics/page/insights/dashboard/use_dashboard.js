@@ -275,12 +275,13 @@ export function use_dashboard(name) {
 	 * Saves the draft. `save_cards()` saves the cards changed in the panel first and returns
 	 * `{renamed: {old: new}, added: {key: [chart, ...]}}`: a card's new chart name, and a card
 	 * whose numbers became several charts. Then the dashboard's items and filters follow them.
+	 * `as_read`, `{name, modified}` as the cards read them, are the saved charts `save_cards` writes.
 	 */
-	async function save(save_cards) {
+	async function save(save_cards, as_read = []) {
 		saving.value = true;
 		try {
-			// refused before the cards' charts are saved, which a refused dashboard would leave off it
-			await refuse_if_changed();
+			// refused before any chart is written, which a refused dashboard would leave off it
+			await refuse_if_changed(as_read.filter((c) => c?.modified));
 			const { renamed = {}, added = {} } = (await save_cards()) || {};
 			const items = [];
 			for (const i of draft.value.items) {
@@ -353,13 +354,27 @@ export function use_dashboard(name) {
 		}
 	}
 
-	async function refuse_if_changed() {
-		const now = await call("frappe.client.get_value", {
-			doctype: "Dashboard",
-			filters: name(),
-			fieldname: "modified",
-		});
-		if (now?.modified !== dash.value.modified)
+	async function refuse_if_changed(charts) {
+		const [board, stored] = await Promise.all([
+			call("frappe.client.get_value", {
+				doctype: "Dashboard",
+				filters: name(),
+				fieldname: "modified",
+			}),
+			charts.length
+				? call("frappe.client.get_list", {
+						doctype: "Chart",
+						filters: [["name", "in", charts.map((c) => c.name)]],
+						fields: ["name", "modified"],
+						limit_page_length: 0,
+				  })
+				: [],
+		]);
+		const now = Object.fromEntries(stored.map((c) => [c.name, c.modified]));
+		if (
+			board?.modified !== dash.value.modified ||
+			charts.some((c) => now[c.name] !== c.modified)
+		)
 			throw Object.assign(
 				new Error(__("This dashboard has been modified after you opened it")),
 				{

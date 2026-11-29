@@ -295,25 +295,42 @@ def get_chart_data(
 	return {**out, "result": result}
 
 
-# the documents the Insights page saves
 SAVED_AS_READ = ("Chart", "Dashboard", "Metric")
 
 
 @frappe.whitelist(methods=["POST"])
-def save_as_read(doctype: str, name: str, values: str | dict, modified: str) -> dict:
+def save_as_read(doctype: str, name: str, values: str | dict, modified: str | None = None) -> dict:
 	"""Save `values` over a Chart, Dashboard or Metric that the screen read at `modified`. A document
 	changed since is not overwritten: the save raises `frappe.TimestampMismatchError`, as a form's
-	does. Returns the saved document, with its new `modified` for the next save."""
+	does, and so does one sent without `modified`. Only the DocType's own fields are set. Returns
+	the saved document, with its new `modified` for the next save."""
 	check_enabled()
+	title = _("Not saved")
 	if doctype not in SAVED_AS_READ:
-		frappe.throw(_("{0} is not saved from the Insights page").format(_(doctype)))
-	forbidden = set(frappe.model.default_fields + frappe.model.child_table_fields)
+		frappe.throw(_("{0} is not saved from the Insights page").format(_(doctype)), title=title)
+	values = loads(values)
+	if not isinstance(values, dict):
+		frappe.throw(_("The values to save must be a JSON object"), title=title)
 	# saved, not read: `save` checks write, and a doc read for reading cannot be saved
 	doc = frappe.get_doc(doctype, name)
-	doc.update({k: v for k, v in loads(values).items() if k not in forbidden})
+	fields = {k: v for k, v in values.items() if doc.meta.has_field(k)}
+	for table in doc.meta.get_table_fields():
+		if table.fieldname in fields:
+			fields[table.fieldname] = _own_rows(doc, table, fields[table.fieldname] or [])
+	doc.update(fields)
 	doc.modified = modified
 	doc.save()
 	return doc.copy_with_fieldlevel_read_permissions().as_dict()
+
+
+def _own_rows(doc, table, rows: list) -> list[dict]:
+	"""A child table's rows as sent, with only the row's own fields; a row keeps its `name` only when
+	it is one of this document's, so no other document's row is moved here."""
+	meta = frappe.get_meta(table.options)
+	ours = {row.name for row in doc.get(table.fieldname)}
+	return [
+		{k: v for k, v in row.items() if meta.has_field(k) or (k == "name" and v in ours)} for row in rows
+	]
 
 
 @frappe.whitelist()
