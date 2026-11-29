@@ -403,7 +403,9 @@ def insights_save_chart(
 	"""Save a spec as a Chart the user owns. Run it with insights_query first.
 
 	`options` is how the chart is drawn, as the Chart tab sets it, by type: `series` (a value's key
-	to `{"type": "bar" | "line" | "area", "axis": "y" | "y2"}`, Bar and Line), `stacked` (true or
+	to `{"type": "bar" | "line" | "area", "axis": "y" | "y2", "color"}`, Bar and Line; `color` is
+	one of "blue", "green", "violet", "amber", "red", or "light_" before one of them; a series split
+	by a group takes the palette's colours), `stacked` (true or
 	"percent", Bar, Row and an area Line), `area` (Line), `reference_lines` (`[{"value", "label"}]`,
 	1 to 5, Bar, Row, Line), `shape` ("full" or "half", Donut), `totals` (false hides a Table's total
 	row), `color_scale` (a value's key to "sequential", Table), and `x_label`, `y_label`, `y_min`,

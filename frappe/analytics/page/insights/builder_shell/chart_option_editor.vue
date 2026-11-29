@@ -1,14 +1,16 @@
 <script setup>
 // An editor step of the Chart tab (grammar P8): a text (a title, an axis's title), a number (where
-// the axis starts, the slices before Others), a series' mark and axis, or a reference line's
-// label and value. Its parts are small labelled controls; the foot says why it cannot be applied
-// yet, beside Apply. `done` gets the value: a text, a number or null, {type, axis}, {label, value}.
+// the axis starts, the slices before Others), a series' mark, axis and colour, or a reference
+// line's label and value. Its parts are small labelled controls; the foot says why it cannot be
+// applied yet, beside Apply. `done` gets the value: a text, a number or null, {type, axis, color},
+// {label, value}.
 import { computed, ref } from "vue";
 import { TabButtons, TextInput, Textarea } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "./editor_step.vue";
-import { read_number } from "./chart_options.js";
+import { series_color } from "../chart/chart_config.js";
+import { read_number, series_colors } from "./chart_options.js";
 
 const props = defineProps({
 	// text | long_text | number | series | line
@@ -24,6 +26,8 @@ const props = defineProps({
 	axis_why_not: { type: String, default: "" },
 	// series: what a pick of the axis does beside it ("" for the general words)
 	axis_note: { type: String, default: "" },
+	// series: whether it takes a colour of its own (a split's series take the palette's)
+	colors: { type: Boolean, default: true },
 	// a line: why it is not drawn as set ("" when it is)
 	line_note: { type: String, default: "" },
 	apply_label: { type: String, default: "" },
@@ -40,7 +44,25 @@ const text = ref(
 const at = ref(props.kind === "line" ? props.value?.value ?? "" : "");
 const mark = ref(props.value?.type || props.marks[0]);
 const axis = ref(props.value?.axis || "y");
-
+// null: the palette's colour by the value's place
+const color = ref(props.value?.color || null);
+const color_options = computed(() => [
+	{ value: null, label: __("By its place") },
+	...series_colors(__),
+]);
+// a radio group: the arrows move the pick, as a radio group's do
+function color_keys(e, k) {
+	const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+	if (!step) return;
+	e.preventDefault();
+	const n = color_options.value.length;
+	const next = (k + step + n) % n;
+	color.value = color_options.value[next].value;
+	e.currentTarget.parentElement.children[next]?.focus();
+}
+const color_label = computed(
+	() => color_options.value.find((c) => c.value === color.value)?.label || ""
+);
 const MARK = { bar: __("Bar"), line: __("Line"), area: __("Area") };
 const mark_options = computed(() => props.marks.map((m) => ({ label: MARK[m], value: m })));
 const axis_options = computed(() => [
@@ -73,7 +95,12 @@ function apply() {
 	if (why_not.value) return;
 	if (props.kind === "number")
 		return props.done(String(text.value).trim() === "" ? null : read_number(text.value));
-	if (props.kind === "series") return props.done({ type: mark.value, axis: axis.value });
+	if (props.kind === "series")
+		return props.done({
+			type: mark.value,
+			axis: axis.value,
+			...(props.colors ? { color: color.value } : {}),
+		});
 	if (props.kind === "line")
 		return props.done({ label: String(text.value).trim(), value: read_number(at.value) });
 	props.done(String(text.value).trim());
@@ -128,6 +155,50 @@ function apply() {
 						)
 					}}
 				</p>
+			</div>
+			<div v-if="colors" class="flex flex-col gap-1.5" data-series-colors>
+				<span class="text-xs text-ink-gray-5">
+					{{ __("Colour") }}
+					<span class="text-ink-gray-7">{{ color_label }}</span>
+				</span>
+				<div
+					class="analytics-ramp flex flex-wrap gap-1.5"
+					role="radiogroup"
+					:aria-label="__('Colour')"
+				>
+					<button
+						v-for="(c, k) in color_options"
+						:key="c.value || 'auto'"
+						type="button"
+						role="radio"
+						:aria-checked="color === c.value"
+						:tabindex="color === c.value ? 0 : -1"
+						:aria-label="c.label"
+						:title="c.label"
+						class="flex size-6 items-center justify-center rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+						:class="
+							color === c.value
+								? 'ring-2 ring-outline-gray-5 ring-offset-1 ring-offset-surface-white'
+								: 'hover:ring-2 hover:ring-outline-gray-2'
+						"
+						@click="color = c.value"
+						@keydown="color_keys($event, k)"
+					>
+						<span
+							v-if="c.value"
+							class="size-5 rounded-full"
+							:style="{ background: series_color(c.value) }"
+							aria-hidden="true"
+						/>
+						<span
+							v-else
+							class="flex size-5 items-center justify-center rounded-full border border-dashed border-outline-gray-3 text-ink-gray-5"
+							aria-hidden="true"
+						>
+							<span class="lucide-palette size-3" />
+						</span>
+					</button>
+				</div>
 			</div>
 		</template>
 		<template v-else-if="kind === 'line'">

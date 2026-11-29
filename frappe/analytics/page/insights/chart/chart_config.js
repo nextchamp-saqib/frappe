@@ -15,8 +15,9 @@
  *
  *   stacked      true, or "percent": each category's stack to 100%. Bar, Row, and the areas of a
  *                Line. With no time and one group, the groups are one bar (Desk's Percentage).
- *   series       {value's key: {type: "bar" | "line" | "area", axis: "y" | "y2"}}. Bar and Line:
- *                how each value is drawn, and which value axis it reads against.
+ *   series       {value's key: {type: "bar" | "line" | "area", axis: "y" | "y2", color}}. Bar and
+ *                Line: how each value is drawn, which value axis it reads against, and its colour,
+ *                one of SERIES_COLORS (a split's series take the palette's, by place).
  *   area         Boolean. Line: every series as an area.
  *   reference_lines  [{value, label?}]. Bar, Row, Line: a rule across the plot at each value.
  *   axis_to_range_end  Boolean. Bar, Line: the time axis runs to the range's end
@@ -76,6 +77,27 @@ export const OTHERS_KEY = "__others__";
 const COMPACT_FROM = 100000;
 
 const SERIES_KEY = "__series";
+
+/** A series' colours: frappe-ui's categorical ramp by name, in the order `dark_ramp.css` sets
+ * it, so a picked colour is the one the value would take by its place, in light and dark. */
+export const SERIES_COLORS = [
+	"blue",
+	"green",
+	"violet",
+	"amber",
+	"red",
+	"light_blue",
+	"light_green",
+	"light_violet",
+	"light_amber",
+	"light_red",
+];
+
+/** The CSS colour of a series colour's name, or null for a name it does not know. */
+export function series_color(name) {
+	const k = SERIES_COLORS.indexOf(name);
+	return k < 0 ? null : `var(--chart-categorical-${k + 1})`;
+}
 
 /**
  * @param {string} chart_type  Number | Line | Bar | Row | Donut | Table (any case)
@@ -448,18 +470,21 @@ function axis_config(type, shape, options, fmt, env) {
 		} else {
 			props.y = metrics.map((m) => m.name);
 		}
-		// a value keeps its hue when it moves to the other axis
-		const hue = (m) =>
-			metrics.length > 1 && !options.palette
+		// a value keeps its hue when it moves to the other axis; one the person picked is its own
+		const hue = (m) => {
+			const own = series_color(options.series?.[m.name]?.color);
+			if (own) return { color: own };
+			return metrics.length > 1 && !options.palette
 				? { color: `var(--chart-categorical-${(shape.metrics.indexOf(m) % 10) + 1})` }
 				: {};
+		};
 		props.seriesConfig = Object.fromEntries(
 			metrics.map((m) => [
 				m.name,
 				{
-					...hue(m),
 					// unsplit, an amount per currency has its currencies along the axis
 					...series_style(in_currency(m), options, fmt, env, metrics.length === 1),
+					...hue(m),
 					...(props.y2?.includes(m.name) && !options.series?.[m.name]?.type
 						? { type: "line", showDataPoints: true }
 						: mark_style(type, m, options)),

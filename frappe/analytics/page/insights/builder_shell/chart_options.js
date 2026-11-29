@@ -1,6 +1,6 @@
 // The Chart tab's logic (grammar H1): which sections a type shows, what each option item says,
 // and what a change of type keeps. Pure, so it is tested without a browser.
-import { axes_of, unit_of } from "../chart/chart_config.js";
+import { SERIES_COLORS, axes_of, unit_of } from "../chart/chart_config.js";
 
 // The options each chart type draws: `options.<type>.<key>` of frappe/analytics/spec.py's
 // KEY_VERSIONS, which test_spec.py checks this against. Between the markers: JSON.
@@ -219,7 +219,33 @@ export function axis_of(options, value) {
 
 const MARKS = { bar: "Bar", line: "Line", area: "Area" };
 
-/** "Bar · left axis", or why it is not drawn */
+// the palette's colours by the names a person knows them by (SERIES_COLORS' order)
+const COLOR_WORDS = {
+	blue: "Blue",
+	green: "Green",
+	violet: "Violet",
+	amber: "Amber",
+	red: "Red",
+	light_blue: "Light blue",
+	light_green: "Light green",
+	light_violet: "Light violet",
+	light_amber: "Light amber",
+	light_red: "Light red",
+};
+
+/** The colours a series may take, as [{value, label}], SERIES_COLORS' order. */
+export function series_colors(__ = ID) {
+	return SERIES_COLORS.map((value) => ({ value, label: __(COLOR_WORDS[value]) }));
+}
+
+/** A series' colour the person picked, or null: it takes the palette's by its place. */
+export function color_of(options, value) {
+	const key = typeof value === "string" ? value : value.key;
+	const color = options.series?.[key]?.color;
+	return SERIES_COLORS.includes(color) ? color : null;
+}
+
+/** "Bar · left axis", "Bar · left axis · Green", or why it is not drawn */
 export function series_words(chart_type, options, value, __ = ID) {
 	if (axis_of(options, value) === null)
 		return (
@@ -229,20 +255,27 @@ export function series_words(chart_type, options, value, __ = ID) {
 			}[value.why] || __("Not drawn: a third unit")
 		);
 	const mark = __(MARKS[mark_of(chart_type, options, value)]);
-	if (axis_of(options, value) === "currency") return __("{0} · per currency", [mark]);
-	return __("{0} · {1}", [
-		mark,
-		axis_of(options, value) === "y2" ? __("right axis") : __("left axis"),
-	]);
+	const words =
+		axis_of(options, value) === "currency"
+			? __("{0} · per currency", [mark])
+			: __("{0} · {1}", [
+					mark,
+					axis_of(options, value) === "y2" ? __("right axis") : __("left axis"),
+			  ]);
+	const color = color_of(options, value);
+	return color ? __("{0} · {1}", [words, __(COLOR_WORDS[color])]) : words;
 }
 
-/** Writes one series' mark and axis; a choice that is the chart's own is not stored. In two
- * units the axis is its unit's, so a new axis drops the other values' picks of one. */
-export function set_series(chart_type, options, value, { type, axis }) {
+/** Writes one series' mark, axis and colour; a choice that is the chart's own is not stored, and
+ * a colour left out is kept (null is the palette's by place). In two units the axis is its unit's,
+ * so a new axis drops the other values' picks of one. */
+export function set_series(chart_type, options, value, { type, axis, color }) {
 	const auto = value.own_axis || "y";
 	const entry = {};
 	if (axis && axis !== auto) entry.axis = axis;
 	if (type && type !== own_mark(chart_type, options, axis || auto)) entry.type = type;
+	const hue = color === undefined ? color_of(options, value) : color;
+	if (SERIES_COLORS.includes(hue)) entry.color = hue;
 	const series = { ...(options.series || {}) };
 	if (value.two_units && axis && axis !== axis_of(options, value))
 		for (const [key, { axis: _, ...rest }] of Object.entries(series)) {

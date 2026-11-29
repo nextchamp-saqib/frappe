@@ -9,6 +9,7 @@ import {
   dropped_words,
   sections_of,
   series_words,
+  series_colors,
   set_series,
   stack_why_not,
   tab_type,
@@ -117,6 +118,36 @@ describe("a series", () => {
       {
         series: { share: { axis: "y" } },
       }
+    );
+  });
+
+  test("a colour is one of the palette's names, kept when the mark changes (DK19)", () => {
+    const green = set_series("Bar", {}, NET, {
+      type: "bar",
+      axis: "y",
+      color: "green",
+    });
+    assert.deepEqual(green, { series: { net: { color: "green" } } });
+    assert.equal(series_words("Bar", green, NET), "Bar · left axis · Green");
+    // the editor's mark and axis alone keep the colour; null gives it back to the palette
+    const line = set_series("Bar", green, NET, { type: "line", axis: "y" });
+    assert.deepEqual(line, {
+      series: { net: { type: "line", color: "green" } },
+    });
+    assert.deepEqual(
+      set_series("Bar", line, NET, { type: "bar", axis: "y", color: null }),
+      {}
+    );
+    // a name the palette does not have is not stored
+    assert.deepEqual(
+      set_series("Bar", {}, NET, { type: "bar", axis: "y", color: "#00ff00" }),
+      {}
+    );
+    assert.deepEqual(
+      series_colors()
+        .map((c) => c.label)
+        .slice(0, 5),
+      ["Blue", "Green", "Violet", "Amber", "Red"]
     );
   });
 

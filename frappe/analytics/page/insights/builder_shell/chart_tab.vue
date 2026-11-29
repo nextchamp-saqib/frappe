@@ -17,6 +17,7 @@ import PickerPopover from "./picker_popover.vue";
 import Section from "./section.vue";
 import {
 	axis_of,
+	color_of,
 	dropped_words,
 	is_split,
 	keys_of,
@@ -149,7 +150,7 @@ function choices(el, item, title, entries, current, on) {
 	});
 }
 // an editor is as tall as its fields
-const EDITOR_HEIGHT = { text: 150, number: 150, long_text: 220, series: 300, line: 260 };
+const EDITOR_HEIGHT = { text: 150, number: 150, long_text: 220, series: 370, line: 260 };
 function editor(el, item, editor_props, on) {
 	show(el, item, {
 		root: { kind: "editor", title: editor_props.title },
@@ -247,7 +248,11 @@ function open_series(el, v) {
 		{
 			kind: "series",
 			title: v.label,
-			value: { type: mark_of(chart_kind.value, o.value, v), axis: axis_of(o.value, v) },
+			value: {
+				type: mark_of(chart_kind.value, o.value, v),
+				axis: axis_of(o.value, v),
+				color: color_of(o.value, v),
+			},
 			axis_why_not: axis_why_not.value,
 			axis_note: v.two_units
 				? __(

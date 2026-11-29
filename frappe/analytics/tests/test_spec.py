@@ -883,7 +883,7 @@ OPTIONS_EXAMPLES = {
 		"color": "#2490ef",
 		"palette": "sequential",
 		"max_series": 5,
-		"series": {"net": {"type": "bar"}, "share": {"type": "line", "axis": "y2"}},
+		"series": {"net": {"type": "bar", "color": "green"}, "share": {"type": "line", "axis": "y2"}},
 		"reference_lines": [{"value": 25000000, "label": "Target"}],
 		"axis_to_range_end": True,
 	},
@@ -1124,6 +1124,14 @@ class TestTheVersionOnSave(IntegrationTestCase):
 			self.assertIn("This chart's drawing was made by a newer version of Frappe", str(caught.exception))
 			self.assertIn(words, str(caught.exception))
 
+	def test_a_series_colour_is_a_name_the_chart_draws(self):
+		"""The colours `options.series` stores are chart_config.js's SERIES_COLORS, in its order."""
+		source = (
+			Path(frappe.get_app_path("frappe")) / "analytics/page/insights/chart/chart_config.js"
+		).read_text()
+		block = source.split("export const SERIES_COLORS = [")[1].split("]")[0]
+		self.assertEqual(re.findall(r'"([a-z_]+)"', block), list(spec_module.values_at("chart_series.color")))
+
 	def test_the_chart_tab_knows_the_keys_each_type_draws(self):
 		"""The Chart tab drops, on a change of type, what the new type does not draw: its list is
 		this table's."""
@@ -1172,6 +1180,7 @@ class TestTheVersionOnSave(IntegrationTestCase):
 			({"series": {"net": {"axis": "y2"}}}, "Row", "is not a key of a Row chart's options"),
 			({"series": {"Net": {"type": "bar"}}}, "Bar", "must be lower-case letters"),
 			({"series": {"net": {"mark": "bar"}}}, "Line", "options.series.net.mark"),
+			({"series": {"net": {"color": "#00ff00"}}}, "Bar", "is not a value of options.series.net.color"),
 			({"reference_lines": [{"label": "Target"}]}, "Bar", "options.reference_lines[0] needs a value"),
 			({"reference_lines": [{"value": "a lot"}]}, "Bar", "must be a number"),
 			({"reference_lines": [{"value": 1}] * 6}, "Line", "takes at most 5"),

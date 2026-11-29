@@ -11,6 +11,7 @@ import {
   shade_of,
   sort_rows,
   time_grain,
+  series_color,
 } from "./chart_config.js";
 
 const MONTH = {
@@ -1136,6 +1137,29 @@ describe("the Chart tab's options (spec part 11)", () => {
     );
     assert.equal(area.component_props.seriesConfig["Net Sales"].type, "area");
     assert.deepEqual(area.component_props.y2, ["Invoices"]);
+  });
+
+  test("a series takes the colour the person picked; a split's take the palette's (DK19)", () => {
+    const one = chart_config("Bar", [MONTH, SALES], monthly, {
+      series: { "Net Sales": { color: "green" } },
+    }).component_props;
+    assert.equal(
+      one.seriesConfig["Net Sales"].color,
+      "var(--chart-categorical-2)"
+    );
+    const two = chart_config(
+      "Line",
+      [MONTH, SALES, COUNT],
+      monthly,
+      { series: { Invoices: { color: "red" } } },
+      ENV
+    ).component_props;
+    assert.equal(two.seriesConfig.Invoices.color, "var(--chart-categorical-5)");
+    assert.equal(
+      two.seriesConfig["Net Sales"].color,
+      "var(--chart-categorical-1)"
+    );
+    assert.equal(series_color("teal"), null);
   });
 
   test("a formula in another unit than its values reads on the right axis (UR22)", () => {

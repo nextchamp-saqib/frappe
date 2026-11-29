@@ -346,7 +346,7 @@ class TestFlowTools(IntegrationTestCase):
 		frappe.set_user(DESK_USER)
 		options = {
 			"stacked": "percent",
-			"series": {"open": {"type": "line", "axis": "y2"}},
+			"series": {"open": {"type": "line", "axis": "y2", "color": "green"}},
 			"reference_lines": [{"value": 3, "label": "Target"}],
 		}
 		out = insights_save_chart(
@@ -374,6 +374,15 @@ class TestFlowTools(IntegrationTestCase):
 			ctx=ctx(DESK_USER),
 		)
 		self.assertIn("is not a key of a Donut chart's options", out["error"])
+		# a colour is one of the palette's names, not any CSS colour
+		out = insights_save_chart(
+			title="FT Not a palette colour",
+			spec=spec({"metric": METRIC}, group_by=["status"]),
+			chart_type="Bar",
+			options={"series": {"open": {"color": "#00ff00"}}},
+			ctx=ctx(DESK_USER),
+		)
+		self.assertIn("options.series.open.color", out["error"])
 
 	def test_save_chart_says_when_explore_cannot_change_it(self):
 		frappe.set_user(ANALYST)

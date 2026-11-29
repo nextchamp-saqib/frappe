@@ -147,9 +147,15 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		# an area, a stack to 100%, lines at fixed values, the time axis to the range's end, a half
 		# ring, a table's total row and its colour scale
 		*("options.Bar.series", "options.Line.series", "options.Line.area", "options.Line.stacked"),
-		*("chart_series.type", "chart_series.axis"),
+		*("chart_series.type", "chart_series.axis", "chart_series.color"),
 		*("chart_series.type=bar", "chart_series.type=line", "chart_series.type=area"),
 		*("chart_series.axis=y", "chart_series.axis=y2"),
+		# a series' colour: the chart palette's named colours (chart_config.js SERIES_COLORS)
+		*(
+			f"chart_series.color={color}"
+			for shade in ("", "light_")
+			for color in (f"{shade}{hue}" for hue in ("blue", "green", "violet", "amber", "red"))
+		),
 		*(f"options.{chart_type}.stacked=percent" for chart_type in ("Bar", "Row", "Line")),
 		*(f"options.{chart_type}.reference_lines" for chart_type in ("Bar", "Row", "Line")),
 		*("reference_line.value", "reference_line.label"),
@@ -1633,6 +1639,7 @@ def _options(value: dict, chart_type: str) -> dict:
 					_Reader(how, where).object("chart_series", _("a series"))
 					_choice(how.get("type"), "chart_series.type", f"{where}.type", required=False)
 					_choice(how.get("axis"), "chart_series.axis", f"{where}.axis", required=False)
+					_choice(how.get("color"), "chart_series.color", f"{where}.color", required=False)
 			case "reference_lines":
 				for i, line in enumerate(_list(v, at, 5, least=1)):
 					where = f"{at}[{i}]"
