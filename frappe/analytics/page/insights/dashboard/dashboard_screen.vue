@@ -632,6 +632,8 @@ const SPAN = {
 			:spec="drill.spec"
 			:point="drill.point"
 			:columns="drill.columns"
+			:title="drill.title || ''"
+			:subtitle="drill.subtitle || ''"
 			@close="drill = null"
 		/>
 		<DiscardDialog

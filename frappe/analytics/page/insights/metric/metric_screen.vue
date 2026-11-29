@@ -357,13 +357,13 @@ ask_before_leaving(host, unsaved, async () => {
 		<!-- the panel first, so Tab reaches it before the rows; drawn on the right, under on a phone -->
 		<div
 			v-else
-			class="flex h-full min-h-0 w-full flex-col-reverse overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
+			class="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
 			data-builder-page
 		>
 			<PanelTabs
 				v-if="panel_open"
 				:tabs="['Data']"
-				class="max-md:w-full max-md:border-l-0 max-md:border-t"
+				class="max-md:order-last max-md:w-full max-md:border-l-0 max-md:border-t"
 			>
 				<template #Data>
 					<MetricPanel :m="m" :readonly_note="readonly_note" />

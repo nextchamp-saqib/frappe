@@ -53,7 +53,10 @@ export function number_figures(columns = [], rows = [], { partial = null, locale
 			.map(([currency, value]) => ({ value, currency, type: currency ? "currency" : kind }));
 	}
 
-	const figures = sums(last);
+	// nothing counted or added up is said as the card's one empty state, never "0" or "₹ 0.00"
+	// beside another card's "No data" (T3)
+	const all = sums(last);
+	const figures = all.every((f) => f.value === 0) ? [] : all;
 	let period = "";
 	if (last !== null) {
 		period = format_period(last, grain, { locale, __ });

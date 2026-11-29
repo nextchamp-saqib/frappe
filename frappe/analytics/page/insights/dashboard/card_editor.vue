@@ -8,7 +8,7 @@ import { TabList, TabPanel, TabTrigger, Tabs } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import ChartTab from "../builder_shell/chart_tab.vue";
-import EmptyState from "../empty_state.vue";
+import ResultState from "../builder_shell/result_state.vue";
 import FiltersSection from "../explore/filters_section.vue";
 import GroupBySection from "../explore/group_by_section.vue";
 import SourceSection from "../explore/source_section.vue";
@@ -74,12 +74,12 @@ onMounted(() => emit("ready", markRaw({ ex, changed })));
 
 <template>
 	<div class="flex min-h-0 flex-1 flex-col" data-card-editor>
-		<EmptyState
+		<ResultState
 			v-if="ex.load_error.value"
-			class="m-4"
-			icon="lucide-circle-alert"
-			:title="__('This card cannot be changed here')"
-			:description="ex.load_error.value"
+			kind="failed"
+			:message="__('This card cannot be changed here')"
+			:detail="ex.load_error.value"
+			:actions="[]"
 		/>
 		<Tabs v-else v-model="tab" class="flex min-h-0 flex-1 flex-col">
 			<TabList class="shrink-0 px-4">

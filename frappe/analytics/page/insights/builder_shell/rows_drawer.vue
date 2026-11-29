@@ -1,7 +1,8 @@
 <script setup>
-// The rows behind a point: Desk's list in a 640px drawer on the right,
-// with the DocType's list view columns (frappe.analytics.rows), its foot of 20/100/500/2500 and
-// Load More, and "Open in list" in its head. A formula lists its parts, each a step further; Back
+// The rows behind a point: the result list (explore/result_view.vue) in a drawer on the right,
+// headed by the card and the point, with every column frappe.analytics.rows gives: the ID, the
+// title, the list view's fields, and the date and the field the metric sums, so the rows add up
+// to the number. A row opens its form; Load More and "Open in list" as Explore has them. A formula lists its parts, each a step further; Back
 // returns. frappe-ui has a Dialog and no side sheet, so the drawer is a fixed panel of our own;
 // Escape and a click outside it close it.
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -13,8 +14,8 @@ import { error_text } from "../errors.js";
 
 import { format_period } from "../chart/chart_config.js";
 import { use_format } from "../chart/format.js";
-import EmptyState from "../empty_state.vue";
-import ResultTable from "./result_table.vue";
+import ResultView from "../explore/result_view.vue";
+import ResultState from "./result_state.vue";
 
 const props = defineProps({
 	// the spec the chart ran, with the dashboard's filters and time range in it (spec v1)
@@ -23,6 +24,9 @@ const props = defineProps({
 	point: { type: Object, default: null },
 	// the result's columns, for the labels of the group values
 	columns: { type: Array, default: () => [] },
+	// the card's title and its period and filters, said in the head
+	title: { type: String, default: "" },
+	subtitle: { type: String, default: "" },
 });
 const emit = defineEmits(["close"]);
 const host = useHost();
@@ -35,7 +39,7 @@ const answer = shallowRef(null);
 const rows = ref([]);
 const error = ref("");
 const loading = ref(false);
-const page_size = ref(20);
+const PAGE = 20;
 let request = 0;
 
 async function load(start = 0) {
@@ -54,7 +58,7 @@ async function load(start = 0) {
 			point: at.point ? { time: at.point.time, group: at.point.group || {} } : null,
 			metric: at.metric,
 			start,
-			limit: page_size.value,
+			limit: PAGE,
 		});
 		if (id !== request) return;
 		answer.value = r;
@@ -66,7 +70,7 @@ async function load(start = 0) {
 		if (id === request) loading.value = false;
 	}
 }
-watch([level, page_size], () => load(0), { immediate: true });
+watch(level, () => load(0), { immediate: true });
 
 // -- the head: the point, as "Posting Date Oct 2026"
 
@@ -99,17 +103,22 @@ const heading = computed(() => {
 });
 
 const kind = computed(() => answer.value?.kind);
-// as Desk's list in 640px: the title (or the ID), then the list view's fields, at most four; a
-// field every row shares (the point's own group) says nothing here
+// every column the rows have, but a field every row shares (the point's own group): it says
+// nothing here
 const table_columns = computed(() => {
 	const all = (answer.value?.columns || []).filter((c) => c.name !== "_point");
 	if (kind.value !== "doctype") return all;
 	const same = new Set(Object.keys(level.value.point?.group || {}));
-	const [id, ...rest] = all;
-	const shown = rest.filter((c) => !same.has(c.name));
-	// with no title field, the ID is how a row is told apart
-	const lead = answer.value?.title_field ? [] : [id];
-	return [...lead, ...shown.slice(0, 4 - lead.length)];
+	const shown = all.filter((c) => !same.has(c.name));
+	// the field the metric sums goes right after the ID and the title, so the number is in sight
+	const value = shown.find((c) => c.name === answer.value?.value_field);
+	if (!value) return shown;
+	const lead = shown.slice(0, answer.value.title_field ? 2 : 1).filter((c) => c !== value);
+	return [...lead, value, ...shown.filter((c) => c !== value && !lead.includes(c))];
+});
+const table_state = computed(() => {
+	if (loading.value && !rows.value.length) return "loading";
+	return rows.value.length ? "rows" : "empty";
 });
 
 // -- Open in list: Desk's list with the same filters, where it can show them
@@ -162,11 +171,11 @@ onBeforeUnmount(() => {
 <template>
 	<aside
 		ref="root"
-		class="fixed bottom-0 right-0 z-40 flex w-[640px] max-w-full flex-col border-l border-outline-gray-2 bg-surface-base shadow-xl"
+		class="fixed bottom-0 right-0 z-40 flex w-[min(900px,100vw)] flex-col border-l border-outline-gray-2 bg-surface-base shadow-xl"
 		:style="{ top: `${top}px` }"
 		data-rows-drawer
 	>
-		<div class="flex h-12 shrink-0 items-center gap-2 px-4" data-rows-heading>
+		<div class="flex h-14 shrink-0 items-center gap-2 px-4" data-rows-heading>
 			<Button
 				v-if="levels.length > 1"
 				variant="ghost"
@@ -176,11 +185,19 @@ onBeforeUnmount(() => {
 				:tooltip="__('Back')"
 				@click="levels = levels.slice(0, -1)"
 			/>
-			<div class="flex min-w-0 flex-1 items-baseline gap-3 truncate text-base">
-				<span v-for="(p, k) in heading" :key="k" class="truncate">
-					<span v-if="p.label" class="text-ink-gray-5">{{ p.label }}</span>
-					<span class="ml-1 font-medium text-ink-gray-8">{{ p.value }}</span>
-				</span>
+			<div class="flex min-w-0 flex-1 flex-col">
+				<div v-if="title" class="truncate text-base font-medium text-ink-gray-8">
+					{{ title }}
+				</div>
+				<div class="flex min-w-0 items-baseline gap-3 truncate text-sm">
+					<span v-for="(p, k) in heading" :key="k" class="truncate">
+						<span v-if="p.label" class="text-ink-gray-5">{{ p.label }}</span>
+						<span class="ml-1 text-ink-gray-7">{{ p.value }}</span>
+					</span>
+					<span v-if="subtitle && !level.point" class="truncate text-ink-gray-5">{{
+						subtitle
+					}}</span>
+				</div>
 			</div>
 			<Button
 				v-if="answer?.list_view"
@@ -204,15 +221,16 @@ onBeforeUnmount(() => {
 		</div>
 
 		<div class="flex min-h-0 flex-1 flex-col px-4 pb-3">
-			<EmptyState
+			<ResultState
 				v-if="error"
-				:icon="
+				:kind="
 					/permission|not permitted|access|^You cannot read /i.test(error)
-						? 'lucide-lock'
-						: 'lucide-circle-alert'
+						? 'refused'
+						: 'failed'
 				"
-				:title="__('No rows to show')"
-				:description="error"
+				:message="__('No rows to show')"
+				:detail="error"
+				@action="(k) => k === 'retry' && load(0)"
 			/>
 			<!-- a formula: its parts, each a step further -->
 			<div v-else-if="kind === 'formula'" class="flex flex-col gap-2" data-formula>
@@ -229,17 +247,17 @@ onBeforeUnmount(() => {
 					@click="open_part(part)"
 				/>
 			</div>
-			<ResultTable
+			<ResultView
 				v-else
 				:columns="table_columns"
 				:rows="rows"
+				:state="table_state"
+				:message="__('No rows')"
 				:total="answer ? answer.total : null"
 				:total_capped="!!answer?.total_capped"
-				:loading="loading"
-				:records="kind === 'doctype'"
-				:page_size="page_size"
+				:doctype="kind === 'doctype' ? answer.doctype : null"
+				:more_loading="loading && rows.length > 0"
 				@more="load(rows.length)"
-				@page-size="(n) => (page_size = n)"
 			/>
 		</div>
 	</aside>

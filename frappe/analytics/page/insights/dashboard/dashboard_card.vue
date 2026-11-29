@@ -281,7 +281,13 @@ const height_class = computed(() =>
 
 function on_point_click(point) {
 	if (props.editing || !data.value?.spec) return;
-	emit("drill", { spec: data.value.spec, point, columns: data.value.result?.columns || [] });
+	emit("drill", {
+		spec: data.value.spec,
+		point,
+		columns: data.value.result?.columns || [],
+		title: title.value,
+		subtitle: subtitle.value,
+	});
 }
 
 function download() {
