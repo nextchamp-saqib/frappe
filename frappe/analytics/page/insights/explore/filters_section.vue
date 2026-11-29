@@ -22,6 +22,7 @@ import {
 	condition_value,
 	filter_kind,
 	filter_of,
+	UNDER,
 } from "../builder_shell/conditions.js";
 import {
 	condition_level,
@@ -154,6 +155,7 @@ function edit(el, index) {
 		depth: field ? 1 : 0,
 		value: field ? condition_value(f, kind) ?? { other: summary(f).text } : null,
 		kind: field && kind !== condition_kind(field) ? kind : null,
+		under: f[1] === UNDER,
 	};
 }
 function edit_period(el) {
@@ -185,7 +187,9 @@ function picked({ value, path }) {
 		open.value.kind && name === open.value.current[0]
 			? open.value.kind
 			: condition_kind(field);
-	const filter = filter_of(name, kind, value, raw_value(field));
+	// a group of a tree holds what is under it, and a filter made so keeps it when edited
+	const tree = field.tree || (open.value.under && name === open.value.current[0]);
+	const filter = filter_of(name, kind, value, raw_value(field), { tree });
 	// an Apply with nothing picked leaves a filter the step could not show as it was
 	if (!filter && open.value.value?.other && kind !== "date") return;
 	if (!filter) return at >= 0 && remove(at);

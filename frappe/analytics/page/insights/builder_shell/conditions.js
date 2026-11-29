@@ -1,12 +1,16 @@
 // A filter of a step ([field, op, value], as the spec holds it) as the condition step edits it, and
 // back; and what its item says (grammar I2). Kept apart from the components so it is tested.
-//   a list    [values] | { not: true, values }   ↔  "=", "!=", "in", "not in"
+//   a list    [values] | { not: true, values }   ↔  "=", "!=", "in", "not in", and on a tree that
+//                                                   holds groups one value is it or under it, the
+//                                                   framework's "descendants of (inclusive)"
 //   a number  { op, value, to? }                  ↔  "=", "!=", ">", ">=", "<", "<=", "between"
 //   a text    { op, value }                       ↔  "=", "!=", "like", "not like" (the words, no %)
 //   a date    a period's words | { between }      ↔  "timespan" (Desk's), "between"
 import { OPERATORS } from "./item_summary.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
+
+export const UNDER = "descendants of (inclusive)";
 
 const NUMERIC = new Set(["Int", "Float", "Currency", "Percent", "Duration"]);
 const LISTED = new Set(["Select", "Check"]);
@@ -86,13 +90,15 @@ export function condition_value(filter, kind) {
 
 /** The filter a condition step's value makes; null when it says nothing (an empty checklist,
  * Any time): the filter goes. `raw` turns a list's keys back into the field's values (a Check's
- * "1" is 1). */
-export function filter_of(fieldname, kind, value, raw = (v) => v) {
+ * "1" is 1). `tree`: the field links to a tree that holds groups. */
+export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false } = {}) {
 	if (value == null) return null;
 	if (kind === "list") {
 		const not = !Array.isArray(value) && value.not;
 		const values = (Array.isArray(value) ? value : value.values || []).map(raw);
 		if (!values.length) return null;
+		// a group of a tree holds the records under it
+		if (values.length === 1 && tree && !not) return [fieldname, UNDER, values[0]];
 		if (values.length === 1) return [fieldname, not ? "!=" : "=", values[0]];
 		return [fieldname, not ? "not in" : "in", values];
 	}
@@ -135,6 +141,7 @@ export function condition_summary(
 	if (value == null) return { text: "", more: 0 };
 	if (kind === "list") {
 		const values = (Array.isArray(value) ? value : value.values).map(label);
+		if (op === UNDER) return { text: __("{0} or under it", [values[0]]), more: 0 };
 		const names = values.slice(0, 2).join(", ");
 		const more = Math.max(values.length - 2, 0);
 		return { text: value.not ? __("not {0}", [names]) : names, more };

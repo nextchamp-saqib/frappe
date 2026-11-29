@@ -284,6 +284,7 @@ export function condition_words(f, label_of = (x) => x) {
 		"not in": "is not one of",
 	};
 	const shown = Array.isArray(value) ? value.join(", ") : value;
+	if (op === "descendants of (inclusive)") return `${label_of(field)} is ${shown} or under it`;
 	if (field === "docstatus" && op === "=") {
 		return `${label_of(field)} ${ops["="]} ${
 			{ 0: "Draft", 1: "Submitted", 2: "Cancelled" }[value] ?? value

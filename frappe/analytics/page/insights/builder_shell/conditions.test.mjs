@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { condition_words } from "../explore/state.js";
 import assert from "node:assert/strict";
 
 import {
@@ -7,6 +8,7 @@ import {
   condition_value,
   filter_kind,
   filter_of,
+  UNDER,
 } from "./conditions.js";
 
 test("each field is matched by its kind", () => {
@@ -149,4 +151,38 @@ test("a contains on a Link and an any-of on a number come back as they were", ()
   assert.equal(condition_summary(filter, kind).text, "100, 200");
   const value = condition_value(filter, kind);
   assert.deepEqual(filter_of("grand_total", kind, value, Number), filter);
+});
+
+test("a group of a tree is it or under it, in words, and keeps that when edited", () => {
+  const f = ["territory", UNDER, "India"];
+  const value = condition_value(f, "list");
+  assert.deepEqual(value, ["India"]);
+  assert.deepEqual(condition_summary(f, "list"), {
+    text: "India or under it",
+    more: 0,
+  });
+  // Apply as it was: the operator stays
+  assert.deepEqual(
+    filter_of("territory", "list", value, String, { tree: true }),
+    f
+  );
+  // a new pick of one group on a tree holds what is under it; two groups, or "is not", by name
+  assert.deepEqual(
+    filter_of("territory", "list", ["North India"], String, { tree: true }),
+    ["territory", UNDER, "North India"]
+  );
+  assert.deepEqual(
+    filter_of("territory", "list", ["India", "Nepal"], String, { tree: true }),
+    ["territory", "in", ["India", "Nepal"]]
+  );
+  assert.deepEqual(
+    filter_of("territory", "list", { not: true, values: ["India"] }, String, {
+      tree: true,
+    }),
+    ["territory", "!=", "India"]
+  );
+  assert.equal(
+    condition_words(f, (x) => ({ territory: "Territory" }[x])),
+    "Territory is India or under it"
+  );
 });
