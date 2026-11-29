@@ -6,7 +6,9 @@
 //
 // A level is one of
 //   a list       { title, placeholder, groups, search_only?, noun?, no_match?, empty?, hints?,
-//                  search?(txt): asks the server as the search is typed and replaces groups }
+//                  search?(txt): asks the server as the search is typed and replaces groups,
+//                  current?: the key it holds now, where `current` cannot say it (one list for each
+//                  of several rows above it) }
 //   a condition  { kind: "condition", title, field: { label, fieldtype, choices? } }
 //   an editor    { kind: "editor", title, ... }: the `editor` slot draws it, with `pick_field`
 //                to open a list as a step of its own and get the row picked, Back to the editor
@@ -86,7 +88,9 @@ const shown = computed(() => {
 	return search_groups(level.value, query.value, __("Fields of linked records"));
 });
 const flat = computed(() => shown.value.flatMap((g) => g.items));
-const current_key = computed(() => top.value.current ?? props.current[depth.value] ?? null);
+const current_key = computed(
+	() => top.value.current ?? level.value.current ?? props.current[depth.value] ?? null
+);
 const empty_text = computed(() => no_match(level.value, query.value, __));
 
 function land() {
