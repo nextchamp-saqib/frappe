@@ -118,6 +118,8 @@ SHOW_AS_LABELS = {
 MAX_STEP_DEPTH = 3
 # the row of the groups past a limit (`Spec.other`)
 OTHER = _lt("Other")
+# the rest's row when a shown group is itself named "Other", then when one is named "The rest"
+OTHER_APART = (_lt("The rest"), _lt("Other (the rest)"))
 # a count stops reading here, as Desk's list view counts (`count_upper_bound`): this many means more
 COUNT_UPPER_BOUND = 1001
 
@@ -553,9 +555,11 @@ class Query:
 				other, other_refused = self.other_rows(shown, columns)
 			if other:
 				shown += other
-				columns = [
-					{**c, "other": str(OTHER)} if c["name"] == self.group_keys[0] else c for c in columns
-				]
+				# the rest's own label, in the grouping's column: "Other", or another beside a group of that name
+				label = next(
+					v for c, v in zip(columns, other[0], strict=True) if c["name"] == self.group_keys[0]
+				)
+				columns = [{**c, "other": label} if c["name"] == self.group_keys[0] else c for c in columns]
 			rows = shown
 
 		result = {
@@ -749,10 +753,13 @@ class Query:
 		result = self.run_beside(spec)
 		if result.get("refused"):
 			return [], _("The rest is in several currencies: it is not one number")
+		# a shown group named "Other" keeps its name: the rest's row takes another
+		said = {str(v) for v in taken}
+		label = next((str(w) for w in (OTHER, *OTHER_APART) if str(w) not in said), str(OTHER))
 		out = []
 		for row in result["rows"]:
 			row = list(row)
-			row.insert(at, str(OTHER))
+			row.insert(at, label)
 			out.append(row)
 		return out, None
 

@@ -533,6 +533,36 @@ class TestQuery(IntegrationTestCase):
 		# nothing left over: no row
 		self.assertEqual(len(run({**spec, "limit": 6})["rows"]), 6)
 
+	def test_a_group_named_other_is_not_the_rest(self):
+		"""Ticket 134: a shown group named "Other" keeps its name; the rest's row takes another, and
+		the column marks that one."""
+		order = frappe.get_doc(
+			{
+				"doctype": ORDER,
+				"company": "AQ A",
+				"customer_group": "Retail",
+				"customer": "Other",
+				"amount": 2000,
+				"cost": 1,
+				"posting_date": START,
+			}
+		).insert()
+		try:
+			spec = {
+				"version": 1,
+				"metrics": [self.inline()],
+				"group_by": ["customer"],
+				"order_by": [{"by": "total", "order": "desc"}],
+				"limit": 2,
+				"other": True,
+			}
+			result = run(spec)
+			self.assertEqual([r[0] for r in result["rows"]], ["Other", "c6", "The rest"])
+			self.assertEqual(result["rows"][2][1], 1250)
+			self.assertEqual(result["columns"][0]["other"], "The rest")
+		finally:
+			order.delete()
+
 	def test_a_limit_over_time_takes_the_first_groups_of_the_whole_period(self):
 		spec = {
 			"version": 1,
