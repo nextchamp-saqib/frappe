@@ -76,6 +76,11 @@ const kind = computed(() => level.value.kind || "list");
 const editor_entry = computed(
 	() => [...stack.value].reverse().find((e) => e.level.kind === "editor") || null
 );
+// every editor in the stack, by its place: one under another (a formula's, under a new column's
+// it asked for) stays mounted, so its question is still there to answer
+const editors = computed(() =>
+	stack.value.map((e, at) => ({ e, at })).filter(({ e }) => e.level.kind === "editor")
+);
 
 // a current pick found only by a search (a linked record's field) opens searched for, so it shows, marked
 function initial_query() {
@@ -217,12 +222,17 @@ function pick_field(field_level, current = null) {
 }
 // an editor or a condition step ends with its value; a condition an editor asked for answers it
 function done(value) {
-	const made = !top.value.resolve && top.value.level.made;
+	// a new column made from a field list: back to that list (past the kinds), picked there; an
+	// editor's question that came along goes back to the list too
+	const made = top.value.level.made;
 	if (made && stack.value.length > 2) {
 		const row = made(value);
 		if (row) {
+			const { resolve, return_focus, pops = 1 } = top.value;
 			stack.value.pop();
 			pop();
+			if (resolve)
+				Object.assign(top.value, { resolve, return_focus, pops: Math.max(1, pops - 2) });
 			return choose(row);
 		}
 	}
@@ -319,19 +329,24 @@ defineExpose({ back, done, depth });
 		/>
 
 		<!-- an editor stays mounted while a field it asked for is picked, so its parts are kept -->
-		<div v-if="editor_entry" v-show="kind === 'editor'" class="contents">
+		<div
+			v-for="{ e, at } in editors"
+			v-show="kind === 'editor' && e === editor_entry"
+			:key="at"
+			class="contents"
+		>
 			<component
-				:is="editor_entry.level.component"
-				v-if="editor_entry.level.component"
-				v-bind="editor_entry.level.props"
+				:is="e.level.component"
+				v-if="e.level.component"
+				v-bind="e.level.props"
 				:done="done"
 				:pick_field="pick_field"
 			/>
 			<slot
 				v-else
 				name="editor"
-				:level="editor_entry.level"
-				:crumbs="editor_entry.crumbs"
+				:level="e.level"
+				:crumbs="e.crumbs"
 				:done="done"
 				:back="back"
 				:pick_field="pick_field"

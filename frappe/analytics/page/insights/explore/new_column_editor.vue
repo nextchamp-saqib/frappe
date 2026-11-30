@@ -21,13 +21,14 @@ import {
 	arithmetic_tokens,
 	column_key,
 	earlier_columns,
+	column_fieldtype,
 	field_kind,
 	inner_function,
 	spec_columns,
 	typed_value,
 	why_not as column_why_not,
 } from "./new_columns.js";
-import { source_of, spec_filters } from "./state.js";
+import { is_numeric, source_of, spec_filters } from "./state.js";
 
 const props = defineProps({
 	// the kind it makes: one of KINDS
@@ -36,6 +37,8 @@ const props = defineProps({
 	column: { type: Object, default: null },
 	// the name it starts with (the words a person typed in a field list)
 	name: { type: String, default: "" },
+	// what the list it was asked from can take (a value's Sum: a number); none from Columns
+	accept: { type: Function, default: null },
 	done: { type: Function, required: true },
 	pick_field: { type: Function, required: true },
 });
@@ -299,11 +302,39 @@ async function ask(column) {
 		if (mine === asked) preview.value = [];
 	}
 }
+// what the list it was asked from cannot take: "Sum of" a column of words
+const GIVES_WORDS = {
+	Date: "a date",
+	Datetime: "a date",
+	Int: "a number",
+	Float: "a number",
+	Currency: "an amount",
+	Percent: "a number",
+};
+const unfit = computed(() => {
+	if (!props.accept || local_why.value) return "";
+	const fieldtype = column_fieldtype(made.value, field_of);
+	const f = {
+		fieldname: made.value.key,
+		label: made.value.label,
+		fieldtype,
+		can_group: true,
+		can_aggregate: is_numeric(fieldtype),
+		is_date: ["Date", "Datetime"].includes(fieldtype),
+		calculated: true,
+		made: true,
+	};
+	if (props.accept(f)) return "";
+	return __("It gives {0}, which this list does not take.", [
+		__(GIVES_WORDS[fieldtype] || "words"),
+	]);
+});
 // a function typed in the box is refused first, with what to do
 const why_not = computed(
 	() =>
 		(props.kind === "arithmetic" && inner_function(typed.value, __)) ||
 		local_why.value ||
+		unfit.value ||
 		server_why.value
 );
 function shown_value(v) {

@@ -321,7 +321,7 @@ export function new_column_level({ name = "", accept = () => true, made, column 
 		kind: "editor",
 		title: __(KINDS.find((k) => k.value === kind).label),
 		component: NewColumnEditor,
-		props: { kind, name, column },
+		props: { kind, name, column, accept: column ? null : accept },
 		made,
 	});
 	return {
