@@ -49,6 +49,8 @@ test("two currencies: a row is of one currency, and a total row is one per curre
     ]
   );
   assert.equal(p.rows.find((r) => r.currency === "USD").total, 10);
+  // no rupee row in October: its total there is not a 0
+  assert.deepEqual(p.totals[0].cells, { Nov: 100 });
 });
 
 test("a customer in two currencies is two rows, never one added total", () => {

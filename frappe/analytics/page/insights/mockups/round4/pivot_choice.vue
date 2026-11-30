@@ -109,7 +109,7 @@ const table = computed(() => {
 			columns: [
 				{ key: "customer", label: __("Customer"), width: "minmax(11rem,2fr)" },
 				...(two.value
-					? [{ key: "currency", label: __("Currency"), width: "5.5rem", format: SIGN }]
+					? [{ key: "currency", label: __("Currency"), width: "4.5rem", format: SIGN }]
 					: []),
 				{ key: "month", label: __("Month of Posting Date"), width: "8rem" },
 				{
@@ -144,7 +144,7 @@ const table = computed(() => {
 	const columns = [
 		{ key: "label", label: head_of(down.value), width: "minmax(8rem,2fr)" },
 		...(two.value
-			? [{ key: "currency", label: __("Currency"), width: "5.5rem", format: SIGN }]
+			? [{ key: "currency", label: __("Currency"), width: "4.5rem", format: SIGN }]
 			: []),
 		...p.columns.map((c) => ({
 			key: "c:" + c,
@@ -176,12 +176,14 @@ const table = computed(() => {
 		? {
 				label:
 					p.totals.length > 1
-						? p.totals.map((t) => __("Total in {0}", [t.currency]))
+						? p.totals.map((t) => __("Total {0}", [SIGN(t.currency)]))
 						: __("Total"),
 				...Object.fromEntries(
 					p.columns.map((c) => [
 						"c:" + c,
-						p.totals.map((t) => money(t.cells[c], t.currency)),
+						p.totals.map((t) =>
+							t.cells[c] == null ? "–" : money(t.cells[c], t.currency)
+						),
 					])
 				),
 				...(layout.row_total
@@ -546,6 +548,13 @@ function head_menu(c) {
 					:data-row="'group-' + g"
 					@open="(el) => open_group(el, g)"
 				/>
+				<Item
+					v-if="two"
+					icon="lucide-coins"
+					:label="__('Currency')"
+					:value="__('one number per currency')"
+					:removable="false"
+				/>
 				<span class="mt-1 text-xs text-ink-gray-5" data-group-part="across">{{
 					__("Across")
 				}}</span>
@@ -569,6 +578,13 @@ function head_menu(c) {
 					icon="lucide-calendar"
 					:label="__('Posting Date')"
 					:value="__('Month')"
+					:removable="false"
+				/>
+				<Item
+					v-if="two"
+					icon="lucide-coins"
+					:label="__('Currency')"
+					:value="__('one number per currency')"
 					:removable="false"
 				/>
 			</Section>

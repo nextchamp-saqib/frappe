@@ -79,7 +79,7 @@ const WAREHOUSES = [
 	},
 ];
 // Freight Charges this year, by the invoice's currency and by its company's
-const FREIGHT = { INR: 482310, USD: 3120, in_company: 482310 + 3120 * 83.2 };
+const FREIGHT = { INR: 482310, USD: 3120 };
 
 // what each case has said: { form: "path" | "code" | "amount" | "number", key, words }
 const said = reactive({ value: null, column: null, metric: null });
@@ -119,12 +119,6 @@ const FORMS = {
 				hint: __("Currency"),
 				words: __("the invoice's currency"),
 			},
-			{
-				key: "company.default_currency",
-				label: __("The company's currency"),
-				hint: __("Company"),
-				words: __("the company's currency"),
-			},
 		],
 		amounts: [
 			{
@@ -132,12 +126,6 @@ const FORMS = {
 				label: __("As Grand Total"),
 				hint: __("invoice currency"),
 				words: __("as Grand Total"),
-			},
-			{
-				key: "base_grand_total",
-				label: __("As Grand Total"),
-				hint: __("company currency"),
-				words: __("as Grand Total, company currency"),
 			},
 		],
 	},
@@ -186,8 +174,11 @@ function forms_level(c = which.value) {
 				items: CODES.map((x) => ({
 					key: "code:" + x.key,
 					label: x.label,
-					hint: x.hint,
 					icon: "lucide-banknote",
+					// the rows' own currency field says two currencies: a code would relabel them
+					...(c === "metric"
+						? { disabled: true, hint: __("these invoices are in ₹ and $") }
+						: { hint: x.hint }),
 				})),
 			},
 		],
@@ -216,7 +207,9 @@ const SIGN = { INR: "₹", USD: "$", AED: "AED" };
 const plain = (v) => v.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 function money(v, cur) {
 	if (!cur) return plain(v);
-	return `${SIGN[cur]} ${v.toLocaleString(cur === "INR" ? "en-IN" : "en-US", {
+	// an amount as the site writes it: its sign, the site's grouping, two decimals
+	return `${SIGN[cur]} ${v.toLocaleString("en-IN", {
+		minimumFractionDigits: 2,
 		maximumFractionDigits: 2,
 	})}`;
 }
@@ -293,7 +286,7 @@ const ASK = computed(() => ({
 			label: p.label,
 			leads_to:
 				which.value === "metric"
-					? __("A figure per currency")
+					? __("Refused as one sum of ₹ and $, with its way")
 					: __("Each row in ₹ or $; a total per currency"),
 			changes: __("Says the currency of {0}", [
 				which.value === "metric" ? __("Freight Charges") : __("Stock Value"),
@@ -315,8 +308,6 @@ const metric = computed(() => {
 	if (!s || s.form === "number") return { figures: [{ value: FREIGHT.INR + FREIGHT.USD }] };
 	if (s.form === "code")
 		return { figures: [{ value: FREIGHT.INR + FREIGHT.USD, currency: s.key }] };
-	if (s.key === "company.default_currency" || s.key === "base_grand_total")
-		return { figures: [{ value: FREIGHT.in_company, currency: "INR" }] };
 	if (way.value === "per_currency")
 		return {
 			figures: [
@@ -510,8 +501,18 @@ const value_words = computed(() => {
 						class="flex items-center gap-2 text-sm text-ink-gray-6"
 					>
 						<span class="lucide-coins size-4 text-ink-gray-5" aria-hidden="true" />
-						<span>{{ __("Said: {0}.", [now.words]) }}</span>
-						<Button size="sm" variant="ghost" :label="__('Change')" @click="say('')" />
+						<span>{{
+							now.form === "number"
+								? __("Shown as a plain number.")
+								: __("In {0}.", [now.words])
+						}}</span>
+						<Button
+							size="sm"
+							variant="ghost"
+							icon-left="lucide-undo-2"
+							:label="__('Back')"
+							@click="say('')"
+						/>
 					</div>
 
 					<div
@@ -519,6 +520,7 @@ const value_words = computed(() => {
 						class="flex flex-1 items-start bg-surface-gray-1 p-3"
 					>
 						<NumberCard
+							locale="en-IN"
 							class="w-full max-w-sm"
 							:title="__('Freight Charges')"
 							:subtitle="__('This year')"
@@ -569,9 +571,10 @@ const value_words = computed(() => {
 					:removable="false"
 				/>
 			</Section>
-			<Section v-if="which === 'column'" :title="__('Columns')" :can_add="false" :count="3">
+			<Section v-if="which === 'column'" :title="__('Columns')" :can_add="false" :count="4">
 				<Item icon="lucide-link" :label="__('Warehouse')" :removable="false" />
 				<Item icon="lucide-hash" :label="__('Actual Qty')" :removable="false" />
+				<Item icon="lucide-hash" :label="__('Valuation Rate')" :removable="false" />
 				<Item
 					icon="lucide-square-function"
 					:label="__('Qty × Rate')"

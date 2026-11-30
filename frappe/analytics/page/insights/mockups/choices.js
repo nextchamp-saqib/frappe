@@ -598,19 +598,19 @@ export const CHOICES = [
 				letter: "A",
 				name: "A row in the value's list, only where the field does not say it",
 				for: "The value's list (A1b) gains 'Its currency…' under 'This value', and the new column's editor and the Metric's panel the same row. It shows only for a number whose field does not say its currency (a Float, a Currency field without options). One step lists the three forms in a person's words: each row in its own record's currency (the Links that reach a Currency, found for them: 'Warehouse › Company's currency'), one currency for every row (₹, $, …), or the currency of an amount of the same row. The item then says it ('Stock Value · each warehouse's company').",
-				cost: "Found only by a person who knows the number is money and opens the value: until then a sum over ₹ and $ shows as one plain number, with nothing to say it may be wrong. A fourth row in a list that already has four.",
+				cost: "Found only by a person who knows the number is money and opens the value: until then a sum over ₹ and $ shows as one plain number, with nothing to say it may be wrong. One more row in the value's list (drawn with its first group only).",
 			},
 			{
 				letter: "B",
 				name: "'Show as' on every value: Number, Percent, Amount in…",
-				for: "One control for a value's unit, the same as the new column's 'Show as' (ticket 131), on every value, a new column and a Metric. 'Amount in…' goes on to the three forms. A person who wants a percent finds it in the same place.",
-				cost: "Shown on every value, also where the field already says its currency (then off, with why: 'Grand Total says its currency: the invoice's'); a rare setting shown always. Percent is new on a value (`format` exists on a Metric, not yet picked on a value).",
+				for: "One control for a value's unit, the same as the new column's 'Show as' (ticket 131), on every value, a new column and a Metric. 'Amount in…' goes on to the three forms.",
+				cost: "Shown on every value, also where the field already says its currency (then off, with why: 'Grand Total says its currency: the invoice's'); a rare setting shown always. Not drawn here, as no case's field says its currency. A percent in the same list is a later step, drawn off.",
 			},
 			{
 				letter: "C",
 				name: "The result asks, where it matters",
 				for: "When a number's field does not say its currency and the rows reach two companies of different currencies, a line over the result says so, in the refusal's own shape: 'Stock Value may be money: these warehouses are of 2 companies, in ₹ and $.' Its buttons are the paths found ('Each warehouse's company's currency') and 'It is a plain number'. A pick writes the key and the result refuses or shows as U1 says. Found by the person who sees the number, at that moment.",
-				cost: "The engine guesses: a Link to Company in reach is a hint, not proof, and a count of items would be asked too until 'a plain number' is said (written as `format: \"number\"`, no new key). Only the path forms are offered there; a code or an amount needs the value's list anyway.",
+				cost: "The engine guesses: a Link to Company in reach is a hint, not proof, and a count of items would be asked too until 'a plain number' is said (written as `format: \"number\"`, no new key). Only the path forms are offered there; a code or an amount needs the value's list anyway. On the Metric only the invoice's currency is offered, in every idea: its invoices are in ₹ and $, so a code would relabel them, and its refusal has one way, as a custom Float has no company-currency twin (U1 offers a way only where it applies).",
 			},
 		],
 		pick: {
@@ -642,7 +642,7 @@ export const CHOICES = [
 			{
 				letter: "C",
 				name: "From the result's heads",
-				for: "Each head of the table is already a menu (S5's shortcut, built by ticket 130): a grouping's head gains 'Spread across, a column each', a month's 'Add a total column' and 'Add a total row'. The person acts on the table where they read it. The Chart tab reads back what was done.",
+				for: "Each head of the table is already a menu (S5's shortcut, built by ticket 130; its sort, filter and group-again rows are left out here): a grouping's head gains 'Spread across, a column each', a month's 'Add a total column' and 'Add a total row'. The person acts on the table where they read it. The Chart tab reads back what was done.",
 				cost: "Found only by opening a head; a chart has no heads; turning it back is in the menu of a head that moved. A third way to the same setting.",
 			},
 		],
@@ -663,7 +663,7 @@ export const CHOICES = [
 				letter: "A",
 				name: "Each figure with its own change under it",
 				for: "A card of four reads as four cards of one: the label, the figure, the arrow and the change, and 'vs week of 16 Nov' once for all. The shape a person already knows from one value's card. At 390 it wraps two by two.",
-				cost: "Four arrows of four colours in one card; a figure and its change need two lines, so a card of five values is tall.",
+				cost: "An arrow under each figure, in its own colour or grey; a figure and its change need two lines, so a card of five values is tall.",
 			},
 			{
 				letter: "B",
@@ -734,8 +734,8 @@ export const CHOICES = [
 			{
 				letter: "B",
 				name: "Move to the top, by search",
-				for: "A search on top; a found row has 'To the top' (Enter), and the moved row goes to the top of the list. The rest keep their order. A few values that matter go first in a few keys, without a drag.",
-				cost: "Only 'to the top': a value placed in the middle still needs a drag or Alt+↑; the row's button is one more target per row.",
+				for: "A search on top; a found row has 'To the top' (Enter), and the moved row goes to the top of the list. The rest keep their order. A few values that matter go first in a few keys, without a drag: the last one first.",
+				cost: "Only 'to the top', so values are placed last-first; a value placed in the middle still needs a drag or Alt+↑; the row's button is one more target per row.",
 			},
 			{
 				letter: "C",
@@ -773,7 +773,7 @@ export const CHOICES = [
 			{
 				letter: "C",
 				name: "frappe-ui's Dropdown",
-				for: "frappe-ui's own menu: the numbers as items, the current one marked, 'Another number' a submenu of more, and Other as its switch item, which keeps the menu open. Its keys, focus and look are frappe-ui's.",
+				for: "frappe-ui's own menu: the numbers as items, the current one marked as frappe-ui marks it (a highlight, no check), 'Another number' a submenu of more, and Other as its switch item, which keeps the menu open. Its keys, focus and look are frappe-ui's.",
 				cost: "The only setting of the panel that opens a menu, not the picker (N7: one picker); a number not in the menu cannot be typed: a Dropdown has no input.",
 			},
 		],

@@ -193,6 +193,12 @@ const menu = computed(() => [
 							category="customer"
 							value="net_sales"
 							:format="(v) => inr(v)"
+							:max-slices="data.length"
+							:center-label="
+								show.limit && !show.other
+									? __('The first {0}', [show.limit])
+									: __('Net Sales')
+							"
 						/>
 					</ChartCard>
 				</div>

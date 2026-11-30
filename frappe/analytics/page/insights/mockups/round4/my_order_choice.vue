@@ -407,7 +407,7 @@ function picked({ item, value }) {
 								  )
 								: idea === "B"
 								? __(
-										"Enter puts the first found at the top. Drag or Alt+↑ and Alt+↓ for the rest."
+										"Enter puts the first found at the top: place the last one first. Drag or Alt+↑ and Alt+↓ for the rest."
 								  )
 								: __(
 										"Enter adds the first found. Drag or Alt+↑ and Alt+↓ among yours; × gives one back."

@@ -31,8 +31,10 @@ export function pivot(rows, { down, across, value, currency = null }) {
 		let total = 0;
 		for (const r of out_rows.filter((x) => x.currency === cur))
 			for (const col of columns) {
-				cells[col] = (cells[col] || 0) + (r.cells[col] || 0);
-				total += r.cells[col] || 0;
+				// a column with no row of this currency has no total in it, not a 0
+				if (r.cells[col] === undefined) continue;
+				cells[col] = (cells[col] || 0) + r.cells[col];
+				total += r.cells[col];
 			}
 		return { key: "total:" + cur, currency: cur, cells, total };
 	});

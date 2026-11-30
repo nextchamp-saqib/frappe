@@ -32,7 +32,7 @@ const VALUES = [
 	{ key: "days", label: __("Days to pay"), value: 20, before: 25, unit: "days", good: "Lower" },
 ];
 const PANEL = {
-	count: [__("Count"), __("default")],
+	count: [__("Invoices"), __("Count")],
 	paid: [__("Paid"), __("Count · where Status is Paid")],
 	share: [__("Paid share"), __("Paid ÷ Invoices")],
 	days: [__("Days to pay"), __("Average of Days between")],
