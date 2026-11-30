@@ -175,7 +175,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						<span v-if="why_not(r.item)" class="flex min-w-0 items-center gap-2">
 							<span class="shrink-0 leading-tighter">{{ r.item.label }}</span>
 							<!-- a reason cut by the row's width is read whole in frappe-ui's Tooltip (N3) -->
-							<Tooltip :text="why_not(r.item)" placement="right">
+							<Tooltip :text="why_not(r.item)">
 								<span class="ml-auto min-w-0 truncate text-sm text-ink-gray-5">{{
 									why_not(r.item)
 								}}</span>
