@@ -233,7 +233,9 @@ const subtitle = computed(() => {
 		any_time_beside_a_day: !range && filters.some(has_day_filter),
 		period: card_period({
 			figure: number_card.value?.period || "",
-			range: range ? period_words(range, { __, locale: host.locale }) : __("Any time"),
+			range: range
+				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
+				: __("Any time"),
 		}),
 		own,
 	});
@@ -321,7 +323,10 @@ const table_card = computed(
 		!["rows", "number"].includes(current_mode.value) &&
 		table_state.value === "rows"
 );
+// what the shown step counts: a later step's are the groups of the step before, its customers,
+// not the invoices (critic 4 F-1)
 const many = computed(() => {
+	if (ex.counted.value) return ex.counted.value;
 	const s = ex.steps.value[0]?.source;
 	return s ? plural(__(s.name)) : __("rows");
 });
@@ -329,7 +334,10 @@ const narrowed_by = computed(() => {
 	const s = step.value;
 	if (!s) return [];
 	const out = (s.filters || []).map((f) => ex.label_of(ex.at.value, f[0]));
-	if (s.range) out.unshift(period_words(s.range, { __, locale: host.locale }));
+	if (s.range)
+		out.unshift(
+			period_words(s.range, { __, locale: host.locale, day: value_formats(host).day })
+		);
 	return out;
 });
 const table_words = computed(() => {
