@@ -1,6 +1,7 @@
 <script setup>
 // "Discard your changes?": the one question a screen asks before it throws away unsaved work, from
-// its own Discard or on the way out (leave_guard.js).
+// its own Discard or on the way out (leave_guard.js). Every one-question or one-name dialog is md,
+// the width of frappe-ui's own dialog.confirm and dialog.prompt.
 import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -13,6 +14,7 @@ const emit = defineEmits(["update:open", "discard"]);
 
 <template>
 	<Dialog
+		size="md"
 		:open="open"
 		:title="__('Discard your changes?')"
 		@update:open="(v) => emit('update:open', v)"

@@ -249,7 +249,7 @@ const changed = (r) => `${r.modified_by} · ${when(r.modified)}`;
 		<NewDashboardDialog v-model:open="creating" />
 		<Dialog
 			:open="Boolean(removing)"
-			size="sm"
+			size="md"
 			:title="__('Delete {0}?', [removing?.title || ''])"
 			data-dashboards-dialog="delete"
 			@update:open="(v) => !v && (removing = null)"

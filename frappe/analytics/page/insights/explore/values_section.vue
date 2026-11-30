@@ -895,6 +895,7 @@ function metric_doc(n) {
 		</template>
 	</PickerPopover>
 	<Dialog
+		size="md"
 		:open="Boolean(asking)"
 		:title="__('Remove a value a formula uses')"
 		@update:open="(v) => v || (asking = null)"

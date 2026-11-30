@@ -50,7 +50,7 @@ async function rename() {
 <template>
 	<Dialog
 		:open="open"
-		size="sm"
+		size="md"
 		:title="__('Rename Metric')"
 		:actions="[
 			{ label: __('Cancel'), onClick: ({ close }) => close() },

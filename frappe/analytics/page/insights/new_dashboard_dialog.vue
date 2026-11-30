@@ -80,7 +80,12 @@ async function create() {
 </script>
 
 <template>
-	<Dialog :open="open" :title="__('New Dashboard')" @update:open="(v) => emit('update:open', v)">
+	<Dialog
+		size="md"
+		:open="open"
+		:title="__('New Dashboard')"
+		@update:open="(v) => emit('update:open', v)"
+	>
 		<form class="flex flex-col gap-4" @submit.prevent="create">
 			<FormControl
 				v-model="name"

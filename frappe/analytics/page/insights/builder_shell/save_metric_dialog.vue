@@ -63,7 +63,7 @@ async function save() {
 <template>
 	<Dialog
 		:open="open"
-		size="sm"
+		size="md"
 		:dismissible="false"
 		:title="__('Save as Metric')"
 		:actions="[

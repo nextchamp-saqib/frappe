@@ -92,7 +92,7 @@ defineExpose({ rename, remove });
 <template>
 	<Dialog
 		:open="Boolean(renaming)"
-		size="sm"
+		size="md"
 		:title="__('Rename Chart')"
 		data-chart-dialog="rename"
 		@update:open="(v) => !v && (renaming = null)"
@@ -117,7 +117,7 @@ defineExpose({ rename, remove });
 
 	<Dialog
 		:open="Boolean(removing)"
-		size="sm"
+		size="md"
 		:title="__('Delete {0}?', [removing?.title || removing?.name || ''])"
 		data-chart-dialog="delete"
 		@update:open="(v) => !v && (removing = null)"

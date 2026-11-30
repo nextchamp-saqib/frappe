@@ -298,6 +298,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 		</template>
 	</PickerPopover>
 	<Dialog
+		size="md"
 		:open="Boolean(asking)"
 		:title="__('Remove a grouping in use')"
 		@update:open="(v) => v || (asking = null)"

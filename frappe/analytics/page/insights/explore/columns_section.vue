@@ -23,15 +23,24 @@ import {
 	users_of,
 	without_column,
 } from "./new_columns.js";
+import { meta_now } from "./meta.js";
 import { INTERVALS, mode } from "./state.js";
 
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
 const is_list = computed(() => step.value && mode(step.value) === "rows");
-// what the table shows: the step's own choice, else the source's default columns
-const shown = computed(
-	() => step.value?.columns || (ex.shown_rows.value?.columns || []).map((c) => c.name)
-);
+// what the table shows: the step's own choice, else the columns the rows came with, else the
+// source's default columns the list asks for; none while its fields are not read yet (T4: the
+// panel never says what it does not have)
+const shown = computed(() => {
+	const s = step.value;
+	if (!s) return [];
+	if (s.columns) return s.columns;
+	const got = ex.shown_rows.value?.columns;
+	if (got?.length) return got.map((c) => c.name);
+	if (s.source.type !== "DocType" || !meta_now(s.source.name)) return [];
+	return ex.default_columns(ex.steps.value.indexOf(s));
+});
 const made = computed(() => new_columns(step.value));
 const made_of = (name) => made.value.find((c) => c.fieldname === name)?.column || null;
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
@@ -59,8 +68,13 @@ function value_of(it) {
 	const col = made_of(it.key);
 	return col ? summary(col, (n) => label_of(n), __) : "";
 }
+// a list says "The ID only" when the person took every other column away, not while it loads
 const empty = computed(() =>
-	is_list.value ? __("The ID only") : __("No new columns: Group By and Values pick what shows")
+	!is_list.value
+		? __("No new columns: Group By and Values pick what shows")
+		: step.value?.columns
+		? __("The ID only")
+		: ""
 );
 
 // -- the picker: { anchor, opener, index (-1 adds), current, root, edit? }
@@ -251,6 +265,7 @@ const asking_words = computed(() =>
 		@close="open = null"
 	/>
 	<Dialog
+		size="md"
 		:open="Boolean(asking)"
 		:title="__('Remove a column in use')"
 		@update:open="(v) => v || (asking = null)"

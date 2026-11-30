@@ -46,6 +46,7 @@ async function do_save() {
 
 <template>
 	<Dialog
+		size="md"
 		:open="open"
 		:title="heading || __('Save as Chart')"
 		@update:open="(v) => emit('update:open', v)"
