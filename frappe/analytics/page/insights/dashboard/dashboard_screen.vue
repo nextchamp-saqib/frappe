@@ -1165,10 +1165,17 @@ const SPAN = {
 	.dashboard-grid > .level-mid {
 		align-self: stretch;
 	}
+	/* a subtitle wraps to two lines at most: each takes two, so the row's figures line up */
+	.dashboard-grid > .level-mid [data-number-subtitle] {
+		min-height: 2lh;
+	}
 }
 @container (min-width: 960px) {
 	.dashboard-grid > .level-wide {
 		align-self: stretch;
+	}
+	.dashboard-grid > .level-wide [data-number-subtitle] {
+		min-height: 2lh;
 	}
 	.dashboard-grid > .span-third {
 		grid-column: span 4 / span 4;
