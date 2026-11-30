@@ -83,10 +83,10 @@ test("a card says its own filters in words", () => {
       }
     ),
     [
-      "Territory is South India",
+      "Territory South India",
       "Created On Last month",
-      "Status is Paid, Unpaid +1",
-      "Territory is in India",
+      "Status Paid, Unpaid +1",
+      "Territory India or under it",
     ]
   );
 });
@@ -101,7 +101,7 @@ test("any of several conditions is said, each joined by or", () => {
         ],
       },
     ]),
-    ["territory is North or customer_group is Retail"]
+    ["territory North or customer_group Retail"]
   );
 });
 
@@ -185,13 +185,13 @@ test("a document's status reads in words", () => {
     describe_filters([["docstatus", "=", 1]], {
       label_of: () => "Document Status",
     }),
-    ["Document Status is Submitted"]
+    ["Document Status Submitted"]
   );
   assert.deepEqual(
     describe_filters([["docstatus", "in", [0, 1]]], {
       label_of: () => "Document Status",
     }),
-    ["Document Status is Draft, Submitted"]
+    ["Document Status Draft, Submitted"]
   );
 });
 
@@ -371,7 +371,7 @@ test("critic 4 F-20, F-22: a subtitle says a number and a day as the panel does"
     [
       "Grand Total more than 3,00,000",
       "Created On 08-06-2020 to 08-07-2020",
-      "Year is 2026",
+      "Year 2026",
     ]
   );
 });
@@ -396,56 +396,115 @@ test("critic 4 F-23: Any time is not said beside a filter of its own on a date",
   );
 });
 
-test("an empty card names what the bar cannot change, and opens what it can (critic 4 #8)", () => {
+test("critic 5 #4: an empty card names the narrowest cause, and each button opens what it names", () => {
   const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
   const keys = (o) => o.actions.map((a) => a.key);
-  // CRM's Won Opportunity: its own "Created On Last month", the bar's Company
+  const company = ["company", "Company", "Company Kaveri Traders"];
+  // CRM: no Opportunity at all; no filter would change it, so no button
   let out = empty_state(
     {
-      period_reaches: false,
-      own_filters: true,
-      own_period: false,
-      reached: [["company", "Company"]],
+      why: { cause: "none" },
+      many: "Opportunities",
+      own: ["Created On Last month"],
+      reached: [company],
     },
     __
   );
-  assert.equal(out.message, "No data under the card's own filters");
-  assert.deepEqual(keys(out), ["filter:company", "explore"]);
-  // Manufacturing: a fixed range the dashboard's period does not reach; no Change the period
+  assert.equal(out.message, "No Opportunities yet");
+  assert.deepEqual(keys(out), []);
+  out = empty_state(
+    { why: { cause: "none", limited: true }, many: "Opportunities" },
+    __
+  );
+  assert.equal(out.message, "No Opportunities you can read");
+  // rows, but none under the bar's Territory: named, and only the bar's controls offered
+  const territory = ["territory", "Territory", "Territory United States"];
   out = empty_state(
     {
-      period_reaches: false,
-      own_filters: false,
-      own_period: true,
-      reached: [["company", "Company"]],
+      why: { cause: "bar" },
+      many: "Sales Invoices",
+      own_period: "Last month",
+      reached: [company, territory],
     },
     __
   );
-  assert.equal(out.message, "No data in the card's own period");
-  assert.deepEqual(keys(out), ["filter:company", "explore"]);
-  // only the bar's: no value said again, each opens
+  assert.equal(
+    out.message,
+    "No Sales Invoices for Company Kaveri Traders, Territory United States"
+  );
+  assert.deepEqual(keys(out), ["filter:company", "filter:territory"]);
   out = empty_state(
     {
+      why: { cause: "bar" },
+      many: "Sales Invoices",
+      period: "Last 3 months",
       period_reaches: true,
-      own_filters: false,
-      own_period: true,
-      reached: [["company", "Company"]],
+      reached: [territory],
     },
     __
   );
-  assert.equal(out.message, "No data for this period and these filters");
-  assert.deepEqual(keys(out), ["period", "filter:company"]);
-  // each card's own period, not narrowed: only the bar's filter is named
+  assert.equal(
+    out.message,
+    "No Sales Invoices in last 3 months for Territory United States"
+  );
+  assert.deepEqual(keys(out), ["period", "filter:territory"]);
+  // rows under the bar's, none under the card's own: those named, and Open in Explore alone
   out = empty_state(
     {
-      period_reaches: false,
-      own_filters: false,
-      own_period: false,
-      reached: [["company", "Company"]],
+      why: { cause: "own" },
+      many: "Sales Invoices",
+      own_period: "Last month",
+      own: ["Status Overdue"],
+      reached: [company],
     },
     __
   );
-  assert.equal(out.message, "No data for this filter");
+  assert.equal(
+    out.message,
+    "No Sales Invoices in last month where Status Overdue"
+  );
+  assert.deepEqual(keys(out), ["explore"]);
+  // the bar's period reaches: the card's own period is not the cause
+  out = empty_state(
+    {
+      why: { cause: "own" },
+      many: "Opportunities",
+      own_period: "Last month",
+      period_reaches: true,
+      title: "Won",
+    },
+    __
+  );
+  assert.equal(out.message, "No Opportunities that Won counts");
+});
+
+test("critic 5 #1: a number whose last period is empty names that period", () => {
+  const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
+  let out = empty_state(
+    {
+      many: "Sales Invoices",
+      last: { period: "Dec 2026 (to date)", grain: "month", partial: true },
+    },
+    __
+  );
+  assert.equal(out.message, "No Sales Invoices yet this month");
+  assert.deepEqual(
+    out.actions.map((a) => a.key),
+    ["explore"]
+  );
+  out = empty_state(
+    {
+      many: "Sales Invoices",
+      period_reaches: true,
+      last: { period: "Nov 2026", grain: "month" },
+    },
+    __
+  );
+  assert.equal(out.message, "No Sales Invoices in Nov 2026");
+  assert.deepEqual(
+    out.actions.map((a) => a.key),
+    ["period"]
+  );
 });
 
 test("the bar's value that the card's own filter implies is said once (critic 4 #11)", () => {
@@ -457,6 +516,23 @@ test("the bar's value that the card's own filter implies is said once (critic 4 
   );
   assert.equal(implied_by_own("company", ["Harbor Supply"], own), false);
   assert.equal(implied_by_own("territory", ["North India"], own), false);
+  // critic 5 #12: on a tree the bar's value runs as "or under it"; the card's own "or under it" on
+  // the same company is then said once, and only then
+  const under = [["company", "descendants of (inclusive)", "Kaveri Traders"]];
+  assert.equal(
+    implied_by_own(
+      "company",
+      ["Kaveri Traders"],
+      under,
+      {},
+      "descendants of (inclusive)"
+    ),
+    true
+  );
+  assert.equal(
+    implied_by_own("company", ["Kaveri Traders"], under, {}, "="),
+    false
+  );
   // a filter on a record the server found implied: none carried
   assert.equal(
     implied_by_own("company", ["Kaveri"], [], { company: [] }),

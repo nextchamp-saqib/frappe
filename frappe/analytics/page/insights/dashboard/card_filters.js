@@ -98,27 +98,31 @@ export function has_day_filter(filters) {
 }
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const COMPARED = new Set([">", ">=", "<", "<=", "between"]);
+const UNDER = "descendants of (inclusive)";
 
-const OPS = {
-	"=": "is",
-	"!=": "is not",
-	in: "is",
-	"not in": "is not",
-	">": "more than",
-	">=": "at least",
-	"<": "less than",
-	"<=": "at most",
-	like: "contains",
-	"not like": "does not contain",
-	is: "is",
-	between: "between",
-	timespan: "",
-	// a group of a tree and the records under it: "Territory is in India"
-	"descendants of (inclusive)": "is in",
+// a filter's value as the panel's item says it (grammar I2, `condition_summary`): the verb "is"
+// lives in the editor, so "Territory South India", "Status not Cancelled", "Company Kaveri Traders
+// or under it", "Grand Total more than 3,00,000", "Posting Date From 01-04-2026"
+const NUMBER_WORDS = {
+	"=": "equals {0}",
+	"!=": "is not {0}",
+	">": "more than {0}",
+	">=": "at least {0}",
+	"<": "less than {0}",
+	"<=": "at most {0}",
+};
+const DAY_WORDS = {
+	"=": "on {0}",
+	"!=": "not on {0}",
+	">": "after {0}",
+	">=": "From {0}",
+	"<": "before {0}",
+	"<=": "Up to {0}",
 };
 
-/** A chart's own filters as a card's subtitle says them: "Territory is South India",
- * "Creation last month". `label_of` names a field. */
+/** A chart's own filters as a card's subtitle says them, in the words of the panel's item and the
+ * dashboard's bar, the field's label then its value (I2, U4): "Territory South India", "Created On
+ * Last month". `label_of` names a field. */
 export function describe_filters(
 	filters,
 	{
@@ -130,14 +134,18 @@ export function describe_filters(
 	} = {}
 ) {
 	const out = [];
-	// a day as the site writes it; a number with its separators (a text of digits only where it
-	// is compared, so a name or a year of a Data field stays as it is)
-	const one = (x, op) =>
-		typeof x === "string" && ISO_DAY.test(x)
-			? day(x)
-			: typeof x === "number" || (COMPARED.has(op) && NUMBER.test(String(x)))
-			? fmt(x)
-			: x;
+	const is_day = (x) => typeof x === "string" && ISO_DAY.test(x);
+	// a number with its separators (a text of digits only where it is compared, so a name or a
+	// year of a Data field stays as it is)
+	const is_number = (x, op) =>
+		typeof x === "number" || (COMPARED.has(op) && NUMBER.test(String(x)));
+	const one = (x, op) => (is_day(x) ? day(x) : is_number(x, op) ? fmt(x) : x);
+	// a document's status in words, as Desk's list says it
+	const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
+	const names = (values, word) => {
+		const shown = values.map(word);
+		return shown.slice(0, 2).join(", ") + (shown.length > 2 ? ` +${shown.length - 2}` : "");
+	};
 	for (const f of filters || []) {
 		// any of several conditions: each said, joined by "or"
 		if (f && !Array.isArray(f) && Array.isArray(f.any)) {
@@ -147,25 +155,37 @@ export function describe_filters(
 		}
 		if (!Array.isArray(f) || f.length < 3) continue;
 		const [field, op, value] = f;
-		const label = label_of(field);
-		// two ends read "08-06-2020 to 08-07-2020", as the panel's item: no "between … to …"
-		const words = op === "between" ? "" : OPS[op] ?? op;
-		let v = one(value, op);
-		// a document's status in words, as Desk's list says it
-		const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
-		if (field === "docstatus") {
-			const words_of = (x) => __(DOCSTATUS[x] ?? String(x));
-			v = Array.isArray(value) ? value.map(words_of).join(", ") : words_of(value);
-		} else if (op === "between" && Array.isArray(value))
+		const values = Array.isArray(value) ? value : [value];
+		const word =
+			field === "docstatus" ? (x) => __(DOCSTATUS[x] ?? String(x)) : (x) => one(x, op);
+		let v;
+		if (op === "is")
+			v = String(value).toLowerCase() === "set" ? __("is set") : __("is not set");
+		else if (op === "timespan") v = __(String(value).replace(/^./, (c) => c.toUpperCase()));
+		else if (op === "between" && Array.isArray(value))
 			v = __(
 				"{0} to {1}",
 				value.map((x) => one(x, op))
 			);
-		else if (Array.isArray(value))
-			v = value.slice(0, 2).join(", ") + (value.length > 2 ? ` +${value.length - 2}` : "");
-		else if (op === "is") v = value === "set" ? __("set") : __("not set");
-		else if (op === "timespan") v = __(String(value).replace(/^./, (c) => c.toUpperCase()));
-		out.push([label, words && __(words), v].filter(Boolean).join(" "));
+		else if (op === "like" || op === "not like")
+			v = __(op === "like" ? "contains {0}" : "does not contain {0}", [
+				String(value).replace(/^%|%$/g, ""),
+			]);
+		else if (op === UNDER)
+			v = __(values.length > 1 ? "{0} or under them" : "{0} or under it", [
+				names(values, word),
+			]);
+		else if (
+			field !== "docstatus" &&
+			!Array.isArray(value) &&
+			(is_day(value) || is_number(value, op))
+		)
+			v = __((is_day(value) ? DAY_WORDS : NUMBER_WORDS)[op] || `${op} {0}`, [
+				one(value, op),
+			]);
+		else if (op === "!=" || op === "not in") v = __("not {0}", [names(values, word)]);
+		else v = names(values, word);
+		out.push([label_of(field), v].filter(Boolean).join(" "));
 	}
 	return out;
 }
@@ -296,47 +316,96 @@ export function card_subtitle({
 		.join(" · ");
 }
 
-// an empty card (T3, critic 4 #8): its subtitle already says the period and the filters, so the
-// message says only which of them the bar cannot change, and an action opens each that it can.
-// `reached` is [key, label] of the bar's filters that reached the card; the card's own period
-// counts when the bar's does not reach it.
-export function empty_state({ period_reaches, own_filters, own_period, reached }, __) {
-	const own_range = own_period && !period_reaches;
-	let message;
-	if (own_filters && own_range) message = __("No data in the card's own period and filters");
-	else if (own_filters) message = __("No data under the card's own filters");
-	else if (own_range) message = __("No data in the card's own period");
-	else if (period_reaches && reached.length)
-		message = __("No data for this period and these filters");
-	else if (period_reaches) message = __("No data in this period");
-	else if (reached.length > 1) message = __("No data for these filters");
-	else if (reached.length) message = __("No data for this filter");
-	else message = __("No data");
-	const actions = period_reaches
+/** What an empty card says, and what each of its buttons opens (grammar T3): the narrowest cause
+ * the server could tell (`why`, the result's `empty`), with the filters that left nothing named.
+ * - `none`: no row of the DocType the reader may read at all ("No Opportunities yet"): no button,
+ *   no filter would change it;
+ * - `bar`: rows, but none under the bar's period and filters that reached the card: those named,
+ *   each a button that opens it;
+ * - `own`: rows under the bar's, but none under the card's own period, filters or value: those
+ *   named, and Open in Explore, where they are changed.
+ * A number over time whose last period is empty while others are not (`last`: `{period, grain,
+ * partial}`) names that period. Without a cause (a card over several DocTypes) it says what the bar
+ * cannot change, as before. `many` is the DocType's plural ("Sales Invoices"); `reached` is
+ * `[key, label, words]` of the bar's filters that reached the card; `period` the bar's period in
+ * words where it reaches; `own_period` and `own` the card's own, in words. */
+export function empty_state(
+	{
+		why = null,
+		many = "",
+		title = "",
+		period = "",
+		period_reaches = false,
+		own_period = "",
+		own = [],
+		reached = [],
+		last = null,
+	},
+	__ = ID
+) {
+	const noun = many || __("data");
+	const lower = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+	const change_period = period_reaches
 		? [{ key: "period", label: __("Change the period"), icon: "lucide-calendar" }]
 		: [];
-	for (const [key, label] of reached)
-		actions.push({
-			key: `filter:${key}`,
-			label: __("Change {0}", [label]),
-			icon: "lucide-filter",
-		});
-	// the card's own are changed where the chart is made
-	if (own_filters || own_range)
-		actions.push({ key: "explore", label: __("Open in Explore"), icon: "lucide-compass" });
-	return { message, actions };
+	const change_filters = reached.map(([key, label]) => ({
+		key: `filter:${key}`,
+		label: __("Change {0}", [label]),
+		icon: "lucide-filter",
+	}));
+	const explore = [{ key: "explore", label: __("Open in Explore"), icon: "lucide-compass" }];
+	if (why?.cause === "none")
+		return {
+			message: why.limited ? __("No {0} you can read", [noun]) : __("No {0} yet", [noun]),
+			actions: [],
+		};
+	if (last?.period) {
+		const message = last.partial
+			? __("No {0} yet this {1}", [noun, __(last.grain || "period")])
+			: __("No {0} in {1}", [noun, last.period]);
+		return { message, actions: period_reaches ? change_period : explore };
+	}
+	const own_range = own_period && !period_reaches ? own_period : "";
+	if (why?.cause === "bar" || (!why && !own.length && !own_range)) {
+		const parts = reached.map(([, , words]) => words).filter(Boolean);
+		const when = period_reaches && period ? lower(period) : "";
+		let message;
+		if (when && parts.length)
+			message = __("No {0} in {1} for {2}", [noun, when, parts.join(", ")]);
+		else if (when) message = __("No {0} in {1}", [noun, when]);
+		else if (parts.length) message = __("No {0} for {1}", [noun, parts.join(", ")]);
+		else message = __("No {0}", [noun]);
+		return { message, actions: [...change_period, ...change_filters] };
+	}
+	// the card's own: its period, its filters, or else the value's own conditions
+	let message;
+	if (own_range && own.length)
+		message = __("No {0} in {1} where {2}", [noun, lower(own_range), own.join(", ")]);
+	else if (own_range) message = __("No {0} in {1}", [noun, lower(own_range)]);
+	else if (own.length) message = __("No {0} where {1}", [noun, own.join(", ")]);
+	else message = __("No {0} that {1} counts", [noun, title || __("this card")]);
+	return { message, actions: explore };
 }
 
-// whether the bar's filter `key` adds nothing to the card's own filters, so the subtitle says the
-// company once (critic 4 #11): the server found a filter on a record implied (`record_as_filters`
-// holds none for it), or the card's own "=" or "in" on the field keeps only the bar's values
-export function implied_by_own(key, values, own_filters = [], record_as_filters = {}) {
+// whether the bar's filter `key` adds nothing to the card's own filters, so the subtitle says it
+// once (critic 4 #11, critic 5 #12): the server found a filter on a record implied
+// (`record_as_filters` holds none for it), or the card's own "=", "in", or "or under it" on the
+// field keeps only the bar's values. `bar_op` is the operator the bar's filter ran with: on a tree
+// the server reads it as "or under it", so a card's own "or under it" is implied only then.
+export function implied_by_own(
+	key,
+	values,
+	own_filters = [],
+	record_as_filters = {},
+	bar_op = "="
+) {
 	const held = record_as_filters?.[key];
 	if (Array.isArray(held) && !held.length) return true;
 	const bar = new Set(values);
 	return own_filters.some((f) => {
-		if (!Array.isArray(f) || f[0] !== key || !["=", "in"].includes(String(f[1]).toLowerCase()))
-			return false;
+		if (!Array.isArray(f) || f[0] !== key) return false;
+		const op = String(f[1]).toLowerCase();
+		if (!["=", "in"].includes(op) && !(op === UNDER && bar_op === UNDER)) return false;
 		const own = Array.isArray(f[2]) ? f[2] : [f[2]];
 		return own.length > 0 && own.every((v) => bar.has(v));
 	});

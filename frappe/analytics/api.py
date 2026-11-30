@@ -30,6 +30,7 @@ from frappe.analytics.spec import (
 	FormulaMetric,
 	Rows,
 	SavedMetric,
+	Source,
 	Spec,
 	SpecError,
 	dump,
@@ -144,7 +145,7 @@ def query(
 	options = run_options(
 		filters, time_range, compare_to_date, interval=interval, record_filters=record_filters
 	)
-	result = engine.run(parsed, options)
+	result = with_why_empty(engine.run(parsed, options), parsed, options)
 	if frappe.utils.cint(totals):
 		# asked, always answered: an ungrouped result's one row is its own total
 		result["totals"] = (
@@ -299,6 +300,8 @@ def get_chart_data(
 			raise
 		frappe.clear_messages()
 		return {**out, "locked": _locked_message(denied)}
+	if not start:
+		with_why_empty(result, spec, options)
 	if record_filters:
 		out["run"]["record_as_filters"] = record_as_filters(
 			spec, record_filters, result.get("skipped_filters", ())
@@ -516,6 +519,68 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	elif limits := limited_by(spec_doctypes(query)):
 		out["limited_by"] = limits
 	return out
+
+
+def why_empty(spec: Spec | Rows, options: RunOptions | None = None) -> dict | None:
+	"""Why a result shows nothing, as narrowly as one or two more reads can say (grammar T3):
+	`{"doctype", "cause"}`, where `cause` is `none` (no row of the DocType the user may read, with
+	`limited` when their User Permissions narrow it), `bar` (rows, but none under the request's
+	filters and period) or `own` (rows under those, but none under the spec's own filters, period or
+	value). None for a spec over steps or several DocTypes. Each read asks for one row, so it costs
+	a page of one and a count capped at `COUNT_UPPER_BOUND`."""
+	if spec.steps or (isinstance(spec, Rows) and not spec.source.doctype):
+		return None
+	doctypes = spec_doctypes(spec)
+	if len(doctypes) != 1:
+		return None
+	doctype = next(iter(doctypes))
+	if isinstance(spec, Rows):
+		date_field = spec.date_field
+	else:
+		fields = [m.date_field for m in engine.Query(spec).metrics.values() if getattr(m, "date_field", None)]
+		date_field = fields[0] if fields else None
+
+	def read(options):
+		return list_rows(
+			Rows(source=Source(doctype=doctype), columns=("name",), date_field=date_field), options, 0, 1
+		)
+
+	first = read(RunOptions())
+	if not first["rows"]:
+		return {"doctype": doctype, "cause": "none", "limited": bool(first.get("limited_by"))}
+	options = options or RunOptions()
+	if options.filters or options.record_filters or options.time_range:
+		bar = RunOptions(
+			filters=options.filters, time_range=options.time_range, record_filters=options.record_filters
+		)
+		if not read(bar)["rows"]:
+			return {"doctype": doctype, "cause": "bar"}
+	return {"doctype": doctype, "cause": "own"}
+
+
+def shows_nothing(result: dict) -> bool:
+	"""Whether a result has no value to show, as the island's `has_values` reads it: no rows, or
+	every value empty or nought (a count of 0, a sum of nothing, a series of empty periods)."""
+	at = [k for k, c in enumerate(result.get("columns") or ()) if c.get("kind") == "metric"]
+	rows = result.get("rows") or ()
+	if not at:
+		return not rows
+	return not any(
+		(v := (row[k] if isinstance(row, list | tuple) else row.get(result["columns"][k]["name"])))
+		not in (None, "")
+		and v != 0
+		for row in rows
+		for k in at
+	)
+
+
+def with_why_empty(result: dict, spec: Spec | Rows, options: RunOptions | None = None) -> dict:
+	"""The result, with `empty` (`why_empty`) when it shows nothing and nothing refused it."""
+	if result.get("refused") or result.get("not_permitted") or not shows_nothing(result):
+		return result
+	if why := why_empty(spec, options):
+		result["empty"] = why
+	return result
 
 
 def list_page(query: Rows, start: int, limit: int, step: StepSource | None = None) -> dict:
@@ -1270,7 +1335,8 @@ def get_rows(
 	limit = max(1, min(int(limit or 20), MAX_PAGE))
 	if query.source.step:
 		return step_rows(query, start, limit)
-	return doctype_rows(query, start, limit)
+	out = doctype_rows(query, start, limit)
+	return with_why_empty(out, query) if not start else out
 
 
 @frappe.whitelist()

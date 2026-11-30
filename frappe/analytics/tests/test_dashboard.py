@@ -183,6 +183,37 @@ class TestDashboard(IntegrationTestCase):
 		data = api.get_chart_data(self.charts[chart], filters={"company": "A"}, dashboard=dashboard)
 		return data["result"]["rows"][-1][-1]
 
+	# an empty result says why, as narrowly as it can (grammar T3, critic 5 #4)
+
+	def test_an_empty_result_names_the_narrowest_cause(self):
+		def why(spec, **kwargs):
+			metric = {
+				"label": "n",
+				"key": "n",
+				"doctype": ORDER,
+				"aggregate": "count",
+				"date_field": "creation",
+			}
+			return api.query(json.dumps({"version": 1, "metrics": [metric], **spec}), **kwargs).get("empty")
+
+		# rows: nothing to say
+		self.assertIsNone(why({}, filters={"company": "A"}))
+		# none under the bar's filter
+		self.assertEqual(why({}, filters={"company": "C"}), {"doctype": ORDER, "cause": "bar"})
+		# rows under the bar's, none under the card's own filter
+		own = {"filters": [["status", "=", "Closed"]]}
+		self.assertEqual(why(own, filters={"company": "A"}), {"doctype": ORDER, "cause": "own"})
+		# no row of the DocType at all, whatever the filters: said once, not as a filter's
+		frappe.db.delete(ORDER)
+		try:
+			self.assertEqual(
+				why(own, filters={"company": "C"}), {"doctype": ORDER, "cause": "none", "limited": False}
+			)
+			rows = api.get_rows(json.dumps({"version": 1, "source": {"doctype": ORDER}, "columns": ["name"]}))
+			self.assertEqual(rows["empty"]["cause"], "none")
+		finally:
+			frappe.db.rollback()
+
 	# applies_to
 
 	def test_a_filter_without_applies_to_reaches_every_chart(self):

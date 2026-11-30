@@ -40,6 +40,7 @@ import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
 import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
 import { save_as_read } from "../charts.js";
+import { plural } from "../explore/state.js";
 import { is_changed_since } from "../errors.js";
 
 const props = defineProps({
@@ -403,7 +404,11 @@ const notes = computed(() => {
 		__
 	);
 	// a number over time shows its last period of the bar's: said when that is less than the bar's
-	const kept = state.value === "number" && props.timespan && !skipped.value.includes("(date)");
+	const kept =
+		is_number.value &&
+		["number", "empty"].includes(state.value) &&
+		props.timespan &&
+		!skipped.value.includes("(date)");
 	const note =
 		kept &&
 		period_note(
@@ -447,7 +452,8 @@ const own_filters_text = computed(() =>
 // a Number over time reads its last period: the card says that one ("Nov 2026 (to date)"), and
 // still says when the dashboard's period did not reach it (U4)
 const figure_period = computed(() => {
-	const p = state.value === "number" && figures.value?.figures.length && figures.value.period;
+	const p =
+		["number", "empty"].includes(state.value) && is_number.value && figures.value?.period;
 	if (!p) return "";
 	return props.timespan && skipped.value.includes("(date)")
 		? __("{0}, not the dashboard's period", [p])
@@ -459,18 +465,27 @@ const reached_text = computed(() => {
 	const missed = new Set(notes.value.map((n) => n.key));
 	const own = own_spec.value?.filters || [];
 	const held = data.value?.run?.record_as_filters || {};
+	const ran = Object.fromEntries((data.value?.run?.filters || []).map((f) => [f[0], f[1]]));
 	const out = Object.entries(props.values)
 		.filter(([k, v]) => values_of(v).length && !missed.has(k))
-		.filter(([k, v]) => !implied_by_own(k, values_of(v), own, held))
-		.map(([, v]) =>
-			is_period(v) ? period_label(v, { __, locale: host.locale }) : value_words(v, __)
-		);
+		.filter(([k, v]) => !implied_by_own(k, values_of(v), own, held, ran[k]))
+		.map(([, v]) => value_of_bar(v));
 	const own_interval = own_spec.value?.time?.interval || null;
 	const series = !is_number.value && !is_list.value;
 	if (series && props.interval && props.interval !== own_interval && !missed.has("(interval)"))
 		out.unshift(__("By {0}", [__(props.interval)]));
 	return out;
 });
+// a value of the bar as its button says it: the subtitle names it alone ("Kaveri Traders", U6);
+// an empty state's words name its filter too ("Territory United States"), as the button does (D1)
+function value_of_bar(value) {
+	return is_period(value)
+		? period_label(value, { __, locale: host.locale })
+		: value_words(value, __);
+}
+function bar_words(key, value) {
+	return `${__(filter_labels.value[key] || key)} ${value_of_bar(value)}`;
+}
 const subtitle = computed(() =>
 	card_subtitle({
 		description: own_options.value.description,
@@ -515,6 +530,8 @@ const state = computed(() => {
 	// a count of 0, a sum of no rows, a series of empty periods: no rows, one state for each (T3)
 	if (is_list.value) return result.value.rows.length ? "list" : "empty";
 	if (!has_values(result.value.columns, result.value.rows)) return "empty";
+	// a number over time whose last period has nothing, though others have: that period is empty
+	if (is_number.value && !figures.value?.figures.length) return "empty";
 	return is_number.value ? "number" : "chart";
 });
 // no rows: what left nothing, with the one control to change named (T3)
@@ -525,13 +542,50 @@ const reached_filters = computed(() => {
 const period_reaches = computed(
 	() => Boolean(props.timespan) && !skipped.value.includes("(date)")
 );
+// the DocType the card reads, in the plural, for the words of its empty state
+const many = computed(() => {
+	const r = result.value || {};
+	const names = new Set(
+		[
+			r.empty?.doctype,
+			r.doctype,
+			...Object.values(r.drill || {}).map((d) => d.doctype),
+		].filter(Boolean)
+	);
+	return names.size === 1 ? plural(__([...names][0])) : "";
+});
+// a number over time whose last period is empty while the periods before are not
+const empty_last = computed(() => {
+	const r = result.value;
+	if (!is_number.value || !r || !has_values(r.columns, r.rows) || !figures.value?.period)
+		return null;
+	const bucket = String(figures.value.bucket ?? "").slice(0, 10);
+	return {
+		period: figures.value.period,
+		grain: r.covers?.interval || own_spec.value?.time?.interval || "",
+		partial: Boolean(bucket) && String(r.partial?.last?.period || "").slice(0, 10) === bucket,
+	};
+});
 const empty = computed(() =>
 	empty_state(
 		{
+			why: result.value?.empty || null,
+			many: many.value,
+			title: title.value,
+			period: period_reaches.value
+				? period_label(props.timespan, { __, locale: host.locale })
+				: "",
 			period_reaches: period_reaches.value,
-			own_filters: Boolean(own_spec.value?.filters?.length),
-			own_period: Boolean(own_spec.value?.time?.range),
-			reached: reached_filters.value.map(([k]) => [k, filter_labels.value[k] || k]),
+			own_period: own_spec.value?.time?.range
+				? range_label(own_spec.value.time.range, { __, locale: host.locale })
+				: "",
+			own: own_filters_text.value,
+			reached: reached_filters.value.map(([k, v]) => [
+				k,
+				__(filter_labels.value[k] || k),
+				bar_words(k, v),
+			]),
+			last: empty_last.value,
 		},
 		__
 	)
