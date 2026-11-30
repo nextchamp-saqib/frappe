@@ -247,11 +247,16 @@ frappe.views.Page = class Page {
 		let has_primary = false;
 		let rows = 0;
 		let buttons = 0;
+		let icons = 0;
 		this.island_actions.forEach((action) => {
 			const click = action.href
 				? () => window.open(action.href, "_blank")
 				: function () {
-						return action.onClick?.(this);
+						// a menu row's link sits in the menu's hidden store: what the action opens
+						// under it opens under the menu's button
+						const shown = this?.getClientRects?.().length;
+						const menu = page.menu_btn_group.find("button").get(0);
+						return action.onClick?.(shown ? this : menu || this);
 				  };
 			let button = null;
 			if (action.kind === "primary" && !has_primary) {
@@ -259,6 +264,16 @@ frappe.views.Page = class Page {
 				button = page.set_primary_action(action.label, click, action.icon);
 			} else if (action.kind === "icon" && action.icon) {
 				button = page.add_action_icon(action.icon, click, "", action.label);
+				// the icons hide on a narrow screen (`hidden-xs hidden-sm`): there it is a menu row
+				const row = page.add_dropdown_item({
+					label: action.label,
+					click,
+					parent: page.menu,
+					icon: action.icon,
+				});
+				row.parent().addClass("hidden-lg");
+				row.toggleClass("disabled", Boolean(action.disabled));
+				icons++;
 			} else if (action.kind === "button") {
 				button = page.add_button(action.label, click, { icon: action.icon });
 				buttons++;
@@ -278,10 +293,11 @@ frappe.views.Page = class Page {
 			// why it cannot be pressed now, on hover; gone with the reason (the button is reused)
 			button?.attr("title", action.title || null);
 		});
-		// a button's menu row is for a narrow screen only (add_button): with no row of its own the
-		// menu shows only there, and with neither it does not show, rather than say "No options"
-		page.menu_btn_group.toggleClass("hide", !rows && !buttons);
+		// a button's or an icon's menu row is for a narrow screen only: with no row of its own the
+		// menu shows only there, and with none it does not show, rather than say "No options"
+		page.menu_btn_group.toggleClass("hide", !rows && !buttons && !icons);
 		page.menu_btn_group.toggleClass("hidden-xl", !rows && Boolean(buttons));
+		page.menu_btn_group.toggleClass("hidden-lg", !rows && !buttons && Boolean(icons));
 	}
 
 	/**
