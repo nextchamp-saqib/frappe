@@ -181,6 +181,15 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertNotIn("not_permitted", own)
 		self.assertEqual(own["rows"], [[117]])
 
+	def test_a_filter_on_a_record_the_user_may_not_see_runs_no_query(self):
+		frappe.set_user(USER)
+		count = {"label": "Count", "doctype": DOCTYPE, "aggregate": "count"}
+		spec = {"version": 1, "metrics": [count], "filters": [["company", "=", self.companies[1][1]]]}
+		self.assertTrue(run(spec)["not_permitted"])
+		# the second time every DocType and User Permission is cached: only a metric's query would run
+		with self.assertQueryCount(0):
+			self.assertTrue(run(spec)["not_permitted"])
+
 	def test_a_link_that_ignores_user_permissions_filters_as_get_list_filters(self):
 		frappe.set_user(USER)
 		other = self.companies[1][1]

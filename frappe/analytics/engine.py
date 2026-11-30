@@ -672,7 +672,8 @@ class Query:
 
 	def run(self) -> dict:
 		self.prepare()
-		if self._refusals:
+		self.read_filters()
+		if self._refusals or self.not_permitted:
 			return self.refused_result()
 		for metric in self.requested:
 			self.compute(metric)
@@ -690,15 +691,6 @@ class Query:
 			rows.append(row)
 
 		columns = self.result_columns()
-		if self.not_permitted:
-			# zero rows of a record the user may not see would read as "nothing sold"
-			return {
-				"columns": columns,
-				"rows": [],
-				"skipped_filters": self.skipped_filters,
-				"drill": {},
-				"not_permitted": self.not_permitted,
-			}
 		self.show_as(rows, columns, ordered=False)
 		rows = self.sort(rows, columns)
 		self.show_as(rows, columns, ordered=True)
@@ -741,10 +733,21 @@ class Query:
 
 	# amounts of several currencies: refused, with the ways to read them apart
 
+	def read_filters(self):
+		"""Every metric's filters, read before any number is computed, so a filter on a record the
+		user may not see is known first."""
+		for metric in self.metrics.values():
+			if isinstance(metric, AggregateMetric):
+				if metric.step:
+					self.step_plan(metric)
+				else:
+					self.doctype_read(metric)
+
 	def refused_result(self) -> dict:
-		"""The result of a spec whose number would add amounts of several currencies: its columns,
-		no rows, and `refused`, the reason and the ways. No number is computed. A filter on a record
-		the user may not see is said first."""
+		"""The result of a spec whose number would add amounts of several currencies, or that filters
+		on a record the user may not see: its columns, no rows, and `refused`, the reason and the
+		ways, or `not_permitted`, which is said first: zero rows of a record the user may not see
+		would read as "nothing sold". No number is computed."""
 		self.group_columns()
 		out = {
 			"columns": self.result_columns(),
