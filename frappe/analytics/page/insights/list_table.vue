@@ -34,7 +34,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ScrollShades from "./builder_shell/scroll_shades.vue";
 import { use_scroll_edges } from "./builder_shell/scroll_edges.js";
-import { cut_at_word, plan_columns, plan_tracks } from "./list_fit.js";
+import { cut_at_word, plan_columns, plan_tracks, read_whole } from "./list_fit.js";
 
 const props = defineProps({
 	// [{key, label, width?: a grid track (none: fitted, list_fit.js), figure?: true (never cut),
@@ -236,7 +236,8 @@ const widest = computed(() => {
 		// a head's sort arrow and its gap
 		const head = props.header ? widest_of([String(c.label || "")], false, true) + 18 : 0;
 		// 3px over what the page draws: `cut` keeps 2px for a canvas that measures a hair wide
-		return { value: value + (c.extra || 0) + 3, head, extra: c.extra || 0 };
+		const whole = !c.figure && read_whole(values);
+		return { value: value + (c.extra || 0) + 3, head, extra: c.extra || 0, whole };
 	});
 });
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -246,13 +247,14 @@ const px = (w) => {
 };
 // a text keeps 6rem while there is room, so a name reads ("Sacramento…"); an optional column
 // (`phone: false`) leaves on a phone and before the table would scroll, the last first; then the
-// texts give way to 4rem; only when even that does not fit does the table scroll, at 6rem again
+// texts give way to 4rem; only when even that does not fit does the table scroll, each text at
+// its own width up to 8rem (the cap before ticket 146) and each head whole
 function plan_for(shown, least) {
 	const cols = shown.map(({ c, w }) =>
-		c.width ? { fixed: px(c.width) ?? 0, value: 0 } : { figure: !!c.figure, ...w }
+		c.width ? { fixed: px(c.width) ?? 0, value: 0 } : { ...w, figure: !!c.figure || w.whole }
 	);
 	if (props.menu) cols.push({ fixed: 2 * rem(), value: 0 });
-	return plan_columns(cols, edges.width.value, { least: least * rem() });
+	return plan_columns(cols, edges.width.value, { least: least * rem(), cap: 8 * rem() });
 }
 const fit = computed(() => {
 	if (!widest.value || !edges.width.value) return null;
@@ -287,7 +289,14 @@ const fit = computed(() => {
 // a fitted text as its cell shows it: cut at a word, or null when it is whole
 function cut(c, t) {
 	const room = fit.value?.widths[c.key];
-	if (t == null || !room || c.figure || end(c)) return null;
+	if (
+		t == null ||
+		!room ||
+		c.figure ||
+		end(c) ||
+		widest.value?.[props.columns.indexOf(c)]?.whole
+	)
+		return null;
 	const font = cell_font.value;
 	return font ? cut_at_word(t, room - (c.extra || 0) - 2, (x) => measure(x, font)) : null;
 }

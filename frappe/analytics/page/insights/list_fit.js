@@ -1,21 +1,23 @@
 // How the one table (list_table.vue) shares its width among columns. One rule for every table:
-// - a figure (a number, an amount, a date) is never cut: its column is as wide as its widest value;
-// - a text column gives way first, down to a least width, and is cut at a word, whole on hover;
-// - room left makes as many texts whole as it can, the cheapest first, and the cut ones share
-//   the rest; then it goes to heads that are cut; what is left after that goes to the first text column, so the
-//   table fills its box and no blank grows after the last column;
-// - only when the figures and the texts' least widths do not fit does the table scroll sideways.
+// - a figure (a number, an amount, a date) and a text read whole (an ID, a code, a short status:
+//   `read_whole`) are never cut, at any width: the column is as wide as its widest value;
+// - when the table fits by squeezing, the other texts give way, down to a least width, cut at a
+//   word and whole on hover; room left makes as many texts whole as it can, the cheapest first,
+//   and the cut ones share the rest; then it goes to heads that are cut; what is left after that
+//   goes to the first text column, so the table fills its box and no blank grows after the last;
+// - when even the least widths do not fit, the table scrolls sideways and squeezing gains
+//   nothing: each text keeps its own width up to `cap`, and no head is cut.
 // Widths are in px, measured by the caller (list_table.vue measures with the cells' own fonts).
 
 // [{ figure: bool, value: px (widest value), head: px (its head), fixed?: px, extra?: px of the
 //   value that is not text (an icon), so a text's least width is its own }]
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
-// narrowest a text column gives way to; head_least: the narrowest a head is cut to; extra:
-// tracks after the columns (a row's ⋯)
+// narrowest a text column gives way to; head_least: the narrowest a head is cut to; cap: the
+// widest a text grows to in a table that scrolls; extra: tracks after the columns (a row's ⋯)
 export function plan_columns(
 	columns,
 	room,
-	{ gap = 16, pad = 24, least = 64, head_least = 64, extra = 0 } = {}
+	{ gap = 16, pad = 24, least = 64, head_least = 64, cap = 128, extra = 0 } = {}
 ) {
 	const n = columns.length;
 	// a head keeps a few letters however narrow its values ("Sales I…", not "S…")
@@ -34,6 +36,18 @@ export function plan_columns(
 		.map((c, i) => i)
 		.filter((i) => !columns[i].figure && columns[i].fixed == null);
 	let free = Math.floor(room) - sum();
+	if (free < 0) {
+		const widths = columns.map((c, i) =>
+			c.fixed != null
+				? whole[i]
+				: Math.max(
+						c.figure ? whole[i] : Math.min(whole[i], cap + (c.extra || 0)),
+						Math.ceil(c.head || 0)
+				  )
+		);
+		const total = widths.reduce((a, b) => a + b, 0) + chrome;
+		return { widths, grow: -1, total, scroll: true };
+	}
 	// as many texts whole as the room allows, the cheapest first; the rest share what is left
 	for (const i of [...texts].sort((a, b) => whole[a] - width[a] - (whole[b] - width[b]))) {
 		const need = whole[i] - width[i];
@@ -88,4 +102,13 @@ export function cut_at_word(text, room, width) {
 	}
 	const head = kept.replace(/[\s,;:&·\-–—(/]+$/, "");
 	return head ? `${head}…` : null;
+}
+
+// a text read whole, as a figure: one word each (an ID, a code) up to 32 letters, or short (a
+// status) up to 14; cut, it says nothing (ticket 142, F-40)
+export function read_whole(values) {
+	const texts = values.filter((v) => v != null && v !== "").map((v) => String(v).trim());
+	if (!texts.length) return false;
+	const longest = Math.max(...texts.map((v) => v.length));
+	return longest <= 14 || (longest <= 32 && texts.every((v) => !/\s/.test(v)));
 }

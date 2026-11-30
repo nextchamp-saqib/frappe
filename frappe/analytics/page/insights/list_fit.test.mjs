@@ -3,7 +3,12 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { cut_at_word, plan_columns, plan_tracks } from "./list_fit.js";
+import {
+  cut_at_word,
+  plan_columns,
+  plan_tracks,
+  read_whole,
+} from "./list_fit.js";
 
 // Explore's Sales Invoice list as measured at 14px: a name, a status, a date, an amount, an ID
 const INVOICES = [
@@ -91,7 +96,7 @@ test("a text gives way to its least width before the table scrolls (Total Stock 
 });
 
 describe("a table narrower than its figures", () => {
-  test("scrolls sideways only then, with every text at its least width", () => {
+  test("scrolls sideways only then, each text at its own width up to the cap, each head whole", () => {
     // Top 10 at 390: a name and three amounts in a 312px box
     const cols = [
       { value: 180, head: 60 },
@@ -101,8 +106,33 @@ describe("a table narrower than its figures", () => {
     ];
     const p = plan_columns(cols, 312);
     assert.equal(p.scroll, true);
-    assert.deepEqual(p.widths, [64, 120, 64, 120]);
-    assert.equal(p.total, 64 + 120 + 64 + 120 + 48 + 24);
+    assert.deepEqual(p.widths, [128, 120, 110, 140]);
+    assert.equal(p.total, 128 + 120 + 110 + 140 + 48 + 24);
+  });
+
+  test("critic 5 C-15: with ten columns the IDs stay whole and the names are not squeezed", () => {
+    // a Sales Invoice list of ten columns at 1440 (811px): name, status, ID, two dates,
+    // three amounts, a territory and a remark
+    const cols = [
+      { value: 205, head: 112 }, // Customer Name
+      { value: 46, head: 58, figure: true }, // Status: read whole
+      { value: 150, head: 34, figure: true }, // ID: read whole
+      { value: 80, head: 96, figure: true }, // Posting Date
+      { value: 80, head: 90, figure: true }, // Due Date
+      { value: 92, head: 90, figure: true }, // Grand Total
+      { value: 92, head: 140, figure: true }, // Outstanding Amount
+      { value: 92, head: 80, figure: true }, // Net Total
+      { value: 90, head: 70 }, // Territory: "Rest Of The World"
+      { value: 300, head: 70 }, // Remarks
+    ];
+    const p = plan_columns(cols, 811);
+    assert.equal(p.scroll, true);
+    assert.equal(p.widths[2], 150);
+    assert.equal(p.widths[0], 128);
+    assert.equal(p.widths[8], 90);
+    assert.equal(p.widths[9], 128);
+    // no head narrower than its words
+    cols.forEach((c, i) => assert.ok(p.widths[i] >= c.head, `head ${i}`));
   });
 
   test("a text shorter than the least width keeps its own width", () => {
@@ -121,10 +151,11 @@ test("an icon before a text is not counted in its least width", () => {
   const p = plan_columns(
     [
       { value: 300, head: 40, extra: 24 },
-      { value: 900, head: 40, figure: true },
+      { value: 100, head: 40, figure: true },
     ],
-    100
+    228
   );
+  assert.equal(p.scroll, false);
   assert.equal(p.widths[0], 88);
 });
 
@@ -158,5 +189,14 @@ describe("a cut text", () => {
   test("a text that fits is not cut, and a first word too long is the cell's to cut", () => {
     assert.equal(cut_at_word("Agra Builders", 200, width), null);
     assert.equal(cut_at_word("ACC-SINV-2026-01395", 80, width), null);
+  });
+});
+
+describe("a text read whole, as a figure (ticket 142 F-40)", () => {
+  test("an ID, a code and a short status are; a name is not", () => {
+    assert.ok(read_whole(["ACC-SINV-2026-01395", "ACC-SINV-2026-01394"]));
+    assert.ok(read_whole(["To Deliver", "Unpaid"]));
+    assert.ok(!read_whole(["Concord Facility Services", "Agra Builders"]));
+    assert.ok(!read_whole([]));
   });
 });
