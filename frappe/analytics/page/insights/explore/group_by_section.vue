@@ -24,6 +24,7 @@ import {
 	range_words,
 	ranges_column,
 } from "./state.js";
+import { order_words, orderable_groups, show_words } from "./order.js";
 import { ranges_kind, site_number } from "./ranges.js";
 
 const emit = defineEmits(["closed"]);
@@ -108,6 +109,8 @@ const root = computed(() => {
 				},
 			],
 		});
+	// a field grouped already is marked; picked again, it is that grouping, never a second (B-1)
+	if (open.value.index === -1) mark_grouped(level);
 	// the way to a second step (grammar S5): its own Group By opens under the line that names it
 	if (ex.offers_next?.value && open.value.index === -1 && !level.loading)
 		level.groups.push({
@@ -123,6 +126,17 @@ const root = computed(() => {
 		});
 	return level;
 });
+// where a field is grouped already, by itself, by its grain or in ranges; -1 when it is not
+const grouped_at = (name) =>
+	step.value.group.findIndex((g) => (ranges_of(g.field)?.ui.of || g.field) === name);
+function mark_grouped(level) {
+	for (const group of level.groups)
+		for (const it of group.items)
+			if (it.field && grouped_at(it.field.fieldname) >= 0) {
+				it.hint = it.hint ? __("grouped · {0}", [it.hint]) : __("grouped");
+				it.hint_always = true;
+			}
+}
 function add({ anchor, opener }) {
 	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
 }
@@ -150,11 +164,14 @@ function picked({ item, value, path }) {
 	const row = [...path].reverse().find((p) => p.field);
 	if (!row) return;
 	let name = ex.take(row.field);
-	const k = open.value.index;
+	const k = open.value.index >= 0 ? open.value.index : grouped_at(name);
 	const before = k >= 0 ? step.value.group[k] : null;
 	let g = { field: name };
 	const last = path[path.length - 1];
 	if (is_date(row.field) && last !== row) g.interval = last.key;
+	// a date grouped by its grain and picked again from + (which offers no second grain) keeps it
+	else if (open.value.index < 0 && before?.interval && before.field === name)
+		g.interval = before.interval;
 	// a ranges column goes when its group is replaced; picked again, its ranges come back. A
 	// Check's "Yes and No" is the field as it is; "Yes and No, named…" is ranges of its own names
 	const ranges = value !== undefined && ["ranges", "steps"].includes(item?.key) ? value : null;
@@ -210,14 +227,32 @@ function focus_add(tries = 180, held = 0) {
 	} else if (add) held += 1;
 	if (held < 15 && tries > 0) requestAnimationFrame(() => focus_add(tries - 1, held));
 }
-const asking_words = computed(() =>
-	asking.value
-		? __("Remove {0} and {1}?", [
-				ex.label_of(ex.at.value, step.value.group[asking.value.k]?.field),
-				asking.value.gone.join(", "),
-		  ])
-		: ""
-);
+// and what goes with it in this step: its order and how many show (critic 5 A-15), as the Order
+// section's items say them
+function goes_here(k) {
+	const s = step.value;
+	const left = s.group.filter((_, i) => i !== k);
+	const labels = ex.labels.value;
+	const parts = {
+		groups: orderable_groups(s, (f) => ex.label_of(ex.at.value, f)),
+		labels,
+		names: labels.map((l, i) => [l, ex.value_keys.value[i]]),
+	};
+	const out = [];
+	if (s.sort?.by || (s.limit && !left.length))
+		out.push(__("the order {0}", [order_words(s, parts, __)]));
+	if (s.limit && !left.length) out.push(__("Show {0}", [show_words(s, parts, __)]));
+	return out;
+}
+const asking_words = computed(() => {
+	if (!asking.value) return "";
+	const all = [
+		ex.label_of(ex.at.value, step.value.group[asking.value.k]?.field),
+		...asking.value.gone,
+		...goes_here(asking.value.k),
+	];
+	return __("Remove {0} and {1}?", [all.slice(0, -1).join(", "), all[all.length - 1]]);
+});
 function drop(k) {
 	const g = step.value.group[k];
 	// a later step's Count stays when its group goes: it counts the result's rows
