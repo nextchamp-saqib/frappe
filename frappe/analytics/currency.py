@@ -174,6 +174,9 @@ class Amounts:
 	group_currencies: dict = field(default_factory=dict)
 	# a number would add amounts of several currencies: why, by the id of the metric refused
 	refusals: dict = field(default_factory=dict)
+	# the amounts whose currencies are read from the rows their number groups (`from_rows`), by
+	# id: their path
+	from_rows: dict = field(default_factory=dict)
 	ways: tuple = ()
 
 	def read_currencies(self):
@@ -193,6 +196,15 @@ class Amounts:
 		"""Which of the spec's groups keep the amounts' currencies apart, then the numbers refused:
 		ranked or shared across currencies the user may not read, or adding amounts that no group
 		keeps apart (`one_group_keeps_all_apart`)."""
+		self.group_apart()
+		self.refuse_unread_across()
+		for metric in self.c.requested:
+			if not self.one_group_keeps_all_apart(metric):
+				self.refuse(metric, READ)
+
+	def group_apart(self):
+		"""The groups that keep apart an amount's currencies, and each group's currencies: read again
+		once the amounts read from their rows (`from_rows`) are computed."""
 		found, apart = {}, set()
 		for m in self.c.requested:
 			for p in self.leaf_parts(m):
@@ -204,10 +216,6 @@ class Amounts:
 		self.currency_groups = tuple(k for k in self.c.group_keys if k in found)
 		self.apart_groups = apart
 		self.group_currencies = found
-		self.refuse_unread_across()
-		for metric in self.c.requested:
-			if not self.one_group_keeps_all_apart(metric):
-				self.refuse(metric, READ)
 
 	def one_group_keeps_all_apart(self, metric) -> bool:
 		"""The rule that lets a number of amounts in several currencies stand: each row of it is in
@@ -667,6 +675,9 @@ class Amounts:
 			return
 		self.amount_paths[metric.key] = path
 		head = currency_head(path)
+		if self.reads_from_rows(metric, read, path, head):
+			self.from_rows[metric.key] = path
+			return
 		# a sum is in the currencies of the amounts it adds: a zero amount adds none
 		amounts = [Filter(metric.field, "!=", 0)] if metric.aggregate == "sum" else []
 		if read.links.can_read(head):
@@ -693,6 +704,31 @@ class Amounts:
 		# each number in one currency, which the user may not read: it stands, and no currency is said
 		self.currency_unread.add(metric.key)
 		self.unread_by[metric.key] = currencies
+
+	def reads_from_rows(self, metric, read, path: str, head: str) -> bool:
+		"""Whether an amount kept apart by the record that says its currency (one number per
+		company) reads its currencies from the rows its number groups, which name each record:
+		then no query of its own reads them first. Not a formula's part: whether a formula adds
+		amounts of several currencies is decided before any number is computed."""
+		return (
+			head != path
+			and keeps_apart(path, self.c.group_keys) == head
+			and metric in self.c.requested
+			and "." not in metric.field
+			and metric.field not in self.c.derived
+			and read.links.can_read(head)
+			and read.links.can_read(path)
+			and not any(
+				metric in self.leaf_parts(f) for f in self.c.metrics.values() if isinstance(f, FormulaMetric)
+			)
+		)
+
+	def read_from_rows(self, metric, heads, links):
+		"""The currencies of an amount read from its rows (`reads_from_rows`): those of the records
+		its rows with an amount name."""
+		of_head = self.currency_by_key(self.from_rows[metric.key], sorted(set(heads)), links)
+		self.currencies[metric.key] = set(of_head.values())
+		self.head_currencies[metric.key] = of_head
 
 	def unread_currencies(self, metric, read, path, amounts) -> set[str] | None:
 		"""The currencies of amounts whose currency field the user may not read, when each number

@@ -2,6 +2,8 @@
 # License: MIT. See LICENSE
 """Currency of Currency metrics, and rolling time ranges."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.analytics.engine import run, totals
 from frappe.analytics.periods import range_bounds
@@ -241,7 +243,12 @@ class TestMixedCurrencies(IntegrationTestCase):
 			per_ledger["leads_to"],
 			f"AQC {self.currencies[0]} in {self.symbol(0)}, AQC {self.currencies[1]} in {self.symbol(1)}",
 		)
-		result = run(per_ledger["spec"])
+		sent = []
+		real = frappe.db.sql
+		with patch.object(frappe.db, "sql", lambda q, *a, **k: sent.append(str(q)) or real(q, *a, **k)):
+			result = run(per_ledger["spec"])
+		# each ledger's currency is read from the rows of its number, not by a scan of its own
+		self.assertFalse([q for q in sent if "DISTINCT" in q.upper()])
 		ledger, amount = result["columns"]
 		self.assertTrue(ledger["currency_group"])
 		self.assertNotIn("currency_field", amount)

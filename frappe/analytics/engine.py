@@ -21,12 +21,12 @@ from decimal import Decimal
 
 from pypika import Order
 from pypika import functions as fn
-from pypika.terms import Field
+from pypika.terms import Case, Field
 
 import frappe
 from frappe import _, _lt
 from frappe.analytics.calculated import is_calculated, kind_of
-from frappe.analytics.currency import Amounts, Context
+from frappe.analytics.currency import Amounts, Context, keeps_apart
 from frappe.analytics.links import Links, derived_group_column, parent_of, select_terms
 from frappe.analytics.periods import (
 	fill_periods,
@@ -537,6 +537,8 @@ class Query:
 			return self.refused_result()
 		for metric in self.requested:
 			self.compute(metric)
+		if self.amounts.from_rows:
+			self.amounts.group_apart()
 
 		keys = set()
 		for metric in self.requested:
@@ -1032,6 +1034,8 @@ class Query:
 		else:
 			fields.append({AGGREGATES[metric.aggregate]: metric.field or "*", "as": "_value"})
 
+		if from_rows := metric.key in self.amounts.from_rows:
+			fields.append(amounts_term(metric, read.doctype).as_("_amounts"))
 		q = read.query(fields, terms=terms, group_by=group_by, extra_groups=extra_groups)
 		if (direction := self.sql_order(metric)) is not None:
 			# the database applies the spec's sort and limit: the groups beyond it are never read
@@ -1039,7 +1043,15 @@ class Query:
 			q = q.orderby(*(Field(f"_g{i}") for i in range(len(self.group_by)))).limit(self.limit)
 		else:
 			q = q.limit(MAX_ROWS + 1)
-		values = self.split_members(self.collect(q.run(as_dict=True)), metric.aggregate)
+		rows = q.run(as_dict=True)
+		values = self.split_members(self.collect(rows), metric.aggregate)
+		if from_rows:
+			head = (
+				f"_g{self.group_keys.index(keeps_apart(self.amounts.from_rows[metric.key], self.group_keys))}"
+			)
+			self.amounts.read_from_rows(
+				metric, [r[head] for r in rows if r[head] and r["_amounts"]], read.links
+			)
 		if self.keeps_empty_groups(metric):
 			# the groups without the number's own filters, in a query of their own
 			terms = read.new_terms()
@@ -1658,6 +1670,15 @@ def load_step(name: str, steps: dict) -> StepSource:
 	if key not in cache:
 		cache[key] = run_step(name, steps)
 	return cache[key]
+
+
+def amounts_term(metric, doctype: str):
+	"""How many of a group's rows hold an amount of `metric`: a sum's zero amount adds none, so it
+	is in no currency."""
+	field = frappe.qb.DocType(doctype)[metric.field]
+	if metric.aggregate != "sum":
+		return fn.Count("*")
+	return fn.Sum(Case().when(field != 0, 1).else_(0))
 
 
 def capped_count(query, bound: int = COUNT_UPPER_BOUND) -> int:
