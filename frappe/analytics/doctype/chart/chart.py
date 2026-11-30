@@ -21,6 +21,21 @@ from frappe.model.document import Document
 
 
 class Chart(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		chart_name: DF.Data
+		chart_type: DF.Literal["Number", "Line", "Bar", "Row", "Donut", "Table", "List"]
+		description: DF.SmallText | None
+		options: DF.Code | None
+		spec: DF.Code | None
+	# end: auto-generated types
+
 	def validate(self):
 		self.chart_name = (self.chart_name or "").strip()
 		if not self.spec:

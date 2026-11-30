@@ -104,6 +104,14 @@ class TestSaveAsRead(IntegrationTestCase):
 		saved = api.save_as_read("Chart", name, {"owner": WRITER, "chart_name": "ASR Kept"}, read["modified"])
 		self.assertEqual((saved["owner"], saved["chart_name"]), ("Administrator", "ASR Kept"))
 
+	def test_a_charts_owner_cannot_make_it_standard(self):
+		frappe.set_user(WRITER)
+		name = self.chart()
+		read = api.get_chart(name)
+		api.save_as_read("Chart", name, {"is_standard": 1, "module": "Core"}, read["modified"])
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.get_value("Chart", name, "is_standard"))
+
 	def test_only_the_pages_own_documents_are_saved(self):
 		todo = frappe.get_doc({"doctype": "ToDo", "description": "ASR"}).insert()
 		with self.assertRaises(frappe.ValidationError):

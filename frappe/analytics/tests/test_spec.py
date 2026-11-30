@@ -1725,8 +1725,6 @@ class TestChartDocument(IntegrationTestCase):
 				"name": "spec-doc-test-standard",
 				"chart_name": "Spec doc test standard",
 				"chart_type": "Number",
-				"is_standard": 1,
-				"module": "Desk",
 				"spec": json.dumps(newer),
 			}
 		)
@@ -1747,8 +1745,6 @@ class TestChartDocument(IntegrationTestCase):
 				"name": name,
 				"chart_name": "Spec doc test standard type",
 				"chart_type": "Sankey",
-				"is_standard": 1,
-				"module": "Desk",
 				"spec": json.dumps({"version": 2, "metrics": [TODO]}),
 			}
 		)
