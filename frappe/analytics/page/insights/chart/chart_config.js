@@ -246,6 +246,8 @@ function read_shape(columns, rows, env, type) {
 				: {
 						...c,
 						currency: currencies[0] || c.currency,
+						// the column that said it, which a table need not draw: the amount prints in it
+						currency_said_by: c.currency_field || null,
 						currency_field: null,
 						currency_by: null,
 				  };
@@ -1131,9 +1133,19 @@ function change(now, before, metric) {
 function table_config(shape, options, fmt, env) {
 	const { time, groups, metrics, records } = shape;
 	// a column that only says an amount's currency is not drawn: the amount prints in it
-	const printed = new Set(metrics.map((m) => m.currency_field).filter(Boolean));
+	const printed = new Set(
+		metrics.flatMap((m) => [m.currency_field, m.currency_said_by]).filter(Boolean)
+	);
+	// a reader of one currency: a group that keeps currencies apart holds that one, which every
+	// amount prints in, so it says nothing more
+	const signs = new Set(metrics.map((m) => m.currency).filter(Boolean));
+	for (const c of shape.columns) {
+		if (c.kind !== "group" || !(c.currency_apart || c.currency_group)) continue;
+		const values = new Set(records.map((r) => r[c.name]));
+		if (values.size === 1 && signs.has([...values][0])) printed.add(c.name);
+	}
 	const columns = shape.columns
-		.filter((column) => !(column.currency_group && printed.has(column.name)))
+		.filter((column) => !printed.has(column.name))
 		.map((column) => ({
 			name: column.name,
 			label: column.label || column.name,

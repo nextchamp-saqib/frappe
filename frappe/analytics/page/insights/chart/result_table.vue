@@ -211,7 +211,9 @@ function direction(column) {
 									}}</span>
 								</span>
 								<span v-else-if="i === 0" class="truncate text-ink-gray-8">{{
-									table.total_label || __("Total")
+									hidden
+										? __("Total of all {0}", [sorted.length])
+										: table.total_label || __("Total")
 								}}</span>
 							</ListCell>
 						</ListRow>

@@ -640,6 +640,43 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       config.table.columns.map((c) => c.name),
       ["customer_group", "Net Sales", "Invoices", "Outstanding"]
     );
+    // a reader of one currency (the engine sends the amounts in it, its groups kept apart): the
+    // columns that only say it are not drawn either
+    const APART = (c) => ({
+      ...c,
+      currency_group: undefined,
+      currency_apart: true,
+    });
+    const IN_INR = (m) => ({
+      ...m,
+      currency_field: undefined,
+      currency: "INR",
+    });
+    const reader = chart_config(
+      "Table",
+      [GROUP, APART(CURRENCY), APART(PARTY), IN_INR(PER), COUNT, IN_INR(OWED)],
+      [["Retail", "INR", "INR", 5000, 3, 100]],
+      {},
+      ENV
+    );
+    assert.deepEqual(
+      reader.table.columns.map((c) => c.name),
+      ["customer_group", "Net Sales", "Invoices", "Outstanding"]
+    );
+    const one = chart_config(
+      "Table",
+      [GROUP, CURRENCY, PARTY, PER, COUNT, OWED],
+      [
+        ["Retail", "INR", "INR", 5000, 3, 100],
+        ["Gulf", "INR", "INR", 80, 1, 0],
+      ],
+      {},
+      ENV
+    );
+    assert.deepEqual(
+      one.table.columns.map((c) => c.name),
+      ["customer_group", "Net Sales", "Invoices", "Outstanding"]
+    );
     assert.equal(config.table.totals.Invoices, 6);
     assert.equal(config.table.totals["Net Sales"], undefined);
     assert.deepEqual(config.table.total_texts["Net Sales"], [
