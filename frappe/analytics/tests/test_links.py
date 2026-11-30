@@ -645,6 +645,47 @@ class TestLinks(IntegrationTestCase):
 		finally:
 			frappe.db.rollback()
 
+	def test_contains_on_a_link_reads_the_title_it_shows(self):
+		"""`like` on a Link whose DocType shows its title in links matches the title or the ID, and
+		`not like` neither; a user who may not read the linked DocType matches the ID alone. Who made a
+		record is a Link to User, which shows the full name."""
+		try:
+			frappe.db.set_value("DocType", GROUP, {"title_field": "title", "show_title_field_in_link": 1})
+			frappe.clear_cache(doctype=GROUP)
+			frappe.db.set_value(GROUP, "G1", "title", "Tools and Hardware")
+			frappe.db.set_value(
+				NOTE, frappe.get_doc({"doctype": NOTE, "text": "x"}).insert().name, "owner", READER
+			)
+			frappe.db.set_value("User", READER, "full_name", "Reena Kapoor")
+
+			def customers(*f):
+				spec = {"metrics": [self.metric(doctype=CUSTOMER, aggregate="count")], "filters": [list(f)]}
+				return run(spec)["rows"][0][0]
+
+			# c1 and c4 are in G1, by its title; c3 by the ID G3
+			self.assertEqual(customers("customer_group", "like", "%hardware%"), 2)
+			self.assertEqual(customers("customer_group", "like", "%G3%"), 1)
+			self.assertEqual(customers("customer_group", "not like", "%hardware%"), 3)
+			self.assertEqual(customers("customer_group", "not like", "%G%"), 0)
+			# the rows behind it read the same
+			self.assertEqual(
+				len(get_rows(CUSTOMER, ["name"], filters=[["customer_group", "like", "%hardware%"]])["rows"]),
+				2,
+			)
+
+			notes = {"metrics": [self.metric(doctype=NOTE, aggregate="count")]}
+			self.assertEqual(run({**notes, "filters": [["owner", "like", "%reena%"]]})["rows"][0][0], 1)
+			self.assertEqual(run({**notes, "filters": [["owner", "like", "%lk-reader%"]]})["rows"][0][0], 1)
+
+			# no select on LK Group: the ID alone, not a refusal (c1, of LK A, the one company NARROW sees)
+			frappe.set_user(NARROW)
+			self.assertEqual(customers("customer_group", "like", "%hardware%"), 0)
+			self.assertEqual(customers("customer_group", "like", "%G1%"), 1)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.rollback()
+			frappe.clear_cache(doctype=GROUP)
+
 	def test_every_number_type_can_be_summed(self):
 		for fieldtype in ("Int", "Long Int", "Float", "Currency", "Percent", "Check", "Rating", "Duration"):
 			with self.subTest(fieldtype):

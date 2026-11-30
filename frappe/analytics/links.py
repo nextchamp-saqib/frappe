@@ -104,6 +104,9 @@ class Links:
 		df = meta.get_field(segment)
 		if df and df.fieldtype == "Link" and df.options:
 			return df.options
+		# who made the record, a Link to User as the framework reads it (`column_of`)
+		if segment == "owner" and not df:
+			return "User"
 		return None
 
 	def walk(self, path: str) -> tuple[list[tuple[str, str, str]], str, str]:
@@ -134,16 +137,30 @@ class Links:
 			frappe.clear_last_message()
 			return False
 
-	def can_read(self, path: str) -> bool:
+	def can_read(self, path: str, *, for_filtering: bool = False) -> bool:
 		"""Whether the path exists and `check(path)` passes, without the message a refusal leaves."""
 		if not self.has(path):
 			return False
 		try:
-			self.check(path)
+			self.check(path, for_filtering=for_filtering)
 		except frappe.PermissionError:
 			frappe.clear_last_message()
 			return False
 		return True
+
+	def title_path(self, f) -> str | None:
+		"""The path of the title a Link field shows (its DocType's title field, shown in links), for
+		a `like` or `not like` on the field: the words a person searches by are the ones the screen
+		shows. None for any other filter, a Link whose DocType shows its ID, or one whose title the
+		user may not filter by: the ID is matched alone, as before."""
+		if isinstance(f, AnyOf | AllOf) or str(f[1]).lower() not in ("like", "not like") or "." in f[0]:
+			return None
+		target = self.target(self.doctype, f[0])
+		meta = frappe.get_meta(target) if target else None
+		if not meta or not meta.show_title_field_in_link or meta.title_field in (None, "", "name"):
+			return None
+		path = f"{f[0]}.{meta.title_field}"
+		return path if self.can_read(path, for_filtering=True) else None
 
 	def link_target(self, path: str) -> str | None:
 		"""The DocType the field at the end of a path links to, when it is a Link."""
@@ -372,7 +389,12 @@ class Links:
 			self.check(field)
 		out = []
 		self.engine.apply_filters([[field, op, value]], collect=out)
-		return Criterion.all(out)
+		own = Criterion.all(out)
+		if title := self.title_path(item):
+			# a Link that shows its title: its ID or its title contains the words, or neither does
+			by_title = self.criterion(title, self.term(title, for_filtering=True), op, value)
+			return own | by_title if str(op).lower() == "like" else own & by_title
+		return own
 
 	def related(self, r: Related):
 		"""A summary of related records as a term: a grouped query on the related DocType, built by

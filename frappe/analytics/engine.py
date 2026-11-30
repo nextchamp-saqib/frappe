@@ -1597,7 +1597,9 @@ class Query:
 			# the list view cannot show a condition on a derived or linked field, nor an any of
 			# conditions: `rows` can
 			self.drill[metric.key]["derived_filters"] = [
-				dump_filter(f) for f in read.filters if is_condition(f, self.derived)
+				dump_filter(f)
+				for f in read.filters
+				if is_condition(f, self.derived) or read.links.title_path(f)
 			]
 		return values
 
@@ -2524,7 +2526,7 @@ def split_derived(filters: list, derived: dict, terms) -> tuple[list, list]:
 	as pypika criteria."""
 	plain, conditions = [], []
 	for f in filters:
-		if is_condition(f, derived):
+		if is_condition(f, derived) or terms.links.title_path(f):
 			conditions.append(terms.links.condition(f, derived))
 		else:
 			plain.append(list(f))
