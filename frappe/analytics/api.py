@@ -135,7 +135,7 @@ def query(
 	parsed = parse(spec)
 	record_filters = ()
 	if draft_filters is not None:
-		entries = draft_entries(draft_filters, doctypes=record_doctypes(parsed))
+		entries = draft_entries(draft_filters, doctypes=spec_doctypes(parsed))
 		filters, record_filters = split_filters(entries, None, loads(filters))
 	options = run_options(
 		filters, time_range, compare_to_date, interval=interval, record_filters=record_filters
@@ -686,7 +686,7 @@ def resolve_record_filters(filters: list, charts: list[str], doctypes: set[str] 
 		row = frappe.db.get_value("Chart", name, ["spec", "chart_type"], as_dict=True)
 		if row and (spec := _parsed(row.spec, row.chart_type)):
 			# a chart on a DocType deleted since skips the filter
-			doctypes |= {d for d in record_doctypes(spec) if frappe.db.exists("DocType", d, cache=True)}
+			doctypes |= {d for d in spec_doctypes(spec) if frappe.db.exists("DocType", d, cache=True)}
 	title = _("Invalid Filter")
 	for f in filters:
 		if not isinstance(f, dict) or f.get("match") in (None, "", "fieldname"):
@@ -720,21 +720,6 @@ def resolve_record_filters(filters: list, charts: list[str], doctypes: set[str] 
 				fields[doctype] = found
 		f["fields"] = fields
 	return filters
-
-
-def record_doctypes(spec: Spec | Rows) -> set[str]:
-	"""The DocTypes a filter on a record reaches in a chart: those its metrics read, through saved
-	metrics and formulas, or a list's own. A metric on a step reads the step's rows, which it skips."""
-	if isinstance(spec, Rows):
-		return {spec.source.doctype} - {None}
-	out = set()
-	for m in spec.metrics:
-		for part in (m, *getattr(m, "parts", ())):
-			if isinstance(part, SavedMetric):
-				out |= engine.metric_doctypes(part.metric)
-			elif isinstance(part, AggregateMetric) and part.doctype:
-				out.add(part.doctype)
-	return out
 
 
 def _linking_field(doctype: str, target: str) -> str | None:
@@ -875,7 +860,7 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 
 def spec_doctypes(spec: Spec | Rows) -> set[str]:
 	"""The DocTypes a spec's metrics, or a rows query, read, through saved metrics, formulas and
-	steps."""
+	steps: the ones a dashboard's filter by fieldname or on a record reaches."""
 	out = {spec.source.doctype} - {None} if isinstance(spec, Rows) else set()
 	for s in (*(() if isinstance(spec, Rows) else (spec,)), *spec.steps.values()):
 		for m in s.metrics:

@@ -831,11 +831,14 @@ class Query:
 			return
 		filters.extend(range_filters(date_field, *self.date_bounds()))
 
-	def spec_filters_for(self, metric, has_field, field_of=None, source=None, tree_of=None) -> list:
+	def spec_filters_for(
+		self, metric, has_field, field_of=None, source=None, tree_of=None, records=True
+	) -> list:
 		"""The spec's filters, each of which the metric must take, and the request's, which it takes
 		where its source has the field. A request's filter on a group of a tree takes a field that
 		links to a tree (`tree_of`, the DocType a field links to). `field_of` gives a filter's
-		field (a DocField, or a step's column), so a filter on a record the user may not see is said."""
+		field (a DocField, or a step's column), so a filter on a record the user may not see is said.
+		A metric on a step takes the dashboard's filters on a record in the step (`records=False`)."""
 		applied = []
 		for f in self.filters:
 			for name in filter_fields(f):
@@ -855,6 +858,8 @@ class Query:
 			# inside an `any` too: a filter on a record the user may not see is said, not answered
 			for f in leaves(applied):
 				self.check_permitted(metric, f, field_of(f[0]), source)
+		if not records:
+			return applied
 		applied += record_filters_for(
 			metric.key,
 			self.options.record_filters,
@@ -1059,12 +1064,21 @@ class Query:
 
 	def step_source(self, name: str, pushed: list):
 		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
-		filters pushed down into it."""
-		if not pushed:
+		filters pushed down into it, and takes the dashboard's filters on a record on its own
+		sources."""
+		records = self.options.record_filters
+		if not pushed and not records:
 			return load_step(name, self.steps)
-		key = (name, json.dumps([dump_filter(f) for f in pushed], default=str, sort_keys=True))
+		key = (
+			name,
+			json.dumps(
+				[[dump_filter(f) for f in pushed], [(r.as_list(), r.doctype, r.fields) for r in records]],
+				default=str,
+				sort_keys=True,
+			),
+		)
 		if key not in self._step_sources:
-			self._step_sources[key] = run_step(name, self.steps, pushed)
+			self._step_sources[key] = run_step(name, self.steps, pushed, records)
 		return self._step_sources[key]
 
 	def step_plan(self, metric, time_filters=None):
@@ -1104,6 +1118,7 @@ class Query:
 			has_field,
 			columns.get,
 			tree_of=lambda name: (link_of(name) or "") if local(name) else None,
+			records=False,
 		)
 		if time_filters is None:
 			self.time_filter(metric, filters, has_field)
@@ -1609,9 +1624,10 @@ def can_select(doctype: str, parent_doctype: str | None = None) -> bool:
 # `step: name` reads that step's result
 
 
-def run_step(name: str, steps: dict, pushed: list | None = None) -> StepSource:
+def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=()) -> StepSource:
 	"""An earlier step's result, computed as the session user, with `pushed` filters (the later
-	step's, on the step's own sources) taken where they apply."""
+	step's, on the step's own sources) and a dashboard's filters on a record taken where they
+	apply."""
 	spec = steps[name]
 	depth = getattr(frappe.local, "analytics_step_depth", 0)
 	if depth >= MAX_STEP_DEPTH:
@@ -1621,7 +1637,7 @@ def run_step(name: str, steps: dict, pushed: list | None = None) -> StepSource:
 		inner = Query(
 			spec,
 			steps=steps,
-			options=RunOptions(filters=tuple(pushed or ())),
+			options=RunOptions(filters=tuple(pushed or ()), record_filters=tuple(record_filters)),
 			label=name,
 			fill_empty_periods=False,
 		)

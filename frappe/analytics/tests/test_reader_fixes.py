@@ -278,6 +278,23 @@ class TestReaderFixes(IntegrationTestCase):
 			self.assertEqual(further["skipped_filters"], [], step)
 			self.assertEqual(further["rows"], [[1]], step)
 
+	def test_a_dashboard_filter_on_a_record_filters_a_chart_on_a_step(self):
+		other = self.companies[1][1]
+		spec = {
+			"version": 1,
+			"metrics": [{"label": "Payers", "step": "By Payer", "aggregate": "count"}],
+			"steps": {"By Payer": {"metrics": [self.metric()], "group_by": ["paid_by"]}},
+		}
+		# the dashboard maps the step's DocType, as it maps a chart's own
+		self.assertEqual(api.spec_doctypes(parse(spec)), {DOCTYPE})
+		record = RecordFilter("paid_by", COMPANY, "=", other, fields=((DOCTYPE, "paid_by", None),))
+		result = run(spec, RunOptions(record_filters=(record,)))
+		self.assertEqual(result["skipped_filters"], [])
+		self.assertEqual(result["rows"], [[1]])
+		# a list of records too
+		listed = RecordFilter("paid_by", COMPANY, "in", [other], fields=record.fields)
+		self.assertEqual(run(spec, RunOptions(record_filters=(listed,)))["rows"], [[1]])
+
 	def test_amounts_of_two_currencies_are_refused_and_read_one_row_per_currency(self):
 		refused = run({"version": 1, "metrics": [self.metric()]})["refused"]
 		result = run(refused["ways"][0]["spec"])
