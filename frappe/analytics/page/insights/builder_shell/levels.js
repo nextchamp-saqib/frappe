@@ -300,13 +300,17 @@ export function with_new_column(level, v, accept, row) {
 	return level;
 }
 
-// what a field of each kind is, to offer only the kinds whose column the list can take
+// what a column of each kind can be, to offer only the kinds whose column the list can take: a
+// first set or an if is what its fields or values are (a first set of dates is a date)
+const TEXT = { fieldtype: "Data", kind: "text", can_group: true };
+const NUMBER = { fieldtype: "Float", kind: "number", can_aggregate: true, can_group: true };
+const DATE = { fieldtype: "Date", kind: "date", is_date: true, can_group: true };
 const GIVES = {
-	arithmetic: { fieldtype: "Float", kind: "number", can_aggregate: true, can_group: true },
-	if: { fieldtype: "Data", kind: "text", can_group: true },
-	days_between: { fieldtype: "Int", kind: "number", can_aggregate: true, can_group: true },
-	first_set: { fieldtype: "Data", kind: "text", can_group: true },
-	text: { fieldtype: "Data", kind: "text", can_group: true },
+	arithmetic: [NUMBER],
+	if: [TEXT, NUMBER],
+	days_between: [{ ...NUMBER, fieldtype: "Int" }],
+	first_set: [TEXT, NUMBER, DATE],
+	text: [TEXT],
 };
 
 /** What a new column does: one of the engine's kinds, then its editor (grammar P8). `made(column)`
@@ -327,7 +331,7 @@ export function new_column_level({ name = "", accept = () => true, made, column 
 			{
 				label: "",
 				items: KINDS.filter((k) =>
-					accept({ fieldname: "", label: name, ...GIVES[k.value] })
+					GIVES[k.value].some((g) => accept({ fieldname: "", label: name, ...g }))
 				).map((k) => ({
 					key: k.value,
 					label: __(k.label),
