@@ -40,6 +40,8 @@ import {
 const props = defineProps({
 	chart_type: { type: String, default: "Bar" },
 	options: { type: Object, default: () => ({}) },
+	// {words, open}: how many show is the step's own setting (Explore's Show): the slices say it
+	slices: { type: Object, default: null },
 	// the value axis's name when no title is given ("Count")
 	y_placeholder: { type: String, default: "" },
 	// the title's placeholder: the chart's own name, which it shows when no title is given
@@ -561,7 +563,20 @@ const MARK_ICON = {
 				data-option="shape"
 				@open="open_shape"
 			/>
+			<!-- where the step says how many show (the Order section's Show), the slices are that one
+				setting (grammar N7): the item says it and opens it -->
 			<Item
+				v-if="slices"
+				icon="lucide-list-ordered"
+				:label="__('Slices')"
+				:value="slices.words"
+				:removable="false"
+				focus_key="chart:max_series"
+				data-option="max_series"
+				@open="slices.open"
+			/>
+			<Item
+				v-else
 				icon="lucide-list-ordered"
 				:label="__('Slices before Others')"
 				:value="

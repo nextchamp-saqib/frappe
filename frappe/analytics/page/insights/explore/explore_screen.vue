@@ -37,6 +37,7 @@ import ResultView from "./result_view.vue";
 import SaveDialog from "./save_dialog.vue";
 import StepSections from "./step_sections.vue";
 import { head_options } from "./head_menu.js";
+import { orderable_groups, show_words } from "./order.js";
 import { cannot_save, offers_next, plural, spec_filters } from "./state.js";
 import { use_explore } from "./use_explore.js";
 
@@ -375,6 +376,29 @@ function head_menu(c) {
 			},
 		},
 		__
+	);
+}
+// a pie's slices are the step's Show (grammar N7): the Chart tab says it and opens it
+const slices = computed(() => {
+	const s = step.value;
+	if (!s?.group.length) return null;
+	const v = ex.view(ex.steps.value.indexOf(s));
+	const label_of = (f) => v.label_of(v.at.value, f);
+	const groups = orderable_groups(s, label_of);
+	const labels = v.labels.value;
+	const names = labels.map((l, k) => [l, v.value_keys.value[k]]);
+	return { words: show_words(s, { groups, labels, names }, __), open: open_show };
+});
+function open_show() {
+	tab.value = "Data";
+	panel_open.value = true;
+	const i = ex.steps.value.indexOf(step.value);
+	setTimeout(() =>
+		root_el.value
+			?.querySelector(
+				`[data-step="${i}"] [data-section-order] [data-row=show] [data-item-open]`
+			)
+			?.click()
 	);
 }
 function table_action(key) {
@@ -790,6 +814,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:split="split"
 						:y_placeholder="ex.labels.value[0] || ''"
 						:title_placeholder="offered_title"
+						:slices="slices"
 						period
 						@update:chart_type="(v) => (ex.chart_type.value = v)"
 						@update:options="(v) => (ex.chart_options.value = v)"
