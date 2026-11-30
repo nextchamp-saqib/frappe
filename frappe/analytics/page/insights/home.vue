@@ -36,7 +36,6 @@ const home = ref(null);
 const load_error = ref(null);
 const text = ref("");
 const searching = ref(false);
-const show_all_metrics = ref(false);
 const denied = ref(new Set());
 
 onMounted(() => {
@@ -183,19 +182,14 @@ function report_actions() {
 	emit("actions", actions);
 }
 
+// home shows a few of each; "All …" opens the list of them all, with its search and order
 const DASHBOARDS_SHOWN = 8;
-const show_all_dashboards = ref(false);
-const shown_dashboards = computed(() => {
-	const all = home.value?.dashboards || [];
-	return show_all_dashboards.value ? all : all.slice(0, DASHBOARDS_SHOWN);
-});
+const shown_dashboards = computed(() => (home.value?.dashboards || []).slice(0, DASHBOARDS_SHOWN));
 
 const metrics = computed(() =>
 	(home.value?.metrics || []).filter((m) => !denied.value.has(m.name))
 );
-const shown_metrics = computed(() =>
-	show_all_metrics.value ? metrics.value : metrics.value.slice(0, TILES_SHOWN)
-);
+const shown_metrics = computed(() => metrics.value.slice(0, TILES_SHOWN));
 
 function deny(name) {
 	denied.value = new Set([...denied.value, name]);
@@ -217,6 +211,8 @@ const open_explore = (target) => {
 const open_dashboard = (dashboard) => go(host, dashboard_href(dashboard.name));
 const open_chart = (chart) => go(host, chart_href(chart.name));
 const CHARTS_LIST = "/desk/insights/charts";
+const DASHBOARDS_LIST = "/desk/insights/dashboards";
+const METRICS_LIST = "/desk/insights/metrics";
 
 const creating = ref(false);
 
@@ -423,14 +419,11 @@ const CARD =
 						</h2>
 						<div class="flex items-center gap-2">
 							<Button
-								v-if="home.dashboards.length > DASHBOARDS_SHOWN"
 								variant="ghost"
-								:label="
-									show_all_dashboards
-										? __('Show fewer')
-										: __('Show all {0}', [home.dashboards.length])
-								"
-								@click="show_all_dashboards = !show_all_dashboards"
+								:label="__('All dashboards')"
+								icon-right="lucide-arrow-right"
+								data-home="all-dashboards"
+								@click="go(host, DASHBOARDS_LIST)"
 							/>
 							<Button
 								v-if="home.can_create_dashboard"
@@ -534,14 +527,11 @@ const CARD =
 							</p>
 						</div>
 						<Button
-							v-if="metrics.length > TILES_SHOWN"
 							variant="ghost"
-							:label="
-								show_all_metrics
-									? __('Show fewer')
-									: __('Show all {0}', [metrics.length])
-							"
-							@click="show_all_metrics = !show_all_metrics"
+							:label="__('All metrics')"
+							icon-right="lucide-arrow-right"
+							data-home="all-metrics"
+							@click="go(host, METRICS_LIST)"
 						/>
 					</div>
 					<div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
