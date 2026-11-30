@@ -13,6 +13,8 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
+import { limited_note } from "../chart/chart_config.js";
+import ChartNote from "../chart/chart_note.vue";
 import { write_chart } from "../charts.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import DiscardDialog from "../discard_dialog.vue";
@@ -51,6 +53,11 @@ const panel_open = ref(true);
 
 // -- what is drawn
 
+// what the reader's permissions let them read: said once, under the number, for the number, the
+// chart by month and the rows alike (critic 5 A-6)
+const limited = computed(() =>
+	limited_note((m.number.value || m.by_month.value || m.rows.value)?.limited_by, { __ })
+);
 const number = computed(() =>
 	m.number.value
 		? number_figures(m.number.value.columns, m.number.value.rows, { locale: host.locale, __ })
@@ -530,6 +537,11 @@ ask_before_leaving(host, unsaved, async () => {
 						/>
 					</template>
 				</NumberCard>
+				<ChartNote
+					v-if="limited && !m.refused.value"
+					:note="limited"
+					data-metric="limited"
+				/>
 				<div
 					v-if="show_chart"
 					class="h-[260px] shrink-0 overflow-hidden rounded-5 border border-outline-gray-2 p-3 md:h-auto md:min-h-[180px] md:basis-[50%]"
@@ -541,7 +553,6 @@ ask_before_leaving(host, unsaved, async () => {
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
-						:limited_by="m.by_month.value.limited_by || null"
 						:title="__('By month')"
 						:card="false"
 					/>
@@ -623,7 +634,7 @@ ask_before_leaving(host, unsaved, async () => {
 		<RenameDialog v-model:open="renaming" :name="m.name.value || ''" @renamed="renamed" />
 		<Dialog
 			v-model:open="deleting"
-			size="sm"
+			size="md"
 			:title="__('Delete {0}?', [m.title.value])"
 			:actions="[
 				{ label: __('Cancel'), onClick: ({ close }) => close() },

@@ -12,6 +12,8 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
+import { limited_note } from "../chart/chart_config.js";
+import ChartNote from "../chart/chart_note.vue";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
@@ -181,6 +183,9 @@ const list_filters = computed(() => {
 		out.unshift(`${label_of(spec.date_field)} ${range_label(spec.time.range, { __ })}`);
 	return out;
 });
+// what the reader's permissions let them read: said once over the result, whatever its shape
+// (a chart, a list, a table or no rows), as Explore says it (critic 5 A-6, C-8)
+const limited = computed(() => limited_note(result.value?.limited_by, { __ }));
 const why = computed(() => why_fixed(props.chart.spec, __));
 const note = computed(() =>
 	is_list.value
@@ -285,6 +290,7 @@ defineExpose({ refresh, result, made_from });
 				@back="refresh()"
 				@keep="keep"
 			/>
+			<ChartNote v-if="limited && !asks_a_way" :note="limited" data-explore="limited" />
 			<!-- below md the page scrolls: 58% of a long result would be screens tall -->
 			<div
 				v-if="show_chart && !asks_a_way"
@@ -297,7 +303,6 @@ defineExpose({ refresh, result, made_from });
 					:columns="result.columns"
 					:rows="result.rows"
 					:partial="result.partial"
-					:limited_by="result.limited_by || null"
 					:totals="result.totals || null"
 					:order="chart.spec?.order_by || null"
 					:range_end="result.covers?.end || null"
