@@ -1558,16 +1558,20 @@ def get_metric_named_fields(name: str) -> list[dict]:
 	doc = frappe.read_doc("Metric", name)
 	if doc.type == "Formula" or not doc.document_type:
 		return []
-	meta = frappe.get_meta(doc.document_type)
-	named = [doc.field, doc.date_field]
+	# (DocType, field): a 4-part filter names a child table's field by its own DocType
+	named = [(doc.document_type, doc.field), (doc.document_type, doc.date_field)]
 	for f in loads(doc.filters) or []:
 		if isinstance(f, list | tuple) and len(f) >= 3:
-			named.append(f[1] if len(f) == 4 else f[0])
+			named.append((f[0], f[1]) if len(f) == 4 else (doc.document_type, f[0]))
 	out = []
-	for fieldname in dict.fromkeys(n for n in named if n and "." not in n):
-		df = meta.get_field(fieldname)
+	seen = set()
+	for doctype, fieldname in named:
+		if not fieldname or "." in fieldname or fieldname in seen:
+			continue
+		df = frappe.get_meta(doctype).get_field(fieldname)
 		if not df:
 			continue
+		seen.add(fieldname)
 		out.append(
 			{
 				"fieldname": fieldname,

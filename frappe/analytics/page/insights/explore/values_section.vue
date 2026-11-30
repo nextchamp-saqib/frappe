@@ -180,8 +180,15 @@ watch(
 	async (doctype) => {
 		own_metrics.value = [];
 		if (!doctype) return;
-		const found = await call("frappe.analytics.api.search_metrics", {}).catch(() => []);
-		if (step.value?.source.name === doctype) own_metrics.value = found || [];
+		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page
+		const [mine, all] = await Promise.all(
+			[{ doctype }, {}].map((args) =>
+				call("frappe.analytics.api.search_metrics", args).catch(() => [])
+			)
+		);
+		const seen = new Set((mine || []).map((m) => m.name));
+		const found = [...(mine || []), ...(all || []).filter((m) => !seen.has(m.name))];
+		if (step.value?.source.name === doctype) own_metrics.value = found;
 	},
 	{ immediate: true }
 );
