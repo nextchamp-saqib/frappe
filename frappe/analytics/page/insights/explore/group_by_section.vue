@@ -23,7 +23,7 @@ import {
 	range_words,
 	ranges_column,
 } from "./state.js";
-import { ranges_kind, site_number, yes_no_ranges } from "./ranges.js";
+import { ranges_kind, site_number } from "./ranges.js";
 
 const emit = defineEmits(["closed"]);
 const num = site_number(useHost());
@@ -154,18 +154,13 @@ function picked({ item, value, path }) {
 	let g = { field: name };
 	const last = path[path.length - 1];
 	if (is_date(row.field) && last !== row) g.interval = last.key;
-	// a ranges column goes when its group is replaced; picked again, its ranges come back
-	const ranges =
-		item?.key === "yes_no"
-			? yes_no_ranges(__)
-			: value !== undefined && ["ranges", "steps"].includes(item?.key)
-			? value
-			: null;
+	// a ranges column goes when its group is replaced; picked again, its ranges come back. A
+	// Check's "Yes and No" is the field as it is; "Yes and No, named…" is ranges of its own names
+	const ranges = value !== undefined && ["ranges", "steps"].includes(item?.key) ? value : null;
 	if (ranges) {
 		const label = {
 			ranges: __("{0} in ranges", [row.field.label]),
 			steps: __("{0} in steps", [row.field.label]),
-			yes_no: __("{0}, Yes or No", [row.field.label]),
 		}[item.key];
 		const c = ranges_column(name, label, ranges, __);
 		step.value.calculated = [
