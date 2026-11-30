@@ -36,7 +36,7 @@ import { made_from_steps } from "./made_from.js";
 import ResultView from "./result_view.vue";
 import SaveDialog from "./save_dialog.vue";
 import StepSections from "./step_sections.vue";
-import { cannot_save, plural } from "./state.js";
+import { cannot_save, plural, spec_filters } from "./state.js";
 import { use_explore } from "./use_explore.js";
 
 const props = defineProps({
@@ -207,7 +207,15 @@ const number_words = computed(() =>
 // its description first, the period unless the Chart tab turns that line off, a filter always
 const subtitle = computed(() => {
 	const o = ex.chart_options.value;
-	const range = step.value?.range;
+	// a later step works on the first step's rows: the period is the first step's, and the
+	// filters are every step's, in their order
+	const range = ex.steps.value[0]?.range;
+	const own = ex.steps.value.slice(0, ex.at.value + 1).flatMap((s, i) =>
+		describe_filters(spec_filters(s.filters, s.joins), {
+			__,
+			label_of: (f) => ex.label_of(i, f),
+		})
+	);
 	return card_subtitle({
 		description: o.description,
 		show_period: o.show_period !== false,
@@ -215,10 +223,7 @@ const subtitle = computed(() => {
 			figure: number_card.value?.period || "",
 			range: range ? period_words(range, { __, locale: host.locale }) : __("Any time"),
 		}),
-		own: describe_filters(ex.spec.value?.filters || [], {
-			__,
-			label_of: (f) => ex.label_of(ex.at.value, f),
-		}),
+		own,
 	});
 });
 const number_title = computed(() => {
