@@ -125,6 +125,17 @@ class TestDescribe(IntegrationTestCase):
 	def fields(self):
 		return {f["fieldname"]: f for f in api.describe_source({"doctype": ENTRY})["fields"]}
 
+	def test_a_metrics_condition_says_an_empty_value_in_words(self):
+		"""ERPNext's "to deliver" cards list an empty status: a metric's words never say None
+		(critic 4 #17)."""
+		self.assertEqual(
+			api.condition_in_words(["status", "in", ["Open", None]], "ToDo"), "Status is one of Open, not set"
+		)
+		self.assertEqual(
+			api.condition_in_words(["docstatus", "=", 1], "ToDo"), "Document Status is Submitted"
+		)
+		self.assertEqual(api.condition_in_words(["enabled", "=", 0], "User"), "Enabled is No")
+
 	def test_the_forms_own_fields_are_left_out(self):
 		fields = self.fields()
 		self.assertIn("status", fields)

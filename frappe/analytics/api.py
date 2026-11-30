@@ -1504,7 +1504,11 @@ def condition_in_words(f, doctype=None) -> str:
 		label = _("Document Status")
 		value = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}.get(frappe.utils.cint(value), value)
 	elif doctype and frappe.db.exists("DocType", doctype, cache=True):
-		label = _(frappe.get_meta(doctype).get_label(field))
+		meta = frappe.get_meta(doctype)
+		label = _(meta.get_label(field))
+		# a Check reads Yes or No, as Desk's list filter says it
+		if (df := meta.get_field(field)) and df.fieldtype == "Check" and str(value) in ("0", "1"):
+			value = _("Yes") if str(value) == "1" else _("No")
 	op_words = {
 		"=": _("is"),
 		"!=": _("is not"),
@@ -1519,8 +1523,12 @@ def condition_in_words(f, doctype=None) -> str:
 		"between": _("is between"),
 		"timespan": _("is in"),
 	}
-	if isinstance(value, list | tuple):
-		value = ", ".join(str(v) for v in value)
+
+	def said(v):
+		# an empty value is said, never "None"
+		return _("not set") if v in (None, "") else str(v)
+
+	value = ", ".join(said(v) for v in value) if isinstance(value, list | tuple) else said(value)
 	return f"{label} {op_words.get(str(op).lower(), op)} {value}"
 
 
