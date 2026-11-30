@@ -73,6 +73,8 @@ user_cache_keys = (
 	"allowed_dashboards",
 	"desk_sidebar_items",
 	"contacts",
+	# frappe.analytics.OFTEN_GROUPED
+	"analytics_often_grouped",
 )
 
 doctype_cache_keys = (

@@ -13,7 +13,7 @@ from dataclasses import replace
 
 import frappe
 from frappe import _
-from frappe.analytics import check_enabled, engine, links
+from frappe.analytics import OFTEN_GROUPED, check_enabled, engine, links
 from frappe.analytics import rows as point_rows
 from frappe.analytics.calculated import kind_of
 from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
@@ -52,7 +52,7 @@ from frappe.analytics.spec import (
 	refuse,
 	steps_read,
 )
-from frappe.analytics.steps import StepQuery
+from frappe.analytics.steps import StepQuery, StepSource
 from frappe.analytics.terms import (
 	DATE_TYPES,
 	DESCENDANTS,
@@ -398,12 +398,14 @@ def way_of(result: dict, way: str) -> dict | None:
 def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict:
 	"""A page of a List chart's rows, as `get_rows` reads them, with a dashboard's request on them:
 	its filters where the source has the field, its record filters through the dashboard's map,
-	and its time range on the list's date field in place of the list's own. What does not reach the
-	list is in `skipped_filters`. The list's `limit` caps every page."""
+	and its time range on the list's date field in place of the list's own. A list of a step's rows
+	takes them as a number on a step does: a filter on a column of the result there, one on a field
+	of the step's sources and the record filters in the step. What does not reach the list is in
+	`skipped_filters`. The list's `limit` caps every page."""
 	start = max(0, int(start or 0))
 	page_length = max(1, min(int(page_length or 20), MAX_PAGE))
 	skipped, not_permitted = [], []
-	source = query.source.doctype
+	source, step = query.source.doctype, None
 	if source:
 		links_ = Links(source, query.source.parent_doctype)
 		derived = {**query.related_by_key(), **query.calculated_by_key()}
@@ -414,26 +416,37 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 		def field_of(name):
 			return frappe.get_meta(source).get_field(name) if "." not in name else None
 	else:
-		columns = engine.load_step(query.source.step, query.steps).columns
+		name, steps = query.source.step, query.steps
+		columns = engine.load_step(name, steps, options.record_filters).columns
 		related = query.related_by_key()
+		# only a dashboard's filter asks it, and it builds the step's query
+		in_step = options.filters and engine.inner_has_field(steps[name], steps, options.record_filters)
 
 		def has_field(name):
 			return name in columns or name in related
 
 		field_of = columns.get
 
-	filters = list(query.filters)
+	filters, pushed = list(query.filters), []
 	for f in options.filters:
-		if all(has_field(name) for name in engine.filter_fields_of(f)):
+		names = engine.filter_fields_of(f)
+		if all(has_field(name) for name in names):
 			filters.append(f)
+		elif not source and all(in_step(name) for name in names):
+			pushed.append(f)
 		else:
 			skipped.append({"filter": list(f)})
 	# inside an `any` too: a filter on a record the user may not see is said, not answered
 	for f in leaves(filters):
 		say_not_permitted(not_permitted, None, f, restricting_doctype(field_of(f[0])), source)
-	filters += engine.record_filters_for(
-		None, options.record_filters, source, has_field, field_of, skipped, not_permitted
-	)
+	if source:
+		filters += engine.record_filters_for(
+			None, options.record_filters, source, has_field, field_of, skipped, not_permitted
+		)
+	else:
+		step = engine.load_step(name, steps, options.record_filters, pushed)
+		skipped += step.skipped_filters
+		not_permitted += step.result.get("not_permitted") or ()
 	time_range = None if options.any_time else options.time_range or query.range
 	if time_range:
 		if query.date_field:
@@ -449,12 +462,12 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	if query.limit:
 		limit = max(0, min(page_length, query.limit - start))
 	if not_permitted or not limit:
-		out = list_page(query, start, 1)
+		out = list_page(query, start, 1, step)
 		out.update(rows=[], limit=page_length)
 		if not_permitted:
 			out["total"] = 0
 	else:
-		out = list_page(query, start, limit)
+		out = list_page(query, start, limit, step)
 		out["limit"] = page_length
 	if query.limit and out["total"] >= query.limit:
 		out.update(total=query.limit, total_capped=False)
@@ -466,9 +479,9 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	return out
 
 
-def list_page(query: Rows, start: int, limit: int) -> dict:
+def list_page(query: Rows, start: int, limit: int, step: StepSource | None = None) -> dict:
 	if query.source.step:
-		return step_rows(query, start, limit)
+		return step_rows(query, start, limit, step)
 	out = doctype_rows(query, start, limit, with_name=True)
 	out["doctype"] = query.source.doctype
 	return out
@@ -1046,18 +1059,26 @@ CHARTS_READ = 200
 def often_grouped(doctype: str, fieldnames: set[str]) -> list[dict]:
 	"""The fields of `doctype` that the user's saved charts on it alone group by, with how many
 	charts group by each, most first: Group By's "Often used"."""
+	counts = frappe.cache.hget(OFTEN_GROUPED, frappe.session.user, generator=charts_group_by)
+	counts = {name: n for name, n in counts.get(doctype, {}).items() if name in fieldnames}
+	return [
+		{"fieldname": name, "charts": n} for name, n in sorted(counts.items(), key=lambda c: (-c[1], c[0]))
+	]
+
+
+def charts_group_by() -> dict[str, dict[str, int]]:
+	"""For each DocType, how many of the user's last saved charts on it alone group by each field."""
 	counts = {}
 	for chart in frappe.get_list(
 		"Chart", fields=["spec", "chart_type"], order_by="modified desc", limit=CHARTS_READ
 	):
 		spec = _parsed(chart.spec, chart.chart_type)
-		if not isinstance(spec, Spec) or spec.steps or spec_doctypes(spec) != {doctype}:
+		if not isinstance(spec, Spec) or spec.steps or len(doctypes := spec_doctypes(spec)) != 1:
 			continue
-		for name in {g.field for g in spec.group_by} & fieldnames:
-			counts[name] = counts.get(name, 0) + 1
-	return [
-		{"fieldname": name, "charts": n} for name, n in sorted(counts.items(), key=lambda c: (-c[1], c[0]))
-	]
+		of_doctype = counts.setdefault(doctypes.pop(), {})
+		for name in {g.field for g in spec.group_by}:
+			of_doctype[name] = of_doctype.get(name, 0) + 1
+	return counts
 
 
 def calculated_inputs(fields: list[dict]) -> dict:
@@ -1326,8 +1347,9 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 	}
 
 
-def step_rows(query: Rows, start: int, limit: int) -> dict:
-	source = engine.load_step(query.source.step, query.steps)
+def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = None) -> dict:
+	"""A page of a step's rows: of `source` when the request ran the step with its own filters."""
+	source = source or engine.load_step(query.source.step, query.steps)
 	derived = query.related_by_key()
 	dq = StepQuery(source, derived)
 	columns = list(query.columns) or list(source.columns)

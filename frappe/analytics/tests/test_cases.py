@@ -58,11 +58,12 @@ CURRENCY_OF = {KAVERI: "INR", HARBOR: "USD"}
 
 
 def load_cases() -> list[dict]:
-	return [
-		json.load(open(os.path.join(CASES_DIR, name)))
-		for name in sorted(os.listdir(CASES_DIR))
-		if name.endswith(".json")
-	]
+	cases = []
+	for name in sorted(os.listdir(CASES_DIR)):
+		if name.endswith(".json"):
+			with open(os.path.join(CASES_DIR, name)) as f:
+				cases.append(json.load(f))
+	return cases
 
 
 def fixture_spec(value):
@@ -2869,6 +2870,56 @@ class TestCases(IntegrationTestCase):
 			"result"
 		]
 		self.assertIn({"filter": ["(date)", "range"]}, out["skipped_filters"])
+
+	def test_a_list_on_a_step_takes_a_dashboards_filters_in_the_step(self):
+		# a filter on a field of the step's source, not a column of its result, is read in the step
+		step = {
+			"metrics": [
+				{
+					"key": "invoices",
+					"label": "Invoices",
+					"doctype": PREFIX + "Sales Invoice",
+					"aggregate": "count",
+					"filters": [["docstatus", "=", 1]],
+				}
+			],
+			"group_by": ["customer"],
+		}
+		rows = {
+			"version": 1,
+			"source": {"step": "by customer"},
+			"columns": ["customer", "invoices"],
+			"steps": {"by customer": step},
+		}
+		chart = self.saved_chart("List on a step", "List", rows)
+		dashboard = self.record_dashboard([chart])
+
+		def counts(user, company=None, customer=None):
+			out = defaultdict(int)
+			for r in self.data.mine(self.data.si, user):
+				if (company is None or r["company"] == company) and (
+					customer is None or r["customer"] == customer
+				):
+					out[r["customer"]] += 1
+			return dict(out)
+
+		frappe.set_user(USERS["admin"])
+		out = api.get_chart_data(
+			chart, filters={"company": KAVERI}, dashboard=dashboard.name, page_length=500
+		)
+		got = out["result"]
+		self.assertEqual({r["customer"]: r["invoices"] for r in got["rows"]}, counts("admin", KAVERI))
+		self.assertEqual(got["skipped_filters"], [])
+		self.assertNotEqual(counts("admin", KAVERI), counts("admin"))
+		# a filter on a record reaches the step's DocType through the dashboard's map
+		got = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=dashboard.name)["result"]
+		self.assertEqual(
+			{r["customer"]: r["invoices"] for r in got["rows"]}, counts("admin", customer=JAIPUR)
+		)
+		self.assertEqual(got["skipped_filters"], [])
+		# a field neither the result nor the step's source has is skipped, and said
+		got = api.get_chart_data(chart, filters={"no_such_field": 1}, dashboard=dashboard.name)["result"]
+		self.assertEqual(got["skipped_filters"], [{"filter": ["no_such_field", "=", 1]}])
 
 	# a dashboard filter on a record
 

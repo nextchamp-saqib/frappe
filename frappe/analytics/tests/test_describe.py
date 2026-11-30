@@ -143,6 +143,29 @@ class TestDescribe(IntegrationTestCase):
 		often = api.describe_source({"doctype": ENTRY})["often_grouped"]
 		self.assertEqual(often, [{"fieldname": "status", "charts": 2}, {"fieldname": "company", "charts": 1}])
 
+	def test_the_fields_charts_group_by_are_read_once_until_a_chart_changes(self):
+		often = lambda: api.describe_source({"doctype": ENTRY})["often_grouped"]  # noqa: E731
+		often()
+		with patch.object(api, "_parsed", wraps=api._parsed) as parsed:
+			often()
+			self.assertEqual(parsed.call_count, 0)
+		metric = {"label": "Rows", "doctype": ENTRY, "aggregate": "count"}
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "ADS By Company",
+				"chart_type": "Bar",
+				"spec": json.dumps({"version": 1, "metrics": [metric], "group_by": ["company"]}),
+			}
+		).insert()
+		self.assertEqual(
+			often(), [{"fieldname": "company", "charts": 2}, {"fieldname": "status", "charts": 2}]
+		)
+		chart.delete()
+		self.assertEqual(
+			often(), [{"fieldname": "status", "charts": 2}, {"fieldname": "company", "charts": 1}]
+		)
+
 	def test_the_sources_come_with_the_often_explored(self):
 		visit = frappe.get_doc(
 			{"doctype": "Route History", "route": f"List/{ENTRY}", "user": "Administrator"}

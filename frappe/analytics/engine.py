@@ -75,6 +75,7 @@ from frappe.analytics.terms import (
 	DESCENDANTS,
 	MAX_FORMULA_DEPTH,
 	MAX_ROWS,
+	NUMERIC_TYPES,
 	REST,
 	aggregate_term,
 	as_json_value,
@@ -351,8 +352,10 @@ class Query:
 		self.fill_empty_periods = fill_empty_periods
 		# set when the series would pass `periods.MAX_FILLED_ROWS`: its empty periods are left out, and said so
 		self.empty_periods_not_filled = False
-		# over time under a limit: the groups of the whole range, in order, one past the limit
+		# over time under a limit: the groups of the whole range, in order, one past the limit, and
+		# the first N of them in each currency, which the result shows
 		self.ranked = []
+		self.top = set()
 
 		# every metric the query computes, resolved, by its id: a requested metric's id is its key,
 		# a formula part's is the formula's id and the part's key
@@ -369,7 +372,6 @@ class Query:
 		self.not_permitted = []
 		# a query this query runs itself: it runs no sub-query of its own
 		self.is_sub_query = is_sub_query
-		self._step_sources = {}
 		self._doctype_reads = {}  # an aggregate's id -> its DocTypeRead
 		self._step_plans = {}  # an aggregate's id -> (its step's source, the filters on it)
 
@@ -552,7 +554,7 @@ class Query:
 		if self.limit:
 			shown = self.first_rows(rows, columns)
 			if self.spec.other and self.has_rest(rows, shown):
-				other, other_refused = self.other_rows(shown, columns)
+				other, other_refused, rest_columns = self.other_rows(shown, columns)
 			if other:
 				shown += other
 				# the rest's own label, in the grouping's column: "Other", or another beside a group of that name
@@ -560,6 +562,7 @@ class Query:
 					v for c, v in zip(columns, other[0], strict=True) if c["name"] == self.group_keys[0]
 				)
 				columns = [{**c, "other": label} if c["name"] == self.group_keys[0] else c for c in columns]
+				columns = self.say_other_currency(columns, rest_columns, label)
 			rows = shown
 
 		result = {
@@ -633,7 +636,9 @@ class Query:
 		if self.not_permitted:
 			out["not_permitted"] = self.not_permitted
 			return out
-		out["refused"] = self.amounts.refusal()
+		# a query run beside another, for its numbers (the rest as Other, the groups over time), is
+		# offered to no one: it has no ways
+		out["refused"] = self.amounts.refusal(with_ways=not self.is_sub_query)
 		return out
 
 	def group_columns(self):
@@ -701,14 +706,19 @@ class Query:
 		if self.interval and self.group_by:
 			at = [i for i, c in enumerate(columns) if c.get("kind") == "group"]
 			self.ranked = self.top_groups()
-			top = set(self.ranked[: self.limit])
-			return [r for r in rows if tuple(r[i] for i in at) in top]
+			# a group read as a row of this result, so its currency is read where a row's is
+			self.top = set(self.first_of_each_currency(self.ranked, lambda group: (None, *group)))
+			return [r for r in rows if tuple(r[i] for i in at) in self.top]
+		return self.first_of_each_currency(rows)
+
+	def first_of_each_currency(self, rows: list, as_row=lambda row: row) -> list:
+		"""The first N of `rows`, in each currency the groups keep apart."""
 		if not self.amounts.currency_groups:
 			return rows[: self.limit]
 		taken = {}
 		out = []
 		for row in rows:
-			currency = self.amounts.currency_of_row(row)
+			currency = self.amounts.currency_of_row(as_row(row))
 			taken[currency] = taken.get(currency, 0) + 1
 			if taken[currency] <= self.limit:
 				out.append(row)
@@ -716,7 +726,8 @@ class Query:
 
 	def top_groups(self) -> list[tuple]:
 		"""The groups over the whole range, as the spec orders them (its first value, largest first,
-		when it names no order), one past the limit: so whether any is left over is known too."""
+		when it names no order), one past the limit, in each currency the groups keep apart: so
+		whether any is left over is known too."""
 		order_by = tuple(o for o in self.order_by if o.by != PERIOD) or (
 			SpecOrder(self.requested[0].key, "desc"),
 		)
@@ -727,10 +738,10 @@ class Query:
 
 	def has_rest(self, rows: list, shown: list) -> bool:
 		if self.interval:
-			return len(self.ranked) > self.limit
+			return len(self.ranked) > len(self.top)
 		return len(rows) > len(shown)
 
-	def other_rows(self, shown: list, columns: list) -> tuple[list, str | None]:
+	def other_rows(self, shown: list, columns: list) -> tuple[list, str | None, list]:
 		"""The rest as one row a period, "Other": the query run again without its grouping over the
 		records of the groups not shown, so each number is the rest's own (an average of their
 		records, a count of their distinct values), never a sum of the groups' numbers. The rest is
@@ -752,7 +763,7 @@ class Query:
 		)
 		result = self.run_beside(spec)
 		if result.get("refused"):
-			return [], _("The rest is in several currencies: it is not one number")
+			return [], _("The rest is in several currencies: it is not one number"), []
 		# a shown group named "Other" keeps its name: the rest's row takes another
 		said = {str(v) for v in taken}
 		label = next((str(w) for w in (OTHER, *OTHER_APART) if str(w) not in said), str(OTHER))
@@ -761,7 +772,20 @@ class Query:
 			row = list(row)
 			row.insert(at, label)
 			out.append(row)
-		return out, None
+		return out, None, result["columns"]
+
+	def say_other_currency(self, columns: list, rest_columns: list, label: str) -> list:
+		"""An amount whose rows say their currency by the grouping's records (`currency_by`) says the
+		rest's too: its row (`label`) is in the one currency of its records, else it has no row. (A grouping by
+		the currency itself shows the first N of each currency, so it leaves no rest.)"""
+		rest = {c["name"]: c for c in rest_columns}
+		out = []
+		for c in columns:
+			by, currency = c.get("currency_by"), rest.get(c["name"], {}).get("currency")
+			if by and currency and by["field"] == self.group_keys[0]:
+				c = {**c, "currency_by": {**by, "currencies": {**by["currencies"], label: currency}}}
+			out.append(c)
+		return out
 
 	def run_beside(self, spec: Spec) -> dict:
 		"""Another query over the same records, steps and request, for this one's result."""
@@ -1152,15 +1176,9 @@ class Query:
 		return values
 
 	def step_source(self, name: str, pushed: list):
-		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
-		filters pushed down into it, and takes the dashboard's filters on a record on its own
-		sources."""
-		if not pushed:
-			return self.load_step(name)
-		key = (name, json.dumps([dump_filter(f) for f in pushed], default=str, sort_keys=True))
-		if key not in self._step_sources:
-			self._step_sources[key] = run_step(name, self.steps, pushed, self.options.record_filters)
-		return self._step_sources[key]
+		"""The rows a metric on an earlier step reads, in DuckDB: the step with the filters pushed
+		down into it, and the dashboard's filters on a record on its own sources."""
+		return load_step(name, self.steps, self.options.record_filters, pushed)
 
 	def load_step(self, name: str) -> StepSource:
 		"""An earlier step's result with the dashboard's filters on a record, once per request."""
@@ -1454,15 +1472,30 @@ class Query:
 			rows.sort(key=sort_key(index, reverse), reverse=reverse)
 			if order.values is not None:
 				# the values a person arranged first, in their order; the others stay as sorted above
-				# read as text: a group's dates and numbers are given in JSON as text or numbers
-				place = {str(v): i for i, v in enumerate(order.values)}
-				rows.sort(key=lambda row, i=index, place=place: place.get(str(row[i]), len(place)))
+				same = order_value(columns[index].get("fieldtype"))
+				place = {same(v): i for i, v in enumerate(order.values)}
+				rows.sort(key=lambda row, i=index, place=place: place.get(same(row[i]), len(place)))
 		if self.amounts.currency_groups and any(o.by in self.given for o in self.order_by):
 			# amounts of two currencies do not rank against each other: each is ranked within its group
 			rows.sort(
 				key=lambda row: tuple((c is None, str(c or "")) for c in self.amounts.currency_of_row(row))
 			)
 		return rows
+
+
+def order_value(fieldtype: str | None):
+	"""How a group's value is matched with a value of a person's order: a number as a number (the
+	database's 1000.0 is JSON's 1000), anything else as text (a date is given as text)."""
+
+	def same(v):
+		if fieldtype in NUMERIC_TYPES and v not in (None, ""):
+			try:
+				return float(v)
+			except (TypeError, ValueError):
+				pass
+		return str(v)
+
+	return same
 
 
 # metrics
@@ -1736,9 +1769,9 @@ def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=
 	return StepSource(name, spec, result, unread_mixed, inner.amounts.ways)
 
 
-def load_step(name: str, steps: dict, record_filters=()) -> StepSource:
-	"""An earlier step's result, computed once per request for each user, set of steps and set of
-	a dashboard's filters on a record."""
+def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSource:
+	"""An earlier step's result, computed once per request for each user, set of steps, set of a
+	dashboard's filters on a record and set of filters pushed down into it."""
 	if name not in steps:
 		frappe.throw(_("{0} is not a step of this query").format(frappe.bold(name)))
 	cache = local_dict("analytics_step_sources")
@@ -1746,13 +1779,14 @@ def load_step(name: str, steps: dict, record_filters=()) -> StepSource:
 		[
 			{n: dump_step(s) for n, s in steps.items()},
 			[(r.as_list(), r.doctype, r.fields) for r in record_filters],
+			[dump_filter(f) for f in pushed],
 		],
 		sort_keys=True,
 		default=str,
 	)
 	key = (frappe.session.user, name, everything)
 	if key not in cache:
-		cache[key] = run_step(name, steps, record_filters=record_filters)
+		cache[key] = run_step(name, steps, list(pushed), record_filters=record_filters)
 	return cache[key]
 
 

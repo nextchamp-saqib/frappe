@@ -5,7 +5,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics import engine
+from frappe.analytics import OFTEN_GROUPED, engine
 from frappe.analytics.spec import (
 	Rows,
 	dump_options,
@@ -35,6 +35,11 @@ class Chart(Document):
 		options: DF.Code | None
 		spec: DF.Code | None
 	# end: auto-generated types
+
+	def clear_cache(self):
+		super().clear_cache()
+		# which fields charts group by, for Group By's "Often used"
+		frappe.cache.delete_value(OFTEN_GROUPED)
 
 	def validate(self):
 		self.chart_name = (self.chart_name or "").strip()

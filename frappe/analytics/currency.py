@@ -339,10 +339,11 @@ class Amounts:
 			if p.format == "currency"
 		)
 
-	def refusal(self) -> dict:
+	def refusal(self, with_ways: bool = True) -> dict:
 		"""What a refused result says, and its ways: each a whole spec that reads the amounts apart,
 		what it leads to and what it changes. A reader who may not read an amount's currency is
-		told no currency, and offered only the ways their permissions allow."""
+		told no currency, and offered only the ways their permissions allow. Without `with_ways`,
+		for a query no person reads, none: its spec can hold the engine's own conditions."""
 		metrics = [
 			m
 			for m in self.c.requested
@@ -354,12 +355,12 @@ class Amounts:
 			# an earlier step is refused: its ways, with each later step grouped by what they add
 			source = next(iter(sources))
 			one = len({s.name for s in sources}) == 1 and whys == sources
-			self.ways = self.step_ways(source) if one else ()
+			self.ways = self.step_ways(source) if one and with_ways else ()
 			out = {**source.result["refused"], "metrics": [m.key for m in metrics]}
 			out["ways"] = [self.dump_way(w) for w in self.ways]
 			return out
 		unread = bool(whys & {UNREAD, RANKS}) or any(self.currency_unknown(m) for m in metrics)
-		self.ways = self.currency_ways(metrics, unread)
+		self.ways = self.currency_ways(metrics, unread) if with_ways else ()
 		label = metrics[0].label if len(metrics) == 1 else comma_and([m.label for m in metrics], False)
 		out = {"reason": "several_currencies", "metrics": [m.key for m in metrics]}
 		one = len(metrics) == 1

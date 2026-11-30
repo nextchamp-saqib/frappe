@@ -734,6 +734,14 @@ class TestMixedCurrencies(IntegrationTestCase):
 		try:
 			ranked = run(spec)["rows"]
 			top = run({**spec, "limit": 1})["rows"]
+			over_time = run(
+				{
+					**spec,
+					"metrics": [{**self.metric(), "key": "amount", "date_field": "creation"}],
+					"time": {"interval": "year"},
+					"limit": 1,
+				}
+			)["rows"]
 			self.refused({**spec, "group_by": ["name"]})
 		finally:
 			for name in made:
@@ -744,6 +752,58 @@ class TestMixedCurrencies(IntegrationTestCase):
 			[[self.currencies[0], 20], [self.currencies[0], 1], [self.currencies[1], 15]],
 		)
 		self.assertEqual([row[1:] for row in top], [[self.currencies[0], 20], [self.currencies[1], 15]])
+		# over time too: every period of the first N groups of each currency
+		self.assertEqual([row[2:] for row in over_time], [[self.currencies[0], 20], [self.currencies[1], 15]])
+		self.assertEqual(len({row[0] for row in over_time}), 1)
+
+	def test_the_rest_as_other_is_one_number_only_in_one_currency(self):
+		"""Ticket 130's Other, by a group that keeps currencies apart: the first N of each currency
+		show, and the rest is one row only when its amounts are in one currency."""
+		made = []
+		for ledger, currency, amount in (("AQC Other A", 0, 30), ("AQC Other B", 1, 40)):
+			made.append(
+				frappe.get_doc(
+					{"doctype": self.LEDGER, "ledger_name": ledger, "currency": self.currencies[currency]}
+				).insert()
+			)
+			made.append(
+				frappe.get_doc({"doctype": self.DOCTYPE, "ledger": ledger, "amount": amount}).insert()
+			)
+		spec = {
+			"version": 1,
+			"metrics": [{**self.metric(), "key": "amount"}],
+			"group_by": ["ledger"],
+			"order_by": [{"by": "amount", "order": "desc"}],
+			"limit": 1,
+			"other": True,
+		}
+		try:
+			# the rest is the first ledger of each currency: ₹ and $ are not one number
+			several = run(spec)
+			# with the second currency's own ledger left out, the rest is in one currency
+			one = run({**spec, "filters": [["ledger", "!=", self.ledgers[1]]]})
+		finally:
+			for doc in reversed(made):
+				frappe.delete_doc(doc.doctype, doc.name, force=True)
+		self.assertEqual(self.by_group(several, "ledger"), {"AQC Other A": 30, "AQC Other B": 40})
+		self.assertIn("several currencies", several["other_refused"])
+		self.assertNotIn("other", several)
+		self.assertEqual(self.by_group(one, "ledger"), {"AQC Other A": 30, "AQC Other B": 40, "Other": 10})
+		self.assertTrue(one["other"])
+		# Other's row says its currency where every other row says its own
+		self.assertEqual(one["columns"][1]["currency_by"]["currencies"]["Other"], self.currencies[0])
+		# grouped by the currency itself, the first N of each currency is every group: no rest
+		by_currency = run(
+			{
+				**spec,
+				"metrics": [{**self.metric("own_amount"), "key": "own"}],
+				"group_by": ["currency"],
+				"order_by": [{"by": "currency", "order": "asc"}],
+			}
+		)
+		self.assertGreater(len(by_currency["rows"]), 1)
+		self.assertNotIn("Other", self.by_group(by_currency, "currency"))
+		self.assertNotIn("other", by_currency)
 
 	def two_steps(self, outer: dict, filters=(), group_by=("name",)):
 		return {

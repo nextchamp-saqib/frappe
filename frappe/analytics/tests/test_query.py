@@ -616,12 +616,65 @@ class TestQuery(IntegrationTestCase):
 		result = run({**spec, "order_by": [{"by": "customer", "values": [""]}]})
 		self.assertEqual(result["rows"], [["", 1], ["Other", 11]])
 
+	def test_the_rest_as_other_holds_a_zero_group_once_by_a_number(self):
+		"""A grouping by a number: 0 is a value, never the empty group, shown or in Other once."""
+		made = [
+			frappe.get_doc(
+				{"doctype": ORDER, "company": "AQ A", "customer": "c0", "amount": 0, "posting_date": START}
+			)
+			.insert()
+			.name
+			for _ in range(3)
+		]
+		self.addCleanup(lambda: [frappe.db.delete(ORDER, n) for n in made])
+		count = {**self.inline("Orders", "count", None), "key": "orders"}
+		spec = {
+			"version": 1,
+			"metrics": [count],
+			"group_by": ["amount"],
+			"order_by": [{"by": "orders", "order": "desc"}],
+			"limit": 1,
+			"other": True,
+		}
+		total = frappe.db.count(ORDER)
+		# the three of 0 show, every other order is the rest
+		self.assertEqual(run(spec)["rows"], [[0, 3], ["Other", total - 3]])
+		# another amount shows, and the three of 0 are in the rest
+		result = run({**spec, "order_by": [{"by": "amount", "values": [1000]}]})
+		shown = frappe.db.count(ORDER, {"amount": 1000})
+		self.assertEqual(result["rows"], [[1000, shown], ["Other", total - shown]])
+
 	def test_the_rest_as_other_is_refused_where_it_is_not_one_number(self):
 		base = {"version": 1, "metrics": [self.inline()], "group_by": ["customer"], "limit": 2, "other": True}
 		for spec, words in (
 			({**base, "limit": None}, "a limit"),
 			({**base, "group_by": ["customer", "company"]}, "one grouping"),
 			({**base, "metrics": [self.inline(show_as="share_of_total")]}, "share"),
+			(
+				{
+					**base,
+					"metrics": [self.inline(show_as="percent_change")],
+					"time": {"interval": "month"},
+				},
+				"a change",
+			),
+			(
+				{
+					**base,
+					"group_by": [
+						{
+							"field": "amount",
+							"key": "size",
+							"ranges": [{"label": "Small", "to": 100}, {"label": "Large", "from": 100}],
+						}
+					],
+				},
+				"in ranges",
+			),
+			(
+				{**base, "group_by": [{"field": "_assign", "each": True, "key": "assigned_to"}]},
+				"several",
+			),
 		):
 			with self.subTest(words=words), self.assertRaisesRegex(frappe.ValidationError, words):
 				run(spec)
