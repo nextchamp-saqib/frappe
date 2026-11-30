@@ -22,6 +22,7 @@ import {
 	related_values,
 } from "./use_field_picker.js";
 import { followable } from "../explore/links.js";
+import { often_doctypes, SYSTEM } from "../doctype_groups.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
 const holds_time = (f) =>
@@ -609,8 +610,8 @@ export function nouns(source) {
 // -- Source
 
 /** The DocTypes Explore can open: the rows of the current source's tables first, then the often
- * explored, then every other by its module. The often explored are home's Explore tiles
- * (`sources.often`, from get_home), so the two lists agree; without them, the most visited. */
+ * explored (doctype_groups.js `often_doctypes`, the one rule every list of DocTypes uses), then
+ * every other by its module, the framework's own last (critic 87 #13). */
 export function source_level(
 	sources,
 	{ current = null, tables = [], failed = false, retry } = {}
@@ -624,22 +625,6 @@ export function source_level(
 		};
 	if (!sources) return { loading: true, placeholder: __("Search DocTypes"), groups: [] };
 	const doctypes = sources.doctypes || [];
-	// the product's own and the framework's records are not where a person starts (critic 87 #13)
-	const OWN = new Set([
-		"Analytics",
-		"Core",
-		"Desk",
-		"Custom",
-		"Email",
-		"Printing",
-		"Website",
-		"Workflow",
-		"Integrations",
-		"Automation",
-		"Social",
-		"Geo",
-		"Contacts",
-	]);
 	const row = (d) => ({
 		key: `DocType:${d.name}`,
 		label: d.label || d.name,
@@ -648,13 +633,7 @@ export function source_level(
 		icon: "lucide-file-text",
 		source: { type: "DocType", name: d.name },
 	});
-	const by_name = new Map(doctypes.map((d) => [d.name, d]));
-	const visited = sources.often?.length
-		? sources.often.map((name) => by_name.get(name)).filter(Boolean)
-		: doctypes
-				.filter((d) => d.visits > 0 && !OWN.has(d.module))
-				.sort((a, b) => b.visits - a.visits)
-				.slice(0, 8);
+	const visited = often_doctypes(doctypes, sources.often);
 	const shown = new Set(visited.map((d) => d.name));
 	const modules = new Map();
 	for (const d of doctypes) {
@@ -663,7 +642,7 @@ export function source_level(
 		modules.get(d.module).push(d);
 	}
 	const order = [...modules.keys()].sort(
-		(a, b) => OWN.has(a) - OWN.has(b) || String(a).localeCompare(String(b))
+		(a, b) => SYSTEM.has(a) - SYSTEM.has(b) || String(a).localeCompare(String(b))
 	);
 	const groups = [];
 	if (current && tables.length)

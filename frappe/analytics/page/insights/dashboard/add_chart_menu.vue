@@ -50,7 +50,8 @@ Promise.all([
 	}).catch(() => []),
 	call("frappe.analytics.api.search_metrics", {}).catch(() => []),
 	call("frappe.analytics.api.get_sources").catch(() => ({ doctypes: [] })),
-]).then(([charts, metrics, sources]) => {
+	call("frappe.analytics.api.get_home").catch(() => null),
+]).then(([charts, metrics, sources, home]) => {
 	const here = new Set(props.on_dashboard);
 	const seen = {};
 	for (const c of charts || []) {
@@ -89,6 +90,7 @@ Promise.all([
 			__,
 			key: (d) => `doctype:${d.name}`,
 			hint: __("DocType"),
+			often: (home?.doctypes || []).map((d) => d.name),
 		}),
 	].filter((g) => g.items.length);
 	level.loading = false;

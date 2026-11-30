@@ -74,13 +74,19 @@ function source_root() {
 		placeholder: __("Count or add up the rows of…"),
 		noun: __("DocType"),
 		loading: !sources,
-		groups: sources ? doctype_groups(sources, { __ }) : [],
+		groups: sources ? doctype_groups(sources.doctypes, { __, often: sources.often }) : [],
 	});
 	if (!sources)
-		call("frappe.analytics.api.get_sources")
-			.then((s) => {
-				sources = s?.doctypes || [];
-				level.groups = doctype_groups(sources, { __ });
+		Promise.all([
+			call("frappe.analytics.api.get_sources"),
+			call("frappe.analytics.api.get_home").catch(() => null),
+		])
+			.then(([s, home]) => {
+				sources = {
+					doctypes: s?.doctypes || [],
+					often: (home?.doctypes || []).map((d) => d.name),
+				};
+				level.groups = doctype_groups(sources.doctypes, { __, often: sources.often });
 				level.loading = false;
 			})
 			.catch(() => {
