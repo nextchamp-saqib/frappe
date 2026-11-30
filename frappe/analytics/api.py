@@ -319,8 +319,45 @@ def record_as_filters(spec: Spec | Rows, record_filters, skipped) -> dict[str, l
 			continue
 		each = [r.filters_for(source) for source in sources]
 		held = r.fieldname not in ran_not and each and all(e == each[0] for e in each) and each[0]
-		out[r.fieldname] = [list(f) for f in held] if held else None
+		if not held:
+			out[r.fieldname] = None
+		else:
+			# held, but nothing to add where the card's own filter already keeps only its records
+			out[r.fieldname] = [] if _implied(held, spec.filters, r.doctype) else [list(f) for f in held]
 	return out
+
+
+def _implied(held: list, own: tuple, doctype: str) -> bool:
+	"""Whether the spec's own filter on the field already keeps only records the dashboard's filter
+	on a record keeps ("Company is Kaveri Traders" under the bar's Kaveri Traders, or under it): then
+	Explore opens with the card's own filter alone, and says the company once."""
+	if len(held) != 1:
+		return False
+	field, operator, value = held[0]
+	kept = [value] if isinstance(value, str) else list(value or ())
+	for f in own:
+		if not isinstance(f, Filter) or f.field != field or str(f.operator).lower() not in ("=", "in"):
+			continue
+		values = [f.value] if isinstance(f.value, str) else list(f.value or ())
+		if values and all(_within(v, kept, operator, doctype) for v in values):
+			return True
+	return False
+
+
+def _within(value: str, kept: list, operator: str, doctype: str) -> bool:
+	if value in kept:
+		return True
+	if str(operator).lower() != DESCENDANTS or not frappe.get_meta(doctype).is_nested_set():
+		return False
+	at = frappe.db.get_value(doctype, value, ["lft", "rgt"])
+	if not at:
+		return False
+	return any(
+		(bounds := frappe.db.get_value(doctype, k, ["lft", "rgt"]))
+		and bounds[0] < at[0]
+		and at[1] < bounds[1]
+		for k in kept
+	)
 
 
 SAVED_AS_READ = ("Chart", "Dashboard", "Metric")

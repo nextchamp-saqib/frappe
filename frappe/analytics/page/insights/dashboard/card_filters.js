@@ -326,3 +326,18 @@ export function empty_state({ period_reaches, own_filters, own_period, reached }
 		actions.push({ key: "explore", label: __("Open in Explore"), icon: "lucide-compass" });
 	return { message, actions };
 }
+
+// whether the bar's filter `key` adds nothing to the card's own filters, so the subtitle says the
+// company once (critic 4 #11): the server found a filter on a record implied (`record_as_filters`
+// holds none for it), or the card's own "=" or "in" on the field keeps only the bar's values
+export function implied_by_own(key, values, own_filters = [], record_as_filters = {}) {
+	const held = record_as_filters?.[key];
+	if (Array.isArray(held) && !held.length) return true;
+	const bar = new Set(values);
+	return own_filters.some((f) => {
+		if (!Array.isArray(f) || f[0] !== key || !["=", "in"].includes(String(f[1]).toLowerCase()))
+			return false;
+		const own = Array.isArray(f[2]) ? f[2] : [f[2]];
+		return own.length > 0 && own.every((v) => bar.has(v));
+	});
+}

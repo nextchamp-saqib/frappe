@@ -8,6 +8,7 @@ import {
   clean_filter,
   describe_filters,
   empty_state,
+  implied_by_own,
   has_day_filter,
   filters_after_removal,
   period_note,
@@ -445,4 +446,26 @@ test("an empty card names what the bar cannot change, and opens what it can (cri
     __
   );
   assert.equal(out.message, "No data for this filter");
+});
+
+test("the bar's value that the card's own filter implies is said once (critic 4 #11)", () => {
+  const own = [["company", "in", ["Kaveri Traders"]]];
+  assert.equal(implied_by_own("company", ["Kaveri Traders"], own), true);
+  assert.equal(
+    implied_by_own("company", ["Kaveri Traders", "Harbor Supply"], own),
+    true
+  );
+  assert.equal(implied_by_own("company", ["Harbor Supply"], own), false);
+  assert.equal(implied_by_own("territory", ["North India"], own), false);
+  // a filter on a record the server found implied: none carried
+  assert.equal(
+    implied_by_own("company", ["Kaveri"], [], { company: [] }),
+    true
+  );
+  assert.equal(
+    implied_by_own("company", ["Kaveri"], [], {
+      company: [["company", "=", "Kaveri"]],
+    }),
+    false
+  );
 });

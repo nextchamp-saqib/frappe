@@ -3100,6 +3100,18 @@ class TestCases(IntegrationTestCase):
 			self.assertEqual(api.query(spec)["rows"], card["result"]["rows"], kind)
 			frappe.set_user("Administrator")
 
+	def test_a_cards_own_filter_that_keeps_only_the_records_filter_carries_it_once(self):
+		"""A card filtered to Jaipur under the bar's Jaipur opens in Explore with its own filter alone,
+		not the company twice (critic 4 #11). One filtered to another customer keeps both."""
+		grouped = fixture_spec(self.entry("UR40", "invoices")["spec"])
+		grouped["group_by"] = ["customer"]
+		for own, carried in ((JAIPUR, []), ("Someone Else", [["customer", "=", JAIPUR]])):
+			spec = {**grouped, "filters": [*grouped.get("filters", []), ["customer", "in", [own]]]}
+			chart = self.saved_chart(f"UR40 own {own}", "Bar", spec)
+			doc = self.record_dashboard([chart])
+			card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+			self.assertEqual(card["run"]["record_as_filters"]["customer"], carried, own)
+
 	def test_a_result_names_what_user_permissions_limited(self):
 		"""Kaveri reads her company's rows alone: a number, and a list, say so for the chart to say
 		"Shows what you can read". One they do not limit says nothing."""

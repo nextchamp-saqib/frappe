@@ -30,6 +30,7 @@ import {
 	describe_filters,
 	empty_state,
 	has_day_filter,
+	implied_by_own,
 	not_held_filters,
 	period_note,
 	skip_notes,
@@ -456,8 +457,11 @@ const figure_period = computed(() => {
 // unfiltered (U6)
 const reached_text = computed(() => {
 	const missed = new Set(notes.value.map((n) => n.key));
+	const own = own_spec.value?.filters || [];
+	const held = data.value?.run?.record_as_filters || {};
 	const out = Object.entries(props.values)
 		.filter(([k, v]) => values_of(v).length && !missed.has(k))
+		.filter(([k, v]) => !implied_by_own(k, values_of(v), own, held))
 		.map(([, v]) =>
 			is_period(v) ? period_label(v, { __, locale: host.locale }) : value_words(v, __)
 		);
