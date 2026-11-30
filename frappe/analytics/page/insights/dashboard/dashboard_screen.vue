@@ -260,6 +260,13 @@ function on_drop(item) {
 
 // what a move did, said to a screen reader (the aria-live region under the grid)
 const moved_words = ref("");
+// a width picked in a card's ⋯ (Width), said as its place is
+const WIDTH_SAID = { Quarter: "quarter", Third: "a third of the", Half: "half", Full: "full" };
+function set_width(item, width) {
+	item.width = width;
+	const title = card_title(item) || __("Untitled chart");
+	moved_words.value = __("{0} is now {1} width", [title, __(WIDTH_SAID[width] || width)]);
+}
 function say_place(key) {
 	const list = items.value;
 	const at = list.findIndex((i) => i._key === key);
@@ -1094,6 +1101,7 @@ const SPAN = {
 							@remove="remove(item)"
 							@grip="pressed_grip = true"
 							@resize="(e) => start_resize(item, e)"
+							@width="(w) => set_width(item, w)"
 							@drill="(at) => (drill = at)"
 							@explore="(spec, left_out) => open_in_explore(item, spec, left_out)"
 							@open_filter="

@@ -39,7 +39,13 @@ import { period_label, range_label, range_of } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
 import { level_figures } from "./grid_rows.js";
-import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
+import {
+	WIDTHS,
+	card_title,
+	error_text,
+	is_permission_error,
+	spec_as_run,
+} from "./use_dashboard.js";
 import { save_as_read } from "../charts.js";
 import { plural } from "../explore/state.js";
 import { is_changed_since } from "../errors.js";
@@ -69,6 +75,7 @@ const emit = defineEmits([
 	"drill",
 	"explore",
 	"resize",
+	"width",
 	"grip",
 	"open_filter",
 ]);
@@ -644,8 +651,25 @@ function download() {
 	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// in Edit a card is the panel's: its ⋯ has only Open in Explore, which asks to save first
-const menu = computed(() => (props.editing ? [full_menu.value[0]] : full_menu.value));
+// in Edit a card is the panel's: its ⋯ has Open in Explore, which asks to save first, and Width,
+// the right edge's drag by keyboard and without selecting the card first (critic 5 #5)
+const WIDTH_WORDS = { Quarter: "Quarter", Third: "Third", Half: "Half", Full: "Full" };
+const menu = computed(() =>
+	props.editing
+		? [
+				full_menu.value[0],
+				{
+					label: __("Width"),
+					icon: "lucide-move-horizontal",
+					submenu: WIDTHS.map((w) => ({
+						label: __(WIDTH_WORDS[w]),
+						selected: (props.item.width || "Half") === w,
+						onClick: () => emit("width", w),
+					})),
+				},
+		  ]
+		: full_menu.value
+);
 const full_menu = computed(() => [
 	{
 		// as the card shows it: with the dashboard's filters and dates
