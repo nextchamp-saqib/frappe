@@ -13,7 +13,8 @@
 //   way to its least width, cut at a word (`cut`, a slot gets it too); the table scrolls sideways
 //   only when that does not fit;
 // - `scroll`: a result wider than its box scrolls sideways under a sticky header, said by a shade
-//   and a ‹ › button at the edge (a fade alone is missed, and an overlay scrollbar hides at rest);
+//   and ‹ › buttons at its right edge, clear of a pinned first column (a fade alone is missed, and
+//   an overlay scrollbar hides at rest);
 // - a column marked `phone: false` leaves the table below `sm`, as the Responsive story hides one,
 //   and a fitted one also leaves before the table would scroll sideways;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
@@ -506,10 +507,12 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 			:bottom="edges.bottom.value && !foot_row"
 			:surface="SURFACES[surface][1]"
 		/>
-		<template v-if="scroll">
+		<div
+			v-if="scroll && (edges.left.value || edges.right.value)"
+			class="absolute right-1 top-1.5 z-20 flex gap-1"
+		>
 			<Button
 				v-if="edges.left.value"
-				class="absolute left-1 top-1.5 z-20"
 				size="sm"
 				variant="outline"
 				icon="lucide-chevron-left"
@@ -519,7 +522,6 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 			/>
 			<Button
 				v-if="edges.right.value"
-				class="absolute right-1 top-1.5 z-20"
 				size="sm"
 				variant="outline"
 				icon="lucide-chevron-right"
@@ -527,7 +529,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 				data-scroll-button="right"
 				@click="slide(1)"
 			/>
-		</template>
+		</div>
 		<slot name="foot" />
 	</div>
 </template>
