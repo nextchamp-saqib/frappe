@@ -586,4 +586,202 @@ export const CHOICES = [
 		touches:
 			"explore_screen.vue (the foot's two buttons go), filters_section.vue and group_by_section.vue (a last group in their root level that starts the next step), step_sections.vue (the divider without a count, already 'Then, of the result …'), use_explore.js add_after.",
 	},
+
+	// ---- the fourth round (ticket 138): five things wait for a drawing before they are built
+	{
+		id: "currency_said",
+		round: 4,
+		title: "Where a number says its currency",
+		ask: "The spec has `currency` on a value, on an arithmetic new column and on a Metric (ticket 136): a currency code ('INR'), a path of Links to a Currency ('warehouse.company.default_currency'), or an amount whose currency the number shares ('base_net_total'). No screen sets it. Bin's Stock Value is a Float: summed by Warehouse it adds ₹ of Kaveri Traders and $ of Kaveri Traders Inc. as one plain number. Three places: that value, a new column Qty × Rate, and the Metric 'Stock Value'.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A row in the value's list, only where the field does not say it",
+				for: "The value's list (A1b) gains 'Its currency…' under 'This value', and the new column's editor and the Metric's panel the same row. It shows only for a number whose field does not say its currency (a Float, a Currency field without options). One step lists the three forms in a person's words: each row in its own record's currency (the Links that reach a Currency, found for them: 'Warehouse › Company's currency'), one currency for every row (₹, $, …), or the currency of an amount of the same row. The item then says it ('Stock Value · each warehouse's company').",
+				cost: "Found only by a person who knows the number is money and opens the value: until then a sum over ₹ and $ shows as one plain number, with nothing to say it may be wrong. A fourth row in a list that already has four.",
+			},
+			{
+				letter: "B",
+				name: "'Show as' on every value: Number, Percent, Amount in…",
+				for: "One control for a value's unit, the same as the new column's 'Show as' (ticket 131), on every value, a new column and a Metric. 'Amount in…' goes on to the three forms. A person who wants a percent finds it in the same place.",
+				cost: "Shown on every value, also where the field already says its currency (then off, with why: 'Grand Total says its currency: the invoice's'); a rare setting shown always. Percent is new on a value (`format` exists on a Metric, not yet picked on a value).",
+			},
+			{
+				letter: "C",
+				name: "The result asks, where it matters",
+				for: "When a number's field does not say its currency and the rows reach two companies of different currencies, a line over the result says so, in the refusal's own shape: 'Stock Value may be money: these warehouses are of 2 companies, in ₹ and $.' Its buttons are the paths found ('Each warehouse's company's currency') and 'It is a plain number'. A pick writes the key and the result refuses or shows as U1 says. Found by the person who sees the number, at that moment.",
+				cost: "The engine guesses: a Link to Company in reach is a hint, not proof, and a count of items would be asked too until 'a plain number' is said (written as `format: \"number\"`, no new key). Only the path forms are offered there; a code or an amount needs the value's list anyway.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "A rare setting not shown always, in the list a person already opens to change a value; C's line as a shortcut to it where the rows reach two currencies, as choice 18 took A with C as a shortcut. B shows a control on every value for a setting few need.",
+		},
+		touches:
+			"A: values_section.vue (a row in the value's list), new_column_editor.vue ('Its currency' grows the two other forms), metric_panel.vue; a level of currency forms in builder_shell/levels.js, fed by a list of the Links that reach a Currency (a small API reading the meta). C adds a hint in the result (the engine says `currency_unsaid` when a Link to Company reaches two currencies). Spec: none new; `currency` (ticket 136); C's 'plain number' is `format: \"number\"`.",
+	},
+	{
+		id: "pivot",
+		round: 4,
+		title: "A pivot, rows by columns, and its totals",
+		ask: "The largest display gap of the real charts: 82 builder-made pivots, none covered (coverage.md, 30 Nov). A step grouped by Customer and Month is the same result in every idea; the ideas differ in where the person says Month goes across, and where the total row and the total column are switched on. Net Sales by Customer by Month, last 6 months. The second case is in the invoice's currency: Gulf Fasteners LLC is billed in $, so the sum is refused (U1), and 'One number per currency' gives a row per customer and currency and a total row per currency. Try it at 390: the table scrolls sideways.",
+		wide: true,
+		ideas: [
+			{
+				letter: "A",
+				name: "Group By says Down and Across",
+				for: "As Insights' Table has Rows and Columns: the groupings are under 'Down' and 'Across', and a grouping's own list ends with 'Down, a row each' and 'Across, a column each'. What goes across is said where the groupings are. Totals are the Chart tab's Totals, as the total row is today.",
+				cost: "Group By has two parts for a table and one for a chart: a chart's second grouping is its split, so Across would mean nothing there and is hidden; the Data tab then reads differently by chart type.",
+			},
+			{
+				letter: "B",
+				name: "The Chart tab of a Table says what goes across",
+				for: "Data asks the question (by Customer, by Month); the Chart tab says how the table lays it out, as a split says how a chart draws it (H1: a type shows its own sections). A Layout section with two items: Across (Month, Customer, or nothing) and Totals (row, column, both, none). Nothing new on the Data tab.",
+				cost: "One more section on the Chart tab, shown for a table of two groupings only; a person looking in Group By for 'columns' does not find it there.",
+			},
+			{
+				letter: "C",
+				name: "From the result's heads",
+				for: "Each head of the table is already a menu (S5's shortcut, built by ticket 130): a grouping's head gains 'Spread across, a column each', a month's 'Add a total column' and 'Add a total row'. The person acts on the table where they read it. The Chart tab reads back what was done.",
+				cost: "Found only by opening a head; a chart has no heads; turning it back is in the menu of a head that moved. A third way to the same setting.",
+			},
+		],
+		pick: {
+			letter: "B",
+			why: "Group By stays one list on every chart type, and the table's layout sits with the table's other options (its total row, its colour scale), where Insights also puts it (its Table options). C can come later as a shortcut from the heads that writes the same two keys.",
+		},
+		touches:
+			"list_table.vue draws it as is (columns made from the result; the foot row already takes a line per currency); chart_tab.vue (a Layout section for a Table of two groupings); chart_config.js (a Table's columns from `across`, a column limit with a line saying the rest is not shown); result_view.vue. Spec: two new keys, `options.Table.across` (the grouping read across) and `options.Table.total_column` (bool), with KEY_VERSIONS entries; `options.Table.totals` stays the total row. The engine is untouched. Not in any idea: a pinned first column at 390 (list_table has none; Insights pins).",
+	},
+	{
+		id: "compare_several",
+		round: 4,
+		title: "A Number card of several values, each against the period before",
+		ask: "RP-D3 and RP-D5 stop here: four numbers for last week, each against the week before. The numbers are right (ticket 131); a card of several values shows no change. A card of one value shows its change today, under its figure, from the same result (the step's last period and the one before). Invoices 3 (as the week before), Paid 3 (+200%), Paid share 100% (+66.7 pts), Days to pay 20 (−20%, where fewer is better). See it at 390 too.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Each figure with its own change under it",
+				for: "A card of four reads as four cards of one: the label, the figure, the arrow and the change, and 'vs week of 16 Nov' once for all. The shape a person already knows from one value's card. At 390 it wraps two by two.",
+				cost: "Four arrows of four colours in one card; a figure and its change need two lines, so a card of five values is tall.",
+			},
+			{
+				letter: "B",
+				name: "A row each: the label, the figure, its change",
+				for: "The values read down as a short list, the change at the right of each row: four values or eight fit the same card, and the eye runs down one column of changes. Fits a phone.",
+				cost: "Not the shape of one value's card: the figure is smaller (text-xl), and a card of two values looks like a table, not a number.",
+			},
+			{
+				letter: "C",
+				name: "Both weeks, and the change",
+				for: "A small table: This week, Week before, Change. The change can be checked by eye, and 'Paid share' says its points against a percent, so nothing is read wrong.",
+				cost: "The most to read; the figures are smallest; on a dashboard a card of numbers becomes a table card, and a table chart already does this.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "It is one value's card, repeated: nothing new to learn, and number_card.vue already lays several figures side by side; each gains the delta line it draws for one. B when a card has more than four values could follow.",
+		},
+		touches:
+			"builder_shell/number_card.vue (a delta per figure: `figures[k].delta`), chart_config.js number_config (a change for every metric, not the first only), metric_tile.vue unchanged. Spec: none new; `time.interval` with a range already gives the two periods; each value's `good_direction` colours its arrow.",
+	},
+	{
+		id: "check_names",
+		number: "22a",
+		round: 4,
+		title: "Small editors: the names of a Check's two groups",
+		ask: "Grouped by a Check (Is Return), 'Yes and No, named…' opens the ranges editor today, with rows 0 to 0 and 1 to 1. Name them 'Sales' and 'Returns'.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Two names, Yes and No",
+				for: "An editor of two rows: 'Yes is called' and 'No is called', each a text input with Yes or No as its placeholder. Nothing about ranges.",
+				cost: "One more editor to keep; a Select field's values (Draft, Paid…) get no names this way.",
+			},
+			{
+				letter: "B",
+				name: "A name for any group's value",
+				for: "The group's list ends with 'Name its values…': a row per value the result has (Yes, No; or Draft, Paid, Overdue…), each with a name to type. A Check is one case of a general thing.",
+				cost: "A new key (a group's `names`: value to name), for a need the cases show only for a Check; a long list of values is a long editor.",
+			},
+			{
+				letter: "C",
+				name: "The ranges editor, said in a Check's words",
+				for: "The editor of today, its rows fixed at Yes and No: From and To go, the rows read 'Yes' and 'No', and the name is the only thing to type. Stored as today.",
+				cost: "Still the ranges editor underneath: its 'Add a range' and ×, hidden here, must be kept out for a Check only.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "Two inputs for two names is all the job asks; stored as the two ranges it is today (1 to 1 'Returns', 0 to 0 'Sales'), so nothing changes in the spec. B waits until a case names a Select's values.",
+		},
+		touches:
+			"A, C: group_by_section.vue (the Check's 'Yes and No, named…' opens a names editor in place of ranges_editor.vue). B: a names editor for any group, and a spec key `names` on a group (a KEY_VERSIONS entry). Spec, A and C: none new.",
+	},
+	{
+		id: "my_order_long",
+		number: "22b",
+		round: 4,
+		title: "Small editors: My order for a long list",
+		ask: "My order is frappe-ui's Tree, flat and draggable, with Alt+↑ and Alt+↓ (ticket 130). For 24 customers it has no grip to see, no search, and a value at the end takes 23 moves. Put Jaipur Timber Works and Sunrise Cables first.",
+		ideas: [
+			{
+				letter: "A",
+				name: "The Tree, with a grip, a search and the highlight that follows",
+				for: "Today's list, finished: a grip on each row, a search on top that narrows the rows (a move then moves among those shown), and after a move the highlight stays on the moved row, in view.",
+				cost: "Still one move at a time: the 24th to the top is 23 presses or a long drag past the list's edge.",
+			},
+			{
+				letter: "B",
+				name: "Move to the top, by search",
+				for: "A search on top; a found row has 'To the top' (Enter), and the moved row goes to the top of the list. The rest keep their order. A few values that matter go first in a few keys, without a drag.",
+				cost: "Only 'to the top': a value placed in the middle still needs a drag or Alt+↑; the row's button is one more target per row.",
+			},
+			{
+				letter: "C",
+				name: "Mine first, the rest after",
+				for: "Two parts: 'In my order', the values the person placed, and 'The rest, A to Z', which the spec already puts after the listed values. A search adds a value to 'mine'; × gives it back to the rest. A long list needs only its few placed.",
+				cost: "Two lists to understand; a value not placed moves when its name changes (A to Z), which a person who wanted every place fixed must know.",
+			},
+		],
+		pick: {
+			letter: "C",
+			why: "It is what the spec stores (the values listed, then the rest A to Z), so the editor shows what is kept; for 24 customers the job is two adds, not 40 moves. A is the smaller change if the long list is rare.",
+		},
+		touches:
+			"explore/order_section.vue (My order's editor). C: two lists on frappe-ui's Tree and the step picker's search. Spec: none new; `order_by` with `values` (spec part 3), the rest after them.",
+	},
+	{
+		id: "show_popovers",
+		number: "22c",
+		round: 4,
+		title: "Small editors: the Show and Slices popovers",
+		ask: "Show (the Order section) and Slices (the Chart tab of a pie) are one setting and open one editor today: a TabButtons All / The first, a number, 'The rest as one row, Other', Apply. It has no head and no key hints, opens with blank height above it at 390, and 'All' needs Apply. Open Show and Slices; set the first 5 with Other; then All.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A list, as every picker",
+				for: "The picker's own list (P1): 'All', 'The first 5', 'The first 10', 'The first 20', 'Another number…'. A pick applies and closes; the search names the step ('Show…'); the foot has the keys. 'The rest as Other' is a row of its own under them that turns on and off.",
+				cost: "A switch in a list is not a pick: it is drawn as a check row ('✓ The rest as one row, Other'), which no other list has.",
+			},
+			{
+				letter: "B",
+				name: "The editor, with a head and keys",
+				for: "Today's editor kept, finished: a head with its name ('Show'), the key hints at its foot, as tall as it is, and 'All' applies at a click; Apply only for a number.",
+				cost: "An editor's head at the first step is new in the step picker (only later steps have one); two ways to apply in one editor.",
+			},
+			{
+				letter: "C",
+				name: "frappe-ui's Dropdown",
+				for: "frappe-ui's own menu: the numbers as items, the current one marked, 'Another number' a submenu of more, and Other as its switch item, which keeps the menu open. Its keys, focus and look are frappe-ui's.",
+				cost: "The only setting of the panel that opens a menu, not the picker (N7: one picker); a number not in the menu cannot be typed: a Dropdown has no input.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "One picker behaviour (P1, P5): a pick applies, the head and the keys come with it, and its height is its list's. Saqib's 'fewer clicks for the common change': All, 5, 10 and 20 are one click.",
+		},
+		touches:
+			"explore/show_editor.vue gives way to a list level (builder_shell/levels.js), with 'Another number…' as an editor step; chart_tab.vue's Slices opens the same level. A check row in option_list.vue for 'The rest as Other'. Spec: none new (`limit`, `other`).",
+	},
 ];

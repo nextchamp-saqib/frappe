@@ -38,6 +38,13 @@ const VIEWS = {
 	group_editor: defineAsyncComponent(() => import("./round3/group_choice.vue")),
 	columns: defineAsyncComponent(() => import("./round3/columns_choice.vue")),
 	second_step: defineAsyncComponent(() => import("./round3/second_step_choice.vue")),
+	// the fourth round (ticket 138): five things that wait for a drawing, on the screens' primitives
+	currency_said: defineAsyncComponent(() => import("./round4/currency_choice.vue")),
+	pivot: defineAsyncComponent(() => import("./round4/pivot_choice.vue")),
+	compare_several: defineAsyncComponent(() => import("./round4/compare_choice.vue")),
+	check_names: defineAsyncComponent(() => import("./round4/check_names_choice.vue")),
+	my_order_long: defineAsyncComponent(() => import("./round4/my_order_choice.vue")),
+	show_popovers: defineAsyncComponent(() => import("./round4/show_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -63,9 +70,20 @@ const ROUNDS = [
 		title: __("Third round: what Saqib's picks asked to see drawn"),
 		choices: CHOICES.filter((c) => c.round === 3),
 	},
+	{
+		n: 4,
+		title: __(
+			"Fourth round: a currency said, a pivot, a compare on several values, small editors"
+		),
+		choices: CHOICES.filter((c) => c.round === 4),
+	},
 ];
+// a choice's number on the page: its place, or its own ("22a") where one choice has parts
+const number = (c) => c.number || String(CHOICES.indexOf(c) + 1);
+const ROUND_NAMES = { 2: __("Second round"), 3: __("Third round"), 4: __("Fourth round") };
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
+const first_of_round_4 = CHOICES.find((c) => c.round === 4)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -89,7 +107,7 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 								class="text-left text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-4 hover:decoration-ink-gray-7"
 								@click="go(host, href(c.id))"
 							>
-								{{ CHOICES.indexOf(c) + 1 }}. {{ c.title }}
+								{{ number(c) }}. {{ c.title }}
 							</button>
 						</li>
 					</ol>
@@ -142,14 +160,30 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						}}
 					</p>
 				</div>
+				<div
+					v-if="!one && c.id === first_of_round_4"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="4"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Fourth round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"Five things wait for a drawing before they are built (ticket 138): where a number says its currency, a pivot, a compare on a card of several values, and three small editors. Made of the parts the screens are built of now (builder_shell, the island's one table, the number card, the currency refusal), so what is drawn is what would be built. Each idea says what building it touches and what the spec stores."
+							)
+						}}
+					</p>
+				</div>
 				<div class="flex max-w-4xl flex-col gap-1.5">
 					<span
 						v-if="one && c.round"
 						class="text-sm font-medium uppercase tracking-wide text-ink-gray-5"
-						>{{ c.round === 3 ? __("Third round") : __("Second round") }}</span
+						>{{ ROUND_NAMES[c.round] }}</span
 					>
 					<h2 class="text-xl font-semibold text-ink-gray-9">
-						{{ CHOICES.indexOf(c) + 1 }}. {{ c.title }}
+						{{ number(c) }}. {{ c.title }}
 					</h2>
 					<p class="text-p-base text-ink-gray-6">{{ c.ask }}</p>
 				</div>
