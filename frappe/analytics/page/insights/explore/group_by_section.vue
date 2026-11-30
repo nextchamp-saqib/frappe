@@ -195,6 +195,20 @@ function confirm_remove() {
 	asking.value = null;
 	ex.asked();
 	drop(k);
+	focus_add();
+}
+// the dialog gives the focus back to the × of an item that is gone, once its close animation
+// ends and it unmounts, and the panel is drawn again for a step with no grouping: then the
+// section's + takes it
+// (the page is in a shadow root: the section's own element, not `document`, finds it)
+const section_el = ref(null);
+function focus_add(tries = 180, held = 0) {
+	const add = section_el.value?.$el?.querySelector?.("[data-add]");
+	if (add && add.getRootNode().activeElement !== add) {
+		add.focus();
+		held = 0;
+	} else if (add) held += 1;
+	if (held < 15 && tries > 0) requestAnimationFrame(() => focus_add(tries - 1, held));
 }
 const asking_words = computed(() =>
 	asking.value
@@ -234,6 +248,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 
 <template>
 	<Section
+		ref="section_el"
 		:title="__('Group By')"
 		:add_label="__('Add a grouping')"
 		:adding="open?.index === -1"
