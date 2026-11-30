@@ -7,8 +7,9 @@
 //   `broken`: it cannot be read as it stands; its value is the reason, in red (I3)
 //   `readonly`: not a control at all: no hover, no ×, no focus (I4)
 // Where the name and the value do not both fit, the name gives way first, down to its first word
-// and an ellipsis; then the value is cut. A cut text has its whole text on hover.
-import { computed, nextTick, ref } from "vue";
+// and an ellipsis, a word at a time (never inside a word); then the value is cut. A cut text has
+// its whole text on hover.
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -44,6 +45,34 @@ const rest = computed(() => {
 	const words = String(props.label || props.placeholder).split(" ");
 	return words.length > 1 ? ` ${words.slice(1).join(" ")}` : "";
 });
+// what fits of the rest of the name, whole words and "…", measured in the row's own font
+const rest_el = ref(null);
+const rest_shown = ref("");
+let pen = null;
+function fit() {
+	const el = rest_el.value;
+	rest_shown.value = rest.value;
+	if (!el || !rest.value) return;
+	pen ||= document.createElement("canvas").getContext("2d");
+	const css = getComputedStyle(el);
+	pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+	const room = el.clientWidth;
+	if (pen.measureText(rest.value).width <= room) return;
+	const words = rest.value.trim().split(" ");
+	for (let n = words.length - 1; n > 0; n--) {
+		const text = ` ${words.slice(0, n).join(" ")}…`;
+		if (pen.measureText(text).width <= room) return (rest_shown.value = text);
+	}
+	rest_shown.value = "…";
+}
+const watcher = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+watch(rest_el, (el, before) => {
+	if (before) watcher?.unobserve(before);
+	if (el) watcher?.observe(el);
+	fit();
+});
+watch(rest, () => nextTick(fit), { immediate: true });
+onBeforeUnmount(() => watcher?.disconnect());
 const LINE = {
 	rest: "grid-cols-[fit-content(60%)_minmax(1.25em,1fr)_minmax(0,max-content)]",
 	one: "grid-cols-[fit-content(60%)_minmax(0,1fr)_minmax(0,max-content)]",
@@ -105,7 +134,9 @@ defineExpose({ focus: () => button.value?.focus() });
 			:class="rest ? LINE.rest : LINE.one"
 		>
 			<span class="truncate text-ink-gray-7" :title="label">{{ head }}</span>
-			<span class="truncate whitespace-pre text-ink-gray-7" :title="label">{{ rest }}</span>
+			<span ref="rest_el" class="truncate whitespace-pre text-ink-gray-7" :title="label">{{
+				rest_shown
+			}}</span>
 			<span class="ml-2 flex min-w-0 justify-end gap-1 text-sm text-ink-gray-5">
 				<span class="truncate" :title="shown.text">{{ shown.text }}</span>
 				<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
@@ -154,7 +185,9 @@ defineExpose({ focus: () => button.value?.focus() });
 				]"
 			>
 				<span class="truncate" :title="label">{{ head }}</span>
-				<span class="truncate whitespace-pre" :title="label">{{ rest }}</span>
+				<span ref="rest_el" class="truncate whitespace-pre" :title="label">{{
+					rest_shown
+				}}</span>
 				<span
 					class="ml-2 flex min-w-0 justify-end gap-1 text-sm"
 					:class="broken ? 'text-ink-red-7' : 'text-ink-gray-5'"
