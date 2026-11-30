@@ -82,13 +82,21 @@ async function take(w) {
 	}
 }
 const asks_a_way = computed(() => Boolean(refusal.value && !way.value));
-// nothing in the twelve months it reads: said as every number says no rows (T3)
+// nothing in the twelve months it reads, or nothing yet this month: one empty state, said as
+// that (T3, critic 5 #13), never "No data to show" beside "0 vs 1–1 Nov"
+const nothing_yet = computed(() => number.value?.nothing_yet || "");
 const empty = computed(
 	() =>
 		Boolean(result.value) &&
 		!result.value.refused &&
-		!has_values(result.value.columns, result.value.rows)
+		(Boolean(nothing_yet.value) || !has_values(result.value.columns, result.value.rows))
 );
+const empty_message = computed(() => {
+	if (!empty.value) return "";
+	// the subtitle names the period ("Dec 2026 (to date)"): the message does not say it again
+	if (nothing_yet.value) return __("Nothing yet");
+	return __("Nothing in the last 12 months");
+});
 const subtitle = computed(() =>
 	[number.value?.period, way.value?.label].filter(Boolean).join(" · ")
 );
@@ -121,7 +129,7 @@ function on_click(event) {
 			:error="asks_a_way ? '' : result?.refused?.says || ''"
 			:retry="!result?.refused"
 			:empty="empty"
-			:empty_message="empty ? __('Nothing in the last 12 months') : ''"
+			:empty_message="empty_message"
 			:locale="host.locale"
 			:formats="host.number_formats"
 		>

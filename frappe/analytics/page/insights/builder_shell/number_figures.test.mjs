@@ -364,3 +364,43 @@ test("a change from nothing is written with the value's Decimals", () => {
     precision: 0,
   });
 });
+
+test("a month to date with nothing in it yet is no figure and no change, a count as a sum (critic 5 #13)", () => {
+  const partial = {
+    last: {
+      period: "2026-12-01",
+      previous: { from: "2026-11-01", to: "2026-11-01", values: { n: 0 } },
+    },
+  };
+  for (const metric of [
+    { name: "n", kind: "metric", fieldtype: "Int", aggregate: "count" },
+    { name: "n", kind: "metric", aggregate: "sum" },
+  ]) {
+    const out = number_figures(
+      [month, metric],
+      [
+        ["2026-11-01", 6],
+        ["2026-12-01", 0],
+      ],
+      { partial }
+    );
+    assert.deepEqual(out.figures, []);
+    assert.equal(out.delta, null);
+    assert.equal(out.nothing_yet, "Dec 2026");
+    assert.equal(out.period, "Dec 2026 (to date)");
+  }
+  // a month to date with something in it is a figure
+  const some = number_figures(
+    [
+      month,
+      { name: "n", kind: "metric", fieldtype: "Int", aggregate: "count" },
+    ],
+    [
+      ["2026-11-01", 6],
+      ["2026-12-01", 2],
+    ],
+    { partial }
+  );
+  assert.equal(some.nothing_yet, "");
+  assert.equal(some.figures[0].value, 2);
+});

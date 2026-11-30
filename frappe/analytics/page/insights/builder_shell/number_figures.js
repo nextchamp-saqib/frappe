@@ -22,14 +22,17 @@ const number = (v) => {
  * @param {Array} rows     the result's rows, each an array in the columns' order
  * @param {Object} [opts]  { partial: the result's partial buckets, covers: the days the result
  *   read (none: all of them), locale, __ }
- * @returns {{ figures: Array<{value, currency, type, label?}>, period: string, delta: Object|null, bucket }}
+ * @returns {{ figures: Array<{value, currency, type, label?}>, period: string, delta: Object|null, bucket,
+ *   nothing_yet: string }}
+ *   `nothing_yet` names the period to date that has nothing yet ("Dec 2026"), else "".
  *   `bucket` is the time value the figures are of (null with no time), for the rows behind them.
  *   `delta` is { value, unit: "%" | " pts" | "", tone: "good" | "bad" | "neutral", caption }, and
  *   `figure` ({ currency, type }) where the change is in the value's unit: from nothing.
  */
 export function number_figures(columns = [], rows = [], opts = {}) {
 	const metrics = columns.filter((c) => c.kind === "metric");
-	if (!metrics.length) return { figures: [], period: "", delta: null, bucket: null };
+	if (!metrics.length)
+		return { figures: [], period: "", delta: null, bucket: null, nothing_yet: "" };
 	if (metrics.length === 1) return figures_of(columns, rows, metrics[0], opts);
 	// several values: each says whose it is; one with nothing to show says so, never left out
 	const each = metrics.map((m) => figures_of(columns, rows, m, opts));
@@ -42,7 +45,14 @@ export function number_figures(columns = [], rows = [], opts = {}) {
 		}));
 	});
 	const at = each.find((out) => out.bucket !== null) || each[0];
-	return { figures, period: at.period, delta: null, bucket: at.bucket };
+	const nothing_yet = each.every((out) => out.nothing_yet) ? at.nothing_yet : "";
+	return {
+		figures: nothing_yet ? [] : figures,
+		period: at.period,
+		delta: null,
+		bucket: at.bucket,
+		nothing_yet,
+	};
 }
 
 function figures_of(
@@ -114,12 +124,18 @@ function figures_of(
 	const all = sums(last);
 	const figures = !counted && all.every((f) => f.value === 0) ? [] : all;
 	let period = "";
+	// a period to date with nothing in it yet (the first of a month): the card's one empty state,
+	// said as that, with no figure and no change (T3, critic 5 #13); the period's plain name
+	let nothing_yet = "";
 	if (last !== null) {
 		period = format_period(last, grain, { locale, __ });
 		const iso = String(last).slice(0, 10);
-		if (partial?.last && iso === String(partial.last.period).slice(0, 10))
+		if (partial?.last && iso === String(partial.last.period).slice(0, 10)) {
+			if (all.every((f) => !f.value)) nothing_yet = period;
 			period = __("{0} (to date)", [period]);
+		}
 	}
+	if (nothing_yet) return { figures: [], period, delta: null, bucket: last, nothing_yet };
 
 	// a change only for one figure: two currencies have no one change (U1)
 	let delta = null;
@@ -176,7 +192,7 @@ function figures_of(
 				};
 		}
 	}
-	return { figures, period, delta, bucket: last };
+	return { figures, period, delta, bucket: last, nothing_yet };
 }
 
 /** A figure as every number card writes it (a dashboard's card, a metric's page, home's tiles):
