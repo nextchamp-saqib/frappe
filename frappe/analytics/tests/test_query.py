@@ -342,11 +342,12 @@ class TestQuery(IntegrationTestCase):
 			"group_by": ["customer_group"],
 			"time": {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-12-31"}},
 		}
-		whole = run(
-			{**spec, "metrics": spec["metrics"][:2], "group_by": [], "time": {"range": spec["time"]["range"]}}
-		)
-		[[total, average]] = whole["rows"]
-		self.assertEqual(totals(parse(spec)), {"total": total, "average": average})
+		# the orders of 2026: the one of 2027 is past the range
+		in_2026 = [o[2] for o in ORDERS if add_days(START, o[4]).year == 2026]
+		got = totals(parse(spec))
+		self.assertEqual(got["total"], sum(in_2026))
+		self.assertAlmostEqual(got["average"], sum(in_2026) / len(in_2026))
+		total, average = got["total"], got["average"]
 		self.assertEqual(api.query(spec, totals=1)["totals"], {"total": total, "average": average})
 		self.assertNotIn("totals", api.query(spec))
 		self.assertEqual(
@@ -384,6 +385,31 @@ class TestQuery(IntegrationTestCase):
 		share = shown("share_of_total", filters=[["customer", "=", "nobody"]])
 		self.assertEqual(len(share), 4)
 		self.assertTrue(all(v is None for v in share.values()), share)
+
+	def test_a_tables_totals_cover_the_days_its_rows_cover(self):
+		"""The last 3 months by month, on 30 April, read from 1 January: the rows and the total alike,
+		in the spec and as a dashboard's period."""
+		from frappe.analytics.engine import totals
+		from frappe.analytics.spec import RollingRange, parse
+
+		last_3_months = {"last": 3, "unit": "month"}
+		spec = {
+			"version": 1,
+			"metrics": [self.inline()],
+			"group_by": ["customer_group"],
+			"time": {"interval": "month", "range": last_3_months},
+		}
+		days = [
+			o[2] for o in ORDERS if getdate("2026-01-01") <= add_days(START, o[4]) <= getdate("2026-04-30")
+		]
+		with self.freeze_time("2026-04-30"):
+			rows = run(spec)["rows"]
+			self.assertEqual(min(r[0] for r in rows), "2026-01-01")
+			self.assertEqual(sum(r[2] for r in rows), sum(days))
+			self.assertEqual(totals(parse(spec)), {"total": sum(days)})
+			by_dashboard = RunOptions(time_range=RollingRange(3, "month"))
+			unbounded = parse({**spec, "time": {"interval": "month"}})
+			self.assertEqual(totals(unbounded, by_dashboard), {"total": sum(days)})
 
 	def test_timespan_and_date_range(self):
 		result = run(
