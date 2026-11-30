@@ -4,6 +4,7 @@
 rows as a source, the same on a result. Each number is checked against plain SQL, as real users."""
 
 from collections import Counter
+from unittest.mock import patch
 
 import frappe
 from frappe.analytics import api, engine
@@ -405,6 +406,26 @@ class TestLinks(IntegrationTestCase):
 		result = run(spec)
 		self.assertEqual(self.values(result), {(0,): 2, (1,): 3})
 		self.assertEqual(result["columns"][0]["fieldtype"], "Int")
+
+	def test_a_related_value_adds_up_only_the_records_the_query_reaches(self):
+		spec = {
+			"metrics": [self.metric("N", doctype=CUSTOMER, aggregate="count")],
+			"group_by": ["invoices"],
+			"related": [self.related("invoices", doctype=INVOICE, link_field="customer")],
+			"filters": [["company", "=", "LK A"]],
+		}
+		sent = []
+		real = frappe.db.sql
+		with patch.object(frappe.db, "sql", lambda q, *a, **k: sent.append(str(q)) or real(q, *a, **k)):
+			result = run(spec)
+		expected = sql(
+			"""select n, count(*) from (select c.name, (select count(*) from `tabLK Invoice` i
+				where i.customer = c.name) n from `tabLK Customer` c where c.company = 'LK A') t group by n"""
+		)
+		self.assertEqual(self.values(result), {(n,): count for n, count in expected})
+		# the summary reads the invoices of those customers alone, not every customer's
+		(summary,) = [q for q in sent if "`tabLK Invoice`" in q]
+		self.assertIn("`customer` IN (SELECT `name` FROM `tabLK Customer` WHERE `company`=", summary)
 
 	def test_related_through_via_and_rows(self):
 		# on each invoice: the first invoice date of the same customer

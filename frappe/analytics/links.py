@@ -88,6 +88,8 @@ class Links:
 		self.summaries = {}  # a related value's key -> (subquery, ON criterion, term), shared
 		self.checked = set()  # shared
 		self._engine = {}  # the framework's engine for the source, made when first asked; shared
+		# the plain filters every query on the source takes, which a summary is limited by; shared
+		self.reach = None
 		self.joins = []  # this query's: (table or subquery, ON criterion)
 		self.made = {}  # (a new column's key, for_filtering) -> term, this query's
 
@@ -106,6 +108,7 @@ class Links:
 					"summaries",
 					"checked",
 					"_engine",
+					"reach",
 				)
 			}
 		)
@@ -429,7 +432,8 @@ class Links:
 			anchor = self.table.name
 			anchor_doctype = self.doctype
 		if r.key not in self.summaries:
-			alias = related_query(r, anchor_doctype).as_(f"_r{len(self.summaries) + 1}")
+			reach = self.reach_query() if not r.via else None
+			alias = related_query(r, anchor_doctype, reach=reach).as_(f"_r{len(self.summaries) + 1}")
 			value = Field("_v", table=alias)
 			if r.aggregate in ZERO_WHEN_EMPTY:
 				value = fn.Coalesce(value, 0)
@@ -437,6 +441,15 @@ class Links:
 		alias, on, value = self.summaries[r.key]
 		self.join(alias, on)
 		return value
+
+	def reach_query(self):
+		"""The names of the source's rows that every query on it keeps (its plain filters, `reach`),
+		as a subquery a summary keeps its keys to, so it adds up only the related records the outer
+		query can reach. None when no filter limits them. It only narrows: the outer query and the
+		summary each apply the user's permissions, so it does not read them again."""
+		if not self.reach or self.parent_doctype:
+			return None
+		return frappe.qb.get_query(self.doctype, fields=["name"], filters=self.reach, ignore_permissions=True)
 
 
 # related records
@@ -483,10 +496,10 @@ def related_link(r, anchor_doctype: str) -> tuple[list, str | None]:
 	return extra, parent
 
 
-def related_query(r, anchor_doctype: str, key_in: list | None = None):
+def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None):
 	"""`SELECT key AS _k, <aggregate> AS _v FROM related WHERE <the user's
 	permissions> AND <filters> GROUP BY key`, built by the engine as the session user. The key is
-	the Link field that points at `anchor_doctype`."""
+	the Link field that points at `anchor_doctype`; `reach`, a subquery of the names it may be."""
 	extra, parent = related_link(r, anchor_doctype)
 	filters = [list(f) for f in r.filters]
 	for f in filters:
@@ -504,7 +517,7 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None):
 		engine.check_select_field_permission(r.doctype, r.link_field, parent)
 	if r.field:
 		engine.check_select_field_permission(r.doctype, r.field, parent)
-	return frappe.qb.get_query(
+	q = frappe.qb.get_query(
 		r.doctype,
 		fields=[f"{r.link_field} as _k", {AGGREGATES[r.aggregate]: r.field or "*", "as": "_v"}],
 		filters=filters + extra,
@@ -512,6 +525,9 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None):
 		ignore_permissions=False,
 		parent_doctype=parent,
 	)
+	if reach is not None:
+		q = q.where(frappe.qb.DocType(r.doctype)[r.link_field].isin(reach))
+	return q
 
 
 def derived_fieldtype(d) -> str:

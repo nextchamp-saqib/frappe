@@ -970,6 +970,12 @@ class Query:
 		)
 		self.time_filter(metric, filters, read.has_field)
 		read.own, read.filters = len(metric.filters), filters
+		# what every query of the read takes, a number's own filters aside: a summary reads no more
+		links.reach = [
+			list(f)
+			for f in filters[read.own :]
+			if not is_condition(f, self.derived) and not links.title_path(f)
+		]
 		self._doctype_reads[metric.key] = read
 		return read
 
