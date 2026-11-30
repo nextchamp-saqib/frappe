@@ -200,6 +200,12 @@ class TestSaveAsRead(IntegrationTestCase):
 		self.assertEqual((stored.description, stored.precision), ("mine", "2"))
 		self.assertEqual(str(stored.modified), str(second["modified"]))
 
+	def test_the_metric_doctype_saves_with_its_precision_field(self):
+		# a DocType is saved in developer mode only when no field takes a name of its controller
+		frappe.get_doc("DocType", "Metric").validate_field_name_conflicts()
+		# the field holds its value, and the form reads it
+		self.assertEqual(frappe.get_doc({"doctype": "Metric", "precision": "2"}).precision, "2")
+
 	def test_a_metric_changed_since_it_was_read_is_not_overwritten(self):
 		read = self.metric()
 		_changed_elsewhere("Metric", read.name, description="theirs")

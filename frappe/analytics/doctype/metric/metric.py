@@ -11,6 +11,10 @@ from frappe.model.document import Document
 
 
 class Metric(Document):
+	# the Precision field takes the name of `Document.precision(fieldname)`, which rounds a Float,
+	# Currency or Percent field: a Metric has none
+	precision = None
+
 	def validate(self):
 		if self.filters:
 			try:
