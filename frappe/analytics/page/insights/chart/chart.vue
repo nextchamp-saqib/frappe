@@ -2,7 +2,7 @@
 // frappe.analytics.chart: draws an analytics query result. It draws and does nothing else:
 // the caller fetches, and hears clicks through `onPointClick`. The mapping from the result
 // to the chart is chart_config.js, which the Flow chat shares.
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { Button } from "frappe-ui";
 import { BarChart, ChartCard, DonutChart, LineChart, NumberCard } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
@@ -83,6 +83,14 @@ const parsed = computed(() => {
 });
 
 const config = computed(() => parsed.value.config);
+// what was drawn, for a page that shows the rows too: a chart that could not be drawn is a table,
+// with the notes that say why
+const emit = defineEmits(["drawn"]);
+watch(
+	() => [config.value?.type || null, (config.value?.notes || []).join("\n")],
+	([type]) => emit("drawn", { type, notes: config.value?.notes || [] }),
+	{ immediate: true }
+);
 
 const error_message = computed(() => {
 	const error = props.error || parsed.value.error || config.value?.refused;

@@ -94,6 +94,15 @@ async function keep_way() {
 		keeping_way.value = false;
 	}
 }
+// what the chart drew: a chart that could not be drawn is a table, which the rows already are
+const drawn = ref(null);
+const drawn_as_table = computed(
+	() => drawn.value?.type === "table" && ex.chart_type.value !== "Table" && !number_card.value
+);
+// one name for the chart (critic 125 #36): the Chart tab's Title shows what Save as Chart offers
+const offered_title = computed(
+	() => ex.chart_options.value.title || chart_ref.value?.title || ex.save_title.value
+);
 async function save_chart() {
 	const c = chart_ref.value;
 	if (!c?.can_write) {
@@ -733,7 +742,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:why_not="types_why_not"
 						:split="split"
 						:y_placeholder="ex.labels.value[0] || ''"
-						:title_placeholder="chart_ref?.title || ex.save_title.value"
+						:title_placeholder="offered_title"
 						period
 						@update:chart_type="(v) => (ex.chart_type.value = v)"
 						@update:options="(v) => (ex.chart_options.value = v)"
@@ -807,10 +816,12 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:formats="host.number_formats"
 						/>
 					</div>
+					<!-- a chart that cannot be drawn is hidden, still told what to draw; the note says why -->
 					<div
 						v-else
+						v-show="!drawn_as_table"
 						class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden rounded-5 border border-outline-gray-2 p-3"
-						data-explore="chart"
+						:data-explore="drawn_as_table ? null : 'chart'"
 					>
 						<AnalyticsChart
 							v-if="rows_chart"
@@ -822,6 +833,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:title="ex.chart_options.value.title || ''"
 							:empty_text="empty_text"
 							:card="false"
+							@drawn="(d) => (drawn = d)"
 						/>
 						<AnalyticsChart
 							v-else
@@ -835,8 +847,17 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:title="ex.chart_options.value.title || chart_ref?.title || ''"
 							:empty_text="empty_text"
 							:card="false"
+							@drawn="(d) => (drawn = d)"
 						/>
 					</div>
+					<p
+						v-if="drawn_as_table && drawn.notes.length"
+						class="flex items-start gap-2 text-sm text-ink-gray-6"
+						data-explore="chart-note"
+					>
+						<span class="lucide-info mt-0.5 size-4 shrink-0" aria-hidden="true" />
+						{{ drawn.notes[0] }}
+					</p>
 				</template>
 
 				<p
@@ -885,7 +906,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 
 		<SaveDialog
 			v-model:open="save_open"
-			:title="ex.save_title.value"
+			:title="offered_title"
 			:save="ex.save"
 			@saved="saved"
 		/>
