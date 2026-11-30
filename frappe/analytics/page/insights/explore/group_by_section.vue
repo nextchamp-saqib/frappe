@@ -52,7 +52,7 @@ function value_of(g) {
 	const c = ranges_of(g.field);
 	if (!c) return "";
 	const made = ranges_kind(c.ui.ranges, __, num);
-	if (made.kind === "steps") return __("by {0}", [Number(made.size).toLocaleString()]);
+	if (made.kind === "steps") return __("by {0}", [num(made.size)]);
 	if (made.kind === "yes_no") return __("Yes and No");
 	// a range keeps the name it was given ("No orders"), else says its ends
 	return c.ui.ranges.map((r) => r[2] || range_words(r, __)).join(", ");
