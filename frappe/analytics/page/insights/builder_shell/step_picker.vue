@@ -6,6 +6,8 @@
 //
 // A level is one of
 //   a list       { title, placeholder, groups, search_only?, noun?, no_match?, empty?, hints?,
+//                  create?(txt): the row that makes what was typed, offered last unless a row has
+//                  that name ('Create "Q4 Review"'),
 //                  search?(txt): asks the server as the search is typed and replaces groups,
 //                  current?: the key it holds now, where `current` cannot say it (one list for each
 //                  of several rows above it), top_first?: opens at its top, not on its current }

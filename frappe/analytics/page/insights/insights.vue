@@ -6,7 +6,6 @@
 import { computed, defineAsyncComponent, watch } from "vue";
 import { useHost } from "@framework/ui/island";
 
-import { go } from "./explore_link.js";
 import Home from "./home.vue";
 
 const props = defineProps({
@@ -24,6 +23,7 @@ const SCREENS = {
 	// "metrics", as "dashboards": /desk/insights/metric/<name> is the Metric form
 	metrics: defineAsyncComponent(() => import("./metric/metric_screen.vue")),
 };
+const CHARTS = defineAsyncComponent(() => import("./charts_screen.vue"));
 
 // frappe-ui's own components, the reference a critic compares a control with; its code loads only
 // on this route, and the route is there only in developer mode
@@ -43,16 +43,10 @@ const target = computed(() => {
 	const [first, ...rest] = props.route;
 	if (first === "charts" && rest[0])
 		return { screen: SCREENS.explore, route: [], query: { ...props.query, chart: rest[0] } };
+	// /desk/insights/charts with no name: the charts list, which the sidebar's Charts opens
+	if (first === "charts") return { screen: CHARTS, route: [], query: props.query };
 	return { screen: SCREENS[first] || null, route: rest, query: props.query };
 });
-
-// /desk/insights/charts with no name is no chart: the charts list, as the sidebar's Charts opens
-const host = useHost();
-watch(
-	() => props.route[0] === "charts" && !props.route[1],
-	(bare) => bare && go(host, "/desk/insights/chart", { replace: true }),
-	{ immediate: true }
-);
 
 // the sidebar lights a saved chart, a dashboard or a metric as it lights that record's form
 const DOCTYPES = { charts: "Chart", dashboards: "Dashboard", metrics: "Metric" };
@@ -81,9 +75,5 @@ watch(
 		@title="emit('title', $event)"
 		@actions="emit('actions', $event)"
 	/>
-	<Home
-		v-else-if="route[0] !== 'charts'"
-		@title="emit('title', $event)"
-		@actions="emit('actions', $event)"
-	/>
+	<Home v-else @title="emit('title', $event)" @actions="emit('actions', $event)" />
 </template>

@@ -79,6 +79,10 @@ export function search_groups(level, query, further_label = "Fields of linked re
 		if (extra.length)
 			groups.push({ label: level.search_only_label || further_label, items: extra });
 	}
+	// a level that makes what was typed (a new dashboard) offers it last, unless a row has the name
+	const named = (it) => String(it.label).trim().toLowerCase() === q;
+	if (q && level.create && !groups.some((g) => g.items.some(named)))
+		groups.push({ label: "", items: [level.create(String(query).trim())] });
 	return groups;
 }
 

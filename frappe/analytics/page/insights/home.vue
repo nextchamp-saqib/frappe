@@ -193,6 +193,7 @@ const open_explore = (target) => {
 };
 const open_dashboard = (dashboard) => go(host, dashboard_href(dashboard.name));
 const open_chart = (chart) => go(host, chart_href(chart.name));
+const CHARTS_LIST = "/desk/insights/charts";
 
 const creating = ref(false);
 
@@ -455,10 +456,17 @@ const CARD =
 				</section>
 
 				<section v-if="home.charts.length" class="flex flex-col gap-3">
-					<div class="flex h-7 items-center">
+					<div class="flex h-7 items-center justify-between gap-2">
 						<h2 class="text-lg font-semibold text-ink-gray-8">
 							{{ __("Recent charts") }}
 						</h2>
+						<Button
+							variant="ghost"
+							:label="__('All charts')"
+							icon-right="lucide-arrow-right"
+							data-home="all-charts"
+							@click="go(host, CHARTS_LIST)"
+						/>
 					</div>
 					<List
 						:columns="['auto', 'minmax(0,1fr)', 'auto', 'auto']"

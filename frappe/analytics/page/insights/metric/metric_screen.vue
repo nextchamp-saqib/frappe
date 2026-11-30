@@ -22,9 +22,8 @@ import PanelTabs from "../builder_shell/panel_tabs.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
-import NewDashboardDialog from "../new_dashboard_dialog.vue";
 import AddToDashboard from "../explore/add_to_dashboard.vue";
-import { dashboard_href, explore_href, go, metric_href } from "../explore_link.js";
+import { explore_href, go, metric_href } from "../explore_link.js";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
@@ -143,8 +142,6 @@ async function remove() {
 
 const about_at = ref(null);
 const add_at = ref(null);
-const new_dashboard = ref(false);
-const new_dashboard_chart = ref(null);
 let closed = { at: 0, what: null };
 const menus = { about: about_at, add: add_at };
 function toggle_menu(what, el) {
@@ -164,18 +161,6 @@ async function number_chart() {
 		spec: { version: 1, metrics: [{ metric: m.name.value }] },
 	});
 	return [name];
-}
-async function to_new_dashboard() {
-	try {
-		new_dashboard_chart.value = (await number_chart())[0];
-		new_dashboard.value = true;
-	} catch (e) {
-		host.notify?.(error_text(e, __), "red");
-	}
-}
-function added(name) {
-	host.notify?.(__("Added to {0}", [name]), "green");
-	go(host, dashboard_href(name));
 }
 
 // -- saving
@@ -548,13 +533,7 @@ ask_before_leaving(host, unsaved, async () => {
 			v-if="add_at && m.name.value"
 			:anchor="add_at"
 			:prepare="number_chart"
-			@new="to_new_dashboard"
 			@close="menu_closed('add')"
-		/>
-		<NewDashboardDialog
-			v-model:open="new_dashboard"
-			:chart="new_dashboard_chart"
-			@created="added"
 		/>
 		<SaveMetricDialog
 			:open="Boolean(naming)"

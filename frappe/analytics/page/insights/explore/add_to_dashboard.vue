@@ -1,7 +1,8 @@
 <script setup>
 // Add to Dashboard: the dashboards the user may change, in the one picker (grammar P1, P3, P4:
-// every row, searched as every list is), then New Dashboard. A pick puts the chart at the end of
-// that dashboard and opens it, as its reader sees it.
+// every row, searched as every list is), and, for whoever may make one, 'Create "…"' last from
+// the typed name. A pick puts the chart at the end of that dashboard; with `stay` the screen says
+// where it went with a way there (`added`), else that dashboard opens, as its reader sees it.
 import { computed, onMounted, ref } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -10,7 +11,7 @@ import { error_text } from "../errors.js";
 
 import HeadMenu from "../builder_shell/head_menu.vue";
 import StepPicker from "../builder_shell/step_picker.vue";
-import { add_chart } from "../charts.js";
+import { add_chart, new_dashboard_with } from "../charts.js";
 import { dashboard_href, go } from "../explore_link.js";
 
 const props = defineProps({
@@ -19,8 +20,10 @@ const props = defineProps({
 	charts: { type: Array, default: () => [] },
 	// makes the charts to add, when there are none yet (a metric's page makes its Number chart)
 	prepare: { type: Function, default: null },
+	// the screen stays and says where the chart went (`added`), instead of opening the dashboard
+	stay: { type: Boolean, default: false },
 });
-const emit = defineEmits(["close", "new"]);
+const emit = defineEmits(["close", "added"]);
 
 const host = useHost();
 const dashboards = ref(null);
@@ -41,9 +44,13 @@ onMounted(async () => {
 
 const level = computed(() => ({
 	title: __("Add to Dashboard"),
-	placeholder: __("Search dashboards"),
+	placeholder: can_create.value
+		? __("Search, or name a new dashboard")
+		: __("Search dashboards"),
 	noun: __("dashboard"),
-	empty: __("No dashboard you can change"),
+	empty: can_create.value
+		? __("No dashboard yet: type a name to make one")
+		: __("No dashboard you can change"),
 	loading: dashboards.value === null ? true : busy.value ? __("Adding…") : false,
 	groups: [
 		{
@@ -55,25 +62,20 @@ const level = computed(() => ({
 				dashboard: d,
 			})),
 		},
-		// a user who may not make a dashboard is not offered one
-		...(can_create.value
-			? [
-					{
-						label: "",
-						items: [{ key: "new", label: __("New Dashboard"), icon: "lucide-plus" }],
-					},
-			  ]
-			: []),
 	].filter((g) => g.items.length),
+	// a user who may not make a dashboard is not offered one
+	create: can_create.value
+		? (text) => ({
+				key: "create",
+				label: __('Create "{0}"', [text]),
+				icon: "lucide-plus",
+				create: text,
+		  })
+		: undefined,
 }));
 
 async function pick({ item }) {
 	if (busy.value) return;
-	if (item.key === "new") {
-		emit("new");
-		emit("close");
-		return;
-	}
 	busy.value = true;
 	error.value = "";
 	try {
@@ -81,10 +83,21 @@ async function pick({ item }) {
 		const charts =
 			props.charts.length || !props.prepare ? props.charts : await props.prepare();
 		const width = charts.length > 1 ? "Quarter" : "Half";
-		for (const chart of charts) await add_chart(item.dashboard, chart, width);
+		let dashboard = item.dashboard;
+		let rest = charts;
+		if (item.create) {
+			dashboard = await new_dashboard_with(item.create, charts[0], width);
+			rest = charts.slice(1);
+		}
+		for (const chart of rest) await add_chart(dashboard, chart, width);
+		if (props.stay) {
+			emit("added", dashboard);
+			emit("close");
+			return;
+		}
 		emit("close");
-		host.notify?.(__("Added to {0}", [item.dashboard]), "green");
-		go(host, dashboard_href(item.dashboard));
+		host.notify?.(__("Added to {0}", [dashboard]), "green");
+		go(host, dashboard_href(dashboard));
 	} catch (e) {
 		error.value = error_text(e, __);
 	} finally {

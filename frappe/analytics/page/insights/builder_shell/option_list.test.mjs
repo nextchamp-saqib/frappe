@@ -90,6 +90,24 @@ describe("search", () => {
     );
   });
 
+  test("a level that can make what was typed offers it last, unless a row has that name", () => {
+    const level = {
+      groups: [
+        { label: "", items: [it("a", "Sales Review"), it("b", "Sales")] },
+      ],
+      create: (text) => it("new", `Create "${text}"`),
+    };
+    assert.deepEqual(labels(search_groups(level, "sales re")), [
+      ["", ["a"]],
+      ["", ["new"]],
+    ]);
+    assert.deepEqual(labels(search_groups(level, "Q4 Board")), [["", ["new"]]]);
+    assert.deepEqual(labels(search_groups(level, " sales ")), [
+      ["", ["b", "a"]],
+    ]);
+    assert.deepEqual(labels(search_groups(level, "")), [["", ["a", "b"]]]);
+  });
+
   test("linked-record rows show only for a search", () => {
     assert.ok(
       !search_groups(LEVEL, "").some(
