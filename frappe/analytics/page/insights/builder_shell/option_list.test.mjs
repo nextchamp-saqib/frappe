@@ -506,6 +506,38 @@ test("a search keeps the first group first where the level says so, and leaves a
     "Accounts"
   );
   assert.deepEqual(search_groups(level, "cust"), []);
+  // only another group holding the name as typed goes before it: Enter picks that name
+  const quotation = {
+    first_stays: "Often explored",
+    groups: [
+      { label: "Often explored", items: [it("sq", "Supplier Quotation")] },
+      { label: "Selling", items: [it("q", "Quotation")] },
+    ],
+  };
+  assert.deepEqual(
+    search_groups(quotation, "quotation").map((g) => g.label),
+    ["Selling", "Often explored"]
+  );
+});
+
+test("the name as typed ranks above a name that only holds it", () => {
+  const level = {
+    groups: [
+      {
+        label: "Fields",
+        items: [
+          it("pct", "Commission Rate (%)"),
+          it("rate", "Commission Rate"),
+          it("is", "Is Active"),
+          it("date", "Active Date"),
+        ],
+      },
+    ],
+  };
+  const keys = (q) =>
+    search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+  assert.deepEqual(keys("commission rate"), ["rate", "pct"]);
+  assert.deepEqual(keys("active").slice(0, 2), ["is", "date"]);
 });
 
 test("a whole word typed ranks above a prefix of a longer one; an Is field reads as its word", () => {

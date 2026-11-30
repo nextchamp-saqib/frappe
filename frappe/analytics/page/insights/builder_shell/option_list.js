@@ -15,13 +15,18 @@ export function rank(label, q, hint = "") {
 	if (!q) return 5;
 	const last = l.split(" › ").pop();
 	const flat = l.replaceAll(" › ", " ");
-	if (l === q || last === q || flat === q || core(last) === q) return 0;
+	if (exact(l, q) || core(last) === q) return 0;
 	if (last.startsWith(q) || flat.startsWith(q)) return 1;
 	if (word_start(l, q)) return 2;
 	const words = q.split(/\s+/);
 	if (words.length > 1 && words_start(flat, words)) return 3;
 	if (hint && word_start(String(hint).toLowerCase(), q)) return 4;
 	return -1;
+}
+
+// the name typed as it is: the whole label, its last part of a path, or the path's words
+function exact(l, q) {
+	return l === q || l.split(" › ").pop() === q || l.replaceAll(" › ", " ") === q;
 }
 
 // a yes-or-no field's name without its "Is" or "Has", and a name without its trailing note in
@@ -66,8 +71,12 @@ function word_start(text, q) {
 function rank_item(it, q) {
 	const hint = it.hint_searched === false ? "" : it.hint;
 	const r = rank(it.label, q, [hint, it.terms].filter(Boolean).join(" · "));
-	// within a rank, a whole word typed comes before a prefix of a longer word (grammar P4)
-	return r < 0 ? r : 2 * r + (whole_word(it.label, q) ? 0 : 1);
+	if (r < 0) return r;
+	// the name as typed comes before a name that only holds it ("Commission Rate" before
+	// "Commission Rate (%)"); within a rank, a whole word typed comes before a prefix of a longer
+	// word (grammar P4)
+	if (r === 0) return exact(String(it.label).toLowerCase(), q) ? 0 : 1;
+	return 2 * r + (whole_word(it.label, q) ? 0 : 1);
 }
 
 // the groups a search leaves, headings kept, each group's rows by rank and then in their order;
@@ -93,7 +102,14 @@ export function search_groups(level, query, further_label = "Fields of linked re
 		const at = level.first_stays ? groups.findIndex((g) => g.label === level.first_stays) : -1;
 		const first = at >= 0 ? groups.splice(at, 1) : [];
 		groups.sort((a, b) => best(a.items) - best(b.items));
-		groups.unshift(...first);
+		// the named group stays first, unless only another holds the name as typed: Enter picks
+		// Quotation for "quotation", not an often explored Supplier Quotation
+		if (
+			first.length &&
+			!(best(first[0].items) > 0 && groups.length && best(groups[0].items) === 0)
+		)
+			groups.unshift(...first);
+		else groups.splice(1, 0, ...first);
 	}
 	if (q && level.search_only?.length) {
 		const extra = keep(level.search_only);
