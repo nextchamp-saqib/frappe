@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { has_values, number_figures } from "./number_figures.js";
+import { figure_text, has_values, number_figures } from "./number_figures.js";
 
 const amount = {
   name: "net",
@@ -305,4 +305,62 @@ test("a count of 0, a sum of no rows and empty periods are no rows", () => {
   // a list has no values: its rows are what it shows
   assert.equal(has_values([{ name: "customer" }], [["Agra"]]), true);
   assert.equal(has_values([{ name: "customer" }], []), false);
+});
+
+test("a metric's Decimals reach every figure, in each currency, as the site writes it (critic 5 #8)", () => {
+  const out = number_figures(
+    [currency, { ...amount, precision: 0 }],
+    [
+      ["INR", 366818737.4],
+      ["USD", 10835712.45],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => f.precision),
+    [0, 0]
+  );
+  const formats = {
+    number_format: "#,##,###.##",
+    currencies: { USD: "#,###.##" },
+  };
+  assert.deepEqual(
+    out.figures.map((f) => figure_text(f, { formats })),
+    ["₹ 36,68,18,737", "$ 10,835,712"]
+  );
+  // without the site's formats, the browser's, with the same decimals
+  assert.equal(
+    figure_text({ ...out.figures[1] }, { locale: "en-US" }),
+    "$10,835,712"
+  );
+  // no Decimals: an amount keeps its two
+  assert.equal(
+    figure_text({ value: 5, currency: "USD", type: "currency" }, { formats }),
+    "$ 5.00"
+  );
+  assert.equal(
+    figure_text({ value: 12.345, type: "number", precision: 1 }, { formats }),
+    "12.3"
+  );
+  assert.equal(figure_text({ value: null }), "—");
+});
+
+test("a change from nothing is written with the value's Decimals", () => {
+  const out = number_figures(
+    [
+      month,
+      {
+        ...amount,
+        currency_field: null,
+        currency: "INR",
+        precision: 0,
+        aggregate: "sum",
+      },
+    ],
+    [["2026-11-01", 1234.56]]
+  );
+  assert.deepEqual(out.delta.figure, {
+    currency: "INR",
+    type: "currency",
+    precision: 0,
+  });
 });

@@ -16,7 +16,7 @@ import { ChartCard } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import { cell_text } from "./result_format.js";
+import { figure_text } from "./number_figures.js";
 
 const props = defineProps({
 	title: { type: String, required: true },
@@ -53,12 +53,8 @@ const shown = computed(() =>
 		? props.figures.filter((f) => present(f.value) || f.label)
 		: []
 );
-function text(f) {
-	if (!present(f.value)) return "—";
-	const type = f.currency ? "currency" : f.type || "number";
-	const column = { type, currency: f.currency || undefined };
-	return cell_text(f.value, column, {}, props.locale, props.formats);
-}
+const text = (f) =>
+	present(f.value) ? figure_text(f, { locale: props.locale, formats: props.formats }) : "—";
 // shortened as the chart's axis writes it: Desk's own, else the browser's
 const host = useHost();
 function short_text(f) {
@@ -88,6 +84,9 @@ function short_text(f) {
 const SIZES = ["text-3xl-semibold", "text-2xl-semibold", "text-xl-semibold"];
 const step = ref(0);
 const shortened = ref(false);
+// several figures stay on one line, in every card at every width (critic 5 #27): they step down
+// and shorten as one; only figures that still do not fit, shortened, go onto lines of their own
+const wrapped = ref(false);
 const first = computed(() => (shown.value.length > 1 ? 1 : 0));
 const size = computed(() => SIZES[Math.max(step.value, first.value)]);
 const texts = computed(() =>
@@ -106,11 +105,13 @@ async function fit() {
 	const run = ++fitting;
 	step.value = 0;
 	shortened.value = false;
+	wrapped.value = false;
 	await nextTick();
 	while (run === fitting && overflows()) {
 		if (Math.max(step.value, first.value) < SIZES.length - 1)
 			step.value = Math.max(step.value, first.value) + 1;
 		else if (!shortened.value) shortened.value = true;
+		else if (!wrapped.value && shown.value.length > 1) wrapped.value = true;
 		else break;
 		await nextTick();
 	}
@@ -269,9 +270,10 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					:is="opens ? 'button' : 'div'"
 					ref="figure"
 					:type="opens ? 'button' : undefined"
-					class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-2 text-left tabular-nums text-ink-gray-9"
+					class="flex min-w-0 items-baseline gap-x-3 gap-y-0.5 rounded-2 text-left tabular-nums text-ink-gray-9"
 					:class="[
 						size,
+						wrapped ? 'flex-wrap' : 'flex-nowrap',
 						opens
 							? 'cursor-pointer outline-none hover:text-ink-gray-7 focus-visible:ring-2 focus-visible:ring-outline-gray-3'
 							: '',

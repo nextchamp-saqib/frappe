@@ -3,6 +3,11 @@
 // figures are of when the result is over time; and, for one figure, its change against the period
 // before: a percent, or from nothing the change in the value's own unit.
 import { format_period, metric_format, time_grain } from "../chart/chart_config.js";
+import {
+	formatCurrency,
+	formatNumber,
+} from "../../../../../ui/src/components/FormLayout/formatNumber.ts";
+import { cell_text } from "./result_format.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -57,6 +62,8 @@ function figures_of(
 	const currency_of = (row) =>
 		c >= 0 ? row[c] || null : b >= 0 ? by.currencies[row[b]] || null : fixed;
 	const format = metric_format(metric);
+	// the value's own decimals (a metric's Decimals): every figure of it is written with them
+	const precision = Number.isInteger(metric.precision) ? { precision: metric.precision } : {};
 	const kind =
 		format === "Percent" ? "percent" : metric.fieldtype === "Int" ? "count" : "number";
 
@@ -93,6 +100,7 @@ function figures_of(
 			value: f.value,
 			currency: f.currency,
 			type: f.currency ? "currency" : kind,
+			...precision,
 			...(out.length > 1 && f.label ? { label: f.label } : {}),
 		}));
 	}
@@ -160,10 +168,52 @@ function figures_of(
 			const tone =
 				!good || value === 0 ? "neutral" : (good === "Higher") === up ? "good" : "bad";
 			delta = { value, unit: pts ? " pts" : from_zero ? "" : "%", tone, caption };
-			if (from_zero) delta.figure = { currency: figures[0].currency, type: figures[0].type };
+			if (from_zero)
+				delta.figure = {
+					currency: figures[0].currency,
+					type: figures[0].type,
+					...precision,
+				};
 		}
 	}
 	return { figures, period, delta, bucket: last };
+}
+
+/** A figure as every number card writes it (a dashboard's card, a metric's page, home's tiles):
+ * in its currency, with the site's grouping when `formats` are given, and with its value's own
+ * decimals (`precision`, a metric's Decimals) when it has them. "—" for no value. */
+export function figure_text(f, { locale, formats = null } = {}) {
+	if (f.value === null || f.value === undefined || Number.isNaN(f.value)) return "—";
+	const type = f.currency ? "currency" : f.type || "number";
+	const digits = f.precision;
+	if (!Number.isInteger(digits) || type === "count")
+		return cell_text(
+			f.value,
+			{ type, currency: f.currency || undefined },
+			{},
+			locale,
+			formats
+		);
+	const site = formats && (formats.currencies?.[f.currency] || formats.number_format);
+	if (site && type === "currency")
+		return formatCurrency(f.value, {
+			numberFormat: site,
+			currency: f.currency,
+			precision: digits,
+		});
+	if (site && type === "number")
+		return formatNumber(f.value, { numberFormat: site, precision: digits });
+	const fixed = { minimumFractionDigits: digits, maximumFractionDigits: digits };
+	if (type === "percent")
+		return new Intl.NumberFormat(locale || "en-US", { style: "percent", ...fixed }).format(
+			f.value / 100
+		);
+	return new Intl.NumberFormat(locale || "en-US", {
+		...(type === "currency"
+			? { style: "currency", currency: f.currency, currencyDisplay: "narrowSymbol" }
+			: {}),
+		...fixed,
+	}).format(f.value);
 }
 
 /** The first day of the period before the one that starts on `iso`, as the result writes it. */
