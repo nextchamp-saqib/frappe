@@ -13,7 +13,9 @@ import { translate as __ } from "@framework/ui/utils";
 import CurrencyRefusal from "./builder_shell/currency_refusal.vue";
 import NumberCard from "./builder_shell/number_card.vue";
 import { has_values, number_figures } from "./builder_shell/number_figures.js";
+import { number_empty } from "./dashboard/card_filters.js";
 import { metric_href } from "./explore_link.js";
+import { plural } from "./explore/state.js";
 import { keep_way, way_of } from "./metric/metric_ways.js";
 
 const props = defineProps({
@@ -91,11 +93,19 @@ const empty = computed(
 		!result.value.refused &&
 		(Boolean(nothing_yet.value) || !has_values(result.value.columns, result.value.rows))
 );
+// a dashboard's number card's words, cut where the tile has no room, never others (critic 5 A-5)
 const empty_message = computed(() => {
 	if (!empty.value) return "";
-	// the subtitle names the period ("Dec 2026 (to date)"): the message does not say it again
-	if (nothing_yet.value) return __("Nothing yet");
-	return __("Nothing in the last 12 months");
+	const doctype = props.metric.doctype || props.metric.document_type;
+	return number_empty(
+		{
+			result: result.value,
+			number: number.value,
+			many: doctype ? plural(__(doctype)) : "",
+			own_period: __("Last 12 months"),
+		},
+		__
+	).message;
 });
 const subtitle = computed(() =>
 	[number.value?.period, way.value?.label].filter(Boolean).join(" · ")

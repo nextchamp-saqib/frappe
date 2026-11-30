@@ -14,6 +14,8 @@ import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { limited_note } from "../chart/chart_config.js";
+import { describe_filters, number_empty } from "../dashboard/card_filters.js";
+import { plural } from "../explore/state.js";
 import ChartNote from "../chart/chart_note.vue";
 import { write_chart } from "../charts.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -74,12 +76,20 @@ const empty = computed(() => {
 	if (!r || m.error.value || asks_a_way.value || r.refused) return false;
 	return !has_values(r.columns, r.rows);
 });
+// a dashboard's number card's words, as every empty number says them (critic 5 A-5)
 const empty_message = computed(() => {
 	if (m.is_formula.value) return __("Its parts have no data");
-	const doctype = __(m.doc.document_type || "");
-	return m.doc.filters?.length
-		? __("No {0} found with this metric's filters", [doctype])
-		: __("No {0} found", [doctype]);
+	const filters = Array.isArray(m.doc.filters) ? m.doc.filters : [];
+	const field_of = (f) => (m.fields.value || []).find((x) => x.fieldname === f) || null;
+	return number_empty(
+		{
+			result: m.number.value,
+			number: number.value,
+			many: plural(__(m.doc.document_type || "")),
+			own: describe_filters(filters, { __, label_of: m.label_of, field_of }),
+		},
+		__
+	).message;
 });
 // what left the number empty, with the way to change it (T3): the metric's filters, in its panel
 const empty_actions = computed(() =>

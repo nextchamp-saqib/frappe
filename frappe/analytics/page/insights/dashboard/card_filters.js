@@ -2,6 +2,7 @@
 
 import { ANY_TIME } from "./periods.js";
 import { UNDER, filter_words } from "../builder_shell/conditions.js";
+import { has_values } from "../builder_shell/number_figures.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -324,12 +325,35 @@ export function empty_state(
 	}
 	// the card's own: its period, its filters, or else the value's own conditions
 	let message;
+	// its conditions joined as the panel joins them (critic 5 A-4)
+	const where = joined_conditions(own, __);
 	if (own_range && own.length)
-		message = __("No {0} in {1} where {2}", [noun, lower(own_range), own.join(", ")]);
+		message = __("No {0} in {1} where {2}", [noun, lower(own_range), where]);
 	else if (own_range) message = __("No {0} in {1}", [noun, lower(own_range)]);
-	else if (own.length) message = __("No {0} where {1}", [noun, own.join(", ")]);
+	else if (own.length) message = __("No {0} where {1}", [noun, where]);
 	else message = __("No {0} that {1} counts", [noun, title || __("this card")]);
 	return { message, actions: explore };
+}
+
+/** What an empty number says, wherever a number is drawn: a dashboard's card, Explore, a saved
+ * chart, a metric's page and home's tile (critic 5 A-5). `result` is the engine's, `number` its
+ * `number_figures`; its last period empty while those before are not, or a period to date with
+ * nothing yet, is named ("No Sales Invoices yet this month"); else `empty_state`'s cause. A tile
+ * with no room cuts these words, never says others. */
+export function number_empty({ result, number, many = "", own_period = "", own = [] }, __ = ID) {
+	const r = result || {};
+	let last = null;
+	if (number?.period && (number.nothing_yet || has_values(r.columns || [], r.rows || []))) {
+		const bucket = String(number.bucket ?? "").slice(0, 10);
+		last = {
+			period: number.period,
+			grain: r.covers?.interval || "",
+			partial:
+				Boolean(number.nothing_yet) ||
+				(Boolean(bucket) && String(r.partial?.last?.period || "").slice(0, 10) === bucket),
+		};
+	}
+	return empty_state({ why: r.empty || null, many, own_period, own, last }, __);
 }
 
 // whether the bar's filter `key` adds nothing to the card's own filters, so the subtitle says it

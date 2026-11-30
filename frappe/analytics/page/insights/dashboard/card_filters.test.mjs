@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   card_period,
   card_subtitle,
+  number_empty,
   clean_filter,
   describe_filters,
   empty_state,
@@ -574,5 +575,50 @@ test("critic 5 A-4: a Check reads Yes, and a card's conditions join with and, as
   assert.equal(
     card_subtitle({ period: "This year", own }),
     "This year · Is Return is Yes and Status is Unpaid, Overdue and Grand Total more than 3,00,000"
+  );
+});
+
+test("critic 5 A-5: an empty number says the card's words wherever it is drawn", () => {
+  const count = { name: "n", kind: "metric" };
+  // no row of the DocType at all
+  assert.equal(
+    number_empty({
+      result: {
+        columns: [count],
+        rows: [[0]],
+        empty: { doctype: "Asset", cause: "none" },
+      },
+      number: { figures: [], period: "" },
+      many: "Assets",
+    }).message,
+    "No Assets yet"
+  );
+  // a month to date with nothing yet (home's tile, a card, Explore)
+  assert.equal(
+    number_empty({
+      result: { columns: [count], rows: [], covers: { interval: "month" } },
+      number: {
+        figures: [],
+        period: "Dec 2026 (to date)",
+        nothing_yet: "Dec 2026",
+      },
+      many: "Sales Invoices",
+      own_period: "Last 12 months",
+    }).message,
+    "No Sales Invoices yet this month"
+  );
+  // nothing in the period it reads
+  assert.equal(
+    number_empty({
+      result: {
+        columns: [count],
+        rows: [],
+        empty: { doctype: "Sales Invoice", cause: "own" },
+      },
+      number: { figures: [], period: "" },
+      many: "Sales Invoices",
+      own_period: "Last 12 months",
+    }).message,
+    "No Sales Invoices in last 12 months"
   );
 });
