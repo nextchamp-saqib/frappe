@@ -30,6 +30,24 @@ def not_permitted_values(doctype: str, values: list, source: str | None = None, 
 	return [v for v in out if not has_under(doctype, v, allowed)] if tree else out
 
 
+def limited_by(sources) -> list[dict]:
+	"""What the user's User Permissions limit the rows of `sources` to, as `frappe.get_list` applies
+	them: for each DocType of a record, the records the user may read, where a source links it (or
+	is it) by a field that does not ignore User Permissions. Empty for a user they do not limit."""
+	permissions = get_user_permissions(frappe.session.user)
+	if not permissions:
+		return []
+	out = {}
+	for source in sources:
+		if not frappe.db.exists("DocType", source, cache=True):
+			continue
+		meta = frappe.get_meta(source)
+		for target in {source, *(restricting_doctype(df) for df in meta.get_link_fields())} - {None}:
+			if docs := get_allowed_docs_for_doctype(permissions.get(target) or [], source):
+				out.setdefault(target, set()).update(docs)
+	return [{"doctype": d, "values": sorted(v)} for d, v in sorted(out.items())]
+
+
 def has_under(doctype: str, value, names) -> bool:
 	"""Whether one of `names` is `value` or under it in the tree of `doctype`."""
 	tree = frappe.qb.DocType(doctype).as_("_tree")

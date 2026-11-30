@@ -55,6 +55,7 @@ from frappe.analytics.spec import (
 	FormulaMetric,
 	RangeGroup,
 	RollingRange,
+	Rows,
 	SavedMetric,
 	Spec,
 	Time,
@@ -82,7 +83,7 @@ from frappe.analytics.terms import (
 	local_dict,
 	source_has_field,
 )
-from frappe.analytics.user_permissions import restricting_doctype, say_not_permitted
+from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
 from frappe.query_builder.custom import DateTrunc
 from frappe.utils import (
 	get_system_timezone,
@@ -571,6 +572,8 @@ class Query:
 			result["empty_periods_not_filled"] = True
 		if self.is_sub_query:
 			return result
+		if limits := limited_by(spec_doctypes(self.spec)):
+			result["limited_by"] = limits
 		if partial := self.partial_periods(keys):
 			result["partial"] = partial
 		if self.range:
@@ -1897,6 +1900,20 @@ def metric_doctypes(m, depth=0) -> set[str]:
 			out |= metric_doctypes(ref, depth + 1)
 		return out
 	return {row.document_type} if row.document_type else set()
+
+
+def spec_doctypes(spec: Spec | Rows) -> set[str]:
+	"""The DocTypes a spec's metrics, or a rows query, read, through saved metrics, formulas and
+	steps: the ones a dashboard's filter by fieldname or on a record reaches."""
+	out = {spec.source.doctype} - {None} if isinstance(spec, Rows) else set()
+	for s in (*(() if isinstance(spec, Rows) else (spec,)), *spec.steps.values()):
+		for m in s.metrics:
+			for part in (m, *getattr(m, "parts", ())):
+				if isinstance(part, SavedMetric):
+					out |= metric_doctypes(part.metric)
+				elif isinstance(part, AggregateMetric) and part.doctype:
+					out.add(part.doctype)
+	return out
 
 
 # the steps before a metric on a step

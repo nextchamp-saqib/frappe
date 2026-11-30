@@ -13,6 +13,8 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
+import { limited_note } from "../chart/chart_config.js";
+import ChartNote from "../chart/chart_note.vue";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import { source_level } from "../builder_shell/levels.js";
@@ -194,6 +196,8 @@ const one_figure = computed(() => {
 	);
 });
 const number_like = computed(() => ex.chart_type.value === "Number" && one_figure.value);
+// a number shows what the reader's User Permissions let them read: said under it, as a chart says it
+const limited = computed(() => limited_note(result.value?.limited_by, { __ }));
 const number_card = computed(() => {
 	const r = result.value;
 	if (!r || !number_like.value) return null;
@@ -887,6 +891,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:locale="host.locale"
 							:formats="host.number_formats"
 						/>
+						<ChartNote v-if="limited" :note="limited" />
 					</div>
 					<!-- a chart that cannot be drawn is hidden, still told what to draw; the note says why -->
 					<div
@@ -913,6 +918,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:columns="shown_result.columns"
 							:rows="result.rows"
 							:partial="result.partial"
+							:limited_by="result.limited_by || null"
 							:range_end="result.covers?.end || null"
 							:options="chart_options"
 							:subtitle="subtitle"

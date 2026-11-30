@@ -522,6 +522,7 @@ ask_before_leaving(host, unsaved, async () => {
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
+						:limited_by="m.by_month.value.limited_by || null"
 						:title="__('By month')"
 						:card="false"
 					/>

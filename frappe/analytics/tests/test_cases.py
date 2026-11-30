@@ -2996,6 +2996,17 @@ class TestCases(IntegrationTestCase):
 		card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
 		self.assertEqual(card["run"]["record_as_filters"], {"customer": None})
 
+	def test_a_result_names_what_user_permissions_limited(self):
+		"""Kaveri reads her company's rows alone: a number, and a list, say so for the chart to say
+		"Shows what you can read". One they do not limit says nothing."""
+		spec = fixture_spec(self.entry("UR40", "invoices")["spec"])
+		rows = self.saved_chart("RV08 limited", "List", fixture_spec(self.cases["RV08"]["rows"]))
+		self.assertNotIn("limited_by", api.query(spec))
+		frappe.set_user(USERS["kaveri"])
+		limited = [{"doctype": PREFIX + "Company", "values": [KAVERI]}]
+		self.assertEqual(api.query(spec)["limited_by"], limited)
+		self.assertEqual(api.get_chart_data(rows)["result"]["limited_by"], limited)
+
 	def test_edit_previews_a_record_filter_by_each_sources_own_field(self):
 		invoices = self.saved_chart(
 			"UR40 invoices", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"])

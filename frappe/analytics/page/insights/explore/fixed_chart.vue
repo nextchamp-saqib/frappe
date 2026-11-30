@@ -289,6 +289,7 @@ defineExpose({ refresh, result, made_from });
 					:columns="result.columns"
 					:rows="result.rows"
 					:partial="result.partial"
+					:limited_by="result.limited_by || null"
 					:totals="result.totals || null"
 					:range_end="result.covers?.end || null"
 					:options="options"

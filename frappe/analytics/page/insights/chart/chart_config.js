@@ -107,9 +107,30 @@ export function series_color(name) {
  * @param {Array<Object>} columns
  * @param {Array<Array>} rows
  * @param {Object} [options]
- * @param {Object} [env]  also the result's `partial`, when it has one
+ * @param {Object} [env]  also the result's `partial` and `limited_by`, when it has them
  */
 export function chart_config(chart_type, columns = [], rows = [], options = {}, env = {}) {
+	const config = drawn_config(chart_type, columns, rows, options, env);
+	const limited = limited_note(env.limited_by, env);
+	return limited ? { ...config, notes: [...config.notes, limited] } : config;
+}
+
+/** "Shows what you can read: Kaveri Traders": the records the reader's User Permissions limit a
+ * result's numbers to (its `limited_by`), or "". */
+export function limited_note(limited_by, env = {}) {
+	const values = (limited_by || []).flatMap((l) => l.values || []);
+	if (!values.length) return "";
+	const shown =
+		values.length > 3
+			? translate(env, "{0} and {1} more", [
+					values.slice(0, 3).join(", "),
+					values.length - 3,
+			  ])
+			: values.join(", ");
+	return translate(env, "Shows what you can read: {0}", [shown]);
+}
+
+function drawn_config(chart_type, columns, rows, options, env) {
 	const type = String(chart_type || "Bar").toLowerCase();
 	if (!CHART_TYPES.map((t) => t.toLowerCase()).includes(type)) {
 		throw new Error(translate(env, "Unknown chart type {0}", [chart_type]));

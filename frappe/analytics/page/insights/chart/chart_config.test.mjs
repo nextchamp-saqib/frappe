@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import {
   axes_of,
   chart_config,
+  limited_note,
   DEFAULT_SLICES,
   format_period,
   point_for_event,
@@ -1253,6 +1254,29 @@ describe("the Chart tab's options (spec part 11)", () => {
     );
     assert.equal(area.component_props.seriesConfig["Net Sales"].type, "area");
     assert.deepEqual(area.component_props.y2, ["Invoices"]);
+  });
+
+  test("a reader limited by User Permissions is told what the numbers show", () => {
+    const limited_by = [{ doctype: "Company", values: ["Kaveri Traders"] }];
+    for (const type of ["Bar", "Number", "Table"]) {
+      const { notes } = chart_config(
+        type,
+        [MONTH, SALES],
+        monthly,
+        {},
+        { limited_by }
+      );
+      assert.equal(notes.at(-1), "Shows what you can read: Kaveri Traders");
+    }
+    assert.equal(
+      limited_note([
+        { doctype: "Company", values: ["A", "B"] },
+        { doctype: "Territory", values: ["North", "South"] },
+      ]),
+      "Shows what you can read: A, B, North and 1 more"
+    );
+    assert.equal(limited_note([]), "");
+    assert.deepEqual(chart_config("Bar", [MONTH, SALES], monthly).notes, []);
   });
 
   test("a series takes the colour the person picked; a split's take the palette's (DK19)", () => {

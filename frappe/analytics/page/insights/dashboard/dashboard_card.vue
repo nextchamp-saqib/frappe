@@ -16,6 +16,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
+import { limited_note } from "../chart/chart_config.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
@@ -414,6 +415,12 @@ const notes = computed(() => {
 		);
 	return note ? [...out, note] : out;
 });
+// the info mark says the bar's misses and what the reader's User Permissions let them read
+// ("Shows what you can read: Kaveri Traders"), which the subtitle does not lead with
+const info_notes = computed(() => {
+	const limited = limited_note(result.value?.limited_by, { __ });
+	return limited ? [...notes.value, { key: "(limited)", why: limited }] : notes.value;
+});
 const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
 	return data.value?.chart?.options || props.item.chart_doc?.options || {};
@@ -653,7 +660,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
-							:notes="notes"
+							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -673,7 +680,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
-							:notes="notes"
+							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -712,7 +719,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
-							:notes="notes"
+							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -731,7 +738,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
-							:notes="notes"
+							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -786,7 +793,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 				>
 					<template #actions>
 						<CardActions
-							:notes="notes"
+							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"

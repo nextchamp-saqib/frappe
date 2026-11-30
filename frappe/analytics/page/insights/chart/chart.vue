@@ -9,6 +9,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { chart_config, point_for_event } from "./chart_config.js";
+import ChartNote from "./chart_note.vue";
 import ResultTable from "./result_table.vue";
 import "./dark_ramp.css";
 
@@ -18,6 +19,8 @@ const props = defineProps({
 	rows: { type: Array, default: () => [] },
 	// the result's partial buckets (frappe.analytics.engine), when it has them
 	partial: { type: Object, default: null },
+	// what the reader's User Permissions limit the numbers to (the result's `limited_by`): said
+	limited_by: { type: Array, default: null },
 	// the result's totals, the spec run without its groups, for a Table's total row
 	totals: { type: Object, default: null },
 	// the last day of the result's range, for `options.axis_to_range_end`
@@ -93,6 +96,7 @@ const parsed = computed(() => {
 			config: chart_config(props.chart_type, props.columns, props.rows, props.options, {
 				...env,
 				partial: props.partial,
+				limited_by: props.limited_by || undefined,
 				totals: props.totals || undefined,
 				range_end: props.range_end || undefined,
 			}),
@@ -261,18 +265,7 @@ function on_number_click() {
 				</template>
 			</component>
 		</ChartCard>
-		<p
-			v-for="note in notes"
-			:key="note"
-			class="flex shrink-0 items-start gap-1.5 text-p-sm text-ink-gray-6"
-			data-chart-note
-		>
-			<span
-				class="lucide-info mt-0.5 size-3.5 shrink-0 text-ink-gray-5"
-				aria-hidden="true"
-			/>
-			<span>{{ note }}</span>
-		</p>
+		<ChartNote v-for="note in notes" :key="note" :note="note" />
 	</div>
 </template>
 

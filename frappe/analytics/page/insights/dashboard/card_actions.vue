@@ -1,7 +1,7 @@
 <script setup>
 // A card's controls in its header row: in Edit its grip, its ⋯ (Open in Explore) and its ×,
 // always in view (N1); else the ⋯ menu. A small spinner while the card reloads over what it shows. An info mark says why the
-// dashboard's bar did not reach the card (grammar U6): a click, a tap or Enter opens the reasons,
+// dashboard's bar did not reach the card (grammar U6), and what the reader's User Permissions let them read: a click, a tap or Enter opens the reasons,
 // wrapped, since a one-line tooltip runs off a phone's screen.
 import { Button, Dropdown, LoadingIndicator, Popover } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -11,7 +11,7 @@ defineProps({
 	editing: { type: Boolean, default: false },
 	loading: { type: Boolean, default: false },
 	menu: { type: Array, default: null },
-	// what the bar did not reach: [{key, short, why}]
+	// what the bar did not reach, and what the reader may read: [{key, why}]
 	notes: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["grip", "remove"]);
@@ -26,7 +26,7 @@ const emit = defineEmits(["grip", "remove"]);
 					variant="ghost"
 					size="sm"
 					icon="lucide-info"
-					:aria-label="__('What the dashboard did not reach: {0}', [title])"
+					:aria-label="__('Notes on {0}', [title])"
 					data-card-notes
 				/>
 			</template>

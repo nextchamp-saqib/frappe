@@ -17,7 +17,7 @@ from frappe.analytics import check_enabled, engine, links
 from frappe.analytics import rows as point_rows
 from frappe.analytics.calculated import kind_of
 from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
-from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count
+from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count, spec_doctypes
 from frappe.analytics.links import Links
 from frappe.analytics.periods import range_bounds, range_filters
 from frappe.analytics.rows import readable_formula
@@ -65,7 +65,7 @@ from frappe.analytics.terms import (
 	like_text,
 )
 from frappe.analytics.usage import metric_users
-from frappe.analytics.user_permissions import restricting_doctype, say_not_permitted
+from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read
@@ -461,6 +461,8 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	out["skipped_filters"] = skipped
 	if not_permitted:
 		out["not_permitted"] = not_permitted
+	elif limits := limited_by(spec_doctypes(query)):
+		out["limited_by"] = limits
 	return out
 
 
@@ -880,20 +882,6 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 	# a Select without options has nothing to pick from
 	usable = [f for f in fields.values() if f["fieldtype"] != "Select" or f.get("options")]
 	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
-
-
-def spec_doctypes(spec: Spec | Rows) -> set[str]:
-	"""The DocTypes a spec's metrics, or a rows query, read, through saved metrics, formulas and
-	steps: the ones a dashboard's filter by fieldname or on a record reaches."""
-	out = {spec.source.doctype} - {None} if isinstance(spec, Rows) else set()
-	for s in (*(() if isinstance(spec, Rows) else (spec,)), *spec.steps.values()):
-		for m in s.metrics:
-			for part in (m, *getattr(m, "parts", ())):
-				if isinstance(part, SavedMetric):
-					out |= engine.metric_doctypes(part.metric)
-				elif isinstance(part, AggregateMetric) and part.doctype:
-					out.add(part.doctype)
-	return out
 
 
 # sources
