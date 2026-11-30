@@ -512,14 +512,17 @@ const MARK_ICON = {
 		</Section>
 
 		<Section v-if="shows.stack" :title="__('Stack')" :can_add="false" :count="1">
-			<Item
-				v-if="stack_reason"
-				icon="lucide-layers"
-				:label="stack_label"
-				:value="stack_reason"
-				readonly
-				data-option="stacked"
-			/>
+			<!-- the reason is a line under the item: in the item's value it was cut (N3) -->
+			<template v-if="stack_reason">
+				<Item
+					icon="lucide-layers"
+					:label="stack_label"
+					:value="__('Not stacked')"
+					readonly
+					data-option="stacked"
+				/>
+				<p class="text-p-sm text-ink-gray-5" data-stack-why>{{ stack_reason }}</p>
+			</template>
 			<Item
 				v-else
 				icon="lucide-layers"
