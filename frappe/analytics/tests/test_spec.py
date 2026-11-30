@@ -807,11 +807,19 @@ class TestSpecVersions(IntegrationTestCase):
 			# nothing it holds is newer than version 1, so version 1 still reads it
 			self.assertEqual(dump(spec)["version"], 1)
 
-	def test_every_stored_chart_reads_as_this_version(self):
-		for name, text in frappe.get_all("Chart", fields=["name", "spec"], as_list=True):
-			with self.subTest(name):
-				spec = parse(text)
-				self.assertEqual(parse(dump(spec)), spec)
+	def test_every_case_reads_as_this_version(self):
+		"""Each spec of `cases/*.json`, as its Chart stores it: read, stored again, and read the same."""
+		from frappe.analytics.tests.test_cases import load_cases
+
+		cases = load_cases()
+		self.assertTrue(cases)
+		for case in cases:
+			for entry in case["specs"]:
+				with self.subTest(case["id"], spec=entry["name"]):
+					stored = parse_stored(entry["spec"], entry["chart_type"])
+					again = dump_stored(stored, entry["chart_type"])
+					self.assertEqual(again["version"], 1)
+					self.assertEqual(parse_stored(again, entry["chart_type"]), stored)
 
 
 # a rows query and a chart's options of each shape, as `dump_rows` and `dump_options` write them
