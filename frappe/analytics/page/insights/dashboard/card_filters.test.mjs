@@ -278,7 +278,12 @@ test("a card says a filter left out by Applies to", () => {
   });
   assert.deepEqual(
     notes.map((n) => [n.short, n.why]),
-    [["every territory", "The Territory filter does not apply to this card."]]
+    [
+      [
+        "every territory",
+        "The Territory filter leaves this card out: see its Where it applies.",
+      ],
+    ]
   );
 });
 

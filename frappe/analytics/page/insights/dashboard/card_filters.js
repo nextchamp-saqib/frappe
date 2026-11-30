@@ -197,7 +197,10 @@ export function skip_notes(
 	}
 	// left out by Applies to: the card is not sent that value (`values_for`), so it is not in `values`
 	for (const k of left_out)
-		every(k, __("The {0} filter does not apply to this card.", [label_of(k)]));
+		every(
+			k,
+			__("The {0} filter leaves this card out: see its Where it applies.", [label_of(k)])
+		);
 	return out;
 }
 
