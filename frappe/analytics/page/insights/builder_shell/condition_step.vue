@@ -126,13 +126,15 @@ const choice_rows = () =>
 	);
 const values_level = computed(() => {
 	const all = choice_rows();
-	// a chosen value the list does not hold now (a Link's search found others) stays in view
-	for (const k of chosen_at_open)
-		if (!all.some((o) => o.key === k)) all.unshift({ key: k, label: String(k) });
 	if (!chosen_at_open.size) return { groups: [{ label: "", items: all }] };
+	// in the order the value holds them, as the bar says them; one the list does not hold now (a
+	// Link's search found others) stays in view
+	const chosen = [...chosen_at_open].map(
+		(k) => all.find((o) => o.key === k) || { key: k, label: String(k) }
+	);
 	return {
 		groups: [
-			{ label: __("Chosen"), items: all.filter((o) => chosen_at_open.has(o.key)) },
+			{ label: __("Chosen"), items: chosen },
 			{ label: __("The rest"), items: all.filter((o) => !chosen_at_open.has(o.key)) },
 		],
 	};
