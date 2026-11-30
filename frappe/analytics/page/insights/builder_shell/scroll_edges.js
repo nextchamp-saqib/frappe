@@ -6,9 +6,12 @@ export function use_scroll_edges(box) {
 	const left = ref(false);
 	const right = ref(false);
 	const bottom = ref(false);
+	// the box's own width, for a table that shares it among its columns (list_fit.js)
+	const width = ref(0);
 	function update() {
 		const el = box.value;
 		if (!el) return;
+		width.value = el.clientWidth;
 		const start = Math.abs(el.scrollLeft);
 		left.value = start > 1;
 		right.value = start + el.clientWidth < el.scrollWidth - 1;
@@ -23,5 +26,5 @@ export function use_scroll_edges(box) {
 		if (box.value.firstElementChild) resized.observe(box.value.firstElementChild);
 	});
 	onBeforeUnmount(() => resized?.disconnect());
-	return { left, right, bottom, update };
+	return { left, right, bottom, width, update };
 }

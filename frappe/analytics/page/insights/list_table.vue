@@ -9,11 +9,15 @@
 // - a row that opens and holds a ⋯ is a static row with a stretched link, as RowActions does it;
 // - a row that only opens is one Tab stop for all rows, ↑ ↓ move, so Tab reaches what follows a long result;
 // - a load keeps the header and draws the rows' shape with frappe-ui's Skeleton (List draws no load);
-// - `scroll`: a result wider than its box scrolls sideways under a sticky header, with a shade at the edge;
+// - columns with no `width` share the box by list_fit.js's rule: a figure is never cut, a text gives
+//   way to its least width, cut at a word (`cut`, a slot gets it too); the table scrolls sideways
+//   only when that does not fit;
+// - `scroll`: a result wider than its box scrolls sideways under a sticky header, said by a shade
+//   and a ‹ › button at the edge (a fade alone is missed, and an overlay scrollbar hides at rest);
 // - a column marked `phone: false` leaves the table below `sm`, as the Responsive story hides one;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
 // - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Button, Dropdown, Skeleton } from "frappe-ui";
 import {
 	List,
@@ -28,10 +32,12 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ScrollShades from "./builder_shell/scroll_shades.vue";
 import { use_scroll_edges } from "./builder_shell/scroll_edges.js";
+import { cut_at_word, plan_columns, plan_tracks } from "./list_fit.js";
 
 const props = defineProps({
-	// [{key, label, width (a grid track), align?: "end", format?: (value, row) => text,
-	//   blank?: text for no value, first?: "asc"|"desc", phone?: false}]
+	// [{key, label, width?: a grid track (none: fitted, list_fit.js), figure?: true (never cut),
+	//   measure?: (row) => the text a slot draws, extra?: px a slot adds (an icon), align?: "end",
+	//   format?: (value, row) => text, blank?: text for no value, first?: "asc"|"desc", phone?: false}]
 	columns: { type: Array, required: true },
 	rows: { type: Array, default: () => [] },
 	row_key: { type: [String, Function], default: "name" },
@@ -68,8 +74,12 @@ const key_of = (row, i) =>
 	typeof props.row_key === "function" ? props.row_key(row, i) : row[props.row_key] ?? i;
 const items = computed(() => props.rows.map((row, i) => ({ row, __k: key_of(row, i), __i: i })));
 
-const tracks = (cols) => [...cols.map((c) => c.width), ...(props.menu ? ["2rem"] : [])];
+const tracks = (cols) => [
+	...cols.map((c) => c.width || "minmax(0,1fr)"),
+	...(props.menu ? ["2rem"] : []),
+];
 const template = computed(() => {
+	if (fit.value) return fit.value.tracks;
 	const all = tracks(props.columns);
 	if (!props.columns.some((c) => c.phone === false)) return all;
 	return { base: tracks(props.columns.filter((c) => c.phone !== false)), sm: all };
@@ -152,16 +162,138 @@ function keys(e, i) {
 }
 
 const edges = use_scroll_edges(box);
+
+// the columns' widths by their widest value, measured in the cells' own fonts
+const fitting = computed(() => props.columns.some((c) => !c.width));
+const fonts = ref(0);
+const narrow = ref(false);
+let pen = null;
+const measured = new Map();
+function font_of(selector, size, weight) {
+	const el = box.value?.querySelector(selector) || box.value;
+	if (!el) return null;
+	const cs = getComputedStyle(el);
+	const own = el !== box.value;
+	return {
+		font: `${own ? cs.fontWeight : weight} ${own ? cs.fontSize : size} ${cs.fontFamily}`,
+		spacing: cs.letterSpacing,
+		scale: 1,
+	};
+}
+function measure(text, font) {
+	const key = `${font.font}|${font.spacing}|${font.scale}|${text}`;
+	if (measured.has(key)) return measured.get(key);
+	pen ||= document.createElement("canvas").getContext("2d");
+	pen.font = font.font;
+	pen.letterSpacing = font.spacing === "normal" ? "0px" : font.spacing;
+	const w = pen.measureText(text).width * font.scale;
+	if (measured.size > 20000) measured.clear();
+	measured.set(key, w);
+	return w;
+}
+// a canvas measures fast but knows no optical size or alternates (InterVariable's "opsz", "cv11"):
+// scaled by what the page draws for a sample, it cuts within a pixel of the cell
+const SAMPLE = "Sacramento Construction, Agra Builders & Sons 0123456789";
+const cell_font = computed(() => {
+	fonts.value;
+	if (!box.value || !ruler.value) return null;
+	const font = font_of('[data-slot="list-cell"]', "14px", 420);
+	const drawn = widest_of([SAMPLE], false);
+	const sketched = measure(SAMPLE, font);
+	return { ...font, scale: drawn && sketched ? drawn / sketched : 1 };
+});
+// a column's widest value, drawn by the page itself (its fonts, tabular figures): one line a value
+const ruler = ref(null);
+function widest_of(lines, figure, head = false) {
+	const el = ruler.value;
+	if (!el || !lines.length) return 0;
+	el.className = head
+		? "inline-block whitespace-pre text-sm-medium"
+		: figure
+		? "inline-block whitespace-pre text-base tabular-nums"
+		: "inline-block whitespace-pre text-base";
+	el.textContent = lines.join("\n");
+	return el.getBoundingClientRect().width;
+}
+const widest = computed(() => {
+	if (!fitting.value || !ruler.value) return null;
+	fonts.value;
+	return props.columns.map((c) => {
+		if (c.width) return null;
+		const values = props.rows.map((row) =>
+			c.measure ? c.measure(row) : text(row, c) ?? c.blank ?? "–"
+		);
+		const value = widest_of([...values, ...lines(c)], c.figure);
+		// a head's sort arrow and its gap
+		const head = props.header ? widest_of([String(c.label || "")], false, true) + 18 : 0;
+		return { value: value + (c.extra || 0) + 1, head };
+	});
+});
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+const px = (w) => {
+	const m = /^(\d+(?:\.\d+)?)(px|rem)$/.exec(w || "");
+	return m ? Number(m[1]) * (m[2] === "rem" ? rem() : 1) : null;
+};
+const fit = computed(() => {
+	if (!widest.value || !edges.width.value) return null;
+	const shown = props.columns
+		.map((c, i) => ({ c, w: widest.value[i] }))
+		.filter(({ c }) => !(narrow.value && c.phone === false));
+	const cols = shown.map(({ c, w }) =>
+		c.width ? { fixed: px(c.width) ?? 0, value: 0 } : { figure: !!c.figure, ...w }
+	);
+	if (props.menu) cols.push({ fixed: 2 * rem(), value: 0 });
+	const plan = plan_columns(cols, edges.width.value, { least: 6 * rem() });
+	// each column's width as drawn: the one that grows takes what is left
+	const left = plan.scroll ? 0 : Math.floor(edges.width.value) - plan.total;
+	const widths = Object.fromEntries(
+		shown.map(({ c }, i) => [c.key, plan.widths[i] + (i === plan.grow ? left : 0)])
+	);
+	return {
+		tracks: plan_tracks(plan),
+		min_width: plan.scroll ? `${plan.total}px` : undefined,
+		widths,
+	};
+});
+// a fitted text as its cell shows it: cut at a word, or null when it is whole
+function cut(c, t) {
+	const room = fit.value?.widths[c.key];
+	if (t == null || !room || c.figure || end(c)) return null;
+	const font = cell_font.value;
+	return font ? cut_at_word(t, room - (c.extra || 0) - 2, (x) => measure(x, font)) : null;
+}
+onMounted(() => {
+	const sm = window.matchMedia("(min-width: 640px)");
+	narrow.value = !sm.matches;
+	sm.addEventListener?.("change", () => (narrow.value = !sm.matches));
+	fonts.value++;
+	document.fonts?.ready.then(() => fonts.value++);
+});
 watch(
-	() => [props.min_width, props.rows.length],
+	() => [props.min_width, props.rows.length, fit.value?.min_width],
 	() => nextTick(edges.update)
 );
+// a ‹ › at a scrolled edge moves the table by most of its box
+function slide(way) {
+	const el = box.value;
+	el?.scrollBy({ left: way * el.clientWidth * 0.8, behavior: "smooth" });
+}
 const anchors = {};
 defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 </script>
 
 <template>
-	<div :class="scroll ? 'relative flex min-h-0 flex-col overflow-hidden' : ''" data-list-table>
+	<div
+		class="relative"
+		:class="scroll ? 'flex min-h-0 flex-col overflow-hidden' : ''"
+		data-list-table
+	>
+		<div
+			class="pointer-events-none invisible absolute h-0 w-0 overflow-hidden"
+			aria-hidden="true"
+		>
+			<span ref="ruler" />
+		</div>
 		<div
 			ref="box"
 			:class="scroll ? 'min-h-0 flex-1 overflow-auto' : ''"
@@ -169,7 +301,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 		>
 			<List
 				class="w-full list-gap-4 list-row-px-3"
-				:style="{ minWidth: min_width }"
+				:style="{ minWidth: min_width ?? fit?.min_width }"
 				:columns="template"
 				:row-height="44"
 				:aria-busy="loading || undefined"
@@ -269,7 +401,12 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 								:aria-label="text(item.row, c) || undefined"
 								@click="follow(item.row, $event)"
 							/>
-							<slot :name="`cell-${c.key}`" :row="item.row" :column="c">
+							<slot
+								:name="`cell-${c.key}`"
+								:row="item.row"
+								:column="c"
+								:cut="(t) => cut(c, t) ?? t"
+							>
 								<span v-if="text(item.row, c) === null" class="text-ink-gray-4">{{
 									c.blank ?? "–"
 								}}</span>
@@ -277,7 +414,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 									v-else
 									class="truncate"
 									:title="end(c) ? undefined : text(item.row, c)"
-									>{{ text(item.row, c) }}</span
+									>{{ cut(c, text(item.row, c)) ?? text(item.row, c) }}</span
 								>
 							</slot>
 						</ListCell>
@@ -341,6 +478,28 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 			:bottom="edges.bottom.value && !foot_row"
 			:surface="SURFACES[surface][1]"
 		/>
+		<template v-if="scroll">
+			<Button
+				v-if="edges.left.value"
+				class="absolute left-1 top-1.5 z-20"
+				size="sm"
+				variant="outline"
+				icon="lucide-chevron-left"
+				:aria-label="__('Scroll left')"
+				data-scroll-button="left"
+				@click="slide(-1)"
+			/>
+			<Button
+				v-if="edges.right.value"
+				class="absolute right-1 top-1.5 z-20"
+				size="sm"
+				variant="outline"
+				icon="lucide-chevron-right"
+				:aria-label="__('Scroll right')"
+				data-scroll-button="right"
+				@click="slide(1)"
+			/>
+		</template>
 		<slot name="foot" />
 	</div>
 </template>

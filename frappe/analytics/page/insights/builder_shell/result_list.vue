@@ -2,22 +2,15 @@
 // The result as a table, on the island's table (list_table.vue). Text at the left, numbers at the
 // right under a header at the right. Counts and amounts carry separators, an amount its own
 // currency's sign. A long text is cut, whole on hover. No rows, a load and a failure are said where
-// the rows would be. Below its columns' width the table scrolls sideways instead of crushing them;
-// an amount's column is as wide as its longest value, its total's too. A column that brings its
+// the rows would be. The table shares its width by list_fit.js's rule: an amount is never cut, its
+// total neither; a text gives way first; it scrolls sideways only when that does not fit. A column that brings its
 // own `format` (a Table chart's, chart_config.js) is written by it.
 import { computed } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
 import ListTable from "../list_table.vue";
 import ResultState from "./result_state.vue";
-import {
-	cell_text,
-	fit_numbers,
-	fit_texts,
-	is_numeric,
-	min_width,
-	track,
-} from "./result_format.js";
+import { cell_text, is_numeric } from "./result_format.js";
 
 const props = defineProps({
 	columns: { type: Array, required: true },
@@ -50,26 +43,18 @@ const emit = defineEmits(["sort", "open", "action"]);
 
 const text = (r, c) =>
 	c.format ? c.format(r[c.key], r) : cell_text(r[c.key], c, r, props.locale, props.formats);
-// the totals are measured with the rows, so no total is cut either: by its longest line
-const FOOT = Symbol("foot");
-const longest = (lines) => lines.reduce((a, b) => (`${b}`.length > a.length ? `${b}` : a), "");
-const measured = (r, c) =>
-	r === FOOT ? longest([props.foot_row[c.key] ?? ""].flat()) : text(r, c);
-const fitted = computed(() => {
-	const rows = props.foot_row ? [...props.rows, FOOT] : props.rows;
-	return fit_texts(fit_numbers(props.columns, rows, measured), rows, measured);
-});
+// a number and a date are figures, never cut (list_table.vue fits the columns, totals included)
 const columns = computed(() =>
-	fitted.value.map((c) => ({
+	props.columns.map((c) => ({
 		key: c.key,
 		label: c.label,
-		width: track(c),
+		width: c.width,
+		figure: is_numeric(c) || c.type === "date",
 		align: is_numeric(c) ? "end" : undefined,
 		format: (_, row) => text(row, c),
 		blank: c.blank || __("empty"),
 	}))
 );
-const width = computed(() => min_width(fitted.value));
 </script>
 
 <template>
@@ -83,11 +68,10 @@ const width = computed(() => min_width(fitted.value));
 		:sortable="sortable && state === 'rows'"
 		:head_menu="
 			head_menu && state === 'rows'
-				? (c) => head_menu(fitted.find((f) => f.key === c.key))
+				? (c) => head_menu(props.columns.find((f) => f.key === c.key))
 				: null
 		"
 		:clickable="open_rows"
-		:min_width="width"
 		:surface="surface"
 		:foot_row="state === 'rows' ? foot_row : null"
 		:cell_style="cell_style"
