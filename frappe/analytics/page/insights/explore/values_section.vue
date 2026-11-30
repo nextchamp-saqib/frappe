@@ -464,8 +464,6 @@ function add({ anchor, opener }) {
 }
 function edit(el, k) {
 	check_metric_permission();
-	// the product's Count opened is the person's: the first value no longer takes its place
-	if (shows_default_count(step.value)) set_numbers(shown.value);
 	// opened at its top, so what can be done to it is one step away (ticket 113)
 	open.value = {
 		anchor: el,
