@@ -12,7 +12,7 @@ import { translate as __ } from "@framework/ui/utils";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
-import { field_icon } from "../builder_shell/use_field_picker.js";
+import { values_level } from "../builder_shell/levels.js";
 import { doctype_groups } from "../doctype_groups.js";
 import FiltersSection from "../explore/filters_section.vue";
 import { go, metric_href } from "../explore_link.js";
@@ -90,50 +90,30 @@ function source_root() {
 	return level;
 }
 
-// -- Value: Count, or an aggregate of a field ("Sum of…" then the field)
+// -- Value: Explore's value picker and its words ("Count of invoices", "Sum of…", "Unique count
+// of…"), with its search by field ("Sum of Grand Total"); a Metric's value is a field's, so it
+// offers no saved metric and no formula (grammar N7, critic 5 #7)
 
-const NUMERIC = new Set(["Int", "Float", "Currency", "Percent"]);
-const AGGREGATES = [
-	["Sum", "Sum of…", "Sum of {0}"],
-	["Average", "Average of…", "Average of {0}"],
-	["Min", "Lowest…", "Lowest {0}"],
-	["Max", "Highest…", "Highest {0}"],
-	["Count Distinct", "Count of different…", "Count of different {0}"],
-];
-function fields_level(aggregate, title) {
-	const numeric = aggregate !== "Count Distinct";
-	// getters, so a picker opened while the fields load fills when they come (T4)
-	return with_fields_state({
-		title,
-		placeholder: __("Search the fields of {0}", [__(doc.document_type)]),
-		noun: __("field"),
-		empty: numeric ? __("{0} has no number to add up", [__(doc.document_type)]) : "",
-		get groups() {
-			const fields = m.fields.value.filter(
-				(f) => !f.is_date && (!numeric || NUMERIC.has(f.fieldtype))
-			);
-			return [
-				{
-					label: "",
-					items: fields.map((f) => ({
-						key: f.fieldname,
-						label: __(String(f.label).replace(COMPANY, "")),
-						icon: field_icon(f),
-						hint: currency_hint(f, fields),
-					})),
-				},
-			];
-		},
-	});
-}
-// an amount and its company-currency twin ("Grand Total" and base_grand_total, which ERPNext
-// often labels alike) are told apart by their hint (P3)
-const COMPANY = / \(Company Currency\)$/;
-function currency_hint(f, fields) {
-	if (f.fieldtype !== "Currency") return "";
-	if (COMPANY.test(f.label) || f.fieldname.startsWith("base_")) return __("Company Currency");
-	const twin = fields.some((x) => x.fieldname === `base_${f.fieldname}`);
-	return twin ? __("{0} Currency", [__(doc.document_type)]) : __("amount");
+const view = {
+	step: computed(() => ({ source: { type: "DocType", name: doc.document_type } })),
+	fields: m.fields,
+};
+// getters, so a picker opened while the fields load fills when they come (T4)
+const value_level = computed(() => values_level(view, { formula: false, metrics: false }));
+function value_root() {
+	const read = (key) => ({ get: () => value_level.value[key], enumerable: true });
+	const level = Object.defineProperties(
+		{ title: __("Value") },
+		{
+			placeholder: { value: __("Change the value…"), enumerable: true },
+			noun: read("noun"),
+			groups: read("groups"),
+			search_only: read("search_only"),
+			search_only_label: read("search_only_label"),
+			hints: read("hints"),
+		}
+	);
+	return with_fields_state(level);
 }
 // a level's loading and failed states while the source's fields are asked for, kept as getters
 // (a spread would copy what they read now)
@@ -145,28 +125,6 @@ function with_fields_state(level) {
 			retry: { value: () => m.load_fields(), enumerable: true },
 		})
 	);
-}
-function value_root() {
-	return {
-		title: __("Value"),
-		placeholder: __("Count, or add up a field…"),
-		noun: __("value"),
-		groups: [
-			{
-				label: "",
-				items: [
-					{ key: "Count", label: __("Count of rows"), icon: "lucide-hash" },
-					...AGGREGATES.map(([key, label, named]) => ({
-						key,
-						label: __(label),
-						icon: "lucide-sigma",
-						next: () => fields_level(key, __(label)),
-						name: (f) => __(named, [f.label]),
-					})),
-				],
-			},
-		],
-	};
 }
 
 // -- Date: the field the number is read over time by
@@ -199,9 +157,10 @@ function pick({ item, path }) {
 	if (what === "source") m.set_source(item.key);
 	else if (what === "date") doc.date_field = item.key || null;
 	else if (what === "value") {
-		const aggregate = path[0].key;
+		const number = item.number || {};
+		const aggregate = number.aggregate || "Count";
 		doc.aggregate = aggregate;
-		doc.field = aggregate === "Count" ? null : path[1]?.key || null;
+		doc.field = aggregate === "Count" ? null : number.field || null;
 		// a count is never money, whatever the value was before
 		if (aggregate === "Count" && doc.format === "Currency") doc.format = "Number";
 		const f = m.fields.value.find((x) => x.fieldname === doc.field);
@@ -343,7 +302,9 @@ const format_text = computed(() =>
 								'value',
 								el,
 								value_root(),
-								[doc.aggregate || 'Count', doc.field],
+								doc.aggregate && doc.aggregate !== 'Count'
+									? [doc.aggregate, `${doc.aggregate}:${doc.field}`]
+									: ['Count'],
 								doc.field && doc.aggregate && doc.aggregate !== 'Count' ? 1 : 0
 							)
 					"

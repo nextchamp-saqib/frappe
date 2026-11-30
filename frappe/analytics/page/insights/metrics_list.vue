@@ -11,6 +11,7 @@ import { error_text } from "./errors.js";
 import { relative_time } from "./dates.js";
 import { go, metric_href } from "./explore_link.js";
 import RecordList from "./record_list.vue";
+import { AGGREGATES } from "./explore/state.js";
 
 defineProps({
 	route: { type: Array, default: () => [] },
@@ -19,14 +20,8 @@ defineProps({
 const emit = defineEmits(["title", "actions"]);
 const host = useHost();
 
-const HOW = {
-	Count: __("Count"),
-	Sum: __("Sum"),
-	Average: __("Average"),
-	Min: __("Min"),
-	Max: __("Max"),
-	"Count Distinct": __("Count Distinct"),
-};
+// Explore's words for each way ("Unique Count", not the engine's "Count Distinct"; critic 5 #21)
+const HOW = Object.fromEntries(AGGREGATES.map((a) => [a.value, __(a.label)]));
 const PAGE = 200;
 const metrics = ref(null);
 const more = ref(false);
