@@ -38,6 +38,7 @@ import PeriodPicker from "./period_picker.vue";
 import {
 	candidates,
 	card_doctypes,
+	card_specs,
 	fields_to_store,
 	is_record,
 	resolve,
@@ -126,7 +127,7 @@ const item_doctypes = (item) => card_doctypes(spec_of(item), metric_doctypes);
 async function ensure_sources() {
 	const named = new Set();
 	for (const item of items.value)
-		for (const m of spec_of(item)?.metrics || [])
+		for (const m of card_specs(spec_of(item)).flatMap((s) => s.metrics || []))
 			for (const part of [m, ...(m.parts || [])])
 				if (part.metric && !(part.metric in metric_doctypes)) named.add(part.metric);
 	if (named.size) {

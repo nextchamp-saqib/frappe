@@ -9,18 +9,23 @@ const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 /** Whether a dashboard filter is on a record, not on a fieldname. */
 export const is_record = (f) => f?.match === "record";
 
-/** The DocTypes a filter on a record reaches in a chart, as `api.record_doctypes` reads them: its
- * metrics', a saved metric's (`metric_doctypes`, name -> its DocTypes), or a list's own source. A metric
- * on a step reads the step's rows, which it skips. */
+/** A chart's spec and its steps' specs: each holds metrics a filter on a record reaches (a list's
+ * rows hold none of their own). */
+export const card_specs = (spec) =>
+	spec ? [...(spec.source ? [] : [spec]), ...Object.values(spec.steps || {})] : [];
+
+/** The DocTypes a filter on a record reaches in a chart, as `engine.spec_doctypes` reads them: its
+ * metrics', a saved metric's (`metric_doctypes`, name -> its DocTypes), a list's own source, and
+ * those of its steps, whose rows a metric on a step reads. */
 export function card_doctypes(spec, metric_doctypes = {}) {
 	if (!spec) return [];
-	if (spec.source) return spec.source.doctype ? [spec.source.doctype] : [];
-	const out = new Set();
-	for (const m of spec.metrics || [])
-		for (const part of [m, ...(m.parts || [])]) {
-			if (part.metric) for (const dt of metric_doctypes[part.metric] || []) out.add(dt);
-			else if (part.doctype && !part.step) out.add(part.doctype);
-		}
+	const out = new Set(spec.source?.doctype ? [spec.source.doctype] : []);
+	for (const s of card_specs(spec))
+		for (const m of s.metrics || [])
+			for (const part of [m, ...(m.parts || [])]) {
+				if (part.metric) for (const dt of metric_doctypes[part.metric] || []) out.add(dt);
+				else if (part.doctype) out.add(part.doctype);
+			}
 	return [...out];
 }
 

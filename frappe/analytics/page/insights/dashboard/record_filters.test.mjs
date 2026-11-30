@@ -57,8 +57,15 @@ test("a card reads the DocTypes of its metrics, its saved metrics and its list",
       { key: "b", metric: "Received" },
       { key: "e", metric: "Collected share" },
       { key: "c", formula: "{a}", parts: [{ doctype: "Payment Entry" }] },
-      { key: "d", step: "s", doctype: "Customer" },
+      { key: "d", step: "s", aggregate: "count" },
     ],
+    // a metric on a step reads the step's rows: the step's own DocTypes, as the server reads them
+    steps: {
+      s: {
+        metrics: [{ key: "n", doctype: "Customer" }],
+        group_by: ["territory"],
+      },
+    },
   };
   // a formula metric reads each DocType of its parts
   const metric_doctypes = {
@@ -66,6 +73,7 @@ test("a card reads the DocTypes of its metrics, its saved metrics and its list",
     "Collected share": ["Payment Entry", "Journal Entry"],
   };
   assert.deepEqual(card_doctypes(spec, metric_doctypes).sort(), [
+    "Customer",
     "Journal Entry",
     "Payment Entry",
     "Sales Invoice",
@@ -73,6 +81,17 @@ test("a card reads the DocTypes of its metrics, its saved metrics and its list",
   assert.deepEqual(
     card_doctypes({ source: { doctype: "ToDo" }, columns: [] }),
     ["ToDo"]
+  );
+  // a list of a step's rows
+  assert.deepEqual(
+    card_doctypes(
+      {
+        source: { step: "s" },
+        steps: { s: { metrics: [{ key: "n", metric: "Received" }] } },
+      },
+      metric_doctypes
+    ),
+    ["Payment Entry"]
   );
   assert.deepEqual(card_doctypes(null), []);
 });
