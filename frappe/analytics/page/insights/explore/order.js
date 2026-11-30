@@ -1,0 +1,93 @@
+// The Order section's words and rules (grammar U2, choice 16 C): how a grouped step's rows are
+// ordered (its `sort`) and how many show (`limit`, with the rest as one row, `other`). Pure, so
+// the panel, the column heads and the tests read the same words.
+import { EACH_FIELDS, group_column, numbers_of } from "./state.js";
+
+const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
+
+/** The groupings an order or a limit can be for: every grouping but a date by its grain, whose
+ * axis keeps time's order. Each `{column, label, ranges, each}`. */
+export function orderable_groups(step, label_of) {
+	return step.group
+		.filter((g) => !g.interval)
+		.map((g) => {
+			const ranges = step.calculated.find((c) => c.fieldname === g.field && c.ui?.ranges);
+			return {
+				column: group_column(g),
+				label: ranges ? ranges.label : label_of(g.field),
+				ranges: Boolean(ranges),
+				each: Boolean(EACH_FIELDS[g.field]),
+			};
+		});
+}
+
+/** What the step's sort is, in the section's terms: `{kind: "value", index, dir}` (largest or
+ * smallest first by a value), `{kind: "group", column, dir}` (A to Z), `{kind: "mine", column}`,
+ * or `{kind: "rest"}` when it has none. `names` are the values' labels and keys, by place. */
+export function read_sort(step, groups, names) {
+	const s = step.sort;
+	if (!s?.by) return { kind: "rest" };
+	const g = groups.find((x) => x.column === s.by);
+	if (g && s.values?.length) return { kind: "mine", column: g.column };
+	if (g) return { kind: "group", column: g.column, dir: s.order || "desc" };
+	const index = names.findIndex((n) => n.includes(s.by));
+	return index >= 0 ? { kind: "value", index, dir: s.order || "desc" } : { kind: "rest" };
+}
+
+/** The Order item's value (I2): "Largest first", "A to Z", "My order"; a second value or a
+ * second grouping is named ("Net Sales: largest first", "Customer: A to Z"). */
+export function order_words(step, { groups, labels, names }, __ = fill) {
+	const s = read_sort(step, groups, names);
+	const many = step.group.length > 1;
+	const named = (who, what) => (who ? __("{0}: {1}", [who, what.toLowerCase()]) : what);
+	if (s.kind === "rest") {
+		// what the engine does without one: a limit ranks by the first value, else groups A to Z
+		if (step.limit) return named(many && groups[0]?.label, __("Largest first"));
+		if (groups.length && groups.every((g) => g.ranges)) return __("In the ranges' order");
+		return named(many && groups[0]?.label, __("A to Z"));
+	}
+	if (s.kind === "value") {
+		const what = s.dir === "asc" ? __("Smallest first") : __("Largest first");
+		const who =
+			labels.length > 1 ? labels[s.index] : many ? groups[groups.length - 1]?.label : "";
+		return named(who, what);
+	}
+	const g = groups.find((x) => x.column === s.column);
+	const who = many ? g?.label : "";
+	if (s.kind === "mine") return named(who, __("My order"));
+	return named(who, s.dir === "asc" ? __("A to Z") : __("Z to A"));
+}
+
+/** The Show item's value: "All", "Top 10", "First 5, Other". */
+export function show_words(step, { groups, names }, __ = fill) {
+	if (!step.limit) return __("All");
+	const s = read_sort(step, groups, names);
+	const top = s.kind === "rest" || (s.kind === "value" && s.dir !== "asc");
+	const n = Number(step.limit).toLocaleString();
+	const first = top ? __("Top {0}", [n]) : __("First {0}", [n]);
+	return step.other ? __("{0}, Other", [first]) : first;
+}
+
+/** Why the rest cannot be one row "Other" for this step, in words (N3); empty when it can. */
+export function other_refusal(step, { groups, labels }, __ = fill) {
+	if (groups.length !== 1) return __("The rest as Other takes one grouping besides a date");
+	if (groups[0].ranges) return __("{0} is in ranges: each range shows", [groups[0].label]);
+	if (groups[0].each)
+		return __("A record can be in several {0}: the rest is not one row", [groups[0].label]);
+	const k = numbers_of(step).findIndex((n) => n.show_as);
+	if (k >= 0) return __("{0} is a share or a change: the rest's is not one number", [labels[k]]);
+	return "";
+}
+
+/** The values of a grouping in the result as shown, for My order: the person's list first, then
+ * the result's in their order now. `null` is the empty group. The result's last row is the rest
+ * when it says `other`: not a value of the grouping. */
+export function values_to_order(step, column, result) {
+	const at = (result?.columns || []).findIndex((c) => c.name === column);
+	const rows = at < 0 ? [] : result.other ? result.rows.slice(0, -1) : result.rows;
+	const seen = rows.map((r) => (Array.isArray(r) ? r[at] : r[column]));
+	const out = [];
+	for (const v of [...(step.sort?.by === column ? step.sort.values || [] : []), ...seen])
+		if (!out.includes(v)) out.push(v);
+	return out;
+}

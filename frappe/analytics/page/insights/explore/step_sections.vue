@@ -1,5 +1,6 @@
 <script setup>
-// One step's sections in the panel. The first step: Source, Filters, Group By, Values, and Columns while it
+// One step's sections in the panel. The first step: Source, Filters, Group By, Values, Order while it
+// groups, and Columns while it
 // is a list of rows. A later step (grammar S5, choice 7 pick A) is told from the
 // first by a line that names it and what it works on ("Then, of the result by Customer, Month"),
 // with a × that removes it, always shown (N1); its sections are headed as the first's. Each
@@ -11,6 +12,7 @@ import { translate as __ } from "@framework/ui/utils";
 import ColumnsSection from "./columns_section.vue";
 import FiltersSection from "./filters_section.vue";
 import GroupBySection from "./group_by_section.vue";
+import OrderSection from "./order_section.vue";
 import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
 import { INTERVALS, after_close, is_empty_step, mode } from "./state.js";
@@ -131,6 +133,7 @@ watch(
 			<template v-if="has_group">
 				<GroupBySection @closed="closed('group')" />
 				<ValuesSection />
+				<OrderSection v-if="step.group.length" />
 				<ColumnsSection v-if="is_rows" />
 			</template>
 		</template>
