@@ -39,6 +39,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 	(
 		*("query.version", "query.metrics", "query.group_by", "query.time", "query.filters"),
 		*("query.related", "query.order_by", "query.limit", "query.steps"),
+		# the groups past the limit as one row, "Other"
+		"query.other",
 		*("saved_metric.metric", "saved_metric.key", "saved_metric.label", "saved_metric.show_as"),
 		*("saved_metric.show_as=change", "saved_metric.show_as=percent_change"),
 		*("saved_metric.show_as=running_total", "saved_metric.show_as=share_of_total"),
@@ -564,6 +566,8 @@ class Spec:
 	related: tuple[Related, ...] = ()
 	order_by: tuple[Order, ...] = ()
 	limit: int | None = None
+	# with a limit, the groups past it as one row, "Other", its numbers the rest's own aggregates
+	other: bool = False
 	steps: dict[str, "Spec"] = field(default_factory=dict)
 	calculated: tuple[Calculated, ...] = ()
 
@@ -1225,10 +1229,36 @@ def _spec(value, where: str, in_step: bool, step_name: str | None = None) -> Spe
 		related=related,
 		order_by=order_by,
 		limit=_int(r.get("limit"), at("limit"), 1, MAX_LIMIT, required=False),
+		other=_bool(r["other"], at("other")) if "other" in r else False,
 		calculated=_calculated(r.get("calculated"), at("calculated"), in_rows=False),
 	)
 	_check_names(spec, where)
+	_check_other(spec)
 	return spec
+
+
+def _check_other(spec: Spec):
+	"""The rest as one row is one right number for each value: the query run again over the records
+	of the groups left out. So it takes a limit, one grouping of a field's values besides the time,
+	and no value that is a share or a change, which the rest's row cannot be."""
+	if not spec.other:
+		return
+	if not spec.limit:
+		refuse(_("The rest as Other needs a limit: how many groups show before it"))
+	if len(spec.group_by) != 1:
+		refuse(_("The rest as Other takes one grouping besides the time"))
+	group = spec.group_by[0]
+	if isinstance(group, RangeGroup):
+		refuse(_("{0} is in ranges: each range shows, and none is left over").format(frappe.bold(group.key)))
+	if isinstance(group, EachGroup):
+		refuse(_("A record can be in several {0}: the rest is not one row").format(frappe.bold(group.key)))
+	for m in spec.metrics:
+		if m.show_as:
+			refuse(
+				_("{0} is a share or a change: the rest as Other has no one number for it").format(
+					frappe.bold(m.label or m.key)
+				)
+			)
 
 
 def _check_names(spec: Spec, where: str):
@@ -1752,6 +1782,8 @@ def _dump_spec(spec: Spec) -> dict:
 		out["order_by"] = [dump_order(o) for o in spec.order_by]
 	if spec.limit:
 		out["limit"] = spec.limit
+	if spec.other:
+		out["other"] = True
 	return out
 
 

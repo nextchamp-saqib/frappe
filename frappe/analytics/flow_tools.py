@@ -312,8 +312,6 @@ def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | N
 	]
 	if any(isinstance(f, dict) for fs in filters for f in fs or ()):
 		return _("it has an any of these filter, which Explore cannot edit yet")
-	if any(o.get("values") for o in spec.get("order_by") or ()):
-		return _("it puts a group's values in an order of its own, which Explore cannot edit yet")
 	sources, date_field = set(), None
 	for m in spec["metrics"]:
 		if m.get("metric"):

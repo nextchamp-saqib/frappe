@@ -320,6 +320,7 @@ class TestFlowTools(IntegrationTestCase):
 				"Bar",
 				"any of these",
 			),
+			# My order opens in Explore's Order section (ticket 130)
 			(
 				spec(
 					todo_count(),
@@ -327,7 +328,7 @@ class TestFlowTools(IntegrationTestCase):
 					order_by=[{"by": "status", "values": ["Open", "Closed"]}],
 				),
 				"Bar",
-				"an order of its own",
+				None,
 			),
 			(spec(simple_ratio), "Number", None),
 			(spec({"metric": METRIC}, group_by=["status"]), "Bar", None),

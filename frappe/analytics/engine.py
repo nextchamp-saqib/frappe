@@ -65,8 +65,10 @@ from frappe.analytics.spec import (
 	leaves,
 	metric_of_doc,
 	parse,
+	parse_filters,
 	parse_formula,
 )
+from frappe.analytics.spec import Order as SpecOrder
 from frappe.analytics.steps import StepQuery, StepSource
 from frappe.analytics.terms import (
 	AGGREGATES,
@@ -113,6 +115,8 @@ SHOW_AS_LABELS = {
 }
 # a step's spec may name steps of its own, up to this deep
 MAX_STEP_DEPTH = 3
+# the row of the groups past a limit (`Spec.other`)
+OTHER = _lt("Other")
 # a count stops reading here, as Desk's list view counts (`count_upper_bound`): this many means more
 COUNT_UPPER_BOUND = 1001
 
@@ -361,6 +365,8 @@ class Query:
 		self.fill_empty_periods = fill_empty_periods
 		# set when the series would pass `periods.MAX_FILLED_ROWS`: its empty periods are left out, and said so
 		self.empty_periods_not_filled = False
+		# over time under a limit: the groups of the whole range, in order, one past the limit
+		self.ranked = []
 
 		# every metric the query computes, resolved, by its id: a requested metric's id is its key,
 		# a formula part's is the formula's id and the part's key
@@ -556,8 +562,16 @@ class Query:
 		self.show_as(rows, columns, ordered=False)
 		rows = self.sort(rows, columns)
 		self.show_as(rows, columns, ordered=True)
+		other = False
 		if self.limit:
-			rows = self.first_rows(rows)
+			shown = self.first_rows(rows, columns)
+			if self.spec.other and self.has_rest(rows, shown):
+				other = True
+				shown += self.other_rows(shown, columns)
+				columns = [
+					{**c, "other": str(OTHER)} if c["name"] == self.group_keys[0] else c for c in columns
+				]
+			rows = shown
 
 		result = {
 			"columns": columns,
@@ -565,6 +579,8 @@ class Query:
 			"skipped_filters": self.skipped_filters,
 			"drill": self.drill,
 		}
+		if other:
+			result["other"] = True
 		if self.empty_periods_not_filled:
 			result["empty_periods_not_filled"] = True
 		if self.is_sub_query:
@@ -685,9 +701,15 @@ class Query:
 			for row, value in zip(rows, shown, strict=True):
 				row[index] = value
 
-	def first_rows(self, rows: list) -> list:
-		"""The spec's limit: the first N rows, or the first N in each value of the groups that keep
-		currencies apart, since amounts of two currencies do not rank against each other."""
+	def first_rows(self, rows: list, columns: list) -> list:
+		"""The spec's limit: the first N rows; over time, every period of the first N groups of the
+		whole range; or the first N in each value of the groups that keep currencies apart, since
+		amounts of two currencies do not rank against each other."""
+		if self.interval and self.group_by:
+			at = [i for i, c in enumerate(columns) if c.get("kind") == "group"]
+			self.ranked = self.top_groups()
+			top = set(self.ranked[: self.limit])
+			return [r for r in rows if tuple(r[i] for i in at) in top]
 		if not self.amounts.currency_groups:
 			return rows[: self.limit]
 		taken = {}
@@ -698,6 +720,55 @@ class Query:
 			if taken[currency] <= self.limit:
 				out.append(row)
 		return out
+
+	def top_groups(self) -> list[tuple]:
+		"""The groups over the whole range, as the spec orders them (its first value, largest first,
+		when it names no order), one past the limit: so whether any is left over is known too."""
+		order_by = tuple(o for o in self.order_by if o.by != PERIOD) or (
+			SpecOrder(self.requested[0].key, "desc"),
+		)
+		time = Time(None, self.spec.range) if self.spec.range else None
+		spec = replace(self.spec, time=time, order_by=order_by, limit=self.limit + 1, other=False)
+		rows = self.run_beside(spec)["rows"]
+		return [tuple(r[: len(self.group_by)]) for r in rows]
+
+	def has_rest(self, rows: list, shown: list) -> bool:
+		if self.interval:
+			return len(self.ranked) > self.limit
+		return len(rows) > len(shown)
+
+	def other_rows(self, shown: list, columns: list) -> list:
+		"""The rest as one row a period, "Other": the query run again without its grouping over the
+		records of the groups not shown, so each number is the rest's own (an average of their
+		records, a count of their distinct values), never a sum of the groups' numbers."""
+		at = [c["name"] for c in columns].index(self.group_keys[0])
+		field = self.group_by[0].field
+		taken = {r[at] for r in shown}
+		values = [v for v in taken if v is not None]
+		if None in taken:
+			rest = [[field, "is", "set"], *([[field, "not in", values]] if values else [])]
+		else:
+			rest = [{"any": [[field, "not in", values], [field, "is", "not set"]]}]
+		spec = replace(
+			self.spec,
+			group_by=(),
+			filters=(*self.spec.filters, *parse_filters(rest, any_of=True)),
+			order_by=(),
+			limit=None,
+			other=False,
+		)
+		out = []
+		for row in self.run_beside(spec)["rows"]:
+			row = list(row)
+			row.insert(at, str(OTHER))
+			out.append(row)
+		return out
+
+	def run_beside(self, spec: Spec) -> dict:
+		"""Another query over the same records, steps and request, for this one's result."""
+		return Query(
+			spec, steps=self.steps, options=replace(self.options, compare_to_date=False), is_sub_query=True
+		).run()
 
 	def changes(self, rows, dims, values, percent=False) -> list:
 		"""Each period against the one before, for the same group. No period before (the first, or

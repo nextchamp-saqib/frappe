@@ -1837,7 +1837,14 @@ def _(d, user):
 def _(d, user):
 	lo, hi = rolling(d.today, 12, "week", "week")
 	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
-	return main(series(rows, pd, "week", [count], group=by("customer"), lo=lo, hi=hi))
+	# the five customers of most invoices over the 12 weeks, a tie A to Z; the rest as one, "Other"
+	whole = grouped(rows, by("customer"), [count])
+	first = set(sorted(whole, key=lambda k: (-whole[k][0], k))[:5])
+
+	def customer(r):
+		return (r["customer"],) if (r["customer"],) in first else ("Other",)
+
+	return main(series(rows, pd, "week", [count], group=customer, lo=lo, hi=hi))
 
 
 @oracle("UR38")

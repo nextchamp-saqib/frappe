@@ -30,13 +30,9 @@ const SEVERAL_SOURCES =
   "refused: numbers from a DocType and a step, for the engine to read";
 const FORMULA = "refused: a formula over a part that is a step or a formula";
 const ANY_OF = "refused: an any of these filter the panel cannot draw";
-// its screen comes with the mockup of 79's choice 5 (spec-next row 3)
-const OWN_ORDER =
-  "refused: an order of a group's values of the person's choosing";
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
   "RP-B1/main": [SEVERAL_SOURCES],
-  "SQ01/main": [OWN_ORDER],
   "UR34/main": [SEVERAL_SOURCES],
 };
 
@@ -182,7 +178,6 @@ function causes_of(before) {
   ];
   if (!rows(before.filters) || !values.every((s) => plain(s.filters)))
     causes.add(ANY_OF);
-  if ((before.order_by || []).some((o) => o.values)) causes.add(OWN_ORDER);
   return causes;
 }
 

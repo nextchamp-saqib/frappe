@@ -508,6 +508,59 @@ class TestQuery(IntegrationTestCase):
 		)
 		self.assertEqual(result["rows"], [["c1", 150]])
 
+	def test_the_rest_as_other_is_its_own_aggregate(self):
+		"""Ticket 130: the first N groups, then one row "Other" whose number is the rest's own: an
+		average of the rest's records, not of their groups' averages."""
+		spec = {
+			"version": 1,
+			"metrics": [
+				self.inline(),
+				self.inline("Mean", "avg"),
+				self.inline("Firms", "count_distinct", "company"),
+			],
+			"group_by": ["customer"],
+			"order_by": [{"by": "total", "order": "desc"}],
+			"limit": 2,
+			"other": True,
+		}
+		result = run(spec)
+		self.assertEqual([r[0] for r in result["rows"]], ["c6", "c4", "Other"])
+		# c1 100 and 50, c2 300, c3 200, c5 30
+		self.assertEqual(result["rows"][2][1:], [680, 136, 2])
+		self.assertTrue(result["other"])
+		# the grouping's column says which row is the rest, for a chart not to fold it again
+		self.assertEqual(result["columns"][0]["other"], "Other")
+		# nothing left over: no row
+		self.assertEqual(len(run({**spec, "limit": 6})["rows"]), 6)
+
+	def test_a_limit_over_time_takes_the_first_groups_of_the_whole_period(self):
+		spec = {
+			"version": 1,
+			"metrics": [self.inline()],
+			"group_by": ["customer"],
+			"time": {"interval": "month"},
+			"order_by": [{"by": "total", "order": "desc"}],
+			"limit": 2,
+			"other": True,
+		}
+		values = self.as_dict(run(spec), "total")
+		self.assertEqual({k[1] for k in values}, {"c6", "c4", "Other"})
+		self.assertEqual(values[("2026-01-01", "c4")], 70)
+		self.assertEqual(values[("2026-01-01", "Other")], 450)
+		self.assertEqual(values[("2026-02-01", "Other")], 200)
+		without = self.as_dict(run({**spec, "other": False}), "total")
+		self.assertEqual({k[1] for k in without}, {"c6", "c4"})
+
+	def test_the_rest_as_other_is_refused_where_it_is_not_one_number(self):
+		base = {"version": 1, "metrics": [self.inline()], "group_by": ["customer"], "limit": 2, "other": True}
+		for spec, words in (
+			({**base, "limit": None}, "a limit"),
+			({**base, "group_by": ["customer", "company"]}, "one grouping"),
+			({**base, "metrics": [self.inline(show_as="share_of_total")]}, "share"),
+		):
+			with self.subTest(words=words), self.assertRaisesRegex(frappe.ValidationError, words):
+				run(spec)
+
 	def test_formula(self):
 		result = run({"version": 1, "metrics": [{"metric": "AQ Average"}], "group_by": ["company"]})
 		values = self.as_dict(result, "aq_average")

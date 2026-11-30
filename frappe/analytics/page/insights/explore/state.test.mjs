@@ -675,7 +675,7 @@ test("My order writes the group's values, the rest A to Z; the rest as Other onl
   s.group = [{ field: "customer" }];
   s.sort = { by: "customer", values: ["B", "A"] };
   assert.deepEqual(to_spec([s], 0, ctx).order_by, [
-    { by: "customer", order: "asc", values: ["B", "A"] },
+    { by: "customer", values: ["B", "A"] },
   ]);
   s.other = true;
   assert.equal(to_spec([s], 0, ctx).other, undefined);

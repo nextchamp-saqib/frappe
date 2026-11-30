@@ -942,6 +942,7 @@ MORE_EXAMPLES = {
 		group_by=["status"],
 		order_by=[{"by": "status", "values": ["Open", None, "Closed"], "order": "desc"}],
 	),
+	"the rest as other": v1(metrics=[TODO], group_by=["status"], limit=3, other=True),
 	"years": v1(
 		metrics=[
 			{"metric": "Net Sales", "show_as": "change"},

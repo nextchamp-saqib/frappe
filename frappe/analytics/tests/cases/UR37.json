@@ -2,7 +2,7 @@
  "id": "UR37",
  "title": "Weekly invoices by customer: top 5, the rest as Other",
  "user": "kaveri",
- "says": "yes",
+ "says": "yes: `limit` with `other` (ticket 130): the five customers of most invoices over the 12 weeks, the rest as one row a week",
  "specs": [
   {
    "name": "main",
@@ -33,12 +33,17 @@
       "=",
       1
      ]
-    ]
+    ],
+    "order_by": [
+     {
+      "by": "count",
+      "order": "desc"
+     }
+    ],
+    "limit": 5,
+    "other": true
    },
-   "chart_type": "Line",
-   "chart_options": {
-    "limit": 5
-   }
+   "chart_type": "Line"
   }
  ]
 }

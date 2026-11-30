@@ -601,9 +601,12 @@ function step_spec(steps, i, ctx) {
 	const by = (name) => keys[labels.indexOf(name)] || name;
 	if (step.group.length && step.sort?.by) {
 		const mine = step.sort.values?.length ? step.sort.values : null;
-		// in My order, the values not listed follow A to Z
-		const order = { by: by(step.sort.by), order: step.sort.order || (mine ? "asc" : "desc") };
-		if (mine) order.values = [...mine];
+		const order = { by: by(step.sort.by), order: step.sort.order || "desc" };
+		if (mine) {
+			order.values = [...mine];
+			// in My order the values not listed follow A to Z, the spec's own default
+			if (!step.sort.order || step.sort.order === "asc") delete order.order;
+		}
 		spec.order_by = [order];
 	}
 	if (step.group.length && step.limit) {
@@ -1291,8 +1294,6 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!plain_filters(spec)) return null;
 	const shown = filters_from_spec(spec.filters);
 	if (!shown) return null;
-	// an order of a group's values the person arranged: with flow_tools' explore_gap (ticket 130)
-	if ((spec.order_by || []).some((o) => o.values)) return null;
 	const numbers = [];
 	// what each number reads ("doctype\0Sales Invoice\0") and by which date
 	const reads = [];
@@ -1424,8 +1425,9 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	step.linked = [];
 	if (spec.order_by?.length) {
 		const o = spec.order_by[0];
-		step.sort = { by: o.by, order: o.order || "asc" };
-		if (o.values) step.sort.values = [...o.values];
+		step.sort = o.values
+			? { by: o.by, order: o.order || "asc", values: [...o.values] }
+			: { by: o.by, order: o.order || "asc" };
 	}
 	if (spec.limit) step.limit = spec.limit;
 	if (spec.limit && spec.other) step.other = true;
