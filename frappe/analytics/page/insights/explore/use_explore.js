@@ -870,15 +870,14 @@ export function use_explore(props, { embedded = false } = {}) {
 
 	// -- opening: from the address
 
-	// what the card ran that its link does not carry (a dashboard's filter on a record, which
-	// reaches each DocType by its own field), said over the numbers with the way to the card's
+	// what the card ran that its link cannot carry (a dashboard's filter on a record that the
+	// chart reads by a different field on each source, or in a step), said over the numbers
 	function left_out_words(q) {
 		const left = parse(q.left_out);
 		if (!Array.isArray(left) || !left.length) return "";
-		return __(
-			"The card is also filtered by {0}. Add it under Filters to get the card's numbers.",
-			[left.join(", ")]
-		);
+		return __("The card is also filtered by {0}, which this chart's filters cannot hold.", [
+			left.join(", "),
+		]);
 	}
 
 	function parse(value) {

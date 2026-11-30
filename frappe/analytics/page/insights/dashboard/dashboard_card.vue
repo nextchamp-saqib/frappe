@@ -26,6 +26,7 @@ import {
 	card_period,
 	card_subtitle,
 	describe_filters,
+	not_held_filters,
 	period_note,
 	skip_notes,
 } from "./card_filters.js";
@@ -224,14 +225,11 @@ async function with_spec(answer) {
 	if (answer.locked) return answer;
 	const skipped = answer.result?.skipped_filters || [];
 	const spec = spec_as_run(answer.chart.spec, answer.run, skipped);
-	// a filter on a record is not a spec filter: the rows behind a point take it by the dashboard's
+	// a filter on a record the spec cannot hold: the rows behind a point take it by the dashboard's
 	// map, which the server reads again
-	const rows_run = answer.run.record_filters?.length
-		? {
-				dashboard: props.dashboard,
-				chart: props.item.chart,
-				record_filters: answer.run.record_filters,
-		  }
+	const not_held = not_held_filters(answer.run);
+	const rows_run = not_held.length
+		? { dashboard: props.dashboard, chart: props.item.chart, record_filters: not_held }
 		: null;
 	return { ...answer, spec: as_covered(spec, answer.result?.covers), rows_run };
 }
@@ -376,10 +374,10 @@ const skipped = computed(() => skipped_filters.value.map((s) => s.filter?.[0]));
 const filter_labels = computed(() =>
 	Object.fromEntries(props.filters.map((f) => [f.fieldname, f.label || f.fieldname]))
 );
-// a filter on a record the card ran ("Customer: Agra Builders"): the spec cannot hold it, so
-// Explore says it is not there
+// a filter on a record the card ran that its spec cannot hold ("Customer: Agra Builders"), so
+// Explore says it is not there; the others reach Explore as filters on the chart's source
 const record_words = computed(() =>
-	(data.value?.run?.record_filters || []).map(
+	not_held_filters(data.value?.run).map(
 		([k, , v]) => `${filter_labels.value[k] || k}: ${value_words(v, __)}`
 	)
 );

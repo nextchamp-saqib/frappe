@@ -298,7 +298,28 @@ def get_chart_data(
 			raise
 		frappe.clear_messages()
 		return {**out, "locked": _locked_message(denied)}
+	if record_filters:
+		out["run"]["record_as_filters"] = record_as_filters(
+			spec, record_filters, result.get("skipped_filters", ())
+		)
 	return {**out, "result": result}
+
+
+def record_as_filters(spec: Spec | Rows, record_filters, skipped) -> dict[str, list | None]:
+	"""Each of a card's filters on a record as the spec filters it ran as on the chart's source, so
+	Explore opens the card with them under Filters. None when a spec's filters cannot hold it: a
+	chart over steps (the filter is in a step), sources filtered by different fields, or a List. A
+	filter the card skipped did not run, and is not here; the card says it was skipped."""
+	ran_not = {s["filter"][0] for s in skipped if s.get("reason") == "record"}
+	sources = () if isinstance(spec, Rows) or spec.steps else spec_doctypes(spec)
+	out = {}
+	for r in record_filters:
+		if r.fieldname in ran_not and len(sources) == 1:
+			continue
+		each = [r.filters_for(source) for source in sources]
+		held = r.fieldname not in ran_not and each and all(e == each[0] for e in each) and each[0]
+		out[r.fieldname] = [list(f) for f in held] if held else None
+	return out
 
 
 SAVED_AS_READ = ("Chart", "Dashboard", "Metric")

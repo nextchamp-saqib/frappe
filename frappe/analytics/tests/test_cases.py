@@ -2969,6 +2969,33 @@ class TestCases(IntegrationTestCase):
 		# two Links to one DocType are a person's pick too
 		self.assertIsNone(api._linking_field("ToDo", "User"))
 
+	def test_a_record_filter_opens_in_explore_as_the_filters_the_card_ran(self):
+		"""Open in Explore carries a card's filter on a record under Filters: the spec filters it ran
+		on the card's source, which give the card's number. A spec that cannot hold it says so."""
+		payments = self.saved_chart(
+			"UR40 payments", "Number", fixture_spec(self.entry("UR40", "payments")["spec"])
+		)
+		dynamic = {"field": "party", "type_field": "party_type"}
+		doc = self.record_dashboard([payments], {PREFIX + "Payment Entry": dynamic})
+		frappe.set_user(USERS["kaveri"])
+		card = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
+		held = card["run"]["record_as_filters"]
+		self.assertEqual(
+			held, {"customer": [["party", "=", JAIPUR], ["party_type", "=", PREFIX + "Customer"]]}
+		)
+		spec = card["chart"]["spec"]
+		spec["filters"] = [*spec.get("filters", []), *held["customer"]]
+		self.assertEqual(api.query(spec, compare_to_date=1)["rows"], card["result"]["rows"])
+		frappe.set_user("Administrator")
+		# invoices by `customer` and payments by `party` in one chart: one spec filter cannot say both
+		both = fixture_spec(self.entry("UR40", "invoices")["spec"])
+		both["metrics"].append(fixture_spec(self.entry("UR40", "payments")["spec"])["metrics"][0])
+		chart = self.saved_chart("UR40 both", "Bar", both)
+		doc = self.record_dashboard([chart], {PREFIX + "Payment Entry": dynamic})
+		frappe.set_user(USERS["kaveri"])
+		card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+		self.assertEqual(card["run"]["record_as_filters"], {"customer": None})
+
 	def test_edit_previews_a_record_filter_by_each_sources_own_field(self):
 		invoices = self.saved_chart(
 			"UR40 invoices", "Number", fixture_spec(self.entry("UR40", "invoices")["spec"])

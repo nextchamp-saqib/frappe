@@ -10,6 +10,7 @@ import {
   filters_after_removal,
   period_note,
   skip_notes,
+  not_held_filters,
   spec_as_run,
 } from "./card_filters.js";
 
@@ -139,6 +140,41 @@ test("the rows behind a point read the card's interval where its chart has one",
     ]).time,
     { interval: "month" }
   );
+});
+
+test("a filter on a record reaches Explore as the filters the card ran on its source", () => {
+  const spec = {
+    metrics: [{ doctype: "Payment Entry", aggregate: "count" }],
+    filters: [["docstatus", "=", 1]],
+  };
+  const held = [
+    ["party", "=", "Jaipur Timber Works"],
+    ["party_type", "=", "Customer"],
+  ];
+  assert.deepEqual(
+    spec_as_run(spec, {
+      filters: [["company", "=", "Kaveri"]],
+      record_as_filters: { customer: held, supplier: null },
+    }).filters,
+    [["docstatus", "=", 1], ["company", "=", "Kaveri"], ...held]
+  );
+});
+
+test("only a filter on a record the spec cannot hold is said, and read by the dashboard's map", () => {
+  const run = {
+    record_filters: [
+      ["customer", "=", "Jaipur Timber Works"],
+      ["supplier", "=", "Agra Builders"],
+      ["project", "=", "PRJ-1"],
+    ],
+    // project was skipped by the card: it did not run
+    record_as_filters: {
+      customer: [["party", "=", "Jaipur Timber Works"]],
+      supplier: null,
+    },
+  };
+  assert.deepEqual(not_held_filters(run), [["supplier", "=", "Agra Builders"]]);
+  assert.deepEqual(not_held_filters({}), []);
 });
 
 test("a document's status reads in words", () => {

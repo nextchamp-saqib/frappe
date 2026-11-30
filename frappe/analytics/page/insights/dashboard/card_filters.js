@@ -6,15 +6,20 @@ const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
 /** A spec with what a run added to it (a dashboard's filter values, time range and interval), as a
  * spec of its own: what the rows behind a point and Open in Explore read. A filter the run skipped
- * for some metric is left out, as the run left it out; an interval reaches a chart that has one. */
+ * for some metric is left out, as the run left it out; an interval reaches a chart that has one. A
+ * filter on a record is in it as the filters it ran as on the chart's source (`record_as_filters`,
+ * none when the spec cannot hold it). */
 export function spec_as_run(
 	spec,
-	{ filters = [], time_range = null, interval = null } = {},
+	{ filters = [], time_range = null, interval = null, record_as_filters = {} } = {},
 	skipped = []
 ) {
 	const out = JSON.parse(JSON.stringify(spec));
 	const left_out = new Set(skipped.map((s) => JSON.stringify(s.filter)));
-	const kept = filters.filter((f) => !left_out.has(JSON.stringify(f)));
+	const kept = [
+		...filters.filter((f) => !left_out.has(JSON.stringify(f))),
+		...Object.values(record_as_filters || {}).flatMap((held) => held || []),
+	];
 	if (kept.length) out.filters = [...(out.filters || []), ...kept];
 	if (
 		time_range === ANY_TIME ||
@@ -26,6 +31,14 @@ export function spec_as_run(
 		out.time.interval = interval;
 	if (out.time && !Object.keys(out.time).length) delete out.time;
 	return out;
+}
+
+/** A run's filters on a record that its spec cannot hold (`record_as_filters` names none for
+ * them), as `[fieldname, operator, value]`: Explore says them, and the rows behind a point take them
+ * by the dashboard's map. */
+export function not_held_filters(run) {
+	const held = run?.record_as_filters || {};
+	return (run?.record_filters || []).filter(([k]) => held[k] === null);
 }
 
 // a filter as a dashboard keeps it, as `frappe.analytics.api.FILTER_KEYS` does; anything else is
