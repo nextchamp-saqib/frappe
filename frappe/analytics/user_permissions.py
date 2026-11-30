@@ -78,7 +78,8 @@ def narrowed_by_rule(doctype: str) -> bool:
 	for method in hooks.get(doctype, []) + hooks.get("*", []):
 		if frappe.call(frappe.get_attr(method), user, doctype=doctype):
 			return True
-	return bool(get_server_script_map().get("permission_query", {}).get(doctype))
+	script = get_server_script_map().get("permission_query", {}).get(doctype)
+	return bool(script and frappe.get_doc("Server Script", script).get_permission_query_conditions(user))
 
 
 def has_under(doctype: str, value, names) -> bool:
