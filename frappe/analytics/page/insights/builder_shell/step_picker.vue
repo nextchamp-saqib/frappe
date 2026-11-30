@@ -13,9 +13,12 @@
 //                  of several rows above it), top_first?: opens at its top, not on its current }
 //   a condition  { kind: "condition", title, field: { label, fieldtype, choices? }, value?: the
 //                condition it holds now, where `value` cannot say it (one of a value's several) }
-//   an editor    { kind: "editor", title, full?, ... }: the `editor` slot draws it, with `pick_field`
-//                to open a list as a step of its own and get the row picked, Back to the editor;
-//                `full` is the height it needs, when it is short (one or two fields)
+//   an editor    { kind: "editor", title, full?, component?, props?, made?, ... }: its `component`
+//                with its `props`, else the `editor` slot draws it, with `pick_field` to open a list
+//                as a step of its own and get the row picked, Back to the editor; `full` is the
+//                height it needs, when it is short (one or two fields). `made(value)`: what it
+//                made goes back to the list two steps up (a new column's kind, then its editor)
+//                as that list's row, picked there, so the person goes on where they were
 // A list may be { loading: true | "words" } or { error: "words", retry?: () => {} } while its
 // options are not there.
 // An item is { key, label, icon?, hint?, disabled?, next?: () => level, into?: () => level }.
@@ -214,6 +217,15 @@ function pick_field(field_level, current = null) {
 }
 // an editor or a condition step ends with its value; a condition an editor asked for answers it
 function done(value) {
+	const made = !top.value.resolve && top.value.level.made;
+	if (made && stack.value.length > 2) {
+		const row = made(value);
+		if (row) {
+			stack.value.pop();
+			pop();
+			return choose(row);
+		}
+	}
 	if (top.value.resolve) {
 		const { resolve, pops = 1, crumbs } = top.value;
 		for (let k = 1; k < pops; k++) stack.value.pop();
@@ -308,7 +320,15 @@ defineExpose({ back, done, depth });
 
 		<!-- an editor stays mounted while a field it asked for is picked, so its parts are kept -->
 		<div v-if="editor_entry" v-show="kind === 'editor'" class="contents">
+			<component
+				:is="editor_entry.level.component"
+				v-if="editor_entry.level.component"
+				v-bind="editor_entry.level.props"
+				:done="done"
+				:pick_field="pick_field"
+			/>
 			<slot
+				v-else
 				name="editor"
 				:level="editor_entry.level"
 				:crumbs="editor_entry.crumbs"
