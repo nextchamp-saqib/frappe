@@ -16,7 +16,7 @@ from frappe import _
 from frappe.analytics import check_enabled, engine, links
 from frappe.analytics import rows as point_rows
 from frappe.analytics.calculated import kind_of
-from frappe.analytics.currency import currency_columns
+from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count
 from frappe.analytics.links import Links
 from frappe.analytics.periods import range_bounds, range_filters
@@ -56,6 +56,7 @@ from frappe.analytics.terms import (
 	NUMERIC_TYPES,
 	as_json_value,
 	column_of,
+	currency_path,
 	holds_groups,
 	like_text,
 )
@@ -891,7 +892,12 @@ def get_sources() -> dict:
 		{"name": r.name, "label": _(r.name), "module": r.module, "visits": used.get(r.name, 0)} for r in rows
 	]
 	doctypes.sort(key=lambda d: (-d["visits"], d["label"]))
-	return {"doctypes": doctypes, "fiscal_year": bool(frappe.get_hooks("analytics_fiscal_year"))}
+	return {
+		"doctypes": doctypes,
+		# home's Explore tiles, which the lists of DocTypes show first as "Often explored"
+		"often": often_explored(),
+		"fiscal_year": bool(frappe.get_hooks("analytics_fiscal_year")),
+	}
 
 
 def visits(user: str) -> dict:
@@ -969,9 +975,11 @@ def describe(source, steps: dict) -> dict:
 			fields.append(d)
 	if not parent:
 		fields += list_columns(doctype)
+	add_currencies(doctype, fields, parent)
 	out = {
 		"source": {"doctype": doctype},
 		"fields": fields,
+		"often_grouped": [] if parent else often_grouped(doctype, {f["fieldname"] for f in fields}),
 		"related": [] if parent else links.related_doctypes(doctype),
 		"calculated": calculated_inputs(fields),
 	}
@@ -979,6 +987,63 @@ def describe(source, steps: dict) -> dict:
 		out["source"]["parent_doctype"] = parent
 		out["parent_doctypes"] = links.parents_of(doctype)
 	return out
+
+
+def add_currencies(doctype: str, fields: list[dict], parent: str | None) -> None:
+	"""Each of the source's own Currency fields with the currencies its rows that the user reads
+	hold it in (`currencies`, code and symbol), one query per currency path. None when the user may
+	not read the field that says the currency."""
+	meta, parent_meta = frappe.get_meta(doctype), frappe.get_meta(parent) if parent else None
+	by_path = {}
+	for f in fields:
+		if f["fieldtype"] == "Currency" and "." not in f["fieldname"]:
+			if path := currency_path(meta, f["fieldname"], parent_meta):
+				by_path.setdefault(path, []).append(f)
+	for path, of_path in by_path.items():
+		read = Links(doctype, parent)
+		head = currency_head(path)
+		if not read.can_read(path):
+			continue
+		heads = read.apply(
+			links.select_terms(
+				doctype,
+				[head_term(read, head)],
+				distinct=True,
+				ignore_permissions=False,
+				parent_doctype=parent,
+			)
+		)
+		heads = [h for h in heads.limit(engine.MAX_ROWS + 1).run(pluck=True) if h]
+		if "." in path and heads:
+			target = frappe.qb.DocType(read.link_target(head))
+			field = path.rsplit(".", 1)[1]
+			heads = (
+				frappe.qb.from_(target).select(target[field]).distinct().where(target.name.isin(heads))
+			).run(pluck=True)
+		symbols = currency_symbols({c for c in heads if c})
+		for f in of_path:
+			f["currencies"] = [{"currency": c, "symbol": symbols[c]} for c in sorted(symbols)]
+
+
+# the saved charts a source's "often" lists read, newest first
+CHARTS_READ = 200
+
+
+def often_grouped(doctype: str, fieldnames: set[str]) -> list[dict]:
+	"""The fields of `doctype` that the user's saved charts on it alone group by, with how many
+	charts group by each, most first: Group By's "Often used"."""
+	counts = {}
+	for chart in frappe.get_list(
+		"Chart", fields=["spec", "chart_type"], order_by="modified desc", limit=CHARTS_READ
+	):
+		spec = _parsed(chart.spec, chart.chart_type)
+		if not isinstance(spec, Spec) or spec.steps or spec_doctypes(spec) != {doctype}:
+			continue
+		for name in {g.field for g in spec.group_by} & fieldnames:
+			counts[name] = counts.get(name, 0) + 1
+	return [
+		{"fieldname": name, "charts": n} for name, n in sorted(counts.items(), key=lambda c: (-c[1], c[0]))
+	]
 
 
 def calculated_inputs(fields: list[dict]) -> dict:
@@ -1023,7 +1088,8 @@ def _permitted_fields(doctype, standard=True, parent_doctype=None):
 	if standard:
 		out.extend(dict(f) for f in STANDARD_FIELDS)
 	for df in meta.fields:
-		if df.fieldtype in no_value_fields or df.fieldtype in table_fields:
+		# a layout field, a virtual one (no column) and one Desk keeps out of reports are the form's
+		if df.fieldtype in no_value_fields or df.fieldtype in table_fields or df.is_virtual or df.report_hide:
 			continue
 		if df.fieldname not in permitted or df.fieldname in TREE_FIELDS:
 			continue
@@ -1488,12 +1554,10 @@ def get_home(text: str | None = None) -> dict:
 		filters={"chart_name": ["like", like]} if like else None,
 		fields=["name", "chart_name", "chart_type", "spec", "options", "modified_by", "modified"],
 		order_by="modified desc",
-		limit=200,
+		limit=CHARTS_READ,
 	):
 		spec = read_chart(chart)[0]
-		metrics = spec.metrics if isinstance(spec, Spec) else ()
-		for name in {m.metric for m in metrics if isinstance(m, SavedMetric)}:
-			uses[name] = uses.get(name, 0) + 1
+		count_uses(uses, spec)
 		if len(charts) < 8 and can_use_spec(spec):
 			charts.append(
 				{
@@ -1505,10 +1569,7 @@ def get_home(text: str | None = None) -> dict:
 				}
 			)
 
-	metrics = search_metrics(text or None)
-	if not text:
-		metrics = [m for m in metrics if m.certified]
-		metrics.sort(key=lambda m: -uses.get(m.name, 0))
+	metrics = certified_by_use(uses) if not text else search_metrics(text)
 	for m in metrics:
 		m["charts"] = uses.get(m.name, 0)
 
@@ -1537,6 +1598,32 @@ def get_home(text: str | None = None) -> dict:
 	else:
 		home["doctypes"] = _with_counts(_worked_with(metrics))
 	return home
+
+
+def count_uses(uses: dict, spec: Spec | Rows | None) -> None:
+	"""Adds one to `uses` for each saved Metric the spec reads."""
+	metrics = spec.metrics if isinstance(spec, Spec) else ()
+	for name in {m.metric for m in metrics if isinstance(m, SavedMetric)}:
+		uses[name] = uses.get(name, 0) + 1
+
+
+def certified_by_use(uses: dict) -> list:
+	"""The certified Metrics, the most used first, each with its count of charts."""
+	metrics = [m for m in search_metrics(None) if m.certified]
+	metrics.sort(key=lambda m: -uses.get(m.name, 0))
+	for m in metrics:
+		m["charts"] = uses.get(m.name, 0)
+	return metrics
+
+
+def often_explored() -> list[str]:
+	"""The DocTypes home's Explore tiles show, in their order, without their counts."""
+	uses = {}
+	for chart in frappe.get_list(
+		"Chart", fields=["spec", "options", "chart_type"], order_by="modified desc", limit=CHARTS_READ
+	):
+		count_uses(uses, read_chart(chart)[0])
+	return _worked_with(certified_by_use(uses))
 
 
 def _parsed(text, chart_type: str) -> Spec | Rows | None:
