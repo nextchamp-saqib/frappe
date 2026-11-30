@@ -34,13 +34,24 @@ export async function with_owners(used, call) {
 		fields: ["name", "full_name"],
 	}).catch(() => []);
 	const names_of = Object.fromEntries(users.map((u) => [u.name, u.full_name]));
+	// and the dashboards each is on, of those the person may read
+	const items = await call("frappe.client.get_list", {
+		doctype: "Dashboard Item",
+		parent: "Dashboard",
+		filters: { chart: ["in", names] },
+		fields: ["parent", "chart"],
+		limit_page_length: 0,
+	}).catch(() => []);
+	const boards = {};
+	for (const i of items) (boards[i.chart] ||= []).push(i.parent);
 	return {
 		...used,
-		charts: used.charts.map((c) =>
-			owners[c.name]
-				? { ...c, owner: owners[c.name], owner_name: names_of[owners[c.name]] }
-				: c
-		),
+		charts: used.charts.map((c) => ({
+			...c,
+			owner: owners[c.name],
+			owner_name: names_of[owners[c.name]],
+			dashboards: boards[c.name] || [],
+		})),
 	};
 }
 
@@ -62,6 +73,11 @@ export function used_in_kinds(used, full_name = (u) => u) {
 					icon: TYPE_ICONS[c.chart_type] || "lucide-chart-column",
 					hint: [
 						__(c.chart_type || "Chart"),
+						twin && c.dashboards
+							? c.dashboards.length
+								? __("on {0}", [c.dashboards.join(", ")])
+								: __("on no dashboard")
+							: "",
 						twin && c.owner ? c.owner_name || full_name(c.owner) : "",
 					]
 						.filter(Boolean)

@@ -88,7 +88,8 @@ function follow(item) {
 						<span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
 						<span
 							v-if="item.hint"
-							class="max-w-[50%] shrink-0 truncate text-sm text-ink-gray-5"
+							class="max-w-[60%] shrink-0 truncate text-sm text-ink-gray-5"
+							:title="item.hint"
 							>{{ item.hint }}</span
 						>
 					</a>
