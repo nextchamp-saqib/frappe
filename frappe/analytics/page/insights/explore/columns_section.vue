@@ -1,96 +1,272 @@
 <script setup>
-// The panel's Columns, while the step is a list of rows (grammar S1 to S3, I1, A1): one item a
-// column of the table, in its order. + adds a field; a click on a column opens the picker on it,
-// and a pick puts the new field in its place; × takes it out; Alt+↑ and Alt+↓ move it.
+// The panel's Columns, after Source (grammar S7, L1; choice 17 pick B). Not grouped, the result is
+// a list: one item a column it shows, in its order (Alt+↑ and Alt+↓ move one; a date shown by its
+// grain says the grain); a new column that only feeds another still has its item, after them,
+// "not shown". Grouped, the section lists the new columns only: Group By and Values pick what
+// shows. + ends with "Make a new column…"; grouped, it opens the kinds at once. A new column opens
+// in its editor; removing one that something uses asks first, naming it (A4).
 import { computed, inject, ref } from "vue";
+import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
-import { fields_level } from "../builder_shell/levels.js";
+import { fields_level, new_column_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
+import {
+	PERIOD_UNITS,
+	column_key,
+	kind_of,
+	new_columns,
+	summary,
+	users_of,
+	without_column,
+} from "./new_columns.js";
+import { INTERVALS, mode } from "./state.js";
 
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
+const is_list = computed(() => step.value && mode(step.value) === "rows");
 // what the table shows: the step's own choice, else the source's default columns
-const columns = computed(
+const shown = computed(
 	() => step.value?.columns || (ex.shown_rows.value?.columns || []).map((c) => c.name)
 );
+const made = computed(() => new_columns(step.value));
+const made_of = (name) => made.value.find((c) => c.fieldname === name)?.column || null;
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
 const label_of = (name) => {
 	if (name === "name") return __("ID");
 	if (name === "parent") return __(step.value?.source.parent_doctype || "Parent");
 	return field_of(name)?.label || ex.label_of(ex.at.value, name);
 };
-
-const open = ref(null); // {anchor, opener, index, current}
-const root = computed(() =>
-	open.value
-		? fields_level(ex, {
-				mode: "pick",
-				accept: (f) => !f.each,
-				placeholder: open.value.index < 0 ? __("Add a column…") : __("Change the column…"),
-		  })
-		: null
+const items = computed(() => {
+	if (!step.value) return [];
+	const mine = made.value.map((c) => c.fieldname);
+	if (!is_list.value) return mine.map((key) => ({ key, made: true }));
+	const listed = shown.value.map((key) => ({ key, made: mine.includes(key) }));
+	const rest = mine.filter((k) => !shown.value.includes(k));
+	return [...listed, ...rest.map((key) => ({ key, made: true, hidden: true }))];
+});
+function icon_of(it) {
+	const col = made_of(it.key);
+	if (col && kind_of(col) === "period") return "lucide-calendar";
+	if (col) return "lucide-square-function";
+	return field_of(it.key) ? field_icon(field_of(it.key)) : "lucide-type";
+}
+function value_of(it) {
+	if (it.hidden) return __("not shown");
+	const col = made_of(it.key);
+	return col ? summary(col, (n) => label_of(n), __) : "";
+}
+const empty = computed(() =>
+	is_list.value ? __("The ID only") : __("No new columns: Group By and Values pick what shows")
 );
-function set(cols) {
+
+// -- the picker: { anchor, opener, index (-1 adds), current, root, edit? }
+const open = ref(null);
+// a list's fields not shown yet; a date goes on to its grain, as in Group By
+function list_root(index) {
+	const current = index >= 0 ? items.value[index]?.key : null;
+	return fields_level(ex, {
+		mode: "group",
+		accept: (f) =>
+			!f.each &&
+			!f.related &&
+			(f.fieldname === current || !shown.value.includes(f.fieldname)),
+		placeholder: index < 0 ? __("Add a column…") : __("Show instead…"),
+	});
+}
+function add({ anchor, opener }) {
+	if (!is_list.value)
+		return (open.value = {
+			anchor,
+			opener,
+			index: -1,
+			current: [],
+			root: new_column_level(),
+		});
+	open.value = { anchor, opener, index: -1, current: [], root: list_root(-1) };
+}
+function edit(el, k) {
+	const it = items.value[k];
+	const col = made_of(it.key);
+	if (col && kind_of(col) !== "period") {
+		const level = new_column_level({ column: col }).editor(kind_of(col));
+		return (open.value = {
+			anchor: el,
+			opener: el,
+			index: k,
+			current: [],
+			root: level,
+			edit: col,
+		});
+	}
+	// a field shown as it is, or a date by its grain, opens on its field (A1)
+	const current = col
+		? [col.period, INTERVALS.find((i) => SPEC_TO_SCREEN[col.interval] === i.value)?.value]
+		: [it.key];
+	open.value = {
+		anchor: el,
+		opener: el,
+		index: k,
+		current,
+		root: list_root(k),
+		depth: col ? 1 : 0,
+	};
+}
+const SPEC_TO_SCREEN = {
+	day: "Daily",
+	week: "Weekly",
+	month: "Monthly",
+	quarter: "Quarterly",
+	year: "Yearly",
+};
+const SCREEN_TO_SPEC = Object.fromEntries(Object.entries(SPEC_TO_SCREEN).map(([k, v]) => [v, k]));
+
+function set_shown(cols) {
 	step.value.columns = cols;
 }
-function picked({ path }) {
-	const row = [...path].reverse().find((p) => p.field);
-	if (!row) return;
-	const name = ex.take(row.field);
-	const k = open.value.index;
+function place(name, k) {
 	// a field already shown moves to where it was picked
-	const cols = columns.value
+	const cols = shown.value
 		.map((c, i) => (i === k ? name : c))
 		.filter((c, i) => c !== name || i === k);
-	if (k < 0) cols.push(name);
-	set(cols);
+	if (k < 0 || k >= shown.value.length) cols.push(name);
+	set_shown(cols);
+}
+function picked({ item, value, path }) {
+	const o = open.value;
+	// a new column's editor: made, or changed in place
+	if (value && kind_of(value)) {
+		const key = ex.make_column(value);
+		if (is_list.value && !o.edit && !shown.value.includes(key))
+			set_shown([...shown.value, key]);
+		return;
+	}
+	const row = [...(path || [])].reverse().find((p) => p.field);
+	if (!row) return;
+	const name = ex.take(row.field);
+	const k = o.index >= 0 && o.index < shown.value.length ? o.index : -1;
+	const unit = SCREEN_TO_SPEC[item?.key];
+	const before = k >= 0 ? made_of(shown.value[k]) : null;
+	if (!unit || unit === "day") {
+		place(name, k);
+		if (before && kind_of(before) === "period") drop_unused(before.key);
+		return;
+	}
+	// a date by its grain: a column of its own, the date's first day of each period (spec part 1)
+	const label = __("{0} of {1}", [__(PERIOD_UNITS[unit]), row.field.label]);
+	const key =
+		before && kind_of(before) === "period"
+			? before.key
+			: column_key(`${name}_${unit}`, new Set(ex.fields.value.map((f) => f.fieldname)));
+	ex.make_column({ key, label, period: name, interval: unit });
+	place(key, k);
+}
+// a date's period column that nothing shows or reads any more goes with its item
+function drop_unused(key) {
+	if (!shown.value.includes(key) && !users_of(step.value, key).length)
+		Object.assign(step.value, without_column(step.value, key));
 }
 function move(k, delta) {
-	const cols = [...columns.value];
+	const cols = [...shown.value];
 	const to = k + delta;
-	if (to < 0 || to >= cols.length) return;
+	if (k >= cols.length || to < 0 || to >= cols.length) return;
 	[cols[k], cols[to]] = [cols[to], cols[k]];
-	set(cols);
+	set_shown(cols);
 }
+
+// -- remove: a shown field goes from the list; a new column goes, after what uses it is named
+const asking = ref(null); // { key, users }
+function remove(it) {
+	if (
+		!it.made ||
+		(made_of(it.key) &&
+			kind_of(made_of(it.key)) === "period" &&
+			!users_of(step.value, it.key).length)
+	) {
+		if (is_list.value) set_shown(shown.value.filter((x) => x !== it.key));
+		if (it.made) drop(it.key);
+		return;
+	}
+	const users = users_of(step.value, it.key, (n) => label_of(n), __);
+	if (users.length) return (asking.value = { key: it.key, users });
+	drop(it.key);
+}
+function drop(key) {
+	asking.value = null;
+	const cols = step.value.columns;
+	Object.assign(step.value, without_column(step.value, key));
+	if (!cols) step.value.columns = null;
+}
+const asking_words = computed(() =>
+	asking.value
+		? __("Remove {0} and {1}?", [label_of(asking.value.key), asking.value.users.join(", ")])
+		: ""
+);
 </script>
 
 <template>
 	<Section
 		:title="__('Columns')"
-		:add_label="__('Add a column')"
+		:add_label="is_list ? __('Add a column') : __('Make a new column')"
 		:adding="open?.index === -1"
-		:count="columns.length"
-		:empty="__('The ID only')"
+		:count="items.length"
+		:empty="empty"
 		data-section-columns
-		@add="({ anchor, opener }) => (open = { anchor, opener, index: -1, current: [] })"
+		@add="add"
 	>
-		<Item
-			v-for="(c, k) in columns"
-			:key="c"
-			:icon="field_of(c) ? field_icon(field_of(c)) : 'lucide-type'"
-			:label="label_of(c)"
-			:removable="columns.length > 1"
-			:active="open?.index === k"
-			:focus_key="`column:${c}`"
-			:data-row="`column:${c}`"
-			@open="(el) => (open = { anchor: el, opener: el, index: k, current: [c] })"
-			@remove="set(columns.filter((x) => x !== c))"
-			@move="(d) => move(k, d)"
-		/>
+		<template v-for="(it, k) in items" :key="it.key">
+			<span
+				v-if="it.hidden && !items[k - 1]?.hidden"
+				class="pt-1 text-xs text-ink-gray-5"
+				data-columns-sub
+				>{{ __("New columns") }}</span
+			>
+			<Item
+				:icon="icon_of(it)"
+				:label="label_of(it.key)"
+				:value="value_of(it)"
+				:removable="!is_list || it.made || shown.length > 1"
+				:active="open?.index === k"
+				:focus_key="`column:${it.key}`"
+				:data-row="`column:${it.key}`"
+				@open="(el) => edit(el, k)"
+				@remove="remove(it)"
+				@move="(d) => is_list && !it.hidden && move(k, d)"
+			/>
+		</template>
 	</Section>
 	<PickerPopover
-		v-if="open && root"
+		v-if="open"
 		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
 		width="anchor"
-		:root="root"
+		:root="open.root"
 		:current="open.current"
+		:open_depth="open.depth || 0"
 		@pick="picked"
 		@close="open = null"
 	/>
+	<Dialog
+		:open="Boolean(asking)"
+		:title="__('Remove a column something uses')"
+		@update:open="(v) => v || (asking = null)"
+	>
+		<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking_words }}</p>
+		<template #actions>
+			<div class="flex justify-end gap-2">
+				<Button :label="__('Cancel')" @click="asking = null" />
+				<Button
+					variant="solid"
+					theme="red"
+					:label="__('Remove')"
+					data-confirm-remove
+					@click="drop(asking.key)"
+				/>
+			</div>
+		</template>
+	</Dialog>
 </template>

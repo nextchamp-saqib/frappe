@@ -22,6 +22,8 @@ import {
 	related_values,
 } from "./use_field_picker.js";
 import { followable } from "../explore/links.js";
+import { KINDS } from "../explore/new_columns.js";
+import NewColumnEditor from "../explore/new_column_editor.vue";
 import { often_doctypes, SYSTEM } from "../doctype_groups.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
@@ -197,6 +199,9 @@ export function raw_value(field) {
  *   mode "group":  a date goes on to its grain; a number of an earlier result, to how it groups
  *   mode "pick":   a pick is the field (a column, a value's field)
  * `accept` keeps the rows that can be picked; a Link that is not picked can still be followed.
+ * The step's new columns come first, under "New columns" (grammar S7); `new_column` ends the list
+ * with "Make a new column…", whose editor comes back to this list with the column picked (choice
+ * 17 B), and offers words that name no field as a new column's name.
  */
 export function fields_level(
 	v,
@@ -208,13 +213,15 @@ export function fields_level(
 		noun,
 		fiscal = false,
 		grains = true,
+		new_column = true,
 	} = {}
 ) {
 	const self = self_of(v);
 	// a step just made: its fields are on their way (the picker is drawn again when they come)
 	if (!v.fields.value.length)
 		return { title, placeholder: placeholder || __("Loading…"), loading: true, groups: [] };
-	const own = v.fields.value.filter((f) => !f.via);
+	const own = v.fields.value.filter((f) => !f.via && !f.made);
+	const made = v.fields.value.filter((f) => f.made);
 	const deeper = v.fields.value.filter((f) => f.via);
 	const date_field = v.date_field?.value || null;
 	if (
@@ -224,23 +231,113 @@ export function fields_level(
 		meta_now(self)?.is_submittable
 	)
 		own.push({ fieldname: "docstatus", label: __("Document Status"), fieldtype: "Int" });
-	return {
+	const level = {
 		title,
 		placeholder: placeholder || __("Search the fields of {0}", [self_label(v)]),
 		noun: noun || __("field"),
-		groups: grouped(own, {
-			v,
-			self,
-			mode,
-			accept,
-			lead: date_field ? [date_field] : [],
-			fiscal,
-			grains,
-		}),
+		groups: [
+			made_group(made, { v, mode, fiscal, grains, accept }),
+			...grouped(own, {
+				v,
+				self,
+				mode,
+				accept,
+				lead: date_field ? [date_field] : [],
+				fiscal,
+				grains,
+			}),
+		].filter((g) => g.items.length),
 		search_only: deeper
 			.filter(accept)
 			.map((f) => row_of({ ...f, label: f.label }, { v, mode, fiscal, grains })),
 		no_match: no_field_named(v),
+	};
+	if (new_column && self && v.make_column)
+		with_new_column(level, v, accept, (f) => row_of(f, { v, mode, fiscal, grains }));
+	return level;
+}
+
+// the step's new columns, first: a field of the source from then on (grammar S7)
+function made_group(made, { v, mode, fiscal, grains, accept }) {
+	return {
+		label: __("New columns"),
+		items: made
+			.filter(accept)
+			.map((f) => row_of(f, { v, mode, fiscal, grains, hint: __("new column") })),
+	};
+}
+
+/** A list ends with "Make a new column…", as 'Create "…"' ends Add to Dashboard's (ticket 128),
+ * and offers typed words that name no row as a new column of that name. Made, the column is the
+ * list's row as `row(field)` makes it: the person goes on where they were with it picked. */
+export function with_new_column(level, v, accept, row) {
+	const made = (column) => {
+		const key = v.make_column(column);
+		const f = v.fields.value.find((x) => x.fieldname === key);
+		return f ? row(f) : null;
+	};
+	const open = (name) => new_column_level({ name, accept, made });
+	level.groups = [
+		...level.groups,
+		{
+			label: "",
+			items: [
+				{
+					key: "__new_column",
+					label: __("Make a new column…"),
+					icon: "lucide-square-function",
+					next: () => open(""),
+				},
+			],
+		},
+	];
+	level.create = (text) => ({
+		key: "__new_column_named",
+		label: __('Make a new column "{0}"…', [text]),
+		icon: "lucide-square-function",
+		next: () => open(text),
+	});
+	return level;
+}
+
+// what a field of each kind is, to offer only the kinds whose column the list can take
+const GIVES = {
+	arithmetic: { fieldtype: "Float", kind: "number", can_aggregate: true, can_group: true },
+	if: { fieldtype: "Data", kind: "text", can_group: true },
+	days_between: { fieldtype: "Int", kind: "number", can_aggregate: true, can_group: true },
+	first_set: { fieldtype: "Data", kind: "text", can_group: true },
+	text: { fieldtype: "Data", kind: "text", can_group: true },
+};
+
+/** What a new column does: one of the engine's kinds, then its editor (grammar P8). `made(column)`
+ * takes the column and gives the row to go on with; `column` reopens one as it is. */
+export function new_column_level({ name = "", accept = () => true, made, column = null } = {}) {
+	const editor = (kind) => ({
+		kind: "editor",
+		title: __(KINDS.find((k) => k.value === kind).label),
+		component: NewColumnEditor,
+		props: { kind, name, column },
+		made,
+	});
+	return {
+		title: name ? __('New column "{0}"', [name]) : __("New column"),
+		placeholder: __("What does the column do?"),
+		noun: __("kind of column"),
+		groups: [
+			{
+				label: "",
+				items: KINDS.filter((k) =>
+					accept({ fieldname: "", label: name, ...GIVES[k.value] })
+				).map((k) => ({
+					key: k.value,
+					label: __(k.label),
+					hint: __(k.words),
+					icon: "lucide-square-function",
+					next: () => editor(k.value),
+				})),
+			},
+		],
+		editor,
 	};
 }
 
@@ -294,6 +391,7 @@ function row_of(
 	f,
 	{ v, mode, fiscal, grains = true, label = f.label, hint = "", pickable = true, self = null }
 ) {
+	if (f.made) hint = hint || __("new column");
 	const row = {
 		key: f.fieldname,
 		label,
@@ -495,24 +593,37 @@ export function values_level(v, { formula = true } = {}) {
 	const noun = currency_noun(self_label(v));
 	const numbers = number_fields(fields);
 	const twins = currency_twins(fields, noun, __);
-	const of = (agg, list) => () => ({
-		title: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
-		placeholder: __("Search the number fields"),
-		noun: __("number field"),
-		groups: [
-			{
-				label: "",
-				items: list.map((f) => ({
-					key: `${agg}:${f.fieldname}`,
-					label: twins.get(f.fieldname)?.label || f.label,
-					hint: twins.get(f.fieldname)?.hint || "",
-					icon: field_icon(f),
-					field: f,
-					number: { kind: "field", aggregate: agg, field: f.fieldname },
-				})),
-			},
-		],
+	const value_row = (agg) => (f) => ({
+		key: `${agg}:${f.fieldname}`,
+		label: twins.get(f.fieldname)?.label || f.label,
+		hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
+		icon: field_icon(f),
+		field: f,
+		number: { kind: "field", aggregate: agg, field: f.fieldname },
 	});
+	// the step's new columns first (S7); the list ends with "Make a new column…" (choice 17 B)
+	const of = (agg, list) => () => {
+		const level = {
+			title: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
+			placeholder: __("Search the number fields"),
+			noun: __("number field"),
+			groups: [
+				{
+					label: __("New columns"),
+					items: list.filter((f) => f.made).map(value_row(agg)),
+				},
+				{ label: "", items: list.filter((f) => !f.made).map(value_row(agg)) },
+			].filter((g) => g.items.length),
+		};
+		if (!self || !v.make_column) return level;
+		const fits = new Set(list.map((f) => f.fieldtype));
+		return with_new_column(
+			level,
+			v,
+			(f) => fits.has(f.fieldtype) || (f.can_aggregate && is_numeric(f.fieldtype)),
+			value_row(agg)
+		);
+	};
 	const dates = fields.filter(is_date);
 	const distinct = fields.filter((f) => f.can_group !== false && !f.each);
 	const kinds = [

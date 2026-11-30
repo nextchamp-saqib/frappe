@@ -1,7 +1,6 @@
 <script setup>
-// One step's sections in the panel. The first step: Source, Filters, Group By, Values, Order while it
-// groups, and Columns while it
-// is a list of rows. A later step (grammar S5, choice 7 pick A) is told from the
+// One step's sections in the panel. The first step: Source, Columns (a list's columns, or the new
+// columns of a grouped result), Filters, Group By, Values, and Order while it groups. A later step (grammar S5, choice 7 pick A) is told from the
 // first by a line that names it and what it works on ("Then, of the result by Customer, Month"),
 // with a × that removes it, always shown (N1); its sections are headed as the first's. Each
 // section reads its own step: this provides the explore state as that step sees it.
@@ -15,7 +14,7 @@ import GroupBySection from "./group_by_section.vue";
 import OrderSection from "./order_section.vue";
 import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
-import { INTERVALS, after_close, is_empty_step, mode } from "./state.js";
+import { INTERVALS, after_close, is_empty_step } from "./state.js";
 
 const props = defineProps({
 	index: { type: Number, required: true },
@@ -39,14 +38,9 @@ const has_group = computed(
 		step.value?.group.length ||
 		step.value?.numbers.length
 );
-// a list of the first step's rows: its columns are what Values would be
-const is_rows = computed(
-	() =>
-		props.index === 0 &&
-		step.value &&
-		mode(step.value) === "rows" &&
-		step.value.source.type === "DocType"
-);
+// the first step's Columns, after Source (grammar S7): a list's columns, or the new columns of a
+// grouped result; a new column is made on a DocType's rows
+const has_columns = computed(() => props.index === 0 && step.value?.source.type === "DocType");
 const before = computed(() => {
 	if (props.index < 1) return "";
 	const prev = ex.steps.value[props.index - 1];
@@ -129,12 +123,12 @@ watch(
 		</div>
 		<SourceSection v-if="index === 0" />
 		<template v-if="step">
+			<ColumnsSection v-if="has_columns" />
 			<FiltersSection v-if="has_filters" joins @closed="closed('filters')" />
 			<template v-if="has_group">
 				<GroupBySection @closed="closed('group')" />
 				<ValuesSection />
 				<OrderSection v-if="step.group.length" />
-				<ColumnsSection v-if="is_rows" />
 			</template>
 		</template>
 	</div>

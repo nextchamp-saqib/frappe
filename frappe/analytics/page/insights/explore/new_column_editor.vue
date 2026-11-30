@@ -1,0 +1,535 @@
+<script setup>
+// A new column's editor step (grammar P8, U7 as picked: choice 17 B): one function over fields and
+// earlier new columns, kept as exactly one of the engine's kinds (new_columns.js). Its name, then
+// the kind's few parts; an arithmetic is the formula box of choice 13 (formula_box.vue) over the
+// row's fields. Each field, a linked record's field by its path, and an if's condition are picked
+// as steps of the same picker (`pick_field`), Back to this editor. Under it, what it gives on the
+// first rows, as the server works it out; the foot says in words why it cannot be kept.
+import { computed, inject, onMounted, ref, watch } from "vue";
+import { Button, Select, TabButtons, TextInput, call } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
+
+import EditorStep from "../builder_shell/editor_step.vue";
+import FormulaBox from "../builder_shell/formula_box.vue";
+import { condition_kind, condition_summary, filter_of } from "../builder_shell/conditions.js";
+import { fields_level, raw_value } from "../builder_shell/levels.js";
+import { unit_of } from "./formula.js";
+import {
+	KINDS,
+	arithmetic_text,
+	arithmetic_tokens,
+	column_key,
+	earlier_columns,
+	field_kind,
+	spec_columns,
+	typed_value,
+	why_not as column_why_not,
+} from "./new_columns.js";
+import { source_of, spec_filters } from "./state.js";
+
+const props = defineProps({
+	// the kind it makes: one of KINDS
+	kind: { type: String, required: true },
+	// the column it opens on, or null for a new one
+	column: { type: Object, default: null },
+	// the name it starts with (the words a person typed in a field list)
+	name: { type: String, default: "" },
+	done: { type: Function, required: true },
+	pick_field: { type: Function, required: true },
+});
+
+const ex = inject("explore");
+const host = useHost();
+const step = computed(() => ex.step.value);
+const at = computed(() => ex.at.value);
+const own_key = props.column?.key || null;
+// what this column may read: the source's fields and the new columns made before it (no loop)
+const earlier = computed(
+	() => new Set(earlier_columns(step.value, own_key).map((c) => c.fieldname))
+);
+const later = computed(() => {
+	const made = (step.value?.calculated || []).filter((c) => c.column).map((c) => c.fieldname);
+	return new Set(own_key ? made.filter((k) => !earlier.value.has(k)) : []);
+});
+const field_of = (name) =>
+	ex.fields.value.find((f) => f.fieldname === name) ||
+	(step.value?.linked || []).find((f) => f.fieldname === name) ||
+	null;
+const label_of = (name) => ex.label_of(at.value, name);
+
+const label = ref(props.column?.label || props.name || "");
+const c = props.column || {};
+
+// -- the parts of each kind
+const tokens = ref(c.arithmetic ? arithmetic_tokens(c.arithmetic) : []);
+const typed = ref("");
+const chosen_unit = ref(c.format && c.format !== "number" ? c.format : "");
+const currency = ref(c.currency || "");
+const days = ref(
+	c.days_between
+		? c.days_between.map((d) => (d && typeof d === "object" ? { today: true } : d))
+		: [null, null]
+);
+const first = ref(c.first_set ? [...c.first_set] : []);
+const otherwise = ref(c.else !== undefined && c.else !== null ? String(c.else) : "");
+const text_field = ref(c.text || null);
+const take = ref(c.take || "whole");
+const text_case = ref(c.case || "as_is");
+const cases = ref(
+	c.if
+		? c.if.map((b) => ({ when: b.when.map((f) => f), then: String(b.then) }))
+		: [{ when: [], then: "" }]
+);
+
+// a field picked for a part: the step remembers a linked record's field, as every picker does
+function own(row) {
+	if (!row?.field) return null;
+	return ex.take(row.field);
+}
+const may_read = (f) =>
+	f && !f.each && f.fieldname !== own_key && !later.value.has(f.fieldname) && !f.related;
+function level_of(accept, title, placeholder, extra = null) {
+	const level = fields_level(ex, {
+		mode: "pick",
+		accept: (f) => may_read(f) && accept(f),
+		title,
+		placeholder,
+		new_column: false,
+	});
+	if (extra) level.groups = [extra, ...(level.groups || [])];
+	return level;
+}
+async function pick(accept, title, placeholder, extra) {
+	const row = await props.pick_field(level_of(accept, title, placeholder, extra));
+	if (!row) return null;
+	if (row.today) return { today: true };
+	return own([...(row.path || [])].reverse().find((p) => p.field) || row);
+}
+
+// arithmetic: the box over number fields and number columns
+const number = (f) => field_kind(f) === "number";
+const choices = computed(() => {
+	const named = [...new Set(tokens.value.filter((t) => t.v).map((t) => t.v))];
+	const made = (step.value?.calculated || [])
+		.filter((x) => x.column && earlier.value.has(x.fieldname) && number(field_of(x.fieldname)))
+		.map((x) => x.fieldname);
+	return [...new Set([...named, ...made])].map((name) => ({
+		key: name,
+		label: label_of(name),
+		token: { v: name },
+		icon: "lucide-hash",
+		hint: earlier.value.has(name) ? __("new column") : "",
+	}));
+});
+const box = ref(null);
+async function add_number_field() {
+	const name = await pick(number, __("A number field"), __("Search the number fields"));
+	if (name) box.value?.push({ v: name });
+}
+const line = computed(() =>
+	/^\d+(\.\d+)?$/.test(typed.value.trim())
+		? [...tokens.value, { n: typed.value.trim() }]
+		: tokens.value
+);
+const format_of = (t) =>
+	field_of(t.v)?.fieldtype === "Currency"
+		? "currency"
+		: field_of(t.v)?.fieldtype === "Percent"
+		? "percent"
+		: "number";
+const guessed = computed(() => unit_of(line.value, format_of));
+const UNITS = [
+	{ label: __("Amount"), value: "currency" },
+	{ label: __("Number"), value: "number" },
+	{ label: __("Percent"), value: "percent" },
+];
+const unit = computed({
+	get: () => chosen_unit.value || guessed.value,
+	set: (v) => (chosen_unit.value = v === guessed.value ? "" : v),
+});
+// an amount the person knows to be in another currency than its parts say (× an exchange rate)
+const currencies = computed(() =>
+	ex.fields.value.filter(
+		(f) => f.fieldtype === "Currency" && !f.fieldname.includes(".") && !f.calculated
+	)
+);
+const CURRENCY_OPTIONS = computed(() => [
+	{ label: __("As its amounts"), value: "" },
+	...currencies.value.map((f) => ({ label: __("As {0}", [f.label]), value: f.fieldname })),
+]);
+
+// days between: from and to, each a date field or today
+const TODAY_GROUP = {
+	label: "",
+	items: [{ key: "__today", label: __("Today"), icon: "lucide-calendar-check", today: true }],
+};
+async function pick_day(k) {
+	const out = await pick(
+		(f) => field_kind(f) === "date",
+		k ? __("To") : __("From"),
+		__("Search the date fields"),
+		TODAY_GROUP
+	);
+	if (out) days.value = days.value.map((d, j) => (j === k ? out : d));
+}
+const day_words = (d) => (!d ? __("Pick a date…") : d.today ? __("Today") : label_of(d));
+
+// first set: one to five fields of one kind, else a value
+async function add_first() {
+	const kind = first.value.length ? field_kind(field_of(first.value[0])) : null;
+	const name = await pick(
+		(f) => !kind || field_kind(f) === kind,
+		__("Then"),
+		__("Search the fields")
+	);
+	if (name && !first.value.includes(name)) first.value = [...first.value, name];
+}
+
+// text: a text field, its first word, its case
+async function pick_text() {
+	const name = await pick(
+		(f) => field_kind(f) === "text",
+		__("A text field"),
+		__("Search the text fields")
+	);
+	if (name) text_field.value = name;
+}
+const TAKES = [
+	{ label: __("Whole"), value: "whole" },
+	{ label: __("First word"), value: "first_word" },
+];
+const CASES = [
+	{ label: __("As it is"), value: "as_is" },
+	{ label: __("lower"), value: "lower" },
+	{ label: __("UPPER"), value: "upper" },
+];
+
+// if: cases of conditions, each giving a word or a number, else one
+async function add_condition(k) {
+	const level = fields_level(ex, {
+		mode: "filter",
+		accept: may_read,
+		title: __("When"),
+		placeholder: __("When…"),
+		new_column: false,
+	});
+	const out = await props.pick_field(level);
+	if (!out?.value) return;
+	const row = [...(out.path || [])].reverse().find((p) => p.field);
+	if (!row) return;
+	const name = own(row);
+	const field = { ...row.field, fieldname: name };
+	const filter = filter_of(name, condition_kind(field), out.value, raw_value(field), {
+		tree: field.tree,
+	});
+	if (!filter) return;
+	cases.value = cases.value.map((b, j) => (j === k ? { ...b, when: [...b.when, filter] } : b));
+}
+function condition_words(f) {
+	const field = field_of(f[0]) || { fieldtype: "Data" };
+	const said = condition_summary(f, condition_kind(field), { __ });
+	return `${label_of(f[0])} ${said.text}${said.more ? ` +${said.more}` : ""}`;
+}
+
+// -- the column as the spec keeps it
+const made = computed(() => {
+	const out = { key: own_key || "", label: label.value.trim() };
+	switch (props.kind) {
+		case "arithmetic":
+			out.arithmetic = arithmetic_text(line.value);
+			if (unit.value !== "number") out.format = unit.value;
+			out.precision = c.precision ?? 2;
+			if (unit.value === "currency" && currency.value) out.currency = currency.value;
+			break;
+		case "days_between":
+			out.days_between = days.value;
+			break;
+		case "first_set":
+			out.first_set = first.value;
+			if (otherwise.value.trim() !== "") out.else = typed_value(otherwise.value);
+			break;
+		case "text":
+			out.text = text_field.value;
+			if (take.value === "first_word") out.take = "first_word";
+			if (text_case.value !== "as_is") out.case = text_case.value;
+			break;
+		case "if":
+			out.if = cases.value.map((b) => ({ when: b.when, then: typed_value(b.then) }));
+			if (otherwise.value.trim() !== "") out.else = typed_value(otherwise.value);
+			break;
+	}
+	return out;
+});
+const local_why = computed(() => column_why_not(made.value, field_of, __));
+
+// -- what it gives on the first rows, as the server works it out; its refusal is the foot's
+const preview = ref([]);
+const server_why = ref("");
+let asked = 0;
+let timer = null;
+watch(
+	() => (local_why.value ? null : JSON.stringify(made.value)),
+	(now) => {
+		clearTimeout(timer);
+		server_why.value = "";
+		preview.value = [];
+		if (!now) return;
+		timer = setTimeout(() => ask(JSON.parse(now)), 300);
+	},
+	{ immediate: true }
+);
+async function ask(column) {
+	const mine = ++asked;
+	const s = step.value;
+	const key = column.key || column_key(column.label, taken());
+	try {
+		const out = await call("frappe.analytics.api.preview_column", {
+			source: source_of(ex.steps.value, at.value, {}),
+			column: { ...column, key },
+			calculated: spec_columns({ calculated: earlier_columns(s, own_key) }),
+			filters: s.filters.length ? spec_filters(s.filters, s.joins) : undefined,
+			limit: 3,
+		});
+		if (mine !== asked) return;
+		if (out.reason) return (server_why.value = out.reason);
+		preview.value = (out.rows || []).map((r) => shown_value(r[key]));
+	} catch {
+		if (mine === asked) preview.value = [];
+	}
+}
+const why_not = computed(() => local_why.value || server_why.value);
+function shown_value(v) {
+	if (v === null || v === undefined || v === "") return __("not set");
+	if (typeof v === "number")
+		return v.toLocaleString(host.locale || undefined, { maximumFractionDigits: 2 });
+	return String(v);
+}
+const kind_label = computed(() => __(KINDS.find((k) => k.value === props.kind)?.label || ""));
+
+// a name nothing else of the step holds
+function taken() {
+	return new Set([...ex.fields.value.map((f) => f.fieldname), ...(ex.value_keys?.value || [])]);
+}
+function apply() {
+	if (why_not.value) return;
+	box.value?.flush_number();
+	const out = { ...made.value };
+	if (!out.key) out.key = column_key(out.label, taken());
+	props.done(out);
+}
+
+const root = ref(null);
+onMounted(() =>
+	setTimeout(() => root.value?.querySelector("input")?.focus({ preventScroll: true }))
+);
+</script>
+
+<template>
+	<div ref="root" class="flex min-w-0 flex-1 flex-col" data-new-column-editor>
+		<EditorStep
+			:preview="preview"
+			:preview_label="__('First rows')"
+			:why_not="why_not"
+			:apply_label="column ? __('Apply') : __('Add column')"
+			@apply="apply"
+		>
+			<label class="flex flex-col gap-1.5">
+				<span class="text-xs text-ink-gray-5">{{ __("Name") }}</span>
+				<TextInput
+					v-model="label"
+					size="sm"
+					:placeholder="__('Name the column')"
+					data-column-name
+				/>
+			</label>
+
+			<template v-if="kind === 'arithmetic'">
+				<FormulaBox
+					ref="box"
+					v-model:tokens="tokens"
+					v-model:typed="typed"
+					:choices="choices"
+					:name="(t) => label_of(t.v)"
+					:missing="(t) => !field_of(t.v)"
+					:placeholder="__('Pick a field, type a sign, a number')"
+					@apply="apply"
+				>
+					<template #add>
+						<Button
+							size="sm"
+							variant="ghost"
+							icon-left="lucide-plus"
+							:label="__('Field…')"
+							data-formula-field
+							@click="add_number_field"
+						/>
+					</template>
+				</FormulaBox>
+				<div class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{
+						chosen_unit ? __("Show as") : __("Show as (follows the formula)")
+					}}</span>
+					<TabButtons v-model="unit" :options="UNITS" fluid data-column-unit />
+				</div>
+				<label
+					v-if="unit === 'currency' && currencies.length"
+					class="flex flex-col gap-1.5"
+				>
+					<span class="text-xs text-ink-gray-5">{{ __("Its currency") }}</span>
+					<Select
+						v-model="currency"
+						size="sm"
+						:options="CURRENCY_OPTIONS"
+						data-column-currency
+					/>
+				</label>
+			</template>
+
+			<template v-else-if="kind === 'days_between'">
+				<div v-for="k in [0, 1]" :key="k" class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{ k ? __("To") : __("From") }}</span>
+					<Button
+						size="sm"
+						class="justify-start"
+						:icon-left="days[k] ? 'lucide-calendar' : 'lucide-plus'"
+						:label="day_words(days[k])"
+						:data-column-day="k ? 'to' : 'from'"
+						@click="pick_day(k)"
+					/>
+				</div>
+			</template>
+
+			<template v-else-if="kind === 'first_set'">
+				<div class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{
+						__("The first of these that is set")
+					}}</span>
+					<div class="flex flex-wrap gap-1">
+						<Button
+							v-for="(name, k) in first"
+							:key="name"
+							size="sm"
+							icon-right="lucide-x"
+							:label="label_of(name)"
+							:aria-label="__('Take {0} out', [label_of(name)])"
+							@click="first = first.filter((_, j) => j !== k)"
+						/>
+						<Button
+							v-if="first.length < 5"
+							size="sm"
+							variant="ghost"
+							icon-left="lucide-plus"
+							:label="__('Field…')"
+							data-column-first
+							@click="add_first"
+						/>
+					</div>
+				</div>
+				<label class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{ __("Else") }}</span>
+					<TextInput
+						v-model="otherwise"
+						size="sm"
+						:placeholder="__('Empty')"
+						data-column-else
+					/>
+				</label>
+			</template>
+
+			<template v-else-if="kind === 'text'">
+				<div class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{ __("Of") }}</span>
+					<Button
+						size="sm"
+						class="justify-start"
+						:icon-left="text_field ? 'lucide-type' : 'lucide-plus'"
+						:label="text_field ? label_of(text_field) : __('Pick a text field…')"
+						data-column-text
+						@click="pick_text"
+					/>
+				</div>
+				<div class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{ __("Take") }}</span>
+					<TabButtons v-model="take" :options="TAKES" fluid />
+				</div>
+				<div class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{ __("Case") }}</span>
+					<TabButtons v-model="text_case" :options="CASES" fluid />
+				</div>
+			</template>
+
+			<template v-else-if="kind === 'if'">
+				<div
+					v-for="(b, k) in cases"
+					:key="k"
+					class="flex flex-col gap-1.5"
+					:data-column-case="k"
+				>
+					<span class="text-xs text-ink-gray-5">{{
+						k ? __("Else, when") : __("When")
+					}}</span>
+					<div class="flex flex-wrap gap-1">
+						<template v-for="(f, j) in b.when" :key="j">
+							<span v-if="j" class="self-center px-0.5 text-sm text-ink-gray-5">{{
+								__("and")
+							}}</span>
+							<Button
+								size="sm"
+								icon-right="lucide-x"
+								:label="condition_words(f)"
+								:aria-label="__('Take {0} out', [condition_words(f)])"
+								@click="b.when = b.when.filter((_, i) => i !== j)"
+							/>
+						</template>
+						<Button
+							size="sm"
+							variant="ghost"
+							icon-left="lucide-plus"
+							:label="b.when.length ? __('And…') : __('Condition…')"
+							data-column-condition
+							@click="add_condition(k)"
+						/>
+					</div>
+					<div class="flex items-center gap-1">
+						<TextInput
+							v-model="b.then"
+							class="flex-1"
+							size="sm"
+							:placeholder="__('It gives…')"
+							data-column-then
+						/>
+						<Button
+							v-if="cases.length > 1"
+							size="sm"
+							variant="ghost"
+							icon="lucide-x"
+							:aria-label="__('Remove this case')"
+							:tooltip="__('Remove this case')"
+							@click="cases = cases.filter((_, j) => j !== k)"
+						/>
+					</div>
+				</div>
+				<Button
+					class="self-start"
+					size="sm"
+					variant="ghost"
+					icon-left="lucide-plus"
+					:label="__('Another case')"
+					data-column-another
+					@click="cases = [...cases, { when: [], then: '' }]"
+				/>
+				<label class="flex flex-col gap-1.5">
+					<span class="text-xs text-ink-gray-5">{{ __("Else") }}</span>
+					<TextInput
+						v-model="otherwise"
+						size="sm"
+						:placeholder="__('Empty')"
+						data-column-else
+					/>
+				</label>
+			</template>
+			<span class="sr-only">{{ kind_label }}</span>
+		</EditorStep>
+	</div>
+</template>
