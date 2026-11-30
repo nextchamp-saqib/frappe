@@ -31,7 +31,13 @@ const labels = computed(() => ex.labels.value);
 const names = computed(() => labels.value.map((l, k) => [l, ex.value_keys.value[k]]));
 const parts = computed(() => ({ groups: groups.value, labels: labels.value, names: names.value }));
 const order_value = computed(() => order_words(step.value, parts.value, __));
-const show_value = computed(() => show_words(step.value, parts.value, __));
+// the engine gives no Other when the rest is in several currencies: Show says so, not "Other"
+const other_refused = computed(() =>
+	ex.result.value?.other_refused && step.value?.other ? ex.result.value.other_refused : ""
+);
+const show_value = computed(() =>
+	show_words(other_refused.value ? { ...step.value, other: false } : step.value, parts.value, __)
+);
 const time_only = computed(() => {
 	const g = step.value?.group.find((x) => x.interval);
 	if (!g || groups.value.length) return "";
@@ -132,7 +138,9 @@ function picked({ item, value }) {
 }
 
 // -- Show: all, or the first N, the rest as Other (a switch of the same step)
-const other_why = computed(() => (step.value ? other_refusal(step.value, parts.value, __) : ""));
+const other_why = computed(() =>
+	step.value ? other_refusal(step.value, parts.value, __) || other_refused.value : ""
+);
 const show = ref(null);
 function show_draft() {
 	if (!show.value)

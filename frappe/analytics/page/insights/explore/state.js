@@ -116,6 +116,18 @@ export function mode(step) {
 }
 
 /** The numbers a step computes: Count when it groups and the user picked none, as Report View. */
+/** Whether the rest can be one row "Other" (the engine's rule): one grouping besides a date, not
+ * in ranges nor of a list's members, and no number a share or a change. A step changed since Show
+ * was set keeps the person's switch but no longer asks for it. `order.js` `other_refusal` says why. */
+export function other_fits(step) {
+	const groups = step.group.filter((g) => !g.interval);
+	if (groups.length !== 1) return false;
+	const g = groups[0];
+	if (EACH_FIELDS[g.field]) return false;
+	if (step.calculated.some((c) => c.fieldname === g.field && c.ui?.ranges)) return false;
+	return !numbers_of(step).some((n) => n.show_as);
+}
+
 export function numbers_of(step) {
 	if (step.numbers.length) return step.numbers;
 	// its id is its own: a formula can name it before it is the person's
@@ -612,7 +624,7 @@ function step_spec(steps, i, ctx) {
 	if (step.group.length && step.limit) {
 		spec.limit = step.limit;
 		if (!spec.order_by && keys.length) spec.order_by = [{ by: keys[0], order: "desc" }];
-		if (step.other) spec.other = true;
+		if (step.other && other_fits(step)) spec.other = true;
 	}
 	return spec;
 }

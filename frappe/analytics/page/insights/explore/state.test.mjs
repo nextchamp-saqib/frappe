@@ -683,6 +683,10 @@ test("My order writes the group's values, the rest A to Z; the rest as Other onl
   const spec = to_spec([s], 0, ctx);
   assert.equal(spec.limit, 5);
   assert.equal(spec.other, true);
+  // a second grouping added after: the switch stays, the spec no longer asks for it
+  s.group = [{ field: "customer" }, { field: "territory" }];
+  assert.equal(to_spec([s], 0, ctx).other, undefined);
+  s.group = [{ field: "customer" }];
   s.other = false;
   assert.equal(to_spec([s], 0, ctx).other, undefined);
 });

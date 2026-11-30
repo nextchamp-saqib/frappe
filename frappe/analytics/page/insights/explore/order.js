@@ -1,7 +1,7 @@
 // The Order section's words and rules (grammar U2, choice 16 C): how a grouped step's rows are
 // ordered (its `sort`) and how many show (`limit`, with the rest as one row, `other`). Pure, so
 // the panel, the column heads and the tests read the same words.
-import { EACH_FIELDS, group_column, numbers_of } from "./state.js";
+import { EACH_FIELDS, group_column, numbers_of, other_fits } from "./state.js";
 
 const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
 
@@ -67,7 +67,7 @@ export function show_words(step, { groups, names }, __ = fill) {
 	const top = s.kind === "rest" || (s.kind === "value" && s.dir !== "asc");
 	const n = Number(step.limit).toLocaleString();
 	const first = top ? __("Top {0}", [n]) : __("First {0}", [n]);
-	return step.other ? __("{0}, Other", [first]) : first;
+	return step.other && other_fits(step) ? __("{0}, Other", [first]) : first;
 }
 
 /** Why the rest cannot be one row "Other" for this step, in words (N3); empty when it can. */
