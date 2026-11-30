@@ -82,6 +82,16 @@ const bg = computed(() => SURFACES[props.surface][0]);
 const hide = (c) => (c.phone === false ? "max-sm:hidden" : "");
 const end = (c) => c.align === "end";
 
+// a head menu closed with nothing picked gives the focus back to its head's button: the menu's
+// trigger is the cell, which cannot take it
+function head_back(c) {
+	setTimeout(() => {
+		const root = box.value?.getRootNode();
+		const now = root?.activeElement;
+		if (now && now !== root.body && now !== document.body) return;
+		box.value?.querySelector(`[data-head="${c.key}"] button`)?.focus();
+	}, 50);
+}
 const dir = (c) => (props.sort?.key === c.key ? props.sort.direction : null);
 function toggle(c) {
 	const now = dir(c);
@@ -161,6 +171,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 								v-if="head_menu?.(c) && !loading"
 								:options="head_menu(c)"
 								align="start"
+								@update:open="(o) => !o && head_back(c)"
 							>
 								<ListHeaderCellSort
 									:class="hide(c)"
