@@ -1715,7 +1715,9 @@ class Query:
 
 	def currency_by_key(self, path: str, heads, links) -> dict:
 		"""Each value of the path's head (`currency_head`), and the currency it says: `heads` is a
-		list of them, or a query that selects them."""
+		list of them, or a query that selects them. The currency is read without the linked
+		record's permissions, as `frappe.model.meta.get_field_currency` reads it to format an
+		amount: it is a currency code of a record the user's own rows name."""
 		if isinstance(heads, list) and not heads:
 			return {}
 		if "." not in path:
