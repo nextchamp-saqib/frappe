@@ -197,6 +197,7 @@ export function raw_value(field) {
  * The rows of a step's fields for one job:
  *   mode "filter": a pick goes on to its condition
  *   mode "group":  a date goes on to its grain; a number of an earlier result, to how it groups
+ *   mode "column": a list's column: a date goes on to its grain, any other is the field
  *   mode "pick":   a pick is the field (a column, a value's field)
  * `accept` keeps the rows that can be picked; a Link that is not picked can still be followed.
  * The step's new columns come first, under "New columns" (grammar S7); `new_column` ends the list
@@ -409,7 +410,9 @@ function row_of(
 			row.next = () =>
 				condition_level(f, { fiscal, period: false, doctype: f.via ? null : self });
 		// one period at a time: with a date grouped by its grain, another date groups by its value
-		if (mode === "group" && is_date(f) && grains) row.next = () => grain_level(f);
+		// a list's column ("column") takes a date by its grain too, and a number as it is
+		if ((mode === "group" || mode === "column") && is_date(f) && grains)
+			row.next = () => grain_level(f);
 		// a number by each value, in steps or in ranges; a Check by Yes and No (UR15, RP-B3)
 		if (
 			mode === "group" &&

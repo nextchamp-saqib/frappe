@@ -69,7 +69,7 @@ const open = ref(null);
 function list_root(index) {
 	const current = index >= 0 ? items.value[index]?.key : null;
 	return fields_level(ex, {
-		mode: "group",
+		mode: "column",
 		accept: (f) =>
 			!f.each &&
 			!f.related &&
