@@ -20,6 +20,23 @@ test("the fiscal year is offered only where the site has one, the hours only on 
   assert.ok(!keys(period_groups()).includes("Last 24 hours"));
   assert.ok(keys(period_groups({ fiscal: true })).includes("This fiscal year"));
   assert.ok(keys(period_groups({ hours: true })).includes("Last 24 hours"));
+  // weeks and the rows that take dates have headings of their own (critic 4 F-17)
+  const labels = period_groups().map((g) => g.label);
+  assert.deepEqual(labels, [
+    "",
+    "Years",
+    "Quarters",
+    "Months",
+    "Weeks",
+    "Days",
+    "Custom",
+  ]);
+  const of = (label) =>
+    period_groups()
+      .find((g) => g.label === label)
+      .items.map((i) => i.key);
+  assert.deepEqual(of("Weeks"), ["This week", "Last week"]);
+  assert.deepEqual(of("Custom"), ["Last…", "Before…", "After…", "Between…"]);
 });
 
 test("every preset reads back as itself", () => {

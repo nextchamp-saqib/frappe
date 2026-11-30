@@ -14,6 +14,8 @@ const DAYS = [
 	["Last 7 days", { last: 7, unit: "day" }],
 	["Last 30 days", { last: 30, unit: "day" }],
 	["Last 90 days", { last: 90, unit: "day" }],
+];
+const WEEKS = [
 	["This week", { calendar: "current", unit: "week" }],
 	["Last week", { calendar: "previous", unit: "week" }],
 ];
@@ -35,7 +37,7 @@ const YEARS = [
 	["This fiscal year", { calendar: "current", unit: "fiscal_year" }, "fiscal"],
 	["Last fiscal year", { calendar: "previous", unit: "fiscal_year" }, "fiscal"],
 ];
-const ALL = [...DAYS, ...MONTHS, ...QUARTERS, ...YEARS];
+const ALL = [...DAYS, ...WEEKS, ...MONTHS, ...QUARTERS, ...YEARS];
 export const ANY_TIME = "Any time";
 // the rows that go on to a step of their own: a number and a unit, one day, or two days
 export const LAST = "Last…";
@@ -62,8 +64,10 @@ export function period_groups({ fiscal = false, hours = false, set = false } = {
 		{ label: __("Years"), items: items(YEARS) },
 		{ label: __("Quarters"), items: items(QUARTERS) },
 		{ label: __("Months"), items: items(MONTHS) },
+		// each grain under its own heading, and the rows that take dates under theirs (critic 4 F-17)
+		{ label: __("Weeks"), items: items(WEEKS) },
 		{ label: __("Days"), items: items(DAYS) },
-		{ label: "", items: own },
+		{ label: __("Custom"), items: own },
 	];
 }
 
