@@ -620,7 +620,7 @@ function keep_way_group() {
 	ex.note.value = {
 		text: __("{0} stays in Group By, as yours now", [ex.label_of(i, g.field)]),
 		description: __(
-			"It kept the currencies apart. Remove it from Group By if you do not need it."
+			"It was added to keep each currency apart. Remove it from Group By if you do not need it."
 		),
 	};
 }

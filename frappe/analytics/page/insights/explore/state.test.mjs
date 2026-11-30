@@ -575,6 +575,7 @@ import {
   count_result,
   filter_result,
   keep_for_source,
+  one_per_row,
   offers_next,
   is_empty_step,
   is_filter_step,
@@ -1633,6 +1634,10 @@ test("critic 125 #15: a step moved to another source keeps what that source can 
   ]);
   assert.equal(out.chart_type, "Bar");
   assert.deepEqual(dropped, ["the filter Status", "Sum of Net Total"]);
+  // a Count stays, so the chart is not said to count anew
+  assert.equal(keep_for_source(step, item, before, after).counts, false);
+  const only_sum = { ...step, numbers: [step.numbers[1]] };
+  assert.equal(keep_for_source(only_sum, item, before, after).counts, true);
   // a field of the same name and kind stays
   // a Link and a Data of one name are not one field
   const by_customer = { ...step, group: [{ field: "customer" }], numbers: [] };
@@ -1661,4 +1666,26 @@ test("critic 125 #15: a step moved to another source keeps what that source can 
   assert.equal(moved.step.columns, null);
   assert.equal(moved.step.picks_date_field, false);
   assert.deepEqual(moved.dropped, ["the column Status", "the column Customer"]);
+});
+
+test("a result grouped by one thing holds one row of it each", () => {
+  const SI = { type: "DocType", name: "Sales Invoice" };
+  const by_customer = { ...new_step(SI), group: [{ field: "customer" }] };
+  const filter = {
+    ...new_step({ type: "Result" }),
+    filters: [["count", ">", 2]],
+  };
+  const again = new_step({ type: "Result" });
+  assert.deepEqual([...one_per_row([by_customer, again], 1)], ["customer"]);
+  // a filter of the result in between changes nothing
+  assert.deepEqual(
+    [...one_per_row([by_customer, filter, again], 2)],
+    ["customer"]
+  );
+  // two groups, or a date by its month: a value repeats
+  const two = {
+    ...by_customer,
+    group: [{ field: "customer" }, { field: "territory" }],
+  };
+  assert.deepEqual([...one_per_row([two, again], 1)], []);
 });

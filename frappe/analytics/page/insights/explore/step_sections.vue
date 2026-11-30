@@ -80,7 +80,12 @@ const root = ref(null);
 async function open_section(kind) {
 	await nextTick();
 	const name = kind === "group" ? "[data-section-group]" : "[data-section-filters]";
-	root.value?.querySelector(`${name} [data-add]`)?.click();
+	const add = root.value?.querySelector(`${name} [data-add]`);
+	// the picker that made this step closes first, and the + is in view, so the new picker opens
+	// under it, not where the panel was (P2)
+	add?.scrollIntoView({ block: "center" });
+	await new Promise((done) => setTimeout(done, 150));
+	add?.click();
 	emit("opened");
 }
 onMounted(() => props.opening && open_section(props.opening));

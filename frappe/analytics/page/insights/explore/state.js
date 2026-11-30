@@ -654,6 +654,19 @@ export function filters_from_spec(list = []) {
 /** Call 6: a later step that only filters reads each row of the result before it again, grouped by
  * that result's groups, each number as the max of its one row, with the filters. What comes out is
  * the earlier rows the filters keep, and the chart draws them as the step before drew its own. */
+/** The columns of the result step i works on that hold one value a row: what the step before
+ * grouped by, when it grouped by one thing. Grouping by it again gives a group a row. */
+export function one_per_row(steps, i) {
+	for (let j = i - 1; j >= 0; j--) {
+		if (is_filter_step(steps[j]) && j > 0) continue;
+		const group = steps[j].group || [];
+		return new Set(
+			group.length === 1 && !group[0].interval ? [step_column(group_column(group[0]))] : []
+		);
+	}
+	return new Set();
+}
+
 /** A column of an earlier step's result, as `frappe.analytics.steps.column_names` names it: a
  * group's path `customer.territory` is the column `customer_territory`. */
 export function step_column(name) {
@@ -1099,7 +1112,9 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 		out.sort = step.sort;
 		out.limit = step.limit;
 	}
-	return { step: out, dropped };
+	// every value gone: the chart counts the new source's rows now, which a person must be told
+	const counts = step.numbers.length > 0 && !out.numbers.length && out.group.length > 0;
+	return { step: out, dropped, counts };
 }
 
 /** A later step with nothing left in it: no filter, no group, no value. */

@@ -17,6 +17,7 @@ import {
 	INTERVALS,
 	is_numeric,
 	numbers_without_group,
+	one_per_row,
 	range_words,
 	ranges_column,
 } from "./state.js";
@@ -27,11 +28,17 @@ const step = computed(() => ex.step.value);
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
 // a number of an earlier result groups by each value or in ranges (levels.js grouping_level)
+// what the result before was grouped by alone is a group a row: its own fields are offered
+// (Customer › Territory), not it
+const one_each = computed(() =>
+	step.value?.source.type === "Result" ? one_per_row(ex.steps.value, ex.at.value) : new Set()
+);
 const groupable = (f) =>
 	(f.can_group !== false ||
 		is_date(f) ||
 		(step.value?.source.type === "Result" && is_numeric(f.fieldtype))) &&
-	!f.via_related;
+	!f.via_related &&
+	!one_each.value.has(f.fieldname);
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
 const label_of = (name) => field_of(name)?.label || ex.label_of(ex.at.value, name);
 const ranges_of = (name) =>

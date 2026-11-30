@@ -779,11 +779,11 @@ export function use_explore(props, { embedded = false } = {}) {
 		described[key] = out.fields;
 		described_related[key] = out.related || [];
 		const kept = keep_for_source(steps.value[0], source, before, out.fields, __);
-		moved_to = { name: source.name, dropped: kept.dropped };
+		moved_to = { name: source.name, dropped: kept.dropped, counts: kept.counts };
 		note.value = source_note(moved_to);
 		steps.value = [kept.step, ...steps.value.slice(1)];
 	}
-	function source_note({ name, dropped }, gone = []) {
+	function source_note({ name, dropped, counts }, gone = []) {
 		if (!dropped.length && !gone.length)
 			return { text: __("Now from {0}, with all it held", [__(name)]) };
 		const words = [];
@@ -791,6 +791,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			words.push(
 				__("Not kept, {0} has no field for it: {1}.", [__(name), dropped.join(", ")])
 			);
+		if (counts) words.push(__("It counts the rows of {0} now.", [__(name)]));
 		if (gone.length) words.push(__("Removed with it: {0}.", [gone.join(", ")]));
 		return { text: __("Now from {0}", [__(name)]), description: words.join(" ") };
 	}
