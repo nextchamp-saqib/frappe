@@ -9,18 +9,16 @@ import { keep_filters } from "./state.js";
 const ID = (s, a = []) => String(s).replace(/\{(\d+)\}/g, (_, k) => a[k] ?? "");
 
 // the kinds a person makes, in the order the editor offers them; `period` is a list's date column
-// by its grain, made from the column's own item, not here
+// by its grain, made from the column's own item, not here. `words` is the row's hint in a picker
+// as wide as the panel's items: short enough to show whole beside the kind's name
 export const KINDS = [
-	{ value: "arithmetic", label: "Arithmetic", words: "+ − × ÷ of number fields" },
-	{ value: "if", label: "If", words: "a word or a number by conditions" },
-	{ value: "days_between", label: "Days between", words: "from one date to another" },
-	{ value: "first_set", label: "First set", words: "the first field that is set, else a value" },
-	{
-		value: "text",
-		label: "Text",
-		words: "a text field, its first word, in lower or upper case",
-	},
+	{ value: "arithmetic", label: "Arithmetic", words: "+ − × ÷ of numbers" },
+	{ value: "if", label: "If", words: "a value by conditions" },
+	{ value: "days_between", label: "Days between", words: "two dates" },
+	{ value: "first_set", label: "First set", words: "the first field set" },
+	{ value: "text", label: "Text", words: "a word, or a case" },
 ];
+
 const ALL_KINDS = [...KINDS.map((k) => k.value), "period"];
 // a date column of a list by its grain: the spec's period units and the screen's words
 export const PERIOD_UNITS = {
