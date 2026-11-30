@@ -1048,8 +1048,15 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 		name === "docstatus" || (type(after, name) && type(after, name) === type(before, name));
 	const label = (name) => before.find((f) => f.fieldname === name)?.label || name;
 	const dropped = [];
-	const out = { ...new_step(source), chart_type: step.chart_type, compare: step.compare };
+	const out = {
+		...new_step(source),
+		chart_type: step.chart_type,
+		compare: step.compare,
+		picks_date_field: step.picks_date_field !== false,
+	};
 	if (step.options) out.options = step.options;
+	// a related record's value is read through this source's links: the new source has its own
+	for (const c of step.calculated || []) dropped.push(c.label || c.fieldname);
 	if (step.range) {
 		const own = step.date_field && holds(step.date_field) ? step.date_field : null;
 		const date = own || pick_date_field(after, out);
@@ -1079,7 +1086,15 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 		dropped.push(n.label || number_label(n, label, __));
 		return false;
 	});
-	if (step.columns) out.columns = step.columns.filter((c) => holds(c));
+	if (step.columns) {
+		const columns = step.columns.filter((c) => {
+			if (holds(c)) return true;
+			dropped.push(__("the column {0}", [label(c)]));
+			return false;
+		});
+		// none left: the new source's own columns
+		out.columns = columns.length ? columns : null;
+	}
 	if (out.group.length === step.group.length) {
 		out.sort = step.sort;
 		out.limit = step.limit;

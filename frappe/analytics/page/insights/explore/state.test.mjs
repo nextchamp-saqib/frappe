@@ -1650,4 +1650,15 @@ test("critic 125 #15: a step moved to another source keeps what that source can 
     ].filter((f) => f.fieldtype !== "Data")
   );
   assert.deepEqual(same.step.group, [{ field: "customer" }]);
+  // rows: a column the new source lacks is said; none left is the source's own columns; a
+  // chart whose numbers named no date gains none
+  const rows = {
+    ...new_step(SI),
+    columns: ["status", "customer"],
+    picks_date_field: false,
+  };
+  const moved = keep_for_source(rows, item, before, after);
+  assert.equal(moved.step.columns, null);
+  assert.equal(moved.step.picks_date_field, false);
+  assert.deepEqual(moved.dropped, ["the column Status", "the column Customer"]);
 });

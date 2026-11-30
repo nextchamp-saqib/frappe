@@ -55,7 +55,7 @@ function picked({ item }) {
 	if (here?.name === s.name && (here.parent_doctype || null) === (s.parent_doctype || null))
 		return;
 	// a saved chart stays itself on another source; Explore opens the source picked
-	if (ex.chart_ref.value) ex.change_source(s).catch(() => null);
+	if (ex.chart_ref.value) ex.change_source(s);
 	else ex.go_to_source(s.type, s.name, s.parent_doctype || null);
 }
 </script>

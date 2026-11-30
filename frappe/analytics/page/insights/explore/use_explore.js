@@ -401,6 +401,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 
 	let timer = null;
+	// a saved chart's Source just changed: what it dropped, said with what the change removed after
+	// it, in one note
+	let moved_to = null;
 	// the steps as the last change left them, made whole: what the next change is held against
 	let settled = null;
 	watch(
@@ -413,11 +416,14 @@ export function use_explore(props, { embedded = false } = {}) {
 					settled = JSON.stringify(out.steps);
 					steps.value = out.steps;
 					at.value = Math.min(at.value, out.steps.length - 1);
-					if (out.gone.length)
+					if (moved_to) note.value = source_note(moved_to, out.gone);
+					else if (out.gone.length)
 						note.value = { text: __("Removed with it: {0}.", [out.gone.join(", ")]) };
+					moved_to = null;
 					return;
 				}
 			}
+			moved_to = null;
 			settled = now;
 			clearTimeout(timer);
 			timer = setTimeout(() => refresh(), 200);
@@ -757,23 +763,36 @@ export function use_explore(props, { embedded = false } = {}) {
 	async function change_source(source) {
 		const before = fields_of(0);
 		const moved = [{ ...steps.value[0], source }];
-		const out = await call("frappe.analytics.api.describe_source", {
-			source: source_of(moved, 0),
-		});
+		let out;
+		try {
+			out = await call("frappe.analytics.api.describe_source", {
+				source: source_of(moved, 0),
+			});
+		} catch (e) {
+			note.value = {
+				text: __("The source was not changed"),
+				description: plain_error(e),
+			};
+			return;
+		}
 		const key = `${source.type}:${source.name}`;
 		described[key] = out.fields;
 		described_related[key] = out.related || [];
 		const kept = keep_for_source(steps.value[0], source, before, out.fields, __);
+		moved_to = { name: source.name, dropped: kept.dropped };
+		note.value = source_note(moved_to);
 		steps.value = [kept.step, ...steps.value.slice(1)];
-		note.value = kept.dropped.length
-			? {
-					text: __("Now from {0}", [__(source.name)]),
-					description: __("Not kept, {0} has no field for it: {1}.", [
-						__(source.name),
-						kept.dropped.join(", "),
-					]),
-			  }
-			: { text: __("Now from {0}, with all it held", [__(source.name)]) };
+	}
+	function source_note({ name, dropped }, gone = []) {
+		if (!dropped.length && !gone.length)
+			return { text: __("Now from {0}, with all it held", [__(name)]) };
+		const words = [];
+		if (dropped.length)
+			words.push(
+				__("Not kept, {0} has no field for it: {1}.", [__(name), dropped.join(", ")])
+			);
+		if (gone.length) words.push(__("Removed with it: {0}.", [gone.join(", ")]));
+		return { text: __("Now from {0}", [__(name)]), description: words.join(" ") };
 	}
 	function is_here(name, parent_doctype = null) {
 		const here = props.route?.[0] ? decodeURIComponent(props.route[0]) : null;
