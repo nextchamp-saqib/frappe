@@ -1,0 +1,42 @@
+// node --test frappe/analytics/page/insights/builder_shell/saved_metrics.test.mjs
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { saved_metric_rows } from "./saved_metrics.js";
+import { search_groups } from "./option_list.js";
+
+const SAVED = [
+  { name: "Net Sales", doctype: "Sales Invoice", certified: 1 },
+  { name: "Order Value", doctype: "Sales Order", certified: 1 },
+  { name: "Sales Returns", doctype: "Sales Invoice", certified: 0 },
+  { name: "Margin", doctype: null, certified: 0 },
+];
+
+test("the source's certified metrics come first; any other is found by name, with its DocType (critic 5 #6)", () => {
+  const { certified, search } = saved_metric_rows(SAVED, "Sales Invoice");
+  assert.deepEqual(
+    certified.map((r) => r.key),
+    ["saved:Net Sales"]
+  );
+  assert.deepEqual(
+    search.map((r) => [r.key, r.hint]),
+    [
+      ["saved:Order Value", "Sales Order"],
+      ["saved:Sales Returns", "saved metric"],
+      ["saved:Margin", "several DocTypes"],
+    ]
+  );
+  const level = {
+    groups: [{ label: "Certified metrics", items: certified }],
+    search_only: search,
+    search_only_label: "Of a field",
+  };
+  assert.deepEqual(
+    search_groups(level, "order value").map((g) => [
+      g.label,
+      g.items.map((i) => i.key),
+    ]),
+    [["Saved metrics", ["saved:Order Value"]]]
+  );
+});

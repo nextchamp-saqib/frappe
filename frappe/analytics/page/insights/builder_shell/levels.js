@@ -31,6 +31,7 @@ import { followable } from "../explore/links.js";
 import { KINDS } from "../explore/new_columns.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
 import { often_doctypes, SYSTEM } from "../doctype_groups.js";
+import { saved_metric_rows } from "./saved_metrics.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
 const holds_time = (f) =>
@@ -602,10 +603,11 @@ const AGG_ICONS = {
 };
 
 /** Count, "Sum of…" and the rest, a saved metric, a formula. */
-// `saved`: the source's own saved metrics (search_metrics of its DocType), certified first. The
-// certified ones are the first group a person meets, and a search finds any of them by its name
-// (grammar P4); the rest of the site's stay under "A saved metric…".
-export function values_level(v, { formula = true, saved = [] } = {}) {
+// `saved`: every saved metric the reader can compute (search_metrics), certified first. The source's
+// certified ones are the first group a person meets, and a search finds any by its name (grammar
+// P4), as "A saved metric…" lists them (saved_metrics.js). `metrics: false` offers none: a
+// Metric's own value is a field's (the metric page).
+export function values_level(v, { formula = true, saved = [], metrics = true } = {}) {
 	const self = self_of(v);
 	const fields = v.fields.value.filter((f) => !f.via);
 	const noun = currency_noun(self_label(v));
@@ -684,7 +686,7 @@ export function values_level(v, { formula = true, saved = [] } = {}) {
 			next: of(agg, list),
 		})),
 	];
-	if (self)
+	if (self && metrics)
 		items.push({
 			key: "saved",
 			label: __("A saved metric…"),
@@ -733,20 +735,8 @@ export function values_level(v, { formula = true, saved = [] } = {}) {
 					}
 				),
 		});
-	const saved_row = (m) => ({
-		key: `saved:${m.name}`,
-		label: m.metric_name || m.name,
-		hint: m.certified ? "" : __("saved metric"),
-		icon: "lucide-circle-check",
-		number: { kind: "saved", name: m.name },
-	});
-	const own = self ? saved : [];
-	const certified = own.filter((m) => m.certified).map(saved_row);
-	search_only.unshift(
-		...own
-			.filter((m) => !m.certified)
-			.map((m) => ({ ...saved_row(m), group: __("Saved metrics") }))
-	);
+	const { certified, search } = saved_metric_rows(self && metrics ? saved : [], self, __);
+	search_only.unshift(...search);
 	if (formula)
 		items.push({
 			key: "formula",

@@ -172,16 +172,15 @@ watch(
 	},
 	{ immediate: true }
 );
-// the source's own saved metrics, for the value picker's first group and its search (grammar P4)
+// the saved metrics, for the value picker's first group (the source's certified) and its search,
+// which finds one of any DocType as "A saved metric…" does (grammar P4, critic 5 #6)
 const own_metrics = ref([]);
 watch(
 	() => (step.value?.source.type === "DocType" ? step.value.source.name : null),
 	async (doctype) => {
 		own_metrics.value = [];
 		if (!doctype) return;
-		const found = await call("frappe.analytics.api.search_metrics", { doctype }).catch(
-			() => []
-		);
+		const found = await call("frappe.analytics.api.search_metrics", {}).catch(() => []);
 		if (step.value?.source.name === doctype) own_metrics.value = found || [];
 	},
 	{ immediate: true }

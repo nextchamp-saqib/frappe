@@ -1,0 +1,28 @@
+// The saved metrics a value picker offers (grammar P4, U3): the source's certified ones are its
+// first group; a search finds every saved metric the reader can compute by its name, one of
+// another DocType said with its DocType, as the picker's "A saved metric…" step lists them
+// (critic 5 #6: two searches in one picker agree).
+const ID = (t, a) => (a ? t.replace(/\{(\d+)\}/g, (_, k) => a[k]) : t);
+
+/** `saved`: search_metrics' answer for every DocType; `self`: the step's DocType. */
+export function saved_metric_rows(saved, self, __ = ID) {
+	const row = (m, hint) => ({
+		key: `saved:${m.name}`,
+		label: m.metric_name || m.name,
+		hint,
+		icon: "lucide-circle-check",
+		number: { kind: "saved", name: m.name },
+	});
+	const own = (m) => m.doctype === self;
+	const certified = saved.filter((m) => own(m) && m.certified).map((m) => row(m, ""));
+	const search = saved
+		.filter((m) => !(own(m) && m.certified))
+		.map((m) => ({
+			...row(
+				m,
+				own(m) ? __("saved metric") : m.doctype ? __(m.doctype) : __("several DocTypes")
+			),
+			group: __("Saved metrics"),
+		}));
+	return { certified, search };
+}
