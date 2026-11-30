@@ -2374,18 +2374,11 @@ def evaluate(node, values: dict):
 
 
 def group_column(meta, g):
-	if "." in g:
-		link, target = g.split(".", 1)
-		link_df = meta.get_field(link)
-		target_meta = frappe.get_meta(link_df.options)
-		df = target_meta.get_field(target)
-		label = df.label if df else target_meta.get_label(target)
-	else:
-		df = meta.get_field(g)
-		label = meta.get_label(g)
+	"""A group on a field of the DocType itself: a linked field's path is `Links.column`'s."""
+	df = meta.get_field(g)
 	out = {
 		"name": g,
-		"label": _(label),
+		"label": _(meta.get_label(g)),
 		"kind": "group",
 		"fieldtype": df.fieldtype if df else "Data",
 		"options": df.options if df and df.fieldtype in ("Link", "Select", "Dynamic Link") else None,
