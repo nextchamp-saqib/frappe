@@ -760,6 +760,9 @@ def parse_filter(value, where: str) -> Filter:
 		_choice(v, "filter.is", f"{where}[2]")
 	elif op == "timespan":
 		_choice(v, "filter.timespan", f"{where}[2]")
+	elif op == "descendants of (inclusive)" and isinstance(v, list):
+		# several groups: a record under any of them (a dashboard filter of several territories)
+		v = [_text(x, f"{where}[2]") for x in _list(v, f"{where}[2]", least=1)]
 	elif op in ("like", "not like", "descendants of (inclusive)"):
 		_text(v, f"{where}[2]")
 	else:

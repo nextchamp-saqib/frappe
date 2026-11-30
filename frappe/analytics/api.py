@@ -99,7 +99,7 @@ def run_options(
 	card's comparison, and the dashboard's interval."""
 	filters = loads(filters)
 	if isinstance(filters, dict):
-		filters = [[k, "=", v] for k, v in filters.items() if v not in (None, "")]
+		filters = value_filters(filters)
 	time_range = loads(time_range) if isinstance(time_range, str) and time_range != ANY_TIME else time_range
 	return RunOptions(
 		filters=parse_filters(filters or [], "filters"),
@@ -607,6 +607,15 @@ def filters_for_chart(
 	return split_filters(clean_filters(loads(doc.get("filters_json")) or []), chart, filters)
 
 
+def value_filters(values: dict) -> list[list]:
+	"""A dashboard's `{fieldname: value}` as filters: one value is `=`, a list of several is `in`."""
+	return [
+		[k, "in", v] if isinstance(v, list) else [k, "=", v]
+		for k, v in values.items()
+		if v not in (None, "", [])
+	]
+
+
 def draft_entries(draft: str | list, charts=(), doctypes: set[str] | None = None) -> list[dict]:
 	"""Edit's draft of a dashboard's filters, its map resolved as Save resolves it, so the preview
 	filters each source by its own field, as the saved dashboard will."""
@@ -627,7 +636,7 @@ def split_filters(
 	if not filters:
 		return filters, ()
 	if isinstance(filters, dict):
-		items = [[k, "=", v] for k, v in filters.items() if v not in (None, "")]
+		items = value_filters(filters)
 	else:
 		items = [list(f) for f in filters if isinstance(f, list | tuple) and len(f) == 3]
 	plain, record_filters = [], []
@@ -636,8 +645,9 @@ def split_filters(
 		if field in left_out:
 			continue
 		target = by_field.get(field, {}).get("options")
-		if op == "=" and by_field.get(field, {}).get("fieldtype") == "Link" and holds_groups(target):
-			# a group holds the records under it, matched in the query: no name is read or sent back
+		if op in ("=", "in") and by_field.get(field, {}).get("fieldtype") == "Link" and holds_groups(target):
+			# a group holds the records under it, matched in the query: no name is read or sent back;
+			# several groups, the records under any of them
 			op = DESCENDANTS
 		if field not in records:
 			plain.append([field, op, value])
@@ -796,7 +806,13 @@ def _defaults_for_user(filters: list[dict]) -> list[dict]:
 		doctype = f.get("options") if f.get("fieldtype") == "Link" else None
 		entries = [e for e in permissions.get(doctype) or [] if not e.get("applicable_for")]
 		allowed = [e.get("doc") for e in entries]
-		if f.get("default") and allowed and f["default"] not in allowed:
+		default = f.get("default")
+		if isinstance(default, list) and allowed:
+			# several values: the ones the user may use, else as for one value
+			kept = [v for v in default if v in allowed]
+			default = kept if len(kept) > 1 else kept[0] if kept else default[0]
+			f["default"] = default
+		if isinstance(default, str) and default and allowed and default not in allowed:
 			preferred = [e.get("doc") for e in entries if e.get("is_default")]
 			f["default"] = preferred[0] if preferred else allowed[0] if len(allowed) == 1 else ""
 		out.append(f)

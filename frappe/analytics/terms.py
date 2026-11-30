@@ -126,9 +126,9 @@ def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterio
 	"""`term` is `value` or a record under it in the tree of `doctype`: the records between the
 	node's `lft` and `rgt`, as the framework's `descendants of (inclusive)` reads them, but inside
 	the query. The framework's operator puts every name under the node in an `in`, which grows with
-	the tree and has to be read first. A name that is no record matches nothing. With `names`, for
-	a query that cannot read the tree's table (a step's rows), the names are read here and kept in
-	the query: never in an answer."""
+	the tree and has to be read first. A name that is no record matches nothing. `value` may be a
+	list of nodes: a record under any of them. With `names`, for a query that cannot read the tree's
+	table (a step's rows), the names are read here and kept in the query: never in an answer."""
 	if not is_tree(doctype):
 		frappe.throw(
 			_(
@@ -142,7 +142,7 @@ def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterio
 		frappe.qb.from_(tree)
 		.join(node)
 		.on((tree.lft >= node.lft) & (tree.rgt <= node.rgt))
-		.where(node.name == value)
+		.where(node.name.isin(value) if isinstance(value, list | tuple) else node.name == value)
 		.select(tree.name)
 	)
 	if names:

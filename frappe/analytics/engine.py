@@ -2271,7 +2271,7 @@ def say_not_permitted(out: list, key: str, f: Filter, target: str | None, source
 	field, op, value = f
 	if not target or op not in ("=", "in", DESCENDANTS):
 		return
-	values = as_list(value) if op == "in" else [value]
+	values = as_list(value) if op == "in" or isinstance(value, list | tuple) else [value]
 	for v in not_permitted_values(target, values, source, tree=op == DESCENDANTS):
 		entry = {**({"metric": key} if key else {}), "field": field, "doctype": target, "value": v}
 		if not any(e["field"] == field and e["value"] == v for e in out):

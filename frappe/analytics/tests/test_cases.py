@@ -2997,14 +2997,25 @@ class TestCases(IntegrationTestCase):
 		for name in ("India", "North India"):
 			plain, _ = api.split_filters(entries, None, {"territory": name})
 			self.assertEqual(plain, [["territory", "descendants of (inclusive)", name]])
+		# several groups: the records under any of them, as from the bar or from a card's filters
+		several = ["North India", "West India"]
+		for filters in ({"territory": several}, [["territory", "in", several]]):
+			plain, _ = api.split_filters(entries, None, filters)
+			self.assertEqual(plain, [["territory", "descendants of (inclusive)", several]])
 		# a filter on a record takes the group the same way
 		entries[0]["match"] = "record"
 		_, (record,) = api.split_filters(entries, None, {"territory": "India"})
 		self.assertEqual((record.operator, record.value), ("descendants of (inclusive)", "India"))
+		_, (record,) = api.split_filters(entries, None, {"territory": several})
+		self.assertEqual((record.operator, record.value), ("descendants of (inclusive)", several))
 		# a Link to a DocType that is no tree stays an equal
 		group = [{"fieldname": "customer_group", "fieldtype": "Link", "options": PREFIX + "Customer Group"}]
 		plain, _ = api.split_filters(group, None, {"customer_group": "Retail"})
 		self.assertEqual(plain, [["customer_group", "=", "Retail"]])
+		# several values of a plain Link are one of them; an empty list is no filter
+		plain, _ = api.split_filters(group, None, {"customer_group": ["Retail", "Commercial"]})
+		self.assertEqual(plain, [["customer_group", "in", ["Retail", "Commercial"]]])
+		self.assertEqual(api.split_filters(group, None, {"customer_group": []})[0], [])
 
 	def test_a_field_that_links_to_a_tree_of_groups_says_so(self):
 		# Explore offers a group "or under it" on such a field only
@@ -3059,6 +3070,19 @@ class TestCases(IntegrationTestCase):
 			)
 		)
 		self.assertEqual(net([["territory", tree, "Atlantis"]]), 0)
+		# several groups in one filter: the records under any of them (a dashboard's several values)
+		self.assertTrue(
+			_same(
+				net([["territory", tree, ["South India", "North India"]]]),
+				want(lambda r: r["territory"] in ("South India", "North India")),
+			)
+		)
+		self.assertTrue(
+			_same(
+				net([["territory", tree, ["India", "North India"]]]),
+				want(lambda r: r["territory"] in under_india),
+			)
+		)
 		# on the rows of a step, by the step's Link column
 		on_step = {
 			"version": 1,

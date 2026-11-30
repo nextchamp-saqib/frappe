@@ -337,6 +337,13 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(allow("ADB X", "ADB Y"), ("ADB X", "Pick a company"))
 		# two others, none their default: no value, so the board does not read zeros
 		self.assertEqual(allow("ADB Y", "ADB Z"), ("", "Pick a company"))
+		# a default of several values keeps the ones the user may use
+		frappe.set_user("Administrator")
+		company["default"] = ["ADB X", "ADB Z"]
+		frappe.db.set_value("Dashboard", DASHBOARD, "filters_json", json.dumps([company]))
+		self.assertEqual(allow("ADB X", "ADB Y", "ADB Z")[0], ["ADB X", "ADB Z"])
+		self.assertEqual(allow("ADB X", "ADB Y")[0], "ADB X")
+		self.assertEqual(allow("ADB Y"), ("ADB Y", None))
 
 	# Keep on a refused chart's way
 
