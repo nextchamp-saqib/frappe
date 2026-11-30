@@ -1573,6 +1573,9 @@ def metric_column(metric, query):
 			column["currencies"] = sorted(currencies)
 		elif currencies:
 			column["currency"] = next(iter(currencies))
+			# kept apart by a group though the reader's rows are in one currency: a step over this
+			# result keeps them apart by it too, as for a reader who reads several
+			column.update(query.amounts.currency_source(metric))
 		elif currency := frappe.db.get_default("currency"):
 			column["currency"] = currency
 	return column

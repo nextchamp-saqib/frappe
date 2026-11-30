@@ -486,6 +486,16 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("currency_group", result["columns"][0])
 		self.assertTrue(result["columns"][0]["currency_apart"])
 
+	def test_a_step_of_one_currency_kept_apart_by_its_ledger_says_so_as_of_two(self):
+		"""Whether a group keeps a step's amounts apart is the spec's, not how many currencies the
+		reader's rows hold: one reader is not shown a sum where another is shown one per ledger."""
+		for filters in ([], [["ledger", "=", self.ledgers[1]]]):
+			spec = self.two_steps({"aggregate": "avg"}, filters=filters, group_by=("name", "ledger"))
+			spec["group_by"] = ["ledger"]
+			group = run(spec)["columns"][0]
+			self.assertEqual(group["name"], "ledger")
+			self.assertTrue(group.get("currency_apart"), (filters, group))
+
 	def test_options_that_name_a_field_of_the_row(self):
 		column = run(
 			{
