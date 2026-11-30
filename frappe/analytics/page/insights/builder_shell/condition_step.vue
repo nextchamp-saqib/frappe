@@ -533,7 +533,7 @@ onMounted(() => {
 					data-slot="error"
 				>
 					<span class="min-w-0 flex-1 text-p-sm text-ink-gray-7">{{
-						__("Could not load options")
+						__("Could not load the values of {0}", [field.label])
 					}}</span>
 					<Button
 						size="sm"
