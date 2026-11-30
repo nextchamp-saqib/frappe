@@ -929,6 +929,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					>
 						<AnalyticsChart
 							v-if="rows_chart"
+							surface="base"
 							:chart_type="rows_chart.chart_type"
 							:columns="rows_chart.columns"
 							:rows="rows_chart.rows"
@@ -941,6 +942,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						/>
 						<AnalyticsChart
 							v-else
+							surface="base"
 							:chart_type="ex.chart_type.value"
 							:columns="shown_result.columns"
 							:rows="result.rows"
@@ -978,6 +980,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					data-explore="table-card"
 				>
 					<AnalyticsChart
+						surface="base"
 						chart_type="Table"
 						:columns="shown_result.columns"
 						:rows="shown_result.rows"

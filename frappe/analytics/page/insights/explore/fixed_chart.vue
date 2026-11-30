@@ -290,6 +290,7 @@ defineExpose({ refresh, result, made_from });
 				data-explore="chart"
 			>
 				<AnalyticsChart
+					surface="base"
 					:chart_type="chart.chart_type"
 					:columns="result.columns"
 					:rows="result.rows"

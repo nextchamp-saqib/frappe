@@ -22,6 +22,8 @@ const props = defineProps({
 	fit_rows: { type: Boolean, default: false },
 	// the spec's `order_by`: the rows come in it, and its column's head shows the arrow until a click
 	order: { type: Array, default: null },
+	// what it sits on, for its sticky head, foot and first column: "card" (a dashboard's) or "base"
+	surface: { type: String, default: "card" },
 });
 const emit = defineEmits(["row-click", "more"]);
 
@@ -165,7 +167,7 @@ const sort_of = computed(() =>
 				ref="list"
 				class="min-h-0 flex-1"
 				scroll
-				surface="card"
+				:surface="surface"
 				min_width="max-content"
 				:columns="table_columns"
 				:rows="rows"

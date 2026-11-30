@@ -518,6 +518,7 @@ ask_before_leaving(host, unsaved, async () => {
 					data-metric="chart"
 				>
 					<AnalyticsChart
+						surface="base"
 						chart_type="Bar"
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"

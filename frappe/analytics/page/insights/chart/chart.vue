@@ -25,6 +25,8 @@ const props = defineProps({
 	totals: { type: Object, default: null },
 	// the spec's `order_by`, which a Table's head shows
 	order: { type: Array, default: null },
+	// what the chart sits on: a table's sticky parts take its colour
+	surface: { type: String, default: "card" },
 	// the last day of the result's range, for `options.axis_to_range_end`
 	range_end: { type: String, default: null },
 	options: { type: Object, default: () => ({}) },
@@ -215,6 +217,7 @@ function on_number_click() {
 				v-bind="shared"
 				:fit_rows="Boolean(onMore)"
 				:order="order"
+				:surface="surface"
 				@row-click="on_select"
 				@more="onMore?.()"
 			>

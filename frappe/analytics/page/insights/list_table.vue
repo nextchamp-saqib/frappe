@@ -75,11 +75,23 @@ const template = computed(() => {
 	return { base: tracks(props.columns.filter((c) => c.phone !== false)), sm: all };
 });
 const SURFACES = {
-	base: ["bg-surface-base", "from-surface-base"],
-	card: ["bg-surface-elevation-2", "from-surface-elevation-2"],
+	base: ["bg-surface-base", "from-surface-base", "max-sm:bg-surface-base"],
+	card: ["bg-surface-elevation-2", "from-surface-elevation-2", "max-sm:bg-surface-elevation-2"],
 };
 const bg = computed(() => SURFACES[props.surface][0]);
 const hide = (c) => (c.phone === false ? "max-sm:hidden" : "");
+// a phone keeps the first column (the names) while a result scrolls sideways: frappe-ui's List
+// has no pinned column, and lets a consumer's sticky class win, as the header is pinned. Not with
+// `href`: its row's stretched link would take the pinned cell as its box. 1px off the row's divider
+// (above a row, under the head) so the divider shows
+const pin = (i, head = false) =>
+	props.scroll && !props.href && i === 0
+		? [
+				"max-sm:sticky max-sm:left-0 max-sm:z-[1] max-sm:self-stretch",
+				head ? "max-sm:mb-px" : "max-sm:mt-px",
+				SURFACES[props.surface][2],
+		  ]
+		: "";
 const end = (c) => c.align === "end";
 
 // a head menu closed with nothing picked gives the focus back to its head's button: the menu's
@@ -110,6 +122,9 @@ const lines = (c) => {
 	const v = props.foot_row?.[c.key];
 	return v == null ? [] : Array.isArray(v) ? v : [String(v)];
 };
+// a total a currency is a line each: the row grows, with room above and below its lines so they
+// never sit on the last row's divider
+const tall_foot = computed(() => props.columns.some((c) => lines(c).length > 1));
 
 // a click on a cell says which column it was on (a metric's cell opens that metric)
 let clicked = null;
@@ -160,7 +175,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 				:aria-busy="loading || undefined"
 			>
 				<ListHeader v-if="header" :class="scroll ? ['sticky top-0 z-10', bg] : ''">
-					<template v-for="c in columns" :key="c.key">
+					<template v-for="(c, i) in columns" :key="c.key">
 						<slot
 							name="head"
 							:column="c"
@@ -174,7 +189,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 								@update:open="(o) => !o && head_back(c)"
 							>
 								<ListHeaderCellSort
-									:class="hide(c)"
+									:class="[hide(c), pin(i, true)]"
 									:align="c.align"
 									:direction="dir(c)"
 									data-list-head-menu
@@ -184,15 +199,17 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 							</Dropdown>
 							<ListHeaderCellSort
 								v-else-if="sortable && !loading"
-								:class="hide(c)"
+								:class="[hide(c), pin(i, true)]"
 								:align="c.align"
 								:direction="dir(c)"
 								@click="toggle(c)"
 								>{{ c.label }}</ListHeaderCellSort
 							>
-							<ListHeaderCell v-else :class="[hide(c), end(c) && 'justify-end']">{{
-								c.label
-							}}</ListHeaderCell>
+							<ListHeaderCell
+								v-else
+								:class="[hide(c), pin(i, true), end(c) && 'justify-end']"
+								>{{ c.label }}</ListHeaderCell
+							>
 						</slot>
 					</template>
 					<ListHeaderCell v-if="menu"
@@ -237,6 +254,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 							:key="c.key"
 							:class="[
 								hide(c),
+								pin(i),
 								end(c) && 'justify-end tabular-nums',
 								i === 0 ? 'gap-2 text-ink-gray-8' : 'text-ink-gray-7',
 								'text-base',
@@ -292,16 +310,14 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 
 				<ListRow
 					v-if="foot_row && !loading"
-					:class="scroll && ['sticky bottom-0', bg]"
-					:style="
-						columns.some((c) => lines(c).length > 1) ? { height: 'auto' } : undefined
-					"
+					:class="[scroll && ['sticky bottom-0 z-10', bg], tall_foot && 'py-2']"
+					:style="tall_foot ? { height: 'auto' } : undefined"
 					data-list-foot
 				>
 					<ListCell
-						v-for="c in columns"
+						v-for="(c, i) in columns"
 						:key="c.key"
-						:class="[hide(c), end(c) && 'justify-end tabular-nums']"
+						:class="[hide(c), pin(i), end(c) && 'justify-end tabular-nums']"
 					>
 						<span
 							v-if="lines(c).length"
