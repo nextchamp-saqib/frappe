@@ -30,6 +30,7 @@ import {
 	ListRow,
 	ListRows,
 } from "frappe-ui/list";
+import { TooltipProvider } from "reka-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import ScrollShades from "./builder_shell/scroll_shades.vue";
@@ -352,21 +353,25 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 							:direction="dir(c)"
 							:toggle="() => toggle(c)"
 						>
-							<Dropdown
-								v-if="head_menu?.(c) && !loading"
-								:options="head_menu(c)"
-								align="start"
-								@update:open="(o) => !o && head_back(c)"
-							>
-								<ListHeaderCellSort
-									:class="[hide(c), pin(i, true)]"
-									:align="c.align"
-									:direction="dir(c)"
-									data-list-head-menu
-									:data-head="c.key"
-									>{{ c.label }}</ListHeaderCellSort
+							<!-- frappe-ui's sort cell carries the tooltip "Order by …", which a head that opens
+							its menu does not do; and it opened again on the focus the closed menu gives back,
+							over the period line (critic 5 A-10). reka's provider turns it off here only -->
+							<TooltipProvider v-if="head_menu?.(c) && !loading" disabled>
+								<Dropdown
+									:options="head_menu(c)"
+									align="start"
+									@update:open="(o) => !o && head_back(c)"
 								>
-							</Dropdown>
+									<ListHeaderCellSort
+										:class="[hide(c), pin(i, true)]"
+										:align="c.align"
+										:direction="dir(c)"
+										data-list-head-menu
+										:data-head="c.key"
+										>{{ c.label }}</ListHeaderCellSort
+									>
+								</Dropdown>
+							</TooltipProvider>
 							<ListHeaderCellSort
 								v-else-if="sortable && !loading"
 								:class="[hide(c), pin(i, true)]"
