@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { can_retry, error_text } from "./errors.js";
+import { can_retry, error_text, stale_note } from "./errors.js";
 
 test("a refusal says the site's reason as plain text, never its markup (ticket 90)", () => {
   const e = Object.assign(new Error("x"), {
@@ -57,4 +57,21 @@ test("a fault in the page is not a site out of reach", () => {
   }
   assert.doesNotMatch(error_text(e), /Could not reach/);
   assert.equal(can_retry(e), false);
+});
+
+test("a failed refresh says the result on screen is old, and what failed (critic 5 B-3)", () => {
+  const at = new Date(2026, 10, 30, 14, 5);
+  const note = stale_note(new TypeError("Failed to fetch"), at, {
+    locale: "en-GB",
+  });
+  assert.equal(note.text, "Could not refresh: this is the result of 14:05");
+  assert.match(note.description, /Could not reach the site/);
+  assert.match(
+    stale_note(new TypeError("Failed to fetch"), null).text,
+    /from before/
+  );
+  assert.equal(
+    stale_note(new TypeError("Failed to fetch"), at, { more: true }).text,
+    "Could not load more rows"
+  );
 });

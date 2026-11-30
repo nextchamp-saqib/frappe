@@ -1,8 +1,8 @@
 <script setup>
 // The result as a table, on the island's table (list_table.vue). Text at the left, numbers at the
 // right under a header at the right. Counts and amounts carry separators, an amount its own
-// currency's sign. A long text is cut, whole on hover. No rows, a load and a failure are said where
-// the rows would be. The table shares its width by list_fit.js's rule: an amount is never cut, its
+// currency's sign. A long text is cut, whole on hover. No rows are said under
+// its head; a load and a failure take the whole table's place. The table shares its width by list_fit.js's rule: an amount is never cut, its
 // total neither; a text gives way first; it scrolls sideways only when that does not fit. A column that brings its
 // own `format` (a Table chart's, chart_config.js) is written by it.
 import { computed } from "vue";
@@ -58,12 +58,24 @@ const columns = computed(() =>
 </script>
 
 <template>
+	<!-- a load and a failure take the place of the whole table, as a chart's card does (T4, T5):
+	a head over no rows would say columns the result does not have yet -->
+	<ResultState
+		v-if="state === 'loading' || state === 'failed'"
+		:kind="state"
+		:message="message"
+		:detail="detail"
+		:actions="actions"
+		data-result-list
+		:data-state="state"
+		@action="emit('action', $event)"
+	/>
 	<ListTable
+		v-else
 		scroll
 		:columns="columns"
 		:rows="state === 'rows' ? rows : []"
 		:row_key="(r, i) => r[row_key] ?? i"
-		:loading="state === 'loading'"
 		:sort="sort"
 		:sortable="sortable && state === 'rows'"
 		:head_menu="
@@ -81,10 +93,7 @@ const columns = computed(() =>
 		@open="(row, key) => emit('open', row, key)"
 	>
 		<template #after>
-			<div v-if="state === 'loading'" class="sr-only" role="status">
-				{{ __("Loading the result") }}
-			</div>
-			<div v-else-if="state !== 'rows'" class="sticky left-0 max-w-full">
+			<div v-if="state !== 'rows'" class="sticky left-0 max-w-full">
 				<ResultState
 					:kind="state"
 					:message="message"

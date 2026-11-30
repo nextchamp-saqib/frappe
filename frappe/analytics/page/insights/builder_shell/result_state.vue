@@ -103,16 +103,36 @@ const role = computed(() =>
 		</ChartContainer>
 	</ChartCard>
 
-	<!-- a page: where the result would be -->
+	<!-- a page: where the result would be. Loading and failed take the card's own shapes (T4, T5):
+	frappe-ui's block the size of the result, and its centred red line with the reason under it -->
 	<div
 		v-else-if="kind === 'loading'"
-		class="flex h-full min-h-0 flex-col gap-3 p-4"
+		class="flex h-full min-h-[12rem] flex-col p-3"
 		role="status"
 		:aria-label="__('Loading the result')"
 		:data-result-state="kind"
 	>
-		<Skeleton class="h-4 w-40 rounded-4" />
 		<Skeleton class="min-h-[12rem] w-full flex-1 rounded-4" />
+	</div>
+	<div
+		v-else-if="kind === 'failed'"
+		class="flex h-full min-h-[12rem] flex-col items-center justify-center gap-1 px-6 py-12 text-center"
+		role="alert"
+		:data-result-state="kind"
+	>
+		<span class="text-sm-medium text-ink-red-7">{{ message }}</span>
+		<span v-if="detail" class="max-w-md text-p-sm text-ink-gray-5">{{ detail }}</span>
+		<div v-if="buttons.length" class="mt-1 flex gap-2">
+			<Button
+				v-for="b in buttons"
+				:key="b.key"
+				size="sm"
+				:variant="b.variant || 'subtle'"
+				:icon-left="b.icon"
+				:label="b.label"
+				@click="emit('action', b.key)"
+			/>
+		</div>
 	</div>
 	<div
 		v-else

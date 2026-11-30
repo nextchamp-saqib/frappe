@@ -2,10 +2,11 @@
 // title fields, which order a picker and pick the first columns. @framework/ui's useDoctypeMeta
 // fetches it once a session through frappe-ui; this waits for it, and keeps what it has for the
 // callers that read it at once.
-import { watch } from "vue";
+import { shallowReactive, watch } from "vue";
 import { useDoctypeMeta } from "@framework/ui";
 
-const known = new Map();
+// reactive, so what reads it at once (the panel's default columns) follows when it arrives
+const known = shallowReactive(new Map());
 
 /** The meta of `doctype`, once it has loaded; null when it cannot be read. */
 export async function load_meta(doctype) {

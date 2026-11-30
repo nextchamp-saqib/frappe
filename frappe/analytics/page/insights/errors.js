@@ -22,6 +22,23 @@ export function error_text(e, __ = same) {
 	return refused ? __("You cannot read {0}", [refused[1]]) : text;
 }
 
+/** A refresh that failed while a result is on screen: the result stays, said to be of `at` (a
+ * Date), with what failed under it and a Retry (grammar T5). `more`: the next page failed, the
+ * rows read so far stay. */
+export function stale_note(e, at, { __ = same, locale, more = false } = {}) {
+	const time = at
+		? at.toLocaleTimeString(locale || undefined, { hour: "numeric", minute: "2-digit" })
+		: "";
+	return {
+		text: more
+			? __("Could not load more rows")
+			: time
+			? __("Could not refresh: this is the result of {0}", [time])
+			: __("Could not refresh: this is the result from before"),
+		description: error_text(e, __),
+	};
+}
+
 /** A failure that a second try may mend: offered with a Retry. */
 export function can_retry(e) {
 	return is_unreachable(e) || is_server_failure(e);
