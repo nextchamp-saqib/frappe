@@ -121,9 +121,20 @@ function item_value(n) {
 	// the product's Count, until the person makes it theirs (grammar U8)
 	if (shows_default_count(step.value)) return __("default");
 	const was = value(n);
-	if (!n.where?.length || n.show_as || own_name(n)) return was;
+	// an amount's currency has a short form, so the field's name keeps its room (critic 4 F-3)
+	const unit = currency_short(n, was);
+	if (!n.where?.length || n.show_as || own_name(n))
+		return unit ? { text: was, short: unit, more: 0 } : was;
 	const where = __("where {0}", [where_words(n.where)]);
-	return was ? __("{0} · {1}", [where, was]) : where;
+	if (!was) return where;
+	const text = __("{0} · {1}", [where, was]);
+	return unit ? { text, short: __("{0} · {1}", [where, unit]), more: 0 } : text;
+}
+// "Company Currency" → "company", "Invoice Currency" → "invoice": the word that tells the two apart
+function currency_short(n, was) {
+	if (!was || n.show_as || own_name(n) || other_doctype(n) || n.kind !== "field") return "";
+	const word = __("Currency");
+	return was.endsWith(` ${word}`) ? was.slice(0, -word.length - 1).toLowerCase() : "";
 }
 function value(n) {
 	if (n.show_as) return show_as_short(n.show_as, __);
