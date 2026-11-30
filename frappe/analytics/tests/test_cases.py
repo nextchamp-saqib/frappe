@@ -1222,12 +1222,14 @@ def _(d, user):
 
 @oracle("RP-C5")
 def _(d, user):
-	rows = [r for r in d.mine(d.si, user) if pd(r) >= getdate("2025-04-01")]
+	# since April 2025 is a period: its months before the first invoice are 0 (ticket 117)
+	lo = getdate("2025-04-01")
+	rows = [r for r in d.mine(d.si, user) if pd(r) >= lo]
 	metrics = [
 		where(lambda r: r["outstanding_amount"] == 0, count),
 		where(lambda r: r["outstanding_amount"] != 0, count),
 	]
-	return main(series(rows, pd, "month", metrics))
+	return main(series(rows, pd, "month", metrics, lo=lo, hi=d.today))
 
 
 @oracle("RP-D1")

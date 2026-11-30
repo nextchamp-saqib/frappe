@@ -39,18 +39,16 @@
      }
     ],
     "time": {
-     "interval": "month"
+     "interval": "month",
+     "range": {
+      "from": "2025-04-01"
+     }
     },
     "filters": [
      [
       "docstatus",
       "=",
       1
-     ],
-     [
-      "posting_date",
-      ">=",
-      "2025-04-01"
      ]
     ]
    },
