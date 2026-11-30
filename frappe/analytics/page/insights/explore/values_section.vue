@@ -320,7 +320,8 @@ function where_one(f) {
 			name,
 			label((Array.isArray(value) ? value : value.values)[0]),
 		]);
-	if (kind === "list" && value && !value.op) {
+	// "is set" has no list of values: the summary below says it
+	if (kind === "list" && value && (Array.isArray(value) || value.values)) {
 		const values = (Array.isArray(value) ? value : value.values).map(label).join(__(" or "));
 		return __(value.not ? "{0} is not {1}" : "{0} is {1}", [name, values]);
 	}
