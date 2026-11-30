@@ -19,7 +19,7 @@ import { use_explore } from "../explore/use_explore.js";
 import { card_title } from "./use_dashboard.js";
 
 const props = defineProps({
-	// the draft item: {chart} for a saved chart, {from: {metric} | {doctype}} for a new card
+	// the draft item: {chart} for a saved chart, {from: {metric} | {doctype, spec}} for a new card
 	item: { type: Object, required: true },
 });
 const emit = defineEmits(["ready", "title"]);
@@ -31,6 +31,8 @@ const opened = reactive({
 		? { chart: props.item.chart }
 		: from.metric
 		? { metric: from.metric }
+		: from.spec
+		? { spec: JSON.stringify(from.spec) }
 		: {},
 });
 const ex = use_explore(opened, { embedded: true });

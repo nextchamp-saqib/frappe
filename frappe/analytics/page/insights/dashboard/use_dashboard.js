@@ -292,67 +292,10 @@ export function use_dashboard(name) {
 		try {
 			// refused before any chart is written, which a refused dashboard would leave off it
 			await refuse_if_changed(as_read.filter((c) => c?.modified));
-			const { renamed = {}, added = {} } = (await save_cards()) || {};
-			const items = [];
-			for (const i of draft.value.items) {
-				const charts = added[i._key] || [renamed[i.chart] || i.chart];
-				let first = true;
-				for (const chart of charts) {
-					if (i.item_type === "Chart" && !chart) continue;
-					// only the first of a card's charts takes its row: the others are new rows
-					items.push({
-						...i,
-						name: first ? i.name : undefined,
-						chart: i.item_type === "Chart" ? chart : null,
-					});
-					first = false;
-				}
-			}
-			const doc = {};
+			const doc = doc_of((await save_cards()) || {});
 			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
 			if (period_changed.value) doc.timespan = timespan.value || "";
 			if (interval_changed.value) doc.time_interval = stored_interval(interval.value);
-			const kept = new Set(dash.value.items.map((i) => i.name));
-			doc.items = items.map((i, idx) => ({
-				// a row that was there keeps its name
-				...(i.name && kept.has(i.name) ? { name: i.name } : {}),
-				doctype: "Dashboard Item",
-				item_type: i.item_type,
-				chart: i.item_type === "Chart" ? i.chart : null,
-				text: i.item_type === "Text" ? i.text || "" : null,
-				width: i.width || "Half",
-				idx: idx + 1,
-			}));
-			const charts = new Set(items.map((i) => i.chart).filter(Boolean));
-			// a card added in this Edit, new or saved, joins every filter it was not unticked in; a
-			// card that became several charts keeps its filters
-			const fresh = [];
-			const parts_of = {};
-			for (const i of draft.value.items) {
-				if (i.item_type !== "Chart") continue;
-				if (is_fresh(i)) fresh.push(i.chart || i._key);
-				if (!added[i._key]) continue;
-				if (i.chart) parts_of[i.chart] = added[i._key];
-				parts_of[i._key] = added[i._key];
-			}
-			const defaults = changed_values.value;
-			doc.filters_json = JSON.stringify(
-				draft.value.filters.map((f) => {
-					const out = clean_filter(f);
-					if (f.fieldname in defaults) {
-						if (defaults[f.fieldname]) out.default = defaults[f.fieldname];
-						else delete out.default;
-					}
-					if (Array.isArray(out.applies_to))
-						out.applies_to = applies_after_save(
-							{ ...out, _seen: f._seen },
-							{ fresh, parts_of, renamed, charts }
-						);
-					return out;
-				}),
-				null,
-				1
-			);
 			await save_as_read("Dashboard", name(), doc, dash.value.modified);
 			editing.value = false;
 			draft.value = null;
@@ -364,33 +307,141 @@ export function use_dashboard(name) {
 		}
 	}
 
+	/** The person's changes, kept as a new dashboard when the one they opened changed under them:
+	 * its cards changed in the panel become new charts (`save_cards` writes them so), the others are
+	 * the same charts. Returns the new dashboard's name. */
+	async function save_as_copy(save_cards) {
+		saving.value = true;
+		try {
+			const doc = doc_of((await save_cards()) || {}, { copy: true });
+			doc.timespan = timespan.value || "";
+			doc.time_interval = stored_interval(interval.value);
+			const title = dash.value.dashboard_name || dash.value.name;
+			let wanted = __("{0} (copy)", [title]);
+			for (let n = 2; await exists(wanted); n++) wanted = __("{0} (copy {1})", [title, n]);
+			const made = await call("frappe.client.insert", {
+				doc: { doctype: "Dashboard", dashboard_name: wanted, ...doc },
+			});
+			editing.value = false;
+			draft.value = null;
+			note.value = null;
+			return made.name;
+		} finally {
+			saving.value = false;
+		}
+	}
+	const exists = (dashboard) =>
+		call("frappe.client.get_count", {
+			doctype: "Dashboard",
+			filters: { name: dashboard },
+		}).then((n) => n > 0);
+
+	// the dashboard as Save writes it, from the draft and the charts its cards became; a copy's rows
+	// are all new
+	function doc_of({ renamed = {}, added = {} }, { copy = false } = {}) {
+		const items = [];
+		for (const i of draft.value.items) {
+			const charts = added[i._key] || [renamed[i.chart] || i.chart];
+			let first = true;
+			for (const chart of charts) {
+				if (i.item_type === "Chart" && !chart) continue;
+				// only the first of a card's charts takes its row: the others are new rows
+				items.push({
+					...i,
+					name: first ? i.name : undefined,
+					chart: i.item_type === "Chart" ? chart : null,
+				});
+				first = false;
+			}
+		}
+		const doc = {};
+		const kept = new Set(copy ? [] : dash.value.items.map((i) => i.name));
+		doc.items = items.map((i, idx) => ({
+			// a row that was there keeps its name
+			...(i.name && kept.has(i.name) ? { name: i.name } : {}),
+			doctype: "Dashboard Item",
+			item_type: i.item_type,
+			chart: i.item_type === "Chart" ? i.chart : null,
+			text: i.item_type === "Text" ? i.text || "" : null,
+			width: i.width || "Half",
+			idx: idx + 1,
+		}));
+		const charts = new Set(items.map((i) => i.chart).filter(Boolean));
+		// a card added in this Edit, new or saved, joins every filter it was not unticked in; a
+		// card that became several charts keeps its filters
+		const fresh = [];
+		const parts_of = {};
+		for (const i of draft.value.items) {
+			if (i.item_type !== "Chart") continue;
+			if (is_fresh(i)) fresh.push(i.chart || i._key);
+			if (!added[i._key]) continue;
+			if (i.chart) parts_of[i.chart] = added[i._key];
+			parts_of[i._key] = added[i._key];
+		}
+		const defaults = changed_values.value;
+		doc.filters_json = JSON.stringify(
+			draft.value.filters.map((f) => {
+				const out = clean_filter(f);
+				if (f.fieldname in defaults) {
+					if (defaults[f.fieldname]) out.default = defaults[f.fieldname];
+					else delete out.default;
+				}
+				if (Array.isArray(out.applies_to))
+					out.applies_to = applies_after_save(
+						{ ...out, _seen: f._seen },
+						{ fresh, parts_of, renamed, charts }
+					);
+				return out;
+			}),
+			null,
+			1
+		);
+		return doc;
+	}
+
 	async function refuse_if_changed(charts) {
 		const [board, stored] = await Promise.all([
 			call("frappe.client.get_value", {
 				doctype: "Dashboard",
 				filters: name(),
-				fieldname: "modified",
+				fieldname: ["modified", "modified_by"],
 			}),
 			charts.length
 				? call("frappe.client.get_list", {
 						doctype: "Chart",
 						filters: [["name", "in", charts.map((c) => c.name)]],
-						fields: ["name", "modified"],
+						fields: ["name", "chart_name", "modified", "modified_by"],
 						limit_page_length: 0,
 				  })
 				: [],
 		]);
-		const now = Object.fromEntries(stored.map((c) => [c.name, c.modified]));
-		if (
-			board?.modified !== dash.value.modified ||
-			charts.some((c) => now[c.name] !== c.modified)
-		)
+		const now = Object.fromEntries(stored.map((c) => [c.name, c]));
+		const chart = charts.find((c) => now[c.name] && now[c.name].modified !== c.modified);
+		const changed =
+			board?.modified !== dash.value.modified
+				? { by: board?.modified_by, at: board?.modified }
+				: chart
+				? {
+						by: now[chart.name].modified_by,
+						at: now[chart.name].modified,
+						chart: now[chart.name].chart_name || chart.name,
+				  }
+				: null;
+		if (changed)
 			throw Object.assign(
 				new Error(__("This dashboard has been modified after you opened it")),
-				{
-					exc_type: "TimestampMismatchError",
-				}
+				{ exc_type: "TimestampMismatchError", changed }
 			);
+	}
+
+	/** Who changed the dashboard last, and when, for a Save the server refused. */
+	async function last_change() {
+		const board = await call("frappe.client.get_value", {
+			doctype: "Dashboard",
+			filters: name(),
+			fieldname: ["modified", "modified_by"],
+		}).catch(() => null);
+		return board ? { by: board.modified_by, at: board.modified } : null;
 	}
 
 	/** Whether the dashboard holds Desk's own charts or number cards, which Desk's own view draws.
@@ -441,6 +492,8 @@ export function use_dashboard(name) {
 		set_record_field,
 		remove_filter,
 		save,
+		save_as_copy,
+		last_change,
 		has_desk_widgets,
 		delete_dashboard,
 	};

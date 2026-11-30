@@ -571,7 +571,9 @@ function download() {
 	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-const menu = computed(() => [
+// in Edit a card is the panel's: its ⋯ has only Open in Explore, which asks to save first
+const menu = computed(() => (props.editing ? [full_menu.value[0]] : full_menu.value));
+const full_menu = computed(() => [
 	{
 		// as the card shows it: with the dashboard's filters and dates
 		label: __("Open in Explore"),
@@ -676,7 +678,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 							:title="title"
 							:editing="editing"
 							:loading="loading"
-							:menu="null"
+							:menu="editing ? menu : null"
 							@grip="emit('grip')"
 							@remove="emit('remove')"
 						/>
@@ -788,7 +790,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 							:title="title"
 							:editing="editing"
 							:loading="loading"
-							:menu="state === 'empty' ? menu : null"
+							:menu="state === 'empty' || editing ? menu : null"
 							@grip="emit('grip')"
 							@remove="emit('remove')"
 						/>

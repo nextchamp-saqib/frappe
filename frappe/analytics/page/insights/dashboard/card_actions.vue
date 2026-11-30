@@ -1,6 +1,6 @@
 <script setup>
-// A card's controls in its header row: in Edit its grip and its ×, always in view (N1); else the
-// ⋯ menu. A small spinner while the card reloads over what it shows. An info mark says why the
+// A card's controls in its header row: in Edit its grip, its ⋯ (Open in Explore) and its ×,
+// always in view (N1); else the ⋯ menu. A small spinner while the card reloads over what it shows. An info mark says why the
 // dashboard's bar did not reach the card (grammar U6): a click, a tap or Enter opens the reasons,
 // wrapped, since a one-line tooltip runs off a phone's screen.
 import { Button, Dropdown, LoadingIndicator, Popover } from "frappe-ui";
@@ -38,6 +38,17 @@ const emit = defineEmits(["grip", "remove"]);
 			</ul>
 		</Popover>
 		<template v-if="editing">
+			<Dropdown v-if="menu?.length" :options="menu" align="end">
+				<template #trigger>
+					<Button
+						variant="ghost"
+						size="sm"
+						icon="lucide-more-horizontal"
+						:aria-label="__('{0}: menu', [title])"
+						data-card-menu
+					/>
+				</template>
+			</Dropdown>
 			<span
 				class="lucide-grip-vertical size-4 shrink-0 cursor-grab text-ink-gray-4"
 				:title="__('Drag to move')"

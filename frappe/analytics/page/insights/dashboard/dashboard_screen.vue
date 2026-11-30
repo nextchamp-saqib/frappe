@@ -24,7 +24,8 @@ import { is_changed_since } from "../errors.js";
 import ResultState from "../builder_shell/result_state.vue";
 import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
-import { explore_href } from "../explore_link.js";
+import { relative_time } from "../dates.js";
+import { dashboard_href, explore_href } from "../explore_link.js";
 import { load_meta } from "../explore/meta.js";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import AddChartMenu from "./add_chart_menu.vue";
@@ -272,7 +273,13 @@ function add_chart(from) {
 				// a number takes a quarter of the row, as Insights' number cards do
 				...(from.chart_type === "Number" ? { width: "Quarter" } : {}),
 		  })
-		: d.add_item({ from, title: from.metric || "" });
+		: d.add_item({
+				// a DocType starts as its count, the product's default and the person's to change: a
+				// list of its rows would be no card (L1)
+				from: from.doctype ? { ...from, spec: count_of(from.doctype) } : from,
+				title: from.metric || "",
+				...(from.doctype ? { width: "Quarter" } : {}),
+		  });
 	// a saved chart is on as it is; a new one opens in the panel to be made
 	if (!from.chart) selected.value = item._key;
 	// its spec, as a saved dashboard's cards have it, so Where it applies knows its fields before Save
@@ -289,6 +296,11 @@ function add_chart(from) {
 			?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 	}, 50);
 }
+
+const count_of = (doctype) => ({
+	version: 1,
+	metrics: [{ key: "count", doctype, aggregate: "count" }],
+});
 
 // -- + Filter: a field the dashboard's charts share, the ones every card takes first
 
@@ -468,9 +480,14 @@ function start_editing() {
 // the charts a card already became in a Save that failed later: a retry updates them, not
 // makes them again
 let saved_cards = new Map();
+// the charts of the last Save, by card key
+let last_saved = new Map();
+const saved_chart_of = (key) => last_saved.get(key)?.charts?.[0] || null;
 // a Save refused because the dashboard, or a card's chart, changed since it was opened: the edit
-// stays, and Reload, or Discard, reads the dashboard again once its changes may go
+// stays, and Reload, or Discard, reads the dashboard again once its changes may go. `changed` is who
+// changed it and when ({by, at, chart?}), as Desk's form says it.
 const stale = ref(false);
+const changed = ref(null);
 
 function discard() {
 	d.discard();
@@ -517,15 +534,50 @@ async function save() {
 		);
 		selected.value = null;
 		editors.value = {};
+		last_saved = saved_cards;
 		saved_cards = new Map();
 		stale.value = false;
 		host.notify?.(__("Saved"), "green");
 	} catch (e) {
-		if (is_changed_since(e)) stale.value = true;
-		else host.notify?.(error_text(e), "red");
+		if (is_changed_since(e)) {
+			stale.value = true;
+			changed.value = e.changed || (await d.last_change());
+		} else host.notify?.(error_text(e), "red");
 	}
 	report();
 }
+// the person's changes as a new dashboard, with the cards they changed as new charts: what Reload
+// would throw away is kept
+async function save_copy() {
+	try {
+		await ensure_sources();
+		fill_record_fields();
+		saved_cards = new Map();
+		const made = await d.save_as_copy(() => save_cards({ copy: true }));
+		selected.value = null;
+		editors.value = {};
+		stale.value = false;
+		changed.value = null;
+		host.notify?.(__("Saved your changes as {0}", [made]), "green");
+		host.navigate?.(dashboard_href(made));
+	} catch (e) {
+		host.notify?.(error_text(e), "red");
+	}
+}
+const stale_title = computed(() => {
+	const c = changed.value;
+	if (!c?.by)
+		return __("This dashboard or one of its charts has been modified after you opened it");
+	const who = c.by === host.user ? __("You") : host.full_name?.(c.by) || c.by;
+	const when = relative_time(c.at, host.locale, host.timezone);
+	return c.chart
+		? __("{0} changed the chart {1} {2}, after you opened this dashboard", [
+				who,
+				c.chart,
+				when,
+		  ])
+		: __("{0} changed this dashboard {1}, after you opened it", [who, when]);
+});
 async function reload() {
 	if (has_changes() && !(await discard_question.ask())) return;
 	discard();
@@ -541,7 +593,7 @@ function cards_to_save() {
 			return editor && (editor.changed() || title_changed);
 		});
 }
-async function save_cards() {
+async function save_cards({ copy = false } = {}) {
 	const renamed = {};
 	const added = {};
 	for (const { item, editor } of cards_to_save()) {
@@ -555,11 +607,14 @@ async function save_cards() {
 				__("{0} lists rows: pick a value or a Group By to put it on a dashboard.", [title])
 			);
 		const prior = saved_cards.get(item._key);
-		// a card that became several charts is not saved twice
+		// a card that became several charts is not saved twice; a copy's changed card is a new chart
 		const out =
 			prior?.charts.length > 1
 				? prior
-				: await ex.save({ title, chart: prior?.charts[0] || item.chart || undefined });
+				: await ex.save({
+						title,
+						chart: prior?.charts[0] || (copy ? undefined : item.chart) || undefined,
+				  });
 		saved_cards.set(item._key, out);
 		if (item.chart) renamed[item.chart] = out.charts[0];
 		if (!item.chart || out.charts.length > 1) added[item._key] = out.charts;
@@ -653,8 +708,31 @@ const drill = ref(null);
 // the chart as the card shows it: its own type, title and options, with the dashboard's filters
 // and period over it as unsaved work (use_explore.js reads `chart` with `spec`)
 function open_in_explore(item, spec, left_out) {
+	const href = explore_href({
+		chart: item.chart || undefined,
+		spec: spec || undefined,
+		left_out,
+	});
+	// from Edit with changes: Explore opens the card as saved, so the dashboard is saved first
+	if (editing.value && has_changes()) going_to_explore.value = { item, spec, left_out };
+	else host.navigate?.(href);
+}
+const going_to_explore = ref(null);
+async function save_then_explore() {
+	const { item, spec, left_out } = going_to_explore.value;
+	going_to_explore.value = null;
+	const key = item._key;
+	await save();
+	if (editing.value) return; // not saved: the bar says why
+	// a card made in this Edit is a chart now: Explore opens that chart
+	const now = items.value.find((i) => i._key === key);
+	const chart = item.chart || saved_chart_of(key);
 	host.navigate?.(
-		explore_href({ chart: item.chart || undefined, spec: spec || undefined, left_out })
+		explore_href({
+			chart: chart || now?.chart || undefined,
+			spec: spec || undefined,
+			left_out,
+		})
 	);
 }
 
@@ -788,13 +866,14 @@ const SPAN = {
 				<Alert
 					v-if="stale"
 					theme="amber"
-					:title="
+					:title="stale_title"
+					:description="
 						__(
-							'This dashboard or one of its charts has been modified after you opened it'
+							'Your changes are not saved. Reload shows the latest and drops your changes; Save as a copy keeps them as a new dashboard.'
 						)
 					"
-					:description="__('Your changes are not saved. Reload to see the latest.')"
-					:primary-action="{ label: __('Reload'), onClick: reload }"
+					:primary-action="{ label: __('Save as a copy'), onClick: save_copy }"
+					:secondary-action="{ label: __('Reload'), onClick: reload }"
 					data-dashboard-stale
 				/>
 				<p v-if="d.note.value" class="-mt-2 text-p-sm text-ink-gray-5" data-dashboard-note>
@@ -927,6 +1006,30 @@ const SPAN = {
 			@update:open="(v) => !v && discard_question.answer(false)"
 			@discard="discard_question.answer(true)"
 		/>
+		<Dialog
+			:open="Boolean(going_to_explore)"
+			:title="__('Save the dashboard first?')"
+			@update:open="(v) => !v && (going_to_explore = null)"
+		>
+			<p class="text-p-base text-ink-gray-7">
+				{{
+					__(
+						"Explore opens the card as it is saved. Your changes stay once the dashboard is saved."
+					)
+				}}
+			</p>
+			<template #actions>
+				<div class="flex justify-end gap-2">
+					<Button :label="__('Cancel')" @click="going_to_explore = null" />
+					<Button
+						variant="solid"
+						:label="__('Save and open')"
+						data-save-then-explore
+						@click="save_then_explore"
+					/>
+				</div>
+			</template>
+		</Dialog>
 		<Dialog v-model:open="deleting" :title="__('Delete this dashboard?')">
 			<p class="text-p-base text-ink-gray-7">
 				{{ __("Its charts are kept.") }}
