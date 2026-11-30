@@ -1553,6 +1553,10 @@ def in_words(m: dict) -> str:
 	return text
 
 
+# the operators whose value can be a day, said as the site writes it
+DAY_OPS = frozenset(("=", "!=", ">", "<", ">=", "<=", "between", "in", "not in"))
+
+
 def condition_in_words(f, doctype=None) -> str:
 	"""A metric's filter as its description says it, in the words and formats a card's subtitle
 	uses (`card_filters.js` `describe_filters`): "Grand Total more than 3,00,000", "Posting Date
@@ -1595,9 +1599,8 @@ def condition_in_words(f, doctype=None) -> str:
 		if v in (None, ""):
 			return _("not set")
 		# a day as the site writes it; a number compared with its separators, whole without ".00"
-		if (df and df.fieldtype in ("Date", "Datetime")) or (
-			isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)
-		):
+		# ("this month" of a timespan, "set" of an `is`, stay words)
+		if op in DAY_OPS and isinstance(v, str) and re.match(r"\d{4}-\d{2}-\d{2}", v):
 			return frappe.utils.formatdate(v)
 		if compared and not isinstance(v, bool):
 			try:

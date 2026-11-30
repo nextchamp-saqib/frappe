@@ -156,6 +156,12 @@ class TestDescribe(IntegrationTestCase):
 			api.condition_in_words(["creation", ">=", "2026-04-01"], ENTRY),
 			f"Created On at least {day('2026-04-01')}",
 		)
+		# a period or "set" of a date field stays in words: no day to format
+		self.assertEqual(
+			api.condition_in_words(["creation", "timespan", "this month"], ENTRY),
+			"Created On is in this month",
+		)
+		self.assertEqual(api.condition_in_words(["creation", "is", "set"], ENTRY), "Created On is set")
 		# a text compared stays as it is
 		self.assertEqual(
 			api.condition_in_words(["status", "like", "%Open%"], ENTRY), "Status contains %Open%"
