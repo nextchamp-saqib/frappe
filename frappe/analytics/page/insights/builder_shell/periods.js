@@ -79,14 +79,21 @@ function months(range) {
 const same = (a, b) =>
 	["calendar", "last", "unit", "periods"].every((k) => (a[k] ?? null) === (b[k] ?? null));
 
+/** The day `n` days after an ISO day ("2026-06-01", -1 → "2026-05-31"); as given if not one. */
+export function next_day(iso, n) {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+	if (!m) return iso;
+	return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n)).toISOString().slice(0, 10);
+}
+
 /** The list's key for a range: a preset's words, `{ between: [from, to] }`, `{ after: from }`,
  * `{ before: to }`, `{ last, unit, to_date }` for a span of one's own, or null for a range the
  * list does not hold (a rolling fiscal year). */
 export function period_key(range) {
 	if (!range) return ANY_TIME;
 	if (range.from && range.to) return { between: [range.from, range.to] };
-	if (range.from) return { after: range.from };
-	if (range.to) return { before: range.to };
+	if (range.from) return { after: next_day(range.from, -1) };
+	if (range.to) return { before: next_day(range.to, 1) };
 	const r = range.last ? months(range) : range;
 	const hit = ALL.find(([, preset]) => same(preset.last ? months(preset) : preset, r));
 	if (hit) return hit[0];
@@ -99,8 +106,9 @@ export function period_key(range) {
 export function range_of_period(value) {
 	if (!value || value === ANY_TIME) return null;
 	if (value.between) return { from: value.between[0], to: value.between[1] };
-	if (value.after) return { from: value.after };
-	if (value.before) return { to: value.before };
+	// before and after a day leave the day out, as Desk's filters do (critic 5 C-14)
+	if (value.after) return { from: next_day(value.after, 1) };
+	if (value.before) return { to: next_day(value.before, -1) };
 	if (value.last) {
 		const r = { last: value.last, unit: value.unit };
 		// to date has no meaning for a day or an hour: the period is the day
@@ -188,8 +196,9 @@ export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
 			month_span(...key.between, locale) ||
 			__("{0} to {1}", [day(key.between[0]), day(key.between[1])])
 		);
-	if (range.from) return __("From {0}", [day(range.from)]);
-	if (range.to) return __("Up to {0}", [day(range.to)]);
+	// in the picker's words: the day after which, or before which, the range runs
+	if (range.from) return __("After {0}", [day(next_day(range.from, -1))]);
+	if (range.to) return __("Before {0}", [day(next_day(range.to, 1))]);
 	if (range.last) {
 		// whole sentences, so each is translated as one. One of a unit keeps its number: "Last
 		// week" is the calendar's week before this one, a list's row of its own (N4)

@@ -278,8 +278,8 @@ const own_words = computed(() =>
 );
 const OWN_TITLE = {
 	last: __("Days, weeks, months or years"),
-	before: __("On or before a day"),
-	after: __("On or after a day"),
+	before: __("Before a day"),
+	after: __("After a day"),
 	between: __("Between two days"),
 };
 // searched as every list of the picker is: "quarter", "fiscal"

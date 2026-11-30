@@ -133,14 +133,14 @@ test("a period of one's own is an address key, a range and words, and opens its 
     ],
     [
       "..2026-06-30",
-      { to: "2026-06-30" },
-      "Up to 30 Jun 2026",
+      { to: "2026-06-29" },
+      "Before 30 Jun 2026",
       { before: "2026-06-30" },
     ],
     [
       "2026-08-22..",
-      { from: "2026-08-22" },
-      "From 22 Aug 2026",
+      { from: "2026-08-23" },
+      "After 22 Aug 2026",
       { after: "2026-08-22" },
     ],
   ];

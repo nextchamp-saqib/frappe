@@ -67,8 +67,8 @@ test("a period of one's own: last N of a unit, before a day, after a day", () =>
     ],
     [{ last: 45, unit: "day" }, "Last 45 days", "last"],
     [{ last: 2, unit: "quarter" }, "Last 6 months", null],
-    [{ to: "2026-06-30" }, "Up to 2026-06-30", "before"],
-    [{ from: "2026-08-22" }, "From 2026-08-22", "after"],
+    [{ to: "2026-06-30" }, "Before 2026-07-01", "before"],
+    [{ from: "2026-08-22" }, "After 2026-08-21", "after"],
   ];
   for (const [range, words, step] of own) {
     const key = period_key(range);
@@ -114,7 +114,7 @@ test("a range the list does not hold is said in words", () => {
     ),
     "04-02 to 09-30"
   );
-  assert.equal(period_words({ from: "2026-04-01" }), "From 2026-04-01");
+  assert.equal(period_words({ from: "2026-04-01" }), "After 2026-03-31");
   // whole months read as months, short enough for the item
   const months = (from, to) =>
     period_words({ from, to }, { day: (d) => d, locale: "en-US" });
@@ -190,4 +190,31 @@ test("the list opens on the row that holds the period, an own row saying its val
   );
   // a preset is marked on its own row: no row is changed
   assert.equal(mark_own(groups, "This year", words), groups);
+});
+
+test("before and after a day leave the day out, as Desk's Before and After do, in the picker's words (critic 5 C-14)", () => {
+  assert.deepEqual(range_of_period({ before: "2026-06-01" }), {
+    to: "2026-05-31",
+  });
+  assert.deepEqual(range_of_period({ after: "2026-06-01" }), {
+    from: "2026-06-02",
+  });
+  assert.equal(
+    period_words(range_of_period({ before: "2026-06-01" })),
+    "Before 2026-06-01"
+  );
+  assert.equal(
+    period_words(range_of_period({ after: "2026-06-01" })),
+    "After 2026-06-01"
+  );
+  // read back, the item opens on the day picked
+  assert.deepEqual(period_key(range_of_period({ before: "2026-03-01" })), {
+    before: "2026-03-01",
+  });
+  assert.deepEqual(period_key(range_of_period({ after: "2024-02-28" })), {
+    after: "2024-02-28",
+  });
+  assert.deepEqual(range_of_period({ after: "2024-02-28" }), {
+    from: "2024-02-29",
+  });
 });
