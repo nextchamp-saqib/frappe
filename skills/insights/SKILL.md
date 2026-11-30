@@ -39,7 +39,7 @@ Only `version` and `metrics` are required. An unknown key is refused by name.
 
 **A metric** is one of:
 - saved: `{"metric": "Revenue"}`. Its key is its name in snake case (`revenue`).
-- aggregate: `{"key": "orders", "label": "Orders", "doctype": "Order", "aggregate": "count", "filters": [["docstatus", "=", 1]], "date_field": "order_date"}`. `aggregate` is `count`, `count_distinct`, `sum`, `avg`, `min` or `max`; all but `count` need `field`. `format` is `number`, `currency` or `percent`. A time interval or range needs `date_field`.
+- aggregate: `{"key": "orders", "label": "Orders", "doctype": "Order", "aggregate": "count", "filters": [["docstatus", "=", 1]], "date_field": "order_date"}`. `aggregate` is `count`, `count_distinct`, `sum`, `avg`, `min` or `max`; all but `count` need `field`. `format` is `number`, `currency` or `percent`. A time interval or range needs `date_field`. An amount whose field does not say its currency (a Float, or a Currency field that `describe_source` marks `"says_currency": false`) takes `currency`: a code (`"INR"`), a Link to Currency or a path to one (`"warehouse.company.default_currency"`), or an amount whose currency it shares. Set it only when the person or the field's description says the number is money; a label with "value" or "amount" is not enough.
 - formula: `{"key": "avg_order", "label": "Average Order", "formula": "{total} / {orders}", "parts": [<two aggregates with keys total and orders>]}`.
 
 Any metric can have `show_as`: `change` or `percent_change` (against the period before; needs `time.interval`), `running_total`, `share_of_total`.
@@ -54,7 +54,7 @@ Assigned To and Tags (Desk's list columns `_assign` and `_user_tags`): `{"field"
 - `{"key": "channel", "label": "Channel", "if": [{"when": [["segment", "=", "Retail"]], "then": "Shop"}], "else": "Direct"}`: the first `when` (a list of filters, all must hold) that holds gives its `then`. Without `else` the rest are Not set. The values are all text or all numbers.
 - `{"key": "days_late", "label": "Days late", "days_between": ["due_date", "paid_on"]}`: whole days from the first date to the second; `{"today": true}` for today. A date that is not set leaves it Not set.
 - `{"key": "contact", "label": "Contact", "first_set": ["contact_email", "owner"], "else": "None"}`: the first of its fields (one kind: all text, all numbers or all dates) that is set. A number field counts 0 as not set.
-- `{"key": "tax", "label": "Tax", "arithmetic": "{total} - {net_total}", "format": "currency"}`: `+ - * /` and brackets over number fields and numbers. An empty own field is 0; a division by 0 is Not set. Two amounts in different currencies are refused: use amounts of one currency, or name one with `"currency": "<a Currency field>"`.
+- `{"key": "tax", "label": "Tax", "arithmetic": "{total} - {net_total}", "format": "currency"}`: `+ - * /` and brackets over number fields and numbers. An empty own field is 0; a division by 0 is Not set. Two amounts in different currencies are refused: use amounts of one currency, or say the result's currency with `currency`, as on a value.
 - `{"key": "city", "label": "City", "text": "full_name", "take": "first_word", "case": "lower"}`: a text field trimmed; `take` and `case` (`lower`, `upper`) are optional.
 
 A new column is made on a DocType's rows, never on a step's. Explore shows each in its Columns section, where the user can change it, and offers it as a field in every list of fields.

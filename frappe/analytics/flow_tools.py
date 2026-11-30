@@ -476,11 +476,13 @@ def insights_save_metric(
 	date_field: str | None = None,
 	formula: str | None = None,
 	format: Format = "number",
+	currency: str | None = None,
 	*,
 	ctx: ToolContext,
 ) -> dict:
 	"""Save a Metric: a number people reuse by name, in charts and other metrics. Only some roles
-	may; a refusal says so.
+	may; a refusal says so. `currency` says where an aggregate's currency is read when its field
+	does not say it, as on a spec's value.
 
 	Either an aggregate (`doctype`, `aggregate`, `field` unless it counts, `filters` as
 	[field, operator, value] lists, `date_field` for periods), or a `formula` over saved Metrics by
@@ -505,6 +507,7 @@ def insights_save_metric(
 				"field": field,
 				"filters": json.dumps(filters) if filters else None,
 				"date_field": date_field,
+				"currency": currency,
 			}
 		)
 	doc = frappe.get_doc(values).insert()
