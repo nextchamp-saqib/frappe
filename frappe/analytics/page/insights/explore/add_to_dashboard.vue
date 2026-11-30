@@ -107,10 +107,11 @@ async function pick({ item }) {
 </script>
 
 <template>
-	<HeadMenu :anchor="anchor" :width="260" @close="emit('close')">
-		<div class="flex min-h-0 flex-col p-1" data-explore="add-to-dashboard-menu">
+	<!-- drawn as the panel's pickers are (no frame of its own), wide enough for its placeholder -->
+	<HeadMenu :anchor="anchor" :width="300" @close="emit('close')">
+		<div class="flex min-h-0 flex-col" data-explore="add-to-dashboard-menu">
 			<StepPicker :root="level" :max_height="240" @pick="pick" />
-			<p v-if="error" class="px-2 py-1 text-sm text-ink-red-4">{{ error }}</p>
+			<p v-if="error" class="px-3 py-1.5 text-sm text-ink-red-4">{{ error }}</p>
 		</div>
 	</HeadMenu>
 </template>
