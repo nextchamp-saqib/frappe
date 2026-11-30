@@ -13,9 +13,7 @@ import frappe
 from frappe import _
 from frappe.database.operator_map import OPERATOR_MAP, func_is
 from frappe.database.query import IS_SET_EMPTY_VALUES
-from frappe.utils import add_days, get_datetime, getdate
 from frappe.utils.data import convert_type_for_between_filters, get_timespan_date_range
-from frappe.utils.dateutils import get_period_beginning, get_period_ending
 
 # a metric's aggregate (spec.AGGREGATES) as the framework's query engine names it
 AGGREGATES = {
@@ -217,18 +215,6 @@ DESK_INTERVALS = {
 	"quarter": "Quarterly",
 	"year": "Yearly",
 }
-
-
-def period_span(interval: str, value):
-	"""The first and last moment of the period a date or datetime falls in: days for a day or
-	longer, as `DateTrunc` starts them (a week on System Settings' first day), datetimes for an hour."""
-	if interval == "hour":
-		start = get_datetime(value).replace(minute=0, second=0, microsecond=0)
-		return start, start + datetime.timedelta(hours=1) - datetime.timedelta(microseconds=1)
-	start = getdate(get_period_beginning(getdate(value), DESK_INTERVALS[interval]))
-	if interval == "week":
-		return start, add_days(start, 6)
-	return start, getdate(get_period_ending(start, DESK_INTERVALS[interval]))
 
 
 def like_text(text: str) -> str:

@@ -3,7 +3,8 @@
 """Currency of Currency metrics, and rolling time ranges."""
 
 import frappe
-from frappe.analytics.engine import range_bounds, run, totals
+from frappe.analytics.engine import run, totals
+from frappe.analytics.periods import range_bounds
 from frappe.analytics.spec import RollingRange, parse, parse_range
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, getdate

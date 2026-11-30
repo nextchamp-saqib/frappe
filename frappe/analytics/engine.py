@@ -28,6 +28,16 @@ import frappe
 from frappe import _, _lt
 from frappe.analytics.calculated import is_calculated, kind_of
 from frappe.analytics.links import PARENT, Links, parent_of, related_fieldtype, select_terms
+from frappe.analytics.periods import (
+	fill_periods,
+	moment,
+	partial_periods,
+	period_key,
+	previous_period,
+	range_bounds,
+	range_filters,
+	same_days_before,
+)
 from frappe.analytics.spec import (
 	EACH_FIELDS,
 	FORMULA_REF,
@@ -63,7 +73,6 @@ from frappe.analytics.steps import StepSource, column_name
 from frappe.analytics.terms import (
 	AGGREGATES,
 	DESCENDANTS,
-	DESK_INTERVALS,
 	MAX_FORMULA_DEPTH,
 	as_json_value,
 	as_list,
@@ -77,15 +86,11 @@ from frappe.core.doctype.user_permission.user_permission import get_user_permiss
 from frappe.permissions import get_allowed_docs_for_doctype
 from frappe.query_builder.custom import DateTrunc
 from frappe.utils import (
-	add_days,
-	add_to_date,
 	comma_and,
-	get_datetime,
 	get_system_timezone,
 	getdate,
 	now_datetime,
 )
-from frappe.utils.dateutils import get_period_beginning, get_period_ending, get_year_ending, get_year_start
 
 INTERVAL_LABELS = {
 	"hour": _lt("Hour"),
@@ -99,11 +104,6 @@ INTERVAL_LABELS = {
 FORMAT_FIELDTYPES = {"number": "Number", "currency": "Currency", "percent": "Percent"}
 # a metric's query reads at most this many groups; one with more is refused, not loaded into memory
 MAX_ROWS = 100_000
-# a time series is filled with empty periods only up to this many rows
-MAX_FILLED_ROWS = 5000
-HOUR = datetime.timedelta(hours=1)
-# an hour's key in a result, as every database's hour is read back
-HOUR_FORMAT = "%Y-%m-%d %H:00:00"
 # the aggregates that add, average or compare amounts: a count of them is a count
 AMOUNT_AGGREGATES = frozenset({"sum", "avg", "min", "max"})
 # a group by each member cannot be added up from the SQL groups for these: a record with two
@@ -383,7 +383,7 @@ class Query:
 		self.label = label or _("The query")
 		# a step's rows are the data's own: no zero rows for empty periods
 		self.fill_empty_periods = fill_empty_periods
-		# set when the series would pass MAX_FILLED_ROWS: its empty periods are left out, and said so
+		# set when the series would pass `periods.MAX_FILLED_ROWS`: its empty periods are left out, and said so
 		self.empty_periods_not_filled = False
 
 		# every metric the query computes, resolved, by its id: a requested metric's id is its key,
@@ -1097,63 +1097,26 @@ class Query:
 		return Links(metric.doctype, self.parent_of(metric)).has(path)
 
 	def partial_periods(self, keys) -> dict | None:
-		"""Buckets of a time series that hold fewer days than their period: the last one when the
-		period runs on past today (in progress) or past the range's end, the first when the range
-		starts inside it. With `compare_to_date`, the last bucket's metrics over the same days of
-		the period before, for a like-for-like change."""
-		if not self.interval:
-			return None
-		periods = sorted({k[0] for k in keys if k and k[0]})
-		if not periods:
-			return None
-		if self.interval == "hour":
-			return self.partial_hours(periods)
-		desk = DESK_INTERVALS[self.interval]
-		start, end = self.period_bounds()
-		today = getdate()
-		end = min(end, today) if end else today
-		out = {}
-		last = getdate(periods[-1])
-		if last <= end < getdate(get_period_ending(last, desk)):
-			# a range that starts inside the bucket (today, of this month) covers only its own days
-			out["last"] = {"period": periods[-1], "from": str(max(last, start or last)), "to": str(end)}
-			# an amount per currency has no one reading to compare
-			if self.compare_to_date and not self.group_by:
-				previous_start = getdate(get_period_beginning(add_days(last, -1), desk))
-				previous_end = min(
-					getdate(add_days(previous_start, (end - last).days)),
-					getdate(get_period_ending(previous_start, desk)),
-				)
-				result = self.sub_query(
-					replace(self.spec, time=None, group_by=()),
-					replace(self.options, time_range=DateRange(str(previous_start), str(previous_end))),
-				)
-				if not result.get("not_permitted") and not result.get("refused"):
-					row = result["rows"][0] if result["rows"] else [None] * len(self.requested)
-					out["last"]["previous"] = {
-						"from": str(previous_start),
-						"to": str(previous_end),
-						"values": {m.key: v for m, v in zip(self.requested, row, strict=False)},
-					}
-		first = getdate(periods[0])
-		if start and first < start <= getdate(get_period_ending(first, desk)):
-			out["first"] = {"period": periods[0], "from": str(start)}
-		return out or None
-
-	def partial_hours(self, periods) -> dict | None:
-		"""The hour in progress, and a first hour the range starts inside. An hour's number is not
-		compared to date: the Number card reads days."""
-		start, end = self.date_bounds()
-		now = now_datetime()
-		end = min(get_datetime(end), now) if end and isinstance(end, datetime.datetime) else now
-		out = {}
-		last = get_datetime(periods[-1])
-		if last <= end < last + HOUR:
-			out["last"] = {"period": periods[-1], "from": periods[-1], "to": moment(end)}
-		first = get_datetime(periods[0])
-		if isinstance(start, datetime.datetime) and first < start < first + HOUR:
-			out["first"] = {"period": periods[0], "from": moment(start)}
-		return out or None
+		"""`periods.partial_periods` of the result's keys. With `compare_to_date`, the last bucket's
+		metrics over the same days of the period before, for a like-for-like change."""
+		out = partial_periods(self.interval, self.date_bounds(), keys)
+		last = (out or {}).get("last")
+		# an amount per currency has no one reading to compare; an hour is not compared to date
+		if not last or not self.compare_to_date or self.group_by or self.interval == "hour":
+			return out
+		start, end = same_days_before(self.interval, last["period"], last["to"])
+		result = self.sub_query(
+			replace(self.spec, time=None, group_by=()),
+			replace(self.options, time_range=DateRange(str(start), str(end))),
+		)
+		if not result.get("not_permitted") and not result.get("refused"):
+			row = result["rows"][0] if result["rows"] else [None] * len(self.requested)
+			last["previous"] = {
+				"from": str(start),
+				"to": str(end),
+				"values": {m.key: v for m, v in zip(self.requested, row, strict=False)},
+			}
+		return out
 
 	# showing a number another way
 
@@ -1201,23 +1164,13 @@ class Query:
 			for v in [row[start + self.group_keys.index(k)]]
 		)
 
-	def previous_period(self, period: str) -> str:
-		if self.interval == "hour":
-			return period_key(get_datetime(period) - HOUR, "hour")
-		day = getdate(period)
-		if self.interval == "day":
-			return add_days(day, -1).isoformat()
-		if self.interval == "week":
-			return add_days(day, -7).isoformat()
-		return get_period_beginning(add_days(day, -1), DESK_INTERVALS[self.interval]).isoformat()
-
 	def changes(self, rows, dims, values, percent=False) -> list:
 		"""Each period against the one before, for the same group. No period before (the first, or
 		one with no rows) gives no value, not 0."""
 		by_key = {tuple(row[:dims]): v for row, v in zip(rows, values, strict=True)}
 		out = []
 		for row, value in zip(rows, values, strict=True):
-			previous = by_key.get((self.previous_period(row[0]), *row[1:dims])) if row[0] else None
+			previous = by_key.get((previous_period(self.interval, row[0]), *row[1:dims])) if row[0] else None
 			if value is None or previous is None:
 				out.append(None)
 			elif percent:
@@ -1308,39 +1261,6 @@ class Query:
 	def hourly(self) -> bool:
 		return self.interval == "hour" or (isinstance(self.range, RollingRange) and self.range.unit == "hour")
 
-	def period_bounds(self):
-		"""The time range's bounds in the interval's own terms: datetimes of hours for an hour (a
-		day's end is its last hour), else days. An open end is None."""
-		start, end = self.date_bounds()
-		if self.interval != "hour":
-			return (getdate(start) if start else None), (getdate(end) if end else None)
-		if start is not None and not isinstance(start, datetime.datetime):
-			start = get_datetime(start)
-		if end is not None and not isinstance(end, datetime.datetime):
-			end = get_datetime(end) + datetime.timedelta(hours=23)
-		return (hour_of(start) if start else None), (hour_of(end) if end else None)
-
-	def period_of(self, key):
-		"""A result's period key as a date, or the datetime of its hour."""
-		return get_datetime(key) if self.interval == "hour" else getdate(key)
-
-	def now(self):
-		"""Today, or this hour, in the interval's terms."""
-		return hour_of(now_datetime()) if self.interval == "hour" else getdate()
-
-	def period_start(self, value):
-		if self.interval == "hour":
-			return hour_of(value)
-		return getdate(get_period_beginning(value, DESK_INTERVALS[self.interval]))
-
-	def period_last(self, start):
-		"""The last day (or the hour itself) of the period that starts at `start`."""
-		if self.interval == "hour":
-			return start
-		if self.interval == "week":
-			return add_days(start, 6)
-		return getdate(get_period_ending(start, DESK_INTERVALS[self.interval]))
-
 	def check_date_field(self, metric, fieldtype: str | None):
 		"""An hour is read from a Datetime: a Date holds days."""
 		if self.hourly() and fieldtype not in ("Datetime", None):
@@ -1352,50 +1272,14 @@ class Query:
 			)
 
 	def fill_periods(self, keys: set):
-		"""Periods with no rows read 0 for counts and sums, as Desk's own charts do: every period of
-		the time range (up to today), else every period between the first and the last with rows,
-		for each group combination the result has."""
+		"""Periods with no rows read 0 for counts and sums, as Desk's own charts do
+		(`periods.fill_periods`), for each group combination the result has."""
 		if not self.fill_empty_periods:
 			return
 		if not self.interval or not any(self.zero_when_empty(m) for m in self.requested):
 			return
-		seen = sorted(self.period_of(k[0]) for k in keys if k and k[0])
-		start, end = self.period_bounds()
-		if end is not None or start is not None:
-			# a range that runs on past today stops at today's period, or at the last period with
-			# rows (a due date can be ahead): a period that has not come is not a period of nothing
-			last = max(self.now(), seen[-1]) if seen else self.now()
-			end = min(end, last) if end else last
-		start = start or (seen[0] if seen else None)
-		end = end or (seen[-1] if seen else None)
-		if not start or not end:
-			return
-		groups = {k[1:] for k in keys} if self.group_by else {()}
-		if not groups:
-			return
-
-		if self.interval == "hour":
-			start = hour_of(start)
-		elif self.interval == "week" and seen:
-			# weeks start where the database's truncation started them
-			start = getdate(start) - datetime.timedelta(days=(getdate(start) - seen[0]).days % 7)
-		else:
-			start = self.period_start(start)
-		periods = []
-		while start <= end:
-			periods.append(period_key(start, self.interval))
-			if len(periods) * len(groups) > MAX_FILLED_ROWS:
-				self.empty_periods_not_filled = True
-				return
-			if self.interval == "hour":
-				start += HOUR
-			elif self.interval == "week" and seen:
-				start = add_days(start, 7)
-			else:
-				start = add_days(self.period_last(start), 1)
-		for period in periods:
-			for group in groups:
-				keys.add((period, *group))
+		if not fill_periods(keys, self.interval, self.date_bounds(), bool(self.group_by)):
+			self.empty_periods_not_filled = True
 
 	def time_filter(self, metric, filters: list, has_field):
 		"""The time range on the metric's date field. A metric without one fails a stored range,
@@ -2205,99 +2089,6 @@ def currency_columns(
 			# each amount is in its own currency, which the user may not read: none adds up to another
 			column["currency_unread"] = True
 	return extra
-
-
-# time ranges
-
-
-def range_bounds(r: TimeRange | None, interval: str | None = None, filters=()):
-	"""The first and last day a time range covers; an open end is None. A range of hours covers
-	datetimes: from the start of its first hour to now. A rolling range starts at its interval's
-	period when the query has one, as Desk's chart timespans do; with `periods: "to_date"`, at the
-	start of its first period. A fiscal year is the one `fiscal_year` reads for the `filters`."""
-	if r is None:
-		return None, None
-	today = getdate()
-	if isinstance(r, DateRange):
-		return (getdate(r.start) if r.start else None), (getdate(r.end) if r.end else None)
-	if isinstance(r, RollingRange):
-		to_date = r.periods == "to_date"
-		if r.unit == "hour":
-			now = now_datetime()
-			return hour_of(now) - HOUR * (r.last - 1 if to_date else r.last), now
-		if to_date:
-			back = add_to_date(today, **span(r.unit, r.last - 1))
-			return getdate(get_period_beginning(back, DESK_INTERVALS[r.unit])), today
-		start = getdate(add_to_date(today, **span(r.unit, r.last)))
-		if interval and interval != "hour":
-			start = getdate(get_period_beginning(start, DESK_INTERVALS[interval]))
-		return start, today
-	if r.unit == "fiscal_year":
-		start, end = fiscal_year(today, filters)
-		if r.calendar == "previous":
-			start, end = fiscal_year(add_days(start, -1), filters)
-		return start, end
-	desk = DESK_INTERVALS[r.unit]
-	day = today if r.calendar == "current" else add_days(get_period_beginning(today, desk), -1)
-	return getdate(get_period_beginning(day, desk)), getdate(get_period_ending(day, desk))
-
-
-def span(unit: str, n: int) -> dict:
-	"""`add_to_date`'s arguments for n units back."""
-	if unit == "quarter":
-		return {"months": -3 * n}
-	return {f"{unit}s": -n}
-
-
-def fiscal_year(day: datetime.date, filters=()) -> tuple[datetime.date, datetime.date]:
-	"""The first and last day of the fiscal year `day` falls in. The framework keeps no fiscal year:
-	an app answers through the hook `analytics_fiscal_year(date, filters)`, given the query's
-	filters as `[field, operator, value]` (so it can read a Company filter); the last app that
-	answers wins. With no answer, the calendar year."""
-	# a plain filter names a Company; an any of filters names none for sure
-	filters = [list(f) for f in filters if not isinstance(f, AnyOf | AllOf)]
-	for method in reversed(frappe.get_hooks("analytics_fiscal_year")):
-		answer = frappe.get_attr(method)(day, filters)
-		if answer:
-			start, end = (getdate(d) for d in answer)
-			if not start <= getdate(day) <= end:
-				frappe.throw(
-					_("{0} gave a fiscal year that does not hold {1}").format(method, day),
-					title=_("Not a fiscal year"),
-				)
-			return start, end
-	return getdate(get_year_start(day)), getdate(get_year_ending(day))
-
-
-def moment(value) -> str | None:
-	"""A day, or a datetime to the second, as a result says it."""
-	if isinstance(value, datetime.datetime):
-		value = value.replace(microsecond=0)
-	return None if value is None else str(value)
-
-
-def hour_of(value) -> datetime.datetime:
-	"""The start of the hour a datetime falls in."""
-	return get_datetime(value).replace(minute=0, second=0, microsecond=0)
-
-
-def period_key(value, interval: str | None):
-	"""A period as a result holds it: a day as `YYYY-MM-DD`, an hour as `YYYY-MM-DD HH:00:00`,
-	whatever type the database gave it in."""
-	if interval == "hour" and value is not None:
-		return hour_of(value).strftime(HOUR_FORMAT)
-	return as_json_value(value)
-
-
-def range_filters(date_field: str, start, end) -> list[Filter]:
-	"""A time range's bounds as filters on a date field. A Datetime runs to the end of its last day;
-	bounds in hours are datetimes."""
-	if start and end:
-		return [Filter(date_field, "between", [str(start), str(end)])]
-	if start:
-		return [Filter(date_field, ">=", str(start))]
-	# up to and with the last day, on a Date and on a Datetime
-	return [Filter(date_field, "<", str(add_days(end, 1)))]
 
 
 def say_not_permitted(out: list, key: str, f: Filter, target: str | None, source: str | None):

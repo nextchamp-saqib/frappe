@@ -21,6 +21,7 @@ from pypika.terms import Criterion, Field, Term
 import frappe
 from frappe import _
 from frappe.analytics.calculated import Column, is_calculated
+from frappe.analytics.periods import period_span
 from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, Filter, PeriodColumn, RangeGroup, Related
 from frappe.analytics.terms import (
 	AGGREGATES,
@@ -28,7 +29,6 @@ from frappe.analytics.terms import (
 	column_of,
 	currency_path,
 	filter_criterion,
-	period_span,
 	range_case,
 )
 from frappe.database.operator_map import func_is

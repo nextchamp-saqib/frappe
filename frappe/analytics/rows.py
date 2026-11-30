@@ -15,10 +15,10 @@ import frappe
 from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.links import Links
+from frappe.analytics.periods import period_last, period_span
 from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
 from frappe.analytics.terms import as_json_value, column_of, like_text
-from frappe.utils import add_days, getdate
-from frappe.utils.dateutils import get_period_ending
+from frappe.utils import getdate
 
 MAX_LIMIT = 500
 
@@ -137,16 +137,11 @@ class Behind:
 		start, end = q.date_bounds()
 		period = None
 		if q.interval == "hour" and self.point.get("time"):
-			first = engine.hour_of(self.point["time"])
-			period = (first, first + engine.HOUR - datetime.timedelta(microseconds=1))
+			period = period_span("hour", self.point["time"])
 		elif q.interval and self.point.get("time"):
+			# the point's period starts where the database's truncation started it
 			first = getdate(self.point["time"])
-			last = (
-				add_days(first, 6)
-				if q.interval == "week"
-				else getdate(get_period_ending(first, engine.DESK_INTERVALS[q.interval]))
-			)
-			period = (first, last)
+			period = (first, period_last(q.interval, first))
 		if q.hourly():
 			# a range or a period of hours: every bound a datetime, a day's end its last moment
 			start, end = as_moment(start), as_moment(end, end=True)

@@ -18,6 +18,7 @@ from frappe.analytics import rows as point_rows
 from frappe.analytics.calculated import kind_of
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count
 from frappe.analytics.links import Links
+from frappe.analytics.periods import range_bounds, range_filters
 from frappe.analytics.rows import readable_formula
 from frappe.analytics.spec import (
 	EACH_FIELDS,
@@ -410,8 +411,8 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	time_range = None if options.any_time else options.time_range or query.range
 	if time_range:
 		if query.date_field:
-			bounds = engine.range_bounds(time_range, None, filters)
-			filters += engine.range_filters(query.date_field, *bounds)
+			bounds = range_bounds(time_range, None, filters)
+			filters += range_filters(query.date_field, *bounds)
 		else:
 			skipped.append({"filter": ["(date)", "range"]})
 	if options.interval:
@@ -1088,9 +1089,9 @@ def get_rows(
 	time_range = parse_range(loads(time_range), "time_range") if time_range else query.range
 	date_field = date_field or query.date_field
 	if time_range and date_field:
-		bounds = engine.range_bounds(time_range, None, query.filters)
+		bounds = range_bounds(time_range, None, query.filters)
 		# the period is a filter of the rows' own, checked as each of them is
-		period = engine.range_filters(date_field, *bounds)
+		period = range_filters(date_field, *bounds)
 		query = replace(query, filters=(*query.filters, *period))
 	start = max(0, int(start or 0))
 	limit = max(1, min(int(limit or 20), MAX_PAGE))

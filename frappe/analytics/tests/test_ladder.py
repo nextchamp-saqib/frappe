@@ -534,7 +534,7 @@ class TestLadder(IntegrationTestCase):
 	def test_empty_periods_past_the_cap_are_said_not_filled(self):
 		spec = {"metrics": [ORDERS_METRIC], "time": {"interval": "day"}}
 		self.assertNotIn("empty_periods_not_filled", run(spec))
-		with patch("frappe.analytics.engine.MAX_FILLED_ROWS", 5):
+		with patch("frappe.analytics.periods.MAX_FILLED_ROWS", 5):
 			self.assertTrue(run(spec)["empty_periods_not_filled"])
 
 	# 4. permissions through an earlier step
