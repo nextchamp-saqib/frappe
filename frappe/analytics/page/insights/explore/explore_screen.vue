@@ -749,6 +749,13 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			:panel_open="panel_open"
 			@kept="ex.reopen()"
 		/>
+		<!-- a chart or a question from the address, not read yet: the first landing's picker would
+		take the focus and leave the Tab order inside the panel once it goes -->
+		<ResultState
+			v-else-if="ex.opening.value && !ex.steps.value.length"
+			kind="loading"
+			data-explore="opening"
+		/>
 		<!-- T1: nothing chosen yet; the page asks, and holds the picker -->
 		<div
 			v-else-if="!ex.steps.value.length"
