@@ -766,6 +766,40 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual([row[2:] for row in over_time], [[self.currencies[0], 20], [self.currencies[1], 15]])
 		self.assertEqual(len({row[0] for row in over_time}), 1)
 
+	def test_a_top_n_ranks_in_the_currency_of_the_value_it_ranks_by(self):
+		"""Critic 5 #23: a record whose ranked amount is in one currency and another amount in a
+		second ranks with the first currency's records, so "the first 1 in each currency" is one row
+		of each, not one of each pair of currencies."""
+		first, second = self.ledgers
+		c0, c1 = self.currencies
+		made = [
+			frappe.get_doc(
+				{
+					"doctype": self.DOCTYPE,
+					"ledger": ledger,
+					"currency": currency,
+					"amount": amount,
+					"own_amount": 1,
+				}
+			)
+			.insert()
+			.name
+			for ledger, currency, amount in ((first, c0, 20), (first, c1, 15), (second, c1, 5))
+		]
+		self.addCleanup(lambda: [frappe.delete_doc(self.DOCTYPE, n, force=True) for n in made])
+		spec = {
+			"version": 1,
+			"metrics": [{**self.metric(), "key": "amount"}, {**self.metric("own_amount"), "key": "own"}],
+			"group_by": ["name", "ledger.currency", "currency"],
+			"filters": [["name", "in", made]],
+			"order_by": [{"by": "amount", "order": "desc"}],
+		}
+		ranked = run(spec)["rows"]
+		top = run({**spec, "limit": 1})["rows"]
+		# ranked by Amount, whose currency is the ledger's: the second record is the first currency's
+		self.assertEqual([row[1:4] for row in ranked], [[c0, c0, 20], [c0, c1, 15], [c1, c1, 5]])
+		self.assertEqual([row[1:4] for row in top], [[c0, c0, 20], [c1, c1, 5]])
+
 	def test_the_rest_as_other_is_one_number_only_in_one_currency(self):
 		"""Ticket 130's Other, by a group that keeps currencies apart: the first N of each currency
 		show, and the rest is one row only when its amounts are in one currency."""

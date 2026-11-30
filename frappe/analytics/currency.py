@@ -829,12 +829,20 @@ class Amounts:
 		currencies = frappe.qb.from_(table).select(table[field]).distinct().where(table.name.isin(keys))
 		return {c for c in currencies.run(pluck=True) if c}
 
-	def currency_of_row(self, row) -> tuple:
-		"""The currencies of a row, by the groups that keep them apart: amounts add up only within one.
-		A record whose currency is not known to the user stands for its own."""
+	def currency_of_row(self, row, groups: tuple | None = None) -> tuple:
+		"""The currencies of a row, by the groups that keep them apart (or by `groups` of them):
+		amounts add up only within one. A record whose currency is not known to the user stands for
+		its own."""
 		start = 1 if self.c.interval else 0
 		return tuple(
 			self.group_currencies[k].get(v, v)
-			for k in self.currency_groups
+			for k in (self.currency_groups if groups is None else groups)
 			for v in [row[start + self.c.group_keys.index(k)]]
 		)
+
+	def groups_apart(self, metric) -> tuple:
+		"""The groups that keep apart the currencies of `metric`'s own amounts: a number is ranked
+		against the others of its own currency, whatever currency another value of its row is in.
+		Every such group when it has no amount of its own (a count)."""
+		keys = {keeps_apart(self.amount_paths.get(p.key), self.c.group_keys) for p in self.leaf_parts(metric)}
+		return tuple(k for k in self.currency_groups if k in keys) or self.currency_groups

@@ -719,11 +719,17 @@ class Query:
 		taken = {}
 		out = []
 		for row in rows:
-			currency = self.amounts.currency_of_row(as_row(row))
+			currency = self.amounts.currency_of_row(as_row(row), self.ranked_apart())
 			taken[currency] = taken.get(currency, 0) + 1
 			if taken[currency] <= self.limit:
 				out.append(row)
 		return out
+
+	def ranked_apart(self) -> tuple:
+		"""The groups that keep apart the currencies of the value the rows are ranked by: its order,
+		else the first value."""
+		key = next((o.by for o in self.order_by if o.by in self.given), self.requested[0].key)
+		return self.amounts.groups_apart(next(m for m in self.requested if m.key == key))
 
 	def top_groups(self) -> list[tuple]:
 		"""The groups over the whole range, as the spec orders them (its first value, largest first,
@@ -1483,7 +1489,9 @@ class Query:
 		if self.amounts.currency_groups and any(o.by in self.given for o in self.order_by):
 			# amounts of two currencies do not rank against each other: each is ranked within its group
 			rows.sort(
-				key=lambda row: tuple((c is None, str(c or "")) for c in self.amounts.currency_of_row(row))
+				key=lambda row: tuple(
+					(c is None, str(c or "")) for c in self.amounts.currency_of_row(row, self.ranked_apart())
+				)
 			)
 		return rows
 
