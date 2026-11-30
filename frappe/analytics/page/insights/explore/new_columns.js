@@ -208,6 +208,29 @@ export function arithmetic_text(tokens) {
 /** Why a column cannot be kept as it stands, in words; "" when it can. `field_of(name)` gives a
  * field of the source or an earlier new column. The server checks it again and says what this
  * cannot know (two currencies, a field the person may not read). */
+// the words of the engine's functions a person may type inside another's box
+const FUNCTION_WORDS = [
+	[/^if\b/, "if"],
+	[/^days?\s+between\b/, "days_between"],
+	[/^today\b/, "days_between"],
+	[/^first\s+set\b/, "first_set"],
+	[/^(first\s+word|lower|upper)\b/, "text"],
+];
+
+/** Words typed in a formula box that name a function: a column is one function (choice 17 B),
+ * so the inner one is a column of its own. "" when they name none. */
+export function inner_function(typed, __ = ID) {
+	const words = String(typed || "")
+		.trim()
+		.toLowerCase();
+	const hit = words && FUNCTION_WORDS.find(([re]) => re.test(words));
+	if (!hit) return "";
+	const kind = KINDS.find((k) => k.value === hit[1]);
+	return __("A column does one thing: make {0} its own column, then pick it here with Field….", [
+		__(kind.label),
+	]);
+}
+
 export function why_not(column, field_of = () => null, __ = ID) {
 	if (!String(column.label || "").trim()) return __("Give the column a name.");
 	const label = (p) => field_of(p)?.label || p;

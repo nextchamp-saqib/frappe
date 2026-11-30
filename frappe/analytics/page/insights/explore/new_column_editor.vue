@@ -22,6 +22,7 @@ import {
 	column_key,
 	earlier_columns,
 	field_kind,
+	inner_function,
 	spec_columns,
 	typed_value,
 	why_not as column_why_not,
@@ -298,7 +299,13 @@ async function ask(column) {
 		if (mine === asked) preview.value = [];
 	}
 }
-const why_not = computed(() => local_why.value || server_why.value);
+// a function typed in the box is refused first, with what to do
+const why_not = computed(
+	() =>
+		(props.kind === "arithmetic" && inner_function(typed.value, __)) ||
+		local_why.value ||
+		server_why.value
+);
 function shown_value(v) {
 	if (v === null || v === undefined || v === "") return __("not set");
 	if (typeof v === "number")

@@ -8,6 +8,7 @@ import {
   as_field,
   column_fieldtype,
   column_key,
+  inner_function,
   names_of,
   summary,
   users_of,
@@ -234,4 +235,21 @@ test("a new column of a result's rows is not opened: the Columns section makes t
     steps: { "by status": { metrics: [count], group_by: ["status"] } },
   };
   assert.equal(steps_from_spec(on_result), null);
+});
+
+test("a function typed inside another is refused with what to do", () => {
+  assert.equal(
+    inner_function("days between"),
+    "A column does one thing: make Days between its own column, then pick it here with Field…."
+  );
+  assert.equal(
+    inner_function("IF("),
+    "A column does one thing: make If its own column, then pick it here with Field…."
+  );
+  assert.equal(
+    inner_function("lower"),
+    "A column does one thing: make Text its own column, then pick it here with Field…."
+  );
+  assert.equal(inner_function("Grand"), "");
+  assert.equal(inner_function(""), "");
 });
