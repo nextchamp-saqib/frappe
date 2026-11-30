@@ -469,7 +469,14 @@ function axis_config(type, shape, options, fmt, env) {
 			title: options.x_label || undefined,
 			// a category axis is laid out by frappe-ui's own rule: flat while the labels fit, then
 			// shortened, tilted or thinned to the card's room (labels set by hand ran together)
-			...(time ? time_axis(shape, data.length, env) : {}),
+			...(time
+				? time_axis(
+						shape,
+						data.length,
+						env,
+						data.map((row) => row[x])
+				  )
+				: {}),
 		},
 	};
 
@@ -837,12 +844,43 @@ function two_currency_axes(props, meta, amounts, currencies, fmt) {
 // One bucket is a category named as that bucket ("Oct 2026"), not a timeline of days around it.
 // Weeks stay categories, named by their first day: echarts' time ticks fall on month starts, not on
 // the weeks (ticket 90); frappe-ui thins them too, and they are never turned.
-function time_axis(shape, count, env) {
+function time_axis(shape, count, env, values = []) {
 	const name = shape.grain === "week" ? week_label : null;
 	const format = (value) => period_label(value, shape.grain, env, name);
 	if (count === 1) return { type: "category", format };
+	if (shape.grain === "day")
+		return { type: "time", timeGrain: "day", format, ...day_ticks(env, values) };
 	if (shape.grain !== "week") return { type: "time", timeGrain: shape.grain, format };
 	return { type: "category", format, echartOptions: { axisLabel: { rotate: 0 } } };
+}
+
+// a day's tick names its month ("Sep 17"): frappe-ui's names a month only on its first day, which
+// echarts drops when it crowds the day after, so a span of months read "2 17 Oct 3 17 2 17"
+// (critic 4 #13). A month's first day keeps frappe-ui's month header.
+// A tick past the days the chart has (the axis' pad) says nothing, as frappe-ui's own.
+export function day_ticks(env, values = []) {
+	const day = new Intl.DateTimeFormat(env.locale || undefined, {
+		day: "numeric",
+		month: "short",
+	});
+	const month = new Intl.DateTimeFormat(env.locale || undefined, { month: "short" });
+	const days = values.map((v) => to_date(v)?.getTime()).filter((t) => t != null);
+	const [first, last] = days.length
+		? [Math.min(...days), Math.max(...days)]
+		: [-Infinity, Infinity];
+	return {
+		echartOptions: {
+			axisLabel: {
+				formatter: (value, _index, extra) => {
+					const d = new Date(value);
+					if (Number.isNaN(d.getTime())) return "";
+					const at = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+					if (at < first || at > last) return "";
+					return extra?.level > 0 ? `{primary|${month.format(d)}}` : day.format(d);
+				},
+			},
+		},
+	};
 }
 
 function week_label(value, env) {

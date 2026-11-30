@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import {
   axes_of,
   chart_config,
+  day_ticks,
   limited_note,
   DEFAULT_SLICES,
   format_period,
@@ -1818,4 +1819,18 @@ test("a first N over groups that keep currencies apart says it is in each curren
   assert.equal(ranked_note(columns, rows, { limit: 3 }), "");
   assert.equal(ranked_note(columns, rows.slice(0, 2), { limit: 1 }), "");
   assert.equal(ranked_note(columns, rows, {}), "");
+});
+
+test("a day axis names each tick's month, and leaves the pad past its days blank (critic 4 #13)", () => {
+  const { echartOptions } = day_ticks({ locale: "en-US" }, [
+    "2026-08-30",
+    "2026-11-30",
+  ]);
+  const f = echartOptions.axisLabel.formatter;
+  assert.equal(f(new Date(2026, 8, 17).getTime(), 0, { level: 0 }), "Sep 17");
+  assert.equal(
+    f(new Date(2026, 9, 1).getTime(), 0, { level: 1 }),
+    "{primary|Oct}"
+  );
+  assert.equal(f(new Date(2026, 11, 3).getTime(), 0, { level: 0 }), "");
 });
