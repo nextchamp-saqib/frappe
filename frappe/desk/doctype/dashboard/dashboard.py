@@ -101,9 +101,11 @@ class Dashboard(Document):
 			filters = json.loads(self.filters_json)
 		except ValueError as error:
 			frappe.throw(_("Invalid json added in the filters: {0}").format(str(error)), title=title)
+		if not isinstance(filters, list):
+			frappe.throw(_("The filters must be a list"), title=title)
 		charts = {item.chart for item in self.get("items") or [] if item.item_type == "Chart" and item.chart}
 		changed = False
-		for f in filters if isinstance(filters, list) else []:
+		for f in filters:
 			if not isinstance(f, dict) or f.get("applies_to") is None:
 				continue
 			applies_to = f["applies_to"]
@@ -115,7 +117,7 @@ class Dashboard(Document):
 			if any(c not in charts for c in applies_to):
 				f["applies_to"] = [c for c in applies_to if c in charts]
 				changed = True
-		if any(isinstance(f, dict) and (f.get("match") or f.get("fields")) for f in filters or []):
+		if any(isinstance(f, dict) and (f.get("match") or f.get("fields")) for f in filters):
 			resolve_record_filters(filters, list(charts))
 			changed = True
 		if changed:

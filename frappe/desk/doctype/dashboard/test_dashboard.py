@@ -21,3 +21,9 @@ class TestDashboard(IntegrationTestCase):
 						user.append("block_modules", {"module": module.get("module_name")})
 					user.save()
 				frappe.get_list("Dashboard")
+
+	def test_filters_that_are_not_a_list_are_refused(self):
+		dashboard = frappe.get_doc(
+			{"doctype": "Dashboard", "dashboard_name": "_Test Filters", "filters_json": "5"}
+		)
+		self.assertRaises(frappe.ValidationError, dashboard.validate)
