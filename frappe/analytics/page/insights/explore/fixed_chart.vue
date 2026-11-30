@@ -284,9 +284,10 @@ defineExpose({ refresh, result, made_from });
 				@back="refresh()"
 				@keep="keep"
 			/>
+			<!-- below md the page scrolls: 58% of a long result would be screens tall -->
 			<div
 				v-if="show_chart && !asks_a_way"
-				class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden rounded-5 border border-outline-gray-2 p-3"
+				class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden max-md:max-h-80 rounded-5 border border-outline-gray-2 p-3"
 				data-explore="chart"
 			>
 				<AnalyticsChart

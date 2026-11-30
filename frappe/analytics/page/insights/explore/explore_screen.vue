@@ -921,10 +921,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						<ChartNote v-if="limited" :note="limited" />
 					</div>
 					<!-- a chart that cannot be drawn is hidden, still told what to draw; the note says why -->
+					<!-- below md the page scrolls: 58% of a long result would be screens tall -->
 					<div
 						v-else
 						v-show="!drawn_as_table"
-						class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden rounded-5 border border-outline-gray-2 p-3"
+						class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden max-md:max-h-80 rounded-5 border border-outline-gray-2 p-3"
 						:data-explore="drawn_as_table ? null : 'chart'"
 					>
 						<AnalyticsChart
