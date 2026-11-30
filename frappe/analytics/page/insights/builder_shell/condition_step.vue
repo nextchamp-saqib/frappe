@@ -146,9 +146,20 @@ const values_level = computed(() => {
 // the server searches a Link's records by more than their name: a search typed shows its answer
 // alone, so a chosen row it did not find is not highlighted; until it answers, the rows named so
 const answered = ref("");
+// a search the server did not answer: it says so, and the chosen rows stay to untick
+const search_failed = computed(
+	() => props.field.failed != null && props.field.failed === search.value.trim()
+);
 const values_shown = computed(() => {
 	const q = search.value.trim();
 	if (!props.field.search) return search_groups(values_level.value, q);
+	if (search_failed.value) {
+		const all = values_level.value.groups.flatMap((g) => g.items);
+		const chosen = [...picked.value].map(
+			(k) => all.find((o) => o.key === k) || { key: k, label: String(k) }
+		);
+		return chosen.length ? [{ label: __("Chosen"), items: chosen }] : [];
+	}
 	if (!q) return values_level.value.groups.filter((g) => g.items.length);
 	const found = { groups: [{ label: "", items: choice_rows() }] };
 	return answered.value === q
@@ -157,7 +168,9 @@ const values_shown = computed(() => {
 });
 const values_flat = computed(() => values_shown.value.flatMap((g) => g.items));
 const values_empty = computed(() =>
-	search.value.trim()
+	search_failed.value
+		? __("Nothing chosen yet")
+		: search.value.trim()
 		? __('No {0} named "{1}"', [props.field.label, search.value.trim()])
 		: __("No values yet")
 );
@@ -175,6 +188,13 @@ watch(search, (q) => {
 		});
 	}, 250);
 });
+function retry_search() {
+	const t = search.value.trim();
+	Promise.resolve(props.field.search(t)).then(() => {
+		if (search.value.trim() === t) answered.value = t;
+	});
+	search_input.value?.focus({ preventScroll: true });
+}
 function toggle(it) {
 	const s = new Set(picked.value);
 	s.has(it.key) ? s.delete(it.key) : s.add(it.key);
@@ -495,6 +515,23 @@ onMounted(() => {
 						autocomplete="off"
 						data-step-focus
 						@keydown="checklist_keys"
+					/>
+				</div>
+				<!-- as Desk's Link search says a request it did not get an answer to -->
+				<div
+					v-if="search_failed"
+					class="flex items-center gap-2 border-b border-outline-gray-1 px-3 py-1.5"
+					role="alert"
+					data-slot="error"
+				>
+					<span class="min-w-0 flex-1 text-p-sm text-ink-gray-7">{{
+						__("Could not load options")
+					}}</span>
+					<Button
+						size="sm"
+						icon-left="lucide-rotate-cw"
+						:label="__('Retry')"
+						@click="retry_search"
 					/>
 				</div>
 				<OptionList

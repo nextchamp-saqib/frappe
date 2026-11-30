@@ -110,6 +110,8 @@ export function condition_level(
 		contains: !is_only && has_contains(field),
 		set,
 		is_only,
+		// the search whose request failed ("" the first), until one is answered
+		failed: null,
 	});
 	if (field.fieldname === "docstatus")
 		f.choices = Object.entries(DOCSTATUS).map(([key, label]) => ({ key, label: __(label) }));
@@ -136,17 +138,18 @@ export function condition_level(
 				field: field.fieldname,
 			})
 				.then((out) => {
-					if (mine === asked)
-						f.choices = (out || [])
-							.filter((r) => r.name)
-							// a person by their name, the ID beside it (Desk's sidebar says the name)
-							.map((r) => ({
-								key: r.name,
-								label: r.title || r.name,
-								hint: r.title && r.title !== r.name ? r.name : "",
-							}));
+					if (mine !== asked) return;
+					f.failed = null;
+					f.choices = (out || [])
+						.filter((r) => r.name)
+						// a person by their name, the ID beside it (Desk's sidebar says the name)
+						.map((r) => ({
+							key: r.name,
+							label: r.title || r.name,
+							hint: r.title && r.title !== r.name ? r.name : "",
+						}));
 				})
-				.catch(() => null);
+				.catch(() => mine === asked && (f.failed = txt));
 		};
 		f.search("");
 	} else if (field.fieldtype === "Link" && field.options) {
@@ -161,14 +164,15 @@ export function condition_level(
 				page_length: 50,
 			})
 				.then((out) => {
-					if (mine === asked)
-						f.choices = (out || []).map((r) => ({
-							key: r.value,
-							label: r.value,
-							hint: r.description || "",
-						}));
+					if (mine !== asked) return;
+					f.failed = null;
+					f.choices = (out || []).map((r) => ({
+						key: r.value,
+						label: r.value,
+						hint: r.description || "",
+					}));
 				})
-				.catch(() => null);
+				.catch(() => mine === asked && (f.failed = txt));
 		};
 		f.search("");
 	}
