@@ -269,15 +269,18 @@ frappe.ui.Page = class Page {
 	}
 
 	add_action_icon(icon, click, css_class = "", tooltip_label) {
-		const button = $(`
-			<button class="text-muted btn btn-default ${css_class} icon-btn">
-				${frappe.utils.icon(icon)}
-			</button>
-		`);
 		// ideally, we should pass tooltip_label this is just safe gaurd.
 		if (!tooltip_label) {
 			tooltip_label = frappe.unscrub(icon);
 		}
+		// the same es-button as the Menu beside it, so the head's buttons are one kind
+		const button = $(
+			frappe.ui.button.html({
+				icon,
+				title: __(tooltip_label),
+				css_class: `${css_class} icon-btn`.trim(),
+			})
+		);
 
 		button.appendTo(this.icon_group.removeClass("hide"));
 		button.click(click);
