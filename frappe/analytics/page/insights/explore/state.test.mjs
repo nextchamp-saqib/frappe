@@ -1864,3 +1864,19 @@ test("critic 4 F-29: a chart's name says each value once, a share of it beside i
     2
   );
 });
+
+import { rows_of_result } from "./state.js";
+
+test("a filter step after the first N keeps what the reader's permissions limit its rows to", () => {
+  const limited_by = [{ doctype: "Company", values: ["A"], count: 1 }];
+  const out = rows_of_result({
+    columns: [{ name: "c", kind: "group" }],
+    rows: [["x"]],
+    limited_by,
+  });
+  assert.deepEqual(out.limited_by, limited_by);
+  assert.equal(
+    "limited_by" in rows_of_result({ columns: [], rows: [] }),
+    false
+  );
+});

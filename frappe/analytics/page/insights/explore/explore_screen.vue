@@ -954,6 +954,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:chart_type="rows_chart.chart_type"
 							:columns="rows_chart.columns"
 							:rows="rows_chart.rows"
+							:limited_by="rows_chart.limited_by"
 							:options="chart_options"
 							:card="false"
 							@drawn="(d) => (drawn = d)"

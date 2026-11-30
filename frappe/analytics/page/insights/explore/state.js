@@ -875,6 +875,7 @@ export function rows_of_result(out) {
 		rows: out.rows.map((r) => Object.fromEntries(names.map((n, k) => [n, r[k]]))),
 		total: out.rows.length,
 		other: Boolean(out.other),
+		...(out.limited_by ? { limited_by: out.limited_by } : {}),
 	};
 }
 

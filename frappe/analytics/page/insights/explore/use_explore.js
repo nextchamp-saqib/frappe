@@ -614,6 +614,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			columns,
 			rows: r.rows.map((row) => columns.map((c) => row[c.name])),
 			chart_type: chart_type_of(steps.value[shown.value - 1] || step.value),
+			// what the reader's permissions limit the rows to, said under the chart
+			limited_by: r.limited_by || null,
 		};
 	});
 
