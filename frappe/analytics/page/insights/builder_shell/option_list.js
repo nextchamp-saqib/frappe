@@ -5,7 +5,7 @@
 const WORD = /[^\p{L}\p{N}]+/u;
 
 // how well a row meets a search (grammar P4): its whole name (or the last part of a path, "Sales
-// Invoice › Company"), then a name that starts with it ("Outstanding Amount" for "outstanding"),
+// Invoice › Company", or a yes-or-no field's word, "Is Return (Credit Note)" for "return"), then a name that starts with it ("Outstanding Amount" for "outstanding"),
 // then a word of its name that starts with it ("Update Outstanding for Self"), then each typed word
 // starting a word of its name ("customer terr" for "Customer › Territory": the link's name typed),
 // then a word of its hint ("Sales Invoice Item" under "Items of Sales Invoice"); -1 none. A match
@@ -15,13 +15,32 @@ export function rank(label, q, hint = "") {
 	if (!q) return 5;
 	const last = l.split(" › ").pop();
 	const flat = l.replaceAll(" › ", " ");
-	if (l === q || last === q || flat === q) return 0;
+	if (l === q || last === q || flat === q || core(last) === q) return 0;
 	if (last.startsWith(q) || flat.startsWith(q)) return 1;
 	if (word_start(l, q)) return 2;
 	const words = q.split(/\s+/);
 	if (words.length > 1 && words_start(flat, words)) return 3;
 	if (hint && word_start(String(hint).toLowerCase(), q)) return 4;
 	return -1;
+}
+
+// a yes-or-no field's name without its "Is" or "Has", and a name without its trailing note in
+// brackets: "Is Return (Credit Note)" is the field Return
+function core(name) {
+	return name.replace(/^(is|has) /, "").replace(/ \([^)]*\)$/, "");
+}
+
+// whether the typed words end where a word of the label ends: "last 3" is whole in "Last 3 months",
+// a prefix in "Last 30 days"
+export function whole_word(label, q) {
+	if (!q) return false;
+	const l = String(label).toLowerCase();
+	for (let i = l.indexOf(q); i >= 0; i = l.indexOf(q, i + 1)) {
+		const starts = i === 0 || WORD.test(l[i - 1]);
+		const ends = i + q.length === l.length || WORD.test(l[i + q.length]);
+		if (starts && ends) return true;
+	}
+	return false;
 }
 
 // each typed word starts a word of its own in the text ("company company" is not "Company")
@@ -46,7 +65,9 @@ function word_start(text, q) {
 // module) is not searched: "cust" is not the module Custom
 function rank_item(it, q) {
 	const hint = it.hint_searched === false ? "" : it.hint;
-	return rank(it.label, q, [hint, it.terms].filter(Boolean).join(" · "));
+	const r = rank(it.label, q, [hint, it.terms].filter(Boolean).join(" · "));
+	// within a rank, a whole word typed comes before a prefix of a longer word (grammar P4)
+	return r < 0 ? r : 2 * r + (whole_word(it.label, q) ? 0 : 1);
 }
 
 // the groups a search leaves, headings kept, each group's rows by rank and then in their order;

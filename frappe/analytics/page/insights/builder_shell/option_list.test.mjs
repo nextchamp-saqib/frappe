@@ -158,8 +158,10 @@ describe("search", () => {
         },
       ],
     };
+    // ticket 127 (critic 126 #22): a yes-or-no "Is Outstanding" is the field Outstanding, so the
+    // word typed whole is its whole name and it leads
     assert.deepEqual(labels(search_groups(level, "outstanding")), [
-      ["Sales Invoice", ["o", "x"]],
+      ["Sales Invoice", ["x", "o"]],
       ["Often used", ["u"]],
     ]);
   });
@@ -504,4 +506,37 @@ test("a search keeps the first group first where the level says so, and leaves a
     "Accounts"
   );
   assert.deepEqual(search_groups(level, "cust"), []);
+});
+
+test("a whole word typed ranks above a prefix of a longer one; an Is field reads as its word", () => {
+  const months = {
+    label: "Months",
+    items: [it("m3", "Last 3 months"), it("m6", "Last 6 months")],
+  };
+  const days = {
+    label: "Days",
+    items: [it("d30", "Last 30 days"), it("d7", "Last 7 days")],
+  };
+  const found = search_groups({ groups: [days, months] }, "last 3");
+  assert.deepEqual(
+    found.map((g) => g.items.map((i) => i.key)),
+    [["m3"], ["d30"]]
+  );
+  const fields = {
+    groups: [
+      {
+        label: "",
+        items: [
+          it("ra", "Return Against"),
+          it("ir", "Is Return (Credit Note)"),
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(
+    search_groups(fields, "return")[0].items.map((i) => i.key),
+    ["ir", "ra"]
+  );
+  assert.equal(rank("Is Return (Credit Note)", "return"), 0);
+  assert.equal(rank("Has Batch No", "batch no"), 0);
 });
