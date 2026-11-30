@@ -8,8 +8,8 @@
 //   `readonly`: not a control at all: no hover, no ×, no focus (I4)
 // Where the name and the value do not both fit, a value that has a short form takes it first
 // ("> 3,00,000" for "more than 3,00,000"); then the name gives way, down to its first word and an
-// ellipsis, a word at a time (never inside a word); then the value is cut. A cut text has its
-// whole text on hover.
+// ellipsis, keeping as much as fits (a word cut keeps three letters or goes whole); then the value
+// is cut. A cut text has its whole text on hover.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -64,31 +64,42 @@ function width(el, text) {
 	pen.letterSpacing = css.letterSpacing === "normal" ? "0px" : css.letterSpacing;
 	return pen.measureText(text).width;
 }
+// The room is read from the whole line, never from the rest's own cell: that cell is as wide as
+// the last fit left it (the short value gives it more), and a fit made in a narrower moment (the
+// panel drawn, the value long) then kept the name cut with room to spare (critic 4, F-18).
 function fit() {
 	const el = rest_el.value;
+	const value = value_el.value;
 	rest_shown.value = rest.value;
-	if (!el || !rest.value) return (compact.value = false);
+	const line = el?.parentElement;
+	if (!el || !rest.value || !value || !line) return (compact.value = false);
+	const [head_el, , tail] = line.children;
 	const short = shown.value.short;
-	// what the short form gives the name, so the room is read as if the words were shown
-	const gain =
-		short && value_el.value
-			? Math.max(width(value_el.value, shown.value.text) - width(value_el.value, short), 0)
-			: 0;
-	const full = el.clientWidth - (compact.value ? gain : 0);
-	compact.value = Boolean(short) && width(el, rest.value) > full;
-	const room = full + (compact.value ? gain : 0);
-	if (width(el, rest.value) <= room) return;
-	const words = rest.value.trim().split(" ");
-	for (let n = words.length - 1; n > 0; n--) {
-		const text = ` ${words.slice(0, n).join(" ")}…`;
-		if (width(el, text) <= room) return (rest_shown.value = text);
-	}
-	rest_shown.value = "…";
+	// the line, less the first word, the value's margin and what stands beside its words (+N, a mark)
+	const base =
+		line.clientWidth -
+		head_el.offsetWidth -
+		parseFloat(getComputedStyle(tail).marginLeft || 0) -
+		(tail.offsetWidth - value.offsetWidth);
+	const need = width(el, rest.value);
+	const words_w = width(value, shown.value.text);
+	compact.value = Boolean(short) && need > base - words_w;
+	const room = base - (compact.value ? width(value, short) : words_w);
+	if (need <= room) return;
+	// as much as fits; a word is cut where three of its letters stay ("Grand Total (Invo…" tells it
+	// from Grand Total), else it goes whole, so no gap is left beside a cut name
+	const r = rest.value;
+	let i = r.length - 1;
+	while (i > 1 && width(el, `${r.slice(0, i).trimEnd()}…`) > room) i--;
+	const start = r.lastIndexOf(" ", i - 1) + 1;
+	if (r[i] !== " " && i - start < 3) i = start;
+	const text = r.slice(0, i).trimEnd();
+	rest_shown.value = text ? `${text}…` : "…";
 }
 const watcher = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
 watch(rest_el, (el, before) => {
-	if (before) watcher?.unobserve(before);
-	if (el) watcher?.observe(el);
+	if (before) watcher?.unobserve(before.parentElement);
+	if (el) watcher?.observe(el.parentElement);
 	fit();
 });
 watch([rest, () => shown.value.text], () => nextTick(fit), { immediate: true });
