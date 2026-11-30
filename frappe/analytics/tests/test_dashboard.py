@@ -344,6 +344,11 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(allow("ADB X", "ADB Y", "ADB Z")[0], ["ADB X", "ADB Z"])
 		self.assertEqual(allow("ADB X", "ADB Y")[0], "ADB X")
 		self.assertEqual(allow("ADB Y"), ("ADB Y", None))
+		# an empty list is no value: the dashboard opens with none
+		frappe.set_user("Administrator")
+		company["default"] = []
+		frappe.db.set_value("Dashboard", DASHBOARD, "filters_json", json.dumps([company]))
+		self.assertEqual(allow("ADB Y")[0], None)
 
 	# Keep on a refused chart's way
 
