@@ -345,6 +345,10 @@ const table_words = computed(() => {
 // each head of the result is a menu (choice 18 C): the panel's own steps, on the step shown
 const panel_ask = ref(null); // {kind: "filter", step, key, anchor}: a section opens its step
 provide("panel_ask", panel_ask);
+// Slices on the Chart tab opens the step's Show on Data; when it closes, the person is back where
+// they were, on Chart's Slices item
+const after_show = ref(null);
+provide("after_show", after_show);
 function head_menu(c) {
 	const s = step.value;
 	if (!s || !c) return null;
@@ -394,6 +398,15 @@ const slices = computed(() => {
 	return { words: show_words(s, { groups, labels, names }, __), open: open_show };
 });
 function open_show() {
+	after_show.value = () => {
+		tab.value = "Chart";
+		// after the tab draws and the picker has handed its focus back
+		setTimeout(() =>
+			requestAnimationFrame(() =>
+				root_el.value?.querySelector('[data-focus-key="chart:max_series"]')?.focus()
+			)
+		);
+	};
 	tab.value = "Data";
 	panel_open.value = true;
 	const i = ex.steps.value.indexOf(step.value);

@@ -200,10 +200,14 @@ function mine_keys(e) {
 	moved({ oldIndex: k, newIndex: to });
 	nextTick(() => tree_box.value.querySelectorAll("[role=treeitem]")[to]?.focus());
 }
+const after_show = inject("after_show", null);
 function closed() {
+	const back = show.value && after_show?.value;
 	open.value = null;
 	show.value = null;
 	mine.value = null;
+	if (after_show) after_show.value = null;
+	if (back) back();
 }
 </script>
 
