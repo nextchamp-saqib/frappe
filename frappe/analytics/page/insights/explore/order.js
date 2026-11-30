@@ -39,7 +39,9 @@ export function read_sort(step, groups, names) {
 export function order_words(step, { groups, labels, names }, __ = fill) {
 	const s = read_sort(step, groups, names);
 	const many = step.group.length > 1;
-	const named = (who, what) => (who ? __("{0}: {1}", [who, what.toLowerCase()]) : what);
+	// "Customer: largest first", "Customer: A to Z"
+	const lower = (w) => (/^[A-Z] to [A-Z]$/.test(w) ? w : w[0].toLowerCase() + w.slice(1));
+	const named = (who, what) => (who ? __("{0}: {1}", [who, lower(what)]) : what);
 	if (s.kind === "rest") {
 		// what the engine does without one: a limit ranks by the first value, else groups A to Z
 		if (step.limit) return named(many && groups[0]?.label, __("Largest first"));

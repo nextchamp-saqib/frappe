@@ -69,7 +69,7 @@ test("with a date by its grain, the order and the limit name the grouping they a
   s.sort = { by: "Count", order: "desc" };
   assert.equal(order_words(s, parts(s)), "Customer: largest first");
   s.sort = { by: "customer", order: "asc" };
-  assert.equal(order_words(s, parts(s)), "Customer: a to z");
+  assert.equal(order_words(s, parts(s)), "Customer: A to Z");
 });
 
 test("the rest as Other is refused, with the reason, where it cannot be one right number", () => {

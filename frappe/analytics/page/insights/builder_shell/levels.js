@@ -308,10 +308,10 @@ function row_of(
 				condition_level(f, { fiscal, period: false, doctype: f.via ? null : self });
 		// one period at a time: with a date grouped by its grain, another date groups by its value
 		if (mode === "group" && is_date(f) && grains) row.next = () => grain_level(f);
+		// a number by each value, in steps or in ranges; a Check by Yes and No (UR15, RP-B3)
 		if (
 			mode === "group" &&
-			v.step.value?.source.type === "Result" &&
-			is_numeric(f.fieldtype) &&
+			(is_numeric(f.fieldtype) || f.fieldtype === "Check") &&
 			!f.calculated
 		)
 			row.next = () => grouping_level(f);
@@ -378,30 +378,55 @@ export function grain_level(field) {
 	};
 }
 
-/** A number of an earlier result: each value, or in ranges (an editor). */
+/** A number: each value, in steps of a size, or in ranges the person sets (each an editor). A
+ * Check: Yes and No, or the two named. */
 function grouping_level(field) {
-	return {
-		title: field.label,
-		placeholder: __("Group {0} by…", [field.label]),
-		groups: [
-			{
-				label: "",
-				items: [
+	const ranges = (title, given) => ({
+		kind: "editor",
+		editor: "ranges",
+		title,
+		field,
+		ranges: given,
+	});
+	const items =
+		field.fieldtype === "Check"
+			? [
+					{ key: "yes_no", label: __("Yes and No"), icon: "lucide-square-check" },
+					{
+						key: "ranges",
+						label: __("Yes and No, named…"),
+						icon: "lucide-pencil",
+						next: () =>
+							ranges(__("{0}: Yes and No", [field.label]), [
+								[0, 0, __("No")],
+								[1, 1, __("Yes")],
+							]),
+					},
+			  ]
+			: [
 					{ key: "each", label: __("Each value"), icon: "lucide-hash" },
+					{
+						key: "steps",
+						label: __("In steps of…"),
+						icon: "lucide-bar-chart-3",
+						next: () => ({
+							kind: "editor",
+							editor: "steps",
+							title: __("{0} in steps", [field.label]),
+							field,
+						}),
+					},
 					{
 						key: "ranges",
 						label: __("In ranges…"),
 						icon: "lucide-ruler",
-						next: () => ({
-							kind: "editor",
-							editor: "ranges",
-							title: __("{0} in ranges", [field.label]),
-							field,
-						}),
+						next: () => ranges(__("{0} in ranges", [field.label])),
 					},
-				],
-			},
-		],
+			  ];
+	return {
+		title: field.label,
+		placeholder: __("Group {0} by…", [field.label]),
+		groups: [{ label: "", items }],
 	};
 }
 

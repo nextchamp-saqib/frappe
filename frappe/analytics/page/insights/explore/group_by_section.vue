@@ -11,6 +11,7 @@ import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import RangesEditor from "../builder_shell/ranges_editor.vue";
 import Section from "../builder_shell/section.vue";
+import StepsEditor from "../builder_shell/steps_editor.vue";
 import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import {
@@ -21,22 +22,22 @@ import {
 	range_words,
 	ranges_column,
 } from "./state.js";
+import { ranges_kind, yes_no_ranges } from "./ranges.js";
 
 const emit = defineEmits(["closed"]);
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
-// a number of an earlier result groups by each value or in ranges (levels.js grouping_level)
+// a number groups by each value, in steps or in ranges, a Check by Yes and No (levels.js
+// grouping_level)
 // what the result before was grouped by alone is a group a row: its own fields are offered
 // (Customer › Territory), not it
 const one_each = computed(() =>
 	step.value?.source.type === "Result" ? one_per_row(ex.steps.value, ex.at.value) : new Set()
 );
 const groupable = (f) =>
-	(f.can_group !== false ||
-		is_date(f) ||
-		(step.value?.source.type === "Result" && is_numeric(f.fieldtype))) &&
+	(f.can_group !== false || is_date(f) || is_numeric(f.fieldtype)) &&
 	!f.via_related &&
 	!one_each.value.has(f.fieldname);
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
@@ -47,9 +48,22 @@ const ranges_of = (name) =>
 function value_of(g) {
 	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
+	if (!c) return "";
+	const made = ranges_kind(c.ui.ranges, __);
+	if (made.kind === "steps") return __("by {0}", [Number(made.size).toLocaleString()]);
+	if (made.kind === "yes_no") return __("Yes and No");
 	// a range keeps the name it was given ("No orders"), else says its ends
-	if (c) return c.ui.ranges.map((r) => r[2] || range_words(r, __)).join(", ");
-	return "";
+	return c.ui.ranges.map((r) => r[2] || range_words(r, __)).join(", ");
+}
+// the ranges the item being changed holds now, when the editor is for its field
+function own_ranges(level) {
+	const c = ranges_of(step.value.group[open.value?.index]?.field);
+	return c && c.ui.of === level.field?.fieldname ? c : null;
+}
+function steps_of(level) {
+	const c = own_ranges(level);
+	const made = c ? ranges_kind(c.ui.ranges, __) : null;
+	return made?.kind === "steps" ? made : null;
 }
 function icon_of(g) {
 	if (ranges_of(g.field)) return "lucide-ruler";
@@ -112,9 +126,11 @@ function add({ anchor, opener }) {
 function edit(el, k) {
 	const g = step.value.group[k];
 	const c = ranges_of(g.field);
-	if (c)
-		open.value = { anchor: el, opener: el, index: k, current: [c.ui.of, "ranges"], depth: 2 };
-	else if (g.interval)
+	if (c) {
+		const made = ranges_kind(c.ui.ranges, __).kind;
+		const at = made === "yes_no" ? 1 : 2;
+		open.value = { anchor: el, opener: el, index: k, current: [c.ui.of, made], depth: at };
+	} else if (g.interval)
 		open.value = {
 			anchor: el,
 			opener: el,
@@ -143,8 +159,19 @@ function picked({ item, value, path }) {
 	const last = path[path.length - 1];
 	if (is_date(row.field) && last !== row) g.interval = last.key;
 	// a ranges column goes when its group is replaced; picked again, its ranges come back
-	if (value !== undefined && item?.key === "ranges") {
-		const c = ranges_column(name, __("{0} in ranges", [row.field.label]), value, __);
+	const ranges =
+		item?.key === "yes_no"
+			? yes_no_ranges(__)
+			: value !== undefined && ["ranges", "steps"].includes(item?.key)
+			? value
+			: null;
+	if (ranges) {
+		const label = {
+			ranges: __("{0} in ranges", [row.field.label]),
+			steps: __("{0} in steps", [row.field.label]),
+			yes_no: __("{0}, Yes or No", [row.field.label]),
+		}[item.key];
+		const c = ranges_column(name, label, ranges, __);
 		step.value.calculated = [
 			...step.value.calculated.filter((x) => x.fieldname !== c.fieldname),
 			c,
@@ -230,7 +257,12 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 		<template #editor="{ level, done }">
 			<RangesEditor
 				v-if="level.editor === 'ranges'"
-				:ranges="ranges_of(step.group[open.index]?.field)?.ui.ranges || []"
+				:ranges="own_ranges(level)?.ui.ranges || level.ranges || []"
+				:done="done"
+			/>
+			<StepsEditor
+				v-else-if="level.editor === 'steps'"
+				:steps="steps_of(level)"
 				:done="done"
 			/>
 		</template>
