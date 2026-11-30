@@ -134,26 +134,24 @@ export function ranked_note(columns, rows, env = {}) {
 	);
 }
 
-/** "Shows what you can read: Kaveri Traders": the records the reader's User Permissions limit a
- * result's numbers to (its `limited_by`), or "". */
+/** "Shows only what you can read: Kaveri Traders": the records the reader's permissions limit a
+ * result's numbers to (its `limited_by`), or "". One sentence for every shape and every cause: a
+ * rule of the DocType (only one's own, a permission query) names no record, so the sentence ends
+ * before the names (critic 4 F-41, critic 5 A-6). */
 export function limited_note(limited_by, env = {}) {
-	const values = (limited_by || []).flatMap((l) => l.values || []);
-	// a rule of the DocType (only one's own, a permission query) names no record: the note says
-	// whose records the numbers hold (critic 4 F-41)
-	const ruled = (limited_by || []).filter((l) => l.rule).map((l) => translate(env, l.doctype));
-	if (!values.length)
-		return ruled.length
-			? translate(env, "Shows only the {0} records you can read", [ruled.join(", ")])
-			: "";
+	const limits = limited_by || [];
+	if (!limits.length) return "";
+	const values = limits.flatMap((l) => l.values || []);
+	if (!values.length) return translate(env, "Shows only what you can read");
 	// a result names the first few records of each DocType and counts them all
-	const count = (limited_by || [])
+	const count = limits
 		.filter((l) => !l.rule)
 		.reduce((n, l) => n + (l.count ?? (l.values || []).length), 0);
 	const shown =
 		count > 3
 			? translate(env, "{0} and {1} more", [values.slice(0, 3).join(", "), count - 3])
 			: values.join(", ");
-	return translate(env, "Shows what you can read: {0}", [shown]);
+	return translate(env, "Shows only what you can read: {0}", [shown]);
 }
 
 function drawn_config(chart_type, columns, rows, options, env) {

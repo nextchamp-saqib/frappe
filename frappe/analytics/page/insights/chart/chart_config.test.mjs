@@ -1336,34 +1336,37 @@ describe("the Chart tab's options (spec part 11)", () => {
         {},
         { limited_by }
       );
-      assert.equal(notes.at(-1), "Shows what you can read: Kaveri Traders");
+      assert.equal(
+        notes.at(-1),
+        "Shows only what you can read: Kaveri Traders"
+      );
     }
     assert.equal(
       limited_note([
         { doctype: "Company", values: ["A", "B"] },
         { doctype: "Territory", values: ["North", "South"] },
       ]),
-      "Shows what you can read: A, B, North and 1 more"
+      "Shows only what you can read: A, B, North and 1 more"
     );
     // a result names the first ten and counts them all
     assert.equal(
       limited_note([
         { doctype: "Customer", values: ["A", "B", "C", "D"], count: 240 },
       ]),
-      "Shows what you can read: A, B, C and 237 more"
+      "Shows only what you can read: A, B, C and 237 more"
     );
     assert.equal(limited_note([]), "");
-    // critic 4 F-41: a rule of the DocType names no record, and says whose records it shows
+    // critic 4 F-41: a rule of the DocType names no record; critic 5 A-6: one sentence for both
     assert.equal(
       limited_note([{ doctype: "User", rule: true }]),
-      "Shows only the User records you can read"
+      "Shows only what you can read"
     );
     assert.equal(
       limited_note([
         { doctype: "Company", values: ["A"], count: 1 },
         { doctype: "ToDo", rule: true },
       ]),
-      "Shows what you can read: A"
+      "Shows only what you can read: A"
     );
     assert.deepEqual(chart_config("Bar", [MONTH, SALES], monthly).notes, []);
   });
