@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { number_figures } from "./number_figures.js";
+import { has_values, number_figures } from "./number_figures.js";
 
 const amount = {
   name: "net",
@@ -275,4 +275,34 @@ test("a period before with no rows, inside what was read, is nothing: its count'
     [["2026-11-01", 12]]
   );
   assert.equal(avg.delta, null);
+});
+
+test("a count of 0, a sum of no rows and empty periods are no rows", () => {
+  const count = { name: "count", kind: "metric" };
+  assert.equal(has_values([count], [[0]]), false);
+  assert.equal(has_values([count], [[null]]), false);
+  assert.equal(
+    has_values(
+      [month, count],
+      [
+        ["2026-10-01", 0],
+        ["2026-11-01", 0],
+      ]
+    ),
+    false
+  );
+  assert.equal(
+    has_values(
+      [month, count],
+      [
+        ["2026-10-01", 0],
+        ["2026-11-01", 3],
+      ]
+    ),
+    true
+  );
+  assert.equal(has_values([count], [{ count: 5 }]), true);
+  // a list has no values: its rows are what it shows
+  assert.equal(has_values([{ name: "customer" }], [["Agra"]]), true);
+  assert.equal(has_values([{ name: "customer" }], []), false);
 });

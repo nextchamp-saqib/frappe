@@ -21,8 +21,14 @@ import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import CardActions from "./card_actions.vue";
-import { number_figures } from "../builder_shell/number_figures.js";
-import { card_period, card_subtitle, describe_filters, skip_notes } from "./card_filters.js";
+import { has_values, number_figures } from "../builder_shell/number_figures.js";
+import {
+	card_period,
+	card_subtitle,
+	describe_filters,
+	period_note,
+	skip_notes,
+} from "./card_filters.js";
 import { period_label, range_label, range_of } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
@@ -380,8 +386,8 @@ const record_words = computed(() =>
 // the bar's parts that did not reach this chart: left out by the dashboard, a field the chart's
 // source does not have, a DocType no field links to the record, an interval a breakdown does not
 // take. The card says so, or its numbers read as the bar's (std 4).
-const notes = computed(() =>
-	skip_notes(
+const notes = computed(() => {
+	const out = skip_notes(
 		{
 			skipped: skipped_filters.value,
 			values: props.values,
@@ -392,8 +398,24 @@ const notes = computed(() =>
 			title: title.value,
 		},
 		__
-	)
-);
+	);
+	// a number over time shows its last period of the bar's: said when that is less than the bar's
+	const kept = state.value === "number" && props.timespan && !skipped.value.includes("(date)");
+	const note =
+		kept &&
+		period_note(
+			{
+				period: period_label(props.timespan, { __, locale: host.locale }),
+				figure: figures.value?.period || "",
+				bucket: figures.value?.bucket ?? null,
+				covers: result.value?.covers || null,
+				grain: result.value?.covers?.interval || own_spec.value?.time?.interval || "",
+				title: title.value,
+			},
+			__
+		);
+	return note ? [...out, note] : out;
+});
 const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
 	return data.value?.chart?.options || props.item.chart_doc?.options || {};
@@ -463,28 +485,16 @@ const figures = computed(() =>
 		: null
 );
 
-// a result whose every value is empty or nought draws nothing: a series of empty buckets is said
-// as no rows, not drawn as bare axes (T3)
-function has_values(r) {
-	const at = r.columns.map((c, k) => (c.kind === "metric" ? k : -1)).filter((k) => k >= 0);
-	if (!at.length) return r.rows.length > 0;
-	return r.rows.some((row) =>
-		at.some((k) => {
-			const v = Array.isArray(row) ? row[k] : row[r.columns[k].name];
-			return v !== null && v !== undefined && v !== "" && Number(v) !== 0;
-		})
-	);
-}
-
 // what is drawn: a state, the number, or the chart
 const state = computed(() => {
 	if (error.value) return error.value.permission ? "refused" : "failed";
 	if (refusal.value && !data.value) return "currencies";
 	if (ex.value && !live_spec.value) return rows_mode.value ? "rows" : "pick";
 	if (!result.value) return "loading";
-	if (is_number.value) return "number";
+	// a count of 0, a sum of no rows, a series of empty periods: no rows, one state for each (T3)
 	if (is_list.value) return result.value.rows.length ? "list" : "empty";
-	return has_values(result.value) ? "chart" : "empty";
+	if (!has_values(result.value.columns, result.value.rows)) return "empty";
+	return is_number.value ? "number" : "chart";
 });
 // no rows: what left nothing, with the one control to change named (T3)
 const reached_filters = computed(() => {
@@ -513,7 +523,9 @@ const empty_actions = computed(() => {
 });
 // a number's states are the number card's own, compact at a quarter of the row (T5, T6)
 const on_number_card = computed(
-	() => is_number.value && ["number", "loading", "failed", "refused"].includes(state.value)
+	() =>
+		is_number.value &&
+		["number", "loading", "failed", "refused", "empty"].includes(state.value)
 );
 const height_class = computed(() =>
 	// numbers in a row stand level: one height, whether or not a card has its change line
@@ -628,7 +640,11 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:locale="host.locale"
 					:formats="host.number_formats || null"
 					:opens="!editing && state === 'number' && Boolean(figures?.figures.length)"
+					:empty="state === 'empty'"
+					:empty_message="state === 'empty' ? empty_message : ''"
+					:empty_actions="state === 'empty' ? empty_actions : []"
 					data-card-number
+					@action="on_state_action"
 					@open="
 						on_point_click(figures?.bucket != null ? { time: figures.bucket } : null)
 					"

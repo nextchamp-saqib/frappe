@@ -12,7 +12,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import CurrencyRefusal from "./builder_shell/currency_refusal.vue";
 import NumberCard from "./builder_shell/number_card.vue";
-import { number_figures } from "./builder_shell/number_figures.js";
+import { has_values, number_figures } from "./builder_shell/number_figures.js";
 import { metric_href } from "./explore_link.js";
 import { keep_way, way_of } from "./metric/metric_ways.js";
 
@@ -82,6 +82,13 @@ async function take(w) {
 	}
 }
 const asks_a_way = computed(() => Boolean(refusal.value && !way.value));
+// nothing in the twelve months it reads: said as every number says no rows (T3)
+const empty = computed(
+	() =>
+		Boolean(result.value) &&
+		!result.value.refused &&
+		!has_values(result.value.columns, result.value.rows)
+);
 const subtitle = computed(() =>
 	[number.value?.period, way.value?.label].filter(Boolean).join(" · ")
 );
@@ -113,6 +120,8 @@ function on_click(event) {
 			:loading="loading"
 			:error="asks_a_way ? '' : result?.refused?.says || ''"
 			:retry="!result?.refused"
+			:empty="empty"
+			:empty_message="empty ? __('Nothing in the last 12 months') : ''"
 			:locale="host.locale"
 			:formats="host.number_formats"
 		>

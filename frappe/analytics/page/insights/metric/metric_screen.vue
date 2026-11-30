@@ -17,7 +17,7 @@ import { write_chart } from "../charts.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import NumberCard from "../builder_shell/number_card.vue";
-import { number_figures } from "../builder_shell/number_figures.js";
+import { has_values, number_figures } from "../builder_shell/number_figures.js";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
@@ -53,8 +53,26 @@ const number = computed(() =>
 const asks_a_way = computed(
 	() => Boolean(m.refusal.value) && !m.refusal.value.ways.some((w) => w.way === m.way.value)
 );
+// no rows: a count of 0 or a sum of nothing is said once, in the number's place, with no empty
+// axis and no empty table beside it (T3, N7); in Desk's words for an empty list
+const empty = computed(() => {
+	const r = m.number.value;
+	if (!r || m.error.value || asks_a_way.value || r.refused) return false;
+	return !has_values(r.columns, r.rows);
+});
+const empty_message = computed(() => {
+	if (m.is_formula.value) return __("Its parts have no data");
+	const doctype = __(m.doc.document_type || "");
+	return m.doc.filters?.length
+		? __("No {0} found with this metric's filters", [doctype])
+		: __("No {0} found", [doctype]);
+});
 const show_chart = computed(
-	() => m.has_chart.value && Boolean(m.by_month.value?.rows?.length) && !m.error.value
+	() =>
+		m.has_chart.value &&
+		!empty.value &&
+		!m.error.value &&
+		has_values(m.by_month.value?.columns || [], m.by_month.value?.rows || [])
 );
 const table = computed(() => {
 	if (m.is_formula.value) {
@@ -158,7 +176,7 @@ async function number_chart() {
 	const { name } = await write_chart({
 		title: m.title.value,
 		chart_type: "Number",
-		spec: { version: 1, metrics: [{ metric: m.name.value }] },
+		spec: kept_way.value?.spec || { version: 1, metrics: [{ metric: m.name.value }] },
 	});
 	return [name];
 }
@@ -249,8 +267,15 @@ async function copy_link() {
 		host.notify?.(link, "blue");
 	}
 }
+// the way kept for this person over several currencies goes where the metric goes: Explore opens
+// with it applied, and Add to Dashboard's card reads by it (U1)
+const kept_way = computed(
+	() => m.refusal.value?.ways.find((w) => w.way === m.way.value && w.spec) || null
+);
 const explore_link = computed(() =>
-	explore_href({ doctype: m.doc.document_type || undefined, metric: m.name.value })
+	kept_way.value
+		? explore_href({ doctype: m.doc.document_type || undefined, spec: kept_way.value.spec })
+		: explore_href({ doctype: m.doc.document_type || undefined, metric: m.name.value })
 );
 
 function report() {
@@ -445,6 +470,8 @@ ask_before_leaving(host, unsaved, async () => {
 							: m.error.value || m.number.value?.refused?.says || ''
 					"
 					:retry="!m.number.value?.refused"
+					:empty="empty"
+					:empty_message="empty ? empty_message : ''"
 					@retry="m.refresh()"
 					:locale="host.locale"
 					:formats="host.number_formats"
@@ -500,7 +527,7 @@ ask_before_leaving(host, unsaved, async () => {
 					data-metric="first"
 				/>
 				<ResultView
-					v-else
+					v-else-if="!empty"
 					class="min-h-[320px] md:min-h-0"
 					:columns="table?.columns || []"
 					:rows="table?.rows || []"

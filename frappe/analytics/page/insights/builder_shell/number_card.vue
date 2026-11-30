@@ -6,7 +6,8 @@
 // writes it when the site's formats are given. A figure keeps NumberCard's size while it fits the
 // card; one that does not steps down a size, then another, and only where it still does not fit is
 // it shortened ("₹ 36.68 Cr"), its whole text on hover. No value, a load and a failure are NumberCard's own
-// three states, with Retry on a failure. A refusal is not a failure: it is said in plain ink with
+// three states, with Retry on a failure; no rows is said as the chart card says it, with what left
+// nothing. A refusal is not a failure: it is said in plain ink with
 // a lock, as the page and the chart card say it (T6). Several values are figures side by side, each
 // labelled; one with nothing to show is a dash, never left out.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -37,8 +38,13 @@ const props = defineProps({
 	delta: { type: Object, default: null },
 	// the figure opens what is behind it (the rows), by a click or Enter
 	opens: { type: Boolean, default: false },
+	// no rows: a count of 0 or a sum of nothing is said as a chart says it (T3, N7), with what
+	// left nothing and the buttons that open it, [{ key, label, icon? }]
+	empty: { type: Boolean, default: false },
+	empty_message: { type: String, default: "" },
+	empty_actions: { type: Array, default: () => [] },
 });
-const emit = defineEmits(["retry", "open"]);
+const emit = defineEmits(["retry", "open", "action"]);
 
 const present = (v) => v !== null && v !== undefined && !Number.isNaN(v);
 // a labelled figure with no value is one of several: it stays, as a dash
@@ -155,7 +161,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 				? 'error'
 				: loading
 				? 'loading'
-				: shown.length
+				: shown.length && !empty
 				? 'ready'
 				: 'empty'
 		"
@@ -171,7 +177,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					</div>
 					<div
 						v-if="subtitle && !refused && !error && !loading"
-						class="truncate text-p-xs text-ink-gray-5"
+						class="line-clamp-2 break-words text-p-xs text-ink-gray-5"
 						:title="subtitle"
 						data-number-subtitle
 					>
@@ -235,9 +241,27 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 				<Skeleton class="my-0.5 h-4 w-32 rounded-4" />
 			</template>
 
-			<template v-else-if="!shown.length">
-				<div class="text-3xl-semibold tabular-nums text-ink-gray-4">—</div>
-				<div class="truncate text-sm text-ink-gray-5">{{ __("No data") }}</div>
+			<template v-else-if="empty || !shown.length">
+				<div
+					class="flex min-w-0 flex-col items-start gap-1.5 py-1"
+					role="status"
+					data-number-empty
+				>
+					<span class="text-p-sm text-ink-gray-7">{{
+						empty_message || __("No data to show")
+					}}</span>
+					<div v-if="empty_actions.length" class="flex flex-wrap gap-2">
+						<Button
+							v-for="b in empty_actions"
+							:key="b.key"
+							size="sm"
+							variant="subtle"
+							:icon-left="b.icon"
+							:label="b.label"
+							@click.stop.prevent="emit('action', b.key)"
+						/>
+					</div>
+				</div>
 			</template>
 
 			<template v-else>

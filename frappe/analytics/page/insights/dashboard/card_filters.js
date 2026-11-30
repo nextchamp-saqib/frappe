@@ -188,6 +188,27 @@ export function skip_notes(
 	return out;
 }
 
+/** A number over time under the bar's period reads its last period within it: "Nov 2026" under "Last
+ * 30 days". Where that period starts after the bar's first day the card shows less than the bar
+ * says, so it says so as the bar's other misses are said (U6): `{key, short, why}`, else null.
+ * `bucket` is the figure's period's first day, `covers` the result's days, `grain` its interval. */
+export function period_note(
+	{ period = "", figure = "", bucket = null, covers = null, grain = "", title = "" },
+	__ = ID
+) {
+	if (!period || !figure || !bucket || !covers?.from) return null;
+	if (String(bucket).slice(0, 10) <= String(covers.from).slice(0, 10)) return null;
+	return {
+		key: "(period)",
+		short: __("not {0}", [period.charAt(0).toLowerCase() + period.slice(1)]),
+		why: __("{0} reads by {1}: it shows {2}, the last {1} of the dashboard's period.", [
+			title || __("This card"),
+			__(grain || "period"),
+			figure,
+		]),
+	};
+}
+
 /** The period a card's subtitle names. A number over time is the figure of its last period, which
  * its figures name (`figure`); until they are read, as while it loads, fails or is refused for
  * adding several currencies, it names none: its range is not its figure's period. Any other card names its

@@ -8,6 +8,7 @@ import {
   clean_filter,
   describe_filters,
   filters_after_removal,
+  period_note,
   skip_notes,
   spec_as_run,
 } from "./card_filters.js";
@@ -284,4 +285,25 @@ test("a number over time names its figure's period, and none before its figures 
   // a number of its whole range, or a chart: the range, refused or not
   assert.equal(card_period({ range, read: false }), range);
   assert.equal(card_period({ range }), range);
+});
+
+test("a number that reads its last month under the bar's period says it is not the bar's", () => {
+  const at = {
+    period: "Last 30 days",
+    figure: "Nov 2026 (to date)",
+    bucket: "2026-11-01",
+    covers: { from: "2026-10-31", to: "2026-11-30" },
+    grain: "month",
+    title: "Average Invoice Value",
+  };
+  assert.deepEqual(period_note(at), {
+    key: "(period)",
+    short: "not last 30 days",
+    why: "Average Invoice Value reads by month: it shows Nov 2026 (to date), the last month of the dashboard's period.",
+  });
+  // its month holds all the bar's days ("Today", "This month"): nothing to say
+  assert.equal(period_note({ ...at, covers: { from: "2026-11-30" } }), null);
+  assert.equal(period_note({ ...at, covers: { from: "2026-11-01" } }), null);
+  // no bar period: the card's own period is its subtitle's
+  assert.equal(period_note({ ...at, period: "" }), null);
 });
