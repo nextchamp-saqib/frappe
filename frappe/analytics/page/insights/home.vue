@@ -6,11 +6,11 @@
 // the user may not read.
 import { computed, onMounted, ref, watch } from "vue";
 import { Button, call, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
-import { List, ListCell, ListRow } from "frappe-ui/list";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import ResultState from "./builder_shell/result_state.vue";
+import ListTable from "./list_table.vue";
 import { relative_time } from "./dates.js";
 import { error_text } from "./errors.js";
 import {
@@ -221,6 +221,12 @@ function chart_count({ charts, usable }) {
 
 const first_time = computed(() => home.value && !home.value.dashboards.length);
 
+// the recent charts: a list with no head, as frappe-ui's feed
+const CHART_COLUMNS = [
+	{ key: "title", width: "minmax(0,1fr)" },
+	{ key: "type", width: "6rem", phone: false },
+	{ key: "modified", width: "12rem", align: "end" },
+];
 const CHART_ICONS = {
 	Number: "lucide-hash",
 	Line: "lucide-chart-line",
@@ -468,44 +474,29 @@ const CARD =
 							@click="go(host, CHARTS_LIST)"
 						/>
 					</div>
-					<List
-						:columns="['auto', 'minmax(0,1fr)', 'auto', 'auto']"
-						divider="full"
-						class="list-gap-3 list-row-px-3 rounded-4 border border-outline-gray-1"
+					<ListTable
+						:header="false"
+						:columns="CHART_COLUMNS"
+						:rows="home.charts"
+						:href="(c) => chart_href(c.name)"
+						data-home="charts"
+						@open="open_chart"
 					>
-						<ListRow
-							v-for="chart in home.charts"
-							:key="chart.name"
-							class="h-10"
-							@click="open_chart(chart)"
-						>
-							<ListCell>
-								<span
-									:class="CHART_ICONS[chart.chart_type] || 'lucide-chart-column'"
-									class="size-4 text-ink-gray-5"
-									aria-hidden="true"
-								/>
-							</ListCell>
-							<ListCell>
-								<a
-									:href="chart_href(chart.name)"
-									class="truncate text-base text-ink-gray-8"
-									@click="follow($event, () => open_chart(chart))"
-									>{{ chart.title || chart.name }}</a
-								>
-							</ListCell>
-							<ListCell class="hidden sm:flex">
-								<span class="text-sm text-ink-gray-5">{{
-									__(chart.chart_type)
-								}}</span>
-							</ListCell>
-							<ListCell class="justify-end">
-								<span class="whitespace-nowrap text-sm text-ink-gray-5">
-									{{ chart.modified_by }} · {{ when(chart.modified) }}
-								</span>
-							</ListCell>
-						</ListRow>
-					</List>
+						<template #cell-title="{ row }">
+							<span
+								:class="CHART_ICONS[row.chart_type] || 'lucide-chart-column'"
+								class="size-4 shrink-0 text-ink-gray-5"
+								aria-hidden="true"
+							/>
+							<span class="truncate">{{ row.title || row.name }}</span>
+						</template>
+						<template #cell-type="{ row }">{{ __(row.chart_type) }}</template>
+						<template #cell-modified="{ row }">
+							<span class="truncate text-ink-gray-5"
+								>{{ row.modified_by }} · {{ when(row.modified) }}</span
+							>
+						</template>
+					</ListTable>
 				</section>
 
 				<section v-if="metrics.length" class="flex flex-col gap-3">

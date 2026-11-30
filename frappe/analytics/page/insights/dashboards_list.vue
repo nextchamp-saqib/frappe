@@ -90,7 +90,7 @@ const COLUMNS = [
 		width: "minmax(0,2fr)",
 		sort: (d) => d.title.toLowerCase(),
 	},
-	{ key: "cards", label: __("Cards"), width: "6rem", first: "desc" },
+	{ key: "cards", label: __("Cards"), width: "6rem", align: "end", first: "desc" },
 	{ key: "modified", label: __("Changed"), width: "minmax(0,1fr)", first: "desc" },
 ];
 

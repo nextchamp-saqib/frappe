@@ -1,15 +1,13 @@
 <script setup>
-// The Table chart type: every column of the result, sortable by a click on its header, with
-// a total under each metric. Drawn in the charts' own container, so its title and its loading,
+// The Table chart type: every column of the result on the island's table (list_table.vue),
+// sortable by a click on its header, with a total under each metric. Drawn in the charts' own container, so its title and its loading,
 // error and empty states read like every other chart's.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button } from "frappe-ui";
 import { ChartContainer } from "frappe-ui/charts";
-import { List, ListCell, ListHeader, ListHeaderCellSort, ListRow, ListRows } from "frappe-ui/list";
 import { translate as __ } from "@framework/ui/utils";
 
-import ScrollShades from "../builder_shell/scroll_shades.vue";
-import { use_scroll_edges } from "../builder_shell/scroll_edges.js";
+import ListTable from "../list_table.vue";
 import { shade_of, sort_rows } from "./chart_config.js";
 
 const props = defineProps({
@@ -26,17 +24,12 @@ const props = defineProps({
 const emit = defineEmits(["row-click", "more"]);
 
 const sort = ref({ by: null, order: "asc" });
-const box = ref(null);
-const edges = use_scroll_edges(box);
+const list = ref(null);
 
-// the cell a click landed on: a metric cell drills into its own column's metric
-let clicked_metric = null;
-function on_cell(column) {
-	clicked_metric = column.kind === "metric" ? column.name : null;
-}
-function on_row(item) {
-	emit("row-click", { row: item, metric: clicked_metric || undefined });
-	clicked_metric = null;
+// a metric cell drills into its own column's metric
+function on_row(row, key) {
+	const column = columns.value.find((c) => c.name === key);
+	emit("row-click", { row, metric: column?.kind === "metric" ? column.name : undefined });
 }
 
 const table = computed(() => props.config.table);
@@ -55,12 +48,12 @@ const rows = computed(() => sorted.value.slice(0, fits.value));
 const hidden = computed(() => sorted.value.length - rows.value.length);
 const MORE_LINE = 28; // the "N more" line under the rows
 function measure() {
-	const el = box.value;
+	const el = list.value?.box;
 	if (!props.fit_rows || !el || !frame.value) return;
-	const row = el.querySelector("[data-table-row]");
+	const row = el.querySelector("[data-slot=list-row][data-row]");
 	if (!row) return;
-	const header = el.querySelector("[data-table-header]")?.offsetHeight || 0;
-	const totals = el.querySelector("[data-table-totals]")?.offsetHeight || 0;
+	const header = el.querySelector("[data-slot=list-header]")?.offsetHeight || 0;
+	const totals = el.querySelector("[data-list-foot]")?.offsetHeight || 0;
 	// the frame holds the rows and the "N more" line: its height does not change with them
 	const room = frame.value.clientHeight - header - totals;
 	const all = sorted.value.length;
@@ -83,7 +76,7 @@ watch(sorted, () => {
 
 // Each row is a grid of its own, so a column's width comes from its widest value here
 // rather than from the browser; a name column takes the space left.
-const tracks = computed(() =>
+const table_columns = computed(() =>
 	columns.value.map((c) => {
 		const values = table.value.rows.map((row) => c.format(row[c.name], row));
 		values.push(...total_lines(c));
@@ -92,9 +85,30 @@ const tracks = computed(() =>
 		// in rem, not ch: a ch is as wide as each row's own font, and the header, the rows and the
 		// Total each have theirs, so columns sized in ch do not line up (a digit is about 0.55rem)
 		const rem = (n) => `${(n * 0.55).toFixed(2)}rem`;
-		return c.kind === "metric" ? rem(ch) : `minmax(${rem(Math.min(ch, 12))}, 1fr)`;
+		return {
+			key: c.name,
+			label: c.label,
+			align: c.align,
+			width: c.kind === "metric" ? rem(ch) : `minmax(${rem(Math.min(ch, 12))}, 1fr)`,
+			format: (value, row) => c.format(value, row),
+			first: c.kind === "metric" ? "desc" : "asc",
+		};
 	})
 );
+// the Total row: each metric's total, a line a currency; the first column says what it is
+const foot = computed(() => {
+	if (!table.value.totals) return null;
+	const row = {};
+	columns.value.forEach((c, i) => {
+		const lines = total_lines(c);
+		if (lines.length) row[c.name] = lines;
+		else if (i === 0)
+			row[c.name] = hidden.value
+				? __("Total of all {0}", [sorted.value.length])
+				: table.value.total_label || __("Total");
+	});
+	return row;
+});
 
 // a total, or an amount's one total per currency, a line each (chart_config.js)
 function total_lines(column) {
@@ -105,8 +119,8 @@ function total_lines(column) {
 
 // a colour scale's tint: the cell's place between its column's least and most, as a share of the
 // sequential ramp's deep stop, so the text stays readable on either theme
-function tint(column, item) {
-	const share = shade_of(table.value.shade?.[column.name], item[column.name]);
+function tint(item, column) {
+	const share = shade_of(table.value.shade?.[column.key], item[column.key]);
 	if (share == null) return undefined;
 	const pct = Math.round(8 + share * 40);
 	return {
@@ -114,18 +128,9 @@ function tint(column, item) {
 	};
 }
 
-function toggle(column) {
-	if (sort.value.by !== column.name) {
-		// a number reads biggest first, a name from A
-		sort.value = { by: column.name, order: column.kind === "metric" ? "desc" : "asc" };
-	} else {
-		sort.value = { by: column.name, order: sort.value.order === "asc" ? "desc" : "asc" };
-	}
-}
-
-function direction(column) {
-	return sort.value.by === column.name ? sort.value.order : null;
-}
+const sort_of = computed(() =>
+	sort.value.by ? { key: sort.value.by, direction: sort.value.order } : null
+);
 </script>
 
 <template>
@@ -148,83 +153,23 @@ function direction(column) {
 		</template>
 		<!-- a narrow card scrolls sideways rather than squeezing columns out of sight -->
 		<div ref="frame" class="flex h-full min-h-0 flex-col">
-			<div class="relative min-h-0 flex-1 overflow-hidden">
-				<div ref="box" class="h-full overflow-auto" @scroll.passive="edges.update">
-					<List :columns="tracks" divider="full" class="list-row-px-2 min-w-max">
-						<ListHeader
-							class="sticky top-0 z-10 bg-surface-elevation-2"
-							data-table-header
-						>
-							<ListHeaderCellSort
-								v-for="column in columns"
-								:key="column.name"
-								:align="column.align"
-								:direction="direction(column)"
-								@click="toggle(column)"
-							>
-								<span class="block truncate" :title="column.label">{{
-									column.label
-								}}</span>
-							</ListHeaderCellSort>
-						</ListHeader>
-						<ListRows :items="rows" row-key="__key" v-slot="{ item }">
-							<ListRow data-table-row @click="on_row(item)">
-								<ListCell
-									v-for="column in columns"
-									:key="column.name"
-									@click="on_cell(column)"
-									:class="
-										column.align === 'end' ? 'justify-end tabular-nums' : ''
-									"
-									:style="tint(column, item)"
-									:data-shade="table.shade?.[column.name] ? '' : undefined"
-								>
-									<span
-										class="truncate"
-										:class="
-											column.kind === 'metric'
-												? 'text-ink-gray-8'
-												: 'text-ink-gray-7'
-										"
-									>
-										{{ column.format(item[column.name], item) }}
-									</span>
-								</ListCell>
-							</ListRow>
-						</ListRows>
-						<ListRow
-							v-if="table.totals"
-							class="sticky bottom-0 bg-surface-elevation-2 font-medium"
-							data-table-totals
-						>
-							<ListCell
-								v-for="(column, i) in columns"
-								:key="column.name"
-								:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
-							>
-								<span
-									v-if="total_lines(column).length"
-									class="flex flex-col items-end text-ink-gray-8"
-								>
-									<span v-for="line in total_lines(column)" :key="line">{{
-										line
-									}}</span>
-								</span>
-								<span v-else-if="i === 0" class="truncate text-ink-gray-8">{{
-									hidden
-										? __("Total of all {0}", [sorted.length])
-										: table.total_label || __("Total")
-								}}</span>
-							</ListCell>
-						</ListRow>
-					</List>
-				</div>
-				<ScrollShades
-					:left="edges.left.value"
-					:right="edges.right.value"
-					surface="from-surface-elevation-2"
-				/>
-			</div>
+			<ListTable
+				ref="list"
+				class="min-h-0 flex-1"
+				scroll
+				surface="card"
+				min_width="max-content"
+				:columns="table_columns"
+				:rows="rows"
+				:row_key="(r) => r.__key"
+				:sort="sort_of"
+				sortable
+				clickable
+				:foot_row="foot"
+				:cell_style="tint"
+				@sort="(s) => (sort = { by: s.key, order: s.direction })"
+				@open="on_row"
+			/>
 			<div v-if="hidden" class="flex h-7 shrink-0 items-center" data-table-more>
 				<Button
 					variant="ghost"

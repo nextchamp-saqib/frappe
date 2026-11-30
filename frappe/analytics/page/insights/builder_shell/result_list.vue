@@ -1,27 +1,14 @@
 <script setup>
-// The result as a table, on frappe-ui's List (Saqib: "datatable: let's use frappe-ui list").
-// Each header sits over its column: text at the left, numbers at the right under a header at
-// the right. Counts and amounts carry separators, an amount its own currency's sign. A long
-// text is cut, whole on hover. No rows, a load and a failure are said where the rows would be.
-// Below its columns' width the table scrolls sideways instead of crushing them, and a shade at
-// the edge it scrolls toward says so; an amount's column is as wide as its longest value.
-// The rows are one Tab stop: ↑ ↓ move between them, so Tab goes on to the panel (std 1, keys).
-import { computed, nextTick, ref, watch } from "vue";
-import { Skeleton } from "frappe-ui";
-import {
-	List,
-	ListCell,
-	ListHeader,
-	ListHeaderCell,
-	ListHeaderCellSort,
-	ListRow,
-	ListRows,
-} from "frappe-ui/list";
+// The result as a table, on the island's table (list_table.vue). Text at the left, numbers at the
+// right under a header at the right. Counts and amounts carry separators, an amount its own
+// currency's sign. A long text is cut, whole on hover. No rows, a load and a failure are said where
+// the rows would be. Below its columns' width the table scrolls sideways instead of crushing them;
+// an amount's column is as wide as its longest value.
+import { computed } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
+import ListTable from "../list_table.vue";
 import ResultState from "./result_state.vue";
-import ScrollShades from "./scroll_shades.vue";
-import { use_scroll_edges } from "./scroll_edges.js";
 import { cell_text, fit_numbers, is_numeric, min_width, track } from "./result_format.js";
 
 const props = defineProps({
@@ -36,6 +23,8 @@ const props = defineProps({
 	// { key, direction: "asc" | "desc" }: a header click writes into the grouping's order (U2)
 	sort: { type: Object, default: null },
 	sortable: { type: Boolean, default: false },
+	// (column) => the head's menu: frappe-ui Dropdown options, by the result's column
+	head_menu: { type: Function, default: null },
 	// a row opens its document
 	open_rows: { type: Boolean, default: false },
 	locale: { type: String, default: undefined },
@@ -47,136 +36,53 @@ const emit = defineEmits(["sort", "open", "action"]);
 
 const text = (r, c) => cell_text(r[c.key], c, r, props.locale, props.formats);
 const fitted = computed(() => fit_numbers(props.columns, props.rows, text));
-const template = computed(() => fitted.value.map(track));
+const columns = computed(() =>
+	fitted.value.map((c) => ({
+		key: c.key,
+		label: c.label,
+		width: track(c),
+		align: is_numeric(c) ? "end" : undefined,
+		format: (_, row) => text(row, c),
+		blank: c.blank || __("empty"),
+	}))
+);
 const width = computed(() => min_width(fitted.value));
-const dir = (c) => (props.sort?.key === c.key ? props.sort.direction : null);
-function toggle(c) {
-	const now = dir(c);
-	emit("sort", { key: c.key, direction: now === "desc" ? "asc" : "desc" });
-}
-
-// one Tab stop for all rows: the row that has it moves with ↑ ↓
-const roving = ref(0);
-const body = ref(null);
-function row_keys(e, k) {
-	if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-	e.preventDefault();
-	roving.value = Math.min(
-		Math.max(k + (e.key === "ArrowDown" ? 1 : -1), 0),
-		props.rows.length - 1
-	);
-	nextTick(() => body.value?.querySelector(`[data-row="${roving.value}"]`)?.focus());
-}
-
-// what lies past each side of a table wider than its box
-const { left: more_left, right: more_right, update: edges } = use_scroll_edges(body);
-watch(width, () => nextTick(edges));
 </script>
 
 <template>
-	<div class="relative flex min-h-0 flex-col overflow-hidden">
-		<div
-			ref="body"
-			class="min-h-0 flex-1 overflow-auto"
-			data-result-list
-			:data-state="state"
-			@scroll.passive="edges"
-		>
-			<List
-				class="list-row-px-3"
-				:style="{ minWidth: width }"
-				:columns="template"
-				:aria-busy="state === 'loading' || undefined"
-			>
-				<ListHeader>
-					<template v-for="c in columns" :key="c.key">
-						<ListHeaderCellSort
-							v-if="sortable && state === 'rows'"
-							:direction="dir(c)"
-							:class="is_numeric(c) ? 'justify-end pr-4' : ''"
-							@click="toggle(c)"
-							>{{ c.label }}</ListHeaderCellSort
-						>
-						<ListHeaderCell v-else :class="is_numeric(c) ? 'justify-end pr-4' : ''">{{
-							c.label
-						}}</ListHeaderCell>
-					</template>
-				</ListHeader>
-
-				<ListRows
-					v-if="state === 'rows'"
-					:items="rows.map((r, k) => ({ ...r, __k: k }))"
-					:item-key="(r) => r[row_key] ?? r.__k"
-					v-slot="{ item }"
-				>
-					<ListRow
-						:data-row="item.__k"
-						:tabindex="open_rows ? (item.__k === roving ? 0 : -1) : undefined"
-						v-on="
-							open_rows
-								? {
-										click: () => emit('open', item),
-										keydown: (e) => row_keys(e, item.__k),
-								  }
-								: {}
-						"
-					>
-						<ListCell
-							v-for="c in columns"
-							:key="c.key"
-							:class="is_numeric(c) ? 'justify-end pr-4 tabular-nums' : ''"
-						>
-							<span v-if="text(item, c) === null" class="text-ink-gray-4">{{
-								c.blank || __("empty")
-							}}</span>
-							<span
-								v-else
-								class="truncate text-ink-gray-8"
-								:title="is_numeric(c) ? undefined : text(item, c)"
-								>{{ text(item, c) }}</span
-							>
-						</ListCell>
-					</ListRow>
-				</ListRows>
-
-				<!-- a load keeps the header and draws the rows' shape -->
-				<ListRows
-					v-else-if="state === 'loading'"
-					:items="[0, 1, 2, 3, 4, 5]"
-					v-slot="{ item }"
-				>
-					<ListRow :key="item" aria-hidden="true">
-						<ListCell
-							v-for="c in columns"
-							:key="c.key"
-							:class="is_numeric(c) ? 'justify-end pr-4' : ''"
-						>
-							<Skeleton
-								class="h-3.5 rounded-4"
-								:class="is_numeric(c) ? 'w-16' : 'w-3/4'"
-							/>
-						</ListCell>
-					</ListRow>
-				</ListRows>
-			</List>
+	<ListTable
+		scroll
+		:columns="columns"
+		:rows="state === 'rows' ? rows : []"
+		:row_key="(r, i) => r[row_key] ?? i"
+		:loading="state === 'loading'"
+		:sort="sort"
+		:sortable="sortable && state === 'rows'"
+		:head_menu="
+			head_menu && state === 'rows'
+				? (c) => head_menu(fitted.find((f) => f.key === c.key))
+				: null
+		"
+		:clickable="open_rows"
+		:min_width="width"
+		data-result-list
+		:data-state="state"
+		@sort="(s) => emit('sort', s)"
+		@open="(row) => emit('open', row)"
+	>
+		<template #after>
 			<div v-if="state === 'loading'" class="sr-only" role="status">
 				{{ __("Loading the result") }}
 			</div>
-			<div
-				v-else-if="state !== 'rows'"
-				class="sticky left-0 border-t border-outline-gray-1"
-				:style="{ maxWidth: '100%' }"
-			>
+			<div v-else-if="state !== 'rows'" class="sticky left-0 max-w-full">
 				<ResultState
 					:kind="state"
 					:message="message"
 					:detail="detail"
 					:actions="actions"
-					class="!py-8"
 					@action="emit('action', $event)"
 				/>
 			</div>
-		</div>
-		<ScrollShades :left="more_left" :right="more_right" />
-	</div>
+		</template>
+	</ListTable>
 </template>

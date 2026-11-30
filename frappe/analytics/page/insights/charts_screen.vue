@@ -270,7 +270,7 @@ const CHART_ICONS = {
 			<a
 				v-if="row.dashboards.length === 1"
 				:href="dashboard_href(row.dashboards[0].name)"
-				class="truncate hover:underline"
+				class="relative truncate hover:underline"
 				@click.prevent.stop="go(host, dashboard_href(row.dashboards[0].name))"
 				>{{ used_words(row) }}</a
 			>

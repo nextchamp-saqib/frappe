@@ -1,14 +1,14 @@
 <script setup>
-// One list of the product's records (charts, dashboards, metrics), as frappe-ui's List draws one
-// (grammar N2): a search, a count, a column head that sorts, a row that opens, and a row's ⋯. The
-// screen that uses it reads the rows and says the words; a cell is the row's value unless the
-// screen fills its `cell-<key>` slot.
+// One list of the product's records (charts, dashboards, metrics) on the island's table
+// (list_table.vue, grammar N2): a search, a count, a column head that sorts, a row that opens, and
+// a row's ⋯. The screen that uses it reads the rows and says the words; a cell is the row's value
+// unless the screen fills its `cell-<key>` slot. On a phone the title and Changed stay.
 import { computed, ref } from "vue";
-import { Alert, Button, Dropdown, TextInput } from "frappe-ui";
-import { List, ListCell, ListHeader, ListHeaderCellSort, ListRow, ListRows } from "frappe-ui/list";
+import { Alert, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import ResultState from "./builder_shell/result_state.vue";
+import ListTable from "./list_table.vue";
 
 const props = defineProps({
 	// null while the first page is read
@@ -44,21 +44,18 @@ const sorted = computed(() => {
 		return (x < y ? -1 : x > y ? 1 : 0) * sign;
 	});
 });
-const dir = (by) => (sort.value.by === by ? sort.value.order : null);
-function toggle_sort(col) {
-	sort.value =
-		sort.value.by === col.key
-			? { by: col.key, order: sort.value.order === "asc" ? "desc" : "asc" }
-			: { by: col.key, order: col.first || "asc" };
-}
-const widths = computed(() => [
-	...props.columns.map((c) => c.width),
-	...(props.menu ? ["2.5rem"] : []),
-]);
+const shown = computed(() =>
+	props.columns.map((c, i) => (i === 0 || c.key === "modified" ? c : { ...c, phone: false }))
+);
+// the screen's own cells, passed on to the table's
+const first_slot = computed(() => `cell-${props.columns[0].key}`);
+const others = computed(() =>
+	props.columns.slice(1).map((c) => ({ ...c, slot: `cell-${c.key}` }))
+);
 // data-<name>="…": what scripts and tests find
 const data = (part) => ({ [`data-${props.name}`]: part });
-const anchors = {};
-defineExpose({ anchor: (row) => anchors[row.name] || null });
+const table = ref(null);
+defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 </script>
 
 <template>
@@ -106,79 +103,40 @@ defineExpose({ anchor: (row) => anchors[row.name] || null });
 			>
 				{{ empty_words }}
 			</p>
-			<div
+			<ListTable
 				v-else-if="rows"
-				class="overflow-x-auto rounded border border-outline-gray-1"
+				ref="table"
+				:columns="shown"
+				:rows="sorted"
+				:sort="{ key: sort.by, direction: sort.order }"
+				sortable
+				:href="href"
+				:menu="menu"
+				:row_attrs="(r) => ({ [`data-${name}-row`]: r.name })"
 				v-bind="data('list')"
+				@sort="(s) => (sort = { by: s.key, order: s.direction })"
+				@open="(row) => emit('open', row)"
+				@menu-open="(row) => emit('menu-open', row)"
 			>
-				<List class="w-full min-w-[44rem] list-row-px-3" :columns="widths">
-					<ListHeader>
-						<ListHeaderCellSort
-							v-for="col in columns"
-							:key="col.key"
-							:direction="dir(col.key)"
-							@click="toggle_sort(col)"
-							>{{ col.label }}</ListHeaderCellSort
-						>
-						<ListCell v-if="menu"
-							><span class="sr-only">{{ __("Actions") }}</span></ListCell
-						>
-					</ListHeader>
-					<ListRows :items="sorted" :item-key="(r) => r.name" v-slot="{ item, value }">
-						<ListRow
-							:value="value"
-							v-bind="{ [`data-${name}-row`]: item.name }"
-							@click="emit('open', item)"
-						>
-							<ListCell
-								v-for="(col, i) in columns"
-								:key="col.key"
-								:class="i ? 'text-ink-gray-6' : 'gap-2'"
-							>
-								<template v-if="i === 0">
-									<span
-										v-if="icon"
-										:class="icon(item)"
-										class="size-4 shrink-0 text-ink-gray-5"
-										aria-hidden="true"
-									/>
-									<a
-										:href="href(item)"
-										class="truncate text-ink-gray-8"
-										:title="item[col.key]"
-										@click.prevent.stop="emit('open', item)"
-										>{{ item[col.key] }}</a
-									>
-								</template>
-								<slot v-else :name="`cell-${col.key}`" :row="item">
-									<span class="truncate" :title="String(item[col.key] ?? '')">{{
-										item[col.key] ?? "–"
-									}}</span>
-								</slot>
-							</ListCell>
-							<ListCell v-if="menu" class="justify-end" @click.stop>
-								<Dropdown
-									:options="menu(item)"
-									align="end"
-									@update:open="(o) => o && emit('menu-open', item)"
-								>
-									<template #default="{ ...attrs }">
-										<Button
-											v-bind="attrs"
-											variant="ghost"
-											icon="lucide-ellipsis"
-											:aria-label="
-												__('Actions for {0}', [item[columns[0].key]])
-											"
-											:ref="(b) => b && (anchors[item.name] = b.$el || b)"
-										/>
-									</template>
-								</Dropdown>
-							</ListCell>
-						</ListRow>
-					</ListRows>
-				</List>
-			</div>
+				<template #[first_slot]="{ row }">
+					<span
+						v-if="icon"
+						:class="icon(row)"
+						class="size-4 shrink-0 text-ink-gray-5"
+						aria-hidden="true"
+					/>
+					<span class="truncate" :title="row[columns[0].key]">{{
+						row[columns[0].key]
+					}}</span>
+				</template>
+				<template v-for="c in others" :key="c.key" #[c.slot]="{ row }">
+					<slot :name="c.slot" :row="row">
+						<span class="truncate" :title="String(row[c.key] ?? '')">{{
+							row[c.key] ?? "–"
+						}}</span>
+					</slot>
+				</template>
+			</ListTable>
 		</div>
 		<slot />
 	</div>
