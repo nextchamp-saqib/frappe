@@ -26,7 +26,9 @@ import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { relative_time } from "../dates.js";
 import { dashboard_href, explore_href } from "../explore_link.js";
+import { describe } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
+import { pick_date_field } from "../explore/state.js";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import AddChartMenu from "./add_chart_menu.vue";
 import BarButton from "./bar_button.vue";
@@ -269,8 +271,14 @@ function open_add_chart() {
 	selected.value = null;
 	adding.value = true;
 }
-function add_chart(from) {
+async function add_chart(from) {
 	adding.value = false;
+	// a count reads the DocType's usual date, so the dashboard's period bar reaches it
+	const date_field = from.doctype
+		? await describe(from.doctype)
+				.then(({ fields }) => pick_date_field(fields))
+				.catch(() => null)
+		: null;
 	const item = from.chart
 		? d.add_item({
 				chart: from.chart,
@@ -281,7 +289,7 @@ function add_chart(from) {
 		: d.add_item({
 				// a DocType starts as its count, the product's default and the person's to change: a
 				// list of its rows would be no card (L1)
-				from: from.doctype ? { ...from, spec: count_of(from.doctype) } : from,
+				from: from.doctype ? { ...from, spec: count_of(from.doctype, date_field) } : from,
 				title: from.metric || "",
 				...(from.doctype ? { width: "Quarter" } : {}),
 		  });
@@ -302,9 +310,11 @@ function add_chart(from) {
 	}, 50);
 }
 
-const count_of = (doctype) => ({
+const count_of = (doctype, date_field) => ({
 	version: 1,
-	metrics: [{ key: "count", doctype, aggregate: "count" }],
+	metrics: [
+		{ key: "count", doctype, aggregate: "count", ...(date_field ? { date_field } : {}) },
+	],
 });
 
 // -- + Filter: a field the dashboard's charts share, the ones every card takes first
