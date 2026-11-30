@@ -222,7 +222,7 @@ export function fields_level(
 	if (!v.fields.value.length)
 		return { title, placeholder: placeholder || __("Loading…"), loading: true, groups: [] };
 	const own = v.fields.value.filter((f) => !f.via && !f.made);
-	const made = v.fields.value.filter((f) => f.made);
+	const made = v.fields.value.filter((f) => f.made && !f.list_only);
 	const deeper = v.fields.value.filter((f) => f.via);
 	const date_field = v.date_field?.value || null;
 	if (

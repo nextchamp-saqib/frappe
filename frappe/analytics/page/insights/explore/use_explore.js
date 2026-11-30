@@ -61,7 +61,7 @@ import {
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
-import { as_field, column_fieldtype } from "./new_columns.js";
+import { as_field, column_fieldtype, kind_of } from "./new_columns.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
 function browser_storage() {
@@ -185,6 +185,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				calculated: true,
 				related: c.related || undefined,
 				made: c.column ? true : undefined,
+				// a date by its grain is a list's column only: grouped, Group By takes the date itself
+				list_only: c.column && kind_of(c.column) === "period" ? true : undefined,
 			};
 		});
 		const names = new Set(own.map((f) => f.fieldname));
@@ -973,8 +975,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 				// from a dashboard's card: the chart with the dashboard's filters and period over it,
 				// as unsaved work; its type, title and options stay the chart's
-				const over =
-					c.chart_type === "List" ? null : run_over_chart(c.spec, parse(q.spec));
+				// a List's rows come back as a step, with the dashboard's filters (steps_for_spec)
+				const over = run_over_chart(c.spec, parse(q.spec));
 				const left = left_out_words(q);
 				const shown = over ? await steps_for_spec(over, c.chart_type) : null;
 				if (shown) {

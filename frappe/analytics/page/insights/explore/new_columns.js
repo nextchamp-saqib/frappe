@@ -226,9 +226,10 @@ export function inner_function(typed, __ = ID) {
 	const hit = words && FUNCTION_WORDS.find(([re]) => re.test(words));
 	if (!hit) return "";
 	const kind = KINDS.find((k) => k.value === hit[1]);
-	return __("A column does one thing: make {0} its own column, then pick it here with Field….", [
-		__(kind.label),
-	]);
+	return __(
+		'A column does one thing: make {0} its own column, then pick it here with "Field…".',
+		[__(kind.label)]
+	);
 }
 
 export function why_not(column, field_of = () => null, __ = ID) {
