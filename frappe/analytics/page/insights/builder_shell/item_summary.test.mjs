@@ -49,9 +49,20 @@ describe("a filter's value", () => {
       {
         text: "more than 3,00,000",
         more: 0,
-        short: "> 3,00,000",
+        short: "over 3,00,000",
       }
     );
+    // in fewer words, never in signs (critic 4 F-19); "at least" is short already
+    const short = (op) =>
+      filter_summary({ op, value: 5 }, { kind: "number" }).short;
+    assert.deepEqual(["=", "!=", ">", "<", ">=", "<="].map(short), [
+      "5",
+      "not 5",
+      "over 5",
+      "under 5",
+      null,
+      null,
+    ]);
     assert.deepEqual(
       filter_summary(
         { op: "between", value: 10, to: 20 },

@@ -186,7 +186,8 @@ export function condition_summary(
 		const short = number_short(
 			value.op,
 			fmt(value.value),
-			value.op === "between" ? fmt(value.to) : null
+			value.op === "between" ? fmt(value.to) : null,
+			__
 		);
 		if (value.op === "between")
 			return { text: __("{0} to {1}", [fmt(value.value), fmt(value.to)]), more: 0, short };
