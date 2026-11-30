@@ -120,12 +120,11 @@ export function chart_config(chart_type, columns = [], rows = [], options = {}, 
 export function limited_note(limited_by, env = {}) {
 	const values = (limited_by || []).flatMap((l) => l.values || []);
 	if (!values.length) return "";
+	// a result names the first few records of each DocType and counts them all
+	const count = (limited_by || []).reduce((n, l) => n + (l.count ?? (l.values || []).length), 0);
 	const shown =
-		values.length > 3
-			? translate(env, "{0} and {1} more", [
-					values.slice(0, 3).join(", "),
-					values.length - 3,
-			  ])
+		count > 3
+			? translate(env, "{0} and {1} more", [values.slice(0, 3).join(", "), count - 3])
 			: values.join(", ");
 	return translate(env, "Shows what you can read: {0}", [shown]);
 }

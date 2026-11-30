@@ -1275,6 +1275,13 @@ describe("the Chart tab's options (spec part 11)", () => {
       ]),
       "Shows what you can read: A, B, North and 1 more"
     );
+    // a result names the first ten and counts them all
+    assert.equal(
+      limited_note([
+        { doctype: "Customer", values: ["A", "B", "C", "D"], count: 240 },
+      ]),
+      "Shows what you can read: A, B, C and 237 more"
+    );
     assert.equal(limited_note([]), "");
     assert.deepEqual(chart_config("Bar", [MONTH, SALES], monthly).notes, []);
   });

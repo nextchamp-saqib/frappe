@@ -3014,9 +3014,19 @@ class TestCases(IntegrationTestCase):
 		rows = self.saved_chart("RV08 limited", "List", fixture_spec(self.cases["RV08"]["rows"]))
 		self.assertNotIn("limited_by", api.query(spec))
 		frappe.set_user(USERS["kaveri"])
-		limited = [{"doctype": PREFIX + "Company", "values": [KAVERI]}]
+		limited = [{"doctype": PREFIX + "Company", "values": [KAVERI], "count": 1}]
 		self.assertEqual(api.query(spec)["limited_by"], limited)
 		self.assertEqual(api.get_chart_data(rows)["result"]["limited_by"], limited)
+
+	def test_a_result_names_the_first_ten_records_it_is_limited_to_and_counts_them(self):
+		"""A reader allowed hundreds of customers is not sent every name with each result."""
+		from frappe.analytics.user_permissions import limited_by
+
+		mine = {"Company": [{"doc": f"Company {i:02}", "applicable_for": None} for i in range(12)]}
+		with patch("frappe.analytics.user_permissions.get_user_permissions", return_value=mine):
+			(company,) = limited_by(["Company"])
+		self.assertEqual(company["values"], [f"Company {i:02}" for i in range(10)])
+		self.assertEqual(company["count"], 12)
 
 	def test_edit_previews_a_record_filter_by_each_sources_own_field(self):
 		invoices = self.saved_chart(

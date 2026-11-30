@@ -30,10 +30,15 @@ def not_permitted_values(doctype: str, values: list, source: str | None = None, 
 	return [v for v in out if not has_under(doctype, v, allowed)] if tree else out
 
 
+# a result names this many of the records it is limited to, and counts them all
+MAX_LIMITED_BY = 10
+
+
 def limited_by(sources) -> list[dict]:
 	"""What the user's User Permissions limit the rows of `sources` to, as `frappe.get_list` applies
-	them: for each DocType of a record, the records the user may read, where a source links it (or
-	is it) by a field that does not ignore User Permissions. Empty for a user they do not limit."""
+	them: for each DocType of a record, the first records the user may read and their count, where a
+	source links it (or is it) by a field that does not ignore User Permissions. Empty for a user
+	they do not limit."""
 	permissions = get_user_permissions(frappe.session.user)
 	if not permissions:
 		return []
@@ -45,7 +50,9 @@ def limited_by(sources) -> list[dict]:
 		for target in {source, *(restricting_doctype(df) for df in meta.get_link_fields())} - {None}:
 			if docs := get_allowed_docs_for_doctype(permissions.get(target) or [], source):
 				out.setdefault(target, set()).update(docs)
-	return [{"doctype": d, "values": sorted(v)} for d, v in sorted(out.items())]
+	return [
+		{"doctype": d, "values": sorted(v)[:MAX_LIMITED_BY], "count": len(v)} for d, v in sorted(out.items())
+	]
 
 
 def has_under(doctype: str, value, names) -> bool:
