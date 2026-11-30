@@ -504,9 +504,16 @@ export function is_filter_step(step) {
 	return step.source.type === "Result" && !step.group.length && !step.numbers.length;
 }
 
+/** A saved Metric's unit, as its Format says (`search_metrics`' row): "currency", "percent" or
+ * "number". */
+export function metric_unit(m) {
+	const f = String(m?.format || "").toLowerCase();
+	return f === "currency" || f === "percent" ? f : "number";
+}
+
 /** The spec for step i (grouped or number mode; a later step that only filters too). `ctx.fields[i]`
  * is what describe_source gave for that step's source; `ctx.label_of(i, fieldname)` a field's
- * label. */
+ * label; `ctx.metric_units[name]` a saved Metric's unit ("currency", "number", "percent"). */
 export function to_spec(steps, i, ctx = {}) {
 	const spec = { version: SPEC_VERSION, ...step_spec(steps, i, ctx) };
 	const earlier = steps_for(steps, i, ctx);
@@ -587,8 +594,13 @@ function step_spec(steps, i, ctx) {
 		if (parts.length) out.parts = parts;
 		return out;
 	};
+	// a saved metric is in its own Format: a formula over an amount is an amount (U5, critic 5 C-3)
 	const def_format = (n) =>
-		n.kind === "field" ? aggregate_def(n, "", "").format || "number" : "number";
+		n.kind === "field"
+			? aggregate_def(n, "", "").format || "number"
+			: n.kind === "saved"
+			? ctx.metric_units?.[n.name] || "number"
+			: "number";
 	shown.forEach((n, k) => {
 		const key = keys[k];
 		if (n.kind === "saved") {

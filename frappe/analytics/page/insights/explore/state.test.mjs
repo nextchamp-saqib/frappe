@@ -20,6 +20,7 @@ import {
   steps_for,
   steps_from_spec,
   to_spec,
+  metric_unit,
 } from "./state.js";
 
 const SI = { type: "DocType", name: "Sales Invoice" };
@@ -1919,4 +1920,26 @@ test("critic 5 C-13: a filter on a result keeps the grouped step's order, as its
   assert.deepEqual(rows_args([list, on_list], 1, [], ctx).order_by, [
     { by: "name", order: "asc" },
   ]);
+});
+
+test("a formula over a saved metric is in the metric's unit: an amount ÷ 2 is an amount (U5, critic 5 C-3)", () => {
+  const s = new_step(SI);
+  s.numbers = [
+    { kind: "saved", name: "Net Sales", id: "n" },
+    {
+      kind: "formula",
+      id: "h",
+      label: "Half of net sales",
+      tokens: [{ v: "n" }, { op: "/" }, { n: "2" }],
+    },
+  ];
+  const half = (units) =>
+    to_spec([s], 0, { ...ctx, metric_units: units }).metrics.find(
+      (m) => m.formula
+    );
+  assert.equal(half({ "Net Sales": "currency" }).format, "currency");
+  // a metric whose unit is not known yet stays a number until it is
+  assert.equal(half({}).format, "number");
+  assert.equal(metric_unit({ format: "Currency" }), "currency");
+  assert.equal(metric_unit({ format: "" }), "number");
 });

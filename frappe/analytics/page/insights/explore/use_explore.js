@@ -40,6 +40,7 @@ import {
 	is_numeric,
 	keep_for_source,
 	key_of,
+	metric_unit,
 	plural,
 	filters_from_spec,
 	list_filters,
@@ -249,8 +250,12 @@ export function use_explore(props, { embedded = false } = {}) {
 		const i = steps.value.indexOf(s);
 		return __("by {0}", [s.group.map((g) => label_of(i, g.field)).join(", ")]);
 	}
+	// each saved Metric's unit, by its name, as its Format says (`metric_unit`): a formula's
+	// unit follows its parts' (U5)
+	const metric_units = ref({});
 	const ctx = computed(() => ({
 		fields: steps.value.map((_, i) => fields_of(i)),
+		metric_units: metric_units.value,
 		label_of,
 		label_of_step,
 		__,
@@ -991,6 +996,12 @@ export function use_explore(props, { embedded = false } = {}) {
 		const found = await call("frappe.analytics.api.search_metrics", { names });
 		return Object.fromEntries((found || []).map((m) => [m.name, m]));
 	}
+	/** Keeps the units of saved Metrics as `search_metrics` gives them. */
+	function take_units(found) {
+		const out = { ...metric_units.value };
+		for (const m of found || []) out[m.name] = metric_unit(m);
+		metric_units.value = out;
+	}
 	async function steps_for_spec(spec_value, chart_type = null) {
 		// a list's rows, as a flow's link gives them
 		if (spec_value.source && !spec_value.metrics) return steps_from_rows(spec_value);
@@ -999,6 +1010,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			(s.metrics || []).filter((m) => m.metric).map((m) => m.metric)
 		);
 		const known = await metric_info([...new Set(names)]);
+		take_units(Object.values(known));
 		return steps_from_spec(spec_value, (n) => known[n] || null, { chart_type });
 	}
 
@@ -1307,6 +1319,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		reopen: () => open().catch(load_failed),
 		opening,
 		page_size,
+		metric_units,
 		fields,
 		related,
 		base_fields,
