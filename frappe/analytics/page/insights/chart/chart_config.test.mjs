@@ -224,6 +224,35 @@ describe("Number", () => {
 });
 
 describe("Donut", () => {
+  test("a pie over two currencies is the table: its slices would add ₹ and $", () => {
+    const COMPANY = {
+      name: "company",
+      label: "Company",
+      kind: "group",
+      currency_group: true,
+      currency_apart: true,
+    };
+    const BY = {
+      ...SALES,
+      currency_by: {
+        field: "company",
+        currencies: { "Harbor Supply": "USD", "Kaveri Traders": "INR" },
+      },
+      currencies: ["INR", "USD"],
+    };
+    const config = chart_config(
+      "Donut",
+      [GROUP, COMPANY, BY],
+      [
+        ["Commercial", "Harbor Supply", 7774768.44],
+        ["Commercial", "Kaveri Traders", 278500234.8],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.type, "table");
+    assert.match(config.notes[0], /₹ and \$/);
+  });
   test("one slice per group, Others after the limit", () => {
     const config = chart_config(
       "Donut",

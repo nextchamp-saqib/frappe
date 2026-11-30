@@ -699,7 +699,9 @@ function currency_axes(type, shape) {
 	const split = time ? groups : groups.slice(1);
 	const two =
 		currencies.length === 2 &&
+		// a pie has no axis to give each: its slices would add the currencies
 		type !== "row" &&
+		type !== "donut" &&
 		(metrics.length === 1 || type === "line" || type === "bar") &&
 		amounts.every((m) => split.some((c) => c.name === currency_column(m)));
 	return { currencies, two, amounts: two ? amounts : [] };
