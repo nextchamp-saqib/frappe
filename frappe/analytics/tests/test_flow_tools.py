@@ -284,7 +284,11 @@ class TestFlowTools(IntegrationTestCase):
 		frappe.set_user(DESK_USER)
 		out = insights_query(spec=spec(), ctx=ctx(DESK_USER))
 		# the result's own words, as a chart says them under it (`user_permissions.limited_by`)
-		limited = [{"doctype": "Role", "values": ["Desk User"], "count": 1}]
+		# a ToDo is read as its own or assigned: a rule of the DocType, said beside (critic 4 F-41)
+		limited = [
+			{"doctype": "Role", "values": ["Desk User"], "count": 1},
+			{"doctype": "ToDo", "rule": True},
+		]
 		self.assertEqual(out["limited_by"], limited)
 		self.assertIn("no value", out["limited_by_note"])
 		self.assertEqual(out["rows"], [[3]])
@@ -292,6 +296,17 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertEqual(
 			insights_query(spec=rows, chart_type="List", ctx=ctx(DESK_USER))["limited_by"], limited
 		)
+
+	def test_a_rule_that_narrows_the_rows_is_said_with_no_user_permission(self):
+		"""A permission query leaves out rows no User Permission names: a count of them reads 0 with
+		nothing said (critic 4 F-41). The result says its rows are what the user can read."""
+		from frappe.analytics.user_permissions import limited_by
+
+		frappe.set_user(DESK_USER)
+		self.assertEqual(limited_by(["ToDo"]), [{"doctype": "ToDo", "rule": True}])
+		self.assertEqual(limited_by(["Role"]), [])
+		frappe.set_user("Administrator")
+		self.assertEqual(limited_by(["ToDo"]), [])
 
 	# keeping
 

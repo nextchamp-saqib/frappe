@@ -231,13 +231,24 @@ def _list_query(spec: dict) -> dict:
 
 
 def _add_limited_by(out: dict, result: dict) -> None:
-	"""What the user's User Permissions limit the rows to, as the result says it under a chart
-	(`user_permissions.limited_by`), and what that leaves in when strict User Permissions are off."""
-	if not result.get("limited_by"):
+	"""What the user's permissions limit the rows to, as the result says it under a chart
+	(`user_permissions.limited_by`): the records their User Permissions name, with what that leaves
+	in when strict User Permissions are off, and the DocTypes a rule narrows besides."""
+	limits = result.get("limited_by")
+	if not limits:
 		return
-	out["limited_by"] = result["limited_by"]
-	if not frappe.get_system_settings("apply_strict_user_permissions"):
-		out["limited_by_note"] = _("Rows with no value in these fields are counted too.")
+	out["limited_by"] = limits
+	notes = []
+	if any("values" in l for l in limits) and not frappe.get_system_settings("apply_strict_user_permissions"):
+		notes.append(_("Rows with no value in these fields are counted too."))
+	if ruled := [l["doctype"] for l in limits if l.get("rule")]:
+		notes.append(
+			_(
+				"Only the {0} records the user can read are counted: a permission rule leaves out the rest."
+			).format(", ".join(_(d) for d in ruled))
+		)
+	if notes:
+		out["limited_by_note"] = " ".join(notes)
 
 
 def _refused(e: Exception) -> dict:

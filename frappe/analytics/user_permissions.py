@@ -1,7 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
 """A filter on a record the user's User Permissions leave out: said, never answered as an empty
-result that reads as zero. The user's User Permissions are read as `frappe.get_list` reads them."""
+result that reads as zero. The user's User Permissions are read as `frappe.get_list` reads them,
+and a result says what they, or a rule of the DocType, limit it to (`limited_by`)."""
 
 import frappe
 from frappe.analytics.spec import Filter
@@ -35,16 +36,21 @@ MAX_LIMITED_BY = 10
 
 
 def limited_by(sources) -> list[dict]:
-	"""What the user's User Permissions limit the rows of `sources` to, as `frappe.get_list` applies
-	them: for each DocType of a record, the first records the user may read and their count, where a
-	source links it (or is it) by a field that does not ignore User Permissions. Empty for a user
-	they do not limit."""
+	"""What the user's permissions limit the rows of `sources` to, as `frappe.get_list` applies them.
+	For each DocType of a record the user's User Permissions restrict, the first records they may
+	read and their count, where a source links it (or is it) by a field that does not ignore User
+	Permissions. For a source a rule narrows besides (only the records they created, a permission
+	query of an app or a Server Script), `{"doctype": source, "rule": True}`: what it leaves out has
+	no record to name. Empty for a user nothing limits."""
 	permissions = get_user_permissions(frappe.session.user)
-	if not permissions:
-		return []
 	out = {}
+	ruled = []
 	for source in sources:
 		if not frappe.db.exists("DocType", source, cache=True):
+			continue
+		if narrowed_by_rule(source):
+			ruled.append(source)
+		if not permissions:
 			continue
 		meta = frappe.get_meta(source)
 		for target in {source, *(restricting_doctype(df) for df in meta.get_link_fields())} - {None}:
@@ -52,7 +58,27 @@ def limited_by(sources) -> list[dict]:
 				out.setdefault(target, set()).update(docs)
 	return [
 		{"doctype": d, "values": sorted(v)[:MAX_LIMITED_BY], "count": len(v)} for d, v in sorted(out.items())
-	]
+	] + [{"doctype": d, "rule": True} for d in sorted(set(ruled))]
+
+
+def narrowed_by_rule(doctype: str) -> bool:
+	"""Whether `frappe.get_list` reads fewer records of `doctype` for the user than there are, by a
+	rule other than User Permissions: the role reads only what the user created, or a permission
+	query (an app's hook, a Server Script) gives a condition. As `frappe.database.query` applies
+	them."""
+	from frappe.core.doctype.server_script.server_script_utils import get_server_script_map
+
+	user = frappe.session.user
+	if user == "Administrator":
+		return False
+	role = frappe.permissions.get_role_permissions(doctype, user=user)
+	if frappe.permissions.requires_owner_constraint(role):
+		return True
+	hooks = frappe.get_hooks("permission_query_conditions", {})
+	for method in hooks.get(doctype, []) + hooks.get("*", []):
+		if frappe.call(frappe.get_attr(method), user, doctype=doctype):
+			return True
+	return bool(get_server_script_map().get("permission_query", {}).get(doctype))
 
 
 def has_under(doctype: str, value, names) -> bool:

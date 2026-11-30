@@ -138,9 +138,17 @@ export function ranked_note(columns, rows, env = {}) {
  * result's numbers to (its `limited_by`), or "". */
 export function limited_note(limited_by, env = {}) {
 	const values = (limited_by || []).flatMap((l) => l.values || []);
-	if (!values.length) return "";
+	// a rule of the DocType (only one's own, a permission query) names no record: the note says
+	// whose records the numbers hold (critic 4 F-41)
+	const ruled = (limited_by || []).filter((l) => l.rule).map((l) => translate(env, l.doctype));
+	if (!values.length)
+		return ruled.length
+			? translate(env, "Shows only the {0} records you can read", [ruled.join(", ")])
+			: "";
 	// a result names the first few records of each DocType and counts them all
-	const count = (limited_by || []).reduce((n, l) => n + (l.count ?? (l.values || []).length), 0);
+	const count = (limited_by || [])
+		.filter((l) => !l.rule)
+		.reduce((n, l) => n + (l.count ?? (l.values || []).length), 0);
 	const shown =
 		count > 3
 			? translate(env, "{0} and {1} more", [values.slice(0, 3).join(", "), count - 3])

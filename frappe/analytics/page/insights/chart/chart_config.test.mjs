@@ -1353,6 +1353,18 @@ describe("the Chart tab's options (spec part 11)", () => {
       "Shows what you can read: A, B, C and 237 more"
     );
     assert.equal(limited_note([]), "");
+    // critic 4 F-41: a rule of the DocType names no record, and says whose records it shows
+    assert.equal(
+      limited_note([{ doctype: "User", rule: true }]),
+      "Shows only the User records you can read"
+    );
+    assert.equal(
+      limited_note([
+        { doctype: "Company", values: ["A"], count: 1 },
+        { doctype: "ToDo", rule: true },
+      ]),
+      "Shows what you can read: A"
+    );
     assert.deepEqual(chart_config("Bar", [MONTH, SALES], monthly).notes, []);
   });
 
