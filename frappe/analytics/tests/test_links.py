@@ -424,8 +424,10 @@ class TestLinks(IntegrationTestCase):
 		)
 		self.assertEqual(self.values(result), {(n,): count for n, count in expected})
 		# the summary reads the invoices of those customers alone, not every customer's
-		(summary,) = [q for q in sent if "`tabLK Invoice`" in q]
-		self.assertIn("`customer` IN (SELECT `name` FROM `tabLK Customer` WHERE `company`=", summary)
+		# each database quotes names its own way
+		sent = [q.replace("`", "").replace('"', "") for q in sent]
+		(summary,) = [q for q in sent if "tabLK Invoice" in q]
+		self.assertIn("customer IN (SELECT name FROM tabLK Customer WHERE company=", summary)
 
 	def test_related_through_via_and_rows(self):
 		# on each invoice: the first invoice date of the same customer
