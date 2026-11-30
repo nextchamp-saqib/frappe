@@ -305,7 +305,7 @@ class Behind:
 		)
 		count = frappe.qb.get_query(
 			doctype,
-			fields=[{"COUNT": "*", "as": "_n"}],
+			fields=["name"],
 			filters=plain,
 			ignore_permissions=False,
 			parent_doctype=parent_doctype,
@@ -319,7 +319,9 @@ class Behind:
 		data = []
 		for row in query.run(as_dict=True):
 			data.append({aliases.get(k, k): as_json_value(v) for k, v in row.items()})
-		total = count.run(as_dict=True)[0]["_n"]
+		# counted as Desk's list counts, and always past this page, so a reader can page on
+		bound = max(engine.COUNT_UPPER_BOUND, start + limit + 1)
+		total = engine.capped_count(count, bound)
 		# the engine leaves out fields the user may not read
 		present = set(data[0]) if data else None
 
@@ -334,6 +336,8 @@ class Behind:
 			"value_field": metric.field if any(c["name"] == metric.field for c in columns) else None,
 			"rows": data,
 			"total": total,
+			# the count stopped at `total`: there are at least that many rows
+			"total_capped": total >= bound,
 			"list_view": desk,
 		}
 

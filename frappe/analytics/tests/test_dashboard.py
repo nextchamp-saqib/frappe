@@ -446,3 +446,20 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(out["total"], 3)
 		frappe.set_user("Administrator")
 		self.assertIn("cost", [c["name"] for c in rows(spec)["columns"]])
+
+	def test_the_rows_behind_a_point_are_counted_as_desks_list_counts(self):
+		from frappe.analytics.engine import COUNT_UPPER_BOUND
+
+		fields = ["name", "customer", "status", "amount", "cost"]
+		many = [(frappe.generate_hash(), "many", "Open", 1, 0) for _ in range(COUNT_UPPER_BOUND)]
+		frappe.db.bulk_insert(ORDER, fields, many)
+		self.addCleanup(frappe.db.delete, ORDER, {"customer": "many"})
+		spec = {"version": 1, "metrics": [{"label": "Orders", "doctype": ORDER, "aggregate": "count"}]}
+		frappe.set_user(READER)
+		out = rows(spec, limit=10)
+		self.assertEqual((out["total"], out["total_capped"]), (COUNT_UPPER_BOUND, True))
+		# a page past the bound counts on, one row past the page: here every row
+		later = rows(spec, start=1000, limit=10)
+		self.assertEqual((later["total"], later["total_capped"]), (COUNT_UPPER_BOUND + 3, False))
+		few = {**spec, "filters": [["customer", "!=", "many"]]}
+		self.assertEqual((rows(few)["total"], rows(few)["total_capped"]), (3, False))
