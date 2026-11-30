@@ -173,7 +173,8 @@ const number_title = computed(() => {
 	return (
 		ex.chart_options.value.title ||
 		chart_ref.value?.title ||
-		(values.length === 1 ? values[0].label || values[0].name : ex.save_title.value)
+		// several values: the card is named by what they are of, each figure by its value
+		(values.length === 1 ? values[0].label || values[0].name : ex.counted.value)
 	);
 });
 const chart_options = computed(() => {

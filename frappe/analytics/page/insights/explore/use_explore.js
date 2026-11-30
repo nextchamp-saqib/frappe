@@ -556,17 +556,22 @@ export function use_explore(props, { embedded = false } = {}) {
 	// -- saving
 
 	// the name a person would give it: "Sales Invoices by Status", "Sum of Total by Month"
+	const word = (i, field) => short_label(label_of(i, field)).split(" › ").pop();
+	// what the shown result counts: a later step counts what the step before grouped by, its
+	// customers, not the invoices
+	const counted = computed(() => {
+		if (!step.value) return "";
+		const first = steps.value[0].source;
+		const before = shown.value > 0 ? steps.value[shown.value - 1].group[0] : null;
+		return plural(
+			before ? word(shown.value - 1, before.field) : __(first.label || first.name)
+		);
+	});
 	const save_title = computed(() => {
 		if (!step.value) return "";
 		// a title typed in the Chart tab is the chart's name: it has one
 		if (step.value.options?.title) return step.value.options.title;
-		const first = steps.value[0].source;
-		const word = (i, field) => short_label(label_of(i, field)).split(" › ").pop();
-		// a later step counts what the step before grouped by: its customers, not the invoices
-		const before = shown.value > 0 ? steps.value[shown.value - 1].group[0] : null;
-		const many = plural(
-			before ? word(shown.value - 1, before.field) : __(first.label || first.name)
-		);
+		const many = counted.value;
 		const count = labels.value.length === 1 && labels.value[0] === __("Count");
 		const and = (list) => list.reduce((a, b) => __("{0} and {1}", [a, b]));
 		const what = count || !labels.value.length ? many : and(labels.value);
@@ -1031,6 +1036,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		shown_result,
 		shown_rows,
 		default_columns,
+		counted,
 		save_title,
 		save,
 		sources,
