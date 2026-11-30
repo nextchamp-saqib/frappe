@@ -46,6 +46,7 @@ import {
 	is_record,
 	resolve,
 } from "./record_filters.js";
+import { number_rows } from "./grid_rows.js";
 import {
 	WIDTH_SHARE,
 	card_title,
@@ -858,6 +859,14 @@ onBeforeUnmount(() => {
 watch(name, open, { immediate: true });
 watch([d.values, d.timespan, d.interval], () => d.write_url_state(), { deep: true });
 
+// numbers in a row of numbers stand level, at each width the grid has (grid_rows.js)
+const level_rows = computed(() => {
+	const is_number = (i) => i.chart_doc?.chart_type === "Number";
+	return {
+		wide: number_rows(items.value, is_number, "wide"),
+		mid: number_rows(items.value, is_number, "mid"),
+	};
+});
 const SPAN = {
 	Full: "span-full",
 	Half: "span-half",
@@ -995,6 +1004,8 @@ const SPAN = {
 						class="min-w-0"
 						:class="[
 							SPAN[item.width] || SPAN.Half,
+							level_rows.wide.has(item._key) ? 'level-wide' : '',
+							level_rows.mid.has(item._key) ? 'level-mid' : '',
 							drag_over === item._key && dragging !== item._key
 								? 'rounded-5 outline outline-2 outline-outline-gray-3'
 								: '',
@@ -1150,7 +1161,15 @@ const SPAN = {
 		grid-column: span 6 / span 6;
 	}
 }
+@container (min-width: 640px) and (max-width: 959.98px) {
+	.dashboard-grid > .level-mid {
+		align-self: stretch;
+	}
+}
 @container (min-width: 960px) {
+	.dashboard-grid > .level-wide {
+		align-self: stretch;
+	}
 	.dashboard-grid > .span-third {
 		grid-column: span 4 / span 4;
 	}

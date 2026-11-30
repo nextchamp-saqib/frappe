@@ -7,6 +7,7 @@ import {
   card_subtitle,
   clean_filter,
   describe_filters,
+  empty_state,
   has_day_filter,
   filters_after_removal,
   period_note,
@@ -392,4 +393,56 @@ test("critic 4 F-23: Any time is not said beside a filter of its own on a date",
     card_subtitle({ period: "Any time", own, any_time_beside_a_day: true }),
     "Created On Last month"
   );
+});
+
+test("an empty card names what the bar cannot change, and opens what it can (critic 4 #8)", () => {
+  const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
+  const keys = (o) => o.actions.map((a) => a.key);
+  // CRM's Won Opportunity: its own "Created On Last month", the bar's Company
+  let out = empty_state(
+    {
+      period_reaches: false,
+      own_filters: true,
+      own_period: false,
+      reached: [["company", "Company"]],
+    },
+    __
+  );
+  assert.equal(out.message, "No data under the card's own filters");
+  assert.deepEqual(keys(out), ["filter:company", "explore"]);
+  // Manufacturing: a fixed range the dashboard's period does not reach; no Change the period
+  out = empty_state(
+    {
+      period_reaches: false,
+      own_filters: false,
+      own_period: true,
+      reached: [["company", "Company"]],
+    },
+    __
+  );
+  assert.equal(out.message, "No data in the card's own period");
+  assert.deepEqual(keys(out), ["filter:company", "explore"]);
+  // only the bar's: no value said again, each opens
+  out = empty_state(
+    {
+      period_reaches: true,
+      own_filters: false,
+      own_period: true,
+      reached: [["company", "Company"]],
+    },
+    __
+  );
+  assert.equal(out.message, "No data for this period and these filters");
+  assert.deepEqual(keys(out), ["period", "filter:company"]);
+  // each card's own period, not narrowed: only the bar's filter is named
+  out = empty_state(
+    {
+      period_reaches: false,
+      own_filters: false,
+      own_period: false,
+      reached: [["company", "Company"]],
+    },
+    __
+  );
+  assert.equal(out.message, "No data for this filter");
 });

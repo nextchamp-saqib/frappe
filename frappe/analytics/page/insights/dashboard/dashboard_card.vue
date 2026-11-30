@@ -28,6 +28,7 @@ import {
 	card_period,
 	card_subtitle,
 	describe_filters,
+	empty_state,
 	has_day_filter,
 	not_held_filters,
 	period_note,
@@ -517,26 +518,22 @@ const reached_filters = computed(() => {
 	const missed = new Set(notes.value.map((n) => n.key));
 	return Object.entries(props.values).filter(([k, v]) => values_of(v).length && !missed.has(k));
 });
-const empty_message = computed(() => {
-	const by = reached_filters.value.map(
-		([k, v]) => `${filter_labels.value[k] || k} ${value_words(v, __)}`
-	);
-	return __("No data for {0}", [[period_text.value, ...by].join(" · ")]);
-});
-const empty_actions = computed(() => {
-	if (props.editing) return [];
-	const out = props.timespan
-		? [{ key: "period", label: __("Change the period"), icon: "lucide-calendar" }]
-		: [];
-	// the bar's filters that reached the card left nothing too: each opens on its value
-	for (const [k] of reached_filters.value)
-		out.push({
-			key: `filter:${k}`,
-			label: __("Change {0}", [filter_labels.value[k] || k]),
-			icon: "lucide-filter",
-		});
-	return out;
-});
+const period_reaches = computed(
+	() => Boolean(props.timespan) && !skipped.value.includes("(date)")
+);
+const empty = computed(() =>
+	empty_state(
+		{
+			period_reaches: period_reaches.value,
+			own_filters: Boolean(own_spec.value?.filters?.length),
+			own_period: Boolean(own_spec.value?.time?.range),
+			reached: reached_filters.value.map(([k]) => [k, filter_labels.value[k] || k]),
+		},
+		__
+	)
+);
+const empty_message = computed(() => empty.value.message);
+const empty_actions = computed(() => (props.editing ? [] : empty.value.actions));
 // a number's states are the number card's own, compact at a quarter of the row (T5, T6)
 const on_number_card = computed(
 	() =>
@@ -544,11 +541,12 @@ const on_number_card = computed(
 		["number", "loading", "failed", "refused", "empty"].includes(state.value)
 );
 const height_class = computed(() =>
-	// numbers in a row stand level: one height, whether or not a card has its change line
+	// numbers in a row stand level: the row's height, whether or not a card has its change line or
+	// a longer message
 	["Table", "List"].includes(chart_type.value)
 		? "h-[380px]"
 		: is_number.value
-		? "min-h-[136px]"
+		? "h-full min-h-[136px]"
 		: "h-[280px]"
 );
 
@@ -619,6 +617,7 @@ function on_state_action(key) {
 	if (key === "retry") load();
 	else if (key === "period") emit("open_filter", "timespan");
 	else if (key.startsWith("filter:")) emit("open_filter", key.slice("filter:".length));
+	else if (key === "explore") full_menu.value[0].onClick();
 }
 
 const FRAME = "rounded-4 border bg-surface-elevation-2";

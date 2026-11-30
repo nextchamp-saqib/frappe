@@ -295,3 +295,34 @@ export function card_subtitle({
 		.filter(Boolean)
 		.join(" · ");
 }
+
+// an empty card (T3, critic 4 #8): its subtitle already says the period and the filters, so the
+// message says only which of them the bar cannot change, and an action opens each that it can.
+// `reached` is [key, label] of the bar's filters that reached the card; the card's own period
+// counts when the bar's does not reach it.
+export function empty_state({ period_reaches, own_filters, own_period, reached }, __) {
+	const own_range = own_period && !period_reaches;
+	let message;
+	if (own_filters && own_range) message = __("No data in the card's own period and filters");
+	else if (own_filters) message = __("No data under the card's own filters");
+	else if (own_range) message = __("No data in the card's own period");
+	else if (period_reaches && reached.length)
+		message = __("No data for this period and these filters");
+	else if (period_reaches) message = __("No data in this period");
+	else if (reached.length > 1) message = __("No data for these filters");
+	else if (reached.length) message = __("No data for this filter");
+	else message = __("No data");
+	const actions = period_reaches
+		? [{ key: "period", label: __("Change the period"), icon: "lucide-calendar" }]
+		: [];
+	for (const [key, label] of reached)
+		actions.push({
+			key: `filter:${key}`,
+			label: __("Change {0}", [label]),
+			icon: "lucide-filter",
+		});
+	// the card's own are changed where the chart is made
+	if (own_filters || own_range)
+		actions.push({ key: "explore", label: __("Open in Explore"), icon: "lucide-compass" });
+	return { message, actions };
+}
