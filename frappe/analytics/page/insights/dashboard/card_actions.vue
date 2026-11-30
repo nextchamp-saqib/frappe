@@ -49,13 +49,21 @@ const emit = defineEmits(["grip", "remove"]);
 					/>
 				</template>
 			</Dropdown>
+			<!-- a drag handle that takes the focus: frappe-ui has no handle, and a Button inside the
+			card's native drag does not start it. Alt+↑ and Alt+↓ (or the arrows) move the card while
+			it has the focus (dashboard_screen.vue `on_key`, grammar's Reorder row) -->
 			<span
-				class="lucide-grip-vertical size-4 shrink-0 cursor-grab text-ink-gray-4"
-				:title="__('Drag to move')"
-				aria-hidden="true"
+				class="flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-ink-gray-4 outline-none hover:text-ink-gray-6 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+				role="button"
+				tabindex="0"
+				:aria-label="__('Move {0}', [title])"
+				aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+				:title="__('Drag to move, or press Alt+↑ or Alt+↓')"
 				data-grip
 				@pointerdown="emit('grip')"
-			/>
+			>
+				<span class="lucide-grip-vertical size-4" aria-hidden="true" />
+			</span>
 			<Button
 				variant="ghost"
 				size="sm"

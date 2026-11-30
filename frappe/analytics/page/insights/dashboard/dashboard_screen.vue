@@ -223,6 +223,16 @@ const shows_interval = computed(
 const dragging = ref(null);
 const drag_over = ref(null);
 let pressed_grip = false;
+// where a dragged card lands, by the card under the pointer: before it when the card comes from
+// later, after it when from earlier (use_dashboard.js `move_item`), marked by a line in the gap
+function landing(item) {
+	if (!dragging.value || drag_over.value !== item._key || dragging.value === item._key)
+		return "";
+	const list = items.value;
+	const from = list.findIndex((i) => i._key === dragging.value);
+	const to = list.findIndex((i) => i._key === item._key);
+	return from < to ? "drop-after" : "drop-before";
+}
 function on_drag_start(item, event) {
 	if (!editing.value || !pressed_grip) {
 		event.preventDefault();
@@ -233,9 +243,23 @@ function on_drag_start(item, event) {
 	event.dataTransfer.setData("text/plain", item._key);
 }
 function on_drop(item) {
-	if (dragging.value) d.move_item(dragging.value, item._key);
+	const key = dragging.value;
+	if (key && key !== item._key) {
+		d.move_item(key, item._key);
+		say_place(key);
+	}
 	dragging.value = drag_over.value = null;
 	pressed_grip = false;
+}
+
+// what a move did, said to a screen reader (the aria-live region under the grid)
+const moved_words = ref("");
+function say_place(key) {
+	const list = items.value;
+	const at = list.findIndex((i) => i._key === key);
+	if (at < 0) return;
+	const title = card_title(list[at]) || __("Untitled chart");
+	moved_words.value = __("{0} moved to place {1} of {2}", [title, at + 1, list.length]);
 }
 
 // -- resize: the right edge, to the nearest of Quarter, Third, Half and Full
@@ -818,7 +842,34 @@ function on_main_click() {
 // Alt+↑ or Alt+← moves the selected card one place earlier, Alt+↓ or Alt+→ one later: the
 // grip's drag without a pointer.
 const STEP = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
+// a card's grip with the focus: the arrows, with Alt or without, move that card, and the focus
+// stays on its grip
+function grip_key(event) {
+	const grip = event
+		.composedPath()
+		.find((n) => n instanceof Element && n.hasAttribute("data-grip"));
+	const key = grip?.closest("[data-grid-item]")?.getAttribute("data-grid-item");
+	if (!key) return false;
+	event.preventDefault();
+	const list = items.value;
+	const at = list.findIndex((i) => i._key === key);
+	const to = list[at + STEP[event.key]];
+	if (at < 0 || !to) {
+		const title = card_title(list[at] || {}) || __("Untitled chart");
+		moved_words.value =
+			STEP[event.key] < 0 ? __("{0} is first", [title]) : __("{0} is last", [title]);
+		return true;
+	}
+	d.move_item(key, to._key);
+	say_place(key);
+	nextTick(() =>
+		root.value?.querySelector(`[data-grid-item="${CSS.escape(key)}"] [data-grip]`)?.focus()
+	);
+	return true;
+}
 function on_key(event) {
+	if (STEP[event.key] && editing.value && !event.shiftKey && !event.ctrlKey && !event.metaKey)
+		if (grip_key(event)) return;
 	if (event.altKey && STEP[event.key] && editing.value && selected.value) {
 		const list = items.value;
 		const at = list.findIndex((i) => i._key === selected.value);
@@ -826,6 +877,7 @@ function on_key(event) {
 		if (at >= 0 && to) {
 			event.preventDefault();
 			d.move_item(selected.value, to._key);
+			say_place(selected.value);
 		}
 		return;
 	}
@@ -998,6 +1050,7 @@ const SPAN = {
 					/>
 				</div>
 
+				<div class="sr-only" aria-live="polite" data-move-said>{{ moved_words }}</div>
 				<div class="dashboard-grid">
 					<div
 						v-for="item in items"
@@ -1007,9 +1060,8 @@ const SPAN = {
 							SPAN[item.width] || SPAN.Half,
 							level_rows.wide.has(item._key) ? 'level-wide' : '',
 							level_rows.mid.has(item._key) ? 'level-mid' : '',
-							drag_over === item._key && dragging !== item._key
-								? 'rounded-5 outline outline-2 outline-outline-gray-3'
-								: '',
+							landing(item),
+							dragging === item._key ? 'opacity-50' : '',
 						]"
 						:data-grid-item="item._key"
 						:draggable="editing"
@@ -1149,9 +1201,47 @@ const SPAN = {
 	/* a number is as tall as its figure, not as the chart beside it */
 	align-items: start;
 }
+/* where a dragged card lands: a line in the gap before or after the card under the pointer,
+across it in one column, beside it in more */
+.dashboard-grid > .drop-before,
+.dashboard-grid > .drop-after {
+	position: relative;
+}
+.dashboard-grid > .drop-before::after,
+.dashboard-grid > .drop-after::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	height: 3px;
+	border-radius: 9999px;
+	background: var(--ink-gray-7);
+	pointer-events: none;
+}
+.dashboard-grid > .drop-before::after {
+	top: calc(-0.5rem - 1.5px);
+}
+.dashboard-grid > .drop-after::after {
+	bottom: calc(-0.5rem - 1.5px);
+}
 @container (min-width: 640px) {
 	.dashboard-grid {
 		grid-template-columns: repeat(12, minmax(0, 1fr));
+	}
+	.dashboard-grid > .drop-before::after,
+	.dashboard-grid > .drop-after::after {
+		top: 0;
+		bottom: 0;
+		left: auto;
+		right: auto;
+		width: 3px;
+		height: auto;
+	}
+	.dashboard-grid > .drop-before::after {
+		left: calc(-0.5rem - 1.5px);
+	}
+	.dashboard-grid > .drop-after::after {
+		right: calc(-0.5rem - 1.5px);
 	}
 	.dashboard-grid > .span-full {
 		grid-column: span 12 / span 12;
