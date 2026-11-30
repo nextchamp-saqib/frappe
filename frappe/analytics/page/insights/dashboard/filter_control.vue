@@ -132,9 +132,13 @@ function said_of(card) {
 	}));
 	if (parts.every((x) => !x.text))
 		return { text: __("No field links to {0}", [target.value]), reached: false, none: true };
+	// a hint gives way to the card's title, so the same field in each DocType is said as their
+	// count; the card's own step names them
 	const text =
 		parts.length === 1
 			? parts[0].text
+			: parts.every((x) => x.text && x.text === parts[0].text)
+			? __("In {0} DocTypes", [parts.length])
 			: parts.map((x) => __("{0}: {1}", [__(x.doctype), x.text || __("none")])).join(" · ");
 	return { text, reached: !parts.some((x) => x.pick), pick: parts.some((x) => x.pick) };
 }
