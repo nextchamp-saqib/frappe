@@ -4,6 +4,8 @@
 // "The result's values" for a value; "Group these rows again" adds the next step's grouping.
 // As frappe-ui Dropdown options.
 
+import { is_numeric } from "../builder_shell/result_format.js";
+
 const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
 
 /**
@@ -31,7 +33,7 @@ export function head_options(column, at, act, __ = fill) {
 		out.push({
 			group: __("Sort"),
 			options:
-				is_value || column.type === "number"
+				is_value || is_numeric(column)
 					? [
 							sort("desc", __("Largest first"), "lucide-arrow-down-wide-narrow"),
 							sort("asc", __("Smallest first"), "lucide-arrow-up-narrow-wide"),

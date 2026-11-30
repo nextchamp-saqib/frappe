@@ -80,3 +80,17 @@ test("a list's head sorts and filters, and offers no second step", () => {
     ["Filter by Status…"],
   ]);
 });
+
+test("an amount's head sorts largest and smallest, as a number's does", () => {
+  const at = { kind: "rows", values: [], period: null, sort: null, next: "" };
+  const act = { sort() {}, filter() {}, group_again() {} };
+  const out = head_options(
+    { key: "grand_total", label: "Grand Total", type: "currency" },
+    at,
+    act
+  );
+  assert.deepEqual(
+    out[0].options.map((o) => o.label),
+    ["Largest first", "Smallest first"]
+  );
+});
