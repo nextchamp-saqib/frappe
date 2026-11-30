@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 
 import {
   ANY_TIME,
+  mark_own,
   own_step,
+  period_row,
   typed_period,
   period_groups,
   period_key,
@@ -140,4 +142,35 @@ test("a span typed in the search is offered as it reads", () => {
     to_date: false,
   });
   assert.equal(typed_period("last week"), null);
+});
+
+test("the list opens on the row that holds the period, an own row saying its value", () => {
+  const groups = period_groups();
+  const words = (v) => period_words(range_of_period(v));
+  assert.equal(period_row("This year"), "This year");
+  assert.equal(period_row(null), ANY_TIME);
+  assert.equal(
+    period_row({ between: ["2026-10-01", "2026-10-31"] }),
+    "Between…"
+  );
+  assert.equal(period_row({ last: 3, unit: "week", to_date: false }), "Last…");
+  assert.equal(period_row({ before: "2026-06-30" }), "Before…");
+  const hint = (g, key) =>
+    g.flatMap((x) => x.items).find((i) => i.key === key).hint;
+  const between = mark_own(
+    groups,
+    { between: ["2026-10-01", "2026-10-31"] },
+    words
+  );
+  assert.equal(hint(between, "Between…"), "Oct 2026");
+  assert.equal(hint(between, "Last…"), undefined);
+  assert.equal(
+    hint(
+      mark_own(groups, { last: 8, unit: "week", to_date: true }, words),
+      "Last…"
+    ),
+    "Last 8 weeks to date"
+  );
+  // a preset is marked on its own row: no row is changed
+  assert.equal(mark_own(groups, "This year", words), groups);
 });

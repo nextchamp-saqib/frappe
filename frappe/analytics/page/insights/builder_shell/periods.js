@@ -116,6 +116,25 @@ export function typed_period(query, { hours = false } = {}) {
 	return unit ? { last: +m[1], unit, to_date: false } : null;
 }
 
+/** The list's row a value is on: its preset's words, or the own row of its kind ("Between…" for
+ * `{ between }`); Any time for none. */
+export function period_row(value) {
+	const step = own_step(value);
+	if (step) return { between: BETWEEN, before: BEFORE, after: AFTER, last: LAST }[step];
+	return value || ANY_TIME;
+}
+
+/** The groups with the own row that holds `value` saying it as its hint ("Between…  Oct 2026"):
+ * the list opens on it, not on its step. `words(value)` says the value as the item does. */
+export function mark_own(groups, value, words) {
+	if (!own_step(value)) return groups;
+	const key = period_row(value);
+	return groups.map((g) => ({
+		...g,
+		items: g.items.map((i) => (i.key === key ? { ...i, hint: words(value) } : i)),
+	}));
+}
+
 /** The step a key opens on: "between", "before", "after", "last", or null for a pick of the
  * list. */
 export function own_step(value) {

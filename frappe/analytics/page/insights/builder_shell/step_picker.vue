@@ -299,6 +299,7 @@ defineExpose({ back, done, depth });
 			:field="level.field"
 			:value="level.value !== undefined ? level.value : value"
 			:or="!!level.or"
+			:back="depth > 0"
 			@done="done"
 			@back="back"
 		/>

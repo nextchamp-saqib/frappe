@@ -5,7 +5,9 @@
 //     not" a checklist with search, "n chosen", Clear and Apply; Enter or Space ticks the
 //     highlighted value, Ctrl or ⌘ Enter applies
 //   a date: a list of periods; a pick applies. The list's own rows ask in the same step: "Last…"
-//     a number and a unit, "Before…" and "After…" one day, "Between…" two
+//     a number and a unit, "Before…" and "After…" one day, "Between…" two. It opens on the list,
+//     a value of an own row marked on that row with its words as the hint; the row opens its step
+//     with the value filled
 //   a number, a text: an operator in words and a value (two for "between"); typed or pasted with
 //     its separators; Enter applies, and the foot says what is missing before it can
 // "Is set" and "is not set" are offered where the field says `set`; what empty is, is the
@@ -26,13 +28,13 @@ import {
 } from "./option_list.js";
 import { OPERATORS, parse_number } from "./item_summary.js";
 import {
-	ANY_TIME,
 	IS_SET,
 	NOT_SET,
-	OWN,
 	UNITS,
+	mark_own,
 	own_step,
 	period_groups,
+	period_row,
 	period_words,
 	range_of_period,
 	typed_period,
@@ -42,13 +44,15 @@ const props = defineProps({
 	// { label, fieldtype, choices?: [value | { key, label }], periods?: period_groups(...),
 	//   kind?: "list" | "date" | "number" | "text", contains?: a list takes words, set?: "is set",
 	//   is_only?: a list is matched by "is" alone, and draws no row for how,
-	//   hours?: "Last…" takes hours, step?: a date's own step to open on ("last", "before", …) }
+	//   hours?: "Last…" takes hours, words?: (value) => what the item says of a period }
 	field: { type: Object, required: true },
 	// a list [..] or { not, values } or { op: "like", value }; a period's name or { between },
 	// { before }, { after }, { last, unit, to_date }; { op, value, to }; on any { set }
 	value: { default: null },
 	// "Or…" at the foot: apply, and add a condition this may meet instead (grammar F1)
 	or: { type: Boolean, default: false },
+	// whether ← goes Back: not where the step is the picker's first
+	back: { type: Boolean, default: true },
 });
 const emit = defineEmits(["done", "or", "back"]);
 
@@ -189,13 +193,23 @@ const list_value = () => {
 };
 
 // ── a date: the list, or one of its own steps ("between", "before", "after", "last")
-const PERIODS = props.field.periods || period_groups({}, __);
-const own = ref(props.field.step || own_step(props.value));
-const from = ref(props.value?.between?.[0] || props.value?.after || "");
-const to = ref(props.value?.between?.[1] || props.value?.before || "");
-const last_n = ref(props.value?.last ? String(props.value.last) : "");
-const last_unit = ref(props.value?.unit || "week");
-const to_date = ref(Boolean(props.value?.to_date));
+// a field's periods can come after it opens (whether the site has a fiscal year)
+const PERIODS = computed(() => props.field.periods || period_groups({}, __));
+const own = ref(null);
+const from = ref("");
+const to = ref("");
+const last_n = ref("");
+const last_unit = ref("week");
+const to_date = ref(false);
+// an own row's step opens on the value now when it is of its kind, else empty
+function fill_own(step) {
+	const v = own_step(props.value) === step ? props.value : {};
+	from.value = v.between?.[0] || v.after || "";
+	to.value = v.between?.[1] || v.before || "";
+	last_n.value = v.last ? String(v.last) : "";
+	last_unit.value = v.unit || "week";
+	to_date.value = Boolean(v.to_date);
+}
 const UNIT_WORDS = {
 	hour: __("hours"),
 	day: __("days"),
@@ -240,9 +254,18 @@ const OWN_TITLE = {
 };
 // searched as every list of the picker is: "quarter", "fiscal"
 const period_query = ref("");
+// the own row that holds the value now says it: "Between…  1 Oct – 31 Oct 2026"
+const marked_periods = computed(() =>
+	mark_own(
+		PERIODS.value,
+		props.value,
+		props.field.words ||
+			((v) => period_words(range_of_period(v), { __, day, locale: host.locale }))
+	)
+);
 // "last 8 weeks" typed is a row of its own, first: it applies as the Last… step would
 const periods_shown = computed(() => {
-	const groups = search_groups({ groups: PERIODS }, period_query.value);
+	const groups = search_groups({ groups: marked_periods.value }, period_query.value);
 	const typed = typed_period(period_query.value, { hours: props.field.hours });
 	if (!typed) return groups;
 	const label = period_words(range_of_period(typed), { __ });
@@ -254,11 +277,10 @@ const period_flat = computed(() => periods_shown.value.flatMap((g) => g.items));
 const no_period = computed(() => no_match({ noun: __("period") }, period_query.value, __));
 // a value the list does not hold ({ other: its words }) is said above it, and nothing is marked
 const other = props.value?.other || "";
-const OWN_KEYS = { between: OWN[3], before: OWN[1], after: OWN[2], last: OWN[0] };
 const period_now = computed(() => {
 	if (other) return null;
 	if (set_now) return set_now === "set" ? IS_SET : NOT_SET;
-	return OWN_KEYS[own_step(props.value)] || props.value || ANY_TIME;
+	return period_row(props.value);
 });
 function pick_period(it) {
 	if (!it) return;
@@ -266,6 +288,7 @@ function pick_period(it) {
 	if (it.key === IS_SET || it.key === NOT_SET) return emit("done", { set: it.key === IS_SET });
 	const step = own_step(it.key);
 	if (step) {
+		fill_own(step);
 		own.value = step;
 		return nextTick(() => root.value?.querySelector("[data-own] input")?.focus());
 	}
@@ -394,6 +417,22 @@ function period_keys(e) {
 		period_query.value
 	);
 }
+// Periods, from an own row's step: the list as it opened, on the value now
+function back_to_periods() {
+	own.value = null;
+	period_query.value = "";
+	period_hl.value = period_at();
+	nextTick(() => {
+		list.value?.scroll_to(period_hl.value, "center");
+		root.value?.querySelector("[data-step-focus]")?.focus({ preventScroll: true });
+	});
+}
+// periods that come after the step opened (a fiscal year): the list lands on the value again
+watch(PERIODS, () => {
+	if (own.value || period_query.value) return;
+	period_hl.value = period_at();
+	nextTick(() => list.value?.scroll_to(period_hl.value, "center"));
+});
 // a search cleared is the list as it opened
 watch(
 	period_query,
@@ -580,6 +619,7 @@ onMounted(() => {
 					ref="list"
 					v-model:highlight="period_hl"
 					:groups="periods_shown"
+					:level="{ hints: 'always' }"
 					:current="period_now"
 					:max_height="320"
 					:empty_text="no_period"
@@ -592,7 +632,7 @@ onMounted(() => {
 					<span v-if="period_flat.length"
 						><kbd class="font-sans">Enter</kbd> {{ __("Pick") }}</span
 					>
-					<span><kbd class="font-sans">←</kbd> {{ __("Back") }}</span>
+					<span v-if="back"><kbd class="font-sans">←</kbd> {{ __("Back") }}</span>
 					<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
 				</div>
 			</template>
@@ -654,8 +694,7 @@ onMounted(() => {
 					:data-own-words="own_words || undefined"
 					>{{ why_not || own_words }}</span
 				>
-				<!-- a step opened from its own row elsewhere (the dashboard) goes back by its header -->
-				<Button v-if="!field.step" size="sm" :label="__('Periods')" @click="own = null" />
+				<Button size="sm" :label="__('Periods')" @click="back_to_periods" />
 				<Button
 					size="sm"
 					variant="solid"
