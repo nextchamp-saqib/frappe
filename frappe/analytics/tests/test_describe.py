@@ -129,8 +129,10 @@ class TestDescribe(IntegrationTestCase):
 		"""ERPNext's "to deliver" cards list an empty status: a metric's words never say None
 		(critic 4 #17)."""
 		self.assertEqual(
-			api.condition_in_words(["status", "in", ["Open", None]], "ToDo"), "Status is one of Open, not set"
+			api.condition_in_words(["status", "in", ["Open", "Closed", None]], "ToDo"),
+			"Status is one of Open, Closed or empty",
 		)
+		self.assertEqual(api.condition_in_words(["status", "=", None], "ToDo"), "Status is not set")
 		self.assertEqual(
 			api.condition_in_words(["docstatus", "=", 1], "ToDo"), "Document Status is Submitted"
 		)

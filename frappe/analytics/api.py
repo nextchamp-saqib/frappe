@@ -1746,8 +1746,15 @@ def condition_in_words(f, doctype=None) -> str:
 
 	if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
 		value = _("{0} to {1}").format(said(value[0]), said(value[1]))
+	elif isinstance(value, list | tuple):
+		# an empty value among others reads as a person says it: "Open, Replied or empty" (critic 5 #22)
+		named = [said(v) for v in value if v not in (None, "")]
+		if len(named) < len(value):
+			value = _("{0} or empty").format(", ".join(named)) if named else _("empty")
+		else:
+			value = ", ".join(named)
 	else:
-		value = ", ".join(said(v) for v in value) if isinstance(value, list | tuple) else said(value)
+		value = said(value)
 	words = op_words.get(op, op)
 	return " ".join(part for part in (label, words, value) if part)
 
