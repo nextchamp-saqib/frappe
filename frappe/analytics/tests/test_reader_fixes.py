@@ -5,8 +5,10 @@ Permissions is reported, not answered as zero; amounts of several currencies are
 currency; a partial last bucket is compared with the same days before it; a child table is read
 through its parent; a locked chart is an answer, not a failed request."""
 
+from unittest.mock import patch
+
 import frappe
-from frappe.analytics import api
+from frappe.analytics import api, engine
 from frappe.analytics.engine import RecordFilter, RunOptions, run
 from frappe.analytics.spec import parse, parse_rows
 from frappe.permissions import add_user_permission
@@ -288,7 +290,11 @@ class TestReaderFixes(IntegrationTestCase):
 		# the dashboard maps the step's DocType, as it maps a chart's own
 		self.assertEqual(api.spec_doctypes(parse(spec)), {DOCTYPE})
 		record = RecordFilter("paid_by", COMPANY, "=", other, fields=((DOCTYPE, "paid_by", None),))
-		result = run(spec, RunOptions(record_filters=(record,)))
+		frappe.local.analytics_step_sources = {}
+		with patch.object(engine, "run_step", wraps=engine.run_step) as step_runs:
+			result = run(spec, RunOptions(record_filters=(record,)))
+		# the step runs once, with the filter
+		self.assertEqual(step_runs.call_count, 1)
 		self.assertEqual(result["skipped_filters"], [])
 		self.assertEqual(result["rows"], [[1]])
 		# a list of records too

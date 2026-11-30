@@ -7,7 +7,8 @@ each row says its own (a currency field, or the record whose field says it: `com
 `company.default_currency`), and decides whether a number would add amounts of several currencies.
 Such a number is refused, with the ways to read it apart: one number per currency, or each
 record's amounts in its own currency. A reader who may not read an amount's currency is told none,
-and offered only the ways their permissions allow.
+and offered only the ways their permissions allow. An amount kept apart by the record that says its
+currency (one number per company) reads them from its number's rows instead (`reads_from_rows`).
 
 It reads its query through a `Context`: the query's plan and four readers, never its values or its
 result.
@@ -147,8 +148,10 @@ class Context:
 
 @dataclass(slots=True)
 class Amounts:
-	"""The currencies of one query's amounts, read by `read_currencies` and `keep_apart`, then
-	only read."""
+	"""The currencies of one query's amounts, read by `read_currencies` and `keep_apart` before any
+	number is computed. An amount read from its rows (`from_rows`) has its currencies when its
+	number is computed (`read_from_rows`), and `group_apart` runs again after; then they are only
+	read."""
 
 	c: Context
 	# a Currency amount's currencies, by its id
@@ -201,6 +204,12 @@ class Amounts:
 		for metric in self.c.requested:
 			if not self.one_group_keeps_all_apart(metric):
 				self.refuse(metric, READ)
+		if self.refusals and self.from_rows:
+			# no number is computed: the columns of a refused result say the currencies read first
+			for metric in [m for m in self.c.requested if m.key in self.from_rows]:
+				del self.from_rows[metric.key]
+				self.scan_currencies(metric, self.c.read(metric), self.amount_paths[metric.key])
+			self.group_apart()
 
 	def group_apart(self):
 		"""The groups that keep apart an amount's currencies, and each group's currencies: read again
@@ -678,6 +687,11 @@ class Amounts:
 		if self.reads_from_rows(metric, read, path, head):
 			self.from_rows[metric.key] = path
 			return
+		self.scan_currencies(metric, read, path)
+
+	def scan_currencies(self, metric, read, path: str):
+		"""The currencies of an amount on a DocType, read by a query of their own before its number."""
+		head = currency_head(path)
 		# a sum is in the currencies of the amounts it adds: a zero amount adds none
 		amounts = [Filter(metric.field, "!=", 0)] if metric.aggregate == "sum" else []
 		if read.links.can_read(head):

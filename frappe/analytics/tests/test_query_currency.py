@@ -258,6 +258,15 @@ class TestMixedCurrencies(IntegrationTestCase):
 		)
 		self.assertEqual(self.by_group(result, "ledger"), dict.fromkeys(self.ledgers, 10))
 
+	def test_a_refused_result_says_the_currencies_of_a_number_per_ledger(self):
+		per_ledger = self.metric(field="amount")
+		alone = run({"version": 1, "metrics": [per_ledger], "group_by": ["ledger"]})
+		# beside it, amounts in each row's own currency that no group keeps apart
+		own = {**self.metric(field="own_amount"), "key": "own", "label": "Own"}
+		refused = run({"version": 1, "metrics": [per_ledger, own], "group_by": ["ledger"]})
+		self.assertTrue(refused["refused"])
+		self.assertEqual(refused["columns"][1], alone["columns"][1])
+
 	def symbol(self, i: int) -> str:
 		symbols = [frappe.db.get_value("Currency", c, "symbol") or c for c in self.currencies]
 		return symbols[i] if len(set(symbols)) == 2 else self.currencies[i]

@@ -88,7 +88,8 @@ class Links:
 		self.summaries = {}  # a related value's key -> (subquery, ON criterion, term), shared
 		self.checked = set()  # shared
 		self._engine = {}  # the framework's engine for the source, made when first asked; shared
-		# the plain filters every query on the source takes, which a summary is limited by; shared
+		# the plain filters every query on the source takes, which a summary is limited by; set on
+		# a read's own `Links` before its queries fork, which copy it
 		self.reach = None
 		self.joins = []  # this query's: (table or subquery, ON criterion)
 		self.made = {}  # (a new column's key, for_filtering) -> term, this query's

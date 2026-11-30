@@ -349,7 +349,7 @@ class Behind:
 
 	def step_rows(self, start, limit) -> dict:
 		q, metric = self.q, self.metric
-		step = engine.load_step(metric.step, q.steps)
+		step = q.load_step(metric.step)
 		date_column = step.columns.get(metric.date_field)
 		derived = q.derived
 		source, local = q.step_plan(

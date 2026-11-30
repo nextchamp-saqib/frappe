@@ -403,7 +403,7 @@ class Query:
 				read=self.doctype_read,
 				step_plan=self.step_plan,
 				groups=self.doctype_groups,
-				load_step=lambda name: load_step(name, self.steps),
+				load_step=self.load_step,
 			)
 		)
 
@@ -432,7 +432,7 @@ class Query:
 
 	def date_fieldtype(self, metric) -> str | None:
 		if metric.step:
-			column = load_step(metric.step, self.steps).columns.get(metric.date_field)
+			column = self.load_step(metric.step).columns.get(metric.date_field)
 			return column.get("fieldtype") if column else None
 		links = Links(metric.doctype, self.parent_of(metric))
 		if not links.can_make(metric.date_field, self.derived):
@@ -499,7 +499,7 @@ class Query:
 		if metric.step:
 			if metric.step not in self.steps:
 				return metric
-			column = load_step(metric.step, self.steps).columns.get(metric.field)
+			column = self.load_step(metric.step).columns.get(metric.field)
 			fieldtype = column.get("fieldtype") if column else None
 		else:
 			if not frappe.db.exists("DocType", metric.doctype, cache=True):
@@ -1084,20 +1084,16 @@ class Query:
 		"""The rows a metric on an earlier step reads, in DuckDB. The step runs once per set of
 		filters pushed down into it, and takes the dashboard's filters on a record on its own
 		sources."""
-		records = self.options.record_filters
-		if not pushed and not records:
-			return load_step(name, self.steps)
-		key = (
-			name,
-			json.dumps(
-				[[dump_filter(f) for f in pushed], [(r.as_list(), r.doctype, r.fields) for r in records]],
-				default=str,
-				sort_keys=True,
-			),
-		)
+		if not pushed:
+			return self.load_step(name)
+		key = (name, json.dumps([dump_filter(f) for f in pushed], default=str, sort_keys=True))
 		if key not in self._step_sources:
-			self._step_sources[key] = run_step(name, self.steps, pushed, records)
+			self._step_sources[key] = run_step(name, self.steps, pushed, self.options.record_filters)
 		return self._step_sources[key]
+
+	def load_step(self, name: str) -> StepSource:
+		"""An earlier step's result with the dashboard's filters on a record, once per request."""
+		return load_step(name, self.steps, self.options.record_filters)
 
 	def step_plan(self, metric, time_filters=None):
 		"""For a metric on an earlier step: the source to query and the filters to apply there. A
@@ -1106,7 +1102,7 @@ class Query:
 		once."""
 		if time_filters is None and metric.key in self._step_plans:
 			return self._step_plans[metric.key]
-		step = load_step(metric.step, self.steps)
+		step = self.load_step(metric.step)
 		columns = step.columns
 		pushable = inner_has_field(self.steps[metric.step], self.steps)
 
@@ -1666,15 +1662,23 @@ def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=
 	return StepSource(name, spec, result, unread_mixed, inner.amounts.ways)
 
 
-def load_step(name: str, steps: dict) -> StepSource:
-	"""An earlier step's result, computed once per request for each user and set of steps."""
+def load_step(name: str, steps: dict, record_filters=()) -> StepSource:
+	"""An earlier step's result, computed once per request for each user, set of steps and set of
+	a dashboard's filters on a record."""
 	if name not in steps:
 		frappe.throw(_("{0} is not a step of this query").format(frappe.bold(name)))
 	cache = local_dict("analytics_step_sources")
-	everything = json.dumps({n: dump_step(s) for n, s in steps.items()}, sort_keys=True, default=str)
+	everything = json.dumps(
+		[
+			{n: dump_step(s) for n, s in steps.items()},
+			[(r.as_list(), r.doctype, r.fields) for r in record_filters],
+		],
+		sort_keys=True,
+		default=str,
+	)
 	key = (frappe.session.user, name, everything)
 	if key not in cache:
-		cache[key] = run_step(name, steps)
+		cache[key] = run_step(name, steps, record_filters=record_filters)
 	return cache[key]
 
 
