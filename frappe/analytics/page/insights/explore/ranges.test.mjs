@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   ranges_kind,
+  site_number,
   steps_problem,
   steps_ranges,
   yes_no_ranges,
@@ -63,4 +64,17 @@ test("a reopened group says what it was made as", () => {
     l,
   ]);
   assert.equal(ranges_kind(back).kind, "steps");
+});
+
+test("the ends are written as the site writes numbers, and still read back as steps", () => {
+  const num = site_number({
+    locale: "en-IN",
+    number_formats: { number_format: "#,##,###.##" },
+  });
+  const r = steps_ranges({ size: 100000, from: 0, to: 200000 }, undefined, num);
+  assert.deepEqual(
+    r.map((x) => x[2]),
+    ["0–1,00,000", "1,00,000–2,00,000", "2,00,000 and more"]
+  );
+  assert.equal(ranges_kind(r, undefined, num).kind, "steps");
 });

@@ -7,7 +7,8 @@ import { TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "./editor_step.vue";
-import { steps_problem, steps_ranges } from "../explore/ranges.js";
+import { site_number, steps_problem, steps_ranges } from "../explore/ranges.js";
+import { useHost } from "@framework/ui/island";
 
 const props = defineProps({
 	// { size, from, to } it holds now
@@ -15,13 +16,14 @@ const props = defineProps({
 	done: { type: Function, required: true },
 });
 
+const num = site_number(useHost());
 const draft = ref({ size: "", from: 0, to: "", ...(props.steps || {}) });
 const why_not = computed(() => steps_problem(draft.value, __));
 const preview = computed(() =>
-	why_not.value ? [] : steps_ranges(draft.value, __).map((r) => r[2])
+	why_not.value ? [] : steps_ranges(draft.value, __, num).map((r) => r[2])
 );
 function apply() {
-	if (!why_not.value) props.done(steps_ranges(draft.value, __));
+	if (!why_not.value) props.done(steps_ranges(draft.value, __, num));
 }
 </script>
 
@@ -39,7 +41,6 @@ function apply() {
 				v-model="draft.size"
 				size="sm"
 				inputmode="decimal"
-				:placeholder="__('50000')"
 				data-step-focus
 				data-steps-size
 			/>
@@ -51,14 +52,11 @@ function apply() {
 			</label>
 			<label class="flex flex-col gap-1.5">
 				<span class="text-xs text-ink-gray-5">{{ __("To") }}</span>
-				<TextInput
-					v-model="draft.to"
-					size="sm"
-					inputmode="decimal"
-					:placeholder="__('ten steps')"
-					data-steps-to
-				/>
+				<TextInput v-model="draft.to" size="sm" inputmode="decimal" data-steps-to />
 			</label>
 		</div>
+		<p v-if="draft.to === '' || draft.to === null" class="text-xs text-ink-gray-5">
+			{{ __("With no end: ten steps, then the rest as one group") }}
+		</p>
 	</EditorStep>
 </template>

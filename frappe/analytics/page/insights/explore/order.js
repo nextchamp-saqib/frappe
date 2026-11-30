@@ -7,6 +7,12 @@ const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? ""
 
 /** The groupings an order or a limit can be for: every grouping but a date by its grain, whose
  * axis keeps time's order. Each `{column, label, ranges, each}`. */
+function yes_no_names(ranges) {
+	const ends = ranges.map((r) => [Number(r[0]), Number(r[1])]);
+	const yes_no = ends.length === 2 && ends[0].join() === "0,0" && ends[1].join() === "1,1";
+	return yes_no ? ranges.map((r) => r[2]) : null;
+}
+
 export function orderable_groups(step, label_of) {
 	return step.group
 		.filter((g) => !g.interval)
@@ -16,6 +22,8 @@ export function orderable_groups(step, label_of) {
 				column: group_column(g),
 				label: ranges ? ranges.label : label_of(g.field),
 				ranges: Boolean(ranges),
+				// a Check by Yes and No (named or not): its order is said in its names
+				yes_no: ranges ? yes_no_names(ranges.ui.ranges) : null,
 				each: Boolean(EACH_FIELDS[g.field]),
 			};
 		});
@@ -45,6 +53,7 @@ export function order_words(step, { groups, labels, names }, __ = fill) {
 	if (s.kind === "rest") {
 		// what the engine does without one: a limit ranks by the first value, else groups A to Z
 		if (step.limit) return named(many && groups[0]?.label, __("Largest first"));
+		if (groups.length === 1 && groups[0].yes_no) return __("{0}, then {1}", groups[0].yes_no);
 		if (groups.length && groups.every((g) => g.ranges)) return __("In the ranges' order");
 		return named(many && groups[0]?.label, __("A to Z"));
 	}

@@ -6,6 +6,7 @@
 // grain, with Back to its field.
 import { computed, inject, ref, watch } from "vue";
 import { translate as __ } from "@framework/ui/utils";
+import { useHost } from "@framework/ui/island";
 
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
@@ -22,9 +23,10 @@ import {
 	range_words,
 	ranges_column,
 } from "./state.js";
-import { ranges_kind, yes_no_ranges } from "./ranges.js";
+import { ranges_kind, site_number, yes_no_ranges } from "./ranges.js";
 
 const emit = defineEmits(["closed"]);
+const num = site_number(useHost());
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
 
@@ -49,7 +51,7 @@ function value_of(g) {
 	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
 	if (!c) return "";
-	const made = ranges_kind(c.ui.ranges, __);
+	const made = ranges_kind(c.ui.ranges, __, num);
 	if (made.kind === "steps") return __("by {0}", [Number(made.size).toLocaleString()]);
 	if (made.kind === "yes_no") return __("Yes and No");
 	// a range keeps the name it was given ("No orders"), else says its ends
@@ -62,7 +64,7 @@ function own_ranges(level) {
 }
 function steps_of(level) {
 	const c = own_ranges(level);
-	const made = c ? ranges_kind(c.ui.ranges, __) : null;
+	const made = c ? ranges_kind(c.ui.ranges, __, num) : null;
 	return made?.kind === "steps" ? made : null;
 }
 function icon_of(g) {
@@ -124,21 +126,15 @@ function add({ anchor, opener }) {
 	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
 }
 function edit(el, k) {
+	// U2: the field list at once, the field checked; its grain, steps or ranges are its next level
 	const g = step.value.group[k];
 	const c = ranges_of(g.field);
-	if (c) {
-		const made = ranges_kind(c.ui.ranges, __).kind;
-		const at = made === "yes_no" ? 1 : 2;
-		open.value = { anchor: el, opener: el, index: k, current: [c.ui.of, made], depth: at };
-	} else if (g.interval)
-		open.value = {
-			anchor: el,
-			opener: el,
-			index: k,
-			current: [g.field, g.interval],
-			depth: 1,
-		};
-	else open.value = { anchor: el, opener: el, index: k, current: [g.field], depth: 0 };
+	const current = c
+		? [c.ui.of, ranges_kind(c.ui.ranges, __, num).kind]
+		: g.interval
+		? [g.field, g.interval]
+		: [g.field];
+	open.value = { anchor: el, opener: el, index: k, current, depth: 0 };
 }
 
 function set_group(group) {

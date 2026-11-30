@@ -99,6 +99,13 @@ test("the rest as Other is refused, with the reason, where it cannot be one righ
     },
   ];
   assert.match(other_refusal(s, parts(s)), /in ranges/);
+  assert.equal(order_words(s, parts(s)), "In the ranges' order");
+  // a Check by Yes and No says its order in its own names
+  s.calculated[0].ui.ranges = [
+    [0, 0, "Sale"],
+    [1, 1, "Return"],
+  ];
+  assert.equal(order_words(s, parts(s)), "Sale, then Return");
 });
 
 test("My order lists the person's values first, then the result's, never the rest's row", () => {
