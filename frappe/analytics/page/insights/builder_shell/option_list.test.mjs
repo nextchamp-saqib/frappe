@@ -108,6 +108,21 @@ describe("search", () => {
     assert.deepEqual(labels(search_groups(level, "")), [["", ["a", "b"]]]);
   });
 
+  test("the row that makes what was typed is marked, so a list of it alone says nothing matched", () => {
+    const level = {
+      groups: [{ label: "", items: [it("a", "Grand Total")] }],
+      create: (text) => it("new", `Make a new column "${text}"…`),
+    };
+    const none = search_groups(level, "xyzzy");
+    assert.equal(none.length, 1);
+    assert.equal(none[0].create, true);
+    const some = search_groups(level, "grand t");
+    assert.deepEqual(
+      some.map((g) => !!g.create),
+      [false, true]
+    );
+  });
+
   test("linked-record rows show only for a search", () => {
     assert.ok(
       !search_groups(LEVEL, "").some(

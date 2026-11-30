@@ -109,6 +109,11 @@ const current_key = computed(
 	() => top.value.current ?? level.value.current ?? props.current[depth.value] ?? null
 );
 const empty_text = computed(() => no_match(level.value, query.value, __));
+// a search that left only the row that makes what was typed says first that nothing matched (P4),
+// as Combobox says "No results"
+const none_found = computed(
+	() => !!query.value.trim() && shown.value.length === 1 && shown.value[0].create
+);
 
 function land() {
 	// open on the current choice, marked and in the middle of the list (A1); a list that leads
@@ -298,12 +303,16 @@ defineExpose({ back, done, depth });
 
 <template>
 	<div ref="body" class="flex w-full min-w-0 flex-col" data-step-picker :data-depth="depth">
+		<!-- an editor opened first (Show, a series) has the head too, without Back: its name on top
+		     is what a list's search placeholder is to a list -->
 		<div
-			v-if="depth"
+			v-if="depth || (kind === 'editor' && level.title)"
 			class="flex h-8 shrink-0 items-center gap-1 border-b border-outline-gray-1 px-1"
+			:class="depth ? '' : 'pl-3'"
 			data-step-head
 		>
 			<Button
+				v-if="depth"
 				variant="ghost"
 				size="sm"
 				icon="lucide-chevron-left"
@@ -402,8 +411,16 @@ defineExpose({ back, done, depth });
 					@click="level.retry()"
 				/>
 			</div>
+			<div
+				v-if="!level.loading && !level.error && none_found"
+				class="px-3 pt-2 text-base text-ink-gray-5"
+				role="status"
+				data-slot="empty"
+			>
+				{{ empty_text }}
+			</div>
 			<OptionList
-				v-else
+				v-if="!level.loading && !level.error"
 				:id="uid"
 				ref="list"
 				v-model:highlight="highlight"

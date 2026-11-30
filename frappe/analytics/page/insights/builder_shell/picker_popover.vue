@@ -45,7 +45,8 @@ const asking = ref(false);
 
 // The side is chosen once, at open, from the room there is. Left to the popper, it flips back
 // below as soon as a search shortens the list, and the search jumps under the pointer. Opened
-// above, it keeps its full height for every step, so its search stays where it was.
+// above, it stays above and is as tall as what it holds, as Combobox is: a search that leaves
+// fewer rows shrinks it toward its opener, never leaving a blank band under the list.
 // Where neither side has its full height, its list is as tall as the room on the side it opens:
 // its search and its foot stay in the window.
 const FULL = 440;
@@ -63,23 +64,17 @@ function needs(level) {
 }
 function choose_side(full = props.full ?? needs(props.root)) {
 	const r = props.anchor?.getBoundingClientRect?.();
-	if (!r) return { side: "bottom", height: 0, list: LIST };
+	if (!r) return { side: "bottom", list: LIST };
 	const below = window.innerHeight - r.bottom - 14;
 	if (full < FULL)
-		return {
-			side: below >= full || below >= r.top ? "bottom" : "top",
-			height: 0,
-			list: LIST,
-		};
+		return { side: below >= full || below >= r.top ? "bottom" : "top", list: LIST };
 	const fit = (room) => Math.max(120, Math.min(LIST, room - (FULL - LIST)));
-	if (below >= FULL || below >= r.top) return { side: "bottom", height: 0, list: fit(below) };
-	const height = Math.min(FULL, r.top - 14);
-	return { side: "top", height, list: fit(height) };
+	if (below >= FULL || below >= r.top) return { side: "bottom", list: fit(below) };
+	return { side: "top", list: fit(Math.min(FULL, r.top - 14)) };
 }
 const opened = choose_side();
 const placed = ref(opened);
 const side = computed(() => placed.value.side);
-const height = computed(() => placed.value.height);
 const list = computed(() => placed.value.list);
 // a short step (a name, one or two fields) is as tall as it is, and opens under its item when it
 // fits there; a list step keeps the side the picker opened on
@@ -113,10 +108,7 @@ function pick(e) {
 		<template #trigger><span class="hidden" /></template>
 		<div
 			class="flex flex-col"
-			:style="{
-				width: (wide ? Math.max(px, 320) : px) + 'px',
-				minHeight: height ? height + 'px' : undefined,
-			}"
+			:style="{ width: (wide ? Math.max(px, 320) : px) + 'px' }"
 			data-picker-popover
 			:data-side="side"
 		>
