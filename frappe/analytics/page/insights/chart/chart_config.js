@@ -738,7 +738,17 @@ function two_currency_axes(props, meta, amounts, currencies, fmt) {
 	const label = (m) => m.label || m.name;
 	const tag = (m) =>
 		amounts.filter((a) => label(a) === label(m)).length > 1 ? m.name : label(m);
-	const name = (m, k) => (amounts.length > 1 ? `${tag(m)} · ${k}` : k);
+	// a series that is a currency is named as its amounts print it, where no two share a sign
+	const signs = Object.fromEntries(currencies.map((c) => [c, fmt.symbol(c)]));
+	const apart = new Set(Object.values(signs)).size === currencies.length;
+	const sign = (k) =>
+		apart
+			? String(k)
+					.split(" · ")
+					.map((part) => signs[part] ?? part)
+					.join(" · ")
+			: k;
+	const name = (m, k) => (amounts.length > 1 ? `${tag(m)} · ${sign(k)}` : sign(k));
 	const wide = new Map();
 	for (const row of props.data) {
 		const at = row[props.x];
@@ -759,7 +769,7 @@ function two_currency_axes(props, meta, amounts, currencies, fmt) {
 	const on = (currency) => series.filter((s) => s.currency === currency).map((s) => s.key);
 	const axis = (currency, base = {}) => ({
 		...base,
-		title: base.title ? `${base.title} (${currency})` : currency,
+		title: base.title ? `${base.title} (${sign(currency)})` : sign(currency),
 		format: (value) => fmt.compact(value, in_currency(metric, currency)),
 	});
 	props.data = [...wide.values()];
@@ -1327,18 +1337,26 @@ function formatters(env) {
 		}
 	}
 
+	// a currency as its amounts print it: "₹", "$" (a legend and an axis say what the numbers say)
+	const symbol = (currency) => {
+		const zero = compact(0, { kind: "metric", format: "Currency", currency });
+		return String(zero).replace(/[\d\s.,\u00a0]/g, "") || currency;
+	};
+	const compact = (value, column) =>
+		to_number(value) == null
+			? ""
+			: metric_format(column) === "Percent"
+			? env.format?.(value, column, null) ?? intl_full(value, column)
+			: env.format_compact?.(value, column, currency_of(column)) ??
+			  intl_compact(value, column);
+
 	return {
+		symbol,
+		compact,
 		full: (value, column) =>
 			to_number(value) == null
 				? ""
 				: env.format?.(value, column, currency_of(column)) ?? intl_full(value, column),
-		compact: (value, column) =>
-			to_number(value) == null
-				? ""
-				: metric_format(column) === "Percent"
-				? env.format?.(value, column, null) ?? intl_full(value, column)
-				: env.format_compact?.(value, column, currency_of(column)) ??
-				  intl_compact(value, column),
 	};
 }
 

@@ -442,21 +442,21 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     const props = config.component_props;
     assert.equal(props.x, "period");
     assert.equal(props.splitBy, undefined);
-    assert.deepEqual(props.y, ["INR"]);
-    assert.deepEqual(props.y2, ["USD"]);
+    assert.deepEqual(props.y, ["₹"]);
+    assert.deepEqual(props.y2, ["$"]);
     assert.deepEqual(props.data, [
-      { period: "2026-10-01", INR: 4000 },
-      { period: "2026-11-01", INR: 5000, USD: 120 },
+      { period: "2026-10-01", "₹": 4000 },
+      { period: "2026-11-01", "₹": 5000, $: 120 },
     ]);
-    assert.equal(props.seriesConfig.INR.format(5000), "₹5,000.00");
-    assert.equal(props.seriesConfig.USD.format(120), "$120.00");
+    assert.equal(props.seriesConfig["₹"].format(5000), "₹5,000.00");
+    assert.equal(props.seriesConfig["$"].format(120), "$120.00");
     assert.match(props.yAxis.format(5000), /₹/);
     assert.match(props.y2Axis.format(120), /\$/);
-    assert.equal(props.yAxis.title, "INR");
-    assert.equal(props.y2Axis.title, "USD");
+    assert.equal(props.yAxis.title, "₹");
+    assert.equal(props.y2Axis.title, "$");
     // a click still names the currency of its series
     const point = point_for_event(config, {
-      name: "USD",
+      name: "$",
       row: props.data[1],
       value: 120,
     });
@@ -478,8 +478,8 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       ENV
     );
     const props = config.component_props;
-    assert.deepEqual(props.y, ["North · INR", "South · INR"]);
-    assert.deepEqual(props.y2, ["West · USD"]);
+    assert.deepEqual(props.y, ["North · ₹", "South · ₹"]);
+    assert.deepEqual(props.y2, ["West · $"]);
   });
 
   test("a chart that cannot give each currency its own axis is drawn as the table", () => {
@@ -507,8 +507,8 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       ENV
     );
     assert.equal(split.type, "bar");
-    assert.deepEqual(split.component_props.y, ["INR"]);
-    assert.deepEqual(split.component_props.y2, ["USD"]);
+    assert.deepEqual(split.component_props.y, ["₹"]);
+    assert.deepEqual(split.component_props.y2, ["$"]);
     // a row chart has one value axis
     assert.equal(
       chart_config("Row", [GROUP, CURRENCY, PER], by_group, {}, ENV).type,
@@ -653,27 +653,27 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     );
     const props = config.component_props;
     assert.equal(config.type, "bar");
-    assert.deepEqual(props.y, ["Net Sales · INR", "Order Value · INR"]);
-    assert.deepEqual(props.y2, ["Net Sales · USD", "Order Value · USD"]);
-    assert.equal(props.yAxis.title, "INR");
-    assert.equal(props.y2Axis.title, "USD");
+    assert.deepEqual(props.y, ["Net Sales · ₹", "Order Value · ₹"]);
+    assert.deepEqual(props.y2, ["Net Sales · $", "Order Value · $"]);
+    assert.equal(props.yAxis.title, "₹");
+    assert.equal(props.y2Axis.title, "$");
     assert.deepEqual(props.data, [
       {
         period: "2026-10-01",
-        "Net Sales · INR": 5000,
-        "Order Value · INR": 6000,
-        "Net Sales · USD": 120,
-        "Order Value · USD": 130,
+        "Net Sales · ₹": 5000,
+        "Order Value · ₹": 6000,
+        "Net Sales · $": 120,
+        "Order Value · $": 130,
       },
     ]);
-    assert.match(props.seriesConfig["Order Value · USD"].format(130), /\$130/);
-    assert.match(props.seriesConfig["Order Value · INR"].format(6000), /₹/);
+    assert.match(props.seriesConfig["Order Value · $"].format(130), /\$130/);
+    assert.match(props.seriesConfig["Order Value · ₹"].format(6000), /₹/);
     assert.deepEqual(config.notes, [
       "Invoices is not drawn: a chart shows two units. It is in the table.",
     ]);
     // a click on a series is its value and its group
     const point = point_for_event(config, {
-      name: "Order Value · USD",
+      name: "Order Value · $",
       row: props.data[0],
     });
     assert.equal(point.metric, "orders");
