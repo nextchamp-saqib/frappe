@@ -75,6 +75,17 @@ export function problem(tokens, __ = ID) {
 	return "";
 }
 
+/** Words typed in a formula box that are no number and start no name it can take, said with
+ * what to do (critic 5 C-29): 'No value named "zzz": pick one, or take the words out.'. `labels`
+ * are the names the box finds by typing; `noun` what they are ("value", "field"). */
+export function unknown_name(typed, labels, noun, __ = ID) {
+	const q = String(typed || "").trim();
+	if (!q || /^[\d.]+$/.test(q)) return "";
+	const low = q.toLowerCase();
+	if (labels.some((l) => String(l).toLowerCase().includes(low))) return "";
+	return __('No {0} named "{1}": pick one, or take the words out.', [noun, q]);
+}
+
 /** The tokens' value, each value or part read by `value_of(token)`; null when it cannot be worked
  * out (÷ 0, a value with no number). */
 export function evaluate(tokens, value_of) {

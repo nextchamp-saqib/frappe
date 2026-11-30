@@ -11,8 +11,11 @@ import { translate as __ } from "@framework/ui/utils";
 import { SIGN, text_of } from "../explore/formula.js";
 
 const props = defineProps({
-	// what a chip can name: [{ key, label, token, hint? }]
+	// what a chip can name, drawn as buttons under the box: [{ key, label, token, hint? }]
 	choices: { type: Array, required: true },
+	// what typing a name finds, when more than the buttons (a new column's every number field):
+	// one box, one behaviour, whatever it names (critic 5 C-7)
+	search: { type: Array, default: null },
 	// a chip's words, and whether what it names is still there
 	name: { type: Function, required: true },
 	missing: { type: Function, default: () => false },
@@ -29,7 +32,7 @@ const hl = ref(0);
 const suggestions = computed(() => {
 	const q = typed.value.trim().toLowerCase();
 	if (!q || /^[\d.]+$/.test(q)) return [];
-	const all = props.choices.filter((v) => v.label.toLowerCase().includes(q));
+	const all = (props.search || props.choices).filter((v) => v.label.toLowerCase().includes(q));
 	// a name's start first
 	return all.sort(
 		(a, b) => b.label.toLowerCase().startsWith(q) - a.label.toLowerCase().startsWith(q)
@@ -59,7 +62,7 @@ function keys(e) {
 	const in_name =
 		!/^[\d.]+$/.test(typed.value.trim()) &&
 		typed.value.trim() &&
-		props.choices.some((c) => c.label.toLowerCase().includes(q));
+		(props.search || props.choices).some((c) => c.label.toLowerCase().includes(q));
 	if (ch.length === 1 && "+-*/×÷−()".includes(ch) && !in_name) {
 		e.preventDefault();
 		const part = "()".includes(ch)

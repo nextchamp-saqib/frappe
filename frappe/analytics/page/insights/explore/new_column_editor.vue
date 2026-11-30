@@ -6,7 +6,7 @@
 // as steps of the same picker (`pick_field`), Back to this editor. Under it, what it gives on the
 // first rows, as the server works it out; the foot says in words why it cannot be kept.
 import { computed, inject, onMounted, ref, watch } from "vue";
-import { Button, Select, TabButtons, TextInput, call } from "frappe-ui";
+import { Button, TabButtons, TextInput, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -14,7 +14,8 @@ import EditorStep from "../builder_shell/editor_step.vue";
 import FormulaBox from "../builder_shell/formula_box.vue";
 import { condition_kind, condition_said, filter_of } from "../builder_shell/conditions.js";
 import { fields_level, raw_value } from "../builder_shell/levels.js";
-import { unit_of } from "./formula.js";
+import { unit_of, unknown_name } from "./formula.js";
+import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import {
 	KINDS,
 	arithmetic_text,
@@ -94,14 +95,20 @@ function own(row) {
 const may_read = (f) =>
 	f && !f.each && f.fieldname !== own_key && !later.value.has(f.fieldname) && !f.related;
 function level_of(accept, title, placeholder, extra = null) {
+	const takes = (f) => may_read(f) && accept(f);
 	const level = fields_level(ex, {
 		mode: "pick",
-		accept: (f) => may_read(f) && accept(f),
+		accept: takes,
 		title,
 		placeholder,
 		new_column: false,
 	});
-	if (extra) level.groups = [extra, ...(level.groups || [])];
+	// only the fields the part can take (U7, critic 5 C-17): a Link it cannot take is not listed
+	// to be opened; a linked record's field is found by a search, by its path
+	level.groups = (level.groups || [])
+		.map((g) => ({ ...g, items: g.items.filter((it) => !it.field || takes(it.field)) }))
+		.filter((g) => g.items.length);
+	if (extra) level.groups = [extra, ...level.groups];
 	return level;
 }
 async function pick(accept, title, placeholder, extra) {
@@ -111,8 +118,9 @@ async function pick(accept, title, placeholder, extra) {
 	return own([...(row.path || [])].reverse().find((p) => p.field) || row);
 }
 
-// arithmetic: the box over number fields and number columns
-const number = (f) => field_kind(f) === "number";
+// arithmetic: the box over number fields and number columns; a Check's 1 and 0 are no number
+// to work with (critic 5 C-17)
+const number = (f) => field_kind(f) === "number" && f?.fieldtype !== "Check";
 const choices = computed(() => {
 	const named = [...new Set(tokens.value.filter((t) => t.v).map((t) => t.v))];
 	const made = (step.value?.calculated || [])
@@ -125,6 +133,23 @@ const choices = computed(() => {
 		icon: "lucide-hash",
 		hint: earlier.value.has(name) ? __("new column") : "",
 	}));
+});
+// what typing a name finds: every number field it may read, as the value formula's box finds
+// every value (critic 5 C-7); a field and its twin told apart by their hint
+const searchable = computed(() => {
+	const fields = ex.fields.value.filter((f) => !f.via && may_read(f) && number(f));
+	const twins = currency_twins(fields, currency_noun(step.value?.source?.name), __);
+	const have = new Set(choices.value.map((x) => x.key));
+	const rest = fields
+		.filter((f) => !have.has(f.fieldname))
+		.map((f) => ({
+			key: f.fieldname,
+			label: twins.get(f.fieldname)?.label || f.label,
+			token: { v: f.fieldname },
+			icon: "lucide-hash",
+			hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
+		}));
+	return [...choices.value, ...rest];
 });
 const box = ref(null);
 async function add_number_field() {
@@ -153,15 +178,24 @@ const unit = computed({
 	set: (v) => (chosen_unit.value = v === guessed.value ? "" : v),
 });
 // an amount the person knows to be in another currency than its parts say (× an exchange rate)
-const currencies = computed(() =>
-	ex.fields.value.filter(
-		(f) => f.fieldtype === "Currency" && !f.fieldname.includes(".") && !f.calculated
-	)
-);
-const CURRENCY_OPTIONS = computed(() => [
-	{ label: __("As its amounts"), value: "" },
-	...currencies.value.map((f) => ({ label: __("As {0}", [f.label]), value: f.fieldname })),
-]);
+const is_currency = (f) =>
+	f.fieldtype === "Currency" && !f.fieldname.includes(".") && !f.calculated;
+const currencies = computed(() => ex.fields.value.filter(is_currency));
+// picked as a step of the same picker, from the one field list with its hints, as every field
+// inside an editor is (P8, critic 5 C-18)
+const AS_ITS = {
+	label: "",
+	items: [{ key: "__as_its", label: __("As its amounts"), icon: "lucide-coins", as_its: true }],
+};
+async function pick_currency() {
+	const row = await props.pick_field(
+		level_of(is_currency, __("Its currency"), __("Search the amounts"), AS_ITS)
+	);
+	if (!row) return;
+	if (row.as_its) return (currency.value = "");
+	const name = own([...(row.path || [])].reverse().find((p) => p.field) || row);
+	if (name) currency.value = name;
+}
 
 // days between: from and to, each a date field or today
 const TODAY_GROUP = {
@@ -332,7 +366,14 @@ const unfit = computed(() => {
 // a function typed in the box is refused first, with what to do
 const why_not = computed(
 	() =>
-		(props.kind === "arithmetic" && inner_function(typed.value, __)) ||
+		(props.kind === "arithmetic" &&
+			(inner_function(typed.value, __) ||
+				unknown_name(
+					typed.value,
+					searchable.value.map((x) => x.label),
+					__("number field"),
+					__
+				))) ||
 		local_why.value ||
 		unfit.value ||
 		server_why.value
@@ -388,6 +429,7 @@ onMounted(() =>
 					v-model:tokens="tokens"
 					v-model:typed="typed"
 					:choices="choices"
+					:search="searchable"
 					:name="(t) => label_of(t.v)"
 					:missing="(t) => !field_of(t.v)"
 					:placeholder="__('Pick a field, type a sign, a number')"
@@ -410,18 +452,19 @@ onMounted(() =>
 					}}</span>
 					<TabButtons v-model="unit" :options="UNITS" fluid data-column-unit />
 				</div>
-				<label
-					v-if="unit === 'currency' && currencies.length"
-					class="flex flex-col gap-1.5"
-				>
+				<div v-if="unit === 'currency' && currencies.length" class="flex flex-col gap-1.5">
 					<span class="text-xs text-ink-gray-5">{{ __("Its currency") }}</span>
-					<Select
-						v-model="currency"
+					<Button
 						size="sm"
-						:options="CURRENCY_OPTIONS"
+						class="!justify-start"
+						icon-left="lucide-coins"
+						:label="
+							currency ? __('As {0}', [label_of(currency)]) : __('As its amounts')
+						"
 						data-column-currency
+						@click="pick_currency"
 					/>
-				</label>
+				</div>
 			</template>
 
 			<template v-else-if="kind === 'days_between'">
