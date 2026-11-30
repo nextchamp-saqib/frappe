@@ -1551,6 +1551,32 @@ MACHINERY_APP = "frappe"
 KEPT_MODULES = {"Contacts"}
 
 
+LISTED = ("Chart", "Dashboard", "Metric")
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_list(
+	doctype: str,
+	fields: list | None = None,
+	filters: list | dict | None = None,
+	order_by: str | None = None,
+	limit_page_length: int = 20,
+) -> list[dict]:
+	"""The charts', dashboards' and metrics' lists: `frappe.client.get_list`'s rows, each with
+	`modified_by_name`, the full name of who changed it last, as home says it."""
+	check_enabled()
+	if doctype not in LISTED:
+		frappe.throw(_("Insights lists only Charts, Dashboards and Metrics"), frappe.PermissionError)
+	rows = frappe.get_list(
+		doctype, fields=fields, filters=filters, order_by=order_by, limit_page_length=limit_page_length
+	)
+	for row in rows:
+		if row.get("modified_by"):
+			row["modified_by_name"] = frappe.utils.get_fullname(row["modified_by"])
+	return rows
+
+
 @frappe.whitelist()
 @frappe.read_only()
 def get_home(text: str | None = None) -> dict:

@@ -32,7 +32,7 @@ async function load() {
 	error.value = "";
 	try {
 		const q = search.value.trim();
-		const rows = await call("frappe.client.get_list", {
+		const rows = await call("frappe.analytics.api.get_list", {
 			doctype: "Dashboard",
 			fields: ["name", "dashboard_name", "modified", "modified_by"],
 			filters: q ? [["dashboard_name", "like", `%${q}%`]] : [],
@@ -67,7 +67,7 @@ async function load() {
 			title: r.dashboard_name || r.name,
 			cards: own.get(r.name) || desk.get(r.name) || 0,
 			modified: r.modified,
-			modified_by: host.full_name?.(r.modified_by) || r.modified_by,
+			modified_by: r.modified_by_name || r.modified_by,
 		}));
 	} catch (e) {
 		if (mine !== asked) return;

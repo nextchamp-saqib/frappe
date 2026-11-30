@@ -39,7 +39,7 @@ async function load() {
 	error.value = "";
 	try {
 		const q = search.value.trim();
-		const rows = await call("frappe.client.get_list", {
+		const rows = await call("frappe.analytics.api.get_list", {
 			doctype: "Metric",
 			fields: [
 				"name",
@@ -66,7 +66,7 @@ async function load() {
 				reads: formula ? __("Other metrics") : r.document_type ? __(r.document_type) : "",
 				certified: Boolean(r.certified),
 				modified: r.modified,
-				modified_by: host.full_name?.(r.modified_by) || r.modified_by,
+				modified_by: r.modified_by_name || r.modified_by,
 			};
 		});
 	} catch (e) {

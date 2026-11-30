@@ -43,7 +43,7 @@ async function load() {
 	error.value = "";
 	try {
 		const q = search.value.trim();
-		const rows = await call("frappe.client.get_list", {
+		const rows = await call("frappe.analytics.api.get_list", {
 			doctype: "Chart",
 			fields: ["name", "chart_name", "chart_type", "spec", "modified", "modified_by"],
 			filters: q ? [["chart_name", "like", `%${q}%`]] : [],
@@ -73,7 +73,7 @@ async function load() {
 			type: chart_type_word(r.chart_type),
 			source: source_of(r.spec),
 			modified: r.modified,
-			modified_by: host.full_name?.(r.modified_by) || r.modified_by,
+			modified_by: r.modified_by_name || r.modified_by,
 			dashboards: on.get(r.name) || [],
 		}));
 	} catch (e) {

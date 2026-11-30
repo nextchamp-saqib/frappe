@@ -2,7 +2,7 @@
 # License: MIT. See LICENSE
 
 import frappe
-from frappe.analytics.api import get_home
+from frappe.analytics.api import get_home, get_list
 from frappe.tests import IntegrationTestCase
 
 USER = "insights-home-test@example.com"
@@ -74,3 +74,13 @@ class TestInsightsHome(IntegrationTestCase):
 		home = get_home()
 		for d in home["doctypes"] + get_home("contact")["doctypes"] + get_home("user")["doctypes"]:
 			self.assertTrue(frappe.has_permission(d["name"], "read"), d["name"])
+
+	def test_the_lists_say_who_changed_a_record_by_full_name(self):
+		"""Ticket 134: the lists name who changed a record as home does, never "You" or an email."""
+		board = frappe.get_doc({"doctype": "Dashboard", "dashboard_name": "AH Board"}).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", board.name, force=True, ignore_missing=True)
+		frappe.db.set_value("Dashboard", board.name, "modified_by", USER, update_modified=False)
+		rows = get_list("Dashboard", ["name", "modified_by"], [["name", "=", board.name]])
+		self.assertEqual(rows, [{"name": board.name, "modified_by": USER, "modified_by_name": "Home"}])
+		with self.assertRaises(frappe.PermissionError):
+			get_list("User", ["name"])
