@@ -53,6 +53,17 @@ export function keys_of(chart_type) {
 
 // the types the tab offers: an Area is a Line whose series are areas (`options.area`)
 export const TYPES = ["Bar", "Row", "Line", "Area", "Donut", "Number", "Table"];
+// a chart type's icon, wherever a chart is named by its type
+export const TYPE_ICONS = {
+	Bar: "lucide-chart-column",
+	Row: "lucide-chart-bar",
+	Line: "lucide-chart-line",
+	Area: "lucide-chart-area",
+	Donut: "lucide-chart-pie",
+	Number: "lucide-hash",
+	Table: "lucide-table-2",
+	List: "lucide-list",
+};
 
 /** The tab's type of a chart: its chart type, or Area for a Line drawn as areas. */
 export function tab_type(chart_type, options = {}) {

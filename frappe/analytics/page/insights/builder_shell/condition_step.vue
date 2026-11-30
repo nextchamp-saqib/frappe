@@ -122,15 +122,23 @@ const search = ref("");
 // opened on a choice, the chosen values come first, all of them in view, and the rest after
 // (A1); the split is the one at open, so a tick does not move a row under the pointer
 const chosen_at_open = new Set(picked.value);
+// a tree's rows keep their depth, and a group's hint ("and all under it") always shows
 const choice_rows = () =>
 	(props.field.choices || []).map((c) =>
 		typeof c === "object"
-			? { key: c.key, label: c.label, hint: c.hint }
+			? {
+					key: c.key,
+					label: c.label,
+					hint: c.hint,
+					depth: c.depth,
+					hint_always: c.hint_always,
+			  }
 			: { key: c, label: String(c) }
 	);
 const values_level = computed(() => {
 	const all = choice_rows();
-	if (!chosen_at_open.size) return { groups: [{ label: "", items: all }] };
+	// the list says how it is ordered ("A to Z", "As the tree"), when the field says
+	if (!chosen_at_open.size) return { groups: [{ label: props.field.order || "", items: all }] };
 	// in the order the value holds them, as the bar says them; one the list does not hold now (a
 	// Link's search found others) stays in view
 	const chosen = [...chosen_at_open].map(

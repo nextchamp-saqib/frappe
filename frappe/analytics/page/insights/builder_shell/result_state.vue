@@ -26,6 +26,8 @@ const props = defineProps({
 	actions: { type: Array, default: null },
 	// false for a host that draws its own frame around the card
 	card: { type: Boolean, default: true },
+	// a page's icon, in place of its kind's: an empty dashboard is not "filters left nothing"
+	icon: { type: String, default: "" },
 });
 const emit = defineEmits(["action"]);
 
@@ -120,7 +122,10 @@ const role = computed(() =>
 	>
 		<div class="grid size-10 place-items-center rounded-4 bg-surface-gray-2">
 			<span
-				:class="[ICONS[kind], kind === 'failed' ? 'text-ink-red-7' : 'text-ink-gray-5']"
+				:class="[
+					icon || ICONS[kind],
+					kind === 'failed' ? 'text-ink-red-7' : 'text-ink-gray-5',
+				]"
 				class="size-5"
 				aria-hidden="true"
 			/>

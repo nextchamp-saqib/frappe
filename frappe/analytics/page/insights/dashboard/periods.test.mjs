@@ -112,7 +112,7 @@ test("the field stores an interval in Desk's words", () => {
   assert.equal(stored_interval("week"), "Week");
   assert.equal(stored_interval(null), "");
   assert.equal(interval_label("quarter"), "Show by quarter");
-  assert.equal(interval_label(null), "Each card's interval");
+  assert.equal(interval_label(null), "Show by: each card's own");
 });
 
 test("a period of one's own is an address key, a range and words, and opens its step", () => {

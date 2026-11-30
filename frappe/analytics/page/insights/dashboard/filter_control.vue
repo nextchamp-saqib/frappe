@@ -8,13 +8,23 @@
 // every card) and, for a filter on a record, the field of each DocType (`fields`, spec-next 9b).
 // The × beside it removes it, always in view (N1).
 import { computed, nextTick, ref } from "vue";
-import { Button } from "frappe-ui";
+import { Button, call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import BarButton from "./bar_button.vue";
+import { load_meta } from "../explore/meta.js";
+import { TYPE_ICONS } from "../builder_shell/chart_options.js";
 import { condition_level } from "../builder_shell/levels.js";
 import { filter_summary, spoken } from "../builder_shell/item_summary.js";
-import { ANY, NOT, filter_reaches, picked, value_words, values_of } from "./filter_pick.js";
+import {
+	ANY,
+	NOT,
+	filter_reaches,
+	picked,
+	tree_rows,
+	value_words,
+	values_of,
+} from "./filter_pick.js";
 import { BETWEEN, period_label, range_of } from "./periods.js";
 import { field_said, is_record } from "./record_filters.js";
 
@@ -29,7 +39,7 @@ const props = defineProps({
 	// `resolve` gives it; else `has`, whether it has the filter's field
 	cards: { type: Array, default: () => [] },
 });
-const emit = defineEmits(["value", "applies_to", "remove", "field"]);
+const emit = defineEmits(["value", "applies_to", "remove", "field", "swap"]);
 
 const name = computed(() => __(props.filter.label));
 // a date filter holds two days, "2026-01-01..2026-03-31" (a dashboard's own date is its period,
@@ -55,6 +65,7 @@ const any_label = computed(() => __("Any {0}", [name.value]));
 function values_level() {
 	if (!is_date.value) {
 		const level = condition_level({ ...props.filter, label: name.value }, { is_only: true });
+		in_order(level.field);
 		return { ...level, title: name.value, value: values_of(props.value) };
 	}
 	return {
@@ -155,7 +166,7 @@ function where_row(card) {
 	return {
 		key: card.chart,
 		label: card.label,
-		icon: "lucide-chart-column",
+		icon: TYPE_ICONS[card.chart_type] || TYPE_ICONS.Bar,
 		hint: said.text,
 		next: () => card_level(card, said),
 	};
@@ -234,20 +245,73 @@ function card_level(card, said) {
 	};
 }
 
-// a filter just added opens on its value, not on the menu of its settings (P1)
+// a record's values in a person's order (P4): a tree (Territory, Customer Group) as its tree, any
+// other A to Z, and the list says which; a search keeps Desk's ranking of what was typed
+function in_order(f) {
+	const doctype = props.filter.fieldtype === "Link" && props.filter.options;
+	if (!doctype || !f.search) return;
+	const search = f.search;
+	const rows = records_in_order(doctype);
+	f.search = (txt = "") =>
+		txt
+			? search(txt)
+			: rows.then((out) => {
+					if (!out) return search("");
+					f.failed = null;
+					f.order = out.tree ? __("As the tree") : __("A to Z");
+					f.choices = out.rows;
+			  });
+	f.search("");
+}
+const PARENT = (doctype) => `parent_${doctype.toLowerCase().replace(/ /g, "_")}`;
+const known_orders = {};
+function records_in_order(doctype) {
+	return (known_orders[doctype] ||= load_meta(doctype)
+		.then((meta) =>
+			meta?.is_tree
+				? call("frappe.client.get_list", {
+						doctype,
+						fields: ["name", `${PARENT(doctype)} as parent`, "is_group"],
+						order_by: "lft asc",
+						limit_page_length: 500,
+				  }).then((nodes) => ({ tree: true, rows: tree_rows(nodes || [], __) }))
+				: // its first records A to Z
+				  call("frappe.client.get_list", {
+						doctype,
+						fields: ["name"],
+						order_by: "name asc",
+						limit_page_length: 100,
+				  }).then((out) => ({
+						tree: false,
+						rows: (out || []).map((r) => ({ key: r.name, label: r.name })),
+				  }))
+		)
+		.catch(() => null));
+}
+
+// a filter just added opens on its value, not on the menu of its settings (P1). Added by + Filter,
+// its value is a step of + Filter's list (`fields`, given the value step, gives that list with this
+// filter's row leading to it), so Back, ← or Backspace goes back to the fields (P1, P5)
 const bar = ref(null);
 let value_first = false;
+let fields_first = null;
+const from_fields = ref(null); // the row of + Filter's list this filter was picked by
 defineExpose({
-	open_value() {
+	open_value(fields = null, key = null) {
 		value_first = true;
+		fields_first = fields;
+		from_fields.value = fields ? key : null;
 		bar.value?.open();
+		nextTick(() => nextTick(() => (from_fields.value = null)));
 	},
 });
 
 function root() {
 	if (value_first) {
 		value_first = false;
-		return values_level();
+		const fields = fields_first;
+		fields_first = null;
+		return fields ? fields(values_level) : values_level();
 	}
 	if (!props.editing) return values_level();
 	return {
@@ -284,11 +348,12 @@ function root() {
 // a pick in Where it applies goes back to its list of cards, for the next card (P1)
 const back_to_where = ref(false);
 const current = computed(() => {
+	if (from_fields.value) return [from_fields.value];
 	if (back_to_where.value) return ["where"];
 	const now = !is_date.value ? "" : props.value ? BETWEEN : ANY;
 	return props.editing ? ["value", now] : [now];
 });
-const open_depth = computed(() => (back_to_where.value ? 1 : 0));
+const open_depth = computed(() => (back_to_where.value || from_fields.value ? 1 : 0));
 // the step a pick opens on: a date filter's two days
 const step_value = computed(() => {
 	if (!is_date.value) return null;
@@ -306,6 +371,11 @@ function set_card(chart, on) {
 }
 
 function pick(event) {
+	// another field of + Filter's list, back from this one's value: that filter in this one's place
+	if (!event.path?.length && (event.item?.field || event.item?.record)) {
+		emit("swap", event.item);
+		return;
+	}
 	const out = picked(event);
 	if (!out) return;
 	if (!("where" in out)) {

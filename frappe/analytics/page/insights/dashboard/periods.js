@@ -188,8 +188,9 @@ export function stored_interval(key) {
 	return key ? key[0].toUpperCase() + key.slice(1) : "";
 }
 
-/** "Show by" as the bar says it: "Show by week", or "Each card's interval" beside "Each card's period". */
+/** "Show by" as the bar says it, one name at rest and picked (D1): "Show by week", "Show by: each
+ * card's own". */
 export function interval_label(key, __ = ID) {
 	key = interval_key(key);
-	return key ? __("Show by {0}", [__(key)]) : __("Each card's interval");
+	return key ? __("Show by {0}", [__(key)]) : __("Show by: each card's own");
 }

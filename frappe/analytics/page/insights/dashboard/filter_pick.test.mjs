@@ -12,6 +12,7 @@ import {
   picked,
   same_value,
   set_address_values,
+  tree_rows,
   value_of,
   value_words,
   values_of,
@@ -206,4 +207,32 @@ test("a dashboard writes its filters only on its own address (ticket 122, item 7
   assert.ok(
     !is_own_address("/desk/insights/dashboards/%E0%A4%A", "Sales Overview")
   );
+});
+
+test("a tree's values read as the tree: groups above their children, A to Z, indented", () => {
+  const nodes = [
+    { name: "United States", parent: "All Territories" },
+    { name: "West India", parent: "India" },
+    { name: "South India", parent: "India" },
+    { name: "North India", parent: "India" },
+    { name: "Rest Of The World", parent: "All Territories" },
+    { name: "India", parent: "All Territories", is_group: 1 },
+    { name: "All Territories", parent: "", is_group: 1 },
+  ];
+  const rows = tree_rows(nodes);
+  assert.deepEqual(
+    rows.map((r) => [r.label, r.depth]),
+    [
+      ["All Territories", 0],
+      ["India", 1],
+      ["North India", 2],
+      ["South India", 2],
+      ["West India", 2],
+      ["Rest Of The World", 1],
+      ["United States", 1],
+    ]
+  );
+  // picking a group takes in what is under it, and the row says so
+  assert.equal(rows[1].hint, "and all under it");
+  assert.equal(rows[2].hint, undefined);
 });

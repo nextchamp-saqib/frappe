@@ -129,7 +129,7 @@ export function confusable(level) {
 export function shows_hint(row, level, hinted) {
 	const it = row.item;
 	if (!it.hint || it.hint === row.heading) return false;
-	return level.hints === "always" || hinted.has(it.key);
+	return level.hints === "always" || it.hint_always || hinted.has(it.key);
 }
 
 // one line per heading and per row, for a list drawn a window at a time

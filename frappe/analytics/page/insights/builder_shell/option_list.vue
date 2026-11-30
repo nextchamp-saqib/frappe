@@ -133,6 +133,10 @@ defineExpose({ scroll_to, scroll_to_current, items });
 					:aria-description="why_not(r.item) || undefined"
 					:title="why_not(r.item) || undefined"
 					:data-k="r.index"
+					:data-depth="r.item.depth || undefined"
+					:style="
+						r.item.depth ? { paddingInlineStart: `${r.item.depth * 16}px` } : undefined
+					"
 					:data-state="is_current(r.item) ? 'checked' : undefined"
 					:data-highlighted="r.index === highlight ? '' : undefined"
 					class="h-7 select-none rounded-4 text-base text-ink-gray-9 transition-colors duration-100 ease-out"

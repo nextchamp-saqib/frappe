@@ -155,6 +155,10 @@ function cards_for(f) {
 			chart: item.chart || item._key,
 			fresh: d.is_fresh(item),
 			title: card_title(item) || __("Untitled chart"),
+			chart_type:
+				editors.value[item._key]?.ex?.chart_type?.value ||
+				item.chart_doc?.chart_type ||
+				"Bar",
 			sources: item_doctypes(item)
 				.filter((dt) => dt in metas)
 				.map((doctype) =>
@@ -314,6 +318,8 @@ const unsaved_specs = computed(() =>
 const add_filter_reason = computed(() =>
 	chart_cards.value.length || unsaved_specs.value.length ? "" : __("Add a chart first")
 );
+// the last list + Filter showed, filled: a filter picked from it has its value as a step of it
+let last_filter_level = null;
 function filter_root() {
 	const level = reactive({
 		title: __("Filter"),
@@ -428,7 +434,27 @@ function filter_root() {
 			level.loading = false;
 			level.error = error_text(e);
 		});
+	last_filter_level = level;
 	return level;
+}
+// + Filter's list again, with the row of `key` leading to its value step (`next`)
+function fields_step(key) {
+	const level = last_filter_level;
+	if (!level) return null;
+	return (next) => ({
+		...level,
+		current: key,
+		groups: level.groups.map((g) => ({
+			...g,
+			items: g.items.map((i) => (i.key === key ? { ...i, next, disabled: false } : i)),
+		})),
+	});
+}
+// a field picked back in + Filter's list, from the value step of the one just added
+async function swap_filter(fieldname, item) {
+	d.remove_filter(fieldname);
+	await nextTick();
+	add_filter({ item });
 }
 // the fields a person filters the cards' DocTypes by: their list view's and standard filters'
 async function often_filtered() {
@@ -467,8 +493,9 @@ async function add_filter({ item }) {
 	}
 	if (!fieldname) return;
 	await nextTick();
+	const fields = fields_step(item.key);
 	// after + Filter's picker has closed and given the focus back
-	setTimeout(() => filter_controls[fieldname]?.open_value(), 0);
+	setTimeout(() => filter_controls[fieldname]?.open_value(fields, item.key), 0);
 }
 
 // -- Save and Discard
@@ -833,6 +860,7 @@ const SPAN = {
 						@applies_to="(v) => set_applies_to(f, v)"
 						@remove="d.remove_filter(f.fieldname)"
 						@field="(dt, field) => d.set_record_field(f.fieldname, dt, field)"
+						@swap="(item) => swap_filter(f.fieldname, item)"
 					/>
 					<template v-if="editing">
 						<BarButton
@@ -840,7 +868,7 @@ const SPAN = {
 							variant="ghost"
 							icon="lucide-plus"
 							:label="__('Filter')"
-							:name="__('Add a filter')"
+							:name="__('Add a dashboard filter')"
 							:root="filter_root"
 							data-add-filter
 							@pick="add_filter"
@@ -888,6 +916,7 @@ const SPAN = {
 				>
 					<ResultState
 						kind="empty"
+						icon="lucide-layout-dashboard"
 						:message="__('This dashboard is empty')"
 						:detail="
 							editing

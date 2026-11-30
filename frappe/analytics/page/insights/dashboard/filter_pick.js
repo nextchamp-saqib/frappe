@@ -105,3 +105,32 @@ export function picked({ item, value, path } = {}) {
 	if (!item || item.key === BETWEEN) return null;
 	return { value: item.key === ANY ? null : item.key };
 }
+
+/** A tree's records as the bar's checklist shows them: each group above its children, children
+ * indented by `depth`, siblings A to Z; a group says that picking it takes in what is under it.
+ * `nodes` are `{name, parent, is_group}`; a node whose parent is not among them is a root. */
+export function tree_rows(nodes, __ = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k])) {
+	const names = new Set(nodes.map((n) => n.name));
+	const children = {};
+	for (const n of nodes) {
+		const up = n.parent && names.has(n.parent) ? n.parent : "";
+		(children[up] ||= []).push(n);
+	}
+	const out = [];
+	const walk = (up, depth) => {
+		for (const n of (children[up] || []).sort((a, b) => a.name.localeCompare(b.name))) {
+			const under = (children[n.name] || []).length;
+			out.push({
+				key: n.name,
+				label: n.name,
+				depth,
+				...(n.is_group && under
+					? { hint: __("and all under it"), hint_always: true }
+					: {}),
+			});
+			walk(n.name, depth + 1);
+		}
+	};
+	walk("", 0);
+	return out;
+}
