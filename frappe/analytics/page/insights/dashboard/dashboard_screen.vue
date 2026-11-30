@@ -1160,6 +1160,7 @@ const SPAN = {
 			@discard="discard_question.answer(true)"
 		/>
 		<Dialog
+			size="md"
 			:open="Boolean(going_to_explore)"
 			:title="__('Save the dashboard first?')"
 			@update:open="(v) => !v && (going_to_explore = null)"
@@ -1184,6 +1185,7 @@ const SPAN = {
 			</template>
 		</Dialog>
 		<Dialog
+			size="md"
 			v-model:open="deleting"
 			:title="__('Delete {0}?', [dash?.dashboard_name || dash?.name || ''])"
 		>
