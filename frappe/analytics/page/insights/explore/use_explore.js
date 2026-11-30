@@ -28,6 +28,9 @@ import {
 	count_result as counted_steps,
 	filter_result as filtered_steps,
 	offers_next,
+	over_parts,
+	with_over,
+	without_over,
 	chart_type_of,
 	date_field_of,
 	offered_date_field,
@@ -115,6 +118,13 @@ export function use_explore(props, { embedded = false } = {}) {
 	// the saved chart's steps as saved, to tell whether anything changed since
 	const saved_steps = ref(null);
 	let take_saved = false;
+	// a card's chart opened from its dashboard: the dashboard's filters, period and grain over step
+	// `at` ({at, parts}: state.js `over_parts`). They are shown, never the chart's own: Save leaves
+	// them out, and only a change of the person's enables it (critic 5 #3)
+	const over = shallowRef(null);
+	const own_steps = computed(() =>
+		over.value ? without_over(steps.value, over.value.at, over.value.parts) : steps.value
+	);
 	// a refusal's way taken on a saved chart: shown for this visit, not a change to the chart, so
 	// picking one never marks another person's chart as changed (critic 125 #7). Back returns to
 	// the steps as they were; Keep, for one who may change the chart, makes it an edit to save.
@@ -126,8 +136,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		() =>
 			Boolean(chart_ref.value) &&
 			!only_visit() &&
-			JSON.stringify(steps.value) !== saved_steps.value &&
-			!same_steps(JSON.parse(saved_steps.value || "[]"), steps.value, ctx.value)
+			JSON.stringify(own_steps.value) !== saved_steps.value &&
+			!same_steps(JSON.parse(saved_steps.value || "[]"), own_steps.value, ctx.value)
 	);
 	// the steps as the screen opened, once its first result settled them (a default sort, a
 	// date field): work the person did is what differs from them, and only that is kept or asked
@@ -438,7 +448,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			// a chart opens as saved once its first result has set what the screen fills in
 			if (take_saved && mine === request) {
 				take_saved = false;
-				saved_steps.value = JSON.stringify(steps.value);
+				saved_steps.value = JSON.stringify(own_steps.value);
 			}
 			if (take_baseline && mine === request) {
 				take_baseline = false;
@@ -729,10 +739,12 @@ export function use_explore(props, { embedded = false } = {}) {
 		};
 		// a list of the first step's rows is saved as a List chart (grammar L1, spec part 8)
 		const as_list = shown.value === 0 && current_mode.value === "rows";
+		// the chart's own: a dashboard's filters and period shown over it are not kept (critic 5 #3)
+		const mine = own_steps.value;
 		const base = as_list
-			? list_spec(steps.value, 0, step.value.columns ? null : default_columns(0), ctx.value)
-			: to_spec(steps.value, shown.value, ctx.value);
-		const saved = JSON.parse(JSON.stringify(steps.value));
+			? list_spec(mine, 0, step.value.columns ? null : default_columns(0), ctx.value)
+			: to_spec(mine, shown.value, ctx.value);
+		const saved = JSON.parse(JSON.stringify(mine));
 		if (typed !== undefined) saved[shown.value].options = JSON.parse(JSON.stringify(options));
 		const explore_state = { steps: saved, at: at.value };
 		const { name, modified } = await write_chart(
@@ -752,7 +764,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		);
 		drop_typed();
 		chart_ref.value = { name, title, can_write: true, modified };
-		saved_steps.value = baseline.value = JSON.stringify(steps.value);
+		saved_steps.value = JSON.stringify(own_steps.value);
+		baseline.value = JSON.stringify(steps.value);
 		visit.value = null;
 		clear_draft();
 		return { charts: [name] };
@@ -964,6 +977,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		fixed.value = null;
 		saved_steps.value = null;
 		take_saved = false;
+		over.value = null;
 		baseline.value = null;
 		take_baseline = false;
 		draft_key = null;
@@ -1021,12 +1035,28 @@ export function use_explore(props, { embedded = false } = {}) {
 					fixed.value = c;
 					return;
 				}
-				// from a dashboard's card: the chart with the dashboard's filters and period over it,
-				// as unsaved work; its type, title and options stay the chart's
-				// a List's rows come back as a step, with the dashboard's filters (steps_for_spec)
-				const over = run_over_chart(c.spec, parse(q.spec));
+				// from a dashboard's card: the chart with the dashboard's filters and period over it;
+				// its type, title and options stay the chart's
+				const run = run_over_chart(c.spec, parse(q.spec));
 				const left = left_out_words(q);
-				const shown = over ? await steps_for_spec(over, c.chart_type) : null;
+				// the dashboard's parts over the chart's own steps, held apart: the chart opens
+				// unchanged, and Save keeps only what the person changes
+				const parts = run && over_parts(c.spec, run);
+				if (parts) {
+					const i = Math.max(0, Math.min(next_at, next.length - 1));
+					const on = i > 0 && is_empty_step(next[i]) ? i - 1 : i;
+					over.value = { at: on, parts };
+					next = with_over(next, on, parts);
+					take_saved = take_baseline = true;
+					note.value = {
+						text: over_note(run_over_words(c.spec, run)),
+						description: [__("Save keeps them out of the chart."), left]
+							.filter(Boolean)
+							.join(" "),
+					};
+				}
+				// a run the screen cannot hold apart: shown as unsaved work over the chart
+				const shown = run && !parts ? await steps_for_spec(run, c.chart_type) : null;
 				if (shown) {
 					const { explore, ...options } = c.options || {};
 					Object.assign(shown[shown.length - 1], { chart_type: c.chart_type, options });
@@ -1035,18 +1065,19 @@ export function use_explore(props, { embedded = false } = {}) {
 					steps.value = shown;
 					at.value = shown.length - 1;
 					note.value = {
-						text: over_note(run_over_words(c.spec, over)),
+						text: over_note(run_over_words(c.spec, run)),
 						description: left || undefined,
 					};
 					load_sources().catch(() => null);
 					return;
 				}
-				if (left)
+				if (left && !parts)
 					note.value = { text: __("Not filtered as the card is"), description: left };
 				take_saved = take_baseline = true;
-				draft_key = `chart:${c.name}`;
+				// work over a dashboard's run is not kept: the chart's own address reopens it bare
+				draft_key = parts ? null : `chart:${c.name}`;
 				// changes left unsaved when the person went elsewhere come back, still to be saved
-				const draft = embedded ? null : read_draft(draft_key);
+				const draft = embedded || !draft_key ? null : read_draft(draft_key);
 				if (draft?.steps?.length && !same_steps(draft.steps, next)) {
 					take_saved = take_baseline = false;
 					saved_steps.value = baseline.value = JSON.stringify(next);

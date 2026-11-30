@@ -2032,3 +2032,81 @@ export function same_steps(a, b, ctx = null) {
 		});
 	return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 }
+
+// -- a dashboard's run over a saved chart (Open in Explore from a card)
+
+/** What a dashboard's run added to a chart's spec (card_filters.js `spec_as_run`): the filters
+ * after the chart's own, and the period and grain it took the place of, each as `{own, shown}`.
+ * Null when the run differs in something else, which the screen cannot hold apart. */
+export function over_parts(chart_spec, shown_spec) {
+	if (!chart_spec || !shown_spec) return null;
+	const json = (v) => JSON.stringify(v ?? null);
+	const { filters: own_filters = [], time: own_time, ...own_rest } = chart_spec;
+	const { filters: shown_filters = [], time: shown_time, ...shown_rest } = shown_spec;
+	if (json(own_rest) !== json(shown_rest)) return null;
+	const left = (own_filters || []).map(json);
+	const filters = [];
+	for (const f of shown_filters || []) {
+		const k = left.indexOf(json(f));
+		if (k >= 0) left.splice(k, 1);
+		else if (Array.isArray(f)) filters.push([...f]);
+		else return null;
+	}
+	if (left.length) return null;
+	const part = (key, read = (v) => v) => {
+		const own = own_time?.[key] ?? null;
+		const shown = shown_time?.[key] ?? null;
+		return json(own) === json(shown) ? null : { own: read(own), shown: read(shown) };
+	};
+	const parts = {
+		filters,
+		range: part("range"),
+		interval: part("interval", (v) => (v ? SCREEN_INTERVALS[v] || null : null)),
+	};
+	return parts.filters.length || parts.range || parts.interval ? parts : null;
+}
+
+// a step's date grain, from one interval to another: its date group's, else its comparison's
+function swap_interval(step, from, to) {
+	if (!from || !to) return;
+	const dated = step.group.find((g) => g.interval);
+	if (dated?.interval === from) dated.interval = to;
+	else if (!dated && step.compare === from) step.compare = to;
+}
+
+/** The steps as the card showed them: the dashboard's parts over step `i` (`over_parts`). */
+export function with_over(steps, i, parts) {
+	const out = JSON.parse(JSON.stringify(steps));
+	const step = out[i];
+	if (!step || !parts) return out;
+	step.joins = step.filters.map((_, k) => (k && step.joins?.[k] === "or" ? "or" : "and"));
+	for (const f of parts.filters) {
+		step.joins.push("and");
+		step.filters.push([...f]);
+	}
+	if (parts.range) step.range = parts.range.shown ? { ...parts.range.shown } : null;
+	if (parts.interval) swap_interval(step, parts.interval.own, parts.interval.shown);
+	return out;
+}
+
+/** The chart's own steps under the dashboard's parts: what Save keeps and what counts as a change.
+ * A part of the dashboard's still as it came is left out; one the person changed is theirs now. */
+export function without_over(steps, i, parts) {
+	const out = JSON.parse(JSON.stringify(steps));
+	const step = out[i];
+	if (!step || !parts) return out;
+	const json = (v) => JSON.stringify(v ?? null);
+	const gone = parts.filters.map(json);
+	const kept = keep_filters(step.filters, step.joins, (f) => {
+		const k = gone.indexOf(json(f));
+		if (k < 0) return f;
+		gone.splice(k, 1);
+		return null;
+	});
+	step.filters = kept.filters;
+	step.joins = kept.joins;
+	if (parts.range && json(step.range) === json(parts.range.shown))
+		step.range = parts.range.own ? { ...parts.range.own } : null;
+	if (parts.interval) swap_interval(step, parts.interval.shown, parts.interval.own);
+	return out;
+}
