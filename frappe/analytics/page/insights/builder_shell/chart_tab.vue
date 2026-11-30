@@ -485,8 +485,9 @@ const MARK_ICON = {
 			/>
 		</Section>
 
+		<!-- a Row's series differ by colour alone, which a split's groups take from the palette -->
 		<Section
-			v-if="shows.series && values.length"
+			v-if="shows.series && values.length && !(chart_kind === 'Row' && split)"
 			:title="__('Series')"
 			:can_add="false"
 			:count="values.length"
