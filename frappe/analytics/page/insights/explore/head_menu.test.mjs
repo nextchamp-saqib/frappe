@@ -96,13 +96,13 @@ test("an amount's head sorts largest and smallest, as a number's does", () => {
 });
 
 test("critic 4 F-31: a date sorts oldest or newest first, in rows and as a value", () => {
-  const date = { key: "posting_date", label: "Posting Date", type: "Date" };
+  const date = { key: "posting_date", label: "Posting Date", type: "date" };
   const rows = { ...at, kind: "rows", values: [] };
   assert.deepEqual(labels(head_options(date, rows, act))[0], [
     "Sort",
     ["Oldest first", "Newest first"],
   ]);
-  const last = { key: "last", label: "Last Posting Date", type: "Date" };
+  const last = { key: "last", label: "Last Posting Date", type: "date" };
   const value = { ...at, values: ["last"] };
   assert.deepEqual(labels(head_options(last, value, act))[0], [
     "Sort",

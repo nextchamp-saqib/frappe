@@ -6,7 +6,8 @@
 
 import { is_numeric } from "../builder_shell/result_format.js";
 
-const DATES = new Set(["Date", "Datetime"]);
+// the list's type of a date or datetime column (result_columns.js)
+const DATES = new Set(["date"]);
 
 const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
 
