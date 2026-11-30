@@ -43,6 +43,7 @@ import {
 	number_keys,
 	numbers_with,
 	numbers_of,
+	shows_default_count,
 	own_value_name,
 	renamed,
 	show_as_short,
@@ -117,6 +118,8 @@ function item_label(n, k) {
 	return product_name({ ...n, where: [] }).replace(COMPANY, "");
 }
 function item_value(n) {
+	// the product's Count, until the person makes it theirs (grammar U8)
+	if (shows_default_count(step.value)) return __("default");
 	const was = value(n);
 	if (!n.where?.length || n.show_as || own_name(n)) return was;
 	const where = __("where {0}", [where_words(n.where)]);
@@ -461,6 +464,8 @@ function add({ anchor, opener }) {
 }
 function edit(el, k) {
 	check_metric_permission();
+	// the product's Count opened is the person's: the first value no longer takes its place
+	if (shows_default_count(step.value)) set_numbers(shown.value);
 	// opened at its top, so what can be done to it is one step away (ticket 113)
 	open.value = {
 		anchor: el,

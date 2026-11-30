@@ -1500,3 +1500,33 @@ test("a later step's last group goes, and its Count stays: it counts the result'
   first.group = [{ field: "customer" }];
   assert.equal(numbers_without_group(first), null);
 });
+
+import { same_steps, shows_default_count } from "./state.js";
+
+test("the product's Count says so; a reopened chart's Count is the person's (ticket 117)", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  assert.equal(shows_default_count(s), true);
+  const back = steps_from_spec(to_spec([s], 0, ctx));
+  assert.equal(back[0].numbers.length, 1);
+  assert.equal(shows_default_count(back[0]), false);
+  const sum = {
+    kind: "field",
+    aggregate: "Sum",
+    field: "grand_total",
+    id: "s",
+  };
+  assert.deepEqual(
+    numbers_with(back, 0, sum).map((n) => n.aggregate),
+    ["Count", "Sum"]
+  );
+  // the product's Count made the person's by opening it is no change to save
+  const opened = {
+    ...s,
+    numbers: [{ kind: "field", aggregate: "Count", id: "count" }],
+  };
+  assert.ok(same_steps([s], [opened]));
+  assert.ok(!same_steps([s], [{ ...s, numbers: [sum] }]));
+  // not grouped: no Count is shown
+  assert.equal(shows_default_count(new_step(SI)), false);
+});

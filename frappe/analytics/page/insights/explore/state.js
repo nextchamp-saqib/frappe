@@ -117,6 +117,13 @@ export function numbers_of(step) {
 	return step.group.length ? [{ kind: "field", aggregate: "Count", id: "count" }] : [];
 }
 
+/** Whether step i shows the product's Count: it groups and the person picked no value. Its item
+ * says "default"; it becomes theirs once they open it, rename it, filter it or pick it again, and
+ * a reopened chart's Count is always theirs (grammar U8). */
+export function shows_default_count(step) {
+	return Boolean(step && !step.numbers.length && step.group.length);
+}
+
 /** Step i's numbers with `n` added. The Count a grouped step shows while none is picked is the
  * product's, so the first value takes its place; it stays where a formula being added names it, or
  * a later step reads it. */
@@ -1169,7 +1176,8 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 		steps = [new_step(source)];
 	}
 	const step = steps[steps.length - 1];
-	step.numbers = is_default_count(numbers, spec) ? [] : numbers;
+	// a reopened chart's Count is the person's: they saved it (ticket 117)
+	step.numbers = numbers;
 	step.group = [];
 	for (const g of spec.group_by || []) {
 		if (typeof g === "string") {
@@ -1356,18 +1364,6 @@ function related_from_spec(r) {
 		related,
 		ui: { how, name: r.doctype, named: Boolean(label) },
 	};
-}
-
-function is_default_count(numbers, spec) {
-	return (
-		numbers.length === 1 &&
-		numbers[0].kind === "field" &&
-		numbers[0].aggregate === "Count" &&
-		!numbers[0].where?.length &&
-		!numbers[0].label &&
-		!numbers[0].show_as &&
-		(spec.group_by?.length || spec.time?.interval)
-	);
 }
 
 function number_from_metric(m, id_of = () => null) {
@@ -1640,11 +1636,13 @@ export function same_work(draft, fresh) {
 export function same_steps(a, b, ctx = null) {
 	const plain = (steps) =>
 		steps.map((s, i) => {
-			const place = new Map((s.numbers || []).map((n, k) => [n.id, k]));
+			// the product's Count and the same Count made the person's are one spec
+			const shown = s.group ? numbers_of(s) : s.numbers || [];
+			const place = new Map(shown.map((n, k) => [n.id, k]));
 			const label_of = (f) => (ctx?.label_of ? ctx.label_of(i, f) : f);
 			const own = (n) => !ctx || n.kind === "saved" || own_value_name(n, label_of, ctx.__);
 			// a value's fields in one order: a rename writes its label and key after the rest
-			const numbers = (s.numbers || []).map(({ id, ...n }) =>
+			const numbers = shown.map(({ id, ...n }) =>
 				Object.fromEntries(
 					Object.entries(
 						n.tokens
