@@ -186,11 +186,15 @@ function card_level(card, said) {
 		? card.sources.map((x) => {
 				const shared = others(x.doctype);
 				return {
-					label: shared.length
-						? __("{0}, as on {1}", [__(x.doctype), shared.join(", ")])
-						: card.sources.length > 1
-						? __(x.doctype)
-						: __("Fields that hold a {0}", [target.value]),
+					// a heading is one line: one other card by name, more by their count
+					label:
+						shared.length === 1
+							? __("{0}, as on {1}", [__(x.doctype), shared[0]])
+							: shared.length
+							? __("{0}, as on {1} other cards", [__(x.doctype), shared.length])
+							: card.sources.length > 1
+							? __(x.doctype)
+							: __("Fields that hold a {0}", [target.value]),
 					items: x.r.candidates.map((c) => ({
 						key: `${x.doctype}|${c.key}`,
 						label: c.label,

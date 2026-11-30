@@ -122,7 +122,8 @@ defineExpose({ scroll_to, scroll_to_current, items });
 					class="flex h-7 items-center px-2 text-sm-medium leading-tighter text-ink-gray-4"
 					role="presentation"
 				>
-					<span class="truncate">{{ r.label }}</span>
+					<!-- a heading cut by the width is read whole on hover -->
+					<span class="truncate" :title="r.label">{{ r.label }}</span>
 				</div>
 				<div
 					v-else
@@ -245,7 +246,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 				role="presentation"
 				data-stuck-heading
 			>
-				<span class="truncate">{{ stuck.label }}</span>
+				<span class="truncate" :title="stuck.label">{{ stuck.label }}</span>
 			</div>
 		</div>
 		<div v-else class="px-2 py-1.5 text-base text-ink-gray-5" data-slot="empty" role="status">
