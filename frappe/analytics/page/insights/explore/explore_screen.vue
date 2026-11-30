@@ -975,6 +975,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:columns="shown_result.columns"
 						:rows="shown_result.rows"
 						:totals="shown_result.totals || null"
+						:order="ex.spec.value?.order_by || null"
 						:options="chart_options"
 						:subtitle="subtitle"
 						:title="ex.chart_options.value.title || chart_ref?.title || ''"

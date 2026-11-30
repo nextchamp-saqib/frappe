@@ -291,6 +291,7 @@ defineExpose({ refresh, result, made_from });
 					:partial="result.partial"
 					:limited_by="result.limited_by || null"
 					:totals="result.totals || null"
+					:order="chart.spec?.order_by || null"
 					:range_end="result.covers?.end || null"
 					:options="options"
 					:title="title"

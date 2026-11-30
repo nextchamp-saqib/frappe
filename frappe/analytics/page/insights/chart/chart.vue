@@ -23,6 +23,8 @@ const props = defineProps({
 	limited_by: { type: Array, default: null },
 	// the result's totals, the spec run without its groups, for a Table's total row
 	totals: { type: Object, default: null },
+	// the spec's `order_by`, which a Table's head shows
+	order: { type: Array, default: null },
 	// the last day of the result's range, for `options.axis_to_range_end`
 	range_end: { type: String, default: null },
 	options: { type: Object, default: () => ({}) },
@@ -212,6 +214,7 @@ function on_number_click() {
 				:permission="is_permission || is_hint"
 				v-bind="shared"
 				:fit_rows="Boolean(onMore)"
+				:order="order"
 				@row-click="on_select"
 				@more="onMore?.()"
 			>

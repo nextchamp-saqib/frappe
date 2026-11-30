@@ -20,6 +20,8 @@ const props = defineProps({
 	error: { type: String, default: null },
 	// a card of a fixed height: it shows the whole rows that fit and says how many more (`more`)
 	fit_rows: { type: Boolean, default: false },
+	// the spec's `order_by`: the rows come in it, and its column's head shows the arrow until a click
+	order: { type: Array, default: null },
 });
 const emit = defineEmits(["row-click", "more"]);
 
@@ -128,8 +130,14 @@ function tint(item, column) {
 	};
 }
 
+// a group's own order (`values`) is no column's direction: no arrow
+const saved = computed(() => {
+	const o = props.order?.[0];
+	if (!o || o.values || !columns.value.some((c) => c.name === o.by)) return null;
+	return { key: o.by, direction: o.order || "asc" };
+});
 const sort_of = computed(() =>
-	sort.value.by ? { key: sort.value.by, direction: sort.value.order } : null
+	sort.value.by ? { key: sort.value.by, direction: sort.value.order } : saved.value
 );
 </script>
 
