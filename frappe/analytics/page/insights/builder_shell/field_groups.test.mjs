@@ -110,3 +110,26 @@ test("critic 4 F-24: a base_ amount named otherwise takes its twin's name, and b
     base_change_amount: { label: "Change Amount", hint: "Company Currency" },
   });
 });
+
+import { is_rate } from "./field_groups.js";
+
+test("critic 4 F-24: a rate or a percentage is not summed, an amount is", () => {
+  const f = (label, fieldtype = "Float") => ({ label, fieldtype });
+  for (const r of [
+    f("Exchange Rate"),
+    f("Commission Rate"),
+    f("Rate", "Currency"),
+    f("Base Rate (Company Currency)", "Currency"),
+    f("Discount Percentage"),
+    f("Total Margin", "Percent"),
+  ])
+    assert.equal(is_rate(r), true, r.label);
+  for (const a of [
+    f("Grand Total", "Currency"),
+    f("Discount Amount", "Currency"),
+    f("Base Change Amount (Company Currency)", "Currency"),
+    f("Rate of Return Amount", "Currency"),
+    f("Total Commission", "Currency"),
+  ])
+    assert.equal(is_rate(a), false, a.label);
+});

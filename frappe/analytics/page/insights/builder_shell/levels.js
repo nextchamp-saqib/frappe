@@ -12,7 +12,13 @@ import { translate as __ } from "@framework/ui/utils";
 import { AGGREGATES, INTERVALS, is_numeric, plural } from "../explore/state.js";
 import { meta_now } from "../explore/meta.js";
 import { condition_kind, DATE_FILTER_PERIODS, has_contains, has_set } from "./conditions.js";
-import { currency_noun, currency_twins, field_groups, number_fields } from "./field_groups.js";
+import {
+	currency_noun,
+	currency_twins,
+	field_groups,
+	is_rate,
+	number_fields,
+} from "./field_groups.js";
 import { AFTER, BEFORE, BETWEEN, IS_SET, NOT_SET, period_groups } from "./periods.js";
 import {
 	field_icon,
@@ -639,7 +645,8 @@ export function values_level(v, { formula = true, saved = [] } = {}) {
 	const dates = fields.filter(is_date);
 	const distinct = fields.filter((f) => f.can_group !== false && !f.each);
 	const kinds = [
-		["Sum", numbers],
+		// a sum of rates is no amount (critic 4 F-24)
+		["Sum", numbers.filter((f) => !is_rate(f))],
 		["Average", numbers],
 		["Min", [...numbers, ...dates]],
 		["Max", [...numbers, ...dates]],

@@ -98,6 +98,14 @@ function rank(lead, f) {
 /** The fields a sum or an average reads, the ones a person means first: amounts (the company's
  * currency before the document's), then other numbers, and rates and percentages last, since a
  * sum of an exchange rate means nothing (critic 87 #18). */
+/** Whether a sum of the field means nothing: a rate or a percentage of each record ("Exchange
+ * Rate", "Commission Rate", "Discount Percentage"). Its average, least and most still do. */
+export function is_rate(f) {
+	// "Base Rate (Company Currency)" is a rate too: its currency is said after it
+	const label = String(f.label || "").replace(/\s*\(.*\)\s*$/, "");
+	return f.fieldtype === "Percent" || /\b(rate|percent|percentage)$/i.test(label);
+}
+
 export function number_fields(fields) {
 	const weight = (f) => {
 		const label = String(f.label);
