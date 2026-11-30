@@ -75,6 +75,7 @@ from frappe.analytics.terms import (
 	MAX_ROWS,
 	aggregate_term,
 	as_json_value,
+	column_of,
 	is_tree,
 	local_dict,
 	source_has_field,
@@ -328,6 +329,7 @@ class Query:
 		label: str | None = None,
 		fill_empty_periods: bool = True,
 		stored: Spec | None = None,
+		is_sub_query: bool = False,
 	):
 		self.spec = spec
 		# the spec as it is saved, before a request changes it: the ways of a refusal are made of it
@@ -373,8 +375,8 @@ class Query:
 
 		# filter values the user's User Permissions exclude: reported, never answered as zero
 		self.not_permitted = []
-		# set on the sub-queries this query runs itself, so they do not run their own
-		self.is_sub_query = False
+		# a query this query runs itself: it runs no sub-query of its own
+		self.is_sub_query = is_sub_query
 		self._step_sources = {}
 		self._doctype_reads = {}  # an aggregate's id -> its DocTypeRead
 		self._step_plans = {}  # an aggregate's id -> (its step's source, the filters on it)
@@ -585,9 +587,9 @@ class Query:
 		if not spec.interval:
 			# the raw numbers: a change needs periods
 			spec = replace(spec, metrics=tuple(replace(m, show_as=None) for m in spec.metrics))
-		q = Query(spec, steps=self.steps, options=replace(options, compare_to_date=False))
-		q.is_sub_query = True
-		return q.run()
+		return Query(
+			spec, steps=self.steps, options=replace(options, compare_to_date=False), is_sub_query=True
+		).run()
 
 	# filters on a record the user may not see, and a refused result
 
@@ -1525,16 +1527,19 @@ def evaluate(node, values: dict):
 
 
 def group_column(meta, g):
-	"""A group on a field of the DocType itself: a linked field's path is `Links.column`'s."""
-	df = meta.get_field(g)
-	out = {
-		"name": g,
-		"label": _(meta.get_label(g)),
-		"kind": "group",
-		"fieldtype": df.fieldtype if df else "Data",
-		"options": df.options if df and df.fieldtype in ("Link", "Select", "Dynamic Link") else None,
-	}
-	if df and df.ignore_user_permissions:
+	"""A group on a field of the DocType itself, as `terms.column_of` reads the field; a linked
+	field's path is `Links.column`'s. A standard field with no DocField (`owner`, `creation`) groups
+	as text, its value as stored."""
+	if not (df := meta.get_field(g)):
+		return {
+			"name": g,
+			"label": _(meta.get_label(g)),
+			"kind": "group",
+			"fieldtype": "Data",
+			"options": None,
+		}
+	out = {**column_of(meta, g), "kind": "group"}
+	if df.ignore_user_permissions:
 		# a step's filter on it is not limited by User Permissions either
 		out["ignore_user_permissions"] = 1
 	return out
@@ -1759,6 +1764,15 @@ class DocTypeRead:
 		if extra_groups:
 			q = q.groupby(*extra_groups)
 		return q
+
+
+def formula_date_field(formula: str | None) -> str | None:
+	"""The date field a saved formula with none of its own reads over time: that of the first
+	Metric it names that has one."""
+	for ref in FORMULA_REF.findall(formula or ""):
+		if field := frappe.get_cached_value("Metric", ref, "date_field"):
+			return field
+	return None
 
 
 def metric_doctypes(m, depth=0) -> set[str]:

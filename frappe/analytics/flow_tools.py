@@ -17,7 +17,6 @@ from frappe.analytics import api, check_enabled, engine, is_enabled
 from frappe.analytics.spec import (
 	DOCTYPE_AGGREGATES,
 	DOCTYPE_FORMATS,
-	FORMULA_REF,
 	dump,
 	dump_stored,
 	parse,
@@ -365,11 +364,7 @@ def _metric_date_field(name: str) -> str | None:
 		return None
 	if row.date_field or row.type != "Formula":
 		return row.date_field
-	# a formula reads over time by its parts' date field, as `api.search_metrics` says
-	for ref in FORMULA_REF.findall(row.formula or ""):
-		if field := frappe.get_cached_value("Metric", ref, "date_field"):
-			return field
-	return None
+	return engine.formula_date_field(row.formula)
 
 
 # keeping the answer

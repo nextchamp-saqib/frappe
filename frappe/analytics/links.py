@@ -203,34 +203,21 @@ class Links:
 		return column["options"] if column["fieldtype"] == "Link" else ""
 
 	def column(self, path: str) -> dict:
-		"""A group column for a path: the field's own label, and `path_label` with every hop."""
+		"""A group column for a path: the field's own column (`terms.column_of`), and `path_label`
+		with every hop."""
 		hops, doctype, fieldname = self.walk(path)
 		labels = [_(frappe.get_meta(d).get_label(s)) if s != PARENT else _(t) for d, s, t in hops]
 		if fieldname == PARENT:
-			df, label = None, _(self.parent_doctype)
+			column = {"name": path, "label": _(self.parent_doctype), "fieldtype": "Link"}
+			column["options"] = self.parent_doctype
 		else:
 			meta = frappe.get_meta(doctype)
-			df = meta.get_field(fieldname)
-			label = _(df.label if df else meta.get_label(fieldname))
-		standard = column_of(frappe.get_meta(doctype), fieldname) if not df and fieldname != PARENT else {}
-		fieldtype = (
-			df.fieldtype if df else standard.get("fieldtype", "Link" if fieldname == PARENT else "Data")
-		)
-		options = df.options if df else standard.get("options")
-		if fieldname == PARENT:
-			options = self.parent_doctype
-		if fieldname == "name":
-			fieldtype, options = "Link", doctype
-		column = {
-			"name": path,
-			"label": label,
-			"path_label": ": ".join([*labels, label]),
-			"kind": "group",
-			"fieldtype": fieldtype,
-			"options": options if fieldtype in ("Link", "Select", "Dynamic Link") else None,
-		}
-		if df and df.ignore_user_permissions:
-			column["ignore_user_permissions"] = 1
+			column = {**column_of(meta, fieldname), "name": path}
+			if fieldname == "name":
+				column.update(fieldtype="Link", options=doctype)
+			if (df := meta.get_field(fieldname)) and df.ignore_user_permissions:
+				column["ignore_user_permissions"] = 1
+		column.update(kind="group", path_label=": ".join([*labels, column["label"]]))
 		return column
 
 	# permission

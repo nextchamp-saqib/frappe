@@ -23,7 +23,6 @@ from frappe.analytics.periods import range_bounds, range_filters
 from frappe.analytics.rows import readable_formula
 from frappe.analytics.spec import (
 	EACH_FIELDS,
-	FORMULA_REF,
 	AggregateMetric,
 	Filter,
 	FormulaMetric,
@@ -1362,9 +1361,7 @@ def search_metrics(
 				continue
 			m["filters"] = loads(m.filters) or []
 			if m.type == "Formula" and not m.date_field:
-				# a formula reads over time by its parts' date field
-				for ref in FORMULA_REF.findall(m.formula or ""):
-					m["date_field"] = m["date_field"] or frappe.get_cached_value("Metric", ref, "date_field")
+				m["date_field"] = engine.formula_date_field(m.formula)
 			m["field_label"] = _field_label(m)
 			m["words"] = in_words(m)
 			m["key"] = key_of(m.name)
