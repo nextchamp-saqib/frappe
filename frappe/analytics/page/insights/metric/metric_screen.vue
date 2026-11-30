@@ -432,7 +432,13 @@ ask_before_leaving(host, unsaved, async () => {
 			kind="failed"
 			:message="__('This metric could not open')"
 			:detail="m.load_error.value"
-			:actions="[]"
+			:actions="
+				m.load_retry.value
+					? [{ key: 'retry', label: __('Retry'), icon: 'lucide-rotate-cw' }]
+					: []
+			"
+			data-metric="failed"
+			@action="m.reopen()"
 		/>
 		<ResultState v-else-if="!m.ready.value" kind="loading" />
 		<!-- a new metric for one who may not make one: no empty editor that cannot save -->

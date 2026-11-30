@@ -11,7 +11,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { write_chart } from "../charts.js";
-import { can_retry, error_text } from "../errors.js";
+import { can_retry, error_text, stale_note } from "../errors.js";
 import { today } from "../dates.js";
 import {
 	explore_intent,
@@ -303,6 +303,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	const result = shallowRef(null); // grouped or number: the engine's result
 	const rows = shallowRef(null); // rows mode: {columns, rows, total}
 	const error = ref(null);
+	// a refresh that failed over a result kept on screen: { text, description, retry }
+	const stale = ref(null);
 	let request = 0;
 
 	const current_mode = computed(() => (step.value ? mode(step.value) : "rows"));
@@ -344,11 +346,27 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 
 	let shown_at = null;
+	// the request that gave the result on screen, and when: a Refresh of the same that fails keeps
+	// it, said to be old, with Retry (T5; critic 5 B-3)
+	let shown_key = null;
+	let shown_time = null;
 	async function refresh({ more = false } = {}) {
 		if (!step.value) return;
 		const mine = ++request;
 		const i = shown.value;
+		let asked = null;
+		const ask = async (method, args) => {
+			const key = JSON.stringify([method, args]);
+			asked = key;
+			const out = await call(method, args);
+			if (mine === request) {
+				shown_key = key;
+				shown_time = new Date();
+			}
+			return out;
+		};
 		loading.value = true;
+		stale.value = null;
 		error.value = null;
 		error_retry.value = false;
 		error_kind.value = null;
@@ -392,7 +410,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				// the first N of the groups the filters keep, and the rest (critic 4 F-1), or an
 				// order a page of rows cannot take: the query the chart is saved as, in the grouped
 				// step's Order
-				const out = await call("frappe.analytics.api.query", {
+				const out = await ask("frappe.analytics.api.query", {
 					spec: to_spec(steps.value, i, ctx.value),
 				});
 				if (mine !== request) return;
@@ -422,7 +440,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					ctx.value
 				);
 				const start = more ? rows.value?.rows.length || 0 : 0;
-				const out = await call("frappe.analytics.api.get_rows", {
+				const out = await ask("frappe.analytics.api.get_rows", {
 					rows: args,
 					start,
 					// the chart draws the rows a step's filter keeps: all of them, up to a server's page
@@ -433,7 +451,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				rows.value = more ? { ...out, rows: [...rows.value.rows, ...out.rows] } : out;
 				result.value = null;
 			} else {
-				const out = await call("frappe.analytics.api.query", {
+				const out = await ask("frappe.analytics.api.query", {
 					spec: spec.value,
 					compare_to_date: compares(s) ? 1 : 0,
 					// a Table's total row: the spec run without its groups, right for an average too
@@ -449,6 +467,15 @@ export function use_explore(props, { embedded = false } = {}) {
 			if (mine !== request) return;
 			// a source the user may not read: nothing on the screen can help, so it says only that
 			if (e?.exc_type === "PermissionError") load_failed(e);
+			else if (
+				can_retry(e) &&
+				(result.value || rows.value) &&
+				(more || (asked && asked === shown_key))
+			)
+				stale.value = {
+					...stale_note(e, shown_time, { __, locale: host.locale, more }),
+					retry: () => refresh({ more }),
+				};
 			else {
 				error.value = plain_error(e);
 				error_retry.value = can_retry(e);
@@ -1289,6 +1316,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		result,
 		rows,
 		error,
+		stale,
 		refresh,
 		current_mode,
 		spec,

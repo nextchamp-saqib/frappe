@@ -10,7 +10,7 @@ import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { save_as_read } from "../charts.js";
-import { error_text, is_permission_error } from "../errors.js";
+import { can_retry, error_text, is_permission_error } from "../errors.js";
 import { field_words } from "../field_words.js";
 
 import { load_meta, meta_now } from "../explore/meta.js";
@@ -70,6 +70,8 @@ export function use_metric(props) {
 	const info = ref(null);
 	const can_write = ref(false);
 	const load_error = ref(null);
+	// the open failed in a way a second try may mend: offered with a Retry (T5)
+	const load_retry = ref(false);
 	const ready = ref(false);
 	// unsaved changes to a saved metric come back after the person went elsewhere inside Desk,
 	// which an island cannot stop
@@ -113,7 +115,10 @@ export function use_metric(props) {
 			["document_type", "aggregate", "field", "filters", "formula"].map((f) => pick(doc)[f])
 		);
 	const is_formula = computed(() => doc.type === "Formula");
-	const title = computed(() => info.value?.metric_name || info.value?.name || __("New Metric"));
+	// a metric not read yet, or that failed to open, is still the one its address names (critic 5 B-6)
+	const title = computed(
+		() => info.value?.metric_name || info.value?.name || name.value || __("New Metric")
+	);
 	const dirty = computed(
 		() => ready.value && (is_new.value || JSON.stringify(pick(doc)) !== saved.value)
 	);
@@ -129,6 +134,7 @@ export function use_metric(props) {
 		ready.value = false;
 		lock.value = null;
 		load_error.value = null;
+		load_retry.value = false;
 		info.value = null;
 		try {
 			if (name.value) {
@@ -188,6 +194,7 @@ export function use_metric(props) {
 			ready.value = true;
 		} catch (e) {
 			load_error.value = plain_error(e);
+			load_retry.value = can_retry(e);
 		}
 	}
 
@@ -517,14 +524,19 @@ export function use_metric(props) {
 			if (key === opened) return;
 			opened = key;
 			sort.value = null;
-			await open();
-			await load_fields();
-			if (is_new.value && !doc.date_field && !is_formula.value)
-				doc.date_field = pick_date_field(fields.value);
-			refresh();
+			await reopen();
 		},
 		{ immediate: true }
 	);
+	// the address's metric read again: the first open, and Retry when it failed
+	async function reopen() {
+		await open();
+		if (load_error.value) return;
+		await load_fields();
+		if (is_new.value && !doc.date_field && !is_formula.value)
+			doc.date_field = pick_date_field(fields.value);
+		refresh();
+	}
 	// the metric as stored now, the page's changes and their draft gone
 	async function reload() {
 		discard();
@@ -539,6 +551,8 @@ export function use_metric(props) {
 		info,
 		can_write,
 		load_error,
+		load_retry,
+		reopen,
 		restored,
 		discard,
 		reload,
