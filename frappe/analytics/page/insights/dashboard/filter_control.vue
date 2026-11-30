@@ -250,7 +250,8 @@ function card_level(card, said) {
 }
 
 // a record's values in a person's order (P4): a tree (Territory, Customer Group) as its tree, any
-// other A to Z, and the list says which; a search keeps Desk's ranking of what was typed
+// other A to Z; a tree's list says so, a flat one needs no heading; a search keeps Desk's ranking
+// of what was typed
 function in_order(f) {
 	const doctype = props.filter.fieldtype === "Link" && props.filter.options;
 	if (!doctype || !f.search) return;
@@ -262,7 +263,7 @@ function in_order(f) {
 			: rows.then((out) => {
 					if (!out) return search("");
 					f.failed = null;
-					f.order = out.tree ? __("As the tree") : __("A to Z");
+					f.order = out.tree ? __("As the tree") : "";
 					f.choices = out.rows;
 			  });
 	f.search("");

@@ -577,18 +577,35 @@ onMounted(() => {
 					{{ empty_words(match) }}
 				</p>
 			</div>
+			<!-- one foot, as frappe-ui MultiSelect's: what is chosen and the keys at its start (a
+			hint that has no room is left out whole), Clear and Apply at its end -->
 			<div
 				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				:class="{ 'mt-auto': !tree_many || !checklist }"
 				data-step-foot
 			>
 				<span
+					v-if="!checklist"
 					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
 					aria-live="polite"
-					>{{
-						!checklist ? why_not : picked.size ? __("{0} chosen", [picked.size]) : ""
-					}}</span
+					>{{ why_not }}</span
 				>
+				<span
+					v-else
+					class="flex h-4 min-w-0 flex-1 flex-wrap items-center gap-x-3 overflow-hidden whitespace-nowrap px-1.5 text-xs leading-4 text-ink-gray-5"
+					data-step-keys
+				>
+					<span v-if="picked.size" class="text-ink-gray-7" aria-live="polite">{{
+						__("{0} chosen", [picked.size])
+					}}</span>
+					<span v-if="values_flat.length"
+						><kbd class="font-sans">Enter</kbd> {{ __("Tick") }}</span
+					>
+					<span
+						><kbd class="font-sans">{{ apply_key }} Enter</kbd> {{ __("Apply") }}</span
+					>
+					<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
+				</span>
 				<Button
 					v-if="or"
 					size="sm"
@@ -613,19 +630,6 @@ onMounted(() => {
 					:disabled="!!why_not"
 					@click="apply"
 				/>
-			</div>
-			<div
-				v-if="checklist"
-				class="flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
-				data-step-keys
-			>
-				<span v-if="values_flat.length"
-					><kbd class="font-sans">Enter</kbd> {{ __("Tick") }}</span
-				>
-				<span
-					><kbd class="font-sans">{{ apply_key }} Enter</kbd> {{ __("Apply") }}</span
-				>
-				<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
 			</div>
 		</template>
 
