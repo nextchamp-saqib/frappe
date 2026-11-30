@@ -48,6 +48,7 @@ from frappe.analytics.spec import (
 	refuse,
 	steps_read,
 )
+from frappe.analytics.steps import StepQuery
 from frappe.analytics.terms import (
 	DATE_TYPES,
 	DESCENDANTS,
@@ -1260,11 +1261,7 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 def step_rows(query: Rows, start: int, limit: int) -> dict:
 	source = engine.load_step(query.source.step, query.steps)
 	derived = query.related_by_key()
-	spec = Spec(
-		metrics=(AggregateMetric("rows", "rows", "count", step=query.source.step),), steps=query.steps
-	)
-	q = engine.Query(spec)
-	dq = engine.StepQuery(q, source, derived)
+	dq = StepQuery(source, derived)
 	columns = list(query.columns) or list(source.columns)
 	if query.calculated:
 		refuse(

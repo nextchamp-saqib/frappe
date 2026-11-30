@@ -14,9 +14,10 @@ from pypika import Order
 import frappe
 from frappe import _
 from frappe.analytics import engine
-from frappe.analytics.links import Links
+from frappe.analytics.links import Links, derived_group_column
 from frappe.analytics.periods import period_last, period_span
 from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
+from frappe.analytics.steps import StepQuery
 from frappe.analytics.terms import as_json_value, column_of, like_text
 from frappe.utils import getdate
 
@@ -257,7 +258,9 @@ class Behind:
 			names.add(fieldname)
 			if fieldname in derived:
 				fields.append(terms(fieldname).as_(alias))
-				columns.append({**q.derived_column(derived[fieldname], links), "name": fieldname})
+				columns.append(
+					{**derived_group_column(derived[fieldname], links, derived), "name": fieldname}
+				)
 			elif "." in fieldname:
 				fields.append(terms(fieldname).as_(alias))
 				columns.append({**links.column(fieldname), "name": fieldname})
@@ -354,7 +357,7 @@ class Behind:
 				frappe.throw(_("{0} has no column {1}").format(source.label, f[0]))
 			local.append(f)
 
-		dq = engine.StepQuery(q, source, derived, metric)
+		dq = StepQuery(source, derived, metric)
 		names = list(source.columns)
 		for g in q.group_keys:
 			if g in derived and g not in names:
@@ -365,7 +368,7 @@ class Behind:
 		out_columns = []
 		for name in names:
 			if name in derived:
-				column = q.derived_column(derived[name])
+				column = derived_group_column(derived[name])
 			else:
 				c = source.columns[name]
 				column = {

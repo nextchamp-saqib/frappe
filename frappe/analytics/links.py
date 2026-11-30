@@ -499,6 +499,34 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None):
 	)
 
 
+def derived_fieldtype(d) -> str:
+	"""The fieldtype of a group in ranges or a related value."""
+	return "Data" if isinstance(d, RangeGroup) else related_fieldtype(d)
+
+
+def derived_group_column(d, links: Links | None = None, derived: dict | None = None) -> dict:
+	"""The group column a result shows for a value the spec makes of a row: a new column (made
+	through `links`), a group in ranges, a related value."""
+	if is_calculated(d):
+		return links.derived_column(d, derived)
+	if isinstance(d, RangeGroup):
+		return {
+			"name": d.key,
+			"label": d.label or d.key,
+			"kind": "group",
+			"fieldtype": "Data",
+			"options": None,
+		}
+	return {
+		"name": d.key,
+		"label": d.label or d.key,
+		"kind": "group",
+		"fieldtype": related_fieldtype(d),
+		"options": None,
+		"related": True,
+	}
+
+
 def related_fieldtype(r: Related) -> str:
 	if r.aggregate in ("count", "count_distinct"):
 		return "Int"

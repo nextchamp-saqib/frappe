@@ -7,6 +7,7 @@ no other module of `frappe.analytics`; the spec's own words are in `spec`."""
 import datetime
 from decimal import Decimal
 
+from pypika import functions as fn
 from pypika.terms import Case, Criterion
 
 import frappe
@@ -221,6 +222,15 @@ DESK_INTERVALS = {
 	"quarter": "Quarterly",
 	"year": "Yearly",
 }
+
+
+def aggregate_term(aggregate: str, term):
+	"""A metric's aggregate of a term, as pypika builds it."""
+	if aggregate == "count_distinct":
+		return fn.Count(term).distinct()
+	if aggregate == "count":
+		return fn.Count(term if term is not None else "*")
+	return {"sum": fn.Sum, "avg": fn.Avg, "min": fn.Min, "max": fn.Max}[aggregate](term)
 
 
 def like_text(text: str) -> str:

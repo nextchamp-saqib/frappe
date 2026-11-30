@@ -10,22 +10,27 @@ where the next step's metrics, related values, ranges, filters and group-bys run
 import datetime
 from decimal import Decimal
 
+from pypika import Order, Table
 from pypika import Query as PlainQuery
-from pypika import Table
-from pypika.terms import Term
+from pypika import functions as fn
+from pypika.terms import Criterion, Field, Term
 from pypika.utils import format_alias_sql
 
 import frappe
 from frappe import _
+from frappe.analytics.calculated import is_calculated
 from frappe.analytics.links import (
 	Links,
 	check_path,
 	check_related,
+	derived_fieldtype,
+	derived_group_column,
 	related_fieldtype,
 	related_query,
 	select_terms,
 )
-from frappe.analytics.spec import ZERO_WHEN_EMPTY, Related
+from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, RangeGroup, Related
+from frappe.analytics.terms import aggregate_term, filter_criterion, range_case
 from frappe.utils import get_datetime, getdate
 from frappe.utils.data import get_first_day_of_the_week
 
@@ -291,6 +296,117 @@ class StepSource:
 			elif c.get("kind") == "group":
 				point["group"][c["name"]] = value
 		return point
+
+
+class StepQuery:
+	"""Queries over an earlier step's result for one metric of a spec: its aggregate by time and
+	group, and the rows behind a point. A Link column's field and a related value are added to the
+	result as columns when a term first names them (`StepSource.linked_column`, `related_column`)."""
+
+	def __init__(self, source: "StepSource", derived: dict, metric=None):
+		self.source = source
+		self.derived = derived
+		self.metric = metric
+
+	def term(self, name):
+		if name in self.derived:
+			d = self.derived[name]
+			if is_calculated(d):
+				frappe.throw(
+					_("Make {0} in the first step: a new column is made on a DocType's rows").format(
+						frappe.bold(d.label or d.key)
+					),
+					title=_("New column"),
+				)
+			if isinstance(d, Related):
+				return Field(self.source.related_column(d))
+			if d.field in self.derived and isinstance(self.derived[d.field], RangeGroup):
+				frappe.throw(_("A group in ranges cannot read another group in ranges: {0}").format(d.field))
+			return range_case(self.term(d.field), d.ranges)
+		if "." in name and name not in self.source.columns:
+			return Field(self.source.linked_column(name))
+		if name not in self.source.columns:
+			frappe.throw(_("{0} has no column {1}").format(self.source.label, name))
+		return Field(name)
+
+	def conditions(self, filters):
+		return [self.condition(f) for f in filters]
+
+	def condition(self, f):
+		if isinstance(f, AnyOf):
+			return Criterion.any([self.condition(x) for x in f.items])
+		if isinstance(f, AllOf):
+			return Criterion.all([self.condition(x) for x in f.items])
+		column = self.source.columns.get(f[0])
+		target = column.options if column and column.fieldtype == "Link" else None
+		# a step's rows are not in the site's database: its tree is read here
+		return filter_criterion(self.term(f[0]), f[1], f[2], self.fieldtype_of(f[0]), target, names=True)
+
+	def fieldtype_of(self, name) -> str | None:
+		if name in self.derived:
+			return derived_fieldtype(self.derived[name])
+		column = self.source.columns.get(name)
+		return column.fieldtype if column else None
+
+	def column_meta(self, name):
+		if name in self.derived:
+			return derived_group_column(self.derived[name])
+		c = self.source.columns[name]
+		column = {
+			"name": name,
+			"label": c.label or name,
+			"kind": "group",
+			"fieldtype": c.fieldtype,
+			"options": c.options,
+		}
+		if c.get("path_label"):
+			column["path_label"] = c.path_label
+		if c.get("ignore_user_permissions"):
+			column["ignore_user_permissions"] = 1
+		return column
+
+	def select(self, *terms):
+		return self.source.qb.from_(self.source.table).select(*terms)
+
+	def aggregate(self, filters, interval: str | None, group_by) -> list[dict]:
+		"""The metric by the period of `interval` and the groups `group_by`, over the rows `filters`
+		keep: `_period`, `_g<i>` and `_value`."""
+		metric = self.metric
+		select, groups = [], []
+		if interval:
+			period = self.source.period(interval, self.term(metric.date_field))
+			select.append(period.as_("_period"))
+			groups.append(period)
+		for i, g in enumerate(group_by):
+			term = self.term(g.key)
+			select.append(term.as_(f"_g{i}"))
+			groups.append(self.term(g.key))
+		arg = self.term(metric.field) if metric.field else None
+		select.append(aggregate_term(metric.aggregate, arg).as_("_value"))
+		q = self.select(*select)
+		for condition in self.conditions(filters):
+			q = q.where(condition)
+		if groups:
+			q = q.groupby(*groups)
+		return self.source.run(q)
+
+	def rows(
+		self, filters, fields: list[str], start=0, limit=50, order_by=None, order="desc"
+	) -> tuple[list, int]:
+		terms = [self.term(f).as_(f) for f in fields]
+		q = self.select(*terms)
+		count = self.select(fn.Count("*").as_("_n"))
+		for condition in self.conditions(filters):
+			q = q.where(condition)
+			count = count.where(condition)
+		for by, direction in order_by or ():
+			q = q.orderby(self.term(by), order=Order.asc if direction == "asc" else Order.desc)
+		# every column breaks ties, so pages neither repeat nor skip a row
+		sorted_by = {by for by, _d in order_by or ()}
+		q = q.orderby(*(Field(f) for f in fields if f not in sorted_by))
+		q = q.limit(limit).offset(start)
+		total = self.source.run(count)[0]["_n"]
+		return self.source.run(q), total
 
 
 def arrow_type(fieldtype):
