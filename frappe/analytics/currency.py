@@ -106,17 +106,21 @@ def swap_fields(metric, swaps: dict):
 
 
 def currency_columns(
-	links: Links, columns: list[dict], shown: Collection[str], derived: dict | None = None
+	links: Links,
+	columns: list[dict],
+	shown: Collection[str],
+	derived: dict | None = None,
+	said: dict | None = None,
 ) -> list[str]:
 	"""Name on each Currency column of the source's own and linked fields, and of its new columns,
 	the field its amounts' currency is read from, as `currency_field`, so a USD invoice prints "$" on an INR
 	site. Returns those of the fields that are not in `shown`, for the caller to select beside the
-	columns."""
+	columns. `said` names, by column, the currency a value says of its field (`metric.currency`)."""
 	extra = []
 	for column in columns:
 		if column["fieldtype"] != "Currency" or column.get("related"):
 			continue
-		path = links.currency_path_of(column["name"], derived or {})
+		path = links.amount_currency_path(column["name"], derived or {}, (said or {}).get(column["name"]))
 		if is_currency_code(path):
 			column["currency"] = path
 		elif path and links.can_read(path):

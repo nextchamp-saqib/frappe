@@ -977,7 +977,7 @@ class Query:
 					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
 				)
 		if metric.currency:
-			links.amount_currency_path(metric.field, self.derived, metric.currency)
+			links.amount_currency_path(metric.field, self.derived, metric.currency, strict=True)
 		self.check_each(metric)
 		if self.range and not metric.date_field:
 			frappe.throw(

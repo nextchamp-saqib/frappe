@@ -284,7 +284,14 @@ class Behind:
 				continue
 			aliases[f"_g{i}"] = g
 			add(g, f"_g{i}" if engine.is_term(g, derived) else g)
-		for j, path in enumerate(currency_columns(links, columns, names, derived)):
+		said = {}
+		if metric.currency:
+			# a number the value says is an amount prints as one, in the currency it says
+			said[metric.field] = metric.currency
+			for c in columns:
+				if c["name"] == metric.field:
+					c["fieldtype"] = "Currency"
+		for j, path in enumerate(currency_columns(links, columns, names, derived, said)):
 			alias = f"_x{j}" if "." in path else path
 			fields.append(links.field_term(path, {}).as_(alias) if "." in path else path)
 			aliases[alias] = path

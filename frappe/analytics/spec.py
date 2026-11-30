@@ -943,12 +943,17 @@ def _column(value, where: str, in_rows: bool) -> Calculated:
 				refuse(_("{0} names no field: put one in braces, as {{grand_total}}").format(name))
 			for ref in refs:
 				_path(ref, at)
+			currency = _currency(r.get("currency"), f"{where}.currency")
+			fmt = _choice(r.get("format", "number"), "arithmetic_column.format", f"{where}.format")
+			if currency and fmt == "percent":
+				refuse(_("{0}: a percent has no currency").format(where))
 			return Arithmetic(
 				key,
 				formula,
-				_choice(r.get("format", "number"), "arithmetic_column.format", f"{where}.format"),
+				# a column that says its currency is an amount, as a value that says it is
+				"currency" if currency else fmt,
 				_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
-				_currency(r.get("currency"), f"{where}.currency"),
+				currency,
 				label,
 			)
 		case "text":

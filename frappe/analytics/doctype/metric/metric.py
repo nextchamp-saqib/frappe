@@ -76,7 +76,7 @@ class Metric(Document):
 				)
 		if self.currency:
 			# checked as a spec's value is (`Links.amount_currency_path`)
-			Links(self.document_type).amount_currency_path(self.field, {}, self.currency)
+			Links(self.document_type).amount_currency_path(self.field, {}, self.currency, strict=True)
 
 	def validate_no_cycle(self):
 		"""A formula that reaches this metric again through the formulas it names would never resolve."""

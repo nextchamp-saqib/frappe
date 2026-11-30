@@ -215,12 +215,17 @@ class TestSaidCurrency(IntegrationTestCase):
 		self.assertEqual(refused["currencies"], self.currencies)
 
 	def test_a_field_that_says_its_currency_is_not_said_twice(self):
+		from frappe.analytics.engine import check
+
+		spec = self.spec(self.value(field="own_value", currency="USD"))
 		with self.assertRaisesRegex(frappe.ValidationError, "says its currency already"):
-			run(self.spec(self.value(field="own_value", currency="USD")))
+			check(parse(spec))
+		# a spec saved before the field said it runs on the field's own: Customize Form breaks nothing
+		self.assertEqual(run(spec)["refused"]["currencies"], self.currencies)
 
 	# permissions
 
-	def test_a_reader_who_may_not_read_the_store_is_told_no_currency(self):
+	def test_a_reader_who_may_not_read_the_store_is_refused_even_in_one_currency(self):
 		# the framework does not join a DocType the reader may not read: the currencies cannot be
 		# counted, so even one store's number does not stand
 		for spec in (self.spec(filters=[["store", "in", self.ledger_stores(0)]]), self.spec()):
@@ -245,6 +250,10 @@ class TestSaidCurrency(IntegrationTestCase):
 		plain = run(self.spec(value, calculated=[column]))
 		self.assertEqual(plain["rows"], [[660]])
 		said = run(self.spec(value, calculated=[{**column, "currency": self.PATH}]))
+		self.assertEqual(said["refused"]["currencies"], self.currencies)
+		# the key alone makes it an amount, as on a value
+		alone = {k: v for k, v in column.items() if k != "format"}
+		said = run(self.spec(value, calculated=[{**alone, "currency": self.PATH}]))
 		self.assertEqual(said["refused"]["currencies"], self.currencies)
 		grouped = run(self.spec(value, calculated=[{**column, "currency": self.PATH}], group_by=[self.PATH]))
 		self.assertEqual(
@@ -316,3 +325,14 @@ class TestSaidCurrency(IntegrationTestCase):
 		self.assertNotIn("says_currency", fields["own_value"])
 		# a Float is a number: only a person says it is money
 		self.assertNotIn("says_currency", fields["stock_value"])
+
+	def test_the_rows_behind_a_value_print_in_the_currency_it_says(self):
+		from frappe.analytics.api import get_point_rows
+
+		behind = get_point_rows(self.spec(), point={})
+		(column,) = [c for c in behind["columns"] if c["name"] == "stock_value"]
+		self.assertEqual((column["fieldtype"], column["currency_field"]), ("Currency", self.PATH))
+		self.assertEqual(
+			sorted(r[self.PATH] for r in behind["rows"]),
+			sorted([self.currencies[0]] * 2 + [self.currencies[1]] * 2),
+		)

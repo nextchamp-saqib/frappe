@@ -514,6 +514,9 @@ function picked({ item, value, path }) {
 			return;
 		// a value changed keeps its own filter
 		if (old.where?.length) n = { ...n, where: old.where };
+		// and the currency it says of its field, while it is still an amount of that field
+		if (old.currency && n.field === old.field && !/^Count/.test(n.aggregate || "Count"))
+			n = { ...n, currency: old.currency };
 	}
 	// an added column keeps what it shows when its value changes
 	if (old?.show_as) n = { ...n, show_as: old.show_as };
@@ -655,6 +658,7 @@ function chip_label(n, k) {
 }
 function format_of(n) {
 	if (n.kind === "formula") return n.format || "number";
+	if (n.currency) return "currency";
 	if (n.doctype) return "number";
 	const f =
 		n.field && !["Count", "Count Distinct"].includes(n.aggregate) ? field_of(n.field) : null;
@@ -745,6 +749,7 @@ function metric_doc(n) {
 			format: "Number",
 			...(n.field && n.aggregate !== "Count" ? { field: n.field } : {}),
 			...(n.date_field ? { date_field: n.date_field } : {}),
+			...(n.currency ? { format: "Currency", currency: n.currency } : {}),
 			metric_name: own_name(n) || product_name(n),
 		};
 	const doc = {

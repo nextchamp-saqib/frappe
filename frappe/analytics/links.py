@@ -373,12 +373,15 @@ class Links:
 		parent = frappe.get_meta(self.parent_doctype) if self.parent_doctype else None
 		return currency_path(self.meta, name, parent)
 
-	def amount_currency_path(self, name: str | None, derived: dict, said: str | None) -> str | None:
-		"""Where each row's currency of an amount is read: the one the spec says (`currency_said`),
-		else its field's (`currency_path_of`). A field that says its own is not said twice: the form
-		and the chart would disagree."""
+	def amount_currency_path(
+		self, name: str | None, derived: dict, said: str | None, *, strict: bool = False
+	) -> str | None:
+		"""Where each row's currency of an amount is read: its field's (`currency_path_of`), else the
+		one the spec says (`currency_said`). A field that says its own is not said twice where a spec
+		is written (`strict`): the form and the chart would disagree. Where it runs, the field's own
+		wins, so a field given options in Customize Form after the spec was saved breaks nothing."""
 		own = self.currency_path_of(name, derived)
-		if not said:
+		if not said or (own and not strict):
 			return own
 		if own:
 			label = name if name in derived else self.column(name)["path_label"]
