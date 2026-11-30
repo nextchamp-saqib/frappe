@@ -107,8 +107,10 @@ async function pick({ item }) {
 </script>
 
 <template>
-	<!-- drawn as the panel's pickers are (no frame of its own), wide enough for its placeholder -->
-	<HeadMenu :anchor="anchor" :width="300" @close="emit('close')">
+	<!-- drawn as the panel's pickers are (no frame of its own), as wide as a picker that has no
+	items to line up with (picker_popover.vue's 272). HeadMenu, not PickerPopover: a pick closes
+	that, and this one stays open while it adds and to say why it could not -->
+	<HeadMenu :anchor="anchor" :width="272" @close="emit('close')">
 		<div class="flex min-h-0 flex-col" data-explore="add-to-dashboard-menu">
 			<StepPicker :root="level" :max_height="240" @pick="pick" />
 			<p v-if="error" class="px-3 py-1.5 text-sm text-ink-red-4">{{ error }}</p>
