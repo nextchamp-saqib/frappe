@@ -2504,10 +2504,6 @@ class TestCases(IntegrationTestCase):
 		count_ = {"key": "n", "label": "N", "doctype": "Sales Invoice", "aggregate": "count"}
 		for column, words in (
 			(
-				{"key": "x", "label": "Net", "arithmetic": "{grand_total} - {base_net_total}"},
-				"adds amounts of two currencies",
-			),
-			(
 				{"key": "x", "label": "Days", "days_between": ["posting_date", "customer"]},
 				"Days: customer is not a date",
 			),

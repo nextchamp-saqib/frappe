@@ -219,7 +219,13 @@ class Column:
 					terms.append(ValueWrapper(c.otherwise))
 				return terms[0] if len(terms) == 1 else Coalesce(*terms)
 			case Arithmetic():
-				return self.arithmetic(parse_formula(c.formula), for_filtering)
+				value = self.arithmetic(parse_formula(c.formula), for_filtering)
+				_path, pairs = self.amounts()
+				if not pairs:
+					return value
+				# only where each pair of amounts is in one currency (`amounts`)
+				same = [self.ref(a, for_filtering) == self.ref(b, for_filtering) for a, b in pairs]
+				return Case().when(Criterion.all(same), value)
 			case TextColumn():
 				text = fn.Trim(self.ref(c.path, for_filtering))
 				if c.take == "first_word":
@@ -271,9 +277,16 @@ class Column:
 	def amounts_path(self) -> str | None:
 		"""`currency_path`, with "?" for amounts of a linked record, whose currency no row names: a
 		column over this one must not add them to an amount of its own."""
+		return self.amounts()[0]
+
+	def amounts(self) -> tuple[str | None, list[tuple[str, str]]]:
+		"""`amounts_path`, and the pairs of currency paths of the amounts it adds or subtracts that
+		are not one path: on a row whose two say different currencies it has no value (`term`), so
+		each value it has is in one currency, never ₹ less $ (critic 5 C-6)."""
 		c = self.c
+		pairs: list[tuple[str, str]] = []
 		if not isinstance(c, Arithmetic):
-			return None
+			return None, pairs
 
 		def of(name):
 			if name in self.derived:
@@ -299,15 +312,16 @@ class Column:
 			a, b = walk(left), walk(right)
 			name = cls.__name__
 			if name in ("Add", "Sub"):
-				if a and b and (a != b or a == "?"):
+				if a and b and "?" in (a, b):
+					# a linked record's amount: no row names its currency to tell the two apart
 					refuse(
-						_(
-							"{0} adds amounts of two currencies: {1}. Name one currency, or filter to one"
-						).format(
+						_("{0} adds amounts of two currencies: {1}. Filter to one currency").format(
 							frappe.bold(name_of(c)),
 							", ".join(self.label(r) for r in c.names() if self.fieldtype(r) == "Currency"),
 						)
 					)
+				if a and b and a != b and (a, b) not in pairs:
+					pairs.append((a, b))
 				return a or b
 			if name == "Mult":
 				if a and b:
@@ -318,8 +332,8 @@ class Column:
 
 		found = walk(parse_formula(c.formula))
 		if c.currency:
-			return self.links.currency_said(c.currency)
-		return found
+			return self.links.currency_said(c.currency), pairs
+		return found, pairs
 
 	def column(self) -> dict:
 		"""The column a result shows for it."""

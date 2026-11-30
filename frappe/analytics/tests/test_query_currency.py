@@ -921,6 +921,47 @@ class TestMixedCurrencies(IntegrationTestCase):
 				)
 			self.assertEqual(len(rows["rows"]), 2)
 
+	def test_a_new_column_over_amounts_of_two_currency_fields_is_one_currency_on_each_row(self):
+		"""Amount (its ledger's currency) less Own (the row's own currency): a value in that currency
+		on each row where both say the same one, and none where they differ, never ₹ less $
+		(critic 5 C-6). Naming a currency is not needed for it, and does not hide the rule."""
+		from frappe.analytics.api import get_rows
+
+		left = {"key": "left", "label": "Left", "arithmetic": "{amount} - {own_amount}", "format": "currency"}
+
+		def values():
+			rows = get_rows(
+				{
+					"version": 1,
+					"source": {"doctype": self.DOCTYPE},
+					"columns": ["name", "left"],
+					"calculated": [left],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			column = next(c for c in rows["columns"] if c["name"] == "left")
+			self.assertEqual(column["currency_field"], "ledger.currency")
+			return {r["name"]: r["left"] for r in rows["rows"]}
+
+		self.assertEqual(values(), dict.fromkeys(self.amounts, 5))
+		# the row's own currency is no longer its ledger's: its two amounts do not subtract
+		frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[1])
+		try:
+			self.assertEqual(values(), {self.amounts[0]: None, self.amounts[1]: 5})
+			# summed per ledger, the row with no value adds nothing
+			result = run(
+				{
+					"version": 1,
+					"calculated": [left],
+					"metrics": [{**self.metric("left"), "key": "total"}],
+					"group_by": ["ledger"],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			self.assertEqual(sorted(r[-1] for r in result["rows"]), [0, 5])
+		finally:
+			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[0])
+
 	def test_a_way_of_a_refused_step_fixes_both_steps(self):
 		refused = self.refused(self.two_steps({}))
 		self.assertEqual(refused["metrics"], ["total"])
