@@ -3,7 +3,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { explore_href, run_over_chart } from "./explore_link.js";
+import {
+  explore_href,
+  run_over_chart,
+  run_over_words,
+} from "./explore_link.js";
 import { report_view_href, rows_counted } from "./report_view.js";
 
 const YEAR = ["posting_date", "between", ["2026-01-01", "2026-12-31"]];
@@ -147,5 +151,19 @@ describe("Open in Explore from a card keeps the chart", () => {
       },
     };
     assert.deepEqual(run_over_chart(spec, period), period);
+  });
+
+  test("Explore's note names only what the dashboard's run changed", () => {
+    const territory = { ...spec, filters: [["territory", "in", ["India"]]] };
+    assert.equal(run_over_words(spec, territory), "filters");
+    const period = {
+      ...spec,
+      time: { ...spec.time, range: { calendar: "current", unit: "quarter" } },
+    };
+    assert.equal(run_over_words(spec, period), "period");
+    assert.equal(
+      run_over_words(spec, { ...period, filters: territory.filters }),
+      "both"
+    );
   });
 });

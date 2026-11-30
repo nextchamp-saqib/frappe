@@ -74,3 +74,12 @@ export function run_over_chart(chart_spec, shown_spec) {
 	if (!shown_spec || !chart_spec) return shown_spec || null;
 	return stable(shown_spec) === stable(chart_spec) ? null : shown_spec;
 }
+
+/** What the dashboard's run changed of a saved chart, so Explore's note names only that:
+ * "filters", "period", "both", or null. */
+export function run_over_words(chart_spec, shown_spec) {
+	const differs = (k) => stable(k(shown_spec) ?? null) !== stable(k(chart_spec) ?? null);
+	const filters = differs((s) => (s?.filters?.length ? s.filters : null));
+	const period = differs((s) => s?.time?.range);
+	return filters && period ? "both" : filters ? "filters" : period ? "period" : null;
+}

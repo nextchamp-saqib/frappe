@@ -13,7 +13,13 @@ import { translate as __ } from "@framework/ui/utils";
 import { write_chart } from "../charts.js";
 import { can_retry, error_text } from "../errors.js";
 import { today } from "../dates.js";
-import { explore_intent, go, run_over_chart, take_explore_intent } from "../explore_link.js";
+import {
+	explore_intent,
+	go,
+	run_over_chart,
+	run_over_words,
+	take_explore_intent,
+} from "../explore_link.js";
 import { load_meta, meta_now } from "./meta.js";
 import {
 	SEP,
@@ -74,6 +80,13 @@ function browser_storage() {
 
 // What a refusal or a failure says to a person (errors.js)
 const plain_error = (e) => error_text(e, __);
+// Explore's note on a card's chart opened with the dashboard's run: what that run added
+const over_note = (what) =>
+	what === "filters"
+		? __("Shown with the dashboard's filters, which the chart does not have.")
+		: what === "period"
+		? __("Shown with the dashboard's period, which the chart does not have.")
+		: __("Shown with the dashboard's filters and period, which the chart does not have.");
 
 // `embedded`: drawn inside another screen (a dashboard card in Edit): it keeps no unsaved work of
 // its own in the browser and never leaves the page.
@@ -990,9 +1003,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					steps.value = shown;
 					at.value = shown.length - 1;
 					note.value = {
-						text: __(
-							"Shown with the dashboard's filters and period, which the chart does not have."
-						),
+						text: over_note(run_over_words(c.spec, over)),
 						description: left || undefined,
 					};
 					load_sources().catch(() => null);
