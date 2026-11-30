@@ -2,7 +2,7 @@
 // About this metric: who made it and when, and Used in: Charts,
 // Dashboards and Metrics, one row a kind with its count; a row opens its list in place.
 import { computed, onMounted, ref } from "vue";
-import { Button, ItemListRow } from "frappe-ui";
+import { Button, call, ItemListRow } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
@@ -10,7 +10,7 @@ import { error_text } from "../errors.js";
 import HeadMenu from "../builder_shell/head_menu.vue";
 import { long_date } from "../dates.js";
 import { go } from "../explore_link.js";
-import { used_in_kinds } from "./used_in.js";
+import { used_in_kinds, with_owners } from "./used_in.js";
 
 const props = defineProps({
 	anchor: { type: Object, default: null },
@@ -26,13 +26,13 @@ const kind = ref(null); // the kind whose list is open
 
 onMounted(async () => {
 	try {
-		used.value = await props.where_used();
+		used.value = await with_owners(await props.where_used(), call);
 	} catch (e) {
 		error.value = error_text(e, __);
 	}
 });
 
-const kinds = computed(() => used_in_kinds(used.value));
+const kinds = computed(() => used_in_kinds(used.value, (u) => host.full_name?.(u) || u));
 const open_kind = computed(() => kinds.value.find((k) => k.key === kind.value) || null);
 const created_by = computed(() => {
 	const owner = props.info.owner;
@@ -60,13 +60,24 @@ function follow(item) {
 					<span class="font-semibold text-ink-gray-8">{{ open_kind.label }}</span>
 				</div>
 				<ul class="flex flex-col" :data-metric="`used-list-${open_kind.key}`">
-					<li v-for="item in open_kind.items" :key="item.name">
+					<li v-for="item in open_kind.items" :key="item.key">
 						<a
 							:href="item.href"
-							class="block truncate rounded px-1.5 py-1 text-ink-gray-8 hover:bg-surface-gray-2"
+							class="flex items-center gap-2 rounded px-1.5 py-1 text-ink-gray-8 hover:bg-surface-gray-2"
 							@click.prevent="follow(item)"
-							>{{ item.name }}</a
 						>
+							<span
+								v-if="item.icon"
+								:class="item.icon"
+								class="size-4 shrink-0 text-ink-gray-5"
+							/>
+							<span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
+							<span
+								v-if="item.hint"
+								class="max-w-[50%] shrink-0 truncate text-sm text-ink-gray-5"
+								>{{ item.hint }}</span
+							>
+						</a>
 					</li>
 				</ul>
 			</template>

@@ -29,7 +29,7 @@ import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
 import RenameDialog from "./rename_dialog.vue";
-import { is_used } from "./used_in.js";
+import { is_used, with_owners } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
 
 const props = defineProps({
@@ -209,7 +209,7 @@ async function save() {
 	}
 	save_error.value = "";
 	try {
-		used.value = await m.where_used();
+		used.value = await with_owners(await m.where_used(), call);
 	} catch {
 		used.value = null;
 	}

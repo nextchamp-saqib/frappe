@@ -24,7 +24,9 @@ const emit = defineEmits(["update:open", "save", "save_new"]);
 
 const host = useHost();
 const format = use_format();
-const kinds = computed(() => used_in_kinds(props.used).filter((k) => k.items.length));
+const kinds = computed(() =>
+	used_in_kinds(props.used, (u) => host.full_name?.(u) || u).filter((k) => k.items.length)
+);
 const kind = ref(null);
 const open_kind = computed(() => kinds.value.find((k) => k.key === kind.value) || null);
 
@@ -72,13 +74,24 @@ function follow(item) {
 				/>
 			</div>
 			<ul v-if="open_kind" class="flex max-h-40 flex-col overflow-y-auto">
-				<li v-for="item in open_kind.items" :key="item.name">
+				<li v-for="item in open_kind.items" :key="item.key">
 					<a
 						:href="item.href"
-						class="block truncate rounded px-1.5 py-1 text-ink-gray-8 hover:bg-surface-gray-2"
+						class="flex items-center gap-2 rounded px-1.5 py-1 text-ink-gray-8 hover:bg-surface-gray-2"
 						@click.prevent="follow(item)"
-						>{{ item.name }}</a
 					>
+						<span
+							v-if="item.icon"
+							:class="item.icon"
+							class="size-4 shrink-0 text-ink-gray-5"
+						/>
+						<span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
+						<span
+							v-if="item.hint"
+							class="max-w-[50%] shrink-0 truncate text-sm text-ink-gray-5"
+							>{{ item.hint }}</span
+						>
+					</a>
 				</li>
 			</ul>
 			<dl class="grid grid-cols-[5rem_1fr] gap-y-1.5">
