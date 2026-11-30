@@ -60,3 +60,31 @@ class TestWhoCanChange(IntegrationTestCase):
 	def test_only_insights_doctypes(self):
 		with self.assertRaises(frappe.PermissionError):
 			who_can_change("User", "Administrator")
+
+
+class TestMetricLock(IntegrationTestCase):
+	"""A metric's page asks once whether its reader can compute it (critic 4 #19: a refused page
+	asked for its fields, rows and numbers, and the browser logged each 403)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1))
+		if not frappe.db.exists("User", READER):
+			frappe.get_doc({"doctype": "User", "email": READER, "first_name": "Acc"}).insert()
+		frappe.get_doc("User", READER).add_roles("Desk User")
+		cls.metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "ACC Error Logs",
+				"document_type": "Error Log",
+				"aggregate": "Count",
+			}
+		).insert()
+
+	def test_a_reader_who_cannot_read_its_doctype_is_told_why(self):
+		from frappe.analytics.api import get_metric_lock
+
+		self.assertIsNone(get_metric_lock(self.metric.name))
+		with self.set_user(READER):
+			self.assertEqual(get_metric_lock(self.metric.name), "You cannot read Error Log")

@@ -62,6 +62,9 @@ export function use_metric(props) {
 
 	const doc = reactive({}); // the fields of EDITED, as the page has them
 	const saved = ref(null); // the same fields as stored, as JSON: tells a change
+	// why the saved metric cannot be computed by this reader (`get_metric_lock`), as a chart's lock
+	// is: the page asks for none of its numbers, rows or fields (critic 4 #19)
+	const lock = ref(null);
 	let stored_modified = null; // and the `modified` they were read at
 	// {name, metric_name, owner, creation, modified}: `modified` as read, which Save sends back
 	const info = ref(null);
@@ -124,19 +127,24 @@ export function use_metric(props) {
 
 	async function open() {
 		ready.value = false;
+		lock.value = null;
 		load_error.value = null;
 		info.value = null;
 		try {
 			if (name.value) {
 				given_name.value = null;
-				const [d, write] = await Promise.all([
+				const [d, write, locked] = await Promise.all([
 					call("frappe.client.get", { doctype: "Metric", name: name.value }),
 					call("frappe.client.has_permission", {
 						doctype: "Metric",
 						docname: name.value,
 						perm_type: "write",
 					}).catch(() => null),
+					call("frappe.analytics.api.get_metric_lock", { name: name.value }).catch(
+						() => null
+					),
 				]);
+				lock.value = locked || null;
 				Object.assign(doc, pick(d));
 				saved.value = JSON.stringify(pick(d));
 				info.value = {
@@ -194,6 +202,7 @@ export function use_metric(props) {
 		fields_error.value = "";
 		if (is_formula.value || !doc.document_type) return;
 		const source = doc.document_type;
+		if (locked_now()) return (fields.value = named_fields());
 		fields_ready.value = false;
 		try {
 			const [out] = await Promise.all([
@@ -212,22 +221,24 @@ export function use_metric(props) {
 				fields_error.value = plain_error(e);
 				return;
 			}
-			// a source the person may not read: the fields the metric names, in words, so its
-			// filters are not called missing (they are there; the rows are what is refused)
-			const named = [
-				doc.field,
-				doc.date_field,
-				...parse_filters(doc.filters).map((f) => f[0]),
-			];
-			fields.value = [...new Set(named.filter((n) => n && n !== "docstatus"))].map((n) => ({
-				fieldname: n,
-				label: field_words(n, __),
-				is_date: n === doc.date_field,
-			}));
+			fields.value = named_fields();
 		} finally {
 			if (source === doc.document_type) fields_ready.value = true;
 		}
 	}
+	// a source the person may not read: the fields the metric names, in words, so its filters are
+	// not called missing (they are there; the rows are what is refused)
+	function named_fields() {
+		const named = [doc.field, doc.date_field, ...parse_filters(doc.filters).map((f) => f[0])];
+		return [...new Set(named.filter((n) => n && n !== "docstatus"))].map((n) => ({
+			fieldname: n,
+			label: field_words(n, __),
+			is_date: n === doc.date_field,
+		}));
+	}
+	// the lock holds while the page shows the metric as saved
+	const locked_now = () =>
+		lock.value && JSON.stringify(pick(doc)) === saved.value ? lock.value : "";
 	function label_of(fieldname) {
 		return (
 			fields.value.find((f) => f.fieldname === fieldname)?.label ||
@@ -347,6 +358,12 @@ export function use_metric(props) {
 			if (invalid.value) {
 				number.value = by_month.value = rows.value = null;
 				error.value = invalid.value;
+				return;
+			}
+			if (locked_now()) {
+				number.value = by_month.value = rows.value = null;
+				error.value = locked_now();
+				refused.value = true;
 				return;
 			}
 			const metric = definition();

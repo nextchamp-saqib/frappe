@@ -1392,6 +1392,17 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 
 @frappe.whitelist()
 @frappe.read_only()
+def get_metric_lock(name: str) -> str | None:
+	"""Why the user cannot compute the saved Metric `name` ("You cannot read Issue"), or None: its
+	page says it once, as a chart's lock, rather than asking for numbers and fields it is refused."""
+	check_enabled()
+	frappe.read_doc("Metric", name)
+	denied = [d for d in sorted(engine.metric_doctypes(name)) if not engine.can_select(d)]
+	return _locked_message(denied) if denied else None
+
+
+@frappe.whitelist()
+@frappe.read_only()
 def search_metrics(
 	text: str | None = None, doctype: str | None = None, names: str | list | None = None
 ) -> list[dict]:
