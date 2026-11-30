@@ -27,6 +27,8 @@ import {
 	card_subtitle,
 	describe_filters,
 	period_note,
+	first_day,
+	wider_note,
 	skip_notes,
 } from "./card_filters.js";
 import { period_label, range_label, range_of } from "./periods.js";
@@ -414,7 +416,27 @@ const notes = computed(() => {
 			},
 			__
 		);
-	return note ? [...out, note] : out;
+	if (note) return [...out, note];
+	// a chart by month or week under a period of days shows whole periods, wider than the bar's
+	const drawn = state.value === "chart" && props.timespan && !skipped.value.includes("(date)");
+	const now = new Date();
+	const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+		.map((n) => String(n).padStart(2, "0"))
+		.join("-");
+	const wider =
+		drawn &&
+		wider_note(
+			{
+				period: period_label(props.timespan, { __, locale: host.locale }),
+				first: first_day(range_of(props.timespan), today),
+				covers: result.value?.covers || null,
+				grain: result.value?.covers?.interval || "",
+				title: title.value,
+				locale: host.locale,
+			},
+			__
+		);
+	return wider ? [...out, wider] : out;
 });
 const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
