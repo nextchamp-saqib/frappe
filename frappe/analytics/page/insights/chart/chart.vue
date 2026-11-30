@@ -37,6 +37,8 @@ const props = defineProps({
 	onRetry: { type: Function, default: null },
 	// smaller than its least height, to leave room for a line its host puts under it
 	fit: { type: Boolean, default: false },
+	// a Table on a card of a fixed height: whole rows, and "N more" calls this
+	onMore: { type: Function, default: null },
 });
 
 const host = useHost();
@@ -177,7 +179,9 @@ function on_number_click() {
 				:config="config"
 				:permission="is_permission || is_hint"
 				v-bind="shared"
+				:fit_rows="Boolean(onMore)"
 				@row-click="on_select"
+				@more="onMore?.()"
 			>
 				<template v-if="$slots.title_suffix" #title-suffix
 					><slot name="title_suffix"

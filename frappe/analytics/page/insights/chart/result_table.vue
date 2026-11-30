@@ -2,7 +2,8 @@
 // The Table chart type: every column of the result, sortable by a click on its header, with
 // a total under each metric. Drawn in the charts' own container, so its title and its loading,
 // error and empty states read like every other chart's.
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { Button } from "frappe-ui";
 import { ChartContainer } from "frappe-ui/charts";
 import { List, ListCell, ListHeader, ListHeaderCellSort, ListRow, ListRows } from "frappe-ui/list";
 import { translate as __ } from "@framework/ui/utils";
@@ -19,8 +20,10 @@ const props = defineProps({
 	permission: { type: Boolean, default: false },
 	loading: { type: Boolean, default: false },
 	error: { type: String, default: null },
+	// a card of a fixed height: it shows the whole rows that fit and says how many more (`more`)
+	fit_rows: { type: Boolean, default: false },
 });
-const emit = defineEmits(["row-click"]);
+const emit = defineEmits(["row-click", "more"]);
 
 const sort = ref({ by: null, order: "asc" });
 const box = ref(null);
@@ -38,12 +41,45 @@ function on_row(item) {
 
 const table = computed(() => props.config.table);
 const columns = computed(() => table.value.columns);
-const rows = computed(() =>
+const sorted = computed(() =>
 	sort_rows(table.value.rows, sort.value.by, sort.value.order).map((row, i) => ({
 		...row,
 		__key: i,
 	}))
 );
+
+// how many whole rows the card holds: measured off the drawn header, a row and the Total
+const fits = ref(Infinity);
+const frame = ref(null);
+const rows = computed(() => sorted.value.slice(0, fits.value));
+const hidden = computed(() => sorted.value.length - rows.value.length);
+const MORE_LINE = 28; // the "N more" line under the rows
+function measure() {
+	const el = box.value;
+	if (!props.fit_rows || !el || !frame.value) return;
+	const row = el.querySelector("[data-table-row]");
+	if (!row) return;
+	const header = el.querySelector("[data-table-header]")?.offsetHeight || 0;
+	const totals = el.querySelector("[data-table-totals]")?.offsetHeight || 0;
+	// the frame holds the rows and the "N more" line: its height does not change with them
+	const room = frame.value.clientHeight - header - totals;
+	const all = sorted.value.length;
+	const whole = Math.floor(room / row.offsetHeight);
+	fits.value =
+		whole >= all ? Infinity : Math.max(1, Math.floor((room - MORE_LINE) / row.offsetHeight));
+}
+let observer = null;
+onMounted(() => {
+	if (!props.fit_rows || !frame.value) return;
+	observer = new ResizeObserver(() => measure());
+	observer.observe(frame.value);
+	nextTick(measure);
+});
+onBeforeUnmount(() => observer?.disconnect());
+watch(sorted, () => {
+	fits.value = Infinity;
+	nextTick(measure);
+});
 
 // Each row is a grid of its own, so a column's width comes from its widest value here
 // rather than from the browser; a name column takes the space left.
@@ -111,74 +147,90 @@ function direction(column) {
 			</div>
 		</template>
 		<!-- a narrow card scrolls sideways rather than squeezing columns out of sight -->
-		<div class="relative h-full overflow-hidden">
-			<div ref="box" class="h-full overflow-auto" @scroll.passive="edges.update">
-				<List :columns="tracks" divider="full" class="list-row-px-2 min-w-max">
-					<ListHeader class="sticky top-0 z-10 bg-surface-elevation-2">
-						<ListHeaderCellSort
-							v-for="column in columns"
-							:key="column.name"
-							:align="column.align"
-							:direction="direction(column)"
-							@click="toggle(column)"
+		<div ref="frame" class="flex h-full min-h-0 flex-col">
+			<div class="relative min-h-0 flex-1 overflow-hidden">
+				<div ref="box" class="h-full overflow-auto" @scroll.passive="edges.update">
+					<List :columns="tracks" divider="full" class="list-row-px-2 min-w-max">
+						<ListHeader
+							class="sticky top-0 z-10 bg-surface-elevation-2"
+							data-table-header
 						>
-							<span class="block truncate" :title="column.label">{{
-								column.label
-							}}</span>
-						</ListHeaderCellSort>
-					</ListHeader>
-					<ListRows :items="rows" row-key="__key" v-slot="{ item }">
-						<ListRow @click="on_row(item)">
-							<ListCell
+							<ListHeaderCellSort
 								v-for="column in columns"
 								:key="column.name"
-								@click="on_cell(column)"
+								:align="column.align"
+								:direction="direction(column)"
+								@click="toggle(column)"
+							>
+								<span class="block truncate" :title="column.label">{{
+									column.label
+								}}</span>
+							</ListHeaderCellSort>
+						</ListHeader>
+						<ListRows :items="rows" row-key="__key" v-slot="{ item }">
+							<ListRow data-table-row @click="on_row(item)">
+								<ListCell
+									v-for="column in columns"
+									:key="column.name"
+									@click="on_cell(column)"
+									:class="
+										column.align === 'end' ? 'justify-end tabular-nums' : ''
+									"
+									:style="tint(column, item)"
+									:data-shade="table.shade?.[column.name] ? '' : undefined"
+								>
+									<span
+										class="truncate"
+										:class="
+											column.kind === 'metric'
+												? 'text-ink-gray-8'
+												: 'text-ink-gray-7'
+										"
+									>
+										{{ column.format(item[column.name], item) }}
+									</span>
+								</ListCell>
+							</ListRow>
+						</ListRows>
+						<ListRow
+							v-if="table.totals"
+							class="sticky bottom-0 bg-surface-elevation-2 font-medium"
+							data-table-totals
+						>
+							<ListCell
+								v-for="(column, i) in columns"
+								:key="column.name"
 								:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
-								:style="tint(column, item)"
-								:data-shade="table.shade?.[column.name] ? '' : undefined"
 							>
 								<span
-									class="truncate"
-									:class="
-										column.kind === 'metric'
-											? 'text-ink-gray-8'
-											: 'text-ink-gray-7'
-									"
+									v-if="total_lines(column).length"
+									class="flex flex-col items-end text-ink-gray-8"
 								>
-									{{ column.format(item[column.name], item) }}
+									<span v-for="line in total_lines(column)" :key="line">{{
+										line
+									}}</span>
 								</span>
+								<span v-else-if="i === 0" class="truncate text-ink-gray-8">{{
+									table.total_label || __("Total")
+								}}</span>
 							</ListCell>
 						</ListRow>
-					</ListRows>
-					<ListRow
-						v-if="table.totals"
-						class="sticky bottom-0 bg-surface-elevation-2 font-medium"
-					>
-						<ListCell
-							v-for="(column, i) in columns"
-							:key="column.name"
-							:class="column.align === 'end' ? 'justify-end tabular-nums' : ''"
-						>
-							<span
-								v-if="total_lines(column).length"
-								class="flex flex-col items-end text-ink-gray-8"
-							>
-								<span v-for="line in total_lines(column)" :key="line">{{
-									line
-								}}</span>
-							</span>
-							<span v-else-if="i === 0" class="truncate text-ink-gray-8">{{
-								table.total_label || __("Total")
-							}}</span>
-						</ListCell>
-					</ListRow>
-				</List>
+					</List>
+				</div>
+				<ScrollShades
+					:left="edges.left.value"
+					:right="edges.right.value"
+					surface="from-surface-elevation-2"
+				/>
 			</div>
-			<ScrollShades
-				:left="edges.left.value"
-				:right="edges.right.value"
-				surface="from-surface-elevation-2"
-			/>
+			<div v-if="hidden" class="flex h-7 shrink-0 items-center" data-table-more>
+				<Button
+					variant="ghost"
+					size="sm"
+					:label="__('{0} more', [hidden])"
+					@click="emit('more')"
+				/>
+			</div>
 		</div>
 	</ChartContainer>
 </template>

@@ -709,6 +709,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:subtitle="subtitle"
 					:card="false"
 					:on-point-click="editing ? null : on_point_click"
+					:on-more="() => emit('explore', data?.spec || null, record_words)"
 				>
 					<template #actions>
 						<CardActions
