@@ -491,8 +491,10 @@ ask_before_leaving(host, unsaved, async () => {
 					:primary-action="{ label: __('Reload'), onClick: reload }"
 					data-metric-stale
 				/>
+				<!-- frappe-ui's one-line Alert wraps its sentence rather than cut it on a phone (B-10) -->
 				<Alert
 					v-if="m.restored.value"
+					class="!h-auto [&_[data-slot=title]]:whitespace-normal"
 					theme="blue"
 					:title="__('Your unsaved changes are back.')"
 					:primary-action="{ label: __('Discard'), onClick: m.discard }"

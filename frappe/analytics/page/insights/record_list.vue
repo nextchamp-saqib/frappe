@@ -83,8 +83,10 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 				</span>
 			</div>
 
+			<!-- a note is a sentence: frappe-ui's one-line Alert wraps it rather than cut it (B-10) -->
 			<Alert
 				v-if="note"
+				class="!h-auto [&_[data-slot=title]]:whitespace-normal"
 				theme="green"
 				:title="note.text"
 				:primary-action="note.action"
