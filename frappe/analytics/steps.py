@@ -132,8 +132,10 @@ class StepSource:
 		self.label = name
 		self.spec = spec
 		self.result = result
+		# a skip keeps its reason (a filter on a record the map has no field for names its DocType)
 		self.skipped_filters = [
-			{"filter": s["filter"], "via": f"{self.label}: {s['metric']}"} for s in result["skipped_filters"]
+			{**{k: v for k, v in s.items() if k != "metric"}, "via": f"{self.label}: {s['metric']}"}
+			for s in result["skipped_filters"]
 		]
 		names = column_names(result["columns"])
 		self.names = names

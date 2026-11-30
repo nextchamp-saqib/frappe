@@ -290,13 +290,18 @@ class TestReaderFixes(IntegrationTestCase):
 		# the dashboard maps the step's DocType, as it maps a chart's own
 		self.assertEqual(api.spec_doctypes(parse(spec)), {DOCTYPE})
 		record = RecordFilter("paid_by", COMPANY, "=", other, fields=((DOCTYPE, "paid_by", None),))
-		frappe.local.analytics_step_sources = {}
-		with patch.object(engine, "run_step", wraps=engine.run_step) as step_runs:
+		with (
+			patch.object(frappe.local, "analytics_step_sources", {}, create=True),
+			patch.object(engine, "run_step", wraps=engine.run_step) as step_runs,
+		):
 			result = run(spec, RunOptions(record_filters=(record,)))
-		# the step runs once, with the filter
 		self.assertEqual(step_runs.call_count, 1)
 		self.assertEqual(result["skipped_filters"], [])
 		self.assertEqual(result["rows"], [[1]])
+		# a map with no field for the step's DocType: the step says why it skips the filter
+		unmapped = RecordFilter("paid_by", COMPANY, "=", other)
+		(skipped,) = run(spec, RunOptions(record_filters=(unmapped,)))["skipped_filters"]
+		self.assertEqual((skipped["reason"], skipped["doctype"]), ("record", DOCTYPE))
 		# a list of records too
 		listed = RecordFilter("paid_by", COMPANY, "in", [other], fields=record.fields)
 		self.assertEqual(run(spec, RunOptions(record_filters=(listed,)))["rows"], [[1]])

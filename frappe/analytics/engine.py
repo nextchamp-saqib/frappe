@@ -1104,7 +1104,7 @@ class Query:
 			return self._step_plans[metric.key]
 		step = self.load_step(metric.step)
 		columns = step.columns
-		pushable = inner_has_field(self.steps[metric.step], self.steps)
+		pushable = inner_has_field(self.steps[metric.step], self.steps, self.options.record_filters)
 
 		def linkable(fieldname):
 			# a field of a Link column's record, looked up on the result itself
@@ -1840,9 +1840,10 @@ def metric_doctypes(m, depth=0) -> set[str]:
 # the steps before a metric on a step
 
 
-def inner_has_field(spec: Spec, steps: dict):
+def inner_has_field(spec: Spec, steps: dict, record_filters=()):
 	"""A function that tells whether a field exists on a source of a step's spec, so a filter on it
-	can be pushed down into the step."""
+	can be pushed down into the step. A step it reads is the one the request runs, with the
+	dashboard's filters on a record."""
 	q = Query(spec, steps=steps)
 	derived = set(q.derived)
 	sources = []
@@ -1850,7 +1851,7 @@ def inner_has_field(spec: Spec, steps: dict):
 		if not isinstance(metric, AggregateMetric):
 			continue
 		if metric.step:
-			names = set(load_step(metric.step, steps).columns)
+			names = set(load_step(metric.step, steps, record_filters).columns)
 			sources.append(lambda f, names=names: f in names or f in derived)
 		else:
 			meta = frappe.get_meta(metric.doctype)
