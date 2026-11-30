@@ -196,6 +196,30 @@ class TestReaderFixes(IntegrationTestCase):
 		# the second time every DocType and User Permission is cached: only a metric's query would run
 		with self.assertQueryCount(0):
 			self.assertTrue(run(spec)["not_permitted"])
+		# nor a scan for an amount's currencies
+		amount = {**spec, "metrics": [self.metric()]}
+		self.assertTrue(run(amount)["not_permitted"])
+		with self.assertQueryCount(0):
+			self.assertTrue(run(amount)["not_permitted"])
+
+	def test_a_filter_pushed_into_a_step_on_a_record_the_user_may_not_see_is_reported(self):
+		frappe.set_user(USER)
+		other = self.companies[1][1]
+		steps = {"By Payer": {"metrics": [self.metric()], "group_by": ["paid_by"]}}
+		# `company` is not a column of the step: it is read in the step's own query
+		result = run(
+			{
+				"version": 1,
+				"metrics": [{"label": "Payers", "step": "By Payer", "aggregate": "count"}],
+				"filters": [["company", "=", other]],
+				"steps": steps,
+			}
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(
+			[(n["metric"], n["field"], n["value"]) for n in result["not_permitted"]],
+			[("payers", "company", other)],
+		)
 
 	def test_a_link_that_ignores_user_permissions_filters_as_get_list_filters(self):
 		frappe.set_user(USER)

@@ -632,12 +632,16 @@ class Query:
 		)
 
 	def prepare(self):
-		"""The currencies of every amount, before any number is computed, and whether a number
-		would add amounts of several (`refusal`)."""
+		"""Whether a filter names a record the user may not see, then the currencies of every
+		amount, before any number is computed, and whether a number would add amounts of several
+		(`refusal`)."""
 		for key, metric in list(self.metrics.items()):
 			if (amount := self.as_amount(metric, steps=True)) is not metric:
 				self.metrics[key] = amount
 				self.requested = [amount if m is metric else m for m in self.requested]
+		self.read_filters()
+		if self.not_permitted:
+			return
 		for metric in self.metrics.values():
 			if isinstance(metric, AggregateMetric):
 				if metric.step and (source := self.step_plan(metric)[0]).result.get("refused"):
@@ -672,7 +676,6 @@ class Query:
 
 	def run(self) -> dict:
 		self.prepare()
-		self.read_filters()
 		if self._refusals or self.not_permitted:
 			return self.refused_result()
 		for metric in self.requested:
@@ -737,11 +740,15 @@ class Query:
 		"""Every metric's filters, read before any number is computed, so a filter on a record the
 		user may not see is known first."""
 		for metric in self.metrics.values():
-			if isinstance(metric, AggregateMetric):
-				if metric.step:
-					self.step_plan(metric)
-				else:
-					self.doctype_read(metric)
+			if not isinstance(metric, AggregateMetric):
+				continue
+			if not metric.step:
+				self.doctype_read(metric)
+				continue
+			# a filter pushed into the step is read in the step's own query
+			for entry in self.step_plan(metric)[0].result.get("not_permitted") or ():
+				if (entry := {**entry, "metric": metric.key}) not in self.not_permitted:
+					self.not_permitted.append(entry)
 
 	def refused_result(self) -> dict:
 		"""The result of a spec whose number would add amounts of several currencies, or that filters
