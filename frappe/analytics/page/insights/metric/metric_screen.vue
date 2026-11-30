@@ -81,6 +81,16 @@ const empty_actions = computed(() =>
 		: []
 );
 const page_el = ref(null);
+// the first screen's button opens the panel's own Source picker (one picker, grammar N7)
+async function pick_source() {
+	panel_open.value = true;
+	await nextTick();
+	const item = page_el.value?.querySelector(
+		"[data-metric-panel] [data-row=source] [data-item-open]"
+	);
+	item?.scrollIntoView({ block: "nearest" });
+	item?.click();
+}
 async function on_empty_action() {
 	panel_open.value = true;
 	await nextTick();
@@ -169,7 +179,8 @@ async function remove() {
 		deleting.value = false;
 		saved_as.value = m.name.value; // nothing is left to ask about on the way out
 		host.notify?.(__("Deleted {0}", [m.title.value]), "green");
-		go(host, "/desk/insights", { replace: true });
+		// to the metrics list, as a deleted chart lands on the charts list (critic 5 #32)
+		go(host, "/desk/insights/metrics", { replace: true });
 	} catch (e) {
 		delete_error.value = error_text(e, __) || __("Could not delete the metric");
 	} finally {
@@ -548,9 +559,13 @@ ask_before_leaving(host, unsaved, async () => {
 				<ResultState
 					v-else-if="!m.is_formula.value && !m.doc.document_type"
 					kind="first"
-					:message="__('Pick a DocType')"
+					:message="__('What does this metric count?')"
 					:detail="__('The DocType whose rows the metric counts or adds up')"
+					:actions="[
+						{ key: 'source', label: __('Pick a DocType'), icon: 'lucide-table' },
+					]"
 					data-metric="first"
+					@action="pick_source"
 				/>
 				<ResultView
 					v-else-if="!empty"

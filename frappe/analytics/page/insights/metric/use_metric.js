@@ -294,12 +294,15 @@ export function use_metric(props) {
 
 	// -- what the page shows
 
-	// the metric as the spec reads it: by name while unchanged, else as the page's fields say
-	function definition(label = title.value) {
+	// the metric as the spec reads it: by name while unchanged, else as the page's fields say. A new
+	// one is named by what it counts, as Save offers it, never "New Metric" ("Sum of Grand Total
+	// adds amounts…", critic 5 #24)
+	const own_label = () => (is_new.value ? suggested_name() : title.value);
+	function definition(label = own_label()) {
 		if (!dirty.value && name.value) return { metric: name.value };
 		return inline(label);
 	}
-	function inline(label = title.value) {
+	function inline(label = own_label()) {
 		return metric_of_doc(pick(doc), label);
 	}
 	const spec_of = (metric, more = {}) => ({ version: 1, metrics: [metric], ...more });
