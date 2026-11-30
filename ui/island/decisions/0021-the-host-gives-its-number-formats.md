@@ -4,7 +4,7 @@ An island writes amounts in a table or a card: "₹ 1,36,93,670.00" and "$ 88,01
 
 ## Decision
 
-The host context has `number_formats`: `{ number_format, currencies: { code: number_format } }`. `number_format` is the site's. `currencies` holds each enabled currency's format, and only when the site takes the format from the currency; otherwise it is empty. Desk's loader builds it once from boot (`sysdefaults.number_format`, the `:Currency` docs boot loads). An island writes the number with the framework's `formatNumber` and `formatCurrency` (`ui/src/components/FormLayout/formatNumber.ts`). Without the field it falls back to the browser's locale.
+The host context has `number_formats`: `{ number_format, currencies: { code: number_format } }`. `number_format` is the site's. `currencies` holds each enabled currency's format, and only when the site takes the format from the currency; otherwise it is empty. Desk's loader builds it from boot for each island it mounts (`sysdefaults.number_format`, the `:Currency` docs boot loads). An island writes the number with the framework's `formatNumber` and `formatCurrency` (`ui/src/components/FormLayout/formatNumber.ts`). Without the field it falls back to the browser's locale.
 
 ## Rejected: `getFormatDefaults()` carries the currencies
 

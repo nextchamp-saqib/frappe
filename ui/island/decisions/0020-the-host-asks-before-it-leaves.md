@@ -10,7 +10,7 @@ Desk answers it with `frappe.router.hold_leave`. `set_route` asks before it push
 
 A guard that throws counts as a yes for itself, and the others are still asked: a broken island cannot hold the person on its page, nor let another island's work go without asking.
 
-Desk keeps a page's island mounted while the page is hidden, and with it the island's work and its guard. A hidden page is not asked: the person is elsewhere, and the work is still there when they come back, where the guard asks again. A reload or a closed tab does lose it, so while any guard is held the browser still asks, the same as for a form with unsaved changes that the person left for another page.
+Desk keeps a page's island mounted while the page is hidden, and with it the island's work and its guard. A hidden page is not asked: the person is elsewhere, and the work is still there when they come back, where the guard asks again. Desk's loader registers the guard with a check of whether the island is on screen (`hold_leave(guard, on_screen)`), so a move from another page stays synchronous, as with no guard. A reload or a closed tab does lose it, so while any guard is held the browser still asks, the same as for a form with unsaved changes that the person left for another page.
 
 Where the browser has no Navigation API, a refused Back or Forward pushes the address Desk last rendered for the page, which loses what the page wrote into its address since, and the forward history. Firefox (161) also loses its count after a load of the address already on screen (typing it and pressing Enter): its `currentEntry` turns null, and Desk falls back the same way.
 

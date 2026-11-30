@@ -22,9 +22,12 @@ window.addEventListener("popstate", (e) => {
 	return false;
 });
 
+// as a form asks while it has unsaved changes (form.js)
 function ask_before_unload(e) {
+	if (frappe.urllib.is_downloading) return;
 	e.preventDefault();
-	e.returnValue = "";
+	// a truthy value, for the browsers that need one to ask
+	return (e.returnValue = "There are unsaved changes, are you sure you want to exit?");
 }
 
 // Capture all clicks so that the target is managed with push-state
@@ -121,19 +124,21 @@ frappe.router = {
 	// Each is `(to) => boolean | Promise<boolean>`, where `to` is the address the desk would go
 	// to; false keeps the page. A page adds one with `hold_leave` only while it has unsaved work.
 	// See ui/island/decisions/0020-the-host-asks-before-it-leaves.md.
-	leave_guards: new Set(),
+	leave_guards: new Map(),
 	// the history entry the desk last rendered, which a refused Back or Forward goes back to
 	index_on_screen: null,
 	url_on_screen: null,
 	asking: false,
+	popped_while_asking: false,
 	undoing_pop: false,
 
-	/** Holds the desk on this page while `guard` says no. Returns the release. */
-	hold_leave(guard) {
+	/** Holds the desk on this page while `guard` says no. `on_screen`, when given, says whether
+	 * the page is on screen: a hidden page is not asked. Returns the release. */
+	hold_leave(guard, on_screen = null) {
 		// a reload, a closed tab or a typed address: the browser's own prompt, the only one it
 		// allows there; added only while held, as a form adds its own
 		if (!this.leave_guards.size) window.addEventListener("beforeunload", ask_before_unload);
-		this.leave_guards.add(guard);
+		this.leave_guards.set(guard, on_screen);
 		return () => {
 			this.leave_guards.delete(guard);
 			if (!this.leave_guards.size)
@@ -147,8 +152,9 @@ frappe.router = {
 	async may_leave(to) {
 		if (this.asking) return false;
 		this.asking = true;
+		this.popped_while_asking = false;
 		try {
-			for (const guard of [...this.leave_guards]) {
+			for (const guard of this.guards_on_screen()) {
 				let ok = true;
 				try {
 					ok = await guard(to);
@@ -171,11 +177,20 @@ frappe.router = {
 			this.undoing_pop = false;
 			return;
 		}
-		if (!this.leave_guards.size) return this.route();
-		if (this.asking) return;
+		if (!this.guards_on_screen().length) return this.route();
+		if (this.asking) {
+			this.popped_while_asking = true;
+			return;
+		}
 		this.may_leave(this.url_of_location()).then((ok) =>
 			ok ? this.route() : this.back_to_screen()
 		);
+	},
+
+	guards_on_screen() {
+		return [...this.leave_guards]
+			.filter(([, on_screen]) => !on_screen || on_screen())
+			.map(([guard]) => guard);
 	},
 
 	// the browser back on the history entry on screen, after a Back or Forward the page refused
@@ -644,7 +659,7 @@ frappe.router = {
 			const query = this.query_of_route_options();
 			// a page with unsaved work is asked first; this move's flags and options wait for its
 			// answer, apart from those of a move made meanwhile
-			if (this.leave_guards.size && this.leaves_screen(sub_path, query)) {
+			if (this.guards_on_screen().length && this.leaves_screen(sub_path, query)) {
 				const options = frappe.route_options;
 				frappe.route_flags = {};
 				frappe.route_options = null;
@@ -653,7 +668,7 @@ frappe.router = {
 						frappe.route_flags = flags;
 						frappe.route_options = options;
 						this.push_state(sub_path, query);
-					} else {
+					} else if (this.popped_while_asking) {
 						this.back_to_screen();
 					}
 					settle(ok);

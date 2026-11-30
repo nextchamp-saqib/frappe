@@ -104,8 +104,7 @@ function build_desk_context(el) {
 		// While an island holds unsaved work, desk asks it before it routes anywhere else, and the
 		// browser asks on a reload or a close (decisions/0020). A hidden page keeps its island and
 		// the work in it, so desk asks it only while it is on screen.
-		before_leave: (ask) =>
-			frappe.router.hold_leave((to) => ($(el).is(":visible") ? ask(to) : true)),
+		before_leave: (ask) => frappe.router.hold_leave(ask, () => $(el).is(":visible")),
 
 		// A value as desk prints a field of its type, as text. `doc` is what a fieldtype's
 		// `options` read, such as the field a Currency names for its currency.

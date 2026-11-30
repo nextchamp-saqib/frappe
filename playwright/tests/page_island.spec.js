@@ -222,10 +222,17 @@ test.describe("Frappe UI page", () => {
 		await page.evaluate(() => frappe.set_route("todo"));
 		await expect(page).toHaveURL(/\/todo$/);
 
-		// the island stays mounted, and holds its guard, while its page is hidden
+		// the island stays mounted, and holds its guard, while its page is hidden; the move goes at
+		// once, as with no guard
 		await page.evaluate(() => (window.__may_leave = false));
-		expect(await page.evaluate(() => frappe.set_route("user"))).toBe(true);
-		await expect(page).toHaveURL(/\/user$/);
+		const moved = await page.evaluate(() => {
+			const done = frappe.set_route("user");
+			window.__moved_at_once = window.location.pathname;
+			return done;
+		});
+		expect(moved).toBe(true);
+		expect(await page.evaluate(() => window.__moved_at_once)).toMatch(/\/user$/);
+		expect(await page.evaluate(() => frappe.router.leave_guards.size)).toBe(1);
 		expect(await page.evaluate(() => window.__asked.length)).toBe(1);
 	});
 
@@ -280,6 +287,22 @@ test.describe("Frappe UI page", () => {
 		await expect.poll(() => page.url()).toMatch(new RegExp(`${here}\\?company=A$`));
 		await page.goBack();
 		await expect(page).toHaveURL(/\/website$/);
+	});
+
+	test("leaves the history alone when set_route is refused, without the Navigation API", async ({
+		page,
+		desk,
+	}) => {
+		await visit_page(page, desk, { module: GUARDED_MODULE });
+		await expect.poll(() => page.evaluate(() => frappe.router.leave_guards.size)).toBe(1);
+		await page.evaluate(() => {
+			Object.defineProperty(window, "navigation", { value: undefined, configurable: true });
+			history.replaceState(history.state, "", location.pathname + "?company=A");
+		});
+		const before = await page.evaluate(() => [location.href, history.length]);
+
+		expect(await page.evaluate(() => frappe.set_route("todo"))).toBe(false);
+		expect(await page.evaluate(() => [location.href, history.length])).toEqual(before);
 	});
 
 	test("asks the browser on a reload only while a page holds work", async ({ page, desk }) => {
@@ -397,8 +420,6 @@ test.describe("A Desk form on a site with analytics off", () => {
 		});
 		await page.goto("/desk/todo/new");
 		await desk.ready();
-		await page.evaluate(() => (frappe.boot.developer_mode = 0));
-
 		await page.reload();
 		await desk.ready();
 		expect(dialogs).toEqual([]);
