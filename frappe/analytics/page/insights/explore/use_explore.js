@@ -19,6 +19,9 @@ import {
 	SEP,
 	add_after as next_steps,
 	as_formula,
+	count_result as counted_steps,
+	filter_result as filtered_steps,
+	offers_next,
 	chart_type_of,
 	date_field_of,
 	offered_date_field,
@@ -515,12 +518,18 @@ export function use_explore(props, { embedded = false } = {}) {
 
 	// -- the steps after the values (the panel foot's +), and one step seen alone
 
-	function add_after(kind) {
-		const out = next_steps(steps.value, kind);
+	// the step's section whose + opens once it is drawn: {index, kind}
+	const opens = ref(null);
+	function take_steps(out) {
 		steps.value = out.steps;
 		at.value = out.at;
 		return out.at;
 	}
+	function add_after(kind) {
+		opens.value = { index: take_steps(next_steps(steps.value, kind)), kind };
+	}
+	const filter_result = (filter) => take_steps(filtered_steps(steps.value, filter));
+	const count_result = () => take_steps(counted_steps(steps.value));
 	// a step and the steps after it, which read its result
 	function remove_step(i) {
 		if (i < 1) return;
@@ -549,6 +558,12 @@ export function use_explore(props, { embedded = false } = {}) {
 			),
 			date_field: computed(() =>
 				s.value ? offered_date_field(s.value, base_fields(i)) : null
+			),
+			// its pickers end with the way to a second step (grammar S5)
+			offers_next: computed(() => offers_next(steps.value, i)),
+			// the columns its values give the step after it, with their labels
+			value_keys: computed(() =>
+				s.value ? number_keys(s.value, (f) => label_of(i, f), __) : []
 			),
 			take: (field) => take(field, i),
 		};
@@ -670,7 +685,13 @@ export function use_explore(props, { embedded = false } = {}) {
 		if (sources.value) return;
 		sources_failed.value = false;
 		try {
-			sources.value = await call("frappe.analytics.api.get_sources");
+			// home's Explore tiles are the often explored, so the two lists agree; without them
+			// the list still opens
+			const [all, home] = await Promise.all([
+				call("frappe.analytics.api.get_sources"),
+				call("frappe.analytics.api.get_home").catch(() => null),
+			]);
+			sources.value = { ...all, often: (home?.doctypes || []).map((d) => d.name) };
 		} catch (e) {
 			sources_failed.value = true;
 			throw e;
@@ -1064,6 +1085,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		result_name: (i) => result_name(steps.value, i, ctx.value),
 		rows_chart,
 		add_after,
+		opens,
+		filter_result,
+		count_result,
 		remove_step,
 		view,
 	};

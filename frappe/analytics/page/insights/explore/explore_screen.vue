@@ -7,7 +7,7 @@
 //
 // Mounted by the Insights page (frappe/analytics/page/insights) for /desk/insights/explore.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { Alert, Button } from "frappe-ui";
+import { Alert } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
@@ -265,19 +265,6 @@ function open_last_filter() {
 	const at = `[data-step="${ex.at.value}"] [data-section-filters]`;
 	const rows = root_el.value?.querySelectorAll(`${at} [data-row] [data-item-open]`) || [];
 	rows[rows.length - 1]?.click();
-}
-
-// -- the panel foot: Filters or Group By on the result, the next step (state.js add_after)
-
-const opening = ref(null); // {index, kind}: the step's section whose + opens once it is drawn
-const can_add_after = computed(
-	() => current_mode.value === "grouped" || ex.steps.value.length > 1
-);
-const after_why = computed(() =>
-	can_add_after.value ? "" : __("Group the rows first: these work on the grouped result.")
-);
-function add_after(kind) {
-	opening.value = { index: ex.add_after(kind), kind };
 }
 
 // -- the first landing (T1): the source picker on the page
@@ -567,41 +554,9 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						v-for="(s, i) in ex.steps.value"
 						:key="i"
 						:index="i"
-						:opening="opening?.index === i ? opening.kind : null"
-						@opened="opening = null"
+						:opening="ex.opens.value?.index === i ? ex.opens.value.kind : null"
+						@opened="ex.opens.value = null"
 					/>
-					<!-- S5: the steps after the values, each said, disabled with why (N3) -->
-					<div
-						v-if="step"
-						class="flex flex-col gap-0.5 border-t border-outline-gray-1 py-3"
-						data-explore="foot"
-					>
-						<Button
-							v-for="row in [
-								{
-									kind: 'filters',
-									label: __('Filter the result'),
-									icon: 'lucide-filter',
-								},
-								{
-									kind: 'group',
-									label: __('Group the result again'),
-									icon: 'lucide-group',
-								},
-							]"
-							:key="row.kind"
-							variant="ghost"
-							:icon-left="row.icon"
-							:label="row.label"
-							class="!justify-start !text-ink-gray-7"
-							:disabled="!can_add_after"
-							:data-foot="row.kind"
-							@click="add_after(row.kind)"
-						/>
-						<p v-if="after_why" class="px-2 text-sm text-ink-gray-5" data-foot-why>
-							{{ after_why }}
-						</p>
-					</div>
 				</template>
 				<template #Chart>
 					<ChartTab

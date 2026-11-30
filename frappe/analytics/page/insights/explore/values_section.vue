@@ -433,6 +433,19 @@ const root = computed(() => {
 	// a value's actions: read when can_save_metric is known, so a refused Save says so
 	void can_save_metric.value;
 	const level = values_level(ex);
+	// the way to a second step (grammar S5): the grouped result's rows counted, not grouped again
+	if (!n && ex.offers_next?.value)
+		level.groups.push({
+			label: __("The result"),
+			items: [
+				{
+					key: "__count_result",
+					label: __("Count of the result's rows"),
+					icon: "lucide-corner-down-right",
+					count_result: true,
+				},
+			],
+		});
 	if (!n) return level;
 	// what can be done to it first, then what it can change to, its own marked with its field
 	const current = open.value.current;
@@ -488,6 +501,7 @@ function picked({ item, value, path }) {
 	const numbers = [...shown.value];
 	const last = path[path.length - 1] || item;
 	if (path[0]?.key === "act:where") return set_where(k, value, path);
+	if (path[0]?.count_result) return ex.count_result();
 	if (last?.action) return act(last.action, k);
 	if (value && "rename" in value) return rename(k, value.rename);
 	let n = value && typeof value === "object" && value.kind ? value : last?.number;

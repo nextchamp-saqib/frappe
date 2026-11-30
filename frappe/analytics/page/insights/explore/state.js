@@ -1012,6 +1012,33 @@ export function add_after(steps, kind) {
 	return { steps: [...steps, next], at: steps.length };
 }
 
+/** Whether step i's pickers end with the way to a second step (grammar S5, choice 18 A): it
+ * groups, so it has a result to work on, and no step after it groups or counts (a step that only
+ * filters its result is where the way leads). */
+export function offers_next(steps, i) {
+	const step = steps[i];
+	if (!step || mode(step) !== "grouped") return false;
+	const after = steps.slice(i + 1);
+	return !after.length || (after.length === 1 && is_filter_step(after[0]));
+}
+
+/** The steps with `filter` on a column of the last grouped result (Filters' "The result's
+ * values"), in the step that filters it (`add_after`). */
+export function filter_result(steps, filter) {
+	const out = add_after(steps, "filters");
+	const step = out.steps[out.at];
+	step.filters = [...step.filters, filter];
+	return out;
+}
+
+/** The steps with the last grouped result's rows counted, without a group (Values' "Count of the
+ * result's rows"): Count in the step after it. */
+export function count_result(steps) {
+	const out = add_after(steps, "group");
+	out.steps[out.at].numbers = [with_id({ kind: "field", aggregate: "Count" })];
+	return out;
+}
+
 /** A later step with nothing left in it: no filter, no group, no value. */
 export function is_empty_step(step) {
 	return (

@@ -113,18 +113,35 @@ function broken(f) {
 // step says it and marks nothing, and only a pick changes it.
 const open = ref(null);
 watch(open, (now, before) => before && !now && emit("closed"));
-const root = computed(() =>
-	open.value
-		? with_period(
-				fields_level(ex, {
-					mode: "filter",
-					accept: (f) => !f.each,
-					placeholder: __("Filter by…"),
-					fiscal: fiscal.value,
-				})
-		  )
-		: null
-);
+const root = computed(() => {
+	if (!open.value) return null;
+	const level = with_period(
+		fields_level(ex, {
+			mode: "filter",
+			accept: (f) => !f.each,
+			placeholder: __("Filter by…"),
+			fiscal: fiscal.value,
+		})
+	);
+	// the way to a second step (grammar S5): a value of the grouped result, filtered in the
+	// step after it; only when adding, so a filter being changed stays this step's
+	if (ex.offers_next?.value && open.value.index === -1 && !level.loading)
+		level.groups.push({
+			label: __("The result's values"),
+			items: ex.labels.value.map((label, k) => {
+				const field = { fieldname: ex.value_keys.value[k], label, fieldtype: "Float" };
+				return {
+					key: `result:${field.fieldname}`,
+					label,
+					hint: __("of the result"),
+					icon: "lucide-sigma",
+					result: field,
+					next: () => condition_level(field, { fiscal: fiscal.value }),
+				};
+			}),
+		});
+	return level;
+});
 // the date the numbers read goes on to the whole list of periods: it sets the step's period. The
 // filter being edited is matched as it was made (a "contains" on a Link stays words).
 function with_period(level) {
@@ -181,6 +198,11 @@ function edit_period(el) {
 }
 
 function picked({ value, path }) {
+	if (path[0]?.result) {
+		const f = path[0].result;
+		const filter = filter_of(f.fieldname, condition_kind(f), value, raw_value(f));
+		return filter && ex.filter_result(filter);
+	}
 	const row = [...path].reverse().find((p) => p.field);
 	if (!row) return;
 	const name = ex.take(row.field);

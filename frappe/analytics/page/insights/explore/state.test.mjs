@@ -572,6 +572,9 @@ test("related lists: the rest, in name order, waits behind All", () => {
 import {
   add_after,
   after_close,
+  count_result,
+  filter_result,
+  offers_next,
   is_empty_step,
   is_filter_step,
   number_labels,
@@ -1539,4 +1542,37 @@ test("the product's Count says so; a reopened chart's Count is the person's (tic
   assert.equal(shows_default_count(s), true);
   // not grouped: no Count is shown
   assert.equal(shows_default_count(new_step(SI)), false);
+});
+
+test("choice 18 A: the way to a second step is in the last grouped step's pickers", () => {
+  const first = new_step(SI);
+  assert.equal(offers_next([first], 0), false);
+  first.group = [{ field: "customer" }];
+  assert.equal(offers_next([first], 0), true);
+  // Filters' "The result's values": a step that filters the result, its filter on the column
+  const { steps, at } = filter_result([first], ["count", ">", 20]);
+  assert.equal(at, 1);
+  assert.deepEqual(steps[1].filters, [["count", ">", 20]]);
+  assert.deepEqual(steps[1].shows, ["filters"]);
+  // the step before a step that only filters still offers it: a second filter joins the first
+  assert.equal(offers_next(steps, 0), true);
+  assert.equal(offers_next(steps, 1), false);
+  const two = filter_result(steps, ["sum_of_grand_total", ">", 1000]);
+  assert.equal(two.at, 1);
+  assert.equal(two.steps[1].filters.length, 2);
+  // Values' "Count of the result's rows": counted in that step, not grouped again
+  const counted = count_result(two.steps);
+  assert.equal(counted.at, 1);
+  assert.equal(counted.steps[1].numbers[0].aggregate, "Count");
+  assert.equal(mode(counted.steps[1]), "number");
+  assert.equal(offers_next(counted.steps, 0), false);
+  // with nothing after, a new step counts
+  const alone = count_result([first]);
+  assert.equal(alone.steps.length, 2);
+  assert.equal(is_empty_step(alone.steps[1]), false);
+  // a grouped second step is the one that offers a third
+  const grouped = add_after([first], "group").steps;
+  grouped[1].group = [{ field: "count" }];
+  assert.equal(offers_next(grouped, 0), false);
+  assert.equal(offers_next(grouped, 1), true);
 });

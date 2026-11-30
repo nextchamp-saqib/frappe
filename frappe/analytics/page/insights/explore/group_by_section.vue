@@ -84,6 +84,19 @@ const root = computed(() => {
 				},
 			],
 		});
+	// the way to a second step (grammar S5): its own Group By opens under the line that names it
+	if (ex.offers_next?.value && open.value.index === -1 && !level.loading)
+		level.groups.push({
+			label: __("The result"),
+			items: [
+				{
+					key: "__again",
+					label: __("Group the result again…"),
+					icon: "lucide-corner-down-right",
+					again: true,
+				},
+			],
+		});
 	return level;
 });
 function add({ anchor, opener }) {
@@ -113,6 +126,7 @@ function set_group(group) {
 	else step.value.compare = null;
 }
 function picked({ item, value, path }) {
+	if (path[0]?.again) return ex.add_after("group");
 	const row = [...path].reverse().find((p) => p.field);
 	if (!row) return;
 	let name = ex.take(row.field);
