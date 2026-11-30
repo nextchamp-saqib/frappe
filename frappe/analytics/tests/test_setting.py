@@ -107,7 +107,9 @@ class TestSetting(IntegrationTestCase):
 			lambda b: b.append("items", {"item_type": "Text", "text": "More"}),
 			lambda b: b.items[0].update({"width": "Full"}),
 			lambda b: b.set("items", []),
-			lambda b: b.set("filters_json", '[{"label": "Status", "fieldname": "status"}]'),
+			lambda b: b.set(
+				"filters_json", '{"version": 1, "filters": [{"label": "Status", "fieldname": "status"}]}'
+			),
 		):
 			board.reload()
 			change(board)

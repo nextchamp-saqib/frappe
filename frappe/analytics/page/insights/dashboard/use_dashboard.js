@@ -379,20 +379,24 @@ export function use_dashboard(name) {
 			parts_of[i._key] = added[i._key];
 		}
 		const defaults = changed_values.value;
+		// spec.parse_dashboard_filters: the server stores it with the lowest version that reads it
 		doc.filters_json = JSON.stringify(
-			draft.value.filters.map((f) => {
-				const out = clean_filter(f);
-				if (f.fieldname in defaults) {
-					if (defaults[f.fieldname]) out.default = defaults[f.fieldname];
-					else delete out.default;
-				}
-				if (Array.isArray(out.applies_to))
-					out.applies_to = applies_after_save(
-						{ ...out, _seen: f._seen },
-						{ fresh, parts_of, renamed, charts }
-					);
-				return out;
-			}),
+			{
+				version: 1,
+				filters: draft.value.filters.map((f) => {
+					const out = clean_filter(f);
+					if (f.fieldname in defaults) {
+						if (defaults[f.fieldname]) out.default = defaults[f.fieldname];
+						else delete out.default;
+					}
+					if (Array.isArray(out.applies_to))
+						out.applies_to = applies_after_save(
+							{ ...out, _seen: f._seen },
+							{ fresh, parts_of, renamed, charts }
+						);
+					return out;
+				}),
+			},
 			null,
 			1
 		);

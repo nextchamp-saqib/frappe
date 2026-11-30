@@ -37,6 +37,7 @@ from frappe.analytics.spec import (
 	loads,
 	loads_options,
 	parse,
+	parse_dashboard_filters,
 	parse_filters,
 	parse_interval,
 	parse_options,
@@ -547,7 +548,7 @@ def get_dashboard(name: str) -> dict:
 	out = {
 		"name": doc.name,
 		"dashboard_name": doc.dashboard_name,
-		"filters": _filters_for_user(loads(doc.get("filters_json")) or []),
+		"filters": _filters_for_user(parse_dashboard_filters(doc.get("filters_json"))),
 		# the interval the bar's "Show by" starts on; none shows no "Show by"
 		"time_interval": (doc.get("time_interval") or "").lower() or None,
 		# the period the bar opens on; the address overrides it for one visit
@@ -607,7 +608,7 @@ def filters_for_chart(
 	with the dashboard's map of the field each DocType links it by. `filters` is
 	`{fieldname: value}` or a filter list."""
 	doc = frappe.read_doc("Dashboard", dashboard)
-	return split_filters(clean_filters(loads(doc.get("filters_json")) or []), chart, filters)
+	return split_filters(clean_filters(parse_dashboard_filters(doc.get("filters_json"))), chart, filters)
 
 
 def value_filters(values: dict) -> list[list]:

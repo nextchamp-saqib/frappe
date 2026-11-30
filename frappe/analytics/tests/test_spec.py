@@ -26,12 +26,14 @@ from frappe.analytics.spec import (
 	SpecError,
 	Upgrade,
 	dump,
+	dump_dashboard_filters,
 	dump_options,
 	dump_rows,
 	dump_stored,
 	key_of,
 	metric_of_doc,
 	parse,
+	parse_dashboard_filters,
 	parse_options,
 	parse_rows,
 	parse_steps,
@@ -953,6 +955,10 @@ MORE_EXAMPLES = {
 }
 
 
+# what `Dashboard.filters_json` stores
+DASHBOARD_FILTERS = {"version": 1, "filters": [{"label": "Company", "fieldname": "company"}]}
+
+
 def places_read(read, value) -> set[str]:
 	"""The places and values of `KEY_VERSIONS` that `read(value)` meets."""
 	seen = set()
@@ -975,6 +981,7 @@ def every_reader():
 	# what a Chart of each type holds
 	yield "stored list", lambda v: parse_stored(v, "List"), ROWS_EXAMPLES["doctype"]
 	yield "stored bar", lambda v: parse_stored(v, "Bar"), EXAMPLES["saved"]
+	yield "dashboard filters", parse_dashboard_filters, DASHBOARD_FILTERS
 
 
 class TestTheVersionOnSave(IntegrationTestCase):
@@ -1552,6 +1559,22 @@ class TestMetricIntegrity(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			metric_of_doc({"name": "x", "type": "Aggregate", "aggregate": "Median", "document_type": "ToDo"})
 		frappe.clear_last_message()
+
+	def test_a_metric_is_read_by_its_version(self):
+		"""A Metric stores the lowest version that reads it, as a Chart's spec does; one of a newer
+		version is refused by name, and one with no version is not read."""
+		self.assertEqual(frappe.db.get_value("Metric", self.OLD, "version"), 1)
+		doc = frappe.get_doc("Metric", self.OLD)
+		for version, words in ((2, "made by a newer version of Frappe"), (0, "needs its version")):
+			with self.subTest(version), self.assertRaises(SpecError) as caught:
+				metric_of_doc({**doc.as_dict(), "version": version})
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
+		with (
+			patch.object(spec_module, "CURRENT_VERSION", 2),
+			patch.dict(spec_module.UPGRADES["metric"], {1: Upgrade(lambda v: v)}),
+		):
+			self.assertEqual(metric_of_doc({**doc.as_dict(), "version": 2}).name, self.OLD)
 
 	def test_the_metric_form_refuses(self):
 		for fields, words in (

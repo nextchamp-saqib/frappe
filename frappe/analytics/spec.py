@@ -164,6 +164,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("options.Bar.axis_to_range_end", "options.Line.axis_to_range_end"),
 		*("options.Donut.shape", "options.Donut.shape=full", "options.Donut.shape=half"),
 		*("options.Table.totals", "options.Table.color_scale", "options.Table.color_scale=sequential"),
+		# a dashboard's filters, as `Dashboard.filters_json` stores them; `api.clean_filters` reads each
+		*("dashboard_filters.version", "dashboard_filters.filters"),
 	),
 	1,
 )
@@ -181,7 +183,13 @@ class Upgrade(NamedTuple):
 
 
 # what is stored -> version n -> its upgrade to n + 1
-UPGRADES: dict[str, dict[int, Upgrade]] = {"query": {}, "rows": {}, "options": {}}
+UPGRADES: dict[str, dict[int, Upgrade]] = {
+	"query": {},
+	"rows": {},
+	"options": {},
+	"dashboard_filters": {},
+	"metric": {},
+}
 
 # the places and values read while `dump` reads what it writes, to learn its version
 _seen: ContextVar[set | None] = ContextVar("analytics_spec_seen", default=None)
@@ -1429,6 +1437,22 @@ def _stored(kind: str) -> dict:
 			),
 			"old": _("A chart's options of version {0} cannot be read"),
 		},
+		"dashboard_filters": {
+			"what": _("A dashboard's filters"),
+			"newer": _("This dashboard's filters were made by a newer version of Frappe: {0}"),
+			"newer_version": _(
+				"This dashboard's filters are of version {0}, made by a newer version of Frappe; this one reads up to {1}"
+			),
+			"old": _("A dashboard's filters of version {0} cannot be read"),
+		},
+		"metric": {
+			"what": _("A Metric"),
+			"newer": _("This Metric was made by a newer version of Frappe: {0}"),
+			"newer_version": _(
+				"This Metric is of version {0}, made by a newer version of Frappe; this one reads up to {1}"
+			),
+			"old": _("A Metric of version {0} cannot be read"),
+		},
 	}[kind]
 
 
@@ -1560,6 +1584,30 @@ def _rows(value: dict) -> Rows:
 	if source.step:
 		_check_steps(Spec(metrics=(AggregateMetric("x", "x", "count", step=source.step),)), steps)
 	return rows
+
+
+def parse_dashboard_filters(value) -> list[dict]:
+	"""A dashboard's filters as `Dashboard.filters_json` stores them, `{"version": 1, "filters": [...]}`;
+	no text is no filter. Each filter is an object, of which `api.clean_filters` keeps what it reads."""
+	value = loads(value)
+	if value is None:
+		return []
+	return _read(value, "dashboard_filters", _dashboard_filters)
+
+
+def _dashboard_filters(value: dict) -> list[dict]:
+	r = _Reader(value, "").object("dashboard_filters", "a dashboard's filters")
+	filters = _list(r.get("filters"), "filters")
+	for i, f in enumerate(filters):
+		if not isinstance(f, dict):
+			refuse(_("{0} must be an object").format(f"filters[{i}]"))
+	return filters
+
+
+def dump_dashboard_filters(filters: list[dict]) -> dict:
+	"""What `Dashboard.filters_json` stores, with the lowest version that reads it."""
+	body = {"filters": filters}
+	return {"version": _lowest_version(_dashboard_filters, body), **body}
 
 
 def parse_chart_type(value) -> str:
@@ -1954,9 +2002,25 @@ def rename_metric(spec: Spec | Rows, old: str, new: str) -> Spec | Rows:
 
 
 def metric_of_doc(doc) -> AggregateMetric | FormulaMetric:
-	"""A Metric document (or its dict) as the metric it computes. A formula's references name
-	Metric documents; here they become saved parts, so the formula is complete in itself."""
-	d = frappe._dict(doc.as_dict() if hasattr(doc, "as_dict") else doc)
+	"""A Metric document (or its dict) as the metric it computes, read as its `version` says. A
+	formula's references name Metric documents; here they become saved parts, so the formula is
+	complete in itself."""
+	return _read(_metric_body(doc), "metric", _metric_doc)
+
+
+def metric_version(doc) -> int:
+	"""The lowest version of Frappe that reads a Metric document, which it stores on save."""
+	return _lowest_version(_metric_doc, {k: v for k, v in _metric_body(doc).items() if k != "version"})
+
+
+def _metric_body(doc) -> dict:
+	d = doc.as_dict() if hasattr(doc, "as_dict") else dict(doc)
+	# a document saved before it had a version holds 0, which says none
+	return {k: v for k, v in d.items() if k != "version" or v}
+
+
+def _metric_doc(value: dict) -> AggregateMetric | FormulaMetric:
+	d = frappe._dict(value)
 	name = d.name or d.metric_name
 	where = _("Metric {0}").format(name)
 	label = name

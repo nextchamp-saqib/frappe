@@ -5,12 +5,36 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics.spec import FORMULA_REF, dump_stored, metric_of_doc, parse_stored, rename_metric
+from frappe.analytics.spec import FORMULA_REF, dump_stored, metric_version, parse_stored, rename_metric
 from frappe.analytics.usage import charts_naming, formulas_naming, metric_users
 from frappe.model.document import Document
 
 
 class Metric(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		aggregate: DF.Literal["Count", "Sum", "Average", "Min", "Max", "Count Distinct"]
+		certified: DF.Check
+		date_field: DF.Literal[None]
+		description: DF.SmallText | None
+		document_type: DF.Link | None
+		field: DF.Literal[None]
+		filters: DF.Code | None
+		format: DF.Literal["Number", "Currency", "Percent"]
+		formula: DF.Code | None
+		good_direction: DF.Literal["", "Higher", "Lower"]
+		metric_name: DF.Data
+		precision: DF.Literal["", "0", "1", "2", "3", "4", "5", "6"]
+		type: DF.Literal["Aggregate", "Formula"]
+		version: DF.Int
+	# end: auto-generated types
+
 	# the Precision field takes the name of `Document.precision(fieldname)`, which rounds a Float,
 	# Currency or Percent field: a Metric has none
 	precision = None
@@ -29,8 +53,9 @@ class Metric(Document):
 			frappe.throw(_("A Formula metric needs a formula"), title=_("Invalid Metric"))
 		if self.type != "Formula" and self.aggregate != "Count" and not self.field:
 			frappe.throw(_("{0} needs a field").format(_(self.aggregate)), title=_("Invalid Metric"))
-		# the metric the spec reads: refuses an aggregate, a format, a filter or a formula it cannot read
-		metric_of_doc(self)
+		# the metric the spec reads, as the lowest version that reads it: refuses an aggregate, a
+		# format, a filter or a formula it cannot read
+		self.version = metric_version(self)
 
 		if self.type == "Formula":
 			for ref in FORMULA_REF.findall(self.formula):

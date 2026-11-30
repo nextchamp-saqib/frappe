@@ -2082,7 +2082,9 @@ class TestCases(IntegrationTestCase):
 					"doctype": "Dashboard",
 					"dashboard_name": f"{case_id} {frappe.generate_hash(length=6)}",
 					"time_interval": d.get("time_interval"),
-					"filters_json": json.dumps(fixture_filters(d.get("filters_json") or [])),
+					"filters_json": json.dumps(
+						{"version": 1, "filters": fixture_filters(d.get("filters_json") or [])}
+					),
 					"items": [{"item_type": "Chart", "chart": c} for c in charts.values()],
 				}
 			).insert()
@@ -2860,7 +2862,7 @@ class TestCases(IntegrationTestCase):
 			{
 				"doctype": "Dashboard",
 				"dashboard_name": f"Record {frappe.generate_hash(length=6)}",
-				"filters_json": json.dumps([entry]),
+				"filters_json": json.dumps({"version": 1, "filters": [entry]}),
 				"items": [{"item_type": "Chart", "chart": c} for c in charts],
 			}
 		).insert()
@@ -2878,7 +2880,7 @@ class TestCases(IntegrationTestCase):
 		doc = self.record_dashboard([invoices, payments, orders])
 		# one Link each: resolved; a Dynamic Link waits for a person's pick
 		self.assertEqual(
-			json.loads(doc.filters_json)[0]["fields"],
+			json.loads(doc.filters_json)["filters"][0]["fields"],
 			{PREFIX + "Sales Invoice": "customer", PREFIX + "Sales Order": "customer"},
 		)
 		frappe.set_user(USERS["kaveri"])
@@ -2900,7 +2902,9 @@ class TestCases(IntegrationTestCase):
 		# a pick is kept; a field that does not link the record is refused
 		dynamic = {"field": "party", "type_field": "party_type"}
 		doc = self.record_dashboard([payments], {PREFIX + "Payment Entry": dynamic})
-		self.assertEqual(json.loads(doc.filters_json)[0]["fields"], {PREFIX + "Payment Entry": dynamic})
+		self.assertEqual(
+			json.loads(doc.filters_json)["filters"][0]["fields"], {PREFIX + "Payment Entry": dynamic}
+		)
 		# the rows behind the card's number are the record's too
 		frappe.set_user(USERS["kaveri"])
 		card = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
@@ -2933,7 +2937,9 @@ class TestCases(IntegrationTestCase):
 		spec["metrics"][0]["doctype"] = PREFIX + "Gone"
 		frappe.db.set_value("Chart", gone, "spec", json.dumps(spec))
 		doc = self.record_dashboard([payments, gone], {PREFIX + "Payment Entry": dynamic})
-		self.assertEqual(json.loads(doc.filters_json)[0]["fields"], {PREFIX + "Payment Entry": dynamic})
+		self.assertEqual(
+			json.loads(doc.filters_json)["filters"][0]["fields"], {PREFIX + "Payment Entry": dynamic}
+		)
 		broken = [
 			{
 				"label": "Customer",
@@ -2943,7 +2949,9 @@ class TestCases(IntegrationTestCase):
 				"fields": {PREFIX + "Payment Entry": {"field": "party"}},
 			}
 		]
-		frappe.db.set_value("Dashboard", doc.name, "filters_json", json.dumps(broken))
+		frappe.db.set_value(
+			"Dashboard", doc.name, "filters_json", json.dumps({"version": 1, "filters": broken})
+		)
 		out = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
 		self.assertEqual([e.get("reason") for e in out["skipped_filters"]], ["record"])
 		for wrong, words in (
@@ -2970,7 +2978,7 @@ class TestCases(IntegrationTestCase):
 		)
 		dynamic = {"field": "party", "type_field": "party_type"}
 		doc = self.record_dashboard([invoices, payments], {PREFIX + "Payment Entry": dynamic})
-		draft = json.loads(doc.filters_json)
+		draft = json.loads(doc.filters_json)["filters"]
 		# the draft as Edit holds it: the person's pick, not what Save resolves alone
 		draft[0]["fields"] = {PREFIX + "Payment Entry": dynamic}
 		frappe.set_user(USERS["kaveri"])
@@ -3179,7 +3187,7 @@ class TestCases(IntegrationTestCase):
 				{
 					"doctype": "Dashboard",
 					"dashboard_name": f"Territory {match} {frappe.generate_hash(length=6)}",
-					"filters_json": json.dumps([entry]),
+					"filters_json": json.dumps({"version": 1, "filters": [entry]}),
 					"items": [{"item_type": "Chart", "chart": chart}],
 				}
 			).insert()
@@ -3250,7 +3258,7 @@ class TestCases(IntegrationTestCase):
 			{
 				"doctype": "Dashboard",
 				"dashboard_name": f"Company {frappe.generate_hash(length=6)}",
-				"filters_json": json.dumps([entry]),
+				"filters_json": json.dumps({"version": 1, "filters": [entry]}),
 				"items": [{"item_type": "Chart", "chart": c} for c in (invoices, orders)],
 			}
 		).insert()

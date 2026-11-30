@@ -703,7 +703,17 @@ class TestQuery(IntegrationTestCase):
 				"dashboard_name": "AQ Dashboard",
 				"items": [{"item_type": "Chart", "chart": chart.name, "width": "Half"}],
 				"filters_json": json.dumps(
-					[{"label": "Company", "fieldname": "company", "fieldtype": "Link", "options": COMPANY}]
+					{
+						"version": 1,
+						"filters": [
+							{
+								"label": "Company",
+								"fieldname": "company",
+								"fieldtype": "Link",
+								"options": COMPANY,
+							}
+						],
+					}
 				),
 			}
 		).insert()

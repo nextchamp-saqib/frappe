@@ -91,21 +91,21 @@ class Dashboard(Document):
 			check_enabled()
 
 	def validate_filters(self):
-		"""A filter's `applies_to`, when set, is a list of chart names; a chart no longer on the
-		dashboard leaves it, so removing an item in the form keeps the dashboard saveable."""
+		"""The filters are `{"version": 1, "filters": [...]}` (`spec.parse_dashboard_filters`). A
+		filter's `applies_to`, when set, is a list of chart names; a chart no longer on the dashboard
+		leaves it, so removing an item in the form keeps the dashboard saveable."""
 		if not self.get("filters_json"):
 			return
+		from frappe.analytics.spec import dump_dashboard_filters, parse_dashboard_filters
+
 		title = _("Invalid Filter")
 		try:
-			filters = json.loads(self.filters_json)
+			filters = parse_dashboard_filters(json.loads(self.filters_json))
 		except ValueError as error:
 			frappe.throw(_("Invalid json added in the filters: {0}").format(str(error)), title=title)
-		if not isinstance(filters, list):
-			frappe.throw(_("The filters must be a list"), title=title)
 		charts = {item.chart for item in self.get("items") or [] if item.item_type == "Chart" and item.chart}
-		changed = False
 		for f in filters:
-			if not isinstance(f, dict) or f.get("applies_to") is None:
+			if f.get("applies_to") is None:
 				continue
 			applies_to = f["applies_to"]
 			label = f.get("label") or f.get("fieldname")
@@ -115,14 +115,11 @@ class Dashboard(Document):
 				)
 			if any(c not in charts for c in applies_to):
 				f["applies_to"] = [c for c in applies_to if c in charts]
-				changed = True
-		if any(isinstance(f, dict) and (f.get("match") or f.get("fields")) for f in filters):
+		if any(f.get("match") or f.get("fields") for f in filters):
 			from frappe.analytics.api import resolve_record_filters
 
 			resolve_record_filters(filters, list(charts))
-			changed = True
-		if changed:
-			self.filters_json = json.dumps(filters, indent=1, ensure_ascii=False)
+		self.filters_json = json.dumps(dump_dashboard_filters(filters), indent=1, ensure_ascii=False)
 
 	def validate_custom_options(self):
 		if self.chart_options:
@@ -142,11 +139,13 @@ class Dashboard(Document):
 		self.append("items", {"item_type": "Chart", "chart": chart, "width": width or "Half"})
 		# it joins every filter, as a card added in Edit does: one that names its charts names it too
 		if self.get("filters_json"):
-			filters = json.loads(self.filters_json)
+			from frappe.analytics.spec import dump_dashboard_filters, parse_dashboard_filters
+
+			filters = parse_dashboard_filters(self.filters_json)
 			for f in filters:
-				if isinstance(f, dict) and isinstance(f.get("applies_to"), list):
+				if isinstance(f.get("applies_to"), list):
 					f["applies_to"].append(chart)
-			self.filters_json = json.dumps(filters, indent=1, ensure_ascii=False)
+			self.filters_json = json.dumps(dump_dashboard_filters(filters), indent=1, ensure_ascii=False)
 		self.save()
 		return {"added": True}
 

@@ -8,6 +8,7 @@ import json
 import frappe
 from frappe.analytics import api
 from frappe.analytics.rows import rows
+from frappe.analytics.spec import SpecError
 from frappe.tests import IntegrationTestCase
 
 ORDER = "ADB Order"
@@ -174,7 +175,7 @@ class TestDashboard(IntegrationTestCase):
 				"doctype": "Dashboard",
 				"dashboard_name": DASHBOARD,
 				"items": [{"item_type": "Chart", "chart": c, "width": "Half"} for c in self.names(charts)],
-				"filters_json": json.dumps([company]),
+				"filters_json": json.dumps({"version": 1, "filters": [company]}),
 			}
 		).insert()
 
@@ -216,7 +217,7 @@ class TestDashboard(IntegrationTestCase):
 
 	def test_a_chart_that_left_the_dashboard_leaves_its_filters(self):
 		self.make_dashboard(applies_to=["ADB Total", "ADB Count"], charts=("ADB Count",))
-		filters = json.loads(frappe.db.get_value("Dashboard", DASHBOARD, "filters_json"))
+		filters = json.loads(frappe.db.get_value("Dashboard", DASHBOARD, "filters_json"))["filters"]
 		self.assertEqual(filters[0]["applies_to"], self.names(["ADB Count"]))
 
 	def test_a_chart_added_from_explore_joins_the_filters_that_name_their_charts(self):
@@ -227,6 +228,24 @@ class TestDashboard(IntegrationTestCase):
 			api.get_dashboard(DASHBOARD)["filters"][0]["applies_to"], self.names(["ADB Total", "ADB Count"])
 		)
 		self.assertEqual(self.number("ADB Count", DASHBOARD), 2)
+
+	def test_the_filters_are_read_by_their_version(self):
+		"""Stored as `{"version", "filters"}` with the lowest version that reads them; filters of a
+		newer version are refused by name, and a bare list is not read."""
+		self.make_dashboard()
+		stored = json.loads(frappe.db.get_value("Dashboard", DASHBOARD, "filters_json"))
+		self.assertEqual(stored["version"], 1)
+		self.assertEqual([f["fieldname"] for f in stored["filters"]], ["company"])
+		for value, words in (
+			({"version": 2, "filters": stored["filters"]}, "made by a newer version of Frappe"),
+			(stored["filters"], "must be an object"),
+			({"filters": stored["filters"]}, "needs its version"),
+		):
+			frappe.db.set_value("Dashboard", DASHBOARD, "filters_json", json.dumps(value))
+			with self.subTest(value), self.assertRaises(SpecError) as caught:
+				api.get_dashboard(DASHBOARD)
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
 
 	def test_applies_to_is_a_list_of_chart_names(self):
 		total = self.charts["ADB Total"]
@@ -326,7 +345,7 @@ class TestDashboard(IntegrationTestCase):
 				"doctype": "Dashboard",
 				"dashboard_name": DASHBOARD,
 				"items": [{"item_type": "Chart", "chart": self.charts["ADB Count"], "width": "Half"}],
-				"filters_json": json.dumps([company]),
+				"filters_json": json.dumps({"version": 1, "filters": [company]}),
 			}
 		).insert()
 
@@ -355,14 +374,18 @@ class TestDashboard(IntegrationTestCase):
 		# a default of several values keeps the ones the user may use
 		frappe.set_user("Administrator")
 		company["default"] = ["ADB X", "ADB Z"]
-		frappe.db.set_value("Dashboard", DASHBOARD, "filters_json", json.dumps([company]))
+		frappe.db.set_value(
+			"Dashboard", DASHBOARD, "filters_json", json.dumps({"version": 1, "filters": [company]})
+		)
 		self.assertEqual(allow("ADB X", "ADB Y", "ADB Z")[0], ["ADB X", "ADB Z"])
 		self.assertEqual(allow("ADB X", "ADB Y")[0], "ADB X")
 		self.assertEqual(allow("ADB Y"), ("ADB Y", None))
 		# an empty list is no value: the dashboard opens with none
 		frappe.set_user("Administrator")
 		company["default"] = []
-		frappe.db.set_value("Dashboard", DASHBOARD, "filters_json", json.dumps([company]))
+		frappe.db.set_value(
+			"Dashboard", DASHBOARD, "filters_json", json.dumps({"version": 1, "filters": [company]})
+		)
 		self.assertEqual(allow("ADB Y")[0], None)
 
 	# Keep on a refused chart's way
