@@ -586,11 +586,7 @@ onMounted(() => {
 					class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
 					aria-live="polite"
 					>{{
-						!checklist
-							? why_not
-							: picked.size
-							? __("{0} chosen", [picked.size])
-							: __("Any {0}", [field.label])
+						!checklist ? why_not : picked.size ? __("{0} chosen", [picked.size]) : ""
 					}}</span
 				>
 				<Button

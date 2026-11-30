@@ -918,6 +918,7 @@ const SPAN = {
 					<template v-if="editing">
 						<BarButton
 							v-if="!add_filter_reason"
+							action
 							variant="ghost"
 							icon="lucide-plus"
 							:label="__('Filter')"

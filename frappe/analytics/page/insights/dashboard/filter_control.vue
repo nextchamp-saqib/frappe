@@ -278,7 +278,17 @@ function records_in_order(doctype) {
 						fields: ["name", `${PARENT(doctype)} as parent`, "is_group"],
 						order_by: "lft asc",
 						limit_page_length: 500,
-				  }).then((nodes) => ({ tree: true, rows: tree_rows(nodes || [], __) }))
+				  }).then((nodes = []) =>
+						// a tree with no record under another (Company, mostly) is a list A to Z
+						(nodes || []).some((n) => n.parent)
+							? { tree: true, rows: tree_rows(nodes, __) }
+							: {
+									tree: false,
+									rows: (nodes || [])
+										.map((r) => ({ key: r.name, label: r.name }))
+										.sort((a, b) => a.label.localeCompare(b.label)),
+							  }
+				  )
 				: // its first records A to Z
 				  call("frappe.client.get_list", {
 						doctype,
@@ -426,9 +436,7 @@ function pick(event) {
 			@close="closed"
 		>
 			<span class="text-ink-gray-5">{{ name }}</span>
-			<span class="ml-1.5 max-w-[12rem] truncate text-ink-gray-8">{{
-				summary.text || __("Any")
-			}}</span>
+			<span class="ml-1.5 max-w-[12rem] truncate">{{ summary.text || __("Any") }}</span>
 			<span v-if="summary.more" class="ml-1 shrink-0 tabular-nums text-ink-gray-5"
 				>+{{ summary.more }}</span
 			>
