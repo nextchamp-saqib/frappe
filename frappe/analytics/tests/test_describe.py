@@ -136,6 +136,31 @@ class TestDescribe(IntegrationTestCase):
 		)
 		self.assertEqual(api.condition_in_words(["enabled", "=", 0], "User"), "Enabled is No")
 
+	def test_a_metrics_condition_says_a_comparison_in_words_and_the_sites_formats(self):
+		"""A metric's description says "more than 3,00,000", as the panel's item and a card's
+		subtitle do, not "> 300000" (critic 4 F-19, F-20)."""
+		money = frappe.utils.fmt_money
+		self.assertEqual(
+			api.condition_in_words(["amount", ">", 300000], ENTRY),
+			f"Amount more than {money(300000, precision=0)}",
+		)
+		self.assertEqual(
+			api.condition_in_words(["amount", "<=", 12.5], ENTRY), f"Amount at most {money(12.5)}"
+		)
+		self.assertEqual(
+			api.condition_in_words(["amount", "between", [1000, 5000]], ENTRY),
+			f"Amount {money(1000, precision=0)} to {money(5000, precision=0)}",
+		)
+		day = frappe.utils.formatdate
+		self.assertEqual(
+			api.condition_in_words(["creation", ">=", "2026-04-01"], ENTRY),
+			f"Created On at least {day('2026-04-01')}",
+		)
+		# a text compared stays as it is
+		self.assertEqual(
+			api.condition_in_words(["status", "like", "%Open%"], ENTRY), "Status contains %Open%"
+		)
+
 	def test_the_forms_own_fields_are_left_out(self):
 		fields = self.fields()
 		self.assertIn("status", fields)

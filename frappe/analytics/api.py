@@ -9,6 +9,7 @@ checks them; `Dashboard.add_chart` adds a chart to a dashboard.
 """
 
 import itertools
+import re
 from dataclasses import replace
 
 import frappe
@@ -1553,38 +1554,65 @@ def in_words(m: dict) -> str:
 
 
 def condition_in_words(f, doctype=None) -> str:
+	"""A metric's filter as its description says it, in the words and formats a card's subtitle
+	uses (`card_filters.js` `describe_filters`): "Grand Total more than 3,00,000", "Posting Date
+	01-04-2026 to 30-06-2026"."""
 	field, op, value = f
+	op = str(op).lower()
 	label = field
+	df = None
 	if doctype and field == "docstatus":
 		label = _("Document Status")
 		value = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}.get(frappe.utils.cint(value), value)
 	elif doctype and frappe.db.exists("DocType", doctype, cache=True):
 		meta = frappe.get_meta(doctype)
 		label = _(meta.get_label(field))
+		df = meta.get_field(field)
 		# a Check reads Yes or No, as Desk's list filter says it
-		if (df := meta.get_field(field)) and df.fieldtype == "Check" and str(value) in ("0", "1"):
+		if df and df.fieldtype == "Check" and str(value) in ("0", "1"):
 			value = _("Yes") if str(value) == "1" else _("No")
 	op_words = {
 		"=": _("is"),
 		"!=": _("is not"),
 		"in": _("is one of"),
 		"not in": _("is not one of"),
-		">": ">",
-		"<": "<",
-		">=": "≥",
-		"<=": "≤",
+		">": _("more than"),
+		"<": _("less than"),
+		">=": _("at least"),
+		"<=": _("at most"),
 		"like": _("contains"),
+		"not like": _("does not contain"),
 		"is": _("is"),
-		"between": _("is between"),
+		# two ends read "1,000 to 5,000", as the panel's item says them
+		"between": "",
 		"timespan": _("is in"),
+		"descendants of (inclusive)": _("is in"),
 	}
+	compared = op in (">", "<", ">=", "<=", "between")
 
 	def said(v):
 		# an empty value is said, never "None"
-		return _("not set") if v in (None, "") else str(v)
+		if v in (None, ""):
+			return _("not set")
+		# a day as the site writes it; a number compared with its separators, whole without ".00"
+		if (df and df.fieldtype in ("Date", "Datetime")) or (
+			isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)
+		):
+			return frappe.utils.formatdate(v)
+		if compared and not isinstance(v, bool):
+			try:
+				n = float(v)
+			except (TypeError, ValueError):
+				return str(v)
+			return frappe.utils.fmt_money(n, precision=0 if n.is_integer() else None)
+		return str(v)
 
-	value = ", ".join(said(v) for v in value) if isinstance(value, list | tuple) else said(value)
-	return f"{label} {op_words.get(str(op).lower(), op)} {value}"
+	if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
+		value = _("{0} to {1}").format(said(value[0]), said(value[1]))
+	else:
+		value = ", ".join(said(v) for v in value) if isinstance(value, list | tuple) else said(value)
+	words = op_words.get(op, op)
+	return " ".join(part for part in (label, words, value) if part)
 
 
 @frappe.whitelist()
