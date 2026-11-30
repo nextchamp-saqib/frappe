@@ -354,6 +354,8 @@ frappe.ui.Page = class Page {
 			// with an icon and no short label, mobile shows the icon alone
 			// (page.scss squares the button into an icon button below md)
 			btn.find(".es-button__label").addClass("hidden-xs");
+			// a hidden label names nothing: the icon alone keeps the label as its name
+			btn.attr("aria-label", __(opts.label));
 		}
 
 		if (opts.working_label) {
@@ -411,7 +413,10 @@ frappe.ui.Page = class Page {
 	}
 
 	clear_action_of(btn) {
-		btn.addClass("hide").unbind("click").removeAttr("data-working-label");
+		btn.addClass("hide")
+			.unbind("click")
+			.removeAttr("data-working-label")
+			.removeAttr("aria-label");
 	}
 
 	clear_primary_action() {
@@ -1182,6 +1187,7 @@ frappe.ui.Page = class Page {
 			// there is nothing to collapse to, so the label stays.
 			$button.find(".es-button__label").addClass("hidden-xs");
 			$button.children("svg").last().addClass("hidden-xs");
+			$button.attr("aria-label", __(label));
 		}
 		$button.prependTo(custom_btn_group);
 
