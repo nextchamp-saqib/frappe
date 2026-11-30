@@ -485,7 +485,8 @@ const subtitle = computed(() =>
 			figure: figure_period.value,
 			range: period_text.value,
 			of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
-			read: state.value === "number",
+			// an empty number was read too: it names the period that left it empty
+			read: ["number", "empty"].includes(state.value),
 		}),
 		reached: reached_text.value,
 		own: own_filters_text.value,
