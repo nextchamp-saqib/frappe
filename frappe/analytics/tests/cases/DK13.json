@@ -40,13 +40,12 @@
       "by": "billed",
       "order": "desc"
      }
-    ]
+    ],
+    "limit": 5,
+    "other": true
    },
-   "chart_type": "Donut",
-   "chart_options": {
-    "limit": 5
-   }
+   "chart_type": "Donut"
   }
  ],
- "note": "The rest as one slice is the Donut's `limit` (chart option), not the spec."
+ "note": "The rest as one slice is the step's Show (ticket 130): `limit` and `other` in the spec, its own sum, which the Donut does not fold again."
 }

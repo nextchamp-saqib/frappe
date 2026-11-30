@@ -231,6 +231,17 @@ def series(rows, date_of, unit, metrics, group=None, lo=None, hi=None, fill=True
 	return {k: [m(rs) for m in metrics] for k, rs in buckets.items()}
 
 
+def first_and_other(expected, limit, index=0):
+	"""The first `limit` groups by a metric, largest first, and the rest summed as one, "Other":
+	the step's Show with the rest as Other, for a sum (whose rest is the sum of its groups)."""
+	order = top(expected, index, limit)
+	out = {k: expected[k] for k in order}
+	rest = [v for k, v in expected.items() if k not in out]
+	if rest:
+		out[("Other",)] = [sum(v[i] or 0 for v in rest) for i in range(len(rest[0]))]
+	return out, [*order, *([("Other",)] if rest else [])]
+
+
 def top(expected, index=0, limit=None):
 	"""The groups in the order of a metric, largest first."""
 	order = sorted(expected, key=lambda k: -expected[k][index])
@@ -963,8 +974,8 @@ def _(d, user):
 
 @oracle("DK13")
 def _(d, user):
-	rows = grouped(this_year(d, user), by("customer"), [total("base_net_total")])
-	return main(rows, order=top(rows))
+	rows, order = first_and_other(grouped(this_year(d, user), by("customer"), [total("base_net_total")]), 5)
+	return main(rows, order=order)
 
 
 @oracle("DK14")
@@ -1474,8 +1485,8 @@ def _(d, user):
 def _(d, user):
 	lo, hi = fixed("2026-01-01", "2026-12-31")
 	rows = [r for r in d.lines(user) if between(r["parent_posting_date"], lo, hi)]
-	rows = grouped(rows, by("item_code"), [total("base_net_amount")])
-	return main(rows, order=top(rows))
+	rows, order = first_and_other(grouped(rows, by("item_code"), [total("base_net_amount")]), 6)
+	return main(rows, order=order)
 
 
 @oracle("UR09")

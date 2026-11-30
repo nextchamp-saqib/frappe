@@ -41,12 +41,11 @@
       "by": "amount",
       "order": "desc"
      }
-    ]
+    ],
+    "limit": 6,
+    "other": true
    },
-   "chart_type": "Donut",
-   "chart_options": {
-    "limit": 6
-   }
+   "chart_type": "Donut"
   }
  ]
 }
