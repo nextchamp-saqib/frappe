@@ -15,7 +15,7 @@
  */
 import { add_months } from "../dates.js";
 import { parse_text, resting_on, spec_text, unit_of } from "./formula.js";
-import { as_field, spec_columns } from "./new_columns.js";
+import { as_field, kind_of, spec_columns } from "./new_columns.js";
 
 export const INTERVALS = [
 	// an hour only of a Datetime: a Date holds days
@@ -606,7 +606,8 @@ function step_spec(steps, i, ctx) {
 	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g));
 	if (groups.length) spec.group_by = groups;
 	if (step.filters.length) spec.filters = spec_filters(step.filters, step.joins);
-	const calculated = spec_columns(step);
+	// a date by its grain is a list's column (spec part 8): grouped, Group By takes the grain
+	const calculated = spec_columns(step).filter((c) => kind_of(c) !== "period");
 	if (calculated.length) spec.calculated = calculated;
 	const related = related_of(step);
 	if (related.length) spec.related = related;
@@ -805,7 +806,7 @@ export function rows_args(steps, i, default_columns, ctx = {}) {
 }
 
 /** The rows of step i saved as a List chart (spec part 8): its columns, new columns, filters and
- * sort, and its period as the list's own `date_field` and `time.range`, which a dashboard's period
+ * sort, its date (`date_field`), and its period as its own `time.range`, which a dashboard's period
  * replaces. */
 export function list_spec(steps, i, default_columns, ctx = {}) {
 	const step = steps[i];
@@ -820,12 +821,11 @@ export function list_spec(steps, i, default_columns, ctx = {}) {
 	const related = related_of(step);
 	if (related.length) rows.related = related;
 	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
+	// its date even with no period of its own: a dashboard's period reads it
 	const date_field =
-		step.range && step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
-	if (date_field) {
-		rows.date_field = date_field;
-		rows.time = { range: { ...step.range } };
-	}
+		step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
+	if (date_field) rows.date_field = date_field;
+	if (date_field && step.range) rows.time = { range: { ...step.range } };
 	if (step.limit) rows.limit = step.limit;
 	const earlier = steps_for(steps, i, ctx);
 	if (Object.keys(earlier).length) rows.steps = earlier;
@@ -851,10 +851,8 @@ export function steps_from_rows(rows) {
 	add_new_columns(step, rows.calculated);
 	if (rows.order_by?.length)
 		step.sort = { by: rows.order_by[0].by, order: rows.order_by[0].order || "asc" };
-	if (rows.time?.range && rows.date_field) {
-		step.range = { ...rows.time.range };
-		step.date_field = rows.date_field;
-	}
+	if (rows.date_field) step.date_field = rows.date_field;
+	if (rows.time?.range && rows.date_field) step.range = { ...rows.time.range };
 	if (rows.limit) step.limit = rows.limit;
 	return [step];
 }

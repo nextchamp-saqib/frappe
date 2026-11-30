@@ -15,7 +15,13 @@ import {
   why_not,
   without_column,
 } from "./new_columns.js";
-import { new_step, steps_from_spec, to_spec } from "./state.js";
+import {
+  list_spec,
+  new_step,
+  steps_from_rows,
+  steps_from_spec,
+  to_spec,
+} from "./state.js";
 
 const FIELDS = {
   transaction_date: {
@@ -252,4 +258,37 @@ test("a function typed inside another is refused with what to do", () => {
   );
   assert.equal(inner_function("Grand"), "");
   assert.equal(inner_function(""), "");
+});
+
+test("a list's date by its grain is a list's column only: a grouped spec leaves it out", () => {
+  const step = new_step({ type: "DocType", name: "Sales Invoice" });
+  const month = {
+    key: "m",
+    label: "Month of Date",
+    period: "posting_date",
+    interval: "month",
+  };
+  const tax = { key: "t", label: "Tax", arithmetic: "{a} - {b}" };
+  step.calculated = [as_field(month), as_field(tax)];
+  step.group = [{ field: "status" }];
+  const spec = to_spec([step], 0, { fields: [[]] });
+  assert.deepEqual(spec.calculated, [tax]);
+});
+
+test("a list keeps its date with no period of its own, so a dashboard's period reaches it", () => {
+  const rows = {
+    version: 1,
+    source: { doctype: "ToDo" },
+    columns: ["name"],
+    date_field: "date",
+  };
+  assert.equal(list_spec(steps_from_rows(rows), 0, null).date_field, "date");
+  // saved from Explore with no period: its date is the source's usual one
+  const step = new_step({ type: "DocType", name: "Sales Order" });
+  const fields = [
+    [{ fieldname: "transaction_date", fieldtype: "Date", is_date: true }],
+  ];
+  const out = list_spec([step], 0, ["name"], { fields });
+  assert.equal(out.date_field, "transaction_date");
+  assert.equal(out.time, undefined);
 });
