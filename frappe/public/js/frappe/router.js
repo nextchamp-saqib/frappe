@@ -22,13 +22,10 @@ window.addEventListener("popstate", (e) => {
 	return false;
 });
 
-// A reload, a closed tab or an address typed in, while a page holds unsaved work: the browser's own
-// prompt, the only one it allows here (`hold_leave`).
-window.addEventListener("beforeunload", (e) => {
-	if (!frappe.router.leave_guards.size) return;
+function ask_before_unload(e) {
 	e.preventDefault();
 	e.returnValue = "";
-});
+}
 
 // Capture all clicks so that the target is managed with push-state
 $("body").on("click", "a", function (e) {
@@ -125,44 +122,73 @@ frappe.router = {
 	// to; false keeps the page. A page adds one with `hold_leave` only while it has unsaved work.
 	// See ui/island/decisions/0020-the-host-asks-before-it-leaves.md.
 	leave_guards: new Set(),
-	// the address the desk last rendered, which a refused Back or Forward puts back
+	// the history entry the desk last rendered, which a refused Back or Forward goes back to
+	index_on_screen: null,
 	url_on_screen: null,
-	asking: null,
+	asking: false,
+	undoing_pop: false,
 
 	/** Holds the desk on this page while `guard` says no. Returns the release. */
 	hold_leave(guard) {
+		// a reload, a closed tab or a typed address: the browser's own prompt, the only one it
+		// allows there; added only while held, as a form adds its own
+		if (!this.leave_guards.size) window.addEventListener("beforeunload", ask_before_unload);
 		this.leave_guards.add(guard);
-		return () => this.leave_guards.delete(guard);
+		return () => {
+			this.leave_guards.delete(guard);
+			if (!this.leave_guards.size)
+				window.removeEventListener("beforeunload", ask_before_unload);
+		};
 	},
 
 	/** Whether every guard lets the desk go to `to`. One question at a time: a move made while a
-	 * page is being asked is refused. A guard that fails lets the desk go, so a broken page
-	 * cannot hold the person on it. */
+	 * page is being asked is refused. A guard that throws counts as a yes, so a broken page
+	 * cannot hold the person on it, and the others are still asked. */
 	async may_leave(to) {
 		if (this.asking) return false;
 		this.asking = true;
 		try {
 			for (const guard of [...this.leave_guards]) {
-				if (!(await guard(to))) return false;
+				let ok = true;
+				try {
+					ok = await guard(to);
+				} catch (e) {
+					console.error(e);
+				}
+				if (!ok) return false;
 			}
 			return true;
-		} catch (e) {
-			console.error(e);
-			return true;
 		} finally {
-			this.asking = null;
+			this.asking = false;
 		}
 	},
 
-	/** Back or Forward. The browser has moved the address already, so a refused move puts the
-	 * address of the page that stays back on top. */
+	/** Back or Forward. The browser has moved already, so a refused move goes back to the entry on
+	 * screen, which keeps the page's own address and the history on either side of it. A Back or
+	 * Forward pressed while the page is asked waits for that answer. */
 	route_after_pop() {
+		if (this.undoing_pop) {
+			this.undoing_pop = false;
+			return;
+		}
 		if (!this.leave_guards.size) return this.route();
-		const here = this.url_on_screen;
-		this.may_leave(this.url_of_location()).then((ok) => {
-			if (ok) this.route();
-			else if (here && here !== this.url_of_location()) history.pushState(null, null, here);
-		});
+		if (this.asking) return;
+		this.may_leave(this.url_of_location()).then((ok) =>
+			ok ? this.route() : this.back_to_screen()
+		);
+	},
+
+	// the browser back on the history entry on screen, after a Back or Forward the page refused
+	back_to_screen() {
+		const index = window.navigation?.currentEntry?.index;
+		if (index == null || this.index_on_screen == null) {
+			// no Navigation API: the address as the desk last rendered it
+			if (this.url_on_screen !== this.url_of_location())
+				history.pushState(null, null, this.url_on_screen);
+		} else if (index !== this.index_on_screen) {
+			this.undoing_pop = true;
+			history.go(this.index_on_screen - index);
+		}
 	},
 
 	url_of_location() {
@@ -255,6 +281,7 @@ frappe.router = {
 		this.render();
 		this.set_title(sub_path);
 		this.url_on_screen = this.url_of_location();
+		this.index_on_screen = window.navigation?.currentEntry?.index ?? null;
 		this.trigger("change", this);
 	},
 
@@ -590,7 +617,9 @@ frappe.router = {
 		// example 1: frappe.set_route('a', 'b', 'c');
 		// example 2: frappe.set_route(['a', 'b', 'c']);
 		// example 3: frappe.set_route('a/b/c');
+		// resolves false when a page with unsaved work kept the desk on it (`hold_leave`)
 		let route = Array.from(arguments);
+		const flags = frappe.route_flags;
 
 		return new Promise((resolve) => {
 			let shell;
@@ -599,31 +628,42 @@ frappe.router = {
 			let sub_path = this.keep_shell_moved_into(this.make_url(route), shell);
 			sub_path += frappe.route_hash || "";
 			frappe.route_hash = null;
-			const settle = () =>
+			const settle = (moved) =>
 				setTimeout(() => {
 					frappe.after_ajax &&
 						frappe.after_ajax(() => {
-							resolve();
+							resolve(moved);
 						});
 				}, 100);
 			if (frappe.open_in_new_tab) {
 				localStorage["route_options"] = JSON.stringify(frappe.route_options);
 				window.open(sub_path, "_blank");
 				frappe.open_in_new_tab = false;
-				return settle();
+				return settle(true);
 			}
 			const query = this.query_of_route_options();
-			// a page with unsaved work is asked first; the flags wait for its answer
+			// a page with unsaved work is asked first; this move's flags and options wait for its
+			// answer, apart from those of a move made meanwhile
 			if (this.leave_guards.size && this.leaves_screen(sub_path, query)) {
+				const options = frappe.route_options;
+				frappe.route_flags = {};
+				frappe.route_options = null;
 				return this.may_leave(sub_path + query).then((ok) => {
-					if (ok) this.push_state(sub_path, query);
-					else frappe.route_options = null;
-					settle();
+					if (ok) {
+						frappe.route_flags = flags;
+						frappe.route_options = options;
+						this.push_state(sub_path, query);
+					} else {
+						this.back_to_screen();
+					}
+					settle(ok);
 				});
 			}
 			this.push_state(sub_path, query);
-			settle();
-		}).finally(() => (frappe.route_flags = {}));
+			settle(true);
+		}).finally(() => {
+			if (frappe.route_flags === flags) frappe.route_flags = {};
+		});
 	},
 
 	// `frappe.route_options` as the query `set_route` writes, or none when they cannot be written

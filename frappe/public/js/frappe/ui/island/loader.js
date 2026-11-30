@@ -42,7 +42,7 @@ const ISLAND_CSS_SUFFIX = ".island.css";
 function mount_island(name, el, props = {}) {
 	return mountIsland(name, el, {
 		resolve: resolve_island,
-		host: build_desk_context(),
+		host: build_desk_context(el),
 		props,
 	});
 }
@@ -78,7 +78,7 @@ function resolve_island(name) {
  * Everything here is data or a desk call. Nothing in it is a Vue value, because
  * desk's bundle and the island run on separate copies of Vue.
  */
-function build_desk_context() {
+function build_desk_context(el) {
 	const boot = frappe.boot || {};
 	const context = {
 		locale: boot.lang || "en",
@@ -102,8 +102,10 @@ function build_desk_context() {
 			return frappe.set_route(route);
 		},
 		// While an island holds unsaved work, desk asks it before it routes anywhere else, and the
-		// browser asks on a reload or a close (decisions/0020).
-		before_leave: (ask) => frappe.router.hold_leave(ask),
+		// browser asks on a reload or a close (decisions/0020). A hidden page keeps its island and
+		// the work in it, so desk asks it only while it is on screen.
+		before_leave: (ask) =>
+			frappe.router.hold_leave((to) => ($(el).is(":visible") ? ask(to) : true)),
 
 		// A value as desk prints a field of its type, as text. `doc` is what a fieldtype's
 		// `options` read, such as the field a Currency names for its currency.
