@@ -10,6 +10,7 @@ import {
   filter_reaches,
   is_own_address,
   picked,
+  record_groups,
   same_value,
   set_address_values,
   tree_rows,
@@ -235,4 +236,28 @@ test("a tree's values read as the tree: groups above their children, A to Z, ind
   // picking a group takes in what is under it, and the row says so
   assert.equal(rows[1].hint, "and all under it");
   assert.equal(rows[2].hint, undefined);
+});
+
+test("+ Filter: most cards first, then A to Z; setup records only by a search (critic 5 #16)", () => {
+  const records = [
+    { doctype: "Letter Head", charts: 3, setup: true },
+    { doctype: "Territory", charts: 3 },
+    { doctype: "Auto Repeat", charts: 3, setup: true },
+    { doctype: "Warehouse", charts: 1 },
+    { doctype: "Cost Center", charts: 3 },
+    { doctype: "Customer Group", charts: 2 },
+  ];
+  const row = (r) => r.doctype;
+  const out = record_groups(records, 3, row);
+  assert.deepEqual(out.groups, [
+    { label: "Records on every card", items: ["Cost Center", "Territory"] },
+    { label: "Records on some cards", items: ["Customer Group", "Warehouse"] },
+  ]);
+  assert.deepEqual(out.search_only, ["Auto Repeat", "Letter Head"]);
+  // one kind only: one heading
+  assert.deepEqual(record_groups(records.slice(0, 3), 3, row).groups, [
+    { label: "Records", items: ["Territory"] },
+  ]);
+  // nothing but setup: no empty heading
+  assert.deepEqual(record_groups([records[0]], 3, row).groups, []);
 });

@@ -893,7 +893,8 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 	"""Fields a dashboard filter can use: the Link, Select and Date fields of the DocTypes the given
 	charts' metrics read, by label, each with how many of the charts take it. The ones every chart
 	takes come first. `specs` are cards not saved yet, counted as charts: a filter is added in the
-	same Edit as its first card."""
+	same Edit as its first card. A Link to one of Desk's setup records that no card groups or
+	filters by is marked `setup`: + Filter offers it to a search only."""
 	check_enabled()
 	fields = {}
 	described = {}
@@ -906,6 +907,7 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 			parsed.append(parse(spec))
 		except frappe.ValidationError:
 			frappe.clear_last_message()
+	used = {name for spec in parsed if spec for name in _grouped_or_filtered(spec)}
 	for spec in parsed:
 		if not spec:
 			continue
@@ -933,10 +935,44 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 						"charts": 0,
 					},
 				)
+				if (
+					f["fieldtype"] == "Link"
+					and f["fieldname"] not in used
+					and is_setup_record(f.get("options"))
+				):
+					entry["setup"] = True
 				entry["charts"] += 1
 	# a Select without options has nothing to pick from
 	usable = [f for f in fields.values() if f["fieldtype"] != "Select" or f.get("options")]
 	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
+
+
+def is_setup_record(doctype: str | None) -> bool:
+	"""Whether a DocType's records are Desk's setup (Letter Head, Language, Coupon Code, Auto
+	Repeat), not a party, a place, an item or a person: it is not a tree (Territory, Warehouse,
+	Sales Person), has no image (Customer, Item, User, Contact) and no address block (Supplier,
+	Sales Partner). A guess from the DocType's form, so such a record is still found by a search."""
+	if not doctype or not frappe.db.exists("DocType", doctype, cache=True):
+		return False
+	meta = frappe.get_meta(doctype)
+	return not (meta.is_tree or meta.image_field or meta.has_field("address_html"))
+
+
+def _grouped_or_filtered(spec) -> set[str]:
+	"""The fields a card's spec, its steps included, groups or filters by: the first link of a path."""
+	out = set()
+
+	def filters(items):
+		for f in items:
+			if isinstance(f, Filter):
+				out.add(f.field)
+			else:
+				filters(getattr(f, "items", ()))
+
+	for s in (spec, *spec.steps.values()):
+		out.update(g.field for g in getattr(s, "group_by", ()))
+		filters(s.filters)
+	return {name.split(".")[0] for name in out}
 
 
 # sources

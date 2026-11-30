@@ -36,6 +36,7 @@ import CardEditor from "./card_editor.vue";
 import DashboardCard from "./dashboard_card.vue";
 import { delete_words as deleting_words } from "./delete_words.js";
 import FilterControl from "./filter_control.vue";
+import { record_groups } from "./filter_pick.js";
 import IntervalPicker from "./interval_picker.vue";
 import PeriodPicker from "./period_picker.vue";
 import {
@@ -384,8 +385,10 @@ function filter_root() {
 			for (const f of fields || []) {
 				if (f.fieldname === "amended_from") continue;
 				if (f.fieldtype === "Link" && f.options && f.options !== "DocType") {
-					const r = records.get(f.options) || { doctype: f.options };
+					const r = records.get(f.options) || { doctype: f.options, setup: true };
 					r.often ||= often.has(f.fieldname);
+					// Desk's setup record (Letter Head) when no field to it is the cards' own
+					r.setup &&= Boolean(f.setup) && !r.often;
 					records.set(f.options, r);
 				} else if (f.fieldtype === "Select") options.push(f);
 			}
@@ -410,9 +413,14 @@ function filter_root() {
 				disabled: records_taken.has(r.doctype) || taken.has(record_fieldname(r.doctype)),
 				record: r.doctype,
 			});
-			// the records most cards take first, then by name, so a person finds one by its place
 			const all = [...records.values()].sort(
 				(a, b) => b.charts - a.charts || __(a.doctype).localeCompare(__(b.doctype))
+			);
+			const { groups, search_only } = record_groups(
+				all.filter((r) => !r.often),
+				total,
+				record_row,
+				__
 			);
 			level.groups = [
 				{
@@ -422,24 +430,15 @@ function filter_root() {
 						...options.filter((f) => often.has(f.fieldname)).map(row),
 					],
 				},
-				// a heading between the records every card takes and the rest (Letter Head, Print
-				// Heading: setup records no field marks, so they are kept, after the others)
-				...(() => {
-					const rest = all.filter((r) => !r.often);
-					const every = rest.filter((r) => r.charts === total);
-					const some = rest.filter((r) => r.charts !== total);
-					if (!every.length || !some.length)
-						return [{ label: __("Records"), items: rest.map(record_row) }];
-					return [
-						{ label: __("Records on every card"), items: every.map(record_row) },
-						{ label: __("Records on some cards"), items: some.map(record_row) },
-					];
-				})(),
+				// the records most cards take first, then by name; Desk's setup records by search
+				...groups,
 				{
 					label: __("Options"),
 					items: options.filter((f) => !often.has(f.fieldname)).map(row),
 				},
 			].filter((g) => g.items.length);
+			level.search_only = search_only;
+			level.search_only_label = __("Other records");
 			level.empty = __("The cards share no other field to filter on.");
 			level.loading = false;
 		})
@@ -461,6 +460,9 @@ function fields_step(key) {
 			...g,
 			items: g.items.map((i) => (i.key === key ? { ...i, next, disabled: false } : i)),
 		})),
+		search_only: (level.search_only || []).map((i) =>
+			i.key === key ? { ...i, next, disabled: false } : i
+		),
 	});
 }
 // a field picked back in + Filter's list, from the value step of the one just added

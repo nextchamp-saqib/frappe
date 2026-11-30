@@ -134,3 +134,27 @@ export function tree_rows(nodes, __ = (s, a = []) => s.replace(/\{(\d)\}/g, (_, 
 	walk("", 0);
 	return out;
 }
+
+/** + Filter's records after its "Often used" (critic 5 #16): the ones most cards take first, then
+ * A to Z, under "Records on every card" and "Records on some cards" when both kinds are there.
+ * Desk's setup records (Letter Head, Language: `setup`, every field to it marked by the server) go
+ * to a search only. `records` are `{doctype, charts, setup}`; `row` makes a list row of one. */
+export function record_groups(records, total, row, __ = (s) => s) {
+	const sorted = [...records].sort(
+		(a, b) => b.charts - a.charts || __(a.doctype).localeCompare(__(b.doctype))
+	);
+	const shown = sorted.filter((r) => !r.setup);
+	const every = shown.filter((r) => r.charts === total);
+	const some = shown.filter((r) => r.charts !== total);
+	const groups =
+		every.length && some.length
+			? [
+					{ label: __("Records on every card"), items: every.map(row) },
+					{ label: __("Records on some cards"), items: some.map(row) },
+			  ]
+			: [{ label: __("Records"), items: shown.map(row) }];
+	return {
+		groups: groups.filter((g) => g.items.length),
+		search_only: sorted.filter((r) => r.setup).map(row),
+	};
+}

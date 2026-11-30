@@ -526,3 +526,19 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual((later["total"], later["total_capped"]), (COUNT_UPPER_BOUND + 3, False))
 		few = {**spec, "filters": [["customer", "!=", "many"]]}
 		self.assertEqual((rows(few)["total"], rows(few)["total_capped"]), (3, False))
+
+	def test_a_setup_record_no_card_groups_or_filters_by_is_marked(self):
+		# critic 5 #16: + Filter offers Role (no tree, no image, no address) to a search only, and
+		# a User (a person: an image) to everyone; a card grouped by Role makes it the dashboard's
+		count = {"version": 1, "metrics": [{"key": "count", "doctype": "ToDo", "aggregate": "count"}]}
+		by_role = {**count, "group_by": ["role"]}
+
+		def setup(specs):
+			fields = api.get_dashboard_filter_fields([], specs=specs)
+			return {f["fieldname"]: f.get("setup", False) for f in fields if f["fieldtype"] == "Link"}
+
+		self.assertEqual((setup([count])["role"], setup([count])["allocated_to"]), (True, False))
+		self.assertFalse(setup([count, by_role])["role"])
+		self.assertFalse(setup([{**count, "filters": [["role", "=", "System Manager"]]}])["role"])
+		self.assertTrue(api.is_setup_record("Letter Head"))
+		self.assertFalse(api.is_setup_record("User"))
