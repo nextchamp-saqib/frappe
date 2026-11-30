@@ -52,7 +52,7 @@ const axis = ref(props.value?.axis || "y");
 // null: the palette's colour by the value's place
 const color = ref(props.value?.color || null);
 const color_options = computed(() => [
-	{ value: null, label: __("By its place") },
+	{ value: null, label: __("Automatic") },
 	...series_colors(__),
 ]);
 // a radio group: the arrows move the pick, as a radio group's do; up and down move between a hue

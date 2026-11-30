@@ -117,7 +117,7 @@ test("each type shows only its sections (H1)", () => {
 
 describe("a series", () => {
   test("on a Row is told and kept by its colour alone", () => {
-    assert.equal(series_words("Row", {}, NET), "Colour by its place");
+    assert.equal(series_words("Row", {}, NET), "Automatic colour");
     const options = set_series("Row", {}, NET, {
       type: "bar",
       axis: "y",

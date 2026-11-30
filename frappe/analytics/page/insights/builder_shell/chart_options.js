@@ -292,7 +292,7 @@ export function series_words(chart_type, options, value, __ = ID) {
 	// a Row draws bars on one axis: its series differ by colour alone
 	if (chart_type === "Row") {
 		const color = value.split ? null : color_of(options, value);
-		return color ? __(COLOR_WORDS[color]) : __("Colour by its place");
+		return color ? __(COLOR_WORDS[color]) : __("Automatic colour");
 	}
 	const mark = __(MARKS[mark_of(chart_type, options, value)]);
 	const words =
