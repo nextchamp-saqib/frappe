@@ -515,8 +515,10 @@ function axis_config(type, shape, options, fmt, env) {
 					// unsplit, an amount per currency has its currencies along the axis
 					...series_style(in_currency(m), options, fmt, env, metrics.length === 1),
 					...hue(m),
+					// a line among bars marks its points, as the bars mark theirs; among lines
+					// it is drawn as they are, or one series has markers and the next none
 					...(props.y2?.includes(m.name) && !options.series?.[m.name]?.type
-						? { type: "line", showDataPoints: true }
+						? { type: "line", ...(type === "line" ? {} : { showDataPoints: true }) }
 						: mark_style(type, m, options)),
 				},
 			])
@@ -991,8 +993,10 @@ function donut_config(shape, options, fmt, env) {
 						? fmt.compact(value, metric)
 						: fmt.full(value, metric)
 			: undefined,
-		// a time category keeps its order; any other reads biggest first
-		order: !groups.length && time ? "rows" : "size",
+		// the slices go round in the result's order, the Order section's, as the table lists them:
+		// "Other" last, never first for being the biggest. frappe-ui still keeps the largest when
+		// it folds the tail into "Others".
+		order: "rows",
 	};
 	// the rest the engine made one row, "Other" (the step's Show), is a slice: none is folded again
 	props.maxSlices = shape.groups.some((g) => g.other)
@@ -1227,6 +1231,14 @@ function table_config(shape, options, fmt, env) {
 					fmt.full(t.value, in_currency(m, t.currency))
 				);
 			else totals[m.name] = total;
+		}
+	// shares of one total add up to the whole: 100%. Shares of each period's or currency's total
+	// add up to no one figure, and say none.
+	if (records.length > 1 && options.totals !== false)
+		for (const m of metrics) {
+			if (m.show_as !== "share_of_total" || m.name in totals || m.name in total_texts)
+				continue;
+			if (Math.abs(sum(m, records) - 100) < 1e-6) totals[m.name] = 100;
 		}
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;

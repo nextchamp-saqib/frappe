@@ -53,6 +53,21 @@ const monthly = [
 ];
 
 describe("axis charts", () => {
+  test("a line on the second axis marks its points among bars, and not among lines", () => {
+    const line = chart_config("Line", [MONTH, SALES, COUNT], monthly, {}, ENV);
+    const lines = line.component_props.seriesConfig;
+    assert.equal(lines["Invoices"].type, "line");
+    assert.equal(
+      Boolean(lines["Invoices"].showDataPoints),
+      Boolean(lines["Net Sales"].showDataPoints)
+    );
+    const bar = chart_config("Bar", [MONTH, SALES, COUNT], monthly, {}, ENV);
+    assert.equal(
+      bar.component_props.seriesConfig["Invoices"].showDataPoints,
+      true
+    );
+  });
+
   test("a time column is the x axis, read oldest first, and each metric is a series", () => {
     const config = chart_config(
       "Line",
@@ -325,9 +340,63 @@ describe("Donut", () => {
     ).component_props;
     assert.equal(props.format(1688), "1,688");
   });
+
+  test("the slices go in the result's order: the engine's Other last, as the table lists it", () => {
+    const props = chart_config(
+      "Donut",
+      [{ ...GROUP, other: "Other" }, SALES],
+      [
+        ["A", 30],
+        ["B", 20],
+        ["Other", 900],
+      ],
+      {},
+      ENV
+    ).component_props;
+    assert.equal(props.order, "rows");
+    assert.deepEqual(
+      props.data.map((d) => d.category),
+      ["A", "B", "Other"]
+    );
+  });
 });
 
 describe("Table", () => {
+  test("shares of one total total 100%; shares of each period's total say none", () => {
+    const SHARE = {
+      name: "share",
+      label: "% of total",
+      kind: "metric",
+      fieldtype: "Percent",
+      format: "Percent",
+      aggregate: null,
+      show_as: "share_of_total",
+    };
+    const whole = chart_config(
+      "Table",
+      [GROUP, COUNT, SHARE],
+      [
+        ["A", 13, 100 * (13 / 630)],
+        ["B", 617, 100 * (617 / 630)],
+      ],
+      {},
+      ENV
+    );
+    assert.deepEqual(whole.table.totals, { Invoices: 630, share: 100 });
+    const each = chart_config(
+      "Table",
+      [MONTH, GROUP, SHARE],
+      [
+        ["2026-01-01", "A", 40],
+        ["2026-01-01", "B", 60],
+        ["2026-02-01", "A", 100],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(each.table.totals, null);
+  });
+
   test("every column, metric totals, and sorting", () => {
     const config = chart_config(
       "Table",
