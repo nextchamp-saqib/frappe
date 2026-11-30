@@ -193,7 +193,7 @@ class Links:
 			options = self.parent_doctype
 		if fieldname == "name":
 			fieldtype, options = "Link", doctype
-		return {
+		column = {
 			"name": path,
 			"label": label,
 			"path_label": ": ".join([*labels, label]),
@@ -201,6 +201,9 @@ class Links:
 			"fieldtype": fieldtype,
 			"options": options if fieldtype in ("Link", "Select", "Dynamic Link") else None,
 		}
+		if df and df.ignore_user_permissions:
+			column["ignore_user_permissions"] = 1
+		return column
 
 	# permission
 	#

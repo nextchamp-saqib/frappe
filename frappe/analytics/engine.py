@@ -2696,6 +2696,8 @@ class StepQuery:
 		}
 		if c.get("path_label"):
 			column["path_label"] = c.path_label
+		if c.get("ignore_user_permissions"):
+			column["ignore_user_permissions"] = 1
 		return column
 
 	def select(self, *terms):

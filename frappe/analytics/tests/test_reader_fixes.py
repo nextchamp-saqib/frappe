@@ -103,6 +103,7 @@ class TestReaderFixes(IntegrationTestCase):
 			[
 				{"fieldname": "company", "fieldtype": "Link", "options": COMPANY, "label": "Company"},
 				{"fieldname": "lines", "fieldtype": "Table", "options": LINE, "label": "Lines"},
+				{"fieldname": "invoice", "fieldtype": "Link", "options": DOCTYPE, "label": "Invoice"},
 			],
 		)
 		for currency, company in cls.companies:
@@ -130,8 +131,14 @@ class TestReaderFixes(IntegrationTestCase):
 				).insert()
 		# two lines in the first company's order, one in the other's
 		for (_currency, company), lines in zip(cls.companies, (2, 1), strict=True):
+			invoice = frappe.get_all(DOCTYPE, {"company": company}, pluck="name", limit=1)[0]
 			frappe.get_doc(
-				{"doctype": ORDER, "company": company, "lines": [{"qty": 1} for _ in range(lines)]}
+				{
+					"doctype": ORDER,
+					"company": company,
+					"lines": [{"qty": 1} for _ in range(lines)],
+					"invoice": invoice,
+				}
 			).insert()
 		if frappe.db.exists("User", USER):
 			frappe.delete_doc("User", USER, force=True)
@@ -224,6 +231,28 @@ class TestReaderFixes(IntegrationTestCase):
 		stepped = run(on_step)
 		self.assertNotIn("not_permitted", stepped)
 		self.assertEqual(stepped["rows"], [[1]])
+		# so does a step of that step, and a step's column read through a link
+		steps["Payers Again"] = {
+			"metrics": [{"label": "Payers", "step": "By Payer", "aggregate": "count"}],
+			"group_by": ["paid_by"],
+		}
+		steps["By Invoice Payer"] = {
+			"metrics": [{"label": "Orders", "doctype": ORDER, "aggregate": "count"}],
+			"group_by": ["invoice.paid_by"],
+		}
+		# a step names a path's column `invoice_paid_by`
+		for step, column in (("Payers Again", "paid_by"), ("By Invoice Payer", "invoice_paid_by")):
+			further = run(
+				{
+					"version": 1,
+					"metrics": [{"label": "Rows", "step": step, "aggregate": "count"}],
+					"filters": [[column, "=", other]],
+					"steps": steps,
+				}
+			)
+			self.assertNotIn("not_permitted", further, step)
+			self.assertEqual(further["skipped_filters"], [], step)
+			self.assertEqual(further["rows"], [[1]], step)
 
 	def test_amounts_of_two_currencies_are_refused_and_read_one_row_per_currency(self):
 		refused = run({"version": 1, "metrics": [self.metric()]})["refused"]
