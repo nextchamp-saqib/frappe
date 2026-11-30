@@ -291,27 +291,22 @@ def _add_explore(out: dict, spec: dict, chart_type: str | None) -> None:
 def explore_gap(spec: dict, chart_type: str | None = None) -> str | None:
 	"""Why Explore cannot open a spec (a canonical one, as `dump` writes it) for editing, or None
 	when it can. The rules are Explore's own (`steps_from_spec` in
-	`page/insights/explore/state.js`): no new column and no any-of filter, one source for every
-	number, a formula only as one aggregate over another, and a date to put a time interval on."""
+	`page/insights/explore/state.js`): no new column of a result's rows and no any-of filter, one
+	source for every number, a formula only as one aggregate over another, and a date to put a time
+	interval on; a List as `steps_from_rows` reads it."""
 	return _gap(spec, spec.get("steps") or {}, chart_type, 0)
 
 
 def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | None:
-	# its screen comes with Save as list (spec-next row 9)
 	if chart_type == "List":
-		return _("it is a list of records, which Explore cannot open as a chart yet")
+		return _list_gap(spec)
 	if depth > EXPLORE_MAX_DEPTH:
 		return _("its steps are more than {0} deep").format(EXPLORE_MAX_DEPTH)
-	# the screens for these come next (spec-next rows 8 and 13)
-	if spec.get("calculated"):
-		return _("it makes new columns ({0}), which Explore cannot edit yet").format(
-			", ".join(c["key"] for c in spec["calculated"])
-		)
 	filters = [spec.get("filters")] + [
 		p.get("filters") for m in spec["metrics"] for p in [m, *(m.get("parts") or [])]
 	]
 	if any(isinstance(f, dict) for fs in filters for f in fs or ()):
-		return _("it has an any of these filter, which Explore cannot edit yet")
+		return _any_of_gap()
 	sources, date_field = set(), None
 	for m in spec["metrics"]:
 		if m.get("metric"):
@@ -338,6 +333,11 @@ def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | N
 			", ".join(sorted(s[1] for s in sources))
 		)
 	kind, name, _parent = next(iter(sources))
+	# Explore's Columns section makes new columns of a DocType's rows (ticket 131)
+	if kind == "step" and spec.get("calculated"):
+		return _("it makes new columns of a result's rows ({0}), which Explore cannot edit yet").format(
+			", ".join(c["key"] for c in spec["calculated"])
+		)
 	if kind == "step":
 		if name not in steps:
 			return _("it reads a step {0} it does not have").format(name)
@@ -347,6 +347,20 @@ def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | N
 	if time.get("interval") and not date_field:
 		if spec.get("group_by") or chart_type != "Number":
 			return _("it has a time interval but no date field to put it on")
+	return None
+
+
+def _any_of_gap() -> str:
+	return _("it has an any of these filter, which Explore cannot edit yet")
+
+
+def _list_gap(rows: dict) -> str | None:
+	"""Explore opens a list as `steps_from_rows` in `explore/state.js` reads it: rows of one
+	DocType, with plain filters."""
+	if rows.get("steps"):
+		return _("it is a list of a result's rows, which Explore cannot open yet")
+	if any(isinstance(f, dict) for f in rows.get("filters") or ()):
+		return _any_of_gap()
 	return None
 
 

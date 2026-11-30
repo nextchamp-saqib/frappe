@@ -38,6 +38,7 @@ ANALYTICS = os.path.dirname(os.path.dirname(__file__))
 # `steps_from_spec` in these, and each entry goes when `explore_gap` catches up
 GAP_BEHIND = {
 	"RP-E2/main": "several DocTypes",
+	"RP-B4/main": "an any of these of plain filters",
 	"SQ02/main": "several DocTypes",
 	"UR14/any": "an any of these of plain filters",
 	"UR17/main": "a formula that is not one aggregate over another",
@@ -243,7 +244,8 @@ class TestFlowTools(IntegrationTestCase):
 				key = "Yes" if r.priority == "High" else "No"
 				want[key] = want.get(key, 0) + 1
 		self.assertEqual(dict(map(tuple, out["rows"])), want)
-		self.assertIn("new columns (urgent)", out["explore_gap"])
+		# the new column opens in Explore; the any of these does not
+		self.assertIn("any of these", out["explore_gap"])
 		self.assertNotIn("explore", out)
 
 	def test_query_says_the_hours_time_zone_and_groups_that_multiply(self):
@@ -310,10 +312,22 @@ class TestFlowTools(IntegrationTestCase):
 			(spec(todo_count(), other), "Bar", "more than one source"),
 			(spec(ratio), "Number", "not one aggregate over another"),
 			(spec(undated, time={"interval": "month"}), "Line", "no date field"),
+			# a new column of a DocType's rows opens in Explore's Columns section (ticket 131)
 			(
 				spec(todo_count(), calculated=[{"key": "s", "label": "S", "text": "status"}], group_by=["s"]),
 				"Bar",
-				"new columns (s)",
+				None,
+			),
+			# ...but not one of a result's rows
+			(
+				spec(
+					{"key": "n", "label": "N", "step": "by status", "aggregate": "count"},
+					calculated=[{"key": "s", "label": "S", "text": "status"}],
+					group_by=["s"],
+					steps={"by status": {"metrics": [todo_count()], "group_by": ["status"]}},
+				),
+				"Bar",
+				"new columns of a result's rows (s)",
 			),
 			(
 				spec(todo_count(), filters=[{"any": [["status", "=", "Open"], ["priority", "=", "High"]]}]),
@@ -449,10 +463,24 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertEqual(out["row_count"], 3)
 		self.assertEqual([r["status"] for r in out["rows"]], ["Open", "Open", "Closed"])
 		self.assertEqual([c["name"] for c in out["columns"]], ["description", "status"])
-		self.assertIn("list of records", out["explore_gap"])
+		# a list opens in Explore, not grouped (ticket 131)
+		self.assertNotIn("explore_gap", out)
+		self.assertEqual(
+			json.loads(unquote(out["explore"].split("?spec=", 1)[1]))["columns"], rows["columns"]
+		)
 		saved = insights_save_chart(title="FT My ToDos", spec=rows, chart_type="List", ctx=ctx(DESK_USER))
 		self.assertEqual(frappe.db.get_value("Chart", saved["chart"], "chart_type"), "List")
-		self.assertIn("list of records", saved["explore_gap"])
+		self.assertNotIn("explore_gap", saved)
+		# ...but a list of a result's rows, or with an any of these, does not
+		self.assertIn(
+			"any of these",
+			explore_gap(
+				{**rows, "filters": [{"any": [["status", "=", "Open"], ["status", "=", "Closed"]]}]}, "List"
+			),
+		)
+		self.assertIn(
+			"result's rows", explore_gap({**rows, "steps": {"s": {"metrics": [todo_count()]}}}, "List")
+		)
 		# a spec of numbers is not a list
 		self.assertIn(
 			"holds a list of rows",

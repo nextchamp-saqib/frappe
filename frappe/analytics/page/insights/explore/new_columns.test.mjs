@@ -14,7 +14,7 @@ import {
   why_not,
   without_column,
 } from "./new_columns.js";
-import { new_step, to_spec } from "./state.js";
+import { new_step, steps_from_spec, to_spec } from "./state.js";
 
 const FIELDS = {
   transaction_date: {
@@ -213,4 +213,25 @@ test("a new column is a field: grouped by, it is written as the spec's calculate
 test("a new column's key is free of every name the step holds", () => {
   assert.equal(column_key("Days to delivery", new Set()), "days_to_delivery");
   assert.equal(column_key("Customer", new Set(["customer"])), "customer_2");
+});
+
+test("a new column of a result's rows is not opened: the Columns section makes them of a DocType's", () => {
+  const text = { key: "s", label: "S", text: "status" };
+  const count = { key: "n", label: "N", doctype: "ToDo", aggregate: "count" };
+  assert.ok(
+    steps_from_spec({
+      version: 1,
+      metrics: [count],
+      calculated: [text],
+      group_by: ["s"],
+    })
+  );
+  const on_result = {
+    version: 1,
+    metrics: [{ key: "n", label: "N", step: "by status", aggregate: "count" }],
+    calculated: [text],
+    group_by: ["s"],
+    steps: { "by status": { metrics: [count], group_by: ["status"] } },
+  };
+  assert.equal(steps_from_spec(on_result), null);
 });

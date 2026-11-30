@@ -1363,6 +1363,8 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 
 	let steps;
 	if (kind === "step") {
+		// the Columns section makes new columns of a DocType's rows only (grammar S7)
+		if (spec.calculated?.length) return null;
 		if (!all_steps[name]) return null;
 		steps = from_spec(all_steps[name], all_steps, metric_info, null, depth + 1);
 		if (!steps) return null;

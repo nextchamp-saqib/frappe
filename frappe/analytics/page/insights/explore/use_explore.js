@@ -898,6 +898,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		return Object.fromEntries((found || []).map((m) => [m.name, m]));
 	}
 	async function steps_for_spec(spec_value, chart_type = null) {
+		// a list's rows, as a flow's link gives them
+		if (spec_value.source && !spec_value.metrics) return steps_from_rows(spec_value);
 		const specs = [spec_value, ...Object.values(spec_value.steps || {})];
 		const names = specs.flatMap((s) =>
 			(s.metrics || []).filter((m) => m.metric).map((m) => m.metric)
