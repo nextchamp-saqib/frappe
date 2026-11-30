@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import {
   axes_of,
   chart_config,
+  DEFAULT_SLICES,
   format_period,
   point_for_event,
   shade_of,
@@ -245,6 +246,38 @@ describe("Donut", () => {
       customer_group: "B",
     });
     assert.equal(point_for_event(config, { name: "__others__" }).others, true);
+  });
+
+  test("with no limit set, the default it draws is the one its Slices item names", () => {
+    const rows = Array.from({ length: 66 }, (_, k) => [`C${k}`, k + 1]);
+    const props = chart_config(
+      "Donut",
+      [GROUP, SALES],
+      rows,
+      {},
+      ENV
+    ).component_props;
+    assert.equal(props.maxSlices, DEFAULT_SLICES + 1);
+  });
+
+  test("the centre reads in full below a lakh, as the table does", () => {
+    const COUNT = {
+      name: "count",
+      label: "Count",
+      kind: "metric",
+      fieldtype: "Int",
+    };
+    const props = chart_config(
+      "Donut",
+      [GROUP, COUNT],
+      [
+        ["A", 1000],
+        ["B", 688],
+      ],
+      {},
+      ENV
+    ).component_props;
+    assert.equal(props.format(1688), "1,688");
   });
 });
 

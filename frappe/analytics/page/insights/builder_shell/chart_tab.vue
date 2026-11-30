@@ -9,7 +9,7 @@ import { Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import { currency_amounts, series_color } from "../chart/chart_config.js";
+import { currency_amounts, DEFAULT_SLICES, series_color } from "../chart/chart_config.js";
 import ChartOptionEditor from "./chart_option_editor.vue";
 import ChartTypes from "./chart_types.vue";
 import Item from "./item.vue";
@@ -195,6 +195,10 @@ const axis_why_not = computed(() =>
 		: ""
 );
 const chart_kind = computed(() => (type.value === "Area" ? "Line" : type.value));
+// what the Stack item stacks: the type's own marks
+const stack_label = computed(
+	() => ({ Area: __("Areas"), Line: __("Lines") }[type.value] || __("Bars"))
+);
 const YES_NO = (yes, no) => [
 	["yes", yes],
 	["no", no],
@@ -381,7 +385,7 @@ function open_slices(el) {
 			value: o.value.max_series,
 			least: 1,
 			most: 1000,
-			placeholder: __("Empty: all of them"),
+			placeholder: __("Empty: {0}, then Others", [DEFAULT_SLICES]),
 		},
 		(v) => set("max_series", v === null ? null : Math.round(v))
 	);
@@ -502,7 +506,7 @@ const MARK_ICON = {
 			<Item
 				v-if="stack_reason"
 				icon="lucide-layers"
-				:label="type === 'Area' ? __('Areas') : __('Bars')"
+				:label="stack_label"
 				:value="stack_reason"
 				readonly
 				data-option="stacked"
@@ -510,7 +514,7 @@ const MARK_ICON = {
 			<Item
 				v-else
 				icon="lucide-layers"
-				:label="type === 'Area' ? __('Areas') : __('Bars')"
+				:label="stack_label"
 				:value="stack_words(stack_key(o), __)"
 				:removable="false"
 				:active="is_open('stack')"
@@ -560,7 +564,9 @@ const MARK_ICON = {
 			<Item
 				icon="lucide-list-ordered"
 				:label="__('Slices before Others')"
-				:value="o.max_series ? number(o.max_series) : __('All')"
+				:value="
+					o.max_series ? number(o.max_series) : __('{0}, then Others', [DEFAULT_SLICES])
+				"
 				:removable="!!o.max_series"
 				:active="is_open('max_series')"
 				focus_key="chart:max_series"

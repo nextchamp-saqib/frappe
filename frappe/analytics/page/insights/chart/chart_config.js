@@ -75,6 +75,9 @@ export const OTHERS_KEY = "__others__";
 
 // a reading this large prints shortened on Number
 const COMPACT_FROM = 100000;
+// the slices a ring draws before the rest are one "Others" when the person set no number:
+// frappe-ui's own default, named here so the Chart tab says what is drawn
+export const DEFAULT_SLICES = 8;
 
 const SERIES_KEY = "__series";
 
@@ -951,12 +954,17 @@ function donut_config(shape, options, fmt, env) {
 		category: "category",
 		value: "value",
 		centerLabel: translate(env, "Total"),
-		// the readout sits in the ring's hole, so it reads shortened
-		format: metric ? (value) => fmt.compact(value, metric) : undefined,
+		// the readout sits in the ring's hole: shortened from a lakh, as a Number is, else in full
+		format: metric
+			? (value) =>
+					Math.abs(value) >= COMPACT_FROM
+						? fmt.compact(value, metric)
+						: fmt.full(value, metric)
+			: undefined,
 		// a time category keeps its order; any other reads biggest first
 		order: !groups.length && time ? "rows" : "size",
 	};
-	if (options.max_series) props.maxSlices = Number(options.max_series) + 1;
+	props.maxSlices = Number(options.max_series || DEFAULT_SLICES) + 1;
 	if (options.show_values) props.showDataLabels = true;
 	if (options.palette) props.palette = options.palette;
 	if (options.shape === "half") props.variant = "half";
