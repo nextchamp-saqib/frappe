@@ -50,17 +50,19 @@ export function order_words(step, { groups, labels, names }, __ = fill) {
 	// "Customer: largest first", "Customer: A to Z"
 	const lower = (w) => (/^[A-Z] to [A-Z]$/.test(w) ? w : w[0].toLowerCase() + w.slice(1));
 	const named = (who, what) => (who ? __("{0}: {1}", [who, lower(what)]) : what);
+	// a value ranks a grouping beside a date's grain (the groups over the whole range); beside
+	// another grouping it ranks the rows, which no one grouping names (critic 4 F-11)
+	const ranked = many && groups.length === 1 ? groups[0].label : "";
 	if (s.kind === "rest") {
 		// what the engine does without one: a limit ranks by the first value, else groups A to Z
-		if (step.limit) return named(many && groups[0]?.label, __("Largest first"));
+		if (step.limit) return named(ranked, __("Largest first"));
 		if (groups.length === 1 && groups[0].yes_no) return __("{0}, then {1}", groups[0].yes_no);
 		if (groups.length && groups.every((g) => g.ranges)) return __("In the ranges' order");
 		return named(many && groups[0]?.label, __("A to Z"));
 	}
 	if (s.kind === "value") {
 		const what = s.dir === "asc" ? __("Smallest first") : __("Largest first");
-		const who =
-			labels.length > 1 ? labels[s.index] : many ? groups[groups.length - 1]?.label : "";
+		const who = labels.length > 1 ? labels[s.index] : ranked;
 		return named(who, what);
 	}
 	const g = groups.find((x) => x.column === s.column);

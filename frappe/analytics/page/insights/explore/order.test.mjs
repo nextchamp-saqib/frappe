@@ -70,6 +70,13 @@ test("with a date by its grain, the order and the limit name the grouping they a
   assert.equal(order_words(s, parts(s)), "Customer: largest first");
   s.sort = { by: "customer", order: "asc" };
   assert.equal(order_words(s, parts(s)), "Customer: A to Z");
+  // two groupings and a value: the rows are ranked, not one grouping (critic 4 F-11)
+  s.group = [{ field: "territory" }, { field: "company" }];
+  s.sort = { by: "Count", order: "desc" };
+  assert.equal(order_words(s, parts(s)), "Largest first");
+  s.sort = null;
+  s.limit = 10;
+  assert.equal(order_words(s, parts(s)), "Largest first");
 });
 
 test("the rest as Other is refused, with the reason, where it cannot be one right number", () => {
