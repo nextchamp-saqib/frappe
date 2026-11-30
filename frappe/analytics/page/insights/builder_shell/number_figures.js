@@ -71,6 +71,14 @@ function figures_of(
 	const fixed = metric_format(metric) === "Currency" ? metric.currency || null : null;
 	const currency_of = (row) =>
 		c >= 0 ? row[c] || null : b >= 0 ? by.currencies[row[b]] || null : fixed;
+	// a value that says no currency beside amounts kept apart, and does not add up (a formula
+	// over them, an average, a unique count), is a figure per row of those groups: never added
+	// across them (critic 5 C-1). A count or a sum of a plain number adds up as one figure.
+	const adds_up = ["count", "sum"].includes(String(metric.aggregate).toLowerCase());
+	const apart =
+		c < 0 && b < 0 && !adds_up
+			? columns.map((col, k) => (col.currency_group ? k : -1)).filter((k) => k >= 0)
+			: [];
 	const format = metric_format(metric);
 	// the value's own decimals (a metric's Decimals): every figure of it is written with them
 	const precision = Number.isInteger(metric.precision) ? { precision: metric.precision } : {};
@@ -92,11 +100,13 @@ function figures_of(
 			if (t >= 0 && row[t] !== when) continue;
 			const v = number(row[m]);
 			if (v === null) continue;
-			const key = c >= 0 ? row[c] : b >= 0 ? row[b] : null;
+			const of_apart = apart.map((k) => row[k] ?? "").join(" · ");
+			const key = c >= 0 ? row[c] : b >= 0 ? row[b] : apart.length ? of_apart : null;
 			const cur = currency_of(row);
 			// kept apart by currency, a figure is labelled by its currency, as one kept apart by
 			// company is by its company: each card says which way it takes (U1, critic 4 #14)
-			const label = b >= 0 ? row[b] ?? null : c >= 0 ? row[c] ?? null : null;
+			const label =
+				b >= 0 ? row[b] ?? null : c >= 0 ? row[c] ?? null : apart.length ? of_apart : null;
 			if (by_key.has(key)) by_key.get(key).value += v;
 			else by_key.set(key, { value: v, currency: cur, label });
 		}

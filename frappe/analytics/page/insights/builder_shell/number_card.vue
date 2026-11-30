@@ -17,6 +17,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { figure_text } from "./number_figures.js";
+import { short_amount } from "../chart/short_amount.js";
 
 const props = defineProps({
 	title: { type: String, required: true },
@@ -55,7 +56,7 @@ const shown = computed(() =>
 );
 const text = (f) =>
 	present(f.value) ? figure_text(f, { locale: props.locale, formats: props.formats }) : "—";
-// shortened as the chart's axis writes it: Desk's own, else the browser's
+// shortened as the chart's axis writes it, in the currency's own groups (short_amount.js)
 const host = useHost();
 function short_text(f) {
 	if (f.type === "percent" || !present(f.value)) return text(f);
@@ -63,21 +64,13 @@ function short_text(f) {
 		fieldtype: f.currency ? "Currency" : "Float",
 		options: f.currency ? "currency" : undefined,
 	};
-	if (host?.format_axis_number)
-		return String(
-			host.format_axis_number(f.value, df, f.currency ? { currency: f.currency } : undefined)
-		);
-	try {
-		return new Intl.NumberFormat(props.locale, {
-			notation: "compact",
-			maximumFractionDigits: 2,
-			...(f.currency
-				? { style: "currency", currency: f.currency, currencyDisplay: "narrowSymbol" }
-				: {}),
-		}).format(f.value);
-	} catch {
-		return text(f);
-	}
+	return short_amount(f.value, {
+		currency: f.currency || null,
+		host: host || {},
+		df,
+		locale: props.locale,
+		digits: 2,
+	});
 }
 
 // the figure's fit, measured: one figure starts at NumberCard's size, several a size down

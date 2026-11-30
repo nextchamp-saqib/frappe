@@ -9,6 +9,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { chart_config, point_for_event } from "./chart_config.js";
+import { short_amount } from "./short_amount.js";
 import ChartNote from "./chart_note.vue";
 import ResultTable from "./result_table.vue";
 import "./dark_ramp.css";
@@ -58,31 +59,12 @@ const env = {
 	format: host.format
 		? (value, column, currency) => host.format(value, desk_df(column), { currency })
 		: undefined,
+	// Desk shortens a number by the site's groups ("₹ 4 Cr"); an amount in a currency written in
+	// other groups is shortened in its own ("$53.3M")
 	format_compact: host.format_axis_number
-		? (value, column, currency) =>
-				own_grouping(value, currency) ??
-				host.format_axis_number(value, desk_df(column), { currency })
+		? (value, column, currency) => short_amount(value, { currency, host, df: desk_df(column) })
 		: undefined,
 };
-
-// Desk shortens every axis number by the site's country ("₹ 4 Cr"); an amount whose currency is
-// written in other groups ($ 53,272,972.64 on an Indian site) is shortened in its own ("$53.3M")
-const INDIAN = /#,##,###/;
-function own_grouping(value, currency) {
-	const own = host.number_formats?.currencies?.[currency];
-	const site = host.number_formats?.number_format;
-	if (!own || !site || INDIAN.test(own) === INDIAN.test(site)) return null;
-	try {
-		return new Intl.NumberFormat(INDIAN.test(own) ? "en-IN" : "en-US", {
-			notation: "compact",
-			style: "currency",
-			currency,
-			maximumFractionDigits: 1,
-		}).format(value);
-	} catch {
-		return null;
-	}
-}
 
 function desk_df(column) {
 	const kind = column?.format || column?.fieldtype;

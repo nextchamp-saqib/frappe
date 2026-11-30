@@ -14,6 +14,8 @@ import { translate as __ } from "@framework/ui/utils";
 import AnalyticsChart from "../chart/chart.vue";
 import { limited_note } from "../chart/chart_config.js";
 import ChartNote from "../chart/chart_note.vue";
+import NumberCard from "../builder_shell/number_card.vue";
+import { number_figures } from "../builder_shell/number_figures.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
@@ -180,6 +182,17 @@ const show_chart = computed(
 	() =>
 		!["Table", "List"].includes(props.chart.chart_type) && Boolean(result.value?.rows?.length)
 );
+// a Number draws as Explore's and a dashboard's do: one number card, one function for its figures
+const number_card = computed(() => {
+	const r = result.value;
+	if (props.chart.chart_type !== "Number" || !r) return null;
+	return number_figures(r.columns, r.rows, {
+		partial: r.partial,
+		covers: r.covers,
+		locale: host.locale,
+		__,
+	});
+});
 const made_from = computed(() => made_from_spec(props.chart.spec, __));
 const columns = computed(() =>
 	is_list.value
@@ -317,9 +330,26 @@ defineExpose({ refresh, result, made_from });
 				@keep="keep"
 			/>
 			<ChartNote v-if="limited && !asks_a_way" :note="limited" data-explore="limited" />
+			<!-- a Number is the one number card every screen draws (number_figures.js): a figure per
+			currency or company, never one sum of two -->
+			<div
+				v-if="show_chart && !asks_a_way && number_card"
+				class="grid shrink-0 grid-cols-1 gap-3"
+				:class="number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
+				data-explore="chart"
+			>
+				<NumberCard
+					:title="title"
+					:subtitle="chart.options?.description || ''"
+					:figures="number_card.figures"
+					:delta="number_card.delta"
+					:locale="host.locale"
+					:formats="host.number_formats"
+				/>
+			</div>
 			<!-- below md the page scrolls: 58% of a long result would be screens tall -->
 			<div
-				v-if="show_chart && !asks_a_way"
+				v-else-if="show_chart && !asks_a_way"
 				class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden max-md:max-h-80 rounded-5 border border-outline-gray-2 p-3"
 				data-explore="chart"
 			>

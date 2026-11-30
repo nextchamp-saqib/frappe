@@ -404,3 +404,45 @@ test("a month to date with nothing in it yet is no figure and no change, a count
   assert.equal(some.nothing_yet, "");
   assert.equal(some.figures[0].value, 2);
 });
+
+test("a value beside amounts kept apart by currency is a figure in each, never their sum (critic 5 C-1)", () => {
+  // Net Sales one number per currency, and a formula over it the engine gives a row per currency
+  const half = {
+    name: "half",
+    kind: "metric",
+    fieldtype: "Float",
+    format: "Number",
+  };
+  const out = number_figures(
+    [currency, amount, half],
+    [
+      ["INR", 366818737.4, 183409368.7],
+      ["USD", 10835712.45, 5417856.23],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [f.label, f.value, f.currency]),
+    [
+      ["net · INR", 366818737.4, "INR"],
+      ["net · USD", 10835712.45, "USD"],
+      ["half · INR", 183409368.7, null],
+      ["half · USD", 5417856.23, null],
+    ]
+  );
+  // by the record that says the currency: a figure for each company
+  const company = { name: "company", kind: "group", currency_group: true };
+  const alone = number_figures(
+    [company, half],
+    [
+      ["Kaveri Traders", 2],
+      ["Harbor Supply", 3],
+    ]
+  );
+  assert.deepEqual(
+    alone.figures.map((f) => [f.label, f.value]),
+    [
+      ["Harbor Supply", 3],
+      ["Kaveri Traders", 2],
+    ]
+  );
+});
