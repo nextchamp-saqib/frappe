@@ -946,6 +946,12 @@ MORE_EXAMPLES = {
 		order_by=[{"by": "status", "values": ["Open", None, "Closed"], "order": "desc"}],
 	),
 	"the rest as other": v1(metrics=[TODO], group_by=["status"], limit=3, other=True),
+	# a number whose field does not say its currency, said where it is read
+	"said currency": v1(
+		metrics=[
+			{**TODO, "aggregate": "sum", "field": "stock_value", "format": "currency", "currency": "INR"}
+		]
+	),
 	"years": v1(
 		metrics=[
 			{"metric": "Net Sales", "show_as": "change"},

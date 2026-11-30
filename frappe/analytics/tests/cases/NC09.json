@@ -1,0 +1,68 @@
+{
+ "id": "NC09",
+ "title": "What our stock is worth, both companies",
+ "user": "admin",
+ "says": "yes: Bin's stock value is a Float, so the value says its currency, the company's through the warehouse; the two companies' stock is refused as one number and offered per currency and per company",
+ "specs": [
+  {
+   "name": "main",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "stock_value",
+      "label": "Stock value",
+      "doctype": "Bin",
+      "aggregate": "sum",
+      "field": "stock_value",
+      "format": "currency",
+      "currency": "warehouse.company.default_currency"
+     }
+    ]
+   },
+   "chart_type": "Number"
+  },
+  {
+   "name": "per_currency",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "stock_value",
+      "label": "Stock value",
+      "doctype": "Bin",
+      "aggregate": "sum",
+      "field": "stock_value",
+      "format": "currency",
+      "currency": "warehouse.company.default_currency"
+     }
+    ],
+    "group_by": [
+     "warehouse.company.default_currency"
+    ]
+   },
+   "chart_type": "Bar"
+  },
+  {
+   "name": "per_company",
+   "spec": {
+    "version": 1,
+    "metrics": [
+     {
+      "key": "stock_value",
+      "label": "Stock value",
+      "doctype": "Bin",
+      "aggregate": "sum",
+      "field": "stock_value",
+      "format": "currency",
+      "currency": "warehouse.company.default_currency"
+     }
+    ],
+    "group_by": [
+     "warehouse.company"
+    ]
+   },
+   "chart_type": "Bar"
+  }
+ ]
+}

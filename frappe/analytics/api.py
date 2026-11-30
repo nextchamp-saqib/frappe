@@ -1003,13 +1003,16 @@ def describe(source, steps: dict) -> dict:
 def add_currencies(doctype: str, fields: list[dict], parent: str | None) -> None:
 	"""Each of the source's own Currency fields with the currencies its rows that the user reads
 	hold it in (`currencies`, code and symbol), one query per currency path. None when the user may
-	not read the field that says the currency."""
+	not read the field that says the currency; `says_currency` false when no field says it."""
 	meta, parent_meta = frappe.get_meta(doctype), frappe.get_meta(parent) if parent else None
 	by_path = {}
 	for f in fields:
 		if f["fieldtype"] == "Currency" and "." not in f["fieldname"]:
 			if path := currency_path(meta, f["fieldname"], parent_meta):
 				by_path.setdefault(path, []).append(f)
+			else:
+				# its options say no currency: a value of it says one with `currency`
+				f["says_currency"] = False
 	for path, of_path in by_path.items():
 		read = Links(doctype, parent)
 		head = currency_head(path)

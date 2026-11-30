@@ -5,6 +5,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.analytics.links import Links
 from frappe.analytics.spec import FORMULA_REF, dump_stored, metric_version, parse_stored, rename_metric
 from frappe.analytics.usage import charts_naming, formulas_naming, metric_users
 from frappe.model.document import Document
@@ -21,6 +22,7 @@ class Metric(Document):
 
 		aggregate: DF.Literal["Count", "Sum", "Average", "Min", "Max", "Count Distinct"]
 		certified: DF.Check
+		currency: DF.Data | None
 		date_field: DF.Literal[None]
 		decimals: DF.Literal["", "0", "1", "2", "3", "4", "5", "6"]
 		description: DF.SmallText | None
@@ -72,6 +74,9 @@ class Metric(Document):
 					_("{0} has no field {1}").format(self.document_type, frappe.bold(fieldname)),
 					title=_("Invalid Metric"),
 				)
+		if self.currency:
+			# checked as a spec's value is (`Links.amount_currency_path`)
+			Links(self.document_type).amount_currency_path(self.field, {}, self.currency)
 
 	def validate_no_cycle(self):
 		"""A formula that reaches this metric again through the formulas it names would never resolve."""

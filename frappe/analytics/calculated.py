@@ -133,14 +133,6 @@ class Column:
 				for ref in c.names():
 					if kind_of(self.fieldtype(ref)) != "number":
 						refuse(_("{0}: {1} is not a number").format(name, frappe.bold(self.label(ref))))
-				if c.currency and (
-					not self.is_stored(c.currency) or self.fieldtype(c.currency) != "Currency"
-				):
-					refuse(
-						_("{0}: currency names {1}, which is not an amount of {2}").format(
-							name, frappe.bold(c.currency), _(self.links.doctype)
-						)
-					)
 				self.currency_path()
 
 	def check_first_set(self):
@@ -270,8 +262,9 @@ class Column:
 
 	def currency_path(self) -> str | None:
 		"""Where the currency of an arithmetic's result is read on each row, as a Currency field's is
-		(`terms.currency_path`): its `currency` field's, else that of the amounts it adds. None for a
-		plain number. Refuses amounts of two currencies added or subtracted."""
+		(`terms.currency_path`): the one its `currency` says (`Links.currency_said`; a code is
+		itself), else that of the amounts it adds. None for a plain number. Refuses amounts of two
+		currencies added or subtracted."""
 		found = self.amounts_path()
 		return None if found == "?" else found
 
@@ -325,7 +318,7 @@ class Column:
 
 		found = walk(parse_formula(c.formula))
 		if c.currency:
-			return self.links.currency_path_of(c.currency, {})
+			return self.links.currency_said(c.currency)
 		return found
 
 	def column(self) -> dict:

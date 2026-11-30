@@ -20,6 +20,7 @@
   "column_break_source",
   "aggregate",
   "field",
+  "currency",
   "filters",
   "formula_section",
   "formula",
@@ -116,6 +117,13 @@
    "mandatory_depends_on": "eval: doc.type == 'Aggregate' && doc.aggregate != 'Count'"
   },
   {
+   "description": "Where an amount's currency is read when its field does not say it: a currency code, or a field or path of Links that holds the currency.",
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Currency"
+  },
+  {
    "description": "The engine's filter list, for example [[\"docstatus\", \"=\", 1]]",
    "fieldname": "filters",
    "fieldtype": "Code",
@@ -154,7 +162,7 @@
  "icon": "hash",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-30 15:55:31.780752",
+ "modified": "2026-11-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Metric",

@@ -405,7 +405,8 @@ def doctypes() -> list[tuple[str, list, dict]]:
 			[
 				_link("item_code", cs + "Item"),
 				_link("warehouse", cs + "Warehouse"),
-				_field("stock_value", "Currency"),
+				# a Float, as ERPNext's is: its currency is the warehouse's company's
+				_field("stock_value", "Float"),
 			],
 			{},
 		),
@@ -1126,6 +1127,18 @@ def _(d, user):
 @oracle("NC06")
 def _(d, user):
 	return main({(): [sum(b["stock_value"] for b in d.bins if d.warehouses[b["warehouse"]] == KAVERI)]})
+
+
+@oracle("NC09")
+def _(d, user):
+	of = defaultdict(float)
+	for b in d.bins:
+		of[d.warehouses[b["warehouse"]]] += b["stock_value"]
+	return {
+		"main": Expect({}, refused=WAYS),
+		"per_currency": Expect({(CURRENCY_OF[c],): [v] for c, v in of.items()}),
+		"per_company": Expect({(c,): [v] for c, v in of.items()}),
+	}
 
 
 @oracle("NC07")
@@ -3378,8 +3391,8 @@ class TestCases(IntegrationTestCase):
 
 	def test_every_case_is_here(self):
 		cases = list(self.cases.values())
-		self.assertEqual(len(cases), 102)
-		self.assertEqual(sum(len(c["specs"]) for c in cases), 116)
+		self.assertEqual(len(cases), 103)
+		self.assertEqual(sum(len(c["specs"]) for c in cases), 119)
 		self.assertEqual(sum(1 for c in cases if c.get("rows")), 3)
 		# every spec and rows query has an oracle, and so a test
 		for c in cases:

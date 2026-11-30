@@ -21,7 +21,15 @@ import frappe
 from frappe import _
 from frappe.analytics.calculated import is_calculated
 from frappe.analytics.links import PARENT, Links
-from frappe.analytics.spec import AggregateMetric, FieldGroup, Filter, FormulaMetric, Spec, dump
+from frappe.analytics.spec import (
+	AggregateMetric,
+	FieldGroup,
+	Filter,
+	FormulaMetric,
+	Spec,
+	dump,
+	is_currency_code,
+)
 from frappe.analytics.steps import StepSource, column_name
 from frappe.analytics.terms import MAX_ROWS
 from frappe.utils import comma_and
@@ -109,7 +117,9 @@ def currency_columns(
 		if column["fieldtype"] != "Currency" or column.get("related"):
 			continue
 		path = links.currency_path_of(column["name"], derived or {})
-		if path and links.can_read(path):
+		if is_currency_code(path):
+			column["currency"] = path
+		elif path and links.can_read(path):
 			column["currency_field"] = path
 			if path not in shown and path not in extra:
 				extra.append(path)
@@ -503,7 +513,13 @@ class Amounts:
 		"""An amount's twin in its company's currency: `base_<field>` beside it, as the builder pairs
 		them (`currency_twins`). Only an amount the spec itself holds can be swapped for it."""
 		field = metric.field
-		if not field or field in self.c.derived or metric.key not in self.editable_amounts():
+		# a currency the spec says is the amount's own, not its company's
+		if (
+			not field
+			or metric.currency
+			or field in self.c.derived
+			or metric.key not in self.editable_amounts()
+		):
 			return None
 		prefix, dot, last = field.rpartition(".")
 		if last.startswith("base_"):
@@ -679,8 +695,13 @@ class Amounts:
 				self.head_currencies[metric.key] = by["currencies"]
 			return
 		read = self.c.read(metric)
-		path = read.links.currency_path_of(metric.field, self.c.derived)
+		# or where the spec says it is read, as a Currency field's options would
+		path = read.links.amount_currency_path(metric.field, self.c.derived, metric.currency)
 		if not path:
+			return
+		if is_currency_code(path):
+			# always in one currency: no row says it, and nothing keeps it apart
+			self.currencies[metric.key] = {path}
 			return
 		self.amount_paths[metric.key] = path
 		head = currency_head(path)
@@ -746,11 +767,18 @@ class Amounts:
 
 	def unread_currencies(self, metric, read, path, amounts) -> set[str] | None:
 		"""The currencies of amounts whose currency field the user may not read, when each number
-		the query gives adds amounts of one currency; None when one adds several. The field is
+		the query gives adds amounts of one currency; None when one adds several, or when they
+		cannot be counted. The field is
 		selected as a term: it is counted here and never returned."""
 		terms = read.new_terms()
 		fields, group_by, extra_groups = self.c.groups(metric, read, terms)
-		field = head_term(terms.links, currency_head(path))
+		try:
+			field = head_term(terms.links, currency_head(path))
+		except frappe.PermissionError:
+			# the path passes a DocType the user may not read, which the framework does not join:
+			# its currencies cannot be counted, so no number of them stands
+			frappe.clear_last_message()
+			return None
 		rows = (
 			read.query(
 				[*fields, field.as_("_head")],

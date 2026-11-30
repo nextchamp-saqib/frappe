@@ -47,6 +47,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("metric.key", "metric.label", "metric.show_as", "metric.doctype", "metric.step"),
 		*("metric.parent_doctype", "metric.aggregate", "metric.field", "metric.filters"),
 		*("metric.date_field", "metric.format", "metric.precision"),
+		# where an amount's currency is read when its field does not say it
+		"metric.currency",
 		*("metric.show_as=change", "metric.show_as=percent_change", "metric.show_as=running_total"),
 		"metric.show_as=share_of_total",
 		*("metric.aggregate=count", "metric.aggregate=count_distinct", "metric.aggregate=sum"),
@@ -232,6 +234,8 @@ NEEDS_TIME = frozenset({"change", "percent_change"})
 GOOD_DIRECTIONS = ("Higher", "Lower")
 
 KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# a currency as its code: a fieldname is lower-case, so the two are never confused
+CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 PATH = re.compile(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,6}")
 FORMULA_REF = re.compile(r"\{([^{}]+)\}")
 # the time axis's column in a result
@@ -435,6 +439,8 @@ class AggregateMetric:
 	date_field: str | None = None
 	format: str = "number"
 	precision: int | None = None
+	# where each row's currency is read when the field does not say it (`currency_said`)
+	currency: str | None = None
 	show_as: str | None = None
 	# a saved Metric's own: which way a change reads as good
 	good_direction: str | None = None
@@ -519,7 +525,7 @@ class Arithmetic:
 	formula: str
 	format: str = "number"
 	precision: int | None = None
-	# a Currency field whose currency the result is in
+	# where the result's currency is read (`currency_said`), over what its amounts say
 	currency: str | None = None
 	label: str | None = None
 
@@ -942,7 +948,7 @@ def _column(value, where: str, in_rows: bool) -> Calculated:
 				formula,
 				_choice(r.get("format", "number"), "arithmetic_column.format", f"{where}.format"),
 				_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
-				_path(r.get("currency"), f"{where}.currency", required=False),
+				_currency(r.get("currency"), f"{where}.currency"),
 				label,
 			)
 		case "text":
@@ -1202,10 +1208,42 @@ def _metric(value, where: str, part=False) -> Metric:
 		field=_path(r.get("field"), f"{where}.field", required=aggregate != "count"),
 		filters=parse_filters(r.get("filters"), f"{where}.filters", any_of=True),
 		date_field=_path(r.get("date_field"), f"{where}.date_field", required=False),
-		format=_choice(r.get("format", "number"), "metric.format", f"{where}.format"),
+		**_amount(
+			_choice(r.get("format", "number"), "metric.format", f"{where}.format"),
+			_currency(r.get("currency"), f"{where}.currency"),
+			aggregate,
+			bool(step),
+			where,
+		),
 		precision=_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
 		show_as=show_as,
 	)
+
+
+def is_currency_code(value) -> bool:
+	"""Whether a spec's currency, or a currency path, is a code (`INR`) rather than a field."""
+	return isinstance(value, str) and bool(CURRENCY_CODE.fullmatch(value))
+
+
+def _currency(value, where: str) -> str | None:
+	"""A currency as a spec says it: a code (`INR`), or a field or path whose values say it."""
+	if value is None or is_currency_code(value):
+		return value
+	return _path(value, where)
+
+
+def _amount(fmt: str, currency: str | None, aggregate: str, step: bool, where: str) -> dict:
+	"""A value's format and currency: one that says its currency is an amount, as a Currency field
+	is; a count, a percent and a step's value say none (the step's own value says it)."""
+	if not currency:
+		return {"format": fmt}
+	if aggregate in ("count", "count_distinct"):
+		refuse(_("{0}: a count is not an amount: it has no currency").format(where))
+	if fmt == "percent":
+		refuse(_("{0}: a percent has no currency").format(where))
+	if step:
+		refuse(_("{0}: a step's value says its currency in the step").format(where))
+	return {"format": "currency", "currency": currency}
 
 
 # the keys of the format before version 1, refused by name
@@ -1899,6 +1937,7 @@ def dump_metric(m: Metric) -> dict:
 			"date_field": m.date_field,
 			"format": m.format if m.format != "number" else None,
 			"precision": m.precision,
+			"currency": m.currency,
 			"show_as": m.show_as,
 		}
 	)
@@ -2062,6 +2101,8 @@ def _metric_doc(value: dict) -> AggregateMetric | FormulaMetric:
 		)
 	key = key_of(name)
 	if d.type == "Formula":
+		if d.currency:
+			refuse(_("{0}: a formula's currency is its parts'").format(where))
 		formula = _text(d.formula, f"{where}: formula", most=1000)
 		parse_formula(formula)
 		parts, refs = [], {}
@@ -2095,7 +2136,7 @@ def _metric_doc(value: dict) -> AggregateMetric | FormulaMetric:
 		else None,
 		filters=parse_filters(filters or [], f"{where}: filters"),
 		date_field=_path(d.date_field or None, f"{where}: date_field", required=False),
-		format=fmt,
+		**_amount(fmt, _currency(d.currency or None, f"{where}: currency"), aggregate, False, where),
 		precision=precision,
 		good_direction=good,
 		name=name,

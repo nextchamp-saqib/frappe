@@ -22,7 +22,16 @@ import frappe
 from frappe import _
 from frappe.analytics.calculated import Column, is_calculated
 from frappe.analytics.periods import period_span
-from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, Filter, PeriodColumn, RangeGroup, Related
+from frappe.analytics.spec import (
+	ZERO_WHEN_EMPTY,
+	AllOf,
+	AnyOf,
+	Filter,
+	PeriodColumn,
+	RangeGroup,
+	Related,
+	is_currency_code,
+)
 from frappe.analytics.terms import (
 	AGGREGATES,
 	DESCENDANTS,
@@ -363,6 +372,42 @@ class Links:
 			return f"{'.'.join(s for _d, s, _t in hops)}.{path}" if path else None
 		parent = frappe.get_meta(self.parent_doctype) if self.parent_doctype else None
 		return currency_path(self.meta, name, parent)
+
+	def amount_currency_path(self, name: str | None, derived: dict, said: str | None) -> str | None:
+		"""Where each row's currency of an amount is read: the one the spec says (`currency_said`),
+		else its field's (`currency_path_of`). A field that says its own is not said twice: the form
+		and the chart would disagree."""
+		own = self.currency_path_of(name, derived)
+		if not said:
+			return own
+		if own:
+			label = name if name in derived else self.column(name)["path_label"]
+			frappe.throw(
+				_("{0} says its currency already: leave out currency").format(frappe.bold(label)),
+				title=_("Currency"),
+			)
+		return self.currency_said(said)
+
+	def currency_said(self, said: str) -> str:
+		"""The currency path of a currency a spec says (`currency` on a value or a new column), in
+		the words of a Currency field's options: a code is itself; a field, or a path of Links to
+		one, that holds a currency (a Link to Currency) is its own path; an amount (a Currency field
+		that says its currency) is in its currency. Refuses one that says none."""
+		if is_currency_code(said):
+			if not frappe.db.exists("Currency", said, cache=True):
+				refuse(_("{0} is not a currency").format(frappe.bold(said)))
+			return said
+		if not self.has(said):
+			refuse(_("{0} has no field {1}").format(_(self.doctype), frappe.bold(said)))
+		if self.link_target(said) == "Currency":
+			return said
+		if self.fieldtype_of(said, {}) == "Currency" and (path := self.currency_path_of(said, {})):
+			return path
+		refuse(
+			_(
+				"{0} does not say a currency: name a currency, a Link to Currency, or an amount that says its own"
+			).format(frappe.bold(said))
+		)
 
 	def derived_column(self, d, derived: dict) -> dict:
 		"""The column a result shows for a new column."""

@@ -758,6 +758,7 @@ function metric_doc(n) {
 				: "Number",
 	};
 	if (n.field && doc.aggregate !== "Count") doc.field = n.field;
+	if (n.currency) Object.assign(doc, { format: "Currency", currency: n.currency });
 	// its name is what the value says: the person's, else the product's with its filters, never
 	// a bare "Count" for a filtered count (grammar N5)
 	doc.metric_name =

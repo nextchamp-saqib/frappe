@@ -427,6 +427,7 @@ export function metric_of_doc(d, label) {
 	if (aggregate !== "count" && d.field) m.field = d.field;
 	if (filters.length) m.filters = filters.map((f) => [...f]);
 	if (d.date_field) m.date_field = d.date_field;
+	if (d.currency) Object.assign(m, { format: "currency", currency: d.currency });
 	return m;
 }
 
@@ -539,6 +540,8 @@ function step_spec(steps, i, ctx) {
 			!["count", "count_distinct"].includes(def.aggregate)
 		)
 			def.format = "currency";
+		// a value that says its currency is an amount, as the engine reads it
+		if (n.currency) Object.assign(def, { format: "currency", currency: n.currency });
 		if (n.precision !== undefined && n.precision !== null) def.precision = n.precision;
 		return def;
 	};
@@ -1597,6 +1600,8 @@ function number_from_metric(m, id_of = () => null) {
 		where: (d.filters || []).map((f) => [...f]),
 		...(d.doctype ? { doctype: d.doctype, date_field: d.date_field || null } : {}),
 		...(d.parent_doctype ? { parent_doctype: d.parent_doctype } : {}),
+		// where an amount's currency is read when its field does not say it
+		...(d.currency ? { currency: d.currency } : {}),
 	});
 	const read = (d) =>
 		d.metric
