@@ -14,7 +14,12 @@ import { error_text, is_permission_error } from "../errors.js";
 import { field_words } from "../field_words.js";
 
 import { load_meta, meta_now } from "../explore/meta.js";
-import { metric_of_doc, number_label, pick_date_field } from "../explore/state.js";
+import {
+	condition_words,
+	metric_of_doc,
+	number_label,
+	pick_date_field,
+} from "../explore/state.js";
 import { keep_way, kept_way } from "./metric_ways.js";
 
 // the fields the page edits; the rest of the document stays as it is
@@ -155,6 +160,7 @@ export function use_metric(props) {
 					doc,
 					pick({ type: "Aggregate", aggregate: "Count", format: "Number", ...given })
 				);
+				given_name.value = given.metric_name || "";
 				saved.value = null;
 				const create = await call("frappe.client.has_permission", {
 					doctype: "Metric",
@@ -435,10 +441,20 @@ export function use_metric(props) {
 		write_draft();
 		return out;
 	}
-	// the fields a new Metric is inserted with (save_metric_dialog adds its name)
+	// a new metric's name, offered: the one it was given (Explore's value), else what it counts
+	// with its filters, never a bare "Count" for a filtered count (grammar N5)
+	const given_name = ref("");
+	function suggested_name() {
+		if (given_name.value) return given_name.value;
+		const filters = parse_filters(doc.filters);
+		if (!filters.length) return value_label.value;
+		const words = filters.map((f) => condition_words(f, label_of)).join(__(" and "));
+		return __("{0} where {1}", [value_label.value, words]);
+	}
+	// the fields a new Metric is inserted with; save_metric_dialog offers its name, selected
 	function new_doc() {
 		const d = pick(doc);
-		return { ...d, filters: JSON.stringify(d.filters) };
+		return { ...d, filters: JSON.stringify(d.filters), metric_name: suggested_name() };
 	}
 	// before and after: the stored metric and the page's, at any time
 	async function before_after() {

@@ -756,6 +756,13 @@ function metric_doc(n) {
 				: "Number",
 	};
 	if (n.field && doc.aggregate !== "Count") doc.field = n.field;
+	// its name is what the value says: the person's, else the product's with its filters, never
+	// a bare "Count" for a filtered count (grammar N5, critic 126 #8)
+	doc.metric_name =
+		own_name(n) ||
+		(filters.length
+			? __("{0} where {1}", [product_name({ ...n, where: [] }), where_words(filters)])
+			: product_name(n));
 	// a date of another record or a step's column is not the DocType's: the Metric has no date
 	const own_date = date_field && field_of(date_field);
 	if (own_date && !own_date.calculated && !date_field.includes(".")) doc.date_field = date_field;
