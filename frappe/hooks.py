@@ -614,6 +614,9 @@ extend_bootinfo = [
 	"frappe.flow.boot.boot_session",
 ]
 
+# Desk's search finds Insights' charts and metrics by their names
+awesomebar_search = ["frappe.analytics.search.awesomebar_search"]
+
 export_python_type_annotations = True
 
 # Send non-GET requests for this app's endpoints as native `application/json`
