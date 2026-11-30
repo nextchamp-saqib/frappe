@@ -7,7 +7,7 @@
 // shows whole on hover.
 // The search and the keys are the step picker's; this draws `groups` and reports a pick.
 import { computed, nextTick, ref, watch } from "vue";
-import { Checkbox, ItemListRow } from "frappe-ui";
+import { Checkbox, ItemListRow, Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import { confusable, flatten, shows_hint } from "./option_list.js";
@@ -174,9 +174,12 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						<!-- a row that says why it cannot be picked keeps its name whole: the reason gives way -->
 						<span v-if="why_not(r.item)" class="flex min-w-0 items-center gap-2">
 							<span class="shrink-0 leading-tighter">{{ r.item.label }}</span>
-							<span class="ml-auto min-w-0 truncate text-sm text-ink-gray-5">{{
-								why_not(r.item)
-							}}</span>
+							<!-- a reason cut by the row's width is read whole in frappe-ui's Tooltip (N3) -->
+							<Tooltip :text="why_not(r.item)" placement="right">
+								<span class="ml-auto min-w-0 truncate text-sm text-ink-gray-5">{{
+									why_not(r.item)
+								}}</span>
+							</Tooltip>
 						</span>
 						<!-- a hint gives way to the name: "Sales Taxes and Charges" stays whole -->
 						<span

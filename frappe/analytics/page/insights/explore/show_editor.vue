@@ -57,8 +57,8 @@ function apply() {
 				v-if="draft.some"
 				v-model="draft.limit"
 				size="sm"
-				type="number"
-				min="1"
+				type="text"
+				inputmode="numeric"
 				class="w-20"
 				:aria-label="__('How many')"
 				data-show-limit
