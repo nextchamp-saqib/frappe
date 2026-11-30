@@ -1,7 +1,7 @@
 <script setup>
-// Add to Dashboard: the dashboards the user may change, five at rest and the rest
-// by search, then New Dashboard. A pick puts the chart at the end of that dashboard and opens it,
-// as its reader sees it.
+// Add to Dashboard: the dashboards the user may change, in the one picker (grammar P1, P3, P4:
+// every row, searched as every list is), then New Dashboard. A pick puts the chart at the end of
+// that dashboard and opens it, as its reader sees it.
 import { computed, onMounted, ref } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -9,7 +9,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
 
 import HeadMenu from "../builder_shell/head_menu.vue";
-import ListMenu from "../builder_shell/list_menu.vue";
+import StepPicker from "../builder_shell/step_picker.vue";
 import { add_chart } from "../charts.js";
 import { dashboard_href, go } from "../explore_link.js";
 
@@ -39,22 +39,35 @@ onMounted(async () => {
 	}
 });
 
-const groups = computed(() => [
-	{
-		items: (dashboards.value || []).map((d) => ({
-			key: `dashboard:${d}`,
-			label: d,
-			icon: "lucide-layout-dashboard",
-			dashboard: d,
-		})),
-	},
-]);
-// a user who may not make a dashboard is not offered one
-const foot = computed(() =>
-	can_create.value ? [{ key: "new", label: __("New Dashboard"), icon: "lucide-plus" }] : []
-);
+const level = computed(() => ({
+	title: __("Add to Dashboard"),
+	placeholder: __("Search dashboards"),
+	noun: __("dashboard"),
+	empty: __("No dashboard you can change"),
+	loading: dashboards.value === null ? true : busy.value ? __("Adding…") : false,
+	groups: [
+		{
+			label: "",
+			items: (dashboards.value || []).map((d) => ({
+				key: `dashboard:${d}`,
+				label: d,
+				icon: "lucide-layout-dashboard",
+				dashboard: d,
+			})),
+		},
+		// a user who may not make a dashboard is not offered one
+		...(can_create.value
+			? [
+					{
+						label: "",
+						items: [{ key: "new", label: __("New Dashboard"), icon: "lucide-plus" }],
+					},
+			  ]
+			: []),
+	].filter((g) => g.items.length),
+}));
 
-async function pick(item) {
+async function pick({ item }) {
 	if (busy.value) return;
 	if (item.key === "new") {
 		emit("new");
@@ -83,13 +96,7 @@ async function pick(item) {
 <template>
 	<HeadMenu :anchor="anchor" :width="260" @close="emit('close')">
 		<div class="flex min-h-0 flex-col p-1" data-explore="add-to-dashboard-menu">
-			<ListMenu
-				:groups="groups"
-				:foot="foot"
-				:loading="dashboards === null || busy"
-				:empty="__('No dashboard you can change')"
-				@pick="pick"
-			/>
+			<StepPicker :root="level" :max_height="240" @pick="pick" />
 			<p v-if="error" class="px-2 py-1 text-sm text-ink-red-4">{{ error }}</p>
 		</div>
 	</HeadMenu>
