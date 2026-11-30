@@ -12,7 +12,7 @@ const amount = {
 const month = { name: "month", kind: "time", interval: "month" };
 const currency = { name: "currency", kind: "group", currency_group: true };
 
-test("two currencies are two figures, never one sum, and have no change", () => {
+test("two currencies are two figures, never one sum, each named by its currency, and have no change (critic 4 #14)", () => {
   const out = number_figures(
     [month, currency, amount],
     [
@@ -22,8 +22,8 @@ test("two currencies are two figures, never one sum, and have no change", () => 
     ]
   );
   assert.deepEqual(out.figures, [
-    { value: 300, currency: "INR", type: "currency" },
-    { value: 5, currency: "USD", type: "currency" },
+    { value: 300, currency: "INR", type: "currency", label: "INR" },
+    { value: 5, currency: "USD", type: "currency", label: "USD" },
   ]);
   assert.equal(out.delta, null);
   assert.equal(out.period, "Nov 2026");
@@ -222,8 +222,8 @@ test("an amount in two currencies beside a count: each currency is a figure of i
   assert.deepEqual(
     out.figures.map((f) => [f.label, f.value, f.currency]),
     [
-      ["net", 300, "INR"],
-      ["net", 5, "USD"],
+      ["net · INR", 300, "INR"],
+      ["net · USD", 5, "USD"],
       ["Invoices", 7, null],
     ]
   );

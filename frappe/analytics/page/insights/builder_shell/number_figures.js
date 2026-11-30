@@ -67,8 +67,8 @@ function figures_of(
 	const grain = time ? time.interval || time_grain(times) : null;
 
 	// the figures of one period (or of all rows when there is no time): one per row of the group
-	// that keeps currencies apart, each in its own currency and, for a record such as a company,
-	// labelled by it; never added on the client, which would be wrong for an average
+	// that keeps currencies apart, each in its own currency and labelled by the record (a company)
+	// or the currency that keeps it apart; never added on the client, which would be wrong for an average
 	function sums(when) {
 		const by_key = new Map();
 		for (const row of rows) {
@@ -77,7 +77,9 @@ function figures_of(
 			if (v === null) continue;
 			const key = c >= 0 ? row[c] : b >= 0 ? row[b] : null;
 			const cur = currency_of(row);
-			const label = b >= 0 ? row[b] ?? null : null;
+			// kept apart by currency, a figure is labelled by its currency, as one kept apart by
+			// company is by its company: each card says which way it takes (U1, critic 4 #14)
+			const label = b >= 0 ? row[b] ?? null : c >= 0 ? row[c] ?? null : null;
 			if (by_key.has(key)) by_key.get(key).value += v;
 			else by_key.set(key, { value: v, currency: cur, label });
 		}
