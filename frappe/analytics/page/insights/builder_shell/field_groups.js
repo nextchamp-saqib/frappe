@@ -28,13 +28,18 @@ export function currency_twins(fields, noun = "Document", __ = ID) {
 			(_, dot, b, last) => `${dot}${b ? "" : "base_"}${last}`
 		);
 	const out = new Map();
+	const by_name = new Map(fields.map((f) => [f.fieldname, f]));
 	for (const f of fields) {
 		const label = String(f.label);
 		const amount = f.fieldtype === "Currency";
 		const paired = amount && names.has(twin_name(f.fieldname));
 		if (COMPANY.test(label) || (paired && /^base_/.test(base(f)))) {
+			// a base_ amount takes its twin's name ("Base Change Amount (Company Currency)" is
+			// "Change Amount"), so the two read as one amount in two currencies (critic 4 F-24)
+			const twin =
+				paired && /^base_/.test(base(f)) ? by_name.get(twin_name(f.fieldname)) : null;
 			out.set(f.fieldname, {
-				label: label.replace(COMPANY, ""),
+				label: twin ? String(twin.label) : label.replace(COMPANY, ""),
 				hint: __("Company Currency"),
 			});
 		} else if (amount && (paired || labels.has(`${label} (Company Currency)`))) {

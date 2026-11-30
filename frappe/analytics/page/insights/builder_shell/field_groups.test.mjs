@@ -88,3 +88,25 @@ test("an amount and its base_ twin of one label are told apart, as ERPNext label
     base_grand_total: { label: "Grand Total", hint: "Company Currency" },
   });
 });
+
+test("critic 4 F-24: a base_ amount named otherwise takes its twin's name, and both say their currency", () => {
+  const twins = currency_twins(
+    [
+      {
+        fieldname: "change_amount",
+        label: "Change Amount",
+        fieldtype: "Currency",
+      },
+      {
+        fieldname: "base_change_amount",
+        label: "Base Change Amount (Company Currency)",
+        fieldtype: "Currency",
+      },
+    ],
+    "Invoice"
+  );
+  assert.deepEqual(Object.fromEntries(twins), {
+    change_amount: { label: "Change Amount", hint: "Invoice Currency" },
+    base_change_amount: { label: "Change Amount", hint: "Company Currency" },
+  });
+});
