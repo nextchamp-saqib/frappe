@@ -14,6 +14,7 @@ import ListTable from "./list_table.vue";
 import { CHART_ICONS, chart_type_word } from "./chart_kinds.js";
 import { relative_time } from "./dates.js";
 import { error_text } from "./errors.js";
+import { home_options } from "./home_search.js";
 import {
 	chart_href,
 	dashboard_href,
@@ -85,49 +86,70 @@ watch(text, (value) => {
 	search_timer = setTimeout(() => load(value.trim()), 200);
 });
 
-// one list for the keyboard: DocTypes, dashboards, metrics, charts, then the question
+// one list for the keyboard: DocTypes, dashboards, metrics and charts, ranked as a picker ranks
+// (home_search.js)
 const options = computed(() => {
 	const r = text.value.trim() && results.value;
 	if (!r) return [];
-	const found = [
-		...r.doctypes.slice(0, 5).map((d) => ({
-			key: `doctype:${d.name}`,
-			group: __("Explore"),
-			icon: "lucide-table",
-			label: __(d.name),
-			hint: __("See its rows, group and chart them"),
-			href: explore_href({ doctype: d.name }),
-			go: () => open_explore({ doctype: d.name }),
-		})),
-		...r.dashboards.map((d) => ({
-			key: `dashboard:${d.name}`,
-			group: __("Dashboards"),
-			icon: "lucide-layout-dashboard",
-			label: __(d.dashboard_name || d.name),
-			hint: chart_count(d),
-			href: dashboard_href(d.name),
-			go: () => open_dashboard(d),
-		})),
-		...(r.metrics || []).slice(0, 6).map((m) => ({
-			key: `metric:${m.name}`,
-			group: __("Metrics"),
-			icon: m.certified ? "lucide-badge-check" : "lucide-sigma",
-			label: m.metric_name || m.name,
-			hint: m.doctype ? __("Metric of {0}", [__(m.doctype)]) : __("Formula"),
-			href: metric_href(m.name),
-			go: () => go(host, metric_href(m.name)),
-		})),
-		...r.charts.slice(0, 6).map((c) => ({
-			key: `chart:${c.name}`,
-			group: __("Charts"),
-			icon: CHART_ICONS[c.chart_type] || "lucide-chart-column",
-			label: c.title || c.name,
-			hint: chart_type_word(c.chart_type),
-			href: chart_href(c.name),
-			go: () => open_chart(c),
-		})),
-	];
-	return found;
+	return home_options(
+		[
+			{
+				label: __("Explore"),
+				shown: 5,
+				items: r.doctypes.map((d) => ({
+					key: `doctype:${d.name}`,
+					icon: "lucide-table",
+					label: __(d.name),
+					hint: __("See its rows, group and chart them"),
+					hint_searched: false,
+					// found by its name in English too
+					terms: d.name,
+					href: explore_href({ doctype: d.name }),
+					go: () => open_explore({ doctype: d.name }),
+				})),
+			},
+			{
+				label: __("Dashboards"),
+				items: r.dashboards.map((d) => ({
+					key: `dashboard:${d.name}`,
+					icon: "lucide-layout-dashboard",
+					label: __(d.dashboard_name || d.name),
+					hint: chart_count(d),
+					hint_searched: false,
+					href: dashboard_href(d.name),
+					go: () => open_dashboard(d),
+				})),
+			},
+			{
+				label: __("Metrics"),
+				shown: 6,
+				items: (r.metrics || []).map((m) => ({
+					key: `metric:${m.name}`,
+					icon: m.certified ? "lucide-badge-check" : "lucide-sigma",
+					label: m.metric_name || m.name,
+					hint: m.doctype ? __("Metric of {0}", [__(m.doctype)]) : __("Formula"),
+					// the server finds a metric by its description too
+					terms: m.description || "",
+					href: metric_href(m.name),
+					go: () => go(host, metric_href(m.name)),
+				})),
+			},
+			{
+				label: __("Charts"),
+				shown: 6,
+				items: r.charts.map((c) => ({
+					key: `chart:${c.name}`,
+					icon: CHART_ICONS[c.chart_type] || "lucide-chart-column",
+					label: c.title || c.name,
+					hint: chart_type_word(c.chart_type),
+					hint_searched: false,
+					href: chart_href(c.name),
+					go: () => open_chart(c),
+				})),
+			},
+		],
+		text.value
+	);
 });
 
 function on_key(event) {
