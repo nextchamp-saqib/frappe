@@ -341,10 +341,17 @@ const table_words = computed(() => {
 				: [],
 		};
 	if (table_state.value !== "empty") return {};
+	// none the reader can read is not none at all: a permission may hide the rest (critic 4 F-41)
+	const limits = (current_mode.value === "rows" ? ex.rows.value : result.value)?.limited_by;
+	const hidden = limited_note(limits, { __ });
+	// the records the reader's User Permissions name; a rule alone the message says already
+	const named = (limits || []).some((l) => l.values?.length) ? hidden : "";
+	if (!narrowed_by.value.length && hidden)
+		return { message: __("There are no {0} you can read.", [many.value]), detail: named };
 	if (!narrowed_by.value.length) return { message: __("There are no {0} yet.", [many.value]) };
 	return {
 		message: __("No {0} match these filters.", [many.value]),
-		detail: narrowed_by.value.join(" · "),
+		detail: [...narrowed_by.value, hidden].filter(Boolean).join(" · "),
 		actions: [{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" }],
 	};
 });
