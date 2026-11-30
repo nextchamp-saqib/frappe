@@ -586,10 +586,10 @@ FILTER_KEYS = (
 
 
 def clean_filters(filters: list) -> list[dict]:
-	"""The filters with only their FILTER_KEYS, and no key that holds no value: an empty list of
-	values is no default."""
+	"""The filters with only their FILTER_KEYS, and no key that holds no value. An empty list of
+	values is no default, but an empty `applies_to` reaches no chart."""
 	return [
-		{k: f[k] for k in FILTER_KEYS if f.get(k) not in (None, "", [])}
+		{k: f[k] for k in FILTER_KEYS if f.get(k) not in (None, "") and not (k == "default" and f[k] == [])}
 		for f in filters or []
 		if isinstance(f, dict) and f.get("fieldname")
 	]

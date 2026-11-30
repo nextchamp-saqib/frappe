@@ -196,6 +196,12 @@ class TestDashboard(IntegrationTestCase):
 		# asked without its dashboard, a chart takes every filter it is given, as before
 		self.assertEqual(self.number("ADB Count"), 2)
 
+	def test_a_filter_that_applies_to_no_chart_reaches_none(self):
+		self.make_dashboard(applies_to=[])
+		self.assertEqual(self.number("ADB Total", DASHBOARD), 220)
+		self.assertEqual(self.number("ADB Count", DASHBOARD), 3)
+		self.assertEqual(api.get_dashboard(DASHBOARD)["filters"][0]["applies_to"], [])
+
 	def test_the_dashboard_reports_applies_to(self):
 		self.make_dashboard(applies_to=["ADB Count"])
 		board = api.get_dashboard(DASHBOARD)
