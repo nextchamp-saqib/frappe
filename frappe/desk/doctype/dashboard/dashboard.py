@@ -22,6 +22,7 @@ class Dashboard(Document):
 	from typing import TYPE_CHECKING
 
 	if TYPE_CHECKING:
+		from frappe.analytics.doctype.dashboard_item.dashboard_item import DashboardItem
 		from frappe.desk.doctype.dashboard_chart_link.dashboard_chart_link import DashboardChartLink
 		from frappe.desk.doctype.number_card_link.number_card_link import NumberCardLink
 		from frappe.types import DF
@@ -30,11 +31,13 @@ class Dashboard(Document):
 		chart_options: DF.Code | None
 		charts: DF.Table[DashboardChartLink]
 		dashboard_name: DF.Data
+		filters_json: DF.Code | None
 		is_default: DF.Check
 		is_standard: DF.Check
+		items: DF.Table[DashboardItem]
 		module: DF.Link | None
 		time_interval: DF.Literal["", "Hour", "Day", "Week", "Month", "Quarter", "Year"]
-		timespan: DF.Data | None
+		time_range: DF.Code | None
 	# end: auto-generated types
 
 	def onload(self):
@@ -81,6 +84,7 @@ class Dashboard(Document):
 		self.validate_custom_options()
 		self.validate_analytics_fields()
 		self.validate_filters()
+		self.validate_period()
 
 	def validate_analytics_fields(self):
 		"""While Insights is off, the items and filters it draws stay as they are: a Desk dashboard
@@ -120,6 +124,14 @@ class Dashboard(Document):
 
 			resolve_record_filters(filters, list(charts))
 		self.filters_json = json.dumps(dump_dashboard_filters(filters), indent=1, ensure_ascii=False)
+
+	def validate_period(self):
+		"""The period is the spec's time range, or "any" (`spec.parse_period`), stored as JSON."""
+		if not self.get("time_range"):
+			return
+		from frappe.analytics.spec import dump_period, parse_period
+
+		self.time_range = json.dumps(dump_period(parse_period(self.time_range)))
 
 	def validate_custom_options(self):
 		if self.chart_options:

@@ -1011,6 +1011,26 @@ def parse_range(value, where: str = "time.range") -> TimeRange:
 	return DateRange(*ends)
 
 
+# a dashboard's period that drops each chart's own range
+ANY_TIME = "any"
+
+
+def parse_period(value, where: str = "time_range") -> TimeRange | str | None:
+	"""A dashboard's period, as `Dashboard.time_range` stores it and its cards send it: the spec's
+	`time.range` (JSON or its dict), `"any"` for any time, or none for each chart's own range."""
+	if value in (ANY_TIME, f'"{ANY_TIME}"'):
+		return ANY_TIME
+	value = loads(value)
+	if value is None or value == ANY_TIME:
+		return value
+	return parse_range(value, where)
+
+
+def dump_period(period: TimeRange | str | None) -> dict | str | None:
+	"""A period as `parse_period` reads it."""
+	return dump_range(period) if period and period != ANY_TIME else period
+
+
 def parse_interval(value, where: str = "interval") -> str | None:
 	"""An interval sent on its own, as a dashboard's "Show by" sends it; None for none."""
 	return _choice(value or None, "time.interval", where, required=False)

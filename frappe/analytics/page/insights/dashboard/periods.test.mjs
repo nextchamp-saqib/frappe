@@ -5,6 +5,7 @@ import {
   address_interval,
   address_period,
   interval_label,
+  key_of_range,
   opening_interval,
   stored_interval,
   opening_period,
@@ -14,6 +15,7 @@ import {
   period_label,
   range_label,
   range_of,
+  stored_range,
 } from "./periods.js";
 
 test("every preset reads as a range the spec takes", () => {
@@ -159,4 +161,26 @@ test("a period of one's own is an address key, a range and words, and opens its 
     own_key({ between: ["2026-01-01", "2026-03-31"] }),
     "2026-01-01..2026-03-31"
   );
+});
+
+test("the dashboard stores its period as the spec's range; the address keeps its words", () => {
+  for (const key of [
+    "this year",
+    "last 30 days",
+    "this fiscal year",
+    "last 8 weeks",
+    "last 3 months to date",
+    "2026-01-01..2026-03-31",
+    "..2026-06-30",
+    "any",
+  ]) {
+    const stored = stored_range(key);
+    assert.equal(key_of_range(JSON.parse(stored)), key, key);
+  }
+  assert.equal(stored_range("last 30 days"), '{"last":30,"unit":"day"}');
+  assert.equal(stored_range("any"), '"any"');
+  assert.equal(stored_range(null), "");
+  assert.equal(key_of_range(null), null);
+  // a range the list does not hold opens as each card's own
+  assert.equal(key_of_range({ last: 2, unit: "fiscal_year" }), null);
 });

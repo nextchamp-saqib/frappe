@@ -19,9 +19,11 @@ import {
 import {
 	address_interval,
 	address_period,
+	key_of_range,
 	opening_interval,
 	opening_period,
 	stored_interval,
+	stored_range,
 } from "./periods.js";
 import { is_record } from "./record_filters.js";
 
@@ -94,14 +96,17 @@ export function use_dashboard(name) {
 	function read_url_state() {
 		const params = new URLSearchParams(window.location.search);
 		values.value = address_values(params, dash.value.filters);
-		timespan.value = opening_period(params.get("timespan"), dash.value.timespan);
+		timespan.value = opening_period(
+			params.get("timespan"),
+			key_of_range(dash.value.time_range)
+		);
 		interval.value = opening_interval(params.get("interval"), dash.value.time_interval);
 	}
 
 	function write_url_state() {
 		if (!dash.value || !is_own_address(window.location.pathname, name())) return;
 		const params = new URLSearchParams();
-		const period = address_period(timespan.value, dash.value.timespan);
+		const period = address_period(timespan.value, key_of_range(dash.value.time_range));
 		if (period !== null) params.set("timespan", period);
 		const by = address_interval(interval.value, dash.value.time_interval);
 		if (by !== null) params.set("interval", by);
@@ -294,7 +299,7 @@ export function use_dashboard(name) {
 			await refuse_if_changed(as_read.filter((c) => c?.modified));
 			const doc = doc_of((await save_cards()) || {});
 			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
-			if (period_changed.value) doc.timespan = timespan.value || "";
+			if (period_changed.value) doc.time_range = stored_range(timespan.value);
 			if (interval_changed.value) doc.time_interval = stored_interval(interval.value);
 			await save_as_read("Dashboard", name(), doc, dash.value.modified);
 			editing.value = false;
@@ -314,7 +319,7 @@ export function use_dashboard(name) {
 		saving.value = true;
 		try {
 			const doc = doc_of((await save_cards()) || {}, { copy: true });
-			doc.timespan = timespan.value || "";
+			doc.time_range = stored_range(timespan.value);
 			doc.time_interval = stored_interval(interval.value);
 			const title = dash.value.dashboard_name || dash.value.name;
 			let wanted = __("{0} (copy)", [title]);

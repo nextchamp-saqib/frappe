@@ -22,6 +22,7 @@ from frappe.analytics.links import Links
 from frappe.analytics.periods import range_bounds, range_filters
 from frappe.analytics.rows import readable_formula
 from frappe.analytics.spec import (
+	ANY_TIME,
 	EACH_FIELDS,
 	AggregateMetric,
 	Filter,
@@ -31,6 +32,7 @@ from frappe.analytics.spec import (
 	Spec,
 	SpecError,
 	dump,
+	dump_period,
 	dump_rows,
 	key_of,
 	leaves,
@@ -41,6 +43,7 @@ from frappe.analytics.spec import (
 	parse_filters,
 	parse_interval,
 	parse_options,
+	parse_period,
 	parse_range,
 	parse_rows,
 	parse_source,
@@ -88,8 +91,6 @@ STANDARD_FIELDS = [
 	# a status stored as a number: grouped and filtered, never added up
 	{"fieldname": "docstatus", "label": "Document Status", "fieldtype": "Int", "can_aggregate": False},
 ]
-# a dashboard's date filter set to every date: a chart's own time range is not read either
-ANY_TIME = "any"
 # a page of a source's rows holds at most this many
 MAX_PAGE = 500
 # a search answers at most this many metrics
@@ -105,11 +106,11 @@ def run_options(
 	filters = loads(filters)
 	if isinstance(filters, dict):
 		filters = value_filters(filters)
-	time_range = loads(time_range) if isinstance(time_range, str) and time_range != ANY_TIME else time_range
+	period = parse_period(time_range)
 	return RunOptions(
 		filters=parse_filters(filters or [], "filters"),
-		time_range=parse_range(time_range, "time_range") if isinstance(time_range, dict) else None,
-		any_time=time_range == ANY_TIME,
+		time_range=None if period == ANY_TIME else period,
+		any_time=period == ANY_TIME,
 		compare_to_date=bool(frappe.utils.cint(compare_to_date)),
 		interval=parse_interval(interval),
 		record_filters=tuple(record_filters),
@@ -551,8 +552,8 @@ def get_dashboard(name: str) -> dict:
 		"filters": _filters_for_user(parse_dashboard_filters(doc.get("filters_json"))),
 		# the interval the bar's "Show by" starts on; none shows no "Show by"
 		"time_interval": (doc.get("time_interval") or "").lower() or None,
-		# the period the bar opens on; the address overrides it for one visit
-		"timespan": doc.get("timespan") or None,
+		# the period the bar opens on (a spec range, "any" or none); the address overrides it for one visit
+		"time_range": dump_period(parse_period(doc.get("time_range"))),
 		"items": items,
 		"can_write": frappe.has_permission("Dashboard", "write", doc),
 		"can_delete": frappe.has_permission("Dashboard", "delete", doc),

@@ -149,7 +149,7 @@ class TestSaveAsRead(IntegrationTestCase):
 		self.assertEqual(
 			[(i["name"] == row, i["width"]) for i in first["items"]], [(True, "Full"), (False, "Half")]
 		)
-		again = api.save_as_read("Dashboard", name, {"timespan": "Last Year"}, str(first["modified"]))
+		again = api.save_as_read("Dashboard", name, {"time_range": '"any"'}, str(first["modified"]))
 		self.assertEqual(len(again["items"]), 2)
 
 	def test_a_dashboard_changed_since_it_was_read_is_not_overwritten(self):
@@ -157,20 +157,23 @@ class TestSaveAsRead(IntegrationTestCase):
 		name = self.dashboard([one])
 		frappe.set_user(MANAGER)
 		read = api.get_dashboard(name)
-		_changed_elsewhere("Dashboard", name, timespan="Last Month")
+		_changed_elsewhere("Dashboard", name, time_range='{"last": 1, "unit": "month"}')
 		items = [{"item_type": "Chart", "chart": two, "width": "Half"}]
 		with self.assertRaises(frappe.TimestampMismatchError):
 			api.save_as_read("Dashboard", name, {"items": items}, read["modified"])
 		frappe.clear_last_message()
 		stored = frappe.get_doc("Dashboard", name)
-		self.assertEqual(([i.chart for i in stored.items], stored.timespan), ([one], "Last Month"))
+		self.assertEqual(
+			([i.chart for i in stored.items], json.loads(stored.time_range)),
+			([one], {"last": 1, "unit": "month"}),
+		)
 
 	def test_a_save_without_the_modified_it_read_is_refused(self):
 		one = self.chart("ASR One")
 		name = self.dashboard([one])
 		frappe.set_user(MANAGER)
 		with self.assertRaises(frappe.TimestampMismatchError):
-			api.save_as_read("Dashboard", name, {"timespan": "Last Year"})
+			api.save_as_read("Dashboard", name, {"time_range": '"any"'})
 		frappe.clear_last_message()
 
 	def test_a_dashboard_takes_no_row_of_another_document(self):

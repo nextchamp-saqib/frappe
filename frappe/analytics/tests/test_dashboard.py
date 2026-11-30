@@ -208,12 +208,28 @@ class TestDashboard(IntegrationTestCase):
 		board = api.get_dashboard(DASHBOARD)
 		self.assertEqual(board["filters"][0]["applies_to"], self.names(["ADB Count"]))
 
-	def test_the_dashboard_keeps_its_period(self):
+	def test_the_dashboard_keeps_its_period_as_the_specs_range(self):
 		doc = self.make_dashboard()
-		self.assertIsNone(api.get_dashboard(DASHBOARD)["timespan"])
-		doc.timespan = "this quarter"
-		doc.save()
-		self.assertEqual(api.get_dashboard(DASHBOARD)["timespan"], "this quarter")
+		self.assertIsNone(api.get_dashboard(DASHBOARD)["time_range"])
+		for stored, read in (
+			({"calendar": "current", "unit": "quarter"}, {"calendar": "current", "unit": "quarter"}),
+			({"last": 30, "unit": "day"}, {"last": 30, "unit": "day"}),
+			("any", "any"),
+		):
+			doc.time_range = json.dumps(stored)
+			doc.save()
+			self.assertEqual(api.get_dashboard(DASHBOARD)["time_range"], read)
+		# what the spec does not read is refused, as a chart's range is
+		for wrong in (
+			"this quarter",
+			'{"last": 30, "unit": "decade"}',
+			'{"from": "2026-03-01", "to": "2026-01-01"}',
+		):
+			doc = frappe.get_doc("Dashboard", DASHBOARD)
+			doc.time_range = wrong
+			with self.subTest(wrong), self.assertRaises(SpecError):
+				doc.save()
+			frappe.clear_last_message()
 
 	def test_a_chart_that_left_the_dashboard_leaves_its_filters(self):
 		self.make_dashboard(applies_to=["ADB Total", "ADB Count"], charts=("ADB Count",))

@@ -15,6 +15,7 @@ import {
 	UNITS,
 	month_span,
 	period_groups,
+	period_key as list_key,
 	period_words,
 	range_of_period,
 } from "../builder_shell/periods.js";
@@ -95,6 +96,23 @@ export function address_period(now, saved) {
 	saved = period_key(saved);
 	if (now === saved) return null;
 	return now || "";
+}
+
+/** The address key of a period as the dashboard stores it (`time_range`: a range of the spec,
+ * "any", or none). A range the list does not hold, a rolling fiscal year, is none. */
+export function key_of_range(range) {
+	if (!range) return null;
+	if (range === ANY_TIME) return ANY_TIME;
+	const v = list_key(range);
+	if (v && typeof v === "object") return own_key(v);
+	return v ? period_key(v) : null;
+}
+
+/** A period as `Dashboard.time_range` stores it: the range it reads as (spec.parse_period), or ""
+ * for each card's own. */
+export function stored_range(key) {
+	const r = range_of(key);
+	return r ? JSON.stringify(r) : "";
 }
 
 export function between_key(from, to) {
