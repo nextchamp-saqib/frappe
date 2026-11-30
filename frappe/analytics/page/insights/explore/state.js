@@ -651,9 +651,6 @@ export function filters_from_spec(list = []) {
 	return { filters, joins };
 }
 
-/** Call 6: a later step that only filters reads each row of the result before it again, grouped by
- * that result's groups, each number as the max of its one row, with the filters. What comes out is
- * the earlier rows the filters keep, and the chart draws them as the step before drew its own. */
 /** The columns of the result step i works on that hold one value a row: what the step before
  * grouped by, when it grouped by one thing. Grouping by it again gives a group a row. */
 export function one_per_row(steps, i) {
@@ -667,6 +664,9 @@ export function one_per_row(steps, i) {
 	return new Set();
 }
 
+/** Call 6: a later step that only filters reads each row of the result before it again, grouped by
+ * that result's groups, each number as the max of its one row, with the filters. What comes out is
+ * the earlier rows the filters keep, and the chart draws them as the step before drew its own. */
 /** A column of an earlier step's result, as `frappe.analytics.steps.column_names` names it: a
  * group's path `customer.territory` is the column `customer_territory`. */
 export function step_column(name) {
@@ -1052,7 +1052,7 @@ export function count_result(steps) {
 	return out;
 }
 
-/** A step moved to another source (a saved chart's Source changed, critic 125 #15): it keeps what
+/** A step moved to another source (a saved chart's Source changed): it keeps what
  * the new source can hold, a field of the same name and kind (`fields` before and after), and its
  * period on the new source's date. Returns the step and, in words, what it could not keep. */
 export function keep_for_source(step, source, before, after, __ = (t, a) => fill(t, a)) {
@@ -1068,8 +1068,15 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 		picks_date_field: step.picks_date_field !== false,
 	};
 	if (step.options) out.options = step.options;
-	// a related record's value is read through this source's links: the new source has its own
-	for (const c of step.calculated || []) dropped.push(c.label || c.fieldname);
+	// a related record's value is read through this source's links: the new source has its own.
+	// What uses one is said by that use, once
+	const used = new Set([
+		...step.filters.map((f) => f[0]),
+		...step.group.map((g) => g.field),
+		...step.numbers.map((n) => n.field),
+	]);
+	for (const c of step.calculated || [])
+		if (!used.has(c.fieldname)) dropped.push(c.label || c.fieldname);
 	if (step.range) {
 		const own = step.date_field && holds(step.date_field) ? step.date_field : null;
 		const date = own || pick_date_field(after, out);
@@ -1109,7 +1116,11 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 		out.columns = columns.length ? columns : null;
 	}
 	if (out.group.length === step.group.length) {
-		out.sort = step.sort;
+		// a list's rows are sorted by a field of the source: it must be one the new source holds
+		const by = step.sort?.by;
+		if (by && mode(step) === "rows" && !holds(by))
+			dropped.push(__("the sort by {0}", [label(by)]));
+		else out.sort = step.sort;
 		out.limit = step.limit;
 	}
 	// every value gone: the chart counts the new source's rows now, which a person must be told

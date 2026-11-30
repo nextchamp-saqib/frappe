@@ -56,6 +56,8 @@ function fit() {
 	pen ||= document.createElement("canvas").getContext("2d");
 	const css = getComputedStyle(el);
 	pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+	// frappe-ui's text sizes are drawn a little apart: measured without it, a word too long fits
+	pen.letterSpacing = css.letterSpacing === "normal" ? "0px" : css.letterSpacing;
 	const room = el.clientWidth;
 	if (pen.measureText(rest.value).width <= room) return;
 	const words = rest.value.trim().split(" ");

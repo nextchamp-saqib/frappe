@@ -153,7 +153,7 @@ const root = computed(() => {
 });
 // the date the numbers read goes on to the whole list of periods: it sets the step's period. The
 // filter being edited is matched as it was made (a "contains" on a Link stays words). An amount
-// with a twin in another currency says in which each record is compared (critic 125 #16).
+// with a twin in another currency says in which each record is compared.
 function with_period(level) {
 	const d = date_field.value;
 	const { kind, current } = open.value;
@@ -327,7 +327,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
 			@open="edit_period"
 		/>
 		<!-- the period holds with every filter: "and", never turned to "or" (grammar F2, S6) -->
-		<div v-if="date_field && items.length" class="-my-1 flex py-1" data-join-row>
+		<div v-if="has_period && items.length" class="-my-1 flex py-1" data-join-row>
 			<Tooltip :text="__('The period holds with every filter')">
 				<span
 					class="h-5 rounded-3 bg-surface-gray-2 px-1.5 text-xs leading-5 text-ink-gray-6"

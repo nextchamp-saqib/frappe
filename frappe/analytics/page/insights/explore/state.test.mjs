@@ -1666,6 +1666,15 @@ test("critic 125 #15: a step moved to another source keeps what that source can 
   assert.equal(moved.step.columns, null);
   assert.equal(moved.step.picks_date_field, false);
   assert.deepEqual(moved.dropped, ["the column Status", "the column Customer"]);
+  // a list sorted by a field the new source lacks loses the sort, said
+  const sorted = keep_for_source(
+    { ...new_step(SI), sort: { by: "status", order: "asc" } },
+    item,
+    before,
+    after
+  );
+  assert.equal(sorted.step.sort, null);
+  assert.deepEqual(sorted.dropped, ["the sort by Status"]);
 });
 
 test("a result grouped by one thing holds one row of it each", () => {

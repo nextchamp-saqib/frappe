@@ -17,7 +17,7 @@ export const SYSTEM = new Set([
 	"Workflow",
 ]);
 
-/** The DocTypes a person uses most, one rule for every list of them (critic 125 #28, 126 #28):
+/** The DocTypes a person uses most, one rule for every list of them:
  * home's Explore tiles (`often`, the names get_home gives, sources.js), in their order; without
  * them, the most visited that are not the framework's own. */
 export function often_doctypes(doctypes, often = null) {

@@ -104,6 +104,11 @@ export function use_metric(props) {
 	}
 
 	const is_new = computed(() => !name.value);
+	const given_name = ref(null);
+	const counted = () =>
+		JSON.stringify(
+			["document_type", "aggregate", "field", "filters", "formula"].map((f) => pick(doc)[f])
+		);
 	const is_formula = computed(() => doc.type === "Formula");
 	const title = computed(() => info.value?.metric_name || info.value?.name || __("New Metric"));
 	const dirty = computed(
@@ -123,6 +128,7 @@ export function use_metric(props) {
 		info.value = null;
 		try {
 			if (name.value) {
+				given_name.value = null;
 				const [d, write] = await Promise.all([
 					call("frappe.client.get", { doctype: "Metric", name: name.value }),
 					call("frappe.client.has_permission", {
@@ -446,12 +452,10 @@ export function use_metric(props) {
 	// a new metric's name, offered: the one it was given (Explore's value) while it still counts
 	// what it was given for, else what it counts with its filters, never a bare "Count" for a
 	// filtered count (grammar N5)
-	const given_name = ref(null);
-	const counted = () =>
-		JSON.stringify(
-			["document_type", "aggregate", "field", "filters", "formula"].map((f) => pick(doc)[f])
-		);
 	function suggested_name() {
+		// saved as a new one: a name of its own, never the stored one's
+		if (!is_new.value && info.value?.metric_name)
+			return __("{0} (copy)", [info.value.metric_name]);
 		if (given_name.value?.what === counted()) return given_name.value.name;
 		const filters = parse_filters(doc.filters);
 		if (!filters.length) return value_label.value;

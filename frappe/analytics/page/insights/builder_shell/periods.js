@@ -1,8 +1,8 @@
 // The periods a date filter offers (grammar P6), as the spec's time ranges, and what an item says
-// for a range. One list for the period and for a date filter, its groups in the order the site's
-// saved charts use them (ticket 127: 23 by the year, 12 the quarter, 4 the month, 1 the week of
-// 58), so "This year" shows without a scroll. The fiscal year only where an app says what it is;
-// the hours only on a field that holds a time. Kept apart from the components so it is tested.
+// for a range. One list for the period and for a date filter, its groups in the order saved
+// charts use them (by the year most, then the quarter, the month, the week), so "This year" shows
+// without a scroll. The fiscal year only where an app says what it is; the hours only on a field
+// that holds a time. Kept apart from the components so it is tested.
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 

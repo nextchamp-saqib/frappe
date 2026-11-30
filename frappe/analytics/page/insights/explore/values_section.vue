@@ -758,7 +758,7 @@ function metric_doc(n) {
 	};
 	if (n.field && doc.aggregate !== "Count") doc.field = n.field;
 	// its name is what the value says: the person's, else the product's with its filters, never
-	// a bare "Count" for a filtered count (grammar N5, critic 126 #8)
+	// a bare "Count" for a filtered count (grammar N5)
 	doc.metric_name =
 		own_name(n) ||
 		(filters.length

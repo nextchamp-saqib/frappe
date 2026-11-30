@@ -456,7 +456,7 @@ export function use_explore(props, { embedded = false } = {}) {
 	);
 
 	// the groups a way of a refusal added, by step: "step:field". Its value removed, the panel
-	// says the group stays as the person's (grammar N6, critic 125 #26)
+	// says the group stays as the person's (grammar N6)
 	const by_way = ref(new Set());
 	// a way of a refusal is an edit like any other: its spec's steps in place of the ones it
 	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
@@ -759,9 +759,11 @@ export function use_explore(props, { embedded = false } = {}) {
 		go(host, `/desk/insights/explore/${encodeURIComponent(name)}${parent}`, { replace });
 	}
 	// a saved chart's Source changed: the chart stays, with what the new source can hold, and the
-	// panel says what it could not keep (critic 125 #15)
+	// panel says what it could not keep
+	let moving = 0;
 	async function change_source(source) {
-		const before = fields_of(0);
+		// two picks in a row: the last one wins, whichever answer comes first
+		const mine = ++moving;
 		const moved = [{ ...steps.value[0], source }];
 		let out;
 		try {
@@ -769,6 +771,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				source: source_of(moved, 0),
 			});
 		} catch (e) {
+			if (mine !== moving) return;
 			note.value = {
 				text: __("The source was not changed"),
 				description: plain_error(e),
@@ -778,7 +781,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		const key = `${source.type}:${source.name}`;
 		described[key] = out.fields;
 		described_related[key] = out.related || [];
-		const kept = keep_for_source(steps.value[0], source, before, out.fields, __);
+		if (mine !== moving) return;
+		const kept = keep_for_source(steps.value[0], source, fields_of(0), out.fields, __);
 		moved_to = { name: source.name, dropped: kept.dropped, counts: kept.counts };
 		note.value = source_note(moved_to);
 		steps.value = [kept.step, ...steps.value.slice(1)];
