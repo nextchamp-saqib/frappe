@@ -111,6 +111,9 @@ test("each kind names what it reads and says what it gives", () => {
   assert.equal(column_fieldtype(days), "Int");
   assert.equal(column_fieldtype(tax), "Currency");
   assert.equal(column_fieldtype(partner, of), "Link");
+  // an If's words are all it can give: a filter on it lists them (a Select's checklist)
+  assert.equal(column_fieldtype(market), "Select");
+  assert.equal(as_field(market).options, "Domestic\nExport");
   assert.equal(
     column_fieldtype({ ...market, if: [{ when: [], then: 1 }], else: 0 }),
     "Float"

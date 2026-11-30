@@ -101,7 +101,9 @@ export function column_fieldtype(column, field_of = () => null) {
 			const out = [...column.if.map((b) => b.then), column.else].filter(
 				(v) => v !== undefined && v !== null
 			);
-			return out.length && out.every((v) => typeof v === "number") ? "Float" : "Data";
+			if (!out.length) return "Data";
+			// its words are all it can give: a Select of them, so a filter lists them
+			return out.every((v) => typeof v === "number") ? "Float" : "Select";
 		}
 		case "days_between":
 			return "Int";
@@ -126,8 +128,15 @@ export function as_field(column, field_of = () => null) {
 		fieldname: column.key,
 		label: column.label || column.key,
 		fieldtype,
+		...(fieldtype === "Select" ? { options: if_words(column).join("\n") } : {}),
 		column: { ...column },
 	};
+}
+
+// the words an If gives, each once, in the order its cases give them
+function if_words(column) {
+	const out = [...column.if.map((b) => b.then), column.else];
+	return [...new Set(out.filter((v) => v !== undefined && v !== null && v !== "").map(String))];
 }
 
 /** The fields of a step that a new column reads as its own: the new columns made before `key`

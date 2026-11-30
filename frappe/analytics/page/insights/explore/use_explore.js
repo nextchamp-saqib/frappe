@@ -61,7 +61,7 @@ import {
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
-import { as_field, column_fieldtype, kind_of } from "./new_columns.js";
+import { as_field, kind_of } from "./new_columns.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
 function browser_storage() {
@@ -174,11 +174,14 @@ export function use_explore(props, { embedded = false } = {}) {
 			s.calculated.find((c) => c.fieldname === name) ||
 			null;
 		const own = s.calculated.map((c) => {
-			const fieldtype = c.column ? column_fieldtype(c.column, of) : c.fieldtype || "Data";
+			// an If's words come as a Select's options: a filter on it lists them
+			const made = c.column ? as_field(c.column, of) : null;
+			const fieldtype = made ? made.fieldtype : c.fieldtype || "Data";
 			return {
 				fieldname: c.fieldname,
 				label: c.label,
 				fieldtype,
+				options: made?.options,
 				can_group: true,
 				can_aggregate: is_numeric(fieldtype),
 				is_date: !c.related && ["Date", "Datetime"].includes(fieldtype),
