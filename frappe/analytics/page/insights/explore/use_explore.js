@@ -45,6 +45,7 @@ import {
 	number_keys,
 	number_labels,
 	numbers_of,
+	later_gone,
 	reconcile,
 	result_name,
 	rows_args,
@@ -449,6 +450,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	// a saved chart's Source just changed: what it dropped, said with what the change removed after
 	// it, in one note
 	let moved_to = null;
+	// a removal that asked first, naming what goes with it (`view(i).asked`)
+	let asked = false;
 	// the steps as the last change left them, made whole: what the next change is held against
 	let settled = null;
 	watch(
@@ -456,18 +459,25 @@ export function use_explore(props, { embedded = false } = {}) {
 		() => {
 			const now = JSON.stringify(steps.value);
 			if (settled !== null && now !== settled) {
+				// what the change before took with it is said until the next change (critic 4 F-2)
+				if (note.value?.removed) note.value = null;
 				const out = reconcile(JSON.parse(settled), steps.value, ctx.value);
 				if (JSON.stringify(out.steps) !== now) {
 					settled = JSON.stringify(out.steps);
 					steps.value = out.steps;
 					at.value = Math.min(at.value, out.steps.length - 1);
 					if (moved_to) note.value = source_note(moved_to, out.gone);
-					else if (out.gone.length)
-						note.value = { text: __("Removed with it: {0}.", [out.gone.join(", ")]) };
+					else if (out.gone.length && !asked)
+						note.value = {
+							text: __("Removed with it: {0}.", [out.gone.join(", ")]),
+							removed: true,
+						};
 					moved_to = null;
+					asked = false;
 					return;
 				}
 			}
+			asked = false;
 			moved_to = null;
 			settled = now;
 			clearTimeout(timer);
@@ -656,6 +666,10 @@ export function use_explore(props, { embedded = false } = {}) {
 				s.value ? number_keys(s.value, (f) => label_of(i, f), __) : []
 			),
 			take: (field) => take(field, i),
+			// what a change to this step takes from the steps after it, in words (A4)
+			gone_with: (change) => later_gone(steps.value, i, change, ctx.value),
+			// the change asked first: the note does not say again what went with it
+			asked: () => (asked = true),
 			// a new column made in its editor (choice 17 B): a field of the step from then on
 			make_column: (column) => make_column(column, i),
 		};

@@ -1060,7 +1060,14 @@ export function reconcile(before, after, ctx = {}) {
 		if (j > 0 && steps[j].source.type === "Result") {
 			const now = result_columns(steps, j - 1, ctx);
 			if (!now) {
-				gone.push(__("the Filters and Group By after it"));
+				// no result to work on: the steps after go, each of their parts named (critic 4 F-2)
+				const named = before?.[j - 1] ? column_labels(before, j - 1, ctx) : new Map();
+				steps.slice(j).forEach((s, k) => {
+					const label = (name) =>
+						(!k && named.get(name)) ||
+						(ctx.label_of ? ctx.label_of(j + k, name) : name);
+					gone.push(...follow_columns(s, () => null, label, __));
+				});
 				steps.splice(j);
 				break;
 			}
@@ -1081,6 +1088,18 @@ export function reconcile(before, after, ctx = {}) {
 		gone.push(...drop_dangling_sort(steps[j], before?.[j], j, ctx, __));
 	}
 	return { steps, gone };
+}
+
+/** What a change to step i takes from the steps after it, in words, so a removal asks first (A4,
+ * critic 4 F-2): `change(step)` makes a copy of step i as the change leaves it. Step i's own order
+ * is the change's to keep, not a later step's. */
+export function later_gone(steps, i, change, ctx = {}) {
+	if (i >= steps.length - 1) return [];
+	const before = JSON.parse(JSON.stringify(steps));
+	const after = JSON.parse(JSON.stringify(steps));
+	change(after[i]);
+	before[i].sort = after[i].sort = null;
+	return reconcile(before, after, ctx).gone;
 }
 
 /** A later step's references to the result before it, each renamed by `follow`, or removed with

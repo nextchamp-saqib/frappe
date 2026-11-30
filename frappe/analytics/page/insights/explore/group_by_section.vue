@@ -5,6 +5,7 @@
 // related list as a new column. A click on an item opens it on its choice now: a date on its
 // grain, with Back to its field.
 import { computed, inject, ref, watch } from "vue";
+import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { useHost } from "@framework/ui/island";
 
@@ -180,7 +181,30 @@ function drop_ranges(field) {
 	if (c && !step.value.group.some((x) => x.field === c.fieldname))
 		step.value.calculated = step.value.calculated.filter((x) => x !== c);
 }
+// a grouping a later step rests on goes with what rests on it, asked first (A4, critic 4 F-2)
+const asking = ref(null); // { k, gone }
 function remove(k) {
+	const gone = ex.gone_with((s) => {
+		s.group = s.group.filter((_, i) => i !== k);
+	});
+	if (gone.length) return (asking.value = { k, gone });
+	drop(k);
+}
+function confirm_remove() {
+	const { k } = asking.value;
+	asking.value = null;
+	ex.asked();
+	drop(k);
+}
+const asking_words = computed(() =>
+	asking.value
+		? __("Remove {0} and {1}?", [
+				ex.label_of(ex.at.value, step.value.group[asking.value.k]?.field),
+				asking.value.gone.join(", "),
+		  ])
+		: ""
+);
+function drop(k) {
 	const g = step.value.group[k];
 	// a later step's Count stays when its group goes: it counts the result's rows
 	const kept = numbers_without_group(step.value);
@@ -258,4 +282,23 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 			/>
 		</template>
 	</PickerPopover>
+	<Dialog
+		:open="Boolean(asking)"
+		:title="__('Remove a grouping in use')"
+		@update:open="(v) => v || (asking = null)"
+	>
+		<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking_words }}</p>
+		<template #actions>
+			<div class="flex justify-end gap-2">
+				<Button :label="__('Cancel')" @click="asking = null" />
+				<Button
+					variant="solid"
+					theme="red"
+					:label="__('Remove')"
+					data-confirm-remove
+					@click="confirm_remove"
+				/>
+			</div>
+		</template>
+	</Dialog>
 </template>

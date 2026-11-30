@@ -607,7 +607,11 @@ function remove(k) {
 	const gone = shown.value[k];
 	// a formula that names it, or names one that does, goes with it, asked first (A4)
 	const resting = gone.id ? resting_on(shown.value, [gone.id]) : [];
-	if (resting.length) return (asking.value = { k, resting });
+	// and what a later step rests on it (a filter on its column), named the same way (critic 4 F-2)
+	const later = ex.gone_with((s) => {
+		s.numbers = shown.value.filter((x, i) => i !== k && !resting.includes(x));
+	});
+	if (resting.length || later.length) return (asking.value = { k, resting, later });
 	set_numbers(shown.value.filter((_, i) => i !== k));
 	drop_month();
 	keep_way_group();
@@ -630,17 +634,21 @@ function keep_way_group() {
 }
 const asking = ref(null);
 function remove_with_formulas() {
-	const { k, resting } = asking.value;
+	const { k, resting, later } = asking.value;
 	asking.value = null;
+	if (later.length) ex.asked();
 	set_numbers(shown.value.filter((x, i) => i !== k && !resting.includes(x)));
+	drop_month();
+	keep_way_group();
 }
 const asking_words = computed(() => {
 	if (!asking.value) return "";
-	const { k, resting } = asking.value;
+	const { k, resting, later } = asking.value;
 	const names = resting.map((x) => label(x, shown.value.indexOf(x)));
-	return names.length === 1
-		? __("Remove {0} and the formula {1}?", [label(shown.value[k], k), names[0]])
-		: __("Remove {0} and the formulas {1}?", [label(shown.value[k], k), names.join(", ")]);
+	const parts = [...later];
+	if (names.length === 1) parts.unshift(__("the formula {0}", [names[0]]));
+	else if (names.length) parts.unshift(__("the formulas {0}", [names.join(", ")]));
+	return __("Remove {0} and {1}?", [label(shown.value[k], k), parts.join(", ")]);
 });
 
 // -- a formula's editor: the other values, each by its id, and the result's last row. A formula

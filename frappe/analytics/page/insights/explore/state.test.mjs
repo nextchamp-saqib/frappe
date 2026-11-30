@@ -581,6 +581,7 @@ import {
   is_empty_step,
   is_filter_step,
   number_labels,
+  later_gone,
   other_after,
   range_words,
   takes_show,
@@ -1199,9 +1200,36 @@ test("removing the first Group By under a second one takes the second with it", 
   const after = copy(built);
   after[0].group = [];
   const { steps, gone } = reconcile(built, after, tctx);
-  // the first step shows rows now, which no later step reads
+  // the first step shows rows now, which no later step reads: what went is named (critic 4 F-2)
   assert.equal(steps.length, 1);
-  assert.deepEqual(gone, ["the Filters and Group By after it"]);
+  assert.deepEqual(gone, ["the ranges of Count"]);
+});
+
+test("critic 4 F-2: removing what a later step rests on names what goes with it, before it goes", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps } = filter_result([first], ["count", ">", 50]);
+  // the grouping: the filter after it goes too
+  const gone = later_gone(steps, 0, (s) => (s.group = []), tctx);
+  assert.deepEqual(gone, ["the filter on Count"]);
+  // a value the filter does not read: nothing to ask
+  steps[0].numbers = [
+    { kind: "field", aggregate: "Count", id: "a" },
+    { kind: "field", aggregate: "Sum", field: "grand_total", id: "b" },
+  ];
+  assert.deepEqual(
+    later_gone(steps, 0, (s) => (s.numbers = [s.numbers[0]]), tctx),
+    []
+  );
+  assert.deepEqual(
+    later_gone(steps, 0, (s) => (s.numbers = [s.numbers[1]]), tctx),
+    ["the filter on Count"]
+  );
+  // the last step has nothing after it
+  assert.deepEqual(
+    later_gone(steps, 1, (s) => (s.filters = []), tctx),
+    []
+  );
 });
 
 test("a grouping of another field under ranges keeps the ranges, on the new result's Count", () => {
