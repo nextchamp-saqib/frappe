@@ -83,6 +83,17 @@ const made_from = computed(() =>
 	ex.fixed.value ? fixed_el.value?.made_from || [] : made_from_steps(ex.steps.value, __)
 );
 
+// Keep: the way shown for the visit becomes the chart's, saved at once
+const keeping_way = ref(false);
+async function keep_way() {
+	keeping_way.value = true;
+	ex.visit_keep();
+	try {
+		await save_chart();
+	} finally {
+		keeping_way.value = false;
+	}
+}
 async function save_chart() {
 	const c = chart_ref.value;
 	if (!c?.can_write) {
@@ -738,6 +749,20 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:primary-action="ex.note.value.action"
 					dismissible
 					@dismiss="ex.note.value = null"
+				/>
+				<!-- a way taken on a saved chart, for this visit: which, Back, and Keep for its editor -->
+				<CurrencyRefusal
+					v-if="ex.visit.value && !ex.refused.value"
+					class="mb-3"
+					:refused="ex.visit.value.refused"
+					:taken="ex.visit.value.way"
+					:can_keep="Boolean(chart_ref?.can_write)"
+					:keep_detail="__('Save this way to {0}', [chart_ref?.title || ''])"
+					:taken_detail="__('For this visit; the chart is unchanged')"
+					:keeping="keeping_way"
+					data-explore="currency-visit"
+					@back="ex.visit_back"
+					@keep="keep_way"
 				/>
 				<!-- a number that would add two currencies: the ways in place of the result -->
 				<CurrencyRefusal

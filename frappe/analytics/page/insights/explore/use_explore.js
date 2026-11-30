@@ -95,9 +95,17 @@ export function use_explore(props, { embedded = false } = {}) {
 	// the saved chart's steps as saved, to tell whether anything changed since
 	const saved_steps = ref(null);
 	let take_saved = false;
+	// a refusal's way taken on a saved chart: shown for this visit, not a change to the chart, so
+	// picking one never marks another person's chart as changed (critic 125 #7). Back returns to
+	// the steps as they were; Keep, for one who may change the chart, makes it an edit to save.
+	// {way, refused, before, after}: the steps as JSON before and after the way
+	const visit = shallowRef(null);
+	const only_visit = () =>
+		Boolean(visit.value) && JSON.stringify(steps.value) === visit.value.after;
 	const dirty = computed(
 		() =>
 			Boolean(chart_ref.value) &&
+			!only_visit() &&
 			JSON.stringify(steps.value) !== saved_steps.value &&
 			!same_steps(JSON.parse(saved_steps.value || "[]"), steps.value, ctx.value)
 	);
@@ -110,6 +118,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		() =>
 			!embedded &&
 			baseline.value !== null &&
+			!only_visit() &&
 			steps.value.length > 0 &&
 			JSON.stringify(steps.value) !== baseline.value
 	);
@@ -447,6 +456,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
 	async function take_way(way) {
 		const i = shown.value;
+		const before = JSON.stringify(steps.value);
+		const was_saved = Boolean(chart_ref.value) && !embedded && !changed.value && !dirty.value;
+		const from = refused.value;
 		taking.value = way.way;
 		try {
 			const next = await steps_for_spec(way.spec, steps.value[i]?.chart_type || null);
@@ -466,9 +478,29 @@ export function use_explore(props, { embedded = false } = {}) {
 			});
 			steps.value = [...next, ...steps.value.slice(i + 1)];
 			at.value = Math.min(at.value, steps.value.length - 1);
+			if (was_saved)
+				visit.value = {
+					way: way.way,
+					refused: from,
+					before,
+					after: JSON.stringify(steps.value),
+				};
 		} finally {
 			taking.value = "";
 		}
+	}
+
+	function visit_back() {
+		const v = visit.value;
+		if (!v) return;
+		visit.value = null;
+		by_way.value = new Set();
+		steps.value = JSON.parse(v.before);
+		at.value = Math.min(at.value, steps.value.length - 1);
+	}
+	// the way becomes the person's edit, which Save then keeps
+	function visit_keep() {
+		visit.value = null;
 	}
 
 	// a field of a linked record reads as its path in a heading: "Customer › Territory"
@@ -632,6 +664,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		drop_typed();
 		chart_ref.value = { name, title, can_write: true, modified };
 		saved_steps.value = baseline.value = JSON.stringify(steps.value);
+		visit.value = null;
 		clear_draft();
 		return { charts: [name] };
 	}
@@ -824,6 +857,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		note.value = null;
 		draft_ready = false;
 		chart_ref.value = null;
+		visit.value = null;
 		fixed.value = null;
 		saved_steps.value = null;
 		take_saved = false;
@@ -840,6 +874,13 @@ export function use_explore(props, { embedded = false } = {}) {
 			if (q.chart) {
 				const c = await call("frappe.analytics.api.get_chart", { name: q.chart });
 				if (c.locked) {
+					// the page keeps the chart's title over the refusal (critic 125 #29)
+					chart_ref.value = {
+						name: c.name,
+						title: c.title || c.name,
+						can_write: c.can_write,
+						modified: c.modified,
+					};
 					load_error.value = c.locked;
 					load_kind.value = "refused";
 					return;
@@ -1079,6 +1120,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		error_retry,
 		error_kind,
 		refused,
+		visit,
+		visit_back,
+		visit_keep,
 		taking,
 		take_way,
 		by_way,
