@@ -42,6 +42,7 @@ import {
 	card_period,
 	card_subtitle,
 	describe_filters,
+	empty_state,
 	has_day_filter,
 } from "../dashboard/card_filters.js";
 import { value_formats } from "../builder_shell/result_format.js";
@@ -220,6 +221,27 @@ const number_card = computed(() => {
 		locale: host.locale,
 		__,
 	});
+});
+// a number with nothing to show says why, as its dashboard card does: its last period empty while
+// those before are not ("No Sales Invoices yet this month"), or no row of its DocType at all;
+// any other no rows is the table's own words (critic 5 #1)
+const number_empty = computed(() => {
+	const r = result.value;
+	const n = number_card.value;
+	if (!r || !n || n.figures.length) return "";
+	const bucket = String(n.bucket ?? "").slice(0, 10);
+	const last =
+		n.period && has_values(r.columns, r.rows)
+			? {
+					period: n.period,
+					grain: r.covers?.interval || "",
+					partial:
+						Boolean(bucket) &&
+						String(r.partial?.last?.period || "").slice(0, 10) === bucket,
+			  }
+			: null;
+	if (!last && r.empty?.cause !== "none") return table_words.value.message || "";
+	return empty_state({ why: r.empty || null, many: many.value, last }, __).message;
 });
 // the result says its period and its own filters under its title, as a dashboard's card does
 // (U4): its description first, the period unless the Chart tab turns that line off, a filter
@@ -961,6 +983,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:loading="ex.loading.value && !result"
 							:locale="host.locale"
 							:formats="host.number_formats"
+							:empty_message="number_empty"
 						/>
 						<ChartNote v-if="limited" :note="limited" />
 					</div>
