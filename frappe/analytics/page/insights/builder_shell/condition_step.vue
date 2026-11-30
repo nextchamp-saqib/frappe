@@ -13,7 +13,7 @@
 // "Is set" and "is not set" are offered where the field says `set`; what empty is, is the
 // engine's (IS_SET_EMPTY_VALUES).
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { Button, Checkbox, Select, TextInput } from "frappe-ui";
+import { Button, Checkbox, DatePicker, Select, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -268,6 +268,8 @@ const own_value = computed(() => {
 });
 // what the step will make, in the item's words: "Last 8 weeks to date", "Up to 30-06-2026"
 const host = useHost();
+// the site's way of writing a date, in frappe-ui's DatePicker as dayjs reads it ("DD-MM-YYYY")
+const date_format = (host.date_format || "yyyy-mm-dd").toUpperCase();
 const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
 const own_words = computed(() =>
 	why_not.value
@@ -718,14 +720,14 @@ onMounted(() => {
 					class="flex flex-col gap-1.5 text-xs text-ink-gray-5"
 				>
 					{{ own === "after" ? __("On or after") : __("From") }}
-					<TextInput v-model="from" size="sm" type="date" />
+					<DatePicker v-model="from" size="sm" :format="date_format" data-date-from />
 				</label>
 				<label
 					v-if="own === 'between' || own === 'before'"
 					class="flex flex-col gap-1.5 text-xs text-ink-gray-5"
 				>
 					{{ own === "before" ? __("On or before") : __("To") }}
-					<TextInput v-model="to" size="sm" type="date" />
+					<DatePicker v-model="to" size="sm" :format="date_format" data-date-to />
 				</label>
 			</div>
 			<div

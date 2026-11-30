@@ -37,6 +37,8 @@ import { inject } from "vue";
  * @property {boolean} [developer_mode]
  * @property {string|null} [first_day_of_the_week]  as System Settings names the
  *           day, such as "Monday"
+ * @property {string} [date_format]  how the site writes a date, as System Settings names
+ *           it, such as "dd-mm-yyyy"
  */
 
 /**

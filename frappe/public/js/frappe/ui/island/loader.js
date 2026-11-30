@@ -123,6 +123,7 @@ function build_desk_context(el) {
 		full_name: (user) => frappe.user.full_name(user),
 		developer_mode: Boolean(boot.developer_mode),
 		first_day_of_the_week: frappe.sys_defaults?.first_day_of_the_week || null,
+		date_format: boot.sysdefaults?.date_format || "dd-mm-yyyy",
 	};
 
 	return context;
