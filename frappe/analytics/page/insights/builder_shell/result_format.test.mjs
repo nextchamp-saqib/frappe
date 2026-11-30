@@ -143,8 +143,62 @@ describe("a short text column", () => {
     ];
     const fitted = fit_texts(columns, rows, (r, c) => r[c.key]);
     assert.equal(fitted[0], columns[0]);
-    assert.equal(track(fitted[1]), "7rem");
+    // as wide as "Overdue" and its head
+    assert.equal(track(fitted[1]), "5rem");
     assert.equal(fitted[2], columns[2]);
+  });
+
+  test("an ID is never cut while a name shares the room", () => {
+    const columns = [
+      { key: "customer", type: "text", label: "Customer Name" },
+      { key: "date", type: "date", label: "Posting Date" },
+      { key: "name", type: "text", label: "ID" },
+    ];
+    const rows = [
+      {
+        customer: "Concord Facility Services",
+        date: "24-11-2026",
+        name: "ACC-SINV-2026-01395",
+      },
+      {
+        customer: "Agra Builders",
+        date: "24-11-2026",
+        name: "ACC-SINV-2026-01394",
+      },
+    ];
+    const fitted = fit_texts(columns, rows, (r, c) => r[c.key]);
+    assert.equal(track(fitted[0]), "minmax(8rem, 1fr)");
+    // a date keeps no more room than its values take, and grows to its head's while there is room
+    assert.equal(track(fitted[1]), "minmax(6rem, 8rem)");
+    assert.equal(track(fitted[2]), "11rem");
+  });
+
+  test("short columns still fill the table: the first text column takes the room", () => {
+    const columns = [
+      { key: "customer", type: "text", label: "Customer" },
+      { key: "n", type: "count", label: "Count" },
+    ];
+    const fitted = fit_texts(
+      columns,
+      [{ customer: "Other", n: "1,553" }],
+      (r, c) => r[c.key]
+    );
+    assert.equal(track(fitted[0]), "minmax(4rem, 1fr)");
+    assert.equal(track(fitted[1]), "7rem");
+    assert.equal(min_width(fitted), "12.5rem");
+  });
+
+  test("a result of numbers alone fills the table from its first column", () => {
+    const fitted = fit_texts(
+      [
+        { key: "n", type: "count" },
+        { key: "t", type: "currency" },
+      ],
+      [{}],
+      () => "1"
+    );
+    assert.equal(track(fitted[0]), "minmax(7rem, 1fr)");
+    assert.equal(track(fitted[1]), "10rem");
   });
 
   test("a column with no rows keeps its usual width", () => {

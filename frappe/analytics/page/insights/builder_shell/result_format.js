@@ -42,16 +42,35 @@ export function fit_numbers(columns, rows, text) {
 	});
 }
 
-// a text column whose values are all short (a status, a code) is as wide as the longest of them
-// or its head, so the names beside it keep the room it does not need
+// a column a person reads whole is as wide as its longest value: a date, a text whose values are
+// all short (a status), or each one word (an ID, a code), which says nothing when cut. As a number,
+// it grows up to its head's width while there is room. Only names and other long words share the
+// room left. One column always takes that room, so the table fills its box as frappe-ui's List
+// does with its `minmax(0,1fr)` content column: the first text column, else the first column
 export function fit_texts(columns, rows, text) {
-	return columns.map((c) => {
-		if (c.width || c.type !== "text" || !rows.length) return c;
-		const longest = Math.max(0, ...rows.map((r) => String(text(r, c) ?? "").length));
-		if (longest > 14) return c;
-		const head = String(c.label || "").length * 0.5 + 3.5;
-		return { ...c, width: `${Math.ceil(Math.max(longest * 0.55 + 2.5, head, 6))}rem` };
+	const fitted = columns.map((c) => {
+		if (c.width || !(c.type === "text" || c.type === "date") || !rows.length) return c;
+		const values = rows.map((r) => String(text(r, c) ?? "").trim());
+		const longest = Math.max(0, ...values.map((v) => v.length));
+		const whole =
+			c.type === "date" ||
+			longest <= 14 ||
+			(longest <= 32 && values.every((v) => !/\s/.test(v)));
+		if (!whole) return c;
+		// about 0.55rem a letter, as a number; a head about 0.45rem a letter at 13px, and 2rem
+		// for its sort arrow (measured: "Posting Date" is 97px)
+		const least = Math.max(Math.ceil(longest * 0.55 + 0.5), 4);
+		const head = Math.ceil(String(c.label || "").length * 0.45 + 2);
+		return { ...c, width: head > least ? `minmax(${least}rem, ${head}rem)` : `${least}rem` };
 	});
+	if (!fitted.length || fitted.some((c) => track(c).includes("fr"))) return fitted;
+	const i = Math.max(
+		0,
+		fitted.findIndex((c) => !is_numeric(c))
+	);
+	const least = /^(?:minmax\()?(\d+(?:\.\d+)?)rem/.exec(track(fitted[i]));
+	fitted[i] = { ...fitted[i], width: `minmax(${least ? least[1] : 8}rem, 1fr)` };
+	return fitted;
 }
 
 // the narrowest the table can be before it scrolls sideways instead of crushing its columns
