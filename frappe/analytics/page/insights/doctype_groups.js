@@ -18,7 +18,7 @@ export const SYSTEM = new Set([
 ]);
 
 /** The DocTypes a person uses most, one rule for every list of them:
- * home's Explore tiles (`often`, the names get_home gives, sources.js), in their order; without
+ * home's Explore tiles (`often`, the names get_sources gives), in their order; without
  * them, the most visited that are not the framework's own. */
 export function often_doctypes(doctypes, often = null) {
 	if (often?.length) {
@@ -31,8 +31,8 @@ export function often_doctypes(doctypes, often = null) {
 		.slice(0, 8);
 }
 
-/** `doctypes` as get_sources gives them ({name, label, module, visits}), `often` as sources.js
- * adds it; `key` makes a row's key. */
+/** `doctypes` and `often` as get_sources gives them ({name, label, module, visits}, names);
+ * `key` makes a row's key. */
 export function doctype_groups(
 	doctypes,
 	{ __ = (s) => s, key = (d) => d.name, hint = "", often: names = null } = {}

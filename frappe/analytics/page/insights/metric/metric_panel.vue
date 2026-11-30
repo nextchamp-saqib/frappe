@@ -77,15 +77,9 @@ function source_root() {
 		groups: sources ? doctype_groups(sources.doctypes, { __, often: sources.often }) : [],
 	});
 	if (!sources)
-		Promise.all([
-			call("frappe.analytics.api.get_sources"),
-			call("frappe.analytics.api.get_home").catch(() => null),
-		])
-			.then(([s, home]) => {
-				sources = {
-					doctypes: s?.doctypes || [],
-					often: (home?.doctypes || []).map((d) => d.name),
-				};
+		call("frappe.analytics.api.get_sources")
+			.then((s) => {
+				sources = { doctypes: s?.doctypes || [], often: s?.often || [] };
 				level.groups = doctype_groups(sources.doctypes, { __, often: sources.often });
 				level.loading = false;
 			})

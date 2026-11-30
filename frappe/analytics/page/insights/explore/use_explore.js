@@ -764,13 +764,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		if (sources.value) return;
 		sources_failed.value = false;
 		try {
-			// home's Explore tiles are the often explored, so the two lists agree; without them
-			// the list still opens
-			const [all, home] = await Promise.all([
-				call("frappe.analytics.api.get_sources"),
-				call("frappe.analytics.api.get_home").catch(() => null),
-			]);
-			sources.value = { ...all, often: (home?.doctypes || []).map((d) => d.name) };
+			// with the often explored, home's Explore tiles, so the two lists agree
+			sources.value = await call("frappe.analytics.api.get_sources");
 		} catch (e) {
 			sources_failed.value = true;
 			throw e;
