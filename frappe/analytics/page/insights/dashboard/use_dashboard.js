@@ -8,7 +8,13 @@ import { save_as_read } from "../charts.js";
 import { error_text as plain_error_text } from "../errors.js";
 
 import { clean_filter, filters_after_removal } from "./card_filters.js";
-import { address_values, filter_reaches, same_value, set_address_values } from "./filter_pick.js";
+import {
+	address_values,
+	applies_after_save,
+	filter_reaches,
+	same_value,
+	set_address_values,
+} from "./filter_pick.js";
 import {
 	address_interval,
 	address_period,
@@ -129,6 +135,23 @@ export function use_dashboard(name) {
 			out[f.fieldname] = v;
 		}
 		return out;
+	}
+
+	/** Whether a card was added in this Edit (a new chart or a saved one): a filter reaches it
+	 * unless it was unticked, and Save adds it to the filter's `applies_to`, as Where it applies
+	 * says. A card the dashboard holds has its row's name. */
+	const is_fresh = (item) => !item.name;
+	/** The draft's filters as the server reads them for `item`: a saved chart added in this Edit is
+	 * named in the `applies_to` of each filter that reaches it, as Save will name it. */
+	function filters_for(item) {
+		if (!editing.value || !item.chart || !is_fresh(item)) return filters.value;
+		return filters.value.map((f) =>
+			Array.isArray(f.applies_to) &&
+			!f.applies_to.includes(item.chart) &&
+			filter_reaches(f, item.chart, true)
+				? { ...f, applies_to: [...f.applies_to, item.chart] }
+				: f
+		);
 	}
 
 	/** The fieldnames of the filters with a value that `chart` does not take (its `applies_to`). */
@@ -300,14 +323,15 @@ export function use_dashboard(name) {
 				idx: idx + 1,
 			}));
 			const charts = new Set(items.map((i) => i.chart).filter(Boolean));
-			// a new card joins every filter it was not unticked in; a card that became several
-			// charts keeps its filters
+			// a card added in this Edit, new or saved, joins every filter it was not unticked in; a
+			// card that became several charts keeps its filters
 			const fresh = [];
 			const parts_of = {};
 			for (const i of draft.value.items) {
+				if (i.item_type !== "Chart") continue;
+				if (is_fresh(i)) fresh.push(i.chart || i._key);
 				if (!added[i._key]) continue;
 				if (i.chart) parts_of[i.chart] = added[i._key];
-				else fresh.push(i._key);
 				parts_of[i._key] = added[i._key];
 			}
 			const defaults = changed_values.value;
@@ -318,16 +342,11 @@ export function use_dashboard(name) {
 						if (defaults[f.fieldname]) out.default = defaults[f.fieldname];
 						else delete out.default;
 					}
-					// its box in Applies to unticks a new card
 					if (Array.isArray(out.applies_to))
-						out.applies_to = [
-							...new Set([
-								...out.applies_to.flatMap((c) => parts_of[c] || [renamed[c] || c]),
-								...fresh
-									.filter((k) => filter_reaches(f, k, true))
-									.flatMap((k) => parts_of[k]),
-							]),
-						].filter((c) => charts.has(c));
+						out.applies_to = applies_after_save(
+							{ ...out, _seen: f._seen },
+							{ fresh, parts_of, renamed, charts }
+						);
 					return out;
 				}),
 				null,
@@ -392,6 +411,8 @@ export function use_dashboard(name) {
 		dash,
 		load_error,
 		left_out_for,
+		is_fresh,
+		filters_for,
 		values,
 		timespan,
 		interval,

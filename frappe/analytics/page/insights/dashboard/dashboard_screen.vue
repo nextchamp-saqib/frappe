@@ -152,7 +152,7 @@ function cards_for(f) {
 		.filter((i) => i.item_type === "Chart" && (i.chart || spec_of(i)))
 		.map((item) => ({
 			chart: item.chart || item._key,
-			fresh: !item.chart,
+			fresh: d.is_fresh(item),
 			title: card_title(item) || __("Untitled chart"),
 			sources: item_doctypes(item)
 				.filter((dt) => dt in metas)
@@ -184,7 +184,9 @@ function cards_for(f) {
 function set_applies_to(f, charts) {
 	f.applies_to = charts ?? undefined;
 	f._seen = charts
-		? items.value.filter((i) => i.item_type === "Chart" && !i.chart).map((i) => i._key)
+		? items.value
+				.filter((i) => i.item_type === "Chart" && d.is_fresh(i))
+				.map((i) => i.chart || i._key)
 		: undefined;
 }
 // the picks a filter on a record keeps, and a tie's Link named as the record, which the server
@@ -852,9 +854,9 @@ const SPAN = {
 						<DashboardCard
 							:item="item"
 							:dashboard="dash.name"
-							:values="d.values_for(item.chart || item._key, !item.chart)"
-							:left_out="d.left_out_for(item.chart || item._key, !item.chart)"
-							:filters="filters"
+							:values="d.values_for(item.chart || item._key, d.is_fresh(item))"
+							:left_out="d.left_out_for(item.chart || item._key, d.is_fresh(item))"
+							:filters="d.filters_for(item)"
 							:timespan="d.timespan.value"
 							:interval="d.interval.value"
 							:refresh_key="d.refresh_key.value"

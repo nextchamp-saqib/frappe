@@ -6,6 +6,7 @@ import {
   ANY,
   NOT,
   address_values,
+  applies_after_save,
   filter_reaches,
   picked,
   same_value,
@@ -155,4 +156,27 @@ test("Where it applies before the first Save: a card not saved yet is named by i
   assert.ok(filter_reaches(f, "new-2", true));
   // a saved chart not named stays out
   assert.ok(!filter_reaches(f, "Payments Received"));
+});
+
+test("Save names in a filter each card added in Edit that it reaches, a saved chart too (ticket 122)", () => {
+  const charts = new Set(["Net Sales", "Orders", "Payments", "new-a1"]);
+  const f = { applies_to: ["Net Sales"], _seen: ["Payments"] };
+  // a saved chart added in Edit (Orders) joins; one unticked before Save (Payments) stays out;
+  // a new card's key becomes the chart Save made of it
+  assert.deepEqual(
+    applies_after_save(f, {
+      fresh: ["Orders", "Payments", "new-1"],
+      parts_of: { "new-1": ["new-a1"] },
+      charts,
+    }),
+    ["Net Sales", "Orders", "new-a1"]
+  );
+  // a chart renamed by Save keeps its place; a chart gone from the dashboard is dropped
+  assert.deepEqual(
+    applies_after_save(
+      { applies_to: ["Old", "Gone"] },
+      { renamed: { Old: "Orders" }, charts }
+    ),
+    ["Orders"]
+  );
 });

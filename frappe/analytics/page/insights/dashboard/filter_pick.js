@@ -55,6 +55,20 @@ export function filter_reaches(f, key, fresh = false) {
 	return fresh && !(f._seen || []).includes(key);
 }
 
+/** The charts filter `f` names after Save: the ones it named, by their new names (`renamed`), or
+ * the charts a card became (`parts_of`); and each card added in this Edit (`fresh`: a new card's
+ * key, or a saved chart's name) it reaches, unless its box was unticked. Only charts the dashboard
+ * holds (`charts`, a Set). */
+export function applies_after_save(f, { fresh = [], parts_of = {}, renamed = {}, charts }) {
+	const now = (k) => parts_of[k] || [renamed[k] || k];
+	return [
+		...new Set([
+			...f.applies_to.flatMap(now),
+			...fresh.filter((k) => filter_reaches(f, k, true)).flatMap(now),
+		]),
+	].filter((c) => charts.has(c));
+}
+
 /** Several values in words, as an item says a list (grammar I2): "North India, West India +1". */
 export function value_words(value, __ = (s) => s) {
 	const { text, more } = filter_summary(values_of(value).map((v) => __(v)));
