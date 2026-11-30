@@ -376,8 +376,9 @@ class Query:
 		self._step_plans = {}  # an aggregate's id -> (its step's source, the filters on it)
 
 		self.values = {}  # an aggregate's id -> {key: value}
-		# a minimum or maximum of a date: the column holds dates, not numbers, by the aggregate's id
-		self.date_values = {}
+		# a value's fieldtype where it is its field's, by the aggregate's id: a minimum or maximum of
+		# a date holds dates; a sum, minimum or maximum of whole numbers holds whole numbers
+		self.value_types = {}
 		self.columns_meta = {}  # group key -> column
 		self.group_orders = {}  # a group in ranges: its label -> its place among the ranges
 		self.drill = {}
@@ -1127,8 +1128,8 @@ class Query:
 		links = terms.links
 		fields, group_by, extra_groups = self.doctype_groups(metric, read, terms)
 
-		if metric.aggregate in ("min", "max") and metric.field:
-			self.keep_date_type(metric, links.fieldtype_of(metric.field, self.derived))
+		if metric.field:
+			self.keep_value_type(metric, links.fieldtype_of(metric.field, self.derived))
 		# an average is cast first (`aggregate_term`), which the framework's aggregate does not
 		if metric.field and (is_term(metric.field, self.derived) or metric.aggregate == "avg"):
 			fields.append(aggregate_term(metric.aggregate, terms(metric.field)).as_("_value"))
@@ -1256,8 +1257,8 @@ class Query:
 		query = StepQuery(source, self.derived, metric)
 		if metric.date_field:
 			self.check_date_field(metric, query.fieldtype_of(metric.date_field))
-		if metric.aggregate in ("min", "max") and metric.field:
-			self.keep_date_type(metric, query.fieldtype_of(metric.field))
+		if metric.field:
+			self.keep_value_type(metric, query.fieldtype_of(metric.field))
 		if self.interval:
 			self.need_date_field(metric)
 		values = self.collect(query.aggregate(on_result, self.interval, self.group_by))
@@ -1282,9 +1283,13 @@ class Query:
 			and metric.aggregate in ZERO_WHEN_EMPTY
 		)
 
-	def keep_date_type(self, metric, fieldtype: str | None):
-		if fieldtype in ("Date", "Datetime"):
-			self.date_values[metric.key] = fieldtype
+	def keep_value_type(self, metric, fieldtype: str | None):
+		"""A value that is its field's type: a first or last date, or a sum, least or most of whole
+		numbers (a later step's Count, read again), which has no decimals."""
+		if fieldtype in ("Date", "Datetime") and metric.aggregate in ("min", "max"):
+			self.value_types[metric.key] = fieldtype
+		elif fieldtype == "Int" and metric.aggregate in ("sum", "min", "max"):
+			self.value_types[metric.key] = fieldtype
 
 	def keep_range_order(self, group):
 		if isinstance(group, RangeGroup):
@@ -1514,9 +1519,10 @@ def load_metric(name: str):
 def metric_column(metric, query):
 	fmt = FORMAT_FIELDTYPES[metric.format]
 	aggregate = metric.aggregate if isinstance(metric, AggregateMetric) else None
-	if date_type := query.date_values.get(metric.key):
-		# the first or last date of the rows is a date, whatever the number's format says
-		fieldtype = date_type
+	if (own := query.value_types.get(metric.key)) and (own != "Int" or fmt not in ("Currency", "Percent")):
+		# the first or last date of the rows is a date, whatever the number's format says; whole
+		# numbers stay whole
+		fieldtype = own
 	elif fmt in ("Currency", "Percent"):
 		fieldtype = fmt
 	elif aggregate in ("count", "count_distinct"):

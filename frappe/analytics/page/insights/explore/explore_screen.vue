@@ -42,7 +42,7 @@ import { head_options } from "./head_menu.js";
 import { orderable_groups, other_refusal, show_words } from "./order.js";
 import ShowEditor from "./show_editor.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
-import { cannot_save, offers_next, plural, spec_filters } from "./state.js";
+import { cannot_save, offers_next, plural, spec_filters, takes_show } from "./state.js";
 import { use_explore } from "./use_explore.js";
 
 const props = defineProps({
@@ -347,22 +347,29 @@ const table_words = computed(() => {
 // each head of the result is a menu (choice 18 C): the panel's own steps, on the step shown
 const panel_ask = ref(null); // {kind: "filter", step, key, anchor}: a section opens its step
 provide("panel_ask", panel_ask);
+// the step whose sort orders the table: after a filter on a result that shows its first N, the
+// grouped step's Order, which takes them (critic 4 F-1)
+const sorted_step = computed(() => {
+	const i = ex.steps.value.indexOf(step.value);
+	return takes_show(ex.steps.value, i) ? ex.steps.value[i - 1] : step.value;
+});
 function head_menu(c) {
 	const s = step.value;
 	if (!s || !c) return null;
 	const i = ex.steps.value.indexOf(s);
+	const sorted = sorted_step.value;
 	const at = {
 		kind: current_mode.value,
 		values: ex.view(i).value_keys.value,
 		period: s.group.some((g) => g.interval) ? "period" : null,
-		sort: s.sort,
+		sort: sorted.sort,
 		next: offers_next(ex.steps.value, i) ? "" : __("This result cannot be worked on again"),
 	};
 	return head_options(
 		c,
 		at,
 		{
-			sort: (by, order) => (s.sort = { by, order }),
+			sort: (by, order) => (sorted.sort = { by, order }),
 			filter: (key) => {
 				tab.value = "Data";
 				panel_open.value = true;
@@ -1003,12 +1010,12 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:actions="table_words.actions || null"
 					:total="table ? table.total : null"
 					:total_capped="!!table?.total_capped"
-					:sort="step.sort"
+					:sort="sorted_step?.sort"
 					sortable
 					:head_menu="head_menu"
 					:doctype="records_of"
 					:more_loading="ex.loading.value && Boolean(table?.rows.length)"
-					@sort="(v) => (step.sort = v)"
+					@sort="(v) => (sorted_step.sort = v)"
 					@more="ex.refresh({ more: true })"
 					@action="table_action"
 				/>

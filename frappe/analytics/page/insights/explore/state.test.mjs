@@ -581,7 +581,9 @@ import {
   is_empty_step,
   is_filter_step,
   number_labels,
+  other_after,
   range_words,
+  takes_show,
   ranges_column,
   shown_label,
   value_label,
@@ -850,6 +852,72 @@ test("call 6: Filters after counting is saved as the earlier rows read again, an
   assert.deepEqual(back[1].numbers, []);
   assert.deepEqual(back[1].group, []);
   assert.deepEqual(to_spec(back, 1, ctx), spec);
+});
+
+test("critic 4 F-1: a filter on a result takes the first N and the rest from the groups it keeps", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  first.sort = { by: "count", order: "desc" };
+  first.limit = 10;
+  first.other = true;
+  const later = new_step({ type: "Result" });
+  later.filters = [["count", ">", 50]];
+  later.shows = ["filters"];
+  const steps = [first, later];
+  assert.equal(takes_show(steps, 1), true);
+  assert.equal(other_after(steps, 0, ["Count"]), "");
+  const spec = to_spec(steps, 1, ctx);
+  const name = "Sales Invoice › by customer";
+  // the step read has neither its first N nor Other: Other is no customer
+  assert.equal(spec.steps[name].limit, undefined);
+  assert.equal(spec.steps[name].other, undefined);
+  // the step that filters takes them, and adds the rest's counts up
+  assert.equal(spec.limit, 10);
+  assert.equal(spec.other, true);
+  assert.deepEqual(spec.order_by, [{ by: "count", order: "desc" }]);
+  assert.equal(spec.metrics[0].aggregate, "sum");
+  // it reopens as it was: Show on the grouped step, the filter after it
+  const back = steps_from_spec(spec);
+  assert.equal(back.length, 2);
+  assert.equal(back[0].limit, 10);
+  assert.equal(back[0].other, true);
+  assert.deepEqual(back[1].filters, later.filters);
+  assert.deepEqual(to_spec(back, 1, ctx), spec);
+
+  // an average of the rest is not its groups' averages: the first N, and Show says why no Other
+  first.numbers = [
+    { kind: "field", aggregate: "Average", field: "grand_total" },
+  ];
+  later.filters = [["average_of_grand_total", ">", 50]];
+  const avg = to_spec(steps, 1, ctx);
+  assert.equal(avg.limit, 10);
+  assert.equal(avg.other, undefined);
+  assert.equal(avg.metrics[0].aggregate, "max");
+  assert.match(
+    other_after(steps, 0, ["Average of Grand Total"]),
+    /Average of Grand Total is not one number/
+  );
+
+  // a step that groups the result again keeps the first N it reads, never Other
+  first.numbers = [];
+  const regroup = new_step({ type: "Result" });
+  regroup.group = [{ field: "customer" }];
+  const again = to_spec([first, regroup], 1, ctx);
+  assert.equal(again.steps[name].limit, 10);
+  assert.equal(again.steps[name].other, undefined);
+  assert.match(other_after([first, regroup], 0), /groups its result again/);
+
+  // over time the first N stay on the groups over the whole range, and there is no Other
+  first.group = [
+    { field: "posting_date", interval: "Monthly" },
+    { field: "customer" },
+  ];
+  later.filters = [["count", ">", 5]];
+  assert.equal(takes_show(steps, 1), false);
+  const dated = to_spec(steps, 1, ctx);
+  assert.equal(dated.limit, undefined);
+  assert.equal(Object.values(dated.steps)[0].limit, 10);
+  assert.equal(Object.values(dated.steps)[0].other, undefined);
 });
 
 test("Group By again: a new step, counting the earlier step's field, unique", () => {

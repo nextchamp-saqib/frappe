@@ -679,6 +679,50 @@ class TestQuery(IntegrationTestCase):
 			with self.subTest(words=words), self.assertRaisesRegex(frappe.ValidationError, words):
 				run(spec)
 
+	def test_a_filter_on_a_result_takes_the_first_n_of_the_groups_it_keeps(self):
+		"""Critic 4 F-1: "Other" is no group of a step, so a step another reads cannot have it (it
+		was read as a customer, and a filter kept only it). The first N and the rest are taken on the
+		step that filters, from the groups its filter keeps: the rest is their totals added up."""
+		by_customer = {"metrics": [self.inline()], "group_by": ["customer"]}
+		with self.assertRaisesRegex(frappe.ValidationError, "last step"):
+			run(
+				{
+					"version": 1,
+					"metrics": [{"key": "total", "aggregate": "max", "step": "s", "field": "total"}],
+					"group_by": ["customer"],
+					"steps": {"s": {**by_customer, "limit": 2, "other": True}},
+				}
+			)
+		result = run(
+			{
+				"version": 1,
+				"metrics": [{"key": "total", "aggregate": "sum", "step": "s", "field": "total"}],
+				"group_by": ["customer"],
+				"filters": [["total", ">", 60]],
+				"order_by": [{"by": "total", "order": "desc"}],
+				"limit": 2,
+				"other": True,
+				"steps": {"s": by_customer},
+			}
+		)
+		# c6 1000, c4 570; the rest that is over 60: c2 300, c3 200, c1 150 (c5's 30 is not)
+		self.assertEqual(result["rows"], [["c6", 1000], ["c4", 570], ["Other", 650]])
+		# a count read again and added up is still a count: whole numbers
+		counted = run(
+			{
+				"version": 1,
+				"metrics": [{"key": "orders", "aggregate": "sum", "step": "s", "field": "orders"}],
+				"steps": {
+					"s": {
+						"metrics": [{**self.inline("Orders", "count"), "field": None}],
+						"group_by": ["customer"],
+					}
+				},
+			}
+		)
+		self.assertEqual(counted["rows"], [[8]])
+		self.assertEqual((counted["columns"][0]["fieldtype"], counted["columns"][0]["precision"]), ("Int", 0))
+
 	def test_formula(self):
 		result = run({"version": 1, "metrics": [{"metric": "AQ Average"}], "group_by": ["company"]})
 		values = self.as_dict(result, "aq_average")

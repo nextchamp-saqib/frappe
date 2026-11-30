@@ -1306,6 +1306,13 @@ def _spec(value, where: str, in_step: bool, step_name: str | None = None) -> Spe
 	)
 	_check_names(spec, where)
 	_check_other(spec)
+	if in_step and spec.other:
+		# a later step reads the step's groups: "Other" would be read as one of them
+		refuse(
+			_(
+				"{0}: the rest as Other shows only on the last step; a step that reads this one would take Other for a group"
+			).format(step_name or where)
+		)
 	return spec
 
 

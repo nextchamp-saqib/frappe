@@ -13,7 +13,7 @@ import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import ShowEditor from "./show_editor.vue";
-import { INTERVALS } from "./state.js";
+import { INTERVALS, other_after } from "./state.js";
 import {
 	order_words,
 	orderable_groups,
@@ -36,8 +36,15 @@ const order_value = computed(() => order_words(step.value, parts.value, __));
 const other_refused = computed(() =>
 	ex.result.value?.other_refused && step.value?.other ? ex.result.value.other_refused : ""
 );
+// a step after it that leaves no Other: Show does not say "Other" either
 const show_value = computed(() =>
-	show_words(other_refused.value ? { ...step.value, other: false } : step.value, parts.value, __)
+	show_words(
+		other_refused.value || other_after(ex.steps.value, ex.at.value, labels.value, __)
+			? { ...step.value, other: false }
+			: step.value,
+		parts.value,
+		__
+	)
 );
 const time_only = computed(() => {
 	const g = step.value?.group.find((x) => x.interval);
@@ -140,7 +147,11 @@ function picked({ item, value }) {
 
 // -- Show: all, or the first N, the rest as Other (a switch of the same step)
 const other_why = computed(() =>
-	step.value ? other_refusal(step.value, parts.value, __) || other_refused.value : ""
+	step.value
+		? other_refusal(step.value, parts.value, __) ||
+		  other_after(ex.steps.value, ex.at.value, labels.value, __) ||
+		  other_refused.value
+		: ""
 );
 
 // -- My order: the grouping's values on frappe-ui's Tree, flat; drag, or Alt+↑ / Alt+↓

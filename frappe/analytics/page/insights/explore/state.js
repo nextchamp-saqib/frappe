@@ -722,9 +722,14 @@ function filter_step_spec(steps, i, ctx) {
 	const before = step_spec(steps, i - 1, ctx);
 	const name = result_name(steps, i - 1, ctx);
 	const group_by = groups_read_again(before);
+	// Order and Show apply to the groups the filters keep (critic 4 F-1): the first N are taken
+	// here, and the rest is the kept groups' own numbers added up, where that is the rest's number
+	const moves = moves_show(before);
+	const other = moves && before.other && rest_adds_up(before);
 	const metrics = before.metrics.map((m) => {
 		const key = m.key || key_of(m.metric);
-		const out = { key, label: m.label || m.metric, aggregate: "max", step: name, field: key };
+		const aggregate = other ? REST_OF_GROUPS[m.aggregate] : "max";
+		const out = { key, label: m.label || m.metric, aggregate, step: name, field: key };
 		if (m.format && m.format !== "number") out.format = m.format;
 		return out;
 	});
@@ -733,7 +738,53 @@ function filter_step_spec(steps, i, ctx) {
 	if (steps[i].filters.length) spec.filters = spec_filters(steps[i].filters, steps[i].joins);
 	if (before.order_by)
 		spec.order_by = before.order_by.map((o) => ({ ...o, by: step_column(o.by) }));
+	if (moves) spec.limit = before.limit;
+	if (other) spec.other = true;
 	return spec;
+}
+
+// A group's number read again as the one row it is, by an aggregate that over the rest's groups
+// gives the rest's own number: counts and sums add up, the least and the most stay so. An average
+// or a unique count of the rest needs its records, which a result no longer holds.
+const REST_OF_GROUPS = { count: "sum", sum: "sum", min: "min", max: "max" };
+
+/** Whether a grouped step's Show (its first N) moves to the step that filters its result: it has
+ * one, and no date by its grain, whose limit is on the groups over the whole range. */
+function moves_show(spec) {
+	return Boolean(spec.limit) && !spec.time?.interval;
+}
+
+/** Whether the rest of a grouped step's groups, after a filter on its result, is one number for
+ * each value: the groups' numbers added up (`REST_OF_GROUPS`). */
+function rest_adds_up(spec) {
+	return spec.metrics.every((m) => REST_OF_GROUPS[m.aggregate] && !m.show_as && !m.formula);
+}
+
+/** Why the rest of step i cannot be one row "Other" because of a step after it, in words (N3);
+ * empty when it can. A step that groups the result again reads each group, and "Other" is none of
+ * them; after a step that only filters the result, the first N and the rest are taken from the
+ * groups the filters keep (`takes_show`), and the rest's number is their numbers added up (F-1).
+ * `labels` are the step's values' labels, by place. */
+export function other_after(steps, i, labels = [], __ = (t, a) => fill(t, a)) {
+	const next = steps[i + 1];
+	if (!next || !steps[i]?.limit) return "";
+	if (!is_filter_step(next))
+		return __(
+			"A step after this one groups its result again: the rest as Other shows on the last step"
+		);
+	if (!takes_show(steps, i + 1))
+		return __("A date by its grain with a filter on its result: the rest is not one row");
+	const adds_up = (n) =>
+		n.kind === "field" &&
+		REST_OF_GROUPS[SPEC_AGGREGATES[n.aggregate || "Count"]] &&
+		!n.show_as;
+	const k = numbers_of(steps[i]).findIndex((n) => !adds_up(n));
+	if (k >= 0)
+		return __(
+			"With a filter on the result, the rest of {0} is not one number: only counts, sums, minimums and maximums add up",
+			[labels[k] || __("this value")]
+		);
+	return "";
 }
 
 /** A group as the spec takes it: a field's path, each member of a list column, or a number of a
@@ -780,8 +831,43 @@ function related_of(step) {
 export function steps_for(steps, i, ctx = {}) {
 	const out = {};
 	for (let j = i; j > 0 && steps[j].source.type === "Result"; j--) {
-		out[result_name(steps, j - 1, ctx)] = step_spec(steps, j - 1, ctx);
+		out[result_name(steps, j - 1, ctx)] = as_read(step_spec(steps, j - 1, ctx), steps[j]);
 	}
+	return out;
+}
+
+/** Whether step i only filters the result before it while that step shows its first N: then the
+ * first N and the rest are taken from the groups the filters keep, in that step's Order (F-1), so
+ * the screen reads the query the chart is saved as, not the result's rows. */
+export function takes_show(steps, i) {
+	const before = steps[i - 1];
+	return (
+		i > 0 &&
+		is_filter_step(steps[i]) &&
+		Boolean(before?.limit) &&
+		mode(before) === "grouped" &&
+		!before.group.some((g) => g.interval)
+	);
+}
+
+/** An engine result as the rows a later step shows (`get_rows`' shape): a row an object by column. */
+export function rows_of_result(out) {
+	const names = out.columns.map((c) => c.name);
+	return {
+		columns: out.columns.map(({ kind, ...c }) => c),
+		rows: out.rows.map((r) => Object.fromEntries(names.map((n, k) => [n, r[k]]))),
+		total: out.rows.length,
+		other: Boolean(out.other),
+	};
+}
+
+/** A step's spec as the step after it reads it: never with the rest as "Other", which is no group
+ * of its (the engine refuses it); before a step that only filters it, without the first N, which
+ * that step takes from the groups its filters keep (`filter_step_spec`). */
+function as_read(spec, reader) {
+	const out = { ...spec };
+	delete out.other;
+	if (is_filter_step(reader) && moves_show(spec)) delete out.limit;
 	return out;
 }
 
@@ -1387,6 +1473,10 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			next.filters = shown.filters;
 			next.joins = shown.joins;
 			next.shows = ["filters"];
+			// the first N it takes are the grouped step's Show (F-1)
+			const grouped = steps[steps.length - 2];
+			if (spec.limit) grouped.limit = spec.limit;
+			if (spec.limit && spec.other) grouped.other = true;
 			return steps;
 		}
 	} else {
@@ -1465,10 +1555,17 @@ function source_key(s) {
 /** Whether a spec on a step reads that step's rows again as they are: each number the max of the
  * step's column of its key, grouped by the step's groups (call 6's Filters after counting). */
 function reads_rows_again(spec, before) {
+	// with the rest as Other, each number is read by what adds the rest's groups up
 	const reads = spec.metrics.every(
-		(m) => m.aggregate === "max" && m.field === m.key && !m.filters?.length && !m.show_as
+		(m) =>
+			(spec.other ? Object.values(REST_OF_GROUPS) : ["max"]).includes(m.aggregate) &&
+			m.field === m.key &&
+			!m.filters?.length &&
+			!m.show_as
 	);
-	if (!reads || spec.time || spec.related?.length || spec.limit) return false;
+	if (!reads || spec.time || spec.related?.length) return false;
+	if (spec.limit && (before.limit || !moves_show({ ...before, limit: spec.limit })))
+		return false;
 	const groups = groups_read_again(before);
 	const mine = (spec.group_by || []).filter((g) => typeof g === "string");
 	return (
