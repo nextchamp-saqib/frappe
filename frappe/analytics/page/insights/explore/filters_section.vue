@@ -9,6 +9,7 @@
 // Mounted by Explore and by the metric screen. It reads inject("explore"): { step, fields,
 // label_of, at, take, date_field, related, sources? }, one step of one source.
 import { computed, inject, ref, watch } from "vue";
+import { Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -90,7 +91,15 @@ const items = computed(() =>
 );
 
 const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
-const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);
+// a whole number says no ".00" (I2: "more than 3,00,000")
+const fmt = (n) =>
+	cell_text(
+		n,
+		{ type: Number.isInteger(Number(n)) ? "count" : "number" },
+		{},
+		host.locale,
+		host.number_formats
+	);
 function summary(f) {
 	const field = field_of(f[0]);
 	const kind = filter_kind(field || { fieldtype: "Data" }, f);
@@ -143,7 +152,8 @@ const root = computed(() => {
 	return level;
 });
 // the date the numbers read goes on to the whole list of periods: it sets the step's period. The
-// filter being edited is matched as it was made (a "contains" on a Link stays words).
+// filter being edited is matched as it was made (a "contains" on a Link stays words). An amount
+// with a twin in another currency says in which each record is compared (critic 125 #16).
 function with_period(level) {
 	const d = date_field.value;
 	const { kind, current } = open.value;
@@ -159,8 +169,24 @@ function with_period(level) {
 					kind,
 					doctype: row.field.via ? null : self_doctype.value,
 				});
+		const unit = compared_in(row.field.fieldname);
+		const next = row.next;
+		if (unit && next)
+			row.next = () => {
+				const step = next();
+				return { ...step, field: { ...step.field, note: unit } };
+			};
 	}
 	return level;
+}
+
+function compared_in(name) {
+	const twin = twins.value.get(name);
+	if (!twin) return "";
+	return __("Each {0} is compared in its {1}", [
+		nouns(step.value?.source).one,
+		twin.hint.toLowerCase(),
+	]);
 }
 
 function add({ anchor, opener }) {
@@ -293,14 +319,23 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
 					? period_words(period_range, { day, __, locale: host.locale })
 					: __('Any time')
 			"
-			:removable="has_period && !readonly"
+			:removable="false"
 			:readonly="readonly"
 			:active="open?.index === 'period'"
 			:focus_key="`filter:period:${ex.at.value}`"
 			data-row="date"
 			@open="edit_period"
-			@remove="set_period(null)"
 		/>
+		<!-- the period holds with every filter: "and", never turned to "or" (grammar F2, S6) -->
+		<div v-if="date_field && items.length" class="-my-1 flex py-1" data-join-row>
+			<Tooltip :text="__('The period holds with every filter')">
+				<span
+					class="h-5 rounded-3 bg-surface-gray-2 px-1.5 text-xs leading-5 text-ink-gray-6"
+					data-join="and"
+					>{{ __("and") }}</span
+				>
+			</Tooltip>
+		</div>
 		<JoinedRows
 			:rows="items"
 			:joins="items.map(({ k }) => (joins ? step.joins?.[k] : 'and'))"

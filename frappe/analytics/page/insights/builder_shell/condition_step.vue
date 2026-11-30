@@ -782,6 +782,13 @@ onMounted(() => {
 					@click="apply"
 				/>
 			</div>
+			<div
+				class="flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
+				data-step-keys
+			>
+				<span><kbd class="font-sans">Enter</kbd> {{ __("Apply") }}</span>
+				<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
+			</div>
 		</template>
 
 		<!-- a number -->
@@ -821,6 +828,9 @@ onMounted(() => {
 						/>
 					</template>
 				</div>
+				<p v-if="field.note" class="px-1 text-sm text-ink-gray-5" data-step-note>
+					{{ field.note }}
+				</p>
 			</div>
 			<div
 				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
@@ -847,6 +857,13 @@ onMounted(() => {
 					:disabled="!!why_not"
 					@click="apply"
 				/>
+			</div>
+			<div
+				class="flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
+				data-step-keys
+			>
+				<span><kbd class="font-sans">Enter</kbd> {{ __("Apply") }}</span>
+				<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
 			</div>
 		</template>
 	</div>
