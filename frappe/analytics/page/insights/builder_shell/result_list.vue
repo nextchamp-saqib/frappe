@@ -9,7 +9,14 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ListTable from "../list_table.vue";
 import ResultState from "./result_state.vue";
-import { cell_text, fit_numbers, is_numeric, min_width, track } from "./result_format.js";
+import {
+	cell_text,
+	fit_numbers,
+	fit_texts,
+	is_numeric,
+	min_width,
+	track,
+} from "./result_format.js";
 
 const props = defineProps({
 	columns: { type: Array, required: true },
@@ -35,7 +42,9 @@ const props = defineProps({
 const emit = defineEmits(["sort", "open", "action"]);
 
 const text = (r, c) => cell_text(r[c.key], c, r, props.locale, props.formats);
-const fitted = computed(() => fit_numbers(props.columns, props.rows, text));
+const fitted = computed(() =>
+	fit_texts(fit_numbers(props.columns, props.rows, text), props.rows, text)
+);
 const columns = computed(() =>
 	fitted.value.map((c) => ({
 		key: c.key,

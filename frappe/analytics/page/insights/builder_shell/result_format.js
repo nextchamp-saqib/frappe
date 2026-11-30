@@ -42,6 +42,18 @@ export function fit_numbers(columns, rows, text) {
 	});
 }
 
+// a text column whose values are all short (a status, a code) is as wide as the longest of them
+// or its head, so the names beside it keep the room it does not need
+export function fit_texts(columns, rows, text) {
+	return columns.map((c) => {
+		if (c.width || c.type !== "text" || !rows.length) return c;
+		const longest = Math.max(0, ...rows.map((r) => String(text(r, c) ?? "").length));
+		if (longest > 14) return c;
+		const head = String(c.label || "").length * 0.5 + 3.5;
+		return { ...c, width: `${Math.ceil(Math.max(longest * 0.55 + 2.5, head, 6))}rem` };
+	});
+}
+
 // the narrowest the table can be before it scrolls sideways instead of crushing its columns
 export function min_width(columns) {
 	const rem = columns.reduce((sum, c) => {

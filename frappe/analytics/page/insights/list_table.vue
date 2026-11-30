@@ -12,7 +12,7 @@
 // - `scroll`: a result wider than its box scrolls sideways under a sticky header, with a shade at the edge;
 // - a column marked `phone: false` leaves the table below `sm`, as the Responsive story hides one;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
-// - `foot_row`: a sticky last row in medium weight, the result's totals; one total a currency grows it.
+// - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
 import { computed, nextTick, ref, watch } from "vue";
 import { Button, Dropdown, Skeleton } from "frappe-ui";
 import {
@@ -292,7 +292,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 
 				<ListRow
 					v-if="foot_row && !loading"
-					:class="['font-medium', scroll && ['sticky bottom-0', bg]]"
+					:class="scroll && ['sticky bottom-0', bg]"
 					:style="
 						columns.some((c) => lines(c).length > 1) ? { height: 'auto' } : undefined
 					"
@@ -305,7 +305,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 					>
 						<span
 							v-if="lines(c).length"
-							class="flex min-w-0 flex-col text-base text-ink-gray-8"
+							class="flex min-w-0 flex-col text-base-medium text-ink-gray-8"
 							:class="end(c) ? 'items-end' : ''"
 						>
 							<span v-for="line in lines(c)" :key="line" class="truncate">{{

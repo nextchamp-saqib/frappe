@@ -11,6 +11,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ResultState from "./builder_shell/result_state.vue";
 import ListTable from "./list_table.vue";
+import { CHART_ICONS, chart_type_word } from "./chart_kinds.js";
 import { relative_time } from "./dates.js";
 import { error_text } from "./errors.js";
 import {
@@ -121,7 +122,7 @@ const options = computed(() => {
 			group: __("Charts"),
 			icon: CHART_ICONS[c.chart_type] || "lucide-chart-column",
 			label: c.title || c.name,
-			hint: __(c.chart_type),
+			hint: chart_type_word(c.chart_type),
 			href: chart_href(c.name),
 			go: () => open_chart(c),
 		})),
@@ -225,16 +226,8 @@ const first_time = computed(() => home.value && !home.value.dashboards.length);
 const CHART_COLUMNS = [
 	{ key: "title", width: "minmax(0,1fr)" },
 	{ key: "type", width: "6rem", phone: false },
-	{ key: "modified", width: "12rem", align: "end" },
+	{ key: "modified", width: "15rem", align: "end" },
 ];
-const CHART_ICONS = {
-	Number: "lucide-hash",
-	Line: "lucide-chart-line",
-	Bar: "lucide-chart-column",
-	Row: "lucide-chart-bar",
-	Donut: "lucide-chart-pie",
-	Table: "lucide-table",
-};
 
 const CARD =
 	"flex min-w-0 items-center gap-3 rounded-4 border border-outline-gray-1 bg-surface-elevation-2 px-4 py-3 text-left transition-colors hover:border-outline-gray-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-outline-gray-4";
@@ -250,7 +243,7 @@ const CARD =
 						v-model="text"
 						class="flex-1"
 						size="lg"
-						type="search"
+						type="text"
 						role="combobox"
 						:aria-expanded="options.length > 0"
 						aria-controls="insights-home-results"
@@ -493,7 +486,9 @@ const CARD =
 							/>
 							<span class="truncate">{{ row.title || row.name }}</span>
 						</template>
-						<template #cell-type="{ row }">{{ __(row.chart_type) }}</template>
+						<template #cell-type="{ row }">{{
+							chart_type_word(row.chart_type)
+						}}</template>
 						<template #cell-modified="{ row }">
 							<span class="truncate text-ink-gray-5"
 								>{{ row.modified_by }} · {{ when(row.modified) }}</span

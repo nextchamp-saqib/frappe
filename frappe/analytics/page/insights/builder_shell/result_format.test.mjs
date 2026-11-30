@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 import {
   cell_text,
   fit_numbers,
+  fit_texts,
   is_numeric,
   min_width,
   track,
@@ -121,6 +122,36 @@ describe("the columns", () => {
     assert.equal(
       min_width([{ type: "text" }, { type: "count" }, { type: "currency" }]),
       "26.5rem"
+    );
+  });
+});
+
+describe("a short text column", () => {
+  test("is as wide as its values, and a name keeps the room", () => {
+    const columns = [
+      { key: "customer", type: "text", label: "Customer Name" },
+      { key: "status", type: "text", label: "Status" },
+      { key: "total", type: "currency" },
+    ];
+    const rows = [
+      {
+        customer: "Concord Facility Services",
+        status: "Unpaid",
+        total: "$ 1.00",
+      },
+      { customer: "Agra Builders", status: "Overdue", total: "$ 2.00" },
+    ];
+    const fitted = fit_texts(columns, rows, (r, c) => r[c.key]);
+    assert.equal(fitted[0], columns[0]);
+    assert.equal(track(fitted[1]), "7rem");
+    assert.equal(fitted[2], columns[2]);
+  });
+
+  test("a column with no rows keeps its usual width", () => {
+    const columns = [{ key: "status", type: "text" }];
+    assert.deepEqual(
+      fit_texts(columns, [], () => ""),
+      columns
     );
   });
 });

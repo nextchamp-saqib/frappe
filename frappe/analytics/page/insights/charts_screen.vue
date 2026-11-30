@@ -16,6 +16,7 @@ import {
 	duplicate_chart,
 } from "./chart_actions.js";
 import ChartDialogs from "./chart_dialogs.vue";
+import { CHART_ICONS, chart_type_word } from "./chart_kinds.js";
 import { relative_time } from "./dates.js";
 import { chart_href, dashboard_href, explore_href, go } from "./explore_link.js";
 import AddToDashboard from "./explore/add_to_dashboard.vue";
@@ -29,15 +30,6 @@ defineProps({
 const emit = defineEmits(["title", "actions"]);
 const host = useHost();
 
-const TYPE_WORDS = {
-	Number: __("Number"),
-	Line: __("Line"),
-	Bar: __("Bar"),
-	Row: __("Row"),
-	Donut: __("Pie"),
-	Table: __("Table"),
-	List: __("List"),
-};
 // a page of the newest first; a search reads the server, so a chart past the page is found
 const PAGE = 200;
 const charts = ref(null);
@@ -78,7 +70,7 @@ async function load() {
 			name: r.name,
 			title: r.chart_name || r.name,
 			chart_type: r.chart_type,
-			type: TYPE_WORDS[r.chart_type] || r.chart_type,
+			type: chart_type_word(r.chart_type),
 			source: source_of(r.spec),
 			modified: r.modified,
 			modified_by: host.full_name?.(r.modified_by) || r.modified_by,
@@ -234,15 +226,6 @@ const used_words = (c) =>
 				c.dashboards.length - 1,
 		  ]);
 const when = (value) => relative_time(value, host.locale, host.timezone);
-const CHART_ICONS = {
-	Number: "lucide-hash",
-	Line: "lucide-chart-line",
-	Bar: "lucide-chart-column",
-	Row: "lucide-chart-bar",
-	Donut: "lucide-chart-pie",
-	Table: "lucide-table-2",
-	List: "lucide-list",
-};
 </script>
 
 <template>

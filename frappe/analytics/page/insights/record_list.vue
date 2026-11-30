@@ -63,7 +63,7 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 				<TextInput
 					v-model="search"
 					class="w-full sm:w-72"
-					type="search"
+					type="text"
 					:placeholder="search_label"
 					:aria-label="search_label"
 					v-bind="data('search')"

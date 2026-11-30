@@ -170,7 +170,8 @@ const sort_of = computed(() =>
 				@sort="(s) => (sort = { by: s.key, order: s.direction })"
 				@open="on_row"
 			/>
-			<div v-if="hidden" class="flex h-7 shrink-0 items-center" data-table-more>
+			<!-- px-1: the button's own padding puts its word on the column text's line -->
+			<div v-if="hidden" class="flex h-7 shrink-0 items-center px-1" data-table-more>
 				<Button
 					variant="ghost"
 					size="sm"
