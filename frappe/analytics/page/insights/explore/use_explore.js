@@ -87,6 +87,8 @@ function browser_storage() {
 
 // What a refusal or a failure says to a person (errors.js)
 const plain_error = (e) => error_text(e, __);
+// the most rows of a step's result a page asks for: the server's own page (`api.MAX_PAGE`)
+const STEP_ROWS = 500;
 // Explore's note on a card's chart opened with the dashboard's run: what that run added
 const over_note = (what) =>
 	what === "filters"
@@ -416,7 +418,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				const out = await call("frappe.analytics.api.get_rows", {
 					rows: args,
 					start,
-					limit: page_size.value,
+					// the chart draws the rows a step's filter keeps: all of them, up to a server's page
+					limit: s.source.type === "Result" ? STEP_ROWS : page_size.value,
 					...rows_time(steps.value, i, ctx.value),
 				});
 				if (mine !== request) return;

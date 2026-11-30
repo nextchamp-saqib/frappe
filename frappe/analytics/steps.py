@@ -62,11 +62,26 @@ def column_names(columns: list[dict]) -> list[str]:
 	return names
 
 
+# what a step's column keeps of how its amounts say their currency (`amount_currency`)
+CURRENCY_KEYS = (
+	"currency",
+	"currencies",
+	"currency_unread",
+	"currency_field",
+	"currency_by",
+	"currency_group",
+	"currency_apart",
+)
+
+
 def step_columns(result_columns: list[dict]) -> list[dict]:
 	"""The columns of a step's result: a group keeps its fieldtype and options, so a Link stays a
 	Link."""
 	out = []
-	for name, c in zip(column_names(result_columns), result_columns, strict=True):
+	names = column_names(result_columns)
+	# a result's column says another by its name in the result; the step's rows name it as below
+	by_name = {c["name"]: n for n, c in zip(names, result_columns, strict=True)}
+	for name, c in zip(names, result_columns, strict=True):
 		fieldtype = c.get("fieldtype") or "Data"
 		if c.get("kind") == "time":
 			# an hour keeps its time
@@ -84,8 +99,22 @@ def step_columns(result_columns: list[dict]) -> list[dict]:
 				"fieldtype": fieldtype,
 				"options": c.get("options") if fieldtype == "Link" else None,
 				"ignore_user_permissions": c.get("ignore_user_permissions"),
+				**amount_currency(c, by_name),
 			}
 		)
+	return out
+
+
+def amount_currency(column: dict, by_name: dict) -> dict:
+	"""How each of a result's rows says the currency of its amount, or which groups keep the
+	currencies apart, named as the step's rows name their columns: a later step that shows those
+	rows prints each in its own currency and keeps them apart (critic 5 A-2)."""
+	out = {k: column[k] for k in ("currency", "currencies", "currency_unread") if column.get(k)}
+	if field := column.get("currency_field"):
+		out["currency_field"] = by_name.get(field, field)
+	if by := column.get("currency_by"):
+		out["currency_by"] = {**by, "field": by_name.get(by["field"], by["field"])}
+	out |= {k: True for k in ("currency_group", "currency_apart") if column.get(k)}
 	return out
 
 

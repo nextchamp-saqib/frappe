@@ -8,6 +8,7 @@ import frappe
 from frappe.analytics.engine import run, totals
 from frappe.analytics.periods import range_bounds
 from frappe.analytics.spec import RollingRange, parse, parse_range
+from frappe.analytics.steps import column_name
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, getdate
 from frappe.utils.data import get_first_day
@@ -871,6 +872,35 @@ class TestMixedCurrencies(IntegrationTestCase):
 				}
 			},
 		}
+
+	def test_a_steps_rows_say_each_amounts_currency(self):
+		"""A later step that only filters shows the earlier step's rows: each amount keeps the column
+		that says its currency, so it prints with its own sign and is drawn on its own axis
+		(critic 5 A-2)."""
+		from frappe.analytics.api import get_rows
+
+		for group, says in (("ledger.currency", "currency_field"), ("ledger", "currency_by")):
+			spec = self.two_steps({}, group_by=("name", group))
+			rows = get_rows(
+				{
+					"version": 1,
+					"source": {"step": "first"},
+					"steps": spec["steps"],
+					"filters": [["amount", ">", 5]],
+				}
+			)
+			columns = {c["name"]: c for c in rows["columns"]}
+			apart = column_name(group)
+			self.assertTrue(columns[apart].get("currency_group"), columns[apart])
+			if says == "currency_field":
+				self.assertEqual(columns["amount"]["currency_field"], apart)
+			else:
+				self.assertEqual(columns["amount"]["currency_by"]["field"], apart)
+				self.assertEqual(
+					columns["amount"]["currency_by"]["currencies"],
+					dict(zip(self.ledgers, self.currencies, strict=True)),
+				)
+			self.assertEqual(len(rows["rows"]), 2)
 
 	def test_a_way_of_a_refused_step_fixes_both_steps(self):
 		refused = self.refused(self.two_steps({}))

@@ -54,7 +54,7 @@ from frappe.analytics.spec import (
 	refuse,
 	steps_read,
 )
-from frappe.analytics.steps import StepQuery, StepSource
+from frappe.analytics.steps import CURRENCY_KEYS, StepQuery, StepSource
 from frappe.analytics.terms import (
 	DATE_TYPES,
 	DESCENDANTS,
@@ -1524,6 +1524,9 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 	for c in columns:
 		meta = dq.column_meta(c)
 		meta.pop("kind", None)
+		# each amount in its own currency, and the groups that keep them apart (critic 5 A-2)
+		if c in source.columns:
+			meta |= {k: v for k, v in source.columns[c].items() if k in CURRENCY_KEYS and v}
 		out_columns.append(meta)
 	return {
 		"columns": out_columns,
