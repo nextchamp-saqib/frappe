@@ -26,6 +26,7 @@ from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, Filter, PeriodC
 from frappe.analytics.terms import (
 	AGGREGATES,
 	DESCENDANTS,
+	REST,
 	aggregate_term,
 	column_of,
 	currency_path,
@@ -381,6 +382,9 @@ class Links:
 				[self.condition(f, derived, for_filtering=for_filtering) for f in item.items]
 			)
 		field, op, value = item
+		if str(op).lower() == REST:
+			term = self.field_term(field, derived, for_filtering=for_filtering)
+			return filter_criterion(term, op, value)
 		d = derived.get(field)
 		if isinstance(d, PeriodColumn) and str(op).lower() in ("=", "between"):
 			# the column's own checks first: its path is a date of the interval

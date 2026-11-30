@@ -65,7 +65,6 @@ from frappe.analytics.spec import (
 	leaves,
 	metric_of_doc,
 	parse,
-	parse_filters,
 	parse_formula,
 )
 from frappe.analytics.spec import Order as SpecOrder
@@ -75,6 +74,7 @@ from frappe.analytics.terms import (
 	DESCENDANTS,
 	MAX_FORMULA_DEPTH,
 	MAX_ROWS,
+	REST,
 	aggregate_term,
 	as_json_value,
 	column_of,
@@ -545,12 +545,13 @@ class Query:
 		self.show_as(rows, columns, ordered=False)
 		rows = self.sort(rows, columns)
 		self.show_as(rows, columns, ordered=True)
-		other = False
+		other = other_refused = None
 		if self.limit:
 			shown = self.first_rows(rows, columns)
 			if self.spec.other and self.has_rest(rows, shown):
-				other = True
-				shown += self.other_rows(shown, columns)
+				other, other_refused = self.other_rows(shown, columns)
+			if other:
+				shown += other
 				columns = [
 					{**c, "other": str(OTHER)} if c["name"] == self.group_keys[0] else c for c in columns
 				]
@@ -564,6 +565,8 @@ class Query:
 		}
 		if other:
 			result["other"] = True
+		elif other_refused:
+			result["other_refused"] = other_refused
 		if self.empty_periods_not_filled:
 			result["empty_periods_not_filled"] = True
 		if self.is_sub_query:
@@ -720,32 +723,35 @@ class Query:
 			return len(self.ranked) > self.limit
 		return len(rows) > len(shown)
 
-	def other_rows(self, shown: list, columns: list) -> list:
+	def other_rows(self, shown: list, columns: list) -> tuple[list, str | None]:
 		"""The rest as one row a period, "Other": the query run again without its grouping over the
 		records of the groups not shown, so each number is the rest's own (an average of their
-		records, a count of their distinct values), never a sum of the groups' numbers."""
+		records, a count of their distinct values), never a sum of the groups' numbers. The rest is
+		read on the grouping's own term (`REST`), so a record is in a shown group or in Other, never
+		both nor neither. A rest whose amounts are in several currencies is no one number: no row,
+		and why."""
 		at = [c["name"] for c in columns].index(self.group_keys[0])
-		field = self.group_by[0].field
+		g = self.group_by[0]
+		name = g.key if is_term(g.key, self.derived) else g.field
 		taken = {r[at] for r in shown}
-		values = [v for v in taken if v is not None]
-		if None in taken:
-			rest = [[field, "is", "set"], *([[field, "not in", values]] if values else [])]
-		else:
-			rest = [{"any": [[field, "not in", values], [field, "is", "not set"]]}]
+		rest = Filter(name, REST, {"values": [v for v in taken if v is not None], "null": None in taken})
 		spec = replace(
 			self.spec,
 			group_by=(),
-			filters=(*self.spec.filters, *parse_filters(rest, any_of=True)),
+			filters=(*self.spec.filters, rest),
 			order_by=(),
 			limit=None,
 			other=False,
 		)
+		result = self.run_beside(spec)
+		if result.get("refused"):
+			return [], _("The rest is in several currencies: it is not one number")
 		out = []
-		for row in self.run_beside(spec)["rows"]:
+		for row in result["rows"]:
 			row = list(row)
 			row.insert(at, str(OTHER))
 			out.append(row)
-		return out
+		return out, None
 
 	def run_beside(self, spec: Spec) -> dict:
 		"""Another query over the same records, steps and request, for this one's result."""
@@ -1340,6 +1346,9 @@ class Query:
 		or the groups a number's own filters keep at 0). None otherwise."""
 		if not self.limit or len(self.order_by) != 1 or self.requested != [metric] or self.interval:
 			return None
+		if self.spec.other:
+			# the rest is read only when there is one: every group is needed to know it
+			return None
 		if self.each:
 			# a SQL group is a whole list: a limit would cut it before it is split into members
 			return None
@@ -1800,7 +1809,7 @@ def is_tree_filter(f, derived: dict) -> bool:
 def is_condition(f, derived: dict) -> bool:
 	"""A filter the framework's engine cannot apply alone: an any of filters, or one on a derived
 	value or a linked field."""
-	return isinstance(f, AnyOf | AllOf) or is_term(f[0], derived) or str(f[1]).lower() == DESCENDANTS
+	return isinstance(f, AnyOf | AllOf) or is_term(f[0], derived) or str(f[1]).lower() in (DESCENDANTS, REST)
 
 
 def filter_fields_of(*filters) -> list[str]:

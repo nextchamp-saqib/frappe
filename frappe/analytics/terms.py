@@ -82,6 +82,10 @@ FILTER_OPERATORS = (
 
 # a record of a tree and every record under it, as the framework's filters name it
 DESCENDANTS = "descendants of (inclusive)"
+# the engine's own filter, never a spec's: the records of the groups a limit left out, read on the
+# grouping's own term as it groups (NULL and "" apart, 0 never empty), which the framework's
+# filters are not: `is not set` there is also "" (and 0 on MariaDB)
+REST = "rest of"
 
 
 def filter_criterion(
@@ -92,6 +96,8 @@ def filter_criterion(
 	`options` is the DocType a Link term points at, which `descendants of (inclusive)` reads
 	(`tree_criterion`, with `names`)."""
 	op = (op or "=").lower()
+	if op == REST:
+		return rest_criterion(field, value)
 	if op not in FILTER_OPERATORS:
 		frappe.throw(_("Operator {0} is not supported").format(op))
 	if op == DESCENDANTS:
@@ -111,6 +117,15 @@ def filter_criterion(
 			convert_type_for_between_filters(value[1], set_time=datetime.time(23, 59, 59, 999999)),
 		]
 	return OPERATOR_MAP[op](field, value)
+
+
+def rest_criterion(term, value: dict) -> Criterion:
+	"""The records whose `term` is none of `value["values"]`; with `value["null"]` the empty group
+	(NULL) was shown too, so it is not in the rest."""
+	values = list(value["values"])
+	if value["null"]:
+		return term.isnotnull() & term.notin(values) if values else term.isnotnull()
+	return term.isnull() | term.notin(values) if values else term.isnull()
 
 
 def is_tree(doctype: str | None) -> bool:

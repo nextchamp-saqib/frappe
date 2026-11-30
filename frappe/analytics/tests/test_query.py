@@ -551,6 +551,41 @@ class TestQuery(IntegrationTestCase):
 		without = self.as_dict(run({**spec, "other": False}), "total")
 		self.assertEqual({k[1] for k in without}, {"c6", "c4"})
 
+	def test_the_rest_as_other_holds_each_record_once_with_empty_groups(self):
+		"""A count, which the database could cut itself, still gets its Other; and the empty group
+		(NULL) and an empty text ("") are two groups, each in Other or shown, never both nor neither."""
+		made = []
+		for customer in (None, None, None, ""):
+			doc = frappe.get_doc(
+				{
+					"doctype": ORDER,
+					"company": "AQ A",
+					"customer_group": "Retail",
+					"amount": 1,
+					"posting_date": START,
+				}
+			).insert()
+			made.append(doc.name)
+			frappe.qb.update(ORDER).set("customer", customer).where(
+				frappe.qb.DocType(ORDER).name == doc.name
+			).run()
+		self.addCleanup(lambda: [frappe.db.delete(ORDER, n) for n in made])
+		count = {**self.inline("Orders", "count", None), "key": "orders"}
+		spec = {
+			"version": 1,
+			"metrics": [count],
+			"group_by": ["customer"],
+			"order_by": [{"by": "orders", "order": "desc"}],
+			"limit": 1,
+			"other": True,
+		}
+		# 12 orders: three with no customer, one with "", eight of c1 to c6
+		result = run(spec)
+		self.assertEqual(result["rows"], [[None, 3], ["Other", 9]])
+		self.assertTrue(result["other"])
+		result = run({**spec, "order_by": [{"by": "customer", "values": [""]}]})
+		self.assertEqual(result["rows"], [["", 1], ["Other", 11]])
+
 	def test_the_rest_as_other_is_refused_where_it_is_not_one_number(self):
 		base = {"version": 1, "metrics": [self.inline()], "group_by": ["customer"], "limit": 2, "other": True}
 		for spec, words in (
