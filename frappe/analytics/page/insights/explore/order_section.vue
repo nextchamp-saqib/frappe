@@ -124,7 +124,8 @@ function picked({ item, value }) {
 	}
 	const key = item?.key || "";
 	const [kind, a, b] = key.split(":");
-	if (kind === "value") step.value.sort = { by: labels.value[Number(a)], order: b };
+	// by its key, as a column head writes it, so the head shows the arrow
+	if (kind === "value") step.value.sort = { by: ex.value_keys.value[Number(a)], order: b };
 	else if (kind === "group") step.value.sort = { by: a, order: b };
 	else if (kind === "ranges") step.value.sort = null;
 	else if (kind === "mine" && value) step.value.sort = { by: a, order: "asc", values: value };

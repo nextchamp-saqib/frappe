@@ -295,7 +295,39 @@ function move(index, delta) {
 }
 
 const empty_words = computed(() => __("All {0}", [nouns(step.value?.source).many]));
-defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
+// a head of the result's table asks to filter by its column (choice 18 C): the same step as +
+// opens, on that field's condition, or on "The result's values" for a value, under the head
+function filter_by(el, key) {
+	if (props.readonly) return;
+	if (key === "period") {
+		edit_period(el);
+		if (open.value) open.value.width = 272;
+		return;
+	}
+	const value = ex.value_keys.value.includes(key);
+	// a group in ranges or steps is filtered by the number it groups
+	const ranges = step.value.calculated.find((c) => c.fieldname === key && c.ui?.ranges);
+	open.value = {
+		anchor: el,
+		opener: el,
+		index: -1,
+		current: [value ? `result:${key}` : ranges ? ranges.ui.of : key],
+		depth: 1,
+		value: null,
+		// a head is as wide as its column: the picker keeps its own width
+		width: 272,
+	};
+}
+const ask = inject("panel_ask", null);
+watch(
+	() => ask?.value,
+	(q) => {
+		if (q?.kind !== "filter" || q.step !== ex.at.value) return;
+		ask.value = null;
+		filter_by(q.anchor, q.key);
+	}
+);
+defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter_by });
 </script>
 
 <template>
@@ -365,7 +397,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit });
 		:key="ex.fields.value.length ? 'ready' : 'loading'"
 		:anchor="open.anchor"
 		:opener="open.opener"
-		width="anchor"
+		:width="open.width || 'anchor'"
 		:root="root"
 		:current="open.current"
 		:value="open.value"

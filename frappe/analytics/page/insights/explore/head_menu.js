@@ -1,0 +1,71 @@
+// What each head of the result's table offers (grammar S5, choice 18 C): sort by it, filter by it,
+// group these rows again. Each item does what the panel's own step does: a sort writes the step's
+// sort, which the Order item says; a filter opens the Filters section's step on that field, or on
+// "The result's values" for a value; "Group these rows again" adds the next step's grouping.
+// As frappe-ui Dropdown options.
+
+const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
+
+/**
+ * `column` is the table's `{key, label, type}`. `at` says what the step is:
+ *   kind      "grouped" | "number" | "rows"
+ *   values    the step's value keys (a value's head)
+ *   period    the period column's key, when a date is grouped by its grain
+ *   sort      the step's sort
+ *   next      "" when a step after it can be made, else why not
+ * `act` holds the panel's steps: sort(by, order), filter(column), group_again().
+ */
+export function head_options(column, at, act, __ = fill) {
+	const key = column.key;
+	const is_value = at.values.includes(key);
+	const is_period = key === at.period;
+	const now = at.sort?.by === key && !at.sort.values?.length ? at.sort.order || "desc" : null;
+	const sort = (order, label, icon) => ({
+		label,
+		icon,
+		selected: now === order,
+		onClick: () => act.sort(key, order),
+	});
+	const out = [];
+	if (!is_period || at.kind === "rows")
+		out.push({
+			group: __("Sort"),
+			options:
+				is_value || column.type === "number"
+					? [
+							sort("desc", __("Largest first"), "lucide-arrow-down-wide-narrow"),
+							sort("asc", __("Smallest first"), "lucide-arrow-up-narrow-wide"),
+					  ]
+					: [
+							sort("asc", __("A to Z"), "lucide-arrow-down-a-z"),
+							sort("desc", __("Z to A"), "lucide-arrow-down-z-a"),
+					  ],
+		});
+	const work = [];
+	if (is_value) {
+		// a value of a grouped result is filtered in the step after it (127's row)
+		work.push({
+			label: __("Filter by this value…"),
+			icon: "lucide-filter",
+			disabled: Boolean(at.next),
+			description: at.next || undefined,
+			onClick: () => act.filter(key),
+		});
+	} else {
+		work.push({
+			label: __("Filter by {0}…", [column.label]),
+			icon: "lucide-filter",
+			onClick: () => act.filter(key),
+		});
+	}
+	if (at.kind !== "rows")
+		work.push({
+			label: __("Group these rows again…"),
+			icon: "lucide-corner-down-right",
+			disabled: Boolean(at.next),
+			description: at.next || undefined,
+			onClick: () => act.group_again(),
+		});
+	out.push({ group: __("Work on the result"), options: work });
+	return out;
+}

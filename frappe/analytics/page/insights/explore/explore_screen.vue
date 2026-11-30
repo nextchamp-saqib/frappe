@@ -36,7 +36,8 @@ import { made_from_steps } from "./made_from.js";
 import ResultView from "./result_view.vue";
 import SaveDialog from "./save_dialog.vue";
 import StepSections from "./step_sections.vue";
-import { cannot_save, plural, spec_filters } from "./state.js";
+import { head_options } from "./head_menu.js";
+import { cannot_save, offers_next, plural, spec_filters } from "./state.js";
 import { use_explore } from "./use_explore.js";
 
 const props = defineProps({
@@ -336,6 +337,46 @@ const table_words = computed(() => {
 		actions: [{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" }],
 	};
 });
+// each head of the result is a menu (choice 18 C): the panel's own steps, on the step shown
+const panel_ask = ref(null); // {kind: "filter", step, key, anchor}: a section opens its step
+provide("panel_ask", panel_ask);
+function head_menu(c) {
+	const s = step.value;
+	if (!s || !c) return null;
+	const i = ex.steps.value.indexOf(s);
+	const at = {
+		kind: current_mode.value,
+		values: ex.view(i).value_keys.value,
+		period: s.group.some((g) => g.interval) ? "period" : null,
+		sort: s.sort,
+		next: offers_next(ex.steps.value, i) ? "" : __("This result cannot be worked on again"),
+	};
+	return head_options(
+		c,
+		at,
+		{
+			sort: (by, order) => (s.sort = { by, order }),
+			filter: (key) => {
+				tab.value = "Data";
+				panel_open.value = true;
+				// the menu closes and gives the focus back to its head first
+				setTimeout(() => {
+					const heads = root_el.value?.querySelectorAll("[data-list-head-menu]") || [];
+					const head =
+						[...heads].find((h) => h.dataset.head === key) ||
+						[...heads].find((h) => h.textContent.trim() === c.label);
+					panel_ask.value = { kind: "filter", step: i, key, anchor: head };
+				}, 50);
+			},
+			group_again: () => {
+				tab.value = "Data";
+				panel_open.value = true;
+				ex.add_after("group");
+			},
+		},
+		__
+	);
+}
 function table_action(key) {
 	if (key === "retry") return ex.refresh();
 	if (key === "filters") open_last_filter();
@@ -901,6 +942,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:total_capped="!!table?.total_capped"
 					:sort="step.sort"
 					sortable
+					:head_menu="head_menu"
 					:doctype="records_of"
 					:more_loading="ex.loading.value && Boolean(table?.rows.length)"
 					@sort="(v) => (step.sort = v)"

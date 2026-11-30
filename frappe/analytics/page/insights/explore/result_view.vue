@@ -25,6 +25,8 @@ const props = defineProps({
 	// the step's sort, { by, order }; null: the list cannot be sorted from its head
 	sort: { type: Object, default: null },
 	sortable: { type: Boolean, default: false },
+	// (column) => the head's menu (result_head.vue), by the engine's column
+	head_menu: { type: Function, default: null },
 	// the rows are records of this DocType: a row opens its form, and the list pages
 	doctype: { type: String, default: null },
 	more_loading: { type: Boolean, default: false },
@@ -81,6 +83,7 @@ const has_more = computed(
 			:actions="actions"
 			:sort="sort"
 			:sortable="sortable"
+			:head_menu="head_menu"
 			:open_rows="Boolean(doctype)"
 			:locale="host.locale"
 			:formats="host.number_formats"

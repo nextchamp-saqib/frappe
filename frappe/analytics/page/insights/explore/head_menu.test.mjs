@@ -1,0 +1,82 @@
+// node --test frappe/analytics/page/insights/explore/head_menu.test.mjs
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { head_options } from "./head_menu.js";
+
+const calls = [];
+const act = {
+  sort: (by, order) => calls.push(["sort", by, order]),
+  filter: (key) => calls.push(["filter", key]),
+  group_again: () => calls.push(["again"]),
+};
+const at = {
+  kind: "grouped",
+  values: ["count"],
+  period: null,
+  sort: null,
+  next: "",
+};
+const labels = (opts) =>
+  opts.map((g) => [g.group, g.options.map((o) => o.label)]);
+
+test("a group's head sorts A to Z, filters by its field, groups the rows again", () => {
+  const out = head_options(
+    { key: "customer", label: "Customer", type: "text" },
+    at,
+    act
+  );
+  assert.deepEqual(labels(out), [
+    ["Sort", ["A to Z", "Z to A"]],
+    ["Work on the result", ["Filter by Customer…", "Group these rows again…"]],
+  ]);
+  calls.length = 0;
+  out[0].options[1].onClick();
+  out[1].options[0].onClick();
+  assert.deepEqual(calls, [
+    ["sort", "customer", "desc"],
+    ["filter", "customer"],
+  ]);
+});
+
+test("a value's head sorts largest first and marks the sort that holds", () => {
+  const out = head_options(
+    { key: "count", label: "Count", type: "number" },
+    { ...at, sort: { by: "count", order: "desc" } },
+    act
+  );
+  assert.deepEqual(
+    out[0].options.map((o) => [o.label, o.selected]),
+    [
+      ["Largest first", true],
+      ["Smallest first", false],
+    ]
+  );
+  assert.equal(out[1].options[0].label, "Filter by this value…");
+});
+
+test("a period's head is not sorted; a result that cannot go on says why", () => {
+  const out = head_options(
+    { key: "period", label: "Month", type: "date" },
+    { ...at, period: "period", next: "No more steps" },
+    act
+  );
+  assert.deepEqual(
+    out.map((g) => g.group),
+    ["Work on the result"]
+  );
+  assert.equal(out[0].options[1].disabled, true);
+  assert.equal(out[0].options[1].description, "No more steps");
+});
+
+test("a list's head sorts and filters, and offers no second step", () => {
+  const out = head_options(
+    { key: "status", label: "Status", type: "text" },
+    { ...at, kind: "rows", values: [] },
+    act
+  );
+  assert.deepEqual(labels(out)[1], [
+    "Work on the result",
+    ["Filter by Status…"],
+  ]);
+});
