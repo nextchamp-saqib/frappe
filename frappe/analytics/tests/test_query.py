@@ -2,6 +2,7 @@
 # License: MIT. See LICENSE
 """The metric engine against its own small DocTypes, as real restricted users."""
 
+import itertools
 import json
 from collections import defaultdict
 
@@ -302,6 +303,28 @@ class TestQuery(IntegrationTestCase):
 			periods = [r[0] for r in result["rows"]]
 			self.assertEqual(periods, sorted(periods))
 
+	def test_weeks_start_on_the_first_day_of_the_week_in_the_data_and_in_the_filled_weeks(self):
+		"""The database truncates a date to its week, and `fill_periods` adds the weeks with no rows:
+		both start on System Settings' first day of the week, so no week is there twice."""
+		spec = {
+			"version": 1,
+			"metrics": [self.inline()],
+			"time": {"interval": "week", "range": {"from": "2026-01-01", "to": "2026-03-31"}},
+		}
+		for first_day, weekday in (("Monday", 0), ("Sunday", 6), ("Wednesday", 2)):
+			with (
+				self.subTest(first_day),
+				self.change_settings("System Settings", first_day_of_the_week=first_day),
+			):
+				frappe.clear_cache()
+				periods = [getdate(r[0]) for r in run(spec)["rows"]]
+				self.assertEqual({p.weekday() for p in periods}, {weekday})
+				self.assertEqual(sorted(periods), periods)
+				self.assertTrue(all((b - a).days == 7 for a, b in itertools.pairwise(periods)), periods)
+				# 1 January 2026 is a Thursday: its week starts before it
+				self.assertLessEqual(periods[0], getdate("2026-01-01"))
+				self.assertGreater(add_days(periods[0], 7), getdate("2026-01-01"))
+
 	def test_empty_periods_read_zero(self):
 		# every month of the range comes back, as Desk's own charts draw it, up to this month: a
 		# month that has not come is not a month of nothing
@@ -310,20 +333,20 @@ class TestQuery(IntegrationTestCase):
 			"metrics": [self.inline(), self.inline("Average", "avg")],
 			"time": {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-12-31"}},
 		}
-		today = getdate()
-		months = min(12, (today.year - 2026) * 12 + today.month)
-		rows = {r[0]: r[1:] for r in run(spec)["rows"]}
-		self.assertEqual(len(rows), months)
-		self.assertEqual(max(rows), f"2026-{months:02}-01")
-		self.assertEqual(rows["2026-06-01"], [0, None])  # a sum is 0, an average has no value
-		self.assertEqual(rows["2026-01-01"][0], 100 + 50 + 300 + 70)
-		# with a split, each group gets the empty months too
-		spec["group_by"] = ["customer_group"]
-		spec["metrics"] = [self.inline()]
-		result = run(spec)
-		self.assertEqual(len(result["rows"]), 2 * months)
-		# an average alone is not filled
-		result = run({**spec, "metrics": [self.inline("Average", "avg")], "group_by": []})
+		with self.freeze_time("2026-11-30"):
+			rows = {r[0]: r[1:] for r in run(spec)["rows"]}
+			# January to November: December has not come
+			self.assertEqual(len(rows), 11)
+			self.assertEqual(max(rows), "2026-11-01")
+			self.assertEqual(rows["2026-06-01"], [0, None])  # a sum is 0, an average has no value
+			self.assertEqual(rows["2026-01-01"][0], 100 + 50 + 300 + 70)
+			# with a split, each group gets the empty months too
+			spec["group_by"] = ["customer_group"]
+			spec["metrics"] = [self.inline()]
+			result = run(spec)
+			self.assertEqual(len(result["rows"]), 2 * 11)
+			# an average alone is not filled
+			result = run({**spec, "metrics": [self.inline("Average", "avg")], "group_by": []})
 		self.assertEqual(len(result["rows"]), 4)
 
 	def test_a_tables_totals_are_the_spec_without_its_groups(self):
@@ -420,20 +443,19 @@ class TestQuery(IntegrationTestCase):
 			}
 		)
 		self.assertEqual(result["rows"], [[100 + 50 + 300 + 70]])
-		# a calendar range is the previous calendar year, as a between on the date field
-		year = getdate().year - 1
-		start, end = getdate(f"{year}-01-01"), getdate(f"{year}-12-31")
-		result = run(
-			{
-				"version": 1,
-				"metrics": [self.inline()],
-				"time": {"range": {"calendar": "previous", "unit": "year"}},
-			}
-		)
-		expected = sum(o[2] for o in ORDERS if start <= add_days(START, o[4]) <= end)
-		self.assertEqual(result["rows"], [[expected]])
+		# a calendar range is the previous calendar year, as a between on the date field: on 15 June
+		# 2027, every order of 2026 and not the one of February 2027
+		with self.freeze_time("2027-06-15"):
+			result = run(
+				{
+					"version": 1,
+					"metrics": [self.inline()],
+					"time": {"range": {"calendar": "previous", "unit": "year"}},
+				}
+			)
+		self.assertEqual(result["rows"], [[100 + 50 + 300 + 200 + 70 + 500 + 30]])
 		self.assertIn(
-			["posting_date", "between", [str(start), str(end)]],
+			["posting_date", "between", ["2026-01-01", "2026-12-31"]],
 			[list(f) for f in result["drill"]["total"]["filters"]],
 		)
 

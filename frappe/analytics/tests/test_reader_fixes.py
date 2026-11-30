@@ -107,9 +107,9 @@ class TestReaderFixes(IntegrationTestCase):
 		)
 		for currency, company in cls.companies:
 			frappe.get_doc({"doctype": COMPANY, "__newname": company, "default_currency": currency}).insert()
-		today = getdate()
-		# this month's first day, and the same day of last month: a like-for-like pair
-		cls.this_month = get_first_day(today)
+		# this month's first day, and the same day of last month: a like-for-like pair. The tests that
+		# read today freeze it in this month
+		cls.this_month = getdate("2026-11-01")
 		cls.last_month = get_first_day(add_days(cls.this_month, -1))
 		for (_currency, company), (_other, paid_by) in zip(
 			cls.companies, reversed(cls.companies), strict=True
@@ -256,13 +256,14 @@ class TestReaderFixes(IntegrationTestCase):
 
 	def run_this_month(self):
 		this_year = {"calendar": "current", "unit": "year"}
+		# called under a frozen day of this month
 		return run(
 			{
 				"version": 1,
 				"metrics": [self.metric()],
 				"time": {
 					"interval": "month",
-					"range": this_year if self.this_month.month > 1 else {"last": 90, "unit": "day"},
+					"range": this_year,
 				},
 				"filters": [["company", "=", self.companies[0][1]]],
 			},
@@ -278,17 +279,19 @@ class TestReaderFixes(IntegrationTestCase):
 			"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
 			"filters": [["company", "=", self.companies[0][1]]],
 		}
+		today = "2026-11-20"
+		self.enterContext(self.freeze_time(today))
 		# a range of dates: the number over the whole range, not its last month in it
-		days = DateRange(str(self.last_month), str(getdate()))
+		days = DateRange(str(self.last_month), today)
 		result = run(monthly, RunOptions(time_range=days, compare_to_date=True))
 		self.assertEqual(result["rows"], [[117]])
 		self.assertEqual(
 			result["covers"],
-			{"from": str(self.last_month), "to": str(getdate()), "end": str(getdate()), "interval": None},
+			{"from": str(self.last_month), "to": today, "end": today, "interval": None},
 		)
-		# a calendar period: one bucket of the period's own unit
+		# a calendar period: one bucket of the period's own unit, today, with nothing in it
 		result = run(monthly, RunOptions(time_range=CalendarRange("current", "day"), compare_to_date=True))
-		self.assertEqual(result["rows"], [[str(getdate()), 10 if getdate() == self.this_month else 0]])
+		self.assertEqual(result["rows"], [[today, 0]])
 		self.assertEqual(result["covers"]["interval"], "day")
 		# a chart that is not a Number card keeps its own buckets
 		result = run(monthly, RunOptions(time_range=days))
