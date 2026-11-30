@@ -12,6 +12,8 @@ const props = defineProps({
 	step: { type: Object, required: true },
 	// why the rest cannot be one row, Other; empty when it can
 	other_why: { type: String, default: "" },
+	// a filter on the result comes first: the first N are of the groups it keeps
+	after: { type: Boolean, default: false },
 	done: { type: Function, required: true },
 });
 
@@ -64,6 +66,9 @@ function apply() {
 				data-show-limit
 			/>
 		</div>
+		<p v-if="draft.some && after" class="text-sm text-ink-gray-5" data-show-after>
+			{{ __("Taken from the groups the filter on the result keeps") }}
+		</p>
 		<div v-if="draft.some" class="flex flex-col gap-1">
 			<Switch
 				v-model="draft.other"

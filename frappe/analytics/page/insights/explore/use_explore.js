@@ -54,7 +54,8 @@ import {
 	result_name,
 	rows_args,
 	rows_of_result,
-	takes_show,
+	in_engine,
+	reads_groups,
 	list_spec,
 	rows_time,
 	short_label,
@@ -387,9 +388,10 @@ export function use_explore(props, { embedded = false } = {}) {
 				};
 				return; // the watcher fetches again with it
 			}
-			if (takes_show(steps.value, i)) {
-				// the first N of the groups the filters keep, and the rest (critic 4 F-1): the
-				// query the chart is saved as, in the grouped step's Order
+			if (in_engine(steps.value, i)) {
+				// the first N of the groups the filters keep, and the rest (critic 4 F-1), or an
+				// order a page of rows cannot take: the query the chart is saved as, in the grouped
+				// step's Order
 				const out = await call("frappe.analytics.api.query", {
 					spec: to_spec(steps.value, i, ctx.value),
 				});
@@ -399,7 +401,12 @@ export function use_explore(props, { embedded = false } = {}) {
 				refused.value = out.refused || null;
 				return;
 			}
-			if (mode(s) === "rows" && !s.sort && s.source.type === "Result") {
+			if (
+				mode(s) === "rows" &&
+				!s.sort &&
+				s.source.type === "Result" &&
+				!reads_groups(steps.value, i)
+			) {
 				// a result's rows as the step before showed them: its first value, largest first
 				const value = base_fields(i).find((f) => is_numeric(f.fieldtype));
 				if (value) {

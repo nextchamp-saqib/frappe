@@ -798,7 +798,7 @@ export function other_after(steps, i, labels = [], __ = (t, a) => fill(t, a)) {
 	const k = numbers_of(steps[i]).findIndex((n) => !adds_up(n));
 	if (k >= 0)
 		return __(
-			"With a filter on the result, the rest of {0} is not one number: only counts, sums, minimums and maximums add up",
+			"With a filter on the result, the rest of {0} is not one number: the rest is read from the groups kept, and an average or a count of different values needs its records",
 			[labels[k] || __("this value")]
 		);
 	return "";
@@ -906,10 +906,45 @@ export function rows_args(steps, i, default_columns, ctx = {}) {
 	if (calculated.length) rows.calculated = calculated;
 	const related = related_of(step);
 	if (related.length) rows.related = related;
-	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
+	const order = reads_groups(steps, i) ? groups_order(steps, i, ctx) : own_order(step);
+	if (order) rows.order_by = order;
 	const earlier = steps_for(steps, i, ctx);
 	if (Object.keys(earlier).length) rows.steps = earlier;
 	return rows;
+}
+
+const own_order = (step) =>
+	step.sort?.by ? [{ by: step.sort.by, order: step.sort.order || "desc" }] : null;
+
+/** Whether step i only filters a grouped step's result: its rows are that step's groups, in the
+ * order its Order item says, never one of their own (critic 5 C-13), as its saved query reads
+ * them (`filter_step_spec`). A sort of its column heads writes that step's Order. */
+export function reads_groups(steps, i) {
+	return i > 0 && is_filter_step(steps[i]) && mode(steps[i - 1]) === "grouped";
+}
+
+/** The grouped step's order as the filtered rows take it: none when it has none, as the groups
+ * then run A to Z, which the rows' first column gives. */
+function groups_order(steps, i, ctx) {
+	const order = step_spec(steps, i - 1, ctx).order_by;
+	return order?.length
+		? order.map((o) => ({ by: step_column(o.by), order: o.order || "asc" }))
+		: null;
+}
+
+/** Whether the filtered rows of step i are the engine's query of them, as the saved chart's,
+ * not a page of rows: the first N are taken from the groups it keeps (`takes_show`), or the
+ * grouped step's order is one a page of rows cannot take (My order, ranges in their order). */
+export function in_engine(steps, i) {
+	if (takes_show(steps, i)) return true;
+	if (!reads_groups(steps, i)) return false;
+	const before = steps[i - 1];
+	return (
+		Boolean(before.sort?.values?.length) ||
+		before.group.some((g) =>
+			before.calculated.some((c) => c.fieldname === g.field && c.ui?.ranges)
+		)
+	);
 }
 
 /** The rows of step i saved as a List chart (spec part 8): its columns, new columns, filters and

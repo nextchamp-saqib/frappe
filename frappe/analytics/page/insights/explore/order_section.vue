@@ -13,7 +13,7 @@ import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import ShowEditor from "./show_editor.vue";
-import { INTERVALS, other_after } from "./state.js";
+import { INTERVALS, other_after, takes_show } from "./state.js";
 import {
 	order_words,
 	orderable_groups,
@@ -45,15 +45,17 @@ const order_value = computed(() => order_words(step.value, parts.value, __));
 const other_refused = computed(() =>
 	ex.result.value?.other_refused && step.value?.other ? ex.result.value.other_refused : ""
 );
-// a step after it that leaves no Other: Show does not say "Other" either
+// a filter on the result comes before the first N: they are taken from the groups it keeps
+// (critic 5 A-1), so Show says so, as the result is made
+const after = computed(() => takes_show(ex.steps.value, ex.at.value + 1));
+// a step after it, or the engine, that leaves no Other: Show says "no Other", not drop it
 const show_value = computed(() =>
-	show_words(
-		other_refused.value || other_after(ex.steps.value, ex.at.value, labels.value, __)
-			? { ...step.value, other: false }
-			: step.value,
-		parts.value,
-		__
-	)
+	show_words(step.value, parts.value, __, {
+		no_other: Boolean(
+			other_refused.value || other_after(ex.steps.value, ex.at.value, labels.value, __)
+		),
+		after: after.value,
+	})
 );
 const time_only = computed(() => {
 	const g = step.value?.group.find((x) => x.interval);
@@ -244,6 +246,7 @@ function closed() {
 				v-if="level.editor === 'show'"
 				:step="step"
 				:other_why="other_why"
+				:after="after"
 				:done="done"
 			/>
 			<EditorStep

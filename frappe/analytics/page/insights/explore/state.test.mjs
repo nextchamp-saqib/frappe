@@ -585,6 +585,8 @@ import {
   other_after,
   range_words,
   takes_show,
+  reads_groups,
+  in_engine,
   ranges_column,
   shown_label,
   value_label,
@@ -1879,4 +1881,42 @@ test("a filter step after the first N keeps what the reader's permissions limit 
     "limited_by" in rows_of_result({ columns: [], rows: [] }),
     false
   );
+});
+
+test("critic 5 C-13: a filter on a result keeps the grouped step's order, as its Order item says", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const later = new_step({ type: "Result" });
+  later.filters = [["count", ">", 20]];
+  later.shows = ["filters"];
+  const steps = [first, later];
+  assert.equal(reads_groups(steps, 1), true);
+  // no Order of its own: the groups A to Z, which the rows' first column gives
+  assert.equal(rows_args(steps, 1, [], ctx).order_by, undefined);
+  // a sort a product wrote on the later step once is not the order: the grouped step's is
+  later.sort = { by: "count", order: "desc" };
+  assert.equal(rows_args(steps, 1, [], ctx).order_by, undefined);
+  first.sort = { by: "count", order: "asc" };
+  assert.deepEqual(rows_args(steps, 1, [], ctx).order_by, [
+    { by: "count", order: "asc" },
+  ]);
+  first.sort = { by: "customer", order: "desc" };
+  assert.deepEqual(rows_args(steps, 1, [], ctx).order_by, [
+    { by: "customer", order: "desc" },
+  ]);
+  assert.equal(in_engine(steps, 1), false);
+  // My order is the engine's to keep: the rows are its query, as the saved chart's
+  first.sort = { by: "customer", order: "asc", values: ["B", "A"] };
+  assert.equal(in_engine(steps, 1), true);
+  first.sort = null;
+  first.limit = 5;
+  assert.equal(in_engine(steps, 1), true);
+  // a list read again is not grouped: its own sort holds
+  const list = new_step(SI);
+  const on_list = new_step({ type: "Result" });
+  on_list.sort = { by: "name", order: "asc" };
+  assert.equal(reads_groups([list, on_list], 1), false);
+  assert.deepEqual(rows_args([list, on_list], 1, [], ctx).order_by, [
+    { by: "name", order: "asc" },
+  ]);
 });

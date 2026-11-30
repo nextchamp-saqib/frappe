@@ -149,3 +149,23 @@ test("My order lists the person's values first, then the result's, never the res
     null,
   ]);
 });
+
+test("critic 5 A-1, C-11: Show says an Other the step cannot hold, and first N taken after a filter", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.limit = 10;
+  s.other = true;
+  assert.equal(
+    show_words(s, parts(s), undefined, { no_other: true }),
+    "Top 10, no Other"
+  );
+  assert.equal(
+    show_words(s, parts(s), undefined, { after: true }),
+    "Top 10 after the filter, Other"
+  );
+  // a second grouping takes Other away: said, not dropped
+  s.group.push({ field: "territory" });
+  assert.equal(show_words(s, parts(s)), "Top 10, no Other");
+  s.other = false;
+  assert.equal(show_words(s, parts(s)), "Top 10");
+});

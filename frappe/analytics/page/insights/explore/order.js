@@ -71,14 +71,27 @@ export function order_words(step, { groups, labels, names }, __ = fill) {
 	return named(who, s.dir === "asc" ? __("A to Z") : __("Z to A"));
 }
 
-/** The Show item's value: "All", "Top 10", "First 5, Other". */
-export function show_words(step, { groups, names }, __ = fill) {
+/** The Show item's value: "All", "Top 10", "First 5, Other". The person's Other that the step
+ * cannot hold now is said off, "Top 10, no Other", never dropped silently (`no_other`: a reason
+ * from outside the step, such as a filter on its result); first N taken from the groups a filter
+ * on the result keeps say so, "Top 10 after the filter" (`after`), as the result is made
+ * (critic 5 A-1). */
+export function show_words(
+	step,
+	{ groups, names },
+	__ = fill,
+	{ no_other = false, after = false } = {}
+) {
 	if (!step.limit) return __("All");
 	const s = read_sort(step, groups, names);
 	const top = s.kind === "rest" || (s.kind === "value" && s.dir !== "asc");
 	const n = Number(step.limit).toLocaleString();
-	const first = top ? __("Top {0}", [n]) : __("First {0}", [n]);
-	return step.other && other_fits(step) ? __("{0}, Other", [first]) : first;
+	let first = top ? __("Top {0}", [n]) : __("First {0}", [n]);
+	if (after) first = __("{0} after the filter", [first]);
+	if (!step.other) return first;
+	return other_fits(step) && !no_other
+		? __("{0}, Other", [first])
+		: __("{0}, no Other", [first]);
 }
 
 /** Why the rest cannot be one row "Other" for this step, in words (N3); empty when it can. */
