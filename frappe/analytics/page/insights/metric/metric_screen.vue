@@ -6,7 +6,7 @@
 // nothing to change.
 //
 // Mounted by the Insights page for /desk/insights/metrics/<name> and /desk/insights/metrics/new.
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { Alert, Badge, call, Dialog } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -67,6 +67,20 @@ const empty_message = computed(() => {
 		? __("No {0} found with this metric's filters", [doctype])
 		: __("No {0} found", [doctype]);
 });
+// what left the number empty, with the way to change it (T3): the metric's filters, in its panel
+const empty_actions = computed(() =>
+	empty.value && !m.is_formula.value && m.doc.filters?.length
+		? [{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" }]
+		: []
+);
+const page_el = ref(null);
+async function on_empty_action() {
+	panel_open.value = true;
+	await nextTick();
+	const section = page_el.value?.querySelector("[data-section-filters]");
+	section?.scrollIntoView({ block: "nearest" });
+	section?.querySelector("button")?.focus();
+}
 const show_chart = computed(
 	() =>
 		m.has_chart.value &&
@@ -301,7 +315,8 @@ function report() {
 			kind: "button",
 			onClick: () => go(host, explore_link.value),
 		});
-	if (saved)
+	// a card of numbers the person cannot read would show them only a lock
+	if (saved && !m.refused.value)
 		actions.push({
 			label: __("Add to Dashboard"),
 			icon: "layout-dashboard",
@@ -408,6 +423,7 @@ ask_before_leaving(host, unsaved, async () => {
 		<!-- the panel first, so Tab reaches it before the rows; drawn on the right, under on a phone -->
 		<div
 			v-else
+			ref="page_el"
 			class="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
 			data-builder-page
 		>
@@ -452,8 +468,9 @@ ask_before_leaving(host, unsaved, async () => {
 					data-metric="way"
 					@back="m.take_way(null)"
 				/>
+				<!-- a metric the person may not read says so once, in the page's own state below -->
 				<NumberCard
-					v-if="m.is_formula.value || m.doc.document_type"
+					v-if="(m.is_formula.value || m.doc.document_type) && !m.refused.value"
 					class="shrink-0 sm:max-w-sm"
 					:title="
 						m.is_new.value ? m.value_label.value || __('New metric') : m.title.value
@@ -472,6 +489,8 @@ ask_before_leaving(host, unsaved, async () => {
 					:retry="!m.number.value?.refused"
 					:empty="empty"
 					:empty_message="empty ? empty_message : ''"
+					:empty_actions="empty_actions"
+					@action="on_empty_action"
 					@retry="m.refresh()"
 					:locale="host.locale"
 					:formats="host.number_formats"
