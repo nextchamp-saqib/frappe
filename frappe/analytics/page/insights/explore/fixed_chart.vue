@@ -312,6 +312,7 @@ defineExpose({ refresh, result, made_from });
 				v-if="!asks_a_way"
 				:columns="result?.columns || []"
 				:rows="result?.rows || []"
+				:partial="result?.partial || null"
 				:state="
 					error
 						? 'failed'

@@ -194,3 +194,28 @@ test("an amount in each company's currency writes each row in its company's", ()
     ["USD", "INR"]
   );
 });
+
+test("critic 4 F-36: the first and last period say when the range cuts them", () => {
+  const columns = [
+    { name: "posting_date", kind: "time", interval: "month" },
+    { name: "count", kind: "metric", fieldtype: "Int" },
+  ];
+  const rows = [
+    ["2025-11-01", 0],
+    ["2025-12-01", 98],
+    ["2026-11-01", 68],
+  ];
+  const partial = {
+    first: { period: "2025-11-01", from: "2025-11-29" },
+    last: { period: "2026-11-01", to: "2026-11-30" },
+  };
+  const out = list_rows(columns, rows, { locale: "en-US", partial });
+  assert.equal(out[0].posting_date, "Nov 2025 (from Nov 29)");
+  assert.equal(out[1].posting_date, "Dec 2025");
+  assert.match(out[2].posting_date, /^Nov 2026 \(to (date|Nov 30)\)$/);
+  // without the result's partial buckets, a period is its name alone
+  assert.equal(
+    list_rows(columns, rows, { locale: "en-US" })[0].posting_date,
+    "Nov 2025"
+  );
+});

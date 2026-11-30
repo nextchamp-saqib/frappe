@@ -290,7 +290,9 @@ const table = computed(() => {
 			: null;
 	}
 	const r = shown_result.value;
-	return r ? { columns: r.columns, rows: r.rows, total: r.rows.length } : null;
+	return r
+		? { columns: r.columns, rows: r.rows, total: r.rows.length, partial: r.partial || null }
+		: null;
 });
 // the rows open their form; a child table's rows have none of their own
 const records_of = computed(() =>
@@ -1011,6 +1013,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:actions="table_words.actions || null"
 					:total="table ? table.total : null"
 					:total_capped="!!table?.total_capped"
+					:partial="table?.partial || null"
 					:sort="sorted_step?.sort"
 					sortable
 					:head_menu="head_menu"

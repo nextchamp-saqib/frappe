@@ -43,6 +43,8 @@ const props = defineProps({
 	cell_style: { type: Function, default: null },
 	// a row is a button that emits `open` (row, the clicked column's key), as a Table's row drills in
 	clickable: { type: Boolean, default: false },
+	// the result's partial buckets (frappe.analytics.engine), said on the period's first and last row
+	partial: { type: Object, default: null },
 });
 const emit = defineEmits(["sort", "more", "action", "open"]);
 const host = useHost();
@@ -56,6 +58,7 @@ const rows = computed(() =>
 		: list_rows(props.columns, props.rows, {
 				locale: host.locale,
 				day: (v, c) => format_value(v, c, host),
+				partial: props.partial,
 				__,
 		  })
 );

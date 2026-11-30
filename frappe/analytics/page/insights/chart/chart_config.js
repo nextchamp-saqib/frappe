@@ -858,7 +858,7 @@ function week_label(value, env) {
  * A period on a time axis, with a note when its bucket holds fewer days than the period: the
  * current one "to date", a first one the timespan cut "from 26 Aug".
  */
-function period_label(value, grain, env, name = null) {
+export function period_label(value, grain, env, name = null) {
 	// a time axis may hand its ticks over as epoch milliseconds
 	if (typeof value === "number") {
 		const d = new Date(value);
