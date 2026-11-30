@@ -6,6 +6,8 @@
 
 import { is_numeric } from "../builder_shell/result_format.js";
 
+const DATES = new Set(["Date", "Datetime"]);
+
 const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
 
 /**
@@ -32,16 +34,21 @@ export function head_options(column, at, act, __ = fill) {
 	if (!is_period || at.kind === "rows")
 		out.push({
 			group: __("Sort"),
-			options:
-				is_value || is_numeric(column)
-					? [
-							sort("desc", __("Largest first"), "lucide-arrow-down-wide-narrow"),
-							sort("asc", __("Smallest first"), "lucide-arrow-up-narrow-wide"),
-					  ]
-					: [
-							sort("asc", __("A to Z"), "lucide-arrow-down-a-z"),
-							sort("desc", __("Z to A"), "lucide-arrow-down-z-a"),
-					  ],
+			options: DATES.has(column.type)
+				? [
+						// a date is ordered in time's words, a value of dates too (critic 4 F-31)
+						sort("asc", __("Oldest first"), "lucide-calendar-arrow-up"),
+						sort("desc", __("Newest first"), "lucide-calendar-arrow-down"),
+				  ]
+				: is_value || is_numeric(column)
+				? [
+						sort("desc", __("Largest first"), "lucide-arrow-down-wide-narrow"),
+						sort("asc", __("Smallest first"), "lucide-arrow-up-narrow-wide"),
+				  ]
+				: [
+						sort("asc", __("A to Z"), "lucide-arrow-down-a-z"),
+						sort("desc", __("Z to A"), "lucide-arrow-down-z-a"),
+				  ],
 		});
 	const work = [];
 	if (is_value) {
