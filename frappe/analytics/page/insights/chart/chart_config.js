@@ -441,7 +441,10 @@ function axis_config(type, shape, options, fmt, env) {
 		// a split's series are unrelated groups (territories): one hue in shades cannot tell them
 		// apart, so they take a hue each unless the chart names its own palette
 		if (!options.palette) props.palette = "categorical";
-		if (options.max_series && !several) props.maxSeries = Number(options.max_series) + 1;
+		// a split whose rest the engine made one series, "Other", is not cut again
+		const has_other = shape.groups.some((g) => g.other);
+		if (options.max_series && !several && !has_other)
+			props.maxSeries = Number(options.max_series) + 1;
 		if (two_axes) two_currency_axes(props, meta, metrics, currencies, fmt);
 		// a split series is the one metric, or with two currencies each value's own
 		const metric_of = (key) =>
@@ -971,7 +974,10 @@ function donut_config(shape, options, fmt, env) {
 		// a time category keeps its order; any other reads biggest first
 		order: !groups.length && time ? "rows" : "size",
 	};
-	props.maxSlices = Number(options.max_series || DEFAULT_SLICES) + 1;
+	// the rest the engine made one row, "Other" (the step's Show), is a slice: none is folded again
+	props.maxSlices = shape.groups.some((g) => g.other)
+		? data.length + 1
+		: Number(options.max_series || DEFAULT_SLICES) + 1;
 	if (options.show_values) props.showDataLabels = true;
 	if (options.palette) props.palette = options.palette;
 	if (options.shape === "half") props.variant = "half";

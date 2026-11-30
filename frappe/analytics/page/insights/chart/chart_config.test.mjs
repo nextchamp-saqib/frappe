@@ -277,6 +277,22 @@ describe("Donut", () => {
     assert.equal(point_for_event(config, { name: "__others__" }).others, true);
   });
 
+  test("the rest the engine made one row, Other (ticket 130), is not folded again", () => {
+    const rows = Array.from({ length: 12 }, (_, k) => [
+      `C${k}`,
+      100 - k,
+    ]).concat([["Other", 5]]);
+    const props = chart_config(
+      "Donut",
+      [{ ...GROUP, other: "Other" }, SALES],
+      rows,
+      { max_series: 4 },
+      ENV
+    ).component_props;
+    assert.equal(props.data.length, 13);
+    assert.ok(props.maxSlices > 13);
+  });
+
   test("with no limit set, the default it draws is the one its Slices item names", () => {
     const rows = Array.from({ length: 66 }, (_, k) => [`C${k}`, k + 1]);
     const props = chart_config(
