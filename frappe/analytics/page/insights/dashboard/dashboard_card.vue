@@ -20,6 +20,7 @@ import { limited_note } from "../chart/chart_config.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
+import { value_formats } from "../builder_shell/result_format.js";
 import ResultView from "../explore/result_view.vue";
 import CardActions from "./card_actions.vue";
 import { has_values, number_figures } from "../builder_shell/number_figures.js";
@@ -27,6 +28,7 @@ import {
 	card_period,
 	card_subtitle,
 	describe_filters,
+	has_day_filter,
 	not_held_filters,
 	period_note,
 	skip_notes,
@@ -434,7 +436,11 @@ const period_text = computed(() => {
 	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
 });
 const own_filters_text = computed(() =>
-	describe_filters(own_spec.value?.filters || [], { __, label_of: humanize })
+	describe_filters(own_spec.value?.filters || [], {
+		__,
+		label_of: humanize,
+		...value_formats(host),
+	})
 );
 // a Number over time reads its last period: the card says that one ("Nov 2026 (to date)"), and
 // still says when the dashboard's period did not reach it (U4)
@@ -474,6 +480,10 @@ const subtitle = computed(() =>
 		reached: reached_text.value,
 		own: own_filters_text.value,
 		notes: notes.value,
+		any_time_beside_a_day:
+			!props.timespan &&
+			!own_spec.value?.time?.range &&
+			has_day_filter(own_spec.value?.filters),
 	})
 );
 const humanize = (fieldname) => field_words(fieldname, __);

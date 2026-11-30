@@ -29,7 +29,13 @@ import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import { chart_href, dashboard_href, explore_href, go } from "../explore_link.js";
 import { chart_menu, chart_permissions, duplicate_chart } from "../chart_actions.js";
 import ChartDialogs from "../chart_dialogs.vue";
-import { card_period, card_subtitle, describe_filters } from "../dashboard/card_filters.js";
+import {
+	card_period,
+	card_subtitle,
+	describe_filters,
+	has_day_filter,
+} from "../dashboard/card_filters.js";
+import { value_formats } from "../builder_shell/result_format.js";
 import { report_view_href, rows_counted } from "../report_view.js";
 import About from "./about.vue";
 import AddToDashboard from "./add_to_dashboard.vue";
@@ -215,15 +221,16 @@ const subtitle = computed(() => {
 	// a later step works on the first step's rows: the period is the first step's, and the
 	// filters are every step's, in their order
 	const range = ex.steps.value[0]?.range;
-	const own = ex.steps.value.slice(0, ex.at.value + 1).flatMap((s, i) =>
-		describe_filters(spec_filters(s.filters, s.joins), {
-			__,
-			label_of: (f) => ex.label_of(i, f),
-		})
+	const filters = ex.steps.value
+		.slice(0, ex.at.value + 1)
+		.map((s) => spec_filters(s.filters, s.joins));
+	const own = filters.flatMap((f, i) =>
+		describe_filters(f, { __, label_of: (x) => ex.label_of(i, x), ...value_formats(host) })
 	);
 	return card_subtitle({
 		description: o.description,
 		show_period: o.show_period !== false,
+		any_time_beside_a_day: !range && filters.some(has_day_filter),
 		period: card_period({
 			figure: number_card.value?.period || "",
 			range: range ? period_words(range, { __, locale: host.locale }) : __("Any time"),

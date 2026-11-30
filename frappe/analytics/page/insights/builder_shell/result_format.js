@@ -91,6 +91,23 @@ function nf(locale, options) {
 }
 
 // null when the cell holds nothing: the table says "empty" in grey
+/** A filter's number and day as the panel's items and every subtitle say them, in the site's
+ * formats: a whole number without ".00" (I2: "more than 3,00,000"), a day as the site writes
+ * dates. One pair for every place a filter is said (critic 4 F-20, F-22). */
+export function value_formats(host = {}) {
+	return {
+		fmt: (n) =>
+			cell_text(
+				n,
+				{ type: Number.isInteger(Number(n)) ? "count" : "number" },
+				{},
+				host.locale,
+				host.number_formats
+			),
+		day: (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d),
+	};
+}
+
 export function cell_text(value, column, row = {}, locale = "en-US", formats = null) {
 	if (value === null || value === undefined || value === "") return null;
 	const currency =

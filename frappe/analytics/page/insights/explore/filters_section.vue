@@ -35,7 +35,7 @@ import {
 import { period_key, period_words, range_of_period } from "../builder_shell/periods.js";
 import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
-import { cell_text } from "../builder_shell/result_format.js";
+import { value_formats } from "../builder_shell/result_format.js";
 import { keep_filters, range_of_condition } from "./state.js";
 
 const props = defineProps({
@@ -90,16 +90,8 @@ const items = computed(() =>
 	(step.value?.filters || []).map((f, k) => ({ f, k })).filter(({ k }) => k !== date_index.value)
 );
 
-const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
-// a whole number says no ".00" (I2: "more than 3,00,000")
-const fmt = (n) =>
-	cell_text(
-		n,
-		{ type: Number.isInteger(Number(n)) ? "count" : "number" },
-		{},
-		host.locale,
-		host.number_formats
-	);
+// a whole number says no ".00" (I2: "more than 3,00,000"); a day as the site writes it
+const { fmt, day } = value_formats(host);
 function summary(f) {
 	const field = field_of(f[0]);
 	const kind = filter_kind(field || { fieldtype: "Data" }, f);
@@ -358,8 +350,9 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 			data-row="date"
 			@open="edit_period"
 		/>
-		<!-- the period holds with every filter: "and", never turned to "or" (grammar F2, S6) -->
-		<div v-if="has_period && items.length" class="-my-1 flex py-1" data-join-row>
+		<!-- the period holds with every filter: "and", never turned to "or" (grammar F2, S6); said
+		after "Any time" too, as the item is drawn as every filter is (critic 4 F-21) -->
+		<div v-if="date_field && items.length" class="-my-1 flex py-1" data-join-row>
 			<Tooltip :text="__('The period holds with every filter')">
 				<span
 					class="h-5 rounded-3 bg-surface-gray-2 px-1.5 text-xs leading-5 text-ink-gray-6"

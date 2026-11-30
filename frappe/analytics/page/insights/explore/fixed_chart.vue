@@ -19,6 +19,7 @@ import Section from "../builder_shell/section.vue";
 import { save_as_read } from "../charts.js";
 import { can_retry, error_text, is_changed_since } from "../errors.js";
 import { describe_filters } from "../dashboard/card_filters.js";
+import { value_formats } from "../builder_shell/result_format.js";
 import { range_label } from "../dashboard/periods.js";
 import { field_words } from "../field_words.js";
 import { made_from_spec, why_fixed } from "./made_from.js";
@@ -175,7 +176,7 @@ const label_of = (f) =>
 const list_filters = computed(() => {
 	if (!is_list.value) return [];
 	const spec = props.chart.spec || {};
-	const out = describe_filters(spec.filters || [], { __, label_of });
+	const out = describe_filters(spec.filters || [], { __, label_of, ...value_formats(host) });
 	if (spec.date_field && spec.time?.range)
 		out.unshift(`${label_of(spec.date_field)} ${range_label(spec.time.range, { __ })}`);
 	return out;

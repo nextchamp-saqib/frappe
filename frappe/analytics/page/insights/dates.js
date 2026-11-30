@@ -79,13 +79,3 @@ export function relative_time(value, locale, time_zone) {
 	if (days < 365) return rtf.format(-Math.floor(days / 30), "month");
 	return rtf.format(-Math.floor(days / 365), "year");
 }
-
-// "25 Nov 2026"
-export function long_date(value, locale) {
-	if (!value) return "";
-	return new Intl.DateTimeFormat(locale || undefined, {
-		day: "numeric",
-		month: "short",
-		year: "numeric",
-	}).format(parse(value));
-}

@@ -8,7 +8,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
 
 import HeadMenu from "../builder_shell/head_menu.vue";
-import { long_date } from "../dates.js";
+import { value_formats } from "../builder_shell/result_format.js";
 import { go } from "../explore_link.js";
 import { used_in_kinds } from "./used_in.js";
 
@@ -89,7 +89,7 @@ function follow(item) {
 					<dd class="truncate text-ink-gray-8">{{ created_by || "–" }}</dd>
 					<dt class="text-ink-gray-5">{{ __("Created On") }}</dt>
 					<dd class="text-ink-gray-8">
-						{{ info.creation ? long_date(info.creation, host.locale) : "–" }}
+						{{ info.creation ? value_formats(host).day(info.creation) : "–" }}
 					</dd>
 				</dl>
 				<div class="flex flex-col gap-1">

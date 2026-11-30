@@ -83,6 +83,22 @@ export function filters_after_removal(filters, items, chart) {
 	return { filters: kept, gone };
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Whether a spec's filters hold a condition on a date: a period of its own ("last month") or a
+ * day ("2020-06-08"). */
+export function has_day_filter(filters) {
+	return (filters || []).some((f) =>
+		f && !Array.isArray(f) && Array.isArray(f.any)
+			? has_day_filter(f.any)
+			: Array.isArray(f) &&
+			  (f[1] === "timespan" ||
+					[f[2]].flat().some((v) => typeof v === "string" && ISO_DAY.test(v)))
+	);
+}
+const NUMBER = /^-?\d+(\.\d+)?$/;
+const COMPARED = new Set([">", ">=", "<", "<=", "between"]);
+
 const OPS = {
 	"=": "is",
 	"!=": "is not",
@@ -105,27 +121,46 @@ const OPS = {
  * "Creation last month". `label_of` names a field. */
 export function describe_filters(
 	filters,
-	{ __ = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]), label_of = (f) => f } = {}
+	{
+		__ = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]),
+		label_of = (f) => f,
+		// a number and a day in the site's formats, as the panel's items say them (`value_formats`)
+		fmt = String,
+		day = String,
+	} = {}
 ) {
 	const out = [];
+	// a day as the site writes it; a number with its separators (a text of digits only where it
+	// is compared, so a name or a year of a Data field stays as it is)
+	const one = (x, op) =>
+		typeof x === "string" && ISO_DAY.test(x)
+			? day(x)
+			: typeof x === "number" || (COMPARED.has(op) && NUMBER.test(String(x)))
+			? fmt(x)
+			: x;
 	for (const f of filters || []) {
 		// any of several conditions: each said, joined by "or"
 		if (f && !Array.isArray(f) && Array.isArray(f.any)) {
-			const parts = describe_filters(f.any, { __, label_of });
+			const parts = describe_filters(f.any, { __, label_of, fmt, day });
 			if (parts.length) out.push(parts.join(` ${__("or")} `));
 			continue;
 		}
 		if (!Array.isArray(f) || f.length < 3) continue;
 		const [field, op, value] = f;
 		const label = label_of(field);
-		const words = OPS[op] ?? op;
-		let v = value;
+		// two ends read "08-06-2020 to 08-07-2020", as the panel's item: no "between … to …"
+		const words = op === "between" ? "" : OPS[op] ?? op;
+		let v = one(value, op);
 		// a document's status in words, as Desk's list says it
 		const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
 		if (field === "docstatus") {
 			const words_of = (x) => __(DOCSTATUS[x] ?? String(x));
 			v = Array.isArray(value) ? value.map(words_of).join(", ") : words_of(value);
-		} else if (op === "between" && Array.isArray(value)) v = __("{0} to {1}", value);
+		} else if (op === "between" && Array.isArray(value))
+			v = __(
+				"{0} to {1}",
+				value.map((x) => one(x, op))
+			);
 		else if (Array.isArray(value))
 			v = value.slice(0, 2).join(", ") + (value.length > 2 ? ` +${value.length - 2}` : "");
 		else if (op === "is") v = value === "set" ? __("set") : __("not set");
@@ -245,12 +280,15 @@ export function card_subtitle({
 	reached = [],
 	own = [],
 	notes = [],
+	// the period is "Any time" while a filter of its own reads a date ("Created On Last month"):
+	// the two would read against each other, so the filter says the time alone (critic 4 F-23)
+	any_time_beside_a_day = false,
 }) {
 	const missed = notes.map((n) => n.short).join(" · ");
 	return [
 		missed && missed[0].toUpperCase() + missed.slice(1),
 		String(description || "").trim(),
-		show_period ? period : "",
+		show_period && !any_time_beside_a_day ? period : "",
 		...reached,
 		...own,
 	]

@@ -7,6 +7,7 @@ import {
   card_subtitle,
   clean_filter,
   describe_filters,
+  has_day_filter,
   filters_after_removal,
   period_note,
   skip_notes,
@@ -347,4 +348,48 @@ test("a number that reads its last month under the bar's period says it is not t
   assert.equal(period_note({ ...at, covers: { from: "2026-11-01" } }), null);
   // no bar period: the card's own period is its subtitle's
   assert.equal(period_note({ ...at, period: "" }), null);
+});
+
+test("critic 4 F-20, F-22: a subtitle says a number and a day as the panel does", () => {
+  const formats = {
+    fmt: (n) => Number(n).toLocaleString("en-IN"),
+    day: (d) => d.split("-").reverse().join("-"),
+  };
+  const label_of = (f) =>
+    ({ grand_total: "Grand Total", creation: "Created On", year: "Year" }[f]);
+  assert.deepEqual(
+    describe_filters(
+      [
+        ["grand_total", ">", 300000],
+        ["creation", "between", ["2020-06-08", "2020-07-08"]],
+        ["year", "=", "2026"],
+      ],
+      { label_of, ...formats }
+    ),
+    [
+      "Grand Total more than 3,00,000",
+      "Created On 08-06-2020 to 08-07-2020",
+      "Year is 2026",
+    ]
+  );
+});
+
+test("critic 4 F-23: Any time is not said beside a filter of its own on a date", () => {
+  assert.equal(has_day_filter([["creation", "timespan", "last month"]]), true);
+  assert.equal(
+    has_day_filter([
+      { any: [["creation", "between", ["2020-06-08", "2020-07-08"]]] },
+    ]),
+    true
+  );
+  assert.equal(has_day_filter([["status", "=", "Paid"]]), false);
+  const own = ["Created On Last month"];
+  assert.equal(
+    card_subtitle({ period: "Any time", own }),
+    "Any time · Created On Last month"
+  );
+  assert.equal(
+    card_subtitle({ period: "Any time", own, any_time_beside_a_day: true }),
+    "Created On Last month"
+  );
 });
