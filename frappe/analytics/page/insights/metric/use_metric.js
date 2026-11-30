@@ -160,7 +160,9 @@ export function use_metric(props) {
 					doc,
 					pick({ type: "Aggregate", aggregate: "Count", format: "Number", ...given })
 				);
-				given_name.value = given.metric_name || "";
+				given_name.value = given.metric_name
+					? { name: given.metric_name, what: counted() }
+					: null;
 				saved.value = null;
 				const create = await call("frappe.client.has_permission", {
 					doctype: "Metric",
@@ -441,11 +443,16 @@ export function use_metric(props) {
 		write_draft();
 		return out;
 	}
-	// a new metric's name, offered: the one it was given (Explore's value), else what it counts
-	// with its filters, never a bare "Count" for a filtered count (grammar N5)
-	const given_name = ref("");
+	// a new metric's name, offered: the one it was given (Explore's value) while it still counts
+	// what it was given for, else what it counts with its filters, never a bare "Count" for a
+	// filtered count (grammar N5)
+	const given_name = ref(null);
+	const counted = () =>
+		JSON.stringify(
+			["document_type", "aggregate", "field", "filters", "formula"].map((f) => pick(doc)[f])
+		);
 	function suggested_name() {
-		if (given_name.value) return given_name.value;
+		if (given_name.value?.what === counted()) return given_name.value.name;
 		const filters = parse_filters(doc.filters);
 		if (!filters.length) return value_label.value;
 		const words = filters.map((f) => condition_words(f, label_of)).join(__(" and "));

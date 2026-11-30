@@ -744,6 +744,7 @@ function metric_doc(n) {
 			format: "Number",
 			...(n.field && n.aggregate !== "Count" ? { field: n.field } : {}),
 			...(n.date_field ? { date_field: n.date_field } : {}),
+			metric_name: own_name(n) || product_name(n),
 		};
 	const doc = {
 		type: "Aggregate",
