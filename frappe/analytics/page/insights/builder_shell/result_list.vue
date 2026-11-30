@@ -38,6 +38,8 @@ const props = defineProps({
 	// the site's number formats: { number_format, currencies: { code: number_format } }
 	formats: { type: Object, default: null },
 	row_key: { type: String, default: "name" },
+	// the surface it sits on: "base", or "card" (list_table.vue)
+	surface: { type: String, default: "base" },
 });
 const emit = defineEmits(["sort", "open", "action"]);
 
@@ -74,6 +76,7 @@ const width = computed(() => min_width(fitted.value));
 		"
 		:clickable="open_rows"
 		:min_width="width"
+		:surface="surface"
 		data-result-list
 		:data-state="state"
 		@sort="(s) => emit('sort', s)"

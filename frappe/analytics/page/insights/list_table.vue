@@ -322,6 +322,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 			v-if="scroll"
 			:left="edges.left.value"
 			:right="edges.right.value"
+			:bottom="edges.bottom.value && !foot_row"
 			:surface="SURFACES[surface][1]"
 		/>
 		<slot name="foot" />

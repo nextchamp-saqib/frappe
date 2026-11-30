@@ -4,6 +4,7 @@
 defineProps({
 	left: { type: Boolean, default: false },
 	right: { type: Boolean, default: false },
+	bottom: { type: Boolean, default: false },
 	// the surface under the box, so the shade fades into it
 	surface: { type: String, default: "from-surface-base" },
 });
@@ -23,5 +24,12 @@ defineProps({
 		:class="surface"
 		aria-hidden="true"
 		data-scroll-shade="right"
+	/>
+	<div
+		v-if="bottom"
+		class="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t to-transparent"
+		:class="surface"
+		aria-hidden="true"
+		data-scroll-shade="bottom"
 	/>
 </template>

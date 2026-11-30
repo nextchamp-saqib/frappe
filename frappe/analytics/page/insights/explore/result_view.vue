@@ -32,6 +32,8 @@ const props = defineProps({
 	more_loading: { type: Boolean, default: false },
 	// the list pages though its rows open no form (a list on a step's rows, a card in Edit)
 	pages: { type: Boolean, default: false },
+	// the surface it sits on: "base", or "card" on a dashboard's card
+	surface: { type: String, default: "base" },
 });
 const emit = defineEmits(["sort", "more", "action"]);
 const host = useHost();
@@ -87,6 +89,7 @@ const has_more = computed(
 			:open_rows="Boolean(doctype)"
 			:locale="host.locale"
 			:formats="host.number_formats"
+			:surface="surface"
 			@sort="sorted"
 			@open="open"
 			@action="(k) => emit('action', k)"
