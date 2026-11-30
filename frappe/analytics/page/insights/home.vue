@@ -246,12 +246,23 @@ function chart_count({ charts, usable, desk_view }) {
 
 const first_time = computed(() => home.value && !home.value.dashboards.length);
 
-// the recent charts: a list with no head, as frappe-ui's feed
+// the recent charts: the charts list's own table, its head and its columns' words, fitted to their
+// values as that list's are (critic 5 #26: one look for every list)
 const CHART_COLUMNS = [
-	{ key: "title", width: "minmax(0,1fr)" },
-	{ key: "type", width: "6rem", phone: false },
-	{ key: "modified", width: "15rem", align: "end" },
+	{ key: "title", label: __("Title") },
+	{
+		key: "type",
+		label: __("Type"),
+		phone: false,
+		measure: (c) => chart_type_word(c.chart_type),
+	},
+	{
+		key: "modified",
+		label: __("Changed"),
+		measure: (c) => changed(c),
+	},
 ];
+const changed = (c) => `${c.modified_by} · ${when(c.modified)}`;
 
 const CARD =
 	"flex min-w-0 items-center gap-3 rounded-4 border border-outline-gray-1 bg-surface-elevation-2 px-4 py-3 text-left transition-colors hover:border-outline-gray-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-outline-gray-4";
@@ -499,7 +510,6 @@ const CARD =
 						/>
 					</div>
 					<ListTable
-						:header="false"
 						:columns="CHART_COLUMNS"
 						:rows="home.charts"
 						:href="(c) => chart_href(c.name)"
@@ -517,10 +527,10 @@ const CARD =
 						<template #cell-type="{ row }">{{
 							chart_type_word(row.chart_type)
 						}}</template>
-						<template #cell-modified="{ row }">
-							<span class="truncate text-ink-gray-5"
-								>{{ row.modified_by }} · {{ when(row.modified) }}</span
-							>
+						<template #cell-modified="{ row, cut }">
+							<span class="truncate" :title="changed(row)">{{
+								cut(changed(row))
+							}}</span>
 						</template>
 					</ListTable>
 				</section>
