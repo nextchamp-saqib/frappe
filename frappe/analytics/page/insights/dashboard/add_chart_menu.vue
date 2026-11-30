@@ -52,6 +52,12 @@ Promise.all([
 	call("frappe.analytics.api.get_sources").catch(() => ({ doctypes: [] })),
 ]).then(([charts, metrics, sources]) => {
 	const here = new Set(props.on_dashboard);
+	const seen = {};
+	for (const c of charts || []) {
+		const k = `${c.chart_name || c.name}|${c.chart_type}`;
+		seen[k] = (seen[k] || 0) + 1;
+	}
+	const twins = new Set(Object.keys(seen).filter((k) => seen[k] > 1));
 	level.groups = [
 		{
 			label: __("Saved charts"),
@@ -59,7 +65,13 @@ Promise.all([
 				key: `chart:${c.name}`,
 				label: c.chart_name || c.name,
 				icon: ICONS[c.chart_type] || "lucide-chart-column",
-				hint: here.has(c.name) ? __("on this dashboard") : __(c.chart_type),
+				hint: here.has(c.name)
+					? __("on this dashboard")
+					: twins.has(`${c.chart_name || c.name}|${c.chart_type}`)
+					? // two charts of one name and type: told apart by the ID, as Desk's Link search
+					  // shows a title with its name (P3)
+					  `${__(c.chart_type)} · ${c.name}`
+					: __(c.chart_type),
 				chart: c,
 			})),
 		},

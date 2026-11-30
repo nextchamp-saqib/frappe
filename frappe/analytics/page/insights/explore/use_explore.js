@@ -729,12 +729,13 @@ export function use_explore(props, { embedded = false } = {}) {
 
 	// -- opening: from the address
 
-	// what the card ran that Explore cannot hold (a filter on a record), said over its numbers
+	// what the card ran that its link does not carry (a dashboard's filter on a record, which
+	// reaches each DocType by its own field), said over the numbers with the way to the card's
 	function left_out_words(q) {
 		const left = parse(q.left_out);
 		if (!Array.isArray(left) || !left.length) return "";
 		return __(
-			"Not with {0}, which Explore cannot hold yet: its numbers can differ from the card's.",
+			"The card is also filtered by {0}. Add it under Filters to get the card's numbers.",
 			[left.join(", ")]
 		);
 	}
@@ -835,19 +836,16 @@ export function use_explore(props, { embedded = false } = {}) {
 					steps.value = shown;
 					at.value = shown.length - 1;
 					note.value = {
-						text: [
-							__(
-								"Shown with the dashboard's filters and period, which the chart does not have."
-							),
-							left,
-						]
-							.filter(Boolean)
-							.join(" "),
+						text: __(
+							"Shown with the dashboard's filters and period, which the chart does not have."
+						),
+						description: left || undefined,
 					};
 					load_sources().catch(() => null);
 					return;
 				}
-				if (left) note.value = { text: left };
+				if (left)
+					note.value = { text: __("Not filtered as the card is"), description: left };
 				take_saved = take_baseline = true;
 				draft_key = `chart:${c.name}`;
 				// changes left unsaved when the person went elsewhere come back, still to be saved
