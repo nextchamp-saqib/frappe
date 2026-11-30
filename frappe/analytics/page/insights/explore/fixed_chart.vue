@@ -1,6 +1,6 @@
 <script setup>
-// A saved chart Explore cannot show as steps (several sources, a formula it cannot split). It is
-// drawn from its stored spec, read only: the chart, its result as a list, and the panel's one
+// A saved chart Explore cannot show as steps (several sources, a formula it cannot split), or an
+// unsaved spec of a link (no `name`). It is drawn from its stored spec, read only: the chart, its result as a list, and the panel's one
 // section saying what it is made from and why it cannot be changed here (finding 10, still a
 // choice). A person can still see it, add it to a dashboard, export it, and read About. A List
 // chart is its rows, a page at a time, as its dashboard card reads them; its editor waits on
@@ -60,6 +60,9 @@ async function read(start = 0, spec = props.chart.spec) {
 			// a Number card compares its last period with the one before
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
 		});
+	// an unsaved list is read as Explore reads a list's rows
+	if (!props.chart.name)
+		return call("frappe.analytics.api.get_rows", { rows: spec, start, limit: PAGE });
 	const answer = await call("frappe.analytics.api.get_chart_data", {
 		chart: props.chart.name,
 		start,
@@ -181,10 +184,12 @@ const why = computed(() => why_fixed(props.chart.spec, __));
 const note = computed(() =>
 	is_list.value
 		? __("This list can be changed from Flow or the API for now.")
-		: __(
+		: props.chart.name
+		? __(
 				"Explore cannot change this chart yet: {0}. You can view it, export it and add it to a dashboard.",
 				[why.value]
 		  )
+		: __("Explore cannot change this yet: {0}. You can view it and export it.", [why.value])
 );
 
 defineExpose({ refresh, result, made_from });

@@ -1014,13 +1014,18 @@ export function use_explore(props, { embedded = false } = {}) {
 					};
 				}
 			} else if (q.spec) {
-				next = await steps_for_spec(parse(q.spec) || {});
+				const spec_value = parse(q.spec) || {};
+				const chart_type =
+					spec_value.source && !spec_value.metrics ? "List" : q.chart_type;
+				next = await steps_for_spec(spec_value, chart_type || null);
 				if (!next) {
-					load_error.value = __(
-						"This mixes numbers from several sources, which Explore cannot show yet."
-					);
+					// shown read only with the reason (fixed_chart.vue): what Explore cannot change is
+					// this rule's alone, so a link to any spec opens (Flow's links, ticket 137)
+					steps.value = [];
+					fixed.value = { spec: spec_value, chart_type: chart_type || "Table" };
 					return;
 				}
+				if (chart_type) next[next.length - 1].chart_type = chart_type;
 				next_at = next.length - 1;
 				take_baseline = true;
 			} else if (doctype || q.metric) {
