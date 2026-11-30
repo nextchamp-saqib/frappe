@@ -55,6 +55,12 @@ class Way:
 	groups: tuple[str, ...]
 
 
+def without_other(changes: str) -> str:
+	"""A way's changes, when the grouping it adds takes away the rest as one row, which takes one
+	grouping (critic 5 C-11): said, so it does not go silently."""
+	return _("{0}, and shows no Other: the rest as Other takes one grouping").format(changes)
+
+
 def currency_head(path: str) -> str:
 	"""The part of a currency path a row holds: the currency itself (`currency`), or the record
 	whose field says it (`company` of `company.default_currency`, `parent.company` of a child's)."""
@@ -591,12 +597,15 @@ class Amounts:
 				)
 			else:
 				changes = _("{0}, and reads {1} in place of {2}").format(changes, twin_label, label)
+		other = spec.other and len(group_by) == len(spec.group_by)
+		if spec.other and not other:
+			changes = without_other(changes)
 		return Way(
 			way,
 			label,
 			leads_to,
 			changes,
-			replace(spec, group_by=group_by, metrics=metrics),
+			replace(spec, group_by=group_by, metrics=metrics, other=other),
 			self.c.steps,
 			tuple(groups),
 		)
@@ -625,7 +634,11 @@ class Amounts:
 			have = {g.key for g in self.c.stored.group_by}
 			group_by = (*self.c.stored.group_by, *(FieldGroup(g) for g in groups if g not in have))
 			steps = {**w.steps, source.name: w.spec}
-			out.append(replace(w, spec=replace(self.c.stored, group_by=group_by), steps=steps, groups=groups))
+			stored = self.c.stored
+			other = stored.other and len(group_by) == len(stored.group_by)
+			changes = without_other(w.changes) if stored.other and not other else w.changes
+			spec = replace(stored, group_by=group_by, other=other)
+			out.append(replace(w, changes=changes, spec=spec, steps=steps, groups=groups))
 		return tuple(out)
 
 	def dump_way(self, w) -> dict:

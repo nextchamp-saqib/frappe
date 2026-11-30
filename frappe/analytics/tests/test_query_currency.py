@@ -460,6 +460,25 @@ class TestMixedCurrencies(IntegrationTestCase):
 		)
 		self.assertEqual(sorted(row[-2] for row in run(ways["per_company"]["spec"])["rows"]), self.ledgers)
 
+	def test_a_top_n_with_the_rest_as_other_is_refused_with_ways_that_say_other_goes(self):
+		"""Critic 5 C-11: a way that adds a grouping cannot keep the rest as one row, Other, which
+		takes one grouping. Kept, the way was no spec and the refusal itself failed with a reason
+		about groupings, where the result and its ways should be."""
+		spec = {
+			"version": 1,
+			"metrics": [{**self.metric(), "key": "amount"}],
+			"group_by": ["name"],
+			"order_by": [{"by": "amount", "order": "desc"}],
+			"limit": 1,
+			"other": True,
+		}
+		ways = self.ways(self.refused(spec))
+		self.assertEqual(list(ways), ["per_currency", "per_company"])
+		for way in ways.values():
+			self.assertNotIn("other", way["spec"])
+			self.assertIn("the rest as Other", way["changes"])
+			self.assertTrue(run(way["spec"])["rows"])
+
 	def test_an_amount_beside_a_number_that_cannot_be_read_apart_has_no_way(self):
 		count = {"key": "ledgers", "label": "Ledgers", "doctype": self.LEDGER, "aggregate": "count"}
 		refused = self.refused({"version": 1, "metrics": [self.metric(), count]})
