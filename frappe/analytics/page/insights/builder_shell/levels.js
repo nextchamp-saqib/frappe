@@ -328,6 +328,8 @@ export function new_column_level({ name = "", accept = () => true, made, column 
 		title: name ? __('New column "{0}"', [name]) : __("New column"),
 		placeholder: __("What does the column do?"),
 		noun: __("kind of column"),
+		// each kind says what it does: the names alone do not
+		hints: "always",
 		groups: [
 			{
 				label: "",
