@@ -82,17 +82,11 @@ const COLUMNS = [
 	{
 		key: "title",
 		label: __("Title"),
-		width: "minmax(0,1.6fr)",
 		sort: (m) => m.title.toLowerCase(),
 	},
-	{ key: "how", label: __("Counts by"), width: "8rem" },
-	{
-		key: "reads",
-		label: __("Reads"),
-		width: "minmax(0,1fr)",
-		sort: (m) => m.reads.toLowerCase(),
-	},
-	{ key: "modified", label: __("Changed"), width: "15rem", first: "desc" },
+	{ key: "how", label: __("Counts by") },
+	{ key: "reads", label: __("Reads"), sort: (m) => m.reads.toLowerCase() },
+	{ key: "modified", label: __("Changed"), first: "desc", measure: (m) => changed(m) },
 ];
 
 const open = (m) => go(host, metric_href(m.name));
@@ -147,6 +141,7 @@ const empty_words = computed(() =>
 		: __("No metrics yet. In Explore, a value's ⋯ saves it as a metric.")
 );
 const when = (value) => relative_time(value, host.locale, host.timezone);
+const changed = (m) => `${m.modified_by} · ${when(m.modified)}`;
 </script>
 
 <template>
@@ -166,8 +161,8 @@ const when = (value) => relative_time(value, host.locale, host.timezone);
 		@open="open"
 		@retry="load"
 	>
-		<template #cell-modified="{ row }">
-			<span class="truncate">{{ row.modified_by }} · {{ when(row.modified) }}</span>
+		<template #cell-modified="{ row, cut }">
+			<span class="truncate" :title="changed(row)">{{ cut(changed(row)) }}</span>
 		</template>
 	</RecordList>
 </template>

@@ -13,7 +13,8 @@ import ListTable from "./list_table.vue";
 const props = defineProps({
 	// null while the first page is read
 	rows: { type: Array, default: null },
-	// [{key, label, width, sort?: (row) => value, first?: "asc"|"desc"}]
+	// [{key, label, width?, measure?, figure?, sort?: (row) => value, first?: "asc"|"desc"}]:
+	// with no width a column is fitted to its values (list_table.vue)
 	columns: { type: Array, required: true },
 	initial_sort: { type: Object, default: () => ({ by: "modified", order: "desc" }) },
 	href: { type: Function, required: true },
@@ -44,7 +45,12 @@ const sorted = computed(() => {
 		return (x < y ? -1 : x > y ? 1 : 0) * sign;
 	});
 });
-const shown = computed(() => props.columns.map((c, i) => (i === 0 ? c : { ...c, phone: false })));
+// the first column's icon and its gap are part of its width
+const shown = computed(() =>
+	props.columns.map((c, i) =>
+		i === 0 ? { ...c, extra: props.icon ? 24 : 0 } : { ...c, phone: false }
+	)
+);
 // the screen's own cells, passed on to the table's
 const first_slot = computed(() => `cell-${props.columns[0].key}`);
 const others = computed(() =>
@@ -104,6 +110,7 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 			<ListTable
 				v-else
 				ref="table"
+				scroll
 				:columns="shown"
 				:rows="sorted"
 				:loading="!rows"
@@ -117,7 +124,7 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 				@open="(row) => emit('open', row)"
 				@menu-open="(row) => emit('menu-open', row)"
 			>
-				<template #[first_slot]="{ row }">
+				<template #[first_slot]="{ row, cut }">
 					<span
 						v-if="icon"
 						:class="icon(row)"
@@ -125,13 +132,13 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 						aria-hidden="true"
 					/>
 					<span class="truncate" :title="row[columns[0].key]">{{
-						row[columns[0].key]
+						cut(row[columns[0].key])
 					}}</span>
 				</template>
-				<template v-for="c in others" :key="c.key" #[c.slot]="{ row }">
-					<slot :name="c.slot" :row="row">
+				<template v-for="c in others" :key="c.key" #[c.slot]="{ row, cut }">
+					<slot :name="c.slot" :row="row" :cut="cut">
 						<span class="truncate" :title="String(row[c.key] ?? '')">{{
-							row[c.key] ?? "–"
+							row[c.key] == null ? "–" : cut(String(row[c.key]))
 						}}</span>
 					</slot>
 				</template>

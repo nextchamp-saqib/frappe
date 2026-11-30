@@ -7,7 +7,8 @@
 // - only when the figures and the texts' least widths do not fit does the table scroll sideways.
 // Widths are in px, measured by the caller (list_table.vue measures with the cells' own fonts).
 
-// [{ figure: bool, value: px (widest value), head: px (its head), fixed?: px }]
+// [{ figure: bool, value: px (widest value), head: px (its head), fixed?: px, extra?: px of the
+//   value that is not text (an icon), so a text's least width is its own }]
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
 // narrowest a text column gives way to; head_least: the narrowest a head is cut to; extra:
 // tracks after the columns (a row's ⋯)
@@ -23,7 +24,9 @@ export function plan_columns(
 		Math.max(Math.ceil(c.fixed ?? c.value), c.fixed != null ? 0 : said(c))
 	);
 	const width = columns.map((c, i) =>
-		c.fixed != null || c.figure ? whole[i] : Math.max(Math.min(whole[i], least), said(c))
+		c.fixed != null || c.figure
+			? whole[i]
+			: Math.max(Math.min(whole[i], least + (c.extra || 0)), said(c))
 	);
 	const chrome = gap * Math.max(n - 1, 0) + pad + extra;
 	const sum = () => width.reduce((a, b) => a + b, 0) + chrome;

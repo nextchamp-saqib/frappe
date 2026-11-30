@@ -103,21 +103,15 @@ const COLUMNS = [
 	{
 		key: "title",
 		label: __("Title"),
-		width: "minmax(0,1.6fr)",
 		sort: (c) => c.title.toLowerCase(),
 	},
-	{ key: "type", label: __("Type"), width: "6rem", sort: (c) => c.type },
-	{
-		key: "source",
-		label: __("Reads"),
-		width: "minmax(0,1fr)",
-		sort: (c) => c.source.toLowerCase(),
-	},
-	{ key: "modified", label: __("Changed"), width: "15rem", first: "desc" },
+	{ key: "type", label: __("Type"), sort: (c) => c.type },
+	{ key: "source", label: __("Reads"), sort: (c) => c.source.toLowerCase() },
+	{ key: "modified", label: __("Changed"), first: "desc", measure: (c) => changed(c) },
 	{
 		key: "used",
 		label: __("On dashboards"),
-		width: "minmax(0,1fr)",
+		measure: (c) => used_words(c),
 		first: "desc",
 		sort: (c) => c.dashboards.length,
 	},
@@ -226,6 +220,7 @@ const used_words = (c) =>
 				c.dashboards.length - 1,
 		  ]);
 const when = (value) => relative_time(value, host.locale, host.timezone);
+const changed = (r) => `${r.modified_by} · ${when(r.modified)}`;
 </script>
 
 <template>
@@ -249,13 +244,14 @@ const when = (value) => relative_time(value, host.locale, host.timezone);
 		@menu-open="opened"
 		@dismiss-note="note = null"
 	>
-		<template #cell-used="{ row }">
+		<template #cell-used="{ row, cut }">
 			<a
 				v-if="row.dashboards.length === 1"
 				:href="dashboard_href(row.dashboards[0].name)"
 				class="relative truncate hover:underline"
+				:title="used_words(row)"
 				@click.prevent.stop="go(host, dashboard_href(row.dashboards[0].name))"
-				>{{ used_words(row) }}</a
+				>{{ cut(used_words(row)) }}</a
 			>
 			<span
 				v-else
@@ -265,11 +261,11 @@ const when = (value) => relative_time(value, host.locale, host.timezone);
 						? row.dashboards.map((d) => d.dashboard_name || d.name).join(', ')
 						: __('On no dashboard you can read')
 				"
-				>{{ used_words(row) }}</span
+				>{{ cut(used_words(row)) }}</span
 			>
 		</template>
-		<template #cell-modified="{ row }">
-			<span class="truncate">{{ row.modified_by }} · {{ when(row.modified) }}</span>
+		<template #cell-modified="{ row, cut }">
+			<span class="truncate" :title="changed(row)">{{ cut(changed(row)) }}</span>
 		</template>
 		<ChartDialogs ref="dialogs" @renamed="renamed" @deleted="deleted" />
 		<AddToDashboard

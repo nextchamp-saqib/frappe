@@ -90,11 +90,17 @@ const COLUMNS = [
 	{
 		key: "title",
 		label: __("Title"),
-		width: "minmax(0,2fr)",
 		sort: (d) => d.title.toLowerCase(),
 	},
-	{ key: "cards", label: __("Cards"), width: "6rem", align: "end", first: "desc" },
-	{ key: "modified", label: __("Changed"), width: "minmax(0,1fr)", first: "desc" },
+	{
+		key: "cards",
+		label: __("Cards"),
+		align: "end",
+		figure: true,
+		first: "desc",
+		measure: (d) => (d.desk_view ? __("Desk") : String(d.cards || "–")),
+	},
+	{ key: "modified", label: __("Changed"), first: "desc", measure: (d) => changed(d) },
 ];
 
 // -- a row: open it, and its menu
@@ -203,6 +209,7 @@ const empty_words = computed(() =>
 		: __("No dashboards yet. Make a chart in Explore and add it to a dashboard.")
 );
 const when = (value) => relative_time(value, host.locale, host.timezone);
+const changed = (r) => `${r.modified_by} · ${when(r.modified)}`;
 </script>
 
 <template>
@@ -236,8 +243,8 @@ const when = (value) => relative_time(value, host.locale, host.timezone);
 			>
 			<span v-else>{{ row.cards || "–" }}</span>
 		</template>
-		<template #cell-modified="{ row }">
-			<span class="truncate">{{ row.modified_by }} · {{ when(row.modified) }}</span>
+		<template #cell-modified="{ row, cut }">
+			<span class="truncate" :title="changed(row)">{{ cut(changed(row)) }}</span>
 		</template>
 		<NewDashboardDialog v-model:open="creating" />
 		<Dialog

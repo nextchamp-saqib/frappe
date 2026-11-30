@@ -14,7 +14,8 @@
 //   only when that does not fit;
 // - `scroll`: a result wider than its box scrolls sideways under a sticky header, said by a shade
 //   and a ‹ › button at the edge (a fade alone is missed, and an overlay scrollbar hides at rest);
-// - a column marked `phone: false` leaves the table below `sm`, as the Responsive story hides one;
+// - a column marked `phone: false` leaves the table below `sm`, as the Responsive story hides one,
+//   and a fitted one also leaves before the table would scroll sideways;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
 // - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
@@ -89,7 +90,14 @@ const SURFACES = {
 	card: ["bg-surface-elevation-2", "from-surface-elevation-2", "max-sm:bg-surface-elevation-2"],
 };
 const bg = computed(() => SURFACES[props.surface][0]);
-const hide = (c) => (c.phone === false ? "max-sm:hidden" : "");
+const hide = (c) =>
+	fit.value
+		? fit.value.dropped.has(c.key)
+			? "hidden"
+			: ""
+		: c.phone === false
+		? "max-sm:hidden"
+		: "";
 // a phone keeps the first column (the names) while a result scrolls sideways: frappe-ui's List
 // has no pinned column, and lets a consumer's sticky class win, as the header is pinned. Not with
 // `href`: its row's stretched link would take the pinned cell as its box. 1px off the row's divider
@@ -226,7 +234,8 @@ const widest = computed(() => {
 		const value = widest_of([...values, ...lines(c)], c.figure);
 		// a head's sort arrow and its gap
 		const head = props.header ? widest_of([String(c.label || "")], false, true) + 18 : 0;
-		return { value: value + (c.extra || 0) + 1, head };
+		// 3px over what the page draws: `cut` keeps 2px for a canvas that measures a hair wide
+		return { value: value + (c.extra || 0) + 3, head, extra: c.extra || 0 };
 	});
 });
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -234,16 +243,29 @@ const px = (w) => {
 	const m = /^(\d+(?:\.\d+)?)(px|rem)$/.exec(w || "");
 	return m ? Number(m[1]) * (m[2] === "rem" ? rem() : 1) : null;
 };
-const fit = computed(() => {
-	if (!widest.value || !edges.width.value) return null;
-	const shown = props.columns
-		.map((c, i) => ({ c, w: widest.value[i] }))
-		.filter(({ c }) => !(narrow.value && c.phone === false));
+// a column that may leave (`phone: false`) leaves on a phone, and before the table would scroll
+// sideways: the last of them first
+function plan_for(shown) {
 	const cols = shown.map(({ c, w }) =>
 		c.width ? { fixed: px(c.width) ?? 0, value: 0 } : { figure: !!c.figure, ...w }
 	);
 	if (props.menu) cols.push({ fixed: 2 * rem(), value: 0 });
-	const plan = plan_columns(cols, edges.width.value, { least: 6 * rem() });
+	return plan_columns(cols, edges.width.value, { least: 6 * rem() });
+}
+const fit = computed(() => {
+	if (!widest.value || !edges.width.value) return null;
+	let shown = props.columns
+		.map((c, i) => ({ c, w: widest.value[i] }))
+		.filter(({ c }) => !(narrow.value && c.phone === false));
+	let plan = plan_for(shown);
+	for (;;) {
+		const last = shown.findLastIndex(({ c }) => c.phone === false);
+		if (!plan.scroll || last < 0) break;
+		shown = shown.filter((_, i) => i !== last);
+		plan = plan_for(shown);
+	}
+	const dropped = new Set(props.columns.map((c) => c.key));
+	for (const { c } of shown) dropped.delete(c.key);
 	// each column's width as drawn: the one that grows takes what is left
 	const left = plan.scroll ? 0 : Math.floor(edges.width.value) - plan.total;
 	const widths = Object.fromEntries(
@@ -253,6 +275,7 @@ const fit = computed(() => {
 		tracks: plan_tracks(plan),
 		min_width: plan.scroll ? `${plan.total}px` : undefined,
 		widths,
+		dropped,
 	};
 });
 // a fitted text as its cell shows it: cut at a word, or null when it is whole

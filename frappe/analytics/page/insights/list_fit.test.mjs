@@ -106,6 +106,17 @@ describe("a table narrower than its figures", () => {
   });
 });
 
+test("an icon before a text is not counted in its least width", () => {
+  const p = plan_columns(
+    [
+      { value: 300, head: 40, extra: 24 },
+      { value: 900, head: 40, figure: true },
+    ],
+    100
+  );
+  assert.equal(p.widths[0], 120);
+});
+
 test("a column with its own width keeps it", () => {
   const p = plan_columns(
     [
