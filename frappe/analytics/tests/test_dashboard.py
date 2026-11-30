@@ -219,6 +219,15 @@ class TestDashboard(IntegrationTestCase):
 		filters = json.loads(frappe.db.get_value("Dashboard", DASHBOARD, "filters_json"))
 		self.assertEqual(filters[0]["applies_to"], self.names(["ADB Count"]))
 
+	def test_a_chart_added_from_explore_joins_the_filters_that_name_their_charts(self):
+		"""As a card added in Edit does: a filter that names its charts names the new one too."""
+		self.make_dashboard(applies_to=["ADB Total"], charts=("ADB Total",))
+		frappe.get_doc("Dashboard", DASHBOARD).add_chart(self.charts["ADB Count"])
+		self.assertEqual(
+			api.get_dashboard(DASHBOARD)["filters"][0]["applies_to"], self.names(["ADB Total", "ADB Count"])
+		)
+		self.assertEqual(self.number("ADB Count", DASHBOARD), 2)
+
 	def test_applies_to_is_a_list_of_chart_names(self):
 		total = self.charts["ADB Total"]
 		for wrong in (total, [1], [{"chart": total}]):

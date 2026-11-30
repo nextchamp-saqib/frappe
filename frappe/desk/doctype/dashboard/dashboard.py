@@ -140,6 +140,13 @@ class Dashboard(Document):
 		if any(i.item_type == "Chart" and i.chart == chart for i in self.get("items") or []):
 			return {"added": False}
 		self.append("items", {"item_type": "Chart", "chart": chart, "width": width or "Half"})
+		# it joins every filter, as a card added in Edit does: one that names its charts names it too
+		if self.get("filters_json"):
+			filters = json.loads(self.filters_json)
+			for f in filters:
+				if isinstance(f, dict) and isinstance(f.get("applies_to"), list):
+					f["applies_to"].append(chart)
+			self.filters_json = json.dumps(filters, indent=1, ensure_ascii=False)
 		self.save()
 		return {"added": True}
 
