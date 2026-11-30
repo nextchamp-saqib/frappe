@@ -1,5 +1,6 @@
 // What uses a metric, by kind, as About and the change warning show it (frappe.analytics.api
-// where_used): each kind with its icon, its count and where each of its rows opens.
+// where_used, which gives each chart its owner and dashboards): each kind with its icon, its count
+// and where each of its rows opens.
 import { translate as __ } from "@framework/ui/utils";
 
 import { TYPE_ICONS } from "../builder_shell/chart_options.js";
@@ -13,46 +14,6 @@ export function twin_titles(charts = []) {
 		seen[title] = (seen[title] || 0) + 1;
 	}
 	return new Set(Object.keys(seen).filter((t) => seen[t] > 1));
-}
-
-/** `used` with each twin chart's owner, read from the charts the person may read. */
-export async function with_owners(used, call) {
-	const twins = twin_titles(used?.charts);
-	if (!twins.size) return used;
-	const names = used.charts.filter((c) => twins.has(c.title || c.name)).map((c) => c.name);
-	const rows = await call("frappe.client.get_list", {
-		doctype: "Chart",
-		filters: { name: ["in", names] },
-		fields: ["name", "owner"],
-		limit_page_length: names.length,
-	}).catch(() => []);
-	const owners = Object.fromEntries(rows.map((r) => [r.name, r.owner]));
-	// a person is named by their full name where the person reading may see it
-	const users = await call("frappe.client.get_list", {
-		doctype: "User",
-		filters: { name: ["in", [...new Set(Object.values(owners))]] },
-		fields: ["name", "full_name"],
-	}).catch(() => []);
-	const names_of = Object.fromEntries(users.map((u) => [u.name, u.full_name]));
-	// and the dashboards each is on, of those the person may read
-	const items = await call("frappe.client.get_list", {
-		doctype: "Dashboard Item",
-		parent: "Dashboard",
-		filters: { chart: ["in", names] },
-		fields: ["parent", "chart"],
-		limit_page_length: 0,
-	}).catch(() => []);
-	const boards = {};
-	for (const i of items) (boards[i.chart] ||= []).push(i.parent);
-	return {
-		...used,
-		charts: used.charts.map((c) => ({
-			...c,
-			owner: owners[c.name],
-			owner_name: names_of[owners[c.name]],
-			dashboards: boards[c.name] || [],
-		})),
-	};
 }
 
 /** Each kind with its rows; a chart's row has its type's icon, and a twin's says whose it is. */

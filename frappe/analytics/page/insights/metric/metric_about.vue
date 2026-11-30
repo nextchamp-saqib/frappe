@@ -2,7 +2,7 @@
 // About this metric: who made it and when, and Used in: Charts,
 // Dashboards and Metrics, one row a kind with its count; a row opens its list in place.
 import { computed, onMounted, ref } from "vue";
-import { Button, call, ItemListRow } from "frappe-ui";
+import { Button, ItemListRow } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
@@ -10,7 +10,7 @@ import { error_text } from "../errors.js";
 import HeadMenu from "../builder_shell/head_menu.vue";
 import { long_date } from "../dates.js";
 import { go } from "../explore_link.js";
-import { used_in_kinds, with_owners } from "./used_in.js";
+import { used_in_kinds } from "./used_in.js";
 
 const props = defineProps({
 	anchor: { type: Object, default: null },
@@ -26,7 +26,7 @@ const kind = ref(null); // the kind whose list is open
 
 onMounted(async () => {
 	try {
-		used.value = await with_owners(await props.where_used(), call);
+		used.value = await props.where_used();
 	} catch (e) {
 		error.value = error_text(e, __);
 	}

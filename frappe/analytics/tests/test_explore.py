@@ -310,7 +310,16 @@ class TestExplore(IntegrationTestCase):
 		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
 		self.assertEqual(
 			api.where_used(metric.name)["charts"],
-			[{"name": chart.name, "title": "EX Café chart", "chart_type": "Bar"}],
+			[
+				{
+					"name": chart.name,
+					"title": "EX Café chart",
+					"chart_type": "Bar",
+					"owner": "Administrator",
+					"owner_name": "Administrator",
+					"dashboards": [],
+				}
+			],
 		)
 
 	def test_save_a_chart_with_the_result_it_builds_on(self):

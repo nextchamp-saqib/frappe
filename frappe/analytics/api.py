@@ -1510,27 +1510,44 @@ def condition_in_words(f, doctype=None) -> str:
 @frappe.whitelist()
 @frappe.read_only()
 def where_used(metric: str) -> dict:
-	"""The Charts that read the Metric (as a metric, a formula's part or in a step), the Dashboards
-	that show those Charts, and the formula Metrics that name it: those the user may read."""
+	"""The Charts that read the Metric (as a metric, a formula's part or in a step), each with its
+	owner and the Dashboards it is on, those Dashboards, and the formula Metrics that name it: those
+	the user may read. A chart's row tells two charts of one title apart."""
 	check_enabled()
 	if not frappe.has_permission("Metric", "read", metric):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	users = metric_users(metric)
 	charts = [c for c in users["charts"] if frappe.has_permission("Chart", "read", c["name"])]
-	dashboards = []
-	if charts:
-		dashboards = frappe.get_all(
+	names = [c["name"] for c in charts]
+	owners = (
+		dict(frappe.get_all("Chart", {"name": ["in", names]}, ["name", "owner"], as_list=True))
+		if names
+		else {}
+	)
+	on = {}
+	if names:
+		items = frappe.get_all(
 			"Dashboard Item",
-			filters={"parenttype": "Dashboard", "chart": ["in", [c["name"] for c in charts]]},
-			fields=["parent as name"],
+			filters={"parenttype": "Dashboard", "chart": ["in", names]},
+			fields=["parent", "chart"],
 			distinct=True,
-			pluck="name",
 		)
-		dashboards = [d for d in dashboards if frappe.has_permission("Dashboard", "read", d)]
+		readable = {d for d in {i.parent for i in items} if frappe.has_permission("Dashboard", "read", d)}
+		for i in items:
+			if i.parent in readable:
+				on.setdefault(i.chart, set()).add(i.parent)
 	return {
 		"metrics": [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)],
-		"charts": charts,
-		"dashboards": [{"name": d} for d in sorted(set(dashboards))],
+		"charts": [
+			{
+				**c,
+				"owner": owners.get(c["name"]),
+				"owner_name": frappe.utils.get_fullname(owners.get(c["name"])),
+				"dashboards": sorted(on.get(c["name"], ())),
+			}
+			for c in charts
+		],
+		"dashboards": [{"name": d} for d in sorted(set().union(*on.values()))],
 	}
 
 

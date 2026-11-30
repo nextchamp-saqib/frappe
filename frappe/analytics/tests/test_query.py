@@ -760,7 +760,20 @@ class TestQuery(IntegrationTestCase):
 		self.assertEqual(board["items"][0]["chart_doc"]["name"], chart.name)
 		used = api.where_used("AQ Order Total")
 		self.assertEqual(used["metrics"], ["AQ Average"])
-		self.assertEqual(used["charts"], [{"name": chart.name, "title": "AQ Chart", "chart_type": "Bar"}])
+		# each chart with its owner and the dashboards it is on: the metric page's Used in asks no more
+		self.assertEqual(
+			used["charts"],
+			[
+				{
+					"name": chart.name,
+					"title": "AQ Chart",
+					"chart_type": "Bar",
+					"owner": "Administrator",
+					"owner_name": "Administrator",
+					"dashboards": ["AQ Dashboard"],
+				}
+			],
+		)
 		self.assertEqual(used["dashboards"], [{"name": "AQ Dashboard"}])
 		self.assertIn("AQ Order Total", [m.name for m in api.search_metrics("AQ")])
 		source = {f["fieldname"]: f for f in api.describe_source({"doctype": ORDER})["fields"]}
