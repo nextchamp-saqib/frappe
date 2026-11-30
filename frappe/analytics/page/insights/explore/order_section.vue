@@ -250,6 +250,7 @@ function closed() {
 				<div class="flex items-center gap-1.5">
 					<TabButtons
 						fluid
+						class="min-w-0 flex-1"
 						:model-value="show_draft().some ? 'some' : 'all'"
 						:options="SHOW"
 						:aria-label="__('Show')"
