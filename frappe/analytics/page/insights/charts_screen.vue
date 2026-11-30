@@ -113,7 +113,7 @@ const COLUMNS = [
 		width: "minmax(0,1fr)",
 		sort: (c) => c.source.toLowerCase(),
 	},
-	{ key: "modified", label: __("Changed"), width: "12rem", first: "desc" },
+	{ key: "modified", label: __("Changed"), width: "15rem", first: "desc" },
 	{
 		key: "used",
 		label: __("On dashboards"),

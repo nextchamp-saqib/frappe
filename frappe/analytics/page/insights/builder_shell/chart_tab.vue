@@ -333,13 +333,17 @@ function move_line(k, d) {
 function open_axis_title(el, key, title, placeholder) {
 	editor(el, key, { kind: "text", title, value: o.value[key], placeholder }, (v) => set(key, v));
 }
+// a Row's values run left to right: its value axis is not the Y axis
+const y_min_label = computed(() =>
+	type.value === "Row" ? __("X axis starts at") : __("Y axis starts at")
+);
 function open_y_min(el) {
 	editor(
 		el,
 		"y_min",
 		{
 			kind: "number",
-			title: __("Y axis starts at"),
+			title: y_min_label.value,
 			value: o.value.y_min,
 			placeholder: __("Empty: it follows the data"),
 		},
@@ -654,7 +658,7 @@ const MARK_ICON = {
 			/>
 			<Item
 				icon="lucide-arrow-up-from-line"
-				:label="__('Y axis starts at')"
+				:label="y_min_label"
 				:value="
 					o.stacked === 'percent'
 						? __('0%, to 100%')

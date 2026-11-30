@@ -97,7 +97,7 @@ const COLUMNS = [
 		width: "minmax(0,1fr)",
 		sort: (m) => m.reads.toLowerCase(),
 	},
-	{ key: "modified", label: __("Changed"), width: "12rem", first: "desc" },
+	{ key: "modified", label: __("Changed"), width: "15rem", first: "desc" },
 ];
 
 const open = (m) => go(host, metric_href(m.name));
