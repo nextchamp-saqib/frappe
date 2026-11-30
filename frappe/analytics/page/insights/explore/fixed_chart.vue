@@ -7,7 +7,7 @@
 // choice 12, so the panel says where it can be changed meanwhile. Amounts of several currencies
 // are refused with the engine's ways: one is shown for the visit, and kept by one who may write.
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
-import { call } from "frappe-ui";
+import { Alert, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -19,7 +19,7 @@ import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
 import { save_as_read } from "../charts.js";
-import { can_retry, error_text, is_changed_since } from "../errors.js";
+import { can_retry, error_text, is_changed_since, stale_note } from "../errors.js";
 import { describe_filters } from "../dashboard/card_filters.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { range_label } from "../dashboard/periods.js";
@@ -77,9 +77,15 @@ async function read(start = 0, spec = props.chart.spec) {
 
 // a request's answer is shown only while it is the last one asked (a way, then Back)
 let request = 0;
+// a Refresh that failed over the result on screen keeps it, said to be old, with Retry (T5)
+const stale = ref(null);
+let shown_time = null;
 async function refresh() {
 	const mine = ++request;
+	// a way's result is not the chart's: a failure over it is not kept
+	const had_way = Boolean(way.value);
 	loading.value = true;
+	stale.value = null;
 	error.value = null;
 	retry.value = false;
 	refusal.value = null;
@@ -88,13 +94,22 @@ async function refresh() {
 		const answer = await read();
 		if (mine !== request) return;
 		result.value = answer;
+		shown_time = new Date();
 		// amounts of several currencies are not added: their ways, else the engine's words
 		if (answer?.refused?.ways?.length) refusal.value = answer.refused;
 		else if (answer?.refused) error.value = answer.refused.says;
 	} catch (e) {
 		if (mine !== request) return;
-		error.value = error_text(e, __);
-		retry.value = can_retry(e);
+		// the chart's own spec, asked again: what was on screen still answers it
+		if (can_retry(e) && result.value && !had_way)
+			stale.value = {
+				...stale_note(e, shown_time, { __, locale: host.locale }),
+				retry: refresh,
+			};
+		else {
+			error.value = error_text(e, __);
+			retry.value = can_retry(e);
+		}
 	} finally {
 		if (mine === request) loading.value = false;
 	}
@@ -147,8 +162,11 @@ async function more() {
 		const next = await read(result.value.rows.length);
 		result.value = { ...next, rows: [...result.value.rows, ...next.rows] };
 	} catch (e) {
-		error.value = error_text(e, __);
-		retry.value = can_retry(e);
+		// the rows read so far stay
+		stale.value = {
+			...stale_note(e, shown_time, { __, locale: host.locale, more: true }),
+			retry: more,
+		};
 	} finally {
 		more_loading.value = false;
 	}
@@ -271,6 +289,14 @@ defineExpose({ refresh, result, made_from });
 			:aria-label="__('Result')"
 			data-builder-main
 		>
+			<Alert
+				v-if="stale"
+				theme="amber"
+				:title="stale.text"
+				:description="stale.description"
+				:primary-action="{ label: __('Retry'), onClick: stale.retry }"
+				data-explore="stale"
+			/>
 			<CurrencyRefusal v-if="asks_a_way" :refused="refusal" :taking="taking" @take="take" />
 			<CurrencyRefusal
 				v-else-if="refusal"
