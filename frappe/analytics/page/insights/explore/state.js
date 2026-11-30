@@ -98,8 +98,11 @@ export function new_step(source) {
 		// false for a spec whose numbers named no date: none is added for them
 		picks_date_field: true,
 		range: null, // the period the numbers cover, as the spec's `time.range`
-		sort: null, // {by, order}: `by` is a result column's name
-		limit: null, // a group: only the top N
+		// {by, order, values?}: `by` is a result column's name; `values`, a group's values in the
+		// person's order (My order), the others after them by `order`
+		sort: null,
+		limit: null, // a group: only the first N in the order
+		other: false, // with a limit: the rest as one row, "Other"
 		chart_type: null, // null follows the result
 	};
 }
@@ -592,11 +595,17 @@ function step_spec(steps, i, ctx) {
 	const related = related_of(step);
 	if (related.length) spec.related = related;
 	const by = (name) => keys[labels.indexOf(name)] || name;
-	if (step.group.length && step.sort?.by)
-		spec.order_by = [{ by: by(step.sort.by), order: step.sort.order || "desc" }];
+	if (step.group.length && step.sort?.by) {
+		const mine = step.sort.values?.length ? step.sort.values : null;
+		// in My order, the values not listed follow A to Z
+		const order = { by: by(step.sort.by), order: step.sort.order || (mine ? "asc" : "desc") };
+		if (mine) order.values = [...mine];
+		spec.order_by = [order];
+	}
 	if (step.group.length && step.limit) {
 		spec.limit = step.limit;
 		if (!spec.order_by && keys.length) spec.order_by = [{ by: keys[0], order: "desc" }];
+		if (step.other) spec.other = true;
 	}
 	return spec;
 }
@@ -1122,6 +1131,7 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 			dropped.push(__("the sort by {0}", [label(by)]));
 		else out.sort = step.sort;
 		out.limit = step.limit;
+		out.other = step.other;
 	}
 	// every value gone: the chart counts the new source's rows now, which a person must be told
 	const counts = step.numbers.length > 0 && !out.numbers.length && out.group.length > 0;
@@ -1206,11 +1216,11 @@ export function steps_from_spec(spec, metric_info = () => null, { chart_type = n
 
 function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
-	// a new column, an "any of these" filter on a value, or an order of a group's values the
-	// person arranged, opens only in the screens made for them
+	// a new column or an "any of these" filter on a value opens only in the screens made for them
 	if (spec.calculated?.length || !plain_filters(spec)) return null;
 	const shown = filters_from_spec(spec.filters);
 	if (!shown) return null;
+	// an order of a group's values the person arranged: with flow_tools' explore_gap (ticket 130)
 	if ((spec.order_by || []).some((o) => o.values)) return null;
 	const numbers = [];
 	// what each number reads ("doctype\0Sales Invoice\0") and by which date
@@ -1340,9 +1350,13 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	for (const r of spec.related || []) step.calculated.push(related_from_spec(r));
 	// fields of linked records the spec names, so their labels and types are known
 	step.linked = [];
-	if (spec.order_by?.length)
-		step.sort = { by: spec.order_by[0].by, order: spec.order_by[0].order || "asc" };
+	if (spec.order_by?.length) {
+		const o = spec.order_by[0];
+		step.sort = { by: o.by, order: o.order || "asc" };
+		if (o.values) step.sort.values = [...o.values];
+	}
 	if (spec.limit) step.limit = spec.limit;
+	if (spec.limit && spec.other) step.other = true;
 	return steps;
 }
 

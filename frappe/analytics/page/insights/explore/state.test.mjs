@@ -670,6 +670,23 @@ test("a sort by a number's label is sent by its key; a limit sorts by the first 
   assert.equal(back[0].limit, 10);
 });
 
+test("My order writes the group's values, the rest A to Z; the rest as Other only with a limit", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.sort = { by: "customer", values: ["B", "A"] };
+  assert.deepEqual(to_spec([s], 0, ctx).order_by, [
+    { by: "customer", order: "asc", values: ["B", "A"] },
+  ]);
+  s.other = true;
+  assert.equal(to_spec([s], 0, ctx).other, undefined);
+  s.limit = 5;
+  const spec = to_spec([s], 0, ctx);
+  assert.equal(spec.limit, 5);
+  assert.equal(spec.other, true);
+  s.other = false;
+  assert.equal(to_spec([s], 0, ctx).other, undefined);
+});
+
 test("a formula names the chart's values as chips; a rename follows, the unit follows the formula (choice 13)", () => {
   const s = new_step(SI);
   s.group = [{ field: "posting_date", interval: "Monthly" }];
