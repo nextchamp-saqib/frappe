@@ -9,6 +9,7 @@ import {
   condition_of_range,
   key_of,
   list_filters,
+  metric_of_doc,
   mode,
   new_step,
   range_as_filter,
@@ -1718,4 +1719,16 @@ test("a result grouped by one thing holds one row of it each", () => {
     group: [{ field: "customer" }, { field: "territory" }],
   };
   assert.deepEqual([...one_per_row([two, again], 1)], []);
+});
+
+test("a Metric's decimals are its places, as the spec reads a saved one", () => {
+  const doc = {
+    metric_name: "Conversion",
+    type: "Formula",
+    formula: "{A} / {B}",
+    format: "Percent",
+    decimals: "1",
+  };
+  assert.equal(metric_of_doc(doc).precision, 1);
+  assert.equal(metric_of_doc({ ...doc, decimals: "" }).precision, undefined);
 });

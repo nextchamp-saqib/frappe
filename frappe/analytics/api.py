@@ -1405,7 +1405,7 @@ def search_metrics(
 				"formula",
 				"filters",
 				"format",
-				"precision",
+				"decimals",
 				"certified",
 				"good_direction",
 			],

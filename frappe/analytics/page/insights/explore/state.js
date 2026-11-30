@@ -404,8 +404,8 @@ export function metric_of_doc(d, label) {
 	label = String(label || d.metric_name || d.name || "").replace(/[{}]/g, "") || "Value";
 	const key = key_of(label);
 	const out = { key, label, format: String(d.format || "Number").toLowerCase() };
-	if (d.precision !== undefined && d.precision !== null && d.precision !== "")
-		out.precision = Number(d.precision);
+	if (d.decimals !== undefined && d.decimals !== null && d.decimals !== "")
+		out.precision = Number(d.decimals);
 	if (d.type === "Formula") {
 		const taken = new Set([key]);
 		const keys = {};

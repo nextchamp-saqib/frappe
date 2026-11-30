@@ -22,6 +22,7 @@ class Metric(Document):
 		aggregate: DF.Literal["Count", "Sum", "Average", "Min", "Max", "Count Distinct"]
 		certified: DF.Check
 		date_field: DF.Literal[None]
+		decimals: DF.Literal["", "0", "1", "2", "3", "4", "5", "6"]
 		description: DF.SmallText | None
 		document_type: DF.Link | None
 		field: DF.Literal[None]
@@ -30,14 +31,9 @@ class Metric(Document):
 		formula: DF.Code | None
 		good_direction: DF.Literal["", "Higher", "Lower"]
 		metric_name: DF.Data
-		precision: DF.Literal["", "0", "1", "2", "3", "4", "5", "6"]
 		type: DF.Literal["Aggregate", "Formula"]
 		version: DF.Int
 	# end: auto-generated types
-
-	# the Precision field takes the name of `Document.precision(fieldname)`, which rounds a Float,
-	# Currency or Percent field: a Metric has none
-	precision = None
 
 	def validate(self):
 		if self.filters:

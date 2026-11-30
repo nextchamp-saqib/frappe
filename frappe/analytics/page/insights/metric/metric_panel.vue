@@ -214,7 +214,7 @@ const value_field = computed(() => m.fields.value.find((f) => f.fieldname === do
 // -- Format
 
 const FORMATS = ["Number", "Currency", "Percent"].map((v) => ({ label: __(v), value: v }));
-const PRECISIONS = [
+const DECIMALS = [
 	{ label: __("Default"), value: "" },
 	..."0123456".split("").map((v) => ({ label: v, value: v })),
 ];
@@ -230,7 +230,7 @@ const bind = (field) => ({
 const format_text = computed(() =>
 	[
 		__(doc.format || "Number"),
-		doc.precision ? __("{0} decimals", [doc.precision]) : "",
+		doc.decimals ? __("{0} decimals", [doc.decimals]) : "",
 		doc.good_direction ? __("{0} is better", [__(doc.good_direction)]) : "",
 		doc.certified ? __("Certified") : "",
 	]
@@ -404,7 +404,7 @@ const format_text = computed(() =>
 				<span>{{ __("Format") }}</span>
 				<Select :options="FORMATS" v-bind="bind('format')" data-metric="format" />
 				<span>{{ __("Decimals") }}</span>
-				<Select :options="PRECISIONS" v-bind="bind('precision')" data-metric="precision" />
+				<Select :options="DECIMALS" v-bind="bind('decimals')" data-metric="decimals" />
 				<span>{{ __("Better when") }}</span>
 				<Select
 					:options="DIRECTIONS"

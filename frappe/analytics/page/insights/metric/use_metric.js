@@ -32,7 +32,7 @@ export const EDITED = [
 	"filters",
 	"formula",
 	"format",
-	"precision",
+	"decimals",
 	"good_direction",
 	"certified",
 	"description",

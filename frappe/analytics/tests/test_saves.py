@@ -198,16 +198,21 @@ class TestSaveAsRead(IntegrationTestCase):
 	def test_a_metric_saves_as_read_and_again_with_what_the_save_returned(self):
 		read = self.metric()
 		first = api.save_as_read("Metric", read.name, {"description": "mine"}, str(read.modified))
-		second = api.save_as_read("Metric", read.name, {"precision": "2"}, str(first["modified"]))
+		second = api.save_as_read("Metric", read.name, {"decimals": "2"}, str(first["modified"]))
 		stored = frappe.get_doc("Metric", read.name)
-		self.assertEqual((stored.description, stored.precision), ("mine", "2"))
+		self.assertEqual((stored.description, stored.decimals), ("mine", "2"))
 		self.assertEqual(str(stored.modified), str(second["modified"]))
 
-	def test_the_metric_doctype_saves_with_its_precision_field(self):
+	def test_a_metrics_decimals_are_its_numbers_places(self):
 		# a DocType is saved in developer mode only when no field takes a name of its controller
 		frappe.get_doc("DocType", "Metric").validate_field_name_conflicts()
-		# the field holds its value, and the form reads it
-		self.assertEqual(frappe.get_doc({"doctype": "Metric", "precision": "2"}).precision, "2")
+		# no field hides `Document.precision`, which the form calls on every Float field
+		self.assertTrue(callable(frappe.get_doc({"doctype": "Metric"}).precision))
+		metric = self.metric()
+		metric.decimals = "1"
+		metric.save()
+		[column] = api.query({"version": 1, "metrics": [{"metric": metric.name}]})["columns"]
+		self.assertEqual(column["precision"], 1)
 
 	def test_a_metric_changed_since_it_was_read_is_not_overwritten(self):
 		read = self.metric()

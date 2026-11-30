@@ -11,7 +11,7 @@
   "certified",
   "column_break_main",
   "format",
-  "precision",
+  "decimals",
   "good_direction",
   "description",
   "source_section",
@@ -62,13 +62,6 @@
    "fieldtype": "Select",
    "label": "Format",
    "options": "Number\nCurrency\nPercent"
-  },
-  {
-   "description": "Decimal places. Empty means 0 for counts and 2 otherwise.",
-   "fieldname": "precision",
-   "fieldtype": "Select",
-   "label": "Precision",
-   "options": "\n0\n1\n2\n3\n4\n5\n6"
   },
   {
    "description": "Which way of a change is good news. Empty: a change is shown without a colour.",
@@ -149,12 +142,19 @@
    "hidden": 1,
    "label": "Version",
    "read_only": 1
+  },
+  {
+   "description": "Decimal places. Empty means 0 for counts and 2 otherwise.",
+   "fieldname": "decimals",
+   "fieldtype": "Select",
+   "label": "Decimals",
+   "options": "\n0\n1\n2\n3\n4\n5\n6"
   }
  ],
  "icon": "hash",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-30 14:57:37.544579",
+ "modified": "2026-11-30 15:55:31.780752",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Metric",

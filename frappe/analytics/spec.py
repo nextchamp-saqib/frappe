@@ -2052,7 +2052,7 @@ def _metric_doc(value: dict) -> AggregateMetric | FormulaMetric:
 	label = name
 	shape = "formula" if d.type == "Formula" else "metric"
 	fmt = _choice(DOCTYPE_FORMATS.get(d.format or "Number"), f"{shape}.format", f"{where}: format")
-	precision = int(d.precision) if d.precision not in (None, "") else None
+	precision = int(d.decimals) if d.decimals not in (None, "") else None
 	good = d.good_direction or None
 	if good not in (None, *GOOD_DIRECTIONS):
 		refuse(
