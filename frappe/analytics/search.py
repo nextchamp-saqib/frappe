@@ -13,9 +13,9 @@ READ, LIMIT = 20, 5
 
 
 def awesomebar_search(txt: str) -> list[dict]:
-	"""The charts and metrics the user may read whose name holds `txt`, each opening its own page of
-	Insights. A name that is `txt` ranks above Desk's "Search for" row (100), a name that starts with
-	it under that row, one that holds it lower."""
+	"""The charts and metrics that open for the user whose name holds `txt`, each opening its own
+	page of Insights. A name that is `txt` ranks first, above Desk's own rows; a name that starts
+	with it under Desk's "Search for" row (100), one that holds it lower."""
 	if not is_enabled():
 		return []
 	like = f"%{like_text(txt)}%"
@@ -35,6 +35,7 @@ def awesomebar_search(txt: str) -> list[dict]:
 			as_list=True,
 		)
 		found = sorted(found, key=lambda row: -rank(row[1], txt))
+		opens = [(name, title) for name, title in found if not refused(doctype, name)]
 		out += [
 			{
 				"label": label.format(title),
@@ -43,13 +44,26 @@ def awesomebar_search(txt: str) -> list[dict]:
 				"index": rank(title, txt),
 				"route": f"/desk/insights/{path}/{quote(name, safe='')}",
 			}
-			for name, title in found[:LIMIT]
+			for name, title in opens[:LIMIT]
 		]
 	return out
 
 
+def refused(doctype: str, name: str) -> str | None:
+	"""Why the page of this chart or metric would refuse the user, in its words; the same call the
+	page makes, so the search never offers what will not open (critic 5 #9)."""
+	from frappe.analytics import api
+
+	if doctype == "Chart":
+		return api.get_chart(name).get("locked")
+	return api.get_metric_lock(name)
+
+
 def rank(title: str, txt: str) -> int:
+	"""The hook's `index` is on Desk's own scale. Desk ranks its rows by `fuzzy_match.js`, whose
+	score grows with the text: 100, 15 for the first letter, and at most 25 + 30 + 30 a letter.
+	A name that is `txt` ranks above that ceiling, so Enter opens it."""
 	title, txt = title.casefold(), txt.casefold()
 	if title == txt:
-		return 110
+		return 100 + 15 + 85 * len(txt) + 1
 	return 90 if title.startswith(txt) else 70

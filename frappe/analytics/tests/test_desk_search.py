@@ -4,6 +4,8 @@ import frappe
 from frappe.desk.search import awesomebar_search
 from frappe.tests import IntegrationTestCase
 
+READER = "qzx-search-reader@example.com"
+
 
 class TestDeskSearch(IntegrationTestCase):
 	"""Desk's search finds a chart and a metric by its name (critic 4 #5)."""
@@ -41,6 +43,37 @@ class TestDeskSearch(IntegrationTestCase):
 		# the metric is named so: above Desk's "Search for" row; the chart's name starts so: under it
 		self.assertGreater(metric["index"], 100)
 		self.assertLess(chart["index"], 100)
+
+	def test_a_typed_name_ranks_above_desks_own_rows(self):
+		"""Desk scores its rows by fuzzy_match.js: "Net Sales" against the report "Payment Terms
+		Status for Sales Order" scores 213, and an exact name of 9 letters 345 (measured in Desk)."""
+		(metric,) = [r for r in awesomebar_search("qzx open") if r["type"] == "Metric"]
+		self.assertGreater(metric["index"], 345)
+
+	def test_only_what_opens_for_the_reader_is_offered(self):
+		spec = {"version": 1, "metrics": [{"key": "n", "doctype": "Error Log", "aggregate": "count"}]}
+		chart = frappe.get_doc(
+			{"doctype": "Chart", "chart_name": "Qzx Errors", "chart_type": "Number", "spec": json.dumps(spec)}
+		).insert()
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "Qzx Errors",
+				"document_type": "Error Log",
+				"aggregate": "Count",
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
+		if not frappe.db.exists("User", READER):
+			frappe.get_doc({"doctype": "User", "email": READER, "first_name": "Qzx"}).insert()
+		frappe.get_doc("User", READER).add_roles("Desk User")
+		labels = lambda: {r["label"] for r in awesomebar_search("qzx")}  # noqa: E731
+		self.assertIn("Qzx Errors Metric", labels())
+		with self.set_user(READER):
+			found = labels()
+		# the ToDo ones open for a Desk User; the Error Log ones would refuse
+		self.assertEqual(found, {"Qzx Open ToDos Chart", "Qzx Open Metric"})
 
 	def test_nothing_is_found_while_insights_is_off(self):
 		with self.change_settings("System Settings", enable_analytics=0):
