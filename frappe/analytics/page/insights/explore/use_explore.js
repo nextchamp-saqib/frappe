@@ -44,6 +44,7 @@ import {
 	new_step,
 	number_keys,
 	number_labels,
+	title_values,
 	numbers_of,
 	later_gone,
 	reconcile,
@@ -704,9 +705,10 @@ export function use_explore(props, { embedded = false } = {}) {
 		// a title typed in the Chart tab is the chart's name: it has one
 		if (step.value.options?.title) return step.value.options.title;
 		const many = counted.value;
-		const count = labels.value.length === 1 && labels.value[0] === __("Count");
+		const values = title_values(step.value, (f) => label_of(shown.value, f), __);
+		const count = values.length === 1 && values[0] === __("Count");
 		const and = (list) => list.reduce((a, b) => __("{0} and {1}", [a, b]));
-		const what = count || !labels.value.length ? many : and(labels.value);
+		const what = count || !values.length ? many : and(values);
 		const by = step.value.group.map((g) => {
 			const grain = INTERVALS.find((i) => i.value === g.interval);
 			return grain ? __(grain.label) : word(shown.value, g.field);

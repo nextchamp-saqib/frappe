@@ -358,6 +358,23 @@ export function number_labels(step, label_of, __) {
 	});
 }
 
+/** The values a chart's name says, each once: a column that shows a value another way ("% of
+ * total", "Running total") beside that value adds nothing to the name ("Invoices by Territory",
+ * not "Invoices and Invoices: % of total by Territory"). */
+export function title_values(step, label_of, __) {
+	const labels = number_labels(step, label_of, __);
+	const numbers = numbers_of(step);
+	const plain = new Set(
+		numbers.filter((n) => !n.show_as).map((n) => value_label(n, label_of, __))
+	);
+	const out = [];
+	numbers.forEach((n, k) => {
+		const label = n.show_as && plain.has(value_label(n, label_of, __)) ? null : labels[k];
+		if (label && !out.includes(label)) out.push(label);
+	});
+	return out;
+}
+
 /** A key made from a label or a name, as the spec makes it (`spec.key_of`): "Net Sales" is
  * `net_sales`. */
 export function key_of(text) {

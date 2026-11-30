@@ -1828,3 +1828,39 @@ test("a Metric's decimals are its places, as the spec reads a saved one", () => 
   assert.equal(metric_of_doc(doc).precision, 1);
   assert.equal(metric_of_doc({ ...doc, decimals: "" }).precision, undefined);
 });
+
+import { title_values } from "./state.js";
+
+test("critic 4 F-29: a chart's name says each value once, a share of it beside it adds nothing", () => {
+  const label = (f) => ({ grand_total: "Grand Total" }[f] || f);
+  const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
+  const count = {
+    kind: "field",
+    aggregate: "Count",
+    id: "c",
+    label: "Invoices",
+  };
+  const share = {
+    ...count,
+    id: "p",
+    label: "Invoices: % of total",
+    show_as: "share_of_total",
+  };
+  const step = { group: [{ field: "territory" }], numbers: [count, share] };
+  assert.deepEqual(title_values(step, label, __), ["Invoices"]);
+  // a share alone is the value the chart is about: it stays
+  const alone = { group: step.group, numbers: [share] };
+  assert.equal(title_values(alone, label, __).length, 1);
+  // two values each say themselves
+  const sum = {
+    kind: "field",
+    aggregate: "Sum",
+    field: "grand_total",
+    id: "s",
+  };
+  assert.equal(
+    title_values({ group: step.group, numbers: [count, sum] }, label, __)
+      .length,
+    2
+  );
+});
