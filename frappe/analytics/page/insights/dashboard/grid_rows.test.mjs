@@ -25,3 +25,10 @@ test("numbers in a row of numbers take the row's height; one beside a chart does
     ["a", "b", "c", "d"]
   );
 });
+
+test("critic 5 #14, #15: each figure of a row moves down to the lowest one's line", async () => {
+  const { figure_pads } = await import("./grid_rows.js");
+  // Net Sales names its company over its figure; Invoices has none; a subtitle of three lines
+  assert.deepEqual(figure_pads([88, 66, 66.4, 100]), [12, 34, 33.5, 0]);
+  assert.deepEqual(figure_pads([50, 50]), [0, 0]);
+});

@@ -30,3 +30,45 @@ export function number_rows(items, is_number, layout = "wide") {
 			.map((item) => item._key)
 	);
 }
+
+/** How far down each figure of a row moves so that the row's figures stand on one line: `tops` is
+ * where each card's first figure's line ends, below its card's own top (its foot is near its
+ * baseline at every size the figure takes); the lowest stays, the others move to it. */
+export function figure_pads(tops) {
+	const lowest = Math.max(...tops);
+	return tops.map((top) => Math.max(0, Math.round((lowest - top) * 2) / 2));
+}
+
+// the numbers of a row stand on one line, whatever each card holds above its figure (a subtitle
+// of one line or three, a company named over a figure), in a row of numbers (`number_rows`) or
+// beside a chart (critic 5 #14, #15). Measured, once a frame, for the whole grid: every card
+// starts at its row's top, so a row is the cards that start at one height.
+const waiting = new WeakSet();
+export function level_figures(grid) {
+	if (!grid || waiting.has(grid)) return;
+	waiting.add(grid);
+	requestAnimationFrame(() => {
+		waiting.delete(grid);
+		const items = [...grid.children].filter((el) => el.querySelector("[data-number-open]"));
+		const figure_of = (el) => el.querySelector("[data-number-open]");
+		for (const el of items) figure_of(el).style.paddingTop = "";
+		const rows = new Map();
+		for (const el of items) {
+			if (!el.querySelector("[data-figure]")) continue;
+			const top = Math.round(el.getBoundingClientRect().top);
+			if (!rows.has(top)) rows.set(top, []);
+			rows.get(top).push(el);
+		}
+		for (const row of rows.values()) {
+			if (row.length < 2) continue;
+			const feet = row.map(
+				(el) =>
+					el.querySelector("[data-figure]").getBoundingClientRect().bottom -
+					el.getBoundingClientRect().top
+			);
+			figure_pads(feet).forEach((pad, k) => {
+				if (pad) figure_of(row[k]).style.paddingTop = `${pad}px`;
+			});
+		}
+	});
+}

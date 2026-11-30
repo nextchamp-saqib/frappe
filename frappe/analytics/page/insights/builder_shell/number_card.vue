@@ -178,7 +178,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					</div>
 					<div
 						v-if="subtitle && !refused && !error && !loading"
-						class="line-clamp-2 break-words text-p-xs text-ink-gray-5"
+						class="break-words text-p-xs text-ink-gray-5"
 						:title="subtitle"
 						data-number-subtitle
 					>

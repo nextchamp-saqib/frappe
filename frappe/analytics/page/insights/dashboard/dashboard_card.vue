@@ -9,7 +9,7 @@
 // rows and Download; a click on a bar, a point or a number opens the rows behind it.
 // In Edit a click selects the card and opens it in the panel; its grip moves it, its × removes
 // it, both always in view (N1), and its right edge resizes it once it is selected.
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from "vue";
 import { Button, Textarea, call } from "frappe-ui";
 import { ChartContainer } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
@@ -38,6 +38,7 @@ import {
 import { period_label, range_label, range_of } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
+import { level_figures } from "./grid_rows.js";
 import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
 import { save_as_read } from "../charts.js";
 import { plural } from "../explore/state.js";
@@ -678,11 +679,30 @@ function on_state_action(key) {
 	else if (key === "explore") full_menu.value[0].onClick();
 }
 
+// a number in a row of numbers puts its figure on the row's line (grid_rows.js): measured again
+// whenever the card's size changes, as when its figures, subtitle or width do
+const root = ref(null);
+const sizes = new ResizeObserver(() => level_figures(root.value?.parentElement?.parentElement));
+// the card's own box is the row's height: its figure and its head are watched for their own
+function watch_sizes() {
+	if (!root.value) return;
+	sizes.observe(root.value);
+	for (const el of root.value.querySelectorAll("[data-number-open], [data-slot=chart-header]"))
+		sizes.observe(el);
+}
+onMounted(watch_sizes);
+onUpdated(watch_sizes);
+onBeforeUnmount(() => {
+	sizes.disconnect();
+	level_figures(root.value?.parentElement?.parentElement);
+});
+
 const FRAME = "rounded-4 border bg-surface-elevation-2";
 </script>
 
 <template>
 	<div
+		ref="root"
 		class="relative h-full min-w-0"
 		:class="editing ? 'cursor-pointer' : ''"
 		:data-card="item.chart || item._key"
