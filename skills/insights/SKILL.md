@@ -57,7 +57,7 @@ Assigned To and Tags (Desk's list columns `_assign` and `_user_tags`): `{"field"
 - `{"key": "tax", "label": "Tax", "arithmetic": "{total} - {net_total}", "format": "currency"}`: `+ - * /` and brackets over number fields and numbers. An empty own field is 0; a division by 0 is Not set. Two amounts in different currencies are refused: use amounts of one currency, or name one with `"currency": "<a Currency field>"`.
 - `{"key": "city", "label": "City", "text": "full_name", "take": "first_word", "case": "lower"}`: a text field trimmed; `take` and `case` (`lower`, `upper`) are optional.
 
-A new column is made on a DocType's rows, never on a step's.
+A new column is made on a DocType's rows, never on a step's. Explore shows each in its Columns section, where the user can change it, and offers it as a field in every list of fields.
 
 **time**: `interval` is `hour`, `day`, `week`, `month`, `quarter` or `year`; the result has a `period` column. `range` is one of:
 - this or the last calendar period: `{"calendar": "current", "unit": "year"}`, `{"calendar": "previous", "unit": "quarter"}`
@@ -71,7 +71,7 @@ There is no `timespan` key: a period is always `time.range`.
 
 **order_by** names a metric's key, a group's field or `period`. **limit** with order_by gives a top N. A group's values in an order the user gives (a process's steps, not A to Z): `{"by": "status", "values": ["Draft", "Approved", "Done"]}`. Those come first, in that order, the others after them; `null` is the Not set group. Only a group takes `values`, never a number, `period` or a group in ranges.
 
-**A list of records** (chart type `List`): not a spec but a rows query: `{"version": 1, "source": {"doctype": "Order"}, "columns": ["name", "customer", "delivery_date"], "filters": [...], "order_by": [{"by": "delivery_date", "order": "asc"}]}`. It takes `calculated` too: a date by its period is `{"key": "order_month", "label": "Month", "period": "order_date", "interval": "month"}`, only in a list. `date_field` with `"time": {"range": ...}` gives its period, and `limit` the most rows it shows. A list has no `time.interval`. Run it with `insights_query` and `chart_type` `List`; save it with `insights_save_chart` and `chart_type` `List`.
+**A list of records** (chart type `List`): not a spec but a rows query: `{"version": 1, "source": {"doctype": "Order"}, "columns": ["name", "customer", "delivery_date"], "filters": [...], "order_by": [{"by": "delivery_date", "order": "asc"}]}`. It takes `calculated` too: a date by its period is `{"key": "order_month", "label": "Month", "period": "order_date", "interval": "month"}`, only in a list. `date_field` with `"time": {"range": ...}` gives its period, and `limit` the most rows it shows. A list has no `time.interval`. Run it with `insights_query` and `chart_type` `List`; save it with `insights_save_chart` and `chart_type` `List`. Explore opens it as a list not grouped, its columns in order in its Columns section, and saves it back as a list.
 
 ## How to say common questions
 
