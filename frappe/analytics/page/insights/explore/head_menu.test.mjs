@@ -52,7 +52,7 @@ test("a value's head sorts largest first and marks the sort that holds", () => {
       ["Smallest first", false],
     ]
   );
-  assert.equal(out[1].options[0].label, "Filter by this value…");
+  assert.equal(out[1].options[0].label, "Filter by Count…");
 });
 
 test("a period's head is not sorted; a result that cannot go on says why", () => {

@@ -45,7 +45,7 @@ export function head_options(column, at, act, __ = fill) {
 	if (is_value) {
 		// a value of a grouped result is filtered in the step after it (127's row)
 		work.push({
-			label: __("Filter by this value…"),
+			label: __("Filter by {0}…", [column.label]),
 			icon: "lucide-filter",
 			disabled: Boolean(at.next),
 			description: at.next || undefined,
