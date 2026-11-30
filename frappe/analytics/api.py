@@ -308,10 +308,11 @@ def get_chart_data(
 def record_as_filters(spec: Spec | Rows, record_filters, skipped) -> dict[str, list | None]:
 	"""Each of a card's filters on a record as the spec filters it ran as on the chart's source, so
 	Explore opens the card with them under Filters. None when a spec's filters cannot hold it: a
-	chart over steps (the filter is in a step), sources filtered by different fields, or a List. A
+	chart or a list over steps (the filter is in a step), or sources filtered by different fields. A
 	filter the card skipped did not run, and is not here; the card says it was skipped."""
 	ran_not = {s["filter"][0] for s in skipped if s.get("reason") == "record"}
-	sources = () if isinstance(spec, Rows) or spec.steps else spec_doctypes(spec)
+	over_steps = not spec.source.doctype if isinstance(spec, Rows) else spec.steps
+	sources = () if over_steps else spec_doctypes(spec)
 	out = {}
 	for r in record_filters:
 		if r.fieldname in ran_not and len(sources) == 1:

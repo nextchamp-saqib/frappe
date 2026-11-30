@@ -3071,6 +3071,35 @@ class TestCases(IntegrationTestCase):
 		card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
 		self.assertEqual(card["run"]["record_as_filters"], {"customer": None})
 
+	def test_a_list_cards_record_filter_opens_in_explore_as_the_filters_the_card_ran(self):
+		"""A List card on a DocType filters its rows by a record as a number does: Open in Explore
+		carries it under Filters, and Explore's rows are the card's (critic 4 #1: 24 on the card, 42
+		in Explore)."""
+		orders = self.saved_chart("RV08 list", "List", fixture_spec(self.cases["RV08"]["rows"]))
+		doc = self.record_dashboard([orders])
+		frappe.set_user(USERS["kaveri"])
+		card = api.get_chart_data(orders, filters={"customer": JAIPUR}, dashboard=doc.name)
+		held = card["run"]["record_as_filters"]
+		self.assertEqual(held, {"customer": [["customer", "=", JAIPUR]]})
+		rows = card["chart"]["spec"]
+		rows["filters"] = [*rows.get("filters", []), *held["customer"]]
+		self.assertEqual(api.get_rows(rows)["total"], card["result"]["total"])
+		frappe.set_user("Administrator")
+		# a grouped card, drawn as a bar or a table, carries it the same way
+		grouped = fixture_spec(self.entry("UR40", "invoices")["spec"])
+		grouped["group_by"] = ["customer"]
+		for kind in ("Bar", "Table"):
+			chart = self.saved_chart(f"UR40 by customer {kind}", kind, grouped)
+			doc = self.record_dashboard([chart])
+			frappe.set_user(USERS["kaveri"])
+			card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+			held = card["run"]["record_as_filters"]["customer"]
+			self.assertEqual(held, [["customer", "=", JAIPUR]], kind)
+			spec = card["chart"]["spec"]
+			spec["filters"] = [*spec.get("filters", []), *held]
+			self.assertEqual(api.query(spec)["rows"], card["result"]["rows"], kind)
+			frappe.set_user("Administrator")
+
 	def test_a_result_names_what_user_permissions_limited(self):
 		"""Kaveri reads her company's rows alone: a number, and a list, say so for the chart to say
 		"Shows what you can read". One they do not limit says nothing."""
