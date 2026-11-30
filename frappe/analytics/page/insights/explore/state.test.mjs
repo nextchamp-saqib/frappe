@@ -571,6 +571,7 @@ test("related lists: the rest, in name order, waits behind All", () => {
 
 import {
   add_after,
+  after_close,
   is_empty_step,
   is_filter_step,
   number_labels,
@@ -838,6 +839,33 @@ test("Group By again: a new step, counting the earlier step's field, unique", ()
   assert.equal(is_empty_step(steps[1]), false);
   assert.equal(is_empty_step(new_step({ type: "Result" })), true);
   assert.equal(is_empty_step(new_step(SI)), false);
+});
+
+test("grammar A2: a step made after the values and closed before a pick leaves the chart as it was", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  for (const kind of ["group", "filters"]) {
+    const { steps, at } = add_after([first], kind);
+    assert.deepEqual(after_close(steps, at, kind), [first]);
+  }
+  // a filtering step given Group By loses it again; its filter stays
+  const filtered = add_after([first], "filters").steps;
+  filtered[1].filters = [["count", ">", 20]];
+  const both = add_after(filtered, "group").steps;
+  assert.deepEqual(both[1].shows, ["filters", "group"]);
+  const out = after_close(both, 1, "group");
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[1].shows, ["filters"]);
+  assert.deepEqual(out[1].filters, [["count", ">", 20]]);
+  // a step holding a pick of the person's stays as it is, its Count kept when its group went
+  const grouped = add_after([first], "group").steps;
+  grouped[1].group = [{ field: "count" }];
+  grouped[1].numbers = numbers_without_group(grouped[1]);
+  grouped[1].group = [];
+  assert.equal(after_close(grouped, 1, "group").length, 2);
+  assert.deepEqual(grouped[1].shows, ["group"]);
+  // the first step never goes
+  assert.deepEqual(after_close([first], 0, "group"), [first]);
 });
 
 test("Group By in ranges: each range's words, and a typed group in the spec", () => {

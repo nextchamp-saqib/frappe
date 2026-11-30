@@ -13,7 +13,7 @@ import FiltersSection from "./filters_section.vue";
 import GroupBySection from "./group_by_section.vue";
 import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
-import { INTERVALS, is_empty_step, mode } from "./state.js";
+import { INTERVALS, after_close, is_empty_step, mode } from "./state.js";
 
 const props = defineProps({
 	index: { type: Number, required: true },
@@ -70,12 +70,10 @@ watch(
 	},
 	{ immediate: true }
 );
-// a step made by the foot's row and left empty when its picker closes (Escape, a click outside);
-// one made to group the result again stays, with its Values: the result's rows can be counted or
-// averaged without a group
-function closed() {
-	if (props.index > 0 && props.index === ex.steps.value.length - 1 && is_empty_step(step.value))
-		if (!has_group.value) ex.remove_step(props.index);
+// a step made by the foot's row and closed before anything was picked (Escape, a click outside)
+function closed(kind) {
+	const out = after_close(ex.steps.value, props.index, kind);
+	if (out.length < ex.steps.value.length) ex.remove_step(props.index);
 }
 
 const root = ref(null);
@@ -124,9 +122,9 @@ watch(
 		</div>
 		<SourceSection v-if="index === 0" />
 		<template v-if="step">
-			<FiltersSection v-if="has_filters" joins @closed="closed" />
+			<FiltersSection v-if="has_filters" joins @closed="closed('filters')" />
 			<template v-if="has_group">
-				<GroupBySection @closed="closed" />
+				<GroupBySection @closed="closed('group')" />
 				<ValuesSection />
 				<ColumnsSection v-if="is_rows" />
 			</template>

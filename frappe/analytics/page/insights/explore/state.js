@@ -1009,6 +1009,19 @@ export function is_empty_step(step) {
 	);
 }
 
+/** The steps after step `i`'s `kind` picker ("filters" | "group") closed. Grammar A2: Escape or a
+ * click outside before anything was picked leaves the chart as it was, so the last step goes when
+ * it holds nothing, and a filtering step given Group By for it loses that section again. A step
+ * that holds a pick of the person's stays as it is. */
+export function after_close(steps, i, kind) {
+	const step = steps[i];
+	if (i < 1 || i !== steps.length - 1) return steps;
+	if (is_empty_step(step)) return steps.slice(0, i);
+	if (kind === "group" && !step.group.length && !step.numbers.length && step.shows?.length > 1)
+		step.shows = step.shows.filter((k) => k !== "group");
+	return steps;
+}
+
 /** A range's words: "1–5", "More than 20", "Up to 5". */
 export function range_words([from, to], __ = (t, a) => fill(t, a)) {
 	const has = (v) => v !== null && v !== undefined && v !== "";
