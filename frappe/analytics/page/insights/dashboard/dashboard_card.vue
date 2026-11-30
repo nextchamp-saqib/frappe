@@ -711,12 +711,12 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:totals="result.totals || null"
 					:order="own_spec?.order_by || null"
 					:range_end="result.covers?.end || null"
+					:limit="own_spec?.limit || null"
 					:options="options"
 					:title="title"
 					:subtitle="subtitle"
 					:card="false"
 					:on-point-click="editing ? null : on_point_click"
-					:on-more="() => emit('explore', data?.spec || null, record_words)"
 				>
 					<template #actions>
 						<CardActions

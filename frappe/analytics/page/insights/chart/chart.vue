@@ -29,6 +29,8 @@ const props = defineProps({
 	surface: { type: String, default: "card" },
 	// the last day of the result's range, for `options.axis_to_range_end`
 	range_end: { type: String, default: null },
+	// the spec's first N: over groups that keep currencies apart, said to be in each currency
+	limit: { type: Number, default: null },
 	options: { type: Object, default: () => ({}) },
 	title: { type: String, default: "" },
 	// small text under the title, such as the range the numbers cover
@@ -44,8 +46,6 @@ const props = defineProps({
 	onRetry: { type: Function, default: null },
 	// smaller than its least height, to leave room for a line its host puts under it
 	fit: { type: Boolean, default: false },
-	// a Table on a card of a fixed height: whole rows, and "N more" calls this
-	onMore: { type: Function, default: null },
 });
 
 const host = useHost();
@@ -103,6 +103,7 @@ const parsed = computed(() => {
 				limited_by: props.limited_by || undefined,
 				totals: props.totals || undefined,
 				range_end: props.range_end || undefined,
+				limit: props.limit || undefined,
 			}),
 		};
 	} catch (e) {
@@ -215,11 +216,9 @@ function on_number_click() {
 				:config="config"
 				:permission="is_permission || is_hint"
 				v-bind="shared"
-				:fit_rows="Boolean(onMore)"
 				:order="order"
 				:surface="surface"
 				@row-click="on_select"
-				@more="onMore?.()"
 			>
 				<template v-if="$slots.title_suffix" #title-suffix
 					><slot name="title_suffix"

@@ -111,8 +111,27 @@ export function series_color(name) {
  */
 export function chart_config(chart_type, columns = [], rows = [], options = {}, env = {}) {
 	const config = drawn_config(chart_type, columns, rows, options, env);
-	const limited = limited_note(env.limited_by, env);
-	return limited ? { ...config, notes: [...config.notes, limited] } : config;
+	const added = [ranked_note(columns, rows, env), limited_note(env.limited_by, env)].filter(
+		Boolean
+	);
+	return added.length ? { ...config, notes: [...config.notes, ...added] } : config;
+}
+
+/** "The first 10 in each currency…": a spec's first N (`env.limit`) over groups that keep
+ * currencies apart are ranked in each currency, as amounts in two are not compared, so more than N
+ * show; said, or a title that promises N reads as wrong (critic 4 #9). "" otherwise. */
+export function ranked_note(columns, rows, env = {}) {
+	if (!env.limit) return "";
+	const index = (pick) => columns.map((c, i) => (pick(c) ? i : -1)).filter((i) => i >= 0);
+	const apart = index((c) => c.kind === "group" && (c.currency_apart || c.currency_group));
+	const groups = index((c) => c.kind === "group");
+	const distinct = (at) => new Set(rows.map((r) => JSON.stringify(at.map((i) => r[i])))).size;
+	if (!apart.length || distinct(apart) < 2 || distinct(groups) <= env.limit) return "";
+	return translate(
+		env,
+		"The first {0} in each currency: amounts in different currencies are not ranked together.",
+		[env.limit]
+	);
 }
 
 /** "Shows what you can read: Kaveri Traders": the records the reader's User Permissions limit a

@@ -3,7 +3,8 @@
 // right under a header at the right. Counts and amounts carry separators, an amount its own
 // currency's sign. A long text is cut, whole on hover. No rows, a load and a failure are said where
 // the rows would be. Below its columns' width the table scrolls sideways instead of crushing them;
-// an amount's column is as wide as its longest value.
+// an amount's column is as wide as its longest value, its total's too. A column that brings its
+// own `format` (a Table chart's, chart_config.js) is written by it.
 import { computed } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -40,13 +41,24 @@ const props = defineProps({
 	row_key: { type: String, default: "name" },
 	// the surface it sits on: "base", or "card" (list_table.vue)
 	surface: { type: String, default: "base" },
+	// a row of totals under the rows, by column key: a text, or a line a currency (list_table.vue)
+	foot_row: { type: Object, default: null },
+	// (row, column) => a style for the cell: a colour scale's tint
+	cell_style: { type: Function, default: null },
 });
 const emit = defineEmits(["sort", "open", "action"]);
 
-const text = (r, c) => cell_text(r[c.key], c, r, props.locale, props.formats);
-const fitted = computed(() =>
-	fit_texts(fit_numbers(props.columns, props.rows, text), props.rows, text)
-);
+const text = (r, c) =>
+	c.format ? c.format(r[c.key], r) : cell_text(r[c.key], c, r, props.locale, props.formats);
+// the totals are measured with the rows, so no total is cut either: by its longest line
+const FOOT = Symbol("foot");
+const longest = (lines) => lines.reduce((a, b) => (`${b}`.length > a.length ? `${b}` : a), "");
+const measured = (r, c) =>
+	r === FOOT ? longest([props.foot_row[c.key] ?? ""].flat()) : text(r, c);
+const fitted = computed(() => {
+	const rows = props.foot_row ? [...props.rows, FOOT] : props.rows;
+	return fit_texts(fit_numbers(props.columns, rows, measured), rows, measured);
+});
 const columns = computed(() =>
 	fitted.value.map((c) => ({
 		key: c.key,
@@ -77,10 +89,12 @@ const width = computed(() => min_width(fitted.value));
 		:clickable="open_rows"
 		:min_width="width"
 		:surface="surface"
+		:foot_row="state === 'rows' ? foot_row : null"
+		:cell_style="cell_style"
 		data-result-list
 		:data-state="state"
 		@sort="(s) => emit('sort', s)"
-		@open="(row) => emit('open', row)"
+		@open="(row, key) => emit('open', row, key)"
 	>
 		<template #after>
 			<div v-if="state === 'loading'" class="sr-only" role="status">

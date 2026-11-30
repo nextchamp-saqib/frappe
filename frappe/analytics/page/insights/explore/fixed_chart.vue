@@ -300,6 +300,7 @@ defineExpose({ refresh, result, made_from });
 					:totals="result.totals || null"
 					:order="chart.spec?.order_by || null"
 					:range_end="result.covers?.end || null"
+					:limit="chart.spec?.limit || null"
 					:options="options"
 					:title="title"
 					:subtitle="chart.options?.description || ''"

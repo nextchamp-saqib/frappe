@@ -1797,3 +1797,25 @@ describe("the Chart tab's options (spec part 11)", () => {
     );
   });
 });
+
+test("a first N over groups that keep currencies apart says it is in each currency", async () => {
+  const { ranked_note } = await import("./chart_config.js");
+  const columns = [
+    { name: "customer", kind: "group" },
+    { name: "company.default_currency", kind: "group", currency_group: true },
+    { name: "net_sales", kind: "metric" },
+  ];
+  const rows = [
+    ["A", "INR", 3],
+    ["B", "INR", 2],
+    ["C", "USD", 1],
+  ];
+  assert.equal(
+    ranked_note(columns, rows, { limit: 2 }),
+    "The first 2 in each currency: amounts in different currencies are not ranked together."
+  );
+  // N or fewer groups, one currency, or no first N: nothing to say
+  assert.equal(ranked_note(columns, rows, { limit: 3 }), "");
+  assert.equal(ranked_note(columns, rows.slice(0, 2), { limit: 1 }), "");
+  assert.equal(ranked_note(columns, rows, {}), "");
+});

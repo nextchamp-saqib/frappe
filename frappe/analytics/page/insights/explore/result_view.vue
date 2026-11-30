@@ -1,7 +1,8 @@
 <script setup>
 // The result under the chart: frappe-ui's List (ResultList) with each column written as the chart
 // reads it (result_columns.js), and its foot: how many rows of how many, and Load More while a
-// list of records has more. Explore and a saved chart that Explore cannot change draw on it.
+// list of records has more. Explore, a saved chart that Explore cannot change, a list card, the
+// rows behind a point and the Table chart (chart/result_table.vue) draw on it: one look, one foot.
 import { computed } from "vue";
 import { Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -34,17 +35,29 @@ const props = defineProps({
 	pages: { type: Boolean, default: false },
 	// the surface it sits on: "base", or "card" on a dashboard's card
 	surface: { type: String, default: "base" },
+	// the columns and rows are the list's own already ({key, label, type, format}): a Table chart
+	// writes each cell by its own format (chart_config.js)
+	listed: { type: Boolean, default: false },
+	// a Table chart's totals and colour scale (result_list.vue)
+	foot_row: { type: Object, default: null },
+	cell_style: { type: Function, default: null },
+	// a row is a button that emits `open` (row, the clicked column's key), as a Table's row drills in
+	clickable: { type: Boolean, default: false },
 });
-const emit = defineEmits(["sort", "more", "action"]);
+const emit = defineEmits(["sort", "more", "action", "open"]);
 const host = useHost();
 
-const columns = computed(() => list_columns(props.columns, { __ }));
+const columns = computed(() =>
+	props.listed ? props.columns : list_columns(props.columns, { __ })
+);
 const rows = computed(() =>
-	list_rows(props.columns, props.rows, {
-		locale: host.locale,
-		day: (v, c) => format_value(v, c, host),
-		__,
-	})
+	props.listed
+		? props.rows
+		: list_rows(props.columns, props.rows, {
+				locale: host.locale,
+				day: (v, c) => format_value(v, c, host),
+				__,
+		  })
 );
 const sort = computed(() =>
 	props.sort?.by ? { key: props.sort.by, direction: props.sort.order || "asc" } : null
@@ -52,7 +65,8 @@ const sort = computed(() =>
 function sorted({ key, direction }) {
 	emit("sort", { by: key, order: direction });
 }
-function open(row) {
+function open(row, key) {
+	if (props.clickable) return emit("open", row, key);
 	if (!props.doctype || !row.name) return;
 	host.navigate?.(
 		`/desk/Form/${encodeURIComponent(props.doctype)}/${encodeURIComponent(row.name)}`
@@ -86,10 +100,12 @@ const has_more = computed(
 			:sort="sort"
 			:sortable="sortable"
 			:head_menu="head_menu"
-			:open_rows="Boolean(doctype)"
+			:open_rows="clickable || Boolean(doctype)"
 			:locale="host.locale"
 			:formats="host.number_formats"
 			:surface="surface"
+			:foot_row="foot_row"
+			:cell_style="cell_style"
 			@sort="sorted"
 			@open="open"
 			@action="(k) => emit('action', k)"
