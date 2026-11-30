@@ -48,7 +48,7 @@ import {
 } from "./use_dashboard.js";
 import { save_as_read } from "../charts.js";
 import { plural } from "../explore/state.js";
-import { is_changed_since } from "../errors.js";
+import { can_retry, is_changed_since, stale_note } from "../errors.js";
 
 const props = defineProps({
 	item: { type: Object, required: true },
@@ -137,6 +137,15 @@ const request_key = computed(() =>
 	])
 );
 
+// the question the result on screen answers (all of request_key but the Refresh count), and when:
+// a Refresh of the same that fails keeps the result, said to be old, with Retry (T5; critic 5 B-3)
+const same_question = () =>
+	JSON.stringify(JSON.parse(request_key.value).filter((_, i) => i !== REFRESH_AT));
+const REFRESH_AT = 6; // props.refresh_key's place in request_key
+let shown_question = null;
+let shown_time = null;
+const stale = ref(null);
+
 async function load() {
 	if (!is_chart.value) return;
 	if (ex.value) {
@@ -151,7 +160,9 @@ async function load() {
 		return;
 	}
 	const id = ++request;
+	const asked = same_question();
 	loading.value = true;
+	stale.value = null;
 	error.value = null;
 	refusal.value = null;
 	try {
@@ -182,10 +193,16 @@ async function load() {
 			return;
 		}
 		data.value = answer;
+		shown_question = asked;
+		shown_time = new Date();
 		// the way shown now, with the refusal it was taken from, for Back and Keep
 		if (answer.result?.way && answer.refused) refusal.value = answer.refused;
 	} catch (e) {
 		if (id !== request) return;
+		if (can_retry(e) && data.value && !way.value && asked === shown_question) {
+			stale.value = stale_note(e, shown_time, { __, locale: host.locale });
+			return;
+		}
 		data.value = null;
 		error.value = { message: error_text(e), permission: is_permission_error(e) };
 		// a way that failed, or is no longer offered, is not asked again: Retry reads the refusal
@@ -936,6 +953,28 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					@back="back"
 					@keep="keep"
 				/>
+				<!-- a Refresh that failed: the card keeps what it showed and says when that was from -->
+				<div
+					v-if="stale"
+					class="flex shrink-0 items-center gap-2 pt-2 text-p-sm text-ink-gray-6"
+					:class="on_number_card ? 'px-1' : ''"
+					role="alert"
+					:title="stale.description"
+					data-card-stale
+				>
+					<span
+						class="lucide-triangle-alert size-4 shrink-0 text-ink-amber-6"
+						aria-hidden="true"
+					/>
+					<span class="min-w-0 flex-1 truncate">{{ stale.text }}</span>
+					<Button
+						size="sm"
+						variant="ghost"
+						icon-left="lucide-rotate-cw"
+						:label="__('Retry')"
+						@click="load"
+					/>
+				</div>
 			</div>
 		</template>
 
