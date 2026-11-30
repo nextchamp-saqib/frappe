@@ -3,7 +3,10 @@
 """Flow's Insights tools, called as Flow calls them (`tool(**args, ctx=...)`), with no model, as the
 user the session runs for."""
 
+import glob
 import json
+import os
+import re
 from urllib.parse import unquote
 
 import frappe
@@ -30,6 +33,16 @@ ANALYST = "flow-tools-analyst@example.com"  # System Manager: may save a Metric
 OTHER = "flow-tools-other@example.com"  # owns ToDos the desk user may not see
 METRIC = "FT Open ToDos"
 PREFIX = "FT "
+ANALYTICS = os.path.dirname(os.path.dirname(__file__))
+# the case specs Explore opens and `explore_gap` still refuses: its rules are behind
+# `steps_from_spec` in these, and each entry goes when `explore_gap` catches up
+GAP_BEHIND = {
+	"RP-E2/main": "several DocTypes",
+	"SQ02/main": "several DocTypes",
+	"UR14/any": "an any of these of plain filters",
+	"UR17/main": "a formula that is not one aggregate over another",
+	"UR22/main": "a formula that is not one aggregate over another",
+}
 
 
 def ctx(user: str) -> ToolContext:
@@ -329,6 +342,22 @@ class TestFlowTools(IntegrationTestCase):
 					self.assertIsNone(gap)
 
 	# keeping
+
+	def test_explore_gap_refuses_what_explore_refuses(self):
+		# Explore's own refusals are the GAPS of its case test (`explore/cases.test.mjs`)
+		with open(f"{ANALYTICS}/page/insights/explore/cases.test.mjs") as f:
+			js = f.read()
+		block = js[js.index("const GAPS = {") :]
+		explore = set(re.findall(r'"([^"]+/[^"]+)":', block[: block.index("};")]))
+		refused = set()
+		for path in sorted(glob.glob(f"{ANALYTICS}/tests/cases/*.json")):
+			with open(path) as f:
+				case = json.load(f)
+			for entry in case["specs"]:
+				if explore_gap(dump(parse(entry["spec"])), entry.get("chart_type")):
+					refused.add(f"{case['id']}/{entry['name']}")
+		self.assertEqual(refused, explore | set(GAP_BEHIND))
+		self.assertFalse(explore & set(GAP_BEHIND))
 
 	def test_save_chart_as_the_user(self):
 		out = insights_save_chart(
