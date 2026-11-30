@@ -12,7 +12,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "../builder_shell/editor_step.vue";
 import FormulaBox from "../builder_shell/formula_box.vue";
-import { condition_kind, condition_summary, filter_of } from "../builder_shell/conditions.js";
+import { condition_kind, condition_said, filter_of } from "../builder_shell/conditions.js";
 import { fields_level, raw_value } from "../builder_shell/levels.js";
 import { unit_of } from "./formula.js";
 import {
@@ -232,8 +232,8 @@ async function add_condition(k) {
 }
 function condition_words(f) {
 	const field = field_of(f[0]) || { fieldtype: "Data" };
-	const said = condition_summary(f, condition_kind(field), { __ });
-	return `${label_of(f[0])} ${said.text}${said.more ? ` +${said.more}` : ""}`;
+	// the one way a condition is said (critic 5 A-4)
+	return condition_said(label_of(f[0]), f, condition_kind(field), { __ });
 }
 
 // -- the column as the spec keeps it

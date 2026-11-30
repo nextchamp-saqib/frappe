@@ -83,10 +83,10 @@ test("a card says its own filters in words", () => {
       }
     ),
     [
-      "Territory South India",
+      "Territory is South India",
       "Created On Last month",
-      "Status Paid, Unpaid +1",
-      "Territory India or under it",
+      "Status is Paid, Unpaid +1",
+      "Territory is India or under it",
     ]
   );
 });
@@ -101,7 +101,7 @@ test("any of several conditions is said, each joined by or", () => {
         ],
       },
     ]),
-    ["territory North or customer_group Retail"]
+    ["territory is North or customer_group is Retail"]
   );
 });
 
@@ -185,13 +185,13 @@ test("a document's status reads in words", () => {
     describe_filters([["docstatus", "=", 1]], {
       label_of: () => "Document Status",
     }),
-    ["Document Status Submitted"]
+    ["Document Status is Submitted"]
   );
   assert.deepEqual(
     describe_filters([["docstatus", "in", [0, 1]]], {
       label_of: () => "Document Status",
     }),
-    ["Document Status Draft, Submitted"]
+    ["Document Status is Draft, Submitted"]
   );
 });
 
@@ -371,7 +371,7 @@ test("critic 4 F-20, F-22: a subtitle says a number and a day as the panel does"
     [
       "Grand Total more than 3,00,000",
       "Created On 08-06-2020 to 08-07-2020",
-      "Year 2026",
+      "Year is 2026",
     ]
   );
 });
@@ -543,5 +543,36 @@ test("the bar's value that the card's own filter implies is said once (critic 4 
       company: [["company", "=", "Kaveri"]],
     }),
     false
+  );
+});
+
+test("critic 5 A-4: a Check reads Yes, and a card's conditions join with and, as the panel joins them", () => {
+  const field_of = (f) =>
+    ({ is_return: { fieldname: "is_return", fieldtype: "Check" } }[f]);
+  const own = describe_filters(
+    [
+      ["is_return", "=", 1],
+      ["status", "in", ["Unpaid", "Overdue"]],
+      ["grand_total", ">", 300000],
+    ],
+    {
+      field_of,
+      label_of: (f) =>
+        ({
+          is_return: "Is Return",
+          status: "Status",
+          grand_total: "Grand Total",
+        }[f]),
+      fmt: (n) => Number(n).toLocaleString("en-IN"),
+    }
+  );
+  assert.deepEqual(own, [
+    "Is Return is Yes",
+    "Status is Unpaid, Overdue",
+    "Grand Total more than 3,00,000",
+  ]);
+  assert.equal(
+    card_subtitle({ period: "This year", own }),
+    "This year · Is Return is Yes and Status is Unpaid, Overdue and Grand Total more than 3,00,000"
   );
 });

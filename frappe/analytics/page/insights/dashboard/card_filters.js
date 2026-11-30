@@ -1,6 +1,7 @@
 // What a dashboard's filters reach. Pure, so it is tested with `node --test`.
 
 import { ANY_TIME } from "./periods.js";
+import { UNDER, filter_words } from "../builder_shell/conditions.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -96,98 +97,40 @@ export function has_day_filter(filters) {
 					[f[2]].flat().some((v) => typeof v === "string" && ISO_DAY.test(v)))
 	);
 }
-const NUMBER = /^-?\d+(\.\d+)?$/;
-const COMPARED = new Set([">", ">=", "<", "<=", "between"]);
-const UNDER = "descendants of (inclusive)";
-
-// a filter's value as the panel's item says it (grammar I2, `condition_summary`): the verb "is"
-// lives in the editor, so "Territory South India", "Status not Cancelled", "Company Kaveri Traders
-// or under it", "Grand Total more than 3,00,000", "Posting Date From 01-04-2026"
-const NUMBER_WORDS = {
-	"=": "equals {0}",
-	"!=": "is not {0}",
-	">": "more than {0}",
-	">=": "at least {0}",
-	"<": "less than {0}",
-	"<=": "at most {0}",
-};
-const DAY_WORDS = {
-	"=": "on {0}",
-	"!=": "not on {0}",
-	">": "after {0}",
-	">=": "From {0}",
-	"<": "before {0}",
-	"<=": "Up to {0}",
-};
-
-/** A chart's own filters as a card's subtitle says them, in the words of the panel's item and the
- * dashboard's bar, the field's label then its value (I2, U4): "Territory South India", "Created On
- * Last month". `label_of` names a field. */
+/** A chart's own filters as a card's subtitle says them, each in `condition_said`'s words, the one
+ * way a condition is said (I2, U4, critic 5 A-4): "Territory is South India", "Created On Last
+ * month", "Grand Total more than 3,00,000". `field_of` gives a field's meta (a Check's 1 reads
+ * Yes), `label_of` names a field. Each condition is one entry; the conditions of an "any of" are
+ * one entry joined by "or" (F2). */
 export function describe_filters(
 	filters,
 	{
 		__ = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]),
 		label_of = (f) => f,
+		field_of = () => null,
 		// a number and a day in the site's formats, as the panel's items say them (`value_formats`)
 		fmt = String,
 		day = String,
 	} = {}
 ) {
 	const out = [];
-	const is_day = (x) => typeof x === "string" && ISO_DAY.test(x);
-	// a number with its separators (a text of digits only where it is compared, so a name or a
-	// year of a Data field stays as it is)
-	const is_number = (x, op) =>
-		typeof x === "number" || (COMPARED.has(op) && NUMBER.test(String(x)));
-	const one = (x, op) => (is_day(x) ? day(x) : is_number(x, op) ? fmt(x) : x);
-	// a document's status in words, as Desk's list says it
-	const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
-	const names = (values, word) => {
-		const shown = values.map(word);
-		return shown.slice(0, 2).join(", ") + (shown.length > 2 ? ` +${shown.length - 2}` : "");
-	};
 	for (const f of filters || []) {
 		// any of several conditions: each said, joined by "or"
 		if (f && !Array.isArray(f) && Array.isArray(f.any)) {
-			const parts = describe_filters(f.any, { __, label_of, fmt, day });
+			const parts = describe_filters(f.any, { __, label_of, field_of, fmt, day });
 			if (parts.length) out.push(parts.join(` ${__("or")} `));
 			continue;
 		}
 		if (!Array.isArray(f) || f.length < 3) continue;
-		const [field, op, value] = f;
-		const values = Array.isArray(value) ? value : [value];
-		const word =
-			field === "docstatus" ? (x) => __(DOCSTATUS[x] ?? String(x)) : (x) => one(x, op);
-		let v;
-		if (op === "is")
-			v = String(value).toLowerCase() === "set" ? __("is set") : __("is not set");
-		else if (op === "timespan") v = __(String(value).replace(/^./, (c) => c.toUpperCase()));
-		else if (op === "between" && Array.isArray(value))
-			v = __(
-				"{0} to {1}",
-				value.map((x) => one(x, op))
-			);
-		else if (op === "like" || op === "not like")
-			v = __(op === "like" ? "contains {0}" : "does not contain {0}", [
-				String(value).replace(/^%|%$/g, ""),
-			]);
-		else if (op === UNDER)
-			v = __(values.length > 1 ? "{0} or under them" : "{0} or under it", [
-				names(values, word),
-			]);
-		else if (
-			field !== "docstatus" &&
-			!Array.isArray(value) &&
-			(is_day(value) || is_number(value, op))
-		)
-			v = __((is_day(value) ? DAY_WORDS : NUMBER_WORDS)[op] || `${op} {0}`, [
-				one(value, op),
-			]);
-		else if (op === "!=" || op === "not in") v = __("not {0}", [names(values, word)]);
-		else v = names(values, word);
-		out.push([label_of(field), v].filter(Boolean).join(" "));
+		out.push(filter_words(f, { label_of, field_of, fmt, day, __ }));
 	}
 	return out;
+}
+
+/** The conditions of a line over a result, joined as the panel joins its rows: "and" (F2); an "any
+ * of" says its own "or". "·" only parts one part of the line from the next (U4, critic 5 A-4). */
+export function joined_conditions(said, __ = ID) {
+	return said.filter(Boolean).join(` ${__("and")} `);
 }
 
 const WHY_INTERVAL = {
@@ -303,14 +246,16 @@ export function card_subtitle({
 	// the period is "Any time" while a filter of its own reads a date ("Created On Last month"):
 	// the two would read against each other, so the filter says the time alone (critic 4 F-23)
 	any_time_beside_a_day = false,
+	__ = ID,
 }) {
 	const missed = notes.map((n) => n.short).join(" · ");
+	// the card's own conditions are one part, joined as the panel joins them (critic 5 A-4)
 	return [
 		missed && missed[0].toUpperCase() + missed.slice(1),
 		String(description || "").trim(),
 		show_period && !any_time_beside_a_day ? period : "",
 		...reached,
-		...own,
+		joined_conditions(own, __),
 	]
 		.filter(Boolean)
 		.join(" · ");

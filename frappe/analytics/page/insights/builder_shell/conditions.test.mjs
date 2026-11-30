@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import {
   condition_kind,
+  condition_said,
   condition_summary,
   condition_value,
   filter_kind,
@@ -243,4 +244,20 @@ test("a group of a tree is it or under it, in words, and keeps that when edited"
     ),
     { text: "North India, South India or under them", more: 1 }
   );
+});
+
+// critic 5 A-4: one condition, one sentence, wherever it is said. The same cases are read by
+// `tests/test_describe.py`, so a metric's description says each as the line over a result does.
+test("a condition reads one way: the cases a metric's description shares", async () => {
+  const { readFileSync } = await import("node:fs");
+  const cases = JSON.parse(
+    readFileSync(new URL("./conditions.cases.json", import.meta.url), "utf8")
+  );
+  for (const c of cases) {
+    const label = c.check ? (v) => (Number(v) ? "Yes" : "No") : String;
+    assert.equal(condition_said(c.label, c.filter, c.kind, { label }), c.says);
+    // the item says the same words after the field's name and its "is", never others
+    const { text } = condition_summary(c.filter, c.kind, { label });
+    assert.ok(c.says.endsWith(text), `${c.says} / ${text}`);
+  }
 });

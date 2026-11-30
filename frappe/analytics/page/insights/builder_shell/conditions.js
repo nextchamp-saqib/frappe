@@ -10,7 +10,7 @@
 //             { before } | { after }              ↔  "<=", ">=" (the day itself is in)
 //   any kind  { set: true | false }               ↔  "is", "set" | "not set": what empty is, is
 //                                                   the engine's (IS_SET_EMPTY_VALUES)
-import { OPERATORS, number_short } from "./item_summary.js";
+import { OPERATORS } from "./item_summary.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -145,7 +145,9 @@ export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false
 }
 
 /** What the item of a filter says: "Unpaid, Overdue" +1, "not Cancelled", "more than 3,00,000".
- * `label` names a list's value ("1" of a Check is "Yes"); `fmt` writes a number; `day` a date. */
+ * `label` names a list's value ("1" of a Check is "Yes"); `fmt` writes a number; `day` a date.
+ * The item's words are `condition_words`' after the field's name and its "is": the same words,
+ * cut, never others (critic 5 A-4). */
 export function condition_summary(
 	filter,
 	kind,
@@ -172,7 +174,18 @@ export function condition_summary(
 			more: 0,
 		};
 	if (kind === "list") {
-		const values = (Array.isArray(value) ? value : value.values).map(label);
+		const all = Array.isArray(value) ? value : value.values;
+		// an empty value among others reads as a person says it: "Open, Replied or empty"
+		const given = Array.isArray(raw) ? raw : [raw];
+		const values = all.filter((v, k) => given[k] != null && given[k] !== "").map(label);
+		if (values.length < all.length && op !== UNDER) {
+			const shown = values.slice(0, 2).join(", ");
+			const more = Math.max(values.length - 2, 0);
+			const said = values.length
+				? __("{0} or empty", [more ? `${shown} +${more}` : shown])
+				: __("empty");
+			return { text: value.not ? __("not {0}", [said]) : said, more: 0 };
+		}
 		const names = values.slice(0, 2).join(", ");
 		const more = Math.max(values.length - 2, 0);
 		// several groups (a dashboard's card opened in Explore): each, and what is under them
@@ -183,19 +196,9 @@ export function condition_summary(
 		return { text: value.not ? __("not {0}", [names]) : names, more };
 	}
 	if (kind === "number") {
-		const short = number_short(
-			value.op,
-			fmt(value.value),
-			value.op === "between" ? fmt(value.to) : null,
-			__
-		);
 		if (value.op === "between")
-			return { text: __("{0} to {1}", [fmt(value.value), fmt(value.to)]), more: 0, short };
-		return {
-			text: `${__(OPERATORS[value.op] || value.op)} ${fmt(value.value)}`,
-			more: 0,
-			short,
-		};
+			return { text: __("{0} to {1}", [fmt(value.value), fmt(value.to)]), more: 0 };
+		return { text: `${__(OPERATORS[value.op] || value.op)} ${fmt(value.value)}`, more: 0 };
 	}
 	if (kind === "date") {
 		if (value.between)
@@ -211,4 +214,59 @@ export function condition_summary(
 		"not like": "does not contain {0}",
 	};
 	return { text: __(words[value.op] || "{0}", [value.value]).trim(), more: 0 };
+}
+
+// the operators whose condition reads "<field> is <value>": the item drops "is", as the editor
+// holds it (I2); a number's and a date's words say their own verb ("more than", "From")
+const SAID_WITH_IS = new Set(["=", "!=", "in", "not in", UNDER]);
+
+/** A condition as the line over a result, a dashboard's card, a value's "Only where…" and a fixed
+ * list's panel say it: the field's name, "is" where the item leaves it out, and the item's own
+ * words (`condition_summary`), a list past two cut to "+N": "Status is Unpaid, Overdue +1", "Grand
+ * Total more than 3,00,000", "Is Return is Yes", "Posting Date From 01-04-2026". The one way a
+ * condition is said; a metric's description says it in the same words (`api.condition_in_words`,
+ * the cases in `conditions.cases.json`). Critic 5 A-4. */
+export function condition_said(name, filter, kind, opts = {}) {
+	const { text, more } = condition_summary(filter, kind, opts);
+	if (!text) return name || "";
+	const is = ["list", "text"].includes(kind) && SAID_WITH_IS.has(filter[1]);
+	const value = more ? `${text} +${more}` : text;
+	return [name, is ? (opts.__ || ID)("is") : "", value].filter(Boolean).join(" ");
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
+const NUMBER = /^-?\d+(\.\d+)?$/;
+const COMPARED = new Set([">", ">=", "<", "<=", "between"]);
+// a document's status in words, as Desk's list says it
+const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
+
+/** How a filter is matched, from its field when it is known, else from the filter itself: a day
+ * is a date, a number compared is a number, words matched are text, anything else a list. */
+export function kind_of_filter(f, field = null) {
+	const [name, op, value] = f;
+	if (field || name === "docstatus")
+		return filter_kind(field || { fieldname: "docstatus", fieldtype: "Select" }, f);
+	const one = Array.isArray(value) ? value[0] : value;
+	if (op === "timespan" || (typeof one === "string" && ISO_DAY.test(one))) return "date";
+	if (op === "like" || op === "not like") return "text";
+	if (op === "is") return "list";
+	if (typeof one === "number" || (COMPARED.has(op) && NUMBER.test(String(one))))
+		return COMPARED.has(op) || !Array.isArray(value) ? "number" : "list";
+	return "list";
+}
+
+/** One filter in `condition_said`'s words, its field's name from `label_of` and its meta from
+ * `field_of` when the caller has it (a Check's 1 reads Yes, a document's status its word). */
+export function filter_words(
+	f,
+	{ label_of = (x) => x, field_of = () => null, fmt = String, day = String, __ = ID } = {}
+) {
+	const field = field_of(f[0]) || null;
+	const label = (v) => {
+		if (f[0] === "docstatus") return __(DOCSTATUS[v] ?? String(v));
+		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
+		if (ISO_DAY.test(String(v))) return day(v);
+		return __(String(v));
+	};
+	return condition_said(label_of(f[0]), f, kind_of_filter(f, field), { label, fmt, day, __ });
 }

@@ -16,6 +16,7 @@
 import { add_months } from "../dates.js";
 import { parse_text, resting_on, spec_text, unit_of } from "./formula.js";
 import { as_field, kind_of, spec_columns } from "./new_columns.js";
+import { filter_words } from "../builder_shell/conditions.js";
 
 export const INTERVALS = [
 	// an hour only of a Datetime: a Date holds days
@@ -321,28 +322,17 @@ function plain_number_label(n, label_of, __) {
 		n.aggregate === "Count" || !n.aggregate ? __("Count") : __(word.of, [label_of(n.field)]);
 	if (n.where?.length) {
 		text +=
-			" " + __("where {0}", [n.where.map((f) => condition_words(f, label_of)).join(", ")]);
+			" " +
+			__("where {0}", [
+				n.where.map((f) => condition_words(f, label_of)).join(` ${__("and")} `),
+			]);
 	}
 	return text;
 }
 
 export function condition_words(f, label_of = (x) => x) {
-	const [field, op, value] = f;
-	const ops = {
-		"=": "is",
-		"!=": "is not",
-		like: "contains",
-		in: "is one of",
-		"not in": "is not one of",
-	};
-	const shown = Array.isArray(value) ? value.join(", ") : value;
-	if (op === "descendants of (inclusive)") return `${label_of(field)} is ${shown} or under it`;
-	if (field === "docstatus" && op === "=") {
-		return `${label_of(field)} ${ops["="]} ${
-			{ 0: "Draft", 1: "Submitted", 2: "Cancelled" }[value] ?? value
-		}`;
-	}
-	return `${label_of(field)} ${ops[op] || op} ${String(shown ?? "").replace(/^%|%$/g, "")}`;
+	// the one way a condition is said (critic 5 A-4)
+	return filter_words(f, { label_of });
 }
 
 /** The labels of a step's numbers, made unique (two columns of one label read as one). */

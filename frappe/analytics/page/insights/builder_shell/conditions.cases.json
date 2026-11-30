@@ -1,0 +1,22 @@
+[
+  { "label": "Status", "filter": ["status", "in", ["Unpaid", "Overdue"]], "kind": "list", "says": "Status is Unpaid, Overdue" },
+  { "label": "Status", "filter": ["status", "=", "Paid"], "kind": "list", "says": "Status is Paid" },
+  { "label": "Status", "filter": ["status", "!=", "Cancelled"], "kind": "list", "says": "Status is not Cancelled" },
+  { "label": "Status", "filter": ["status", "not in", ["Draft", "Cancelled"]], "kind": "list", "says": "Status is not Draft, Cancelled" },
+  { "label": "Status", "filter": ["status", "in", ["Open", "Closed", null]], "kind": "list", "says": "Status is Open, Closed or empty" },
+  { "label": "Is Return", "filter": ["is_return", "=", 1], "kind": "list", "check": true, "says": "Is Return is Yes" },
+  { "label": "Is Return", "filter": ["is_return", "=", 0], "kind": "list", "check": true, "says": "Is Return is No" },
+  { "label": "Grand Total", "filter": ["grand_total", ">", 500], "kind": "number", "says": "Grand Total more than 500" },
+  { "label": "Grand Total", "filter": ["grand_total", ">=", 500], "kind": "number", "says": "Grand Total at least 500" },
+  { "label": "Grand Total", "filter": ["grand_total", "<", 500], "kind": "number", "says": "Grand Total less than 500" },
+  { "label": "Grand Total", "filter": ["grand_total", "<=", 500], "kind": "number", "says": "Grand Total at most 500" },
+  { "label": "Grand Total", "filter": ["grand_total", "=", 500], "kind": "number", "says": "Grand Total equals 500" },
+  { "label": "Grand Total", "filter": ["grand_total", "!=", 500], "kind": "number", "says": "Grand Total is not 500" },
+  { "label": "Grand Total", "filter": ["grand_total", "between", [100, 500]], "kind": "number", "says": "Grand Total 100 to 500" },
+  { "label": "Remarks", "filter": ["remarks", "like", "%urgent%"], "kind": "text", "says": "Remarks contains urgent" },
+  { "label": "Remarks", "filter": ["remarks", "not like", "%urgent%"], "kind": "text", "says": "Remarks does not contain urgent" },
+  { "label": "Customer", "filter": ["customer", "is", "set"], "kind": "list", "says": "Customer is set" },
+  { "label": "Customer", "filter": ["customer", "is", "not set"], "kind": "list", "says": "Customer is not set" },
+  { "label": "Territory", "filter": ["territory", "descendants of (inclusive)", "India"], "kind": "list", "says": "Territory is India or under it" },
+  { "label": "Created On", "filter": ["creation", "timespan", "this month"], "kind": "date", "says": "Created On This month" }
+]

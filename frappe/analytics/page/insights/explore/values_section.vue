@@ -26,7 +26,7 @@ import {
 } from "../builder_shell/levels.js";
 import {
 	condition_kind,
-	condition_summary,
+	condition_said,
 	condition_value,
 	filter_kind,
 	filter_of,
@@ -38,7 +38,6 @@ import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
 import { list_rows } from "./result_columns.js";
 import {
-	condition_words,
 	INTERVALS,
 	number_keys,
 	numbers_with,
@@ -334,8 +333,8 @@ function cond_field(name) {
 	return field_of(name);
 }
 const cond_label = (name) => cond_field(name)?.label || label_of(name);
-// a condition in the Filters section's words, after its field: "Status is Paid or Overdue",
-// "Grand Total more than 1,000", "Document Status is Submitted"
+// a condition in the one way a condition is said (`condition_said`, critic 5 A-4): "Status is
+// Paid, Overdue", "Grand Total more than 1,000", "Document Status is Submitted"
 function where_one(f) {
 	const field = cond_field(f[0]);
 	const kind = filter_kind(field || { fieldtype: "Data" }, f);
@@ -344,22 +343,9 @@ function where_one(f) {
 		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
 		return __(String(v));
 	};
-	const name = cond_label(f[0]);
-	const value = condition_value(f, kind);
-	if (kind === "list" && f[1] === UNDER && value)
-		return __("{0} is {1} or under it", [
-			name,
-			label((Array.isArray(value) ? value : value.values)[0]),
-		]);
-	// "is set" has no list of values: the summary below says it
-	if (kind === "list" && value && (Array.isArray(value) || value.values)) {
-		const values = (Array.isArray(value) ? value : value.values).map(label).join(__(" or "));
-		return __(value.not ? "{0} is not {1}" : "{0} is {1}", [name, values]);
-	}
 	const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
 	const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);
-	const { text } = condition_summary(f, kind, { label, fmt, day, __ });
-	return text ? `${name} ${text}` : condition_words(f, cond_label);
+	return condition_said(cond_label(f[0]), f, kind, { label, fmt, day, __ });
 }
 function where_words(where) {
 	return where.map(where_one).join(__(" and "));

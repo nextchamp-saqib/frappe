@@ -49,30 +49,18 @@ describe("a filter's value", () => {
       {
         text: "more than 3,00,000",
         more: 0,
-        short: "over 3,00,000",
       }
     );
-    // in fewer words, never in signs (critic 4 F-19); "at least" is short already
-    const short = (op) =>
-      filter_summary({ op, value: 5 }, { kind: "number" }).short;
-    assert.deepEqual(["=", "!=", ">", "<", ">=", "<="].map(short), [
-      "5",
-      "not 5",
-      "over 5",
-      "under 5",
-      null,
-      null,
-    ]);
+    // one operator, one word: no shorter word of its own (critic 4 F-19, critic 5 A-4)
+    const words = (op) => filter_summary({ op, value: 5 }, { kind: "number" });
+    for (const op of ["=", "!=", ">", "<", ">=", "<="])
+      assert.equal(words(op).short, undefined);
     assert.deepEqual(
       filter_summary(
         { op: "between", value: 10, to: 20 },
         { kind: "number", fmt: inr }
       ),
-      {
-        text: "10 to 20",
-        more: 0,
-        short: "10–20",
-      }
+      { text: "10 to 20", more: 0 }
     );
   });
 
