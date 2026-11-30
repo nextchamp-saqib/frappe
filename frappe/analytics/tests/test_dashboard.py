@@ -208,6 +208,15 @@ class TestDashboard(IntegrationTestCase):
 		board = api.get_dashboard(DASHBOARD)
 		self.assertEqual(board["filters"][0]["applies_to"], self.names(["ADB Count"]))
 
+	def test_the_dashboard_and_its_list_say_who_made_it(self):
+		"""One who may change or delete another's dashboard is told whose it is (critic 4 #4)."""
+		self.make_dashboard()
+		board = api.get_dashboard(DASHBOARD)
+		owner = frappe.db.get_value("Dashboard", DASHBOARD, "owner")
+		self.assertEqual((board["owner"], board["owner_name"]), (owner, frappe.utils.get_fullname(owner)))
+		[row] = api.get_list("Dashboard", fields=["name", "owner"], filters={"name": DASHBOARD})
+		self.assertEqual(row["owner_name"], frappe.utils.get_fullname(owner))
+
 	def test_the_dashboard_keeps_its_period_as_the_specs_range(self):
 		doc = self.make_dashboard()
 		self.assertIsNone(api.get_dashboard(DASHBOARD)["time_range"])

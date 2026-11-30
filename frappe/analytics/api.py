@@ -594,6 +594,9 @@ def get_dashboard(name: str) -> dict:
 		"items": items,
 		"can_write": frappe.has_permission("Dashboard", "write", doc),
 		"can_delete": frappe.has_permission("Dashboard", "delete", doc),
+		# who made it: one who may change another's dashboard is told whose it is (std 8)
+		"owner": doc.owner,
+		"owner_name": frappe.utils.get_fullname(doc.owner),
 		# what Edit's Save sends back (`save_as_read`)
 		"modified": str(doc.modified),
 		"charts": charts,
@@ -1587,7 +1590,8 @@ def get_list(
 	limit_page_length: int = 20,
 ) -> list[dict]:
 	"""The charts', dashboards' and metrics' lists: `frappe.client.get_list`'s rows, each with
-	`modified_by_name`, the full name of who changed it last, as home says it."""
+	`modified_by_name`, the full name of who changed it last, as home says it, and `owner_name`,
+	who made it, when `owner` is asked for."""
 	check_enabled()
 	if doctype not in LISTED:
 		frappe.throw(_("Insights lists only Charts, Dashboards and Metrics"), frappe.PermissionError)
@@ -1597,6 +1601,8 @@ def get_list(
 	for row in rows:
 		if row.get("modified_by"):
 			row["modified_by_name"] = frappe.utils.get_fullname(row["modified_by"])
+		if row.get("owner"):
+			row["owner_name"] = frappe.utils.get_fullname(row["owner"])
 	return rows
 
 

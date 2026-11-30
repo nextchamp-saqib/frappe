@@ -34,6 +34,7 @@ import AddChartMenu from "./add_chart_menu.vue";
 import BarButton from "./bar_button.vue";
 import CardEditor from "./card_editor.vue";
 import DashboardCard from "./dashboard_card.vue";
+import { delete_words as deleting_words } from "./delete_words.js";
 import FilterControl from "./filter_control.vue";
 import IntervalPicker from "./interval_picker.vue";
 import PeriodPicker from "./period_picker.vue";
@@ -580,6 +581,7 @@ async function save() {
 		if (is_changed_since(e)) {
 			stale.value = true;
 			changed.value = e.changed || (await d.last_change());
+			show_stale();
 		} else host.notify?.(error_text(e), "red");
 	}
 	report();
@@ -601,6 +603,16 @@ async function save_copy() {
 	} catch (e) {
 		host.notify?.(error_text(e), "red");
 	}
+}
+// the refusal is said where the person is: the page scrolls to it and its first way out takes the
+// focus, as Save was pressed far below it (critic 4 #7)
+const stale_box = ref(null);
+async function show_stale() {
+	await nextTick();
+	const el = stale_box.value;
+	if (!el) return;
+	el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	el.querySelector("button")?.focus({ preventScroll: true });
 }
 const stale_title = computed(() => {
 	const c = changed.value;
@@ -676,8 +688,21 @@ watch(
 		if (n === dash.value?.name) changers.value = who;
 	}
 );
+// one who may change a dashboard someone else made is told whose it is, in Edit, where a change
+// happens, and in Delete's question: what they save or delete is gone for everyone
+const others = computed(() =>
+	dash.value?.can_write && dash.value.owner && dash.value.owner !== host.user
+		? dash.value.owner_name || dash.value.owner
+		: ""
+);
 const access_text = computed(() => {
-	if (!dash.value || editing.value) return "";
+	if (!dash.value) return "";
+	if (editing.value)
+		return others.value
+			? __("{0} made this dashboard: what you save changes it for everyone who opens it", [
+					others.value,
+			  ])
+			: "";
 	// who may change it is said to a reader only: a writer has Edit
 	if (dash.value.can_write) return "";
 	const who = [...(changers.value?.roles || [])];
@@ -727,6 +752,14 @@ function report() {
 }
 
 const deleting = ref(false);
+const delete_words = computed(() =>
+	deleting_words(
+		dash.value && dash.value.owner !== host.user
+			? dash.value.owner_name || dash.value.owner
+			: "",
+		__
+	)
+);
 async function delete_dashboard() {
 	try {
 		await d.delete_dashboard();
@@ -902,19 +935,20 @@ const SPAN = {
 						access_text
 					}}</span>
 				</div>
-				<Alert
-					v-if="stale"
-					theme="amber"
-					:title="stale_title"
-					:description="
-						__(
-							'Your changes are not saved. Reload shows the latest and drops your changes; Save as a copy keeps them as a new dashboard.'
-						)
-					"
-					:primary-action="{ label: __('Save as a copy'), onClick: save_copy }"
-					:secondary-action="{ label: __('Reload'), onClick: reload }"
-					data-dashboard-stale
-				/>
+				<div v-if="stale" ref="stale_box" class="scroll-my-4">
+					<Alert
+						theme="amber"
+						:title="stale_title"
+						:description="
+							__(
+								'Your changes are not saved. Reload shows the latest and drops your changes; Save as a copy keeps them as a new dashboard.'
+							)
+						"
+						:primary-action="{ label: __('Save as a copy'), onClick: save_copy }"
+						:secondary-action="{ label: __('Reload'), onClick: reload }"
+						data-dashboard-stale
+					/>
+				</div>
 				<p v-if="d.note.value" class="-mt-2 text-p-sm text-ink-gray-5" data-dashboard-note>
 					{{ d.note.value }}
 				</p>
@@ -1070,9 +1104,12 @@ const SPAN = {
 				</div>
 			</template>
 		</Dialog>
-		<Dialog v-model:open="deleting" :title="__('Delete this dashboard?')">
+		<Dialog
+			v-model:open="deleting"
+			:title="__('Delete {0}?', [dash?.dashboard_name || dash?.name || ''])"
+		>
 			<p class="text-p-base text-ink-gray-7">
-				{{ __("Its charts are kept.") }}
+				{{ delete_words }}
 			</p>
 			<template #actions>
 				<div class="flex justify-end gap-2">

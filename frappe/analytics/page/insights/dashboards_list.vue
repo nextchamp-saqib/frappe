@@ -9,6 +9,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "./errors.js";
 
 import { relative_time } from "./dates.js";
+import { delete_words } from "./dashboard/delete_words.js";
 import { dashboard_href, go } from "./explore_link.js";
 import NewDashboardDialog from "./new_dashboard_dialog.vue";
 import RecordList from "./record_list.vue";
@@ -34,7 +35,7 @@ async function load() {
 		const q = search.value.trim();
 		const rows = await call("frappe.analytics.api.get_list", {
 			doctype: "Dashboard",
-			fields: ["name", "dashboard_name", "modified", "modified_by"],
+			fields: ["name", "dashboard_name", "modified", "modified_by", "owner"],
 			filters: q ? [["dashboard_name", "like", `%${q}%`]] : [],
 			order_by: "modified desc",
 			limit_page_length: PAGE + 1,
@@ -68,6 +69,7 @@ async function load() {
 			cards: own.get(r.name) || desk.get(r.name) || 0,
 			modified: r.modified,
 			modified_by: r.modified_by_name || r.modified_by,
+			maker: r.owner === host.user ? "" : r.owner_name || r.owner,
 		}));
 	} catch (e) {
 		if (mine !== asked) return;
@@ -235,7 +237,7 @@ const when = (value) => relative_time(value, host.locale, host.timezone);
 			@update:open="(v) => !v && (removing = null)"
 		>
 			<div class="flex flex-col gap-3 text-p-base text-ink-gray-7">
-				<p>{{ __("Its charts are kept. This cannot be undone.") }}</p>
+				<p>{{ delete_words(removing?.maker || "", __) }}</p>
 				<ErrorMessage v-if="remove_error" :message="remove_error" />
 			</div>
 			<template #actions>
