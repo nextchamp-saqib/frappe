@@ -2,7 +2,7 @@
 // One list of the product's records (charts, dashboards, metrics) on the island's table
 // (list_table.vue, grammar N2): a search, a count, a column head that sorts, a row that opens, and
 // a row's ⋯. The screen that uses it reads the rows and says the words; a cell is the row's value
-// unless the screen fills its `cell-<key>` slot. On a phone the title and Changed stay.
+// unless the screen fills its `cell-<key>` slot. On a phone the title and its ⋯ stay.
 import { computed, ref } from "vue";
 import { Alert, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -44,9 +44,7 @@ const sorted = computed(() => {
 		return (x < y ? -1 : x > y ? 1 : 0) * sign;
 	});
 });
-const shown = computed(() =>
-	props.columns.map((c, i) => (i === 0 || c.key === "modified" ? c : { ...c, phone: false }))
-);
+const shown = computed(() => props.columns.map((c, i) => (i === 0 ? c : { ...c, phone: false })));
 // the screen's own cells, passed on to the table's
 const first_slot = computed(() => `cell-${props.columns[0].key}`);
 const others = computed(() =>
