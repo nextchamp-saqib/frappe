@@ -35,6 +35,10 @@ NUMERIC_TYPES = frozenset(t for t, empty in IS_SET_EMPTY_VALUES.items() if empty
 DATE_TYPES = {"Date", "Datetime"}
 
 
+# a metric's query reads at most this many groups; one with more is refused, not loaded into memory
+MAX_ROWS = 100_000
+
+
 MAX_FORMULA_DEPTH = 10
 
 

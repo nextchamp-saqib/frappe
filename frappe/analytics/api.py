@@ -16,6 +16,7 @@ from frappe import _
 from frappe.analytics import check_enabled, engine, links
 from frappe.analytics import rows as point_rows
 from frappe.analytics.calculated import kind_of
+from frappe.analytics.currency import currency_columns
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count
 from frappe.analytics.links import Links
 from frappe.analytics.periods import range_bounds, range_filters
@@ -1189,7 +1190,7 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 			fields.append(f"{c} as {alias}")
 			out_columns.append(column_of(meta, c))
 
-	currencies = engine.currency_columns(links_, out_columns, columns, derived)
+	currencies = currency_columns(links_, out_columns, columns, derived)
 	fields += [links_.field_term(path, {}).as_(f"_x{j}") for j, path in enumerate(currencies)]
 	with_name = with_name and "name" not in columns
 	if with_name:

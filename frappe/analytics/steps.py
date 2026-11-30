@@ -138,7 +138,7 @@ class StepSource:
 		names = column_names(result["columns"])
 		self.names = names
 		self.result_columns = dict(zip(names, result["columns"], strict=True))
-		# when the step is refused for adding amounts of several currencies, its ways (`engine.Way`)
+		# when the step is refused for adding amounts of several currencies, its ways (`currency.Way`)
 		self.ways = ways
 		# the amount columns whose rows are in several currencies the user may not read
 		self.unread_mixed = {

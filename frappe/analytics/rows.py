@@ -14,6 +14,7 @@ from pypika import Order
 import frappe
 from frappe import _
 from frappe.analytics import engine
+from frappe.analytics.currency import currency_columns
 from frappe.analytics.links import Links, derived_group_column
 from frappe.analytics.periods import period_last, period_span
 from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
@@ -283,7 +284,7 @@ class Behind:
 				continue
 			aliases[f"_g{i}"] = g
 			add(g, f"_g{i}" if engine.is_term(g, derived) else g)
-		for j, path in enumerate(engine.currency_columns(links, columns, names, derived)):
+		for j, path in enumerate(currency_columns(links, columns, names, derived)):
 			alias = f"_x{j}" if "." in path else path
 			fields.append(links.field_term(path, {}).as_(alias) if "." in path else path)
 			aliases[alias] = path
