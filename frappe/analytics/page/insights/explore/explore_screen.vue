@@ -7,7 +7,7 @@
 //
 // Mounted by the Insights page (frappe/analytics/page/insights) for /desk/insights/explore.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { Alert } from "frappe-ui";
+import { Alert, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
@@ -24,8 +24,10 @@ import ResultState from "../builder_shell/result_state.vue";
 import StepPicker from "../builder_shell/step_picker.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
-import NewDashboardDialog from "../new_dashboard_dialog.vue";
 import { chart_href, dashboard_href, explore_href, go } from "../explore_link.js";
+import { chart_menu, chart_permissions, duplicate_chart } from "../chart_actions.js";
+import ChartDialogs from "../chart_dialogs.vue";
+import { card_period, card_subtitle, describe_filters } from "../dashboard/card_filters.js";
 import { report_view_href, rows_counted } from "../report_view.js";
 import About from "./about.vue";
 import AddToDashboard from "./add_to_dashboard.vue";
@@ -66,7 +68,6 @@ const fixed_el = ref(null);
 const chart_ref = ex.chart_ref;
 const about_at = ref(null);
 const add_at = ref(null);
-const new_dashboard = ref(false);
 // a click on the head's button that closed its own menu does not open it again
 let closed = { at: 0, what: null };
 const menus = { about: about_at, add: add_at };
@@ -108,9 +109,13 @@ async function reload_chart() {
 	ex.discard();
 	ex.reopen();
 }
+// where the chart went, with a way there; the person stays on the chart
 function added(name) {
-	host.notify?.(__("Added to {0}", [name]), "green");
-	go(host, dashboard_href(name));
+	ex.note.value = {
+		theme: "green",
+		text: __("{0} is on {1}", [chart_ref.value?.title || "", name]),
+		action: { label: __("Open {0}", [name]), onClick: () => go(host, dashboard_href(name)) },
+	};
 }
 // a new chart opens as itself: the title in the head, About, Add to Dashboard. Made from an
 // unsaved query, it takes that address's place, as a saved new form does; a copy of a saved chart
@@ -148,9 +153,11 @@ const empty_text = computed(() =>
 );
 // a Number is one card, as a dashboard draws it: its values side by side, a figure per currency
 // or company where a group keeps them apart, and of its last period where it is grouped by its date
-const number_like = computed(() => {
+// a result that is one figure (or one per currency or company, or a last period): what a Number
+// draws; a result grouped by anything else is many figures, and is not offered a Number (N7)
+const one_figure = computed(() => {
 	const r = result.value;
-	if (!r || ex.chart_type.value !== "Number") return false;
+	if (!r) return current_mode.value === "number";
 	if (current_mode.value === "number") return true;
 	const groups = r.columns.filter((c) => c.kind === "group");
 	const timed = r.columns.some((c) => c.kind === "time");
@@ -158,6 +165,7 @@ const number_like = computed(() => {
 		(groups.length > 0 || timed) && groups.every((c) => c.currency_group || c.currency_apart)
 	);
 });
+const number_like = computed(() => ex.chart_type.value === "Number" && one_figure.value);
 const number_card = computed(() => {
 	const r = result.value;
 	if (!r || !number_like.value) return null;
@@ -166,6 +174,40 @@ const number_card = computed(() => {
 		covers: r.covers,
 		locale: host.locale,
 		__,
+	});
+});
+// a number with nothing to count is one empty state, where the card would be (T3): never "—",
+// "No data" and a table of "₹ 0.00" side by side; the card is the result, so no table repeats it
+const number_empty = computed(
+	() => Boolean(number_card.value) && !number_card.value.figures.some((f) => f.value != null)
+);
+const number_words = computed(() =>
+	narrowed_by.value.length
+		? {
+				message: __("No {0} match these filters.", [many.value]),
+				detail: narrowed_by.value.join(" · "),
+				actions: [
+					{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" },
+				],
+		  }
+		: { message: __("There are no {0} yet.", [many.value]) }
+);
+// the card says its period and its own filters under its title, as a dashboard's card does (U4):
+// its description first, the period unless the Chart tab turns that line off, a filter always
+const subtitle = computed(() => {
+	const o = ex.chart_options.value;
+	const range = step.value?.range;
+	return card_subtitle({
+		description: o.description,
+		show_period: o.show_period !== false,
+		period: card_period({
+			figure: number_card.value?.period || "",
+			range: range ? period_words(range, { __, locale: host.locale }) : __("Any time"),
+		}),
+		own: describe_filters(ex.spec.value?.filters || [], {
+			__,
+			label_of: (f) => ex.label_of(ex.at.value, f),
+		}),
 	});
 });
 const number_title = computed(() => {
@@ -184,7 +226,16 @@ const chart_options = computed(() => {
 const types = computed(() =>
 	current_mode.value === "number"
 		? ["Number", "Table"]
-		: ["Bar", "Row", "Line", "Donut", "Number", "Table"]
+		: one_figure.value
+		? ["Bar", "Row", "Line", "Donut", "Number", "Table"]
+		: ["Bar", "Row", "Line", "Donut", "Table"]
+);
+const types_why_not = computed(() =>
+	current_mode.value === "number"
+		? __("A single number draws as a Number or a Table")
+		: __(
+				"A Number is one figure: remove the groups, or group by a date to show its last period"
+		  )
 );
 // a second grouping splits the series: bars can stack
 const split = computed(
@@ -343,6 +394,67 @@ function open_report_view() {
 	host.navigate?.(report_view_href(target.doctype, target.filters));
 }
 
+// -- what the person may do to the saved chart, asked once it is open
+const may = ref(null);
+watch(
+	() => chart_ref.value?.name,
+	async (name) => {
+		may.value = null;
+		if (!name) return;
+		const p = await chart_permissions(name).catch(() => null);
+		if (name === chart_ref.value?.name) may.value = p;
+	},
+	{ immediate: true }
+);
+const dialogs = ref(null);
+async function duplicate() {
+	try {
+		go(host, chart_href(await duplicate_chart(chart_ref.value.name, __)));
+	} catch (e) {
+		host.notify?.(error_text(e, __), "red");
+	}
+}
+function renamed({ title, modified }) {
+	Object.assign(chart_ref.value, { title, modified });
+	report();
+}
+// the chart is gone: Back does not return to it
+function deleted() {
+	ex.discard();
+	go(host, "/desk/insights/charts", { replace: true });
+}
+
+// -- a chart the person may read but not change says so once, and what Save as Chart does (I4)
+const changers = ref(null);
+watch(
+	() => (chart_ref.value && !chart_ref.value.can_write ? chart_ref.value.name : null),
+	async (name) => {
+		changers.value = null;
+		if (!name) return;
+		const who = await call("frappe.analytics.access.who_can_change", {
+			doctype: "Chart",
+			name,
+		}).catch(() => null);
+		if (name === chart_ref.value?.name) changers.value = who || {};
+	},
+	{ immediate: true }
+);
+const reader_note = computed(() => {
+	const c = chart_ref.value;
+	if (!c || c.can_write || !changers.value) return "";
+	const who = [...(changers.value.roles || [])];
+	if (changers.value.owner) who.unshift(changers.value.owner);
+	const can = who.length
+		? __("You can read this chart; {0} can change it.", [who.join(__(" or "))])
+		: __("You can read this chart.");
+	return [
+		can,
+		may.value?.create
+			? __("What you change here stays yours: Save as Chart keeps it as your own chart.")
+			: __("What you change here is not saved."),
+		__("It counts only the records you may read."),
+	].join(" ");
+});
 const page_title = computed(() => chart_ref.value?.title || __("Explore"));
 function report() {
 	emit("title", page_title.value);
@@ -379,7 +491,7 @@ function report() {
 			onClick: (el) => toggle_menu("add", el),
 		});
 	if (ex.fixed.value) {
-		actions.push({ label: __("Copy Link"), onClick: copy_link });
+		actions.push(...menu_rows({ copy_link }));
 	} else if (step.value) {
 		actions.push(
 			c?.can_write
@@ -401,18 +513,48 @@ function report() {
 						onClick: unless_blocked(() => (save_open.value = true)),
 				  }
 		);
-		if (has_chart.value)
-			actions.push({
-				label: chart_hidden.value ? __("Show Chart") : __("Hide Chart"),
-				onClick: toggle_chart,
-			});
-		actions.push({ label: __("Export"), onClick: export_csv });
-		actions.push({ label: __("Copy Link"), onClick: copy_link });
-		if (ex.steps.value[0]?.source.type === "DocType")
-			actions.push({ label: __("Open in Report View"), onClick: open_report_view });
+		actions.push(
+			...menu_rows({
+				export: export_csv,
+				copy_link,
+				report_view:
+					ex.steps.value[0]?.source.type === "DocType" ? open_report_view : null,
+			})
+		);
 	}
 	emit("actions", actions);
 }
+// the ⋯ menu (chart_actions.js): the chart's own rows for whoever may, then what the page shows,
+// then Delete in red. Add to Dashboard is the bar's button, one click away.
+function menu_rows(page) {
+	const c = chart_ref.value;
+	const rows = chart_menu(
+		{
+			may: may.value,
+			on: {
+				...(c && {
+					rename: () => dialogs.value?.rename({ ...c }),
+					duplicate: duplicate,
+					remove: () => dialogs.value?.remove({ ...c }),
+				}),
+				...page,
+			},
+		},
+		__
+	);
+	// what "Hide Chart" hid: the drawing, with the table left
+	if (has_chart.value && !ex.fixed.value) {
+		const at = rows.findIndex((r) => r.group === __("Share"));
+		rows.splice(at < 0 ? rows.length : at, 0, {
+			label: chart_hidden.value ? __("Show the chart") : __("Show only the table"),
+			icon: chart_hidden.value ? "eye" : "eye-off",
+			group: __("View"),
+			onClick: toggle_chart,
+		});
+	}
+	return rows;
+}
+
 watch(
 	() => [
 		page_title.value,
@@ -422,6 +564,7 @@ watch(
 		chart_hidden.value,
 		chart_ref.value?.can_write,
 		ex.dirty.value,
+		may.value,
 		Boolean(ex.fixed.value),
 		Boolean(ex.load_error.value),
 		current_mode.value === "rows",
@@ -550,6 +693,13 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				class="max-md:order-last max-md:w-full max-md:border-l-0 max-md:border-t"
 			>
 				<template #Data>
+					<p
+						v-if="reader_note"
+						class="border-b border-outline-gray-1 py-3 text-p-sm text-ink-gray-6"
+						data-explore="reader-note"
+					>
+						{{ reader_note }}
+					</p>
 					<StepSections
 						v-for="(s, i) in ex.steps.value"
 						:key="i"
@@ -564,10 +714,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:chart_type="ex.chart_type.value"
 						:options="ex.chart_options.value"
 						:types="types"
-						:why_not="__('A single number draws as a Number or a Table')"
+						:why_not="types_why_not"
 						:split="split"
 						:y_placeholder="ex.labels.value[0] || ''"
-						:title_placeholder="chart_ref?.title || ''"
+						:title_placeholder="chart_ref?.title || ex.save_title.value"
+						period
 						@update:chart_type="(v) => (ex.chart_type.value = v)"
 						@update:options="(v) => (ex.chart_options.value = v)"
 					/>
@@ -598,15 +749,28 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					@take="ex.take_way"
 				/>
 				<template v-else-if="show_chart">
+					<ResultState
+						v-if="number_empty"
+						kind="empty"
+						shape="card"
+						class="!h-48 shrink-0 sm:max-w-sm"
+						:title="number_title"
+						:subtitle="subtitle"
+						:message="number_words.message"
+						:detail="number_words.detail || ''"
+						:actions="number_words.actions || null"
+						data-explore="chart"
+						@action="table_action"
+					/>
 					<div
-						v-if="number_card"
+						v-else-if="number_card"
 						class="grid shrink-0 grid-cols-1 gap-3"
 						:class="number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
 						data-explore="chart"
 					>
 						<NumberCard
 							:title="number_title"
-							:subtitle="number_card.period"
+							:subtitle="subtitle"
 							:figures="number_card.figures"
 							:delta="number_card.delta"
 							:loading="ex.loading.value && !result"
@@ -625,7 +789,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:columns="rows_chart.columns"
 							:rows="rows_chart.rows"
 							:options="chart_options"
-							:subtitle="ex.chart_options.value.description || ''"
+							:subtitle="subtitle"
 							:title="ex.chart_options.value.title || ''"
 							:empty_text="empty_text"
 							:card="false"
@@ -638,7 +802,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:partial="result.partial"
 							:range_end="result.covers?.end || null"
 							:options="chart_options"
-							:subtitle="ex.chart_options.value.description || ''"
+							:subtitle="subtitle"
 							:title="ex.chart_options.value.title || chart_ref?.title || ''"
 							:empty_text="empty_text"
 							:card="false"
@@ -664,13 +828,13 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:rows="shown_result.rows"
 						:totals="shown_result.totals || null"
 						:options="chart_options"
-						:subtitle="ex.chart_options.value.description || ''"
+						:subtitle="subtitle"
 						:title="ex.chart_options.value.title || chart_ref?.title || ''"
 						:card="false"
 					/>
 				</div>
 				<ResultView
-					v-else-if="step && !ex.refused.value"
+					v-else-if="step && !ex.refused.value && !(show_chart && number_card)"
 					:columns="table?.columns || []"
 					:rows="table?.rows || []"
 					:state="table_state"
@@ -707,9 +871,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			v-if="add_at && chart_ref"
 			:anchor="add_at"
 			:charts="[chart_ref.name]"
-			@new="new_dashboard = true"
+			stay
+			@added="added"
 			@close="menu_closed('add')"
 		/>
+		<ChartDialogs ref="dialogs" @renamed="renamed" @deleted="deleted" />
 		<DiscardDialog
 			:open="discarding"
 			:description="
@@ -719,11 +885,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			"
 			@update:open="(v) => !v && discard_question.answer(false)"
 			@discard="discard_question.answer(true)"
-		/>
-		<NewDashboardDialog
-			v-model:open="new_dashboard"
-			:chart="chart_ref?.name || null"
-			@created="added"
 		/>
 	</div>
 </template>
