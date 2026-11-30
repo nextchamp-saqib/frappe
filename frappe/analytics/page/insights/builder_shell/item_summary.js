@@ -14,6 +14,14 @@ export const OPERATORS = {
 	between: "between",
 };
 
+// a number's value as signs, which the item shows where the words would cut its name (I2): the
+// value gives way before the name does
+const SIGNS = { "=": "=", "!=": "≠", ">": ">", ">=": "≥", "<": "<", "<=": "≤" };
+export function number_short(op, value, to) {
+	if (op === "between") return `${value}–${to}`;
+	return SIGNS[op] ? `${SIGNS[op]} ${value}` : null;
+}
+
 // a number as the person types it, separators and all: "3,00,000", "1 250.5", "₹ 42"
 export function parse_number(text) {
 	if (typeof text === "number") return Number.isFinite(text) ? text : null;
@@ -31,9 +39,10 @@ export function filter_summary(value, { kind = "list", fmt = String, __ = ID } =
 	if (kind === "date") return { text: __(String(value)), more: 0 };
 	if (kind === "number") {
 		const op = value.op || "=";
+		const short = number_short(op, fmt(value.value), op === "between" ? fmt(value.to) : null);
 		if (op === "between")
-			return { text: __("{0} to {1}", [fmt(value.value), fmt(value.to)]), more: 0 };
-		return { text: `${__(OPERATORS[op] || op)} ${fmt(value.value)}`, more: 0 };
+			return { text: __("{0} to {1}", [fmt(value.value), fmt(value.to)]), more: 0, short };
+		return { text: `${__(OPERATORS[op] || op)} ${fmt(value.value)}`, more: 0, short };
 	}
 	const values = Array.isArray(value) ? value : value.values || [];
 	if (!values.length) return { text: "", more: 0 };

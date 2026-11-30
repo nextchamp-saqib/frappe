@@ -10,7 +10,7 @@
 //             { before } | { after }              ↔  "<=", ">=" (the day itself is in)
 //   any kind  { set: true | false }               ↔  "is", "set" | "not set": what empty is, is
 //                                                   the engine's (IS_SET_EMPTY_VALUES)
-import { OPERATORS } from "./item_summary.js";
+import { OPERATORS, number_short } from "./item_summary.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -183,9 +183,18 @@ export function condition_summary(
 		return { text: value.not ? __("not {0}", [names]) : names, more };
 	}
 	if (kind === "number") {
+		const short = number_short(
+			value.op,
+			fmt(value.value),
+			value.op === "between" ? fmt(value.to) : null
+		);
 		if (value.op === "between")
-			return { text: __("{0} to {1}", [fmt(value.value), fmt(value.to)]), more: 0 };
-		return { text: `${__(OPERATORS[value.op] || value.op)} ${fmt(value.value)}`, more: 0 };
+			return { text: __("{0} to {1}", [fmt(value.value), fmt(value.to)]), more: 0, short };
+		return {
+			text: `${__(OPERATORS[value.op] || value.op)} ${fmt(value.value)}`,
+			more: 0,
+			short,
+		};
 	}
 	if (kind === "date") {
 		if (value.between)

@@ -6,9 +6,10 @@
 //   it; Alt+↑ and Alt+↓ move it. Nothing shows only on hover (N1).
 //   `broken`: it cannot be read as it stands; its value is the reason, in red (I3)
 //   `readonly`: not a control at all: no hover, no ×, no focus (I4)
-// Where the name and the value do not both fit, the name gives way first, down to its first word
-// and an ellipsis, a word at a time (never inside a word); then the value is cut. A cut text has
-// its whole text on hover.
+// Where the name and the value do not both fit, a value that has a short form takes it first
+// ("> 3,00,000" for "more than 3,00,000"); then the name gives way, down to its first word and an
+// ellipsis, a word at a time (never inside a word); then the value is cut. A cut text has its
+// whole text on hover.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -47,23 +48,40 @@ const rest = computed(() => {
 });
 // what fits of the rest of the name, whole words and "…", measured in the row's own font
 const rest_el = ref(null);
+const value_el = ref(null);
 const rest_shown = ref("");
+// the value shows its short form: the whole name did not fit beside its words
+const compact = ref(false);
+const value_text = computed(() =>
+	compact.value && shown.value.short ? shown.value.short : shown.value.text
+);
 let pen = null;
-function fit() {
-	const el = rest_el.value;
-	rest_shown.value = rest.value;
-	if (!el || !rest.value) return;
+function width(el, text) {
 	pen ||= document.createElement("canvas").getContext("2d");
 	const css = getComputedStyle(el);
 	pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
 	// frappe-ui's text sizes are drawn a little apart: measured without it, a word too long fits
 	pen.letterSpacing = css.letterSpacing === "normal" ? "0px" : css.letterSpacing;
-	const room = el.clientWidth;
-	if (pen.measureText(rest.value).width <= room) return;
+	return pen.measureText(text).width;
+}
+function fit() {
+	const el = rest_el.value;
+	rest_shown.value = rest.value;
+	if (!el || !rest.value) return (compact.value = false);
+	const short = shown.value.short;
+	// what the short form gives the name, so the room is read as if the words were shown
+	const gain =
+		short && value_el.value
+			? Math.max(width(value_el.value, shown.value.text) - width(value_el.value, short), 0)
+			: 0;
+	const full = el.clientWidth - (compact.value ? gain : 0);
+	compact.value = Boolean(short) && width(el, rest.value) > full;
+	const room = full + (compact.value ? gain : 0);
+	if (width(el, rest.value) <= room) return;
 	const words = rest.value.trim().split(" ");
 	for (let n = words.length - 1; n > 0; n--) {
 		const text = ` ${words.slice(0, n).join(" ")}…`;
-		if (pen.measureText(text).width <= room) return (rest_shown.value = text);
+		if (width(el, text) <= room) return (rest_shown.value = text);
 	}
 	rest_shown.value = "…";
 }
@@ -73,7 +91,7 @@ watch(rest_el, (el, before) => {
 	if (el) watcher?.observe(el);
 	fit();
 });
-watch(rest, () => nextTick(fit), { immediate: true });
+watch([rest, () => shown.value.text], () => nextTick(fit), { immediate: true });
 onBeforeUnmount(() => watcher?.disconnect());
 const LINE = {
 	rest: "grid-cols-[fit-content(60%)_minmax(1.25em,1fr)_minmax(0,max-content)]",
@@ -140,7 +158,7 @@ defineExpose({ focus: () => button.value?.focus() });
 				rest_shown
 			}}</span>
 			<span class="ml-2 flex min-w-0 justify-end gap-1 text-sm text-ink-gray-5">
-				<span class="truncate" :title="shown.text">{{ shown.text }}</span>
+				<span ref="value_el" class="truncate" :title="shown.text">{{ value_text }}</span>
 				<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
 			</span>
 		</span>
@@ -199,7 +217,9 @@ defineExpose({ focus: () => button.value?.focus() });
 						class="lucide-circle-alert size-3.5 shrink-0 self-center"
 						aria-hidden="true"
 					/>
-					<span class="truncate" :title="shown.text">{{ shown.text }}</span>
+					<span ref="value_el" class="truncate" :title="shown.text">{{
+						value_text
+					}}</span>
 					<span v-if="shown.more" class="shrink-0 tabular-nums">+{{ shown.more }}</span>
 				</span>
 			</span>

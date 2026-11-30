@@ -49,6 +49,7 @@ describe("a filter's value", () => {
       {
         text: "more than 3,00,000",
         more: 0,
+        short: "> 3,00,000",
       }
     );
     assert.deepEqual(
@@ -59,6 +60,7 @@ describe("a filter's value", () => {
       {
         text: "10 to 20",
         more: 0,
+        short: "10–20",
       }
     );
   });
