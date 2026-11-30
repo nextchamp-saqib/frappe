@@ -802,13 +802,6 @@ function metric_doc(n) {
 			@remove="remove(k)"
 			@move="(d) => move(k, d)"
 		/>
-		<p
-			v-if="ex.refused?.value?.ways?.length"
-			class="text-sm text-ink-gray-5"
-			data-values-refused
-		>
-			{{ __("These amounts are in {0}: choose how to show them in the result.", [mixed]) }}
-		</p>
 		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
 			{{
 				__(
