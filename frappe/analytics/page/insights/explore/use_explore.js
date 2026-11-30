@@ -46,6 +46,7 @@ import {
 	show_as_short,
 	source_of,
 	steps_for,
+	reopened_steps,
 	steps_from_spec,
 	to_spec,
 	period_grain,
@@ -784,7 +785,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				// a list's editor waits on choice 12: it shows read only (fixed_chart.vue)
 				if (c.chart_type === "List") next = null;
 				else if (c.options?.explore?.steps?.length) {
-					next = c.options.explore.steps;
+					next = reopened_steps(c.options.explore.steps);
 					next_at = c.options.explore.at ?? next.length - 1;
 				} else {
 					next = await steps_for_spec(c.spec, c.chart_type);

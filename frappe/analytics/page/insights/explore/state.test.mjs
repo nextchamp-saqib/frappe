@@ -1501,7 +1501,7 @@ test("a later step's last group goes, and its Count stays: it counts the result'
   assert.equal(numbers_without_group(first), null);
 });
 
-import { same_steps, shows_default_count } from "./state.js";
+import { reopened_steps, same_steps, shows_default_count } from "./state.js";
 
 test("the product's Count says so; a reopened chart's Count is the person's (ticket 117)", () => {
   const s = new_step(SI);
@@ -1526,7 +1526,17 @@ test("the product's Count says so; a reopened chart's Count is the person's (tic
     numbers: [{ kind: "field", aggregate: "Count", id: "count" }],
   };
   assert.ok(same_steps([s], [opened]));
+  // nor is it reopened: a draft kept with the product's Count is the saved chart
+  assert.ok(same_steps([s], [{ ...s, numbers: back[0].numbers }]));
   assert.ok(!same_steps([s], [{ ...s, numbers: [sum] }]));
+  // a chart saves its steps too: they open with the Count the person's
+  const kept = reopened_steps([s]);
+  assert.equal(shows_default_count(kept[0]), false);
+  assert.deepEqual(
+    kept[0].numbers.map((n) => n.id),
+    ["count"]
+  );
+  assert.equal(shows_default_count(s), true);
   // not grouped: no Count is shown
   assert.equal(shows_default_count(new_step(SI)), false);
 });

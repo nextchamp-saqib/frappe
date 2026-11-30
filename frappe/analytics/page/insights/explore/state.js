@@ -124,6 +124,12 @@ export function shows_default_count(step) {
 	return Boolean(step && !step.numbers.length && step.group.length);
 }
 
+/** A saved chart's steps as it opens again: the Count each grouped step showed was saved, so it
+ * is the person's. */
+export function reopened_steps(steps) {
+	return steps.map((s) => (shows_default_count(s) ? { ...s, numbers: [...numbers_of(s)] } : s));
+}
+
 /** Step i's numbers with `n` added. The Count a grouped step shows while none is picked is the
  * product's, so the first value takes its place; it stays where a formula being added names it, or
  * a later step reads it. */
@@ -1657,6 +1663,9 @@ export function same_steps(a, b, ctx = null) {
 						.filter(
 							([f]) => f !== "label" || n.show_as || n.kind === "formula" || own(n)
 						)
+						// a field left empty reads as one not there: a Count read back from a
+						// spec says `field: null, where: []`
+						.filter(([, v]) => v !== null && !(Array.isArray(v) && !v.length))
 						.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 				)
 			);
