@@ -944,7 +944,8 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 @frappe.whitelist()
 @frappe.read_only()
 def get_sources() -> dict:
-	"""What Explore can open: the DocTypes the user may read, the ones they visit most first."""
+	"""What Explore can open: the DocTypes the user may read, the ones they visit most first, and
+	the certified Metrics they can compute, which its first landing offers beside them."""
 	check_enabled()
 	readable = set(get_doctypes_with_read())
 	rows = frappe.get_all(
@@ -961,6 +962,12 @@ def get_sources() -> dict:
 		"doctypes": doctypes,
 		# home's Explore tiles, which the lists of DocTypes show first as "Often explored"
 		"often": often_explored(),
+		"metrics": [
+			{"name": m.name, "label": m.metric_name or m.name, "document_type": m.doctype}
+			for m in search_metrics(None)
+			# Explore opens a metric on its one DocType: a formula over several has none
+			if m.certified and m.doctype
+		],
 		"fiscal_year": bool(frappe.get_hooks("analytics_fiscal_year")),
 	}
 

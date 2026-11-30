@@ -763,6 +763,13 @@ class TestQuery(IntegrationTestCase):
 			run({"version": 1, "metrics": [self.inline()]})
 		self.assertEqual([m.name for m in api.search_metrics("AQ")], [])
 
+	def test_explore_offers_the_certified_metrics_with_their_doctype(self):
+		"""Explore's first landing lists the certified Metrics (critic 4 F-38), each opened on its DocType."""
+		frappe.db.set_value("Metric", "AQ Orders", "certified", 1)
+		self.addCleanup(frappe.db.set_value, "Metric", "AQ Orders", "certified", 0)
+		offered = [m for m in api.get_sources()["metrics"] if m["name"].startswith("AQ ")]
+		self.assertEqual(offered, [{"name": "AQ Orders", "label": "AQ Orders", "document_type": ORDER}])
+
 	def test_search_by_doctype_is_not_cut_by_the_limit_first(self):
 		"""Metrics of other DocTypes that sort first do not crowd out the ones asked for."""
 		others = [

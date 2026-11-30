@@ -26,7 +26,7 @@ import ResultState from "../builder_shell/result_state.vue";
 import StepPicker from "../builder_shell/step_picker.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
-import { chart_href, dashboard_href, explore_href, go } from "../explore_link.js";
+import { chart_href, dashboard_href, explore_href, go, metric_target } from "../explore_link.js";
 import { chart_menu, chart_permissions, duplicate_chart } from "../chart_actions.js";
 import ChartDialogs from "../chart_dialogs.vue";
 import {
@@ -446,9 +446,11 @@ const first_root = computed(() =>
 		: source_level(ex.sources.value, {
 				failed: ex.sources_failed.value,
 				retry: () => ex.load_sources().catch(() => null),
+				metrics: true,
 		  })
 );
 function first_pick({ item }) {
+	if (item?.metric) return go(host, explore_href(metric_target(item.metric)));
 	const s = item?.source;
 	if (s) ex.go_to_source(s.type, s.name, s.parent_doctype || null);
 }
@@ -792,7 +794,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				:message="__('What do you want to explore?')"
 				:detail="
 					__(
-						'Pick the records to count, sum or list. You can filter and group them next.'
+						'Pick a metric, or the records to count, sum or list. You can filter and group them next.'
 					)
 				"
 			/>

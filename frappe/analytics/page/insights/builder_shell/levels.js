@@ -784,9 +784,11 @@ export function nouns(source) {
 /** The DocTypes Explore can open: the rows of the current source's tables first, then the often
  * explored (doctype_groups.js `often_doctypes`, the one rule every list of DocTypes uses), then
  * every other by its module, the framework's own last (critic 87 #13). */
+// `metrics`: Explore's first landing offers the certified Metrics after the often explored
+// DocTypes (grammar T1); the Source item of a step does not, a metric being a value of it
 export function source_level(
 	sources,
-	{ current = null, tables = [], failed = false, retry } = {}
+	{ current = null, tables = [], failed = false, retry, metrics = false } = {}
 ) {
 	if (!sources && failed)
 		return {
@@ -831,11 +833,24 @@ export function source_level(
 			})),
 		});
 	if (visited.length) groups.push({ label: __("Often explored"), items: visited.map(row) });
+	const saved = metrics ? sources.metrics || [] : [];
+	if (saved.length)
+		groups.push({
+			label: __("Metrics"),
+			items: saved.map((m) => ({
+				key: `Metric:${m.name}`,
+				label: m.label,
+				hint: __(m.document_type),
+				hint_searched: false,
+				icon: "lucide-gauge",
+				metric: m,
+			})),
+		});
 	for (const m of order)
 		groups.push({ label: __(m || "Other"), items: modules.get(m).map(row) });
 	return {
-		placeholder: __("Search DocTypes"),
-		noun: __("DocType"),
+		placeholder: saved.length ? __("Search DocTypes and metrics") : __("Search DocTypes"),
+		noun: saved.length ? __("DocType or metric") : __("DocType"),
 		hints: "always",
 		first_stays: visited.length ? __("Often explored") : null,
 		groups,
