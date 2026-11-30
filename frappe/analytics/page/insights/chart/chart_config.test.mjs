@@ -1321,9 +1321,9 @@ describe("the Chart tab's options (spec part 11)", () => {
       {},
       ENV
     );
-    assert.match(
+    assert.equal(
       split.notes[0],
-      /draws one value, Net Sales: Invoices left out/
+      "Invoices is not drawn: split by Customer Group, a chart draws one value, Net Sales. It is in the table."
     );
     const row = chart_config(
       "Row",

@@ -493,16 +493,23 @@ function axis_config(type, shape, options, fmt, env) {
 		);
 	}
 	const notes = [];
+	// said as a value of a third unit is: what is not drawn, why, and where it is
 	if (split_columns.length && metrics.length > 1 && !two_axes)
 		notes.push(
-			translate(env, "Split by {0}, the chart draws one value, {1}: {2} left out.", [
-				split_columns.map((c) => c.label || c.name).join(", "),
-				metric.label || metric.name,
-				metrics
-					.slice(1)
-					.map((m) => m.label || m.name)
-					.join(", "),
-			])
+			translate(
+				env,
+				metrics.length === 2
+					? "{0} is not drawn: split by {1}, a chart draws one value, {2}. It is in the table."
+					: "{0} are not drawn: split by {1}, a chart draws one value, {2}. They are in the table.",
+				[
+					metrics
+						.slice(1)
+						.map((m) => m.label || m.name)
+						.join(", "),
+					split_columns.map((c) => c.label || c.name).join(", "),
+					metric.label || metric.name,
+				]
+			)
 		);
 	not_drawn_note(left_out, one_axis, notes, env);
 	if (several && options.stacked)
