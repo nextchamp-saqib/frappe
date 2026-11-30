@@ -41,6 +41,7 @@ import {
 const props = defineProps({
 	// { label, fieldtype, choices?: [value | { key, label }], periods?: period_groups(...),
 	//   kind?: "list" | "date" | "number" | "text", contains?: a list takes words, set?: "is set",
+	//   is_only?: a list is matched by "is" alone, and draws no row for how,
 	//   hours?: "Last…" takes hours, step?: a date's own step to open on ("last", "before", …) }
 	field: { type: Object, required: true },
 	// a list [..] or { not, values } or { op: "like", value }; a period's name or { between },
@@ -88,7 +89,7 @@ const empty_words = (o) => {
 const picked = ref(new Set(Array.isArray(props.value) ? props.value : props.value?.values || []));
 const MATCH = [
 	{ label: __("is"), value: "is" },
-	{ label: __("is not"), value: "not" },
+	...(props.field.is_only ? [] : [{ label: __("is not"), value: "not" }]),
 	...(props.field.contains
 		? [
 				{ label: __("contains"), value: "like" },
@@ -399,7 +400,10 @@ onMounted(() => {
 		</p>
 		<!-- a list of values: how it is matched, then its values or its words -->
 		<template v-if="kind === 'list'">
-			<div class="flex flex-col border-b border-outline-gray-1 p-1.5">
+			<div
+				v-if="MATCH.length > 1"
+				class="flex flex-col border-b border-outline-gray-1 p-1.5"
+			>
 				<Select
 					v-model="match"
 					size="sm"

@@ -24,6 +24,7 @@ import CardActions from "./card_actions.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
 import { card_period, card_subtitle, describe_filters, skip_notes } from "./card_filters.js";
 import { period_label, range_label, range_of } from "./periods.js";
+import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
 import { card_title, error_text, is_permission_error, spec_as_run } from "./use_dashboard.js";
 import { save_as_read } from "../charts.js";
@@ -174,12 +175,14 @@ async function load() {
 	}
 }
 
-// the bar's values as filters: a value is "=", a date filter's two days are "between"
-// (filter_control.vue)
+// the bar's values as filters: a value is "=", several are "in", a date filter's two days are
+// "between" (filter_control.vue)
+const is_period = (v) => typeof v === "string" && v.includes("..");
 function run_filters() {
 	return Object.entries(props.values)
-		.filter(([, v]) => v !== null && v !== undefined && v !== "")
+		.filter(([, v]) => values_of(v).length)
 		.map(([k, v]) => {
+			if (Array.isArray(v)) return [k, "in", v];
 			const days = /\.\./.test(v) ? range_of(v) : null;
 			return days?.from ? [k, "between", [days.from, days.to]] : [k, "=", v];
 		});
@@ -413,8 +416,10 @@ const figure_period = computed(() => {
 const reached_text = computed(() => {
 	const missed = new Set(notes.value.map((n) => n.key));
 	const out = Object.entries(props.values)
-		.filter(([k, v]) => v && !missed.has(k))
-		.map(([, v]) => (v.includes("..") ? period_label(v, { __, locale: host.locale }) : __(v)));
+		.filter(([k, v]) => values_of(v).length && !missed.has(k))
+		.map(([, v]) =>
+			is_period(v) ? period_label(v, { __, locale: host.locale }) : value_words(v, __)
+		);
 	const own_interval = own_spec.value?.time?.interval || null;
 	const series = !is_number.value && !is_list.value;
 	if (series && props.interval && props.interval !== own_interval && !missed.has("(interval)"))
@@ -477,10 +482,12 @@ const state = computed(() => {
 // no rows: what left nothing, with the one control to change named (T3)
 const reached_filters = computed(() => {
 	const missed = new Set(notes.value.map((n) => n.key));
-	return Object.entries(props.values).filter(([k, v]) => v && !missed.has(k));
+	return Object.entries(props.values).filter(([k, v]) => values_of(v).length && !missed.has(k));
 });
 const empty_message = computed(() => {
-	const by = reached_filters.value.map(([k, v]) => `${filter_labels.value[k] || k} ${__(v)}`);
+	const by = reached_filters.value.map(
+		([k, v]) => `${filter_labels.value[k] || k} ${value_words(v, __)}`
+	);
 	return __("No data for {0}", [[period_text.value, ...by].join(" · ")]);
 });
 const empty_actions = computed(() => {

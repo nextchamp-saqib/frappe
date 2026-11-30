@@ -143,14 +143,16 @@ watch(
 	(on) => on && ensure_sources(),
 	{ immediate: true }
 );
-// Where it applies: each saved card with the DocTypes it reads whose meta is known, and how the
-// filter reaches each: by a field of a record's map (`resolve`), or by its own fieldname (`has`)
+// Where it applies: each card on screen, saved or not (as + Filter reads them), with the DocTypes
+// it reads whose meta is known, and how the filter reaches each: by a field of a record's map
+// (`resolve`), or by its own fieldname (`has`). A card not saved yet is named by its key.
 const STANDARD = ["name", "owner", "creation", "modified", "modified_by", "docstatus"];
 function cards_for(f) {
 	return items.value
-		.filter((i) => i.item_type === "Chart" && i.chart)
+		.filter((i) => i.item_type === "Chart" && (i.chart || spec_of(i)))
 		.map((item) => ({
-			chart: item.chart,
+			chart: item.chart || item._key,
+			fresh: !item.chart,
 			title: card_title(item) || __("Untitled chart"),
 			sources: item_doctypes(item)
 				.filter((dt) => dt in metas)
@@ -176,6 +178,14 @@ function cards_for(f) {
 						  }
 				),
 		}));
+}
+// the cards a filter reaches, and the cards not saved yet that were on screen as they were named:
+// Save adds one added later, and keeps out one unticked (filter_pick.js `filter_reaches`)
+function set_applies_to(f, charts) {
+	f.applies_to = charts ?? undefined;
+	f._seen = charts
+		? items.value.filter((i) => i.item_type === "Chart" && !i.chart).map((i) => i._key)
+		: undefined;
 }
 // the picks a filter on a record keeps, and a tie's Link named as the record, which the server
 // does not pick alone: stored on Save so the person's map is the one that runs
@@ -730,7 +740,7 @@ const SPAN = {
 						@value="
 							(v) => (d.values.value = { ...d.values.value, [f.fieldname]: v || '' })
 						"
-						@applies_to="(v) => (f.applies_to = v ?? undefined)"
+						@applies_to="(v) => set_applies_to(f, v)"
 						@remove="d.remove_filter(f.fieldname)"
 						@field="(dt, field) => d.set_record_field(f.fieldname, dt, field)"
 					/>
@@ -834,8 +844,8 @@ const SPAN = {
 						<DashboardCard
 							:item="item"
 							:dashboard="dash.name"
-							:values="d.values_for(item.chart)"
-							:left_out="d.left_out_for(item.chart)"
+							:values="d.values_for(item.chart || item._key, !item.chart)"
+							:left_out="d.left_out_for(item.chart || item._key, !item.chart)"
 							:filters="filters"
 							:timespan="d.timespan.value"
 							:interval="d.interval.value"

@@ -2,7 +2,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ANY, NOT, picked } from "./filter_pick.js";
+import {
+  ANY,
+  NOT,
+  address_values,
+  filter_reaches,
+  picked,
+  same_value,
+  set_address_values,
+  value_of,
+  value_words,
+  values_of,
+} from "./filter_pick.js";
 import { BETWEEN } from "./periods.js";
 
 test("a reader's pick is the bar's value, and Any clears it (ticket 111, fault 1)", () => {
@@ -51,4 +62,97 @@ test("Where it applies: a card's field, or Not filtered", () => {
     on: false,
     field: null,
   });
+});
+
+test("a checklist's Apply: one value reads as one, several as a list, none as Any (ticket 117)", () => {
+  assert.deepEqual(
+    picked({ item: undefined, value: ["North India"], path: [] }),
+    {
+      value: "North India",
+    }
+  );
+  assert.deepEqual(
+    picked({
+      item: { key: "value" },
+      value: ["North India", "West India"],
+      path: [{ key: "value" }],
+    }),
+    { value: ["North India", "West India"] }
+  );
+  assert.deepEqual(picked({ value: [], path: [] }), { value: null });
+});
+
+test("a value as a list and back", () => {
+  assert.deepEqual(values_of(null), []);
+  assert.deepEqual(values_of(""), []);
+  assert.deepEqual(values_of("North India"), ["North India"]);
+  assert.deepEqual(values_of(["a", "b"]), ["a", "b"]);
+  assert.equal(value_of([]), null);
+  assert.equal(value_of(["a", "a"]), "a");
+  assert.deepEqual(value_of(["a", "", "b"]), ["a", "b"]);
+});
+
+test("several values in words: the first two, then +N", () => {
+  assert.equal(value_words("North India"), "North India");
+  assert.equal(
+    value_words(["North India", "West India"]),
+    "North India, West India"
+  );
+  assert.equal(value_words(["a", "b", "c", "d"]), "a, b +2");
+  assert.equal(value_words(null), "");
+});
+
+test("the address holds several values and reopens them; a default of several too", () => {
+  const filters = [
+    { fieldname: "territory", default: ["North India", "South India"] },
+    { fieldname: "company", default: "Kaveri Traders" },
+    { fieldname: "customer" },
+  ];
+  const values = {
+    territory: ["North India", "West India"],
+    customer: "Jaipur Timber Works",
+  };
+  const params = set_address_values(new URLSearchParams(), filters, values);
+  assert.equal(
+    params.toString(),
+    "territory=North+India&territory=West+India&company=&customer=Jaipur+Timber+Works"
+  );
+  assert.deepEqual(address_values(params, filters), values);
+  // nothing in the address: the saved defaults, several as several
+  assert.deepEqual(address_values(new URLSearchParams(), filters), {
+    territory: ["North India", "South India"],
+    company: "Kaveri Traders",
+  });
+  // an address of one value made before reads as it did
+  assert.deepEqual(
+    address_values(
+      new URLSearchParams("customer=Jaipur+Timber+Works"),
+      filters
+    ),
+    {
+      territory: ["North India", "South India"],
+      company: "Kaveri Traders",
+      customer: "Jaipur Timber Works",
+    }
+  );
+});
+
+test("a value is the same as itself whether it was set or saved", () => {
+  assert.ok(same_value(["a", "b"], ["a", "b"]));
+  assert.ok(same_value("a", ["a"]));
+  assert.ok(same_value(null, ""));
+  assert.ok(!same_value(["a", "b"], ["b", "a"]));
+  assert.ok(!same_value("a", ["a", "b"]));
+});
+
+test("Where it applies before the first Save: a card not saved yet is named by its key", () => {
+  assert.ok(filter_reaches({}, "new-1", true));
+  // unticked while on screen: it stays out
+  const f = { applies_to: ["Net Sales"], _seen: ["new-1"] };
+  assert.ok(filter_reaches(f, "Net Sales"));
+  assert.ok(!filter_reaches(f, "new-1", true));
+  // added after the cards were named: it joins, as Save adds it
+  assert.ok(filter_reaches(f, "new-2", true));
+  // a saved chart not named stays out
+  assert.ok(!filter_reaches(f, "Payments Received"));
 });

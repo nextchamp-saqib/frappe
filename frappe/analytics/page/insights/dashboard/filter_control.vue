@@ -1,25 +1,30 @@
 <script setup>
 // A dashboard filter on the bar: "Company · Kaveri Traders", a Button that opens one picker
-// (grammar D1, P1) on its value now (A1). A reader picks a value. In Edit the same picker has two
-// steps: its Value, and Where it applies: each card with the field the filter uses there, "Pick a
+// (grammar D1, P1) on its value now (A1). A reader ticks one value or several in a checklist, as a
+// Link's condition in Explore's Filters (P6): "Territory North India, West India". In Edit the same
+// picker has two steps: its Value, and Where it applies: each card with the field the filter uses there, "Pick a
 // field" where the person must choose (two fields link, or the link is dynamic), or "Not
 // filtered". It stores what it always did: the cards it reaches (`applies_to`, none named means
 // every card) and, for a filter on a record, the field of each DocType (`fields`, spec-next 9b).
 // The × beside it removes it, always in view (N1).
-import { computed, nextTick, reactive, ref } from "vue";
-import { Button, call } from "frappe-ui";
+import { computed, nextTick, ref } from "vue";
+import { Button } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import BarButton from "./bar_button.vue";
-import { ANY, NOT, picked } from "./filter_pick.js";
+import { condition_level } from "../builder_shell/levels.js";
+import { filter_summary, spoken } from "../builder_shell/item_summary.js";
+import { ANY, NOT, filter_reaches, picked, value_words, values_of } from "./filter_pick.js";
 import { BETWEEN, period_label, range_of } from "./periods.js";
 import { field_said, is_record } from "./record_filters.js";
 
 const props = defineProps({
 	filter: { type: Object, required: true },
-	value: { type: String, default: null },
+	// one value, several (a list), or null for any
+	value: { type: [String, Array], default: null },
 	editing: { type: Boolean, default: false },
-	// the dashboard's chart cards: [{chart, title, sources: [{doctype, r, has}]}], each source a
+	// the dashboard's chart cards: [{chart, fresh, title, sources: [{doctype, r, has}]}] (a card not
+	// saved yet, `fresh`, is named by its key until Save), each source a
 	// DocType the card reads whose meta is known: for a filter on a record `r`, as record_filters.js
 	// `resolve` gives it; else `has`, whether it has the filter's field
 	cards: { type: Array, default: () => [] },
@@ -30,77 +35,51 @@ const name = computed(() => __(props.filter.label));
 // a date filter holds two days, "2026-01-01..2026-03-31" (a dashboard's own date is its period,
 // so + Filter offers no date; one saved before keeps working)
 const is_date = computed(() => ["Date", "Datetime"].includes(props.filter.fieldtype));
+// what the bar says: a period, or the values as an item says a list (I2): "North India, West
+// India" and "+1" past the first two, kept apart so a cut name never hides it
+const summary = computed(() =>
+	is_date.value && props.value
+		? { text: period_label(props.value, { __ }), more: 0 }
+		: filter_summary(
+				values_of(props.value).map((v) => __(v)),
+				{ __ }
+		  )
+);
 const shown_value = computed(() =>
-	is_date.value && props.value ? period_label(props.value, { __ }) : props.value
+	is_date.value ? summary.value.text : value_words(props.value, __)
 );
 const any_label = computed(() => __("Any {0}", [name.value]));
 
-// a Link's records as Desk's Link field finds them; a Select's options
+// a date's periods; else a checklist of the values, as Explore's Filters ask for a Link's or a
+// Select's (P6), matched by "is" alone: the filter holds values, no way of matching
 function values_level() {
-	const level = reactive({
+	if (!is_date.value) {
+		const level = condition_level({ ...props.filter, label: name.value }, { is_only: true });
+		return { ...level, title: name.value, value: values_of(props.value) };
+	}
+	return {
 		title: name.value,
 		placeholder: __("Search {0}", [name.value]),
 		noun: name.value,
-		groups: [{ label: "", items: [{ key: ANY, label: any_label.value }] }],
-		loading: props.filter.fieldtype === "Link",
-	});
-	// "Any" stands first, but not among what a search found: Enter takes the first match
-	const rows = (list, txt = "") => [
-		{ label: "", items: [...(txt ? [] : [{ key: ANY, label: any_label.value }]), ...list] },
-	];
-	if (props.filter.fieldtype === "Link") {
-		// the records a search names, asked of the server as it is typed: a DocType can hold more
-		// than any one list (step_picker calls a level's `search`, as condition_step does)
-		let asked = 0;
-		level.search = (txt = "") => {
-			const mine = ++asked;
-			return call("frappe.desk.search.search_link", {
-				doctype: props.filter.options,
-				txt,
-				page_length: 50,
-			})
-				.then((out) => {
-					if (mine !== asked) return;
-					const found = (out || []).map((r) => ({
-						key: r.value,
-						label: r.label || r.value,
-						hint: r.description && r.description !== r.value ? r.description : "",
-					}));
-					// a search keeps the server's best match first; the whole list reads A to Z
-					if (!txt) found.sort((a, b) => a.label.localeCompare(b.label));
-					level.groups = rows(found, txt);
-					level.loading = false;
-				})
-				.catch(() => {
-					if (mine !== asked) return;
-					level.loading = false;
-					level.error = __("The values of {0} could not load.", [name.value]);
-				});
-		};
-		level.search("");
-	} else if (is_date.value) {
-		level.groups = rows([
+		groups: [
 			{
-				key: BETWEEN,
-				label: __("Between two days"),
-				icon: "lucide-calendar-range",
-				next: () => ({
-					kind: "condition",
-					title: __("Between two days"),
-					field: { label: name.value, fieldtype: "Date" },
-				}),
+				label: "",
+				items: [
+					{ key: ANY, label: any_label.value },
+					{
+						key: BETWEEN,
+						label: __("Between two days"),
+						icon: "lucide-calendar-range",
+						next: () => ({
+							kind: "condition",
+							title: __("Between two days"),
+							field: { label: name.value, fieldtype: "Date" },
+						}),
+					},
+				],
 			},
-		]);
-	} else {
-		level.groups = rows(
-			String(props.filter.options || "")
-				.split("\n")
-				.map((o) => o.trim())
-				.filter(Boolean)
-				.map((o) => ({ key: o, label: __(o) }))
-		);
-	}
-	return level;
+		],
+	};
 }
 
 // Where it applies: the cards by their titles, a second of one title told apart by its number
@@ -112,10 +91,14 @@ const titled = computed(() => {
 		return { ...c, label: seen[t] > 1 ? `${t} (${seen[t]})` : t };
 	});
 });
-const applied = computed(() => {
-	const named = props.filter.applies_to;
-	return new Set(Array.isArray(named) ? named : props.cards.map((c) => c.chart));
-});
+const applied = computed(
+	() =>
+		new Set(
+			props.cards
+				.filter((c) => filter_reaches(props.filter, c.chart, c.fresh))
+				.map((c) => c.chart)
+		)
+);
 const target = computed(() => __(props.filter.options || props.filter.label));
 // what the filter does to a card: its field there, a field to pick, or nothing
 function said_of(card) {
@@ -302,7 +285,7 @@ function root() {
 const back_to_where = ref(false);
 const current = computed(() => {
 	if (back_to_where.value) return ["where"];
-	const now = is_date.value && props.value ? BETWEEN : props.value || ANY;
+	const now = !is_date.value ? "" : props.value ? BETWEEN : ANY;
 	return props.editing ? ["value", now] : [now];
 });
 const open_depth = computed(() => (back_to_where.value ? 1 : 0));
@@ -353,14 +336,17 @@ function pick(event) {
 			:open_depth="open_depth"
 			:width="editing ? 320 : 272"
 			icon="lucide-filter"
-			:name="__('{0}: {1}', [name, shown_value || any_label])"
+			:name="shown_value ? spoken(name, summary, __) : __('{0}: {1}', [name, any_label])"
 			:class="editing ? 'rounded-r-none' : ''"
 			@pick="pick"
 		>
 			<span class="text-ink-gray-5">{{ name }}</span>
 			<span class="ml-1.5 max-w-[12rem] truncate text-ink-gray-8">{{
-				shown_value || __("Any")
+				summary.text || __("Any")
 			}}</span>
+			<span v-if="summary.more" class="ml-1 shrink-0 tabular-nums text-ink-gray-5"
+				>+{{ summary.more }}</span
+			>
 		</BarButton>
 		<Button
 			v-if="editing"

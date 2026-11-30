@@ -72,10 +72,11 @@ const DATE_FILTER_OWN = [BEFORE, AFTER, BETWEEN, IS_SET, NOT_SET, "Any time"];
 /** The condition step of a filter on `field`. `period`: the step's own period, which takes the
  * whole list of periods; a date filter takes those Desk's lists read. `kind`: how the filter being
  * edited is matched, when its operator needs another than its field's (filter_kind). `doctype`: the
- * step's DocType, when the field is its own. */
+ * step's DocType, when the field is its own. `is_only`: a list is matched by "is" alone, and
+ * several groups of a tree are taken (a dashboard filter holds values, no way of matching). */
 export function condition_level(
 	field,
-	{ fiscal = false, period = false, kind = null, doctype = null } = {}
+	{ fiscal = false, period = false, kind = null, doctype = null, is_only = false } = {}
 ) {
 	kind = kind || condition_kind(field);
 	const head = { kind: "condition", title: field.label, or: false };
@@ -97,7 +98,7 @@ export function condition_level(
 			field: { label: field.label, fieldtype: "Date", kind, periods, hours },
 		};
 	}
-	const set = has_set(field);
+	const set = !is_only && has_set(field);
 	if (kind !== "list")
 		return { ...head, field: { label: field.label, fieldtype: field.fieldtype, kind, set } };
 	const f = reactive({
@@ -105,9 +106,10 @@ export function condition_level(
 		fieldtype: field.fieldtype,
 		kind,
 		choices: [],
-		tree: !!field.tree,
-		contains: has_contains(field),
+		tree: !is_only && !!field.tree,
+		contains: !is_only && has_contains(field),
 		set,
+		is_only,
 	});
 	if (field.fieldname === "docstatus")
 		f.choices = Object.entries(DOCSTATUS).map(([key, label]) => ({ key, label: __(label) }));

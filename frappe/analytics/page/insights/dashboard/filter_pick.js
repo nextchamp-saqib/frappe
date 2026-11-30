@@ -1,11 +1,67 @@
 // What a pick in a dashboard filter's picker does (filter_control.vue). Pure, so it is tested with
 // `node --test`: a pick that threw once stayed unseen for a day (ticket 111, fault 1).
+import { filter_summary } from "../builder_shell/item_summary.js";
 import { BETWEEN, between_key } from "./periods.js";
 
 export const ANY = "__any";
 export const NOT = "__not";
 
-/** `{value}` for the bar (null is Any), `{where, on, field}` for a card in Where it applies
+/** A filter's value as a list: null is none, one value is one, several are a list. */
+export function values_of(value) {
+	if (value === null || value === undefined || value === "") return [];
+	return Array.isArray(value) ? value : [value];
+}
+
+/** The list a checklist ends with, as a filter holds it: none is null, one is the value itself
+ * (as it always was, in the address and a saved default), several a list. */
+export function value_of(list) {
+	const kept = [
+		...new Set((list || []).filter((v) => v !== null && v !== undefined && v !== "")),
+	];
+	return kept.length > 1 ? kept : kept[0] ?? null;
+}
+
+/** The filters' values a dashboard opens on: the address's, else each filter's saved default. A
+ * filter of several values is named once for each (`?territory=North+India&territory=West+India`);
+ * named empty, the reader cleared its default. */
+export function address_values(params, filters) {
+	const out = {};
+	for (const f of filters) {
+		const v = params.has(f.fieldname) ? value_of(params.getAll(f.fieldname)) : f.default;
+		if (values_of(v).length) out[f.fieldname] = v;
+	}
+	return out;
+}
+
+/** And back into the address: what `address_values` reads the same. */
+export function set_address_values(params, filters, values) {
+	for (const f of filters) {
+		const list = values_of(values[f.fieldname]);
+		for (const v of list) params.append(f.fieldname, v);
+		// a default the reader cleared
+		if (!list.length && values_of(f.default).length) params.set(f.fieldname, "");
+	}
+	return params;
+}
+
+/** Whether two values are the same: one value or the same values in the same order. */
+export const same_value = (a, b) => JSON.stringify(values_of(a)) === JSON.stringify(values_of(b));
+
+/** Whether filter `f` reaches the card `key` (a chart's name; a card not saved yet, `fresh`, is
+ * named by its own key until Save). A card added after the filter named its cards joins them, as
+ * Save adds it; one that was on screen when they were named (`_seen`, Edit's own) stays out. */
+export function filter_reaches(f, key, fresh = false) {
+	if (!Array.isArray(f.applies_to) || f.applies_to.includes(key)) return true;
+	return fresh && !(f._seen || []).includes(key);
+}
+
+/** Several values in words, as an item says a list (grammar I2): "North India, West India +1". */
+export function value_words(value, __ = (s) => s) {
+	const { text, more } = filter_summary(values_of(value).map((v) => __(v)));
+	return more ? `${text} +${more}` : text;
+}
+
+/** `{value}` for the bar (null is Any; several values are a list), `{where, on, field}` for a card in Where it applies
  * (`field` is `[doctype, field]` when the row names one), or null when the pick sets nothing. */
 export function picked({ item, value, path } = {}) {
 	if (path?.[0]?.key === "where" && item && path.length === 3) {
@@ -17,6 +73,8 @@ export function picked({ item, value, path } = {}) {
 			field: item.doctype ? [item.doctype, item.field ?? null] : null,
 		};
 	}
+	// a checklist's Apply: what is ticked
+	if (Array.isArray(value)) return { value: value_of(value) };
 	if (value?.between) return { value: between_key(value.between[0], value.between[1]) };
 	if (!item || item.key === BETWEEN) return null;
 	return { value: item.key === ANY ? null : item.key };

@@ -8,6 +8,7 @@ import { save_as_read } from "../charts.js";
 import { error_text as plain_error_text } from "../errors.js";
 
 import { clean_filter, filters_after_removal } from "./card_filters.js";
+import { address_values, filter_reaches, same_value, set_address_values } from "./filter_pick.js";
 import {
 	address_interval,
 	address_period,
@@ -85,12 +86,7 @@ export function use_dashboard(name) {
 
 	function read_url_state() {
 		const params = new URLSearchParams(window.location.search);
-		const out = {};
-		for (const f of dash.value.filters) {
-			const v = params.has(f.fieldname) ? params.get(f.fieldname) : f.default;
-			if (v) out[f.fieldname] = v;
-		}
-		values.value = out;
+		values.value = address_values(params, dash.value.filters);
 		timespan.value = opening_period(params.get("timespan"), dash.value.timespan);
 		interval.value = opening_interval(params.get("interval"), dash.value.time_interval);
 	}
@@ -102,12 +98,7 @@ export function use_dashboard(name) {
 		if (period !== null) params.set("timespan", period);
 		const by = address_interval(interval.value, dash.value.time_interval);
 		if (by !== null) params.set("interval", by);
-		for (const f of filters.value) {
-			const v = values.value[f.fieldname];
-			if (v) params.set(f.fieldname, v);
-			// a default the reader cleared
-			else if (f.default) params.set(f.fieldname, "");
-		}
+		set_address_values(params, filters.value, values.value);
 		const query = params.toString();
 		const url = window.location.pathname + (query ? `?${query}` : "");
 		if (url !== window.location.pathname + window.location.search)
@@ -128,28 +119,23 @@ export function use_dashboard(name) {
 	/** The filter values a card takes: a filter whose `applies_to` leaves the chart out is not
 	 * sent. The server applies the saved dashboard's rule too, and in Edit the draft's, with its
 	 * map of the field a filter on a record reaches each DocType by. */
-	function values_for(chart) {
+	function values_for(chart, fresh = false) {
 		const out = {};
 		for (const f of filters.value) {
 			const v = active_values.value[f.fieldname];
 			if (!v) continue;
-			// a card not saved yet has no chart to name: a filter reaches it until Save
-			if (chart && Array.isArray(f.applies_to) && !f.applies_to.includes(chart)) continue;
+			// a card not saved yet is named by its key (`fresh`)
+			if (chart && !filter_reaches(f, chart, fresh)) continue;
 			out[f.fieldname] = v;
 		}
 		return out;
 	}
 
 	/** The fieldnames of the filters with a value that `chart` does not take (its `applies_to`). */
-	function left_out_for(chart) {
+	function left_out_for(chart, fresh = false) {
 		if (!chart) return [];
 		return filters.value
-			.filter(
-				(f) =>
-					active_values.value[f.fieldname] &&
-					Array.isArray(f.applies_to) &&
-					!f.applies_to.includes(chart)
-			)
+			.filter((f) => active_values.value[f.fieldname] && !filter_reaches(f, chart, fresh))
 			.map((f) => f.fieldname);
 	}
 
@@ -194,7 +180,7 @@ export function use_dashboard(name) {
 		const out = {};
 		for (const f of draft.value.filters) {
 			const now = values.value[f.fieldname] || "";
-			if (now !== (values_at_edit.value[f.fieldname] || "")) out[f.fieldname] = now;
+			if (!same_value(now, values_at_edit.value[f.fieldname])) out[f.fieldname] = now;
 		}
 		return out;
 	});
@@ -314,13 +300,15 @@ export function use_dashboard(name) {
 				idx: idx + 1,
 			}));
 			const charts = new Set(items.map((i) => i.chart).filter(Boolean));
-			// a new card joins every filter; a card that became several charts keeps its filters
-			const new_charts = [];
+			// a new card joins every filter it was not unticked in; a card that became several
+			// charts keeps its filters
+			const fresh = [];
 			const parts_of = {};
 			for (const i of draft.value.items) {
 				if (!added[i._key]) continue;
 				if (i.chart) parts_of[i.chart] = added[i._key];
-				else new_charts.push(...added[i._key]);
+				else fresh.push(i._key);
+				parts_of[i._key] = added[i._key];
 			}
 			const defaults = changed_values.value;
 			doc.filters_json = JSON.stringify(
@@ -335,7 +323,9 @@ export function use_dashboard(name) {
 						out.applies_to = [
 							...new Set([
 								...out.applies_to.flatMap((c) => parts_of[c] || [renamed[c] || c]),
-								...new_charts,
+								...fresh
+									.filter((k) => filter_reaches(f, k, true))
+									.flatMap((k) => parts_of[k]),
 							]),
 						].filter((c) => charts.has(c));
 					return out;
