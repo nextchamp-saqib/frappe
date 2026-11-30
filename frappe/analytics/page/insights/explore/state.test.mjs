@@ -1167,9 +1167,9 @@ test("removing the value a sort is on takes the sort with it", () => {
   assert.deepEqual(reconcile([s], kept, tctx).steps[0].sort, s.sort);
 });
 
-test("a list of rows says why it is not saved as a chart", () => {
+test("a list of the first step's rows is saved as a list; a result's rows say why not", () => {
   const s = new_step(SI);
-  assert.match(cannot_save([s], 0), /Group By or a Value/);
+  assert.equal(cannot_save([s], 0), "");
   s.group = [{ field: "customer" }];
   assert.equal(cannot_save([s], 0), "");
   const { steps } = add_after([s], "filters");

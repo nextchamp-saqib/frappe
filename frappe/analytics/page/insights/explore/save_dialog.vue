@@ -1,5 +1,5 @@
 <script setup>
-// Save as Chart: one field, the Title.
+// Save as Chart, or Save as list for a list of rows (grammar L1): one field, the Title.
 import { ref, watch } from "vue";
 import { Button, Dialog, ErrorMessage, FormControl } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -8,6 +8,8 @@ import { error_text } from "../errors.js";
 const props = defineProps({
 	open: { type: Boolean, default: false },
 	title: { type: String, default: "" },
+	// what it saves as: "Save as Chart", "Save as list"
+	heading: { type: String, default: "" },
 	// saves and returns {charts: [names]}; throws with a message
 	save: { type: Function, required: true },
 });
@@ -43,7 +45,11 @@ async function do_save() {
 </script>
 
 <template>
-	<Dialog :open="open" :title="__('Save as Chart')" @update:open="(v) => emit('update:open', v)">
+	<Dialog
+		:open="open"
+		:title="heading || __('Save as Chart')"
+		@update:open="(v) => emit('update:open', v)"
+	>
 		<form class="flex flex-col gap-3" @submit.prevent="do_save">
 			<FormControl v-model="name" :label="__('Title')" autofocus data-explore="chart-name" />
 			<ErrorMessage v-if="error" :message="error" />

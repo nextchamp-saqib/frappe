@@ -61,6 +61,12 @@ function unless_blocked(save) {
 const tab = ref("Data");
 const panel_open = ref(true);
 const save_open = ref(false);
+// not grouped, the first step's rows are saved as a list (grammar L1)
+const save_as = computed(() =>
+	ex.at.value === 0 && ex.current_mode.value === "rows"
+		? __("Save as list")
+		: __("Save as Chart")
+);
 const fixed_el = ref(null);
 
 // -- a saved chart: About and Add to Dashboard open under their buttons in the page head
@@ -529,7 +535,7 @@ function report() {
 						onClick: unless_blocked(save_chart),
 				  }
 				: {
-						label: __("Save as Chart"),
+						label: save_as.value,
 						icon: "save",
 						kind: "primary",
 						// finding 25: a list of rows says why before Save is pressed, not after
@@ -906,6 +912,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 
 		<SaveDialog
 			v-model:open="save_open"
+			:heading="save_as"
 			:title="offered_title"
 			:save="ex.save"
 			@saved="saved"

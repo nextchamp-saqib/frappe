@@ -42,6 +42,7 @@ import {
 	reconcile,
 	result_name,
 	rows_args,
+	list_spec,
 	rows_time,
 	short_label,
 	same_steps,
@@ -52,6 +53,7 @@ import {
 	steps_for,
 	reopened_steps,
 	steps_from_spec,
+	steps_from_rows,
 	to_spec,
 	period_grain,
 	same_work,
@@ -675,14 +677,22 @@ export function use_explore(props, { embedded = false } = {}) {
 		const drop_typed = () => {
 			if (typed !== undefined) step.value.options = options;
 		};
-		const base = to_spec(steps.value, shown.value, ctx.value);
+		// a list of the first step's rows is saved as a List chart (grammar L1, spec part 8)
+		const as_list = shown.value === 0 && current_mode.value === "rows";
+		const base = as_list
+			? list_spec(steps.value, 0, step.value.columns ? null : default_columns(0), ctx.value)
+			: to_spec(steps.value, shown.value, ctx.value);
 		const saved = JSON.parse(JSON.stringify(steps.value));
 		if (typed !== undefined) saved[shown.value].options = JSON.parse(JSON.stringify(options));
 		const explore_state = { steps: saved, at: at.value };
 		const { name, modified } = await write_chart(
 			{
 				title,
-				chart_type: current_mode.value === "rows" ? "Table" : chart_type.value,
+				chart_type: as_list
+					? "List"
+					: current_mode.value === "rows"
+					? "Table"
+					: chart_type.value,
 				spec: base,
 				options: { ...options, explore: explore_state },
 			},
@@ -932,8 +942,11 @@ export function use_explore(props, { embedded = false } = {}) {
 					load_kind.value = "refused";
 					return;
 				}
-				// a list's editor waits on choice 12: it shows read only (fixed_chart.vue)
-				if (c.chart_type === "List") next = null;
+				// a list opens as Explore's list of rows (grammar L1): as it was left, else from its rows
+				if (c.chart_type === "List")
+					next = c.options?.explore?.steps?.length
+						? c.options.explore.steps
+						: steps_from_rows(c.spec);
 				else if (c.options?.explore?.steps?.length) {
 					next = reopened_steps(c.options.explore.steps);
 					next_at = c.options.explore.at ?? next.length - 1;
@@ -964,7 +977,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 				// from a dashboard's card: the chart with the dashboard's filters and period over it,
 				// as unsaved work; its type, title and options stay the chart's
-				const over = run_over_chart(c.spec, parse(q.spec));
+				const over =
+					c.chart_type === "List" ? null : run_over_chart(c.spec, parse(q.spec));
 				const left = left_out_words(q);
 				const shown = over ? await steps_for_spec(over, c.chart_type) : null;
 				if (shown) {

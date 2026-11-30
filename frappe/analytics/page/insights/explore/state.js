@@ -1079,9 +1079,11 @@ function sort_names(step, i, ctx, __) {
 export function cannot_save(steps, i, __ = (t, a) => fill(t, a)) {
 	const step = steps[i];
 	if (!step) return "";
-	// a later step that filters the result is saved as those rows read again (call 6)
-	if (mode(step) === "rows" && !(i > 0 && is_filter_step(step) && step.filters.length))
-		return __("A list of rows is not saved as a chart yet: add a Group By or a Value");
+	// a later step that filters the result is saved as those rows read again (call 6); the first
+	// step's rows are saved as a list (grammar L1)
+	if (i === 0 || step.source.type !== "Result") return "";
+	if (mode(step) === "rows" && !(is_filter_step(step) && step.filters.length))
+		return __("A list of a result's rows is not saved yet: add a Group By or a Value");
 	return "";
 }
 
