@@ -184,8 +184,8 @@ const number_empty = computed(
 const number_words = computed(() =>
 	narrowed_by.value.length
 		? {
+				// the card's subtitle already says which filters
 				message: __("No {0} match these filters.", [many.value]),
-				detail: narrowed_by.value.join(" · "),
 				actions: [
 					{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" },
 				],
@@ -757,7 +757,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:title="number_title"
 						:subtitle="subtitle"
 						:message="number_words.message"
-						:detail="number_words.detail || ''"
 						:actions="number_words.actions || null"
 						data-explore="chart"
 						@action="table_action"
