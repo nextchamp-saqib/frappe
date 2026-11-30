@@ -33,6 +33,18 @@ export function address_values(params, filters) {
 	return out;
 }
 
+/** Whether the address on screen is the dashboard `name`'s own: its filters are written there
+ * only. A change that comes as the person leaves (Back, then Discard) finds the next page's. */
+export function is_own_address(pathname, name) {
+	let path = String(pathname || "").replace(/\/+$/, "");
+	try {
+		path = decodeURIComponent(path);
+	} catch {
+		return false;
+	}
+	return Boolean(name) && path === `/desk/insights/dashboards/${name}`;
+}
+
 /** And back into the address: what `address_values` reads the same. */
 export function set_address_values(params, filters, values) {
 	for (const f of filters) {

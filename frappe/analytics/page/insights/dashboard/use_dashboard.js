@@ -12,6 +12,7 @@ import {
 	address_values,
 	applies_after_save,
 	filter_reaches,
+	is_own_address,
 	same_value,
 	set_address_values,
 } from "./filter_pick.js";
@@ -98,7 +99,7 @@ export function use_dashboard(name) {
 	}
 
 	function write_url_state() {
-		if (!dash.value) return;
+		if (!dash.value || !is_own_address(window.location.pathname, name())) return;
 		const params = new URLSearchParams();
 		const period = address_period(timespan.value, dash.value.timespan);
 		if (period !== null) params.set("timespan", period);

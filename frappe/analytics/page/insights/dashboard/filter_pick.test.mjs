@@ -8,6 +8,7 @@ import {
   address_values,
   applies_after_save,
   filter_reaches,
+  is_own_address,
   picked,
   same_value,
   set_address_values,
@@ -178,5 +179,31 @@ test("Save names in a filter each card added in Edit that it reaches, a saved ch
       { renamed: { Old: "Orders" }, charts }
     ),
     ["Orders"]
+  );
+});
+
+test("a dashboard writes its filters only on its own address (ticket 122, item 7)", () => {
+  assert.ok(
+    is_own_address(
+      "/desk/insights/dashboards/Sales%20Overview",
+      "Sales Overview"
+    )
+  );
+  assert.ok(
+    is_own_address(
+      "/desk/insights/dashboards/Sales Overview/",
+      "Sales Overview"
+    )
+  );
+  // Back with Discard: the browser is on the list already
+  assert.ok(!is_own_address("/desk/insights/dashboards", "Sales Overview"));
+  assert.ok(
+    !is_own_address(
+      "/desk/insights/dashboards/Sales%20Overview%202",
+      "Sales Overview"
+    )
+  );
+  assert.ok(
+    !is_own_address("/desk/insights/dashboards/%E0%A4%A", "Sales Overview")
   );
 });
