@@ -517,7 +517,6 @@ onMounted(() => {
 				<span
 					><kbd class="font-sans">{{ apply_key }} Enter</kbd> {{ __("Apply") }}</span
 				>
-				<span><kbd class="font-sans">←</kbd> {{ __("Back") }}</span>
 				<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
 			</div>
 		</template>
