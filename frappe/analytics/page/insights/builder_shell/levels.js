@@ -609,7 +609,8 @@ export function nouns(source) {
 // -- Source
 
 /** The DocTypes Explore can open: the rows of the current source's tables first, then the often
- * explored, then every other by its module. */
+ * explored, then every other by its module. The often explored are home's Explore tiles
+ * (`sources.often`, from get_home), so the two lists agree; without them, the most visited. */
 export function source_level(
 	sources,
 	{ current = null, tables = [], failed = false, retry } = {}
@@ -643,13 +644,17 @@ export function source_level(
 		key: `DocType:${d.name}`,
 		label: d.label || d.name,
 		hint: d.module ? __(d.module) : "",
+		hint_searched: false,
 		icon: "lucide-file-text",
 		source: { type: "DocType", name: d.name },
 	});
-	const visited = doctypes
-		.filter((d) => d.visits > 0 && !OWN.has(d.module))
-		.sort((a, b) => b.visits - a.visits)
-		.slice(0, 8);
+	const by_name = new Map(doctypes.map((d) => [d.name, d]));
+	const visited = sources.often?.length
+		? sources.often.map((name) => by_name.get(name)).filter(Boolean)
+		: doctypes
+				.filter((d) => d.visits > 0 && !OWN.has(d.module))
+				.sort((a, b) => b.visits - a.visits)
+				.slice(0, 8);
 	const shown = new Set(visited.map((d) => d.name));
 	const modules = new Map();
 	for (const d of doctypes) {
@@ -681,6 +686,7 @@ export function source_level(
 		placeholder: __("Search DocTypes"),
 		noun: __("DocType"),
 		hints: "always",
+		first_stays: visited.length ? __("Often explored") : null,
 		groups,
 	};
 }

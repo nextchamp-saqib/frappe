@@ -42,13 +42,16 @@ function word_start(text, q) {
 }
 
 // a row's `terms` are words a search finds it by that it does not show ("Sales Invoice" for its
-// Items, under the heading "Rows of Sales Invoice")
+// Items, under the heading "Rows of Sales Invoice"); a hint that only places it (a DocType's
+// module) is not searched: "cust" is not the module Custom
 function rank_item(it, q) {
-	return rank(it.label, q, [it.hint, it.terms].filter(Boolean).join(" · "));
+	const hint = it.hint_searched === false ? "" : it.hint;
+	return rank(it.label, q, [hint, it.terms].filter(Boolean).join(" · "));
 }
 
 // the groups a search leaves, headings kept, each group's rows by rank and then in their order;
-// rows only a search reaches (fields of linked records) come last under their own heading
+// rows only a search reaches (fields of linked records) come last under their own heading. A level
+// names the group most people want (`first_stays`: "Often explored") keeps it first.
 export function search_groups(level, query, further_label = "Fields of linked records") {
 	const q = String(query || "")
 		.trim()
@@ -65,7 +68,12 @@ export function search_groups(level, query, further_label = "Fields of linked re
 		.filter((g) => g.items.length);
 	// searched, the group holding the closest match comes first ("item code": Item Code, not
 	// an earlier group's Customer's Item Code)
-	if (q) groups.sort((a, b) => best(a.items) - best(b.items));
+	if (q) {
+		const at = level.first_stays ? groups.findIndex((g) => g.label === level.first_stays) : -1;
+		const first = at >= 0 ? groups.splice(at, 1) : [];
+		groups.sort((a, b) => best(a.items) - best(b.items));
+		groups.unshift(...first);
+	}
 	if (q && level.search_only?.length) {
 		const extra = keep(level.search_only);
 		if (extra.length)

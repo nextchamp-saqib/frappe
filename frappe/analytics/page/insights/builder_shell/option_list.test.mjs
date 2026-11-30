@@ -434,3 +434,56 @@ test("a value found by its field's name: each kind of it, no kind picked first",
   // not searched, the kinds show and the fields wait for a search
   assert.equal(search_groups(level, "").length, 1);
 });
+
+test("a search keeps the first group first where the level says so, and leaves a module unsearched", () => {
+  const level = {
+    first_stays: "Often explored",
+    groups: [
+      {
+        label: "Rows of Sales Order",
+        items: [it("soi", "Items", { terms: "Sales Order" })],
+      },
+      {
+        label: "Often explored",
+        items: [
+          it("si", "Sales Invoice", { hint: "Accounts", hint_searched: false }),
+        ],
+      },
+      {
+        label: "Accounts",
+        items: [
+          it("idisc", "Invoice Discounting", {
+            hint: "Accounts",
+            hint_searched: false,
+          }),
+          it("pi", "Purchase Invoice", {
+            hint: "Accounts",
+            hint_searched: false,
+          }),
+        ],
+      },
+      {
+        label: "Custom",
+        items: [
+          it("cs", "Client Script", { hint: "Custom", hint_searched: false }),
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(
+    search_groups(level, "invoice").map((g) => [
+      g.label,
+      g.items.map((i) => i.key),
+    ]),
+    [
+      ["Often explored", ["si"]],
+      ["Accounts", ["idisc", "pi"]],
+    ]
+  );
+  // without the flag the closest match leads, as a field list's does
+  assert.equal(
+    search_groups({ ...level, first_stays: null }, "invoice")[0].label,
+    "Accounts"
+  );
+  assert.deepEqual(search_groups(level, "cust"), []);
+});
