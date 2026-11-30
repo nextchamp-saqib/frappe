@@ -267,11 +267,21 @@ class TestExplore(IntegrationTestCase):
 		self.assertRaises(frappe.ValidationError, api.get_rows, {**rows, "columns": ["amount; drop"]})
 
 	def test_compare_with_the_period_before(self):
-		# on a month's last day this month is whole, and nothing is partial: the 15th is mid-month
-		with self.freeze_time(add_days(get_first_day(today()), 14)):
-			self.compare_with_the_period_before()
+		# on the 1st and the 15th, each with an order that day: the class's orders are days before the
+		# real today, so on a 1st none is in this month, and a series without a range ends at its last row
+		first = get_first_day(today())
+		for day in (first, add_days(first, 14)):
+			with self.subTest(day=day), self.freeze_time(day):
+				order = frappe.get_doc(
+					{"doctype": ORDER, "company": "EX A", "customer": "c1", "amount": 25, "posting_date": day}
+				).insert()
+				try:
+					self.compare_with_the_period_before(day)
+				finally:
+					frappe.set_user("Administrator")
+					frappe.delete_doc(ORDER, order.name, force=True)
 
-	def compare_with_the_period_before(self):
+	def compare_with_the_period_before(self, day):
 		frappe.set_user(READER)
 		spec = {
 			"version": 1,
@@ -288,9 +298,11 @@ class TestExplore(IntegrationTestCase):
 		}
 		result = run(spec, RunOptions(compare_to_date=True))
 		last = result["partial"]["last"]
+		self.assertEqual((last["period"], last["to"]), (str(get_first_day(day)), str(day)))
 		previous = last["previous"]
 		start, end = getdate(previous["from"]), getdate(previous["to"])
-		self.assertEqual(start, get_first_day(add_months(today(), -1)))
+		self.assertEqual(start, get_first_day(add_months(day, -1)))
+		self.assertEqual(end, add_days(start, getdate(day).day - 1))
 		expected = sum(o["amount"] for o in self.a_orders() if start <= getdate(o["posting_date"]) <= end)
 		self.assertEqual(previous["values"]["total"], expected)
 

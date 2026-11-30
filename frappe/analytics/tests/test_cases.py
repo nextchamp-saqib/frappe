@@ -1426,7 +1426,10 @@ def _(d, user):
 	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
 	currencies = {r["currency"] for r in rows}
 	return {
-		"main": Expect({}, refused=WAYS),
+		# the dollar invoice is today's: from the 1st of December the fixed November holds only rupees
+		"main": Expect({}, refused=WAYS)
+		if len(currencies) > 1
+		else Expect({(): [total("grand_total")(rows)]}),
 		"per_currency": Expect(
 			{(c,): [total("grand_total")([r for r in rows if r["currency"] == c])] for c in currencies}
 		),
