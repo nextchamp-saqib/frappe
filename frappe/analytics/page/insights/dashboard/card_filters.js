@@ -131,8 +131,8 @@ const WHY_INTERVAL = {
  * What the bar did not reach on a card (grammar U6), each as `{key, short, why}`: the subtitle
  * says `short` ("not by week", "every customer") and the info mark by the title says `why`.
  * `skipped` is the result's `skipped_filters`; `values` the bar's values the card was sent
- * (`{fieldname: value}`); `filters` the dashboard's; `left_out` the fieldnames whose
- * `applies_to` leaves the card out; `interval` the bar's "Show by", said only on a card that draws a
+ * (`{fieldname: value}`); `filters` the dashboard's; `left_out` the fieldnames of the filters with a
+ * value whose `applies_to` leaves the card out (`left_out_for`); `interval` the bar's "Show by", said only on a card that draws a
  * series (`series`): a number or a list never reads by week.
  */
 export function skip_notes(
@@ -182,9 +182,9 @@ export function skip_notes(
 			);
 		else every(k, __("This card's data has no field {0}.", [label_of(k)]));
 	}
+	// left out by Applies to: the card is not sent that value (`values_for`), so it is not in `values`
 	for (const k of left_out)
-		if (k in values)
-			every(k, __("The {0} filter does not apply to this card.", [label_of(k)]));
+		every(k, __("The {0} filter does not apply to this card.", [label_of(k)]));
 	return out;
 }
 

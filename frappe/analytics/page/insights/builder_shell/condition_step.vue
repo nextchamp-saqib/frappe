@@ -118,12 +118,14 @@ const search = ref("");
 // opened on a choice, the chosen values come first, all of them in view, and the rest after
 // (A1); the split is the one at open, so a tick does not move a row under the pointer
 const chosen_at_open = new Set(picked.value);
-const values_level = computed(() => {
-	const all = (props.field.choices || []).map((c) =>
+const choice_rows = () =>
+	(props.field.choices || []).map((c) =>
 		typeof c === "object"
 			? { key: c.key, label: c.label, hint: c.hint }
 			: { key: c, label: String(c) }
 	);
+const values_level = computed(() => {
+	const all = choice_rows();
 	// a chosen value the list does not hold now (a Link's search found others) stays in view
 	for (const k of chosen_at_open)
 		if (!all.some((o) => o.key === k)) all.unshift({ key: k, label: String(k) });
@@ -135,12 +137,18 @@ const values_level = computed(() => {
 		],
 	};
 });
-// the server already searched a Link's records, by more than their name: shown as it answered
-const values_shown = computed(() =>
-	props.field.search
-		? values_level.value.groups.filter((g) => g.items.length)
-		: search_groups(values_level.value, search.value)
-);
+// the server searches a Link's records by more than their name: a search typed shows its answer
+// alone, so a chosen row it did not find is not highlighted; until it answers, the rows named so
+const answered = ref("");
+const values_shown = computed(() => {
+	const q = search.value.trim();
+	if (!props.field.search) return search_groups(values_level.value, q);
+	if (!q) return values_level.value.groups.filter((g) => g.items.length);
+	const found = { groups: [{ label: "", items: choice_rows() }] };
+	return answered.value === q
+		? found.groups.filter((g) => g.items.length)
+		: search_groups(found, q);
+});
 const values_flat = computed(() => values_shown.value.flatMap((g) => g.items));
 const values_empty = computed(() =>
 	search.value.trim()
@@ -154,13 +162,24 @@ let typed = null;
 watch(search, (q) => {
 	if (!props.field.search) return;
 	clearTimeout(typed);
-	typed = setTimeout(() => props.field.search(q.trim()), 250);
+	typed = setTimeout(() => {
+		const t = q.trim();
+		Promise.resolve(props.field.search(t)).then(() => {
+			if (search.value.trim() === t) answered.value = t;
+		});
+	}, 250);
 });
 function toggle(it) {
 	const s = new Set(picked.value);
 	s.has(it.key) ? s.delete(it.key) : s.add(it.key);
 	picked.value = s;
 }
+// a row ticked by the pointer leaves the keys with the search: Enter, Ctrl Enter, typing
+function click_toggle(it) {
+	toggle(it);
+	search_input.value?.focus({ preventScroll: true });
+}
+const search_input = ref(null);
 const list_value = () => {
 	if (is_set_op(match.value)) return set_value(match.value);
 	if (!checklist.value) return { op: match.value, value: String(words.value).trim() };
@@ -422,6 +441,7 @@ onMounted(() => {
 						aria-hidden="true"
 					/>
 					<input
+						ref="search_input"
 						v-model="search"
 						type="text"
 						role="combobox"
@@ -444,7 +464,7 @@ onMounted(() => {
 					:checked="picked"
 					:max_height="240"
 					:empty_text="values_empty"
-					@pick="toggle"
+					@pick="click_toggle"
 				/>
 				<p
 					v-if="tree_many"

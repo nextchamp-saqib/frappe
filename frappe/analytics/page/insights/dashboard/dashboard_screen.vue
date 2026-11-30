@@ -273,6 +273,14 @@ function add_chart(from) {
 		: d.add_item({ from, title: from.metric || "" });
 	// a saved chart is on as it is; a new one opens in the panel to be made
 	if (!from.chart) selected.value = item._key;
+	// its spec, as a saved dashboard's cards have it, so Where it applies knows its fields before Save
+	else
+		call("frappe.analytics.api.get_chart", { name: from.chart })
+			.then((c) => {
+				const on = items.value.find((i) => i._key === item._key);
+				if (on) on.chart_doc = c;
+			})
+			.catch(() => {});
 	setTimeout(() => {
 		root.value
 			?.querySelector(`[data-grid-item="${item._key}"]`)

@@ -208,7 +208,6 @@ test("a filter with no value, or one said already, is not said again", () => {
     ],
     values: {},
     filters: [CUSTOMER],
-    left_out: ["customer"],
   });
   assert.deepEqual(notes, []);
   const twice = skip_notes({
@@ -235,7 +234,8 @@ test("a filter with no value, or one said already, is not said again", () => {
 
 test("a card says a filter left out by Applies to", () => {
   const notes = skip_notes({
-    values: { customer: "x", territory: "y" },
+    // the card is not sent the value of a filter that leaves it out
+    values: { customer: "x" },
     filters: [CUSTOMER, TERRITORY],
     left_out: ["territory"],
   });
