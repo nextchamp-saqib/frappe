@@ -59,6 +59,7 @@ import {
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
+import { as_field, column_fieldtype } from "./new_columns.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
 function browser_storage() {
@@ -164,16 +165,26 @@ export function use_explore(props, { embedded = false } = {}) {
 	function fields_of(i) {
 		const s = steps.value[i];
 		if (!s) return [];
-		const own = s.calculated.map((c) => ({
-			fieldname: c.fieldname,
-			label: c.label,
-			fieldtype: c.fieldtype || "Data",
-			can_group: true,
-			can_aggregate: is_numeric(c.fieldtype),
-			is_date: !c.related && ["Date", "Datetime"].includes(c.fieldtype),
-			calculated: true,
-			related: c.related || undefined,
-		}));
+		// a new column of the engine's kinds takes the type of what it reads (a first set of dates
+		// is a date), so every picker treats it as such a field (grammar S7)
+		const of = (name) =>
+			base_fields(i).find((f) => f.fieldname === name) ||
+			s.calculated.find((c) => c.fieldname === name) ||
+			null;
+		const own = s.calculated.map((c) => {
+			const fieldtype = c.column ? column_fieldtype(c.column, of) : c.fieldtype || "Data";
+			return {
+				fieldname: c.fieldname,
+				label: c.label,
+				fieldtype,
+				can_group: true,
+				can_aggregate: is_numeric(fieldtype),
+				is_date: !c.related && ["Date", "Datetime"].includes(fieldtype),
+				calculated: true,
+				related: c.related || undefined,
+				made: c.column ? true : undefined,
+			};
+		});
 		const names = new Set(own.map((f) => f.fieldname));
 		const linked = (s.linked || []).filter((f) => !names.has(f.fieldname));
 		linked.forEach((f) => names.add(f.fieldname));
@@ -611,7 +622,19 @@ export function use_explore(props, { embedded = false } = {}) {
 				s.value ? number_keys(s.value, (f) => label_of(i, f), __) : []
 			),
 			take: (field) => take(field, i),
+			// a new column made in its editor (choice 17 B): a field of the step from then on
+			make_column: (column) => make_column(column, i),
 		};
+	}
+
+	/** A new column of the engine's kinds into step i, or in place of the one of the same key. */
+	function make_column(column, i = shown.value) {
+		const s = steps.value[i];
+		const field = as_field(column);
+		const at = s.calculated.findIndex((c) => c.fieldname === field.fieldname);
+		if (at >= 0) s.calculated.splice(at, 1, field);
+		else s.calculated.push(field);
+		return field.fieldname;
 	}
 
 	// -- saving
