@@ -384,6 +384,18 @@ class TestFlowTools(IntegrationTestCase):
 		)
 		self.assertIn("options.series.open.color", out["error"])
 
+	def test_save_chart_refuses_explores_own_state(self):
+		frappe.set_user(DESK_USER)
+		out = insights_save_chart(
+			title="FT Steps",
+			spec=spec({"metric": METRIC}),
+			chart_type="Number",
+			options={"explore": {"steps": [{"source": "Note"}], "at": 0}},
+			ctx=ctx(DESK_USER),
+		)
+		self.assertIn("options.explore", out["error"])
+		self.assertFalse(frappe.db.exists("Chart", {"chart_name": "FT Steps"}))
+
 	def test_save_chart_says_when_explore_cannot_change_it(self):
 		frappe.set_user(ANALYST)
 		out = insights_save_chart(

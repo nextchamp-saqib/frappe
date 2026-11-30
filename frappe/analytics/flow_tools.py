@@ -416,6 +416,9 @@ def insights_save_chart(
 	"""
 	check_enabled()
 	try:
+		if options and "explore" in options:
+			# Explore's steps reopen the chart in place of its spec: only Explore writes them
+			frappe.throw(_("options.explore is Explore's own state: leave it out"))
 		# read as this type draws them first: a new chart's save keeps only its type's options, and
 		# an option left out in silence is a chart other than the one the user approved
 		if options:

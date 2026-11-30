@@ -705,6 +705,21 @@ def _bool(value, where: str) -> bool:
 	return value
 
 
+def _explore(value, where: str) -> None:
+	"""Explore's own state, which reopens the chart's steps; it draws nothing. Its steps are
+	Explore's, read by `use_explore.js`: here only their shape is checked."""
+	if not isinstance(value, dict):
+		refuse(_("{0} must be an object").format(where))
+	for key in value:
+		if key not in ("steps", "at"):
+			refuse(_("{0} is not a key of {1}").format(frappe.bold(key), where))
+	steps = value.get("steps")
+	if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+		refuse(_("{0}.steps must be a list of steps").format(where))
+	# the step Explore opens on; without it, the last
+	_int(value.get("at"), f"{where}.at", 0, max(len(steps) - 1, 0), required=False)
+
+
 def _number(value, where: str) -> float | None:
 	if value is None:
 		return None
@@ -1611,9 +1626,7 @@ def _options(value: dict, chart_type: str) -> dict:
 			case "version":
 				continue
 			case "explore":
-				# Explore's own state, which reopens the chart's steps; it draws nothing
-				if not isinstance(v, dict):
-					refuse(_("{0} must be an object").format(at))
+				_explore(v, at)
 			case "title" | "x_label" | "y_label" | "color":
 				_text(v, at)
 			case "description":
