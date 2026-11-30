@@ -1,0 +1,49 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""A filter on a record the user's User Permissions leave out: said, never answered as an empty
+result that reads as zero. The user's User Permissions are read as `frappe.get_list` reads them."""
+
+import frappe
+from frappe.analytics.spec import Filter
+from frappe.analytics.terms import DESCENDANTS, as_list, tree_names
+from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+from frappe.permissions import get_allowed_docs_for_doctype
+
+
+def restricting_doctype(df) -> str | None:
+	"""The DocType whose User Permissions limit rows by a field, as `frappe.get_list` reads them: a
+	Link's target, unless the field ignores User Permissions."""
+	if df and df.get("fieldtype") == "Link" and not df.get("ignore_user_permissions"):
+		return df.get("options")
+	return None
+
+
+def not_permitted_values(doctype: str, values: list, source: str | None = None, tree=False) -> list:
+	"""The values among `values` that the user's User Permissions on `doctype` leave out (for a
+	source DocType, the ones that apply to it). Empty when the user is not restricted on it. With
+	`tree`, a value is a group of a tree, left out only when no record under it is one of theirs."""
+	entries = get_user_permissions(frappe.session.user).get(doctype) or []
+	allowed = set(get_allowed_docs_for_doctype(entries, source))
+	if not allowed:
+		return []
+	out = [v for v in values if v not in (None, "") and v not in allowed]
+	return [v for v in out if not has_under(doctype, v, allowed)] if tree else out
+
+
+def has_under(doctype: str, value, names) -> bool:
+	"""Whether one of `names` is `value` or under it in the tree of `doctype`."""
+	tree = frappe.qb.DocType(doctype).as_("_tree")
+	return bool(tree_names(doctype, value).where(tree.name.isin(list(names))).limit(1).run())
+
+
+def say_not_permitted(out: list, key: str | None, f: Filter, target: str | None, source: str | None):
+	"""Add to `out` each record a filter names (`=`, `in`) of a Link the user's User Permissions
+	restrict, and not one of theirs: the answer would be an empty result that reads as zero."""
+	field, op, value = f
+	if not target or op not in ("=", "in", DESCENDANTS):
+		return
+	values = as_list(value) if op == "in" or isinstance(value, list | tuple) else [value]
+	for v in not_permitted_values(target, values, source, tree=op == DESCENDANTS):
+		entry = {**({"metric": key} if key else {}), "field": field, "doctype": target, "value": v}
+		if not any(e["field"] == field and e["value"] == v for e in out):
+			out.append(entry)

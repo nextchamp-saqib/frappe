@@ -134,18 +134,24 @@ def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterio
 			).format(_(doctype) if doctype else _("The field")),
 			title=_("Invalid Filter"),
 		)
+	under = tree_names(doctype, value)
+	if names:
+		return term.isin(under.run(pluck=True) or [""])
+	return term.isin(under)
+
+
+def tree_names(doctype: str, value):
+	"""A query of the names of `value` and of every record under it in the tree of `doctype` (under
+	any of them, for a list), by the tree's `lft` and `rgt`. Its table is aliased `_tree`."""
 	tree = frappe.qb.DocType(doctype).as_("_tree")
 	node = frappe.qb.DocType(doctype).as_("_node")
-	under = (
+	return (
 		frappe.qb.from_(tree)
 		.join(node)
 		.on((tree.lft >= node.lft) & (tree.rgt <= node.rgt))
 		.where(node.name.isin(value) if isinstance(value, list | tuple) else node.name == value)
 		.select(tree.name)
 	)
-	if names:
-		return term.isin(under.run(pluck=True) or [""])
-	return term.isin(under)
 
 
 def as_list(value):

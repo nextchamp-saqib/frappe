@@ -59,6 +59,7 @@ from frappe.analytics.terms import (
 	like_text,
 )
 from frappe.analytics.usage import metric_users
+from frappe.analytics.user_permissions import restricting_doctype, say_not_permitted
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read
@@ -404,7 +405,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 			skipped.append({"filter": list(f)})
 	# inside an `any` too: a filter on a record the user may not see is said, not answered
 	for f in leaves(filters):
-		engine.say_not_permitted(not_permitted, None, f, engine.restricting_doctype(field_of(f[0])), source)
+		say_not_permitted(not_permitted, None, f, restricting_doctype(field_of(f[0])), source)
 	filters += engine.record_filters_for(
 		None, options.record_filters, source, has_field, field_of, skipped, not_permitted
 	)
