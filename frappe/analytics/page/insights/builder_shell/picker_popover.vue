@@ -22,8 +22,8 @@ const props = defineProps({
 	open_depth: { type: Number, default: 0 },
 	hints: { type: Boolean, default: true },
 	// the height it needs: a short list or a one-field editor opens below when that much fits,
-	// without the room a searched list keeps
-	full: { type: Number, default: 440 },
+	// without the room a searched list keeps. Unset: a list's own rows say it (`needs`)
+	full: { type: Number, default: null },
 });
 const emit = defineEmits(["pick", "close"]);
 
@@ -50,7 +50,18 @@ const asking = ref(false);
 // its search and its foot stay in the window.
 const FULL = 440;
 const LIST = 320;
-function choose_side(full = props.full) {
+// a list of a few rows is as tall as its search, its rows and its foot; one the server searches,
+// a long one, or one whose rows open a step of their own keeps the full height
+const ROW = 28;
+function needs(level) {
+	if (level?.kind === "editor") return level.full || FULL;
+	if (!level?.groups || level.search || level.loading) return FULL;
+	const items = level.groups.flatMap((g) => g.items || []);
+	if (items.some((i) => i.next || i.into)) return FULL;
+	const heads = level.groups.filter((g) => g.label).length;
+	return Math.min(FULL, 96 + (items.length + heads) * ROW);
+}
+function choose_side(full = props.full ?? needs(props.root)) {
 	const r = props.anchor?.getBoundingClientRect?.();
 	if (!r) return { side: "bottom", height: 0, list: LIST };
 	const below = window.innerHeight - r.bottom - 14;

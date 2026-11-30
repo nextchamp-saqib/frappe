@@ -117,7 +117,7 @@ function open_show(el) {
 		anchor: el,
 		opener: el,
 		what: "show",
-		root: { kind: "editor", editor: "show", title: __("Show") },
+		root: { kind: "editor", editor: "show", title: __("Show"), full: 230 },
 		current: [],
 	};
 }
