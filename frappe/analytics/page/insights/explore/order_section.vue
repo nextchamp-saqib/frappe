@@ -307,6 +307,9 @@ function closed() {
 					:aria-label="__('My order')"
 					data-mine
 					@keydown.capture="mine_keys"
+					@keydown.enter.exact.capture.prevent.stop="
+						done(mine_nodes(level.column).map((n) => n.value))
+					"
 				>
 					<Tree
 						:nodes="mine_nodes(level.column)"
