@@ -82,6 +82,7 @@
    "description": "Dashboard filters: a list of {label, fieldname, fieldtype, options, default}",
    "fieldname": "filters_json",
    "fieldtype": "Code",
+   "hidden": 1,
    "label": "Filters",
    "options": "JSON"
   },
@@ -98,6 +99,7 @@
    "description": "The period the dashboard opens on: a time range of the analytics spec, such as {\"last\": 30, \"unit\": \"day\"}, or \"any\". Empty: each chart keeps its own.",
    "fieldname": "time_range",
    "fieldtype": "Code",
+   "hidden": 1,
    "label": "Period",
    "options": "JSON"
   }
@@ -105,7 +107,7 @@
  "icon": "layout-dashboard",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-30 15:06:56.646007",
+ "modified": "2026-11-30 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Desk",
  "name": "Dashboard",

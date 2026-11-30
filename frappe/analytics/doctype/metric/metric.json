@@ -30,6 +30,7 @@
   {
    "fieldname": "metric_name",
    "fieldtype": "Data",
+   "in_global_search": 1,
    "in_list_view": 1,
    "label": "Metric Name",
    "reqd": 1,
@@ -162,7 +163,7 @@
  "icon": "hash",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-30 18:00:00.000000",
+ "modified": "2026-11-30 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Metric",

@@ -2371,10 +2371,18 @@ class TestModuleIcons(IntegrationTestCase):
 		return next(app for app in get_app_data() if app["app_name"] == app_name)
 
 	def test_framework_fans_out_studio_and_flow(self):
-		self.assertEqual(
-			[(icon["title"], icon["route"]) for icon in self.app_entry("frappe")["module_icons"]],
-			[("Studio", "/studio"), ("Flow", "/flow")],
-		)
+		with self.change_settings("System Settings", enable_analytics=0):
+			self.assertEqual(
+				[(icon["title"], icon["route"]) for icon in self.app_entry("frappe")["module_icons"]],
+				[("Studio", "/studio"), ("Flow", "/flow")],
+			)
+
+	def test_framework_fans_out_insights_while_it_is_on(self):
+		with self.change_settings("System Settings", enable_analytics=1):
+			self.assertEqual(
+				[(icon["title"], icon["route"]) for icon in self.app_entry("frappe")["module_icons"]],
+				[("Studio", "/studio"), ("Flow", "/flow"), ("Insights", "/desk/insights")],
+			)
 
 	def test_an_icon_whose_permission_hook_says_no_is_dropped(self):
 		icons = [

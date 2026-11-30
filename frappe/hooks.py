@@ -498,6 +498,8 @@ global_search_doctypes = {
 		{"doctype": "Note"},
 		{"doctype": "Event"},
 		{"doctype": "Dashboard"},
+		{"doctype": "Chart"},
+		{"doctype": "Metric"},
 		{"doctype": "Country"},
 		{"doctype": "Currency"},
 		{"doctype": "Letter Head"},
@@ -720,6 +722,12 @@ add_to_apps_screen = [
 		"module_icons": [
 			{"title": "Studio", "logo": "/assets/frappe/studio/studio-logo.svg", "route": "/studio"},
 			{"title": "Flow", "logo": "/assets/frappe/images/flow.png", "route": "/flow"},
+			{
+				"title": "Insights",
+				"logo": "/assets/frappe/images/insights.svg",
+				"route": "/desk/insights",
+				"has_permission": "frappe.analytics.is_enabled",
+			},
 		],
 	}
 ]
