@@ -14,6 +14,8 @@ import { translate as __ } from "@framework/ui/utils";
 
 export function field_icon(f) {
 	if (f.related) return "lucide-git-branch";
+	// a new column, made in Columns: its icon there, in every picker and on every item
+	if (f.made || f.column) return "lucide-square-function";
 	if (f.calculated) return "lucide-calculator";
 	if (f.is_date || ["Date", "Datetime"].includes(f.fieldtype)) return "lucide-calendar";
 	if (["Int", "Float", "Currency", "Percent", "Duration"].includes(f.fieldtype))

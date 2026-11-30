@@ -252,7 +252,7 @@ const asking_words = computed(() =>
 	/>
 	<Dialog
 		:open="Boolean(asking)"
-		:title="__('Remove a column something uses')"
+		:title="__('Remove a column in use')"
 		@update:open="(v) => v || (asking = null)"
 	>
 		<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking_words }}</p>
