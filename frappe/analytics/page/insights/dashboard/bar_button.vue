@@ -22,7 +22,7 @@ const props = defineProps({
 	// what the control is, for a screen reader and the tooltip: "Period: This year"
 	name: { type: String, default: "" },
 });
-const emit = defineEmits(["pick"]);
+const emit = defineEmits(["pick", "close"]);
 
 const button = ref(null);
 const open = shallowRef(null);
@@ -32,6 +32,7 @@ let closed_at = 0;
 function close() {
 	open.value = null;
 	closed_at = performance.now();
+	emit("close");
 }
 function toggle() {
 	if (open.value) return close();

@@ -296,8 +296,17 @@ const bar = ref(null);
 let value_first = false;
 let fields_first = null;
 const from_fields = ref(null); // the row of + Filter's list this filter was picked by
+// a filter + Filter just added, with no value yet: closed with nothing picked (Escape), it goes, so
+// Escape changes nothing (A2)
+let fresh = false;
+function closed() {
+	if (!fresh) return;
+	fresh = false;
+	if (!values_of(props.value).length) emit("remove");
+}
 defineExpose({
 	open_value(fields = null, key = null) {
+		fresh = Boolean(fields);
 		value_first = true;
 		fields_first = fields;
 		from_fields.value = fields ? key : null;
@@ -371,6 +380,7 @@ function set_card(chart, on) {
 }
 
 function pick(event) {
+	fresh = false;
 	// another field of + Filter's list, back from this one's value: that filter in this one's place
 	if (!event.path?.length && (event.item?.field || event.item?.record)) {
 		emit("swap", event.item);
@@ -409,6 +419,7 @@ function pick(event) {
 			:name="shown_value ? spoken(name, summary, __) : __('{0}: {1}', [name, any_label])"
 			:class="editing ? 'rounded-r-none' : ''"
 			@pick="pick"
+			@close="closed"
 		>
 			<span class="text-ink-gray-5">{{ name }}</span>
 			<span class="ml-1.5 max-w-[12rem] truncate text-ink-gray-8">{{
