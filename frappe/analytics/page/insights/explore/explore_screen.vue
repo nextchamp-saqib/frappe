@@ -39,7 +39,9 @@ import ResultView from "./result_view.vue";
 import SaveDialog from "./save_dialog.vue";
 import StepSections from "./step_sections.vue";
 import { head_options } from "./head_menu.js";
-import { orderable_groups, show_words } from "./order.js";
+import { orderable_groups, other_refusal, show_words } from "./order.js";
+import ShowEditor from "./show_editor.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
 import { cannot_save, offers_next, plural, spec_filters } from "./state.js";
 import { use_explore } from "./use_explore.js";
 
@@ -345,10 +347,6 @@ const table_words = computed(() => {
 // each head of the result is a menu (choice 18 C): the panel's own steps, on the step shown
 const panel_ask = ref(null); // {kind: "filter", step, key, anchor}: a section opens its step
 provide("panel_ask", panel_ask);
-// Slices on the Chart tab opens the step's Show on Data; when it closes, the person is back where
-// they were, on Chart's Slices item
-const after_show = ref(null);
-provide("after_show", after_show);
 function head_menu(c) {
 	const s = step.value;
 	if (!s || !c) return null;
@@ -386,38 +384,33 @@ function head_menu(c) {
 		__
 	);
 }
-// a pie's slices are the step's Show (grammar N7): the Chart tab says it and opens it
-const slices = computed(() => {
+// a pie's slices are the step's Show (grammar N7): the Chart tab says it and edits it in place,
+// with the Order section's own editor
+const slices_open = ref(null);
+const slices_parts = computed(() => {
 	const s = step.value;
 	if (!s?.group.length) return null;
 	const v = ex.view(ex.steps.value.indexOf(s));
 	const label_of = (f) => v.label_of(v.at.value, f);
-	const groups = orderable_groups(s, label_of);
 	const labels = v.labels.value;
-	const names = labels.map((l, k) => [l, v.value_keys.value[k]]);
-	return { words: show_words(s, { groups, labels, names }, __), open: open_show };
-});
-function open_show() {
-	after_show.value = () => {
-		tab.value = "Chart";
-		// after the tab draws and the picker has handed its focus back
-		setTimeout(() =>
-			requestAnimationFrame(() =>
-				root_el.value?.querySelector('[data-focus-key="chart:max_series"]')?.focus()
-			)
-		);
+	return {
+		groups: orderable_groups(s, label_of),
+		labels,
+		names: labels.map((l, k) => [l, v.value_keys.value[k]]),
 	};
-	tab.value = "Data";
-	panel_open.value = true;
-	const i = ex.steps.value.indexOf(step.value);
-	setTimeout(() =>
-		root_el.value
-			?.querySelector(
-				`[data-step="${i}"] [data-section-order] [data-row=show] [data-item-open]`
-			)
-			?.click()
-	);
-}
+});
+const slices = computed(() => {
+	const parts = slices_parts.value;
+	if (!parts) return null;
+	return {
+		words: show_words(step.value, parts, __),
+		open: (el) => (slices_open.value = { anchor: el }),
+		active: Boolean(slices_open.value),
+	};
+});
+const slices_why = computed(() =>
+	slices_parts.value ? other_refusal(step.value, slices_parts.value, __) : ""
+);
 function table_action(key) {
 	if (key === "retry") return ex.refresh();
 	if (key === "filters") open_last_filter();
@@ -836,6 +829,20 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						@update:chart_type="(v) => (ex.chart_type.value = v)"
 						@update:options="(v) => (ex.chart_options.value = v)"
 					/>
+					<PickerPopover
+						v-if="slices_open && step"
+						:anchor="slices_open.anchor"
+						:opener="slices_open.anchor"
+						width="anchor"
+						:root="{ kind: 'editor', editor: 'show', title: __('Slices') }"
+						:current="[]"
+						@pick="({ value }) => Object.assign(step, value)"
+						@close="slices_open = null"
+					>
+						<template #editor="{ done }">
+							<ShowEditor :step="step" :other_why="slices_why" :done="done" />
+						</template>
+					</PickerPopover>
 				</template>
 			</PanelTabs>
 

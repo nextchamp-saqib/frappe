@@ -5,13 +5,14 @@
 // them. Show: all, or the first N, with the rest as one row "Other". At rest each says what holds
 // now. A date by its grain keeps time's order: with nothing else grouped, the section says so.
 import { computed, inject, nextTick, ref } from "vue";
-import { Switch, TabButtons, TextInput, Tree } from "frappe-ui";
+import { Tree } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "../builder_shell/editor_step.vue";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
+import ShowEditor from "./show_editor.vue";
 import { INTERVALS } from "./state.js";
 import {
 	order_words,
@@ -141,35 +142,6 @@ function picked({ item, value }) {
 const other_why = computed(() =>
 	step.value ? other_refusal(step.value, parts.value, __) || other_refused.value : ""
 );
-const show = ref(null);
-function show_draft() {
-	if (!show.value)
-		show.value = {
-			some: Boolean(step.value.limit),
-			limit: step.value.limit || 10,
-			other: Boolean(step.value.other),
-		};
-	return show.value;
-}
-const SHOW = [
-	{ label: __("All"), value: "all" },
-	{ label: __("The first"), value: "some" },
-];
-const show_why = computed(() => {
-	const d = show.value;
-	if (!d?.some) return "";
-	const n = Number(d.limit);
-	return Number.isInteger(n) && n >= 1 ? "" : __("Type how many show: a whole number from 1");
-});
-function apply_show(done) {
-	const d = show_draft();
-	if (show_why.value) return;
-	done(
-		d.some
-			? { limit: Number(d.limit), other: Boolean(d.other) && !other_why.value }
-			: { limit: null, other: false }
-	);
-}
 
 // -- My order: the grouping's values on frappe-ui's Tree, flat; drag, or Alt+↑ / Alt+↓
 const mine = ref(null);
@@ -200,14 +172,9 @@ function mine_keys(e) {
 	moved({ oldIndex: k, newIndex: to });
 	nextTick(() => tree_box.value.querySelectorAll("[role=treeitem]")[to]?.focus());
 }
-const after_show = inject("after_show", null);
 function closed() {
-	const back = show.value && after_show?.value;
 	open.value = null;
-	show.value = null;
 	mine.value = null;
-	if (after_show) after_show.value = null;
-	if (back) back();
 }
 </script>
 
@@ -253,44 +220,12 @@ function closed() {
 		@close="closed"
 	>
 		<template #editor="{ level, done }">
-			<EditorStep
+			<ShowEditor
 				v-if="level.editor === 'show'"
-				:apply_label="__('Apply')"
-				:why_not="show_why"
-				@apply="apply_show(done)"
-			>
-				<div class="flex items-center gap-1.5">
-					<TabButtons
-						fluid
-						class="min-w-0 flex-1"
-						:model-value="show_draft().some ? 'some' : 'all'"
-						:options="SHOW"
-						:aria-label="__('Show')"
-						data-step-focus
-						@update:model-value="(v) => (show_draft().some = v === 'some')"
-					/>
-					<TextInput
-						v-if="show_draft().some"
-						v-model="show_draft().limit"
-						size="sm"
-						type="number"
-						min="1"
-						class="w-20"
-						:aria-label="__('How many')"
-						data-show-limit
-					/>
-				</div>
-				<div v-if="show_draft().some" class="flex flex-col gap-1">
-					<Switch
-						v-model="show_draft().other"
-						size="sm"
-						:label="__('The rest as one row, Other')"
-						:disabled="Boolean(other_why)"
-						data-show-other
-					/>
-					<p v-if="other_why" class="text-sm text-ink-gray-5">{{ other_why }}</p>
-				</div>
-			</EditorStep>
+				:step="step"
+				:other_why="other_why"
+				:done="done"
+			/>
 			<EditorStep
 				v-else-if="level.editor === 'mine'"
 				:apply_label="__('Apply')"

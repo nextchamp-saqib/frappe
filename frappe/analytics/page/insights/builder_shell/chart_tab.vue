@@ -574,6 +574,7 @@ const MARK_ICON = {
 				:label="__('Slices')"
 				:value="slices.words"
 				:removable="false"
+				:active="slices.active"
 				focus_key="chart:max_series"
 				data-option="max_series"
 				@open="slices.open"
