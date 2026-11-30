@@ -42,6 +42,10 @@ Only `version` and `metrics` are required. An unknown key is refused by name.
 - aggregate: `{"key": "orders", "label": "Orders", "doctype": "Order", "aggregate": "count", "filters": [["docstatus", "=", 1]], "date_field": "order_date"}`. `aggregate` is `count`, `count_distinct`, `sum`, `avg`, `min` or `max`; all but `count` need `field`. `format` is `number`, `currency` or `percent`. A time interval or range needs `date_field`. An amount whose field does not say its currency (a Float, or a Currency field that `describe_source` marks `"says_currency": false`) takes `currency`: a code (`"INR"`), a Link to Currency or a path to one (`"warehouse.company.default_currency"`), or an amount whose currency it shares. Set it only when the person or the field's description says the number is money; a label with "value" or "amount" is not enough.
 - formula: `{"key": "avg_order", "label": "Average Order", "formula": "{total} / {orders}", "parts": [<two aggregates with keys total and orders>]}`.
 
+An aggregate or a formula takes `precision`, its decimal places (0 to 9).
+
+**steps**: a number over another query's result, such as customers by their first invoice. `steps` names each inner query (a spec without `version`), and a metric reads one with `step` in place of `doctype`, its columns as fields: `{"key": "new", "label": "New", "step": "first invoice", "aggregate": "count", "date_field": "first_invoice"}` with `"steps": {"first invoice": {"metrics": [{"key": "first_invoice", "label": "First invoice", "doctype": "Sales Invoice", "aggregate": "min", "field": "posting_date"}], "group_by": ["customer"]}}`.
+
 Any metric can have `show_as`: `change` or `percent_change` (against the period before; needs `time.interval`), `running_total`, `share_of_total`.
 
 **group_by**: fieldnames, or a path through a Link (`customer.region`), as text. At most 5. An object is only for ranges or `each`, below. A number in ranges: `{"field": "amount", "key": "size", "ranges": [{"label": "Small", "to": 1000}, {"label": "Large", "from": 1000}]}`. Both ends are in a range, and a value takes the first range it falls in.
@@ -84,16 +88,15 @@ There is no `timespan` key: a period is always `time.range`.
 
 ## Answer
 
-- Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the user's permissions limit the numbers to those records. If `empty_periods_not_filled` is in it, periods with no rows are left out: a missing period has no rows, so its count or sum is 0.
+- Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_by` is in the result, say the user's permissions limit the numbers to the records it names (and `limited_by_note`, when it is there). If `empty_periods_not_filled` is in it, periods with no rows are left out: a missing period has no rows, so its count or sum is 0.
 - If the result has `refused` for several currencies, do not choose. Say that the amounts are in several currencies. Give each way's `label` and `leads_to`, and ask which way. Run the spec of the way the person takes, and save that spec. If the person's words already say ("per company", "in each currency"), take that way and say which you took. Never add currencies and never convert them.
-- Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Write links as Markdown, such as `[Revenue by month](/desk/insights/charts/abc123)`.
-- If the result has `explore_gap`, Explore cannot open it: give no Explore link, and tell the user why. Saved as a chart, it shows on its own page but cannot be changed there yet.
+- Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Explore opens every spec; one it cannot change yet it shows read only and says why. Write links as Markdown, such as `[Revenue by month](/desk/insights/charts/abc123)`.
 
 ## Keep it
 
 - "Save it", "make a chart": `insights_save_chart` with a title a person would search for, and the chart type you would draw.
-- "Make a metric", or a number they will reuse: `insights_save_metric`, then use it as `{"metric": "<name>"}`. Only some roles may save a Metric. If it is refused, tell the user, and offer a chart instead.
-- A dashboard: save each chart, then `insights_add_to_dashboard` with all their names; `create` true for a new one. Ask for its name if they gave none.
+- "Make a metric", or a number they will reuse: `insights_save_metric` (`decimals` for its decimal places), then use it as `{"metric": "<name>"}`. Only some roles may save a Metric. If it is refused, tell the user, and offer a chart instead.
+- A dashboard: save each chart, then `insights_add_to_dashboard` with all their names; `create` true for a new one. Ask for its name if they gave none. "Last 30 days", "by week" for the whole dashboard: `time_range` (a spec's `time.range`, or `"any"`) and `time_interval`, which every card then shows.
 - How it is drawn: `insights_save_chart`'s `options`, by chart type. A count beside amounts on a second axis as a line: Bar with `{"series": {"<value key>": {"type": "line", "axis": "y2"}}}`. A value in a colour of its own: `{"series": {"<value key>": {"color": "green"}}}`, one of blue, green, violet, amber, red, or light_ before one of them (no other colour; a series split by a group takes the palette's). Shares of each period: `{"stacked": "percent"}` (Bar, Row, or Line with `"area": true`). Each status as a part of one bar: Row, one group, no interval, `{"stacked": "percent"}`. A target: `{"reference_lines": [{"value": 25000000, "label": "Target"}]}`. A half ring: Donut with `{"shape": "half"}`. A table's colour scale: Table with `{"color_scale": {"<value key>": "sequential"}}`; `{"totals": false}` hides its total row. A pie always has a hole.
 
 ## What Insights cannot do yet

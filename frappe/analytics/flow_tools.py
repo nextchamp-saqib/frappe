@@ -7,7 +7,6 @@ API, and refuses while Insights is off. The skill `skills/insights` says how to 
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -24,7 +23,6 @@ from frappe.analytics.spec import (
 	parse_source,
 	parse_stored,
 )
-from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.flow.lib.tool import ToolContext, tool
 from frappe.utils import strip_html
 
@@ -32,17 +30,14 @@ ChartType = Literal["Number", "Line", "Bar", "Row", "Donut", "Table", "List"]
 Width = Literal["Full", "Half", "Third", "Quarter"]
 Aggregate = Literal["count", "count_distinct", "sum", "avg", "min", "max"]
 Format = Literal["number", "currency", "percent"]
+Interval = Literal["Hour", "Day", "Week", "Month", "Quarter", "Year"]
 
 # what the model reads of a result; the chart itself shows every row
 MAX_ROWS = 100
 MAX_DOCTYPES = 25
 MAX_RELATED = 40
-MAX_LIMITED_TO = 10
 # the skill `skills/insights/SKILL.md`, as Flow names an app's skill
 SKILL = "frappe/insights"
-# the formulas Explore shows as one number over another (state.js, `number_from_metric`)
-EXPLORE_FORMULA = re.compile(r"^\{([a-z0-9_]+)\}( \* 100 \/| [-+*/]) \{([a-z0-9_]+)\}$")
-EXPLORE_MAX_DEPTH = 3
 # Link fields every DocType has, which nobody groups numbers by
 BOOKKEEPING_LINKS = frozenset({"name", "owner", "modified_by", "amended_from"})
 
@@ -59,8 +54,11 @@ def dashboard_href(name: str) -> str:
 	return f"/desk/insights/dashboards/{quote(name, safe='')}"
 
 
-def explore_href(spec: dict) -> str:
-	return "/desk/insights/explore?spec=" + quote(json.dumps(spec, separators=(",", ":")), safe="")
+def explore_href(spec: dict, chart_type: str | None = None) -> str:
+	"""Explore on `spec`. Explore opens every spec: one it cannot change it shows read only, saying
+	why (`why_fixed` in `explore/made_from.js`), so the rule lives in one place, the screen."""
+	href = "/desk/insights/explore?spec=" + quote(json.dumps(spec, separators=(",", ":")), safe="")
+	return href + (f"&chart_type={quote(chart_type)}" if chart_type else "")
 
 
 # finding what can be counted
@@ -157,14 +155,13 @@ def insights_query(
 ) -> dict:
 	"""Run a spec (version 1, as the insights skill describes it) as the user, and get its rows.
 
-	`chart_type` is how the answer would be drawn; it only matters for whether Explore can open it.
+	`chart_type` is how the answer would be drawn; Explore's link opens it so.
 	`List` runs a list of records (a rows query) instead: its first rows and how many there are.
 	`compare_to_date` (with `time.interval` and no group) adds the same span of the period before:
 	this year to today against last year to the same day.
 	A refused spec comes back as `error`, with the engine's message; fix the spec and run it again.
 	A number that would add amounts of several currencies comes back as `refused`, with its ways.
-	The answer has `explore`, the link that opens this spec in Explore, or `explore_gap` when
-	Explore cannot open it for editing.
+	The answer has `explore`, the link that opens this spec in Explore.
 	"""
 	check_enabled()
 	if chart_type == "List":
@@ -203,8 +200,7 @@ def insights_query(
 	for key in ("skipped_filters", "partial", "not_permitted", "refused", "empty_periods_not_filled"):
 		if result.get(key):
 			out[key] = result[key]
-	if limited := _limited_to(parsed):
-		out["limited_to"] = limited
+	_add_limited_by(out, result)
 	if len(result["rows"]) > MAX_ROWS:
 		out["note"] = _("Only the first {0} rows are shown here; a chart shows them all.").format(MAX_ROWS)
 	_add_explore(out, canonical, chart_type)
@@ -229,43 +225,19 @@ def _list_query(spec: dict) -> dict:
 		out["note"] = _("There are more than {0} rows.").format(result["total"] - 1)
 	if result.get("not_permitted"):
 		out["not_permitted"] = result["not_permitted"]
-	if limited := _limited_to(parsed):
-		out["limited_to"] = limited
+	_add_limited_by(out, result)
 	_add_explore(out, dump_stored(parsed, "List"), "List")
 	return out
 
 
-def _limited_to(spec) -> dict:
-	"""The user's own User Permissions that narrow the spec's DocTypes, by the DocType they name,
-	each with its first few values and how many there are."""
-	permissions = get_user_permissions()
-	if not permissions:
-		return {}
-	allowed: dict[str, set] = {}
-	for doctype in api.spec_doctypes(spec):
-		links = [
-			(df.options, df.ignore_user_permissions) for df in frappe.get_meta(doctype).get_link_fields()
-		]
-		# the DocType's own records are narrowed through `name`
-		for target, ignored in [(doctype, False), *links]:
-			if ignored or target not in permissions:
-				continue
-			docs = {
-				p["doc"]
-				for p in permissions[target]
-				if not p.get("applicable_for") or p["applicable_for"] == doctype
-			}
-			if docs:
-				allowed.setdefault(target, set()).update(docs)
-	if not allowed:
-		return {}
-	out = {
-		target: {"records": sorted(docs)[:MAX_LIMITED_TO], "count": len(docs)}
-		for target, docs in allowed.items()
-	}
+def _add_limited_by(out: dict, result: dict) -> None:
+	"""What the user's User Permissions limit the rows to, as the result says it under a chart
+	(`user_permissions.limited_by`), and what that leaves in when strict User Permissions are off."""
+	if not result.get("limited_by"):
+		return
+	out["limited_by"] = result["limited_by"]
 	if not frappe.get_system_settings("apply_strict_user_permissions"):
-		out["note"] = _("Rows with no value in these fields are counted too.")
-	return out
+		out["limited_by_note"] = _("Rows with no value in these fields are counted too.")
 
 
 def _refused(e: Exception) -> dict:
@@ -281,102 +253,7 @@ def _refused(e: Exception) -> dict:
 
 
 def _add_explore(out: dict, spec: dict, chart_type: str | None) -> None:
-	gap = explore_gap(spec, chart_type)
-	if gap:
-		out["explore_gap"] = gap
-	else:
-		out["explore"] = explore_href(spec)
-
-
-def explore_gap(spec: dict, chart_type: str | None = None) -> str | None:
-	"""Why Explore cannot open a spec (a canonical one, as `dump` writes it) for editing, or None
-	when it can. The rules are Explore's own (`steps_from_spec` in
-	`page/insights/explore/state.js`): no new column of a result's rows and no any-of filter, one
-	source for every number, a formula only as one aggregate over another, and a date to put a time
-	interval on; a List as `steps_from_rows` reads it."""
-	return _gap(spec, spec.get("steps") or {}, chart_type, 0)
-
-
-def _gap(spec: dict, steps: dict, chart_type: str | None, depth: int) -> str | None:
-	if chart_type == "List":
-		return _list_gap(spec)
-	if depth > EXPLORE_MAX_DEPTH:
-		return _("its steps are more than {0} deep").format(EXPLORE_MAX_DEPTH)
-	filters = [spec.get("filters")] + [
-		p.get("filters") for m in spec["metrics"] for p in [m, *(m.get("parts") or [])]
-	]
-	if any(isinstance(f, dict) for fs in filters for f in fs or ()):
-		return _any_of_gap()
-	sources, date_field = set(), None
-	for m in spec["metrics"]:
-		if m.get("metric"):
-			doctypes = engine.metric_doctypes(m["metric"])
-			if not doctypes:
-				return _("there is no saved metric {0}").format(m["metric"])
-			if len(doctypes) != 1:
-				return _("the saved metric {0} reads more than one DocType").format(m["metric"])
-			sources.add(("doctype", next(iter(doctypes)), ""))
-			date_field = date_field or _metric_date_field(m["metric"])
-		elif m.get("formula"):
-			match = EXPLORE_FORMULA.match(m["formula"])
-			parts = {p["key"]: p for p in m.get("parts") or []}
-			top, below = (parts.get(match.group(1)), parts.get(match.group(3))) if match else (None, None)
-			if len(parts) != 2 or not top or not below or top.get("metric") or below.get("metric"):
-				return _("the formula {0} is not one aggregate over another").format(m["formula"])
-			sources |= {_source_key(top), _source_key(below)}
-			date_field = date_field or top.get("date_field")
-		else:
-			sources.add(_source_key(m))
-			date_field = date_field or m.get("date_field")
-	if len(sources) != 1:
-		return _("its numbers come from more than one source ({0})").format(
-			", ".join(sorted(s[1] for s in sources))
-		)
-	kind, name, _parent = next(iter(sources))
-	# Explore's Columns section makes new columns of a DocType's rows (ticket 131)
-	if kind == "step" and spec.get("calculated"):
-		return _("it makes new columns of a result's rows ({0}), which Explore cannot edit yet").format(
-			", ".join(c["key"] for c in spec["calculated"])
-		)
-	if kind == "step":
-		if name not in steps:
-			return _("it reads a step {0} it does not have").format(name)
-		if gap := _gap(steps[name], steps, None, depth + 1):
-			return gap
-	time = spec.get("time") or {}
-	if time.get("interval") and not date_field:
-		if spec.get("group_by") or chart_type != "Number":
-			return _("it has a time interval but no date field to put it on")
-	return None
-
-
-def _any_of_gap() -> str:
-	return _("it has an any of these filter, which Explore cannot edit yet")
-
-
-def _list_gap(rows: dict) -> str | None:
-	"""Explore opens a list as `steps_from_rows` in `explore/state.js` reads it: rows of one
-	DocType, with plain filters."""
-	if rows.get("steps"):
-		return _("it is a list of a result's rows, which Explore cannot open yet")
-	if any(isinstance(f, dict) for f in rows.get("filters") or ()):
-		return _any_of_gap()
-	return None
-
-
-def _source_key(m: dict) -> tuple[str, str, str]:
-	if m.get("step"):
-		return ("step", m["step"], "")
-	return ("doctype", m.get("doctype"), m.get("parent_doctype") or "")
-
-
-def _metric_date_field(name: str) -> str | None:
-	row = frappe.get_cached_value("Metric", name, ["type", "date_field", "formula"], as_dict=True)
-	if not row:
-		return None
-	if row.date_field or row.type != "Formula":
-		return row.date_field
-	return engine.formula_date_field(row.formula)
+	out["explore"] = explore_href(spec, chart_type)
 
 
 # keeping the answer
@@ -418,8 +295,8 @@ def insights_save_chart(
 	row), `color_scale` (a value's key to "sequential", Table), and `x_label`, `y_label`, `y_min`,
 	`show_values`. A key the type does not draw is refused.
 
-	A refused spec or save comes back as `error`. Otherwise: the chart's name, its `link` (where it opens in Explore) and, when Explore can only show
-	it and not change it, `explore_gap`: tell the user so.
+	A refused spec or save comes back as `error`. Otherwise: the chart's name and its `link`, where
+	it opens in Explore (read only, saying why, when Explore cannot change it).
 	"""
 	check_enabled()
 	try:
@@ -443,10 +320,7 @@ def insights_save_chart(
 		).insert()
 	except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as e:
 		return _refused(e)
-	out = {"chart": doc.name, "title": doc.chart_name, "link": chart_href(doc.name)}
-	if gap := explore_gap(json.loads(doc.spec), chart_type):
-		out["explore_gap"] = _("Explore shows this chart but cannot change it: {0}.").format(gap)
-	return out
+	return {"chart": doc.name, "title": doc.chart_name, "link": chart_href(doc.name)}
 
 
 def _metric_words(args: dict) -> str:
@@ -458,6 +332,8 @@ def _metric_words(args: dict) -> str:
 		lines.append(_("Where: {0}").format(json.dumps(args["filters"], default=str)))
 	if args.get("date_field"):
 		lines.append(_("Dated by: {0}").format(args["date_field"]))
+	if args.get("decimals") is not None:
+		lines.append(_("Decimal places: {0}").format(args["decimals"]))
 	return "\n".join(lines)
 
 
@@ -477,12 +353,14 @@ def insights_save_metric(
 	formula: str | None = None,
 	format: Format = "number",
 	currency: str | None = None,
+	decimals: int | None = None,
 	*,
 	ctx: ToolContext,
 ) -> dict:
 	"""Save a Metric: a number people reuse by name, in charts and other metrics. Only some roles
 	may; a refusal says so. `currency` says where an aggregate's currency is read when its field
-	does not say it, as on a spec's value.
+	does not say it, as on a spec's value. `decimals` (0 to 6) is how many decimal places it shows;
+	left out, 0 for a count and 2 otherwise.
 
 	Either an aggregate (`doctype`, `aggregate`, `field` unless it counts, `filters` as
 	[field, operator, value] lists, `date_field` for periods), or a `formula` over saved Metrics by
@@ -495,6 +373,8 @@ def insights_save_metric(
 		"metric_name": name,
 		"description": description,
 		"format": {v: k for k, v in DOCTYPE_FORMATS.items()}[format],
+		# a Select of "0" to "6": a number it does not hold is refused by the field's own check
+		"decimals": None if decimals is None else str(decimals),
 	}
 	if formula:
 		values.update({"type": "Formula", "formula": formula, "date_field": date_field})
@@ -516,11 +396,7 @@ def insights_save_metric(
 
 @tool(
 	requires_confirmation=True,
-	confirm_prompt=lambda args: _("{0} the dashboard {1} and add: {2}").format(
-		_("Make") if args.get("create") else _("Open"),
-		args.get("dashboard", "?"),
-		", ".join(_chart_title(c) for c in args.get("charts") or []),
-	),
+	confirm_prompt=lambda args: _dashboard_words(args),
 	display_template="Adding charts to {{ dashboard }}",
 )
 def insights_add_to_dashboard(
@@ -528,13 +404,25 @@ def insights_add_to_dashboard(
 	dashboard: str,
 	create: bool = False,
 	width: Width = "Half",
+	time_range: dict | str | None = None,
+	time_interval: Interval | None = None,
 	*,
 	ctx: ToolContext,
 ) -> dict:
 	"""Put saved Charts (by the names insights_save_chart gave) at the end of a dashboard, in order.
-	With `create`, make the dashboard first; without it, the dashboard must exist."""
+	With `create`, make the dashboard first; without it, the dashboard must exist.
+	`time_range` is the period the dashboard opens on, for every card: a spec's `time.range` (such
+	as {"last": 30, "unit": "day"}) or "any". `time_interval` is the interval its cards are shown
+	by. Left out, each chart keeps its own, or a dashboard that exists keeps what it has.
+	"""
 	check_enabled()
 	charts = list(dict.fromkeys(charts))
+	period = {}
+	if time_range is not None:
+		# `Dashboard.validate_period` reads a range as JSON, or "any"
+		period["time_range"] = time_range if isinstance(time_range, str) else json.dumps(time_range)
+	if time_interval:
+		period["time_interval"] = time_interval
 	if create:
 		_check_create("Dashboard")
 		doc = frappe.get_doc(
@@ -544,6 +432,7 @@ def insights_add_to_dashboard(
 				# opens in the Insights sidebar, as the page's own New Dashboard does
 				"module": "Analytics",
 				"items": [{"item_type": "Chart", "chart": c, "width": width} for c in charts],
+				**period,
 			}
 		)
 		for chart in charts:
@@ -554,8 +443,27 @@ def insights_add_to_dashboard(
 		# not read_doc: it drops the fields the user may not read, and the save would refuse
 		doc = frappe.get_doc("Dashboard", dashboard)
 		doc.check_permission("read")
+		# the first chart's save checks the period too, so a refused one adds no chart
+		doc.update(period)
 		added = [c for c in charts if doc.add_chart(c, width)["added"]]
+		if period and not added:
+			doc.save()
 	return {"dashboard": doc.name, "added": added, "link": dashboard_href(doc.name)}
+
+
+def _dashboard_words(args: dict) -> str:
+	lines = [
+		_("{0} the dashboard {1} and add: {2}").format(
+			_("Make") if args.get("create") else _("Open"),
+			args.get("dashboard", "?"),
+			", ".join(_chart_title(c) for c in args.get("charts") or []),
+		)
+	]
+	if args.get("time_range") is not None:
+		lines.append(_("Opens on the period: {0}").format(json.dumps(args["time_range"], default=str)))
+	if args.get("time_interval"):
+		lines.append(_("Shown by: {0}").format(args["time_interval"]))
+	return "\n".join(lines)
 
 
 def _chart_title(name: str) -> str:

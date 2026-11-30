@@ -3,17 +3,13 @@
 """Flow's Insights tools, called as Flow calls them (`tool(**args, ctx=...)`), with no model, as the
 user the session runs for."""
 
-import glob
 import json
-import os
-import re
 from urllib.parse import unquote
 
 import frappe
 from frappe.analytics.flow_tools import (
 	SKILL,
 	TOOLS,
-	explore_gap,
 	insights_add_to_dashboard,
 	insights_find,
 	insights_query,
@@ -24,7 +20,13 @@ from frappe.analytics.spec import dump, parse
 from frappe.flow import ToolContext
 from frappe.flow.daemon.callback import confirm_prompt
 from frappe.flow.doctype.flow_skill.flow_skill import sync_skills
-from frappe.flow.tools.builtins import BUILTIN_TOOLS, SKILL_TOOL_SLUG, builtin_name, sync_builtin_tools
+from frappe.flow.tools.builtins import (
+	BUILTIN_TOOLS,
+	SKILL_TOOL_SLUG,
+	builtin_name,
+	read_records,
+	sync_builtin_tools,
+)
 from frappe.tests import IntegrationTestCase
 
 DESK_USER = "flow-tools-desk@example.com"  # Desk User only
@@ -33,17 +35,6 @@ ANALYST = "flow-tools-analyst@example.com"  # System Manager: may save a Metric
 OTHER = "flow-tools-other@example.com"  # owns ToDos the desk user may not see
 METRIC = "FT Open ToDos"
 PREFIX = "FT "
-ANALYTICS = os.path.dirname(os.path.dirname(__file__))
-# the case specs Explore opens and `explore_gap` still refuses: its rules are behind
-# `steps_from_spec` in these, and each entry goes when `explore_gap` catches up
-GAP_BEHIND = {
-	"RP-E2/main": "several DocTypes",
-	"RP-B4/main": "an any of these of plain filters",
-	"SQ02/main": "several DocTypes",
-	"UR14/any": "an any of these of plain filters",
-	"UR17/main": "a formula that is not one aggregate over another",
-	"UR22/main": "a formula that is not one aggregate over another",
-}
 
 
 def ctx(user: str) -> ToolContext:
@@ -217,9 +208,9 @@ class TestFlowTools(IntegrationTestCase):
 		out = insights_query(spec=s, chart_type="Line", ctx=ctx(DESK_USER))
 		self.assertEqual([c["name"] for c in out["columns"]], ["period", "ft_open_todos"])
 		self.assertEqual([r[1] for r in out["rows"]], [1, 1])
-		self.assertNotIn("explore_gap", out)
-		opened = json.loads(unquote(out["explore"].split("?spec=", 1)[1]))
-		self.assertEqual(opened, dump(parse(s)))
+		spec_part, chart_type = out["explore"].split("?spec=", 1)[1].split("&chart_type=")
+		self.assertEqual(json.loads(unquote(spec_part)), dump(parse(s)))
+		self.assertEqual(chart_type, "Line")
 
 	def test_query_runs_a_new_column_and_an_any_of(self):
 		mine = [["description", "like", f"{PREFIX}%"]]
@@ -244,9 +235,8 @@ class TestFlowTools(IntegrationTestCase):
 				key = "Yes" if r.priority == "High" else "No"
 				want[key] = want.get(key, 0) + 1
 		self.assertEqual(dict(map(tuple, out["rows"])), want)
-		# the new column opens in Explore; the any of these does not
-		self.assertIn("any of these", out["explore_gap"])
-		self.assertNotIn("explore", out)
+		# Explore opens every spec, one it cannot change read only (`why_fixed` in made_from.js)
+		self.assertTrue(out["explore"].startswith("/desk/insights/explore?spec="))
 
 	def test_query_says_the_hours_time_zone_and_groups_that_multiply(self):
 		mine = [["description", "like", f"{PREFIX}%"]]
@@ -293,86 +283,17 @@ class TestFlowTools(IntegrationTestCase):
 		self.addCleanup(frappe.delete_doc, "User Permission", permission.name, ignore_permissions=True)
 		frappe.set_user(DESK_USER)
 		out = insights_query(spec=spec(), ctx=ctx(DESK_USER))
-		self.assertEqual(out["limited_to"]["Role"], {"records": ["Desk User"], "count": 1})
+		# the result's own words, as a chart says them under it (`user_permissions.limited_by`)
+		limited = [{"doctype": "Role", "values": ["Desk User"], "count": 1}]
+		self.assertEqual(out["limited_by"], limited)
+		self.assertIn("no value", out["limited_by_note"])
 		self.assertEqual(out["rows"], [[3]])
-
-	# what Explore can open
-
-	def test_explore_gap_names_what_explore_cannot_open(self):
-		other = {"key": "errors", "doctype": "Error Log", "aggregate": "count"}
-		ratio = {
-			"key": "share",
-			"label": "Share",
-			"formula": "{a} / {b} * 2",
-			"parts": [todo_count(key="a", label="A"), todo_count(key="b", label="B")],
-		}
-		simple_ratio = {**ratio, "formula": "{a} / {b}"}
-		undated = {**todo_count(), "date_field": None}
-		cases = (
-			(spec(todo_count(), other), "Bar", "more than one source"),
-			(spec(ratio), "Number", "not one aggregate over another"),
-			(spec(undated, time={"interval": "month"}), "Line", "no date field"),
-			# a new column of a DocType's rows opens in Explore's Columns section (ticket 131)
-			(
-				spec(todo_count(), calculated=[{"key": "s", "label": "S", "text": "status"}], group_by=["s"]),
-				"Bar",
-				None,
-			),
-			# ...but not one of a result's rows
-			(
-				spec(
-					{"key": "n", "label": "N", "step": "by status", "aggregate": "count"},
-					calculated=[{"key": "s", "label": "S", "text": "status"}],
-					group_by=["s"],
-					steps={"by status": {"metrics": [todo_count()], "group_by": ["status"]}},
-				),
-				"Bar",
-				"new columns of a result's rows (s)",
-			),
-			(
-				spec(todo_count(), filters=[{"any": [["status", "=", "Open"], ["priority", "=", "High"]]}]),
-				"Bar",
-				"any of these",
-			),
-			# My order opens in Explore's Order section (ticket 130)
-			(
-				spec(
-					todo_count(),
-					group_by=["status"],
-					order_by=[{"by": "status", "values": ["Open", "Closed"]}],
-				),
-				"Bar",
-				None,
-			),
-			(spec(simple_ratio), "Number", None),
-			(spec({"metric": METRIC}, group_by=["status"]), "Bar", None),
-			(spec(undated, time={"interval": "month"}), "Number", None),
+		rows = {"version": 1, "source": {"doctype": "ToDo"}, "columns": ["name"]}
+		self.assertEqual(
+			insights_query(spec=rows, chart_type="List", ctx=ctx(DESK_USER))["limited_by"], limited
 		)
-		for s, chart_type, words in cases:
-			with self.subTest(spec=s, chart_type=chart_type):
-				gap = explore_gap(dump(parse(s)), chart_type)
-				if words:
-					self.assertIn(words, gap)
-				else:
-					self.assertIsNone(gap)
 
 	# keeping
-
-	def test_explore_gap_refuses_what_explore_refuses(self):
-		# Explore's own refusals are the GAPS of its case test (`explore/cases.test.mjs`)
-		with open(f"{ANALYTICS}/page/insights/explore/cases.test.mjs") as f:
-			js = f.read()
-		block = js[js.index("const GAPS = {") :]
-		explore = set(re.findall(r'"([^"]+/[^"]+)":', block[: block.index("};")]))
-		refused = set()
-		for path in sorted(glob.glob(f"{ANALYTICS}/tests/cases/*.json")):
-			with open(path) as f:
-				case = json.load(f)
-			for entry in case["specs"]:
-				if explore_gap(dump(parse(entry["spec"])), entry.get("chart_type")):
-					refused.add(f"{case['id']}/{entry['name']}")
-		self.assertEqual(refused, explore | set(GAP_BEHIND))
-		self.assertFalse(explore & set(GAP_BEHIND))
 
 	def test_save_chart_as_the_user(self):
 		out = insights_save_chart(
@@ -384,7 +305,6 @@ class TestFlowTools(IntegrationTestCase):
 		doc = frappe.get_doc("Chart", out["chart"])
 		self.assertEqual(doc.owner, DESK_USER)
 		self.assertEqual(out["link"], f"/desk/insights/charts/{doc.name}")
-		self.assertNotIn("explore_gap", out)
 
 	def test_save_chart_keeps_how_it_is_drawn(self):
 		frappe.set_user(DESK_USER)
@@ -440,16 +360,6 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertIn("options.explore", out["error"])
 		self.assertFalse(frappe.db.exists("Chart", {"chart_name": "FT Steps"}))
 
-	def test_save_chart_says_when_explore_cannot_change_it(self):
-		frappe.set_user(ANALYST)
-		out = insights_save_chart(
-			title="FT Two sources",
-			spec=spec(todo_count(), {"key": "errors", "doctype": "Error Log", "aggregate": "count"}),
-			chart_type="Bar",
-			ctx=ctx(ANALYST),
-		)
-		self.assertIn("more than one source", out["explore_gap"])
-
 	def test_a_list_of_records_is_read_and_saved(self):
 		rows = {
 			"version": 1,
@@ -463,24 +373,12 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertEqual(out["row_count"], 3)
 		self.assertEqual([r["status"] for r in out["rows"]], ["Open", "Open", "Closed"])
 		self.assertEqual([c["name"] for c in out["columns"]], ["description", "status"])
-		# a list opens in Explore, not grouped (ticket 131)
-		self.assertNotIn("explore_gap", out)
-		self.assertEqual(
-			json.loads(unquote(out["explore"].split("?spec=", 1)[1]))["columns"], rows["columns"]
-		)
+		# a list opens in Explore as a list, not grouped (ticket 131)
+		spec_part, chart_type = out["explore"].split("?spec=", 1)[1].split("&chart_type=")
+		self.assertEqual(json.loads(unquote(spec_part))["columns"], rows["columns"])
+		self.assertEqual(chart_type, "List")
 		saved = insights_save_chart(title="FT My ToDos", spec=rows, chart_type="List", ctx=ctx(DESK_USER))
 		self.assertEqual(frappe.db.get_value("Chart", saved["chart"], "chart_type"), "List")
-		self.assertNotIn("explore_gap", saved)
-		# ...but a list of a result's rows, or with an any of these, does not
-		self.assertIn(
-			"any of these",
-			explore_gap(
-				{**rows, "filters": [{"any": [["status", "=", "Open"], ["status", "=", "Closed"]]}]}, "List"
-			),
-		)
-		self.assertIn(
-			"result's rows", explore_gap({**rows, "steps": {"s": {"metrics": [todo_count()]}}}, "List")
-		)
 		# a spec of numbers is not a list
 		self.assertIn(
 			"holds a list of rows",
@@ -558,6 +456,82 @@ class TestFlowTools(IntegrationTestCase):
 		items = frappe.get_doc("Dashboard", "FT Board").items
 		self.assertEqual([i.chart for i in items], charts)
 		self.assertEqual(frappe.db.get_value("Dashboard", "FT Board", "module"), "Analytics")
+
+	def test_the_specs_new_keys_are_saved_and_read_back(self):
+		# what Explore and the dashboard added since the skill was written, written by Flow's tools
+		# and read back by its own `read_records`, as the user
+		frappe.set_user(MANAGER)
+		read = lambda doctype, name, fields: read_records(  # noqa: E731
+			doctype=doctype, filters={"name": name}, fields=fields, ctx=ctx(MANAGER)
+		)["records"][0]
+		by_status = {"metrics": [todo_count()], "group_by": ["status"]}
+		specs = {
+			"other": spec(
+				todo_count(),
+				group_by=["status"],
+				order_by=[{"by": "todos", "order": "desc"}],
+				limit=1,
+				other=True,
+			),
+			"values": spec(
+				todo_count(), group_by=["status"], order_by=[{"by": "status", "values": ["Open", "Closed"]}]
+			),
+			"calculated": spec(
+				todo_count(), calculated=[{"key": "s", "label": "S", "text": "status"}], group_by=["s"]
+			),
+			"steps": spec(
+				{"key": "n", "label": "N", "step": "by status", "aggregate": "count"},
+				steps={"by status": by_status},
+			),
+		}
+		for key, s in specs.items():
+			with self.subTest(key=key):
+				out = insights_save_chart(title=f"FT Key {key}", spec=s, chart_type="Bar", ctx=ctx(MANAGER))
+				saved = json.loads(read("Chart", out["chart"], ["spec"])["spec"])
+				self.assertIn(key, json.dumps(saved))
+				self.assertEqual(saved, dump(parse(s)))
+		rows = {"version": 1, "source": {"doctype": "ToDo"}, "columns": ["status"], "limit": 5}
+		out = insights_save_chart(title="FT Key list", spec=rows, chart_type="List", ctx=ctx(MANAGER))
+		self.assertEqual(json.loads(read("Chart", out["chart"], ["spec"])["spec"])["columns"], ["status"])
+		# a Metric's decimal places
+		frappe.set_user(ANALYST)
+		metric = insights_save_metric(
+			name="FT Decimals", description="d", doctype="ToDo", decimals=1, ctx=ctx(ANALYST)
+		)
+		self.assertEqual(frappe.get_doc("Metric", metric["metric"]).decimals, "1")
+		self.assertIn("Decimal places: 1", confirm_prompt(insights_save_metric, {"name": "x", "decimals": 1}))
+		# a dashboard's period and interval, made with them and changed after
+		frappe.set_user(MANAGER)
+		period = {"last": 30, "unit": "day"}
+		board = insights_add_to_dashboard(
+			charts=[out["chart"]],
+			dashboard="FT Period",
+			create=True,
+			time_range=period,
+			time_interval="Week",
+			ctx=ctx(MANAGER),
+		)
+		got = read("Dashboard", board["dashboard"], ["time_range", "time_interval"])
+		self.assertEqual((json.loads(got["time_range"]), got["time_interval"]), (period, "Week"))
+		insights_add_to_dashboard(charts=[], dashboard="FT Period", time_range="any", ctx=ctx(MANAGER))
+		self.assertEqual(json.loads(read("Dashboard", "FT Period", ["time_range"])["time_range"]), "any")
+		# a model's JSON text reads as its object
+		week = '{"last": 7, "unit": "day"}'
+		insights_add_to_dashboard(charts=[], dashboard="FT Period", time_range=week, ctx=ctx(MANAGER))
+		self.assertEqual(
+			json.loads(read("Dashboard", "FT Period", ["time_range"])["time_range"]), json.loads(week)
+		)
+		# a period refused adds no chart either
+		more = insights_save_chart(title="FT Key more", spec=spec(), chart_type="Number", ctx=ctx(MANAGER))
+		with self.assertRaises(frappe.ValidationError):
+			insights_add_to_dashboard(
+				charts=[more["chart"]], dashboard="FT Period", time_range={"last": "x"}, ctx=ctx(MANAGER)
+			)
+		self.assertNotIn(more["chart"], [i.chart for i in frappe.get_doc("Dashboard", "FT Period").items])
+		self.assertIn(
+			'Opens on the period: {"last": 30',
+			confirm_prompt(insights_add_to_dashboard, {"dashboard": "x", "charts": [], "time_range": period}),
+		)
 
 	def test_adding_to_a_dashboard_that_does_not_exist_is_refused(self):
 		frappe.set_user(MANAGER)

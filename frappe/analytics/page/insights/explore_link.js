@@ -1,7 +1,8 @@
 // The addresses of the Insights page's screens. Explore:
 // /desk/insights/explore[/<DocType>] with query parameters `filters` (Desk's filter list),
-// `metric`, `chart`, `spec` (a query spec) and `left_out` (what a dashboard's card ran that the
-// spec cannot hold, in words), each JSON when it is not a plain name. Every door
+// `metric`, `chart`, `spec` (a query spec), `chart_type` (how a `spec` is drawn; Flow's links
+// send it) and `left_out` (what a dashboard's card ran that the spec cannot hold, in words),
+// each JSON when it is not a plain name. Every door
 // to a screen builds its link here, and goes there through the host (`useHost().navigate`).
 
 export function explore_href({ doctype, filters, metric, chart, spec, left_out } = {}) {
