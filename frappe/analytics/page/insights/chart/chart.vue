@@ -53,9 +53,29 @@ const env = {
 		: undefined,
 	format_compact: host.format_axis_number
 		? (value, column, currency) =>
+				own_grouping(value, currency) ??
 				host.format_axis_number(value, desk_df(column), { currency })
 		: undefined,
 };
+
+// Desk shortens every axis number by the site's country ("₹ 4 Cr"); an amount whose currency is
+// written in other groups ($ 53,272,972.64 on an Indian site) is shortened in its own ("$53.3M")
+const INDIAN = /#,##,###/;
+function own_grouping(value, currency) {
+	const own = host.number_formats?.currencies?.[currency];
+	const site = host.number_formats?.number_format;
+	if (!own || !site || INDIAN.test(own) === INDIAN.test(site)) return null;
+	try {
+		return new Intl.NumberFormat(INDIAN.test(own) ? "en-IN" : "en-US", {
+			notation: "compact",
+			style: "currency",
+			currency,
+			maximumFractionDigits: 1,
+		}).format(value);
+	} catch {
+		return null;
+	}
+}
 
 function desk_df(column) {
 	const kind = column?.format || column?.fieldtype;
