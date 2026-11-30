@@ -84,7 +84,7 @@ There is no `timespan` key: a period is always `time.range`.
 
 ## Answer
 
-- Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the user's permissions limit the numbers to those records.
+- Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_to` is in the result, say the user's permissions limit the numbers to those records. If `empty_periods_not_filled` is in it, periods with no rows are left out: a missing period has no rows, so its count or sum is 0.
 - If the result has `refused` for several currencies, do not choose. Say that the amounts are in several currencies. Give each way's `label` and `leads_to`, and ask which way. Run the spec of the way the person takes, and save that spec. If the person's words already say ("per company", "in each currency"), take that way and say which you took. Never add currencies and never convert them.
 - Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Write links as Markdown, such as `[Revenue by month](/desk/insights/charts/abc123)`.
 - If the result has `explore_gap`, Explore cannot open it: give no Explore link, and tell the user why. Saved as a chart, it shows on its own page but cannot be changed there yet.
