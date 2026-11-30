@@ -74,25 +74,53 @@ def parent_of(doctype: str, wanted: str | None = None) -> str:
 
 class Links:
 	"""The joins one query on a DocType needs for linked fields and related summaries. Ask for a
-	term with `term(path)` or `derived(d, derived)`, build the query, then `apply(query)` adds the joins."""
+	term with `term(path)` or `derived(d, derived)`, build the query, then `apply(query)` adds the
+	joins its terms asked for. Another query on the same source takes `fork()`: the forks share the
+	permission checks and each join's table and ON clause, made once, and each joins only what its
+	own terms ask for."""
 
 	def __init__(self, doctype: str, parent_doctype: str | None = None):
 		self.doctype = doctype
 		self.meta = frappe.get_meta(doctype)
 		self.parent_doctype = (parent_doctype or parent_of(doctype)) if self.meta.istable else None
 		self.table = frappe.qb.DocType(doctype)
-		self.hops = {}  # path prefix -> (table, doctype)
-		self.joins = []  # (table or subquery, ON criterion)
-		self.summaries = {}  # a related value's key -> term
-		self.made = {}  # (a new column's key, for_filtering) -> term
-		self.checked = set()
-		self._engine = None
+		self.hops = {}  # path prefix -> (table, doctype, ON criterion), shared by the forks
+		self.summaries = {}  # a related value's key -> (subquery, ON criterion, term), shared
+		self.checked = set()  # shared
+		self._engine = {}  # the framework's engine for the source, made when first asked; shared
+		self.joins = []  # this query's: (table or subquery, ON criterion)
+		self.made = {}  # (a new column's key, for_filtering) -> term, this query's
+
+	def fork(self) -> "Links":
+		"""A `Links` for another query on the same source, which joins only what it asks for."""
+		other = object.__new__(Links)
+		other.__dict__.update(
+			{
+				name: getattr(self, name)
+				for name in (
+					"doctype",
+					"meta",
+					"parent_doctype",
+					"table",
+					"hops",
+					"summaries",
+					"checked",
+					"_engine",
+				)
+			}
+		)
+		other.joins, other.made = [], {}
+		return other
+
+	def join(self, table, on):
+		if not any(t is table for t, _on in self.joins):
+			self.joins.append((table, on))
 
 	@property
 	def engine(self):
-		if self._engine is None:
-			self._engine = Engine.for_doctype(self.doctype, parent_doctype=self.parent_doctype)
-		return self._engine
+		if "engine" not in self._engine:
+			self._engine["engine"] = Engine.for_doctype(self.doctype, parent_doctype=self.parent_doctype)
+		return self._engine["engine"]
 
 	# structure, no permission
 
@@ -244,14 +272,14 @@ class Links:
 		if not segments:
 			return self.table, self.doctype
 		key = ".".join(segments)
-		if key in self.hops:
-			return self.hops[key]
 		prev, prev_doctype = self.table_of(segments[:-1])
-		to = self.target(prev_doctype, segments[-1])
-		alias = frappe.qb.DocType(to).as_(f"_l{len(self.hops) + 1}")
-		self.joins.append((alias, self.engine.get_link_join_condition(alias, to, prev[segments[-1]])))
-		self.hops[key] = (alias, to)
-		return self.hops[key]
+		if key not in self.hops:
+			to = self.target(prev_doctype, segments[-1])
+			alias = frappe.qb.DocType(to).as_(f"_l{len(self.hops) + 1}")
+			self.hops[key] = (alias, to, self.engine.get_link_join_condition(alias, to, prev[segments[-1]]))
+		alias, to, on = self.hops[key]
+		self.join(alias, on)
+		return alias, to
 
 	def term(self, path: str, *, for_filtering: bool = False):
 		"""The pypika field of a path, after the permission checks; its joins are kept for `apply`."""
@@ -403,9 +431,8 @@ class Links:
 		"""A summary of related records as a term: a grouped query on the related DocType, built by
 		the engine as the user, left-joined on the record the row's Link points at. It is a value of
 		each row, so the Link it goes through is checked as a field that is read."""
-		if r.key in self.summaries:
-			return self.summaries[r.key]
-		check_related(r)
+		if r.key not in self.summaries:
+			check_related(r)
 		if r.via:
 			anchor = self.term(r.via)
 			anchor_doctype = self.link_target(r.via)
@@ -414,13 +441,14 @@ class Links:
 		else:
 			anchor = self.table.name
 			anchor_doctype = self.doctype
-		name = f"_r{len(self.summaries) + 1}"
-		alias = related_query(r, anchor_doctype).as_(name)
-		self.joins.append((alias, Field("_k", table=alias) == anchor))
-		value = Field("_v", table=alias)
-		if r.aggregate in ZERO_WHEN_EMPTY:
-			value = fn.Coalesce(value, 0)
-		self.summaries[r.key] = value
+		if r.key not in self.summaries:
+			alias = related_query(r, anchor_doctype).as_(f"_r{len(self.summaries) + 1}")
+			value = Field("_v", table=alias)
+			if r.aggregate in ZERO_WHEN_EMPTY:
+				value = fn.Coalesce(value, 0)
+			self.summaries[r.key] = (alias, Field("_k", table=alias) == anchor, value)
+		alias, on, value = self.summaries[r.key]
+		self.join(alias, on)
 		return value
 
 

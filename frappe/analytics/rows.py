@@ -232,6 +232,10 @@ class Behind:
 				frappe.throw(_("{0} has no field {1}").format(doctype, f[0]))
 			filters.append(f)
 		plain, conditions = engine.split_derived(filters, derived, terms)
+		# the count joins only what its conditions need, not the page's columns
+		count_terms = engine.doctype_terms(derived, links.fork())
+		count_conditions = engine.split_derived(filters, derived, count_terms)[1]
+		count_conditions += self.each_conditions(doctype)
 		conditions += self.each_conditions(doctype)
 		if parent_doctype:
 			plain.append(["parenttype", "=", parent_doctype])
@@ -310,9 +314,10 @@ class Behind:
 		)
 		if metric.date_field and engine.is_term(metric.date_field, derived):
 			query = query.orderby(terms(metric.date_field, for_filtering=True), order=Order.desc)
-		query, count = links.apply(query), links.apply(count)
+		query, count = links.apply(query), count_terms.links.apply(count)
 		for condition in conditions:
 			query = query.where(condition)
+		for condition in count_conditions:
 			count = count.where(condition)
 		data = []
 		for row in query.run(as_dict=True):

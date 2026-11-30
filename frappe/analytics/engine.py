@@ -770,7 +770,8 @@ class Query:
 			if not isinstance(metric, AggregateMetric):
 				continue
 			if not metric.step:
-				self.doctype_groups(metric, self.doctype_read(metric))
+				read = self.doctype_read(metric)
+				self.doctype_groups(metric, read, read.terms)
 				continue
 			query = StepQuery(self.step_plan(metric)[0], self.derived, metric)
 			for g in self.group_by:
@@ -979,7 +980,10 @@ class Query:
 			read = self.doctype_read(metric)
 			field = head["twin"] or metric.field
 			amounts = [Filter(field, "!=", 0)] if metric.aggregate == "sum" else []
-			keys = read.query([head_term(read.links, head["head"])], [*read.filters, *amounts], distinct=True)
+			terms = read.new_terms()
+			keys = read.query(
+				[head_term(terms.links, head["head"])], [*read.filters, *amounts], terms=terms, distinct=True
+			)
 			of_head = self.currency_by_key(head["path"], keys, read.links)
 		symbols = currency_symbols(set(of_head.values()))
 		named = [
@@ -1429,10 +1433,10 @@ class Query:
 		self._doctype_reads[metric.key] = read
 		return read
 
-	def doctype_groups(self, metric, read):
+	def doctype_groups(self, metric, read, terms):
 		"""The period and the groups a DocType metric is read by: the terms to select, and the
-		fields and terms to group by."""
-		doctype, meta, links, terms = read.doctype, read.meta, read.links, read.terms
+		fields and terms to group by, made by `terms` for the query they go in."""
+		doctype, meta, links = read.doctype, read.meta, terms.links
 		fields = []
 		group_by = []
 		extra_groups = []
@@ -1479,8 +1483,9 @@ class Query:
 
 	def run_doctype_metric(self, metric) -> dict:
 		read = self.doctype_read(metric)
-		doctype, links, terms = read.doctype, read.links, read.terms
-		fields, group_by, extra_groups = self.doctype_groups(metric, read)
+		doctype, terms = read.doctype, read.new_terms()
+		links = terms.links
+		fields, group_by, extra_groups = self.doctype_groups(metric, read, terms)
 
 		if metric.aggregate in ("min", "max") and metric.field:
 			self.keep_date_type(metric, links.fieldtype_of(metric.field, self.derived))
@@ -1489,7 +1494,7 @@ class Query:
 		else:
 			fields.append({AGGREGATES[metric.aggregate]: metric.field or "*", "as": "_value"})
 
-		q = read.query(fields, group_by=group_by, extra_groups=extra_groups)
+		q = read.query(fields, terms=terms, group_by=group_by, extra_groups=extra_groups)
 		if (direction := self.sql_order(metric)) is not None:
 			# the database applies the spec's sort and limit: the groups beyond it are never read
 			q = q.orderby(Field("_value"), order=direction)
@@ -1498,8 +1503,11 @@ class Query:
 			q = q.limit(MAX_ROWS + 1)
 		values = self.split_members(self.collect(q.run(as_dict=True)), metric.aggregate)
 		if self.keeps_empty_groups(metric):
+			# the groups without the number's own filters, in a query of their own
+			terms = read.new_terms()
+			fields, group_by, extra_groups = self.doctype_groups(metric, read, terms)
 			keys = read.query(
-				fields[:-1], read.filters[read.own :], group_by=group_by, extra_groups=extra_groups
+				fields, read.filters[read.own :], terms=terms, group_by=group_by, extra_groups=extra_groups
 			)
 			for key in self.split_members(self.collect(keys.limit(MAX_ROWS + 1).run(as_dict=True))):
 				values.setdefault(key, None)
@@ -1557,7 +1565,10 @@ class Query:
 		# a sum is in the currencies of the amounts it adds: a zero amount adds none
 		amounts = [Filter(metric.field, "!=", 0)] if metric.aggregate == "sum" else []
 		if read.links.can_read(head):
-			keys = read.query([head_term(read.links, head)], [*read.filters, *amounts], distinct=True)
+			terms = read.new_terms()
+			keys = read.query(
+				[head_term(terms.links, head)], [*read.filters, *amounts], terms=terms, distinct=True
+			)
 			if head != path and keeps_apart(path, self.group_keys) == head:
 				# kept apart by the head: each row's currency is its head's (`currency_by`)
 				of_head = self.currency_by_key(path, keys, read.links)
@@ -1582,12 +1593,14 @@ class Query:
 		"""The currencies of amounts whose currency field the user may not read, when each number
 		the query gives adds amounts of one currency; None when one adds several. The field is
 		selected as a term: it is counted here and never returned."""
-		fields, group_by, extra_groups = self.doctype_groups(metric, read)
-		field = head_term(read.links, currency_head(path))
+		terms = read.new_terms()
+		fields, group_by, extra_groups = self.doctype_groups(metric, read, terms)
+		field = head_term(terms.links, currency_head(path))
 		rows = (
 			read.query(
 				[*fields, field.as_("_head")],
 				[*read.filters, *amounts],
+				terms=terms,
 				group_by=group_by,
 				extra_groups=[*extra_groups, field],
 			)
@@ -2362,19 +2375,31 @@ class DocTypeRead:
 	def has_field(self, fieldname: str) -> bool:
 		return self.links.can_make(fieldname, self.derived)
 
-	def split(self, filters: list) -> tuple[list, list]:
+	def new_terms(self):
+		"""The terms of one more query on the source: its own joins (`Links.fork`)."""
+		return doctype_terms(self.derived, self.links.fork())
+
+	def split(self, filters: list, terms=None) -> tuple[list, list]:
 		"""Filters the framework's engine applies, and the conditions it cannot (on derived values
-		and linked fields)."""
-		plain, conditions = split_derived(filters, self.derived, self.terms)
+		and linked fields), made by `terms` (the read's own by default)."""
+		plain, conditions = split_derived(filters, self.derived, terms or self.terms)
 		if self.parent_doctype:
 			plain.append(["parenttype", "=", self.parent_doctype])
 		return plain, conditions
 
 	def query(
-		self, select: list, filters: list | None = None, *, group_by=(), extra_groups=(), distinct=False
+		self,
+		select: list,
+		filters: list | None = None,
+		*,
+		terms,
+		group_by=(),
+		extra_groups=(),
+		distinct=False,
 	):
-		"""A query of `select` over the rows `filters` keep (all of the metric's by default)."""
-		plain, conditions = self.split(self.filters if filters is None else filters)
+		"""A query of `select`, made by `terms` (`new_terms`), over the rows `filters` keep (all of
+		the metric's by default). It joins what its terms and its conditions ask for."""
+		plain, conditions = self.split(self.filters if filters is None else filters, terms)
 		q = select_terms(
 			self.doctype,
 			select,
@@ -2384,7 +2409,7 @@ class DocTypeRead:
 			ignore_permissions=False,
 			parent_doctype=self.parent_doctype,
 		)
-		q = self.links.apply(q)
+		q = terms.links.apply(q)
 		for condition in conditions:
 			q = q.where(condition)
 		if extra_groups:

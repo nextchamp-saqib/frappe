@@ -1201,12 +1201,15 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 	plain, conditions = engine.split_derived(list(query.filters), derived, terms)
 	if parent_doctype:
 		plain.append(["parenttype", "=", parent_doctype])
+	# the count joins only what its conditions need, not the page's columns
+	count_terms = engine.doctype_terms(derived, links_.fork())
+	count_conditions = engine.split_derived(list(query.filters), derived, count_terms)[1]
 
-	def build(select):
+	def build(select, terms=terms, conditions=conditions):
 		q = links.select_terms(
 			doctype, select, filters=plain, ignore_permissions=False, parent_doctype=parent_doctype
 		)
-		q = links_.apply(q)
+		q = terms.links.apply(q)
 		for condition in conditions:
 			q = q.where(condition)
 		return q
@@ -1239,7 +1242,7 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 	data = q.run(as_dict=True)
 	# counted as Desk's list counts, and always past this page, so a reader can page on
 	bound = max(COUNT_UPPER_BOUND, start + limit + 1)
-	total = capped_count(build(["name"]), bound)
+	total = capped_count(build(["name"], count_terms, count_conditions), bound)
 	return {
 		"columns": out_columns,
 		"rows": [
