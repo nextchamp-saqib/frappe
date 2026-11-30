@@ -5,7 +5,7 @@
 // Every list comes from frappe.analytics.api.get_home, which leaves out what
 // the user may not read.
 import { computed, onMounted, ref, watch } from "vue";
-import { Button, call, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
+import { Button, call, ItemListRow, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -279,32 +279,35 @@ const CARD =
 						<li
 							v-if="i === 0 || options[i - 1].group !== option.group"
 							role="presentation"
-							class="px-2.5 pb-1 pt-2 text-sm text-ink-gray-5"
+							class="flex h-7 items-center px-2 text-sm-medium leading-tighter text-ink-gray-4"
 						>
 							{{ option.group }}
 						</li>
 						<li role="option" :aria-selected="i === active">
-							<a
+							<ItemListRow
+								as="a"
 								:href="option.href || '#'"
-								class="flex items-center gap-2 rounded px-2.5 py-1.5 text-base text-ink-gray-8"
-								:class="
-									i === active ? 'bg-surface-gray-3' : 'hover:bg-surface-gray-2'
-								"
+								:active="i === active"
 								@mouseenter="active = i"
 								@click="pick($event, option)"
 							>
-								<span
-									:class="option.icon"
-									class="size-4 shrink-0 text-ink-gray-5"
-									aria-hidden="true"
-								/>
-								<span class="truncate">{{ option.label }}</span>
-								<span
+								<template #prefix>
+									<span
+										:class="option.icon"
+										class="size-4 text-ink-gray-5"
+										aria-hidden="true"
+									/>
+								</template>
+								<span class="block truncate">{{ option.label }}</span>
+								<template
 									v-if="option.key.startsWith('doctype:') ? i === active : true"
-									class="ml-auto shrink-0 truncate text-sm text-ink-gray-5"
-									>{{ option.hint }}</span
+									#suffix
 								>
-							</a>
+									<span class="truncate text-sm text-ink-gray-5">{{
+										option.hint
+									}}</span>
+								</template>
+							</ItemListRow>
 						</li>
 					</template>
 				</ul>

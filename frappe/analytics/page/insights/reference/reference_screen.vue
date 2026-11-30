@@ -722,6 +722,78 @@ const SECTIONS = [
 
 			<section id="ref-list" data-ref="list" class="flex flex-col gap-4">
 				<h2 class="text-lg-semibold text-ink-gray-9">List</h2>
+				<!-- frappe-ui's own stories, as they draw them (src/molecules/list/stories): the standard
+				     the island's table (list_table.vue) is held to -->
+				<div data-ref="list-story-columns">
+					<List
+						v-model:active="active"
+						class="w-full list-row-px-3"
+						:columns="['minmax(0,1fr)', '7rem', '10rem']"
+						:row-height="56"
+					>
+						<ListHeader>
+							<ListHeaderCellSort
+								:direction="dir('name')"
+								@click="toggle_sort('name')"
+								>Customer</ListHeaderCellSort
+							>
+							<ListHeaderCellSort
+								:direction="dir('invoices')"
+								align="end"
+								@click="toggle_sort('invoices')"
+								>Invoices</ListHeaderCellSort
+							>
+							<ListHeaderCellSort
+								:direction="dir('amount')"
+								align="end"
+								@click="toggle_sort('amount')"
+								>Amount</ListHeaderCellSort
+							>
+						</ListHeader>
+						<ListRows
+							:items="sorted_rows"
+							:item-key="(r) => r.name"
+							v-slot="{ item, value }"
+						>
+							<ListRow :value="value">
+								<ListCell>
+									<span class="truncate text-base text-ink-gray-8">{{
+										item.name
+									}}</span>
+								</ListCell>
+								<ListCell class="justify-end">
+									<span class="text-base text-ink-gray-7">{{
+										item.invoices
+									}}</span>
+								</ListCell>
+								<ListCell class="justify-end">
+									<span class="text-base text-ink-gray-6">{{
+										money(item.amount)
+									}}</span>
+								</ListCell>
+							</ListRow>
+						</ListRows>
+					</List>
+				</div>
+				<div
+					data-ref="list-story-virtual"
+					class="h-72 w-full overflow-y-auto rounded-4 border"
+				>
+					<List :columns="['minmax(0,1fr)', '6rem']" :row-height="44" class="px-2">
+						<ListRows :items="sorted_rows" :item-key="(r) => r.name" v-slot="{ item }">
+							<ListRow>
+								<ListCell>
+									<span class="truncate text-base text-ink-gray-8">{{
+										item.name
+									}}</span>
+								</ListCell>
+								<ListCell class="justify-end">
+									<span class="text-sm text-ink-gray-5">{{ item.status }}</span>
+								</ListCell>
+							</ListRow>
+						</ListRows>
+					</List>
+				</div>
 				<div data-ref="list-table" class="rounded border border-outline-gray-1">
 					<List
 						v-model:selection="selection"

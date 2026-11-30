@@ -104,10 +104,11 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 				{{ empty_words }}
 			</p>
 			<ListTable
-				v-else-if="rows"
+				v-else
 				ref="table"
 				:columns="shown"
 				:rows="sorted"
+				:loading="!rows"
 				:sort="{ key: sort.by, direction: sort.order }"
 				sortable
 				:href="href"
