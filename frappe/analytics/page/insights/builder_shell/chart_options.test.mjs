@@ -61,6 +61,33 @@ describe("a change of type (ticket 89's rule, said)", () => {
     });
   });
 
+  test("a Row keeps each series' colour and names its mark and axis", () => {
+    const row = retype(
+      "Bar",
+      {
+        series: {
+          net: { type: "line", axis: "y2", color: "green" },
+          invoices: { color: "red" },
+          paid: { axis: "y2" },
+        },
+      },
+      "Row"
+    );
+    assert.deepEqual(row.options, {
+      series: { net: { color: "green" }, invoices: { color: "red" } },
+    });
+    assert.deepEqual(row.dropped, ["each series' mark and axis"]);
+    // a series of bars on the one axis loses nothing a Row draws
+    assert.deepEqual(
+      retype("Bar", { series: { net: { type: "bar", color: "red" } } }, "Row"),
+      {
+        chart_type: "Row",
+        options: { series: { net: { color: "red" } } },
+        dropped: [],
+      }
+    );
+  });
+
   test("says nothing of what holds nothing", () => {
     assert.deepEqual(
       retype("Table", { totals: true, explore: { steps: [] } }, "Bar").dropped,

@@ -82,6 +82,18 @@ export function retype(chart_type, options = {}, picked, __ = ID) {
 	}
 	if (picked === "Area") next.area = true;
 	else delete next.area;
+	// a Row draws each series as a bar on one axis: only its colour carries over
+	if (to === "Row" && next.series) {
+		const marks = Object.values(next.series).some(
+			(s) => (s.type && s.type !== "bar") || (s.axis && s.axis !== "y")
+		);
+		if (marks) dropped.push(option_words("series", next.series, __));
+		next.series = Object.fromEntries(
+			Object.entries(next.series)
+				.filter(([, s]) => s.color)
+				.map(([key, s]) => [key, { color: s.color }])
+		);
+	}
 	// a line chart's lines do not stack: a stack goes with them, and is said
 	if (picked === "Line" && next.stacked && !has_areas(next)) {
 		dropped.push(option_words("stacked", next.stacked, __));
