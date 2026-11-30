@@ -74,7 +74,7 @@ describe("a change of type (ticket 89's rule, said)", () => {
 
 test("each type shows only its sections (H1)", () => {
   assert.equal(sections_of("Bar").series, true);
-  assert.equal(sections_of("Row").series, false);
+  assert.equal(sections_of("Row").series, true);
   assert.equal(sections_of("Donut").reference_lines, false);
   assert.equal(sections_of("Donut").slices, true);
   assert.equal(sections_of("Table").table, true);
@@ -85,10 +85,21 @@ test("each type shows only its sections (H1)", () => {
     "a Number has only its title"
   );
   assert.ok(keys_of("Line").includes("area"));
-  assert.ok(!keys_of("Row").includes("series"));
+  assert.ok(keys_of("Row").includes("series"));
 });
 
 describe("a series", () => {
+  test("on a Row is told and kept by its colour alone", () => {
+    assert.equal(series_words("Row", {}, NET), "Colour by its place");
+    const options = set_series("Row", {}, NET, {
+      type: "bar",
+      axis: "y",
+      color: "green",
+    });
+    assert.deepEqual(options, { series: { net: { color: "green" } } });
+    assert.equal(series_words("Row", options, NET), "Green");
+  });
+
   test("says its mark and axis, and stores only what is not the chart's own", () => {
     assert.equal(series_words("Bar", {}, NET), "Bar · left axis");
     const options = set_series("Bar", {}, COUNT, { type: "line", axis: "y2" });

@@ -255,6 +255,8 @@ function open_series(el, v) {
 		{
 			kind: "series",
 			title: v.label,
+			// a Row draws bars on one axis: only its colour is picked
+			...(chart_kind.value === "Row" ? { marks: ["bar"], axes: false } : {}),
 			value: {
 				type: mark_of(chart_kind.value, o.value, v),
 				axis: axis_of(o.value, v),

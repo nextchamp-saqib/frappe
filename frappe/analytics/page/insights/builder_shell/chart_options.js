@@ -27,7 +27,7 @@ export const OPTION_KEYS = {
 		"reference_lines",
 		"axis_to_range_end",
 	],
-	Row: ["stacked", "color", "palette", "max_series", "reference_lines"],
+	Row: ["stacked", "color", "palette", "max_series", "series", "reference_lines"],
 	Line: [
 		"color",
 		"palette",
@@ -156,7 +156,7 @@ export function dropped_words(picked, dropped, __ = ID) {
 export function sections_of(type) {
 	const axis = ["Bar", "Row", "Line", "Area"].includes(type);
 	return {
-		series: ["Bar", "Line", "Area"].includes(type),
+		series: axis,
 		stack: ["Bar", "Row", "Area"].includes(type) || type === "Line",
 		reference_lines: axis,
 		axes: axis,
@@ -277,6 +277,11 @@ export function series_words(chart_type, options, value, __ = ID) {
 				one_axis: __("Not drawn: one axis"),
 			}[value.why] || __("Not drawn: a third unit")
 		);
+	// a Row draws bars on one axis: its series differ by colour alone
+	if (chart_type === "Row") {
+		const color = value.split ? null : color_of(options, value);
+		return color ? __(COLOR_WORDS[color]) : __("Colour by its place");
+	}
 	const mark = __(MARKS[mark_of(chart_type, options, value)]);
 	const words =
 		axis_of(options, value) === "currency"

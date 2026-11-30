@@ -24,6 +24,8 @@ const props = defineProps({
 	// series: the marks it may take, and why it may not take the right axis ("" when it may)
 	marks: { type: Array, default: () => ["bar", "line", "area"] },
 	axis_why_not: { type: String, default: "" },
+	// series: a chart of one axis (a Row) offers no axis to read against
+	axes: { type: Boolean, default: true },
 	// series: what a pick of the axis does beside it ("" for the general words)
 	axis_note: { type: String, default: "" },
 	// series: whether it takes a colour of its own (a split's series take the palette's), the
@@ -150,11 +152,11 @@ function apply() {
 			data-step-focus
 		/>
 		<template v-else-if="kind === 'series'">
-			<div class="flex flex-col gap-1.5">
+			<div v-if="marks.length > 1" class="flex flex-col gap-1.5">
 				<span class="text-xs text-ink-gray-5">{{ __("Drawn as") }}</span>
 				<TabButtons v-model="mark" :options="mark_options" fluid data-step-focus />
 			</div>
-			<div class="flex flex-col gap-1.5">
+			<div v-if="axes" class="flex flex-col gap-1.5">
 				<span class="text-xs text-ink-gray-5">{{ __("Read against") }}</span>
 				<TabButtons v-model="axis" :options="axis_options" fluid />
 				<p class="text-sm text-ink-gray-5">

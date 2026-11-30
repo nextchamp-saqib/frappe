@@ -148,7 +148,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		# the Chart tab's options by type (spec part 11): each series' mark and axis, every line as
 		# an area, a stack to 100%, lines at fixed values, the time axis to the range's end, a half
 		# ring, a table's total row and its colour scale
-		*("options.Bar.series", "options.Line.series", "options.Line.area", "options.Line.stacked"),
+		*("options.Bar.series", "options.Row.series", "options.Line.series"),
+		*("options.Line.area", "options.Line.stacked"),
 		*("chart_series.type", "chart_series.axis", "chart_series.color"),
 		*("chart_series.type=bar", "chart_series.type=line", "chart_series.type=area"),
 		*("chart_series.axis=y", "chart_series.axis=y2"),
@@ -1754,6 +1755,11 @@ def _options(value: dict, chart_type: str) -> dict:
 					_choice(how.get("type"), "chart_series.type", f"{where}.type", required=False)
 					_choice(how.get("axis"), "chart_series.axis", f"{where}.axis", required=False)
 					_choice(how.get("color"), "chart_series.color", f"{where}.color", required=False)
+					if chart_type == "Row" and (
+						how.get("type", "bar") != "bar" or how.get("axis", "y") != "y"
+					):
+						# a Row draws bars on one axis: a series differs by its colour alone
+						refuse(_("{0}: a Row chart draws each series as a bar on one axis").format(where))
 			case "reference_lines":
 				for i, line in enumerate(_list(v, at, 5, least=1)):
 					where = f"{at}[{i}]"

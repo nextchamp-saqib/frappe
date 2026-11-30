@@ -1276,6 +1276,14 @@ describe("the Chart tab's options (spec part 11)", () => {
       "var(--chart-categorical-1)"
     );
     assert.equal(series_color("teal"), null);
+    // a Row's too: it draws its series as bars, each its colour
+    const row = chart_config("Row", [MONTH, SALES], monthly, {
+      series: { "Net Sales": { color: "red" } },
+    }).component_props;
+    assert.equal(
+      row.seriesConfig["Net Sales"].color,
+      "var(--chart-categorical-5)"
+    );
   });
 
   test("a formula in another unit than its values reads on the right axis (UR22)", () => {

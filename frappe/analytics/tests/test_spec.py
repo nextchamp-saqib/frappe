@@ -904,6 +904,7 @@ OPTIONS_EXAMPLES = {
 		"color": "red",
 		"palette": "categorical",
 		"max_series": 3,
+		"series": {"net": {"color": "light_blue"}},
 		"reference_lines": [{"value": 3}],
 	},
 	"Line": {
@@ -1193,7 +1194,16 @@ class TestTheVersionOnSave(IntegrationTestCase):
 			({"stacked": "normalized"}, "Bar", "is not a value of options.stacked"),
 			({"stacked": True}, "Donut", "is not a key of a Donut chart's options"),
 			({"series": {"net": {"type": "pie"}}}, "Bar", "is not a value of options.series.net.type"),
-			({"series": {"net": {"axis": "y2"}}}, "Row", "is not a key of a Row chart's options"),
+			(
+				{"series": {"net": {"axis": "y2"}}},
+				"Row",
+				"a Row chart draws each series as a bar on one axis",
+			),
+			(
+				{"series": {"net": {"type": "line"}}},
+				"Row",
+				"a Row chart draws each series as a bar on one axis",
+			),
 			({"series": {"Net": {"type": "bar"}}}, "Bar", "must be lower-case letters"),
 			({"series": {"net": {"mark": "bar"}}}, "Line", "options.series.net.mark"),
 			({"series": {"net": {"color": "#00ff00"}}}, "Bar", "is not a value of options.series.net.color"),
