@@ -15,6 +15,7 @@
  */
 import { add_months } from "../dates.js";
 import { parse_text, resting_on, spec_text, unit_of } from "./formula.js";
+import { as_field, spec_columns } from "./new_columns.js";
 
 export const INTERVALS = [
 	// an hour only of a Datetime: a Date holds days
@@ -84,8 +85,9 @@ export function new_step(source) {
 		// how each filter joins the one before it, by its place: "or", else "and" (choice 11, C)
 		joins: [],
 		columns: null, // rows mode: fieldnames; null is the source's default columns
-		// new columns: a value of related records {fieldname, label, fieldtype, related, ui}, or a
-		// number of a result in ranges {fieldname, label, fieldtype, ui: {ranges, of}}
+		// new columns: a value of related records {fieldname, label, fieldtype, related, ui}, a
+		// number of a result in ranges {fieldname, label, fieldtype, ui: {ranges, of}}, or one of
+		// the engine's kinds {fieldname, label, fieldtype, column} (new_columns.js)
 		calculated: [],
 		linked: [], // fields of linked records the picker reached: {fieldname: path, label, fieldtype, ...}
 		group: [], // {field, interval?}: a date field carries an interval
@@ -592,6 +594,8 @@ function step_spec(steps, i, ctx) {
 	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g));
 	if (groups.length) spec.group_by = groups;
 	if (step.filters.length) spec.filters = spec_filters(step.filters, step.joins);
+	const calculated = spec_columns(step);
+	if (calculated.length) spec.calculated = calculated;
 	const related = related_of(step);
 	if (related.length) spec.related = related;
 	const by = (name) => keys[labels.indexOf(name)] || name;
@@ -775,12 +779,77 @@ export function rows_args(steps, i, default_columns, ctx = {}) {
 		step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
 	const period = range_as_filter(step.range, date_field, ctx.today);
 	if (period) rows.filters = [...(rows.filters || []), period];
+	const calculated = spec_columns(step);
+	if (calculated.length) rows.calculated = calculated;
 	const related = related_of(step);
 	if (related.length) rows.related = related;
 	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
 	const earlier = steps_for(steps, i, ctx);
 	if (Object.keys(earlier).length) rows.steps = earlier;
 	return rows;
+}
+
+/** The rows of step i saved as a List chart (spec part 8): its columns, new columns, filters and
+ * sort, and its period as the list's own `date_field` and `time.range`, which a dashboard's period
+ * replaces. */
+export function list_spec(steps, i, default_columns, ctx = {}) {
+	const step = steps[i];
+	const rows = {
+		version: SPEC_VERSION,
+		source: source_of(steps, i, ctx),
+		columns: step.columns || default_columns || [],
+	};
+	const calculated = spec_columns(step);
+	if (calculated.length) rows.calculated = calculated;
+	if (step.filters.length) rows.filters = spec_filters(step.filters, step.joins);
+	const related = related_of(step);
+	if (related.length) rows.related = related;
+	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
+	const date_field =
+		step.range && step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
+	if (date_field) {
+		rows.date_field = date_field;
+		rows.time = { range: { ...step.range } };
+	}
+	if (step.limit) rows.limit = step.limit;
+	const earlier = steps_for(steps, i, ctx);
+	if (Object.keys(earlier).length) rows.steps = earlier;
+	return rows;
+}
+
+/** A List chart's rows as Explore's one step, or null when the panel cannot draw it (a list over
+ * an earlier result, a filter it cannot show). */
+export function steps_from_rows(rows) {
+	const source = rows?.source;
+	if (!source?.doctype || rows.steps) return null;
+	const shown = filters_from_spec(rows.filters);
+	if (!shown) return null;
+	const step = new_step({
+		type: "DocType",
+		name: source.doctype,
+		...(source.parent_doctype ? { parent_doctype: source.parent_doctype } : {}),
+	});
+	step.columns = [...(rows.columns || [])];
+	step.filters = shown.filters;
+	step.joins = shown.joins;
+	for (const r of rows.related || []) step.calculated.push(related_from_spec(r));
+	add_new_columns(step, rows.calculated);
+	if (rows.order_by?.length)
+		step.sort = { by: rows.order_by[0].by, order: rows.order_by[0].order || "asc" };
+	if (rows.time?.range && rows.date_field) {
+		step.range = { ...rows.time.range };
+		step.date_field = rows.date_field;
+	}
+	if (rows.limit) step.limit = rows.limit;
+	return [step];
+}
+
+/** A spec's new columns of the engine's kinds, kept in the step as fields (new_columns.js). */
+function add_new_columns(step, columns = []) {
+	for (const c of columns || []) {
+		const of = (name) => step.calculated.find((x) => x.fieldname === name) || null;
+		step.calculated.push(as_field(c, of));
+	}
 }
 
 /** The chart a result reads best as, when the user has not picked one. */
@@ -1216,8 +1285,8 @@ export function steps_from_spec(spec, metric_info = () => null, { chart_type = n
 
 function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
-	// a new column or an "any of these" filter on a value opens only in the screens made for them
-	if (spec.calculated?.length || !plain_filters(spec)) return null;
+	// an "any of these" filter on a value opens only in the screens made for it
+	if (!plain_filters(spec)) return null;
 	const shown = filters_from_spec(spec.filters);
 	if (!shown) return null;
 	// an order of a group's values the person arranged: with flow_tools' explore_gap (ticket 130)
@@ -1348,6 +1417,7 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	step.joins = shown.joins;
 	if (spec.time?.range) step.range = { ...spec.time.range };
 	for (const r of spec.related || []) step.calculated.push(related_from_spec(r));
+	add_new_columns(step, spec.calculated);
 	// fields of linked records the spec names, so their labels and types are known
 	step.linked = [];
 	if (spec.order_by?.length) {

@@ -1,0 +1,216 @@
+// node --test frappe/analytics/page/insights/explore/new_columns.test.mjs
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  arithmetic_text,
+  arithmetic_tokens,
+  as_field,
+  column_fieldtype,
+  column_key,
+  names_of,
+  summary,
+  users_of,
+  why_not,
+  without_column,
+} from "./new_columns.js";
+import { new_step, to_spec } from "./state.js";
+
+const FIELDS = {
+  transaction_date: {
+    fieldname: "transaction_date",
+    label: "Date",
+    fieldtype: "Date",
+    kind: "date",
+  },
+  delivery_date: {
+    fieldname: "delivery_date",
+    label: "Delivery Date",
+    fieldtype: "Date",
+    kind: "date",
+  },
+  customer: {
+    fieldname: "customer",
+    label: "Customer",
+    fieldtype: "Link",
+    kind: "text",
+  },
+  sales_partner: {
+    fieldname: "sales_partner",
+    label: "Sales Partner",
+    fieldtype: "Link",
+    kind: "text",
+  },
+  base_grand_total: {
+    fieldname: "base_grand_total",
+    label: "Grand Total",
+    fieldtype: "Currency",
+    kind: "number",
+  },
+  base_net_total: {
+    fieldname: "base_net_total",
+    label: "Net Total",
+    fieldtype: "Currency",
+    kind: "number",
+  },
+};
+const of = (n) => FIELDS[n] || null;
+const label = (n) => of(n)?.label || n;
+
+test("each kind names what it reads and says what it gives", () => {
+  const days = {
+    key: "d",
+    label: "Days",
+    days_between: ["transaction_date", "delivery_date"],
+  };
+  const partner = {
+    key: "p",
+    label: "Partner",
+    first_set: ["sales_partner"],
+    else: "Direct",
+  };
+  const tax = {
+    key: "t",
+    label: "Tax",
+    arithmetic: "{base_grand_total} - {base_net_total}",
+    format: "currency",
+  };
+  const market = {
+    key: "m",
+    label: "Market",
+    if: [
+      {
+        when: [["customer.territory.parent_territory", "=", "India"]],
+        then: "Domestic",
+      },
+    ],
+    else: "Export",
+  };
+  const word = {
+    key: "w",
+    label: "Word",
+    text: "customer",
+    take: "first_word",
+    case: "lower",
+  };
+  assert.deepEqual(names_of(days), ["transaction_date", "delivery_date"]);
+  assert.deepEqual(names_of(tax), ["base_grand_total", "base_net_total"]);
+  assert.deepEqual(names_of(market), ["customer.territory.parent_territory"]);
+  assert.equal(summary(days, label), "Date to Delivery Date");
+  assert.equal(summary(partner, label), "Sales Partner, else Direct");
+  assert.equal(summary(tax, label), "Grand Total − Net Total");
+  assert.equal(summary(market, label), "Domestic or Export");
+  assert.equal(summary(word, label), "first word of Customer, lower case");
+  assert.equal(column_fieldtype(days), "Int");
+  assert.equal(column_fieldtype(tax), "Currency");
+  assert.equal(column_fieldtype(partner, of), "Link");
+  assert.equal(
+    column_fieldtype({ ...market, if: [{ when: [], then: 1 }], else: 0 }),
+    "Float"
+  );
+});
+
+test("the arithmetic's chips and its text are one", () => {
+  const text = "({grand_total} - {discount_amount}) * {conversion_rate}";
+  assert.equal(arithmetic_text(arithmetic_tokens(text)), text);
+});
+
+test("a column that cannot be kept says why in words", () => {
+  const base = { key: "x", label: "X" };
+  assert.equal(why_not({ ...base, label: "" }, of), "Give the column a name.");
+  assert.equal(
+    why_not({ ...base, days_between: ["transaction_date", "customer"] }, of),
+    "Days between: Customer is not a date."
+  );
+  assert.equal(
+    why_not({ ...base, arithmetic: "{customer} * 2" }, of),
+    "Customer is not a number."
+  );
+  assert.equal(
+    why_not({ ...base, arithmetic: "{base_grand_total} -" }, of),
+    "The formula ends with a sign: add a field."
+  );
+  assert.equal(
+    why_not({ ...base, first_set: ["sales_partner", "delivery_date"] }, of),
+    "First set: Sales Partner holds text and Delivery Date dates."
+  );
+  assert.equal(
+    why_not({ ...base, text: "transaction_date" }, of),
+    "Date is not text."
+  );
+  assert.equal(
+    why_not(
+      { ...base, if: [{ when: [["customer", "=", "A"]], then: "a" }], else: 1 },
+      of
+    ),
+    "If: the cases give text and a number."
+  );
+  assert.equal(
+    why_not(
+      { ...base, days_between: ["transaction_date", "delivery_date"] },
+      of
+    ),
+    ""
+  );
+});
+
+test("removing a column names what rests on it, and takes it along", () => {
+  const step = new_step({ type: "DocType", name: "Sales Order" });
+  step.calculated = [
+    as_field({
+      key: "days",
+      label: "Days",
+      days_between: ["transaction_date", "delivery_date"],
+    }),
+    as_field({
+      key: "late",
+      label: "Late",
+      if: [{ when: [["days", ">", 14]], then: "Late" }],
+      else: "On time",
+    }),
+  ];
+  step.group = [{ field: "late" }];
+  step.filters = [
+    ["customer", "=", "A"],
+    ["days", ">", 3],
+  ];
+  step.joins = ["and", "and"];
+  step.numbers = [
+    {
+      kind: "field",
+      aggregate: "Average",
+      field: "days",
+      label: "Average of Days",
+    },
+  ];
+  assert.deepEqual(users_of(step, "days"), [
+    "Average of Days",
+    "its filter",
+    "Late",
+  ]);
+  const out = without_column(step, "days");
+  assert.deepEqual(out.calculated, []);
+  assert.deepEqual(out.group, []);
+  assert.deepEqual(out.numbers, []);
+  assert.deepEqual(out.filters, [["customer", "=", "A"]]);
+});
+
+test("a new column is a field: grouped by, it is written as the spec's calculated", () => {
+  const step = new_step({ type: "DocType", name: "Sales Order" });
+  const partner = {
+    key: "partner",
+    label: "Partner",
+    first_set: ["sales_partner"],
+    else: "Direct",
+  };
+  step.calculated = [as_field(partner, of)];
+  step.group = [{ field: "partner" }];
+  const spec = to_spec([step], 0, { fields: [[]] });
+  assert.deepEqual(spec.calculated, [partner]);
+  assert.deepEqual(spec.group_by, ["partner"]);
+});
+
+test("a new column's key is free of every name the step holds", () => {
+  assert.equal(column_key("Days to delivery", new Set()), "days_to_delivery");
+  assert.equal(column_key("Customer", new Set(["customer"])), "customer_2");
+});

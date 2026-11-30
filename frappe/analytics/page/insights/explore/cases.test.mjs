@@ -11,9 +11,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  list_spec,
   own_value_name,
   renamed,
   same_steps,
+  steps_from_rows,
   steps_from_spec,
   to_spec,
 } from "./state.js";
@@ -27,8 +29,6 @@ const CASES = path.join(
 const SEVERAL_SOURCES =
   "refused: numbers from a DocType and a step, for the engine to read";
 const FORMULA = "refused: a formula over a part that is a step or a formula";
-// the screens that open these come with the primitives (spec-next rows 8 and 13)
-const NEW_COLUMN = "refused: a new column (calculated)";
 const ANY_OF = "refused: an any of these filter the panel cannot draw";
 // its screen comes with the mockup of 79's choice 5 (spec-next row 3)
 const OWN_ORDER =
@@ -36,16 +36,7 @@ const OWN_ORDER =
 // "<case id>/<spec name>" -> why the builder refuses or changes it
 const GAPS = {
   "RP-B1/main": [SEVERAL_SOURCES],
-  "RP-B4/main": [NEW_COLUMN],
-  "RP-C2/main": [NEW_COLUMN],
-  "RP-D3/main": [NEW_COLUMN],
-  "RP-D5/main": [NEW_COLUMN],
   "SQ01/main": [OWN_ORDER],
-  "UR16/main": [NEW_COLUMN],
-  "UR17/arithmetic": [NEW_COLUMN],
-  "UR18/main": [NEW_COLUMN],
-  "UR19/main": [NEW_COLUMN],
-  "UR25/main": [NEW_COLUMN],
   "UR34/main": [SEVERAL_SOURCES],
 };
 
@@ -181,7 +172,6 @@ function causes_of(before) {
   if (sources.size > 1 && [...sources].some((s) => /^step /.test(s)))
     causes.add(SEVERAL_SOURCES);
   if (odd_formula) causes.add(FORMULA);
-  if (before.calculated?.length) causes.add(NEW_COLUMN);
   // the panel draws an any of plain filters as rows joined by "or"; not one inside a value
   const plain = (fs) => (fs || []).every(Array.isArray);
   const rows = (fs) =>
@@ -218,6 +208,17 @@ for (const c of cases) {
       });
     }
   }
+}
+
+// a List chart's cases (spec part 8, ticket 131): its rows open as Explore's list and are saved
+// back as they were, new columns and the list's own period included
+for (const c of cases.filter((x) => x.rows)) {
+  test(`${c.id}: ${c.title} opens as a list and is saved back the same`, () => {
+    const steps = steps_from_rows(c.rows);
+    assert.ok(steps, `the builder refuses the list ${c.id}`);
+    const back = list_spec(steps, 0, [], { fields: [[]] });
+    assert.deepEqual(sorted(back), sorted(c.rows));
+  });
 }
 
 // the Chart tab's cases (ticket 103): each is drawn with its options, and its type keeps them all
