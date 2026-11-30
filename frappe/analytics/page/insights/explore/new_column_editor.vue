@@ -429,7 +429,7 @@ onMounted(() =>
 					<span class="text-xs text-ink-gray-5">{{ k ? __("To") : __("From") }}</span>
 					<Button
 						size="sm"
-						class="justify-start"
+						class="!justify-start"
 						:icon-left="days[k] ? 'lucide-calendar' : 'lucide-plus'"
 						:label="day_words(days[k])"
 						:data-column-day="k ? 'to' : 'from'"
@@ -480,7 +480,7 @@ onMounted(() =>
 					<span class="text-xs text-ink-gray-5">{{ __("Of") }}</span>
 					<Button
 						size="sm"
-						class="justify-start"
+						class="!justify-start"
 						:icon-left="text_field ? 'lucide-type' : 'lucide-plus'"
 						:label="text_field ? label_of(text_field) : __('Pick a text field…')"
 						data-column-text
