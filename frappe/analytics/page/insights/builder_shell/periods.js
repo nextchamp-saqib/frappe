@@ -1,8 +1,8 @@
 // The periods a date filter offers (grammar P6), as the spec's time ranges, and what an item says
 // for a range. One list for the period and for a date filter, its groups in the order the site's
 // saved charts use them (ticket 127: 23 by the year, 12 the quarter, 4 the month, 1 the week of
-// 58): years, months, quarters, days, so "This year" shows without a scroll. The fiscal year only where an app says what it is; the hours only
-// on a field that holds a time. Kept apart from the components so it is tested.
+// 58), so "This year" shows without a scroll. The fiscal year only where an app says what it is;
+// the hours only on a field that holds a time. Kept apart from the components so it is tested.
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -60,8 +60,8 @@ export function period_groups({ fiscal = false, hours = false, set = false } = {
 	return [
 		{ label: "", items: [{ key: ANY_TIME, label: __(ANY_TIME) }] },
 		{ label: __("Years"), items: items(YEARS) },
-		{ label: __("Months"), items: items(MONTHS) },
 		{ label: __("Quarters"), items: items(QUARTERS) },
+		{ label: __("Months"), items: items(MONTHS) },
 		{ label: __("Days"), items: items(DAYS) },
 		{ label: "", items: own },
 	];
