@@ -19,7 +19,7 @@ import ChartTab from "../builder_shell/chart_tab.vue";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import { source_level } from "../builder_shell/levels.js";
 import NumberCard from "../builder_shell/number_card.vue";
-import { number_figures } from "../builder_shell/number_figures.js";
+import { has_values, number_figures } from "../builder_shell/number_figures.js";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import { period_words } from "../builder_shell/periods.js";
 import ResultState from "../builder_shell/result_state.vue";
@@ -168,20 +168,16 @@ const has_chart = computed(
 		!ex.error.value &&
 		!ex.refused.value
 );
-// a result with no rows keeps its card, which says so
-// nothing to draw: the result list below says so once, with the filters that left nothing (T3)
+// nothing to draw (no rows, a count of 0, every period empty): the result list below says so
+// once, with the filters that left nothing (T3); no card, no axis, no "0" beside it
 const show_chart = computed(
 	() =>
 		has_chart.value &&
 		!chart_hidden.value &&
+		table_state.value !== "empty" &&
 		(current_mode.value === "number"
 			? Boolean(result.value)
 			: Boolean(rows_chart.value?.rows?.length || result.value?.rows?.length))
-);
-const empty_text = computed(() =>
-	step.value?.filters?.length || step.value?.range
-		? __("Nothing matches these filters and this period. Change one in Filters.")
-		: ""
 );
 // a Number is one card, as a dashboard draws it: its values side by side, a figure per currency
 // or company where a group keeps them apart, and of its last period where it is grouped by its date
@@ -210,24 +206,10 @@ const number_card = computed(() => {
 		__,
 	});
 });
-// a number with nothing to count is one empty state, where the card would be (T3): never "—",
-// "No data" and a table of "₹ 0.00" side by side; the card is the result, so no table repeats it
-const number_empty = computed(
-	() => Boolean(number_card.value) && !number_card.value.figures.some((f) => f.value != null)
-);
-const number_words = computed(() =>
-	narrowed_by.value.length
-		? {
-				// the card's subtitle already says which filters
-				message: __("No {0} match these filters.", [many.value]),
-				actions: [
-					{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" },
-				],
-		  }
-		: { message: __("There are no {0} yet.", [many.value]) }
-);
-// the card says its period and its own filters under its title, as a dashboard's card does (U4):
-// its description first, the period unless the Chart tab turns that line off, a filter always
+// the result says its period and its own filters under its title, as a dashboard's card does
+// (U4): its description first, the period unless the Chart tab turns that line off, a filter
+// always. One line over the result, whatever shows under it: a chart, a number, a table, a list
+// or no data, so none of them can leave it out.
 const subtitle = computed(() => {
 	const o = ex.chart_options.value;
 	// a later step works on the first step's rows: the period is the first step's, and the
@@ -249,28 +231,37 @@ const subtitle = computed(() => {
 		own,
 	});
 });
+// the title over that line: the Chart tab's, or the chart's, unless the page's head says it (a
+// saved chart's name is the page's title, said once)
+const result_title = computed(() => {
+	const t = ex.chart_options.value.title || chart_ref.value?.title || "";
+	return t === page_title.value ? "" : t;
+});
+// a Number names its figure by its value; the chart's title is the line over it
 const number_title = computed(() => {
 	const values = (result.value?.columns || []).filter((c) => c.kind === "metric");
-	return (
-		ex.chart_options.value.title ||
-		chart_ref.value?.title ||
-		// several values: the card is named by what they are of, each figure by its value
-		(values.length === 1 ? values[0].label || values[0].name : ex.counted.value)
-	);
+	const name = values.length === 1 ? values[0].label || values[0].name : ex.counted.value;
+	return [page_title.value, result_title.value].includes(name) ? "" : name;
 });
 const chart_options = computed(() => {
 	const { title, description, ...rest } = ex.chart_options.value;
 	return rest;
 });
+// a list of rows is a table (L1): no chart type is offered, nor marked
+const as_list = computed(() => current_mode.value === "rows" && !rows_chart.value);
 const types = computed(() =>
-	current_mode.value === "number"
+	as_list.value
+		? ["Table"]
+		: current_mode.value === "number"
 		? ["Number", "Table"]
 		: one_figure.value
 		? ["Bar", "Row", "Line", "Donut", "Number", "Table"]
 		: ["Bar", "Row", "Line", "Donut", "Table"]
 );
 const types_why_not = computed(() =>
-	current_mode.value === "number"
+	as_list.value
+		? __("A list of rows is a table: add a value or a group to draw a chart")
+		: current_mode.value === "number"
 		? __("A single number draws as a Number or a Table")
 		: __(
 				"A Number is one figure: remove the groups, or group by a date to show its last period"
@@ -307,7 +298,11 @@ const table_state = computed(() => {
 	if (ex.error.value) return ex.error_kind.value || "failed";
 	if (!table.value) return "loading";
 	if (ex.loading.value && !table.value.rows.length) return "loading";
-	return table.value.rows.length ? "rows" : "empty";
+	// a count of 0 or a series of empty periods is no data, as a dashboard's card reads it (T3)
+	const { columns, rows } = table.value;
+	return rows.length && (current_mode.value === "rows" || has_values(columns, rows))
+		? "rows"
+		: "empty";
 });
 // a grouped result drawn as a Table is that table, as a card draws it: its total row and colour
 // scale (the Chart tab's Table options) show where they are set, not only on a dashboard
@@ -531,8 +526,10 @@ function renamed({ title, modified }) {
 	Object.assign(chart_ref.value, { title, modified });
 	report();
 }
-// the chart is gone: Back does not return to it
+// the chart is gone: Back does not return to it, and leaving asks about no changes of it
+const gone = ref(false);
 function deleted() {
+	gone.value = true;
 	ex.discard();
 	go(host, "/desk/insights/charts", { replace: true });
 }
@@ -703,7 +700,7 @@ const discarding = ref(false);
 const discard_question = pending_question(discarding);
 ask_before_leaving(
 	host,
-	() => ex.changed.value,
+	() => ex.changed.value && !gone.value,
 	async () => {
 		if (!(await discard_question.ask())) return false;
 		ex.discard();
@@ -831,7 +828,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				<template #Chart>
 					<ChartTab
 						v-if="step"
-						:chart_type="ex.chart_type.value"
+						:chart_type="as_list ? 'Table' : ex.chart_type.value"
 						:options="ex.chart_options.value"
 						:types="types"
 						:why_not="types_why_not"
@@ -897,28 +894,33 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					data-explore="currency-refusal"
 					@take="ex.take_way"
 				/>
-				<template v-else-if="show_chart">
-					<ResultState
-						v-if="number_empty"
-						kind="empty"
-						shape="card"
-						class="!h-48 shrink-0 sm:max-w-sm"
-						:title="number_title"
-						:subtitle="subtitle"
-						:message="number_words.message"
-						:actions="number_words.actions || null"
-						data-explore="chart"
-						@action="table_action"
-					/>
+				<!-- what the result is: its title where the page's head does not say it, and its period
+				and filters (U4), over whatever shows under it -->
+				<div
+					v-if="step && !ex.refused.value && (result_title || subtitle)"
+					class="min-w-0 shrink-0"
+					data-explore="result-head"
+				>
+					<h2
+						v-if="result_title"
+						class="truncate text-p-base text-ink-gray-8"
+						:title="result_title"
+					>
+						{{ result_title }}
+					</h2>
+					<p v-if="subtitle" class="text-p-sm text-ink-gray-5" data-explore="subtitle">
+						{{ subtitle }}
+					</p>
+				</div>
+				<template v-if="show_chart && !ex.refused.value">
 					<div
-						v-else-if="number_card"
+						v-if="number_card"
 						class="grid shrink-0 grid-cols-1 gap-3"
 						:class="number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
 						data-explore="chart"
 					>
 						<NumberCard
 							:title="number_title"
-							:subtitle="subtitle"
 							:figures="number_card.figures"
 							:delta="number_card.delta"
 							:loading="ex.loading.value && !result"
@@ -942,9 +944,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:columns="rows_chart.columns"
 							:rows="rows_chart.rows"
 							:options="chart_options"
-							:subtitle="subtitle"
-							:title="ex.chart_options.value.title || ''"
-							:empty_text="empty_text"
 							:card="false"
 							@drawn="(d) => (drawn = d)"
 						/>
@@ -958,9 +957,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:limited_by="result.limited_by || null"
 							:range_end="result.covers?.end || null"
 							:options="chart_options"
-							:subtitle="subtitle"
-							:title="ex.chart_options.value.title || chart_ref?.title || ''"
-							:empty_text="empty_text"
 							:card="false"
 							@drawn="(d) => (drawn = d)"
 						/>
@@ -984,7 +980,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				</p>
 				<div
 					v-if="step && table_card && !ex.refused.value"
-					class="flex min-h-[240px] flex-1 flex-col overflow-hidden rounded-5 border border-outline-gray-2 p-3"
+					class="flex min-h-0 shrink flex-col overflow-hidden rounded-5 border border-outline-gray-2 p-3"
 					data-explore="table-card"
 				>
 					<AnalyticsChart
@@ -995,8 +991,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:totals="shown_result.totals || null"
 						:order="ex.spec.value?.order_by || null"
 						:options="chart_options"
-						:subtitle="subtitle"
-						:title="ex.chart_options.value.title || chart_ref?.title || ''"
 						:card="false"
 					/>
 				</div>

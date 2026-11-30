@@ -602,7 +602,8 @@ const MARK_ICON = {
 			/>
 		</Section>
 
-		<template v-if="shows.table">
+		<!-- a list of rows has no values to total -->
+		<template v-if="shows.table && values.length">
 			<Section :title="__('Totals')" :can_add="false" :count="1">
 				<Item
 					icon="lucide-sigma"
@@ -615,12 +616,7 @@ const MARK_ICON = {
 					@open="open_totals"
 				/>
 			</Section>
-			<Section
-				v-if="values.length"
-				:title="__('Colour scale')"
-				:can_add="false"
-				:count="values.length"
-			>
+			<Section :title="__('Colour scale')" :can_add="false" :count="values.length">
 				<Item
 					v-for="v in values"
 					:key="v.key"
