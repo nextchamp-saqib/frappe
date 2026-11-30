@@ -281,9 +281,12 @@ frappe.ui.Page = class Page {
 
 		button.appendTo(this.icon_group.removeClass("hide"));
 		button.click(click);
+		// the tooltip moves `title` aside, so the button keeps its name for a screen reader; a
+		// click hides the tooltip, which would cover what the button opens
 		button
-			.attr("title", __(tooltip_label))
-			.tooltip({ delay: { show: 600, hide: 100 }, trigger: "hover" });
+			.attr({ title: __(tooltip_label), "aria-label": __(tooltip_label) })
+			.tooltip({ delay: { show: 600, hide: 100 }, trigger: "hover" })
+			.on("click mousedown", () => button.tooltip("hide"));
 
 		return button;
 	}

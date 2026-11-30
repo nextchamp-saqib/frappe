@@ -218,17 +218,18 @@ frappe.views.Page = class Page {
 	 *
 	 * The title is the last breadcrumb, and also names the browser tab.
 	 *
-	 * An action is `{ label, icon?, kind? }` plus either an `onClick` or an
+	 * An action is `{ label, icon?, kind?, group?, theme? }` plus either an `onClick` or an
 	 * `href`. An `href` leads out of desk, so desk opens it in a new tab. A desk
 	 * menu row is a click handler rather than a link, because
-	 * `add_dropdown_item` writes its own `href="#"`. Desk's menu rows carry no
-	 * icon, so a menu row's icon goes unread.
+	 * `add_dropdown_item` writes its own `href="#"`.
 	 *
 	 * `kind` places it: `"menu"` (the default) is a row of the page menu,
 	 * `"primary"` the page's primary button, `"icon"` an icon button beside the
 	 * menu, named by its label in a tooltip, `"button"` a plain button with its
 	 * label. Only the first primary action is drawn as one; a later one is a
-	 * menu row. `disabled` greys a button out.
+	 * menu row. `disabled` greys a button out. A menu row shows its `icon`, sits
+	 * under its `group` (rows of one group together, a group's heading its
+	 * name), and `theme: "red"` marks one that destroys.
 	 *
 	 * `onClick` gets the element that was clicked, so the island can open a menu
 	 * under it.
@@ -262,7 +263,15 @@ frappe.views.Page = class Page {
 				button = page.add_button(action.label, click, { icon: action.icon });
 				buttons++;
 			} else {
-				page.add_menu_item(action.label, click);
+				const row = page.add_dropdown_item({
+					label: action.label,
+					click,
+					parent: page.menu,
+					icon: action.icon || null,
+					theme: action.theme || null,
+					group: action.group || null,
+				});
+				row.toggleClass("disabled", Boolean(action.disabled));
 				rows++;
 			}
 			button?.prop("disabled", Boolean(action.disabled));

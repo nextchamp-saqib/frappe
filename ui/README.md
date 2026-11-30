@@ -185,7 +185,7 @@ The component imports Vue and nothing else, so an app on an older frappe-ui can 
 A page island fills a page. It draws no page header. It reports three things, and each host sets its own **chrome** from them. Chrome is the page title, the page menu and the sidebar row lit around the island.
 
 - `title`, a `string` or `null`.
-- `actions`, an `Action[]`. An `Action` is `{ label, icon?, kind?, disabled? }` plus either an `onClick` or an `href`.
+- `actions`, an `Action[]`. An `Action` is `{ label, icon?, kind?, disabled?, group?, theme? }` plus either an `onClick` or an `href`. A row of the page menu shows its `icon`, sits with the rows of its `group` under the group's name, and `theme: "red"` marks one that destroys.
 - `doctype`, a DocType name or `null`: the DocType whose record or list the island shows. Desk lights that DocType's row in its sidebar ([decision 0019](island/decisions/0019-a-page-island-names-its-doctype-and-can-replace.md)).
 
 An `onClick` runs in the island. An `href` is a URL to a page outside the host app. The host decides what a link out of the app does. Desk opens it in a new tab.
