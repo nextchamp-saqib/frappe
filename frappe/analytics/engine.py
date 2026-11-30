@@ -74,6 +74,7 @@ from frappe.analytics.terms import (
 	source_has_field,
 )
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+from frappe.permissions import get_allowed_docs_for_doctype
 from frappe.query_builder.custom import DateTrunc
 from frappe.utils import (
 	add_days,
@@ -1385,10 +1386,11 @@ class Query:
 			return
 		filters.extend(range_filters(date_field, *self.date_bounds()))
 
-	def spec_filters_for(self, metric, has_field, link_of=None, source=None, tree_of=None) -> list:
+	def spec_filters_for(self, metric, has_field, field_of=None, source=None, tree_of=None) -> list:
 		"""The spec's filters, each of which the metric must take, and the request's, which it takes
 		where its source has the field. A request's filter on a group of a tree takes a field that
-		links to a tree (`tree_of`, the DocType a field links to)."""
+		links to a tree (`tree_of`, the DocType a field links to). `field_of` gives a filter's
+		field (a DocField, or a step's column), so a filter on a record the user may not see is said."""
 		applied = []
 		for f in self.filters:
 			for name in filter_fields(f):
@@ -1404,24 +1406,25 @@ class Query:
 				applied.append(f)
 			else:
 				self.skipped_filters.append({"metric": metric.key, "filter": dump_filter(f)})
-		if link_of:
+		if field_of:
 			# inside an `any` too: a filter on a record the user may not see is said, not answered
 			for f in leaves(applied):
-				self.check_permitted(metric, f, link_of(f[0]), source)
+				self.check_permitted(metric, f, field_of(f[0]), source)
 		applied += record_filters_for(
 			metric.key,
 			self.options.record_filters,
 			source,
 			has_field,
+			field_of or (lambda _name: None),
 			self.skipped_filters,
 			self.not_permitted,
 		)
 		return applied
 
-	def check_permitted(self, metric, f: Filter, target, source):
+	def check_permitted(self, metric, f: Filter, df, source):
 		"""A filter that names a record of a Link the user's User Permissions restrict, and not one
 		of theirs: the answer would be an empty result that reads as zero."""
-		say_not_permitted(self.not_permitted, metric.key, f, target, source)
+		say_not_permitted(self.not_permitted, metric.key, f, restricting_doctype(df), source)
 
 	def parent_of(self, metric) -> str | None:
 		"""The parent a child-table metric is read through, which the spec must name."""
@@ -1489,9 +1492,8 @@ class Query:
 			derived=self.derived,
 		)
 
-		def link_of(fieldname):
-			df = meta.get_field(fieldname) if "." not in fieldname else None
-			return df.options if df and df.fieldtype == "Link" else None
+		def field_of(fieldname):
+			return meta.get_field(fieldname) if "." not in fieldname else None
 
 		for name in filter_fields_of(*metric.filters):
 			if not read.has_field(name):
@@ -1502,11 +1504,11 @@ class Query:
 		self.check_each(metric)
 		filters = list(metric.filters)
 		for f in leaves(metric.filters):
-			self.check_permitted(metric, f, link_of(f[0]), doctype)
+			self.check_permitted(metric, f, field_of(f[0]), doctype)
 		filters += self.spec_filters_for(
 			metric,
 			read.has_field,
-			link_of,
+			field_of,
 			doctype,
 			tree_of=lambda name: links.link_target_of(name, self.derived),
 		)
@@ -1745,7 +1747,10 @@ class Query:
 				frappe.throw(_("{0} has no column {1}").format(step.label, frappe.bold(name)))
 		# a field of the step's DocType, pushed down, is read there
 		filters += self.spec_filters_for(
-			metric, has_field, link_of, tree_of=lambda name: (link_of(name) or "") if local(name) else None
+			metric,
+			has_field,
+			columns.get,
+			tree_of=lambda name: (link_of(name) or "") if local(name) else None,
 		)
 		if time_filters is None:
 			self.time_filter(metric, filters, has_field)
@@ -2279,12 +2284,12 @@ def say_not_permitted(out: list, key: str, f: Filter, target: str | None, source
 
 
 def record_filters_for(
-	key: str, record_filters, source: str | None, has_field, skipped: list, not_permitted: list
+	key: str, record_filters, source: str | None, has_field, field_of, skipped: list, not_permitted: list
 ) -> list[Filter]:
 	"""The filters a dashboard's record filters put on `source`, through the dashboard's map. A
 	source the map has no field for, or a field it no longer has, skips the filter, and `skipped`
-	says so. A record the user may not see goes to `not_permitted`. The record's DocType is the
-	filter's own: a Dynamic Link names none."""
+	says so. A record the user may not see goes to `not_permitted`, unless the field ignores User
+	Permissions. The record's DocType is the filter's own: a Dynamic Link names none."""
 	applied = []
 	for r in record_filters:
 		filters = r.filters_for(source)
@@ -2293,7 +2298,9 @@ def record_filters_for(
 			skipped.append({"metric": key, **entry} if key else entry)
 			continue
 		applied += filters
-		say_not_permitted(not_permitted, key, filters[0], r.doctype, source)
+		df = field_of(filters[0].field)
+		if not (df and df.get("ignore_user_permissions")):
+			say_not_permitted(not_permitted, key, filters[0], r.doctype, source)
 	return applied
 
 
@@ -2376,13 +2383,17 @@ def group_column(meta, g):
 	else:
 		df = meta.get_field(g)
 		label = meta.get_label(g)
-	return {
+	out = {
 		"name": g,
 		"label": _(label),
 		"kind": "group",
 		"fieldtype": df.fieldtype if df else "Data",
 		"options": df.options if df and df.fieldtype in ("Link", "Select", "Dynamic Link") else None,
 	}
+	if df and df.ignore_user_permissions:
+		# a step's filter on it is not limited by User Permissions either
+		out["ignore_user_permissions"] = 1
+	return out
 
 
 def each_column(g: EachGroup) -> dict:
@@ -2717,14 +2728,20 @@ class StepQuery:
 		return self.source.run(q), total
 
 
+def restricting_doctype(df) -> str | None:
+	"""The DocType whose User Permissions limit rows by a field, as `frappe.get_list` reads them: a
+	Link's target, unless the field ignores User Permissions."""
+	if df and df.get("fieldtype") == "Link" and not df.get("ignore_user_permissions"):
+		return df.get("options")
+	return None
+
+
 def not_permitted_values(doctype: str, values: list, source: str | None = None, tree=False) -> list:
 	"""The values among `values` that the user's User Permissions on `doctype` leave out (for a
 	source DocType, the ones that apply to it). Empty when the user is not restricted on it. With
 	`tree`, a value is a group of a tree, left out only when no record under it is one of theirs."""
 	entries = get_user_permissions(frappe.session.user).get(doctype) or []
-	allowed = {
-		e.get("doc") for e in entries if not e.get("applicable_for") or e.get("applicable_for") == source
-	}
+	allowed = set(get_allowed_docs_for_doctype(entries, source))
 	if not allowed:
 		return []
 	out = [v for v in values if v not in (None, "") and v not in allowed]

@@ -78,6 +78,7 @@ def step_columns(result_columns: list[dict]) -> list[dict]:
 				"label": c.get("label") or name,
 				"fieldtype": fieldtype,
 				"options": c.get("options") if fieldtype == "Link" else None,
+				"ignore_user_permissions": c.get("ignore_user_permissions"),
 			}
 		)
 	return out

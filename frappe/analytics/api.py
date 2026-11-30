@@ -384,9 +384,8 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 		def has_field(name):
 			return links_.can_make(name, derived)
 
-		def link_of(name):
-			df = frappe.get_meta(source).get_field(name) if "." not in name else None
-			return df.options if df and df.fieldtype == "Link" else None
+		def field_of(name):
+			return frappe.get_meta(source).get_field(name) if "." not in name else None
 	else:
 		columns = engine.load_step(query.source.step, query.steps).columns
 		related = query.related_by_key()
@@ -394,9 +393,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 		def has_field(name):
 			return name in columns or name in related
 
-		def link_of(name):
-			c = columns.get(name)
-			return c.options if c and c.fieldtype == "Link" else None
+		field_of = columns.get
 
 	filters = list(query.filters)
 	for f in options.filters:
@@ -406,9 +403,9 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 			skipped.append({"filter": list(f)})
 	# inside an `any` too: a filter on a record the user may not see is said, not answered
 	for f in leaves(filters):
-		engine.say_not_permitted(not_permitted, None, f, link_of(f[0]), source)
+		engine.say_not_permitted(not_permitted, None, f, engine.restricting_doctype(field_of(f[0])), source)
 	filters += engine.record_filters_for(
-		None, options.record_filters, source, has_field, skipped, not_permitted
+		None, options.record_filters, source, has_field, field_of, skipped, not_permitted
 	)
 	time_range = None if options.any_time else options.time_range or query.range
 	if time_range:

@@ -7,8 +7,8 @@ through its parent; a locked chart is an answer, not a failed request."""
 
 import frappe
 from frappe.analytics import api
-from frappe.analytics.engine import RunOptions, run
-from frappe.analytics.spec import parse
+from frappe.analytics.engine import RecordFilter, RunOptions, run
+from frappe.analytics.spec import parse, parse_rows
 from frappe.permissions import add_user_permission
 from frappe.share import add as share
 from frappe.tests import IntegrationTestCase
@@ -87,6 +87,14 @@ class TestReaderFixes(IntegrationTestCase):
 					"label": "Amount",
 				},
 				{"fieldname": "posting_date", "fieldtype": "Date", "label": "Posting Date"},
+				# a Link that User Permissions do not limit: each record names the other company
+				{
+					"fieldname": "paid_by",
+					"fieldtype": "Link",
+					"options": COMPANY,
+					"label": "Paid By",
+					"ignore_user_permissions": 1,
+				},
 			],
 		)
 		_doctype(LINE, [{"fieldname": "qty", "fieldtype": "Int", "label": "Qty"}], istable=1)
@@ -103,14 +111,22 @@ class TestReaderFixes(IntegrationTestCase):
 		# this month's first day, and the same day of last month: a like-for-like pair
 		cls.this_month = get_first_day(today)
 		cls.last_month = get_first_day(add_days(cls.this_month, -1))
-		for _currency, company in cls.companies:
+		for (_currency, company), (_other, paid_by) in zip(
+			cls.companies, reversed(cls.companies), strict=True
+		):
 			for date, amount in (
 				(cls.this_month, 10),
 				(cls.last_month, 7),
 				(add_days(cls.this_month, -1), 100),
 			):
 				frappe.get_doc(
-					{"doctype": DOCTYPE, "company": company, "amount": amount, "posting_date": date}
+					{
+						"doctype": DOCTYPE,
+						"company": company,
+						"amount": amount,
+						"posting_date": date,
+						"paid_by": paid_by,
+					}
 				).insert()
 		# two lines in the first company's order, one in the other's
 		for (_currency, company), lines in zip(cls.companies, (2, 1), strict=True):
@@ -164,6 +180,41 @@ class TestReaderFixes(IntegrationTestCase):
 		)
 		self.assertNotIn("not_permitted", own)
 		self.assertEqual(own["rows"], [[117]])
+
+	def test_a_link_that_ignores_user_permissions_filters_as_get_list_filters(self):
+		frappe.set_user(USER)
+		other = self.companies[1][1]
+		filters = [["paid_by", "=", other]]
+		self.assertEqual(len(frappe.get_list(DOCTYPE, filters=filters)), 3)
+		result = run({"version": 1, "metrics": [self.metric()], "filters": filters})
+		self.assertNotIn("not_permitted", result)
+		self.assertEqual(result["rows"], [[117]])
+		# a dashboard's filter, and the rows behind a point, read it alike
+		asked = run({"version": 1, "metrics": [self.metric()]}, RunOptions(filters=tuple(filters)))
+		self.assertNotIn("not_permitted", asked)
+		self.assertEqual(asked["rows"], [[117]])
+		listed = api.list_rows(
+			parse_rows({"version": 1, "source": {"doctype": DOCTYPE}, "columns": ["name"]}),
+			RunOptions(filters=tuple(filters)),
+		)
+		self.assertNotIn("not_permitted", listed)
+		self.assertEqual(listed["total"], 3)
+		# a dashboard's filter on a record, through its map
+		record = RecordFilter("paid_by", COMPANY, "=", other, fields=((DOCTYPE, "paid_by", None),))
+		by_record = run({"version": 1, "metrics": [self.metric()]}, RunOptions(record_filters=(record,)))
+		self.assertNotIn("not_permitted", by_record)
+		self.assertEqual(by_record["rows"], [[117]])
+		# and a step's column keeps the field's rule
+		steps = {"By Payer": {"metrics": [self.metric()], "group_by": ["paid_by"]}}
+		on_step = {
+			"version": 1,
+			"metrics": [{"label": "Payers", "step": "By Payer", "aggregate": "count"}],
+			"filters": filters,
+			"steps": steps,
+		}
+		stepped = run(on_step)
+		self.assertNotIn("not_permitted", stepped)
+		self.assertEqual(stepped["rows"], [[1]])
 
 	def test_amounts_of_two_currencies_are_refused_and_read_one_row_per_currency(self):
 		refused = run({"version": 1, "metrics": [self.metric()]})["refused"]
