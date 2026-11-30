@@ -1,7 +1,8 @@
 <script setup>
 // The panel's Source (grammar S1, I1, P1 to P4): the DocType the rows come from, one item. A click
 // opens the step picker on the DocTypes: the rows of this one's tables first ("Items of Sales
-// Invoice"), then the often explored, then every other by its module. A pick opens Explore on it.
+// Invoice"), then the often explored, then every other by its module. A pick opens Explore on it;
+// on a saved chart, the chart moves to it with what it can hold.
 // With nothing chosen the item is empty with its placeholder, and the page holds the same picker
 // (explore_screen.vue, T1).
 import { computed, inject, ref } from "vue";
@@ -49,7 +50,13 @@ function show(el) {
 }
 function picked({ item }) {
 	const s = item?.source;
-	if (s) ex.go_to_source(s.type, s.name, s.parent_doctype || null);
+	if (!s) return;
+	const here = first.value;
+	if (here?.name === s.name && (here.parent_doctype || null) === (s.parent_doctype || null))
+		return;
+	// a saved chart stays itself on another source; Explore opens the source picked
+	if (ex.chart_ref.value) ex.change_source(s).catch(() => null);
+	else ex.go_to_source(s.type, s.name, s.parent_doctype || null);
 }
 </script>
 

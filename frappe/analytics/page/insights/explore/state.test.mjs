@@ -574,6 +574,7 @@ import {
   after_close,
   count_result,
   filter_result,
+  keep_for_source,
   offers_next,
   is_empty_step,
   is_filter_step,
@@ -1575,4 +1576,78 @@ test("choice 18 A: the way to a second step is in the last grouped step's picker
   grouped[1].group = [{ field: "count" }];
   assert.equal(offers_next(grouped, 0), false);
   assert.equal(offers_next(grouped, 1), true);
+});
+
+test("critic 125 #15: a step moved to another source keeps what that source can hold", () => {
+  const before = [
+    {
+      fieldname: "posting_date",
+      label: "Posting Date",
+      fieldtype: "Date",
+      is_date: true,
+    },
+    { fieldname: "customer", label: "Customer", fieldtype: "Link" },
+    { fieldname: "status", label: "Status", fieldtype: "Select" },
+    { fieldname: "net_total", label: "Net Total", fieldtype: "Currency" },
+  ];
+  const after = [
+    {
+      fieldname: "parent.posting_date",
+      label: "Posting Date",
+      fieldtype: "Date",
+      is_date: true,
+    },
+    { fieldname: "customer", label: "Customer", fieldtype: "Data" },
+    { fieldname: "item_group", label: "Item Group", fieldtype: "Link" },
+    { fieldname: "net_amount", label: "Net Amount", fieldtype: "Currency" },
+  ];
+  const step = new_step(SI);
+  step.range = { last: 12, unit: "month" };
+  step.date_field = "posting_date";
+  step.group = [{ field: "posting_date", interval: "Monthly" }];
+  step.filters = [
+    ["status", "=", "Paid"],
+    ["docstatus", "=", 1],
+  ];
+  step.joins = ["and", "and"];
+  step.numbers = [
+    { kind: "field", aggregate: "Count" },
+    { kind: "field", aggregate: "Sum", field: "net_total" },
+  ];
+  step.chart_type = "Bar";
+  const item = {
+    type: "DocType",
+    name: "Sales Invoice Item",
+    parent_doctype: "Sales Invoice",
+  };
+  const { step: out, dropped } = keep_for_source(step, item, before, after);
+  assert.deepEqual(out.source, item);
+  // the period on the new source's own date
+  assert.deepEqual(out.range, step.range);
+  assert.equal(out.date_field, null);
+  assert.deepEqual(out.filters, [["docstatus", "=", 1]]);
+  assert.deepEqual(out.numbers, [{ kind: "field", aggregate: "Count" }]);
+  // the month moves to the new source's date with the period
+  assert.deepEqual(out.group, [
+    { field: "parent.posting_date", interval: "Monthly" },
+  ]);
+  assert.equal(out.chart_type, "Bar");
+  assert.deepEqual(dropped, ["the filter Status", "Sum of Net Total"]);
+  // a field of the same name and kind stays
+  // a Link and a Data of one name are not one field
+  const by_customer = { ...step, group: [{ field: "customer" }], numbers: [] };
+  assert.deepEqual(
+    keep_for_source(by_customer, item, before, after).step.group,
+    []
+  );
+  const same = keep_for_source(
+    by_customer,
+    item,
+    before,
+    [
+      ...after,
+      { fieldname: "customer", label: "Customer", fieldtype: "Link" },
+    ].filter((f) => f.fieldtype !== "Data")
+  );
+  assert.deepEqual(same.step.group, [{ field: "customer" }]);
 });

@@ -29,6 +29,7 @@ import {
 	is_empty_step,
 	INTERVALS,
 	is_numeric,
+	keep_for_source,
 	key_of,
 	plural,
 	filters_from_spec,
@@ -439,6 +440,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		step.value ? offered_date_field(step.value, base_fields(shown.value)) : null
 	);
 
+	// the groups a way of a refusal added, by step: "step:field". Its value removed, the panel
+	// says the group stays as the person's (grammar N6, critic 125 #26)
+	const by_way = ref(new Set());
 	// a way of a refusal is an edit like any other: its spec's steps in place of the ones it
 	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
 	async function take_way(way) {
@@ -456,6 +460,9 @@ export function use_explore(props, { embedded = false } = {}) {
 				// a number stays a number: a figure per currency or company, not a bar each
 				s.chart_type = before.chart_type || (mode(before) === "number" ? "Number" : null);
 				if (before.options) s.options = before.options;
+				for (const g of s.group)
+					if (!before.group.some((b) => b.field === g.field))
+						by_way.value.add(`${k}:${g.field}`);
 			});
 			steps.value = [...next, ...steps.value.slice(i + 1)];
 			at.value = Math.min(at.value, steps.value.length - 1);
@@ -711,6 +718,29 @@ export function use_explore(props, { embedded = false } = {}) {
 		if (is_here(name, parent_doctype) && !how.kept) return;
 		explore_intent(name, how);
 		go(host, `/desk/insights/explore/${encodeURIComponent(name)}${parent}`, { replace });
+	}
+	// a saved chart's Source changed: the chart stays, with what the new source can hold, and the
+	// panel says what it could not keep (critic 125 #15)
+	async function change_source(source) {
+		const before = fields_of(0);
+		const moved = [{ ...steps.value[0], source }];
+		const out = await call("frappe.analytics.api.describe_source", {
+			source: source_of(moved, 0),
+		});
+		const key = `${source.type}:${source.name}`;
+		described[key] = out.fields;
+		described_related[key] = out.related || [];
+		const kept = keep_for_source(steps.value[0], source, before, out.fields, __);
+		steps.value = [kept.step, ...steps.value.slice(1)];
+		note.value = kept.dropped.length
+			? {
+					text: __("Now from {0}", [__(source.name)]),
+					description: __("Not kept, {0} has no field for it: {1}.", [
+						__(source.name),
+						kept.dropped.join(", "),
+					]),
+			  }
+			: { text: __("Now from {0}, with all it held", [__(source.name)]) };
 	}
 	function is_here(name, parent_doctype = null) {
 		const here = props.route?.[0] ? decodeURIComponent(props.route[0]) : null;
@@ -1051,6 +1081,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		refused,
 		taking,
 		take_way,
+		by_way,
 		reopen: () => open().catch(load_failed),
 		opening,
 		page_size,
@@ -1080,6 +1111,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		sources_failed,
 		load_sources,
 		go_to_source,
+		change_source,
 		start_over,
 		link,
 		result_name: (i) => result_name(steps.value, i, ctx.value),

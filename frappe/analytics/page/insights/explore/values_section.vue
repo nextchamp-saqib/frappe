@@ -606,6 +606,23 @@ function remove(k) {
 	if (resting.length) return (asking.value = { k, resting });
 	set_numbers(shown.value.filter((_, i) => i !== k));
 	drop_month();
+	keep_way_group();
+}
+// a group a currency way added stays when the amounts it kept apart go: it is the person's now,
+// and the panel says so once (grammar N6)
+function keep_way_group() {
+	const i = ex.at.value;
+	const g = step.value.group.find((x) => ex.by_way?.value.has(`${i}:${x.field}`));
+	if (!g) return;
+	const amount = (n) => n.kind === "field" && field_of(n.field)?.fieldtype === "Currency";
+	if (shown.value.some(amount)) return;
+	ex.by_way.value.delete(`${i}:${g.field}`);
+	ex.note.value = {
+		text: __("{0} stays in Group By, as yours now", [ex.label_of(i, g.field)]),
+		description: __(
+			"It kept the currencies apart. Remove it from Group By if you do not need it."
+		),
+	};
 }
 const asking = ref(null);
 function remove_with_formulas() {

@@ -1039,6 +1039,54 @@ export function count_result(steps) {
 	return out;
 }
 
+/** A step moved to another source (a saved chart's Source changed, critic 125 #15): it keeps what
+ * the new source can hold, a field of the same name and kind (`fields` before and after), and its
+ * period on the new source's date. Returns the step and, in words, what it could not keep. */
+export function keep_for_source(step, source, before, after, __ = (t, a) => fill(t, a)) {
+	const type = (fields, name) => fields.find((f) => f.fieldname === name)?.fieldtype;
+	const holds = (name) =>
+		name === "docstatus" || (type(after, name) && type(after, name) === type(before, name));
+	const label = (name) => before.find((f) => f.fieldname === name)?.label || name;
+	const dropped = [];
+	const out = { ...new_step(source), chart_type: step.chart_type, compare: step.compare };
+	if (step.options) out.options = step.options;
+	if (step.range) {
+		const own = step.date_field && holds(step.date_field) ? step.date_field : null;
+		const date = own || pick_date_field(after, out);
+		if (date) Object.assign(out, { range: step.range, date_field: own });
+		else dropped.push(__("the period"));
+	}
+	const kept = keep_filters(step.filters, step.joins, (f) => {
+		if (holds(f[0])) return f;
+		dropped.push(__("the filter {0}", [label(f[0])]));
+		return null;
+	});
+	Object.assign(out, kept);
+	// a date by its grain is the period's: it moves to the new source's date as the period does
+	const date = pick_date_field(after, out);
+	out.group = step.group.flatMap((g) => {
+		if (holds(g.field)) return [g];
+		if (g.interval && date) return [{ ...g, field: date }];
+		dropped.push(__("Group By {0}", [label(g.field)]));
+		return [];
+	});
+	const part_holds = (n) =>
+		n.kind === "saved" ||
+		n.doctype ||
+		((!n.field || holds(n.field)) && (n.where || []).every(([f]) => holds(f)));
+	out.numbers = step.numbers.filter((n) => {
+		if (n.kind === "formula" ? (n.parts || []).every(part_holds) : part_holds(n)) return true;
+		dropped.push(n.label || number_label(n, label, __));
+		return false;
+	});
+	if (step.columns) out.columns = step.columns.filter((c) => holds(c));
+	if (out.group.length === step.group.length) {
+		out.sort = step.sort;
+		out.limit = step.limit;
+	}
+	return { step: out, dropped };
+}
+
 /** A later step with nothing left in it: no filter, no group, no value. */
 export function is_empty_step(step) {
 	return (
