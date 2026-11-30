@@ -25,7 +25,13 @@ import ResultState from "../builder_shell/result_state.vue";
 import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { relative_time } from "../dates.js";
-import { dashboard_href, desk_dashboard_href, explore_href } from "../explore_link.js";
+import {
+	dashboard_href,
+	desk_dashboard_href,
+	explore_href,
+	refused_go,
+	refused_ways,
+} from "../explore_link.js";
 import { describe } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import { pick_date_field } from "../explore/state.js";
@@ -790,8 +796,9 @@ async function delete_dashboard() {
 		await d.delete_dashboard();
 		deleting.value = false;
 		host.notify?.(__("Deleted {0}", [dash.value.dashboard_name || dash.value.name]), "green");
-		// the dashboard is gone, so Back does not return to it
-		host.navigate?.("/desk/insights", { replace: true });
+		// the dashboard is gone, so Back does not return to it; to the dashboards list, as a deleted
+		// chart lands on the charts list (critic 5 #32)
+		host.navigate?.("/desk/insights/dashboards", { replace: true });
 	} catch (e) {
 		host.notify?.(error_text(e), "red");
 	}
@@ -943,9 +950,9 @@ const SPAN = {
 				kind="refused"
 				:message="__('You cannot see this dashboard\'s numbers')"
 				:detail="dash.locked"
-				:actions="[{ key: 'home', label: __('Go to Insights'), icon: 'lucide-house' }]"
+				:actions="refused_ways(__)"
 				data-dashboard-locked
-				@action="host.navigate?.('/desk/insights')"
+				@action="(k) => refused_go(host, k)"
 			/>
 			<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
 				<div class="flex flex-wrap items-center gap-2" data-filter-bar>
