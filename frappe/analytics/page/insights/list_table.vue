@@ -243,26 +243,31 @@ const px = (w) => {
 	const m = /^(\d+(?:\.\d+)?)(px|rem)$/.exec(w || "");
 	return m ? Number(m[1]) * (m[2] === "rem" ? rem() : 1) : null;
 };
-// a column that may leave (`phone: false`) leaves on a phone, and before the table would scroll
-// sideways: the last of them first
-function plan_for(shown) {
+// a text keeps 6rem while there is room, so a name reads ("Sacramento…"); an optional column
+// (`phone: false`) leaves on a phone and before the table would scroll, the last first; then the
+// texts give way to 4rem; only when even that does not fit does the table scroll, at 6rem again
+function plan_for(shown, least) {
 	const cols = shown.map(({ c, w }) =>
 		c.width ? { fixed: px(c.width) ?? 0, value: 0 } : { figure: !!c.figure, ...w }
 	);
 	if (props.menu) cols.push({ fixed: 2 * rem(), value: 0 });
-	return plan_columns(cols, edges.width.value, { least: 6 * rem() });
+	return plan_columns(cols, edges.width.value, { least: least * rem() });
 }
 const fit = computed(() => {
 	if (!widest.value || !edges.width.value) return null;
 	let shown = props.columns
 		.map((c, i) => ({ c, w: widest.value[i] }))
 		.filter(({ c }) => !(narrow.value && c.phone === false));
-	let plan = plan_for(shown);
+	let plan = plan_for(shown, 6);
 	for (;;) {
 		const last = shown.findLastIndex(({ c }) => c.phone === false);
 		if (!plan.scroll || last < 0) break;
 		shown = shown.filter((_, i) => i !== last);
-		plan = plan_for(shown);
+		plan = plan_for(shown, 6);
+	}
+	if (plan.scroll) {
+		const tight = plan_for(shown, 4);
+		if (!tight.scroll) plan = tight;
 	}
 	const dropped = new Set(props.columns.map((c) => c.key));
 	for (const { c } of shown) dropped.delete(c.key);

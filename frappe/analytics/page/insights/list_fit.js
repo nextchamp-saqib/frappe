@@ -15,7 +15,7 @@
 export function plan_columns(
 	columns,
 	room,
-	{ gap = 16, pad = 24, least = 96, head_least = 64, extra = 0 } = {}
+	{ gap = 16, pad = 24, least = 64, head_least = 64, extra = 0 } = {}
 ) {
 	const n = columns.length;
 	// a head keeps a few letters however narrow its values ("Sales I…", not "S…")

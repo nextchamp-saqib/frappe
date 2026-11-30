@@ -38,7 +38,7 @@ describe("a table with less room than its texts", () => {
     assert.equal(p.widths[1], 58);
     assert.equal(p.widths[4], 150);
     assert.equal(p.grow, 0);
-    assert.ok(p.widths[0] < 205 && p.widths[0] >= 96);
+    assert.ok(p.widths[0] < 205 && p.widths[0] >= 64);
     assert.ok(used(p) <= 570);
   });
 
@@ -79,6 +79,17 @@ test("a head keeps a few letters over narrow figures", () => {
   assert.equal(p.widths[1], 64);
 });
 
+test("a text gives way to its least width before the table scrolls (Total Stock Value at 390)", () => {
+  const cols = [
+    { value: 80, head: 97, figure: true },
+    { value: 90, head: 122, figure: true },
+    { value: 140, head: 34 },
+  ];
+  const p = plan_columns(cols, 346);
+  assert.equal(p.scroll, false);
+  assert.ok(p.widths[0] >= 80 && p.widths[1] >= 90);
+});
+
 describe("a table narrower than its figures", () => {
   test("scrolls sideways only then, with every text at its least width", () => {
     // Top 10 at 390: a name and three amounts in a 312px box
@@ -90,8 +101,8 @@ describe("a table narrower than its figures", () => {
     ];
     const p = plan_columns(cols, 312);
     assert.equal(p.scroll, true);
-    assert.deepEqual(p.widths, [96, 120, 64, 120]);
-    assert.equal(p.total, 96 + 120 + 64 + 120 + 48 + 24);
+    assert.deepEqual(p.widths, [64, 120, 64, 120]);
+    assert.equal(p.total, 64 + 120 + 64 + 120 + 48 + 24);
   });
 
   test("a text shorter than the least width keeps its own width", () => {
@@ -114,7 +125,7 @@ test("an icon before a text is not counted in its least width", () => {
     ],
     100
   );
-  assert.equal(p.widths[0], 120);
+  assert.equal(p.widths[0], 88);
 });
 
 test("a column with its own width keeps it", () => {
