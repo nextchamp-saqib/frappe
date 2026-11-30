@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  checklist_key_action,
   confusable,
   shows_hint,
   flatten,
@@ -248,6 +249,35 @@ describe("keys", () => {
     assert.equal(step(items, 0, -1), 2);
     assert.equal(step([], 0, 1), -1);
     assert.equal(step([it("x", "X", { disabled: true })], 0, 1), -1);
+  });
+
+  test("a checklist: Enter or Space ticks the highlighted row, Ctrl or ⌘ Enter applies", () => {
+    const row = { has_row: true, depth: 1 };
+    assert.equal(
+      checklist_key_action({ key: "Enter" }, { ...row, query: "paid" }),
+      "pick"
+    );
+    assert.equal(checklist_key_action({ key: " " }, row), "pick");
+    // Space is a letter of the words once something is typed
+    assert.equal(
+      checklist_key_action({ key: " " }, { ...row, query: "paid" }),
+      null
+    );
+    assert.equal(
+      checklist_key_action({ key: "Enter", ctrlKey: true }, row),
+      "apply"
+    );
+    assert.equal(
+      checklist_key_action({ key: "Enter", metaKey: true }, row),
+      "apply"
+    );
+    // nothing to tick: Enter applies what is ticked
+    assert.equal(
+      checklist_key_action({ key: "Enter" }, { has_row: false }),
+      "apply"
+    );
+    assert.equal(checklist_key_action({ key: "ArrowDown" }, row), "down");
+    assert.equal(checklist_key_action({ key: "Backspace" }, row), "back");
   });
 
   test("arrows move, Enter picks, → opens a deeper list, ← and Backspace go back in an empty search", () => {

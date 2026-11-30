@@ -2,8 +2,8 @@
 // The last step of a filter (grammar P6): how its field is matched, opened on its value now.
 //   a list of values (a Select, a Link): how it is matched on top ("is", "is not", and where the
 //     field takes them "contains", "does not contain", "is set", "is not set"); for "is" and "is
-//     not" a checklist with search, "n chosen", Clear and Apply; Space ticks the highlighted value,
-//     Enter applies
+//     not" a checklist with search, "n chosen", Clear and Apply; Enter or Space ticks the
+//     highlighted value, Ctrl or ⌘ Enter applies
 //   a date: a list of periods; a pick applies. The list's own rows ask in the same step: "Last…"
 //     a number and a unit, "Before…" and "After…" one day, "Between…" two
 //   a number, a text: an operator in words and a value (two for "between"); typed or pasted with
@@ -16,7 +16,14 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import OptionList from "./option_list.vue";
-import { key_action, no_match, page, search_groups, step } from "./option_list.js";
+import {
+	checklist_key_action,
+	key_action,
+	no_match,
+	page,
+	search_groups,
+	step,
+} from "./option_list.js";
 import { OPERATORS, parse_number } from "./item_summary.js";
 import {
 	ANY_TIME,
@@ -337,16 +344,15 @@ function list_keys(e, flat, highlight, set, on_pick, query = "") {
 	}
 }
 function checklist_keys(e) {
-	if (e.key === " " && !search.value && values_flat.value[hl.value]) {
+	const row = values_flat.value[hl.value];
+	const action = checklist_key_action(e, { query: search.value, depth: 1, has_row: !!row });
+	if (action === "apply" || action === "pick") {
 		e.preventDefault();
-		return toggle(values_flat.value[hl.value]);
-	}
-	if (e.key === "Enter") {
-		e.preventDefault();
-		return apply();
+		return action === "apply" ? apply() : toggle(row);
 	}
 	list_keys(e, values_flat.value, hl.value, (k) => (hl.value = k), toggle, search.value);
 }
+const apply_key = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || "") ? "⌘" : "Ctrl";
 // on a value the list does not hold nothing is highlighted, so Enter does not replace it
 const period_at = () =>
 	other
@@ -499,6 +505,20 @@ onMounted(() => {
 					:disabled="!!why_not"
 					@click="apply"
 				/>
+			</div>
+			<div
+				v-if="checklist"
+				class="flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
+				data-step-keys
+			>
+				<span v-if="values_flat.length"
+					><kbd class="font-sans">Enter</kbd> {{ __("Tick") }}</span
+				>
+				<span
+					><kbd class="font-sans">{{ apply_key }} Enter</kbd> {{ __("Apply") }}</span
+				>
+				<span><kbd class="font-sans">←</kbd> {{ __("Back") }}</span>
+				<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
 			</div>
 		</template>
 

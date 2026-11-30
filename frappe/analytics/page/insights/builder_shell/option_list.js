@@ -162,6 +162,16 @@ export function key_action(e, { query = "", depth = 0, item = null, at_end = fal
 	}
 }
 
+// what a key does in a checklist (grammar P5, A2): Enter or Space ticks the highlighted row (Space
+// only while the search is empty: it is a letter of the words), Ctrl or ⌘ Enter applies, and Enter
+// on a list with no row applies; the rest move as in any list
+export function checklist_key_action(e, { query = "", depth = 0, has_row = false } = {}) {
+	if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) return "apply";
+	if (e.key === "Enter") return has_row ? "pick" : "apply";
+	if (e.key === " " && !query && has_row) return "pick";
+	return key_action(e, { query, depth });
+}
+
 // the words a search with no match says, by what the step lists
 export function no_match(level, query, __ = (s, a) => s.replace(/\{(\d)\}/g, (_, k) => a[k])) {
 	const q = String(query || "").trim();
