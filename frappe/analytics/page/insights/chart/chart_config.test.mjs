@@ -1077,11 +1077,12 @@ describe("a weekly axis (ticket 90)", () => {
         ["2026-11-29", 3],
       ],
       {},
-      { ...ENV, partial }
+      { ...ENV, today: "2026-11-30", partial }
     );
     const format = config.component_props.xAxis.format;
     assert.equal(format("2026-03-29"), "from Apr 1");
-    assert.equal(format("2026-11-29"), "Nov 29 (to date)");
+    // a week to date reads as its days, short enough for its tick
+    assert.equal(format("2026-11-29").replace(/\s/g, " "), "Nov 29 – 30");
   });
 
   test("a last week a past range cut reads as its days, not to date", () => {

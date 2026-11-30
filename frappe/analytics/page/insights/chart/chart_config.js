@@ -426,7 +426,9 @@ function axis_config(type, shape, options, fmt, env) {
 		x,
 		xAxis: {
 			title: options.x_label || undefined,
-			...(time ? time_axis(shape, data.length, env) : category_axis(type, data.length)),
+			// a category axis is laid out by frappe-ui's own rule: flat while the labels fit, then
+			// shortened, tilted or thinned to the card's room (labels set by hand ran together)
+			...(time ? time_axis(shape, data.length, env) : {}),
 		},
 	};
 
@@ -804,23 +806,6 @@ function week_label(value, env) {
 	}).format(d);
 }
 
-// every category keeps its label: a long list turns its labels and cuts each one short, where
-// echarts would drop every other label without a word
-function category_axis(type, count) {
-	if (type === "row") return {};
-	return {
-		echartOptions: {
-			axisLabel: {
-				interval: 0,
-				hideOverlap: false,
-				rotate: count > 6 ? 35 : 0,
-				width: count > 6 ? 110 : undefined,
-				overflow: "truncate",
-			},
-		},
-	};
-}
-
 /**
  * A period on a time axis, with a note when its bucket holds fewer days than the period: the
  * current one "to date", a first one the timespan cut "from 26 Aug".
@@ -857,6 +842,14 @@ function period_label(value, grain, env, name = null) {
 			const start = to_date(value);
 			if (name === week_label && start) return days.formatRange(start, to);
 			return `${label} (${translate(env, "to {0}", [day(to)])})`;
+		}
+		// a week to date reads as its days too: "(to date)" is too long for a week's tick, and
+		// a tick cut short reads "Nov 29 … date)"
+		const start = to_date(value);
+		if (name === week_label && start && start <= today) {
+			return start.getTime() === today.getTime()
+				? day(start)
+				: days.formatRange(start, today);
 		}
 		return `${label} (${translate(env, "to date")})`;
 	}
