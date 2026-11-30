@@ -23,7 +23,14 @@ import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
 import AddToDashboard from "../explore/add_to_dashboard.vue";
-import { explore_href, go, metric_href } from "../explore_link.js";
+import {
+	explore_href,
+	go,
+	metric_href,
+	refused_detail,
+	refused_go,
+	refused_ways,
+} from "../explore_link.js";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
@@ -416,9 +423,9 @@ ask_before_leaving(host, unsaved, async () => {
 			kind="refused"
 			:message="__('You cannot make a metric')"
 			:detail="__('Ask your System Manager for the role that makes metrics.')"
-			:actions="[{ key: 'home', label: __('Go to Insights') }]"
+			:actions="refused_ways(__)"
 			data-metric="refused"
-			@action="go(host, '/desk/insights')"
+			@action="(k) => refused_go(host, k)"
 		/>
 		<!-- the panel first, so Tab reaches it before the rows; drawn on the right, under on a phone -->
 		<div
@@ -533,12 +540,10 @@ ask_before_leaving(host, unsaved, async () => {
 					v-if="m.refused.value"
 					kind="refused"
 					:message="m.error.value"
-					:detail="
-						__('Ask your System Manager for access to see this metric\'s numbers.')
-					"
-					:actions="[{ key: 'home', label: __('Go to Insights') }]"
+					:detail="refused_detail(__)"
+					:actions="refused_ways(__)"
 					data-metric="refused"
-					@action="go(host, '/desk/insights')"
+					@action="(k) => refused_go(host, k)"
 				/>
 				<ResultState
 					v-else-if="!m.is_formula.value && !m.doc.document_type"

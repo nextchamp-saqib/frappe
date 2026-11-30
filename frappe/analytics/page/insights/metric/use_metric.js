@@ -202,7 +202,18 @@ export function use_metric(props) {
 		fields_error.value = "";
 		if (is_formula.value || !doc.document_type) return;
 		const source = doc.document_type;
-		if (locked_now()) return (fields.value = named_fields());
+		if (locked_now()) {
+			fields.value = named_fields();
+			// their labels and types, so a filter reads "Published is Yes", not its stored "1"
+			call("frappe.analytics.api.get_metric_named_fields", { name: name.value })
+				.then((found) => {
+					if (!locked_now() || source !== doc.document_type || !found?.length) return;
+					const known = new Map(found.map((f) => [f.fieldname, f]));
+					fields.value = fields.value.map((f) => ({ ...f, ...known.get(f.fieldname) }));
+				})
+				.catch(() => {});
+			return;
+		}
 		fields_ready.value = false;
 		try {
 			const [out] = await Promise.all([

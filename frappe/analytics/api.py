@@ -1550,6 +1550,38 @@ def get_metric_lock(name: str) -> str | None:
 
 @frappe.whitelist()
 @frappe.read_only()
+def get_metric_named_fields(name: str) -> list[dict]:
+	"""The fields a saved Metric names (its value's, its date's, its filters'), each with its label,
+	type and a Select's options: what its page needs to say its filters in words ("Published is
+	Yes") to a reader refused its DocType's rows, never their stored values (critic 5 #20)."""
+	check_enabled()
+	doc = frappe.read_doc("Metric", name)
+	if doc.type == "Formula" or not doc.document_type:
+		return []
+	meta = frappe.get_meta(doc.document_type)
+	named = [doc.field, doc.date_field]
+	for f in loads(doc.filters) or []:
+		if isinstance(f, list | tuple) and len(f) >= 3:
+			named.append(f[1] if len(f) == 4 else f[0])
+	out = []
+	for fieldname in dict.fromkeys(n for n in named if n and "." not in n):
+		df = meta.get_field(fieldname)
+		if not df:
+			continue
+		out.append(
+			{
+				"fieldname": fieldname,
+				"label": _(df.label),
+				"fieldtype": df.fieldtype,
+				"options": df.options if df.fieldtype in ("Select", "Link") else None,
+				"is_date": df.fieldtype in ("Date", "Datetime"),
+			}
+		)
+	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
 def search_metrics(
 	text: str | None = None, doctype: str | None = None, names: str | list | None = None
 ) -> list[dict]:

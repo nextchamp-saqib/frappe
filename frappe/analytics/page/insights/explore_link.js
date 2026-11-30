@@ -43,6 +43,17 @@ export const dashboard_href = (name) => `/desk/insights/dashboards/${encodeURICo
 export const desk_dashboard_href = (name) => `/desk/dashboard-view/${encodeURIComponent(name)}`;
 export const dashboard_door = (d) => (d.desk_view ? desk_dashboard_href : dashboard_href)(d.name);
 
+// A refusal's ways out, the same for a chart, a metric and a dashboard (grammar T6, critic 5 #20):
+// Home, or Explore something the person can read. `__` is the screen's translate.
+export const refused_ways = (__) => [
+	{ key: "home", label: __("Home"), icon: "lucide-house" },
+	{ key: "explore", label: __("Explore"), icon: "lucide-compass" },
+];
+export const refused_detail = (__) =>
+	__("Ask your System Manager for access, or explore something you can read.");
+export const refused_go = (host, key) =>
+	go(host, key === "home" ? "/desk/insights" : explore_href());
+
 // Goes to a screen through the host; a caller with no host loads the page. `replace` takes the
 // place of the address on screen, for a forward Back should skip.
 export function go(host, href, { replace = false } = {}) {

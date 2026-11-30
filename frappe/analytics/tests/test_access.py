@@ -88,3 +88,22 @@ class TestMetricLock(IntegrationTestCase):
 		self.assertIsNone(get_metric_lock(self.metric.name))
 		with self.set_user(READER):
 			self.assertEqual(get_metric_lock(self.metric.name), "You cannot read Error Log")
+
+	def test_a_refused_reader_reads_its_filters_fields_by_label_and_type(self):
+		"""Critic 5 #20: Kaveri read "Published 1" where Administrator reads "Published is Yes"."""
+		from frappe.analytics.api import get_metric_named_fields
+
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "ACC Seen Error Logs",
+				"document_type": "Error Log",
+				"aggregate": "Count",
+				"filters": '[["seen", "=", 1]]',
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
+		with self.set_user(READER):
+			(seen,) = get_metric_named_fields(metric.name)
+		self.assertEqual((seen["fieldname"], seen["fieldtype"]), ("seen", "Check"))
+		self.assertEqual(seen["label"], frappe.get_meta("Error Log").get_label("seen"))

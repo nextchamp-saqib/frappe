@@ -26,7 +26,16 @@ import ResultState from "../builder_shell/result_state.vue";
 import StepPicker from "../builder_shell/step_picker.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
-import { chart_href, dashboard_href, explore_href, go, metric_target } from "../explore_link.js";
+import {
+	chart_href,
+	dashboard_href,
+	explore_href,
+	go,
+	metric_target,
+	refused_detail,
+	refused_go,
+	refused_ways,
+} from "../explore_link.js";
 import { chart_menu, chart_permissions, duplicate_chart } from "../chart_actions.js";
 import ChartDialogs from "../chart_dialogs.vue";
 import {
@@ -753,13 +762,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			v-if="ex.load_error.value && ex.load_kind.value === 'refused'"
 			kind="refused"
 			:message="ex.load_error.value"
-			:detail="__('Ask your System Manager for access, or explore something you can read.')"
-			:actions="[
-				{ key: 'home', label: __('Home') },
-				{ key: 'explore', label: __('Explore') },
-			]"
+			:detail="refused_detail(__)"
+			:actions="refused_ways(__)"
 			data-explore="refused"
-			@action="(k) => go(host, k === 'home' ? '/desk/insights' : explore_href())"
+			@action="(k) => refused_go(host, k)"
 		/>
 		<ResultState
 			v-else-if="ex.load_error.value"
