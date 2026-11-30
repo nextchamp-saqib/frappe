@@ -23,7 +23,12 @@ const SCREENS = {
 	// "metrics", as "dashboards": /desk/insights/metric/<name> is the Metric form
 	metrics: defineAsyncComponent(() => import("./metric/metric_screen.vue")),
 };
-const CHARTS = defineAsyncComponent(() => import("./charts_screen.vue"));
+// a plural address with no name is its list, which the sidebar opens
+const LISTS = {
+	charts: defineAsyncComponent(() => import("./charts_screen.vue")),
+	dashboards: defineAsyncComponent(() => import("./dashboards_list.vue")),
+	metrics: defineAsyncComponent(() => import("./metrics_list.vue")),
+};
 
 // frappe-ui's own components, the reference a critic compares a control with; its code loads only
 // on this route, and the route is there only in developer mode
@@ -43,8 +48,7 @@ const target = computed(() => {
 	const [first, ...rest] = props.route;
 	if (first === "charts" && rest[0])
 		return { screen: SCREENS.explore, route: [], query: { ...props.query, chart: rest[0] } };
-	// /desk/insights/charts with no name: the charts list, which the sidebar's Charts opens
-	if (first === "charts") return { screen: CHARTS, route: [], query: props.query };
+	if (LISTS[first] && !rest[0]) return { screen: LISTS[first], route: [], query: props.query };
 	return { screen: SCREENS[first] || null, route: rest, query: props.query };
 });
 

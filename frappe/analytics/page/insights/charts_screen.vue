@@ -4,8 +4,7 @@
 // reads, who changed it and when, and the dashboards it is a card on; a click opens it; its ⋯ holds
 // the chart page's own actions (chart_actions.js). Search asks the server; a column head sorts.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Alert, Button, call, Dropdown, TextInput } from "frappe-ui";
-import { List, ListCell, ListHeader, ListHeaderCellSort, ListRow, ListRows } from "frappe-ui/list";
+import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "./errors.js";
@@ -21,7 +20,7 @@ import { relative_time } from "./dates.js";
 import { chart_href, dashboard_href, explore_href, go } from "./explore_link.js";
 import AddToDashboard from "./explore/add_to_dashboard.vue";
 import { made_from_spec } from "./explore/made_from.js";
-import ResultState from "./builder_shell/result_state.vue";
+import RecordList from "./record_list.vue";
 
 defineProps({
 	route: { type: Array, default: () => [] },
@@ -30,6 +29,15 @@ defineProps({
 const emit = defineEmits(["title", "actions"]);
 const host = useHost();
 
+const TYPE_WORDS = {
+	Number: __("Number"),
+	Line: __("Line"),
+	Bar: __("Bar"),
+	Row: __("Row"),
+	Donut: __("Pie"),
+	Table: __("Table"),
+	List: __("List"),
+};
 // a page of the newest first; a search reads the server, so a chart past the page is found
 const PAGE = 200;
 const charts = ref(null);
@@ -70,6 +78,7 @@ async function load() {
 			name: r.name,
 			title: r.chart_name || r.name,
 			chart_type: r.chart_type,
+			type: TYPE_WORDS[r.chart_type] || r.chart_type,
 			source: source_of(r.spec),
 			modified: r.modified,
 			modified_by: host.full_name?.(r.modified_by) || r.modified_by,
@@ -98,42 +107,29 @@ watch(search, () => {
 onBeforeUnmount(() => clearTimeout(typed));
 load();
 
-// -- sorting, by a column head
-
-const TYPE_WORDS = {
-	Number: __("Number"),
-	Line: __("Line"),
-	Bar: __("Bar"),
-	Row: __("Row"),
-	Donut: __("Pie"),
-	Table: __("Table"),
-	List: __("List"),
-};
-const sort = ref({ by: "modified", order: "desc" });
-const sort_value = {
-	title: (c) => c.title.toLowerCase(),
-	type: (c) => TYPE_WORDS[c.chart_type] || c.chart_type,
-	source: (c) => c.source.toLowerCase(),
-	modified: (c) => c.modified,
-	used: (c) => c.dashboards.length,
-};
-const sorted = computed(() => {
-	const rows = [...(charts.value || [])];
-	const value = sort_value[sort.value.by];
-	const sign = sort.value.order === "asc" ? 1 : -1;
-	return rows.sort((a, b) => {
-		const x = value(a);
-		const y = value(b);
-		return (x < y ? -1 : x > y ? 1 : 0) * sign;
-	});
-});
-const dir = (by) => (sort.value.by === by ? sort.value.order : null);
-function toggle_sort(by) {
-	sort.value =
-		sort.value.by === by
-			? { by, order: sort.value.order === "asc" ? "desc" : "asc" }
-			: { by, order: by === "modified" || by === "used" ? "desc" : "asc" };
-}
+const COLUMNS = [
+	{
+		key: "title",
+		label: __("Title"),
+		width: "minmax(0,1.6fr)",
+		sort: (c) => c.title.toLowerCase(),
+	},
+	{ key: "type", label: __("Type"), width: "6rem", sort: (c) => c.type },
+	{
+		key: "source",
+		label: __("Reads"),
+		width: "minmax(0,1fr)",
+		sort: (c) => c.source.toLowerCase(),
+	},
+	{ key: "modified", label: __("Changed"), width: "12rem", first: "desc" },
+	{
+		key: "used",
+		label: __("On dashboards"),
+		width: "minmax(0,1fr)",
+		first: "desc",
+		sort: (c) => c.dashboards.length,
+	},
+];
 
 // -- a row: open it, and its menu
 
@@ -147,7 +143,7 @@ function menu_for(c) {
 				on: {
 					rename: () => dialogs.value?.rename(c_with_modified(c)),
 					duplicate: () => duplicate(c),
-					add: () => (adding.value = { chart: c, anchor: anchors[c.name] || null }),
+					add: () => (adding.value = { chart: c, anchor: list.value?.anchor(c) }),
 					copy_link: () => copy_link(c),
 					remove: () => dialogs.value?.remove(c),
 				},
@@ -156,9 +152,9 @@ function menu_for(c) {
 		)
 	);
 }
-const anchors = {};
-function opened(c, open) {
-	if (open && !may.value[c.name])
+const list = ref(null);
+function opened(c) {
+	if (!may.value[c.name])
 		chart_permissions(c.name)
 			.then((p) => (may.value = { ...may.value, [c.name]: p }))
 			.catch(() => null);
@@ -223,6 +219,11 @@ const count_words = computed(() => {
 	if (more.value) return __("The {0} changed last", [n]);
 	return n === 1 ? __("1 chart") : __("{0} charts", [n]);
 });
+const empty_words = computed(() =>
+	search.value.trim()
+		? __('No chart named "{0}"', [search.value.trim()])
+		: __("No charts yet. Explore a DocType and save what you build as a chart.")
+);
 const used_words = (c) =>
 	c.dashboards.length === 0
 		? "–"
@@ -245,180 +246,48 @@ const CHART_ICONS = {
 </script>
 
 <template>
-	<div class="h-full overflow-y-auto bg-surface-base" data-charts="root">
-		<div class="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6">
-			<div class="flex flex-wrap items-center justify-between gap-3">
-				<TextInput
-					v-model="search"
-					class="w-full sm:w-72"
-					type="search"
-					:placeholder="__('Search charts by name')"
-					:aria-label="__('Search charts by name')"
-					data-charts="search"
-				>
-					<template #prefix>
-						<span class="lucide-search size-4 text-ink-gray-5" aria-hidden="true" />
-					</template>
-				</TextInput>
-				<span v-if="charts" class="text-sm text-ink-gray-5" data-charts="count">
-					{{ count_words }}
-				</span>
-			</div>
-
-			<Alert
-				v-if="note"
-				theme="green"
-				:title="note.text"
-				:primary-action="note.action"
-				dismissible
-				data-charts="note"
-				@dismiss="note = null"
-			/>
-			<ResultState
-				v-if="error"
-				kind="failed"
-				:message="__('The charts could not be read')"
-				:detail="error"
-				:actions="[{ key: 'retry', label: __('Retry'), icon: 'lucide-rotate-cw' }]"
-				@action="load"
-			/>
-			<p
-				v-else-if="charts && !charts.length"
-				class="text-p-base text-ink-gray-5"
-				data-charts="empty"
+	<RecordList
+		ref="list"
+		v-model:search="search"
+		name="charts"
+		:rows="charts"
+		:columns="COLUMNS"
+		:href="(c) => chart_href(c.name)"
+		:icon="(c) => CHART_ICONS[c.chart_type] || 'lucide-chart-column'"
+		:menu="menu_for"
+		:count_words="count_words"
+		:empty_words="empty_words"
+		:failed_words="__('The charts could not be read')"
+		:error="error"
+		:search_label="__('Search charts by name')"
+		:note="note"
+		@open="open_chart"
+		@retry="load"
+		@menu-open="opened"
+		@dismiss-note="note = null"
+	>
+		<template #cell-used="{ row }">
+			<a
+				v-if="row.dashboards.length === 1"
+				:href="dashboard_href(row.dashboards[0].name)"
+				class="truncate hover:underline"
+				@click.prevent.stop="go(host, dashboard_href(row.dashboards[0].name))"
+				>{{ used_words(row) }}</a
 			>
-				{{
-					search.trim()
-						? __('No chart named "{0}"', [search.trim()])
-						: __(
-								"No charts yet. Explore a DocType and save what you build as a chart."
-						  )
-				}}
-			</p>
-			<div
-				v-else-if="charts"
-				class="overflow-x-auto rounded border border-outline-gray-1"
-				data-charts="list"
+			<span
+				v-else
+				class="truncate"
+				:title="
+					row.dashboards.length
+						? row.dashboards.map((d) => d.dashboard_name || d.name).join(', ')
+						: __('On no dashboard you can read')
+				"
+				>{{ used_words(row) }}</span
 			>
-				<List
-					class="w-full min-w-[44rem] list-row-px-3"
-					:columns="[
-						'minmax(0,1.6fr)',
-						'6rem',
-						'minmax(0,1fr)',
-						'12rem',
-						'minmax(0,1fr)',
-						'2.5rem',
-					]"
-				>
-					<ListHeader>
-						<ListHeaderCellSort
-							:direction="dir('title')"
-							@click="toggle_sort('title')"
-							>{{ __("Title") }}</ListHeaderCellSort
-						>
-						<ListHeaderCellSort
-							:direction="dir('type')"
-							@click="toggle_sort('type')"
-							>{{ __("Type") }}</ListHeaderCellSort
-						>
-						<ListHeaderCellSort
-							:direction="dir('source')"
-							@click="toggle_sort('source')"
-							>{{ __("Reads") }}</ListHeaderCellSort
-						>
-						<ListHeaderCellSort
-							:direction="dir('modified')"
-							@click="toggle_sort('modified')"
-							>{{ __("Changed") }}</ListHeaderCellSort
-						>
-						<ListHeaderCellSort
-							:direction="dir('used')"
-							@click="toggle_sort('used')"
-							>{{ __("On dashboards") }}</ListHeaderCellSort
-						>
-						<ListCell
-							><span class="sr-only">{{ __("Actions") }}</span></ListCell
-						>
-					</ListHeader>
-					<ListRows :items="sorted" :item-key="(c) => c.name" v-slot="{ item, value }">
-						<ListRow
-							:value="value"
-							:data-chart-row="item.name"
-							@click="open_chart(item)"
-						>
-							<ListCell class="gap-2">
-								<span
-									:class="CHART_ICONS[item.chart_type] || 'lucide-chart-column'"
-									class="size-4 shrink-0 text-ink-gray-5"
-									aria-hidden="true"
-								/>
-								<a
-									:href="chart_href(item.name)"
-									class="truncate text-ink-gray-8"
-									:title="item.title"
-									@click.prevent.stop="open_chart(item)"
-									>{{ item.title }}</a
-								>
-							</ListCell>
-							<ListCell class="text-ink-gray-6">{{
-								TYPE_WORDS[item.chart_type] || item.chart_type
-							}}</ListCell>
-							<ListCell class="text-ink-gray-6">
-								<span class="truncate" :title="item.source">{{
-									item.source || "–"
-								}}</span>
-							</ListCell>
-							<ListCell class="text-ink-gray-6">
-								<span class="truncate"
-									>{{ item.modified_by }} · {{ when(item.modified) }}</span
-								>
-							</ListCell>
-							<ListCell class="text-ink-gray-6">
-								<a
-									v-if="item.dashboards.length === 1"
-									:href="dashboard_href(item.dashboards[0].name)"
-									class="truncate hover:underline"
-									@click.prevent.stop="
-										go(host, dashboard_href(item.dashboards[0].name))
-									"
-									>{{ used_words(item) }}</a
-								>
-								<span
-									v-else
-									class="truncate"
-									:title="
-										item.dashboards.length
-											? item.dashboards
-													.map((d) => d.dashboard_name || d.name)
-													.join(', ')
-											: __('On no dashboard you can read')
-									"
-									>{{ used_words(item) }}</span
-								>
-							</ListCell>
-							<ListCell class="justify-end" @click.stop>
-								<Dropdown
-									:options="menu_for(item)"
-									align="end"
-									@update:open="(o) => opened(item, o)"
-								>
-									<template #default="{ ...attrs }">
-										<Button
-											v-bind="attrs"
-											variant="ghost"
-											icon="lucide-ellipsis"
-											:aria-label="__('Actions for {0}', [item.title])"
-											:ref="(b) => b && (anchors[item.name] = b.$el || b)"
-										/>
-									</template>
-								</Dropdown>
-							</ListCell>
-						</ListRow>
-					</ListRows>
-				</List>
-			</div>
-		</div>
+		</template>
+		<template #cell-modified="{ row }">
+			<span class="truncate">{{ row.modified_by }} · {{ when(row.modified) }}</span>
+		</template>
 		<ChartDialogs ref="dialogs" @renamed="renamed" @deleted="deleted" />
 		<AddToDashboard
 			v-if="adding"
@@ -428,5 +297,5 @@ const CHART_ICONS = {
 			@added="(d) => added(adding.chart, d)"
 			@close="adding = null"
 		/>
-	</div>
+	</RecordList>
 </template>
