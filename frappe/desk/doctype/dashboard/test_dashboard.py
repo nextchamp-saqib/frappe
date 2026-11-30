@@ -26,4 +26,4 @@ class TestDashboard(IntegrationTestCase):
 		dashboard = frappe.get_doc(
 			{"doctype": "Dashboard", "dashboard_name": "_Test Filters", "filters_json": "5"}
 		)
-		self.assertRaises(frappe.ValidationError, dashboard.validate)
+		self.assertRaisesRegex(frappe.ValidationError, "must be a list", dashboard.validate)
