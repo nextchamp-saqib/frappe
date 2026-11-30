@@ -62,6 +62,19 @@ export function why_fixed(spec, __ = ID) {
 		return __("a filter matches any of several conditions");
 	if (specs.some((sp) => (sp.order_by || []).some((o) => o.values)))
 		return __("a group's values are in an order you arranged");
+	// a step's result beside a DocType's numbers is the engine's to read (steps_from_spec): name both,
+	// so a person sees which two to make apart
+	for (const sp of specs) {
+		const step = parts(sp).find((p) => p.step);
+		const other = parts(sp).find((p) => p.doctype);
+		if (step && other)
+			return __("it reads {0} from the step “{1}” beside {2} from {3}", [
+				step.label || step.key,
+				step.step,
+				other.label || other.key,
+				other.doctype,
+			]);
+	}
 	const formula = specs.flatMap((sp) => sp.metrics || []).find((m) => m.formula);
 	if (formula)
 		return __("it works out {0} as {1}", [formula.label || formula.key, words(formula)]);

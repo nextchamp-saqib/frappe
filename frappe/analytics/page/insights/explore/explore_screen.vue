@@ -745,7 +745,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			v-else-if="ex.fixed.value"
 			ref="fixed_el"
 			:chart="ex.fixed.value"
-			:title="page_title"
+			:title="chart_ref?.title || ''"
 			:panel_open="panel_open"
 			@kept="ex.reopen()"
 		/>

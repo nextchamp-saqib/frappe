@@ -73,6 +73,36 @@ test("a chart Explore cannot change says why, in a person's words", () => {
     }),
     "it works out Average Net Sales as Net Sales / Customers"
   );
+  // RP-B1: its formula is one Explore can show; the step beside a DocType is not
+  assert.equal(
+    why_fixed({
+      metrics: [
+        { key: "new", label: "New", step: "first invoice", aggregate: "count" },
+        {
+          key: "billed",
+          label: "Billed",
+          doctype: "Sales Invoice",
+          aggregate: "count_distinct",
+          field: "customer",
+        },
+        { key: "returning", label: "Returning", formula: "{billed} - {new}" },
+      ],
+      steps: {
+        "first invoice": {
+          metrics: [
+            {
+              key: "first",
+              doctype: "Sales Invoice",
+              aggregate: "min",
+              field: "posting_date",
+            },
+          ],
+          group_by: ["customer"],
+        },
+      },
+    }),
+    "it reads New from the step “first invoice” beside Billed from Sales Invoice"
+  );
   assert.equal(
     why_fixed({ metrics: [{ metric: "Leads" }, { metric: "Opportunities" }] }),
     "it reads more than one DocType or Metric"
