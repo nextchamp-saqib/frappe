@@ -596,7 +596,10 @@ const AGG_ICONS = {
 };
 
 /** Count, "Sum of…" and the rest, a saved metric, a formula. */
-export function values_level(v, { formula = true } = {}) {
+// `saved`: the source's own saved metrics (search_metrics of its DocType), certified first. The
+// certified ones are the first group a person meets, and a search finds any of them by its name
+// (grammar P4); the rest of the site's stay under "A saved metric…".
+export function values_level(v, { formula = true, saved = [] } = {}) {
 	const self = self_of(v);
 	const fields = v.fields.value.filter((f) => !f.via);
 	const noun = currency_noun(self_label(v));
@@ -723,6 +726,20 @@ export function values_level(v, { formula = true } = {}) {
 					}
 				),
 		});
+	const saved_row = (m) => ({
+		key: `saved:${m.name}`,
+		label: m.metric_name || m.name,
+		hint: m.certified ? "" : __("saved metric"),
+		icon: "lucide-circle-check",
+		number: { kind: "saved", name: m.name },
+	});
+	const own = self ? saved : [];
+	const certified = own.filter((m) => m.certified).map(saved_row);
+	search_only.unshift(
+		...own
+			.filter((m) => !m.certified)
+			.map((m) => ({ ...saved_row(m), group: __("Saved metrics") }))
+	);
 	if (formula)
 		items.push({
 			key: "formula",
@@ -734,7 +751,10 @@ export function values_level(v, { formula = true } = {}) {
 	return {
 		placeholder: __("Add a value…"),
 		noun: __("value"),
-		groups: [{ label: "", items }],
+		groups: [
+			{ label: __("Certified metrics"), items: certified },
+			{ label: "", items },
+		].filter((g) => g.items.length),
 		search_only,
 		search_only_label: __("Of a field"),
 		hints: "always",

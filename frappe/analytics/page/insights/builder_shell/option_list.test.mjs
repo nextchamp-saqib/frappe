@@ -470,6 +470,44 @@ test("a value found by its field's name: each kind of it, no kind picked first",
   assert.equal(search_groups(level, "").length, 1);
 });
 
+test("a saved metric is found by its name, under its own heading, before the fields (critic 4 #6)", () => {
+  const level = {
+    groups: [
+      {
+        label: "Certified metrics",
+        items: [{ key: "saved:ns", label: "Net Sales" }],
+      },
+      { label: "", items: [{ key: "Count", label: "Count of invoices" }] },
+    ],
+    search_only: [
+      { key: "saved:sr", label: "Sales Returns", group: "Saved metrics" },
+      {
+        key: "Count Distinct:sales_partner",
+        label: "Unique count of Sales Partner",
+      },
+    ],
+    search_only_label: "Of a field",
+  };
+  assert.deepEqual(
+    search_groups(level, "net sales").map((g) => [
+      g.label,
+      g.items.map((i) => i.key),
+    ]),
+    [["Certified metrics", ["saved:ns"]]]
+  );
+  assert.deepEqual(
+    search_groups(level, "sales").map((g) => [
+      g.label,
+      g.items.map((i) => i.key),
+    ]),
+    [
+      ["Certified metrics", ["saved:ns"]],
+      ["Saved metrics", ["saved:sr"]],
+      ["Of a field", ["Count Distinct:sales_partner"]],
+    ]
+  );
+});
+
 test("a search keeps the first group first where the level says so, and leaves a module unsearched", () => {
   const level = {
     first_stays: "Often explored",

@@ -1,6 +1,6 @@
 // What the list inside a picker shows for a search, and what a key does in it (grammar P3 to P5).
 // A level is { groups: [{ label, items }], search_only?: items, search_only_label? }; an item is
-// { key, label, hint?, disabled?, next?, into? }. Kept apart from the component so it is tested.
+// { key, label, hint?, disabled?, next?, into?, group? }. Kept apart from the component so it is tested.
 
 const WORD = /[^\p{L}\p{N}]+/u;
 
@@ -111,10 +111,16 @@ export function search_groups(level, query, further_label = "Fields of linked re
 			groups.unshift(...first);
 		else groups.splice(1, 0, ...first);
 	}
+	// a row only a search reaches may name its own heading (`group`: a saved metric among fields);
+	// the heading of the closest match comes first
 	if (q && level.search_only?.length) {
-		const extra = keep(level.search_only);
-		if (extra.length)
-			groups.push({ label: level.search_only_label || further_label, items: extra });
+		const extra = new Map();
+		for (const it of keep(level.search_only)) {
+			const label = it.group ?? (level.search_only_label || further_label);
+			if (!extra.has(label)) extra.set(label, []);
+			extra.get(label).push(it);
+		}
+		for (const [label, items] of extra) groups.push({ label, items });
 	}
 	// a level that makes what was typed (a new dashboard) offers it last, unless a row has the name;
 	// marked, so a list where it is all that is left says first that nothing matched

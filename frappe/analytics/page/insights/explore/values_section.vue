@@ -172,6 +172,20 @@ watch(
 	},
 	{ immediate: true }
 );
+// the source's own saved metrics, for the value picker's first group and its search (grammar P4)
+const own_metrics = ref([]);
+watch(
+	() => (step.value?.source.type === "DocType" ? step.value.source.name : null),
+	async (doctype) => {
+		own_metrics.value = [];
+		if (!doctype) return;
+		const found = await call("frappe.analytics.api.search_metrics", { doctype }).catch(
+			() => []
+		);
+		if (step.value?.source.name === doctype) own_metrics.value = found || [];
+	},
+	{ immediate: true }
+);
 function other_doctype(n) {
 	const self = step.value?.source.type === "DocType" ? step.value.source.name : null;
 	if (n.kind === "field" && n.doctype) return __(n.doctype);
@@ -444,7 +458,7 @@ const root = computed(() => {
 	const n = open.value.index >= 0 ? shown.value[open.value.index] : null;
 	// a value's actions: read when can_save_metric is known, so a refused Save says so
 	void can_save_metric.value;
-	const level = values_level(ex);
+	const level = values_level(ex, { saved: own_metrics.value });
 	// the way to a second step (grammar S5): the grouped result's rows counted, not grouped again
 	if (!n && ex.offers_next?.value)
 		level.groups.push({
@@ -698,7 +712,7 @@ async function pick_own_part(pick_field) {
 	}
 }
 function own_part_level(where) {
-	const level = values_level(ex, { formula: false });
+	const level = values_level(ex, { formula: false, saved: own_metrics.value });
 	const row = {
 		key: "own:where",
 		label: where.length ? __("And where…") : __("Only where…"),
