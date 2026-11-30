@@ -77,7 +77,15 @@ test("the rest as Other is refused, with the reason, where it cannot be one righ
   s.group = [{ field: "customer" }];
   assert.equal(other_refusal(s, parts(s)), "");
   s.group = [{ field: "customer" }, { field: "territory" }];
-  assert.match(other_refusal(s, parts(s)), /one grouping/);
+  // the groupings are named, and one a currency way added says why it is there (critic 4 F-16)
+  assert.match(
+    other_refusal(s, parts(s)),
+    /one grouping besides a date: this step groups by Customer, Territory/
+  );
+  assert.match(
+    other_refusal(s, { ...parts(s), added: ["territory"] }),
+    /Territory was added to keep each currency apart/
+  );
   s.group = [{ field: "customer" }];
   s.numbers = [
     {

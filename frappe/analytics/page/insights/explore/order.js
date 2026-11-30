@@ -80,8 +80,20 @@ export function show_words(step, { groups, names }, __ = fill) {
 }
 
 /** Why the rest cannot be one row "Other" for this step, in words (N3); empty when it can. */
-export function other_refusal(step, { groups, labels }, __ = fill) {
-	if (groups.length !== 1) return __("The rest as Other takes one grouping besides a date");
+export function other_refusal(step, { groups, labels, added = [] }, __ = fill) {
+	if (groups.length !== 1) {
+		// the groupings named, so the person sees which one is too many (critic 4 F-16); one a
+		// currency way added says so
+		const kept = groups.filter((g) => added.includes(g.column)).map((g) => g.label);
+		if (kept.length)
+			return __(
+				"The rest as Other takes one grouping besides a date: {0} was added to keep each currency apart",
+				[kept.join(", ")]
+			);
+		return __("The rest as Other takes one grouping besides a date: this step groups by {0}", [
+			groups.map((g) => g.label).join(", "),
+		]);
+	}
 	if (groups[0].ranges) return __("{0} is in ranges: each range shows", [groups[0].label]);
 	if (groups[0].each)
 		return __("A record can be in several {0}: the rest is not one row", [groups[0].label]);

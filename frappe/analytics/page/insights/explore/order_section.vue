@@ -30,7 +30,16 @@ const groups = computed(() => (step.value ? orderable_groups(step.value, label_o
 const labels = computed(() => ex.labels.value);
 // a sort names a value by its label (the panel) or its key (a column head)
 const names = computed(() => labels.value.map((l, k) => [l, ex.value_keys.value[k]]));
-const parts = computed(() => ({ groups: groups.value, labels: labels.value, names: names.value }));
+// the groupings a currency way added ("In each company"), which Show's reason names
+const added = computed(() =>
+	groups.value.map((g) => g.column).filter((c) => ex.by_way?.value.has(`${ex.at.value}:${c}`))
+);
+const parts = computed(() => ({
+	groups: groups.value,
+	labels: labels.value,
+	names: names.value,
+	added: added.value,
+}));
 const order_value = computed(() => order_words(step.value, parts.value, __));
 // the engine gives no Other when the rest is in several currencies: Show says so, not "Other"
 const other_refused = computed(() =>
