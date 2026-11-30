@@ -794,12 +794,17 @@ const SECTIONS = [
 						</ListRows>
 					</List>
 				</div>
+				<!-- a table of records with selection, drawn as the stories draw one line of text: 44px rows
+				     (Virtual), the first column ink-gray-8 and the rest ink-gray-7 (Columns), numbers at the
+				     end with `align`. Without `row-height` frappe-ui's rows are as tall as their text (21px),
+				     which no story draws -->
 				<div data-ref="list-table" class="rounded border border-outline-gray-1">
 					<List
 						v-model:selection="selection"
 						v-model:active="active"
 						class="w-full list-row-px-3"
 						:columns="['minmax(0,1fr)', '7rem', '10rem', '7rem']"
+						:row-height="44"
 						selectable
 					>
 						<ListHeader>
@@ -810,13 +815,13 @@ const SECTIONS = [
 							>
 							<ListHeaderCellSort
 								:direction="dir('invoices')"
-								class="justify-end"
+								align="end"
 								@click="toggle_sort('invoices')"
 								>Invoices</ListHeaderCellSort
 							>
 							<ListHeaderCellSort
 								:direction="dir('amount')"
-								class="justify-end"
+								align="end"
 								@click="toggle_sort('amount')"
 								>Amount</ListHeaderCellSort
 							>
@@ -832,15 +837,19 @@ const SECTIONS = [
 							v-slot="{ item, value }"
 						>
 							<ListRow :value="value">
+								<ListCell>
+									<span class="truncate text-base text-ink-gray-8">{{
+										item.name
+									}}</span>
+								</ListCell>
 								<ListCell
-									><span class="truncate">{{ item.name }}</span></ListCell
+									class="justify-end text-base tabular-nums text-ink-gray-7"
+									>{{ item.invoices }}</ListCell
 								>
-								<ListCell class="justify-end tabular-nums">{{
-									item.invoices
-								}}</ListCell>
-								<ListCell class="justify-end tabular-nums">{{
-									money(item.amount)
-								}}</ListCell>
+								<ListCell
+									class="justify-end text-base tabular-nums text-ink-gray-7"
+									>{{ money(item.amount) }}</ListCell
+								>
 								<ListCell
 									><Badge
 										:theme="
@@ -858,7 +867,7 @@ const SECTIONS = [
 					<List class="w-full list-row-px-3" :columns="['minmax(0,1fr)', '10rem']">
 						<ListHeader>
 							<ListHeaderCellSort :direction="null">Customer</ListHeaderCellSort>
-							<ListHeaderCellSort :direction="null" class="justify-end"
+							<ListHeaderCellSort :direction="null" align="end"
 								>Amount</ListHeaderCellSort
 							>
 						</ListHeader>
