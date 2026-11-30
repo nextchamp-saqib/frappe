@@ -210,8 +210,9 @@ const one_figure = computed(() => {
 	);
 });
 const number_like = computed(() => ex.chart_type.value === "Number" && one_figure.value);
-// a number shows what the reader's User Permissions let them read: said under it, as a chart says it
-const limited = computed(() => limited_note(result.value?.limited_by, { __ }));
+// what the reader's permissions let them read, said once in the line over the result, whatever
+// shows under it: a number, a chart, a Table, a list or nothing (critic 5 A-6, C-8)
+const limited = computed(() => limited_note((result.value || rows.value)?.limited_by, { __ }));
 const number_card = computed(() => {
 	const r = result.value;
 	if (!r || !number_like.value) return null;
@@ -381,19 +382,15 @@ const table_words = computed(() => {
 		};
 	if (table_state.value !== "empty") return {};
 	// none the reader can read is not none at all: a permission may hide the rest (critic 4 F-41)
+	// (the line over the result says what they may read)
 	const shown = current_mode.value === "rows" ? ex.rows.value : result.value;
-	const limits = shown?.limited_by;
-	const hidden = limited_note(limits, { __ });
-	// the records the reader's User Permissions name; a rule alone the message says already
-	const named = (limits || []).some((l) => l.values?.length) ? hidden : "";
 	// no row at all is said as a dashboard's card says it, whatever the filters (`api.why_empty`)
 	const none = !narrowed_by.value.length || shown?.empty?.cause === "none";
-	if (none && hidden)
-		return { message: __("No {0} you can read.", [many.value]), detail: named };
+	if (none && limited.value) return { message: __("No {0} you can read.", [many.value]) };
 	if (none) return { message: __("No {0} yet.", [many.value]) };
 	return {
 		message: __("No {0} match these filters.", [many.value]),
-		detail: [...narrowed_by.value, hidden].filter(Boolean).join(" · "),
+		detail: narrowed_by.value.join(" · "),
 		actions: [{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" }],
 	};
 });
@@ -954,7 +951,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				<!-- what the result is: its title where the page's head does not say it, and its period
 				and filters (U4), over whatever shows under it -->
 				<div
-					v-if="step && !ex.refused.value && (result_title || subtitle)"
+					v-if="step && !ex.refused.value && (result_title || subtitle || limited)"
 					class="min-w-0 shrink-0"
 					data-explore="result-head"
 				>
@@ -968,6 +965,12 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					<p v-if="subtitle" class="text-p-sm text-ink-gray-5" data-explore="subtitle">
 						{{ subtitle }}
 					</p>
+					<ChartNote
+						v-if="limited"
+						class="mt-1"
+						:note="limited"
+						data-explore="limited"
+					/>
 				</div>
 				<template v-if="show_chart && !ex.refused.value">
 					<div
@@ -985,7 +988,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:formats="host.number_formats"
 							:empty_message="number_empty"
 						/>
-						<ChartNote v-if="limited" :note="limited" />
 					</div>
 					<!-- a chart that cannot be drawn is hidden, still told what to draw; the note says why -->
 					<!-- below md the page scrolls: 58% of a long result would be screens tall -->
@@ -1001,7 +1003,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:chart_type="rows_chart.chart_type"
 							:columns="rows_chart.columns"
 							:rows="rows_chart.rows"
-							:limited_by="rows_chart.limited_by"
 							:options="chart_options"
 							:card="false"
 							@drawn="(d) => (drawn = d)"
@@ -1013,7 +1014,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:columns="shown_result.columns"
 							:rows="result.rows"
 							:partial="result.partial"
-							:limited_by="result.limited_by || null"
 							:range_end="result.covers?.end || null"
 							:options="chart_options"
 							:card="false"
@@ -1068,6 +1068,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					sortable
 					:head_menu="head_menu"
 					:doctype="records_of"
+					:pages="current_mode === 'rows'"
 					:more_loading="ex.loading.value && Boolean(table?.rows.length)"
 					@sort="(v) => (sorted_step.sort = v)"
 					@more="ex.refresh({ more: true })"
