@@ -35,15 +35,22 @@ const suggestions = computed(() => {
 		(a, b) => b.label.toLowerCase().startsWith(q) - a.label.toLowerCase().startsWith(q)
 	);
 });
-function push(t) {
-	tokens.value = [...tokens.value, t];
+// one write for all the parts a key adds: the model is the owner's, and reads the old tokens
+// until the owner draws again, so a second write in the same key would drop the first
+function push(...parts) {
+	tokens.value = [...tokens.value, ...parts];
 	typed.value = "";
 	hl.value = 0;
 	nextTick(() => input.value?.focus());
 }
-function flush_number() {
+// a number still being typed, as its part
+function typed_number() {
 	const n = typed.value.trim();
-	if (/^\d+(\.\d+)?$/.test(n)) push({ n });
+	return /^\d+(\.\d+)?$/.test(n) ? [{ n }] : [];
+}
+function flush_number() {
+	const n = typed_number();
+	if (n.length) push(...n);
 }
 function keys(e) {
 	const ch = e.key;
@@ -55,9 +62,10 @@ function keys(e) {
 		props.choices.some((c) => c.label.toLowerCase().includes(q));
 	if (ch.length === 1 && "+-*/×÷−()".includes(ch) && !in_name) {
 		e.preventDefault();
-		flush_number();
-		if ("()".includes(ch)) push({ p: ch });
-		else push({ op: { "×": "*", "÷": "/", "−": "-" }[ch] || ch });
+		const part = "()".includes(ch)
+			? { p: ch }
+			: { op: { "×": "*", "÷": "/", "−": "-" }[ch] || ch };
+		push(...typed_number(), part);
 	} else if (ch === "Backspace" && !typed.value && tokens.value.length) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -156,10 +164,20 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 				variant="ghost"
 				:label="s"
 				:aria-label="s"
-				@click="push({ op })"
+				@click="push(...typed_number(), { op })"
 			/>
-			<Button size="sm" variant="ghost" label="(" @click="push({ p: '(' })" />
-			<Button size="sm" variant="ghost" label=")" @click="push({ p: ')' })" />
+			<Button
+				size="sm"
+				variant="ghost"
+				label="("
+				@click="push(...typed_number(), { p: '(' })"
+			/>
+			<Button
+				size="sm"
+				variant="ghost"
+				label=")"
+				@click="push(...typed_number(), { p: ')' })"
+			/>
 			<slot name="add" />
 		</div>
 	</div>
