@@ -57,7 +57,7 @@ function enter(e) {
 		</div>
 		<div class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5" data-step-foot>
 			<span
-				class="min-w-0 flex-1 truncate px-1 text-sm text-ink-gray-5"
+				class="line-clamp-3 min-w-0 flex-1 px-1 text-sm text-ink-gray-5"
 				aria-live="polite"
 				:title="why_not"
 				>{{ why_not }}</span
