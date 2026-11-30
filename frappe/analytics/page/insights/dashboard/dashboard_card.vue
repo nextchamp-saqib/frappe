@@ -463,14 +463,7 @@ const figure_period = computed(() => {
 // the bar's values and interval that reached this card, so a filtered card never reads as
 // unfiltered (U6)
 const reached_text = computed(() => {
-	const missed = new Set(notes.value.map((n) => n.key));
-	const own = own_spec.value?.filters || [];
-	const held = data.value?.run?.record_as_filters || {};
-	const ran = Object.fromEntries((data.value?.run?.filters || []).map((f) => [f[0], f[1]]));
-	const out = Object.entries(props.values)
-		.filter(([k, v]) => values_of(v).length && !missed.has(k))
-		.filter(([k, v]) => !implied_by_own(k, values_of(v), own, held, ran[k]))
-		.map(([, v]) => value_of_bar(v));
+	const out = reached_filters.value.map(([, v]) => value_of_bar(v));
 	const own_interval = own_spec.value?.time?.interval || null;
 	const series = !is_number.value && !is_list.value;
 	if (series && props.interval && props.interval !== own_interval && !missed.has("(interval)"))
@@ -536,9 +529,16 @@ const state = computed(() => {
 	return is_number.value ? "number" : "chart";
 });
 // no rows: what left nothing, with the one control to change named (T3)
+// the bar's filters that reached the card and narrow it: one the card's own filter implies is
+// said, and offered, once, as the card's own (critic 4 #11)
 const reached_filters = computed(() => {
 	const missed = new Set(notes.value.map((n) => n.key));
-	return Object.entries(props.values).filter(([k, v]) => values_of(v).length && !missed.has(k));
+	const own = own_spec.value?.filters || [];
+	const held = data.value?.run?.record_as_filters || {};
+	const ran = Object.fromEntries((data.value?.run?.filters || []).map((f) => [f[0], f[1]]));
+	return Object.entries(props.values)
+		.filter(([k, v]) => values_of(v).length && !missed.has(k))
+		.filter(([k, v]) => !implied_by_own(k, values_of(v), own, held, ran[k]));
 });
 const period_reaches = computed(
 	() => Boolean(props.timespan) && !skipped.value.includes("(date)")
