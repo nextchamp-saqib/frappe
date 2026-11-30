@@ -26,6 +26,7 @@ from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, Filter, PeriodC
 from frappe.analytics.terms import (
 	AGGREGATES,
 	DESCENDANTS,
+	aggregate_term,
 	column_of,
 	currency_path,
 	filter_criterion,
@@ -520,7 +521,12 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 		engine.check_select_field_permission(r.doctype, r.field, parent)
 	q = frappe.qb.get_query(
 		r.doctype,
-		fields=[f"{r.link_field} as _k", {AGGREGATES[r.aggregate]: r.field or "*", "as": "_v"}],
+		fields=[
+			f"{r.link_field} as _k",
+			aggregate_term(r.aggregate, frappe.qb.DocType(r.doctype)[r.field]).as_("_v")
+			if r.aggregate == "avg"
+			else {AGGREGATES[r.aggregate]: r.field or "*", "as": "_v"},
+		],
 		filters=filters + extra,
 		group_by=r.link_field,
 		ignore_permissions=False,

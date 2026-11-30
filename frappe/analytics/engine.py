@@ -1106,7 +1106,8 @@ class Query:
 
 		if metric.aggregate in ("min", "max") and metric.field:
 			self.keep_date_type(metric, links.fieldtype_of(metric.field, self.derived))
-		if metric.field and is_term(metric.field, self.derived):
+		# an average is cast first (`aggregate_term`), which the framework's aggregate does not
+		if metric.field and (is_term(metric.field, self.derived) or metric.aggregate == "avg"):
 			fields.append(aggregate_term(metric.aggregate, terms(metric.field)).as_("_value"))
 		else:
 			fields.append({AGGREGATES[metric.aggregate]: metric.field or "*", "as": "_value"})

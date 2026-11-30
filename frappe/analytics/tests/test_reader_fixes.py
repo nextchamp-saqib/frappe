@@ -388,6 +388,30 @@ class TestReaderFixes(IntegrationTestCase):
 		frappe.set_user(USER)
 		self.assertEqual(run(spec)["rows"], [[2]])
 
+	def test_an_average_of_whole_numbers_keeps_its_places_on_every_database(self):
+		"""MariaDB gives an average of integers to 4 places (`div_precision_increment`), Postgres and
+		SQLite to more: (1 + 1 + 1 + 2 + 2 + 1) / 6 is 1.333333… on each."""
+		order = frappe.get_doc(
+			{"doctype": ORDER, "company": self.companies[0][1], "lines": [{"qty": q} for q in (2, 2, 1)]}
+		).insert()
+		try:
+			spec = {
+				"version": 1,
+				"metrics": [
+					{
+						"label": "Qty",
+						"doctype": LINE,
+						"parent_doctype": ORDER,
+						"aggregate": "avg",
+						"field": "qty",
+					}
+				],
+			}
+			[[average]] = run(spec)["rows"]
+			self.assertAlmostEqual(float(average), 8 / 6, places=9)
+		finally:
+			order.delete()
+
 	def test_a_saved_chart_on_a_child_table_is_not_locked_to_a_reader_of_its_parent(self):
 		spec = {
 			"version": 1,

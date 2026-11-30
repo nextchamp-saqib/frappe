@@ -228,13 +228,20 @@ DESK_INTERVALS = {
 }
 
 
+# 38 digits is the widest decimal DuckDB holds, which reads a step's rows
+AVG_TYPE = "DECIMAL(38, 9)"
+
+
 def aggregate_term(aggregate: str, term):
 	"""A metric's aggregate of a term, as pypika builds it."""
 	if aggregate == "count_distinct":
 		return fn.Count(term).distinct()
 	if aggregate == "count":
 		return fn.Count(term if term is not None else "*")
-	return {"sum": fn.Sum, "avg": fn.Avg, "min": fn.Min, "max": fn.Max}[aggregate](term)
+	if aggregate == "avg":
+		# MariaDB gives an average of integers to 4 places; of a decimal, to its scale + 4
+		return fn.Avg(fn.Cast(term, AVG_TYPE))
+	return {"sum": fn.Sum, "min": fn.Min, "max": fn.Max}[aggregate](term)
 
 
 def like_text(text: str) -> str:
