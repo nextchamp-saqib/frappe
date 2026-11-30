@@ -10,7 +10,7 @@ import { error_text } from "./errors.js";
 
 import { relative_time } from "./dates.js";
 import { delete_words } from "./dashboard/delete_words.js";
-import { dashboard_href, go } from "./explore_link.js";
+import { dashboard_door, dashboard_href, go } from "./explore_link.js";
 import NewDashboardDialog from "./new_dashboard_dialog.vue";
 import RecordList from "./record_list.vue";
 
@@ -67,6 +67,7 @@ async function load() {
 			name: r.name,
 			title: r.dashboard_name || r.name,
 			cards: own.get(r.name) || desk.get(r.name) || 0,
+			desk_view: Boolean(r.desk_view),
 			modified: r.modified,
 			modified_by: r.modified_by_name || r.modified_by,
 			maker: r.owner === host.user ? "" : r.owner_name || r.owner,
@@ -98,7 +99,7 @@ const COLUMNS = [
 
 // -- a row: open it, and its menu
 
-const open = (d) => go(host, dashboard_href(d.name));
+const open = (d) => go(host, dashboard_door(d));
 const may = ref({}); // dashboard name -> may delete, asked when its menu opens
 function opened(d) {
 	if (d.name in may.value) return;
@@ -210,8 +211,8 @@ const when = (value) => relative_time(value, host.locale, host.timezone);
 		name="dashboards"
 		:rows="dashboards"
 		:columns="COLUMNS"
-		:href="(d) => dashboard_href(d.name)"
-		:icon="() => 'lucide-layout-dashboard'"
+		:href="dashboard_door"
+		:icon="(d) => (d.desk_view ? 'lucide-external-link' : 'lucide-layout-dashboard')"
 		:menu="menu_for"
 		:count_words="count_words"
 		:empty_words="empty_words"
@@ -223,7 +224,17 @@ const when = (value) => relative_time(value, host.locale, host.timezone);
 		@menu-open="opened"
 	>
 		<template #cell-cards="{ row }">
-			<span>{{ row.cards || "–" }}</span>
+			<span
+				v-if="row.desk_view"
+				:title="
+					__(
+						'Opens on Desk\'s own dashboard page: Insights does not draw its charts yet'
+					)
+				"
+				data-dashboards-desk
+				>{{ __("Desk") }}</span
+			>
+			<span v-else>{{ row.cards || "–" }}</span>
 		</template>
 		<template #cell-modified="{ row }">
 			<span class="truncate">{{ row.modified_by }} · {{ when(row.modified) }}</span>

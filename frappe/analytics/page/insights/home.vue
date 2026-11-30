@@ -17,7 +17,7 @@ import { error_text } from "./errors.js";
 import { home_options } from "./home_search.js";
 import {
 	chart_href,
-	dashboard_href,
+	dashboard_door,
 	explore_href,
 	explore_intent,
 	go,
@@ -111,11 +111,11 @@ const options = computed(() => {
 				label: __("Dashboards"),
 				items: r.dashboards.map((d) => ({
 					key: `dashboard:${d.name}`,
-					icon: "lucide-layout-dashboard",
+					icon: d.desk_view ? "lucide-external-link" : "lucide-layout-dashboard",
 					label: __(d.dashboard_name || d.name),
 					hint: chart_count(d),
 					hint_searched: false,
-					href: dashboard_href(d.name),
+					href: dashboard_door(d),
 					go: () => open_dashboard(d),
 				})),
 			},
@@ -208,7 +208,7 @@ const open_explore = (target) => {
 	if (!target.filters && !target.metric) explore_intent(target.doctype || null, { fresh: true });
 	go(host, explore_href(target));
 };
-const open_dashboard = (dashboard) => go(host, dashboard_href(dashboard.name));
+const open_dashboard = (dashboard) => go(host, dashboard_door(dashboard));
 const open_chart = (chart) => go(host, chart_href(chart.name));
 const CHARTS_LIST = "/desk/insights/charts";
 const DASHBOARDS_LIST = "/desk/insights/dashboards";
@@ -233,9 +233,15 @@ const rows = (count, capped) =>
 		: __("{0} rows", [number(count)]);
 
 // the charts the user can compute, and of how many when some are not theirs to see
-function chart_count({ charts, usable }) {
-	if (usable < charts) return __("{0} charts, {1} you can read", [charts, usable]);
-	return charts === 1 ? __("1 chart") : __("{0} charts", [charts]);
+// one drawn by Desk's own view says it opens there (critic 5 #11)
+function chart_count({ charts, usable, desk_view }) {
+	const count =
+		usable < charts
+			? __("{0} charts, {1} you can read", [charts, usable])
+			: charts === 1
+			? __("1 chart")
+			: __("{0} charts", [charts]);
+	return desk_view ? __("{0}, in Desk", [count]) : count;
 }
 
 const first_time = computed(() => home.value && !home.value.dashboards.length);
@@ -440,7 +446,7 @@ const CARD =
 						<a
 							v-for="dashboard in shown_dashboards"
 							:key="dashboard.name"
-							:href="dashboard_href(dashboard.name)"
+							:href="dashboard_door(dashboard)"
 							:class="CARD"
 							@click="follow($event, () => open_dashboard(dashboard))"
 						>
@@ -448,7 +454,14 @@ const CARD =
 								class="grid size-8 shrink-0 place-items-center rounded-4 bg-surface-gray-2"
 								aria-hidden="true"
 							>
-								<span class="lucide-layout-dashboard size-4 text-ink-gray-6" />
+								<span
+									:class="
+										dashboard.desk_view
+											? 'lucide-external-link'
+											: 'lucide-layout-dashboard'
+									"
+									class="size-4 text-ink-gray-6"
+								/>
 							</span>
 							<span class="flex min-w-0 flex-col gap-1">
 								<span class="truncate text-base-medium text-ink-gray-8">

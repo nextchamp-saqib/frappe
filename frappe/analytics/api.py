@@ -1646,7 +1646,7 @@ def in_words(m: dict) -> str:
 			"Average": _("Average of {0}"),
 			"Min": _("Minimum of {0}"),
 			"Max": _("Maximum of {0}"),
-			"Count Distinct": _("Distinct count of {0}"),
+			"Count Distinct": _("Unique count of {0}"),
 		}.get(aggregate, aggregate + " {0}")
 		text = _("{0} of {1}").format(word.format(m.get("field_label") or m.get("field")), of)
 	conditions = [condition_in_words(f, m.get("document_type")) for f in m.get("filters") or []]
@@ -1787,13 +1787,20 @@ def get_list(
 ) -> list[dict]:
 	"""The charts', dashboards' and metrics' lists: `frappe.client.get_list`'s rows, each with
 	`modified_by_name`, the full name of who changed it last, as home says it, and `owner_name`,
-	who made it, when `owner` is asked for."""
+	who made it, when `owner` is asked for. A dashboard says whether Desk's own view draws it
+	(`desk_view`); one with nothing on it that opens for the user is left out."""
 	check_enabled()
 	if doctype not in LISTED:
 		frappe.throw(_("Insights lists only Charts, Dashboards and Metrics"), frappe.PermissionError)
 	rows = frappe.get_list(
 		doctype, fields=fields, filters=filters, order_by=order_by, limit_page_length=limit_page_length
 	)
+	if doctype == "Dashboard":
+		# one drawn by Desk's own view says so, and is listed only when something on it opens (critic 5 #11)
+		desk = desk_widgets([r.name for r in rows if r.get("name")])
+		for row in rows:
+			row["desk_view"] = row.get("name") in desk
+		rows = [r for r in rows if r.get("name") not in desk or desk[r.name][1]]
 	for row in rows:
 		if row.get("modified_by"):
 			row["modified_by_name"] = frappe.utils.get_fullname(row["modified_by"])
@@ -1824,6 +1831,8 @@ def get_home(text: str | None = None) -> dict:
 	counts = _chart_counts([d.name for d in dashboards], can_use_spec)
 	for d in dashboards:
 		d.update(counts.get(d.name, {"charts": 0, "usable": 0, "new": False}))
+		# Desk's own view draws it: its door is Desk's address
+		d["desk_view"] = bool(d["charts"]) and not d["new"]
 	# a dashboard of charts the user can compute none of would only show locks
 	dashboards = [d for d in dashboards if d["usable"] or not d["charts"]]
 	# analytics dashboards first; a dashboard of only Desk's old widgets after them
@@ -1936,7 +1945,7 @@ def _spec_checker():
 
 def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
 	"""Charts on each dashboard (its analytics items, else its old charts and number cards), and how
-	many of them the user can compute. Old widgets count as computable: Desk checks them itself."""
+	many of them the user can compute; an old widget as Desk's own view checks it (`desk_widgets`)."""
 	if not dashboards:
 		return {}
 	counts = {}
@@ -1957,6 +1966,20 @@ def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
 		if item.item_type == "Chart" and item.chart:
 			entry["charts"] += 1
 			entry["usable"] += bool(can_use_spec(specs.get(item.chart)))
+	for name, (widgets, usable) in desk_widgets([d for d in dashboards if d not in counts]).items():
+		counts[name] = {"charts": widgets, "usable": usable, "new": False}
+	return counts
+
+
+def desk_widgets(dashboards: list[str]) -> dict[str, tuple[int, int]]:
+	"""Of the dashboards drawn by Desk's own view (Desk's charts and number cards, no items), how
+	many widgets each holds and how many of them open for the user, by Desk's own check (its
+	`get_permitted_charts` and `get_permitted_cards`, which its view calls)."""
+	from frappe.desk.doctype.dashboard.dashboard import get_permitted_cards, get_permitted_charts
+
+	if not dashboards:
+		return {}
+	widgets = {}
 	for doctype in ("Dashboard Chart Link", "Number Card Link"):
 		for row in frappe.get_all(
 			doctype,
@@ -1964,12 +1987,19 @@ def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
 			fields=["parent", {"COUNT": "*", "as": "n"}],
 			group_by="parent",
 		):
-			if row.parent in counts and counts[row.parent]["new"]:
-				continue
-			entry = counts.setdefault(row.parent, {"charts": 0, "usable": 0, "new": False})
-			entry["charts"] += row.n
-			entry["usable"] += row.n
-	return counts
+			widgets[row.parent] = widgets.get(row.parent, 0) + row.n
+	with_items = set(
+		frappe.get_all(
+			"Dashboard Item",
+			filters={"parent": ["in", list(widgets)], "parenttype": "Dashboard"},
+			pluck="parent",
+		)
+	)
+	return {
+		name: (n, len(get_permitted_charts(name)) + len(get_permitted_cards(name)))
+		for name, n in widgets.items()
+		if name not in with_items
+	}
 
 
 def _worked_with(metrics: list[dict]) -> list[str]:

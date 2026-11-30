@@ -25,7 +25,7 @@ import ResultState from "../builder_shell/result_state.vue";
 import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { relative_time } from "../dates.js";
-import { dashboard_href, explore_href } from "../explore_link.js";
+import { dashboard_href, desk_dashboard_href, explore_href } from "../explore_link.js";
 import { describe } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import { pick_date_field } from "../explore/state.js";
@@ -83,9 +83,7 @@ async function open() {
 		!d.editing.value &&
 		(await d.has_desk_widgets())
 	) {
-		host.navigate?.(`/desk/dashboard-view/${encodeURIComponent(dash.value.name)}`, {
-			replace: true,
-		});
+		host.navigate?.(desk_dashboard_href(dash.value.name), { replace: true });
 		return;
 	}
 	report();

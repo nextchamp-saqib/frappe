@@ -38,6 +38,10 @@ export const chart_href = (name) => `/desk/insights/charts/${encodeURIComponent(
 
 // A dashboard, as its reader sees it: a screen of this page.
 export const dashboard_href = (name) => `/desk/insights/dashboards/${encodeURIComponent(name)}`;
+// One of Desk's own dashboards (its charts and number cards, which Insights does not draw) opens at
+// Desk's own address (critic 5 #11); a row that says `desk_view` is one.
+export const desk_dashboard_href = (name) => `/desk/dashboard-view/${encodeURIComponent(name)}`;
+export const dashboard_door = (d) => (d.desk_view ? desk_dashboard_href : dashboard_href)(d.name);
 
 // Goes to a screen through the host; a caller with no host loads the page. `replace` takes the
 // place of the address on screen, for a forward Back should skip.
