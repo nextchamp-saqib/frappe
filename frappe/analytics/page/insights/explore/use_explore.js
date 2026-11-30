@@ -729,6 +729,16 @@ export function use_explore(props, { embedded = false } = {}) {
 
 	// -- opening: from the address
 
+	// what the card ran that Explore cannot hold (a filter on a record), said over its numbers
+	function left_out_words(q) {
+		const left = parse(q.left_out);
+		if (!Array.isArray(left) || !left.length) return "";
+		return __(
+			"Not with {0}, which Explore cannot hold yet: its numbers can differ from the card's.",
+			[left.join(", ")]
+		);
+	}
+
 	function parse(value) {
 		if (!value) return null;
 		if (typeof value !== "string") return value;
@@ -815,6 +825,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				// from a dashboard's card: the chart with the dashboard's filters and period over it,
 				// as unsaved work; its type, title and options stay the chart's
 				const over = run_over_chart(c.spec, parse(q.spec));
+				const left = left_out_words(q);
 				const shown = over ? await steps_for_spec(over, c.chart_type) : null;
 				if (shown) {
 					const { explore, ...options } = c.options || {};
@@ -824,13 +835,19 @@ export function use_explore(props, { embedded = false } = {}) {
 					steps.value = shown;
 					at.value = shown.length - 1;
 					note.value = {
-						text: __(
-							"Shown with the dashboard's filters and period, which the chart does not have."
-						),
+						text: [
+							__(
+								"Shown with the dashboard's filters and period, which the chart does not have."
+							),
+							left,
+						]
+							.filter(Boolean)
+							.join(" "),
 					};
 					load_sources().catch(() => null);
 					return;
 				}
+				if (left) note.value = { text: left };
 				take_saved = take_baseline = true;
 				draft_key = `chart:${c.name}`;
 				// changes left unsaved when the person went elsewhere come back, still to be saved

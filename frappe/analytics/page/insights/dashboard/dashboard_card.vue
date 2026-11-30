@@ -370,6 +370,13 @@ const skipped = computed(() => skipped_filters.value.map((s) => s.filter?.[0]));
 const filter_labels = computed(() =>
 	Object.fromEntries(props.filters.map((f) => [f.fieldname, f.label || f.fieldname]))
 );
+// a filter on a record the card ran ("Customer: Agra Builders"): the spec cannot hold it, so
+// Explore says it is not there
+const record_words = computed(() =>
+	(data.value?.run?.record_filters || []).map(
+		([k, , v]) => `${filter_labels.value[k] || k}: ${value_words(v, __)}`
+	)
+);
 // the bar's parts that did not reach this chart: left out by the dashboard, a field the chart's
 // source does not have, a DocType no field links to the record, an interval a breakdown does not
 // take. The card says so, or its numbers read as the bar's (std 4).
@@ -557,7 +564,7 @@ const menu = computed(() => [
 		// as the card shows it: with the dashboard's filters and dates
 		label: __("Open in Explore"),
 		icon: "lucide-compass",
-		onClick: () => emit("explore", data.value?.spec || null),
+		onClick: () => emit("explore", data.value?.spec || null, record_words.value),
 	},
 	// a list is its rows already
 	...(is_list.value

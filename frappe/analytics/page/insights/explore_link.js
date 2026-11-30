@@ -1,9 +1,10 @@
 // The addresses of the Insights page's screens. Explore:
 // /desk/insights/explore[/<DocType>] with query parameters `filters` (Desk's filter list),
-// `metric`, `chart` and `spec` (a query spec), each JSON when it is not a plain name. Every door
+// `metric`, `chart`, `spec` (a query spec) and `left_out` (what a dashboard's card ran that the
+// spec cannot hold, in words), each JSON when it is not a plain name. Every door
 // to a screen builds its link here, and goes there through the host (`useHost().navigate`).
 
-export function explore_href({ doctype, filters, metric, chart, spec } = {}) {
+export function explore_href({ doctype, filters, metric, chart, spec, left_out } = {}) {
 	let path = "/desk/insights/explore";
 	if (doctype) path += "/" + encodeURIComponent(doctype);
 	const params = new URLSearchParams();
@@ -11,6 +12,7 @@ export function explore_href({ doctype, filters, metric, chart, spec } = {}) {
 	if (metric) params.set("metric", metric);
 	if (chart) params.set("chart", chart);
 	if (spec) params.set("spec", JSON.stringify(spec));
+	if (left_out?.length) params.set("left_out", JSON.stringify(left_out));
 	const query = params.toString();
 	return query ? `${path}?${query}` : path;
 }

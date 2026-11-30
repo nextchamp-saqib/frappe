@@ -652,8 +652,10 @@ const drill = ref(null);
 
 // the chart as the card shows it: its own type, title and options, with the dashboard's filters
 // and period over it as unsaved work (use_explore.js reads `chart` with `spec`)
-function open_in_explore(item, spec) {
-	host.navigate?.(explore_href({ chart: item.chart || undefined, spec: spec || undefined }));
+function open_in_explore(item, spec, left_out) {
+	host.navigate?.(
+		explore_href({ chart: item.chart || undefined, spec: spec || undefined, left_out })
+	);
 }
 
 // -- a click outside a card, in Edit, closes its panel
@@ -869,7 +871,7 @@ const SPAN = {
 							@grip="pressed_grip = true"
 							@resize="(e) => start_resize(item, e)"
 							@drill="(at) => (drill = at)"
-							@explore="(spec) => open_in_explore(item, spec)"
+							@explore="(spec, left_out) => open_in_explore(item, spec, left_out)"
 							@open_filter="
 								(k) =>
 									k === 'timespan'

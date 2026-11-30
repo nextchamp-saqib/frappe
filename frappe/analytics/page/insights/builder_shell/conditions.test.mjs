@@ -235,5 +235,12 @@ test("a group of a tree is it or under it, in words, and keeps that when edited"
   assert.equal(
     condition_words(f, (x) => ({ territory: "Territory" }[x])),
     "Territory is India or under it"
+  ); // several groups, as a dashboard's card runs them: each is said
+  assert.deepEqual(
+    condition_summary(
+      ["territory", UNDER, ["North India", "South India", "West India"]],
+      "list"
+    ),
+    { text: "North India, South India or under them", more: 1 }
   );
 });

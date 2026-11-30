@@ -173,9 +173,13 @@ export function condition_summary(
 		};
 	if (kind === "list") {
 		const values = (Array.isArray(value) ? value : value.values).map(label);
-		if (op === UNDER) return { text: __("{0} or under it", [values[0]]), more: 0 };
 		const names = values.slice(0, 2).join(", ");
 		const more = Math.max(values.length - 2, 0);
+		// several groups (a dashboard's card opened in Explore): each, and what is under them
+		if (op === UNDER)
+			return values.length === 1
+				? { text: __("{0} or under it", [values[0]]), more: 0 }
+				: { text: __("{0} or under them", [names]), more };
 		return { text: value.not ? __("not {0}", [names]) : names, more };
 	}
 	if (kind === "number") {
