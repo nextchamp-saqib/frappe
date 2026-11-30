@@ -110,7 +110,9 @@ class TestSaveAsRead(IntegrationTestCase):
 		read = api.get_chart(name)
 		api.save_as_read("Chart", name, {"is_standard": 1, "module": "Core"}, read["modified"])
 		frappe.set_user("Administrator")
-		self.assertFalse(frappe.db.get_value("Chart", name, "is_standard"))
+		# a site made before the fields left keeps their columns: read the document, not the column
+		self.assertFalse(frappe.get_meta("Chart").has_field("is_standard"))
+		self.assertFalse(frappe.get_doc("Chart", name).get("is_standard"))
 
 	def test_only_the_pages_own_documents_are_saved(self):
 		todo = frappe.get_doc({"doctype": "ToDo", "description": "ASR"}).insert()
