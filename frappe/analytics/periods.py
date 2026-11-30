@@ -20,11 +20,14 @@ HOUR_FORMAT = "%Y-%m-%d %H:00:00"
 MAX_FILLED_ROWS = 5000
 
 
-def range_bounds(r: TimeRange | None, interval: str | None = None, filters=()):
-	"""The first and last day a time range covers; an open end is None. A range of hours covers
-	datetimes: from the start of its first hour to now. A rolling range starts at its interval's
-	period when the query has one, as Desk's chart timespans do; with `periods: "to_date"`, at the
-	start of its first period. A fiscal year is the one `fiscal_year` reads for the `filters`."""
+def range_bounds(r: TimeRange | None, filters=()):
+	"""The first and last day a time range covers; an open end is None. The range alone says them:
+	a query's interval only makes buckets in them, and a bucket they cut is partial
+	(`partial_periods`). A range of hours covers datetimes: from the start of its first hour to now.
+	A rolling range runs from the day `last` units before today ("last 30 days": today and the 30
+	days before it, as Desk's timespan); with `periods: "to_date"`, from the start of the unit's
+	period `last` - 1 periods before this one ("last 3 months to date": from the first of the month
+	two months back). A fiscal year is the one `fiscal_year` reads for the `filters`."""
 	if r is None:
 		return None, None
 	today = getdate()
@@ -38,10 +41,7 @@ def range_bounds(r: TimeRange | None, interval: str | None = None, filters=()):
 		if to_date:
 			back = add_to_date(today, **span(r.unit, r.last - 1))
 			return getdate(get_period_beginning(back, DESK_INTERVALS[r.unit])), today
-		start = getdate(add_to_date(today, **span(r.unit, r.last)))
-		if interval and interval != "hour":
-			start = getdate(get_period_beginning(start, DESK_INTERVALS[interval]))
-		return start, today
+		return getdate(add_to_date(today, **span(r.unit, r.last))), today
 	if r.unit == "fiscal_year":
 		start, end = fiscal_year(today, filters)
 		if r.calendar == "previous":

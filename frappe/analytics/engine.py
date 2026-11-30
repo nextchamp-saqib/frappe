@@ -217,29 +217,12 @@ def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 
 	plain = {m.key for m in metrics if not with_parts({m.key}) & kept}
 	options = options or RunOptions()
-	spec, options = bounded_by_rows(spec, options)
 	out = {}
 	if plain:
 		out.update(_totals_of(spec, metrics, with_parts(plain), plain, (), options))
 	if kept and apart:
 		out.update(_totals_of(spec, metrics, with_parts(kept), kept, apart, options))
 	return out
-
-
-def bounded_by_rows(spec: Spec, options: RunOptions) -> tuple[Spec, RunOptions]:
-	"""The spec and the request with their time range as the days the rows read: a rolling range
-	starts at its interval's period, which a run without the interval would not."""
-	rows = Query(number_for_period(spec, options), options=options)
-	if not rows.range:
-		return spec, options
-	start, end = rows.date_bounds()
-	if isinstance(start or end, datetime.datetime):
-		# a range of hours reads the same hours with any interval
-		return spec, options
-	days = DateRange(moment(start), moment(end))
-	if rows.range_at_run:
-		return spec, replace(options, time_range=days)
-	return replace(spec, time=replace(spec.time, range=days)), options
 
 
 def _totals_of(spec: Spec, metrics: list, run_keys: set, keys: set, apart: set, options) -> dict:
@@ -859,9 +842,7 @@ class Query:
 			# a Company filter every number holds names the fiscal year as one on the query does
 			first, *rest = [getattr(m, "filters", ()) for m in self.requested] or [()]
 			held = tuple(f for f in first if all(f in other for other in rest))
-			self._bounds = range_bounds(
-				self.range, self.interval, (*self.filters, *self.extra_filters, *held)
-			)
+			self._bounds = range_bounds(self.range, (*self.filters, *self.extra_filters, *held))
 		return self._bounds
 
 	def hourly(self) -> bool:

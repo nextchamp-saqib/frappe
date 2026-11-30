@@ -414,7 +414,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	time_range = None if options.any_time else options.time_range or query.range
 	if time_range:
 		if query.date_field:
-			bounds = range_bounds(time_range, None, filters)
+			bounds = range_bounds(time_range, filters)
 			filters += range_filters(query.date_field, *bounds)
 		else:
 			skipped.append({"filter": ["(date)", "range"]})
@@ -1142,7 +1142,7 @@ def get_rows(
 	time_range = parse_range(loads(time_range), "time_range") if time_range else query.range
 	date_field = date_field or query.date_field
 	if time_range and date_field:
-		bounds = range_bounds(time_range, None, query.filters)
+		bounds = range_bounds(time_range, query.filters)
 		# the period is a filter of the rows' own, checked as each of them is
 		period = range_filters(date_field, *bounds)
 		query = replace(query, filters=(*query.filters, *period))

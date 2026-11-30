@@ -9,8 +9,6 @@ import {
   describe_filters,
   filters_after_removal,
   period_note,
-  first_day,
-  wider_note,
   skip_notes,
   spec_as_run,
 } from "./card_filters.js";
@@ -308,30 +306,4 @@ test("a number that reads its last month under the bar's period says it is not t
   assert.equal(period_note({ ...at, covers: { from: "2026-11-01" } }), null);
   // no bar period: the card's own period is its subtitle's
   assert.equal(period_note({ ...at, period: "" }), null);
-});
-
-test("a chart by month under Last 30 days shows whole months, and says where they start", () => {
-  const first = first_day({ last: 30, unit: "day" }, "2026-11-30");
-  assert.equal(first, "2026-10-31");
-  const at = {
-    period: "Last 30 days",
-    first,
-    covers: { from: "2026-10-01", to: "2026-11-30" },
-    grain: "month",
-    title: "Net Sales by Month",
-    locale: "en-US",
-  };
-  assert.deepEqual(wider_note(at), {
-    key: "(period)",
-    short: "from Oct 1",
-    why: "Net Sales by Month reads by month, so it shows whole periods: its first starts Oct 1, before the dashboard's last 30 days begins (Oct 31).",
-  });
-  // buckets inside the bar's days: nothing to say
-  assert.equal(wider_note({ ...at, covers: { from: "2026-10-31" } }), null);
-  // a period of months, or none: the buckets are the bar's
-  assert.equal(first_day({ current: true, unit: "month" }, "2026-11-30"), null);
-  assert.equal(
-    first_day({ from: "2026-03-01", to: "2026-03-31" }),
-    "2026-03-01"
-  );
 });

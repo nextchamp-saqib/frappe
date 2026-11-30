@@ -14,15 +14,10 @@ from frappe.utils.data import get_first_day
 
 
 class TestRollingTimespans(IntegrationTestCase):
-	def test_rolling_last_year_starts_at_the_period_a_year_ago(self):
+	def test_rolling_last_year_starts_exactly_a_year_ago(self):
 		with self.freeze_time("2026-11-30"):
-			start, end = range_bounds(RollingRange(1, "year"), "month")
-		self.assertEqual((start, end), (getdate("2025-11-01"), getdate("2026-11-30")))
-
-	def test_rolling_without_interval_starts_exactly_a_year_ago(self):
-		with self.freeze_time("2026-11-30"):
-			start, _end = range_bounds(RollingRange(1, "year"), None)
-		self.assertEqual(start, getdate("2025-11-30"))
+			start, end = range_bounds(RollingRange(1, "year"))
+		self.assertEqual((start, end), (getdate("2025-11-30"), getdate("2026-11-30")))
 
 	def test_rolling_rejects_an_unknown_unit(self):
 		self.assertRaises(frappe.ValidationError, parse_range, {"last": 1, "unit": "decade"})

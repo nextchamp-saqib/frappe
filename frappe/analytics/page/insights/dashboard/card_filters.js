@@ -209,45 +209,6 @@ export function period_note(
 	};
 }
 
-/** The bar's first day, for a period of days ("Last 30 days") or between two days, else null. */
-export function first_day(range, today) {
-	if (range?.from) return String(range.from).slice(0, 10);
-	if (!(range?.unit === "day" && range.last > 0) || !today) return null;
-	const d = new Date(`${String(today).slice(0, 10)}T00:00:00Z`);
-	// as the engine reads it: "Last 30 days" on 30 Nov starts on 31 Oct
-	d.setUTCDate(d.getUTCDate() - range.last);
-	return d.toISOString().slice(0, 10);
-}
-
-/** A chart by month or week under a period of days shows whole periods, so its first one starts
- * before the bar's first day ("Last 30 days" by month shows all of October). The card says so (std
- * 4, U6): `{key, short, why}`, else null. `first` is the bar's first day, `covers` the result's. */
-export function wider_note(
-	{ period = "", first = null, covers = null, grain = "", title = "", locale },
-	__ = ID
-) {
-	const from = String(covers?.from || "").slice(0, 10);
-	if (!period || !first || !from || from >= first) return null;
-	const day = (v) =>
-		new Intl.DateTimeFormat(locale || undefined, { day: "numeric", month: "short" }).format(
-			new Date(`${v}T00:00:00`)
-		);
-	return {
-		key: "(period)",
-		short: __("from {0}", [day(from)]),
-		why: __(
-			"{0} reads by {1}, so it shows whole periods: its first starts {2}, before the dashboard's {3} begins ({4}).",
-			[
-				title || __("This card"),
-				__(grain || "period"),
-				day(from),
-				period.charAt(0).toLowerCase() + period.slice(1),
-				day(first),
-			]
-		),
-	};
-}
-
 /** The period a card's subtitle names. A number over time is the figure of its last period, which
  * its figures name (`figure`); until they are read, as while it loads, fails or is refused for
  * adding several currencies, it names none: its range is not its figure's period. Any other card names its
