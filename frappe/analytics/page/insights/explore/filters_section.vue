@@ -131,12 +131,14 @@ watch(open, (now, before) => before && !now && emit("closed"));
 const root = computed(() => {
 	if (!open.value) return null;
 	const level = with_period(
-		fields_level(ex, {
-			mode: "filter",
-			accept: (f) => !f.each,
-			placeholder: __("Filter by…"),
-			fiscal: fiscal.value,
-		})
+		with_named(
+			fields_level(ex, {
+				mode: "filter",
+				accept: (f) => !f.each,
+				placeholder: __("Filter by…"),
+				fiscal: fiscal.value,
+			})
+		)
 	);
 	// the way to a second step (grammar S5): a value of the grouped result, filtered in the
 	// step after it; only when adding, so a filter being changed stays this step's
@@ -183,6 +185,29 @@ function with_period(level) {
 				return { ...step, field: { ...step.field, note: unit } };
 			};
 	}
+	return level;
+}
+
+// a filter on a field the list does not offer (named_fields.js) opens on its condition too: its
+// field is a row of the list's search, found as the item's own (A1)
+function with_named(level) {
+	const name = open.value?.index >= 0 ? open.value.current[0] : null;
+	const { field, refused } = name ? state_of(name) : {};
+	if (
+		!field ||
+		refused ||
+		name === "docstatus" ||
+		ex.fields.value.some((f) => f.fieldname === name)
+	)
+		return level;
+	const row = {
+		key: name,
+		label: field.label,
+		icon: field_icon(field),
+		field,
+		next: () => condition_level(field, { fiscal: fiscal.value }),
+	};
+	level.search_only = [...(level.search_only || []), row];
 	return level;
 }
 
