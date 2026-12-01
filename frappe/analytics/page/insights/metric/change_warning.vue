@@ -46,9 +46,9 @@ function follow(item) {
 </script>
 
 <template>
+	<!-- more than one question (what uses it, before and after): Dialog's own size, lg -->
 	<Dialog
 		:open="open"
-		size="xl"
 		:title="__('Save {0}?', [title])"
 		:actions="[
 			{ label: __('Cancel'), onClick: ({ close }) => close() },
