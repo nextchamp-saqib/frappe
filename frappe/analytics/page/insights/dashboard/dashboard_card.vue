@@ -48,10 +48,9 @@ import {
 	is_permission_error,
 	spec_as_run,
 } from "./use_dashboard.js";
-import { save_as_read } from "../charts.js";
 import { way_of } from "../metric/metric_ways.js";
 import { plural } from "../explore/state.js";
-import { can_retry, is_changed_since, stale_note } from "../errors.js";
+import { can_retry, stale_note } from "../errors.js";
 
 const props = defineProps({
 	item: { type: Object, required: true },
@@ -88,16 +87,11 @@ const data = ref(null);
 const error = ref(null);
 const loading = ref(false);
 let request = 0;
-// a number that would add amounts of several currencies: the engine's refusal, with its ways; the
-// way a reader took for this visit, and whether this person may keep it on the chart
+// a number that would add amounts of several currencies: the engine's refusal, with its ways, and
+// the way a reader took for this visit
 const refusal = ref(null);
 const way = ref("");
 const taking = ref("");
-const can_keep = ref(false);
-const keep_detail = ref("");
-const keeping = ref(false);
-// Keep refused: the chart changed since the refusal was read
-const keep_stale = ref(false);
 
 const is_chart = computed(() => props.item.item_type === "Chart");
 const ex = computed(() => props.editor?.ex || null);
@@ -190,8 +184,6 @@ async function load() {
 			data.value = null;
 			refusal.value = answer.result.refused;
 			if (!ex.value && !way.value) {
-				refused_modified = answer.chart.modified;
-				know_keep();
 				// a chart of one saved metric reads the way this person keeps on that metric, as
 				// its tile and its page do, never asks again (U1, critic 6 #4)
 				const kept =
@@ -206,7 +198,7 @@ async function load() {
 		data.value = answer;
 		shown_question = asked;
 		shown_time = new Date();
-		// the way shown now, with the refusal it was taken from, for Back and Keep
+		// the way shown now, with the refusal it was taken from, for Back
 		if (answer.result?.way && answer.refused) refusal.value = answer.refused;
 	} catch (e) {
 		if (id !== request) return;
@@ -252,7 +244,7 @@ function saved_args() {
 
 async function run_saved() {
 	if (way.value) {
-		// a way taken for this visit: the refusal it came from is kept to go Back to, or Keep
+		// a way taken for this visit: the refusal it came from is kept to go Back to
 		const refused = refusal_kept;
 		const answer = await call("frappe.analytics.api.get_chart_data", {
 			...saved_args(),
@@ -296,14 +288,30 @@ async function run_live() {
 	return { result, spec: as_covered(spec, result.covers) };
 }
 
-// -- a refusal's ways: a reader's press shows that way for the visit (get_chart_data's `way`); in
-// Edit it is the panel's change, as in Explore; an editor of the chart may Keep it
+// -- a refusal's ways: a reader's press shows that way for the visit (get_chart_data's `way`), and
+// writes nothing (std 8: a saved chart changes only by its editor's Save; critic 7 #1). In Edit it
+// is the panel's change, as in Explore, saved with the dashboard's Save: the card opens in the
+// panel and takes it there.
 
 let refusal_kept = null;
-// the chart's `modified` its refusal was read at, whose ways Keep saves
-let refused_modified = null;
+// a way pressed in Edit on a card not open in the panel, taken once the panel has the card
+let way_for_panel = null;
+watch(
+	() => Boolean(ex.value && !ex.value.opening.value),
+	(ready) => {
+		if (!ready || !way_for_panel) return;
+		const w = way_for_panel;
+		way_for_panel = null;
+		ex.value.take_way(w);
+	}
+);
 async function take(w) {
 	if (ex.value) return ex.value.take_way(w);
+	if (props.editing) {
+		way_for_panel = w;
+		emit("select");
+		return;
+	}
 	refusal_kept = refusal.value;
 	taking.value = w.way;
 	way.value = w.way;
@@ -329,49 +337,6 @@ function back() {
 	way.value = "";
 	refusal_kept = null;
 	load();
-}
-async function know_keep() {
-	can_keep.value = false;
-	keep_stale.value = false;
-	keep_detail.value = "";
-	const chart = props.item.chart;
-	try {
-		const keep = await call("frappe.analytics.api.get_keep", { chart });
-		if (chart !== props.item.chart) return;
-		can_keep.value = Boolean(keep.can_write);
-		keep_detail.value =
-			keep.dashboards > 1
-				? __("Changes {0} on {1} dashboards", [title.value, keep.dashboards])
-				: __("Changes {0} for everyone who reads it", [title.value]);
-	} catch {
-		can_keep.value = false;
-	}
-}
-// Keep saves the way's spec as the chart's, unless the chart changed since its refusal was read:
-// then the way stays shown for the visit, and the card says why it was not kept
-async function keep() {
-	const w = (refusal.value?.ways || []).find((x) => x.way === way.value);
-	if (!w) return;
-	keeping.value = true;
-	try {
-		await save_as_read(
-			"Chart",
-			props.item.chart,
-			{ spec: JSON.stringify(w.spec) },
-			refused_modified
-		);
-		way.value = "";
-		refusal_kept = null;
-		host.notify?.(__("Kept: {0} reads {1}", [title.value, w.label.toLowerCase()]), "green");
-		await load();
-	} catch (e) {
-		if (is_changed_since(e)) {
-			keep_stale.value = true;
-			can_keep.value = false;
-		} else host.notify?.(error_text(e), "red");
-	} finally {
-		keeping.value = false;
-	}
 }
 const shown_way = computed(() => (data.value?.result?.way && refusal.value ? way.value : ""));
 
@@ -1012,27 +977,18 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 						/>
 					</template>
 				</ResultState>
-				<!-- a way shown for this visit: which, Back, and Keep for an editor of the chart -->
+				<!-- a way shown for this visit, or the one kept on its metric: which, and Back (or Change) -->
 				<CurrencyRefusal
 					v-if="shown_way && !editing"
 					class="shrink-0 pt-2"
 					:class="on_number_card ? 'px-1' : ''"
 					:refused="refusal"
 					:taken="shown_way"
-					:can_keep="can_keep"
-					:keep_detail="keep_detail"
-					:keeping="keeping"
 					:taken_detail="
-						keep_stale
-							? __('This chart changed since you opened it. Reload to see it.')
-							: from_metric
-							? __('Kept for you on this metric')
-							: can_keep
-							? ''
-							: __('For this visit')
+						from_metric ? __('Kept for you on this metric') : __('For this visit')
 					"
+					:back_label="from_metric ? __('Change') : ''"
 					@back="back"
-					@keep="keep"
 				/>
 				<!-- a Refresh that failed: the card keeps what it showed and says when that was from -->
 				<div
