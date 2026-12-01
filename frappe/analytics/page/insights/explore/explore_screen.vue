@@ -45,6 +45,7 @@ import {
 	has_day_filter,
 } from "../dashboard/card_filters.js";
 import { empty_words, number_empty as empty_number } from "../empty_words.js";
+import { filter_item_selector } from "./open_states.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { report_view_href, rows_counted } from "../report_view.js";
 import About from "./about.vue";
@@ -470,6 +471,9 @@ const table_card = computed(
 // what the shown step counts: a later step's are the groups of the step before, its customers,
 // not the invoices (critic 4 F-1)
 const many = computed(() => {
+	// values over several DocTypes: no one of them is the one with no rows (critic 6 #5)
+	if (current_mode.value !== "rows" && result.value?.empty?.doctypes?.length > 1)
+		return __("rows");
 	if (ex.counted.value) return ex.counted.value;
 	const s = ex.steps.value[0]?.source;
 	return s ? plural(__(s.name)) : __("rows");
@@ -570,13 +574,9 @@ function table_action(key) {
 function open_filter(which) {
 	tab.value = "Data";
 	panel_open.value = true;
-	const [i, field] = which === "period" ? ["0", null] : which.split(/:(.*)/s);
-	const row = field ? `[data-row="filter:${CSS.escape(field)}"]` : "[data-row=date]";
 	// the panel may open on this click: its items are there on the next frame
 	requestAnimationFrame(() =>
-		root_el.value
-			?.querySelector(`[data-step="${i}"] [data-section-filters] ${row} [data-item-open]`)
-			?.click()
+		root_el.value?.querySelector(filter_item_selector(which, CSS.escape))?.click()
 	);
 }
 

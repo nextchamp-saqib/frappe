@@ -196,7 +196,11 @@ const empty_message = computed(() => {
 		{
 			why: result.value?.empty || null,
 			where: "page",
-			many: doctype ? plural(__(doctype)) : __("rows"),
+			// over several DocTypes no one of them is the one with no rows (critic 6 #5)
+			many:
+				doctype && !(result.value?.empty?.doctypes?.length > 1)
+					? plural(__(doctype))
+					: __("rows"),
 		},
 		__
 	).message;
