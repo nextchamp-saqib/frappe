@@ -5,8 +5,10 @@
 // dashboard's (critic 7 #13). Pure, so it is tested with `node --test`; `read_metric_card`
 // (metric_ways.js) asks the engine for the refusal and the person for the way.
 
-/** A number takes a quarter of the row, as Insights' number cards do. */
-export const METRIC_CARD_WIDTH = "Quarter";
+import { card_width } from "../dashboard/grid_rows.js";
+
+/** A number's width on a dashboard, as Add Chart gives every Number (grid_rows.js). */
+export const METRIC_CARD_WIDTH = card_width("Number");
 
 /** The spec of a metric's number, before any way. */
 export const metric_number = (metric) => ({ version: 1, metrics: [{ metric }] });

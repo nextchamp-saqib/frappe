@@ -49,6 +49,7 @@ import {
 	resolve,
 } from "./record_filters.js";
 import { card_width, number_rows } from "./grid_rows.js";
+import { read_metric_card } from "../metric/metric_ways.js";
 import {
 	WIDTH_SHARE,
 	card_title,
@@ -308,18 +309,25 @@ async function add_chart(from) {
 				.then(({ fields }) => pick_date_field(fields))
 				.catch(() => null)
 		: null;
+	// a metric is its card, the one its page's Add to Dashboard makes (metric_card.js)
+	const card = from.metric ? await read_metric_card(from.metric, from.title) : null;
 	const item = from.chart
 		? d.add_item({
 				chart: from.chart,
 				chart_doc: { title: from.title },
 				width: card_width(from.chart_type),
 		  })
+		: card
+		? d.add_item({
+				from: { spec: card.spec, chart_type: card.chart_type },
+				title: card.title,
+				width: card.width,
+		  })
 		: d.add_item({
 				// a DocType starts as its count, the product's default and the person's to change: a
 				// list of its rows would be no card (L1)
-				from: from.doctype ? { ...from, spec: count_of(from.doctype, date_field) } : from,
-				title: from.metric || "",
-				...(from.doctype ? { width: "Quarter" } : {}),
+				from: { ...from, spec: count_of(from.doctype, date_field) },
+				width: "Quarter",
 		  });
 	// a saved chart is on as it is; a new one opens in the panel to be made
 	if (!from.chart) selected.value = item._key;

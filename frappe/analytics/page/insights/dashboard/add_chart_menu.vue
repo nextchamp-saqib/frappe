@@ -111,7 +111,7 @@ function pick({ item }) {
 			title: item.chart.chart_name,
 			chart_type: item.chart.chart_type,
 		});
-	else if (kind === "metric") emit("pick", { metric: name });
+	else if (kind === "metric") emit("pick", { metric: name, title: item.label });
 	else if (item.source) emit("pick", { doctype: item.source.name });
 }
 </script>
