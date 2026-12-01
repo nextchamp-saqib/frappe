@@ -174,7 +174,8 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							/>
 							<span v-else :class="r.item.icon" class="size-4 text-ink-gray-5" />
 						</template>
-						<!-- a checklist's rows read as MultiSelect's, in its text-ink-gray-8 -->
+						<!-- a checklist's rows take ItemListRow's ink, gray-7 and a ticked one gray-8, as
+						     MultiSelect's do (critic 6 #25, measured: 0.22 and 0.09) -->
 						<!-- a row that says why it cannot be picked keeps its name whole: the reason gives way -->
 						<span v-if="why_not(r.item)" class="flex min-w-0 items-center gap-2">
 							<span class="shrink-0 leading-tighter">{{ r.item.label }}</span>
@@ -186,11 +187,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							</Tooltip>
 						</span>
 						<!-- a hint gives way to the name: "Sales Taxes and Charges" stays whole -->
-						<span
-							v-else-if="show_hint(r)"
-							class="flex min-w-0 items-center gap-2"
-							:class="checked ? 'text-ink-gray-8' : ''"
-						>
+						<span v-else-if="show_hint(r)" class="flex min-w-0 items-center gap-2">
 							<span class="max-w-full shrink-0 truncate leading-tighter">{{
 								r.item.label
 							}}</span>
@@ -200,12 +197,9 @@ defineExpose({ scroll_to, scroll_to_current, items });
 								>{{ r.item.hint }}</span
 							>
 						</span>
-						<span
-							v-else
-							class="block truncate leading-tighter"
-							:class="checked ? 'text-ink-gray-8' : ''"
-							>{{ r.item.label }}</span
-						>
+						<span v-else class="block truncate leading-tighter">{{
+							r.item.label
+						}}</span>
 						<template
 							v-if="is_current(r.item) || r.item.into || r.item.remove"
 							#suffix
