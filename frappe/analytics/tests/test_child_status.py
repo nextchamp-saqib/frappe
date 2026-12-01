@@ -5,7 +5,7 @@ a metric count them by the document's status, read from the document, since a ro
 differ from it."""
 
 import frappe
-from frappe.analytics import api, engine
+from frappe.analytics import api, engine, flow_tools
 from frappe.tests import IntegrationTestCase
 
 ORDER, LINE = "CS Order", "CS Order Line"
@@ -87,12 +87,14 @@ class TestChildStatus(IntegrationTestCase):
 		described = api.describe_source({"doctype": LINE, "parent_doctype": ORDER})
 		fields = {f["fieldname"]: f for f in described["fields"]}
 		status = fields["parent.docstatus"]
-		self.assertEqual(status["label"], f"{ORDER}: Document Status")
-		self.assertEqual(status["via"], "parent")
+		self.assertEqual(status["label"], f"{ORDER} \u203a Document Status")
+		self.assertNotIn("via", status)
 		self.assertTrue(status["can_group"])
 		self.assertFalse(status["can_aggregate"])
 		# one status, the document's: the row's own copy is not offered beside it
 		self.assertNotIn("docstatus", fields)
+		# Flow's field list names it, so its skill's filter is no guess
+		self.assertTrue(any(f.startswith("parent.docstatus:") for f in flow_tools._describe(LINE)["fields"]))
 
 	def test_a_row_of_a_discarded_draft_keeps_its_own_status(self):
 		"""Why the document's status is read, not the row's: `Document.discard` sets the
