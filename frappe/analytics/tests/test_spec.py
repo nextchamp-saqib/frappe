@@ -1721,10 +1721,22 @@ class TestChartDocument(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError) as caught:
 			self.chart(spec(overlap))
 		frappe.clear_last_message()
-		self.assertIn("ranges 1 and 2 both hold 1", str(caught.exception))
+		self.assertIn("ranges 1 and 2 both hold 1:", str(caught.exception))
 		self.assertIn("a value can be in one range only", str(caught.exception))
 		# touching ranges stand
-		self.chart(spec([{"label": "Few", "to": 1}, {"label": "Some", "from": 1, "to": 5}]))
+		c = self.chart(spec([{"label": "Few", "to": 1}, {"label": "Some", "from": 1, "to": 5}]))
+		# one saved before the rule saves again with its ranges as they were, sent in any form; its
+		# ranges changed, not
+		from frappe.analytics.spec import dump_stored, parse
+
+		c.db_set("spec", frappe.as_json(dump_stored(parse(spec(overlap)), "Number"), indent=1))
+		c.reload()
+		c.spec = json.dumps(spec(overlap))
+		c.save()
+		c.spec = json.dumps(spec([*overlap, {"label": "Many", "from": 5}]))
+		with self.assertRaises(frappe.ValidationError):
+			c.save()
+		frappe.clear_last_message()
 		# a query of it reads first-wins: each day's one ToDo is Few
 		from frappe.analytics.engine import run
 

@@ -61,8 +61,10 @@ class Chart(Document):
 			# not their sources
 			if not self.flags.renaming_metric:
 				engine.check(spec)
-				# a spec saved now has no two ranges that hold one value; one saved before still opens
-				if self.is_new() or self.has_value_changed("spec"):
+				# a spec saved now has no two ranges that hold one value; one saved before still opens,
+				# and saves again unchanged (its stored form compared, not the text sent)
+				before = None if self.is_new() else self.get_doc_before_save()
+				if not before or json.loads(before.spec or "{}") != dump_stored(spec, self.chart_type):
 					refuse_overlapping_ranges(spec)
 		# stored in one canonical form, so a change shows as a change in the chart's history
 		self.spec = frappe.as_json(dump_stored(spec, self.chart_type), indent=1)

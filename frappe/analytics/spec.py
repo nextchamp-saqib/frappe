@@ -1698,11 +1698,17 @@ def refuse_overlapping_ranges(spec: Spec) -> None:
 			i, j, held = both
 			refuse(
 				_("{0}: ranges {1} and {2} both hold {3}: a value can be in one range only").format(
-					frappe.bold(g.label or g.key), i + 1, j + 1, frappe.format(held, {"fieldtype": "Float"})
+					frappe.bold(g.label or g.key), i + 1, j + 1, said_number(held)
 				)
 			)
 	for step in spec.steps.values():
 		refuse_overlapping_ranges(step)
+
+
+def said_number(n: float) -> str:
+	"""A number as the site writes it, "1" not "1.000"; 0 for ranges open at both ends."""
+	n = 0 if math.isinf(n) else n
+	return frappe.utils.fmt_money(n, precision=0 if float(n).is_integer() else None)
 
 
 def ranges_overlap(ranges) -> tuple[int, int, float] | None:
