@@ -168,10 +168,11 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertIn("Count of ToDo rows", metric["means"])
 
 	def test_find_lists_only_doctypes_the_user_may_read(self):
+		# Scheduled Job Log: System Manager only, and a table (Error Log is virtual: never offered)
 		found = insights_find(search="log", ctx=ctx(DESK_USER))
-		self.assertNotIn("Error Log", found["doctypes"])
+		self.assertNotIn("Scheduled Job Log", found["doctypes"])
 		frappe.set_user(ANALYST)
-		self.assertIn("Error Log", insights_find(search="log", ctx=ctx(ANALYST))["doctypes"])
+		self.assertIn("Scheduled Job Log", insights_find(search="log", ctx=ctx(ANALYST))["doctypes"])
 
 	def test_find_describes_a_doctype(self):
 		found = insights_find(doctype="ToDo", ctx=ctx(DESK_USER))
