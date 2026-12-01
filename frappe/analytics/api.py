@@ -747,11 +747,19 @@ def get_dashboard(name: str) -> dict:
 
 
 def _desk_denied(doc) -> list[str]:
-	"""The DocTypes of a Desk dashboard's charts and number cards that the user may not read."""
-	doctypes = [
-		frappe.db.get_value(widget, row.get(field), "document_type")
-		for table, widget, field in (("charts", "Dashboard Chart", "chart"), ("cards", "Number Card", "card"))
-		for row in doc.get(table) or []
+	"""The DocTypes of a Desk dashboard's charts and number cards that the user may not read; a
+	chart of a report reads its report's DocType."""
+	doctypes = []
+	for row in doc.get("charts") or []:
+		chart = frappe.db.get_value(
+			"Dashboard Chart", row.chart, ["document_type", "chart_type", "report_name"], as_dict=True
+		)
+		if chart and chart.chart_type == "Report" and chart.report_name:
+			doctypes.append(frappe.db.get_value("Report", chart.report_name, "ref_doctype"))
+		elif chart:
+			doctypes.append(chart.document_type)
+	doctypes += [
+		frappe.db.get_value("Number Card", row.card, "document_type") for row in doc.get("cards") or []
 	]
 	return sorted({d for d in doctypes if d and not frappe.has_permission(d, "read")})
 
