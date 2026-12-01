@@ -55,6 +55,7 @@ const show_value = computed(() =>
 			other_refused.value || other_after(ex.steps.value, ex.at.value, labels.value, __)
 		),
 		after: after.value,
+		each_currency: Boolean(ex.result.value?.columns?.some((c) => c.currency_group)),
 	})
 );
 const time_only = computed(() => {

@@ -39,6 +39,12 @@ test("at rest the items say what holds: A to Z and All; a limit ranks by the fir
   assert.equal(show_words(s, parts(s)), "Top 15");
   s.other = true;
   assert.equal(show_words(s, parts(s)), "Top 15, Other");
+  // the engine takes the first N of each currency the groups keep apart (critic 5 A-12)
+  s.other = false;
+  assert.equal(
+    show_words(s, parts(s), undefined, { each_currency: true }),
+    "Top 15 in each currency"
+  );
 });
 
 test("a sort reads back by a value's label or key, a grouping, or My order", () => {
