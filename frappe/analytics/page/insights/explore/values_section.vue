@@ -52,7 +52,6 @@ import {
 	show_as_short,
 	value_label,
 	value_unit,
-	row_noun,
 	with_id,
 } from "./state.js";
 
@@ -238,18 +237,16 @@ function blocked(n) {
 	// whose and for what, as every refusal for a role says it (critic 6 r2 #4)
 	if (can_save_metric.value === false) return __("You cannot create metrics");
 	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
-	// a Metric names no parent to read a child table's rows through (critic 7 #3)
-	if (step.value.source.parent_doctype)
-		return __("A value of {0} is saved with the chart", [row_noun(step.value.source)]);
 	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
 	if (n.doctype) return "";
-	const own = (name) =>
-		name === "docstatus" || (!name.includes(".") && !field_of(name)?.calculated);
-	if (n.field && !own(n.field)) return __("A field of another record is saved with the chart");
+	// a Metric stores the spec's metric, paths and a child table's parent with it; a column the
+	// step makes is no field it can name
+	const own = (name) => !field_of(name)?.calculated;
+	if (n.field && !own(n.field)) return __("A new column is saved with the chart");
 	const filters = [...step.value.filters, ...(n.where || [])];
 	if (filters.some((f) => !own(f[0])))
-		return __("A filter on another record is saved with the chart");
+		return __("A filter on a new column is saved with the chart");
 	// a Metric's filters all hold; its page has no "or" yet
 	if (step.value.joins?.some((j, k) => k && k < step.value.filters.length && j === "or"))
 		return __("A filter joined by or is saved with the chart");
