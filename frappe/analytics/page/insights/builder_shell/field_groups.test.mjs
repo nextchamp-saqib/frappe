@@ -41,7 +41,7 @@ test("the date the step reads, the title, the status and the list view's fields 
   );
   assert.deepEqual(
     g[0].items.map((i) => i.key),
-    ["posting_date", "customer", "status", "grand_total"]
+    ["posting_date", "customer", "status", "base_grand_total", "grand_total"]
   );
   assert.deepEqual(
     g[2].items.map((i) => i.key),
@@ -170,4 +170,77 @@ test("critic 5 C-23: a field with a Company Currency twin says its own, and a tw
   const base_total = rows.find((r) => r.key === "base_grand_total");
   assert.equal(base_total.hint_always, true);
   assert.equal(rows.find((r) => r.key === "in_words").hint_always, true);
+});
+
+import { search_groups } from "./option_list.js";
+import { company_first, currency_pairs } from "./field_groups.js";
+
+test("critic 6 #17: the company-currency amount comes before its twin, listed and searched (U1)", () => {
+  // Sales Invoice lists grand_total in its list view; Sales Invoice Item has rate before base_rate
+  const fields = [
+    ...F,
+    { fieldname: "rate", label: "Rate", fieldtype: "Currency" },
+    {
+      fieldname: "base_rate",
+      label: "Rate (Company Currency)",
+      fieldtype: "Currency",
+    },
+  ];
+  const g = field_groups(fields, { meta: META, self_label: "Sales Invoice" });
+  const keys = g.flatMap((x) => x.items.map((i) => i.key));
+  assert.ok(
+    keys.indexOf("base_grand_total") < keys.indexOf("grand_total"),
+    keys.join()
+  );
+  assert.ok(keys.indexOf("base_rate") < keys.indexOf("rate"), keys.join());
+  for (const q of ["grand total", "Grand Total", "grand", "total", "rate"]) {
+    const found = search_groups({ groups: g }, q).flatMap((x) =>
+      x.items.map((i) => i.key)
+    );
+    const [own, company] =
+      q === "rate"
+        ? ["rate", "base_rate"]
+        : ["grand_total", "base_grand_total"];
+    assert.ok(found.indexOf(company) >= 0, q);
+    assert.ok(
+      found.indexOf(company) < found.indexOf(own),
+      `${q}: ${found.join()}`
+    );
+  }
+});
+
+test("critic 6 #17: company_first moves a twin only past its own pair, and keeps the rest", () => {
+  const pairs = currency_pairs([
+    { fieldname: "items.amount", label: "Amount", fieldtype: "Currency" },
+    {
+      fieldname: "items.base_amount",
+      label: "Amount (Company Currency)",
+      fieldtype: "Currency",
+    },
+    { fieldname: "in_words", label: "In Words", fieldtype: "Data" },
+    {
+      fieldname: "base_in_words",
+      label: "In Words (Company Currency)",
+      fieldtype: "Data",
+    },
+  ]);
+  assert.deepEqual(Object.fromEntries(pairs), {
+    "items.amount": "items.base_amount",
+    in_words: "base_in_words",
+  });
+  const order = [
+    "a",
+    "items.amount",
+    "b",
+    "items.base_amount",
+    "in_words",
+    "base_in_words",
+  ];
+  assert.deepEqual(
+    company_first(
+      order.map((fieldname) => ({ fieldname })),
+      pairs
+    ).map((f) => f.fieldname),
+    ["a", "items.base_amount", "items.amount", "b", "base_in_words", "in_words"]
+  );
 });

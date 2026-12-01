@@ -50,6 +50,50 @@ export function currency_twins(fields, noun = "Document", __ = ID) {
 	return out;
 }
 
+/** Each amount in a document's currency and its twin in the company's: Map of the one's
+ * fieldname to the other's ("grand_total" → "base_grand_total"), found as currency_twins finds
+ * them, by the `base_` name or by the "(Company Currency)" label. */
+export function currency_pairs(fields) {
+	const by_name = new Map(fields.map((f) => [f.fieldname, f]));
+	const by_label = new Map(fields.map((f) => [String(f.label), f]));
+	const out = new Map();
+	for (const f of fields) {
+		const label = String(f.label);
+		const name = base(f);
+		let other = null;
+		if (/^base_/.test(name) && f.fieldtype === "Currency")
+			other = by_name.get(String(f.fieldname).replace(/(^|\.)base_([^.]*)$/, "$1$2"));
+		if (!other && COMPANY.test(label)) other = by_label.get(label.replace(COMPANY, ""));
+		if (other && other !== f && !out.has(other.fieldname))
+			out.set(other.fieldname, f.fieldname);
+	}
+	return out;
+}
+
+/** The company-currency amount before its document-currency twin wherever amounts are listed
+ * (grammar U1): each twin moved to just before the other when it comes after it. `key` reads an
+ * item's fieldname. */
+export function company_first(items, pairs, key = (f) => f.fieldname) {
+	const out = [...items];
+	for (let i = 0; i < out.length; i++) {
+		const company = pairs.get(key(out[i]));
+		if (!company) continue;
+		const j = out.findIndex((x, k) => k > i && key(x) === company);
+		if (j < 0) continue;
+		out.splice(i, 0, ...out.splice(j, 1));
+		i++;
+	}
+	return out;
+}
+
+/** The other names a company-currency twin is found by: its twin's fieldname in words, so a
+ * search for "grand total" ranks Grand Total (Company Currency) as it ranks grand_total and keeps
+ * it first (critic 6 #17). Map of fieldname to aliases. */
+export function twin_aliases(pairs) {
+	const words = (name) => String(name).split(".").pop().replaceAll("_", " ");
+	return new Map([...pairs].map(([own, company]) => [company, [words(own)]]));
+}
+
 /** The noun a document's own currency is named by: "Invoice" of Sales Invoice, in the casing of
  * the field labels' "(Company Currency)". */
 export function currency_noun(doctype) {
@@ -71,6 +115,11 @@ export function field_groups(
 	for (const df of meta?.fields || [])
 		if (df.in_list_view || df.in_standard_filter) often.add(df.fieldname);
 	if (kept.some((f) => f.fieldname === "status")) often.add("status");
+	// an amount used often brings its company-currency twin with it, first (grammar U1)
+	const pairs = currency_pairs(all ? all.filter((f) => !BOOKKEEPING.has(base(f))) : kept);
+	const aliases = twin_aliases(pairs);
+	for (const [own, company] of pairs)
+		if (often.has(own) && kept.some((f) => f.fieldname === company)) often.add(company);
 	// twins are read from every field of the level (`all`): one of them may be left out of this
 	// list, being on the panel already, and the other still says its currency (critic 5 C-23)
 	const twins = currency_twins(
@@ -87,14 +136,21 @@ export function field_groups(
 			// a twin says its currency whether or not the other is in the list: the other may
 			// be on the panel already (critic 5 C-23)
 			...(twin ? { hint_always: true } : {}),
+			...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
 			field: f,
 		};
 	};
 	const is_record = (f) => RECORD.includes(f.fieldname);
-	const first = kept
-		.filter((f) => often.has(f.fieldname) && !is_record(f))
-		.sort((a, b) => rank(lead, a) - rank(lead, b));
-	const rest = kept.filter((f) => !often.has(f.fieldname) && !is_record(f));
+	const first = company_first(
+		kept
+			.filter((f) => often.has(f.fieldname) && !is_record(f))
+			.sort((a, b) => rank(lead, a) - rank(lead, b)),
+		pairs
+	);
+	const rest = company_first(
+		kept.filter((f) => !often.has(f.fieldname) && !is_record(f)),
+		pairs
+	);
 	const record = RECORD.map((n) => kept.find((f) => f.fieldname === n)).filter(Boolean);
 	return [
 		{ label: __("Often used"), items: first.map(row) },
