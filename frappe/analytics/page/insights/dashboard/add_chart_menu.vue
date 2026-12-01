@@ -42,7 +42,8 @@ const anchor = {
 const level = reactive({
 	fixed: true,
 	title: __("Add Chart"),
-	placeholder: __("Add a chart, a metric or a DocType…"),
+	// whole in the one picker width, 272 (critic 6 #21, #25)
+	placeholder: __("Add a chart, metric or DocType…"),
 	noun: __("chart, metric or DocType"),
 	hints: "always",
 	loading: true,
