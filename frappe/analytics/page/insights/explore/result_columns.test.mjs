@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { format_period } from "../chart/chart_config.js";
 import {
+  apart_hint,
   currency_group_labels,
   list_columns,
   list_rows,
@@ -347,4 +348,10 @@ test("a grouping by the company that says a currency keeps its name; a later ste
       .map((c) => c.label),
     ["Currency of Net Sales", "Currency of Outstanding Amount"]
   );
+});
+
+test("critic 7 #7: an item of a currency grouping is named by whose currency, its shared part short", () => {
+  assert.equal(apart_hint(true), "each apart");
+  // a grouping by the company keeps its own name, and says what it keeps apart
+  assert.equal(apart_hint(false), "each currency apart");
 });

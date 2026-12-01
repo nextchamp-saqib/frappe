@@ -78,7 +78,12 @@ import {
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
-import { currency_group_labels, group_key, keeps_currencies_apart } from "./result_columns.js";
+import {
+	apart_hint,
+	currency_group_labels,
+	group_key,
+	keeps_currencies_apart,
+} from "./result_columns.js";
 import { as_field, kind_of } from "./new_columns.js";
 import { mark_way_groups, way_group_keys, without_way_groups } from "./way_groups.js";
 
@@ -1502,6 +1507,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			)
 	);
 	const is_apart = (field) => apart_groups.value.has(group_key(field));
+	// what its item says after its name: "each apart" (critic 7 #7)
+	const group_hint = (field) => apart_hint(apart_labels.value.has(group_key(field)), __);
 	// a grouping as Group By, Order, Show and a step's header say it (critic 6 #15)
 	const group_label = (i, field) =>
 		apart_labels.value.get(group_key(field)) || label_of(i, field);
@@ -1512,6 +1519,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		ranks_each_currency,
 		apart_groups,
 		is_apart,
+		group_hint,
 		group_label,
 		steps,
 		at,
