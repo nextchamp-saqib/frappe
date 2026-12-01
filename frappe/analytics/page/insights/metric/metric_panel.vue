@@ -167,6 +167,12 @@ function pick({ item, path }) {
 const value_unit = computed(() =>
 	doc.aggregate === "Count" ? "" : amount_unit(m.fields.value, doc.document_type, doc.field, __)
 );
+// and its name is the field's without the currency the value says, as Explore's item names it
+const value_name = computed(() =>
+	typeof value_unit.value === "object"
+		? m.value_label.value.replace(/ \(Company Currency\)$/, "")
+		: m.value_label.value
+);
 
 // -- Format
 
@@ -291,7 +297,7 @@ const format_text = computed(() =>
 			>
 				<Item
 					:icon="doc.aggregate === 'Count' ? 'lucide-hash' : 'lucide-sigma'"
-					:label="m.fields_ready.value ? m.value_label.value : ''"
+					:label="m.fields_ready.value ? value_name : ''"
 					:placeholder="m.fields_ready.value ? '' : __('Loading…')"
 					:value="value_unit"
 					:active="open?.what === 'value'"
