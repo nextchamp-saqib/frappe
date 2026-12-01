@@ -382,6 +382,7 @@ function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null, g
 		meta,
 		lead,
 		self_label: linked?.label || self_label(v),
+		all: fields,
 		__,
 	});
 	return groups.map((g) => ({
@@ -394,6 +395,7 @@ function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null, g
 				grains,
 				label: it.label,
 				hint: it.hint,
+				hint_always: it.hint_always,
 				pickable: accept(it.field),
 				self,
 			})
@@ -403,13 +405,24 @@ function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null, g
 
 function row_of(
 	f,
-	{ v, mode, fiscal, grains = true, label = f.label, hint = "", pickable = true, self = null }
+	{
+		v,
+		mode,
+		fiscal,
+		grains = true,
+		label = f.label,
+		hint = "",
+		hint_always = false,
+		pickable = true,
+		self = null,
+	}
 ) {
 	if (f.made) hint = hint || __("new column");
 	const row = {
 		key: f.fieldname,
 		label,
 		hint,
+		...(hint_always ? { hint_always } : {}),
 		icon: field_icon(f),
 		field: f,
 		disabled: !pickable && !followable({ ...f, via: undefined }, self),

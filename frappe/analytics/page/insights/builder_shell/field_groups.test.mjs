@@ -133,3 +133,41 @@ test("critic 4 F-24: a rate or a percentage is not summed, an amount is", () => 
   ])
     assert.equal(is_rate(a), false, a.label);
 });
+
+test("critic 5 C-23: a field with a Company Currency twin says its own, and a twin's hint always shows", () => {
+  const fields = [
+    { fieldname: "in_words", label: "In Words", fieldtype: "Data" },
+    {
+      fieldname: "base_in_words",
+      label: "In Words (Company Currency)",
+      fieldtype: "Data",
+    },
+    { fieldname: "grand_total", label: "Grand Total", fieldtype: "Currency" },
+    {
+      fieldname: "base_grand_total",
+      label: "Grand Total",
+      fieldtype: "Currency",
+    },
+  ];
+  const twins = currency_twins(fields, "Invoice");
+  assert.deepEqual(twins.get("in_words"), {
+    label: "In Words",
+    hint: "Invoice Currency",
+  });
+  assert.deepEqual(twins.get("base_in_words"), {
+    label: "In Words",
+    hint: "Company Currency",
+  });
+  // a twin's hint shows even when the other is left out of the list (it is on the panel)
+  const rows = field_groups(fields).flatMap((g) => g.items);
+  const alone = field_groups(fields.slice(3), { all: fields }).flatMap(
+    (g) => g.items
+  );
+  assert.deepEqual(
+    [alone[0].hint, alone[0].hint_always],
+    ["Company Currency", true]
+  );
+  const base_total = rows.find((r) => r.key === "base_grand_total");
+  assert.equal(base_total.hint_always, true);
+  assert.equal(rows.find((r) => r.key === "in_words").hint_always, true);
+});

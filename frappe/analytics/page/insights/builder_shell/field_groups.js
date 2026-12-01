@@ -42,7 +42,8 @@ export function currency_twins(fields, noun = "Document", __ = ID) {
 				label: twin ? String(twin.label) : label.replace(COMPANY, ""),
 				hint: __("Company Currency"),
 			});
-		} else if (amount && (paired || labels.has(`${label} (Company Currency)`))) {
+		} else if ((amount && paired) || labels.has(`${label} (Company Currency)`)) {
+			// any field with a "(Company Currency)" twin, "In Words" too (critic 5 C-23)
 			out.set(f.fieldname, { label, hint: __("{0} Currency", [noun]) });
 		}
 	}
@@ -60,20 +61,32 @@ export function currency_noun(doctype) {
 
 /** [{ label, items: [{ key, label, hint, field }] }]: the fields of one level, grouped. `meta` is
  * the DocType's (its list view, standard filters, title); `lead` the fieldnames that go first. */
-export function field_groups(fields, { meta = null, lead = [], self_label = "", __ = ID } = {}) {
+export function field_groups(
+	fields,
+	{ meta = null, lead = [], self_label = "", all = null, __ = ID } = {}
+) {
 	const kept = fields.filter((f) => !BOOKKEEPING.has(base(f)));
 	const often = new Set(lead);
 	if (meta?.title_field) often.add(meta.title_field);
 	for (const df of meta?.fields || [])
 		if (df.in_list_view || df.in_standard_filter) often.add(df.fieldname);
 	if (kept.some((f) => f.fieldname === "status")) often.add("status");
-	const twins = currency_twins(kept, currency_noun(self_label), __);
+	// twins are read from every field of the level (`all`): one of them may be left out of this
+	// list, being on the panel already, and the other still says its currency (critic 5 C-23)
+	const twins = currency_twins(
+		all ? all.filter((f) => !BOOKKEEPING.has(base(f))) : kept,
+		currency_noun(self_label),
+		__
+	);
 	const row = (f) => {
 		const twin = twins.get(f.fieldname);
 		return {
 			key: f.fieldname,
 			label: twin?.label || f.label,
 			hint: twin?.hint || "",
+			// a twin says its currency whether or not the other is in the list: the other may
+			// be on the panel already (critic 5 C-23)
+			...(twin ? { hint_always: true } : {}),
 			field: f,
 		};
 	};
