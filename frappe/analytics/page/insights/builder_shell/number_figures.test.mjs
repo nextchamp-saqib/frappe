@@ -446,3 +446,55 @@ test("a value beside amounts kept apart by currency is a figure in each, never t
     ]
   );
 });
+
+test("over a plain grouping, a count or a sum adds up and says so; any other value is refused", () => {
+  const status = { name: "status", label: "Status", kind: "group" };
+  const rows = [
+    ["Paid", 4],
+    ["Unpaid", 6],
+  ];
+  const count = {
+    name: "count",
+    label: "Count",
+    kind: "metric",
+    aggregate: "count",
+  };
+  const added = number_figures([status, count], rows);
+  assert.deepEqual(
+    added.figures.map((f) => f.value),
+    [10]
+  );
+  assert.deepEqual(added.notes, [
+    "A number adds up every group: Status not shown.",
+  ]);
+  // an average of each status added up is no average
+  const avg = {
+    name: "avg",
+    label: "Average Days",
+    kind: "metric",
+    aggregate: "avg",
+  };
+  const refused = number_figures([status, avg], rows);
+  assert.deepEqual(refused.figures, []);
+  assert.equal(
+    refused.refused,
+    "A number cannot add up Average Days over every Status: show it as a table, or take Status out of Group By"
+  );
+  // a group that keeps currencies apart is shown, a figure each: nothing refused or left out
+  const company = {
+    name: "company",
+    label: "Company",
+    kind: "group",
+    currency_group: true,
+  };
+  const kept = number_figures(
+    [company, avg],
+    [
+      ["A", 4],
+      ["B", 6],
+    ]
+  );
+  assert.equal(kept.refused, undefined);
+  assert.deepEqual(kept.notes, []);
+  assert.equal(kept.figures.length, 2);
+});

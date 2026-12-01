@@ -4,7 +4,7 @@
 // to the chart is chart_config.js, which the Flow chat shares.
 import { computed, watch } from "vue";
 import { Button } from "frappe-ui";
-import { BarChart, ChartCard, DonutChart, LineChart, NumberCard } from "frappe-ui/charts";
+import { BarChart, ChartCard, DonutChart, LineChart } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -12,6 +12,7 @@ import { chart_config, point_for_event } from "./chart_config.js";
 import { short_amount } from "./short_amount.js";
 import ChartNote from "./chart_note.vue";
 import ResultTable from "./result_table.vue";
+import NumberCard from "../builder_shell/number_card.vue";
 import "./dark_ramp.css";
 
 const props = defineProps({
@@ -130,7 +131,6 @@ const is_hint = computed(
 const subtitle_text = computed(() => props.subtitle || undefined);
 
 const COMPONENTS = {
-	number: NumberCard,
 	line: LineChart,
 	bar: BarChart,
 	row: BarChart,
@@ -148,21 +148,9 @@ const shared = computed(() => ({
 const chart_props = computed(() => {
 	const c = config.value;
 	if (!c) return { ...shared.value, data: [], x: "", y: "" };
-	if (c.type === "number") {
-		// NumberCard needs a title; an empty reading shows as a dash
-		return {
-			...c.component_props,
-			...shared.value,
-			subtitle: undefined,
-			title: props.title || "",
-			value: c.empty ? "–" : c.component_props.value,
-			card: false,
-		};
-	}
 	return { ...c.component_props, ...shared.value };
 });
 
-const fills_height = computed(() => !["number"].includes(config.value?.type));
 // what the chart cannot draw as set, said under it (grammar H1, N3); not over a failure
 const notes = computed(() =>
 	props.loading || error_message.value ? [] : config.value?.notes || []
@@ -175,7 +163,7 @@ function on_select(event) {
 	if (point) props.onPointClick(point);
 }
 
-function on_number_click() {
+function on_number_open() {
 	if (props.loading || error_message.value || config.value?.empty) return;
 	on_select({});
 }
@@ -183,14 +171,38 @@ function on_number_click() {
 
 <template>
 	<div class="flex h-full min-h-0 flex-col gap-1.5" data-chart>
+		<!-- a Number is the one number card every screen draws (number_figures.js) -->
+		<NumberCard
+			v-if="config?.type === 'number'"
+			class="min-h-0 flex-1"
+			:title="title"
+			:subtitle="config.period || subtitle"
+			:figures="config.figures"
+			:delta="config.delta"
+			:loading="loading"
+			:error="is_permission ? '' : error_message || ''"
+			:refused="is_permission ? error_message : ''"
+			:retry="Boolean(onRetry)"
+			:locale="host.locale"
+			:formats="host.number_formats || null"
+			:opens="Boolean(onPointClick) && !config.empty"
+			:empty="!loading && !error_message && config.empty"
+			:empty_message="config.empty_message || empty_text"
+			@open="on_number_open"
+			@retry="onRetry && onRetry()"
+		>
+			<template v-if="$slots.title_suffix" #title-suffix
+				><slot name="title_suffix"
+			/></template>
+			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
+		</NumberCard>
 		<ChartCard
+			v-else
 			:card="card"
 			class="analytics-chart analytics-ramp min-h-0 flex-1"
 			:class="{
 				'no-legend': !show_legend,
-				'min-h-[240px]': fills_height && config?.type !== 'table' && !fit,
-				'cursor-pointer': onPointClick && config?.type === 'number',
-				'neutral-delta': config?.neutral_delta,
+				'min-h-[240px]': config?.type !== 'table' && !fit,
 			}"
 		>
 			<ResultTable
@@ -207,35 +219,12 @@ function on_number_click() {
 				/></template>
 				<template v-if="$slots.actions" #actions><slot name="actions" /></template>
 			</ResultTable>
-			<component
-				:is="component"
-				v-else
-				v-bind="chart_props"
-				@select="on_select"
-				@click="config?.type === 'number' ? on_number_click() : null"
-			>
-				<!-- the caller's suffix on every type; on a Number, then the period it reads (else
-				the range it sums), beside what it is -->
-				<template
-					v-if="
-						$slots.title_suffix ||
-						(config?.type === 'number' &&
-							(config.component_props.subtitle || subtitle))
-					"
-					#title-suffix
-				>
-					<slot name="title_suffix" />
-					<span
-						v-if="
-							config?.type === 'number' &&
-							(config.component_props.subtitle || subtitle)
-						"
-						class="text-ink-gray-4"
-						>{{ config.component_props.subtitle || subtitle }}</span
-					>
-				</template>
+			<component :is="component" v-else v-bind="chart_props" @select="on_select">
+				<template v-if="$slots.title_suffix" #title-suffix
+					><slot name="title_suffix"
+				/></template>
 				<template v-if="$slots.actions" #actions><slot name="actions" /></template>
-				<template v-if="empty_text && config?.type !== 'number'" #empty>
+				<template v-if="empty_text" #empty>
 					<span class="max-w-sm text-p-sm text-ink-gray-5">{{ empty_text }}</span>
 				</template>
 				<template v-if="onRetry && !is_permission && !is_hint" #error="{ error }">
@@ -267,11 +256,5 @@ function on_number_click() {
 }
 .analytics-chart > * {
 	height: 100%;
-}
-/* a metric that does not say which way is good: its change is not good or bad news. frappe-ui's
-   NumberCard has only negativeIsBetter, so the tone is overridden here */
-.analytics-chart.neutral-delta .text-ink-green-7,
-.analytics-chart.neutral-delta .text-ink-red-7 {
-	color: var(--ink-gray-6);
 }
 </style>

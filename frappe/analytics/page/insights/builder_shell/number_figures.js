@@ -23,7 +23,9 @@ const number = (v) => {
  * @param {Object} [opts]  { partial: the result's partial buckets, covers: the days the result
  *   read (none: all of them), locale, __ }
  * @returns {{ figures: Array<{value, currency, type, label?}>, period: string, delta: Object|null, bucket,
- *   nothing_yet: string }}
+ *   nothing_yet: string, notes: string[], refused?: string }}
+ *   `notes`: what the card does not show (a grouping it adds up over); `refused`: why it shows no
+ *   figure (a value that does not add up over a grouping), in words.
  *   `nothing_yet` names the period to date that has nothing yet ("Dec 2026"), else "".
  *   `bucket` is the time value the figures are of (null with no time), for the rows behind them.
  *   `delta` is { value, unit: "%" | " pts" | "", tone: "good" | "bad" | "neutral", caption }, and
@@ -31,9 +33,38 @@ const number = (v) => {
  */
 export function number_figures(columns = [], rows = [], opts = {}) {
 	const metrics = columns.filter((c) => c.kind === "metric");
-	if (!metrics.length)
-		return { figures: [], period: "", delta: null, bucket: null, nothing_yet: "" };
-	if (metrics.length === 1) return figures_of(columns, rows, metrics[0], opts);
+	const none = {
+		figures: [],
+		period: "",
+		delta: null,
+		bucket: null,
+		nothing_yet: "",
+		notes: [],
+	};
+	if (!metrics.length) return none;
+	// a grouping that keeps no currencies apart (a status, a customer) is not shown: a count or a
+	// sum adds up over it, and says so; any other value does not add up, and is refused in words
+	const __ = opts.__ || ID;
+	const name = (c) => c.label || c.name;
+	const keeps = new Set(metrics.flatMap((m) => [m.currency_field, m.currency_by?.field]));
+	const plain = columns.filter(
+		(c) => c.kind === "group" && !c.currency_group && !c.currency_apart && !keeps.has(c.name)
+	);
+	let notes = [];
+	if (plain.length) {
+		const groups = plain.map(name).join(", ");
+		const not = metrics.filter((m) => !adds_up(m));
+		if (not.length)
+			return {
+				...none,
+				refused: __(
+					"A number cannot add up {0} over every {1}: show it as a table, or take {1} out of Group By",
+					[not.map(name).join(", "), groups]
+				),
+			};
+		notes = [__("A number adds up every group: {0} not shown.", [groups])];
+	}
+	if (metrics.length === 1) return { ...figures_of(columns, rows, metrics[0], opts), notes };
 	// several values: each says whose it is; one with nothing to show says so, never left out
 	const each = metrics.map((m) => figures_of(columns, rows, m, opts));
 	const figures = each.flatMap((out, k) => {
@@ -52,8 +83,11 @@ export function number_figures(columns = [], rows = [], opts = {}) {
 		delta: null,
 		bucket: at.bucket,
 		nothing_yet,
+		notes,
 	};
 }
+
+const adds_up = (metric) => ["count", "sum"].includes(String(metric.aggregate).toLowerCase());
 
 function figures_of(
 	columns,
@@ -74,9 +108,8 @@ function figures_of(
 	// a value that says no currency beside amounts kept apart, and does not add up (a formula
 	// over them, an average, a unique count), is a figure per row of those groups: never added
 	// across them (critic 5 C-1). A count or a sum of a plain number adds up as one figure.
-	const adds_up = ["count", "sum"].includes(String(metric.aggregate).toLowerCase());
 	const apart =
-		c < 0 && b < 0 && !adds_up
+		c < 0 && b < 0 && !adds_up(metric)
 			? columns.map((col, k) => (col.currency_group ? k : -1)).filter((k) => k >= 0)
 			: [];
 	const format = metric_format(metric);

@@ -202,30 +202,46 @@ describe("Number", () => {
       {},
       ENV
     );
-    const props = config.component_props;
-    assert.equal(props.value, 300);
-    assert.equal(props.delta, 50);
-    assert.equal(props.deltaSuffix, "%");
-    assert.deepEqual(props.sparkline.data, [100, 200, 300]);
-    assert.equal(props.subtitle, "Mar 2026");
-    assert.equal(props.deltaCaption, "vs Feb 2026");
+    // the one number card's figures (number_figures.js), as every screen draws a Number
+    assert.deepEqual(
+      config.figures.map((f) => f.value),
+      [300]
+    );
+    assert.equal(config.delta.value, 50);
+    assert.equal(config.delta.unit, "%");
+    assert.equal(config.period, "Mar 2026");
+    assert.equal(config.delta.caption, "vs Feb 2026");
     assert.equal(config.meta.last_time, "2026-03-01");
   });
 
-  test("without one: the total, and a large number reads shortened", () => {
-    const config = chart_config(
+  test("over a group: a sum adds up and says so; a value that does not add up is refused", () => {
+    const rows = [
+      ["A", 1200000],
+      ["B", 300000],
+    ];
+    const sum = { ...SALES, aggregate: "sum" };
+    const config = chart_config("Number", [GROUP, sum], rows, {}, ENV);
+    assert.deepEqual(
+      config.figures.map((f) => f.value),
+      [1500000]
+    );
+    assert.deepEqual(config.notes, [
+      "A number adds up every group: Customer Group not shown.",
+    ]);
+    // an average of each group added up is no average (critic 5 C-1)
+    const avg = chart_config(
       "Number",
-      [GROUP, SALES],
-      [
-        ["A", 1200000],
-        ["B", 300000],
-      ],
+      [GROUP, { ...SALES, aggregate: "avg" }],
+      rows,
       {},
       ENV
     );
-    assert.equal(config.component_props.value, 1500000);
-    assert.equal(config.component_props.format(1500000), "$1.5M");
-    assert.equal(config.component_props.format(1500), "$1,500.00");
+    assert.deepEqual(avg.figures, []);
+    assert.equal(avg.empty, true);
+    assert.equal(
+      avg.empty_message,
+      "A number cannot add up Net Sales over every Customer Group: show it as a table, or take Customer Group out of Group By"
+    );
   });
 
   test("a percent metric prints as one and changes in points", () => {
@@ -245,9 +261,9 @@ describe("Number", () => {
       {},
       ENV
     );
-    assert.equal(config.component_props.format(42.5), "42.5%");
-    assert.equal(config.component_props.delta, 2.5);
-    assert.equal(config.component_props.deltaSuffix, " pts");
+    assert.equal(config.figures[0].type, "percent");
+    assert.equal(config.delta.value, 2.5);
+    assert.equal(config.delta.unit, " pts");
   });
 
   test("no rows is empty", () => {
@@ -539,7 +555,13 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       {},
       ENV
     );
-    assert.equal(config.component_props.value, "₹5,000.00 · $120.00");
+    assert.deepEqual(
+      config.figures.map((f) => [f.currency, f.value]),
+      [
+        ["INR", 5000],
+        ["USD", 120],
+      ]
+    );
   });
 
   test("a Number over months reads the last month's, per currency", () => {
@@ -554,8 +576,15 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       {},
       ENV
     );
-    assert.equal(config.component_props.value, "₹5,000.00 · $120.00");
-    assert.equal(config.component_props.delta, undefined);
+    assert.deepEqual(
+      config.figures.map((f) => [f.currency, f.value]),
+      [
+        ["INR", 5000],
+        ["USD", 120],
+      ]
+    );
+    // two currencies have no one change
+    assert.equal(config.delta, null);
   });
 
   test("bars by month of two currencies: a series each, each on its own axis in its currency", () => {
@@ -921,7 +950,13 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
     assert.deepEqual(given.total_texts[BY.name], ["₹1.00", "$2.00"]);
     // a Number per company is one figure per currency, and says no group was not shown
     const number = chart_config("Number", [MONTH, COMPANY, BY], rows, {}, ENV);
-    assert.equal(number.component_props.value, "₹6,000.00 · $130.00");
+    assert.deepEqual(
+      number.figures.map((f) => [f.label, f.currency, f.value]),
+      [
+        ["Kaveri Traders", "INR", 6000],
+        ["Harbor Supply", "USD", 130],
+      ]
+    );
     assert.deepEqual(number.notes, []);
   });
 
@@ -995,8 +1030,19 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
   });
 
   test("one currency keeps its symbol", () => {
-    const config = chart_config("Number", [SALES], [[1234.5]], {}, ENV);
-    assert.equal(config.component_props.format(1234.5), "$1,234.50");
+    const config = chart_config(
+      "Number",
+      [{ ...SALES, currency: "USD" }],
+      [[1234.5]],
+      {},
+      ENV
+    );
+    assert.deepEqual(config.figures[0], {
+      value: 1234.5,
+      currency: "USD",
+      type: "currency",
+      precision: 2,
+    });
   });
 });
 
@@ -1057,11 +1103,11 @@ describe("numbers a reader must not misread", () => {
       {},
       { ...ENV, partial }
     );
-    assert.equal(config.component_props.delta, 100);
-    assert.equal(config.component_props.deltaCaption, "vs 1–24 Oct");
-    assert.match(config.component_props.subtitle, /to date/);
+    assert.equal(config.delta.value, 100);
+    assert.equal(config.delta.caption, "vs 1–24 Oct");
+    assert.match(config.period, /to date/);
     // no direction on the metric: the change is not coloured
-    assert.equal(config.neutral_delta, true);
+    assert.equal(config.delta.tone, "neutral");
     const lower = chart_config(
       "Number",
       [MONTHLY, { ...SALES, good_direction: "Lower" }],
@@ -1069,8 +1115,7 @@ describe("numbers a reader must not misread", () => {
       {},
       ENV
     );
-    assert.equal(lower.component_props.negativeIsBetter, true);
-    assert.equal(lower.neutral_delta, false);
+    assert.equal(lower.delta.tone, "bad");
   });
 
   test("partial buckets are named on a time axis", () => {
@@ -1167,29 +1212,6 @@ describe("an added percent column", () => {
   });
 });
 
-describe("Number's sparkline", () => {
-  const COUNT = {
-    name: "count",
-    label: "Count",
-    kind: "metric",
-    fieldtype: "Int",
-  };
-  const rows = [
-    ["2026-09-01", 4],
-    ["2026-10-01", 6],
-  ];
-  test("is drawn unless the caller has no room for it", () => {
-    assert.ok(
-      chart_config("Number", [MONTH, COUNT], rows).component_props.sparkline
-    );
-    const off = chart_config("Number", [MONTH, COUNT], rows, {
-      sparkline: false,
-    });
-    assert.equal(off.component_props.sparkline, undefined);
-    assert.ok(off.component_props.deltaCaption);
-  });
-});
-
 test("a bucket reads as the unit the engine says, not as its date's look", () => {
   const quarter = {
     name: "period",
@@ -1205,7 +1227,7 @@ test("a bucket reads as the unit the engine says, not as its date's look", () =>
     {},
     ENV
   );
-  assert.equal(config.component_props.subtitle, "Q4 2026");
+  assert.equal(config.period, "Q4 2026");
 });
 
 describe("a weekly axis (ticket 90)", () => {
@@ -1600,11 +1622,11 @@ describe("the Chart tab's options (spec part 11)", () => {
       {},
       ENV
     );
+    // neither value says it is a sum or a count, so neither adds up over the group: refused, never a sum of each group's
     assert.match(
-      number.notes.join(" "),
-      /one value, Net Sales: Invoices left out/
+      number.empty_message,
+      /cannot add up Net Sales, Invoices over every Customer Group/
     );
-    assert.match(number.notes.join(" "), /adds up every group/);
   });
 
   test("one group and no time, stacked: the groups are one bar (DK16)", () => {

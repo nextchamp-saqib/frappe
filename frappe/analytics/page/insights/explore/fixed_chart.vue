@@ -359,6 +359,8 @@ defineExpose({ refresh, result, made_from });
 					:delta="number_card.delta"
 					:locale="host.locale"
 					:formats="host.number_formats"
+					:empty="Boolean(number_card.refused)"
+					:empty_message="number_card.refused || ''"
 				/>
 			</div>
 			<!-- below md the page scrolls: 58% of a long result would be screens tall -->

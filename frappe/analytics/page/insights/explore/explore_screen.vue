@@ -268,6 +268,8 @@ const number_empty = computed(() => {
 	const r = result.value;
 	const n = number_card.value;
 	if (!r || !n || n.figures.length) return "";
+	// a value that does not add up over a grouping: why, never a sum of each group's
+	if (n.refused) return n.refused;
 	// the dashboard card's words, as every empty number says them (critic 5 A-5)
 	const range = ex.steps.value[0]?.range;
 	return empty_number(

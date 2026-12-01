@@ -67,6 +67,8 @@
  * props; `table` is set for Table; `meta` is what `point_for_event` reads to tell a click.
  */
 
+import { number_figures } from "../builder_shell/number_figures.js";
+
 export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
 
 // frappe-ui's key for the bucket `maxSlices` and `maxSeries` sum the tail into (its
@@ -201,11 +203,11 @@ function drawn_config(chart_type, columns, rows, options, env) {
 		const note = translate(env, why, [signs_of(apart, env)]);
 		return { ...config, type: "table", notes: [note, ...(config.notes || [])] };
 	}
-	const build = { number: number_config, table: table_config, donut: donut_config }[type];
+	if (type === "number") return number_config(columns || [], rows || [], env);
+	const build = { table: table_config, donut: donut_config }[type];
 	const config = build
 		? build(shape, options, fmt, env)
 		: axis_config(type, shape, options, fmt, env);
-	if (type === "number") config.notes = number_notes(shape, env);
 	return { type, notes: [], ...config };
 }
 
@@ -229,7 +231,7 @@ export function point_for_event(config, event) {
 
 	if (config.type === "number") {
 		point.time = meta.last_time ?? null;
-		point.value = config.component_props?.value ?? null;
+		point.value = config.figures?.length === 1 ? config.figures[0].value : null;
 		return point;
 	}
 	if (config.type === "table") {
@@ -1111,136 +1113,31 @@ function donut_config(shape, options, fmt, env) {
 // Number
 
 // a number reads one value over every group: the rest is said, not dropped in silence
-function number_notes({ metrics, groups }, env) {
-	const notes = [];
-	const name = (c) => c.label || c.name;
-	// a group that keeps currencies apart is shown: a figure each
-	groups = groups.filter((g) => !g.currency_group);
-	if (metrics.length > 1)
-		notes.push(
-			translate(env, "A number shows one value, {0}: {1} left out.", [
-				name(metrics[0]),
-				metrics.slice(1).map(name).join(", "),
-			])
-		);
-	if (groups.length)
-		notes.push(
-			translate(env, "A number adds up every group: {0} not shown.", [
-				groups.map(name).join(", "),
-			])
-		);
-	return notes;
-}
-
-function number_config(shape, options, fmt, env) {
-	const { time, metrics, records } = shape;
-	const metric = metrics[0];
-	const meta = { metric: metric?.name || null, metrics: metrics.map((m) => m.name), groups: [] };
-	if (!metric) return { component_props: { value: null }, meta, empty: true };
-
-	const by_period = time ? sum_by(records, time.name, metric.name) : null;
-	let value;
-	const props = {};
-	// a change is green or red only when the metric says which way is good
-	if (metric.good_direction === "Lower") props.negativeIsBetter = true;
-	const neutral_delta = !metric.good_direction;
-
-	const currencies = currencies_in(metric, records);
-	if (currencies.length > 1) {
-		// rupees and dollars never add up to one reading: one per currency, in its own
-		const last_time = by_period?.length ? by_period[by_period.length - 1][0] : null;
-		if (last_time != null) {
-			meta.last_time = last_time;
-			props.subtitle = period_label(last_time, shape.grain, env);
-		}
-		const at_last = time ? records.filter((r) => r[time.name] === last_time) : records;
-		props.value = currencies
-			.map((currency) => {
-				const rows = at_last.filter((r) => currency_of(metric, r) === currency);
-				const v = rows.reduce((t, r) => t + (to_number(r[metric.name]) || 0), 0);
-				const column = in_currency(metric, currency);
-				return rows.length
-					? Math.abs(v) >= COMPACT_FROM
-						? fmt.compact(v, column)
-						: fmt.full(v, column)
-					: null;
-			})
-			.filter(Boolean)
-			.join(" · ");
-		return { component_props: props, meta, empty: !props.value, neutral_delta };
-	}
-	const one = in_currency(metric, currencies[0]);
-
-	if (by_period && by_period.length) {
-		const [last_time, last] = by_period[by_period.length - 1];
-		const previous = by_period.length > 1 ? by_period[by_period.length - 2] : null;
-		value = last;
-		meta.last_time = last_time;
-		props.subtitle = period_label(last_time, shape.grain, env);
-		if (by_period.length > 1 && options.sparkline !== false) {
-			props.sparkline = {
-				data: by_period.map(([, v]) => v),
-				type: "area",
-				...(options.color ? { color: options.color } : {}),
-			};
-		}
-		const partial = env.partial?.last;
-		const is_partial =
-			partial && String(last_time).slice(0, 10) === String(partial.period).slice(0, 10);
-		let before = null;
-		let caption = null;
-		if (is_partial) {
-			// a month to date against the same days of the month before, never a whole month
-			if (partial.previous) {
-				before = to_number(partial.previous.values?.[metric.name]);
-				caption = translate(env, "vs {0}", [day_range(partial.previous, env)]);
-			}
-		} else if (previous) {
-			before = previous[1];
-			caption = translate(env, "vs {0}", [format_period(previous[0], shape.grain, env)]);
-		}
-		const delta = caption ? change(last, before, metric) : null;
-		if (delta != null) {
-			props.delta = delta;
-			props.deltaSuffix = metric_format(metric) === "Percent" ? " pts" : "%";
-			props.deltaFormat = (v) => round(v, 1).toLocaleString(env.locale || undefined);
-			props.deltaCaption = caption;
-		}
-	} else {
-		value = records.length
-			? records.reduce((total, r) => total + (to_number(r[metric.name]) || 0), 0)
-			: null;
-		if (records.length && records.every((r) => to_number(r[metric.name]) == null))
-			value = null;
-	}
-
-	props.value = value ?? null;
-	props.format = (v) => (Math.abs(v) >= COMPACT_FROM ? fmt.compact(v, one) : fmt.full(v, one));
-	if (options.color) props.color = options.color;
-	return { component_props: props, meta, empty: value == null, neutral_delta };
-}
-
-/** "1–24 Oct" for {from, to} in one month, else both days in full. */
-function day_range(range, env) {
-	const from = to_date(range.from);
-	const to = to_date(range.to);
-	if (!from || !to) return "";
-	const locale = env.locale || undefined;
-	const month = new Intl.DateTimeFormat(locale, { month: "short" }).format(to);
-	if (from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear()) {
-		return `${from.getDate()}–${to.getDate()} ${month}`;
-	}
-	const day = (d) =>
-		new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(d);
-	return `${day(from)} – ${day(to)}`;
-}
-
-// the change against the period before: a percent, or points for a percent metric
-function change(now, before, metric) {
-	if (now == null || before == null) return null;
-	if (metric_format(metric) === "Percent") return now - before;
-	if (before === 0) return null;
-	return ((now - before) / Math.abs(before)) * 100;
+/** A Number as every screen draws it: the one number card's figures (number_figures.js), one per
+ * currency, never one sum of two, nor of a value that does not add up over a grouping. */
+function number_config(columns, rows, env) {
+	const n = number_figures(columns, rows, {
+		partial: env.partial,
+		covers: env.covers,
+		locale: env.locale,
+		__: (text, args) => translate(env, text, args),
+	});
+	const metrics = columns.filter((c) => c.kind === "metric");
+	return {
+		type: "number",
+		figures: n.figures,
+		delta: n.delta,
+		period: n.period,
+		meta: {
+			metric: metrics[0]?.name || null,
+			metrics: metrics.map((m) => m.name),
+			groups: [],
+			last_time: n.bucket,
+		},
+		empty: !n.figures.length,
+		empty_message: n.refused || "",
+		notes: n.notes || [],
+	};
 }
 
 // ---------------------------------------------------------------------------
@@ -1568,18 +1465,6 @@ export function describe_range(range, env = {}) {
 
 // ---------------------------------------------------------------------------
 // helpers
-
-function sum_by(records, key, value_key) {
-	const sums = new Map();
-	for (const record of records) {
-		const k = record[key];
-		if (k == null) continue;
-		const v = to_number(record[value_key]);
-		if (!sums.has(k)) sums.set(k, null);
-		if (v != null) sums.set(k, (sums.get(k) || 0) + v);
-	}
-	return [...sums];
-}
 
 // a group's empty value: its column's own name for it ("Not assigned", "No tags"), else "Not Set"
 function not_set(column, shape) {

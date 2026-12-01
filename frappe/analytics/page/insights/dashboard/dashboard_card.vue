@@ -620,8 +620,11 @@ const empty = computed(() =>
 		__
 	)
 );
-const empty_message = computed(() => empty.value.message);
-const empty_actions = computed(() => (props.editing ? [] : empty.value.actions));
+// a value that does not add up over a grouping says why, never a sum of each group's
+const empty_message = computed(() => figures.value?.refused || empty.value.message);
+const empty_actions = computed(() =>
+	props.editing || figures.value?.refused ? [] : empty.value.actions
+);
 // a number's states are the number card's own, compact at a quarter of the row (T5, T6)
 const on_number_card = computed(
 	() =>
