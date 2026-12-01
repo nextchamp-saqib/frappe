@@ -27,10 +27,11 @@
 //
 // Drawn inside a popover (picker_popover.vue) or inline on a page (Explore's first landing).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Button, Spinner } from "frappe-ui";
+import { Button } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import ConditionStep from "./condition_step.vue";
+import ListState from "./list_state.vue";
 import OptionList from "./option_list.vue";
 import { key_action, no_match, page, search_groups, step, typed_at } from "./option_list.js";
 
@@ -390,31 +391,7 @@ defineExpose({ back, done, depth });
 					@keydown="keys"
 				/>
 			</div>
-			<div
-				v-if="level.loading"
-				class="flex items-center gap-2 px-3 py-2 text-base text-ink-gray-5"
-				role="status"
-				data-slot="loading"
-			>
-				<Spinner class="size-4" />
-				<span>{{ level.loading === true ? __("Loading…") : level.loading }}</span>
-			</div>
-			<div
-				v-else-if="level.error"
-				class="flex flex-col gap-2 px-3 py-2.5"
-				role="alert"
-				data-slot="error"
-			>
-				<span class="text-p-sm text-ink-gray-7">{{ level.error }}</span>
-				<Button
-					v-if="level.retry"
-					class="self-start"
-					size="sm"
-					icon-left="lucide-rotate-cw"
-					:label="__('Retry')"
-					@click="level.retry()"
-				/>
-			</div>
+			<ListState :loading="level.loading" :error="level.error" :retry="level.retry" />
 			<div
 				v-if="!level.loading && !level.error && none_found"
 				class="px-3 pt-2 text-base text-ink-gray-5"

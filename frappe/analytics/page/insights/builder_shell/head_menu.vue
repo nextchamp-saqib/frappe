@@ -1,8 +1,9 @@
 <script setup>
 // A menu under a button of the page head (Add to Dashboard, About). The head is the host's
 // (decision 0010), so the button is outside the island: frappe-ui's Popover is placed against
-// its box, under it and lined up on its right edge, and closes as any Popover does (Escape, a
-// click outside, the focus).
+// its box, under it and start-aligned as every picker opens (grammar P2, critic 6 #37; the popper
+// moves it in only where the window ends), and closes as any Popover does (Escape, a click
+// outside, the focus).
 import { computed, ref } from "vue";
 import { Popover } from "frappe-ui";
 
@@ -33,7 +34,7 @@ function set_open(v) {
 		trigger="manual"
 		:reference="reference"
 		side="bottom"
-		align="end"
+		align="start"
 		:offset="4"
 		@update:open="set_open"
 	>

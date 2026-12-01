@@ -158,7 +158,10 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						class="!bg-transparent"
 						:selected="is_current(r.item) || is_checked(r.item)"
 						:disabled="r.item.disabled"
-						:title="r.item.title || r.item.label"
+						:title="
+							r.item.title ||
+							(show_hint(r) ? `${r.item.label} (${r.item.hint})` : r.item.label)
+						"
 					>
 						<template v-if="checked || r.item.icon" #prefix>
 							<!-- the row takes the click and the keys; the box only shows the state -->

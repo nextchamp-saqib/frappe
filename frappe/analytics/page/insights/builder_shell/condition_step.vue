@@ -17,6 +17,7 @@ import { Button, Checkbox, DatePicker, Select, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
+import ListState from "./list_state.vue";
 import OptionList from "./option_list.vue";
 import {
 	checklist_key_action,
@@ -187,6 +188,10 @@ const values_shown = computed(() => {
 		: search_groups(found, q);
 });
 const values_flat = computed(() => values_shown.value.flatMap((g) => g.items));
+// the values asked of the server and not come yet: a loading row, not "No values yet"
+const values_loading = computed(
+	() => props.field.loading != null && !values_flat.value.length && !search_failed.value
+);
 const values_empty = computed(() =>
 	search_failed.value
 		? __("Nothing chosen yet")
@@ -378,6 +383,7 @@ const why_not = computed(() => {
 		return String(text.value).trim() ? "" : __("Type a value");
 	}
 	if (kind.value === "list") {
+		if (checklist.value && values_loading.value) return __("Loading the values…");
 		if (checklist.value) return tree_many.value;
 		if (is_set_op(match.value)) return "";
 		return String(words.value).trim() ? "" : __("Type a value");
@@ -539,24 +545,17 @@ onMounted(() => {
 						@keydown="checklist_keys"
 					/>
 				</div>
-				<!-- as Desk's Link search says a request it did not get an answer to -->
-				<div
-					v-if="search_failed"
-					class="flex items-center gap-2 border-b border-outline-gray-1 px-3 py-1.5"
-					role="alert"
-					data-slot="error"
-				>
-					<span class="min-w-0 flex-1 text-p-sm text-ink-gray-7">{{
-						__("Could not load the values of {0}", [field.label])
-					}}</span>
-					<Button
-						size="sm"
-						icon-left="lucide-rotate-cw"
-						:label="__('Retry')"
-						@click="retry_search"
-					/>
-				</div>
+				<!-- the picker's one loading row and failing row: a Link's values are asked of the
+				server, and say so while they come (critic 6 #16) -->
+				<ListState
+					:loading="values_loading"
+					:error="
+						search_failed ? __('Could not load the values of {0}', [field.label]) : ''
+					"
+					:retry="retry_search"
+				/>
 				<OptionList
+					v-if="!values_loading"
 					:id="uid"
 					ref="list"
 					v-model:highlight="hl"

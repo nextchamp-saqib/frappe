@@ -133,6 +133,8 @@ export function condition_level(
 		is_only,
 		// the search whose request failed ("" the first), until one is answered
 		failed: null,
+		// the search asked and not answered yet
+		loading: null,
 	});
 	if (field.fieldname === "docstatus")
 		f.choices = Object.entries(DOCSTATUS).map(([key, label]) => ({ key, label: __(label) }));
@@ -153,6 +155,7 @@ export function condition_level(
 		let asked = 0;
 		f.search = (txt = "") => {
 			const mine = ++asked;
+			f.loading = txt;
 			return call("frappe.desk.listview.get_group_by_count", {
 				doctype,
 				current_filters: txt ? [[field.fieldname, "like", `%${txt}%`]] : [],
@@ -160,7 +163,7 @@ export function condition_level(
 			})
 				.then((out) => {
 					if (mine !== asked) return;
-					f.failed = null;
+					f.failed = f.loading = null;
 					f.choices = (out || [])
 						.filter((r) => r.name)
 						// a person by their name, the ID beside it (Desk's sidebar says the name)
@@ -170,7 +173,11 @@ export function condition_level(
 							hint: r.title && r.title !== r.name ? r.name : "",
 						}));
 				})
-				.catch(() => mine === asked && (f.failed = txt));
+				.catch(() => {
+					if (mine !== asked) return;
+					f.failed = txt;
+					f.loading = null;
+				});
 		};
 		f.search("");
 	} else if (field.fieldtype === "Link" && field.options) {
@@ -179,6 +186,7 @@ export function condition_level(
 		let asked = 0;
 		f.search = (txt = "") => {
 			const mine = ++asked;
+			f.loading = txt;
 			return call("frappe.desk.search.search_link", {
 				doctype: field.options,
 				txt,
@@ -186,14 +194,18 @@ export function condition_level(
 			})
 				.then((out) => {
 					if (mine !== asked) return;
-					f.failed = null;
+					f.failed = f.loading = null;
 					f.choices = (out || []).map((r) => ({
 						key: r.value,
 						label: r.value,
 						hint: r.description || "",
 					}));
 				})
-				.catch(() => mine === asked && (f.failed = txt));
+				.catch(() => {
+					if (mine !== asked) return;
+					f.failed = txt;
+					f.loading = null;
+				});
 		};
 		f.search("");
 	}
