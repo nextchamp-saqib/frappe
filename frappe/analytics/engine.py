@@ -1831,8 +1831,13 @@ def metric_column(metric, query):
 			# kept apart by a group though the reader's rows are in one currency: a step over this
 			# result keeps them apart by it too, as for a reader who reads several
 			column.update(query.amounts.currency_source(metric))
-		elif query.amounts.in_site_currency(metric) and (currency := frappe.db.get_default("currency")):
-			column["currency"] = currency
+		elif currencies is not None:
+			# its currency is read, but no row adds an amount (none, or only 0): none is said
+			pass
+		elif query.amounts.in_site_currency(metric):
+			# a Currency field whose options say nothing is in the site's currency, as Desk prints it
+			if currency := frappe.db.get_default("currency"):
+				column["currency"] = currency
 		else:
 			# no field or spec says its currency: a plain number, never the site's (ticket 154's rule)
 			column.update(fieldtype="Float", format="Number")

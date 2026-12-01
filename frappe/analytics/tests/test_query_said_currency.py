@@ -292,6 +292,11 @@ class TestSaidCurrency(IntegrationTestCase):
 		site = frappe.db.get_default("currency")
 		column = run(self.spec(self.value(field="plain_value", currency=None)))["columns"][-1]
 		self.assertEqual((column["fieldtype"], column.get("currency")), ("Currency", site))
+		# an amount that says its currency, over rows that add none: still an amount, in no currency
+		none = run(self.spec(self.value(field="own_value", currency=None), filters=[["qty", "=", -1]]))
+		self.assertEqual(
+			(none["columns"][-1]["fieldtype"], none["columns"][-1].get("currency")), ("Currency", None)
+		)
 
 	def test_a_metric_carries_the_key_to_a_chart_and_a_dashboard(self):
 		from frappe.analytics import api
