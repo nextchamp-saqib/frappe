@@ -64,7 +64,8 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 
 <template>
 	<div class="h-full overflow-y-auto bg-surface-base" v-bind="data('root')">
-		<div class="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6">
+		<!-- home's column: every list screen starts at the page title, as home does (critic 6 #36) -->
+		<div class="mx-auto flex max-w-6xl flex-col gap-4 px-4 pb-12 pt-4">
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<TextInput
 					v-model="search"
