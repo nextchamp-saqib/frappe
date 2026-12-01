@@ -120,7 +120,13 @@ function figures_of(
 
 	const times = t >= 0 ? [...new Set(rows.map((r) => r[t]).filter((v) => v != null))] : [];
 	times.sort((a, b) => String(a).localeCompare(String(b)));
-	const last = times.length ? times[times.length - 1] : null;
+	// with no row at all, the period the engine says it read (`partial.last`): the card names the
+	// period it reads whether or not it found rows (critic 6 #3)
+	const last = times.length
+		? times[times.length - 1]
+		: t >= 0 && !rows.length
+		? partial?.last?.period ?? null
+		: null;
 	const before = times.length > 1 ? times[times.length - 2] : null;
 	const grain = time ? time.interval || time_grain(times) : null;
 
@@ -174,7 +180,8 @@ function figures_of(
 		period = format_period(last, grain, { locale, __ });
 		const iso = String(last).slice(0, 10);
 		if (partial?.last && iso === String(partial.last.period).slice(0, 10)) {
-			if (all.every((f) => !f.value)) nothing_yet = period;
+			// rows of nothing yet; no row at all is the empty state's own cause, not "yet"
+			if (rows.length && all.every((f) => !f.value)) nothing_yet = period;
 			period = __("{0} (to date)", [period]);
 		}
 	}

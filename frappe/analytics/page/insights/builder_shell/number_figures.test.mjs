@@ -405,6 +405,26 @@ test("a month to date with nothing in it yet is no figure and no change, a count
   assert.equal(some.figures[0].value, 2);
 });
 
+test("a number over time with no row at all names the period it read, not 'yet' (critic 6 #3)", () => {
+  const company = { name: "company", kind: "group", currency_group: true };
+  const avg = {
+    name: "v",
+    kind: "metric",
+    aggregate: "avg",
+    currency_by: { field: "company", currencies: {} },
+  };
+  const partial = {
+    last: { period: "2026-12-01", from: "2026-12-01", to: "2026-12-01" },
+  };
+  const out = number_figures([month, company, avg], [], { partial });
+  assert.equal(out.period, "Dec 2026 (to date)");
+  assert.deepEqual(out.figures, []);
+  // no row is the empty state's own cause (the bar's filter), never "nothing yet this month"
+  assert.equal(out.nothing_yet, "");
+  // with no period read, none is named
+  assert.equal(number_figures([month, company, avg], []).period, "");
+});
+
 test("a value beside amounts kept apart by currency is a figure in each, never their sum (critic 5 C-1)", () => {
   // Net Sales one number per currency, and a formula over it the engine gives a row per currency
   const half = {
