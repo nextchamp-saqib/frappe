@@ -261,3 +261,34 @@ test("+ Filter: most cards first, then A to Z; setup records only by a search (c
   // nothing but setup: no empty heading
   assert.deepEqual(record_groups([records[0]], 3, row).groups, []);
 });
+
+test("critic 6 #26: + Filter's options Desk keeps for itself (Series, Is Opening Entry) only by a search", () => {
+  const records = [{ doctype: "Territory", charts: 2 }];
+  const options = [
+    { fieldname: "naming_series", label: "Series", setup: true },
+    { fieldname: "order_type", label: "Order Type" },
+    { fieldname: "is_opening", label: "Is Opening Entry", setup: true },
+  ];
+  const out = record_groups(
+    records,
+    2,
+    (r) => r.doctype,
+    undefined,
+    options,
+    (f) => ({
+      key: f.fieldname,
+    })
+  );
+  assert.deepEqual(out.groups, [
+    { label: "Records", items: ["Territory"] },
+    { label: "Options", items: [{ key: "order_type" }] },
+  ]);
+  assert.deepEqual(out.search_only, [
+    { key: "naming_series", group: "Other fields" },
+    { key: "is_opening", group: "Other fields" },
+  ]);
+  // none of the cards' own: no Options heading
+  assert.deepEqual(record_groups(records, 2, (r) => r.doctype).groups, [
+    { label: "Records", items: ["Territory"] },
+  ]);
+});

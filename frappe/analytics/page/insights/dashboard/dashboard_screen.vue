@@ -452,26 +452,27 @@ function filter_root() {
 			const all = [...records.values()].sort(
 				(a, b) => b.charts - a.charts || __(a.doctype).localeCompare(__(b.doctype))
 			);
+			// a Select Desk keeps for itself (Series) is never "Often used" (critic 6 #26)
+			const often_option = (f) => often.has(f.fieldname) && !f.setup;
 			const { groups, search_only } = record_groups(
 				all.filter((r) => !r.often),
 				total,
 				record_row,
-				__
+				__,
+				options.filter((f) => !often_option(f)),
+				row
 			);
 			level.groups = [
 				{
 					label: __("Often used"),
 					items: [
 						...all.filter((r) => r.often).map(record_row),
-						...options.filter((f) => often.has(f.fieldname)).map(row),
+						...options.filter(often_option).map(row),
 					],
 				},
-				// the records most cards take first, then by name; Desk's setup records by search
+				// the records most cards take first, then by name, then the options; Desk's setup
+				// records and fields by search
 				...groups,
-				{
-					label: __("Options"),
-					items: options.filter((f) => !often.has(f.fieldname)).map(row),
-				},
 			].filter((g) => g.items.length);
 			level.search_only = search_only;
 			level.search_only_label = __("Other records");

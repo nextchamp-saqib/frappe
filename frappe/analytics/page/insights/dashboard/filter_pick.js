@@ -138,8 +138,11 @@ export function tree_rows(nodes, __ = (s, a = []) => s.replace(/\{(\d)\}/g, (_, 
 /** + Filter's records after its "Often used" (critic 5 #16): the ones most cards take first, then
  * A to Z, under "Records on every card" and "Records on some cards" when both kinds are there.
  * Desk's setup records (Letter Head, Language: `setup`, every field to it marked by the server) go
- * to a search only. `records` are `{doctype, charts, setup}`; `row` makes a list row of one. */
-export function record_groups(records, total, row, __ = (s) => s) {
+ * to a search only. `records` are `{doctype, charts, setup}`; `row` makes a list row of one.
+ * `options` (the Select fields not often used) follow under "Options", and those the server marks
+ * `setup` (Series, Is Opening Entry: in no list view, standard filter or card) go to a search
+ * only too, under "Other fields" (critic 6 #26). */
+export function record_groups(records, total, row, __ = (s) => s, options = [], option_row = row) {
 	const sorted = [...records].sort(
 		(a, b) => b.charts - a.charts || __(a.doctype).localeCompare(__(b.doctype))
 	);
@@ -153,8 +156,14 @@ export function record_groups(records, total, row, __ = (s) => s) {
 					{ label: __("Records on some cards"), items: some.map(row) },
 			  ]
 			: [{ label: __("Records"), items: shown.map(row) }];
+	groups.push({ label: __("Options"), items: options.filter((f) => !f.setup).map(option_row) });
 	return {
 		groups: groups.filter((g) => g.items.length),
-		search_only: sorted.filter((r) => r.setup).map(row),
+		search_only: [
+			...sorted.filter((r) => r.setup).map(row),
+			...options
+				.filter((f) => f.setup)
+				.map((f) => ({ ...option_row(f), group: __("Other fields") })),
+		],
 	};
 }
