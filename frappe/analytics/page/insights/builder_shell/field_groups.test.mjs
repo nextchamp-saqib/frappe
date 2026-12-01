@@ -244,3 +244,26 @@ test("critic 6 #17: company_first moves a twin only past its own pair, and keeps
     ["a", "items.base_amount", "items.amount", "b", "base_in_words", "in_words"]
   );
 });
+
+import { twin_aliases } from "./field_groups.js";
+
+test("critic 6 #17: 'Sum of Grand Total' in the company's currency is found first, as the value picker lists it", () => {
+  // values_level's search rows: the fields in number_fields' order, each with its twin's aliases
+  const aliases = twin_aliases(currency_pairs(F));
+  const rows = number_fields(F).map((f) => ({
+    key: `Sum:${f.fieldname}`,
+    label: `Sum of ${f.label.replace(" (Company Currency)", "")}`,
+    field: f,
+    ...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
+  }));
+  for (const q of ["grand total", "Grand Total", "grand"]) {
+    const found = search_groups({ groups: [], search_only: rows }, q).flatMap(
+      (g) => g.items.map((i) => i.key)
+    );
+    assert.deepEqual(
+      found.slice(0, 2),
+      ["Sum:base_grand_total", "Sum:grand_total"],
+      q
+    );
+  }
+});

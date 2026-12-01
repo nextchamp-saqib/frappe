@@ -15,7 +15,12 @@ import FormulaBox from "../builder_shell/formula_box.vue";
 import { condition_kind, condition_said, filter_of } from "../builder_shell/conditions.js";
 import { fields_level, raw_value } from "../builder_shell/levels.js";
 import { said_names, unit_of, unknown_name } from "./formula.js";
-import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
+import {
+	company_first,
+	currency_noun,
+	currency_pairs,
+	currency_twins,
+} from "../builder_shell/field_groups.js";
 import {
 	KINDS,
 	arithmetic_text,
@@ -143,7 +148,8 @@ const searchable = computed(() => {
 	const fields = ex.fields.value.filter((f) => !f.via && may_read(f) && number(f));
 	const twins = currency_twins(fields, currency_noun(step.value?.source?.name), __);
 	const have = new Set(choices.value.map((x) => x.key));
-	const rest = fields
+	// the company-currency amount before its twin (grammar U1)
+	const rest = company_first(fields, currency_pairs(fields))
 		.filter((f) => !have.has(f.fieldname))
 		.map((f) => ({
 			key: f.fieldname,

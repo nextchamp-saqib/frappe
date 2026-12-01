@@ -14,10 +14,12 @@ import { meta_now } from "../explore/meta.js";
 import { condition_kind, DATE_FILTER_PERIODS, has_contains, has_set } from "./conditions.js";
 import {
 	currency_noun,
+	currency_pairs,
 	currency_twins,
 	field_groups,
 	is_rate,
 	number_fields,
+	twin_aliases,
 } from "./field_groups.js";
 import { AFTER, BEFORE, BETWEEN, IS_SET, NOT_SET, period_groups } from "./periods.js";
 import {
@@ -405,6 +407,7 @@ function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null, g
 				label: it.label,
 				hint: it.hint,
 				hint_always: it.hint_always,
+				aliases: it.aliases,
 				pickable: accept(it.field),
 				self,
 			})
@@ -422,6 +425,7 @@ function row_of(
 		label = f.label,
 		hint = "",
 		hint_always = false,
+		aliases = null,
 		pickable = true,
 		self = null,
 	}
@@ -432,6 +436,7 @@ function row_of(
 		label,
 		hint,
 		...(hint_always ? { hint_always } : {}),
+		...(aliases ? { aliases } : {}),
 		icon: field_icon(f),
 		field: f,
 		disabled: !pickable && !followable({ ...f, via: undefined }, self),
@@ -635,10 +640,13 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 	const noun = currency_noun(self_label(v));
 	const numbers = number_fields(fields);
 	const twins = currency_twins(fields, noun, __);
+	// a company-currency twin is found by its twin's name too, so a search keeps it first (U1)
+	const aliases = twin_aliases(currency_pairs(fields));
 	const value_row = (agg) => (f) => ({
 		key: `${agg}:${f.fieldname}`,
 		label: twins.get(f.fieldname)?.label || f.label,
 		hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
+		...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
 		icon: field_icon(f),
 		field: f,
 		number: { kind: "field", aggregate: agg, field: f.fieldname },
@@ -690,6 +698,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			twins.get(f.fieldname)?.label || f.label,
 		]),
 		hint: twins.get(f.fieldname)?.hint || "",
+		...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
 		icon: AGG_ICONS[agg],
 		field: f,
 		number: { kind: "field", aggregate: agg, field: f.fieldname },
