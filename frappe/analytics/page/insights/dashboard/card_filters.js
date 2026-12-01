@@ -2,7 +2,6 @@
 
 import { ANY_TIME } from "./periods.js";
 import { UNDER, filter_words } from "../builder_shell/conditions.js";
-import { has_values } from "../builder_shell/number_figures.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -278,103 +277,6 @@ export function card_subtitle({
 	]
 		.filter(Boolean)
 		.join(" · ");
-}
-
-/** What an empty card says, and what each of its buttons opens (grammar T3): the narrowest cause
- * the server could tell (`why`, the result's `empty`), with the filters that left nothing named.
- * - `none`: no row of the DocType the reader may read at all ("No Opportunities yet"): no button,
- *   no filter would change it;
- * - `bar`: rows, but none under the bar's period and filters that reached the card: those named,
- *   each a button that opens it;
- * - `own`: rows under the bar's, but none under the card's own period, filters or value: those
- *   named, and Open in Explore, where they are changed.
- * A number over time whose last period is empty while others are not (`last`: `{period, grain,
- * partial}`) names that period. Without a cause (a card over several DocTypes) it says what the bar
- * cannot change, as before. `many` is the DocType's plural ("Sales Invoices"); `reached` is
- * `[key, label, words]` of the bar's filters that reached the card; `period` the bar's period in
- * words where it reaches; `own_period` and `own` the card's own, in words. */
-export function empty_state(
-	{
-		why = null,
-		many = "",
-		title = "",
-		period = "",
-		period_reaches = false,
-		own_period = "",
-		own = [],
-		reached = [],
-		last = null,
-	},
-	__ = ID
-) {
-	const noun = many || __("data");
-	const lower = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
-	const change_period = period_reaches
-		? [{ key: "period", label: __("Change the period"), icon: "lucide-calendar" }]
-		: [];
-	const change_filters = reached.map(([key, label]) => ({
-		key: `filter:${key}`,
-		label: __("Change {0}", [label]),
-		icon: "lucide-filter",
-	}));
-	const explore = [{ key: "explore", label: __("Open in Explore"), icon: "lucide-compass" }];
-	if (why?.cause === "none")
-		return {
-			message: why.limited ? __("No {0} you can read", [noun]) : __("No {0} yet", [noun]),
-			actions: [],
-		};
-	if (last?.period) {
-		const message = last.partial
-			? __("No {0} yet this {1}", [noun, __(last.grain || "period")])
-			: __("No {0} in {1}", [noun, last.period]);
-		return { message, actions: period_reaches ? change_period : explore };
-	}
-	const own_range = own_period && !period_reaches ? own_period : "";
-	if (why?.cause === "bar" || (!why && !own.length && !own_range)) {
-		const parts = reached.map(([, , words]) => words).filter(Boolean);
-		const when = period_reaches && period ? lower(period) : "";
-		let message;
-		if (when && parts.length)
-			message = __("No {0} in {1} for {2}", [noun, when, parts.join(", ")]);
-		else if (when) message = __("No {0} in {1}", [noun, when]);
-		else if (parts.length) message = __("No {0} for {1}", [noun, parts.join(", ")]);
-		else message = __("No {0}", [noun]);
-		return { message, actions: [...change_period, ...change_filters] };
-	}
-	// the card's own: its period, its filters, or else the value's own conditions
-	let message;
-	// its conditions joined as the panel joins them (critic 5 A-4)
-	const where = joined_conditions(own, __);
-	if (own_range && own.length)
-		message = __("No {0} in {1} where {2}", [noun, lower(own_range), where]);
-	else if (own_range) message = __("No {0} in {1}", [noun, lower(own_range)]);
-	else if (own.length) message = __("No {0} where {1}", [noun, where]);
-	else message = __("No {0} that {1} counts", [noun, title || __("this card")]);
-	return { message, actions: explore };
-}
-
-/** What an empty number says, wherever a number is drawn: a dashboard's card, Explore, a saved
- * chart, a metric's page and home's tile (critic 5 A-5). `result` is the engine's, `number` its
- * `number_figures`; its last period empty while those before are not, or a period to date with
- * nothing yet, is named ("No Sales Invoices yet this month"); else `empty_state`'s cause. A tile
- * with no room cuts these words, never says others. */
-export function number_empty(
-	{ result, number, many = "", title = "", own_period = "", own = [] },
-	__ = ID
-) {
-	const r = result || {};
-	let last = null;
-	if (number?.period && (number.nothing_yet || has_values(r.columns || [], r.rows || []))) {
-		const bucket = String(number.bucket ?? "").slice(0, 10);
-		last = {
-			period: number.period,
-			grain: r.covers?.interval || "",
-			partial:
-				Boolean(number.nothing_yet) ||
-				(Boolean(bucket) && String(r.partial?.last?.period || "").slice(0, 10) === bucket),
-		};
-	}
-	return empty_state({ why: r.empty || null, many, title, own_period, own, last }, __);
 }
 
 // whether the bar's filter `key` adds nothing to the card's own filters, so the subtitle says it

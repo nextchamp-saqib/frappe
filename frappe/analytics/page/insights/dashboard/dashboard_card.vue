@@ -28,7 +28,6 @@ import {
 	card_period,
 	card_subtitle,
 	describe_filters,
-	empty_state,
 	has_day_filter,
 	implied_by_own,
 	not_held_filters,
@@ -36,6 +35,7 @@ import {
 	reached_words,
 	skip_notes,
 } from "./card_filters.js";
+import { empty_words } from "../empty_words.js";
 import { period_label, range_label, range_of } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
@@ -602,7 +602,7 @@ const empty_last = computed(() => {
 	};
 });
 const empty = computed(() =>
-	empty_state(
+	empty_words(
 		{
 			why: result.value?.empty || null,
 			many: many.value,
@@ -919,7 +919,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:title="title"
 					:subtitle="state === 'refused' ? '' : subtitle"
 					:message="
-						state === 'refused' || state === 'failed'
+						state === 'refused'
 							? error.message
 							: state === 'pick'
 							? __('Pick a value in the panel')
@@ -931,7 +931,13 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 							? empty_message
 							: ''
 					"
-					:detail="state === 'refused' ? __('Ask your System Manager for access') : ''"
+					:detail="
+						state === 'refused'
+							? __('Ask your System Manager for access')
+							: state === 'failed'
+							? error.message
+							: ''
+					"
 					:actions="state === 'empty' ? empty_actions : null"
 					:class="is_number ? 'min-h-[100px]' : ''"
 					@action="on_state_action"
@@ -984,7 +990,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					<span class="min-w-0 flex-1 truncate">{{ stale.short }}</span>
 					<Button
 						size="sm"
-						variant="ghost"
+						variant="subtle"
 						icon-left="lucide-rotate-cw"
 						:label="__('Retry')"
 						@click="load"

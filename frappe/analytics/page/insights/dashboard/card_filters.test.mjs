@@ -5,10 +5,8 @@ import test from "node:test";
 import {
   card_period,
   card_subtitle,
-  number_empty,
   clean_filter,
   describe_filters,
-  empty_state,
   implied_by_own,
   has_day_filter,
   filters_after_removal,
@@ -18,6 +16,7 @@ import {
   not_held_filters,
   spec_as_run,
 } from "./card_filters.js";
+import { empty_words } from "../empty_words.js";
 
 const company = { fieldname: "company", label: "Company" };
 
@@ -398,117 +397,6 @@ test("critic 4 F-23: Any time is not said beside a filter of its own on a date",
   );
 });
 
-test("critic 5 #4: an empty card names the narrowest cause, and each button opens what it names", () => {
-  const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
-  const keys = (o) => o.actions.map((a) => a.key);
-  const company = ["company", "Company", "Company Kaveri Traders"];
-  // CRM: no Opportunity at all; no filter would change it, so no button
-  let out = empty_state(
-    {
-      why: { cause: "none" },
-      many: "Opportunities",
-      own: ["Created On Last month"],
-      reached: [company],
-    },
-    __
-  );
-  assert.equal(out.message, "No Opportunities yet");
-  assert.deepEqual(keys(out), []);
-  out = empty_state(
-    { why: { cause: "none", limited: true }, many: "Opportunities" },
-    __
-  );
-  assert.equal(out.message, "No Opportunities you can read");
-  // rows, but none under the bar's Territory: named, and only the bar's controls offered
-  const territory = ["territory", "Territory", "Territory United States"];
-  out = empty_state(
-    {
-      why: { cause: "bar" },
-      many: "Sales Invoices",
-      own_period: "Last month",
-      reached: [company, territory],
-    },
-    __
-  );
-  assert.equal(
-    out.message,
-    "No Sales Invoices for Company Kaveri Traders, Territory United States"
-  );
-  assert.deepEqual(keys(out), ["filter:company", "filter:territory"]);
-  out = empty_state(
-    {
-      why: { cause: "bar" },
-      many: "Sales Invoices",
-      period: "Last 3 months",
-      period_reaches: true,
-      reached: [territory],
-    },
-    __
-  );
-  assert.equal(
-    out.message,
-    "No Sales Invoices in last 3 months for Territory United States"
-  );
-  assert.deepEqual(keys(out), ["period", "filter:territory"]);
-  // rows under the bar's, none under the card's own: those named, and Open in Explore alone
-  out = empty_state(
-    {
-      why: { cause: "own" },
-      many: "Sales Invoices",
-      own_period: "Last month",
-      own: ["Status Overdue"],
-      reached: [company],
-    },
-    __
-  );
-  assert.equal(
-    out.message,
-    "No Sales Invoices in last month where Status Overdue"
-  );
-  assert.deepEqual(keys(out), ["explore"]);
-  // the bar's period reaches: the card's own period is not the cause
-  out = empty_state(
-    {
-      why: { cause: "own" },
-      many: "Opportunities",
-      own_period: "Last month",
-      period_reaches: true,
-      title: "Won",
-    },
-    __
-  );
-  assert.equal(out.message, "No Opportunities that Won counts");
-});
-
-test("critic 5 #1: a number whose last period is empty names that period", () => {
-  const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
-  let out = empty_state(
-    {
-      many: "Sales Invoices",
-      last: { period: "Dec 2026 (to date)", grain: "month", partial: true },
-    },
-    __
-  );
-  assert.equal(out.message, "No Sales Invoices yet this month");
-  assert.deepEqual(
-    out.actions.map((a) => a.key),
-    ["explore"]
-  );
-  out = empty_state(
-    {
-      many: "Sales Invoices",
-      period_reaches: true,
-      last: { period: "Nov 2026", grain: "month" },
-    },
-    __
-  );
-  assert.equal(out.message, "No Sales Invoices in Nov 2026");
-  assert.deepEqual(
-    out.actions.map((a) => a.key),
-    ["period"]
-  );
-});
-
 test("the bar's value that the card's own filter implies is said once (critic 4 #11)", () => {
   const own = [["company", "in", ["Kaveri Traders"]]];
   assert.equal(implied_by_own("company", ["Kaveri Traders"], own), true);
@@ -576,51 +464,6 @@ test("critic 5 A-4: a Check reads Yes, and a card's conditions join with and, as
   assert.equal(
     card_subtitle({ period: "This year", own }),
     "This year · Is Return is Yes and Status is Unpaid, Overdue and Grand Total more than 3,00,000"
-  );
-});
-
-test("critic 5 A-5: an empty number says the card's words wherever it is drawn", () => {
-  const count = { name: "n", kind: "metric" };
-  // no row of the DocType at all
-  assert.equal(
-    number_empty({
-      result: {
-        columns: [count],
-        rows: [[0]],
-        empty: { doctype: "Asset", cause: "none" },
-      },
-      number: { figures: [], period: "" },
-      many: "Assets",
-    }).message,
-    "No Assets yet"
-  );
-  // a month to date with nothing yet (home's tile, a card, Explore)
-  assert.equal(
-    number_empty({
-      result: { columns: [count], rows: [], covers: { interval: "month" } },
-      number: {
-        figures: [],
-        period: "Dec 2026 (to date)",
-        nothing_yet: "Dec 2026",
-      },
-      many: "Sales Invoices",
-      own_period: "Last 12 months",
-    }).message,
-    "No Sales Invoices yet this month"
-  );
-  // nothing in the period it reads
-  assert.equal(
-    number_empty({
-      result: {
-        columns: [count],
-        rows: [],
-        empty: { doctype: "Sales Invoice", cause: "own" },
-      },
-      number: { figures: [], period: "" },
-      many: "Sales Invoices",
-      own_period: "Last 12 months",
-    }).message,
-    "No Sales Invoices in last 12 months"
   );
 });
 
@@ -709,7 +552,7 @@ test("every card kind says what the bar reached and what it did not, under every
             own: [],
             notes,
           });
-          const empty = empty_state({
+          const empty = empty_words({
             many: "Sales Invoices",
             title: "Net Sales",
             period: period || "",
