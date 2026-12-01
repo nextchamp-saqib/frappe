@@ -44,7 +44,12 @@ import {
 	describe_filters,
 	has_day_filter,
 } from "../dashboard/card_filters.js";
-import { empty_words, number_empty as empty_number } from "../empty_words.js";
+import {
+	empty_words,
+	many_of,
+	number_empty as empty_number,
+	number_period_of_range,
+} from "../empty_words.js";
 import { filter_item_selector } from "./open_states.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { report_view_href, rows_counted } from "../report_view.js";
@@ -342,7 +347,20 @@ const subtitle = computed(() => {
 		show_period: o.show_period !== false,
 		any_time_beside_a_day: !range && step_filters.value.some(has_day_filter),
 		period: card_period({
-			figure: number_card.value?.period || "",
+			// beside the panel's period item, the Number's period says which of it it is (U10)
+			figure: number_period_of_range(
+				number_card.value?.period || "",
+				// a range of one such period (This month by Month) is that period: nothing to add
+				range && !(range.calendar && range.unit === result.value?.covers?.interval)
+					? period_words(range, {
+							__,
+							locale: host.locale,
+							day: value_formats(host).day,
+					  })
+					: "",
+				result.value?.covers?.interval || "",
+				__
+			),
 			range: range
 				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
 				: __("Any time"),
@@ -499,7 +517,7 @@ const table_card = computed(
 const many = computed(() => {
 	// values over several DocTypes: no one of them is the one with no rows (critic 6 #5)
 	if (current_mode.value !== "rows" && result.value?.empty?.doctypes?.length > 1)
-		return __("rows");
+		return many_of(result.value.empty.doctypes, __);
 	if (ex.counted.value) return ex.counted.value;
 	const s = ex.steps.value[0]?.source;
 	return s ? plural(__(s.name)) : __("rows");
@@ -1003,14 +1021,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 		<!-- the panel first, so Tab reaches it before the rows; drawn on the right, under on a phone -->
 		<div
 			v-else
-			class="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
+			class="builder-page flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base"
 			data-builder-page
 		>
-			<PanelTabs
-				v-if="panel_open"
-				v-model="tab"
-				class="max-md:order-last max-md:w-full max-md:border-l-0 max-md:border-t"
-			>
+			<PanelTabs v-if="panel_open" v-model="tab" class="builder-panel">
 				<template #Data>
 					<p
 						v-if="reader_note"
@@ -1060,7 +1074,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			</PanelTabs>
 
 			<main
-				class="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3 md:min-h-0"
+				class="builder-result flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3"
 				:aria-label="__('Result')"
 				data-builder-main
 			>
@@ -1172,7 +1186,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					<div
 						v-else
 						v-show="!drawn_as_table"
-						class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden max-md:max-h-80 rounded-5 border border-outline-gray-2 p-3"
+						class="builder-chart min-h-[180px] shrink-0 basis-[58%] overflow-hidden rounded-5 border border-outline-gray-2 p-3"
 						:class="dim"
 						:aria-busy="replacing || undefined"
 						:data-explore="drawn_as_table ? null : 'chart'"
