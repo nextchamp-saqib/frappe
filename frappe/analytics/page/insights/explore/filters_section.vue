@@ -128,6 +128,14 @@ function broken(f) {
 // step says it and marks nothing, and only a pick changes it.
 const open = ref(null);
 watch(open, (now, before) => before && !now && emit("closed"));
+// the values of this step the engine refused to add up over currencies, by key
+const refused_values = computed(() => {
+	const r = ex.refused?.value;
+	if (!r?.metrics) return new Set();
+	// a refusal of an earlier step names it; one of its own does not
+	const here = r.step ? ex.result_name?.(ex.at.value) === r.step : true;
+	return new Set(here ? r.metrics : []);
+});
 const root = computed(() => {
 	if (!open.value) return null;
 	const level = with_period(
@@ -147,13 +155,22 @@ const root = computed(() => {
 			label: __("The result's values"),
 			items: ex.labels.value.map((label, k) => {
 				const field = { fieldname: ex.value_keys.value[k], label, fieldtype: "Float" };
+				// a value refused for adding currencies has no number to compare yet: it says so,
+				// and the values that are not refused are offered as ever (critic 6 r2 #1)
+				const refused = refused_values.value.has(field.fieldname);
 				return {
 					key: `result:${field.fieldname}`,
 					label,
 					hint: __("of the result"),
 					icon: "lucide-sigma",
 					result: field,
-					next: () => condition_level(field, { fiscal: fiscal.value }),
+					disabled: refused,
+					title: refused
+						? __("Adds amounts in several currencies: choose how to show them first")
+						: undefined,
+					next: refused
+						? undefined
+						: () => condition_level(field, { fiscal: fiscal.value }),
 				};
 			}),
 		});
