@@ -898,9 +898,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			data-explore="first"
 		>
 			<!-- work left unsaved elsewhere, offered (use_explore.js `offer_kept`) -->
+			<!-- a note is a sentence: frappe-ui's one-line Alert wraps it rather than cut it (B-10) -->
 			<Alert
 				v-if="ex.note.value"
-				class="mb-6"
+				class="mb-6 !h-auto [&_[data-slot=title]]:whitespace-normal"
 				:theme="ex.note.value.theme || 'blue'"
 				:title="ex.note.value.text"
 				:description="ex.note.value.description"
@@ -995,6 +996,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			>
 				<Alert
 					v-if="ex.note.value"
+					class="!h-auto [&_[data-slot=title]]:whitespace-normal"
 					:theme="ex.note.value.theme || 'blue'"
 					:title="ex.note.value.text"
 					:description="ex.note.value.description"
