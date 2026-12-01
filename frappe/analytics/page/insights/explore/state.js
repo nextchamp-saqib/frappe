@@ -499,9 +499,10 @@ function default_step_label(step) {
 	return "by " + step.group.map((g) => g.field).join(", ");
 }
 
-/** A later step that only filters the result before it (the panel foot's Filters after counting). */
+/** A later step that only filters the result before it (the panel foot's Filters after counting).
+ * A step that does not exist is none: the Order section asks it of the step after its own. */
 export function is_filter_step(step) {
-	return step.source.type === "Result" && !step.group.length && !step.numbers.length;
+	return step?.source.type === "Result" && !step.group.length && !step.numbers.length;
 }
 
 /** A saved Metric's unit, as its Format says (`search_metrics`' row): "currency", "percent" or

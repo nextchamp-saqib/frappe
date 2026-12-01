@@ -1922,6 +1922,14 @@ test("critic 5 C-13: a filter on a result keeps the grouped step's order, as its
   ]);
 });
 
+test("a grouped step with no step after it is read by none: the Order section asks of the next step, which may not exist", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  first.limit = 5;
+  assert.equal(reads_groups([first], 1), false);
+  assert.equal(takes_show([first], 1), false);
+});
+
 test("a formula over a saved metric is in the metric's unit: an amount ÷ 2 is an amount (U5, critic 5 C-3)", () => {
   const s = new_step(SI);
   s.numbers = [
