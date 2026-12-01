@@ -73,7 +73,7 @@ from frappe.analytics.terms import (
 from frappe.analytics.usage import metric_users
 from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
-from frappe.model import no_value_fields, table_fields
+from frappe.model import default_fields, no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read, validate_desk_user
 from frappe.utils import getdate, strip_html
 
@@ -581,15 +581,15 @@ def why_empty(spec: Spec | Rows, options: RunOptions | None = None) -> dict | No
 		if not any(read(d, bar)["rows"] for d, first in zip(dated, firsts, strict=True) if first["rows"]):
 			cause = "bar"
 	out["cause"] = cause
-	if len(dated) == 1:
-		out.update(causes_alone(spec, out["doctype"], dated[out["doctype"]], values, bar, cause, options))
+	# over several DocTypes, of those with rows: a filter is named when one of them would show
+	readable = {d: f for (d, f), first in zip(dated.items(), firsts, strict=True) if first["rows"]}
+	out.update(causes_alone(spec, readable, values, bar, cause, options))
 	return out
 
 
 def causes_alone(
 	spec: Spec | Rows,
-	doctype: str,
-	date_field: str | None,
+	dated: dict,
 	values: list,
 	bar: RunOptions,
 	cause: str,
@@ -601,25 +601,44 @@ def causes_alone(
 	(the request's, else the spec's own) is one of them. A read per filter, two when none frees it
 	alone, none when there is one: it is the cause; a read asked twice is asked once. A filter the
 	reader may not use here is said by the result already: then nothing is told, and the refusal
-	is logged."""
+	is logged. Over several DocTypes (`dated`: each by its date field) a filter is read on each
+	that has its field, and a part is named when any of them would show rows."""
 	own_range = None if options.time_range or options.any_time else spec.range
 	own = {}
 	for f in spec.filters:
 		own.setdefault(filter_fields(f)[0], []).append(f)
-	# each value's own conditions, as one set: a count of every row has none
-	sets = list(dict.fromkeys(tuple(m.filters) for m in values)) or [()]
-	parent = next((m.parent_doctype for m in values if m.parent_doctype), None)
+	# each DocType's values' own conditions, as sets: a count of every row has none
+	sets = {
+		d: list(dict.fromkeys(tuple(m.filters) for m in values if m.doctype == d or len(dated) == 1)) or [()]
+		for d in dated
+	}
+	parents = {
+		d: next(
+			(m.parent_doctype for m in values if (m.doctype == d or len(dated) == 1) and m.parent_doctype),
+			None,
+		)
+		for d in dated
+	}
 	nothing = RunOptions()
 	read = {}
 
-	def rows(filters, time_range, request=bar):
+	def has(doctype, f):
+		meta = frappe.get_meta(doctype)
+		return (
+			all(
+				n.split(".")[0] in default_fields or meta.has_field(n.split(".")[0]) for n in filter_fields(f)
+			)
+			or len(dated) == 1
+		)
+
+	def rows_in(doctype, filters, time_range, request):
 		query = Rows(
-			source=Source(doctype=doctype, parent_doctype=parent),
+			source=Source(doctype=doctype, parent_doctype=parents[doctype]),
 			columns=("name",),
-			filters=tuple(filters),
+			filters=tuple(f for f in filters if has(doctype, f)),
 			related=spec.related,
 			calculated=spec.calculated,
-			date_field=date_field,
+			date_field=dated[doctype],
 			range=time_range,
 		)
 		key = repr((query, request))
@@ -627,8 +646,11 @@ def causes_alone(
 			read[key] = bool(list_rows(query, request, 0, 1)["rows"])
 		return read[key]
 
+	def rows(filters, time_range, request=bar):
+		return any(rows_in(d, filters, time_range, request) for d in dated)
+
 	def any_value(filters, time_range, request=bar):
-		return any(rows((*filters, *s), time_range, request) for s in sets)
+		return any(rows_in(d, (*filters, *s), time_range, request) for d in dated for s in sets[d])
 
 	try:
 		# the period alone, before any filter: nothing in it at all, so no filter would change it
@@ -653,11 +675,21 @@ def causes_alone(
 
 			return {"by": [p for p in parts if rows((), None, without(p))]}
 		# a value whose own conditions leave nothing, whatever the period and filters: the cause
-		if all(s for s in sets) and not any_value((), None, nothing):
+		if all(s for d in dated for s in sets[d]) and not any_value((), None, nothing):
 
-			def emptied(filters):
+			def emptied(m):
 				# of a value's conditions, those whose removal alone leaves rows; else all of them
-				alone = [f for f in filters if rows([g for g in filters if g is not f], None, nothing)]
+				filters = m.filters
+				alone = [
+					f
+					for f in filters
+					if rows_in(
+						m.doctype if m.doctype in dated else next(iter(dated)),
+						[g for g in filters if g is not f],
+						None,
+						nothing,
+					)
+				]
 				return alone if len(filters) > 1 and alone else filters
 
 			return {
@@ -666,9 +698,7 @@ def causes_alone(
 					{
 						"label": m.name or m.label,
 						"conditions": [
-							condition_in_words(f, doctype)
-							for f in emptied(m.filters)
-							if isinstance(f, Filter)
+							condition_in_words(f, m.doctype) for f in emptied(m) if isinstance(f, Filter)
 						],
 					}
 					for m in {m.name or m.label: m for m in values if m.filters}.values()
@@ -2403,16 +2433,23 @@ def get_list(
 		frappe.throw(_("Insights lists only Charts, Dashboards and Metrics"), frappe.PermissionError)
 	limit = frappe.utils.cint(limit_page_length)
 	if not frappe.utils.cint(leave_out_locked):
-		return _list_page(doctype, fields, filters, order_by, 0, limit)
+		# one drawn by Desk's own view is listed only when something on it opens (critic 5 #11)
+		rows = _list_page(doctype, fields, filters, order_by, 0, limit)
+		return [r for r in rows if not (r.get("desk_view") and r.get("locked"))]
 	if fields and "name" not in fields:
 		fields = ["name", *fields]
 	out = []
-	step = max(limit, 100) if limit else 0
+	step = max(limit, LIST_READ) if limit else 0
 	for start in itertools.count(0, step or 1):
 		rows = _list_page(doctype, fields, filters, order_by, start, step)
 		out += [r for r in rows if not r.get("locked")]
+		# the last page is the one the database gives short, whatever was left out of it
 		if not step or len(rows) < step or len(out) >= limit:
 			return out[:limit] if limit else out
+
+
+# rows read at a time for a list that leaves out what refuses the reader
+LIST_READ = 100
 
 
 def _list_page(doctype, fields, filters, order_by, start: int, limit: int) -> list[dict]:
@@ -2432,8 +2469,6 @@ def _list_page(doctype, fields, filters, order_by, start: int, limit: int) -> li
 			row["desk_view"] = bool(c) and not c["new"]
 			# nothing on it opens for the user: its page refuses it, and home leaves it out
 			row["locked"] = bool(c and c["charts"] and not c["usable"])
-		# one drawn by Desk's own view is listed only when something on it opens (critic 5 #11)
-		rows = [r for r in rows if not (r["desk_view"] and r["locked"])]
 	if doctype == "Chart":
 		# a chart that would refuse the user says so, so a picker leaves it out (critic 6 #7)
 		can_use_spec = _spec_checker()
@@ -2619,7 +2654,10 @@ def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
 		entry = counts.setdefault(item.parent, {"charts": 0, "usable": 0, "new": True})
 		if item.item_type == "Chart" and item.chart:
 			entry["charts"] += 1
-			entry["usable"] += bool(can_use_spec(specs.get(item.chart)))
+			# one whose spec this version cannot read fails on its card; the page refuses for it not
+			entry["usable"] += item.chart in specs and (
+				specs[item.chart] is None or can_use_spec(specs[item.chart])
+			)
 	for name, (widgets, usable) in desk_widgets([d for d in dashboards if d not in counts]).items():
 		counts[name] = {"charts": widgets, "usable": usable, "new": False}
 	return counts

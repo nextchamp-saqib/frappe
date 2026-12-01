@@ -5,6 +5,7 @@ search, home and Add Chart follow (`chart_access`, `links.can_read`), and a page
 however many are left out, so its count is the count of what it shows (critic 7 #3)."""
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.analytics.api import get_dashboards, get_list, where_used
@@ -131,3 +132,26 @@ class TestLists(IntegrationTestCase):
 		self.assertEqual([b for b in get_dashboards()["dashboards"] if b in boards], boards[::-1])
 		with self.set_user(READER):
 			self.assertEqual([b for b in get_dashboards()["dashboards"] if b in boards], boards[:1])
+
+	def test_a_page_read_past_rows_left_out_is_not_the_last(self):
+		"""Rows the database gave and the list left out do not make a page look like the last one: a
+		Desk dashboard that opens nothing and an Insights one that refuses, newest, fill a read of two."""
+		card = frappe.get_doc(
+			{
+				"doctype": "Number Card",
+				"label": "Qzx List Desk",
+				"type": "Document Type",
+				"document_type": "Error Log",
+				"function": "Count",
+			}
+		).insert()
+		desk = frappe.get_doc(
+			{"doctype": "Dashboard", "dashboard_name": "Qzx List Desk", "cards": [{"card": card.name}]}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Number Card", card.name, force=True)
+		self.addCleanup(frappe.delete_doc, "Dashboard", desk.name, force=True)
+		with self.set_user(READER), patch("frappe.analytics.api.LIST_READ", 2):
+			self.assertEqual(
+				self.listed("Dashboard", leave_out_locked=1, limit_page_length=2),
+				[self.made["ToDo"]["Dashboard"]],
+			)
