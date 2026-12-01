@@ -16,6 +16,7 @@ import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
 import { INTERVALS, after_close, is_empty_step, steps_after_gone } from "./state.js";
 import { hold_focus } from "../builder_shell/focus_back.js";
+import ListState from "../builder_shell/list_state.vue";
 
 const props = defineProps({
 	index: { type: Number, required: true },
@@ -28,6 +29,11 @@ const ex = inject("explore");
 const view = ex.view(props.index);
 provide("explore", view);
 const step = computed(() => view.step.value);
+const source_name = computed(() =>
+	step.value?.source.type === "DocType"
+		? __(step.value.source.label || step.value.source.name)
+		: __("the result before")
+);
 const shows = (kind) => (step.value?.shows || []).includes(kind);
 const has_filters = computed(
 	() => props.index === 0 || shows("filters") || step.value?.filters.length
@@ -165,7 +171,23 @@ watch(
 			</template>
 		</Dialog>
 		<SourceSection v-if="index === 0" />
-		<template v-if="step">
+		<!-- while the source's fields are not known the panel says so, with the result's own Retry,
+		     not sections of no fields (critic 7 #18) -->
+		<ListState
+			v-if="step && view.fields_state.value"
+			class="!px-0"
+			:loading="view.fields_state.value === 'loading'"
+			:error="
+				view.fields_state.value === 'failed'
+					? __('Could not load the fields of {0}. The site did not answer.', [
+							source_name,
+					  ])
+					: ''
+			"
+			:retry="() => ex.refresh()"
+			data-fields-state
+		/>
+		<template v-else-if="step">
 			<ColumnsSection v-if="has_columns" />
 			<FiltersSection v-if="has_filters" joins @closed="closed('filters')" />
 			<template v-if="has_group">

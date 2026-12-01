@@ -284,14 +284,23 @@ export function use_explore(props, { embedded = false } = {}) {
 			: []
 	);
 
+	// the sources whose fields could not be had: their panel says so, not a panel of no fields
+	const fields_failed = reactive({});
 	async function ensure_fields(i) {
 		const key = source_key(i);
 		if (described[key]) return;
 		const earlier = steps_for(steps.value, i, ctx.value);
-		const out = await call("frappe.analytics.api.describe_source", {
-			source: source_of(steps.value, i, ctx_for(i)),
-			steps: Object.keys(earlier).length ? earlier : undefined,
-		});
+		let out;
+		try {
+			out = await call("frappe.analytics.api.describe_source", {
+				source: source_of(steps.value, i, ctx_for(i)),
+				steps: Object.keys(earlier).length ? earlier : undefined,
+			});
+		} catch (e) {
+			fields_failed[key] = true;
+			throw e;
+		}
+		delete fields_failed[key];
 		described[key] = out.fields;
 		described_related[key] = out.related || [];
 	}
@@ -773,6 +782,14 @@ export function use_explore(props, { embedded = false } = {}) {
 			at: computed(() => i),
 			step: s,
 			fields: computed(() => fields_of(i)),
+			// its fields are not known: asked and not answered, or the ask failed (critic 7 #18)
+			fields_state: computed(() =>
+				!steps.value[i] || described[source_key(i)]
+					? null
+					: fields_failed[source_key(i)]
+					? "failed"
+					: "loading"
+			),
 			related: computed(() =>
 				s.value?.source.type === "DocType" ? described_related[source_key(i)] || [] : []
 			),
