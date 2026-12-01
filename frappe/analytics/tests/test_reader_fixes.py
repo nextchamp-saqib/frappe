@@ -617,6 +617,20 @@ class TestReaderFixes(IntegrationTestCase):
 			f"is a value of each {DOCTYPE}, and <strong>Companies</strong> reads {COMPANY}",
 			str(caught.exception),
 		)
+		# saved, and grouped by it, the same words
+		with self.assertRaises(frappe.ValidationError) as caught:
+			engine.check(parse(spec))
+		self.assertIn(
+			f"is a value of each {DOCTYPE}, and <strong>Companies</strong> reads {COMPANY}",
+			str(caught.exception),
+		)
+		grouped = {**spec, "filters": [], "group_by": ["orders"]}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			run(grouped)
+		self.assertIn(
+			f"is a value of each {DOCTYPE}, and <strong>Companies</strong> reads {COMPANY}",
+			str(caught.exception),
+		)
 		# on its own DocType it filters
 		spec["metrics"] = spec["metrics"][:1]
 		self.assertEqual(run(spec)["rows"], [[2]])

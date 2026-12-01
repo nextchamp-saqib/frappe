@@ -610,6 +610,8 @@ def points_at(r: Related, doctype: str) -> bool:
 
 def related_owner(r: Related) -> str | None:
 	"""The DocType whose rows a summary is a value of, when its Link names one."""
+	if r.link_field == PARENT:
+		return r.parent_doctype
 	df = frappe.get_meta(r.doctype).get_field(r.link_field)
 	return df.options if df and df.fieldtype == "Link" else None
 

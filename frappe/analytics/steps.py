@@ -393,8 +393,7 @@ class StepQuery:
 			"options": c.options,
 		}
 		if c.get("interval"):
-			# the step's period, grouped again (a filter on its result): a time column of its grain,
-			# so a chart keeps its time axis (ticket 166's finding 1)
+			# the step's period, grouped again (a filter on its result): a time column of its grain
 			column |= {"kind": "time", "interval": c.interval}
 		if c.get("path_label"):
 			column["path_label"] = c.path_label

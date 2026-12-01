@@ -1042,6 +1042,20 @@ class Query:
 			return
 		filters.extend(range_filters(date_field, *self.date_bounds()))
 
+	def related_elsewhere(self, metric, name: str, doctype) -> tuple[str, str] | None:
+		"""For a summary of the records that point at another DocType than the metric's: its label, and
+		whose value it is in words."""
+		related = self.derived.get(name)
+		if not isinstance(related, Related) or related.via or not isinstance(doctype, str):
+			return None
+		owner = related_owner(related)
+		if not owner:
+			return None
+		label = related.label or name
+		return label, _("{0} is a value of each {1}, and {2} reads {3}").format(
+			frappe.bold(label), _(owner), frappe.bold(metric.label), _(doctype)
+		)
+
 	def spec_filters_for(
 		self, metric, has_field, field_of=None, source=None, tree_of=None, records=True
 	) -> list:
@@ -1054,20 +1068,10 @@ class Query:
 		for f in self.filters:
 			for name in filter_fields(f):
 				if not has_field(name):
-					related = self.derived.get(name)
-					owner = (
-						related_owner(related) if isinstance(related, Related) and not related.via else None
-					)
-					if owner and isinstance(source, str):
-						# a summary of the records that point at another DocType: say whose value it is
+					if whose := self.related_elsewhere(metric, name, source):
 						frappe.throw(
-							_(
-								"The filter on {0} does not apply to {1}: {0} is a value of each {2}, and {1} reads {3}"
-							).format(
-								frappe.bold(_(related.label or name)),
-								frappe.bold(metric.label),
-								_(owner),
-								_(source),
+							_("The filter on {0} does not apply to {1}: {2}").format(
+								frappe.bold(whose[0]), frappe.bold(metric.label), whose[1]
 							)
 						)
 					frappe.throw(
@@ -1137,6 +1141,12 @@ class Query:
 		self.check_made(metric, links, named)
 		for name in filter(None, named):
 			if not has_field(name):
+				if whose := self.related_elsewhere(metric, name, metric.doctype):
+					frappe.throw(
+						_("{0} cannot be used with {1}: {2}").format(
+							frappe.bold(whose[0]), frappe.bold(metric.label), whose[1]
+						)
+					)
 				frappe.throw(
 					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
 				)
@@ -1321,6 +1331,12 @@ class Query:
 				self.columns_meta.setdefault(name, each_column(g))
 				continue
 			if isinstance(g, FieldGroup) and not read.has_field(g.field):
+				if whose := self.related_elsewhere(metric, g.field, doctype):
+					frappe.throw(
+						_("{0} cannot be used with {1}: {2}").format(
+							frappe.bold(whose[0]), frappe.bold(metric.label), whose[1]
+						)
+					)
 				frappe.throw(_("{0} has no field {1} to group {2} by").format(doctype, g.field, metric.label))
 			if is_term(name, self.derived):
 				term = terms(name)
