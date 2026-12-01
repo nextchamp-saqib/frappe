@@ -203,9 +203,15 @@ export function left_out_note(left_out, env = {}) {
 		.join(" · ");
 }
 
-/** What a result says beside it: what a permission narrows, and the rows a number leaves out. */
+/** What a result says beside it: what a permission narrows, and the rows a number leaves out.
+ * Rows left out that leave nothing to show are said once, by the empty result in their place
+ * (`empty_words`, critic 7 #8). */
 export function result_note(result, env = {}) {
-	return [limited_note(result?.limited_by, env), left_out_note(result?.left_out, env)]
+	const said_in_place = result?.empty?.cause === "left_out";
+	return [
+		limited_note(result?.limited_by, env),
+		said_in_place ? "" : left_out_note(result?.left_out, env),
+	]
 		.filter(Boolean)
 		.join(" · ");
 }

@@ -1932,6 +1932,11 @@ test("a result says the rows a number leaves out, beside what a permission narro
     result_note({ left_out: [{ ...left_out[0], rows: 1, unset: 1 }] }),
     "Net leaves out 1 row: an amount on it says no currency"
   );
+  // every row left out: the empty result says it in its place, the line not again (critic 7 #8)
+  assert.equal(
+    result_note({ left_out, empty: { cause: "left_out", left_out } }),
+    ""
+  );
   // the amount and the field that would say its currency are named (critic 6 #2)
   assert.equal(
     result_note({
