@@ -234,7 +234,12 @@ onBeforeUnmount(() => {
 						? 'refused'
 						: 'failed'
 				"
-				:message="__('No rows to show')"
+				:message="
+					level.point?.others ||
+					/permission|not permitted|access|^You cannot read /i.test(error)
+						? __('No rows to show')
+						: ''
+				"
 				:detail="error"
 				:actions="level.point?.others ? [] : null"
 				@action="(k) => k === 'retry' && load(0)"
