@@ -38,8 +38,6 @@ const px = computed(() => {
 	const row = props.anchor?.closest?.("[data-item]") || props.anchor;
 	return Math.max(row?.getBoundingClientRect?.().width || 272, props.min_width);
 });
-// an editor step is 320px wide (P8)
-const wide = ref(false);
 // a step asking a field for an editor is left by Escape back to it, not by closing (StepPicker)
 const asking = ref(false);
 
@@ -88,7 +86,6 @@ const list = computed(() => placed.value.list);
 // a short step (a name, one or two fields) is as tall as it is, and opens under its item when it
 // fits there; a list step keeps the side the picker opened on
 function on_step(e) {
-	wide.value = e.kind === "editor";
 	placed.value = e.full ? choose_side(e.full) : opened;
 }
 
@@ -119,7 +116,9 @@ function pick(e) {
 		<div
 			class="flex flex-col"
 			:style="{
-				width: (wide ? Math.max(px, 320) : px) + 'px',
+				// every step is as wide as the first: an editor step wider than its item was pushed
+				// off its item's edge by the window's and moved between steps (P8, critic 7 #24)
+				width: px + 'px',
 				// never taller than the room on its side: an editor's body scrolls, its foot stays
 				maxHeight: 'var(--reka-popper-available-height)',
 			}"
