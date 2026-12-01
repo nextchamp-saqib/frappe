@@ -12,6 +12,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { confusable, flatten, shows_hint } from "./option_list.js";
 import { with_mark } from "./field_groups.js";
+import RowLabel from "./row_label.vue";
 
 const props = defineProps({
 	// what the search left: [{ label, items }]
@@ -184,23 +185,14 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						     MultiSelect's do (critic 6 #25, measured: 0.22 and 0.09) -->
 						<!-- a row that cannot be picked says why once, in the picker's foot, while the pointer or
 						     the keys are on it; its name ends in an ellipsis where it is cut (critic 7 #26) -->
-						<span v-if="why_not(r.item)" class="block truncate leading-tighter">{{
-							r.item.label
-						}}</span>
+						<RowLabel v-if="why_not(r.item)" :label="r.item.label" />
 						<!-- a hint gives way to the name: "Sales Taxes and Charges" stays whole -->
-						<span v-else-if="show_hint(r)" class="flex min-w-0 items-center gap-2">
-							<span class="max-w-full shrink-0 truncate leading-tighter">{{
-								r.item.label
-							}}</span>
-							<span
-								class="ml-auto min-w-0 truncate text-sm text-ink-gray-5"
-								:title="r.item.hint"
-								>{{ r.item.hint }}</span
-							>
-						</span>
-						<span v-else class="block truncate leading-tighter">{{
-							r.item.label
-						}}</span>
+						<RowLabel
+							v-else-if="show_hint(r)"
+							:label="r.item.label"
+							:hint="r.item.hint"
+						/>
+						<RowLabel v-else :label="r.item.label" />
 						<template
 							v-if="is_current(r.item) || r.item.into || r.item.remove"
 							#suffix
