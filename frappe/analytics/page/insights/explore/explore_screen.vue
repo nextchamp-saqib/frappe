@@ -57,6 +57,7 @@ import ResultView from "./result_view.vue";
 import SaveDialog from "./save_dialog.vue";
 import StepSections from "./step_sections.vue";
 import { head_options } from "./head_menu.js";
+import { csv_lines } from "../csv.js";
 import { orderable_groups, other_refusal, show_words } from "./order.js";
 import { hold_focus } from "../builder_shell/focus_back.js";
 import ShowEditor from "./show_editor.vue";
@@ -639,14 +640,8 @@ function toggle_chart() {
 function export_csv() {
 	const t = table.value;
 	if (!t) return;
-	const cell = (v) => {
-		const s = v === null || v === undefined ? "" : String(v);
-		return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-	};
-	const lines = [t.columns.map((c) => cell(c.label)).join(",")];
-	for (const r of t.rows) {
-		lines.push(t.columns.map((c, k) => cell(Array.isArray(r) ? r[k] : r[c.name])).join(","));
-	}
+	// a status and a Check in words, as the table says them (csv.js, critic 7 #9)
+	const lines = csv_lines(t.columns, t.rows, __);
 	const blob = new Blob([lines.join("\n")], { type: "text/csv" });
 	const a = document.createElement("a");
 	a.href = URL.createObjectURL(blob);
