@@ -12,14 +12,25 @@ USER = "insights-home-test@example.com"
 ROLE = "AH Reader"
 # the home offers a framework DocType only from Contacts: the test's own live there
 READABLE, UNREADABLE = "AH Readable", "AH Unreadable"
+# the user may select it, to pick one in a Link, and not read it
+SELECTED = "AH Selected"
+CHART = "AH Selected Count"
 
 
 def _drop():
-	for doctype in (READABLE, UNREADABLE):
+	for doctype in (READABLE, UNREADABLE, SELECTED):
 		frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
 		frappe.db.sql_ddl(f"drop table if exists `tab{doctype}`")
 	frappe.delete_doc("User", USER, force=True, ignore_missing=True)
 	frappe.delete_doc("Role", ROLE, force=True, ignore_missing=True)
+
+
+def _clean_selected():
+	frappe.set_user("Administrator")
+	for name in frappe.get_all("Chart", {"chart_name": CHART}, pluck="name"):
+		frappe.delete_doc("Chart", name, force=True)
+	frappe.delete_doc("Metric", CHART, force=True, ignore_missing=True)
+	frappe.db.delete(SELECTED)
 
 
 class TestInsightsHome(IntegrationTestCase):
@@ -39,7 +50,12 @@ class TestInsightsHome(IntegrationTestCase):
 				"roles": [{"role": "Desk User"}, {"role": ROLE}],
 			}
 		).insert()
-		for doctype, role in ((READABLE, ROLE), (UNREADABLE, "System Manager")):
+		select = {"role": ROLE, "select": 1, "read": 0, "write": 0, "create": 0, "delete": 0}
+		for doctype, perm in (
+			(READABLE, {"role": ROLE, "read": 1}),
+			(UNREADABLE, {"role": "System Manager", "read": 1}),
+			(SELECTED, select),
+		):
 			frappe.get_doc(
 				{
 					"doctype": "DocType",
@@ -48,7 +64,7 @@ class TestInsightsHome(IntegrationTestCase):
 					"custom": 1,
 					"autoname": "hash",
 					"fields": [{"fieldname": "title", "fieldtype": "Data", "label": "Title"}],
-					"permissions": [{"role": role, "read": 1}],
+					"permissions": [{"role": "System Manager", "read": 1}, perm],
 				}
 			).insert()
 		frappe.db.commit()
@@ -80,6 +96,37 @@ class TestInsightsHome(IntegrationTestCase):
 		self.assertNotIn(UNREADABLE, names)
 		for name in names + [d["name"] for d in get_home()["doctypes"]]:
 			self.assertTrue(frappe.has_permission(name, "read"), name)
+
+	def test_nothing_on_a_doctype_the_user_only_selects_is_offered(self):
+		"""Critic 6 #7: a chart or a certified metric on a DocType the user may select and not read
+		would open empty; home lists neither, nor the DocType, in its lists or its search."""
+		frappe.get_doc({"doctype": SELECTED, "title": "one"}).insert()
+		spec = {"version": 1, "metrics": [{"key": "n", "doctype": SELECTED, "aggregate": "count"}]}
+		frappe.get_doc(
+			{"doctype": "Chart", "chart_name": CHART, "chart_type": "Number", "spec": json.dumps(spec)}
+		).insert()
+		frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": CHART,
+				"document_type": SELECTED,
+				"aggregate": "Count",
+				"certified": 1,
+			}
+		).insert()
+		self.addCleanup(_clean_selected)
+
+		def offered(home):
+			return {c["title"] for c in home["charts"]} | {m["metric_name"] for m in home["metrics"]}
+
+		self.assertEqual(offered(get_home("ah selected")), {CHART})
+		frappe.set_user(USER)
+		self.assertTrue(frappe.has_permission(SELECTED, "select"))
+		self.assertFalse(frappe.has_permission(SELECTED, "read"))
+		self.assertFalse(offered(get_home()) & {CHART})
+		self.assertEqual(offered(get_home("ah selected")), set())
+		self.assertNotIn(SELECTED, [d["name"] for d in get_sources()["doctypes"]])
+		self.assertNotIn(SELECTED, [d["name"] for d in get_home()["doctypes"]])
 
 	def test_a_doctype_is_known_by_its_reports_names(self):
 		"""Critic 5 C-9: "general ledger" finds GL Entry by its report, General Ledger."""

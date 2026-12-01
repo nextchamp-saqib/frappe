@@ -80,15 +80,44 @@ class TestDeskSearch(IntegrationTestCase):
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
-		if not frappe.db.exists("User", READER):
-			frappe.get_doc({"doctype": "User", "email": READER, "first_name": "Qzx"}).insert()
-		frappe.get_doc("User", READER).add_roles("Desk User")
+		self.desk_user()
 		labels = lambda: {r["label"] for r in awesomebar_search("qzx")}  # noqa: E731
 		self.assertIn("Qzx Errors Metric", labels())
 		with self.set_user(READER):
 			found = labels()
 		# the ToDo ones open for a Desk User; the Error Log ones would refuse
 		self.assertEqual(found, {"Qzx Open ToDos Chart", "Qzx Open Metric"})
+
+	def test_a_chart_on_a_doctype_the_reader_only_selects_is_not_offered(self):
+		"""Critic 6 #7: a Desk User may select a Currency, to pick one in a Link, and not read it, so
+		Desk's list refuses them Currency. A chart and a metric on it would refuse them too: the
+		search does not offer them."""
+		spec = {"version": 1, "metrics": [{"key": "n", "doctype": "Currency", "aggregate": "count"}]}
+		chart = frappe.get_doc(
+			{"doctype": "Chart", "chart_name": "Qzx Coins", "chart_type": "Number", "spec": json.dumps(spec)}
+		).insert()
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "Qzx Coins",
+				"document_type": "Currency",
+				"aggregate": "Count",
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
+		self.desk_user()
+		labels = lambda: {r["label"] for r in awesomebar_search("qzx coins")}  # noqa: E731
+		self.assertEqual(labels(), {"Qzx Coins Chart", "Qzx Coins Metric"})
+		with self.set_user(READER):
+			self.assertTrue(frappe.has_permission("Currency", "select"))
+			self.assertFalse(frappe.has_permission("Currency", "read"))
+			self.assertEqual(labels(), set())
+
+	def desk_user(self):
+		if not frappe.db.exists("User", READER):
+			frappe.get_doc({"doctype": "User", "email": READER, "first_name": "Qzx"}).insert()
+		frappe.get_doc("User", READER).add_roles("Desk User")
 
 	def test_nothing_is_found_while_insights_is_off(self):
 		with self.change_settings("System Settings", enable_analytics=0):

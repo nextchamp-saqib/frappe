@@ -15,6 +15,9 @@ ORDER = "ADB Order"
 COMPANY = "ADB Company"
 READER_ROLE = "ADB Reader"
 READER = "adb-reader@example.com"
+# may select an Order, to pick one in a Link, and not read it; reads Company
+SELECTOR_ROLE = "ADB Selector"
+SELECTOR = "adb-selector@example.com"
 DASHBOARD = "ADB Dashboard"
 OTHER_DASHBOARD = "ADB Other Dashboard"
 # a module the reader is blocked from: its dashboards are not theirs to read
@@ -43,8 +46,9 @@ class TestDashboard(IntegrationTestCase):
 		super().setUpClass()
 		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
 		frappe.set_user("Administrator")
-		if not frappe.db.exists("Role", READER_ROLE):
-			frappe.get_doc({"doctype": "Role", "role_name": READER_ROLE, "desk_access": 1}).insert()
+		for role in (READER_ROLE, SELECTOR_ROLE):
+			if not frappe.db.exists("Role", role):
+				frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
 		if frappe.db.exists("DocType", ORDER):
 			frappe.delete_doc("DocType", ORDER, force=True)
 		frappe.db.sql_ddl(f"drop table if exists `tab{ORDER}`")
@@ -81,6 +85,7 @@ class TestDashboard(IntegrationTestCase):
 					{"role": "System Manager", "read": 1, "write": 1, "create": 1},
 					{"role": "System Manager", "read": 1, "write": 1, "permlevel": 1},
 					{"role": READER_ROLE, "read": 1},
+					{"role": SELECTOR_ROLE, "select": 1, "read": 0, "write": 0, "create": 0, "delete": 0},
 				],
 			}
 		).insert()
@@ -109,12 +114,14 @@ class TestDashboard(IntegrationTestCase):
 				"permissions": [
 					{"role": "System Manager", "read": 1, "write": 1, "create": 1},
 					{"role": READER_ROLE, "read": 1},
+					{"role": SELECTOR_ROLE, "read": 1},
 				],
 			}
 		).insert()
 		for name in ("ADB X", "ADB Y", "ADB Z"):
 			frappe.get_doc({"doctype": COMPANY, "__newname": name}).insert()
 		_user(READER, [READER_ROLE, "Desk User"])
+		_user(SELECTOR, [SELECTOR_ROLE, "Desk User"])
 		frappe.db.commit()
 
 	@classmethod
@@ -124,13 +131,15 @@ class TestDashboard(IntegrationTestCase):
 		for dashboard in (DASHBOARD, OTHER_DASHBOARD):
 			frappe.delete_doc("Dashboard", dashboard, force=True, ignore_missing=True)
 		_delete_charts()
-		frappe.delete_doc("User", READER, force=True, ignore_missing=True)
+		for user in (READER, SELECTOR):
+			frappe.delete_doc("User", user, force=True, ignore_missing=True)
 		frappe.db.delete("User Permission", {"user": READER})
 		for doctype in (ORDER, COMPANY):
 			frappe.delete_doc("DocType", doctype, force=True, ignore_missing=True)
 			# deleting a DocType keeps its table and rows
 			frappe.db.sql_ddl(f"drop table if exists `tab{doctype}`")
-		frappe.delete_doc("Role", READER_ROLE, force=True, ignore_missing=True)
+		for role in (READER_ROLE, SELECTOR_ROLE):
+			frappe.delete_doc("Role", role, force=True, ignore_missing=True)
 		frappe.db.commit()
 		super().tearDownClass()
 
@@ -404,6 +413,37 @@ class TestDashboard(IntegrationTestCase):
 		self.assertRaises(frappe.PermissionError, frappe.delete_doc, "Chart", theirs.name)
 		frappe.clear_last_message()
 		self.assertEqual(frappe.db.get_value("Chart", theirs.name, "chart_type"), "Number")
+
+	def test_a_card_on_a_doctype_the_user_only_selects_is_refused_and_the_rest_draw(self):
+		"""Critic 6 #7 and #9: SELECTOR may select an Order and not read it, as Desk's list refuses
+		them; its cards say so, never a count of 0, and the card on Company, which they read, draws."""
+		spec = {"version": 1, "metrics": [{"label": "N", "doctype": COMPANY, "aggregate": "count"}]}
+		self.charts["ADB Companies"] = (
+			frappe.get_doc(
+				{
+					"doctype": "Chart",
+					"chart_name": "ADB Companies",
+					"chart_type": "Number",
+					"spec": json.dumps(spec),
+				}
+			)
+			.insert()
+			.name
+		)
+		self.make_dashboard(charts=(*TITLES, "ADB Companies"))
+		frappe.set_user(SELECTOR)
+		self.assertTrue(frappe.has_permission(ORDER, "select"))
+		self.assertEqual(len(frappe.get_list(ORDER)), len(ORDERS))
+		board = api.get_dashboard(DASHBOARD)
+		locks = {i["chart_doc"]["title"]: i.get("locked") for i in board["items"]}
+		refusal = f"You cannot read {ORDER}"
+		self.assertEqual(locks, {"ADB Total": refusal, "ADB Count": refusal, "ADB Companies": None})
+		self.assertEqual((board["charts"], board["usable"], board.get("locked")), (3, 1, None))
+		for title in TITLES:
+			self.assertEqual(api.get_chart_data(self.charts[title], dashboard=DASHBOARD)["locked"], refusal)
+		companies = api.get_chart_data(self.charts["ADB Companies"], dashboard=DASHBOARD)
+		self.assertNotIn("locked", companies)
+		self.assertEqual(companies["result"]["rows"], [[3]])
 
 	def test_a_desk_user_is_offered_only_the_dashboards_they_may_write(self):
 		self.make_dashboard()

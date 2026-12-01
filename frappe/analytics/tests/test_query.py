@@ -7,7 +7,7 @@ import json
 from collections import defaultdict
 
 import frappe
-from frappe.analytics import api, engine
+from frappe.analytics import api, engine, links
 from frappe.analytics.engine import RunOptions, run
 from frappe.analytics.spec import parse_filters
 from frappe.tests import IntegrationTestCase
@@ -806,7 +806,7 @@ class TestQuery(IntegrationTestCase):
 		]
 		self.addCleanup(lambda: [frappe.delete_doc("Metric", m.name, force=True) for m in locked])
 		frappe.set_user(READER)
-		self.assertFalse(engine.can_select("Error Log"))
+		self.assertFalse(links.can_read("Error Log"))
 		found = {m.name for m in api.search_metrics("AQ")}
 		self.assertTrue({"AQ Average", "AQ Order Total", "AQ Orders"} <= found, found)
 

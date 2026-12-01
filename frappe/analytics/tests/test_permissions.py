@@ -1,21 +1,34 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
-"""No value leaves analytics that `frappe.get_list` would not give the same user. A field the user
-may filter by is not a field they may read: with only select on a DocType, every permlevel-0 field
-filters, but only the search fields are read. Each test compares with `frappe.get_list` as that
-user."""
+"""No value leaves analytics that `frappe.get_list` would not give the same user, and a chart, a
+metric, a card, a list or Explore on a DocType needs read on it, as Desk's list, report and
+dashboard do (`links.can_read`). Select gives what it gives in Desk: a record to pick, and a linked
+record's field as `get_list` gives `link.field`. Where `get_list` is looser (it counts a DocType's
+rows with select alone), the read rule holds: the source is refused, never a count of 0. Of a linked
+DocType the user only selects, every permlevel-0 field filters, but only its search fields are read.
+Each test compares with `frappe.get_list` as that user."""
 
 import frappe
-from frappe.analytics import api
+from frappe.analytics import api, links
 from frappe.analytics.rows import rows
 from frappe.tests import IntegrationTestCase
 
 SOURCE, TARGET = "AP Source", "AP Target"
 SELECTOR_ROLE, READER_ROLE, LEVELED_ROLE = "AP Selector", "AP Reader", "AP Leveled"
+TARGET_ROLE = "AP Target Reader"  # read on Target without level 1
 SELECTOR = "ap-selector@example.com"  # select on both DocTypes
 READER = "ap-reader@example.com"  # read on Source without level 1, select on Target
 LEVELED = "ap-leveled@example.com"  # read on both, with level 1
-USERS = {SELECTOR: SELECTOR_ROLE, READER: READER_ROLE, LEVELED: LEVELED_ROLE}
+RELATER = "ap-relater@example.com"  # read on both, without level 1
+ANCHOR = "ap-anchor@example.com"  # read on Target without level 1, select on Source
+USERS = {
+	SELECTOR: [SELECTOR_ROLE],
+	READER: [READER_ROLE],
+	LEVELED: [LEVELED_ROLE],
+	RELATER: [READER_ROLE, TARGET_ROLE],
+	ANCHOR: [SELECTOR_ROLE, TARGET_ROLE],
+}
+ROLES = [SELECTOR_ROLE, READER_ROLE, LEVELED_ROLE, TARGET_ROLE]
 
 # name, label (a search field), secret and grade (permlevel 0, not search fields), salary (permlevel 1)
 TARGETS = [
@@ -70,7 +83,7 @@ def _drop():
 	for user in USERS:
 		if frappe.db.exists("User", user):
 			frappe.delete_doc("User", user, force=True)
-	for role in USERS.values():
+	for role in ROLES:
 		if frappe.db.exists("Role", role):
 			frappe.delete_doc("Role", role, force=True)
 
@@ -82,9 +95,12 @@ class TestValuesAsGetList(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
 		_drop()
-		for user, role in USERS.items():
+		for role in ROLES:
 			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert()
-			frappe.get_doc({"doctype": "User", "email": user, "first_name": role}).insert().add_roles(role)
+		for user, roles in USERS.items():
+			frappe.get_doc({"doctype": "User", "email": user, "first_name": roles[0]}).insert().add_roles(
+				*roles
+			)
 		_doctype(
 			TARGET,
 			[
@@ -93,7 +109,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 				{"fieldname": "salary", "fieldtype": "Int", "label": "Salary", "permlevel": 1},
 				{"fieldname": "grade", "fieldtype": "Int", "label": "Grade"},
 			],
-			_permissions(select=[SELECTOR_ROLE, READER_ROLE], read=[], leveled=[LEVELED_ROLE]),
+			_permissions(select=[SELECTOR_ROLE, READER_ROLE], read=[TARGET_ROLE], leveled=[LEVELED_ROLE]),
 			search_fields="label",
 		)
 		_doctype(
@@ -198,6 +214,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 	def test_a_derived_value_reads_only_readable_fields(self):
 		secrets = [s[3] for s in SOURCES]
 		x = self.related("x", "secret", via="target")
+		# SELECTOR only selects Source: each is refused for the source itself (`links.can_read`)
 		frappe.set_user(SELECTOR)
 		self.no_secret_in_get_list(SOURCE, ["name", "secret"], secrets)
 		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "x"], related=[x]))
@@ -217,11 +234,31 @@ class TestValuesAsGetList(IntegrationTestCase):
 			),
 		)
 
-	def test_a_filter_filters_as_get_list_filters(self):
+	def test_a_source_the_user_only_selects_is_refused_where_get_list_counts_it(self):
+		"""Critic 6 #7: `get_list` gives a user with select alone a DocType's rows and counts them;
+		Desk's list, report and dashboard refuse them. Every door of analytics refuses the source, as
+		Desk does, never a count of 0, and `chart_access` names it, which search and home follow.
+		A record to pick stays Desk's: its link picker lists the records."""
+		filters = [["secret", "=", "s-alpha"]]
 		frappe.set_user(SELECTOR)
+		self.assertEqual(frappe.get_list(SOURCE, filters={"secret": "s-alpha"}, pluck="name"), ["s1"])
+		count = self.query([], filters=filters)
+		self.refused(api.query, count)
+		self.refused(rows, count)
+		self.refused(api.get_rows, self.rows_of(SOURCE, ["name"], filters=filters))
+		self.refused(api.describe_source, {"doctype": SOURCE})
+		self.assertEqual(api.chart_access(api.parse(count)), [SOURCE])
+		self.assertEqual(api.chart_access(api.parse_rows(self.rows_of(SOURCE, ["name"]))), [SOURCE])
+		from frappe.desk.search import search_link
+
+		self.assertEqual({r["value"] for r in search_link(SOURCE, "")}, {"s1", "s2", "s3"})
+		# the control: a reader filters as get_list filters
+		frappe.set_user(READER)
 		expected = frappe.get_list(SOURCE, filters={"secret": "s-alpha"}, pluck="name")
-		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=[["secret", "=", "s-alpha"]]))
+		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
 		self.assertEqual([r["name"] for r in out["rows"]], expected)
+		self.assertEqual(api.query(count)["rows"], [[1]])
+		self.assertEqual(api.chart_access(api.parse(count)), [])
 
 	def test_a_related_value_of_a_reader_without_the_level(self):
 		frappe.set_user(READER)
@@ -288,14 +325,11 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.refused(
 			api.get_rows, {**self.rows_of(SOURCE, ["name"], order_by=[{"by": "s"}]), "calculated": [late]}
 		)
-		frappe.set_user(SELECTOR)
-		word = {"key": "w", "label": "W", "text": "secret", "case": "upper"}
-		out = api.get_rows(
-			{**self.rows_of(SOURCE, ["name"], order_by=[{"by": "w", "order": "desc"}]), "calculated": [word]}
-		)
-		self.assertEqual(
-			[r["name"] for r in out["rows"]], frappe.get_list(SOURCE, order_by="secret desc", pluck="name")
-		)
+		# READER may filter by `target.secret` (select on Target), not read it
+		word = {"key": "w", "label": "W", "text": "target.secret", "case": "upper"}
+		order_by = [{"by": "w", "order": "desc"}, {"by": "code", "order": "asc"}]
+		out = api.get_rows({**self.rows_of(SOURCE, ["name"], order_by=order_by), "calculated": [word]})
+		self.assertEqual([r["name"] for r in out["rows"]], ["s3", "s1", "s2"])
 		# a period of a date the user may filter by but not read
 		period = {"key": "p", "label": "P", "period": "posted", "interval": "month"}
 		frappe.set_user(SELECTOR)
@@ -303,14 +337,19 @@ class TestValuesAsGetList(IntegrationTestCase):
 
 	def test_a_new_column_filters_by_what_the_user_may_filter_by(self):
 		"""Used only in a filter, a new column checks its fields as filters: one of a field the user
-		may filter by filters as get_list would; one of a field they may not is refused."""
-		frappe.set_user(SELECTOR)
-		self.no_secret_in_get_list(SOURCE, ["name", "secret"], [s[3] for s in SOURCES])
-		hit = {"key": "hit", "label": "Hit", "if": [{"when": [["secret", "=", "s-alpha"]], "then": "yes"}]}
-		word = {"key": "w", "label": "W", "text": "secret", "case": "upper"}
+		may filter by filters as get_list would; one of a field they may not is refused. READER may
+		filter by `target.secret` (select on Target), not read it."""
+		frappe.set_user(READER)
+		self.no_secret_in_get_list(SOURCE, ["name", "target.secret"], [t[2] for t in TARGETS])
+		hit = {
+			"key": "hit",
+			"label": "Hit",
+			"if": [{"when": [["target.secret", "=", "alpha-secret"]], "then": "yes"}],
+		}
+		word = {"key": "w", "label": "W", "text": "target.secret", "case": "upper"}
 		for c, f, expected in (
-			(hit, ["hit", "=", "yes"], {"secret": "s-alpha"}),
-			(word, ["w", "=", "S-BETA"], {"secret": "s-beta"}),
+			(hit, ["hit", "=", "yes"], {"target.secret": "alpha-secret"}),
+			(word, ["w", "=", "BETA-SECRET"], {"target.secret": "beta-secret"}),
 		):
 			want = frappe.get_list(SOURCE, filters=expected, pluck="name")
 			out = api.get_rows({**self.rows_of(SOURCE, ["name"], filters=[f]), "calculated": [c]})
@@ -318,7 +357,6 @@ class TestValuesAsGetList(IntegrationTestCase):
 			self.assertEqual(
 				api.query({**self.query([], filters=[f]), "calculated": [c]})["rows"], [[len(want)]]
 			)
-		frappe.set_user(READER)
 		late = {"key": "s", "label": "S", "arithmetic": "{salary} * 2"}
 		self.refused(
 			api.get_rows, {**self.rows_of(SOURCE, ["name"], filters=[["s", ">", 1]]), "calculated": [late]}
@@ -327,21 +365,22 @@ class TestValuesAsGetList(IntegrationTestCase):
 
 	def test_each_side_of_an_any_is_checked(self):
 		any_of = lambda *fs: [{"any": list(fs)}]  # noqa: E731
-		frappe.set_user(SELECTOR)
+		frappe.set_user(READER)
 		# a side on a field the user may filter by filters as get_list's or_filters do
 		want = frappe.get_list(
-			SOURCE, or_filters=[["secret", "=", "s-gamma"], ["code", "=", "A"]], pluck="name"
+			SOURCE, or_filters=[["target.secret", "=", "beta-secret"], ["code", "=", "A"]], pluck="name"
 		)
 		for filters in (
-			any_of(["secret", "=", "s-gamma"], ["code", "=", "A"]),
-			any_of(["code", "=", "A"], {"all": [["secret", "=", "s-gamma"], ["code", "is", "set"]]}),
+			any_of(["target.secret", "=", "beta-secret"], ["code", "=", "A"]),
+			any_of(
+				["code", "=", "A"], {"all": [["target.secret", "=", "beta-secret"], ["code", "is", "set"]]}
+			),
 		):
 			out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
 			self.assertEqual(sorted(r["name"] for r in out["rows"]), sorted(want))
 			self.assertEqual(api.query(self.query([], filters=filters))["rows"], [[len(want)]])
 		self.assertEqual(len(want), 2)
 		# a side the user may not filter by is refused, whichever side it is
-		frappe.set_user(READER)
 		for filters in (
 			any_of(["salary", ">", 1], ["code", "=", "A"]),
 			any_of(["code", "=", "A"], ["salary", ">", 1]),
@@ -418,16 +457,16 @@ class TestValuesAsGetList(IntegrationTestCase):
 
 	def test_a_derived_value_of_a_linked_field_the_user_may_filter_by_does_not_filter_rows(self):
 		grade_range = self.ranges("x", "target.grade")
-		for user in (SELECTOR, READER):
-			frappe.set_user(user)
-			# the field itself filters, as get_list filters by it
-			expected = sorted(frappe.get_list(SOURCE, filters={"target.grade": 5}, pluck="name"))
-			self.assertEqual(expected, ["s1", "s2"])
-			out = rows(self.query([], filters=[["target.grade", "=", 5]]))
-			self.assertEqual(sorted(r["name"] for r in out["rows"]), expected)
-			# a range of it is a value the rows carry: refused, with the rows behind its point
-			self.refused(api.query, self.query([grade_range], filters=[["x", "=", "low"]]))
-			self.refused(rows, self.query([grade_range]), {"group": {"x": "low"}})
+		# READER may filter by `target.grade` (select on Target), not read it
+		frappe.set_user(READER)
+		# the field itself filters, as get_list filters by it
+		expected = sorted(frappe.get_list(SOURCE, filters={"target.grade": 5}, pluck="name"))
+		self.assertEqual(expected, ["s1", "s2"])
+		out = rows(self.query([], filters=[["target.grade", "=", 5]]))
+		self.assertEqual(sorted(r["name"] for r in out["rows"]), expected)
+		# a range of it is a value the rows carry: refused, with the rows behind its point
+		self.refused(api.query, self.query([grade_range], filters=[["x", "=", "low"]]))
+		self.refused(rows, self.query([grade_range]), {"group": {"x": "low"}})
 		frappe.set_user(LEVELED)
 		out = rows(self.query([grade_range]), {"group": {"x": "low"}})
 		self.assertEqual(
@@ -443,12 +482,14 @@ class TestValuesAsGetList(IntegrationTestCase):
 
 	def test_the_link_field_itself_must_be_readable(self):
 		# SELECTOR may select Source, whose search fields are `code` and `target`: `backup` is not
-		# one they read, so neither is the name it holds, `backup.name`
+		# one `get_list` gives them, so neither is the name it holds, `backup.name`; and analytics
+		# refuses the source itself
 		frappe.set_user(SELECTOR)
 		self.no_secret_in_get_list(SOURCE, ["name", "backup"], ["t1", "t2"])
 		self.refused(api.query, self.query(["backup.name"]))
 		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "backup.label"]))
-		# through `target`, the search field of Target reads as get_list gives it
+		# READER selects Target: through `target`, its search field reads as get_list gives it
+		frappe.set_user(READER)
 		expected = {r.tl for r in frappe.get_list(SOURCE, fields=["target.label as tl"])}
 		self.assertEqual(expected, {"One", "Two"})
 		self.assertEqual({r[0] for r in api.query(self.query(["target.label"]))["rows"]}, expected)
@@ -466,10 +507,11 @@ class TestValuesAsGetList(IntegrationTestCase):
 		)
 
 	def test_a_sort_by_a_field_the_user_may_filter_by(self):
-		frappe.set_user(SELECTOR)
-		expected = frappe.get_list(SOURCE, fields=["name"], order_by="secret asc", pluck="name")
-		out = api.get_rows(self.rows_of(SOURCE, ["name"], order_by=[{"by": "secret", "order": "asc"}]))
-		self.assertEqual([r["name"] for r in out["rows"]], expected)
+		# READER may filter by `target.grade` (select on Target), not read it
+		frappe.set_user(READER)
+		order_by = [{"by": "target.grade", "order": "desc"}, {"by": "code", "order": "asc"}]
+		out = api.get_rows(self.rows_of(SOURCE, ["name"], order_by=order_by))
+		self.assertEqual([r["name"] for r in out["rows"]], ["s3", "s1", "s2"])
 
 	def test_a_sort_by_a_linked_field_the_user_may_filter_by_and_by_a_related_value(self):
 		# READER may filter by `target.secret` (select on Target), not read it
@@ -478,7 +520,9 @@ class TestValuesAsGetList(IntegrationTestCase):
 		order_by = [{"by": "target.secret", "order": "desc"}, {"by": "code", "order": "asc"}]
 		out = api.get_rows(self.rows_of(SOURCE, ["name"], order_by=order_by))
 		self.assertEqual([r["name"] for r in out["rows"]], ["s3", "s1", "s2"])
-		# a related value, not a column: the latest of the Source rows of each Target
+		# a related value, not a column: the latest of the Source rows of each Target, for a user
+		# who reads Target
+		frappe.set_user(RELATER)
 		latest = self.related("latest", "posted")
 		out = api.get_rows(
 			self.rows_of(
@@ -507,7 +551,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.assertEqual(out["total"], 2)
 
 	def test_the_rows_behind_a_point_sort_by_a_related_date(self):
-		frappe.set_user(READER)
+		frappe.set_user(RELATER)
 		spec = {
 			"version": 1,
 			"metrics": [{"label": "N", "doctype": TARGET, "aggregate": "count", "date_field": "first"}],
@@ -524,16 +568,25 @@ class TestValuesAsGetList(IntegrationTestCase):
 	# P1-2: a related summary's value
 
 	def test_a_related_value_reads_only_readable_fields(self):
-		frappe.set_user(SELECTOR)
-		self.no_secret_in_get_list(SOURCE, ["secret"], [s[3] for s in SOURCES])
+		# RELATER reads both without level 1
+		frappe.set_user(RELATER)
+		self.no_secret_in_get_list(SOURCE, ["name", "salary"], [s[4] for s in SOURCES])
 		for aggregate in ("min", "max"):
 			self.refused(
 				api.get_rows,
-				self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "secret", aggregate)]),
+				self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "salary", aggregate)]),
 			)
-		# the search field is one they read
-		out = api.get_rows(self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "code", "min")]))
+		# a field they read
+		code = self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "code", "min")])
+		out = api.get_rows(code)
 		self.assertEqual({r["name"]: r["r"] for r in out["rows"]}, {"t1": "A", "t2": "C", "t3": None})
+		self.assertIn(SOURCE, {r["doctype"] for r in links.related_doctypes(TARGET)})
+		# a value over the rows of a DocType the user only selects is refused, its search fields too,
+		# and not offered: ANCHOR reads Target and only selects Source
+		frappe.set_user(ANCHOR)
+		self.refused(api.get_rows, code)
+		self.assertEqual(api.get_rows(self.rows_of(TARGET, ["name"]))["total"], 3)
+		self.assertNotIn(SOURCE, {r["doctype"] for r in links.related_doctypes(TARGET)})
 
 	# P2-1: a group by a field the user may not read is refused, not one wrong row
 
@@ -551,7 +604,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 	# the sweep
 
 	def test_a_date_period_of_a_related_value(self):
-		frappe.set_user(SELECTOR)
+		frappe.set_user(RELATER)
 		metric = {"label": "N", "doctype": SOURCE, "aggregate": "count", "date_field": "d"}
 		spec = {
 			"version": 1,
@@ -559,9 +612,9 @@ class TestValuesAsGetList(IntegrationTestCase):
 			"time": {"interval": "year"},
 			"related": [self.related("d", "creation", via="target")],
 		}
-		# creation is a standard field every select user reads
+		# creation is a standard field every reader reads
 		self.assertEqual(api.query(spec)["rows"][0][1], 3)
-		spec["related"] = [self.related("d", "secret", via="target")]
+		spec["related"] = [self.related("d", "salary", via="target")]
 		self.refused(api.query, spec)
 
 	def test_a_step_reads_linked_fields_as_the_user(self):
@@ -614,9 +667,10 @@ class TestValuesAsGetList(IntegrationTestCase):
 				"target.secret": ("Target: Secret", False),
 			},
 		)
+		# a DocType the reader only selects is no source of theirs: none of its fields reads there
 		frappe.set_user(SELECTOR)
 		named = {f["fieldname"]: f["can_read"] for f in api.get_field_labels(SOURCE, '["amount", "code"]')}
-		self.assertEqual(named, {"amount": False, "code": True})
+		self.assertEqual(named, {"amount": False, "code": False})
 		frappe.set_user(LEVELED)
 		self.assertTrue(api.get_field_labels(SOURCE, ["salary"])[0]["can_read"])
 

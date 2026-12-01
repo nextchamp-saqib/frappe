@@ -591,15 +591,16 @@ def why_empty(spec: Spec | Rows, options: RunOptions | None = None) -> dict | No
 
 def shows_nothing(result: dict) -> bool:
 	"""Whether a result has no value to show, as the island's `has_values` reads it: no rows, or
-	every value empty or nought (a count of 0, a sum of nothing, a series of empty periods)."""
-	at = [k for k, c in enumerate(result.get("columns") or ()) if c.get("kind") == "metric"]
+	every value empty or nought (a count of 0, a sum of nothing, a series of empty periods). A
+	nought the engine read from records (`read_rows`) is an answer."""
+	columns = result.get("columns") or ()
+	at = [k for k, c in enumerate(columns) if c.get("kind") == "metric"]
 	rows = result.get("rows") or ()
 	if not at:
 		return not rows
 	return not any(
-		(v := (row[k] if isinstance(row, list | tuple) else row.get(result["columns"][k]["name"])))
-		not in (None, "")
-		and v != 0
+		(v := (row[k] if isinstance(row, list | tuple) else row.get(columns[k]["name"]))) not in (None, "")
+		and (v != 0 or columns[k].get("read_rows"))
 		for row in rows
 		for k in at
 	)
@@ -640,7 +641,7 @@ def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
 		if spec.source.step:
 			step = AggregateMetric("rows", "rows", "count", step=spec.source.step)
 			return _denied_sources(Spec(metrics=(step,), steps=spec.steps))
-		if engine.can_select(spec.source.doctype, spec.source.parent_doctype):
+		if links.can_read(spec.source.doctype, spec.source.parent_doctype):
 			return []
 		return [spec.source.doctype]
 	denied = []
@@ -662,7 +663,7 @@ def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
 			if m.step not in within and m.step in spec.steps:
 				inner = Spec(**{**_fields(spec.steps[m.step]), "steps": spec.steps})
 				denied.extend(_denied_sources(inner, (*within, m.step)))
-		elif m.doctype and not engine.can_select(m.doctype, m.parent_doctype):
+		elif m.doctype and not links.can_read(m.doctype, m.parent_doctype):
 			denied.append(m.doctype)
 
 	for m in spec.metrics:
@@ -1225,8 +1226,7 @@ def describe(source, steps: dict) -> dict:
 	if not frappe.db.exists("DocType", doctype):
 		frappe.throw(_("DocType {0} not found").format(doctype), frappe.DoesNotExistError)
 	parent = links.parent_of(doctype, source.parent_doctype) if frappe.get_meta(doctype).istable else None
-	if not frappe.has_permission(doctype, "select", parent_doctype=parent):
-		frappe.throw(_("Insufficient Permission for {0}").format(doctype), frappe.PermissionError)
+	links.need_read(doctype, parent)
 
 	fields = [_describe(f) for f in _permitted_fields(doctype, parent_doctype=parent)]
 	if parent:
@@ -1531,6 +1531,7 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 	meta = frappe.get_meta(doctype)
 	links_ = Links(doctype, query.source.parent_doctype)
 	parent_doctype = links_.parent_doctype
+	links.need_read(doctype, parent_doctype)
 	derived = {**query.related_by_key(), **query.calculated_by_key()}
 	terms = engine.doctype_terms(derived, links_)
 	columns = list(query.columns) or ["name"]
@@ -1719,7 +1720,7 @@ def get_metric_lock(name: str) -> str | None:
 	page says it once, as a chart's lock, rather than asking for numbers and fields it is refused."""
 	check_enabled()
 	frappe.read_doc("Metric", name)
-	denied = [d for d in sorted(engine.metric_doctypes(name)) if not engine.can_select(d)]
+	denied = [d for d in sorted(engine.metric_doctypes(name)) if not links.can_read(d)]
 	return _locked_message(denied) if denied else None
 
 
@@ -1775,7 +1776,7 @@ def get_field_labels(doctype: str, fieldnames: str | list, parent_doctype: str |
 		if field and tail:
 			inner = None
 			if "." not in tail and field["fieldtype"] == "Link" and field["options"]:
-				inner = _named_field(field["options"], tail)
+				inner = _named_field(field["options"], tail, linked=True)
 			field = inner and {
 				**inner,
 				"label": f"{field['label']}: {inner['label']}",
@@ -1786,10 +1787,13 @@ def get_field_labels(doctype: str, fieldnames: str | list, parent_doctype: str |
 	return out
 
 
-def _named_field(doctype: str, fieldname: str, parent_doctype: str | None = None) -> dict | None:
+def _named_field(
+	doctype: str, fieldname: str, parent_doctype: str | None = None, linked: bool = False
+) -> dict | None:
 	"""A field of `doctype` in words, and whether the user may read it, as `describe_source` would
 	list it: a standard field, a child row's `parent`, or a field with a value. A child DocType is
-	read through `parent_doctype`, else its first parent, as `describe_source` reads it."""
+	read through `parent_doctype`, else its first parent, as `describe_source` reads it. `linked`:
+	a field of a linked record, which select on its DocType reads as `link.field` (`links.can_read`)."""
 	meta = frappe.get_meta(doctype)
 	parent = links.parent_of(doctype, parent_doctype) if meta.istable and links.parents_of(doctype) else None
 	standard = next((f for f in STANDARD_FIELDS if f["fieldname"] == fieldname), None)
@@ -1810,10 +1814,10 @@ def _named_field(doctype: str, fieldname: str, parent_doctype: str | None = None
 		}
 	else:
 		return None
-	can_read = engine.can_select(doctype, parent)
+	can_read = frappe.has_permission(doctype, "select") if linked else links.can_read(doctype, parent)
 	if can_read and not standard and fieldname != "parent":
 		permitted = meta.get_permitted_fieldnames(parenttype=parent, permission_type="read") or []
-		if not permitted and not parent:
+		if not permitted and linked:
 			permitted = meta.get_permitted_fieldnames(permission_type="select") or []
 		can_read = fieldname in permitted
 	return {"fieldname": fieldname, **field, "can_read": bool(can_read)}
@@ -1880,7 +1884,7 @@ def _search_metrics(like: str | None, doctype: str | None, names) -> list[dict]:
 		)
 		for m in rows:
 			doctypes = engine.metric_doctypes(m.name)
-			if not doctypes or not all(engine.can_select(d) for d in doctypes):
+			if not doctypes or not all(links.can_read(d) for d in doctypes):
 				continue
 			m["doctype"] = next(iter(doctypes)) if len(doctypes) == 1 else None
 			m["doctypes"] = sorted(doctypes)

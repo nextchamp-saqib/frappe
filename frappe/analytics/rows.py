@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.currency import currency_columns
-from frappe.analytics.links import Links, derived_group_column
+from frappe.analytics.links import Links, derived_group_column, need_read
 from frappe.analytics.periods import period_last, period_span
 from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
 from frappe.analytics.steps import StepQuery
@@ -214,6 +214,7 @@ class Behind:
 		meta = frappe.get_meta(doctype)
 		derived = q.derived
 		parent_doctype = q.parent_of(metric)
+		need_read(doctype, parent_doctype)
 		links = Links(doctype, parent_doctype)
 		terms = engine.doctype_terms(derived, links)
 

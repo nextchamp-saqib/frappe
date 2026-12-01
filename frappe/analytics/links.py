@@ -40,6 +40,7 @@ from frappe.analytics.terms import (
 	column_of,
 	currency_path,
 	filter_criterion,
+	local_dict,
 	range_case,
 )
 from frappe.database.operator_map import func_is
@@ -53,6 +54,30 @@ PARENT = "parent"
 
 def refuse(message, exc=frappe.ValidationError):
 	frappe.throw(message, exc, title=_("Linked field"))
+
+
+def can_read(doctype: str, parent_doctype: str | None = None) -> bool:
+	"""What a person may open: a chart, a metric, a card, a list or Explore on a DocType, and a
+	value over its rows (a related value), needs read on it, as Desk's list, report and dashboard
+	ask (`frappe.desk.reportview`, Dashboard Chart's and Number Card's `has_permission`). Select
+	gives what it gives in Desk: a record to pick, its name and title to show, and a linked
+	record's field as `frappe.get_list` gives `link.field` (`Links.check`). `get_list` counts a
+	DocType's rows with select alone; that count is refused here, as a 0 that is not true is a
+	wrong answer. A child table is read through the parent it is read through. Asked once per
+	request: home and a dashboard ask it for every chart's sources."""
+	answers = local_dict("analytics_can_read")
+	key = (frappe.session.user, doctype, parent_doctype)
+	if key not in answers:
+		answers[key] = frappe.has_permission(doctype, "read", parent_doctype=parent_doctype)
+	return answers[key]
+
+
+def need_read(doctype: str, parent_doctype: str | None = None):
+	"""Refuse a read of `doctype`'s rows that `can_read` does not give, in the framework's words."""
+	if not can_read(doctype, parent_doctype):
+		frappe.throw(
+			_("Insufficient Permission for {0}").format(frappe.bold(_(doctype))), frappe.PermissionError
+		)
 
 
 def check_path(path: str):
@@ -562,8 +587,7 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 	if key_in is not None:
 		# only the keys a result holds (a summary on a result, read in chunks)
 		filters.append([r.link_field, "in", key_in])
-	if not frappe.has_permission(r.doctype, "select", parent_doctype=parent):
-		refuse(_("Insufficient Permission for {0}").format(frappe.bold(_(r.doctype))), frappe.PermissionError)
+	need_read(r.doctype, parent)
 	engine = Engine.for_doctype(r.doctype, parent_doctype=parent)
 	# the key and the field are checked as read: the engine would leave out a key the user may not
 	# read and still group by it
@@ -689,7 +713,7 @@ def related_doctypes(doctype: str) -> list[dict]:
 			if not parents:
 				return
 			parent = parents[0]
-		if not frappe.has_permission(related, "select", parent_doctype=parent):
+		if not can_read(related, parent):
 			return
 		seen.add(key)
 		entry = {

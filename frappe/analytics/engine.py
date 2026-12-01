@@ -27,7 +27,7 @@ import frappe
 from frappe import _, _lt
 from frappe.analytics.calculated import Column, is_calculated, kind_of
 from frappe.analytics.currency import Amounts, Context, keeps_apart
-from frappe.analytics.links import Links, derived_group_column, parent_of, select_terms
+from frappe.analytics.links import Links, derived_group_column, need_read, parent_of, select_terms
 from frappe.analytics.periods import (
 	fill_periods,
 	moment,
@@ -1121,8 +1121,10 @@ class Query:
 					return step_column_apart(source.columns.get(name))
 
 				names = filter_fields_of(*on_result)
-				for kind, inner in (source.result.get("in_each_currency") or {}).items():
-					(filters if kind == "filters" else groups).update(dict.fromkeys(inner, True))
+				# an earlier step's groups in ranges are its own: only its filters are said here
+				filters.update(
+					dict.fromkeys((source.result.get("in_each_currency") or {}).get("filters", ()), True)
+				)
 			else:
 				read = self.doctype_read(metric)
 
@@ -1149,6 +1151,7 @@ class Query:
 		meta = frappe.get_meta(doctype)
 		# a child table is read through its parent, as frappe.get_list reads it
 		parent_doctype = self.parent_of(metric)
+		need_read(doctype, parent_doctype)
 		links = Links(doctype, parent_doctype)
 		read = DocTypeRead(
 			doctype=doctype,
@@ -1872,17 +1875,6 @@ def merge(aggregate: str | None, a, b):
 	return a + b
 
 
-def can_select(doctype: str, parent_doctype: str | None = None) -> bool:
-	"""`frappe.has_permission(doctype, "select")`, asked once per request: home and a dashboard ask
-	it for every chart's sources, and for a DocType the user has no role on it reads their shares.
-	A child table is asked through the parent it is read through."""
-	answers = local_dict("analytics_can_select")
-	key = (frappe.session.user, doctype, parent_doctype)
-	if key not in answers:
-		answers[key] = frappe.has_permission(doctype, "select", parent_doctype=parent_doctype)
-	return answers[key]
-
-
 # earlier steps: the spec's `steps` maps a name to the spec of a step before, and a metric with
 # `step: name` reads that step's result
 
@@ -1955,9 +1947,9 @@ def is_term(fieldname: str, derived: dict) -> bool:
 
 def amounts_apart(read, name: str, derived: dict) -> bool:
 	"""Whether `name`, an amount of a DocType's rows, is in more than one currency on the rows the
-	user may read: a condition on it compares each row in its own. Read without the other
-	filters, so a second filter beside it does not take the words off it: the comparison is the
-	same (critic 6 #5)."""
+	read keeps, its own filters on it aside: a condition on it compares each row in its own. The
+	other filters stay: without them the read would scan every row the user may read on each run,
+	and where they keep one currency no condition compares two (critic 6 #5, ticket 154 review)."""
 	links = read.links
 	if not read.has_field(name) or links.fieldtype_of(name, derived) != "Currency":
 		return False
@@ -1965,7 +1957,8 @@ def amounts_apart(read, name: str, derived: dict) -> bool:
 	if not path or is_currency_code(path) or not links.can_read(path):
 		return False
 	terms = read.new_terms()
-	q = read.query([terms(path).as_("currency")], [], terms=terms, distinct=True).limit(2)
+	others = [f for f in read.filters if name not in filter_fields(f)]
+	q = read.query([terms(path).as_("currency")], others, terms=terms, distinct=True).limit(2)
 	return len({r[0] for r in q.run() if r[0]}) > 1
 
 
