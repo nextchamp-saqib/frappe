@@ -35,7 +35,7 @@ import { translate as __ } from "@framework/ui/utils";
 import ScrollButtons from "./builder_shell/scroll_buttons.vue";
 import ScrollShades from "./builder_shell/scroll_shades.vue";
 import { use_scroll_edges } from "./builder_shell/scroll_edges.js";
-import { cut_at_word, plan_columns, plan_tracks, whole_kind } from "./list_fit.js";
+import { cut_at_word, mark_of, plan_columns, plan_tracks, whole_kind } from "./list_fit.js";
 
 const props = defineProps({
 	// [{key, label, width?: a grid track (none: fitted, list_fit.js), figure?: true (never cut),
@@ -123,6 +123,13 @@ const pin = (i, head = false) =>
 		  ]
 		: "";
 const end = (c) => c.align === "end";
+// a sort head's arrow: shown on the column sorted by and on a number's head (where it leads), else
+// only on hover, over the gap after the head (`resting`: its box takes no room, list_fit.js mark_of)
+const sorts = (c) => Boolean((props.head_menu?.(c) || props.sortable) && !props.loading);
+const resting = (c) => sorts(c) && !dir(c) && !end(c);
+const sort_mark = (c) => (!sorts(c) ? undefined : resting(c) ? "resting" : "shown");
+const mark = (c) => mark_of({ sort: sort_mark(c) });
+const RESTING = "[&_button>span:last-child]:w-0 [&_button>span:last-child]:overflow-visible";
 
 // a head menu closed with nothing picked gives the focus back to its head's button: the menu's
 // trigger is the cell, which cannot take it
@@ -244,14 +251,12 @@ const widest = computed(() => {
 			c.measure ? c.measure(row) : text(row, c) ?? c.blank ?? "–"
 		);
 		const value = widest_of([...values, ...lines(c)], c.figure);
-		// a head's sort arrow and its gap; cut, it ends after its first word
+		// a head's words; cut, it ends after its first word. Its sort mark's room is `mark`
 		const label = String(c.label || "");
 		const words = label.trim().split(/\s+/);
-		const head = props.header ? widest_of([label], false, true) + 18 : 0;
+		const head = props.header ? widest_of([label], false, true) : 0;
 		const head_word =
-			props.header && words.length > 1
-				? widest_of([`${words[0]}…`], false, true) + 18
-				: head;
+			props.header && words.length > 1 ? widest_of([`${words[0]}…`], false, true) : head;
 		// the part of a value never cut (a period's date before its note), with the ellipsis
 		// that follows it when the rest is cut
 		const keep = c.keep
@@ -269,6 +274,7 @@ const widest = computed(() => {
 			value: value + (c.extra || 0) + 3,
 			head,
 			head_word,
+			sort: sort_mark(c),
 			keep,
 			extra: c.extra || 0,
 			whole,
@@ -337,7 +343,7 @@ function head_text(c) {
 	const label = String(c.label || "");
 	const room = fit.value?.widths[c.key];
 	if (!room || !ruler.value) return label;
-	return cut_at_word(label, room - 18, (x) => widest_of([x], false, true)) ?? label;
+	return cut_at_word(label, room - mark(c), (x) => widest_of([x], false, true)) ?? label;
 }
 // a fitted text as its cell shows it: cut at a word, or null when it is whole
 function cut(c, t) {
@@ -423,7 +429,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 									@update:open="(o) => !o && head_back(c)"
 								>
 									<ListHeaderCellSort
-										:class="[hide(c), pin(i, true)]"
+										:class="[hide(c), pin(i, true), resting(c) && RESTING]"
 										:align="c.align"
 										:direction="dir(c)"
 										data-list-head-menu
@@ -435,7 +441,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 							</TooltipProvider>
 							<ListHeaderCellSort
 								v-else-if="sortable && !loading"
-								:class="[hide(c), pin(i, true)]"
+								:class="[hide(c), pin(i, true), resting(c) && RESTING]"
 								:align="c.align"
 								:direction="dir(c)"
 								:title="head_text(c) === c.label ? undefined : c.label"

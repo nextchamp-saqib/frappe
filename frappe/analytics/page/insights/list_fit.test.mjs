@@ -9,6 +9,7 @@ import {
   plan_tracks,
   read_whole,
   whole_kind,
+  mark_of,
 } from "./list_fit.js";
 
 // Explore's Sales Invoice list as measured at 14px: a name, a status, a date, an amount, an ID
@@ -286,5 +287,73 @@ describe("critic 6: what the critic shot", () => {
     // "Outstanding A…" before; now at least "Outstanding…", the head before the name
     assert.ok(p.widths[1] >= 118);
     assert.ok(p.widths[1] > 118 && p.widths[0] === 78);
+  });
+});
+
+describe("critic 6 #17, second round: the sort arrow nobody sees takes no room", () => {
+  // heads as their words; the box of a table at 390 is 346px
+  const net = {
+    value: 133.4,
+    head: 59.2,
+    head_word: 32.5,
+    sort: "shown",
+    figure: true,
+  };
+  test("a head's room is its words and its mark: the arrow when it shows, its gap at rest", () => {
+    assert.equal(mark_of({ sort: "shown" }), 18);
+    assert.equal(mark_of({ sort: "resting" }), 4);
+    assert.equal(mark_of({}), 0);
+    const p = plan_columns(
+      [
+        { value: 300, head: 60 },
+        { value: 40, head: 100, sort: "shown", figure: true }, // the column sorted by
+      ],
+      1000
+    );
+    assert.equal(p.widths[1], 118);
+  });
+
+  test("Sales by Customer Group at 390 fits: no figure cut at the box's edge", () => {
+    const cols = [
+      { value: 84.2, head: 102.6, head_word: 70.5, sort: "resting" }, // Customer Group
+      { value: 98.2, head: 59.4, sort: "resting" }, // Company: "Harbor Supply"
+      net,
+    ];
+    const p = plan_columns(cols, 346, { least: 64, ease: 96 });
+    assert.equal(p.scroll, false);
+    assert.ok(p.widths[0] >= 75, "Customer… and its gap");
+    assert.ok(p.widths[1] >= 64);
+    assert.equal(p.widths[2], 134);
+    assert.equal(used(p), 346);
+  });
+
+  test("Sales by Territory at 390 fits", () => {
+    const cols = [
+      { value: 123.9, head: 53, sort: "resting" }, // Territory: "Rest Of The World"
+      { value: 98.2, head: 59.4, sort: "resting" },
+      net,
+    ];
+    const p = plan_columns(cols, 346, { least: 64, ease: 96 });
+    assert.equal(p.scroll, false);
+    assert.equal(p.widths[2], 134);
+  });
+
+  test("a table that cannot fit with every head after a word and every text at its floor scrolls, its figures whole", () => {
+    // Top 10 Customers at 390, sorted by Outstanding Amount
+    const cols = [
+      { value: 190, head: 60, sort: "resting" }, // Customer
+      net,
+      { value: 30, head: 90, head_word: 40, sort: "shown", figure: true }, // Sales Invoices
+      { value: 120, head: 125, head_word: 84, sort: "shown", figure: true }, // Outstanding Amount
+    ];
+    const p = plan_columns(cols, 346, { least: 64, ease: 96 });
+    assert.equal(p.scroll, true);
+    assert.equal(p.widths[1], 134);
+    assert.equal(p.widths[2], 108, "Sales Invoices whole, its arrow beside it");
+    assert.equal(
+      p.widths[3],
+      143,
+      "Outstanding Amount whole, its arrow beside it"
+    );
   });
 });

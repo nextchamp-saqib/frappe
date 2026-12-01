@@ -16,7 +16,8 @@
 
 // [{ figure: bool, value: px (widest value), head: px (its head), fixed?: px, extra?: px of the
 //   value that is not text (an icon), so a text's least width is its own, keep?: px of the part
-//   of its values never cut, head_word?: px of its head cut after its first word }]
+//   of its values never cut, head_word?: px of its head's words cut after the first, sort?: its
+//   head's sort mark, "shown" or "resting" (mark_of) }]
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
 // narrowest a text column gives way to; ease: what a text is raised to once the heads are whole,
 // before any text is made whole (`tight` says one is under it); cap: [least, most] px a text grows to in a table that
@@ -27,10 +28,11 @@ export function plan_columns(
 	{ gap = 16, pad = 24, least = 64, ease = least, cap = [128, 256], extra = 0 } = {}
 ) {
 	const n = columns.length;
-	const head = (c) => Math.ceil(c.head || 0);
+	const head = (c) => Math.ceil((c.head || 0) + mark_of(c));
 	// the narrowest a column goes: its head cut after its first word ("Posting…", never
 	// "Posti…"), and the part of its values that is never cut
-	const floor = (c) => Math.max(Math.ceil(c.head_word ?? c.head ?? 0), Math.ceil(c.keep || 0));
+	const floor = (c) =>
+		Math.max(Math.ceil((c.head_word ?? c.head ?? 0) + mark_of(c)), Math.ceil(c.keep || 0));
 	const whole = columns.map((c) =>
 		c.fixed != null ? Math.ceil(c.fixed) : Math.max(Math.ceil(c.value), head(c), floor(c))
 	);
@@ -85,6 +87,14 @@ export function plan_columns(
 	const cut = texts.find((i) => width[i] < whole[i]);
 	const grow = cut ?? texts[0] ?? (n ? 0 : -1);
 	return { widths: width, grow, total: sum(), scroll: sum() > Math.floor(room), tight };
+}
+
+// the room a head's sort mark takes beside its words: a sort head's arrow and its gap (14px and
+// 4px) when the arrow shows (the column sorted by, a number's head where it leads); only the gap
+// when it shows on hover alone, over the gap after the head ("resting", list_table.vue): an arrow
+// nobody sees does not cut a head or make a table scroll (critic 6 #17); none on a plain head
+export function mark_of(c) {
+	return c.sort === "shown" ? 18 : c.sort === "resting" ? 4 : 0;
 }
 
 // raise the narrowest of `which` together, each up to its target, while there is room
