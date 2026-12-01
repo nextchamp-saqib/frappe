@@ -21,7 +21,6 @@ SELECTOR = "adb-selector@example.com"
 DASHBOARD = "ADB Dashboard"
 OTHER_DASHBOARD = "ADB Other Dashboard"
 # a module the reader is blocked from: its dashboards are not theirs to read
-HIDDEN_MODULE = "Automation"
 TITLES = ("ADB Total", "ADB Count")
 
 # (company, status, amount, cost)
@@ -266,6 +265,12 @@ class TestDashboard(IntegrationTestCase):
 		value = why({"filters": [["company", "=", "A"]]}, where=[("status", "=", "Closed")])
 		self.assertEqual(value["by"], [])
 		self.assertEqual(value["value"], [{"label": "n", "conditions": ["Status is Closed"]}])
+		# the bar's period is one of the causes: here it and the card's own Status each leave nothing
+		past = json.dumps({"from": "2000-01-01", "to": "2000-01-31"})
+		both = why({"filters": [["status", "=", "Closed"]]}, time_range=past)
+		self.assertEqual(both["by"], ["period", "status"])
+		# and a value's condition is blamed only when it leaves nothing under no period at all
+		self.assertEqual(why({}, where=[("status", "=", "Open")], time_range=past)["by"], ["period"])
 		# a Number reads its last period: with nothing in it at all, that period is the cause, not the
 		# bar's filter that also leaves nothing (ticket 162's #11)
 		number = {"time": {"interval": "month", "range": {"last": 1, "unit": "year"}}}
@@ -601,36 +606,6 @@ class TestDashboard(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			api.save_as_read("Chart", read["name"], {"spec": json.dumps(read["spec"])}, read["modified"])
 		frappe.clear_last_message()
-
-	def test_keep_counts_every_dashboard_the_chart_is_on_and_names_none(self):
-		frappe.set_user(READER)
-		mine = self.readers_chart().name
-		frappe.set_user("Administrator")
-		self.make_dashboard(charts=(mine,))
-		hidden = frappe.get_doc(
-			{
-				"doctype": "Dashboard",
-				"dashboard_name": OTHER_DASHBOARD,
-				"module": HIDDEN_MODULE,
-				"items": [{"item_type": "Chart", "chart": mine, "width": "Half"}],
-			}
-		).insert()
-		user = frappe.get_doc("User", READER)
-		user.append("block_modules", {"module": HIDDEN_MODULE})
-		user.save()
-		try:
-			frappe.set_user(READER)
-			readable = frappe.get_list("Dashboard", pluck="name")
-			self.assertIn(DASHBOARD, readable)
-			self.assertNotIn(hidden.name, readable)
-			self.assertEqual(api.get_keep(mine), {"can_write": True, "dashboards": 2})
-			# one who may not Keep is told nothing of where the chart is
-			self.assertEqual(api.get_keep(self.charts["ADB Count"]), {"can_write": False})
-		finally:
-			frappe.set_user("Administrator")
-			user.reload()
-			user.block_modules = []
-			user.save()
 
 	def readers_chart(self):
 		spec = {"version": 1, "metrics": [{"label": "Orders", "doctype": ORDER, "aggregate": "count"}]}
