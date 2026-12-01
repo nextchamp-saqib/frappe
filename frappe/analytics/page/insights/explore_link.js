@@ -51,6 +51,15 @@ export const refused_ways = (__) => [
 ];
 export const refused_detail = (__) =>
 	__("Ask your System Manager for access, or explore something you can read.");
+/** What a refusal shows where its caller says nothing (result_state.vue): the one line of what to
+ * do and the ways out, which go where they say (`own`). A caller's own words and buttons stand. */
+export function refusal_parts({ detail = "", actions = null } = {}, __) {
+	return {
+		detail: detail || refused_detail(__),
+		actions: actions || refused_ways(__),
+		own: !actions,
+	};
+}
 export const refused_go = (host, key) =>
 	go(host, key === "home" ? "/desk/insights" : explore_href());
 

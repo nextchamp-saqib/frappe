@@ -6,11 +6,16 @@
 //   empty    no rows: which filter left nothing, and a button that opens it
 //   loading  frappe-ui's placeholder; nothing it does not have yet
 //   failed   what failed in the person's words, and Retry
-//   refused  what is refused, and a way out
+//   refused  what is refused, and the ways out: one refusal for a chart, a metric, a dashboard and
+//            a card (grammar T6, critic 6 #9). With no `detail` and no `actions` of the caller's,
+//            it says what to do and offers Home and Explore, and goes there itself.
 import { computed } from "vue";
 import { Button, Skeleton } from "frappe-ui";
 import { ChartCard, ChartContainer } from "frappe-ui/charts";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
+
+import { refusal_parts, refused_go } from "../explore_link.js";
 
 const props = defineProps({
 	kind: { type: String, required: true },
@@ -30,6 +35,7 @@ const props = defineProps({
 	icon: { type: String, default: "" },
 });
 const emit = defineEmits(["action"]);
+const host = useHost();
 
 const ICONS = {
 	empty: "lucide-filter-x",
@@ -42,8 +48,18 @@ const buttons = computed(() => {
 	if (props.actions) return props.actions;
 	if (props.kind === "failed")
 		return [{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" }];
+	if (props.kind === "refused") return refusal.value.actions;
 	return [];
 });
+const refusal = computed(() => refusal_parts(props, __));
+const detail_text = computed(() =>
+	props.kind === "refused" ? refusal.value.detail : props.detail
+);
+// a refusal's own ways go where they say; a caller's buttons are the caller's
+function act(key) {
+	if (props.kind === "refused" && refusal.value.own) refused_go(host, key);
+	else emit("action", key);
+}
 // a failure says that the result could not be shown, in red, and what failed under it in grey, as
 // frappe-ui's chartcard-error and numbercard-error do: one failed state everywhere (critic 6 #28)
 const headline = computed(() =>
@@ -72,7 +88,9 @@ const role = computed(() =>
 						:class="kind === 'refused' ? 'text-ink-gray-8' : 'text-ink-red-7'"
 						>{{ headline }}</span
 					>
-					<span v-if="detail" class="text-p-sm text-ink-gray-5">{{ detail }}</span>
+					<span v-if="detail_text" class="text-p-sm text-ink-gray-5">{{
+						detail_text
+					}}</span>
 					<div v-if="buttons.length" class="mt-1 flex gap-2">
 						<Button
 							v-for="b in buttons"
@@ -81,7 +99,7 @@ const role = computed(() =>
 							:variant="b.variant || 'subtle'"
 							:icon-left="b.icon"
 							:label="b.label"
-							@click="emit('action', b.key)"
+							@click="act(b.key)"
 						/>
 					</div>
 				</div>
@@ -89,7 +107,9 @@ const role = computed(() =>
 			<template #empty>
 				<div class="flex max-w-xs flex-col items-center gap-1 px-2" role="status">
 					<span class="text-p-sm text-ink-gray-7">{{ message }}</span>
-					<span v-if="detail" class="text-p-sm text-ink-gray-5">{{ detail }}</span>
+					<span v-if="detail_text" class="text-p-sm text-ink-gray-5">{{
+						detail_text
+					}}</span>
 					<div v-if="buttons.length" class="mt-1 flex gap-2">
 						<Button
 							v-for="b in buttons"
@@ -98,7 +118,7 @@ const role = computed(() =>
 							:variant="b.variant || 'subtle'"
 							:icon-left="b.icon"
 							:label="b.label"
-							@click="emit('action', b.key)"
+							@click="act(b.key)"
 						/>
 					</div>
 				</div>
@@ -124,7 +144,9 @@ const role = computed(() =>
 		:data-result-state="kind"
 	>
 		<span class="text-sm-medium text-ink-red-7">{{ headline }}</span>
-		<span v-if="detail" class="max-w-md text-p-sm text-ink-gray-5">{{ detail }}</span>
+		<span v-if="detail_text" class="max-w-md text-p-sm text-ink-gray-5">{{
+			detail_text
+		}}</span>
 		<div v-if="buttons.length" class="mt-1 flex gap-2">
 			<Button
 				v-for="b in buttons"
@@ -133,7 +155,7 @@ const role = computed(() =>
 				:variant="b.variant || 'subtle'"
 				:icon-left="b.icon"
 				:label="b.label"
-				@click="emit('action', b.key)"
+				@click="act(b.key)"
 			/>
 		</div>
 	</div>
@@ -160,7 +182,9 @@ const role = computed(() =>
 		>
 			{{ message }}
 		</component>
-		<p v-if="detail" class="mt-1 max-w-md text-p-base text-ink-gray-5">{{ detail }}</p>
+		<p v-if="detail_text" class="mt-1 max-w-md text-p-base text-ink-gray-5">
+			{{ detail_text }}
+		</p>
 		<div v-if="$slots.default" class="mt-4 w-full max-w-sm text-left">
 			<slot />
 		</div>
@@ -171,7 +195,7 @@ const role = computed(() =>
 				:variant="b.variant || 'subtle'"
 				:icon-left="b.icon"
 				:label="b.label"
-				@click="emit('action', b.key)"
+				@click="act(b.key)"
 			/>
 		</div>
 	</div>

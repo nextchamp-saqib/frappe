@@ -970,13 +970,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 							? empty_message
 							: ''
 					"
-					:detail="
-						state === 'refused'
-							? __('Ask your System Manager for access')
-							: state === 'failed'
-							? error.message
-							: ''
-					"
+					:detail="state === 'failed' ? error.message : ''"
 					:actions="state === 'empty' ? empty_actions : null"
 					:class="is_number ? 'min-h-[100px]' : ''"
 					@action="on_state_action"
