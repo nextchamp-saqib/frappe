@@ -118,10 +118,25 @@ function keys(e) {
 		remove();
 	} else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
 		e.preventDefault();
-		emit("move", e.key === "ArrowUp" ? -1 : 1);
-		// a move redraws the row; the keys go on acting on the same item
-		nextTick(() => button.value?.focus({ preventScroll: true }));
+		move(e.key === "ArrowUp" ? -1 : 1);
 	}
+}
+// the focus goes with the item to its new place, so the keys go on acting on it (critic 5
+// C-22): a section draws its rows by their place, so the row that had the focus now holds
+// the item that took its place
+function move(delta) {
+	const btn = button.value;
+	const section = btn?.closest("section");
+	const rows = () => (section ? [...section.querySelectorAll("[data-item-open]")] : []);
+	const k = rows().indexOf(btn);
+	const was = btn?.textContent;
+	emit("move", delta);
+	nextTick(() => {
+		const now = rows();
+		const moved = k >= 0 && now[k] && now[k].textContent !== was;
+		const to = moved ? now[k + delta] : btn;
+		to?.focus({ preventScroll: true });
+	});
 }
 // after a removal the focus goes where the keys can go on: the next item, the one before, or
 // the section's add

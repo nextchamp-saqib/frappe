@@ -14,6 +14,7 @@ import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import { fields_level, new_column_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
+import { hold_focus } from "../builder_shell/focus_back.js";
 import {
 	PERIOD_UNITS,
 	column_key,
@@ -208,6 +209,12 @@ function remove(it) {
 	if (users.length) return (asking.value = { key: it.key, users });
 	drop(it.key);
 }
+// removed after the dialog asked: the section's + takes the focus, as Group By's does (C-21)
+const section_el = ref(null);
+function drop_asked(key) {
+	drop(key);
+	hold_focus(() => section_el.value?.$el?.querySelector?.("[data-add]"));
+}
 function drop(key) {
 	asking.value = null;
 	const cols = step.value.columns;
@@ -223,6 +230,7 @@ const asking_words = computed(() =>
 
 <template>
 	<Section
+		ref="section_el"
 		:title="__('Columns')"
 		:add_label="is_list ? __('Add a column') : __('Make a new column')"
 		:adding="open?.index === -1"
@@ -279,7 +287,7 @@ const asking_words = computed(() =>
 					theme="red"
 					:label="__('Remove')"
 					data-confirm-remove
-					@click="drop(asking.key)"
+					@click="drop_asked(asking.key)"
 				/>
 			</div>
 		</template>

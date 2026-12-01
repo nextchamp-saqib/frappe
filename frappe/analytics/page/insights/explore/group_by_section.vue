@@ -16,6 +16,7 @@ import Section from "../builder_shell/section.vue";
 import StepsEditor from "../builder_shell/steps_editor.vue";
 import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
+import { hold_focus } from "../builder_shell/focus_back.js";
 import {
 	INTERVALS,
 	is_numeric,
@@ -221,14 +222,7 @@ function confirm_remove() {
 // section's + takes it
 // (the page is in a shadow root: the section's own element, not `document`, finds it)
 const section_el = ref(null);
-function focus_add(tries = 180, held = 0) {
-	const add = section_el.value?.$el?.querySelector?.("[data-add]");
-	if (add && add.getRootNode().activeElement !== add) {
-		add.focus();
-		held = 0;
-	} else if (add) held += 1;
-	if (held < 15 && tries > 0) requestAnimationFrame(() => focus_add(tries - 1, held));
-}
+const focus_add = () => hold_focus(() => section_el.value?.$el?.querySelector?.("[data-add]"));
 // and what goes with it in this step: its order and how many show (critic 5 A-15), as the Order
 // section's items say them
 function goes_here(k) {
