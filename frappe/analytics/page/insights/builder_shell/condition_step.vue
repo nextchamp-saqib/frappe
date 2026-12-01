@@ -603,9 +603,11 @@ onMounted(() => {
 					aria-live="polite"
 					>{{ why_not }}</span
 				>
+				<!-- one line, as MultiSelect's foot: a hint with no room goes whole to a hidden second
+				     line, never cut, never a second line in view (critic 6 #20) -->
 				<span
 					v-else
-					class="flex max-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 overflow-hidden whitespace-nowrap px-1.5 text-xs leading-4 text-ink-gray-5"
+					class="flex max-h-4 min-w-0 flex-1 flex-wrap items-center gap-x-3 overflow-hidden whitespace-nowrap px-1.5 text-xs leading-4 text-ink-gray-5"
 					data-step-keys
 				>
 					<span v-if="picked.size" class="text-ink-gray-7" aria-live="polite">{{
