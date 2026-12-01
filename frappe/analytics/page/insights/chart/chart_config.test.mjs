@@ -1678,7 +1678,7 @@ describe("the Chart tab's options (spec part 11)", () => {
       ENV
     );
     assert.deepEqual(drawn.component_props.referenceLines, [
-      { value: 250, label: "Target $250" },
+      { value: 250, label: "Target $ 250" },
     ]);
     const rows = [
       ["2026-01-01", "A", 1],

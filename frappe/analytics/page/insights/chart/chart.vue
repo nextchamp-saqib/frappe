@@ -62,10 +62,10 @@ const env = {
 	format: host.format
 		? (value, column, currency) => host.format(value, desk_df(column), { currency })
 		: undefined,
-	// Desk shortens a number by the site's groups ("₹ 4 Cr"); an amount in a currency written in
-	// other groups is shortened in its own ("$53.3M")
-	format_compact: host.format_axis_number
-		? (value, column, currency) => short_amount(value, { currency, host, df: desk_df(column) })
+	// Desk's short form ("₹ 4 Cr"), an amount in a currency written in other groups in its own
+	// ("$ 53.3 M"): the one short form of short_amount.js
+	format_compact: host.format
+		? (value, column, currency) => short_amount(value, { currency, host, __ })
 		: undefined,
 };
 

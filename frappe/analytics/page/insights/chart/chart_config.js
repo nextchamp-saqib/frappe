@@ -68,6 +68,7 @@
  */
 
 import { number_figures } from "../builder_shell/number_figures.js";
+import { short_amount } from "./short_amount.js";
 
 export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
 
@@ -1353,21 +1354,16 @@ function formatters(env) {
 		}
 	}
 
+	// with no host, the one short form in the browser's own words (short_amount.js)
 	function intl_compact(value, column) {
 		const n = to_number(value);
 		if (n == null) return "";
 		const kind = metric_format(column);
 		if (kind === "Percent") return intl_full(n, column);
-		const currency = kind === "Currency" ? currency_of(column) : null;
-		try {
-			return new Intl.NumberFormat(locale, {
-				notation: "compact",
-				maximumFractionDigits: 1,
-				...(currency ? { style: "currency", currency } : {}),
-			}).format(n);
-		} catch {
-			return n.toLocaleString(locale);
-		}
+		return short_amount(n, {
+			currency: kind === "Currency" ? currency_of(column) : null,
+			locale,
+		});
 	}
 
 	// a currency as its amounts print it: "₹", "$" (a legend and an axis say what the numbers say)
@@ -1380,8 +1376,11 @@ function formatters(env) {
 			? ""
 			: metric_format(column) === "Percent"
 			? env.format?.(value, column, null) ?? intl_full(value, column)
-			: env.format_compact?.(value, column, currency_of(column)) ??
-			  intl_compact(value, column);
+			: env.format_compact?.(
+					value,
+					column,
+					metric_format(column) === "Currency" ? currency_of(column) : null
+			  ) ?? intl_compact(value, column);
 
 	return {
 		symbol,

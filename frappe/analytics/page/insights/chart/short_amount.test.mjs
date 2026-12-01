@@ -3,23 +3,46 @@ import assert from "node:assert/strict";
 
 import { short_amount } from "./short_amount.js";
 
-// an Indian site as Desk shortens it: lakh and crore
+// Desk's formatter as an Indian site writes an amount in full: its sign, a space, the number
+const SIGNS = { INR: "₹", USD: "$", SEK: "kr" };
+const format = (v, df, doc) => {
+  const n = v.toFixed(df.precision ?? 2);
+  if (df.fieldtype !== "Currency") return n;
+  return doc.currency === "SEK" ? `${n} kr` : `${SIGNS[doc.currency]} ${n}`;
+};
 const host = {
   currency: "INR",
   number_formats: { number_format: "#,##,###.##", currencies: {} },
-  format_axis_number: (v, df, doc) =>
-    `${doc?.currency === "INR" ? "₹ " : ""}${(v / 1e7).toFixed(2)} Cr`,
+  format,
 };
 
-test("dollars on an Indian site are shortened in millions, never lakh and crore (critic 5 C-16)", () => {
+test("one short form for every currency: the long form's sign and space, at most two decimals (critic 6 #6)", () => {
   assert.equal(
-    short_amount(10835712.45, { currency: "USD", host, digits: 2 }),
-    "$10.84M"
-  );
-  assert.equal(
-    short_amount(366818737.4, { currency: "INR", host, digits: 2 }),
+    short_amount(366818737.4, { currency: "INR", host }),
     "₹ 36.68 Cr"
   );
+  // dollars on an Indian site are shortened in millions, never lakh and crore (critic 5 C-16)
+  assert.equal(
+    short_amount(10835712.45, { currency: "USD", host }),
+    "$ 10.84 M"
+  );
+  // the pie's centre and the card are the same function with the same decimals
+  assert.equal(
+    short_amount(10835712.45, { currency: "USD", host }),
+    short_amount(10835712.45, { currency: "USD", host, digits: 2 })
+  );
+  // no trailing nought, as Desk's axis
+  assert.equal(short_amount(10800000, { currency: "USD", host }), "$ 10.8 M");
+});
+
+test("a number under a thousand is not shortened; a plain number has no sign", () => {
+  assert.equal(short_amount(512.345, { currency: "INR", host }), "₹ 512.35");
+  assert.equal(short_amount(250000, { host }), "2.5 L");
+  assert.equal(short_amount(-250000, { currency: "INR", host }), "₹ -2.5 L");
+});
+
+test("a sign written after the number stays last", () => {
+  assert.equal(short_amount(2500000, { currency: "SEK", host }), "2.5 M kr");
 });
 
 test("a currency the site writes in its own groups follows them", () => {
@@ -32,10 +55,10 @@ test("a currency the site writes in its own groups follows them", () => {
   };
   assert.equal(
     short_amount(10835712.45, { currency: "USD", host: own }),
-    "$10.8M"
+    "$ 10.84 M"
   );
-  // a currency written in Indian groups keeps the site's own short form
-  assert.match(short_amount(1e8, { currency: "NPR", host: own }), /Cr$/);
+  SIGNS.NPR = "Rs";
+  assert.equal(short_amount(1e8, { currency: "NPR", host: own }), "Rs 10 Cr");
 });
 
 test("rupees on a site in thousands and millions are shortened in lakh and crore", () => {
@@ -45,8 +68,23 @@ test("rupees on a site in thousands and millions are shortened in lakh and crore
       number_format: "#,###.##",
       currencies: { INR: "#,##,###.##" },
     },
-    format_axis_number: () => "Desk",
+    format,
   };
-  assert.match(short_amount(366818737.4, { currency: "INR", host: us }), /Cr/);
-  assert.equal(short_amount(1, { currency: "USD", host: us }), "Desk");
+  assert.equal(
+    short_amount(366818737.4, { currency: "INR", host: us }),
+    "₹ 36.68 Cr"
+  );
+  assert.equal(
+    short_amount(366818737.4, { currency: "USD", host: us }),
+    "$ 366.82 M"
+  );
+});
+
+test("without a host, the browser writes the same shape", () => {
+  assert.equal(
+    short_amount(10835712.45, { currency: "USD", locale: "en-US" }),
+    "$ 10.84 M"
+  );
+  assert.equal(short_amount(1234, { locale: "en-US" }), "1.23 K");
+  assert.equal(short_amount(null), "");
 });

@@ -56,20 +56,15 @@ const shown = computed(() =>
 );
 const text = (f) =>
 	present(f.value) ? figure_text(f, { locale: props.locale, formats: props.formats }) : "—";
-// shortened as the chart's axis writes it, in the currency's own groups (short_amount.js)
+// shortened as the chart's axis writes it: the one short form (short_amount.js)
 const host = useHost();
 function short_text(f) {
 	if (f.type === "percent" || !present(f.value)) return text(f);
-	const df = {
-		fieldtype: f.currency ? "Currency" : "Float",
-		options: f.currency ? "currency" : undefined,
-	};
 	return short_amount(f.value, {
 		currency: f.currency || null,
 		host: host || {},
-		df,
 		locale: props.locale,
-		digits: 2,
+		__,
 	});
 }
 
@@ -89,21 +84,33 @@ const texts = computed(() =>
 	})
 );
 const figure = ref(null);
-// the text's own width against its box's, both in fractions of a pixel: scrollWidth rounds, so a
-// figure a part of a pixel too wide drew its "…" and was taken as fitting (critic 5 B-5)
-function too_wide(el) {
+// the figures' own widths, measured: a figure keeps its whole width and its label is cut to it,
+// so the card turns short only when the figures themselves do not fit, never for a label's length
+// (critic 6 #6)
+const widths = ref([]);
+const text_width = (el) => {
 	const range = document.createRange();
 	range.selectNodeContents(el);
-	return range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.01;
+	return range.getBoundingClientRect().width;
+};
+const GAP = 12; // gap-x-3
+function overflows() {
+	const box = el_of(figure.value);
+	if (!box) return false;
+	const each = [...box.querySelectorAll("[data-figure]")].map(text_width);
+	widths.value = each;
+	// in fractions of a pixel: a figure a part of a pixel too wide drew its "…" (critic 5 B-5)
+	const room = box.getBoundingClientRect().width + 0.01;
+	if (wrapped.value) return each.some((w) => w > room);
+	return each.reduce((a, w) => a + w, 0) + GAP * Math.max(each.length - 1, 0) > room;
 }
-const overflows = () =>
-	[...(el_of(figure.value)?.querySelectorAll("[data-figure]") || [])].some(too_wide);
 let fitting = 0;
 async function fit() {
 	const run = ++fitting;
 	step.value = 0;
 	shortened.value = false;
 	wrapped.value = false;
+	widths.value = [];
 	await nextTick();
 	while (run === fitting && overflows()) {
 		if (Math.max(step.value, first.value) < SIZES.length - 1)
@@ -286,6 +293,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 						v-for="(t, k) in texts"
 						:key="t.label || t.currency || k"
 						class="flex min-w-0 max-w-full flex-col"
+						:style="widths[k] ? { minWidth: `min(${widths[k]}px, 100%)` } : undefined"
 					>
 						<!-- a figure of one company among several says whose it is -->
 						<span
