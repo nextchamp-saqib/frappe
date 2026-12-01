@@ -26,6 +26,7 @@ from frappe.analytics.spec import (
 	ANY_TIME,
 	EACH_FIELDS,
 	AggregateMetric,
+	Arithmetic,
 	Filter,
 	FormulaMetric,
 	Rows,
@@ -71,7 +72,7 @@ from frappe.analytics.usage import metric_users
 from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
-from frappe.permissions import get_doctypes_with_read
+from frappe.permissions import get_doctypes_with_read, validate_desk_user
 from frappe.utils import strip_html
 
 GROUPABLE_TYPES = {
@@ -659,11 +660,9 @@ def _fields(spec: Spec) -> dict:
 	return {f: getattr(spec, f) for f in spec.__dataclass_fields__}
 
 
-def _locked_message(denied: list[str], dashboard=False) -> str:
-	names = ", ".join(_(d) for d in denied)
-	if dashboard:
-		return _("You need access to {0} to see this dashboard. Ask your System Manager.").format(names)
-	return _("You cannot read {0}").format(names)
+def _locked_message(denied: list[str]) -> str:
+	"""What a chart, a metric or a dashboard is refused for: one sentence for each (critic 6 #9)."""
+	return _("You cannot read {0}").format(", ".join(_(d) for d in denied))
 
 
 # dashboards
@@ -723,8 +722,24 @@ def get_dashboard(name: str) -> dict:
 	}
 	# the dashboard's own lock names what to ask for, which a chart this version cannot read is not
 	if charts and locked == charts and not refused:
-		out["locked"] = _locked_message(list(dict.fromkeys(denied_everywhere)), dashboard=True)
+		out["locked"] = _locked_message(list(dict.fromkeys(denied_everywhere)))
+	if not items and (desk := desk_widgets([doc.name]).get(doc.name)):
+		# Desk's own view draws it (critic 5 #11); when nothing on it opens for the user, the page
+		# refuses it as it refuses any other, not by Desk's page (critic 6 #9)
+		out["desk_view"] = True
+		if not desk[1]:
+			out["locked"] = _locked_message(_desk_denied(doc) or [_("anything on this dashboard")])
 	return out
+
+
+def _desk_denied(doc) -> list[str]:
+	"""The DocTypes of a Desk dashboard's charts and number cards that the user may not read."""
+	doctypes = [
+		frappe.db.get_value(widget, row.get(field), "document_type")
+		for table, widget, field in (("charts", "Dashboard Chart", "chart"), ("cards", "Number Card", "card"))
+		for row in doc.get(table) or []
+	]
+	return sorted({d for d in doctypes if d and not frappe.has_permission(d, "read")})
 
 
 @frappe.whitelist()
@@ -975,7 +990,8 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 	charts' metrics read, by label, each with how many of the charts take it. The ones every chart
 	takes come first. `specs` are cards not saved yet, counted as charts: a filter is added in the
 	same Edit as its first card. A Link to one of Desk's setup records that no card groups or
-	filters by is marked `setup`: + Filter offers it to a search only."""
+	filters by is marked `setup`, and so is a Select Desk keeps for itself (`_desk_own_option`):
+	+ Filter offers them to a search only."""
 	check_enabled()
 	fields = {}
 	described = {}
@@ -1022,6 +1038,10 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 					and is_setup_record(f.get("options"))
 				):
 					entry["setup"] = True
+				if f["fieldtype"] == "Select":
+					entry["setup"] = entry.get("setup", True) and _desk_own_option(
+						doctype, f["fieldname"], used
+					)
 				entry["charts"] += 1
 	# a Select without options has nothing to pick from
 	usable = [f for f in fields.values() if f["fieldtype"] != "Select" or f.get("options")]
@@ -1037,6 +1057,18 @@ def is_setup_record(doctype: str | None) -> bool:
 		return False
 	meta = frappe.get_meta(doctype)
 	return not (meta.is_tree or meta.image_field or meta.has_field("address_html"))
+
+
+def _desk_own_option(doctype: str, fieldname: str, used: set[str]) -> bool:
+	"""Whether a Select of `doctype` is one Desk keeps for itself or that nobody filters by, when no
+	card groups or filters by it: the naming Series, or one in neither the list view nor the
+	standard filters (Is Opening Entry, Apply Additional Discount On; critic 6 #26)."""
+	if fieldname in used:
+		return False
+	if fieldname == "naming_series":
+		return True
+	df = frappe.get_meta(doctype).get_field(fieldname)
+	return not (df and (df.in_list_view or df.in_standard_filter))
 
 
 def _grouped_or_filtered(spec) -> set[str]:
@@ -1415,10 +1447,27 @@ def preview_column(
 		query = replace(query, columns=tuple(dict.fromkeys(("name", *reads, made.key))))
 		if query.source.step:
 			refuse(_("Make {0} in the first step: a new column is made on a DocType's rows").format(made.key))
-		return doctype_rows(query, 0, max(1, min(int(limit or 5), 20)))
+		out = doctype_rows(query, 0, max(1, min(int(limit or 5), 20)))
+		if isinstance(made, Arithmetic) and any(r.get(made.key) is None for r in out["rows"]):
+			# a row it gives no value says why, as a number over it does (ticket 149)
+			out["left_out"] = column_left_out(value, query.source.doctype, made.key)
+		return out
 	except (frappe.ValidationError, frappe.PermissionError) as e:
 		frappe.clear_last_message()
 		return {"reason": strip_html(str(e))}
+
+
+def column_left_out(value: dict, doctype: str, key: str) -> list[dict]:
+	"""The rows a new column gives no value, and why, as a number over it says them
+	(`engine.Query.left_out`): the same words before it is added as after."""
+	label = next((c.get("label") for c in value["calculated"] if c.get("key") == key), None) or key
+	spec = {
+		"version": 1,
+		"calculated": value["calculated"],
+		"metrics": [{"key": key, "label": label, "doctype": doctype, "aggregate": "sum", "field": key}],
+		"filters": value["filters"],
+	}
+	return engine.run(parse(spec)).get("left_out") or []
 
 
 def rows_in_each_currency(query: Rows, meta, parent_doctype, derived: dict) -> dict:
@@ -1596,6 +1645,18 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 		out_columns.append(meta)
 	# the column that says an amount's currency is read beside it, shown or not, as `doctype_rows`
 	# reads it, so no amount loses its sign
+	if refused := source.result.get("refused"):
+		# a step refused for adding amounts of several currencies has no rows to show: its refusal and
+		# its ways, never an empty page that reads as "nothing matches" (critic 6 #1)
+		return {
+			"columns": out_columns,
+			"rows": [],
+			"total": 0,
+			"start": start,
+			"limit": limit,
+			"refused": {**refused, "step": source.name},
+			**({"in_each_currency": a} if (a := source.result.get("in_each_currency")) else {}),
+		}
 	said = [m.get("currency_field") or (m.get("currency_by") or {}).get("field") for m in out_columns]
 	extra = [f for f in dict.fromkeys(said) if f and f not in columns and f in source.columns]
 	data, total = dq.rows(
@@ -1609,6 +1670,8 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 	apart = [
 		n for n in engine.filter_fields_of(*query.filters) if engine.step_column_apart(source.columns.get(n))
 	]
+	# the step's own filters say it too, whichever step is shown (critic 6 #5)
+	apart += [n for n in (source.result.get("in_each_currency") or {}).get("filters", ()) if n not in apart]
 	return {
 		**({"in_each_currency": {"filters": apart}} if apart else {}),
 		"columns": out_columns,
@@ -1636,8 +1699,8 @@ def get_metric_lock(name: str) -> str | None:
 @frappe.whitelist()
 @frappe.read_only()
 def get_metric_named_fields(name: str) -> list[dict]:
-	"""The fields a saved Metric names (its value's, its date's, its filters'), each with its label,
-	type and a Select's options: what its page needs to say its filters in words ("Published is
+	"""The fields a saved Metric names (its value's, its date's, its filters'), as
+	`get_field_labels` gives them: what its page needs to say its filters in words ("Published is
 	Yes") to a reader refused its DocType's rows, never their stored values (critic 5 #20)."""
 	check_enabled()
 	doc = frappe.read_doc("Metric", name)
@@ -1653,20 +1716,77 @@ def get_metric_named_fields(name: str) -> list[dict]:
 	for doctype, fieldname in named:
 		if not fieldname or "." in fieldname or fieldname in seen:
 			continue
-		df = frappe.get_meta(doctype).get_field(fieldname)
-		if not df:
+		if not (field := _named_field(doctype, fieldname)):
 			continue
 		seen.add(fieldname)
-		out.append(
-			{
-				"fieldname": fieldname,
-				"label": _(df.label),
-				"fieldtype": df.fieldtype,
-				"options": df.options if df.fieldtype in ("Select", "Link") else None,
-				"is_date": df.fieldtype in ("Date", "Datetime"),
-			}
-		)
+		out.append({**field, "is_date": field["fieldtype"] in ("Date", "Datetime")})
 	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_field_labels(doctype: str, fieldnames: str | list) -> list[dict]:
+	"""Each named field of `doctype` by its label, type, a Select's or Link's options, and whether
+	the user may read it (`can_read`); a name that is no field of it is left out. What a saved
+	filter or grouping says of a field the pickers do not list, rather than calling it gone (critic
+	6 #6): one Desk keeps out of reports (`report_hide`, as Stock Ledger Entry's Is Cancelled), or
+	one the user may not read (its permission level, or a DocType they may only select). A label
+	is not data: Desk sends a DocType's fields, with their labels, to any Desk user
+	(`frappe.desk.form.load.getdoctype`). `link.field` is a field of the Link's DocType."""
+	check_enabled()
+	validate_desk_user()
+	if not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
+		return []
+	out = []
+	for name in dict.fromkeys(loads(fieldnames) or []):
+		if not isinstance(name, str) or not name:
+			continue
+		head, _dot, tail = name.partition(".")
+		field = _named_field(doctype, head)
+		if field and tail:
+			inner = None
+			if "." not in tail and field["fieldtype"] == "Link" and field["options"]:
+				inner = _named_field(field["options"], tail)
+			field = inner and {
+				**inner,
+				"label": f"{field['label']}: {inner['label']}",
+				"can_read": field["can_read"] and inner["can_read"],
+			}
+		if field:
+			out.append({**field, "fieldname": name})
+	return out
+
+
+def _named_field(doctype: str, fieldname: str) -> dict | None:
+	"""A field of `doctype` in words, and whether the user may read it, as `describe_source` would
+	list it: a standard field, a child row's `parent`, or a field with a value."""
+	meta = frappe.get_meta(doctype)
+	parent = links.parent_of(doctype) if meta.istable and links.parents_of(doctype) else None
+	standard = next((f for f in STANDARD_FIELDS if f["fieldname"] == fieldname), None)
+	df = meta.get_field(fieldname)
+	if fieldname == "parent" and parent:
+		field = {"label": _(parent), "fieldtype": "Link", "options": parent}
+	elif standard:
+		field = {"label": _(standard["label"]), "fieldtype": standard["fieldtype"], "options": None}
+		if standard.get("options"):
+			field["options"] = standard["options"]
+	elif (
+		df and df.fieldtype not in no_value_fields and df.fieldtype not in table_fields and not df.is_virtual
+	):
+		field = {
+			"label": _(df.label or fieldname),
+			"fieldtype": df.fieldtype,
+			"options": df.options if df.fieldtype in ("Select", "Link") else None,
+		}
+	else:
+		return None
+	can_read = engine.can_select(doctype, parent)
+	if can_read and not standard and fieldname != "parent":
+		permitted = meta.get_permitted_fieldnames(parenttype=parent, permission_type="read") or []
+		if not permitted and not parent:
+			permitted = meta.get_permitted_fieldnames(permission_type="select") or []
+		can_read = fieldname in permitted
+	return {"fieldname": fieldname, **field, "can_read": bool(can_read)}
 
 
 @frappe.whitelist()
@@ -1908,7 +2028,8 @@ def condition_words(
 def where_used(metric: str) -> dict:
 	"""The Charts that read the Metric (as a metric, a formula's part or in a step), each with its
 	owner and the Dashboards it is on, those Dashboards, and the formula Metrics that name it: those
-	the user may read. A chart's row tells two charts of one title apart."""
+	the user may read, and how many more they may not (`unread`, when any). A chart's row tells two
+	charts of one title apart."""
 	check_enabled()
 	if not frappe.has_permission("Metric", "read", metric):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
@@ -1932,8 +2053,13 @@ def where_used(metric: str) -> dict:
 		for i in items:
 			if i.parent in readable:
 				on.setdefault(i.chart, set()).add(i.parent)
+	metrics = [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)]
+	# what uses it that the user may not read: the Metric cannot be deleted for those too, so its
+	# Delete confirm says so before Delete is offered (critic 6 #28)
+	unread = len(users["charts"]) - len(charts) + len(users["metrics"]) - len(metrics)
 	return {
-		"metrics": [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)],
+		**({"unread": unread} if unread else {}),
+		"metrics": metrics,
 		"charts": [
 			{
 				**c,
