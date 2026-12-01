@@ -63,6 +63,21 @@ export function steps_ranges({ size, from = 0, to = "" }, __ = fill, num = words
 	return out;
 }
 
+/** The first two of `ranges` ([from, to, …], an empty end open) that share more than an end, as
+ * their places [i, j]; null when none do. A value in two ranges is counted in the first only
+ * (`terms.range_case`), so the second's group would be short with no word; ranges that only touch,
+ * as steps do ("0–50,000", "50,000–1,00,000"), give the shared end to the first. */
+export function ranges_overlap(ranges) {
+	const ends = ranges.map(([from, to]) => [number(from) ?? -Infinity, number(to) ?? Infinity]);
+	for (let i = 0; i < ends.length; i++)
+		for (let j = i + 1; j < ends.length; j++) {
+			const [a, b] = ends[i];
+			const [c, d] = ends[j];
+			if (Math.max(a, c) < Math.min(b, d)) return [i, j];
+		}
+	return null;
+}
+
 export const yes_no_ranges = (__ = fill) => [
 	[0, 0, __("No")],
 	[1, 1, __("Yes")],

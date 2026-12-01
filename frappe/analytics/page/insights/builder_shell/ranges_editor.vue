@@ -10,6 +10,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "./editor_step.vue";
 import { parse_number } from "./item_summary.js";
+import { ranges_overlap } from "../explore/ranges.js";
 
 const props = defineProps({
 	ranges: { type: Array, default: () => [] },
@@ -67,6 +68,18 @@ const why_not = computed(() => {
 		if (from === "" && to === "") return __("Range {0}: give it an end", [k + 1]);
 		if (from !== "" && to !== "" && from > to)
 			return __("Range {0}: the first number is larger", [k + 1]);
+	}
+	// a value in two ranges is counted in the first only: the second's group would be short
+	const both = ranges_overlap(rows.value.map((r) => [read(r.from), read(r.to)]));
+	if (both) {
+		const [i, j] = both.map((k) => rows.value[k]);
+		const at = [read(i.from), read(j.from)].filter((v) => v !== "");
+		const held = at.length ? Math.max(...at) : Math.min(read(i.to), read(j.to));
+		return __("Ranges {0} and {1} both hold {2}: a value can be in one range only", [
+			both[0] + 1,
+			both[1] + 1,
+			props.num(held),
+		]);
 	}
 	return "";
 });

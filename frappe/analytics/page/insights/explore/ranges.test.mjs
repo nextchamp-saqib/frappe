@@ -8,6 +8,7 @@ import {
   steps_problem,
   steps_ranges,
   yes_no_ranges,
+  ranges_overlap,
 } from "./ranges.js";
 
 test("steps of a size are ranges with both ends, then the rest as one", () => {
@@ -77,4 +78,48 @@ test("the ends are written as the site writes numbers, and still read back as st
     ["0–1,00,000", "1,00,000–2,00,000", "2,00,000 and more"]
   );
   assert.equal(ranges_kind(r, undefined, num).kind, "steps");
+});
+
+test("ranges that share more than an end are found; ranges that only touch are not", () => {
+  // steps touch: the shared end is the first's
+  assert.equal(
+    ranges_overlap([
+      [0, 50000],
+      [50000, 100000],
+      [100000, ""],
+    ]),
+    null
+  );
+  assert.equal(
+    ranges_overlap([
+      [1, 5],
+      [6, 20],
+      [21, ""],
+    ]),
+    null
+  );
+  // 75 is in both: the second would be short with no word
+  assert.deepEqual(
+    ranges_overlap([
+      [0, 100],
+      [50, 200],
+    ]),
+    [0, 1]
+  );
+  // an open end reaches every number past it
+  assert.deepEqual(
+    ranges_overlap([
+      ["", 10],
+      [20, 30],
+      [25, ""],
+    ]),
+    [1, 2]
+  );
+  assert.deepEqual(
+    ranges_overlap([
+      [-50000, 0],
+      ["", -1000],
+    ]),
+    [0, 1]
+  );
 });
