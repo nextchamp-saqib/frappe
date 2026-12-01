@@ -37,6 +37,7 @@ import {
 import { is_numeric, source_of, spec_filters } from "./state.js";
 import { list_columns, list_rows } from "./result_columns.js";
 import { cell_text, value_formats } from "../builder_shell/result_format.js";
+import { left_out_note } from "../chart/chart_config.js";
 
 const props = defineProps({
 	// the kind it makes: one of KINDS
@@ -129,6 +130,15 @@ async function pick(accept, title, placeholder, extra) {
 // to work with, nor Document Status's 0, 1 and 2: both are states (critic 5 C-17)
 const number = (f) =>
 	field_kind(f) === "number" && f?.fieldtype !== "Check" && f?.fieldname !== "docstatus";
+// a field and its twin keep their twin label and hint once used too, on the chip as in the list
+// (critic 6 #38)
+const twins = computed(() =>
+	currency_twins(
+		ex.fields.value.filter((f) => !f.via && may_read(f) && number(f)),
+		currency_noun(step.value?.source?.name),
+		__
+	)
+);
 const choices = computed(() => {
 	const named = [...new Set(tokens.value.filter((t) => t.v).map((t) => t.v))];
 	const made = (step.value?.calculated || [])
@@ -136,27 +146,26 @@ const choices = computed(() => {
 		.map((x) => x.fieldname);
 	return [...new Set([...named, ...made])].map((name) => ({
 		key: name,
-		label: label_of(name),
+		label: twins.value.get(name)?.label || label_of(name),
 		token: { v: name },
 		icon: "lucide-hash",
-		hint: earlier.value.has(name) ? __("new column") : "",
+		hint: earlier.value.has(name) ? __("new column") : twins.value.get(name)?.hint || "",
 	}));
 });
 // what typing a name finds: every number field it may read, as the value formula's box finds
 // every value (critic 5 C-7); a field and its twin told apart by their hint
 const searchable = computed(() => {
 	const fields = ex.fields.value.filter((f) => !f.via && may_read(f) && number(f));
-	const twins = currency_twins(fields, currency_noun(step.value?.source?.name), __);
 	const have = new Set(choices.value.map((x) => x.key));
 	// the company-currency amount before its twin (grammar U1)
 	const rest = company_first(fields, currency_pairs(fields))
 		.filter((f) => !have.has(f.fieldname))
 		.map((f) => ({
 			key: f.fieldname,
-			label: twins.get(f.fieldname)?.label || f.label,
+			label: twins.value.get(f.fieldname)?.label || f.label,
 			token: { v: f.fieldname },
 			icon: "lucide-hash",
-			hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
+			hint: f.made ? __("new column") : twins.value.get(f.fieldname)?.hint || "",
 		}));
 	return [...choices.value, ...rest];
 });
@@ -315,6 +324,8 @@ const local_why = computed(() => column_why_not(made.value, field_of, __));
 
 // -- what it gives on the first rows, as the server works it out; its refusal is the foot's
 const preview = ref([]);
+// why a row it gives no value has none, in the words a number over it says (ticket 149)
+const preview_note = ref("");
 const server_why = ref("");
 let asked = 0;
 let timer = null;
@@ -324,6 +335,7 @@ watch(
 		clearTimeout(timer);
 		server_why.value = "";
 		preview.value = [];
+		preview_note.value = "";
 		if (!now) return;
 		timer = setTimeout(() => ask(JSON.parse(now)), 300);
 	},
@@ -344,6 +356,7 @@ async function ask(column) {
 		if (mine !== asked) return;
 		if (out.reason) return (server_why.value = out.reason);
 		preview.value = shown_values(out, key);
+		preview_note.value = left_out_note(out.left_out, { __, locale: host.locale });
 	} catch {
 		if (mine === asked) preview.value = [];
 	}
@@ -428,6 +441,7 @@ onMounted(() =>
 		<EditorStep
 			:preview="preview"
 			:preview_label="__('First rows')"
+			:preview_note="preview_note"
 			:why_not="why_not"
 			:apply_label="column ? __('Apply') : __('Add column')"
 			@apply="apply"

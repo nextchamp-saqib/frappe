@@ -12,6 +12,8 @@ const props = defineProps({
 	// what it gives on a few rows: ["12 days", "3 days", …]
 	preview: { type: Array, default: () => [] },
 	preview_label: { type: String, default: "" },
+	// why a row of the preview has no value, when one has none: said, not left as "not set"
+	preview_note: { type: String, default: "" },
 	// why it cannot be applied yet; empty when it can
 	why_not: { type: String, default: "" },
 	apply_label: { type: String, default: "" },
@@ -54,6 +56,9 @@ function enter(e) {
 		>
 			<span v-if="preview_label">{{ preview_label }}: </span>
 			<span class="tabular-nums">{{ preview.join(" · ") }}</span>
+			<p v-if="preview_note" class="mt-1 text-p-sm" data-editor-preview-note>
+				{{ preview_note }}
+			</p>
 		</div>
 		<div class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5" data-step-foot>
 			<span
