@@ -106,9 +106,14 @@ export function empty_words(
 			actions: [],
 		};
 	if (last?.period && (!by || only_period)) {
-		const message = last.partial
-			? __("No {0} yet this {1}", [noun, __(last.grain || "period")])
-			: __("No {0} in {1}", [noun, last.period]);
+		// under the bar's period it reads that period: said in the bar's words, as its neighbours
+		// say it ("No Sales Invoices this month", grammar U10)
+		const message =
+			!page && period_reaches && period
+				? no(noun, in_period(period, __), __)
+				: last.partial
+				? __("No {0} yet this {1}", [noun, __(last.grain || "period")])
+				: __("No {0} in {1}", [noun, last.period]);
 		const actions = page
 			? own_period
 				? [period_button]

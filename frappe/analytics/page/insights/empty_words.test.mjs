@@ -350,6 +350,18 @@ const CASES = [
     "No Sales Invoices last month",
     ["explore"],
   ],
+  [
+    "card, a number under the bar's This month says it as its neighbours do",
+    {
+      why: { cause: "bar", by: ["period"] },
+      many: "Sales Invoices",
+      period: "This month",
+      period_reaches: true,
+      last: { period: "Dec 2026 (to date)", grain: "month", partial: true },
+    },
+    "No Sales Invoices this month",
+    ["period"],
+  ],
   // -- ticket 162's #9: a period in the sentence as the subtitle says it, never "in today"
   [
     "card, the bar's Today",
