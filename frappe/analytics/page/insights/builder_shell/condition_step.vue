@@ -590,8 +590,8 @@ onMounted(() => {
 			</div>
 			<!-- one foot, as frappe-ui MultiSelect's: what is chosen and the keys at its start (a
 			hint that has no room is left out whole), Clear and Apply at its end. The key that
-			applies comes first and the hints take two lines, so a 271px panel still says it
-			beside "n chosen" (grammar A2, critic 5 B-9) -->
+			applies comes first, so a 271px panel still says it beside "n chosen" (grammar A2,
+			critic 5 B-9) -->
 			<div
 				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				:class="{ 'mt-auto': !tree_many || !checklist }"
