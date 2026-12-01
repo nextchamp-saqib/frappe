@@ -1776,12 +1776,12 @@ def read_metric(name: str) -> AggregateMetric | FormulaMetric | None:
 	"""A Metric as the metric it computes, whoever asks: what names what and what it reads, which
 	the callers filter by the user's permissions. None for a name that is no Metric, or a spec this
 	version cannot read."""
-	if not isinstance(name, str) or not frappe.db.exists("Metric", name, cache=True):
+	if not isinstance(name, str):
 		return None
-	doc = frappe.get_cached_doc("Metric", name)
 	try:
+		doc = frappe.get_cached_doc("Metric", name)
 		return parse_stored_metric(doc.spec, doc.name)
-	except frappe.ValidationError:
+	except (frappe.DoesNotExistError, frappe.ValidationError):
 		frappe.clear_last_message()
 		return None
 
