@@ -340,7 +340,10 @@ export function empty_state(
  * `number_figures`; its last period empty while those before are not, or a period to date with
  * nothing yet, is named ("No Sales Invoices yet this month"); else `empty_state`'s cause. A tile
  * with no room cuts these words, never says others. */
-export function number_empty({ result, number, many = "", own_period = "", own = [] }, __ = ID) {
+export function number_empty(
+	{ result, number, many = "", title = "", own_period = "", own = [] },
+	__ = ID
+) {
 	const r = result || {};
 	let last = null;
 	if (number?.period && (number.nothing_yet || has_values(r.columns || [], r.rows || []))) {
@@ -353,7 +356,7 @@ export function number_empty({ result, number, many = "", own_period = "", own =
 				(Boolean(bucket) && String(r.partial?.last?.period || "").slice(0, 10) === bucket),
 		};
 	}
-	return empty_state({ why: r.empty || null, many, own_period, own, last }, __);
+	return empty_state({ why: r.empty || null, many, title, own_period, own, last }, __);
 }
 
 // whether the bar's filter `key` adds nothing to the card's own filters, so the subtitle says it

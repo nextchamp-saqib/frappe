@@ -86,6 +86,7 @@ const empty_message = computed(() => {
 			result: m.number.value,
 			number: number.value,
 			many: plural(__(m.doc.document_type || "")),
+			title: m.title.value,
 			own: describe_filters(filters, { __, label_of: m.label_of, field_of }),
 		},
 		__

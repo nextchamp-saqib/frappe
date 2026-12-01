@@ -275,6 +275,7 @@ const number_empty = computed(() => {
 			result: r,
 			number: n,
 			many: many.value,
+			title: page_title.value,
 			own_period: range
 				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
 				: "",

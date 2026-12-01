@@ -102,6 +102,7 @@ const empty_message = computed(() => {
 			result: result.value,
 			number: number.value,
 			many: doctype ? plural(__(doctype)) : "",
+			title: __(props.metric.metric_name || props.metric.name),
 			own_period: __("Last 12 months"),
 		},
 		__
