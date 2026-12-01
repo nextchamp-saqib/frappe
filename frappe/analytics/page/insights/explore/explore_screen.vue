@@ -42,8 +42,8 @@ import {
 	card_period,
 	card_subtitle,
 	describe_filters,
-	empty_state,
 	has_day_filter,
+	number_empty as empty_number,
 } from "../dashboard/card_filters.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { report_view_href, rows_counted } from "../report_view.js";
@@ -190,10 +190,12 @@ const show_chart = computed(
 	() =>
 		has_chart.value &&
 		!chart_hidden.value &&
-		table_state.value !== "empty" &&
-		(current_mode.value === "number"
-			? Boolean(result.value)
-			: Boolean(rows_chart.value?.rows?.length || result.value?.rows?.length))
+		// a Number with no data is still a number's card, saying why (critic 5 A-5)
+		(table_state.value !== "empty" || Boolean(number_card.value)) &&
+		(number_loading.value ||
+			(current_mode.value === "number"
+				? Boolean(result.value)
+				: Boolean(rows_chart.value?.rows?.length || result.value?.rows?.length)))
 );
 // a Number is one card, as a dashboard draws it: its values side by side, a figure per currency
 // or company where a group keeps them apart, and of its last period where it is grouped by its date
@@ -213,7 +215,18 @@ const number_like = computed(() => ex.chart_type.value === "Number" && one_figur
 // what the reader's permissions let them read, said once in the line over the result, whatever
 // shows under it: a number, a chart, a Table, a list or nothing (critic 5 A-6, C-8)
 const limited = computed(() => limited_note((result.value || rows.value)?.limited_by, { __ }));
+// a number's first load: NumberCard's own placeholder, not a table's (T4)
+const number_loading = computed(
+	() =>
+		!result.value &&
+		ex.loading.value &&
+		!ex.error.value &&
+		!chart_hidden.value &&
+		current_mode.value !== "rows" &&
+		(current_mode.value === "number" || ex.chart_type.value === "Number")
+);
 const number_card = computed(() => {
+	if (number_loading.value) return { figures: [], delta: null, loading: true };
 	const r = result.value;
 	if (!r || !number_like.value) return null;
 	return number_figures(r.columns, r.rows, {
@@ -230,46 +243,58 @@ const number_empty = computed(() => {
 	const r = result.value;
 	const n = number_card.value;
 	if (!r || !n || n.figures.length) return "";
-	const bucket = String(n.bucket ?? "").slice(0, 10);
-	const last =
-		n.period && has_values(r.columns, r.rows)
-			? {
-					period: n.period,
-					grain: r.covers?.interval || "",
-					partial:
-						Boolean(bucket) &&
-						String(r.partial?.last?.period || "").slice(0, 10) === bucket,
-			  }
-			: null;
-	if (!last && r.empty?.cause !== "none") return table_words.value.message || "";
-	return empty_state({ why: r.empty || null, many: many.value, last }, __).message;
+	// the dashboard card's words, as every empty number says them (critic 5 A-5)
+	const range = ex.steps.value[0]?.range;
+	return empty_number(
+		{
+			result: r,
+			number: n,
+			many: many.value,
+			own_period: range
+				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
+				: "",
+			own: own_conditions.value,
+		},
+		__
+	).message;
 });
 // the result says its period and its own filters under its title, as a dashboard's card does
 // (U4): its description first, the period unless the Chart tab turns that line off, a filter
 // always. One line over the result, whatever shows under it: a chart, a number, a table, a list
 // or no data, so none of them can leave it out.
+// a later step works on the first step's rows: the filters are every step's, in their order
+const step_filters = computed(() =>
+	ex.steps.value.slice(0, ex.at.value + 1).map((s) => spec_filters(s.filters, s.joins))
+);
+// each in the one way a condition is said, a Check's 1 as Yes (critic 5 A-4)
+const own_conditions = computed(() =>
+	step_filters.value.flatMap((f, i) => {
+		const fields = ex.view(i).fields.value || [];
+		return describe_filters(f, {
+			__,
+			label_of: (x) => ex.label_of(i, x),
+			field_of: (x) => fields.find((d) => d.fieldname === x) || null,
+			...value_formats(host),
+		});
+	})
+);
 const subtitle = computed(() => {
 	const o = ex.chart_options.value;
 	// a later step works on the first step's rows: the period is the first step's, and the
 	// filters are every step's, in their order
 	const range = ex.steps.value[0]?.range;
-	const filters = ex.steps.value
-		.slice(0, ex.at.value + 1)
-		.map((s) => spec_filters(s.filters, s.joins));
-	const own = filters.flatMap((f, i) =>
-		describe_filters(f, { __, label_of: (x) => ex.label_of(i, x), ...value_formats(host) })
-	);
 	return card_subtitle({
 		description: o.description,
 		show_period: o.show_period !== false,
-		any_time_beside_a_day: !range && filters.some(has_day_filter),
+		any_time_beside_a_day: !range && step_filters.value.some(has_day_filter),
 		period: card_period({
 			figure: number_card.value?.period || "",
 			range: range
 				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
 				: __("Any time"),
 		}),
-		own,
+		own: own_conditions.value,
+		__,
 	});
 });
 // the title over that line: the Chart tab's, or the chart's, unless the page's head says it (a
@@ -622,7 +647,11 @@ const reader_note = computed(() => {
 		__("It counts only the records you may read."),
 	].join(" ");
 });
-const page_title = computed(() => chart_ref.value?.title || __("Explore"));
+// a chart being opened, or that failed to open, is still the chart its address names (critic 5 B-6)
+const page_title = computed(
+	() =>
+		chart_ref.value?.title || (props.query?.chart ? String(props.query.chart) : __("Explore"))
+);
 function report() {
 	emit("title", page_title.value);
 	// nothing to act on when the chart or its source cannot be read
@@ -789,7 +818,9 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 		<ResultState
 			v-else-if="ex.load_error.value"
 			kind="failed"
-			:message="__('Explore could not open this')"
+			:message="
+				query?.chart ? __('This chart could not open') : __('Explore could not open this')
+			"
 			:detail="ex.load_error.value"
 			:actions="
 				ex.load_kind.value === 'failed'
@@ -925,6 +956,15 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					dismissible
 					@dismiss="ex.note.value = null"
 				/>
+				<!-- a Refresh that failed over the result on screen: the result stays, said to be old -->
+				<Alert
+					v-if="ex.stale.value"
+					theme="amber"
+					:title="ex.stale.value.text"
+					:description="ex.stale.value.description"
+					:primary-action="{ label: __('Retry'), onClick: ex.stale.value.retry }"
+					data-explore="stale"
+				/>
 				<!-- a way taken on a saved chart, for this visit: which, Back, and Keep for its editor -->
 				<CurrencyRefusal
 					v-if="ex.visit.value && !ex.refused.value"
@@ -983,7 +1023,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:title="number_title"
 							:figures="number_card.figures"
 							:delta="number_card.delta"
-							:loading="ex.loading.value && !result"
+							:loading="Boolean(number_card.loading)"
 							:locale="host.locale"
 							:formats="host.number_formats"
 							:empty_message="number_empty"
