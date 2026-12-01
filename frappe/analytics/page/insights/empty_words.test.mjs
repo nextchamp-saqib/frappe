@@ -190,6 +190,17 @@ const CASES = [
     "No Sales Invoices yet this month",
     ["filter:period"],
   ],
+  // -- a filter the reader's User Permissions pin to its one value: named, no button (critic 6 #11)
+  [
+    "card, bar, a filter the reader cannot change",
+    {
+      why: { cause: "bar" },
+      many: "Sales Invoices",
+      reached: [[...company, true], territory],
+    },
+    "No Sales Invoices for Company Kaveri Traders, Territory United States",
+    ["filter:territory"],
+  ],
 ];
 
 for (const [what, input, message, keys] of CASES)

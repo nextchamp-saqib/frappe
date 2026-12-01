@@ -21,8 +21,8 @@ const lower = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
  * A number whose last period is empty while those before are not (`last`: `{period, grain,
  * partial}`) names that period. When nothing is named, the value's own conditions left nothing:
  * "No Items that Active Subcontracted Items counts", by the value's name (`title`), or "No Items".
- * `many` is the DocType's plural ("Sales Invoices"); `reached` is `[key, label, words]` of the bar's
- * filters that reached a card; `period` the bar's period in words where it reaches;
+ * `many` is the DocType's plural ("Sales Invoices"); `reached` is `[key, label, words, fixed]` of the
+ * bar's filters that reached a card (`fixed`: the reader may pick no other value); `period` the bar's period in words where it reaches;
  * `own_period` and `own` (words) the shape's own; `own_keys` `[key, label]` of the own filters a
  * page can open; `limited`: the reader's permissions narrow what they see. */
 export function empty_words(
@@ -47,11 +47,15 @@ export function empty_words(
 	const change_period = [
 		{ key: "period", label: __("Change the period"), icon: "lucide-calendar" },
 	];
-	const change_filters = reached.map(([key, label]) => ({
-		key: `filter:${key}`,
-		label: __("Change {0}", [label]),
-		icon: "lucide-filter",
-	}));
+	// a filter the reader cannot change (their User Permissions pin it to its one value: `fixed`)
+	// is named, but offers no button that would change nothing (critic 6 #11)
+	const change_filters = reached
+		.filter(([, , , fixed]) => !fixed)
+		.map(([key, label]) => ({
+			key: `filter:${key}`,
+			label: __("Change {0}", [label]),
+			icon: "lucide-filter",
+		}));
 	// a page opens its own period and filters where they are set: the panel's items
 	const own_buttons = [
 		...(own_period
