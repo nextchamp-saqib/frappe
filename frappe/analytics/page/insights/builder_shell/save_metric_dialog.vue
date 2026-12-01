@@ -52,7 +52,7 @@ async function save() {
 	} catch (e) {
 		error.value =
 			e?.exc_type === "PermissionError"
-				? __("You may not create a Metric")
+				? __("You cannot create metrics")
 				: error_text(e, __) || __("Could not save the Metric");
 	} finally {
 		saving.value = false;

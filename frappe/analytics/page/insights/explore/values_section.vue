@@ -232,7 +232,8 @@ async function check_metric_permission() {
 }
 function blocked(n) {
 	if (!n) return "";
-	if (can_save_metric.value === false) return __("No permission");
+	// whose and for what, as every refusal for a role says it (critic 6 r2 #4)
+	if (can_save_metric.value === false) return __("You cannot create metrics");
 	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
 	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
