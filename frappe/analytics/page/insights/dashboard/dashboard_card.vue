@@ -640,6 +640,16 @@ const empty_last = computed(() => {
 		partial: Boolean(bucket) && String(r.partial?.last?.period || "").slice(0, 10) === bucket,
 	};
 });
+// the bar's value the reader's User Permissions allow alone ("Kaveri Traders" for Kaveri): a
+// button to change it would change nothing (critic 6 #11)
+function pinned(key, value) {
+	const doctype = props.filters.find((f) => f.fieldname === key)?.options;
+	const only = (result.value?.limited_by || []).find((l) => l.doctype === doctype);
+	const picked = values_of(value);
+	return Boolean(
+		only && only.count === 1 && picked.length === 1 && picked[0] === only.values?.[0]
+	);
+}
 const empty = computed(() =>
 	empty_words(
 		{
@@ -658,6 +668,7 @@ const empty = computed(() =>
 				k,
 				__(filter_labels.value[k] || k),
 				bar_words(k, v),
+				pinned(k, v),
 			]),
 			last: empty_last.value,
 		},
@@ -675,11 +686,20 @@ const on_number_card = computed(
 		is_number.value &&
 		["number", "loading", "failed", "refused", "empty"].includes(state.value)
 );
+// a table or a list shows its first ten rows whole before it scrolls inside the card, with its
+// head, a total of two currencies, foot and note: a Top 10 reads at a glance (critic 6 #12). Fewer
+// rows, the card is no shorter than 380px, as before.
+const TABLE_ROW = 41;
+const table_height = computed(() => {
+	if (!["Table", "List"].includes(chart_type.value)) return 0;
+	const rows = result.value?.rows?.length || 0;
+	return Math.max(380, 270 + Math.min(rows, 10) * TABLE_ROW);
+});
 const height_class = computed(() =>
 	// numbers in a row stand level: the row's height, whether or not a card has its change line or
 	// a longer message
 	["Table", "List"].includes(chart_type.value)
-		? "h-[380px]"
+		? ""
 		: is_number.value
 		? "h-full min-h-[136px]"
 		: "h-[280px]"
@@ -791,6 +811,9 @@ onBeforeUnmount(() => {
 });
 
 const FRAME = "rounded-4 border bg-surface-elevation-2";
+// half the frame's top padding goes inside the chart's ChartCard, which clips what overflows it:
+// a header's 28px buttons in its 21px line keep their whole focus ring (critic 6 #24)
+const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]:pt-1.5";
 </script>
 
 <template>
@@ -806,13 +829,14 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 		<template v-if="is_chart">
 			<div
 				:class="[
-					on_number_card ? 'rounded-4' : `${FRAME} px-4 py-3`,
+					on_number_card ? 'rounded-4' : `${FRAME} px-4 pb-3 pt-1.5 ${INSET}`,
 					selected
 						? 'border-outline-gray-4 ring-1 ring-outline-gray-4'
 						: 'border-outline-gray-1',
-					height_class || 'h-full',
+					table_height ? '' : height_class || 'h-full',
 				]"
 				class="flex min-w-0 flex-col"
+				:style="table_height ? { height: `${table_height}px` } : undefined"
 			>
 				<NumberCard
 					v-if="on_number_card"
