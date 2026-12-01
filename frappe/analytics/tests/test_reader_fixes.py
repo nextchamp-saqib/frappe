@@ -456,6 +456,9 @@ class TestReaderFixes(IntegrationTestCase):
 				# kept apart by company, each company's row of this month
 				row, _ = last(aggregate, group_by=["company"])
 				self.assertEqual(row[:2], ["2026-12-01", company])
+		# an average with no row in its whole range still reads this month, empty
+		row, partial = last("avg", filters=[["company", "=", company], ["amount", ">", 10**9]])
+		self.assertEqual((row, partial), (["2026-12-01", None], "2026-12-01"))
 		# a chart that is not a number draws the periods with rows only, as before
 		metric = {**self.metric(), "aggregate": "avg"}
 		chart = run(

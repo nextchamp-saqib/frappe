@@ -362,6 +362,18 @@ const CASES = [
     "No Sales Invoices this month",
     ["period"],
   ],
+  [
+    "card, the bar's period and its own Status each emptied it",
+    {
+      why: { cause: "own", by: ["period", "status"] },
+      many: "Sales Invoices",
+      period: "Last month",
+      period_reaches: true,
+      own: [["status", "Status is Partly Paid"]],
+    },
+    "No Sales Invoices last month where Status is Partly Paid",
+    ["explore"],
+  ],
   // -- ticket 162's #9: a period in the sentence as the subtitle says it, never "in today"
   [
     "card, the bar's Today",
@@ -516,5 +528,36 @@ test("a number whose period has nothing at all names that period, not the bar's 
   assert.deepEqual(
     card.actions.map((a) => a.key),
     ["explore"]
+  );
+});
+
+test("a number with nothing yet, emptied by a filter, names the filter, not 'yet' (review of ticket 163)", () => {
+  const out = number_empty(
+    {
+      result: {
+        columns: [{ name: "period", kind: "time" }, count],
+        rows: [["2026-12-01", null]],
+        covers: { interval: "month" },
+        partial: { last: { period: "2026-12-01" } },
+        empty: { doctype: "Sales Invoice", cause: "own", by: ["status"] },
+      },
+      number: {
+        figures: [],
+        period: "Dec 2026 (to date)",
+        bucket: "2026-12-01",
+        nothing_yet: "Dec 2026",
+      },
+      where: "page",
+      many: "Sales Invoices",
+      own_period: "Last 12 months",
+      own: [["status", "Status is Draft"]],
+      own_keys: [["0:status", "Status"]],
+    },
+    __
+  );
+  assert.equal(out.message, "No Sales Invoices where Status is Draft");
+  assert.deepEqual(
+    out.actions.map((a) => a.key),
+    ["filter:0:status"]
   );
 });

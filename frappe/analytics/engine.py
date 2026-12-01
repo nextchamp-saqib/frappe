@@ -551,9 +551,10 @@ class Query:
 		for metric in self.requested:
 			keys.update(self.keys_of(metric))
 		self.fill_periods(keys)
-		if keys and (read := self.last_period_read(keys)):
+		if read := self.last_period_read(keys):
 			# a Number reads its last period with rows or not: a value that fills no empty period
-			# (an average) names the period a sum does, not the last one with rows (critic 7 #4)
+			# (an average) names the period a sum does, not the last one with rows (critic 7 #4).
+			# Grouped with no row at all, it has no group to give that period
 			groups = {k[1:] for k in keys} if self.group_by else {()}
 			keys.update((*period, *group) for period in read for group in groups)
 

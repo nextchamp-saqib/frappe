@@ -161,7 +161,10 @@ export function empty_words(
 	const said_own = keyed
 		.filter(([key]) => (key === null ? !told || !by : named(key)))
 		.map(([, words]) => words);
-	const range = own_range && named("period") ? own_range : "";
+	// the period named: the shape's own, or the bar's where the server says it emptied it
+	const range = named("period")
+		? own_range || (by?.has("period") && period_reaches ? period : "")
+		: "";
 	const conditions = joined_conditions(said_own, __);
 	const when = in_period(range, __);
 	let message;
@@ -197,9 +200,11 @@ export function number_empty({ result, number, ...rest }, __ = ID) {
 	let last = null;
 	// the period it reads has nothing at all: that period is the cause, whatever else left nothing
 	const only_period = r.empty?.by?.length === 1 && r.empty.by[0] === "period";
+	// nothing yet, where the server told another cause (a filter), is that cause's
+	const told = Array.isArray(r.empty?.by) && !only_period;
 	if (
 		number?.period &&
-		(number.nothing_yet || only_period || has_values(r.columns || [], r.rows || []))
+		((number.nothing_yet && !told) || only_period || has_values(r.columns || [], r.rows || []))
 	) {
 		const bucket = String(number.bucket ?? "").slice(0, 10);
 		last = {
