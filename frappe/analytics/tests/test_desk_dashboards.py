@@ -10,6 +10,8 @@ from frappe.analytics.api import get_dashboard, get_dashboards, get_home, get_li
 from frappe.tests import IntegrationTestCase
 
 READER = "qzx-desk-reader@example.com"
+# may change any dashboard, as Kaveri may, and read no Error Log
+WRITER = "qzx-desk-writer@example.com"
 
 
 class TestDeskDashboards(IntegrationTestCase):
@@ -20,6 +22,9 @@ class TestDeskDashboards(IntegrationTestCase):
 		if not frappe.db.exists("User", READER):
 			frappe.get_doc({"doctype": "User", "email": READER, "first_name": "Qzx"}).insert()
 		frappe.get_doc("User", READER).add_roles("Desk User")
+		if not frappe.db.exists("User", WRITER):
+			frappe.get_doc({"doctype": "User", "email": WRITER, "first_name": "Qzx"}).insert()
+		frappe.get_doc("User", WRITER).add_roles("Desk User", "Dashboard Manager")
 
 	def setUp(self):
 		self.boards = []
@@ -65,8 +70,7 @@ class TestDeskDashboards(IntegrationTestCase):
 		self.assertTrue(refused["desk_view"])
 		self.assertEqual(refused["locked"], "You cannot read Error Log")
 
-	def test_a_desk_dashboard_is_no_place_to_add_a_chart_to(self):
-		"""Insights cannot draw it: Add to Dashboard leaves it out, and adding is refused (critic 6 #10)."""
+	def count_chart(self) -> str:
 		spec = {"version": 1, "metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}]}
 		chart = frappe.get_doc(
 			{
@@ -76,6 +80,12 @@ class TestDeskDashboards(IntegrationTestCase):
 				"spec": json.dumps(spec),
 			}
 		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		return chart
+
+	def test_a_desk_dashboard_is_no_place_to_add_a_chart_to(self):
+		"""Insights cannot draw it: Add to Dashboard leaves it out, and adding is refused (critic 6 #10)."""
+		chart = self.count_chart()
 		ours = frappe.get_doc(
 			{
 				"doctype": "Dashboard",
@@ -83,7 +93,6 @@ class TestDeskDashboards(IntegrationTestCase):
 				"items": [{"item_type": "Chart", "chart": chart.name}],
 			}
 		).insert()
-		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
 		self.addCleanup(frappe.delete_doc, "Dashboard", ours.name, force=True)
 		offered = get_dashboards()["dashboards"]
 		self.assertIn(ours.name, offered)
@@ -92,6 +101,55 @@ class TestDeskDashboards(IntegrationTestCase):
 		self.assertRaises(frappe.ValidationError, board.add_chart, chart.name)
 		frappe.clear_last_message()
 		self.assertFalse(frappe.get_all("Dashboard Item", filters={"parent": self.boards[0]}))
+
+	def test_a_desk_dashboard_gains_no_item_by_a_save(self):
+		"""Critic 7 #4: one item would have Insights draw Desk's dashboard for everyone, and Insights
+		cannot draw its charts. Kaveri, who may change any dashboard and read none of the Project
+		dashboard's, was offered Edit on its refusal, and Edit's Save (`save_as_read`) would add it."""
+		from frappe.analytics.api import save_as_read
+
+		chart = self.count_chart()
+		errors = self.boards[1]
+		item = {"item_type": "Chart", "chart": chart.name, "width": "Half"}
+		with self.set_user(WRITER):
+			self.assertTrue(frappe.has_permission("Dashboard", "write", errors))
+			self.assertEqual(get_dashboard(errors)["locked"], "You cannot read Error Log")
+			modified = str(frappe.db.get_value("Dashboard", errors, "modified"))
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				"drawn by Desk",
+				save_as_read,
+				"Dashboard",
+				errors,
+				{"items": [item]},
+				modified,
+			)
+			frappe.clear_last_message()
+		# nor by a plain save, for anyone: the form's items table is the same door
+		board = frappe.get_doc("Dashboard", errors)
+		board.append("items", item)
+		self.assertRaisesRegex(frappe.ValidationError, "drawn by Desk", board.save)
+		frappe.clear_last_message()
+		self.assertFalse(frappe.get_all("Dashboard Item", filters={"parent": errors}))
+		# a dashboard made with Desk's cards and items at once is not drawn by Desk's view either
+		self.assertRaises(
+			frappe.ValidationError,
+			frappe.get_doc(
+				{
+					"doctype": "Dashboard",
+					"dashboard_name": "Qzx Both",
+					"cards": [{"card": board.cards[0].card}],
+					"items": [item],
+				}
+			).insert,
+		)
+		frappe.clear_last_message()
+		# its Desk cards taken off in the same save, it is an Insights dashboard: that is a choice
+		board.reload()
+		board.cards = []
+		board.append("items", item)
+		board.save()
+		self.assertEqual(get_dashboard(errors)["items"][0]["chart"], chart.name)
 
 	def test_a_desk_dashboards_report_chart_is_refused_by_its_reports_doctype(self):
 		"""A Report chart has no DocType of its own: the refusal names its report's (Kaveri's Project

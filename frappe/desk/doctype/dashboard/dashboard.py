@@ -83,6 +83,7 @@ class Dashboard(Document):
 
 		self.validate_custom_options()
 		self.validate_analytics_fields()
+		self.validate_desk_view()
 		self.validate_filters()
 		self.validate_period()
 
@@ -93,6 +94,23 @@ class Dashboard(Document):
 			return
 		if _analytics_fields(self) != _analytics_fields(self.get_doc_before_save()):
 			check_enabled()
+
+	def validate_desk_view(self):
+		"""One of Desk's own dashboards (its charts and number cards, no items) is drawn by Desk's
+		view; one item would have Insights draw it instead, for everyone, and Insights cannot draw
+		Desk's charts yet. It gains items only with its Desk charts and cards taken off."""
+		if not self.get("items") or not (self.get("charts") or self.get("cards")):
+			return
+		before = self.get_doc_before_save()
+		if before and before.get("items"):
+			# Insights draws it already
+			return
+		frappe.throw(
+			_(
+				"{0} is drawn by Desk, and Insights cannot draw its charts yet: add the chart to another dashboard"
+			).format(self.dashboard_name or self.name),
+			title=_("Not an Insights dashboard"),
+		)
 
 	def validate_filters(self):
 		"""The filters are `{"version": 1, "filters": [...]}` (`spec.parse_dashboard_filters`). A
@@ -146,16 +164,6 @@ class Dashboard(Document):
 		check_enabled()
 		self.check_permission("write")
 		frappe.read_doc("Chart", chart)
-		from frappe.analytics.api import desk_only
-
-		# Desk's own view draws it, and Insights cannot: a card added here would hide its widgets
-		if desk_only([self.name]):
-			frappe.throw(
-				_(
-					"{0} is drawn by Desk, and Insights cannot draw its charts yet: add the chart to another dashboard"
-				).format(self.dashboard_name or self.name),
-				title=_("Not an Insights dashboard"),
-			)
 		if any(i.item_type == "Chart" and i.chart == chart for i in self.get("items") or []):
 			return {"added": False}
 		self.append("items", {"item_type": "Chart", "chart": chart, "width": width or "Half"})
