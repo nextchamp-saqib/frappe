@@ -528,3 +528,62 @@ describe("critic 7, dashboards #14: no column stands across the box's edge when 
     assert.ok(p.widths[0] >= 110);
   });
 });
+
+describe("critic 7 #15, second round: a row's name keeps its first two words", () => {
+  // Explore's Sales Invoice list at 900 with Desk's sidebar open (a box of 609px, 477px at 768):
+  // every customer was cut to its first word ("Agra…", "Om…", "Goa…")
+  const names = [{ ...INVOICES[0], name: 150 }, ...INVOICES.slice(1)];
+  for (const room of [609, 477]) {
+    test(`at ${room}px the names keep two words and the table scrolls`, () => {
+      const p = plan_columns(names, room, {
+        least: 64,
+        ease: 96,
+        cap: [128, 256],
+      });
+      assert.equal(p.scroll, true);
+      assert.ok(
+        p.widths[0] >= Math.min(150, Math.floor(room / 3)),
+        `names at ${p.widths[0]}`
+      );
+    });
+  }
+  test("before, the same table fitted by cutting names to a word", () => {
+    const p = plan_columns(INVOICES, 609, {
+      least: 64,
+      ease: 96,
+      cap: [128, 256],
+    });
+    assert.equal(p.scroll, false);
+    assert.ok(p.widths[0] < 150);
+  });
+  test("a name's two words never take more than a third of the box", () => {
+    const p = plan_columns(
+      [
+        { value: 400, head: 60, name: 300 },
+        { value: 60, head: 40, figure: true },
+      ],
+      390,
+      { least: 64, ease: 96, cap: [128, 256] }
+    );
+    assert.equal(p.scroll, false);
+    assert.ok(p.widths[0] >= 130);
+  });
+  test("three columns at 346 still fit: Sales by Customer Group and by Territory as Kaveri at 390", () => {
+    for (const first of [
+      { value: 82, head: 66, head_word: 66, name: 82 }, // Customer Group: "Commercial"
+      { value: 120, head: 52, name: 60 }, // Territory: "Rest Of The World", two words "Rest Of…"
+    ]) {
+      const p = plan_columns(
+        [
+          first,
+          { value: 74, head: 60, figure: true },
+          { value: 134, head: 90, figure: true },
+        ],
+        346,
+        { least: 64, ease: 96, cap: [128, 256] }
+      );
+      assert.equal(p.scroll, false, JSON.stringify(p.widths));
+      assert.ok(p.widths[0] >= first.name);
+    }
+  });
+});

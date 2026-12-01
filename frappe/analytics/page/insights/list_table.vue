@@ -252,7 +252,7 @@ function widest_of(lines, figure, head = false) {
 const widest = computed(() => {
 	if (!fitting.value || !ruler.value) return null;
 	fonts.value;
-	return props.columns.map((c) => {
+	return props.columns.map((c, i) => {
 		if (c.width) return null;
 		const values = props.rows.map((row) =>
 			c.measure ? c.measure(row) : text(row, c) ?? c.blank ?? "–"
@@ -282,8 +282,25 @@ const widest = computed(() => {
 		const distinct = font
 			? distinct_width(values, (x) => measure(x, font)) + (c.extra || 0) + 3
 			: 0;
+		// the row's name, the first column when it is a text: its first two words, which it keeps
+		// before the table scrolls (list_fit.js)
+		const name =
+			i === 0 && font
+				? widest_of(
+						values.map((v) => {
+							const words = String(v).trim().split(/\s+/);
+							return words.length > 2
+								? `${words.slice(0, 2).join(" ")}…`
+								: String(v);
+						}),
+						false
+				  ) +
+				  (c.extra || 0) +
+				  3
+				: 0;
 		return {
 			distinct,
+			name,
 			value: value + (c.extra || 0) + 3,
 			head,
 			head_word,

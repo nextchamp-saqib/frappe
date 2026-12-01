@@ -23,7 +23,8 @@
 //   value that is not text (an icon), so a text's least width is its own, keep?: px of the part
 //   of its values never cut, head_word?: px of its head's words cut after the first, sort?: its
 //   head's sort mark, "shown" or "resting" (mark_of), code?: a column of codes read whole (its
-//   head gives way first), distinct?: px a text needs so that no two of its values read alike }]
+//   head gives way first), distinct?: px a text needs so that no two of its values read alike,
+//   name?: px of the first two words of the row's name (the first column of a list) }]
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
 // narrowest a text column gives way to; ease: what a text is raised to once the heads are whole,
 // before any text is made whole (`tight` says one is under it); cap: [least, most] px a text grows to in a table that
@@ -38,8 +39,15 @@ export function plan_columns(
 	const head = (c) => Math.ceil((c.head || 0) + mark_of(c));
 	// the narrowest a column goes: its head cut after its first word ("Posting…", never
 	// "Posti…"), and the part of its values that is never cut
+	// a row's name (`name`: px of its first two words) keeps them, or a third of the box if that
+	// is less: names cut to their first word ("Agra…", "Om…") no longer tell rows apart, and the
+	// table scrolls before it cuts them further (critic 7 #15, second round)
 	const floor = (c) =>
-		Math.max(Math.ceil((c.head_word ?? c.head ?? 0) + mark_of(c)), Math.ceil(c.keep || 0));
+		Math.max(
+			Math.ceil((c.head_word ?? c.head ?? 0) + mark_of(c)),
+			Math.ceil(c.keep || 0),
+			c.name ? Math.ceil(Math.min(c.name, Math.floor(room / 3))) : 0
+		);
 	const whole = columns.map((c) =>
 		c.fixed != null ? Math.ceil(c.fixed) : Math.max(Math.ceil(c.value), head(c), floor(c))
 	);
