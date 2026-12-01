@@ -16,6 +16,8 @@ const props = defineProps({
 	// why a type is not in `types`
 	why_not: { type: String, default: "" },
 });
+// the type shown is picked too: a Number the person pressed stays a Number when a group comes,
+// as one picked after the group does (critic 6 #10); a type not pressed follows the result
 const emit = defineEmits(["pick"]);
 
 const ICONS = {
@@ -73,7 +75,7 @@ function keys(e) {
 				:aria-pressed="value === t"
 				:aria-label="can(t) ? LABELS[t] : `${LABELS[t]}: ${why_not}`"
 				:data-chart-type="t"
-				@click="value === t || !can(t) || emit('pick', t)"
+				@click="!can(t) || emit('pick', t)"
 			>
 				<span :class="ICONS[t]" class="size-4" aria-hidden="true" />
 				<span>{{ LABELS[t] }}</span>
