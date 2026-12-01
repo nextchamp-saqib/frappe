@@ -265,10 +265,13 @@ class TestDashboard(IntegrationTestCase):
 		value = why({"filters": [["company", "=", "A"]]}, where=[("status", "=", "Closed")])
 		self.assertEqual(value["by"], [])
 		self.assertEqual(value["value"], [{"label": "n", "conditions": ["Status is Closed"]}])
-		# the bar's period is one of the causes: here it and the card's own Status each leave nothing
+		# the bar's period is one of the causes: with nothing in it at all, it is the one named,
+		# not the card's own Status that also leaves nothing
 		past = json.dumps({"from": "2000-01-01", "to": "2000-01-31"})
-		both = why({"filters": [["status", "=", "Closed"]]}, time_range=past)
-		self.assertEqual(both["by"], ["period", "status"])
+		self.assertEqual(why({"filters": [["status", "=", "Closed"]]}, time_range=past)["by"], ["period"])
+		# a bar's period with rows, and the card's Status: the Status
+		year = json.dumps({"calendar": "current", "unit": "year"})
+		self.assertEqual(why({"filters": [["status", "=", "Closed"]]}, time_range=year)["by"], ["status"])
 		# and a value's condition is blamed only when it leaves nothing under no period at all
 		self.assertEqual(why({}, where=[("status", "=", "Open")], time_range=past)["by"], ["period"])
 		# a Number reads its last period: with nothing in it at all, that period is the cause, not the
