@@ -208,10 +208,14 @@ class TestDashboard(IntegrationTestCase):
 		# rows: nothing to say
 		self.assertIsNone(why({}, filters={"company": "A"}))
 		# none under the bar's filter
-		self.assertEqual(why({}, filters={"company": "C"}), {"doctype": ORDER, "cause": "bar"})
+		self.assertEqual(
+			why({}, filters={"company": "C"}), {"doctype": ORDER, "cause": "bar", "by": ["company"]}
+		)
 		# rows under the bar's, none under the card's own filter
 		own = {"filters": [["status", "=", "Closed"]]}
-		self.assertEqual(why(own, filters={"company": "A"}), {"doctype": ORDER, "cause": "own"})
+		self.assertEqual(
+			why(own, filters={"company": "A"}), {"doctype": ORDER, "cause": "own", "by": ["status"]}
+		)
 		# no row of the DocType at all, whatever the filters: said once, not as a filter's
 		frappe.db.delete(ORDER)
 		try:
@@ -222,6 +226,52 @@ class TestDashboard(IntegrationTestCase):
 			self.assertEqual(rows["empty"]["cause"], "none")
 		finally:
 			frappe.db.rollback()
+
+	def test_an_empty_result_names_only_the_filters_that_emptied_it(self):
+		"""Critic 7 #6, #5: "Document Status is not Cancelled" was named, with a button, where it
+		emptied nothing, and a saved metric's own filter was never named at all."""
+
+		def why(spec, where=(), **kwargs):
+			metric = {
+				"label": "n",
+				"key": "n",
+				"doctype": ORDER,
+				"aggregate": "count",
+				"date_field": "creation",
+			}
+			if where:
+				metric = {**metric, "filters": [list(f) for f in where]}
+			return api.query(json.dumps({"version": 1, "metrics": [metric], **spec}), **kwargs).get("empty")
+
+		def by(*filters, **kwargs):
+			return why({"filters": [list(f) for f in filters]}, **kwargs)["by"]
+
+		# Status left nothing; Company A has rows: Status alone is named
+		self.assertEqual(by(("company", "=", "A"), ("status", "=", "Closed")), ["status"])
+		# each leaves nothing by itself: both are named, each must change
+		self.assertEqual(by(("company", "=", "C"), ("status", "=", "Closed")), ["company", "status"])
+		# no Paid order of B, but removing either leaves rows (A's Paid one, B's Open one): both
+		self.assertEqual(by(("company", "=", "B"), ("status", "=", "Paid")), ["company", "status"])
+		# no removal frees it and each alone has rows: they left nothing together, none is named
+		together = (("company", "=", "B"), ("status", "=", "Paid"), ("cost", "=", 1))
+		self.assertEqual(by(*together), [])
+		# the period alone: every order is newer than it
+		past = {"interval": "month", "range": {"from": "2000-01-01", "to": "2000-01-31"}}
+		own = why({"time": past, "filters": [["company", "=", "A"]]})
+		self.assertEqual((own["cause"], own["by"]), ("own", ["period"]))
+		# the bar's filters: Open orders exist, none of C
+		bar = why({}, filters={"company": "C", "status": "Open"})
+		self.assertEqual((bar["cause"], bar["by"]), ("bar", ["company"]))
+		# a value's own condition leaves nothing whatever the filters: it is named, in words
+		value = why({"filters": [["company", "=", "A"]]}, where=[("status", "=", "Closed")])
+		self.assertEqual(value["by"], [])
+		self.assertEqual(value["value"], [{"label": "n", "conditions": ["Status is Closed"]}])
+		# a Number reads its last period: with nothing in it at all, that period is the cause, not the
+		# bar's filter that also leaves nothing (ticket 162's #11)
+		number = {"time": {"interval": "month", "range": {"last": 1, "unit": "year"}}}
+		self.assertEqual(why(number, filters={"company": "C"}, compare_to_date=1)["by"], ["company"])
+		self.enterContext(self.freeze_time(frappe.utils.add_months(frappe.utils.nowdate(), 1)))
+		self.assertEqual(why(number, filters={"company": "C"}, compare_to_date=1)["by"], ["period"])
 
 	def test_an_empty_result_over_several_doctypes_names_its_cause(self):
 		"""Critic 6 #5: a card over several DocTypes had no cause, so it named its own period while
