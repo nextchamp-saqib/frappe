@@ -121,12 +121,14 @@ function broken(f) {
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
 // one the reader may not read: the result's refusal offers to remove it (critic 8 #12)
+// only Explore's screen lists them; a metric's page and a card's editor do not
 watchEffect(() => {
+	if (!ex.refused_parts) return;
 	ex.refused_parts.filters = items.value.flatMap(({ f, k }) =>
 		refused(f[0]) ? [{ label: label_of(f[0]), remove: () => remove(k) }] : []
 	);
 });
-onBeforeUnmount(() => delete ex.refused_parts.filters);
+onBeforeUnmount(() => delete ex.refused_parts?.filters);
 
 // -- the picker: {anchor, opener, index (-1 adds, "period"), current, depth, value, kind}. A value
 // the step cannot hold (a period the list does not offer, "is set") is { other: its words }: the
