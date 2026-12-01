@@ -219,3 +219,38 @@ test("critic 4 F-36: the first and last period say when the range cuts them", ()
     "Nov 2025"
   );
 });
+
+test("critic 6 #17, #19: a period's date and an ID are the parts a table never cuts", () => {
+  const columns = [
+    {
+      name: "posting_date",
+      kind: "time",
+      interval: "month",
+      label: "Posting Date",
+    },
+    { name: "customer", kind: "group", fieldtype: "Link", label: "Customer" },
+    { name: "name", fieldtype: "Data", label: "ID" },
+    { name: "customer_name", fieldtype: "Data", label: "Customer Name" },
+  ];
+  const list = list_columns(columns);
+  assert.equal(list[0].keep_key, "posting_date:date");
+  // a group's value is a name, not an ID of the row
+  assert.equal(list[1].id, undefined);
+  assert.equal(list[2].id, true);
+  assert.equal(list[3].id, undefined);
+  assert.equal(
+    list_columns([{ name: "customer", fieldtype: "Link" }])[0].id,
+    true
+  );
+  const partial = { last: { period: "2026-12-01", to: "2026-12-01" } };
+  const [row] = list_rows(
+    columns,
+    [["2026-12-01", "Concord Facility Services", "X", "Y"]],
+    {
+      locale: "en-US",
+      partial,
+    }
+  );
+  assert.match(row.posting_date, /^Dec 2026 \(/);
+  assert.equal(row["posting_date:date"], "Dec 2026");
+});

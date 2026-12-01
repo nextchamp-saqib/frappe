@@ -1,35 +1,47 @@
 // How the one table (list_table.vue) shares its width among columns. One rule for every table:
 // - a figure (a number, an amount, a date) and a text read whole (an ID, a code, a short status:
 //   `read_whole`) are never cut, at any width: the column is as wide as its widest value;
-// - when the table fits by squeezing, the other texts give way, down to a least width, cut at a
+// - a head is never narrower than its words: it is cut, if at all, after a word ("Posting…",
+//   never "Posti…"), and heads are made whole before any text is (critic 6 #19);
+// - a text with a part that is never cut (`keep`: a period's own date before its "(to date)")
+//   gives way down to that part, not below it (critic 6 #17);
+// - when the table fits by squeezing, the heads are made whole first; the other texts give way, down to a least width, cut at a
 //   word and whole on hover; room left makes as many texts whole as it can, the cheapest first,
-//   and the cut ones share the rest; then it goes to heads that are cut; what is left after that
-//   goes to the first text column, so the table fills its box and no blank grows after the last;
+//   and the cut ones share the rest; what is left after that goes to the first text column, so
+//   the table fills its box and no blank grows after the last;
 // - when even the least widths do not fit, the table scrolls sideways and squeezing gains
-//   nothing: each text keeps its own width up to `cap`, and no head is cut.
+//   nothing: each text keeps its own width up to half the box (at least `cap[0]`, at most
+//   `cap[1]`), so a name reads whole beside the columns it scrolls past, and two columns show.
 // Widths are in px, measured by the caller (list_table.vue measures with the cells' own fonts).
 
 // [{ figure: bool, value: px (widest value), head: px (its head), fixed?: px, extra?: px of the
-//   value that is not text (an icon), so a text's least width is its own }]
+//   value that is not text (an icon), so a text's least width is its own, keep?: px of the part
+//   of its values never cut, head_word?: px of its head cut after its first word }]
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
-// narrowest a text column gives way to; head_least: the narrowest a head is cut to; cap: the
-// widest a text grows to in a table that scrolls; extra: tracks after the columns (a row's ⋯)
+// narrowest a text column gives way to; ease: what a text is raised to once the heads are whole,
+// before any text is made whole (`tight` says one is under it); cap: [least, most] px a text grows to in a table that
+// scrolls, half the box between them; extra: tracks after the columns (a row's ⋯)
 export function plan_columns(
 	columns,
 	room,
-	{ gap = 16, pad = 24, least = 64, head_least = 64, cap = 128, extra = 0 } = {}
+	{ gap = 16, pad = 24, least = 64, ease = least, cap = [128, 256], extra = 0 } = {}
 ) {
 	const n = columns.length;
-	// a head keeps a few letters however narrow its values ("Sales I…", not "S…")
-	const said = (c) => Math.min(Math.ceil(c.head || 0), head_least);
+	const head = (c) => Math.ceil(c.head || 0);
+	// the narrowest a column goes: its head cut after its first word ("Posting…", never
+	// "Posti…"), and the part of its values that is never cut
+	const floor = (c) => Math.max(Math.ceil(c.head_word ?? c.head ?? 0), Math.ceil(c.keep || 0));
 	const whole = columns.map((c) =>
-		Math.max(Math.ceil(c.fixed ?? c.value), c.fixed != null ? 0 : said(c))
+		c.fixed != null ? Math.ceil(c.fixed) : Math.max(Math.ceil(c.value), head(c), floor(c))
 	);
 	const width = columns.map((c, i) =>
-		c.fixed != null || c.figure
+		c.fixed != null
 			? whole[i]
-			: Math.max(Math.min(whole[i], least + (c.extra || 0)), said(c))
+			: c.figure
+			? Math.max(Math.ceil(c.value), floor(c))
+			: Math.max(Math.min(whole[i], least + (c.extra || 0)), floor(c))
 	);
+	const most = Math.min(cap[1], Math.max(cap[0], Math.floor(room / 2)));
 	const chrome = gap * Math.max(n - 1, 0) + pad + extra;
 	const sum = () => width.reduce((a, b) => a + b, 0) + chrome;
 	const texts = columns
@@ -37,35 +49,42 @@ export function plan_columns(
 		.filter((i) => !columns[i].figure && columns[i].fixed == null);
 	let free = Math.floor(room) - sum();
 	if (free < 0) {
+		// it scrolls: every head whole, every figure whole, each text up to `most`
 		const widths = columns.map((c, i) =>
-			c.fixed != null
+			c.fixed != null || c.figure
 				? whole[i]
-				: Math.max(
-						c.figure ? whole[i] : Math.min(whole[i], cap + (c.extra || 0)),
-						Math.ceil(c.head || 0)
-				  )
+				: Math.max(Math.min(whole[i], most + (c.extra || 0)), head(c), floor(c))
 		);
 		const total = widths.reduce((a, b) => a + b, 0) + chrome;
 		return { widths, grow: -1, total, scroll: true };
 	}
-	// as many texts whole as the room allows, the cheapest first; the rest share what is left
+	// the heads whole first: a head is a few letters, and a cut head hides what a column is
+	const heads = columns.map((c, i) =>
+		c.fixed != null ? width[i] : Math.max(width[i], head(c))
+	);
+	free = fill(
+		width,
+		heads,
+		columns.map((c, i) => i),
+		free
+	);
+	// then each text up to `ease`, so a name reads ("Sacramento…")
+	const eased = columns.map((c, i) =>
+		Math.min(whole[i], Math.max(width[i], ease + (c.extra || 0)))
+	);
+	free = fill(width, eased, texts, free);
+	const tight = texts.some((i) => width[i] < eased[i]);
+	// then as many texts whole as the room allows, the cheapest first; the rest share what is left
 	for (const i of [...texts].sort((a, b) => whole[a] - width[a] - (whole[b] - width[b]))) {
 		const need = whole[i] - width[i];
 		if (need > free) break;
 		width[i] = whole[i];
 		free -= need;
 	}
-	free = fill(width, whole, texts, free);
-	const heads = columns.map((c, i) => Math.max(whole[i], c.fixed ?? Math.ceil(c.head || 0)));
-	free = fill(
-		width,
-		heads,
-		columns.map((c, i) => i).filter((i) => columns[i].fixed == null),
-		free
-	);
+	fill(width, whole, texts, free);
 	const cut = texts.find((i) => width[i] < whole[i]);
 	const grow = cut ?? texts[0] ?? (n ? 0 : -1);
-	return { widths: width, grow, total: sum(), scroll: sum() > Math.floor(room) };
+	return { widths: width, grow, total: sum(), scroll: sum() > Math.floor(room), tight };
 }
 
 // raise the narrowest of `which` together, each up to its target, while there is room
@@ -107,8 +126,16 @@ export function cut_at_word(text, room, width) {
 // a text read whole, as a figure: one word each (an ID, a code) up to 32 letters, or short (a
 // status) up to 14; cut, it says nothing (ticket 142, F-40)
 export function read_whole(values) {
+	return whole_kind(values) != null;
+}
+
+// which kind of text read whole: "code" (one word each, up to 32 letters: never cut) or "short"
+// (up to 14 letters: a status, but also a short name, "Kaveri Traders"; whole while the table
+// fits, a text that gives way before the table would scroll, critic 6 #17), else null
+export function whole_kind(values) {
 	const texts = values.filter((v) => v != null && v !== "").map((v) => String(v).trim());
-	if (!texts.length) return false;
+	if (!texts.length) return null;
 	const longest = Math.max(...texts.map((v) => v.length));
-	return longest <= 14 || (longest <= 32 && texts.every((v) => !/\s/.test(v)));
+	if (longest <= 32 && texts.every((v) => !/\s/.test(v))) return "code";
+	return longest <= 14 ? "short" : null;
 }

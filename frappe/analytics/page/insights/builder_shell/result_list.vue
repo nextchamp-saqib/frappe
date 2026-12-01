@@ -5,7 +5,7 @@
 // its head; a load and a failure take the whole table's place. The table shares its width by list_fit.js's rule: an amount is never cut, its
 // total neither; a text gives way first; it scrolls sideways only when that does not fit. A column that brings its
 // own `format` (a Table chart's, chart_config.js) is written by it.
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { translate as __ } from "@framework/ui/utils";
 
 import ListTable from "../list_table.vue";
@@ -38,18 +38,24 @@ const props = defineProps({
 	foot_row: { type: Object, default: null },
 	// (row, column) => a style for the cell: a colour scale's tint
 	cell_style: { type: Function, default: null },
+	// false: the caller draws the ‹ › of a result wider than its box (list_table.vue)
+	own_buttons: { type: Boolean, default: true },
 });
-const emit = defineEmits(["sort", "open", "action"]);
+const emit = defineEmits(["sort", "open", "action", "sideways"]);
+const table = ref(null);
+defineExpose({ slide: (way) => table.value?.slide(way) });
 
 const text = (r, c) =>
 	c.format ? c.format(r[c.key], r) : cell_text(r[c.key], c, r, props.locale, props.formats);
-// a number and a date are figures, never cut (list_table.vue fits the columns, totals included)
+// a number, a date and an ID are figures, never cut; a period's date neither, only its note
+// (list_table.vue fits the columns, totals included)
 const columns = computed(() =>
 	props.columns.map((c) => ({
 		key: c.key,
 		label: c.label,
 		width: c.width,
-		figure: is_numeric(c) || c.type === "date",
+		figure: is_numeric(c) || c.type === "date" || Boolean(c.id),
+		keep: c.keep_key ? (row) => row[c.keep_key] : undefined,
 		align: is_numeric(c) ? "end" : undefined,
 		format: (_, row) => text(row, c),
 		blank: c.blank || __("empty"),
@@ -72,7 +78,9 @@ const columns = computed(() =>
 	/>
 	<ListTable
 		v-else
+		ref="table"
 		scroll
+		:own_buttons="own_buttons"
 		:columns="columns"
 		:rows="state === 'rows' ? rows : []"
 		:row_key="(r, i) => r[row_key] ?? i"
@@ -91,6 +99,7 @@ const columns = computed(() =>
 		:data-state="state"
 		@sort="(s) => emit('sort', s)"
 		@open="(row, key) => emit('open', row, key)"
+		@sideways="(s) => emit('sideways', s)"
 	>
 		<template #after>
 			<div v-if="state !== 'rows'" class="sticky left-0 max-w-full">

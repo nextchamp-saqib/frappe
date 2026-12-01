@@ -13,8 +13,7 @@
 //   way to its least width, cut at a word (`cut`, a slot gets it too); the table scrolls sideways
 //   only when that does not fit;
 // - `scroll`: a result wider than its box scrolls sideways under a sticky header, said by a shade
-//   and ‹ › buttons at its right edge, clear of a pinned first column (a fade alone is missed, and
-//   an overlay scrollbar hides at rest);
+//   and ‹ › buttons beside it, never over a head (scroll_buttons.vue);
 // - a column marked `phone: false` leaves the table below `sm`, as the Responsive story hides one,
 //   and a fitted one also leaves before the table would scroll sideways;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
@@ -33,14 +32,16 @@ import {
 import { TooltipProvider } from "reka-ui";
 import { translate as __ } from "@framework/ui/utils";
 
+import ScrollButtons from "./builder_shell/scroll_buttons.vue";
 import ScrollShades from "./builder_shell/scroll_shades.vue";
 import { use_scroll_edges } from "./builder_shell/scroll_edges.js";
-import { cut_at_word, plan_columns, plan_tracks, read_whole } from "./list_fit.js";
+import { cut_at_word, plan_columns, plan_tracks, whole_kind } from "./list_fit.js";
 
 const props = defineProps({
 	// [{key, label, width?: a grid track (none: fitted, list_fit.js), figure?: true (never cut),
 	//   measure?: (row) => the text a slot draws, extra?: px a slot adds (an icon), align?: "end",
-	//   format?: (value, row) => text, blank?: text for no value, first?: "asc"|"desc", phone?: false}]
+	//   format?: (value, row) => text, blank?: text for no value, first?: "asc"|"desc", phone?: false,
+	//   keep?: (row) => the part of its text never cut (a period's date before its note)}]
 	columns: { type: Array, required: true },
 	rows: { type: Array, default: () => [] },
 	row_key: { type: [String, Function], default: "name" },
@@ -70,8 +71,11 @@ const props = defineProps({
 	cell_style: { type: Function, default: null },
 	// the surface under a sticky header and foot: "base", or "card" (a card is on elevation-2)
 	surface: { type: String, default: "base" },
+	// false: the caller draws the ‹ › (it hears `sideways` and calls `slide`), as a result puts
+	// them in its foot beside its count; true: under the table
+	own_buttons: { type: Boolean, default: true },
 });
-const emit = defineEmits(["sort", "open", "menu-open"]);
+const emit = defineEmits(["sort", "open", "menu-open", "sideways"]);
 
 const key_of = (row, i) =>
 	typeof props.row_key === "function" ? props.row_key(row, i) : row[props.row_key] ?? i;
@@ -234,11 +238,35 @@ const widest = computed(() => {
 			c.measure ? c.measure(row) : text(row, c) ?? c.blank ?? "–"
 		);
 		const value = widest_of([...values, ...lines(c)], c.figure);
-		// a head's sort arrow and its gap
-		const head = props.header ? widest_of([String(c.label || "")], false, true) + 18 : 0;
+		// a head's sort arrow and its gap; cut, it ends after its first word
+		const label = String(c.label || "");
+		const words = label.trim().split(/\s+/);
+		const head = props.header ? widest_of([label], false, true) + 18 : 0;
+		const head_word =
+			props.header && words.length > 1
+				? widest_of([`${words[0]}…`], false, true) + 18
+				: head;
+		// the part of a value never cut (a period's date before its note), with the ellipsis
+		// that follows it when the rest is cut
+		const keep = c.keep
+			? widest_of(
+					props.rows.map((row) => {
+						const k = c.keep(row) ?? "";
+						return k === (text(row, c) ?? "") ? k : `${k}…`;
+					}),
+					c.figure
+			  ) + 3
+			: 0;
 		// 3px over what the page draws: `cut` keeps 2px for a canvas that measures a hair wide
-		const whole = !c.figure && read_whole(values);
-		return { value: value + (c.extra || 0) + 3, head, extra: c.extra || 0, whole };
+		const whole = c.figure ? null : whole_kind(values);
+		return {
+			value: value + (c.extra || 0) + 3,
+			head,
+			head_word,
+			keep,
+			extra: c.extra || 0,
+			whole,
+		};
 	});
 });
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -246,32 +274,42 @@ const px = (w) => {
 	const m = /^(\d+(?:\.\d+)?)(px|rem)$/.exec(w || "");
 	return m ? Number(m[1]) * (m[2] === "rem" ? rem() : 1) : null;
 };
-// a text keeps 6rem while there is room, so a name reads ("Sacramento…"); an optional column
-// (`phone: false`) leaves on a phone and before the table would scroll, the last first; then the
-// texts give way to 4rem; only when even that does not fit does the table scroll, each text at
-// its own width up to 8rem (the cap before ticket 146) and each head whole
-function plan_for(shown, least) {
+// a head is whole before a text grows past 4rem, a text then keeps 6rem while there is room, so a
+// name reads ("Sacramento…"); an optional column (`phone: false`) leaves on a phone and before a
+// text would go under 6rem, the last first; only when 4rem does not fit does the table scroll,
+// each text at its own width up to half the box (8rem to 16rem) and each head whole (list_fit.js)
+// a short text (`soft`) is whole as a figure is, unless only giving it way keeps the table from
+// scrolling
+const read_whole_in = (w, soft) => w.whole === "code" || (w.whole === "short" && !soft);
+function plan_for(shown, soft = false) {
 	const cols = shown.map(({ c, w }) =>
-		c.width ? { fixed: px(c.width) ?? 0, value: 0 } : { ...w, figure: !!c.figure || w.whole }
+		c.width
+			? { fixed: px(c.width) ?? 0, value: 0 }
+			: { ...w, figure: !!c.figure || read_whole_in(w, soft) }
 	);
 	if (props.menu) cols.push({ fixed: 2 * rem(), value: 0 });
-	return plan_columns(cols, edges.width.value, { least: least * rem(), cap: 8 * rem() });
+	return plan_columns(cols, edges.width.value, {
+		least: 4 * rem(),
+		ease: 6 * rem(),
+		cap: [8 * rem(), 16 * rem()],
+	});
 }
 const fit = computed(() => {
 	if (!widest.value || !edges.width.value) return null;
 	let shown = props.columns
 		.map((c, i) => ({ c, w: widest.value[i] }))
 		.filter(({ c }) => !(narrow.value && c.phone === false));
-	let plan = plan_for(shown, 6);
+	let plan = plan_for(shown);
 	for (;;) {
 		const last = shown.findLastIndex(({ c }) => c.phone === false);
-		if (!plan.scroll || last < 0) break;
+		if (!(plan.scroll || plan.tight) || last < 0) break;
 		shown = shown.filter((_, i) => i !== last);
-		plan = plan_for(shown, 6);
+		plan = plan_for(shown);
 	}
+	let soft = false;
 	if (plan.scroll) {
-		const tight = plan_for(shown, 4);
-		if (!tight.scroll) plan = tight;
+		const eased = plan_for(shown, true);
+		if (!eased.scroll) [plan, soft] = [eased, true];
 	}
 	const dropped = new Set(props.columns.map((c) => c.key));
 	for (const { c } of shown) dropped.delete(c.key);
@@ -285,8 +323,16 @@ const fit = computed(() => {
 		min_width: plan.scroll ? `${plan.total}px` : undefined,
 		widths,
 		dropped,
+		soft,
 	};
 });
+// a head as it shows: whole, or cut after a word when its column is narrower (list_fit.js)
+function head_text(c) {
+	const label = String(c.label || "");
+	const room = fit.value?.widths[c.key];
+	if (!room || !ruler.value) return label;
+	return cut_at_word(label, room - 18, (x) => widest_of([x], false, true)) ?? label;
+}
 // a fitted text as its cell shows it: cut at a word, or null when it is whole
 function cut(c, t) {
 	const room = fit.value?.widths[c.key];
@@ -295,7 +341,7 @@ function cut(c, t) {
 		!room ||
 		c.figure ||
 		end(c) ||
-		widest.value?.[props.columns.indexOf(c)]?.whole
+		read_whole_in(widest.value?.[props.columns.indexOf(c)] || {}, fit.value?.soft)
 	)
 		return null;
 	const font = cell_font.value;
@@ -318,7 +364,11 @@ function slide(way) {
 	el?.scrollBy({ left: way * el.clientWidth * 0.8, behavior: "smooth" });
 }
 const anchors = {};
-defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
+watch(
+	() => [edges.left.value, edges.right.value],
+	([left, right]) => emit("sideways", { left, right })
+);
+defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 </script>
 
 <template>
@@ -368,7 +418,8 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 										:direction="dir(c)"
 										data-list-head-menu
 										:data-head="c.key"
-										>{{ c.label }}</ListHeaderCellSort
+										:title="head_text(c) === c.label ? undefined : c.label"
+										>{{ head_text(c) }}</ListHeaderCellSort
 									>
 								</Dropdown>
 							</TooltipProvider>
@@ -377,13 +428,15 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 								:class="[hide(c), pin(i, true)]"
 								:align="c.align"
 								:direction="dir(c)"
+								:title="head_text(c) === c.label ? undefined : c.label"
 								@click="toggle(c)"
-								>{{ c.label }}</ListHeaderCellSort
+								>{{ head_text(c) }}</ListHeaderCellSort
 							>
 							<ListHeaderCell
 								v-else
 								:class="[hide(c), pin(i, true), end(c) && 'justify-end']"
-								>{{ c.label }}</ListHeaderCell
+								:title="head_text(c) === c.label ? undefined : c.label"
+								>{{ head_text(c) }}</ListHeaderCell
 							>
 						</slot>
 					</template>
@@ -522,27 +575,10 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box });
 			:surface="SURFACES[surface][1]"
 		/>
 		<div
-			v-if="scroll && (edges.left.value || edges.right.value)"
-			class="absolute right-1 top-1.5 z-20 flex gap-1"
+			v-if="scroll && own_buttons && (edges.left.value || edges.right.value)"
+			class="flex justify-end pt-2"
 		>
-			<Button
-				v-if="edges.left.value"
-				size="sm"
-				variant="outline"
-				icon="lucide-chevron-left"
-				:aria-label="__('Scroll left')"
-				data-scroll-button="left"
-				@click="slide(-1)"
-			/>
-			<Button
-				v-if="edges.right.value"
-				size="sm"
-				variant="outline"
-				icon="lucide-chevron-right"
-				:aria-label="__('Scroll right')"
-				data-scroll-button="right"
-				@click="slide(1)"
-			/>
+			<ScrollButtons :left="edges.left.value" :right="edges.right.value" @slide="slide" />
 		</div>
 		<slot name="foot" />
 	</div>

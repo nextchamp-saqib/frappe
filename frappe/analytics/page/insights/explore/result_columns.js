@@ -10,6 +10,10 @@ const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 const PERIOD = "period";
 // the key a row's currency is put under, for an amount read in each company's currency
 const currency_key_of = (c) => `${c.name}:currency`;
+// the key a period's own date is put under, the part of its label never cut ("Nov 2026" of
+// "Nov 2026 (to date)")
+const date_key_of = (c) => `${c.name}:date`;
+const is_period = (c) => c.kind === "time" || (c.name === PERIOD && c.kind !== "metric");
 
 function type_of(c) {
 	if (c.name === "docstatus") return "text";
@@ -37,6 +41,16 @@ export function list_columns(columns, { __ = ID } = {}) {
 	return columns.map((c) => {
 		const type = type_of(c);
 		const out = { key: c.name, label: c.label || c.name, type };
+		// a period's date is never cut, only its note (critic 6 #17). In a list of records the ID
+		// and a Link's value are IDs, read whole as a code is (#19); a group's value is the name
+		// of what the row counts, a text that gives way (and whole up to half the box when the
+		// table scrolls)
+		if (is_period(c)) out.keep_key = date_key_of(c);
+		else if (
+			c.kind !== "group" &&
+			(c.name === "name" || ["Link", "Dynamic Link"].includes(c.fieldtype))
+		)
+			out.id = true;
 		if (several && c.currency_group && whose(c).length)
 			out.label = __("Currency of {0}", [whose(c).join(", ")]);
 		if (type === "currency") {
@@ -60,7 +74,7 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 	const grains = {};
 	for (const c of columns) {
 		// a later step reads the step before's period as its "period" column, a plain date
-		const period = c.kind === "time" || (c.name === PERIOD && c.kind !== "metric");
+		const period = is_period(c);
 		// a grain is the spec's to say: values cannot tell weeks a filter left a month apart
 		// from months, so a period with none reads as the day its bucket starts
 		if (period) grains[c.name] = c.interval || "day";
@@ -77,13 +91,14 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 			const v = out[c.name];
 			if (v === null || v === undefined || v === "") continue;
 			if (c.name === "docstatus") out[c.name] = DOCSTATUS[v] ?? String(v);
-			else if (grains[c.name])
+			else if (grains[c.name]) {
 				out[c.name] = period_label(v, grains[c.name], {
 					locale,
 					__,
 					partial: c.kind === "time" ? partial : null,
 				});
-			else if (c.fieldtype === "Check") out[c.name] = v ? __("Yes") : __("No");
+				out[date_key_of(c)] = period_label(v, grains[c.name], { locale, __ });
+			} else if (c.fieldtype === "Check") out[c.name] = v ? __("Yes") : __("No");
 			else if (["Date", "Datetime"].includes(c.fieldtype)) out[c.name] = day(v, c);
 		}
 		return out;

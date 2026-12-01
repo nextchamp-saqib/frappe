@@ -8,15 +8,16 @@ import {
   plan_columns,
   plan_tracks,
   read_whole,
+  whole_kind,
 } from "./list_fit.js";
 
 // Explore's Sales Invoice list as measured at 14px: a name, a status, a date, an amount, an ID
 const INVOICES = [
-  { value: 205, head: 112 }, // Customer Name: "Safeguard Industrial Supplies"
+  { value: 205, head: 112, head_word: 84 }, // Customer Name: "Safeguard Industrial Supplies"
   { value: 46, head: 58 }, // Status: "Unpaid"
   { value: 80, head: 96, figure: true }, // Posting Date
   { value: 92, head: 90, figure: true }, // Grand Total: "$ 50,704.48"
-  { value: 150, head: 34 }, // ID: "ACC-SINV-2026-01395"
+  { value: 150, head: 34, figure: true }, // ID: "ACC-SINV-2026-01395", read whole
 ];
 const used = (p) =>
   p.widths.reduce((a, b) => a + b, 0) + 16 * (p.widths.length - 1) + 24;
@@ -34,16 +35,17 @@ describe("a table that has the room", () => {
 });
 
 describe("a table with less room than its texts", () => {
-  test("never cuts a figure: the texts give way, the narrowest made whole first", () => {
+  test("never cuts a figure or a head: the texts give way, the narrowest made whole first", () => {
     const p = plan_columns(INVOICES, 570);
     assert.equal(p.scroll, false);
-    assert.equal(p.widths[2], 80);
+    assert.equal(p.widths[2], 96);
     assert.equal(p.widths[3], 92);
-    // the status (its head "Status") and the ID are whole, the name takes the rest and is cut
+    // the status (its head "Status") and the ID are whole, the name takes the rest and is cut,
+    // its head after "Customer"
     assert.equal(p.widths[1], 58);
     assert.equal(p.widths[4], 150);
     assert.equal(p.grow, 0);
-    assert.ok(p.widths[0] < 205 && p.widths[0] >= 64);
+    assert.ok(p.widths[0] < 205 && p.widths[0] >= 84);
     assert.ok(used(p) <= 570);
   });
 
@@ -59,29 +61,30 @@ describe("a table with less room than its texts", () => {
     assert.equal(used(p), 400);
   });
 
-  test("heads are made whole only after every value is", () => {
+  test("a head is whole before a text is: it is never cut", () => {
     const cols = [
       { value: 200, head: 60 },
       { value: 92, head: 150, figure: true }, // "Outstanding Amount" over "₹ 1,23.00"
     ];
     const tight = plan_columns(cols, 300);
-    assert.equal(tight.widths[1], 92);
-    const wide = plan_columns(cols, 600);
-    assert.equal(wide.widths[1], 150);
-    assert.equal(wide.grow, 0);
+    assert.equal(tight.scroll, false);
+    assert.equal(tight.widths[1], 150);
+    assert.equal(used(tight), 300);
   });
 });
 
-test("a head keeps a few letters over narrow figures", () => {
-  // "Sales Invoices" over counts of three figures
+test("a head over narrow figures is cut after a word, never inside one", () => {
+  // "Sales Invoices" (110) over counts of three figures; "Sales…" is 60
   const p = plan_columns(
     [
       { value: 300, head: 60 },
-      { value: 29, head: 110, figure: true },
+      { value: 29, head: 110, head_word: 60, figure: true },
     ],
     200
   );
-  assert.equal(p.widths[1], 64);
+  assert.equal(p.scroll, false);
+  assert.ok(p.widths[1] >= 60);
+  assert.equal(used(p), 200);
 });
 
 test("a text gives way to its least width before the table scrolls (Total Stock Value at 390)", () => {
@@ -106,11 +109,12 @@ describe("a table narrower than its figures", () => {
     ];
     const p = plan_columns(cols, 312);
     assert.equal(p.scroll, true);
-    assert.deepEqual(p.widths, [128, 120, 110, 140]);
-    assert.equal(p.total, 128 + 120 + 110 + 140 + 48 + 24);
+    // the name whole up to half the box: 156
+    assert.deepEqual(p.widths, [156, 120, 110, 140]);
+    assert.equal(p.total, 156 + 120 + 110 + 140 + 48 + 24);
   });
 
-  test("critic 5 C-15: with ten columns the IDs stay whole and the names are not squeezed", () => {
+  test("critic 5 C-15, critic 6 #19: with ten columns the IDs stay whole and the names read whole", () => {
     // a Sales Invoice list of ten columns at 1440 (811px): name, status, ID, two dates,
     // three amounts, a territory and a remark
     const cols = [
@@ -128,11 +132,27 @@ describe("a table narrower than its figures", () => {
     const p = plan_columns(cols, 811);
     assert.equal(p.scroll, true);
     assert.equal(p.widths[2], 150);
-    assert.equal(p.widths[0], 128);
+    // the table scrolls anyway: a name is whole (it was 128, "Concord Facility…"), a long
+    // remark stops at 16rem
+    assert.equal(p.widths[0], 205);
     assert.equal(p.widths[8], 90);
-    assert.equal(p.widths[9], 128);
+    assert.equal(p.widths[9], 256);
     // no head narrower than its words
     cols.forEach((c, i) => assert.ok(p.widths[i] >= c.head, `head ${i}`));
+  });
+
+  test("critic 6 #19: at 390 a name stops at half the box, so a second column shows", () => {
+    const p = plan_columns(
+      [
+        { value: 230, head: 112 }, // "Northern Railway Contractors"
+        { value: 110, head: 90, figure: true },
+        { value: 110, head: 90, figure: true },
+        { value: 110, head: 90, figure: true },
+      ],
+      321
+    );
+    assert.equal(p.scroll, true);
+    assert.equal(p.widths[0], 160);
   });
 
   test("a text shorter than the least width keeps its own width", () => {
@@ -198,5 +218,67 @@ describe("a text read whole, as a figure (ticket 142 F-40)", () => {
     assert.ok(read_whole(["To Deliver", "Unpaid"]));
     assert.ok(!read_whole(["Concord Facility Services", "Agra Builders"]));
     assert.ok(!read_whole([]));
+  });
+  test("an ID is a code, never cut; a short text is whole only while the table fits", () => {
+    assert.equal(whole_kind(["ACC-SINV-2026-01395"]), "code");
+    assert.equal(whole_kind(["USD", "INR"]), "code");
+    assert.equal(whole_kind(["Kaveri Traders", "Harbor Supply"]), "short");
+    assert.equal(whole_kind(["Concord Facility Services"]), null);
+  });
+});
+
+describe("critic 6: what the critic shot", () => {
+  // the box of a table at 390 is 345px
+  test("#17: a period's date is never cut, its note gives way (Net Sales by Month at 390)", () => {
+    // as measured on the page: Posting Date ("Dec 2026 (to date)"; "Dec 2026…" 78px;
+    // "Posting…" 75), Company ("Kaveri Traders", a short text that gives way before the table
+    // scrolls), Net Sales; a box of 346px
+    const cols = [
+      { value: 127, head: 97, head_word: 75, keep: 78 },
+      { value: 98, head: 77, head_word: 77 },
+      { value: 124, head: 77, head_word: 50, figure: true },
+    ];
+    const p = plan_columns(cols, 346, { least: 64, ease: 96 });
+    assert.equal(p.scroll, false);
+    // it was 64: "Dec…" and "Posti…"
+    assert.ok(p.widths[0] >= 78);
+    assert.ok(p.widths[1] >= 77, "the head Company whole");
+    assert.ok(p.widths[2] >= 124);
+    assert.equal(used(p), 346);
+  });
+
+  test("#19: a Sales Order list of 7 columns at 1440 cuts no head inside a word", () => {
+    // Customer Name, Status ("To Deliver and Bill"), Grand Total, Delivery Date, ID,
+    // Still to pay, Advance Paid
+    const cols = [
+      { value: 205, head: 112, head_word: 84 },
+      { value: 128, head: 58 },
+      { value: 110, head: 90, head_word: 52, figure: true },
+      { value: 80, head: 106, head_word: 76, figure: true },
+      { value: 150, head: 34, figure: true },
+      { value: 60, head: 96, head_word: 52, figure: true },
+      { value: 40, head: 104, head_word: 76, figure: true },
+    ];
+    const p = plan_columns(cols, 811);
+    assert.equal(p.scroll, false);
+    // "Delivery D…", "Adva…" and "Still t…" before: the texts give way first, and the heads
+    // share what is left once each is at its first word
+    cols.forEach((c, i) =>
+      assert.ok(p.widths[i] >= (c.head_word ?? c.head), `head ${i}`)
+    );
+    assert.equal(used(p), 811);
+  });
+
+  test("#19: at 390 with 3 columns a head is cut after a word, not inside one", () => {
+    const cols = [
+      { value: 96, head: 78 }, // Territory: "United States"
+      { value: 104, head: 150, head_word: 118, figure: true }, // Outstanding Amount
+      { value: 36, head: 76, figure: true }, // Currency: "USD", read whole
+    ];
+    const p = plan_columns(cols, 345);
+    assert.equal(p.scroll, false);
+    // "Outstanding A…" before; now at least "Outstanding…", the head before the name
+    assert.ok(p.widths[1] >= 118);
+    assert.ok(p.widths[1] > 118 && p.widths[0] === 78);
   });
 });

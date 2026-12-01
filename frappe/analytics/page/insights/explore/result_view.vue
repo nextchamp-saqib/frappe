@@ -3,12 +3,13 @@
 // reads it (result_columns.js), and its foot: how many rows of how many, and Load More while a
 // list of records has more. Explore, a saved chart that Explore cannot change, a list card, the
 // rows behind a point and the Table chart (chart/result_table.vue) draw on it: one look, one foot.
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import ResultList from "../builder_shell/result_list.vue";
+import ScrollButtons from "../builder_shell/scroll_buttons.vue";
 import { format_value } from "../chart/format.js";
 import { list_columns, list_rows } from "./result_columns.js";
 
@@ -50,6 +51,9 @@ const props = defineProps({
 });
 const emit = defineEmits(["sort", "more", "action", "open"]);
 const host = useHost();
+// a result wider than its box: its ‹ › sit in the foot, beside the count, over no head (#32)
+const list = ref(null);
+const sideways = ref({ left: false, right: false });
 
 const columns = computed(() =>
 	props.listed ? props.columns : list_columns(props.columns, { __ })
@@ -95,7 +99,9 @@ const has_more = computed(
 <template>
 	<div class="flex min-h-0 flex-1 flex-col" data-explore="table">
 		<ResultList
+			ref="list"
 			class="flex-1"
+			:own_buttons="false"
 			:class="framed ? 'rounded-5 border border-outline-gray-1' : ''"
 			:columns="columns"
 			:rows="rows"
@@ -115,6 +121,7 @@ const has_more = computed(
 			@sort="sorted"
 			@open="open"
 			@action="(k) => emit('action', k)"
+			@sideways="(s) => (sideways = s)"
 		/>
 		<div
 			v-if="state === 'rows'"
@@ -132,6 +139,12 @@ const has_more = computed(
 			<span aria-live="polite">{{
 				__("{0} of {1}", [number(rows.length), number(count) + (total_capped ? "+" : "")])
 			}}</span>
+			<ScrollButtons
+				v-if="sideways.left || sideways.right"
+				:left="sideways.left"
+				:right="sideways.right"
+				@slide="(way) => list?.slide(way)"
+			/>
 		</div>
 	</div>
 </template>
