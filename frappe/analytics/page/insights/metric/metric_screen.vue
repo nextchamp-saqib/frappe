@@ -43,7 +43,7 @@ import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
 import RenameDialog from "./rename_dialog.vue";
-import { METRIC_CARD_WIDTH } from "./metric_card.js";
+import { METRIC_CARD_WIDTH, card_refusal } from "./metric_card.js";
 import { read_metric_card } from "./metric_ways.js";
 import { is_used } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
@@ -281,9 +281,15 @@ function menu_closed(what) {
 	closed = { at: performance.now(), what };
 }
 
-// a dashboard shows charts: the metric goes on as its card, the one Add Chart makes (metric_card.js)
+// a dashboard shows charts: the metric goes on as its card, the one Add Chart makes (metric_card.js),
+// from the refusal and the way this page already read of the saved metric; unsaved changes or a
+// read still running are not the saved metric's, so then the card asks
 async function number_chart() {
-	const { name } = await write_chart(await read_metric_card(m.name.value, m.title.value));
+	const known =
+		m.dirty.value || m.loading.value
+			? null
+			: { refused: card_refusal(m.name.value, m.refusal.value), kept: m.way.value || "" };
+	const { name } = await write_chart(await read_metric_card(m.name.value, m.title.value, known));
 	return [name];
 }
 
