@@ -267,7 +267,9 @@ frappe.ui.Page = class Page {
 	}
 
 	add_action_icon(icon, click, css_class = "", tooltip_label) {
-		// ideally, we should pass tooltip_label this is just safe gaurd.
+		// a button with no label given still has a name for a screen reader, but no tooltip: a
+		// caller that passes none (the workspace's ellipsis) wants none
+		const shows_tooltip = Boolean(tooltip_label);
 		if (!tooltip_label) {
 			tooltip_label = frappe.unscrub(icon);
 		}
@@ -283,9 +285,10 @@ frappe.ui.Page = class Page {
 		button.appendTo(this.icon_group.removeClass("hide"));
 		button.click(click);
 		// Espresso's tooltip, the Menu's beside it: it hides on a press, which would cover what the
-		// button opens, and the button keeps its name for a screen reader
+		// button opens, and the button keeps its name for a screen reader. A caller changes its text
+		// with `button.data("es-tooltip").set_text(...)`
 		button.attr("aria-label", __(tooltip_label)).removeAttr("title");
-		frappe.ui.tooltip(button, { text: __(tooltip_label) });
+		if (shows_tooltip) frappe.ui.tooltip(button, { text: __(tooltip_label) });
 
 		return button;
 	}
