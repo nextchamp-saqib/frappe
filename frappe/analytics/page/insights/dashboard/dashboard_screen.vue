@@ -296,8 +296,15 @@ let stop_resize = null;
 // -- Add Chart
 
 const adding = ref(false);
+// what opened Add Chart (the page head's button, or the empty board's), which takes the focus back
+// when it closes (grammar A3, critic 7 #19): Desk's button is outside the island, so it is read
+// from the focus as the menu opens
+const add_chart_opener = ref(null);
 const period_picker = ref(null);
 function open_add_chart() {
+	let at = document.activeElement;
+	while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+	add_chart_opener.value = at && at !== document.body ? markRaw(at) : null;
 	selected.value = null;
 	adding.value = true;
 }
@@ -1128,6 +1135,7 @@ const SPAN = {
 		<AddChartMenu
 			v-if="adding"
 			:corner="root"
+			:opener="add_chart_opener"
 			:on_dashboard="chart_cards.map((c) => c.chart)"
 			@pick="add_chart"
 			@close="adding = false"
@@ -1164,7 +1172,11 @@ const SPAN = {
 			</p>
 			<template #actions>
 				<div class="flex justify-end gap-2">
-					<Button :label="__('Cancel')" @click="going_to_explore = null" />
+					<Button
+						variant="outline"
+						:label="__('Cancel')"
+						@click="going_to_explore = null"
+					/>
 					<Button
 						variant="solid"
 						:label="__('Save and open')"
@@ -1184,7 +1196,7 @@ const SPAN = {
 			</p>
 			<template #actions>
 				<div class="flex justify-end gap-2">
-					<Button :label="__('Cancel')" @click="deleting = false" />
+					<Button variant="outline" :label="__('Cancel')" @click="deleting = false" />
 					<Button
 						variant="solid"
 						theme="red"
