@@ -7,7 +7,7 @@ however many are left out, so its count is the count of what it shows (critic 7 
 import json
 
 import frappe
-from frappe.analytics.api import get_list, where_used
+from frappe.analytics.api import get_dashboards, get_list, where_used
 from frappe.tests import IntegrationTestCase
 
 READER = "qzx-list-reader@example.com"
@@ -122,3 +122,12 @@ class TestLists(IntegrationTestCase):
 		self.assertNotIn(formula.name, used["metrics"])
 		# the chart and the formula that read Error Log too are counted
 		self.assertEqual(used["unread"], 2)
+
+	def test_add_to_dashboard_offers_no_dashboard_that_refuses(self):
+		"""Its page refuses the reader and offers no Edit: Add to Dashboard does not offer it either."""
+		boards = [self.made[d]["Dashboard"] for d in ("ToDo", "Error Log")]
+		frappe.get_doc("User", READER).add_roles("Dashboard Manager")
+		self.addCleanup(frappe.get_doc("User", READER).remove_roles, "Dashboard Manager")
+		self.assertEqual([b for b in get_dashboards()["dashboards"] if b in boards], boards[::-1])
+		with self.set_user(READER):
+			self.assertEqual([b for b in get_dashboards()["dashboards"] if b in boards], boards[:1])

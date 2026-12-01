@@ -923,15 +923,18 @@ def _desk_denied(doc) -> list[str]:
 @frappe.read_only()
 def get_dashboards() -> dict:
 	"""The dashboards the user may add a chart to, and whether they may make one. One drawn by Desk's
-	own view (`desk_widgets`) is not one: Insights cannot draw it (critic 6 #10)."""
+	own view (`desk_widgets`) is not one: Insights cannot draw it (critic 6 #10); nor is one whose
+	page refuses the user, which offers no Edit either (critic 7 #3, #4)."""
 	check_enabled()
 	names = [
 		d.name
 		for d in frappe.get_list("Dashboard", fields=["name"], order_by="modified desc", limit=100)
 		if frappe.has_permission("Dashboard", "write", d.name)
 	]
-	desk = desk_only(names)
-	names = [n for n in names if n not in desk]
+	counts = _chart_counts(names, _spec_checker())
+	names = [
+		n for n in names if not ((c := counts.get(n)) and (not c["new"] or (c["charts"] and not c["usable"])))
+	]
 	return {"dashboards": names, "can_create": frappe.has_permission("Dashboard", "create")}
 
 
