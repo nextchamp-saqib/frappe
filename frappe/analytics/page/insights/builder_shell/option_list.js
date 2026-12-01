@@ -84,9 +84,14 @@ export function rank_item(it, q, stem = true) {
 	for (const other of [spaced, ...singulars(spaced), ...(stem ? stems(spaced) : [])])
 		if (r < 0 && other !== q) r = rank_once(it, other);
 	// a word's short or long form finds it as well as the word: "quantity" is Qty (critic 7 #12)
-	for (const other of other_forms(spaced)) {
+	// only where the other form is a whole word of the name or its fieldname: "number" is not
+	// "Notes" for being "no" (ticket 164 review)
+	const own = [it.label, it.field?.fieldname ? words_of(it.field.fieldname) : ""].join(" ");
+	for (const [other, swapped] of other_forms(spaced)) {
+		if (!swapped.every((w) => whole_word(own, w))) continue;
+		// a step behind the words as typed, so a tie goes to them
 		const o = rank_once(it, other);
-		if (o >= 0 && (r < 0 || o < r)) r = o;
+		if (o >= 0 && (r < 0 || o + 1 < r)) r = o + 1;
 	}
 	return r;
 }
@@ -98,17 +103,19 @@ const FORMS = [
 	["no", "number"],
 ];
 
-// the typed words with each word written in its other form: "total quantity" is "total qty"
+// the typed words with each word written in its other form, and the words swapped: "total
+// quantity" is "total qty", ["qty"]
 export function other_forms(q) {
 	const words = q.split(/\s+/);
-	let any = false;
-	const swapped = words.map((w) => {
+	const swapped = [];
+	const out = words.map((w) => {
 		const pair = FORMS.find((p) => p.includes(w));
 		if (!pair) return w;
-		any = true;
-		return pair[0] === w ? pair[1] : pair[0];
+		const other = pair[0] === w ? pair[1] : pair[0];
+		swapped.push(other);
+		return other;
 	});
-	return any ? [swapped.join(" ")] : [];
+	return swapped.length ? [[out.join(" "), swapped]] : [];
 }
 
 // whether a list finds the words by their stem: only when no row's name holds them as typed, so

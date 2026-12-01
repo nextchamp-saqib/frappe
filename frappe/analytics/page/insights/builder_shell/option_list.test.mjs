@@ -843,3 +843,23 @@ test("a record's date is found by each name ERPNext gives one (critic 6 #24)", (
     ["posting_date"]
   );
 });
+
+test("a word's other form finds only a name that holds that form whole (ticket 164 review)", () => {
+  const level = {
+    groups: [
+      {
+        label: "",
+        items: [
+          it("notes", "Notes"),
+          it("phone", "Phone Number"),
+          it("serial_no", "Serial No"),
+          it("days", "Number of Days"),
+        ],
+      },
+    ],
+  };
+  const keys = (q) =>
+    search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+  assert.deepEqual(keys("number"), ["days", "phone", "serial_no"]);
+  assert.ok(keys("no").indexOf("notes") < keys("no").indexOf("days"));
+});
