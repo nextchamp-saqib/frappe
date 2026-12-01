@@ -1932,4 +1932,19 @@ test("a result says the rows a number leaves out, beside what a permission narro
     result_note({ left_out: [{ ...left_out[0], rows: 1, unset: 1 }] }),
     "Net leaves out 1 row: an amount on it says no currency"
   );
+  // the amount and the field that would say its currency are named (critic 6 #2)
+  assert.equal(
+    result_note({
+      left_out: [
+        {
+          ...left_out[0],
+          unset: 3,
+          unset_by: [
+            { field: "Advance Paid", currency_field: "Party Account Currency" },
+          ],
+        },
+      ],
+    }),
+    "Net leaves out 3 rows: an amount on each says no currency. Advance Paid has no Party Account Currency: fill it in, or filter those rows out."
+  );
 });

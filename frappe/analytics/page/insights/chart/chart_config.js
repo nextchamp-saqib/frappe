@@ -173,8 +173,23 @@ export function left_out_note(left_out, env = {}) {
 		if (unset === l.rows) return "{0} leaves out {1} rows: an amount on each says no currency";
 		return "{0} leaves out {1} rows: their two currencies differ, or an amount says none";
 	};
+	// the amount that says none and the field that would say it, so the person knows what to fill
+	// in (critic 6 #2)
+	const what = (l) =>
+		(l.unset_by || [])
+			.map((u) =>
+				translate(env, "{0} has no {1}: fill it in, or filter those rows out.", [
+					u.field,
+					u.currency_field,
+				])
+			)
+			.join(" ");
 	return (left_out || [])
-		.map((l) => translate(env, words(l), [l.label, count(l.rows)]))
+		.map((l) =>
+			[translate(env, words(l), [l.label, count(l.rows)]), what(l)]
+				.filter(Boolean)
+				.join(". ")
+		)
 		.join(" · ");
 }
 
