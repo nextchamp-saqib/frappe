@@ -451,3 +451,25 @@ test("critic 7 #12: 'quantity' finds Qty before Sample Quantity, and 'qty' finds
     "quantity"
   );
 });
+
+test("critic 7 #19: a twin's mark is said once, whether or not its label carries it", async () => {
+  const { with_mark, without_mark } = await import("./field_groups.js");
+  assert.equal(
+    with_mark("Grand Total", "Company Currency"),
+    "Grand Total (Company Currency)"
+  );
+  assert.equal(
+    with_mark("Grand Total (Company Currency)", "Company Currency"),
+    "Grand Total (Company Currency)"
+  );
+  assert.equal(
+    with_mark("Grand Total", "Invoice Currency"),
+    "Grand Total (Invoice Currency)"
+  );
+  assert.equal(with_mark("Grand Total", ""), "Grand Total");
+  assert.equal(
+    without_mark("Net Total (Company Currency)", "Company Currency"),
+    "Net Total"
+  );
+  assert.equal(without_mark("Net Total", "Company Currency"), "Net Total");
+});

@@ -9,6 +9,7 @@ import { Button, ItemListRow } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import { SIGN, read_typed, text_of } from "../explore/formula.js";
+import { with_mark, without_mark } from "./field_groups.js";
 
 const props = defineProps({
 	// what a chip can name, drawn as buttons under the box: [{ key, label, token, hint? }]
@@ -32,7 +33,7 @@ const hl = ref(0);
 // what typing finds a choice by: its name and its hint, as the field's own label writes a twin
 // ("Total (Company Currency)", critic 5 C-7)
 const pool = computed(() => props.search || props.choices);
-const said = (c) => (c.hint ? `${c.label} (${c.hint})` : c.label).toLowerCase();
+const said = (c) => with_mark(c.label, c.hint).toLowerCase();
 // what is typed and not read yet, and the word being typed (critic 6 #8): one reading for every
 // key, button and paste, read_typed's
 const reading = computed(() => read_typed(typed.value, pool.value, { final: false }));
@@ -51,7 +52,9 @@ function twin_hint(t) {
 	if (!c?.hint) return "";
 	return pool.value.some((x) => x !== c && x.label === c.label) ? c.hint : "";
 }
-const chip_words = (t) => (twin_hint(t) ? `${props.name(t)} (${twin_hint(t)})` : props.name(t));
+// a name that carries its twin's mark already says it once (critic 7 #19)
+const chip_words = (t) => with_mark(props.name(t), twin_hint(t));
+const chip_name = (t) => without_mark(props.name(t), twin_hint(t));
 function done(parts, rest = "") {
 	if (parts.length) tokens.value = [...tokens.value, ...parts];
 	typed.value = rest;
@@ -137,7 +140,7 @@ defineExpose({
 					:class="missing(t) ? 'text-ink-red-7' : 'text-ink-gray-8'"
 					:title="chip_words(t)"
 					data-chip
-					>{{ name(t)
+					>{{ chip_name(t)
 					}}<span v-if="twin_hint(t)" class="ml-1 text-ink-gray-5">{{
 						twin_hint(t)
 					}}</span></span

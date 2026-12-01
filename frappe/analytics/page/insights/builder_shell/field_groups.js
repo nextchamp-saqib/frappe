@@ -103,6 +103,20 @@ export function currency_noun(doctype) {
 	return words[words.length - 1] || "Document";
 }
 
+/** A field named with its twin's mark once: "Grand Total (Company Currency)" for "Grand Total" or
+ * for a label that carries the mark already, as the engine labels base_grand_total (critic 7 #19).
+ * No hint: the label as it is. */
+export function with_mark(label, hint) {
+	return hint ? `${without_mark(label, hint)} (${hint})` : String(label);
+}
+
+/** A label without its twin's mark, for where the mark is drawn beside it. */
+export function without_mark(label, hint) {
+	const l = String(label);
+	const mark = ` (${hint})`;
+	return hint && l.endsWith(mark) ? l.slice(0, -mark.length) : l;
+}
+
 /** The names a record's own date is found by: "date", and the record's name or any word of it
  * before "date": "invoice date", "sales invoice date", "payment date" for Payment Entry's. */
 export function record_date_names(doctype) {

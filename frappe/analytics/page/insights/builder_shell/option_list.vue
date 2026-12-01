@@ -11,6 +11,7 @@ import { Checkbox, ItemListRow } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import { confusable, flatten, shows_hint } from "./option_list.js";
+import { with_mark } from "./field_groups.js";
 
 const props = defineProps({
 	// what the search left: [{ label, items }]
@@ -165,7 +166,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						:disabled="r.item.disabled"
 						:title="
 							r.item.title ||
-							(show_hint(r) ? `${r.item.label} (${r.item.hint})` : r.item.label)
+							(show_hint(r) ? with_mark(r.item.label, r.item.hint) : r.item.label)
 						"
 					>
 						<template v-if="checked || r.item.icon" #prefix>

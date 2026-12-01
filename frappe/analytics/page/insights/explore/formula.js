@@ -5,6 +5,8 @@
 //   { op: "+" | "-" | "*" | "/" } | { p: "(" | ")" } | { n: "100" }
 // The spec keeps it as text over keys, "({billed} - {owed}) / {billed} * 100" (spec part 10).
 
+import { with_mark } from "../builder_shell/field_groups.js";
+
 export const SIGN = { "+": "+", "-": "−", "*": "×", "/": "÷" };
 const ID = (s, a = []) => String(s).replace(/\{(\d+)\}/g, (_, k) => a[k] ?? "");
 
@@ -88,7 +90,7 @@ function first_word(text) {
 
 /** The names a box's choices are found by: each label, and a twin's "label (hint)". */
 export function said_names(choices) {
-	return choices.flatMap((c) => (c.hint ? [c.label, `${c.label} (${c.hint})`] : [c.label]));
+	return choices.flatMap((c) => (c.hint ? [c.label, with_mark(c.label, c.hint)] : [c.label]));
 }
 
 /** What is typed or pasted in a formula box, read as its parts (critic 6 #8): names of `choices`
@@ -103,7 +105,7 @@ export function read_typed(text, choices, { final = true } = {}) {
 		shared.set(c.label.toLowerCase(), (shared.get(c.label.toLowerCase()) || 0) + 1);
 	const names = [];
 	for (const c of choices) {
-		if (c.hint) names.push([`${c.label} (${c.hint})`.toLowerCase(), c.token]);
+		if (c.hint) names.push([with_mark(c.label, c.hint).toLowerCase(), c.token]);
 		if (shared.get(c.label.toLowerCase()) === 1) names.push([c.label.toLowerCase(), c.token]);
 	}
 	names.sort((a, b) => b[0].length - a[0].length);
