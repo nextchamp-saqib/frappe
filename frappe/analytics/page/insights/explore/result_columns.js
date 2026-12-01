@@ -62,11 +62,11 @@ export function currency_group_labels(columns = [], __ = ID) {
 	}
 	return out;
 }
-/** What an item of such a grouping says after its name (`currency_group_label`, or the field's
- * own, "Company"): the part every such item shares, short, so the name that tells two apart is
- * the one never cut (grammar I1, I2; critic 7 #7). */
+/** What an item of such a grouping says after its name: nothing after "Currency of Net Sales",
+ * which says it whole and needs the room so it is never cut (grammar I1, I2; critic 7 #7);
+ * "each currency apart" after a record's own name ("Company"), which does not. */
 export function apart_hint(named, __ = ID) {
-	return named ? __("each apart") : __("each currency apart");
+	return named ? "" : __("each currency apart");
 }
 // a grouping the spec keeps currencies apart by, also where a reader's rows hold one currency
 export const keeps_currencies_apart = (c) => Boolean(c?.currency_group || c?.currency_apart);

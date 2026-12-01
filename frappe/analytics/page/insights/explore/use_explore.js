@@ -1507,7 +1507,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			)
 	);
 	const is_apart = (field) => apart_groups.value.has(group_key(field));
-	// what its item says after its name: "each apart" (critic 7 #7)
+	// what its item says after its name: nothing after "Currency of …" (critic 7 #7)
 	const group_hint = (field) => apart_hint(apart_labels.value.has(group_key(field)), __);
 	// a grouping as Group By, Order, Show and a step's header say it (critic 6 #15)
 	const group_label = (i, field) =>

@@ -63,7 +63,7 @@ const ranges_of = (name) =>
 	step.value?.calculated.find((c) => c.fieldname === name && c.ui?.ranges) || null;
 
 function value_of(g) {
-	// the part every such item shares; its name says which values it keeps apart (critic 7 #7)
+	// its name says which values it keeps apart; a record's name ("Company") says it here (critic 7 #7)
 	if (apart(g)) return ex.group_hint(g.field);
 	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
