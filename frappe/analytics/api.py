@@ -962,7 +962,7 @@ def get_dashboards() -> dict:
 	]
 	counts = _chart_counts(names, _spec_checker())
 	names = [
-		n for n in names if not ((c := counts.get(n)) and (not c["new"] or (c["charts"] and not c["usable"])))
+		n for n in names if not ((c := counts.get(n)) and (not c["new"] or (c["charts"] and not c["opens"])))
 	]
 	return {"dashboards": names, "can_create": frappe.has_permission("Dashboard", "create")}
 
@@ -2468,7 +2468,7 @@ def _list_page(doctype, fields, filters, order_by, start: int, limit: int) -> li
 			c = counts.get(row.get("name"))
 			row["desk_view"] = bool(c) and not c["new"]
 			# nothing on it opens for the user: its page refuses it, and home leaves it out
-			row["locked"] = bool(c and c["charts"] and not c["usable"])
+			row["locked"] = bool(c and c["charts"] and not c["opens"])
 	if doctype == "Chart":
 		# a chart that would refuse the user says so, so a picker leaves it out (critic 6 #7)
 		can_use_spec = _spec_checker()
@@ -2651,15 +2651,17 @@ def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
 		)
 	}
 	for item in items:
-		entry = counts.setdefault(item.parent, {"charts": 0, "usable": 0, "new": True})
+		entry = counts.setdefault(item.parent, {"charts": 0, "usable": 0, "opens": 0, "new": True})
 		if item.item_type == "Chart" and item.chart:
 			entry["charts"] += 1
-			# one whose spec this version cannot read fails on its card; the page refuses for it not
-			entry["usable"] += item.chart in specs and (
+			entry["usable"] += bool(can_use_spec(specs.get(item.chart)))
+			# one whose spec this version cannot read is not usable (home counts it so), but it fails
+			# on its card: the page refuses for it not, so a list that leaves out refused pages keeps it
+			entry["opens"] += item.chart in specs and (
 				specs[item.chart] is None or can_use_spec(specs[item.chart])
 			)
 	for name, (widgets, usable) in desk_widgets([d for d in dashboards if d not in counts]).items():
-		counts[name] = {"charts": widgets, "usable": usable, "new": False}
+		counts[name] = {"charts": widgets, "usable": usable, "opens": usable, "new": False}
 	return counts
 
 
