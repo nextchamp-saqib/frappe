@@ -20,6 +20,7 @@ import { CHART_ICONS, chart_type_word } from "./chart_kinds.js";
 import { relative_time } from "./dates.js";
 import { chart_href, dashboard_href, explore_href, go } from "./explore_link.js";
 import AddToDashboard from "./explore/add_to_dashboard.vue";
+import { card_width } from "./dashboard/grid_rows.js";
 import { made_from_spec } from "./explore/made_from.js";
 import RecordList from "./record_list.vue";
 
@@ -272,6 +273,7 @@ const changed = (r) => `${r.modified_by} · ${when(r.modified)}`;
 			v-if="adding"
 			:anchor="adding.anchor"
 			:charts="[adding.chart.name]"
+			:width="card_width(adding.chart.chart_type)"
 			stay
 			@added="(d) => added(adding.chart, d)"
 			@close="adding = null"
