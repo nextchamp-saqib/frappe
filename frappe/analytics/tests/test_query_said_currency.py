@@ -260,6 +260,39 @@ class TestSaidCurrency(IntegrationTestCase):
 			self.by_group(grouped, self.PATH), {c: 2 * v for c, v in self.oracle("currency").items()}
 		)
 
+	def test_an_amount_whose_currency_nothing_says_is_given_none(self):
+		# not the site's default currency: on a site of two currencies it labels the other's amounts
+		# in it (ticket 171, case NC09); only a Currency field whose options say nothing is in the
+		# site's currency, as Desk prints it
+		worth = {"key": "worth", "label": "Worth", "arithmetic": "{stock_value} * 1", "format": "currency"}
+		total = {
+			"key": "total",
+			"label": "Total",
+			"doctype": self.STOCK,
+			"aggregate": "sum",
+			"field": "worth",
+		}
+		times_one = {
+			"key": "f",
+			"label": "F",
+			"formula": "{v} * 1",
+			"format": "currency",
+			"parts": [{**self.value(), "currency": None, "key": "v"}],
+		}
+		for spec in (
+			self.spec(total, calculated=[worth]),
+			self.spec(self.value(currency=None, format="currency")),
+			self.spec(times_one),
+		):
+			for result in (run(spec), self.as_reader(spec)):
+				self.assertEqual(result["rows"], [[330]])
+				column = result["columns"][-1]
+				self.assertNotIn("currency", column)
+				self.assertEqual((column["fieldtype"], column["format"]), ("Float", "Number"))
+		site = frappe.db.get_default("currency")
+		column = run(self.spec(self.value(field="plain_value", currency=None)))["columns"][-1]
+		self.assertEqual((column["fieldtype"], column.get("currency")), ("Currency", site))
+
 	def test_a_metric_carries_the_key_to_a_chart_and_a_dashboard(self):
 		from frappe.analytics import api
 

@@ -269,6 +269,21 @@ class Amounts:
 			return out
 		return self.currencies.get(metric.key)
 
+	def in_site_currency(self, metric) -> bool:
+		"""Whether an amount that no field or spec says the currency of reads a Currency field whose
+		options say nothing, which Desk prints in the site's currency
+		(`frappe.model.meta.get_field_currency`). Any other such amount, a Float shown as an
+		amount, a new column or a formula of plain numbers, is in a currency no one knows."""
+		for part in self.leaf_parts(metric):
+			if part.step or not part.field or part.field in self.c.derived:
+				continue
+			links = self.c.read(part).links
+			if links.fieldtype_of(part.field, {}) == "Currency" and not links.currency_path_of(
+				part.field, {}
+			):
+				return True
+		return False
+
 	def currency_unknown(self, metric) -> bool:
 		"""Whether some of a metric's amounts are in a currency the user may not read."""
 		if isinstance(metric, FormulaMetric):
