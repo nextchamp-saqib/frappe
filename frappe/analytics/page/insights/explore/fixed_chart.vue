@@ -384,11 +384,12 @@ defineExpose({ refresh, result, made_from });
 			/>
 			<ChartNote v-if="limited && !asks_a_way" :note="limited" data-explore="limited" />
 			<!-- a Number is the one number card every screen draws (number_figures.js): a figure per
-			currency or company, never one sum of two -->
+			currency or company, never one sum of two; several figures take the result's width, so a
+			figure turns short only when the room the page has cannot hold it whole (critic 7 #14) -->
 			<div
 				v-if="show_chart && !asks_a_way && number_card"
 				class="grid shrink-0 grid-cols-1 gap-3"
-				:class="[number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm', dim]"
+				:class="[number_card.figures.length > 1 ? '' : 'sm:max-w-sm', dim]"
 				:aria-busy="(loading && Boolean(result)) || undefined"
 				data-explore="chart"
 			>

@@ -4,8 +4,9 @@
 // for), then the figure. A sum over
 // two currencies is one figure per currency, never one added figure (U1), each written as Desk
 // writes it when the site's formats are given. A figure keeps NumberCard's size while it fits the
-// card; one that does not steps down a size, then another, and only where it still does not fit is
-// it shortened ("₹ 36.68 Cr"), its whole text on hover. No value, a load and a failure are NumberCard's own
+// card; one that does not steps down a size, then another, then a value's name over its figures is
+// cut to them, and only where the figures still do not fit are they shortened ("₹ 36.68 Cr"), all to
+// one precision, its whole text on hover. No value, a load and a failure are NumberCard's own
 // three states, with Retry on a failure; no rows is said as the chart card says it, with what left
 // nothing. A refusal is not a failure: it is said in plain ink with
 // a lock, as the page and the chart card say it (T6). Several values are figures side by side, each
@@ -18,7 +19,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { figure_text } from "./number_figures.js";
 import { refusal_parts, refused_go } from "../explore_link.js";
-import { short_amount } from "../chart/short_amount.js";
+import { short_amount, short_decimals } from "../chart/short_amount.js";
 
 const props = defineProps({
 	title: { type: String, required: true },
@@ -60,12 +61,27 @@ const text = (f) =>
 // shortened as the chart's axis writes it: the one short form (short_amount.js)
 const host = useHost();
 const refusal = refusal_parts({}, __);
+const shortens = (f) => f.type !== "percent" && present(f.value);
+const short_opts = (f) => ({ currency: f.currency || null, host: host || {} });
+// one precision for the short figures of one card ("$ 534.80 K" beside "$ 10.84 M"), and a
+// figure under a thousand, which has no unit, written whole ("$ 0.00", "66"; critic 7 #14)
+const short_places = computed(() =>
+	Math.max(
+		0,
+		...shown.value.filter(gains).map((f) => short_decimals(f.value, short_opts(f)).decimals)
+	)
+);
+// a figure is shortened only where its short form is shorter: "1,400", never "1.40 K"
+const gains = (f) =>
+	shortens(f) &&
+	Boolean(short_decimals(f.value, short_opts(f))?.unit) &&
+	short_amount(f.value, { ...short_opts(f), locale: props.locale, __ }).length < text(f).length;
 function short_text(f) {
-	if (f.type === "percent" || !present(f.value)) return text(f);
+	if (!gains(f)) return text(f);
 	return short_amount(f.value, {
-		currency: f.currency || null,
-		host: host || {},
+		...short_opts(f),
 		locale: props.locale,
+		decimals: short_places.value,
 		__,
 	});
 }
@@ -73,6 +89,9 @@ function short_text(f) {
 // the figure's fit, measured: one figure starts at NumberCard's size, several a size down
 const SIZES = ["text-3xl-semibold", "text-2xl-semibold", "text-xl-semibold"];
 const step = ref(0);
+// a value's name over its figures gives way (cut, whole on hover) before any figure turns short:
+// the figures fit the room the card truly has (critic 7 #14)
+const names_cut = ref(false);
 const shortened = ref(false);
 // several figures stay on one line, in every card at every width (critic 5 #27): they step down
 // and shorten as one; only figures that still do not fit, shortened, go onto lines of their own
@@ -156,17 +175,18 @@ function overflows() {
 	const room = box.getBoundingClientRect().width + 0.01;
 	const line = (ws) => ws.reduce((a, w) => a + w, 0) + GAP * Math.max(ws.length - 1, 0);
 	// wrapped, a value's figures are one line of their own
-	// a value's name over its figures is never cut either: a group is as wide as its name or its
-	// figures' line, whichever is wider
+	// a group is as wide as its value's name or its figures' line, whichever is wider, until the
+	// names give way (`names_cut`): then as wide as its figures, its name cut to them
 	const names = [...box.querySelectorAll("[data-group]")].map((el) => {
 		const name = el.querySelector("[data-figure-value]");
 		return name ? text_width(name) : 0;
 	});
-	const group_width = (g, j, ws) => Math.max(names[j] || 0, line(ws(g)));
+	const group_width = (g, j, ws) => Math.max(names_cut.value ? 0 : names[j] || 0, line(ws(g)));
 	const own = (g) => g.items.map((t) => each[t.k] || 0);
 	// a group keeps its whole width, as a figure does: the card steps down, never cuts it
 	group_widths.value = groups.value.map((g, j) => (parted.value ? 0 : group_width(g, j, own)));
-	if (parted.value) return each.some((w) => w > room) || names.some((w) => w > room);
+	if (parted.value)
+		return each.some((w) => w > room) || (!names_cut.value && names.some((w) => w > room));
 	if (wrapped.value) return groups.value.some((g, j) => group_width(g, j, own) > room);
 	return line(groups.value.map((g, j) => group_width(g, j, own))) > room;
 }
@@ -174,21 +194,30 @@ let fitting = 0;
 async function fit() {
 	const run = ++fitting;
 	step.value = 0;
+	names_cut.value = false;
 	shortened.value = false;
 	wrapped.value = false;
 	parted.value = false;
 	widths.value = [];
 	group_widths.value = [];
 	await nextTick();
+	// shortened only where that keeps the figures on fewer lines: figures that wrap anyway wrap
+	// whole, and turn short only where whole they still do not fit (critic 7 #14)
 	while (run === fitting && overflows()) {
 		if (Math.max(step.value, first.value) < SIZES.length - 1)
 			step.value = Math.max(step.value, first.value) + 1;
+		else if (!names_cut.value && groups.value.some((g) => g.name)) names_cut.value = true;
 		else if (!shortened.value) shortened.value = true;
-		else if (!wrapped.value && shown.value.length > 1) wrapped.value = true;
+		else if (!wrapped.value && shown.value.length > 1)
+			[wrapped.value, shortened.value] = [true, false];
 		else if (!parted.value && groups.value.some((g) => g.items.length > 1))
-			parted.value = true;
+			[parted.value, shortened.value] = [true, false];
 		else break;
 		await nextTick();
+		if (!shortened.value && (wrapped.value || parted.value) && overflows()) {
+			shortened.value = true;
+			await nextTick();
+		}
 	}
 	if (run === fitting) measure_cut();
 }

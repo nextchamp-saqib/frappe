@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { short_amount } from "./short_amount.js";
+import { short_amount, short_decimals } from "./short_amount.js";
 
 // Desk's formatter as an Indian site writes an amount in full: its sign, a space, the number
 const SIGNS = { INR: "₹", USD: "$", SEK: "kr" };
@@ -97,4 +97,24 @@ test("a number that rounds up to the next unit is written in it", () => {
   assert.equal(short_amount(999994, { currency: "USD", host }), "$ 999.99 K");
   assert.equal(short_amount(0, { currency: "USD", host }), "$ 0");
   assert.equal(short_amount(0.4, { host }), "0.4");
+});
+
+test("one precision for the figures of one card: the decimals the card asks for (critic 7 #14)", () => {
+  // alone, "$ 534.8 K" beside "$ 10.84 M"; on one card both are written to two decimals
+  assert.equal(short_amount(534802.79, { currency: "USD", host }), "$ 534.8 K");
+  assert.deepEqual(short_decimals(534802.79, { currency: "USD", host }), {
+    decimals: 1,
+    unit: "K",
+  });
+  assert.equal(
+    short_amount(534802.79, { currency: "USD", host, decimals: 2 }),
+    "$ 534.80 K"
+  );
+  assert.equal(
+    short_amount(999999, { currency: "USD", host, decimals: 2 }),
+    "$ 1.00 M"
+  );
+  // a number under a thousand has no unit: the card writes it whole
+  assert.deepEqual(short_decimals(66, { host }), { decimals: 0, unit: "" });
+  assert.equal(short_decimals(null), null);
 });

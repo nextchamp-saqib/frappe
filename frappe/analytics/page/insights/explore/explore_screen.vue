@@ -50,6 +50,7 @@ import { value_formats } from "../builder_shell/result_format.js";
 import { report_view_href, rows_counted } from "../report_view.js";
 import About from "./about.vue";
 import AddToDashboard from "./add_to_dashboard.vue";
+import { card_width } from "../dashboard/grid_rows.js";
 import FixedChart from "./fixed_chart.vue";
 import { made_from_steps } from "./made_from.js";
 import ResultView from "./result_view.vue";
@@ -278,7 +279,7 @@ const empty_cause = computed(() => {
 		own_period: range
 			? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
 			: "",
-		own: own_conditions.value,
+		own: own_keyed.value,
 		// "<step>:<fieldname>", a filter's item in that step's Filters (table_action)
 		own_keys: ex.steps.value
 			.slice(0, ex.at.value + 1)
@@ -310,6 +311,22 @@ const own_conditions = computed(() =>
 			field_of: (x) => fields.find((d) => d.fieldname === x) || null,
 			...value_formats(host),
 		});
+	})
+);
+// the same, each with its fieldname, so an empty result names only those the server says
+// emptied it (`why.by`, critic 7 #6)
+const own_keyed = computed(() =>
+	step_filters.value.flatMap((list, i) => {
+		const fields = ex.view(i).fields.value || [];
+		return list.flatMap((f) =>
+			describe_filters([f], {
+				__,
+				apart: ex.in_each_currency.value.filters || [],
+				label_of: (x) => ex.label_of(i, x),
+				field_of: (x) => fields.find((d) => d.fieldname === x) || null,
+				...value_formats(host),
+			}).map((words) => [Array.isArray(f) ? f[0] : f?.any?.[0]?.[0] ?? null, words])
+		);
 	})
 );
 // the engine takes the first N of each currency the result keeps apart (critic 5 A-12)
@@ -904,9 +921,20 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					  )
 					: refused_detail(__)
 			"
-			:actions="refused_ways(__)"
+			:actions="
+				ex.kept_back.value
+					? [
+							{
+								key: 'start_over',
+								label: ex.kept_back.value,
+								icon: 'lucide-rotate-ccw',
+							},
+							...refused_ways(__),
+					  ]
+					: refused_ways(__)
+			"
 			data-explore="refused"
-			@action="(k) => refused_go(host, k)"
+			@action="(k) => (k === 'start_over' ? ex.start_over() : refused_go(host, k))"
 		/>
 		<ResultState
 			v-else-if="ex.load_error.value"
@@ -1122,10 +1150,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					<div
 						v-if="number_card"
 						class="grid shrink-0 grid-cols-1 gap-3"
-						:class="[
-							number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm',
-							dim,
-						]"
+						:class="[number_card.figures.length > 1 ? '' : 'sm:max-w-sm', dim]"
 						:aria-busy="replacing || undefined"
 						data-explore="chart"
 					>
@@ -1276,6 +1301,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			v-if="add_at && chart_ref"
 			:anchor="add_at"
 			:charts="[chart_ref.name]"
+			:width="card_width(as_list ? 'Table' : ex.chart_type.value)"
 			stay
 			@added="added"
 			@close="menu_closed('add')"

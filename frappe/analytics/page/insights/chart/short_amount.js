@@ -30,14 +30,35 @@ const ID = (s) => s;
  *   host      the island's host: `format` (Desk's formatter), `number_formats`, `currency` (the site's)
  *   locale    without a host's formatter, the browser's in this locale
  *   digits    the most decimals of the short form: Desk's two, everywhere
+ *   decimals  the decimals to write, whatever the number needs: one precision for the figures
+ *             of one card (critic 7 #14, short_decimals)
  *   __        translates a unit ("Cr", "M"), as Desk does
  */
 export function short_amount(
 	value,
-	{ currency = null, host = {}, locale, digits = 2, __ = ID } = {}
+	{ currency = null, host = {}, locale, digits = 2, decimals = null, __ = ID } = {}
 ) {
+	const at = short_plan(value, { currency, host, digits });
+	if (!at) return "";
+	const { short, unit } = at;
+	const places = Number.isInteger(decimals) ? decimals : at.decimals;
+	const text = written(short, places, currency, host, locale);
+	if (!unit) return text;
+	// a sign written after the number ("10.84 kr") stays last: "10.84 M kr"
+	const [, number, after] = text.match(/^(.*\d)(\D*)$/) || [null, text, ""];
+	return `${number} ${__(unit)}${after}`;
+}
+
+/** The decimals the short form of `value` needs ("10.84 M": 2, "534.8 K": 1), and whether it has a
+ * unit at all: a number under a thousand is not shortened. */
+export function short_decimals(value, { currency = null, host = {}, digits = 2 } = {}) {
+	const at = short_plan(value, { currency, host, digits });
+	return at ? { decimals: at.decimals, unit: at.unit } : null;
+}
+
+function short_plan(value, { currency, host, digits }) {
 	const n = Number(value);
-	if (value === null || value === "" || !Number.isFinite(n)) return "";
+	if (value === null || value === "" || !Number.isFinite(n)) return null;
 	const formats = host.number_formats;
 	const site = formats?.number_format || "";
 	// a currency's own groups: its Currency's when the site has them, the site's for its own
@@ -58,11 +79,7 @@ export function short_amount(
 	const [divisor, unit] = units[at];
 	const short = Number((n / divisor).toFixed(digits));
 	const decimals = (String(short).split(".")[1] || "").length;
-	const text = written(short, decimals, currency, host, locale);
-	if (!unit) return text;
-	// a sign written after the number ("10.84 kr") stays last: "10.84 M kr"
-	const [, number, after] = text.match(/^(.*\d)(\D*)$/) || [null, text, ""];
-	return `${number} ${__(unit)}${after}`;
+	return { short, decimals, unit };
 }
 
 // the shortened number as the site writes the amount in full: Desk's formatter when there is one
