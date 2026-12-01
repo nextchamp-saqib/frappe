@@ -350,7 +350,11 @@ const shown_after = computed(() => {
 	const v = ex.view(k);
 	const labels = v.labels.value;
 	const parts = {
-		groups: orderable_groups(shown, (f) => ex.group_label(k, f)),
+		groups: orderable_groups(
+			shown,
+			(f) => ex.group_label(k, f),
+			(f) => v.fields.value.find((x) => x.fieldname === f)
+		),
 		labels,
 		names: labels.map((l, n) => [l, v.value_keys.value[n]]),
 	};
@@ -516,8 +520,10 @@ function head_menu(c) {
 		sort: sorted.sort,
 		next: offers_next(ex.steps.value, i) ? "" : __("This result cannot be worked on again"),
 	};
+	// its field: a status's or a Check's order is said in its words (critic 7 #32)
+	const field = ex.view(i).fields.value.find((f) => f.fieldname === c.key);
 	return head_options(
-		c,
+		field ? { ...c, field } : c,
 		at,
 		{
 			sort: (by, order) => (sorted.sort = { by, order }),
@@ -552,7 +558,9 @@ const slices_parts = computed(() => {
 	const label_of = (f) => ex.group_label(v.at.value, f);
 	const labels = v.labels.value;
 	return {
-		groups: orderable_groups(s, label_of),
+		groups: orderable_groups(s, label_of, (f) =>
+			v.fields.value.find((x) => x.fieldname === f)
+		),
 		labels,
 		names: labels.map((l, k) => [l, v.value_keys.value[k]]),
 	};

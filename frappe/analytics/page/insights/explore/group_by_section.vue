@@ -274,7 +274,11 @@ function goes_here(k) {
 	const left = s.group.filter((_, i) => i !== k);
 	const labels = ex.labels.value;
 	const parts = {
-		groups: orderable_groups(s, (f) => ex.group_label(ex.at.value, f)),
+		groups: orderable_groups(
+			s,
+			(f) => ex.group_label(ex.at.value, f),
+			(f) => ex.fields.value.find((x) => x.fieldname === f)
+		),
 		labels,
 		names: labels.map((l, i) => [l, ex.value_keys.value[i]]),
 	};

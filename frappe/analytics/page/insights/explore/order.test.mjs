@@ -175,3 +175,22 @@ test("critic 5 A-1, C-11: Show says an Other the step cannot hold, and first N t
   s.other = false;
   assert.equal(show_words(s, parts(s)), "Top 10");
 });
+
+test("a status's order is its own, said in its words, not A to Z (critic 7 #32)", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "docstatus" }];
+  const p = parts(s);
+  assert.equal(order_words(s, p), "Draft first");
+  s.sort = { by: "docstatus", order: "desc" };
+  assert.equal(order_words(s, p), "Cancelled first");
+  // beside another grouping it is named, its word keeps its capital
+  s.group = [{ field: "docstatus" }, { field: "customer" }];
+  assert.equal(order_words(s, parts(s)), "docstatus: Cancelled first");
+  // a Check, from its field
+  const c = new_step(SI);
+  c.group = [{ field: "is_return" }];
+  const field_of = (f) =>
+    f === "is_return" ? { fieldname: f, fieldtype: "Check" } : null;
+  const groups = orderable_groups(c, label_of, field_of);
+  assert.equal(order_words(c, { ...parts(c), groups }), "No first");
+});

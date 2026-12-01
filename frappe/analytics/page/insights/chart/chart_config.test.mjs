@@ -2016,3 +2016,53 @@ test("a document's status and a Check are said in words on the chart, as in its 
   const said = JSON.stringify(split.component_props.data);
   assert.ok(said.includes("No") && said.includes("Yes"), said);
 });
+
+test("the Table chart type says a status and a Check in words, as the Bar and its table do (critic 7 #9)", () => {
+  const status = [
+    {
+      name: "docstatus",
+      label: "Document Status",
+      kind: "group",
+      fieldtype: "Data",
+    },
+    {
+      name: "c",
+      label: "Count",
+      kind: "metric",
+      fieldtype: "Int",
+      aggregate: "count",
+    },
+  ];
+  const config = chart_config("Table", status, [
+    [1, 51],
+    [2, 1],
+  ]);
+  const col = config.table.columns[0];
+  assert.deepEqual(
+    config.table.rows.map((r) => col.format(r.docstatus, r)),
+    ["Submitted", "Cancelled"]
+  );
+  const check = [
+    {
+      name: "is_return",
+      label: "Is Return",
+      kind: "group",
+      fieldtype: "Check",
+    },
+    {
+      name: "c",
+      label: "Count",
+      kind: "metric",
+      fieldtype: "Int",
+      aggregate: "count",
+    },
+  ];
+  const t = chart_config("Table", check, [
+    [0, 1655],
+    [1, 33],
+  ]);
+  assert.deepEqual(
+    t.table.rows.map((r) => t.table.columns[0].format(r.is_return, r)),
+    ["No", "Yes"]
+  );
+});

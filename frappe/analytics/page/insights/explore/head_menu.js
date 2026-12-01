@@ -5,6 +5,7 @@
 // As frappe-ui Dropdown options.
 
 import { is_numeric } from "../builder_shell/result_format.js";
+import { order_said } from "../field_words.js";
 
 // the list's type of a date or datetime column (result_columns.js)
 const DATES = new Set(["date"]);
@@ -12,7 +13,8 @@ const DATES = new Set(["date"]);
 const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
 
 /**
- * `column` is the table's `{key, label, type}`. `at` says what the step is:
+ * `column` is the table's `{key, label, type}`, with its step's `field` when the caller has it (a
+ * document's status is sorted in its own order, said in its words: "Draft first", critic 7 #32). `at` says what the step is:
  *   kind      "grouped" | "number" | "rows"
  *   values    the step's value keys (a value's head)
  *   period    the period column's key, when a date is grouped by its grain
@@ -47,8 +49,18 @@ export function head_options(column, at, act, __ = fill) {
 						sort("asc", __("Smallest first"), "lucide-arrow-up-narrow-wide"),
 				  ]
 				: [
-						sort("asc", __("A to Z"), "lucide-arrow-down-a-z"),
-						sort("desc", __("Z to A"), "lucide-arrow-down-z-a"),
+						sort(
+							"asc",
+							order_said(column.field || { fieldname: key }, "asc", __) ||
+								__("A to Z"),
+							"lucide-arrow-down-a-z"
+						),
+						sort(
+							"desc",
+							order_said(column.field || { fieldname: key }, "desc", __) ||
+								__("Z to A"),
+							"lucide-arrow-down-z-a"
+						),
 				  ],
 		});
 	const work = [];

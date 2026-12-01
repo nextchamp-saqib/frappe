@@ -12,6 +12,7 @@
 //   any kind  { set: true | false }               ↔  "is", "set" | "not set": what empty is, is
 //                                                   the engine's (IS_SET_EMPTY_VALUES)
 import { OPERATORS } from "./item_summary.js";
+import { value_words } from "../field_words.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -258,8 +259,6 @@ export function condition_said(name, filter, kind, opts = {}) {
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}/;
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const COMPARED = new Set([">", ">=", "<", "<=", "between"]);
-// a document's status in words, as Desk's list says it
-const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
 
 /** How a filter is matched, from its field when it is known, else from the filter itself: a day
  * is a date, a number compared is a number, words matched are text, anything else a list. */
@@ -292,8 +291,9 @@ export function filter_words(
 ) {
 	const field = field_of(f[0]) || null;
 	const label = (v) => {
-		if (f[0] === "docstatus") return __(DOCSTATUS[v] ?? String(v));
-		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
+		// a document's status and a Check in words (field_words.js, critic 7 #9)
+		const words = value_words(field || { fieldname: f[0] }, v, __);
+		if (words !== null) return words;
 		if (ISO_DAY.test(String(v))) return day(v);
 		return __(String(v));
 	};

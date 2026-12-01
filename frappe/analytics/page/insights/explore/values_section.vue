@@ -7,6 +7,7 @@
 // product's when left empty), Only where (a filter of its own, the Filters section's steps), Save
 // as Metric, Duplicate, and the columns that go beside it; then the values it can change to, its
 // own marked. The Count a grouping shows is the product's: the first value takes its place.
+import { value_words } from "../field_words.js";
 import { computed, inject, ref, watch } from "vue";
 import { Button, call, Dialog, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -19,7 +20,6 @@ import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import {
 	condition_level,
-	DOCSTATUS,
 	fields_level,
 	raw_value,
 	values_level,
@@ -363,9 +363,8 @@ function where_one(f) {
 	const field = cond_field(f[0]);
 	const kind = filter_kind(field || { fieldtype: "Data" }, f);
 	const label = (v) => {
-		if (f[0] === "docstatus") return __(DOCSTATUS[v] ?? v);
-		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
-		return __(String(v));
+		// a document's status and a Check in words (field_words.js, critic 7 #9)
+		return value_words(field || { fieldname: f[0] }, v, __) ?? __(String(v));
 	};
 	const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
 	const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);

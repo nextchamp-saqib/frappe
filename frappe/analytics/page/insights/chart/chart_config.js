@@ -69,6 +69,7 @@
 
 import { number_figures } from "../builder_shell/number_figures.js";
 import { short_amount } from "./short_amount.js";
+import { value_words } from "../field_words.js";
 
 export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
 
@@ -1213,7 +1214,10 @@ function table_config(shape, options, fmt, env) {
 							value == null
 								? not_set(column, shape)
 								: format_period(value, shape.grain, env)
-					: (value) => (value == null ? not_set(column, shape) : String(value)),
+					: (value) =>
+							value == null
+								? not_set(column, shape)
+								: group_text(column, value, env),
 		}));
 
 	// counts and sums add up; an average, a distinct count, a formula or a percent does not
@@ -1511,13 +1515,10 @@ export function describe_range(range, env = {}) {
 // helpers
 
 // a group's empty value: its column's own name for it ("Not assigned", "No tags"), else "Not Set"
-// a document's status and a Check are said in words, as the table under the chart says them
-// (critic 6 #40)
-const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
+// a document's status and a Check are said in words, by the one function every shape calls
+// (field_words.js `value_words`; critic 6 #40, critic 7 #9)
 function group_text(column, value, env) {
-	if (column.name === "docstatus" && DOCSTATUS[value]) return translate(env, DOCSTATUS[value]);
-	if (column.fieldtype === "Check") return translate(env, Number(value) ? "Yes" : "No");
-	return String(value);
+	return value_words(column, value, (text, args) => translate(env, text, args)) ?? String(value);
 }
 
 function not_set(column, shape) {

@@ -109,3 +109,29 @@ test("critic 4 F-31: a date sorts oldest or newest first, in rows and as a value
     ["Oldest first", "Newest first"],
   ]);
 });
+
+test("a status's head sorts in its own order, said in its words (critic 7 #32)", () => {
+  const out = head_options(
+    { key: "docstatus", label: "Document Status", type: "text" },
+    at,
+    act
+  );
+  assert.deepEqual(
+    out[0].options.map((o) => o.label),
+    ["Draft first", "Cancelled first"]
+  );
+  const check = head_options(
+    {
+      key: "is_return",
+      label: "Is Return",
+      type: "text",
+      field: { fieldname: "is_return", fieldtype: "Check" },
+    },
+    at,
+    act
+  );
+  assert.deepEqual(
+    check[0].options.map((o) => o.label),
+    ["No first", "Yes first"]
+  );
+});

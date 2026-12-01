@@ -34,13 +34,13 @@ import { KINDS } from "../explore/new_columns.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
 import { doctype_words, often_doctypes, use_order } from "../doctype_groups.js";
 import { metric_icon, saved_metric_rows } from "./saved_metrics.js";
+import { DOCSTATUS } from "../field_words.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
 const holds_time = (f) =>
 	f &&
 	(f.fieldtype === "Datetime" ||
 		["creation", "modified"].includes(String(f.fieldname).split(".").pop()));
-export const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
 
 function self_of(v) {
 	const s = v.step.value?.source;

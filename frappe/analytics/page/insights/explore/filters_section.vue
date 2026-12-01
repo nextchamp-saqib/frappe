@@ -8,6 +8,7 @@
 //
 // Mounted by Explore and by the metric screen. It reads inject("explore"): { step, fields,
 // label_of, at, take, date_field, related, sources? }, one step of one source.
+import { value_words } from "../field_words.js";
 import { computed, inject, ref, watch } from "vue";
 import { Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -25,13 +26,7 @@ import {
 	filter_of,
 	UNDER,
 } from "../builder_shell/conditions.js";
-import {
-	condition_level,
-	DOCSTATUS,
-	fields_level,
-	nouns,
-	raw_value,
-} from "../builder_shell/levels.js";
+import { condition_level, fields_level, nouns, raw_value } from "../builder_shell/levels.js";
 import { period_key, period_words, range_of_period } from "../builder_shell/periods.js";
 import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
@@ -108,9 +103,8 @@ function summary(f) {
 	const field = field_of(f[0]);
 	const kind = filter_kind(field || { fieldtype: "Data" }, f);
 	const label = (v) => {
-		if (f[0] === "docstatus") return __(DOCSTATUS[v] ?? v);
-		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
-		return __(String(v));
+		// a document's status and a Check in words (field_words.js, critic 7 #9)
+		return value_words(field || { fieldname: f[0] }, v, __) ?? __(String(v));
 	};
 	// an amount of several currencies is compared in each row's own (critic 5 A-2)
 	const each_currency = (ex.in_each_currency?.value?.filters || []).includes(f[0]);

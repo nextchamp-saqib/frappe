@@ -3,12 +3,16 @@
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
+import { value_words } from "../field_words.js";
+
 const FORMATTED = ["Currency", "Float", "Int", "Percent", "Date", "Datetime"];
 
 export function format_value(value, column, host = {}, row = null) {
 	if (value === null || value === undefined || value === "") return "";
 	const fieldtype = column?.fieldtype;
-	if (fieldtype === "Check") return value ? __("Yes") : __("No");
+	// a document's status and a Check in words (critic 7 #9)
+	const words = value_words(column, value, __);
+	if (words !== null) return words;
 	// a metric's column says its format (Percent, Currency) and its currency
 	const kind =
 		column?.format === "Percent"

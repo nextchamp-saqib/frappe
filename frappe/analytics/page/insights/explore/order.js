@@ -2,18 +2,24 @@
 // ordered (its `sort`) and how many show (`limit`, with the rest as one row, `other`). Pure, so
 // the panel, the column heads and the tests read the same words.
 import { EACH_FIELDS, group_column, numbers_of, other_fits } from "./state.js";
+import { order_said, stored_words } from "../field_words.js";
 
 const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
 
 /** The groupings an order or a limit can be for: every grouping but a date by its grain, whose
- * axis keeps time's order. Each `{column, label, ranges, each}`. */
+ * axis keeps time's order. Each `{column, label, ranges, each, words}`. `field_of(fieldname)` is the
+ * step's field, when the caller has it: a document's status and a Check are ordered as stored, in
+ * their own order (Draft, Submitted, Cancelled), and said in its words (`words`, critic 7 #32). */
 function yes_no_names(ranges) {
 	const ends = ranges.map((r) => [Number(r[0]), Number(r[1])]);
 	const yes_no = ends.length === 2 && ends[0].join() === "0,0" && ends[1].join() === "1,1";
 	return yes_no ? ranges.map((r) => r[2]) : null;
 }
 
-export function orderable_groups(step, label_of) {
+// a field whose values are said in words of their own order: what its Order says for A to Z
+const own_order = (field) => (stored_words(field) ? field : null);
+
+export function orderable_groups(step, label_of, field_of = () => null) {
 	return step.group
 		.filter((g) => !g.interval)
 		.map((g) => {
@@ -25,6 +31,7 @@ export function orderable_groups(step, label_of) {
 				// a Check by Yes and No (named or not): its order is said in its names
 				yes_no: ranges ? yes_no_names(ranges.ui.ranges) : null,
 				each: Boolean(EACH_FIELDS[g.field]),
+				words: ranges ? null : own_order(field_of(g.field) || { fieldname: g.field }),
 			};
 		});
 }
@@ -42,6 +49,14 @@ export function read_sort(step, groups, names) {
 	return index >= 0 ? { kind: "value", index, dir: s.order || "desc" } : { kind: "rest" };
 }
 
+/** A grouping's direction in words: "A to Z", or a status's own order, "Draft first" (critic 7
+ * #32). */
+export function group_dir_words(g, dir, __ = fill) {
+	return (
+		(g?.words && order_said(g.words, dir, __)) || (dir === "asc" ? __("A to Z") : __("Z to A"))
+	);
+}
+
 /** The Order item's value (I2): "Largest first", "A to Z", "My order"; a second value or a
  * second grouping is named ("Net Sales: largest first", "Customer: A to Z"). */
 export function order_words(step, { groups, labels, names }, __ = fill) {
@@ -49,7 +64,9 @@ export function order_words(step, { groups, labels, names }, __ = fill) {
 	const many = step.group.length > 1;
 	// "Customer: largest first", "Customer: A to Z"
 	const lower = (w) => (/^[A-Z] to [A-Z]$/.test(w) ? w : w[0].toLowerCase() + w.slice(1));
-	const named = (who, what) => (who ? __("{0}: {1}", [who, lower(what)]) : what);
+	// a value's own word keeps its capital: "Document Status: Draft first"
+	const named = (who, what, own = false) =>
+		who ? __("{0}: {1}", [who, own ? what : lower(what)]) : what;
 	// a value ranks a grouping beside a date's grain (the groups over the whole range); beside
 	// another grouping it ranks the rows, which no one grouping names (critic 4 F-11)
 	const ranked = many && groups.length === 1 ? groups[0].label : "";
@@ -58,7 +75,11 @@ export function order_words(step, { groups, labels, names }, __ = fill) {
 		if (step.limit) return named(ranked, __("Largest first"));
 		if (groups.length === 1 && groups[0].yes_no) return __("{0}, then {1}", groups[0].yes_no);
 		if (groups.length && groups.every((g) => g.ranges)) return __("In the ranges' order");
-		return named(many && groups[0]?.label, __("A to Z"));
+		return named(
+			many && groups[0]?.label,
+			group_dir_words(groups[0], "asc", __),
+			Boolean(groups[0]?.words)
+		);
 	}
 	if (s.kind === "value") {
 		const what = s.dir === "asc" ? __("Smallest first") : __("Largest first");
@@ -68,7 +89,7 @@ export function order_words(step, { groups, labels, names }, __ = fill) {
 	const g = groups.find((x) => x.column === s.column);
 	const who = many ? g?.label : "";
 	if (s.kind === "mine") return named(who, __("My order"));
-	return named(who, s.dir === "asc" ? __("A to Z") : __("Z to A"));
+	return named(who, group_dir_words(g, s.dir, __), Boolean(g?.words));
 }
 
 /** The Show item's value: "All", "Top 10", "First 5, Other". The person's Other that the step

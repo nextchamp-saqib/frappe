@@ -15,6 +15,7 @@ import Section from "../builder_shell/section.vue";
 import ShowEditor from "./show_editor.vue";
 import { INTERVALS, other_after, reads_groups } from "./state.js";
 import {
+	group_dir_words,
 	order_words,
 	orderable_groups,
 	other_refusal,
@@ -26,7 +27,11 @@ import {
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
 const label_of = (f) => ex.group_label(ex.at.value, f);
-const groups = computed(() => (step.value ? orderable_groups(step.value, label_of) : []));
+// a step's field, so a status's order is said in its words (critic 7 #32)
+const field_of = (f) => ex.fields.value.find((x) => x.fieldname === f);
+const groups = computed(() =>
+	step.value ? orderable_groups(step.value, label_of, field_of) : []
+);
 const labels = computed(() => ex.labels.value);
 // a sort names a value by its label (the panel) or its key (a column head)
 const names = computed(() => labels.value.map((l, k) => [l, ex.value_keys.value[k]]));
@@ -100,8 +105,16 @@ function order_level() {
 					},
 			  ]
 			: [
-					{ key: `group:${g.column}:asc`, label: __("A to Z"), icon: SORT_ICONS.az },
-					{ key: `group:${g.column}:desc`, label: __("Z to A"), icon: SORT_ICONS.za },
+					{
+						key: `group:${g.column}:asc`,
+						label: group_dir_words(g, "asc", __),
+						icon: SORT_ICONS.az,
+					},
+					{
+						key: `group:${g.column}:desc`,
+						label: group_dir_words(g, "desc", __),
+						icon: SORT_ICONS.za,
+					},
 					{
 						key: `mine:${g.column}`,
 						label: __("My order…"),
