@@ -176,11 +176,15 @@ export function is_rate(f) {
  * currency before the document's), then other numbers, and rates and percentages last, since a
  * sum of an exchange rate means nothing (critic 87 #18). */
 export function number_fields(fields) {
+	// a twin labelled as its other ("Grand Total" both, as the engine describes base_grand_total)
+	// is the company's by its base_ name (critic 6 #17)
+	const company = new Set(currency_pairs(fields).values());
 	const weight = (f) => {
 		const label = String(f.label);
 		if (/rate|percent|discount|exchange|conversion/i.test(label) || f.fieldtype === "Percent")
 			return 3;
-		if (f.fieldtype === "Currency") return COMPANY.test(label) ? 0 : 1;
+		if (f.fieldtype === "Currency")
+			return COMPANY.test(label) || company.has(f.fieldname) ? 0 : 1;
 		return 2;
 	};
 	return fields

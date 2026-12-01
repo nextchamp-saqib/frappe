@@ -267,3 +267,19 @@ test("critic 6 #17: 'Sum of Grand Total' in the company's currency is found firs
     );
   }
 });
+
+test("critic 6 #17: a base_ amount labelled as its twin, as the engine describes it, is summed first", () => {
+  const fields = [
+    { fieldname: "grand_total", label: "Grand Total", fieldtype: "Currency" },
+    {
+      fieldname: "base_grand_total",
+      label: "Grand Total",
+      fieldtype: "Currency",
+    },
+    { fieldname: "total_qty", label: "Total Quantity", fieldtype: "Float" },
+  ];
+  assert.deepEqual(
+    number_fields(fields).map((f) => f.fieldname),
+    ["base_grand_total", "grand_total", "total_qty"]
+  );
+});
