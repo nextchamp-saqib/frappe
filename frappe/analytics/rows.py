@@ -45,6 +45,12 @@ def rows(spec: Spec, point=None, metric=None, start=0, limit=50, options=None) -
 
 	if isinstance(m, FormulaMetric):
 		return formula_parts(q, m, point)
+	if m.step and point.get("time") is not None and not q.interval:
+		# a step's period grouped again is drawn as time (`StepQuery.column_meta`): its point is that group
+		step = q.load_step(m.step)
+		for g in q.group_keys:
+			if g not in group and (step.columns.get(g) or {}).get("interval"):
+				group = {**group, g: point["time"]}
 	behind = Behind(q, m, point, group)
 	if m.step:
 		out = behind.step_rows(start, limit)

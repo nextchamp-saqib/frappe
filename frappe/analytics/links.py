@@ -417,6 +417,10 @@ class Links:
 		row: a new column, when every field it reads is one."""
 		if name in derived:
 			d = derived[name]
+			if isinstance(d, Related):
+				# a summary of the records that point at one DocType is a value of that DocType's rows only
+				anchor = (self.link_target(d.via) if self.has(d.via) else None) if d.via else self.doctype
+				return bool(anchor) and points_at(d, anchor)
 			return not is_calculated(d) or all(self.can_make(n, derived) for n in d.names())
 		return self.has(name)
 
@@ -589,6 +593,25 @@ def check_related(r: Related):
 		refuse(_("Related records need a DocType: {0} not found").format(r.doctype))
 	if r.via:
 		check_path(r.via)
+
+
+def points_at(r: Related, doctype: str) -> bool:
+	"""Whether the related records point at `doctype`: what `related_link` would not refuse."""
+	meta = frappe.get_meta(r.doctype)
+	if r.link_field == PARENT:
+		return bool(meta.istable) and doctype in parents_of(r.doctype)
+	df = meta.get_field(r.link_field)
+	if not df:
+		return False
+	if df.fieldtype == "Link":
+		return df.options == doctype
+	return df.fieldtype == "Dynamic Link"
+
+
+def related_owner(r: Related) -> str | None:
+	"""The DocType whose rows a summary is a value of, when its Link names one."""
+	df = frappe.get_meta(r.doctype).get_field(r.link_field)
+	return df.options if df and df.fieldtype == "Link" else None
 
 
 def related_link(r, anchor_doctype: str) -> tuple[list, str | None]:

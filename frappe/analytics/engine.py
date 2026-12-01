@@ -27,7 +27,14 @@ import frappe
 from frappe import _, _lt
 from frappe.analytics.calculated import Column, is_calculated, kind_of
 from frappe.analytics.currency import Amounts, Context, keeps_apart
-from frappe.analytics.links import Links, derived_group_column, need_read, parent_of, select_terms
+from frappe.analytics.links import (
+	Links,
+	derived_group_column,
+	need_read,
+	parent_of,
+	related_owner,
+	select_terms,
+)
 from frappe.analytics.periods import (
 	fill_periods,
 	moment,
@@ -58,6 +65,7 @@ from frappe.analytics.spec import (
 	Filter,
 	FormulaMetric,
 	RangeGroup,
+	Related,
 	RollingRange,
 	Rows,
 	SavedMetric,
@@ -1046,6 +1054,22 @@ class Query:
 		for f in self.filters:
 			for name in filter_fields(f):
 				if not has_field(name):
+					related = self.derived.get(name)
+					owner = (
+						related_owner(related) if isinstance(related, Related) and not related.via else None
+					)
+					if owner and isinstance(source, str):
+						# a summary of the records that point at another DocType: say whose value it is
+						frappe.throw(
+							_(
+								"The filter on {0} does not apply to {1}: {0} is a value of each {2}, and {1} reads {3}"
+							).format(
+								frappe.bold(_(related.label or name)),
+								frappe.bold(metric.label),
+								_(owner),
+								_(source),
+							)
+						)
 					frappe.throw(
 						_("The filter on {0} does not apply to {1}: its source has no such field").format(
 							frappe.bold(name), frappe.bold(metric.label)

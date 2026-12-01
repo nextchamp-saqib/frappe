@@ -99,6 +99,8 @@ def step_columns(result_columns: list[dict]) -> list[dict]:
 				"fieldtype": fieldtype,
 				"options": c.get("options") if fieldtype == "Link" else None,
 				"ignore_user_permissions": c.get("ignore_user_permissions"),
+				# a period keeps its grain: grouped again, it is still a time axis
+				"interval": c.get("interval") if c.get("kind") == "time" else None,
 				**amount_currency(c, by_name),
 			}
 		)
@@ -390,6 +392,10 @@ class StepQuery:
 			"fieldtype": c.fieldtype,
 			"options": c.options,
 		}
+		if c.get("interval"):
+			# the step's period, grouped again (a filter on its result): a time column of its grain,
+			# so a chart keeps its time axis (ticket 166's finding 1)
+			column |= {"kind": "time", "interval": c.interval}
 		if c.get("path_label"):
 			column["path_label"] = c.path_label
 		if c.get("ignore_user_permissions"):

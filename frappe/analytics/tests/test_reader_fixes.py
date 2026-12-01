@@ -561,3 +561,62 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertEqual(opened["locked"], "You cannot read Error Log")
 		spec = parse(frappe.db.get_value("Chart", name, "spec"))
 		self.assertFalse(api._spec_checker()(spec))
+
+	def test_a_step_by_month_filtered_on_its_values_is_still_by_month(self):
+		"""Ticket 166's finding 1: a filter on a step's values keeps its period a time axis, and the
+		rows behind one month are that month's."""
+		from frappe.analytics import rows as point_rows
+
+		by_month = {
+			"metrics": [
+				{"label": "Count", "doctype": DOCTYPE, "aggregate": "count", "date_field": "posting_date"}
+			],
+			"time": {"interval": "month", "range": {"from": "2026-09-01", "to": "2026-11-30"}},
+		}
+		spec = {
+			"version": 1,
+			"metrics": [{"label": "Records", "step": "By Month", "aggregate": "sum", "field": "count"}],
+			"group_by": ["period"],
+			"filters": [["count", ">", 0]],
+			"steps": {"By Month": by_month},
+		}
+		result = run(spec)
+		period = result["columns"][0]
+		self.assertEqual((period["kind"], period["interval"]), ("time", "month"))
+		self.assertEqual(
+			[[str(r[0])[:10], r[1]] for r in result["rows"]], [["2026-10-01", 4], ["2026-11-01", 2]]
+		)
+		# a chart sends a time point for a time column
+		behind = point_rows.rows(spec, {"time": result["rows"][1][0]}, "records")
+		self.assertEqual(behind["total"], 1)
+		self.assertEqual(str(behind["rows"][0]["period"])[:10], "2026-11-01")
+
+	def test_a_filter_on_a_related_value_is_refused_in_words_for_a_metric_of_another_doctype(self):
+		"""Ticket 166's finding 4: a summary of the records that point at one DocType is no field of
+		another's rows; the refusal says whose value it is, not how links are joined."""
+		spec = {
+			"version": 1,
+			"metrics": [
+				{"label": "Count", "doctype": DOCTYPE, "aggregate": "count"},
+				{"label": "Companies", "doctype": COMPANY, "aggregate": "count"},
+			],
+			"related": [
+				{
+					"key": "orders",
+					"label": "Orders",
+					"doctype": ORDER,
+					"link_field": "invoice",
+					"aggregate": "count",
+				}
+			],
+			"filters": [["orders", ">", 0]],
+		}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			run(spec)
+		self.assertIn(
+			f"is a value of each {DOCTYPE}, and <strong>Companies</strong> reads {COMPANY}",
+			str(caught.exception),
+		)
+		# on its own DocType it filters
+		spec["metrics"] = spec["metrics"][:1]
+		self.assertEqual(run(spec)["rows"], [[2]])
