@@ -7,7 +7,7 @@
 // product's when left empty), Only where (a filter of its own, the Filters section's steps), Save
 // as Metric, Duplicate, and the columns that go beside it; then the values it can change to, its
 // own marked. The Count a grouping shows is the product's: the first value takes its place.
-import { value_words } from "../field_words.js";
+import { is_docstatus, value_words } from "../field_words.js";
 import { computed, inject, ref, watch } from "vue";
 import { Button, call, Dialog, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -49,6 +49,7 @@ import {
 	show_as_short,
 	value_label,
 	value_unit,
+	row_noun,
 	with_id,
 } from "./state.js";
 
@@ -235,6 +236,9 @@ function blocked(n) {
 	// whose and for what, as every refusal for a role says it (critic 6 r2 #4)
 	if (can_save_metric.value === false) return __("You cannot create metrics");
 	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
+	// a Metric names no parent to read a child table's rows through (critic 7 #3)
+	if (step.value.source.parent_doctype)
+		return __("A value of {0} is saved with the chart", [row_noun(step.value.source)]);
 	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
 	if (n.doctype) return "";
@@ -354,7 +358,9 @@ function change_row(action, words, icon) {
 function cond_field(name) {
 	if (name === "docstatus")
 		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Select" };
-	return field_of(name);
+	const field = field_of(name);
+	// a child row's document's status, matched as the three words too
+	return field && is_docstatus(field) ? { ...field, fieldtype: "Select" } : field;
 }
 const cond_label = (name) => cond_field(name)?.label || label_of(name);
 // a condition in the one way a condition is said (`condition_said`, critic 5 A-4): "Status is

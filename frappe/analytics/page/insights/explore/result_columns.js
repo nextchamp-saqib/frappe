@@ -4,7 +4,7 @@
 // a document status and a Check in words. Amounts stay numbers: the list writes them in their
 // currency's own format.
 import { period_label } from "../chart/chart_config.js";
-import { value_words } from "../field_words.js";
+import { is_docstatus, value_words } from "../field_words.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 // the name the engine gives a step's period column (spec.py PERIOD)
@@ -17,7 +17,7 @@ const date_key_of = (c) => `${c.name}:date`;
 const is_period = (c) => c.kind === "time" || (c.name === PERIOD && c.kind !== "metric");
 
 function type_of(c) {
-	if (c.name === "docstatus") return "text";
+	if (is_docstatus(c)) return "text";
 	if (c.kind === "time" || c.kind === "group") return "text";
 	if (c.name === PERIOD && c.kind !== "metric") return "text";
 	// the earliest or latest of a date is a day, not a number
