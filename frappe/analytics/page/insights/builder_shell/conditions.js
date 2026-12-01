@@ -179,6 +179,9 @@ export function condition_summary(
 		// an empty value among others reads as a person says it: "Open, Replied or empty"
 		const given = Array.isArray(raw) ? raw : [raw];
 		const values = all.filter((v, k) => given[k] != null && given[k] !== "").map(label);
+		// one empty value: what "is set" says, as Desk's filter says it
+		if (!values.length && all.length === 1 && ["=", "!="].includes(op))
+			return { text: value.not ? __("is set") : __("is not set"), more: 0 };
 		if (values.length < all.length && op !== UNDER) {
 			const shown = values.slice(0, 2).join(", ");
 			const more = Math.max(values.length - 2, 0);
@@ -230,7 +233,8 @@ const SAID_WITH_IS = new Set(["=", "!=", "in", "not in", UNDER]);
 export function condition_said(name, filter, kind, opts = {}) {
 	const { text, more } = condition_summary(filter, kind, opts);
 	if (!text) return name || "";
-	const is = ["list", "text"].includes(kind) && SAID_WITH_IS.has(filter[1]);
+	const is =
+		["list", "text"].includes(kind) && SAID_WITH_IS.has(filter[1]) && !/^is /.test(text);
 	const value = more ? `${text} +${more}` : text;
 	return [name, is ? (opts.__ || ID)("is") : "", value].filter(Boolean).join(" ");
 }

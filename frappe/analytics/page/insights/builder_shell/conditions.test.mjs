@@ -258,7 +258,11 @@ test("a condition reads one way: the cases a metric's description shares", async
     readFileSync(new URL("./conditions.cases.json", import.meta.url), "utf8")
   );
   for (const c of cases) {
-    const label = c.check ? (v) => (Number(v) ? "Yes" : "No") : String;
+    const label = c.check
+      ? (v) => (Number(v) ? "Yes" : "No")
+      : c.docstatus
+      ? (v) => ["Draft", "Submitted", "Cancelled"][v]
+      : String;
     assert.equal(condition_said(c.label, c.filter, c.kind, { label }), c.says);
     // the item says the same words after the field's name and its "is", never others
     const { text } = condition_summary(c.filter, c.kind, { label });

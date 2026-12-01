@@ -130,7 +130,7 @@ class TestDescribe(IntegrationTestCase):
 		(critic 4 #17)."""
 		self.assertEqual(
 			api.condition_in_words(["status", "in", ["Open", "Closed", None]], "ToDo"),
-			"Status is one of Open, Closed or empty",
+			"Status is Open, Closed or empty",
 		)
 		self.assertEqual(api.condition_in_words(["status", "=", None], "ToDo"), "Status is not set")
 		self.assertEqual(
@@ -156,18 +156,34 @@ class TestDescribe(IntegrationTestCase):
 		day = frappe.utils.formatdate
 		self.assertEqual(
 			api.condition_in_words(["creation", ">=", "2026-04-01"], ENTRY),
-			f"Created On at least {day('2026-04-01')}",
+			f"Created On From {day('2026-04-01')}",
 		)
 		# a period or "set" of a date field stays in words: no day to format
 		self.assertEqual(
 			api.condition_in_words(["creation", "timespan", "this month"], ENTRY),
-			"Created On is in this month",
+			"Created On This month",
 		)
 		self.assertEqual(api.condition_in_words(["creation", "is", "set"], ENTRY), "Created On is set")
 		# a text compared stays as it is
-		self.assertEqual(
-			api.condition_in_words(["status", "like", "%Open%"], ENTRY), "Status contains %Open%"
+		self.assertEqual(api.condition_in_words(["status", "like", "%Open%"], ENTRY), "Status contains Open")
+
+	def test_a_condition_reads_as_every_screen_says_it(self):
+		"""One condition, one sentence: the cases `conditions.test.mjs` holds the island's words to
+		(critic 5 A-4)."""
+		path = frappe.get_app_path(
+			"frappe", "analytics", "page", "insights", "builder_shell", "conditions.cases.json"
 		)
+		with open(path) as f:
+			cases = json.load(f)
+		for c in cases:
+			field, op, value = c["filter"]
+			if c.get("docstatus"):
+				value = ["Draft", "Submitted", "Cancelled"][value]
+			with self.subTest(c["says"]):
+				self.assertEqual(
+					api.condition_words(c["label"], [field, op, value], c["kind"], c.get("check", False)),
+					c["says"],
+				)
 
 	def test_the_forms_own_fields_are_left_out(self):
 		fields = self.fields()

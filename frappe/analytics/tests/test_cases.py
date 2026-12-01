@@ -3121,6 +3121,8 @@ class TestCases(IntegrationTestCase):
 		limited = [{"doctype": PREFIX + "Company", "values": [KAVERI], "count": 1}]
 		self.assertEqual(api.query(spec)["limited_by"], limited)
 		self.assertEqual(api.get_chart_data(rows)["result"]["limited_by"], limited)
+		# Explore's list reads its rows through get_rows: it says so too (critic 5 C-8)
+		self.assertEqual(api.get_rows(fixture_spec(self.cases["RV08"]["rows"]))["limited_by"], limited)
 
 	def test_a_result_names_the_first_ten_records_it_is_limited_to_and_counts_them(self):
 		"""A reader allowed hundreds of customers is not sent every name with each result."""

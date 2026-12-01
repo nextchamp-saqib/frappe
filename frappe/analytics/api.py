@@ -1366,10 +1366,11 @@ def get_rows(
 		query = replace(query, filters=(*query.filters, *period))
 	start = max(0, int(start or 0))
 	limit = max(1, min(int(limit or 20), MAX_PAGE))
-	if query.source.step:
-		return step_rows(query, start, limit)
-	out = doctype_rows(query, start, limit)
-	return with_why_empty(out, query) if not start else out
+	out = step_rows(query, start, limit) if query.source.step else doctype_rows(query, start, limit)
+	# a list a permission narrows says so, as a number or a chart of the same rows does (critic 5 C-8)
+	if not out.get("not_permitted") and (limits := limited_by(spec_doctypes(query))):
+		out["limited_by"] = limits
+	return with_why_empty(out, query) if not start and not query.source.step else out
 
 
 @frappe.whitelist()
@@ -1729,74 +1730,117 @@ def in_words(m: dict) -> str:
 
 # the operators whose value can be a day, said as the site writes it
 DAY_OPS = frozenset(("=", "!=", ">", "<", ">=", "<=", "between", "in", "not in"))
+NUMERIC_TYPES = frozenset(("Int", "Float", "Currency", "Percent", "Duration"))
 
 
 def condition_in_words(f, doctype=None) -> str:
-	"""A metric's filter as its description says it, in the words and formats a card's subtitle
-	uses (`card_filters.js` `describe_filters`): "Grand Total more than 3,00,000", "Posting Date
-	01-04-2026 to 30-06-2026"."""
+	"""A metric's filter as its description says it: the field's label, then `condition_words`."""
 	field, op, value = f
-	op = str(op).lower()
-	label = field
-	df = None
+	label, kind, check = field, None, False
 	if doctype and field == "docstatus":
-		label = _("Document Status")
+		label, kind = _("Document Status"), "list"
 		value = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}.get(frappe.utils.cint(value), value)
 	elif doctype and frappe.db.exists("DocType", doctype, cache=True):
 		meta = frappe.get_meta(doctype)
 		label = _(meta.get_label(field))
-		df = meta.get_field(field)
-		# a Check reads Yes or No, as Desk's list filter says it
-		if df and df.fieldtype == "Check" and str(value) in ("0", "1"):
-			value = _("Yes") if str(value) == "1" else _("No")
-	op_words = {
-		"=": _("is"),
-		"!=": _("is not"),
-		"in": _("is one of"),
-		"not in": _("is not one of"),
-		">": _("more than"),
-		"<": _("less than"),
-		">=": _("at least"),
-		"<=": _("at most"),
-		"like": _("contains"),
-		"not like": _("does not contain"),
-		"is": _("is"),
-		# two ends read "1,000 to 5,000", as the panel's item says them
-		"between": "",
-		"timespan": _("is in"),
-		"descendants of (inclusive)": _("is in"),
-	}
-	compared = op in (">", "<", ">=", "<=", "between")
+		if df := meta.get_field(field):
+			check = df.fieldtype == "Check"
+			if df.fieldtype in DATE_TYPES:
+				kind = "date"
+			elif df.fieldtype in NUMERIC_TYPES:
+				kind = "number"
+			elif df.fieldtype in ("Select", "Check", "Link"):
+				kind = "list"
+			else:
+				kind = "text"
+	return condition_words(label, [field, op, value], kind, check)
+
+
+def condition_words(label: str, f, kind: str | None = None, check: bool = False) -> str:
+	"""A condition in the words every screen says it (`conditions.js` `condition_said`; the cases
+	in `builder_shell/conditions.cases.json` hold both to one sentence, critic 5 A-4): "Status is
+	Unpaid, Overdue", "Grand Total more than 3,00,000", "Is Return is Yes", "Created On This
+	month". `kind` is how the field is matched (list, number, text, date), else read from the value;
+	`check`: a Check's 1 and 0 read Yes and No."""
+	_field, op, value = f
+	op = str(op).lower()
+	one = value[0] if isinstance(value, list | tuple) and value else value
+	if kind is None:
+		if op == "timespan" or (isinstance(one, str) and re.match(r"\d{4}-\d{2}-\d{2}", one)):
+			kind = "date"
+		elif op in ("like", "not like"):
+			kind = "text"
+		elif isinstance(one, int | float) and not isinstance(one, bool) and op not in ("in", "not in"):
+			kind = "number"
+		else:
+			kind = "list"
+	if kind == "number" and op in ("in", "not in"):
+		kind = "list"
 
 	def said(v):
-		# an empty value is said, never "None"
 		if v in (None, ""):
 			return _("not set")
-		# a day as the site writes it; a number compared with its separators, whole without ".00"
-		# ("this month" of a timespan, "set" of an `is`, stay words)
-		if op in DAY_OPS and isinstance(v, str) and re.match(r"\d{4}-\d{2}-\d{2}", v):
+		if check and str(v) in ("0", "1"):
+			return _("Yes") if str(v) == "1" else _("No")
+		if kind == "date" and isinstance(v, str) and re.match(r"\d{4}-\d{2}-\d{2}", v):
 			return frappe.utils.formatdate(v)
-		if compared and not isinstance(v, bool):
+		if kind == "number":
 			try:
 				n = float(v)
 			except (TypeError, ValueError):
 				return str(v)
 			return frappe.utils.fmt_money(n, precision=0 if n.is_integer() else None)
-		return str(v)
+		return _(str(v))
 
-	if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
-		value = _("{0} to {1}").format(said(value[0]), said(value[1]))
-	elif isinstance(value, list | tuple):
-		# an empty value among others reads as a person says it: "Open, Replied or empty" (critic 5 #22)
-		named = [said(v) for v in value if v not in (None, "")]
-		if len(named) < len(value):
-			value = _("{0} or empty").format(", ".join(named)) if named else _("empty")
-		else:
-			value = ", ".join(named)
+	if op == "is":
+		text = _("is set") if str(value).lower() == "set" else _("is not set")
+		return f"{label} {text}"
+	if op in ("like", "not like"):
+		word = _("contains {0}") if op == "like" else _("does not contain {0}")
+		return f"{label} " + word.format(str(value or "").strip("%"))
+	if kind == "date":
+		if op == "timespan":
+			words = str(value or "")
+			return f"{label} " + _(words[:1].upper() + words[1:])
+		if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
+			return f"{label} " + _("{0} to {1}").format(said(value[0]), said(value[1]))
+		word = {
+			"=": _("on {0}"),
+			"!=": _("not on {0}"),
+			">": _("after {0}"),
+			">=": _("From {0}"),
+			"<": _("before {0}"),
+			"<=": _("Up to {0}"),
+		}.get(op, op + " {0}")
+		return f"{label} " + word.format(said(value))
+	if kind == "number":
+		if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
+			return f"{label} " + _("{0} to {1}").format(said(value[0]), said(value[1]))
+		word = {
+			"=": _("equals"),
+			"!=": _("is not"),
+			">": _("more than"),
+			">=": _("at least"),
+			"<": _("less than"),
+			"<=": _("at most"),
+		}.get(op, op)
+		return f"{label} {word} {said(value)}"
+	# a list (or a text matched whole): "is", the values, "not" before them
+	values = list(value) if isinstance(value, list | tuple) else [value]
+	if op == DESCENDANTS:
+		under = _("{0} or under them") if len(values) > 1 else _("{0} or under it")
+		return f"{label} " + _("is") + " " + under.format(", ".join(said(v) for v in values))
+	if len(values) == 1 and values[0] in (None, "") and op in ("=", "!="):
+		return f"{label} " + (_("is not set") if op == "=" else _("is set"))
+	named = [said(v) for v in values if v not in (None, "")]
+	# an empty value among others reads as a person says it: "Open, Replied or empty"
+	if len(named) < len(values):
+		shown = _("{0} or empty").format(", ".join(named)) if named else _("empty")
 	else:
-		value = said(value)
-	words = op_words.get(op, op)
-	return " ".join(part for part in (label, words, value) if part)
+		shown = ", ".join(named)
+	if op in ("!=", "not in"):
+		shown = _("not {0}").format(shown)
+	return f"{label} " + _("is") + f" {shown}"
 
 
 @frappe.whitelist()
