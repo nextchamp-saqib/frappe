@@ -7,7 +7,7 @@
 //
 // Mounted by the Insights page for /desk/insights/metrics/<name> and /desk/insights/metrics/new.
 import { computed, nextTick, ref, watch } from "vue";
-import { Alert, Badge, call, Dialog } from "frappe-ui";
+import { Alert, Badge, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
@@ -20,7 +20,9 @@ import { plural } from "../explore/state.js";
 import ChartNote from "../chart/chart_note.vue";
 import { write_chart } from "../charts.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
+import DeleteDialog from "../delete_dialog.vue";
 import DiscardDialog from "../discard_dialog.vue";
+import { metric_holders } from "../in_use.js";
 import NumberCard from "../builder_shell/number_card.vue";
 import { has_values, number_figures } from "../builder_shell/number_figures.js";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
@@ -191,7 +193,9 @@ watch(
 	{ immediate: true }
 );
 const readonly_note = computed(() => {
-	if (m.can_write.value) return "";
+	// a refused reader cannot read its numbers: the refusal says so, and nothing beside it says
+	// "You can read this metric" (critic 6 #9)
+	if (m.can_write.value || m.refused.value) return "";
 	const who = [...(changers.value?.roles || [])];
 	if (changers.value?.owner) who.unshift(changers.value.owner);
 	return who.length
@@ -204,6 +208,30 @@ const renaming = ref(false);
 const deleting = ref(false);
 const delete_error = ref("");
 const busy = ref(false);
+// what uses it, asked when Delete is chosen: one in use is not deleted, and the confirm says so
+// before it offers Delete (critic 6 #28)
+const holders = ref(null);
+const delete_words = {
+	asking: __("Looking for the charts and formulas that use it…"),
+	held: __("These charts and formulas use it. Remove it from them first:"),
+	unread: (n) =>
+		n === 1
+			? __("1 more that you cannot read uses it.")
+			: __("{0} more that you cannot read use it.", [n]),
+	free: __("No chart or formula uses it. This cannot be undone."),
+};
+function ask_delete() {
+	delete_error.value = "";
+	holders.value = null;
+	deleting.value = true;
+	m.where_used()
+		.then((used) => (holders.value = metric_holders(used || {})))
+		.catch((e) => {
+			// not known: Delete is offered, and the server's refusal is said if it comes
+			holders.value = metric_holders({});
+			delete_error.value = error_text(e, __);
+		});
+}
 function rename() {
 	if (m.dirty.value) {
 		host.notify?.(__("Save or discard your changes before you rename the metric"), "orange");
@@ -408,10 +436,7 @@ function report() {
 			actions.push({ label: __("Rename"), onClick: rename });
 			actions.push({
 				label: __("Delete"),
-				onClick: () => {
-					delete_error.value = "";
-					deleting.value = true;
-				},
+				onClick: ask_delete,
 			});
 		}
 		actions.push({ label: __("Copy Link"), onClick: copy_link });
@@ -681,27 +706,16 @@ ask_before_leaving(host, unsaved, async () => {
 			@discard="discard_question.answer(true)"
 		/>
 		<RenameDialog v-model:open="renaming" :name="m.name.value || ''" @renamed="renamed" />
-		<Dialog
+		<DeleteDialog
 			v-model:open="deleting"
-			size="md"
-			:title="__('Delete {0}?', [m.title.value])"
-			:actions="[
-				{ label: __('Cancel'), onClick: ({ close }) => close() },
-				{
-					label: __('Delete'),
-					variant: 'solid',
-					theme: 'red',
-					loading: busy,
-					onClick: remove,
-				},
-			]"
+			:title="m.title.value"
+			:holders="holders"
+			:words="delete_words"
+			:busy="busy"
+			:error="delete_error"
 			data-metric="delete"
-		>
-			<p class="text-p-base text-ink-gray-7">
-				{{ __("A metric that a chart or a formula uses cannot be deleted.") }}
-			</p>
-			<p v-if="delete_error" class="mt-2 text-p-sm text-ink-red-4">{{ delete_error }}</p>
-		</Dialog>
+			@delete="remove"
+		/>
 		<ChangeWarning
 			v-model:open="warning"
 			:title="m.title.value"

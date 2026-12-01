@@ -1,7 +1,8 @@
 <script setup>
 // The two questions the chart menu asks (chart_actions.js): Rename, its one name; and Delete,
 // which first says which dashboards hold the chart. A chart a dashboard holds is not deleted: the
-// dashboard would lose a card in silence, so the dialog names them, with a way to each.
+// dashboard would lose a card in silence, so the confirm names them, with a way to each, and offers
+// no Delete (delete_dialog.vue, as a metric's).
 import { computed, ref } from "vue";
 import { Button, call, Dialog, ErrorMessage, FormControl } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -10,7 +11,8 @@ import { error_text } from "./errors.js";
 
 import { dashboards_holding } from "./chart_actions.js";
 import { save_as_read } from "./charts.js";
-import { dashboard_href, go } from "./explore_link.js";
+import DeleteDialog from "./delete_dialog.vue";
+import { chart_holders, is_held } from "./in_use.js";
 
 const emit = defineEmits(["renamed", "deleted"]);
 const host = useHost();
@@ -66,7 +68,7 @@ function remove(chart) {
 		});
 }
 async function do_remove() {
-	if (busy.value || holding.value?.length !== 0) return;
+	if (busy.value || !holding.value || is_held(chart_holders(holding.value))) return;
 	busy.value = true;
 	error.value = "";
 	try {
@@ -81,10 +83,13 @@ async function do_remove() {
 		busy.value = false;
 	}
 }
-function open_dashboard(d) {
-	removing.value = null;
-	go(host, dashboard_href(d.name));
-}
+const delete_words = {
+	asking: __("Looking for the dashboards that hold it…"),
+	held: __(
+		"It is a card on these dashboards. Take it off them first, so none loses a card without a word:"
+	),
+	free: __("No dashboard holds it. This cannot be undone."),
+};
 
 defineExpose({ rename, remove });
 </script>
@@ -115,50 +120,15 @@ defineExpose({ rename, remove });
 		</template>
 	</Dialog>
 
-	<Dialog
+	<DeleteDialog
 		:open="Boolean(removing)"
-		size="md"
-		:title="__('Delete {0}?', [removing?.title || removing?.name || ''])"
+		:title="removing?.title || removing?.name || ''"
+		:holders="chart_holders(holding)"
+		:words="delete_words"
+		:busy="busy"
+		:error="error"
 		data-chart-dialog="delete"
 		@update:open="(v) => !v && (removing = null)"
-	>
-		<div class="flex flex-col gap-3 text-p-base text-ink-gray-7">
-			<p v-if="holding === null">{{ __("Looking for the dashboards that hold it…") }}</p>
-			<template v-else-if="holding.length">
-				<p>
-					{{
-						__(
-							"It is a card on these dashboards. Take it off them first, so none loses a card without a word:"
-						)
-					}}
-				</p>
-				<ul class="flex flex-col gap-1" data-chart-held-by>
-					<li v-for="d in holding" :key="d.name">
-						<Button
-							variant="ghost"
-							icon-left="lucide-layout-dashboard"
-							:label="d.dashboard_name || d.name"
-							@click="open_dashboard(d)"
-						/>
-					</li>
-				</ul>
-			</template>
-			<p v-else>{{ __("No dashboard holds it. This cannot be undone.") }}</p>
-			<ErrorMessage v-if="error" :message="error" />
-		</div>
-		<template #actions>
-			<div class="flex justify-end gap-2">
-				<Button :label="__('Cancel')" @click="removing = null" />
-				<Button
-					variant="solid"
-					theme="red"
-					:label="__('Delete')"
-					:loading="busy"
-					:disabled="holding?.length !== 0"
-					data-chart-delete-confirm
-					@click="do_remove"
-				/>
-			</div>
-		</template>
-	</Dialog>
+		@delete="do_remove"
+	/>
 </template>
