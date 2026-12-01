@@ -5,7 +5,7 @@
 // "not shown". Grouped, the section lists the new columns only: Group By and Values pick what
 // shows. + ends with "Make a new column…"; grouped, it opens the kinds at once. A new column opens
 // in its editor; removing one that something uses asks first, naming it (A4).
-import { computed, inject, ref } from "vue";
+import { computed, inject, nextTick, ref } from "vue";
 import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -83,13 +83,31 @@ const open = ref(null);
 // a list's fields not shown yet; a date goes on to its grain, as in Group By
 function list_root(index) {
 	const current = index >= 0 ? items.value[index]?.key : null;
-	return fields_level(ex, {
+	const level = fields_level(ex, {
 		mode: "column",
 		accept: (f) =>
 			!f.each &&
 			!f.related &&
-			(f.fieldname === current || !shown.value.includes(f.fieldname)),
+			(index < 0 || f.fieldname === current || !shown.value.includes(f.fieldname)),
 		placeholder: index < 0 ? __("Add a column…") : __("Show instead…"),
+	});
+	// a field shown already is listed and marked, as Group By's + marks one grouped; picked, its
+	// item opens (critic 6 #18, #45)
+	if (index < 0)
+		for (const group of level.groups || [])
+			for (const it of group.items)
+				if (it.field && shown.value.includes(it.field.fieldname)) {
+					it.hint = it.hint ? __("shown · {0}", [it.hint]) : __("shown");
+					it.hint_always = true;
+				}
+	return level;
+}
+// once the + picker has closed, the item opens as a click on it opens it
+function open_item(key) {
+	const k = items.value.findIndex((it) => it.key === key);
+	nextTick(() => {
+		const el = section_el.value?.$el?.querySelector?.(`[data-focus-key="column:${key}"]`);
+		if (el && k >= 0) edit(el, k);
 	});
 }
 function add({ anchor, opener }) {
@@ -165,6 +183,7 @@ function picked({ item, value, path }) {
 	const k = o.index >= 0 && o.index < shown.value.length ? o.index : -1;
 	const unit = SCREEN_TO_SPEC[item?.key];
 	const before = k >= 0 ? made_of(shown.value[k]) : null;
+	if (o.index === -1 && !unit && shown.value.includes(name)) return open_item(name);
 	if (!unit || unit === "day") {
 		place(name, k);
 		if (before && kind_of(before) === "period") drop_unused(before.key);

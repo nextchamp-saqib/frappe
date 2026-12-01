@@ -4,7 +4,7 @@
 // groups (each value, or in ranges); Related records at the foot bring a value of each record's
 // related list as a new column. A click on an item opens it on its choice now: a date on its
 // grain, with Back to its field.
-import { computed, inject, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { useHost } from "@framework/ui/island";
@@ -148,6 +148,13 @@ function mark_grouped(level) {
 function add({ anchor, opener }) {
 	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
 }
+// once the + picker has closed, the item opens as a click on it opens it
+function open_item(key, k) {
+	nextTick(() => {
+		const el = section_el.value?.$el?.querySelector?.(`[data-focus-key="${key}"]`);
+		if (el) edit(el, k);
+	});
+}
 function edit(el, k) {
 	// U2: the field list at once, the field checked; its grain, steps or ranges are its next level
 	const g = step.value.group[k];
@@ -176,6 +183,10 @@ function picked({ item, value, path }) {
 	const before = k >= 0 ? step.value.group[k] : null;
 	let g = { field: name };
 	const last = path[path.length - 1];
+	// a field grouped already, picked as it is from +, is that grouping: its own item opens on it,
+	// its grain or ranges its next level (A1, critic 6 #18)
+	if (open.value.index === -1 && k >= 0 && last === row && item?.key !== "ranges")
+		return open_item(`group:${ex.at.value}:${k}`, k);
 	if (is_date(row.field) && last !== row) g.interval = last.key;
 	// a date grouped by its grain and picked again from + (which offers no second grain) keeps it
 	else if (open.value.index < 0 && before?.interval && before.field === name)
