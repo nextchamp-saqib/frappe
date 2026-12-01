@@ -1763,12 +1763,13 @@ def condition_in_words(f, doctype=None) -> str:
 		label = _(meta.get_label(field))
 		if df := meta.get_field(field):
 			check = df.fieldtype == "Check"
-			if df.fieldtype in DATE_TYPES:
+			# a Check is listed as Yes or No, though its empty value is 0 as a number's is
+			if df.fieldtype in ("Select", "Check", "Link"):
+				kind = "list"
+			elif df.fieldtype in DATE_TYPES:
 				kind = "date"
 			elif df.fieldtype in NUMERIC_TYPES:
 				kind = "number"
-			elif df.fieldtype in ("Select", "Check", "Link"):
-				kind = "list"
 			else:
 				kind = "text"
 	return condition_words(label, [field, op, value], kind, check)
