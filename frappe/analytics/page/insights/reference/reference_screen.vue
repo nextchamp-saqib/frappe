@@ -564,12 +564,15 @@ const SECTIONS = [
 				</div>
 				<!-- the imperative dialogs' host: the island's mount renders no FrappeUIProvider -->
 				<Dialogs />
+				<!-- Dialog lays its actions in the order given, at the right; frappe-ui's own playground
+				     gives Cancel then the main button, and dialog.confirm and dialog.prompt draw the
+				     main button rightmost (critic 6 #23) -->
 				<Dialog
 					v-model:open="dialog.plain"
 					title="Save chart"
 					:actions="[
-						{ label: 'Save', variant: 'solid', onClick: ({ close }) => close() },
 						{ label: 'Cancel', onClick: ({ close }) => close() },
+						{ label: 'Save', variant: 'solid', onClick: ({ close }) => close() },
 					]"
 				>
 					<div class="flex flex-col gap-3">
