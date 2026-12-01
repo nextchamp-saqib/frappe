@@ -1205,7 +1205,7 @@ test("removing the first Group By under a second one takes the second with it", 
   const { steps, gone } = reconcile(built, after, tctx);
   // the first step shows rows now, which no later step reads: what went is named (critic 4 F-2)
   assert.equal(steps.length, 1);
-  assert.deepEqual(gone, ["the ranges of Count"]);
+  assert.deepEqual(gone, ["the group by Count"]);
 });
 
 test("critic 4 F-2: removing what a later step rests on names what goes with it, before it goes", () => {

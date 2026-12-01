@@ -1175,11 +1175,8 @@ function follow_columns(step, follow, label, __) {
 		const c = step.calculated.find((x) => x.fieldname === g.field && x.ui?.ranges);
 		const name = follow(c ? c.ui.of : g.field);
 		if (!name) {
-			gone.push(
-				c
-					? __("the ranges of {0}", [label(c.ui.of)])
-					: __("the group by {0}", [label(g.field)])
-			);
+			// ranges and steps alike: "the ranges of" misnamed a grouping by steps (critic 5 A-15)
+			gone.push(__("the group by {0}", [label(c ? c.ui.of : g.field)]));
 			if (c) step.calculated = step.calculated.filter((x) => x !== c);
 			continue;
 		}
