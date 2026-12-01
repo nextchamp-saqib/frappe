@@ -218,7 +218,13 @@ class Column:
 					terms.append(term if empty is None else fn.NullIf(term, ValueWrapper(empty)))
 				if c.otherwise is not None:
 					terms.append(ValueWrapper(c.otherwise))
-				return terms[0] if len(terms) == 1 else Coalesce(*terms)
+				value = terms[0] if len(terms) == 1 else Coalesce(*terms)
+				pairs = self.amounts()[1]
+				if not pairs:
+					return value
+				# only where its amounts are in one currency (`amounts`), as an arithmetic's
+				same = [self.side(a, for_filtering) == self.side(b, for_filtering) for a, b in pairs]
+				return Case().when(Criterion.all(same), value)
 			case Arithmetic():
 				value = self.arithmetic(parse_formula(c.formula), for_filtering)
 				_path, pairs = self.amounts()
@@ -277,7 +283,7 @@ class Column:
 		"""The rows on which this arithmetic has no value because two of its amounts are in different
 		currencies, or one says none (`term`); None when every row has one currency. A number over it
 		says how many it leaves out (critic 5 C-6)."""
-		if not isinstance(self.c, Arithmetic):
+		if not isinstance(self.c, Arithmetic | FirstSet):
 			return None
 		pairs = self.amounts()[1]
 		if not pairs:
@@ -307,20 +313,46 @@ class Column:
 		each value it has is in one currency, never ₹ less $ (critic 5 C-6)."""
 		c = self.c
 		pairs: list[tuple[str, str]] = []
-		if not isinstance(c, Arithmetic):
+		if not isinstance(c, Arithmetic | FirstSet):
 			return None, pairs
 
 		def of(name):
 			if name in self.derived:
 				d = self.derived[name]
 				return (
-					Column(d, self.links, self.derived).amounts_path() if isinstance(d, Arithmetic) else None
+					Column(d, self.links, self.derived).amounts_path()
+					if isinstance(d, Arithmetic | FirstSet)
+					else None
 				)
 			if self.fieldtype(name) != "Currency":
 				return None
 			path = self.links.currency_path_of(name, {})
 			# an amount through a Link whose currency this row cannot name
 			return path if path or self.is_stored(name) else "?"
+
+		if isinstance(c, FirstSet):
+			# each row's value is the amount set first, as an arithmetic's: only on a row whose
+			# amounts are in one currency, that of the first (critic 5 C-24)
+			if self.fieldtype_of_result() != "Currency":
+				return None, pairs
+			paths = [of(p) for p in c.paths]
+			first = paths[0]
+			for b in paths[1:]:
+				if first and b and "?" in (first, b) and first != b:
+					refuse(
+						_("{0} takes amounts of two currencies: {1}. Filter to one currency").format(
+							frappe.bold(name_of(c)), ", ".join(self.label(p) for p in c.paths)
+						)
+					)
+				if first and b and first != b and is_currency_code(first) and is_currency_code(b):
+					refuse(
+						_("{0} takes amounts of two currencies: {1} and {2}").format(
+							frappe.bold(name_of(c)), first, b
+						)
+					)
+				if first and b and first != b and (first, b) not in pairs:
+					pairs.append((first, b))
+			return first, pairs
 
 		def walk(node):
 			kind = node[0]

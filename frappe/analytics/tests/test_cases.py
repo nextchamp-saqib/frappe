@@ -2431,7 +2431,8 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual([(e["field"], e["value"]) for e in result["not_permitted"]], [("company", HARBOR)])
 
 	def test_first_set_passes_over_a_number_that_is_not_set(self):
-		"""Frappe stores an unfilled number as 0, and `is set` reads it so: a first set falls past it."""
+		"""Frappe stores an unfilled number as 0, and `is set` reads it so: a first set falls past it.
+		A first set of an amount is in its currency: summed per currency, never ₹ and $ in one."""
 		column = {"key": "off", "label": "Off", "first_set": ["discount_amount"], "else": 7}
 		spec = fixture_spec(
 			{
@@ -2444,12 +2445,18 @@ class TestCases(IntegrationTestCase):
 			}
 		)
 		frappe.set_user(USERS["kaveri"])
-		got = api.query(spec)["rows"][0][0]
+		self.assertEqual(api.query(spec)["refused"]["reason"], "several_currencies")
+		got = dict(api.query({**spec, "group_by": ["currency"]})["rows"])
 		rows = self.data.mine(self.data.si, "kaveri")
 		self.assertTrue(
 			any(not r["discount_amount"] for r in rows) and any(r["discount_amount"] for r in rows)
 		)
-		self.assertTrue(_same(got, sum(r["discount_amount"] or 7 for r in rows)))
+		want = {}
+		for r in rows:
+			want[r["currency"]] = want.get(r["currency"], 0) + (r["discount_amount"] or 7)
+		self.assertEqual(got.keys(), want.keys())
+		for currency, total in want.items():
+			self.assertTrue(_same(got[currency], total), (currency, got[currency], total))
 
 	def test_a_text_column_trims_and_is_never_empty_text(self):
 		"""A word of a text is read after its leading spaces; an empty text is not set. Lowered, the

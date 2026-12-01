@@ -989,6 +989,50 @@ class TestMixedCurrencies(IntegrationTestCase):
 		finally:
 			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[0])
 
+	def test_a_first_set_of_amounts_is_in_their_currency_and_none_where_theirs_differ(self):
+		"""The first set of Amount (its ledger's currency) and Own (the row's own): an amount in that
+		currency on each row where both say one, and no value where they differ, as an arithmetic's
+		(critic 5 C-24, a preview on Stock Entry wrote amounts without their currency)."""
+		from frappe.analytics.api import get_rows
+
+		first = {"key": "first", "label": "First", "first_set": ["amount", "own_amount"]}
+
+		def values():
+			rows = get_rows(
+				{
+					"version": 1,
+					"source": {"doctype": self.DOCTYPE},
+					"columns": ["name", "amount", "first"],
+					"calculated": [first],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			column = next(c for c in rows["columns"] if c["name"] == "first")
+			self.assertEqual(column["currency_field"], "ledger.currency")
+			return {r["name"]: (r["first"], r["amount"]) for r in rows["rows"]}
+
+		self.assertTrue(all(v == a for v, a in values().values()))
+		frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[1])
+		try:
+			got = values()
+			self.assertIsNone(got[self.amounts[0]][0])
+			self.assertEqual(got[self.amounts[1]][0], got[self.amounts[1]][1])
+			result = run(
+				{
+					"version": 1,
+					"calculated": [first],
+					"metrics": [{**self.metric("first"), "key": "total"}],
+					"group_by": ["ledger"],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			self.assertEqual(
+				result["left_out"],
+				[{"metric": "total", "label": "Amount", "doctype": self.DOCTYPE, "rows": 1}],
+			)
+		finally:
+			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[0])
+
 	def test_a_new_column_over_two_currency_fields_takes_only_a_currency_of_its_amounts(self):
 		"""A currency named for it must be one of its amounts' (each value is in both), and a column
 		over a column that names a code compares that code (review of critic 5 C-6)."""
