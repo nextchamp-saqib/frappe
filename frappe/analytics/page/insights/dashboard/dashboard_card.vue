@@ -886,6 +886,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 						:more_loading="more_loading"
 						:pages="true"
 						surface="card"
+						:framed="false"
 						@more="more_rows"
 					/>
 				</ChartContainer>

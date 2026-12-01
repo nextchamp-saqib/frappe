@@ -41,6 +41,8 @@ const props = defineProps({
 	// a Table chart's totals and colour scale (result_list.vue)
 	foot_row: { type: Object, default: null },
 	cell_style: { type: Function, default: null },
+	// false inside a frame of the caller's (a Table chart's card): the frame is the table's one
+	framed: { type: Boolean, default: true },
 	// a row is a button that emits `open` (row, the clicked column's key), as a Table's row drills in
 	clickable: { type: Boolean, default: false },
 	// the result's partial buckets (frappe.analytics.engine), said on the period's first and last row
@@ -93,7 +95,8 @@ const has_more = computed(
 <template>
 	<div class="flex min-h-0 flex-1 flex-col" data-explore="table">
 		<ResultList
-			class="flex-1 rounded-5 border border-outline-gray-1"
+			class="flex-1"
+			:class="framed ? 'rounded-5 border border-outline-gray-1' : ''"
 			:columns="columns"
 			:rows="rows"
 			:state="state"

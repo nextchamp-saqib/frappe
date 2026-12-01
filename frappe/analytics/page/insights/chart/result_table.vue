@@ -1,6 +1,7 @@
 <script setup>
 // The Table chart type: every column of the result in the result list (explore/result_view.vue),
-// as a list card and the rows behind a point show theirs: one frame, one way of sizing columns,
+// as a list card and the rows behind a point show theirs: one frame (the card it is drawn in,
+// never a box of its own inside it), one way of sizing columns,
 // one foot. A click on a header sorts; a total under each metric. Drawn in the charts' own
 // container, so its title and its loading, error and empty states read like every other chart's.
 // A card too small for its rows scrolls them, as a list card does.
@@ -114,6 +115,7 @@ const sort_of = computed(() => (sort.value.by ? sort.value : saved.value));
 		<ResultView
 			class="h-full"
 			listed
+			:framed="false"
 			:columns="list_columns"
 			:rows="rows"
 			:sort="sort_of"
