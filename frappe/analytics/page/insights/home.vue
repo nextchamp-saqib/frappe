@@ -307,7 +307,7 @@ const CARD =
 						:aria-expanded="options.length > 0"
 						aria-controls="insights-home-results"
 						:placeholder="placeholder"
-						:aria-label="__('Find a DocType, dashboard, metric or chart')"
+						:aria-label="__('Find a DocType, metric, dashboard or chart')"
 						@keydown="on_key"
 					>
 						<template #prefix>

@@ -41,3 +41,39 @@ const tab = defineModel({ type: String, default: "Data" });
 		</Tabs>
 	</aside>
 </template>
+
+<style>
+/* The panel beside the result while the island has room for both: a result no narrower than the
+panel, 19rem and its 2rem of gutters beside the panel's 19rem. Narrower, the panel goes under the
+result and the page scrolls as one, as on a phone. Measured on the island (insights.vue), not the
+window: Desk's sidebar takes 280px of it (critic 7 #15: at 900 the result was 273px). Each class
+twice, to win over the utilities it replaces whatever order the styles load in. */
+@container insights (min-width: 40rem) {
+	.builder-page.builder-page {
+		flex-direction: row-reverse;
+		overflow: hidden;
+	}
+	.builder-result.builder-result {
+		min-height: 0;
+	}
+	.metric-chart.metric-chart {
+		height: auto;
+		min-height: 180px;
+		flex-basis: 50%;
+	}
+	.metric-rows.metric-rows {
+		min-height: 0;
+	}
+}
+@container insights (max-width: 39.99rem) {
+	.builder-panel.builder-panel {
+		order: 9999;
+		width: 100%;
+		border-left-width: 0;
+		border-top-width: 1px;
+	}
+	.builder-chart.builder-chart {
+		max-height: 20rem;
+	}
+}
+</style>

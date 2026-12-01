@@ -519,21 +519,17 @@ ask_before_leaving(host, unsaved, async () => {
 		<div
 			v-else
 			ref="page_el"
-			class="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
+			class="builder-page flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base"
 			data-builder-page
 		>
-			<PanelTabs
-				v-if="panel_open"
-				:tabs="['Data']"
-				class="max-md:order-last max-md:w-full max-md:border-l-0 max-md:border-t"
-			>
+			<PanelTabs v-if="panel_open" :tabs="['Data']" class="builder-panel">
 				<template #Data>
 					<MetricPanel :m="m" :readonly_note="readonly_note" />
 				</template>
 			</PanelTabs>
 
 			<main
-				class="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3 md:min-h-0"
+				class="builder-result flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3"
 				:aria-label="__('Result')"
 				data-builder-main
 			>
@@ -618,7 +614,7 @@ ask_before_leaving(host, unsaved, async () => {
 				/>
 				<div
 					v-if="show_chart"
-					class="h-[260px] shrink-0 overflow-hidden rounded-5 border border-outline-gray-2 p-3 md:h-auto md:min-h-[180px] md:basis-[50%]"
+					class="metric-chart h-[260px] shrink-0 overflow-hidden rounded-5 border border-outline-gray-2 p-3"
 					:class="dim"
 					:aria-busy="replacing || undefined"
 					data-metric="chart"
@@ -656,7 +652,7 @@ ask_before_leaving(host, unsaved, async () => {
 				/>
 				<ResultView
 					v-else-if="!empty"
-					class="min-h-[320px] md:min-h-0"
+					class="metric-rows min-h-[320px]"
 					:class="dim"
 					:aria-busy="replacing || undefined"
 					:columns="table?.columns || []"

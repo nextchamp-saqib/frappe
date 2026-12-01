@@ -277,14 +277,10 @@ defineExpose({ refresh, result, made_from });
 
 <template>
 	<div
-		class="flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base md:flex-row-reverse md:overflow-hidden"
+		class="builder-page flex h-full min-h-0 w-full flex-col overflow-y-auto bg-surface-base"
 		data-builder-page
 	>
-		<PanelTabs
-			v-if="panel_open"
-			:tabs="['Data']"
-			class="max-md:order-last max-md:w-full max-md:border-l-0 max-md:border-t"
-		>
+		<PanelTabs v-if="panel_open" :tabs="['Data']" class="builder-panel">
 			<template #Data>
 				<Section
 					:title="__('Made from')"
@@ -341,7 +337,7 @@ defineExpose({ refresh, result, made_from });
 			</template>
 		</PanelTabs>
 		<main
-			class="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3 md:min-h-0"
+			class="builder-result flex min-w-0 flex-1 flex-col gap-3 px-4 pb-3 pt-3"
 			:aria-label="__('Result')"
 			data-builder-main
 		>
@@ -407,7 +403,7 @@ defineExpose({ refresh, result, made_from });
 			<!-- below md the page scrolls: 58% of a long result would be screens tall -->
 			<div
 				v-else-if="show_chart && !asks_a_way"
-				class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden max-md:max-h-80"
+				class="builder-chart min-h-[180px] shrink-0 basis-[58%] overflow-hidden"
 				:class="[
 					dim,
 					chart.chart_type === 'Table'

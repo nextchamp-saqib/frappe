@@ -70,14 +70,17 @@ watch(
 </script>
 
 <template>
-	<component
-		:is="target.screen"
-		v-if="target.screen"
-		:key="route[0]"
-		:route="target.route"
-		:query="target.query"
-		@title="emit('title', $event)"
-		@actions="emit('actions', $event)"
-	/>
-	<Home v-else @title="emit('title', $event)" @actions="emit('actions', $event)" />
+	<!-- the room the island has, which a screen's panel reads (panel_tabs.vue), not the window's -->
+	<div class="h-full w-full" style="container: insights / inline-size">
+		<component
+			:is="target.screen"
+			v-if="target.screen"
+			:key="route[0]"
+			:route="target.route"
+			:query="target.query"
+			@title="emit('title', $event)"
+			@actions="emit('actions', $event)"
+		/>
+		<Home v-else @title="emit('title', $event)" @actions="emit('actions', $event)" />
+	</div>
 </template>
