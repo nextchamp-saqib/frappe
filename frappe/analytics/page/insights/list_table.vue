@@ -18,7 +18,7 @@
 //   and a fitted one also leaves before the table would scroll sideways;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
 // - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button, Dropdown, Skeleton } from "frappe-ui";
 import {
 	List,
@@ -364,10 +364,14 @@ function slide(way) {
 	el?.scrollBy({ left: way * el.clientWidth * 0.8, behavior: "smooth" });
 }
 const anchors = {};
+// said at once and on every change, and taken back when the table leaves (a result unmounts it
+// while it loads): a caller's ‹ › never outlive what they scroll
 watch(
 	() => [edges.left.value, edges.right.value],
-	([left, right]) => emit("sideways", { left, right })
+	([left, right]) => emit("sideways", { left, right }),
+	{ immediate: true }
 );
+onBeforeUnmount(() => emit("sideways", { left: false, right: false }));
 defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 </script>
 

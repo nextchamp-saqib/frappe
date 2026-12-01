@@ -234,14 +234,13 @@ test("critic 6 #17, #19: a period's date and an ID are the parts a table never c
   ];
   const list = list_columns(columns);
   assert.equal(list[0].keep_key, "posting_date:date");
-  // a group's value is a name, not an ID of the row
-  assert.equal(list[1].id, undefined);
-  assert.equal(list[2].id, true);
-  assert.equal(list[3].id, undefined);
-  assert.equal(
-    list_columns([{ name: "customer", fieldtype: "Link" }])[0].id,
-    true
-  );
+  // a Link is not made a figure by its fieldtype: a long name gives way as text, and an ID
+  // that reads as a code is read whole by its values (list_fit.js whole_kind)
+  for (const c of [
+    ...list,
+    ...list_columns([{ name: "customer", fieldtype: "Link" }]),
+  ])
+    assert.equal(c.id, undefined, c.key);
   const partial = { last: { period: "2026-12-01", to: "2026-12-01" } };
   const [row] = list_rows(
     columns,
@@ -253,4 +252,19 @@ test("critic 6 #17, #19: a period's date and an ID are the parts a table never c
   );
   assert.match(row.posting_date, /^Dec 2026 \(/);
   assert.equal(row["posting_date:date"], "Dec 2026");
+});
+
+test("a metric's Decimals reach the list (critic 6 #22)", () => {
+  const [one, none] = list_columns([
+    {
+      name: "share",
+      kind: "metric",
+      fieldtype: "Percent",
+      format: "Percent",
+      precision: 1,
+    },
+    { name: "count", kind: "metric", fieldtype: "Int" },
+  ]);
+  assert.equal(one.precision, 1);
+  assert.equal("precision" in none, false);
 });

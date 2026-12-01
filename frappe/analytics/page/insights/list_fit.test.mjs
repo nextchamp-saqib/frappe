@@ -224,6 +224,12 @@ describe("a text read whole, as a figure (ticket 142 F-40)", () => {
     assert.equal(whole_kind(["USD", "INR"]), "code");
     assert.equal(whole_kind(["Kaveri Traders", "Harbor Supply"]), "short");
     assert.equal(whole_kind(["Concord Facility Services"]), null);
+    // a Link's values: a code is an ID, a full name is a name
+    assert.equal(whole_kind(["CUST-00012", "CUST-00013"]), "code");
+    assert.equal(
+      whole_kind(["Kaveri Traders Private Limited – Bangalore"]),
+      null
+    );
   });
 });
 

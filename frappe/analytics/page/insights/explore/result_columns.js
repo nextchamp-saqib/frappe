@@ -41,16 +41,11 @@ export function list_columns(columns, { __ = ID } = {}) {
 	return columns.map((c) => {
 		const type = type_of(c);
 		const out = { key: c.name, label: c.label || c.name, type };
-		// a period's date is never cut, only its note (critic 6 #17). In a list of records the ID
-		// and a Link's value are IDs, read whole as a code is (#19); a group's value is the name
-		// of what the row counts, a text that gives way (and whole up to half the box when the
-		// table scrolls)
+		// a period's date is never cut, only its note (critic 6 #17). An ID is never cut either,
+		// but a Link's value is an ID only when it reads as a code ("ACC-SINV-2026-01395"): a
+		// Customer named by its full name is a name. The list tells them apart by the values
+		// (list_fit.js `whole_kind`), so a Link carries no mark of its own here
 		if (is_period(c)) out.keep_key = date_key_of(c);
-		else if (
-			c.kind !== "group" &&
-			(c.name === "name" || ["Link", "Dynamic Link"].includes(c.fieldtype))
-		)
-			out.id = true;
 		if (several && c.currency_group && whose(c).length)
 			out.label = __("Currency of {0}", [whose(c).join(", ")]);
 		if (type === "currency") {
@@ -58,6 +53,8 @@ export function list_columns(columns, { __ = ID } = {}) {
 			else if (c.currency_by) out.currency_key = currency_key_of(c);
 			else if (c.currency) out.currency = c.currency;
 		}
+		// a metric's Decimals: "50.0%" at 1, not "50%" (critic 6 #22, result_format.js)
+		if (Number.isInteger(c.precision)) out.precision = c.precision;
 		// an added change has nothing to compare with in its first period
 		if (c.show_as) out.blank = "—";
 		else if (c.kind === "group" || c.kind === "time")

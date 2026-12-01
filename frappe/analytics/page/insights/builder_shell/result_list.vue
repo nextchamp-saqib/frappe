@@ -47,14 +47,14 @@ defineExpose({ slide: (way) => table.value?.slide(way) });
 
 const text = (r, c) =>
 	c.format ? c.format(r[c.key], r) : cell_text(r[c.key], c, r, props.locale, props.formats);
-// a number, a date and an ID are figures, never cut; a period's date neither, only its note
-// (list_table.vue fits the columns, totals included)
+// a number and a date are figures, never cut; a period's date neither, only its note; an ID or
+// a code is read whole by its values (list_table.vue fits the columns, totals included)
 const columns = computed(() =>
 	props.columns.map((c) => ({
 		key: c.key,
 		label: c.label,
 		width: c.width,
-		figure: is_numeric(c) || c.type === "date" || Boolean(c.id),
+		figure: is_numeric(c) || c.type === "date",
 		keep: c.keep_key ? (row) => row[c.keep_key] : undefined,
 		align: is_numeric(c) ? "end" : undefined,
 		format: (_, row) => text(row, c),
