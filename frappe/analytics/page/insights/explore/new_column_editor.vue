@@ -121,8 +121,9 @@ async function pick(accept, title, placeholder, extra) {
 }
 
 // arithmetic: the box over number fields and number columns; a Check's 1 and 0 are no number
-// to work with (critic 5 C-17)
-const number = (f) => field_kind(f) === "number" && f?.fieldtype !== "Check";
+// to work with, nor Document Status's 0, 1 and 2: both are states (critic 5 C-17)
+const number = (f) =>
+	field_kind(f) === "number" && f?.fieldtype !== "Check" && f?.fieldname !== "docstatus";
 const choices = computed(() => {
 	const named = [...new Set(tokens.value.filter((t) => t.v).map((t) => t.v))];
 	const made = (step.value?.calculated || [])
