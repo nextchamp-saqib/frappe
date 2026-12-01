@@ -31,6 +31,8 @@ const props = defineProps({
 	surface: { type: String, default: "card" },
 	// the last day of the result's range, for `options.axis_to_range_end`
 	range_end: { type: String, default: null },
+	// the days the result read (its `covers`): a Number's change is only against a period read
+	covers: { type: Object, default: null },
 	// the spec's first N: over groups that keep currencies apart, said to be in each currency
 	limit: { type: Number, default: null },
 	options: { type: Object, default: () => ({}) },
@@ -86,6 +88,7 @@ const parsed = computed(() => {
 				limited_by: props.limited_by || undefined,
 				totals: props.totals || undefined,
 				range_end: props.range_end || undefined,
+				covers: props.covers || undefined,
 				limit: props.limit || undefined,
 			}),
 		};

@@ -277,7 +277,10 @@ class Column:
 	def side(self, path: str, for_filtering: bool) -> Term:
 		"""One currency of a pair (`amounts`): a column over a column that names its code compares
 		that code."""
-		return ValueWrapper(path) if is_currency_code(path) else self.ref(path, for_filtering)
+		# a currency field stored empty says none, as one not set does
+		if is_currency_code(path):
+			return ValueWrapper(path)
+		return fn.NullIf(self.ref(path, for_filtering), ValueWrapper(""))
 
 	def currency_gap(self, unset_only: bool = False) -> Criterion | None:
 		"""The rows on which this arithmetic has no value because two of its amounts are in different
@@ -319,11 +322,12 @@ class Column:
 		def of(name):
 			if name in self.derived:
 				d = self.derived[name]
-				return (
-					Column(d, self.links, self.derived).amounts_path()
-					if isinstance(d, Arithmetic | FirstSet)
-					else None
-				)
+				if not isinstance(d, Arithmetic | FirstSet):
+					return None
+				# a column over a column has no value where that one has none: its pairs are ours
+				inner, inner_pairs = Column(d, self.links, self.derived).amounts()
+				pairs.extend(p for p in inner_pairs if p not in pairs)
+				return inner
 			if self.fieldtype(name) != "Currency":
 				return None
 			path = self.links.currency_path_of(name, {})

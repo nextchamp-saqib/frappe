@@ -73,7 +73,10 @@ export function ranges_overlap(ranges) {
 		for (let j = i + 1; j < ends.length; j++) {
 			const [a, b] = ends[i];
 			const [c, d] = ends[j];
-			if (Math.max(a, c) < Math.min(b, d)) return [i, j];
+			const lo = Math.max(a, c);
+			const hi = Math.min(b, d);
+			// both ends are in a range: a one-number range on another's end is in both too
+			if (lo < hi || (lo === hi && (a === b || c === d))) return [i, j];
 		}
 	return null;
 }

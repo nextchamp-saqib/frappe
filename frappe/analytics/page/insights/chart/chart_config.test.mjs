@@ -266,6 +266,22 @@ describe("Number", () => {
     assert.equal(config.delta.unit, " pts");
   });
 
+  test("a change only against a period the result read", () => {
+    const sum = { ...SALES, aggregate: "sum" };
+    const rows = [["2026-11-01", 300]];
+    // October was read and had nothing: from nothing, in the value's unit
+    assert.equal(
+      chart_config("Number", [MONTH, sum], rows, {}, ENV).delta.value,
+      300
+    );
+    // October was not read: no change
+    const covers = { from: "2026-11-01", end: "2026-11-30" };
+    assert.equal(
+      chart_config("Number", [MONTH, sum], rows, {}, { ...ENV, covers }).delta,
+      null
+    );
+  });
+
   test("no rows is empty", () => {
     assert.equal(chart_config("Number", [SALES], [], {}, ENV).empty, true);
   });

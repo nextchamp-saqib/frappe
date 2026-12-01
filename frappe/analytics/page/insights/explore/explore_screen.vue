@@ -1112,6 +1112,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:rows="result.rows"
 							:partial="result.partial"
 							:range_end="result.covers?.end || null"
+							:covers="result.covers || null"
 							:options="chart_options"
 							:card="false"
 							@drawn="(d) => (drawn = d)"

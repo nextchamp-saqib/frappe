@@ -847,6 +847,7 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:totals="result.totals || null"
 					:order="own_spec?.order_by || null"
 					:range_end="result.covers?.end || null"
+					:covers="result.covers || null"
 					:limit="own_spec?.limit || null"
 					:options="options"
 					:title="title"

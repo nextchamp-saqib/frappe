@@ -1035,6 +1035,18 @@ class TestMixedCurrencies(IntegrationTestCase):
 				result["left_out"],
 				[{"metric": "total", "label": "Amount", "doctype": self.DOCTYPE, "rows": 1}],
 			)
+			# a column over it has no value there either, and the number over that says so too
+			twice = {"key": "twice", "label": "Twice", "arithmetic": "{first} * 2", "format": "currency"}
+			result = run(
+				{
+					"version": 1,
+					"calculated": [first, twice],
+					"metrics": [{**self.metric("twice"), "key": "total"}],
+					"group_by": ["ledger"],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			self.assertEqual(result["left_out"][0]["rows"], 1)
 		finally:
 			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[0])
 
