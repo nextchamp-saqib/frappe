@@ -1940,6 +1940,25 @@ test("a formula over a saved metric is in the metric's unit: an amount ÷ 2 is a
   assert.equal(half({ "Net Sales": "currency" }).format, "currency");
   // a metric whose unit is not known yet stays a number until it is
   assert.equal(half({}).format, "number");
+  // so is one over a saved metric taken as the formula's own part, not shown (ticket 150)
+  const own = new_step(SI);
+  own.numbers = [
+    {
+      kind: "formula",
+      id: "h",
+      label: "Half ordered",
+      parts: [{ kind: "saved", name: "Net Sales" }],
+      tokens: [{ part: 0 }, { op: "/" }, { n: "2" }],
+    },
+  ];
+  const own_half = to_spec([own], 0, {
+    ...ctx,
+    metric_units: { "Net Sales": "currency" },
+  }).metrics[0];
+  assert.equal(own_half.format, "currency");
+  assert.deepEqual(own_half.parts, [
+    { metric: "Net Sales", key: own_half.parts[0].key },
+  ]);
   assert.equal(metric_unit({ format: "Currency" }), "currency");
   assert.equal(metric_unit({ format: "" }), "number");
 });

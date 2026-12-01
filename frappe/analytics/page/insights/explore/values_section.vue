@@ -158,23 +158,30 @@ function value(n) {
 // -- a value of another DocType (grammar U3, choice 6): it says which, and counts by its own date
 // and filters. A saved metric's DocType is the site's to say.
 const metric_doctypes = ref({});
+async function learn_metrics(names) {
+	const asked = names.filter((m) => !(m in metric_doctypes.value));
+	if (!asked.length) return;
+	const found = await call("frappe.analytics.api.search_metrics", { names: asked }).catch(
+		() => []
+	);
+	const out = { ...metric_doctypes.value };
+	for (const m of found || []) out[m.name] = m.doctype;
+	metric_doctypes.value = out;
+	// and its unit, which a formula over it follows (U5)
+	ex.metric_units.value = {
+		...ex.metric_units.value,
+		...Object.fromEntries((found || []).map((m) => [m.name, metric_unit(m)])),
+	};
+}
+// a saved metric shown, or one a formula takes as its own part ("Net Sales ÷ 2")
 watch(
-	() => shown.value.filter((n) => n.kind === "saved").map((n) => n.name),
-	async (names) => {
-		const asked = names.filter((m) => !(m in metric_doctypes.value));
-		if (!asked.length) return;
-		const found = await call("frappe.analytics.api.search_metrics", { names: asked }).catch(
-			() => []
-		);
-		const out = { ...metric_doctypes.value };
-		for (const m of found || []) out[m.name] = m.doctype;
-		metric_doctypes.value = out;
-		// and its unit, which a formula over it follows (U5)
-		ex.metric_units.value = {
-			...ex.metric_units.value,
-			...Object.fromEntries((found || []).map((m) => [m.name, metric_unit(m)])),
-		};
-	},
+	() =>
+		shown.value.flatMap((n) =>
+			n.kind === "saved"
+				? [n.name]
+				: (n.parts || []).filter((p) => p.kind === "saved").map((p) => p.name)
+		),
+	learn_metrics,
 	{ immediate: true }
 );
 // the saved metrics, for the value picker's first group (the source's certified) and its search,
@@ -725,8 +732,11 @@ async function pick_own_part(pick_field) {
 	for (;;) {
 		const got = await pick_field(own_part_level(where), null);
 		if (!got) return null;
-		if (got.path?.[0]?.key !== "own:where")
+		if (got.path?.[0]?.key !== "own:where") {
+			// a saved metric's unit, which the formula's Show as follows, before it is shown
+			if (got.number?.kind === "saved") await learn_metrics([got.number.name]);
 			return got.number ? (where.length ? { ...got.number, where } : got.number) : null;
+		}
 		const filter = condition_from(got.path, got.value);
 		if (filter) where.push(filter);
 	}

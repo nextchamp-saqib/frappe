@@ -107,8 +107,9 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 			<template v-for="(t, k) in tokens" :key="k">
 				<span
 					v-if="is_named(t)"
-					class="inline-flex h-6 max-w-full items-center truncate rounded-3 bg-surface-white px-1.5 text-base shadow-sm"
+					class="inline-block h-6 max-w-full truncate rounded-3 bg-surface-white px-1.5 text-base leading-6 shadow-sm"
 					:class="missing(t) ? 'text-ink-red-7' : 'text-ink-gray-8'"
+					:title="name(t)"
 					data-chip
 					>{{ name(t) }}</span
 				>
@@ -159,7 +160,9 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 				v-for="c in choices"
 				:key="c.key"
 				size="sm"
+				class="max-w-full"
 				:label="c.label"
+				:tooltip="c.label"
 				data-formula-value
 				@click="push({ ...c.token })"
 			/>

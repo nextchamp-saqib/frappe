@@ -579,7 +579,9 @@ function step_spec(steps, i, ctx) {
 		const at = (t) => shown.findIndex((x) => x.id === t.v);
 		const key_of_token = (t) => (t.v ? keys[at(t)] : parts[t.part]?.key);
 		const format_of = (t) => {
-			if (t.part !== undefined) return parts[t.part]?.format || "number";
+			// a saved metric taken as its own part is in its Format, as one shown is
+			if (t.part !== undefined)
+				return parts[t.part]?.format || def_format(n.parts?.[t.part] || {});
 			const k = at(t);
 			return metrics[k]?.format || (k >= 0 ? def_format(shown[k]) : "number");
 		};
