@@ -110,7 +110,7 @@ async function refresh() {
 		// the chart's own spec, asked again: what was on screen still answers it
 		if (can_retry(e) && result.value && !had_way)
 			stale.value = {
-				...stale_note(e, shown_time, { __, locale: host.locale }),
+				...stale_note(e, shown_time, { __, host }),
 				retry: refresh,
 			};
 		else {
@@ -171,7 +171,7 @@ async function more() {
 	} catch (e) {
 		// the rows read so far stay
 		stale.value = {
-			...stale_note(e, shown_time, { __, locale: host.locale, more: true }),
+			...stale_note(e, shown_time, { __, host, more: true }),
 			retry: more,
 		};
 	} finally {

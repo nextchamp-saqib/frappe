@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { can_retry, error_text, stale_note } from "./errors.js";
+import { can_retry, clock_text, error_text, stale_note } from "./errors.js";
 
 test("a refusal says the site's reason as plain text, never its markup (ticket 90)", () => {
   const e = Object.assign(new Error("x"), {
@@ -61,9 +61,7 @@ test("a fault in the page is not a site out of reach", () => {
 
 test("a failed refresh says the result on screen is old, and what failed (critic 5 B-3)", () => {
   const at = new Date(2026, 10, 30, 14, 5);
-  const note = stale_note(new TypeError("Failed to fetch"), at, {
-    locale: "en-GB",
-  });
+  const note = stale_note(new TypeError("Failed to fetch"), at);
   assert.equal(note.text, "Could not refresh: this is the result of 14:05");
   assert.match(note.description, /Could not reach the site/);
   assert.equal(note.short, "Not refreshed since 14:05");
@@ -75,4 +73,20 @@ test("a failed refresh says the result on screen is old, and what failed (critic
     stale_note(new TypeError("Failed to fetch"), at, { more: true }).text,
     "Could not load more rows"
   );
+});
+
+test("a failed refresh tells the time on the site's clock, as the site writes a time (critic 6 #29)", () => {
+  // 09:00 UTC is 14:30 in Kolkata, whatever the browser's zone; the site writes HH:mm:ss
+  const at = new Date(Date.UTC(2026, 11, 1, 9, 0, 5));
+  const asked = [];
+  const host = {
+    timezone: "Asia/Kolkata",
+    format: (v, df) => (asked.push([v, df.fieldtype]), v),
+  };
+  const note = stale_note(new TypeError("Failed to fetch"), at, { host });
+  assert.equal(note.text, "Could not refresh: this is the result of 14:30:05");
+  assert.deepEqual(asked, [["14:30:05", "Time"]]);
+  assert.doesNotMatch(note.text, /AM|PM/);
+  // no host format: the 24-hour clock of the site's zone
+  assert.equal(clock_text(at, { time_zone: "America/New_York" }), "04:00");
 });

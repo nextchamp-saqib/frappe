@@ -3,6 +3,8 @@
 // or one the site failed on, says only that, since its words are the system's. Pure, so node tests
 // it: the caller passes its `__`.
 
+import { time_of } from "./dates.js";
+
 const same = (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i] ?? "");
 
 /** `e`: what frappe-ui's `call` rejects with. */
@@ -22,13 +24,25 @@ export function error_text(e, __ = same) {
 	return refused ? __("You cannot read {0}", [refused[1]]) : text;
 }
 
+/** A moment as the site writes a time (`host.format` of a Time, System Settings' Time Format) on
+ * the site's clock (`host.timezone`), never the browser's (critic 6 #29); without a host, "14:05". */
+export function clock_text(at, { time_zone = null, format = null } = {}) {
+	if (!at) return "";
+	const hms = time_of(at, time_zone);
+	let text = "";
+	try {
+		text = format ? format(hms, { fieldtype: "Time" }) : "";
+	} catch {
+		text = "";
+	}
+	return text || hms.slice(0, 5);
+}
+
 /** A refresh that failed while a result is on screen: the result stays, said to be of `at` (a
  * Date), with what failed under it and a Retry (grammar T5). `more`: the next page failed, the
- * rows read so far stay. */
-export function stale_note(e, at, { __ = same, locale, more = false } = {}) {
-	const time = at
-		? at.toLocaleTimeString(locale || undefined, { hour: "numeric", minute: "2-digit" })
-		: "";
+ * rows read so far stay. `host` gives the site's clock and its time format (`clock_text`). */
+export function stale_note(e, at, { __ = same, host = null, more = false } = {}) {
+	const time = clock_text(at, { time_zone: host?.timezone, format: host?.format });
 	return {
 		text: more
 			? __("Could not load more rows")

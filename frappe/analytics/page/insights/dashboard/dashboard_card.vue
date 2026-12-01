@@ -200,7 +200,7 @@ async function load() {
 	} catch (e) {
 		if (id !== request) return;
 		if (can_retry(e) && data.value && !way.value && asked === shown_question) {
-			stale.value = stale_note(e, shown_time, { __, locale: host.locale });
+			stale.value = stale_note(e, shown_time, { __, host });
 			return;
 		}
 		data.value = null;

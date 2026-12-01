@@ -6,8 +6,8 @@ const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 
 // Now, as the clock reads in `time_zone` (the host's), as a naive Date: the server's times are
 // naive in the site's zone, so both are read the same way.
-function now_in(time_zone) {
-	const d = new Date();
+const now_in = (time_zone) => in_zone(new Date(), time_zone);
+function in_zone(d, time_zone) {
 	if (!time_zone) return d;
 	try {
 		const parts = Object.fromEntries(
@@ -33,6 +33,13 @@ function now_in(time_zone) {
 }
 
 export const today = (time_zone) => ymd(now_in(time_zone));
+
+// A moment's time of day as the site's clock reads it, "14:05:09": what the host's Time format
+// writes (critic 6 #29), never the browser's clock
+export function time_of(date, time_zone) {
+	const d = in_zone(date, time_zone);
+	return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
 
 export function now_datetime(time_zone) {
 	const d = now_in(time_zone);
