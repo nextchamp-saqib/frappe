@@ -127,6 +127,21 @@ async function on_empty_action(key) {
 	if (item) item.click();
 	else section?.querySelector("button")?.focus();
 }
+// a number being replaced by a change of the metric is dimmed while it loads, never the old answer
+// with no sign (T4, critic 6 #12); Load More's button says its own load
+const loading_more = ref(false);
+watch(
+	() => m.loading.value,
+	(v) => !v && (loading_more.value = false)
+);
+const replacing = computed(
+	() => m.loading.value && !loading_more.value && Boolean(m.number.value)
+);
+const dim = computed(() =>
+	replacing.value
+		? "pointer-events-none opacity-40 transition-opacity delay-150 duration-200"
+		: ""
+);
 const show_chart = computed(
 	() =>
 		m.has_chart.value &&
@@ -527,6 +542,8 @@ ask_before_leaving(host, unsaved, async () => {
 				<NumberCard
 					v-if="(m.is_formula.value || m.doc.document_type) && !m.refused.value"
 					class="shrink-0 sm:max-w-sm"
+					:class="dim"
+					:aria-busy="replacing || undefined"
 					:title="
 						m.is_new.value ? m.value_label.value || __('New metric') : m.title.value
 					"
@@ -575,6 +592,8 @@ ask_before_leaving(host, unsaved, async () => {
 				<div
 					v-if="show_chart"
 					class="h-[260px] shrink-0 overflow-hidden rounded-5 border border-outline-gray-2 p-3 md:h-auto md:min-h-[180px] md:basis-[50%]"
+					:class="dim"
+					:aria-busy="replacing || undefined"
 					data-metric="chart"
 				>
 					<AnalyticsChart
@@ -611,6 +630,8 @@ ask_before_leaving(host, unsaved, async () => {
 				<ResultView
 					v-else-if="!empty"
 					class="min-h-[320px] md:min-h-0"
+					:class="dim"
+					:aria-busy="replacing || undefined"
 					:columns="table?.columns || []"
 					:rows="table?.rows || []"
 					:state="table_state"
@@ -620,10 +641,10 @@ ask_before_leaving(host, unsaved, async () => {
 					:sort="m.is_formula.value ? null : m.sort.value"
 					:sortable="!m.is_formula.value"
 					:doctype="table?.records ? m.doc.document_type || null : null"
-					:more_loading="m.loading.value && Boolean(table?.rows.length)"
+					:more_loading="loading_more"
 					data-metric="table"
 					@sort="(v) => (m.sort.value = v)"
-					@more="m.refresh({ more: true })"
+					@more="(loading_more = true), m.refresh({ more: true })"
 					@action="(k) => k === 'retry' && m.refresh()"
 				/>
 			</main>
