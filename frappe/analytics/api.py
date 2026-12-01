@@ -543,36 +543,50 @@ def why_empty(spec: Spec | Rows, options: RunOptions | None = None) -> dict | No
 	`{"doctype", "cause"}`, where `cause` is `none` (no row of the DocType the user may read, with
 	`limited` when their User Permissions narrow it), `bar` (rows, but none under the request's
 	filters and period) or `own` (rows under those, but none under the spec's own filters, period or
-	value). None for a spec over steps or several DocTypes. Each read asks for one row, so it costs
-	a page of one and a count capped at `COUNT_UPPER_BOUND`."""
+	value). Over several DocTypes each is read by its own date field, `doctypes` names them, and a
+	cause holds for all of them: `none` when none has a row, `bar` when none has one under the
+	request's (critic 6 #5). None for a spec over steps. Each read asks for one row, so it costs a
+	page of one and a count capped at `COUNT_UPPER_BOUND`."""
 	if spec.steps or (isinstance(spec, Rows) and not spec.source.doctype):
 		return None
 	doctypes = spec_doctypes(spec)
-	if len(doctypes) != 1:
+	if not doctypes:
 		return None
-	doctype = next(iter(doctypes))
 	if isinstance(spec, Rows):
-		date_field = spec.date_field
+		dated = {spec.source.doctype: spec.date_field}
 	else:
-		fields = [m.date_field for m in engine.Query(spec).metrics.values() if getattr(m, "date_field", None)]
-		date_field = fields[0] if fields else None
+		dated = {}
+		for m in engine.Query(spec).metrics.values():
+			if getattr(m, "doctype", None) in doctypes:
+				dated.setdefault(m.doctype, getattr(m, "date_field", None))
+		for doctype in sorted(doctypes - dated.keys()):
+			dated[doctype] = None
+		if len(dated) == 1 and not next(iter(dated.values())):
+			# one DocType read through another's metric (a child table's parent): its date field
+			fields = [
+				m.date_field for m in engine.Query(spec).metrics.values() if getattr(m, "date_field", None)
+			]
+			dated = {next(iter(dated)): fields[0] if fields else None}
+	out = {"doctype": next(iter(dated))}
+	if len(dated) > 1:
+		out["doctypes"] = list(dated)
 
-	def read(options):
+	def read(doctype, options):
 		return list_rows(
-			Rows(source=Source(doctype=doctype), columns=("name",), date_field=date_field), options, 0, 1
+			Rows(source=Source(doctype=doctype), columns=("name",), date_field=dated[doctype]), options, 0, 1
 		)
 
-	first = read(RunOptions())
-	if not first["rows"]:
-		return {"doctype": doctype, "cause": "none", "limited": bool(first.get("limited_by"))}
+	firsts = [read(d, RunOptions()) for d in dated]
+	if not any(f["rows"] for f in firsts):
+		return {**out, "cause": "none", "limited": any(bool(f.get("limited_by")) for f in firsts)}
 	options = options or RunOptions()
 	if options.filters or options.record_filters or options.time_range:
 		bar = RunOptions(
 			filters=options.filters, time_range=options.time_range, record_filters=options.record_filters
 		)
-		if not read(bar)["rows"]:
-			return {"doctype": doctype, "cause": "bar"}
-	return {"doctype": doctype, "cause": "own"}
+		if not any(read(d, bar)["rows"] for d, first in zip(dated, firsts, strict=True) if first["rows"]):
+			return {**out, "cause": "bar"}
+	return {**out, "cause": "own"}
 
 
 def shows_nothing(result: dict) -> bool:

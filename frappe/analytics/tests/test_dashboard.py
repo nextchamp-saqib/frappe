@@ -214,6 +214,32 @@ class TestDashboard(IntegrationTestCase):
 		finally:
 			frappe.db.rollback()
 
+	def test_an_empty_result_over_several_doctypes_names_its_cause(self):
+		"""Critic 6 #5: a card over several DocTypes had no cause, so it named its own period while
+		the bar's filter had emptied it."""
+
+		def why(spec, **kwargs):
+			metrics = [
+				{"label": d, "key": f"n{k}", "doctype": d, "aggregate": "count", "date_field": "creation"}
+				for k, d in enumerate((ORDER, COMPANY))
+			]
+			spec = {"version": 1, "metrics": metrics, "time": {"interval": "month"}, **spec}
+			return api.query(json.dumps(spec), **kwargs).get("empty")
+
+		past = {"from": "2000-01-01", "to": "2000-01-31"}
+		both = {"doctype": ORDER, "doctypes": [ORDER, COMPANY]}
+		self.assertIsNone(why({}))
+		# no row of either under the bar's period
+		self.assertEqual(why({}, time_range=json.dumps(past)), {**both, "cause": "bar"})
+		# none under the card's own period
+		self.assertEqual(why({"time": {"interval": "month", "range": past}}), {**both, "cause": "own"})
+		frappe.db.delete(ORDER)
+		frappe.db.delete(COMPANY)
+		try:
+			self.assertEqual(why({}), {**both, "cause": "none", "limited": False})
+		finally:
+			frappe.db.rollback()
+
 	# applies_to
 
 	def test_a_filter_without_applies_to_reaches_every_chart(self):
@@ -573,3 +599,19 @@ class TestDashboard(IntegrationTestCase):
 		self.assertFalse(setup([{**count, "filters": [["role", "=", "System Manager"]]}])["role"])
 		self.assertTrue(api.is_setup_record("Letter Head"))
 		self.assertFalse(api.is_setup_record("User"))
+
+	def test_a_select_desk_keeps_for_itself_is_marked(self):
+		# critic 6 #26: + Filter offers a Select in neither the list view nor the standard filters
+		# (Event's Repeat On, Event Category) to a search only, unless a card groups or filters by it
+		count = {"version": 1, "metrics": [{"key": "count", "doctype": "Event", "aggregate": "count"}]}
+
+		def setup(specs):
+			fields = api.get_dashboard_filter_fields([], specs=specs)
+			return {f["fieldname"]: f.get("setup", False) for f in fields if f["fieldtype"] == "Select"}
+
+		self.assertEqual(
+			(setup([count])["repeat_on"], setup([count])["event_category"], setup([count])["status"]),
+			(True, True, False),
+		)
+		self.assertFalse(setup([{**count, "group_by": ["event_category"]}])["event_category"])
+		self.assertTrue(api._desk_own_option("Event", "naming_series", set()))
