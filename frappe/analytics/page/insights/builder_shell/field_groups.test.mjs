@@ -283,3 +283,171 @@ test("critic 6 #17: a base_ amount labelled as its twin, as the engine describes
     ["base_grand_total", "grand_total", "total_qty"]
   );
 });
+
+// critic 7 #11, #12: the record's own date by the record's name plus "date", and a field by the
+// short or long form of a word, before another field or a linked record's (the four DocTypes and
+// the three sections the critic read: Filters +, Group By + and Columns + list these levels)
+const DOCTYPES = {
+  "Sales Invoice": [
+    "posting_date",
+    [
+      { fieldname: "posting_date", label: "Posting Date", fieldtype: "Date" },
+      { fieldname: "due_date", label: "Payment Due Date", fieldtype: "Date" },
+      {
+        fieldname: "po_date",
+        label: "Customer's Purchase Order Date",
+        fieldtype: "Date",
+      },
+      { fieldname: "total_qty", label: "Total Quantity", fieldtype: "Float" },
+    ],
+    [
+      [
+        "inter_company_invoice_reference.bill_date",
+        "Inter Company Invoice Reference › Supplier Invoice Date",
+      ],
+      [
+        "inter_company_invoice_reference.posting_date",
+        "Inter Company Invoice Reference › Posting Date",
+      ],
+    ],
+    {
+      "invoice date": "posting_date",
+      "sales invoice date": "posting_date",
+      date: "posting_date",
+      quantity: "total_qty",
+      qty: "total_qty",
+    },
+  ],
+  "Sales Order": [
+    "transaction_date",
+    [
+      { fieldname: "transaction_date", label: "Date", fieldtype: "Date" },
+      { fieldname: "delivery_date", label: "Delivery Date", fieldtype: "Date" },
+      {
+        fieldname: "po_date",
+        label: "Customer's Purchase Order Date",
+        fieldtype: "Date",
+      },
+    ],
+    [
+      [
+        "inter_company_order_reference.transaction_date",
+        "Inter Company Order Reference › Date",
+      ],
+    ],
+    {
+      "order date": "transaction_date",
+      date: "transaction_date",
+      "posting date": "transaction_date",
+    },
+  ],
+  "Purchase Order": [
+    "transaction_date",
+    [
+      { fieldname: "transaction_date", label: "Date", fieldtype: "Date" },
+      {
+        fieldname: "order_confirmation_date",
+        label: "Order Confirmation Date",
+        fieldtype: "Date",
+      },
+    ],
+    [
+      [
+        "inter_company_order_reference.po_date",
+        "Inter Company Order Reference › Customer's Purchase Order Date",
+      ],
+    ],
+    {
+      "order date": "transaction_date",
+      "purchase order date": "transaction_date",
+    },
+  ],
+  "Payment Entry": [
+    "posting_date",
+    [
+      { fieldname: "posting_date", label: "Posting Date", fieldtype: "Date" },
+      {
+        fieldname: "reference_date",
+        label: "Cheque/Reference Date",
+        fieldtype: "Date",
+      },
+      {
+        fieldname: "reconcile_on_advance_payment_date",
+        label: "Reconcile on Advance Payment Date",
+        fieldtype: "Check",
+      },
+      { fieldname: "paid_amount", label: "Paid Amount", fieldtype: "Currency" },
+      {
+        fieldname: "reference_no",
+        label: "Cheque/Reference No",
+        fieldtype: "Data",
+      },
+    ],
+    [["payment_order.posting_date", "Payment Order › Posting Date"]],
+    {
+      "payment date": "posting_date",
+      "entry date": "posting_date",
+      date: "posting_date",
+      "paid amt": "paid_amount",
+      "reference number": "reference_no",
+    },
+  ],
+};
+
+test("critic 7 #11, #12: a record's own date and a short form of a word are found first, on four DocTypes", () => {
+  for (const [doctype, [date, fields, linked, cases]] of Object.entries(
+    DOCTYPES
+  )) {
+    const level = {
+      groups: field_groups(fields, { lead: [date], self_label: doctype }),
+      search_only: linked.map(([fieldname, label]) => ({
+        key: fieldname,
+        label,
+        field: { fieldname, fieldtype: "Date" },
+      })),
+    };
+    for (const [q, key] of Object.entries(cases)) {
+      const found = search_groups(level, q).flatMap((g) =>
+        g.items.map((i) => i.key)
+      );
+      assert.equal(
+        found[0],
+        key,
+        `${doctype}: "${q}" gave ${found.join(", ")}`
+      );
+    }
+  }
+});
+
+test("critic 7 #12: 'quantity' finds Qty before Sample Quantity, and 'qty' finds Quantity", () => {
+  const level = {
+    groups: field_groups(
+      [
+        {
+          fieldname: "sample_quantity",
+          label: "Sample Quantity",
+          fieldtype: "Int",
+        },
+        { fieldname: "qty", label: "Qty", fieldtype: "Float" },
+        { fieldname: "amount", label: "Amount", fieldtype: "Currency" },
+        { fieldname: "serial_no", label: "Serial No", fieldtype: "Data" },
+      ],
+      { self_label: "Stock Entry Detail" }
+    ),
+  };
+  const first = (q) => search_groups(level, q)[0]?.items[0]?.key;
+  assert.equal(first("quantity"), "qty");
+  assert.equal(first("qty"), "qty");
+  assert.equal(first("amt"), "amount");
+  assert.equal(first("serial number"), "serial_no");
+  // a date of another field is not the record's own: no lead date, no alias
+  assert.equal(first("entry date"), undefined);
+  const items = field_groups(
+    [{ fieldname: "quantity", label: "Quantity", fieldtype: "Float" }],
+    { self_label: "Sales Invoice Item" }
+  );
+  assert.equal(
+    search_groups({ groups: items }, "qty")[0]?.items[0]?.key,
+    "quantity"
+  );
+});

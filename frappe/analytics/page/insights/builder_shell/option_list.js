@@ -83,7 +83,32 @@ export function rank_item(it, q, stem = true) {
 	const spaced = q.replaceAll("_", " ");
 	for (const other of [spaced, ...singulars(spaced), ...(stem ? stems(spaced) : [])])
 		if (r < 0 && other !== q) r = rank_once(it, other);
+	// a word's short or long form finds it as well as the word: "quantity" is Qty (critic 7 #12)
+	for (const other of other_forms(spaced)) {
+		const o = rank_once(it, other);
+		if (o >= 0 && (r < 0 || o < r)) r = o;
+	}
 	return r;
+}
+
+// one word, written short or long, as field labels write it either way: "Qty" and "Quantity"
+const FORMS = [
+	["qty", "quantity"],
+	["amt", "amount"],
+	["no", "number"],
+];
+
+// the typed words with each word written in its other form: "total quantity" is "total qty"
+export function other_forms(q) {
+	const words = q.split(/\s+/);
+	let any = false;
+	const swapped = words.map((w) => {
+		const pair = FORMS.find((p) => p.includes(w));
+		if (!pair) return w;
+		any = true;
+		return pair[0] === w ? pair[1] : pair[0];
+	});
+	return any ? [swapped.join(" ")] : [];
 }
 
 // whether a list finds the words by their stem: only when no row's name holds them as typed, so

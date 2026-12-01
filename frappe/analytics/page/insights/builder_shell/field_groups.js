@@ -103,6 +103,16 @@ export function currency_noun(doctype) {
 	return words[words.length - 1] || "Document";
 }
 
+/** The names a record's own date is found by: "date", and the record's name or any word of it
+ * before "date": "invoice date", "sales invoice date", "payment date" for Payment Entry's. */
+export function record_date_names(doctype) {
+	const name = String(doctype || "")
+		.trim()
+		.toLowerCase();
+	if (!name) return ["date"];
+	return ["date", `${name} date`, ...name.split(/\s+/).map((w) => `${w} date`)];
+}
+
 /** [{ label, items: [{ key, label, hint, field }] }]: the fields of one level, grouped. `meta` is
  * the DocType's (its list view, standard filters, title); `lead` the fieldnames that go first. */
 export function field_groups(
@@ -118,6 +128,15 @@ export function field_groups(
 	// an amount used often brings its company-currency twin with it, first (grammar U1)
 	const pairs = currency_pairs(all ? all.filter((f) => !BOOKKEEPING.has(base(f))) : kept);
 	const aliases = twin_aliases(pairs);
+	// the date the step reads is the record's own: found by its name and "date" (critic 7 #11)
+	const own_date = fields.find(
+		(f) => f.fieldname === lead[0] && ["Date", "Datetime"].includes(f.fieldtype)
+	);
+	if (own_date)
+		aliases.set(own_date.fieldname, [
+			...(aliases.get(own_date.fieldname) || []),
+			...record_date_names(self_label),
+		]);
 	for (const [own, company] of pairs)
 		if (often.has(own) && kept.some((f) => f.fieldname === company)) often.add(company);
 	// twins are read from every field of the level (`all`): one of them may be left out of this
