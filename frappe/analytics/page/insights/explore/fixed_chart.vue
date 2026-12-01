@@ -7,7 +7,7 @@
 // choice 12, so the panel says where it can be changed meanwhile. Amounts of several currencies
 // are refused with the engine's ways: one is shown for the visit, and kept by one who may write.
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
-import { Alert, call } from "frappe-ui";
+import { Alert, Button, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -28,6 +28,8 @@ import { range_label } from "../dashboard/periods.js";
 import { field_words } from "../field_words.js";
 import { made_from_spec, why_fixed } from "./made_from.js";
 import ResultView from "./result_view.vue";
+import { empty_words } from "../empty_words.js";
+import { plural } from "./state.js";
 
 const props = defineProps({
 	// the chart as frappe.analytics.api.get_chart gives it
@@ -187,6 +189,28 @@ const show_chart = computed(
 	() =>
 		!["Table", "List"].includes(props.chart.chart_type) && Boolean(result.value?.rows?.length)
 );
+// no rows, said as every result says it (empty_words.js, critic 6 #11): read only, so no button
+const empty_message = computed(() => {
+	const doctype = result.value?.empty?.doctype;
+	return empty_words(
+		{
+			why: result.value?.empty || null,
+			where: "page",
+			many: doctype ? plural(__(doctype)) : __("rows"),
+		},
+		__
+	).message;
+});
+// a Number that failed is the number card's own failed state (critic 6 #28)
+const number_failed = computed(
+	() => props.chart.chart_type === "Number" && Boolean(error.value) && !result.value
+);
+// a result being replaced is dimmed while it loads (critic 6 #12)
+const dim = computed(() =>
+	loading.value && result.value
+		? "pointer-events-none opacity-40 transition-opacity delay-150 duration-200"
+		: ""
+);
 // a Number draws as Explore's and a dashboard's do: one number card, one function for its figures
 const number_card = computed(() => {
 	const r = result.value;
@@ -321,9 +345,19 @@ defineExpose({ refresh, result, made_from });
 				theme="amber"
 				:title="stale.text"
 				:description="stale.description"
-				:primary-action="{ label: __('Retry'), onClick: stale.retry }"
 				data-explore="stale"
-			/>
+			>
+				<!-- the one Retry (critic 6 #28) -->
+				<template #actions>
+					<Button
+						size="sm"
+						variant="subtle"
+						icon-left="lucide-rotate-cw"
+						:label="__('Retry')"
+						@click="stale.retry()"
+					/>
+				</template>
+			</Alert>
 			<CurrencyRefusal v-if="asks_a_way" :refused="refusal" :taking="taking" @take="take" />
 			<CurrencyRefusal
 				v-else-if="refusal"
@@ -349,7 +383,8 @@ defineExpose({ refresh, result, made_from });
 			<div
 				v-if="show_chart && !asks_a_way && number_card"
 				class="grid shrink-0 grid-cols-1 gap-3"
-				:class="number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
+				:class="[number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm', dim]"
+				:aria-busy="(loading && Boolean(result)) || undefined"
 				data-explore="chart"
 			>
 				<NumberCard
@@ -367,6 +402,8 @@ defineExpose({ refresh, result, made_from });
 			<div
 				v-else-if="show_chart && !asks_a_way"
 				class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden max-md:max-h-80 rounded-5 border border-outline-gray-2 p-3"
+				:class="dim"
+				:aria-busy="(loading && Boolean(result)) || undefined"
 				data-explore="chart"
 			>
 				<AnalyticsChart
@@ -386,8 +423,24 @@ defineExpose({ refresh, result, made_from });
 					:card="false"
 				/>
 			</div>
+			<div
+				v-if="number_failed && !asks_a_way"
+				class="grid shrink-0 grid-cols-1 gap-3 sm:max-w-sm"
+				data-explore="chart"
+			>
+				<NumberCard
+					:title="title"
+					:error="error"
+					:retry="retry"
+					:locale="host.locale"
+					:formats="host.number_formats"
+					@retry="refresh()"
+				/>
+			</div>
 			<ResultView
-				v-if="!asks_a_way"
+				v-else-if="!asks_a_way"
+				:class="dim"
+				:aria-busy="(loading && Boolean(result)) || undefined"
 				:columns="result?.columns || []"
 				:rows="result?.rows || []"
 				:partial="result?.partial || null"
@@ -400,12 +453,9 @@ defineExpose({ refresh, result, made_from });
 						? 'rows'
 						: 'empty'
 				"
-				:message="error || ''"
-				:actions="
-					error && retry
-						? [{ key: 'retry', label: __('Retry'), icon: 'lucide-rotate-cw' }]
-						: []
-				"
+				:message="error ? '' : empty_message"
+				:detail="error || ''"
+				:actions="error && retry ? null : []"
 				:total="result ? result.total ?? result.rows.length : null"
 				:total_capped="Boolean(result?.total_capped)"
 				:doctype="is_list ? result?.doctype || null : null"

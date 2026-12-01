@@ -214,20 +214,17 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 				</div>
 			</template>
 
+			<!-- the one failed state (result_state.vue, critic 6 #28): what could not be shown in red,
+			what failed in grey, and the one Retry under it -->
 			<template v-else-if="error">
 				<div class="text-sm-medium text-ink-red-7" role="alert">
-					{{ __("Could not show this number") }}
+					{{ __("Could not show the result") }}
 				</div>
-				<div class="flex min-w-0 items-center gap-2">
-					<span
-						class="min-w-0 flex-1 truncate text-p-sm text-ink-gray-5"
-						:title="error"
-						>{{ error }}</span
-					>
+				<div class="text-p-sm text-ink-gray-5" :title="error">{{ error }}</div>
+				<div v-if="retry" class="mt-1 flex">
 					<Button
-						v-if="retry"
 						size="sm"
-						variant="ghost"
+						variant="subtle"
 						icon-left="lucide-rotate-cw"
 						:label="__('Retry')"
 						@click="emit('retry')"
@@ -253,9 +250,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					role="status"
 					data-number-empty
 				>
-					<span class="text-p-sm text-ink-gray-7">{{
-						empty_message || __("No data to show")
-					}}</span>
+					<span class="text-p-sm text-ink-gray-7">{{ empty_message }}</span>
 					<div v-if="empty_actions.length" class="flex flex-wrap gap-2">
 						<Button
 							v-for="b in empty_actions"

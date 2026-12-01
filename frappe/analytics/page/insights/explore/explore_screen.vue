@@ -7,7 +7,7 @@
 //
 // Mounted by the Insights page (frappe/analytics/page/insights) for /desk/insights/explore.
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { Alert, call } from "frappe-ui";
+import { Alert, Button, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
@@ -43,8 +43,8 @@ import {
 	card_subtitle,
 	describe_filters,
 	has_day_filter,
-	number_empty as empty_number,
 } from "../dashboard/card_filters.js";
+import { empty_words, number_empty as empty_number } from "../empty_words.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { report_view_href, rows_counted } from "../report_view.js";
 import About from "./about.vue";
@@ -267,24 +267,35 @@ const number_card = computed(() => {
 const number_empty = computed(() => {
 	const r = result.value;
 	const n = number_card.value;
-	if (!r || !n || n.figures.length) return "";
+	if (!r || !n || n.figures.length) return { message: "", actions: [] };
 	// a value that does not add up over a grouping: why, never a sum of each group's
-	if (n.refused) return n.refused;
-	// the dashboard card's words, as every empty number says them (critic 5 A-5)
+	if (n.refused) return { message: n.refused, actions: [] };
+	// the one empty state's words, with a button for each filter that left nothing (critic 6 #11)
+	return empty_number({ result: r, number: n, ...empty_cause.value }, __);
+});
+// what a page's empty result names, and which of its items each button opens (empty_words.js)
+const empty_cause = computed(() => {
 	const range = ex.steps.value[0]?.range;
-	return empty_number(
-		{
-			result: r,
-			number: n,
-			many: many.value,
-			title: page_title.value,
-			own_period: range
-				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
-				: "",
-			own: own_conditions.value,
-		},
-		__
-	).message;
+	return {
+		where: "page",
+		many: many.value,
+		// the value whose own conditions left nothing, by its name: never the page's "Explore"
+		title: current_mode.value === "rows" ? "" : ex.labels.value[0] || "",
+		own_period: range
+			? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
+			: "",
+		own: own_conditions.value,
+		// "<step>:<fieldname>", a filter's item in that step's Filters (table_action)
+		own_keys: ex.steps.value
+			.slice(0, ex.at.value + 1)
+			.flatMap((s, i) =>
+				[...new Set((s.filters || []).map((f) => f[0]))].map((f) => [
+					`${i}:${f}`,
+					ex.label_of(i, f),
+				])
+			),
+		limited: Boolean(limited.value),
+	};
 });
 // the result says its period and its own filters under its title, as a dashboard's card does
 // (U4): its description first, the period unless the Chart tab turns that line off, a filter
@@ -426,6 +437,36 @@ const table_state = computed(() => {
 		? "rows"
 		: "empty";
 });
+// a Number that failed is the number card's own failed state where its placeholder was, not a
+// table's across the page (critic 6 #28)
+const number_failed = computed(
+	() =>
+		table_state.value === "failed" &&
+		!result.value &&
+		!chart_hidden.value &&
+		current_mode.value !== "rows" &&
+		(current_mode.value === "number" || ex.chart_type.value === "Number")
+);
+// a result being replaced is dimmed while its change loads, never the old answer with no sign
+// (T4, critic 6 #12); the dimming waits a moment, so a quick answer does not flicker. Load More
+// adds rows to the same answer: its button says it loads.
+const loading_more = ref(false);
+watch(
+	() => ex.loading.value,
+	(v) => !v && (loading_more.value = false)
+);
+const replacing = computed(
+	() => ex.loading.value && !loading_more.value && table_state.value !== "loading"
+);
+const dim = computed(() =>
+	replacing.value
+		? "pointer-events-none opacity-40 transition-opacity delay-150 duration-200"
+		: ""
+);
+function load_more() {
+	loading_more.value = true;
+	ex.refresh({ more: true });
+}
 // a grouped result drawn as a Table is that table, as a card draws it: its total row and colour
 // scale (the Chart tab's Table options) show where they are set, not only on a dashboard
 const table_card = computed(
@@ -441,37 +482,18 @@ const many = computed(() => {
 	const s = ex.steps.value[0]?.source;
 	return s ? plural(__(s.name)) : __("rows");
 });
-const narrowed_by = computed(() => {
-	const s = step.value;
-	if (!s) return [];
-	const out = (s.filters || []).map((f) => ex.label_of(ex.at.value, f[0]));
-	if (s.range)
-		out.unshift(
-			period_words(s.range, { __, locale: host.locale, day: value_formats(host).day })
-		);
-	return out;
-});
 const table_words = computed(() => {
-	if (table_state.value === "failed" || table_state.value === "refused")
+	// a failure: the one failed state's line over what failed (result_state.vue, critic 6 #28)
+	if (table_state.value === "failed")
 		return {
-			message: ex.error.value,
-			actions: ex.error_retry.value
-				? [{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" }]
-				: [],
+			detail: ex.error.value,
+			actions: ex.error_retry.value ? null : [],
 		};
+	if (table_state.value === "refused") return { message: ex.error.value, actions: [] };
 	if (table_state.value !== "empty") return {};
-	// none the reader can read is not none at all: a permission may hide the rest (critic 4 F-41)
-	// (the line over the result says what they may read)
+	// the one empty state, as a number and a dashboard's card say it (empty_words.js, critic 6 #11)
 	const shown = current_mode.value === "rows" ? ex.rows.value : result.value;
-	// no row at all is said as a dashboard's card says it, whatever the filters (`api.why_empty`)
-	const none = !narrowed_by.value.length || shown?.empty?.cause === "none";
-	if (none && limited.value) return { message: __("No {0} you can read.", [many.value]) };
-	if (none) return { message: __("No {0} yet.", [many.value]) };
-	return {
-		message: __("No {0} match these filters.", [many.value]),
-		detail: narrowed_by.value.join(" · "),
-		actions: [{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" }],
-	};
+	return empty_words({ why: shown?.empty || null, ...empty_cause.value }, __);
 });
 // each head of the result is a menu (choice 18 C): the panel's own steps, on the step shown
 const panel_ask = ref(null); // {kind: "filter", step, key, anchor}: a section opens its step
@@ -549,15 +571,21 @@ const slices_why = computed(() =>
 );
 function table_action(key) {
 	if (key === "retry") return ex.refresh();
-	if (key === "filters") open_last_filter();
+	if (key.startsWith("filter:")) open_filter(key.slice(7));
 }
-// the last filter of the step shown, else its period: opened as a click on it would
-function open_last_filter() {
+// an empty result's button: the filter it names, opened as a click on its item would; "period" is
+// the first step's period, "<step>:<fieldname>" a filter of that step (empty_words.js)
+function open_filter(which) {
 	tab.value = "Data";
 	panel_open.value = true;
-	const at = `[data-step="${ex.at.value}"] [data-section-filters]`;
-	const rows = root_el.value?.querySelectorAll(`${at} [data-row] [data-item-open]`) || [];
-	rows[rows.length - 1]?.click();
+	const [i, field] = which === "period" ? ["0", null] : which.split(/:(.*)/s);
+	const row = field ? `[data-row="filter:${CSS.escape(field)}"]` : "[data-row=date]";
+	// the panel may open on this click: its items are there on the next frame
+	requestAnimationFrame(() =>
+		root_el.value
+			?.querySelector(`[data-step="${i}"] [data-section-filters] ${row} [data-item-open]`)
+			?.click()
+	);
 }
 
 // -- the first landing (T1): the source picker on the page
@@ -1018,9 +1046,19 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					theme="amber"
 					:title="ex.stale.value.text"
 					:description="ex.stale.value.description"
-					:primary-action="{ label: __('Retry'), onClick: ex.stale.value.retry }"
 					data-explore="stale"
-				/>
+				>
+					<!-- the one Retry (critic 6 #28) -->
+					<template #actions>
+						<Button
+							size="sm"
+							variant="subtle"
+							icon-left="lucide-rotate-cw"
+							:label="__('Retry')"
+							@click="ex.stale.value.retry()"
+						/>
+					</template>
+				</Alert>
 				<!-- a way taken on a saved chart, for this visit: which, Back, and Keep for its editor -->
 				<CurrencyRefusal
 					v-if="ex.visit.value && !ex.refused.value"
@@ -1073,7 +1111,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					<div
 						v-if="number_card"
 						class="grid shrink-0 grid-cols-1 gap-3"
-						:class="number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm'"
+						:class="[
+							number_card.figures.length > 1 ? 'sm:max-w-2xl' : 'sm:max-w-sm',
+							dim,
+						]"
+						:aria-busy="replacing || undefined"
 						data-explore="chart"
 					>
 						<NumberCard
@@ -1083,7 +1125,9 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:loading="Boolean(number_card.loading)"
 							:locale="host.locale"
 							:formats="host.number_formats"
-							:empty_message="number_empty"
+							:empty_message="number_empty.message"
+							:empty_actions="number_empty.actions"
+							@action="table_action"
 						/>
 					</div>
 					<!-- a chart that cannot be drawn is hidden, still told what to draw; the note says why -->
@@ -1092,6 +1136,8 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						v-else
 						v-show="!drawn_as_table"
 						class="min-h-[180px] shrink-0 basis-[58%] overflow-hidden max-md:max-h-80 rounded-5 border border-outline-gray-2 p-3"
+						:class="dim"
+						:aria-busy="replacing || undefined"
 						:data-explore="drawn_as_table ? null : 'chart'"
 					>
 						<AnalyticsChart
@@ -1127,6 +1173,20 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						{{ drawn.notes[0] }}
 					</p>
 				</template>
+				<div
+					v-if="number_failed"
+					class="grid shrink-0 grid-cols-1 gap-3 sm:max-w-sm"
+					data-explore="chart"
+				>
+					<NumberCard
+						:title="number_title"
+						:error="ex.error.value"
+						:retry="Boolean(ex.error_retry.value)"
+						:locale="host.locale"
+						:formats="host.number_formats"
+						@retry="ex.refresh()"
+					/>
+				</div>
 
 				<p
 					v-if="save_blocked && !chart_ref"
@@ -1138,6 +1198,8 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				<div
 					v-if="step && table_card && !ex.refused.value"
 					class="flex min-h-0 shrink flex-col overflow-hidden rounded-5 border border-outline-gray-2 p-3"
+					:class="dim"
+					:aria-busy="replacing || undefined"
 					data-explore="table-card"
 				>
 					<AnalyticsChart
@@ -1152,7 +1214,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					/>
 				</div>
 				<ResultView
-					v-else-if="step && !ex.refused.value && !(show_chart && number_card)"
+					v-else-if="
+						step && !ex.refused.value && !(show_chart && number_card) && !number_failed
+					"
+					:class="dim"
+					:aria-busy="replacing || undefined"
 					:columns="table?.columns || []"
 					:rows="table?.rows || []"
 					:state="table_state"
@@ -1167,9 +1233,9 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:head_menu="head_menu"
 					:doctype="records_of"
 					:pages="current_mode === 'rows'"
-					:more_loading="ex.loading.value && Boolean(table?.rows.length)"
+					:more_loading="loading_more"
 					@sort="(v) => (sorted_step.sort = v)"
-					@more="ex.refresh({ more: true })"
+					@more="load_more"
 					@action="table_action"
 				/>
 			</main>

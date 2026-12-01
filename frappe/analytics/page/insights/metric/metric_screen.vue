@@ -14,7 +14,8 @@ import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { result_note } from "../chart/chart_config.js";
-import { describe_filters, number_empty } from "../dashboard/card_filters.js";
+import { describe_filters } from "../dashboard/card_filters.js";
+import { number_empty } from "../empty_words.js";
 import { plural } from "../explore/state.js";
 import ChartNote from "../chart/chart_note.vue";
 import { write_chart } from "../charts.js";
@@ -76,17 +77,20 @@ const empty = computed(() => {
 	if (!r || m.error.value || asks_a_way.value || r.refused) return false;
 	return !has_values(r.columns, r.rows);
 });
-// a dashboard's number card's words, as every empty number says them (critic 5 A-5)
-const empty_message = computed(() => {
-	if (m.is_formula.value) return __("Its parts have no data");
+// the one empty state's words and buttons, as every empty number says them (critic 6 #11): each
+// filter that left nothing opens in the panel
+const empty_state = computed(() => {
+	if (m.is_formula.value) return { message: __("Its parts have no data"), actions: [] };
 	const filters = Array.isArray(m.doc.filters) ? m.doc.filters : [];
 	const field_of = (f) => (m.fields.value || []).find((x) => x.fieldname === f) || null;
 	return number_empty(
 		{
 			result: m.number.value,
 			number: number.value,
+			where: "page",
 			many: plural(__(m.doc.document_type || "")),
 			title: m.title.value,
+			own_keys: [...new Set(filters.map((f) => f[0]))].map((f) => [`0:${f}`, m.label_of(f)]),
 			own: describe_filters(filters, {
 				__,
 				label_of: m.label_of,
@@ -95,14 +99,10 @@ const empty_message = computed(() => {
 			}),
 		},
 		__
-	).message;
+	);
 });
-// what left the number empty, with the way to change it (T3): the metric's filters, in its panel
-const empty_actions = computed(() =>
-	empty.value && !m.is_formula.value && m.doc.filters?.length
-		? [{ key: "filters", label: __("Change the filters"), icon: "lucide-filter" }]
-		: []
-);
+const empty_message = computed(() => empty_state.value.message);
+const empty_actions = computed(() => (empty.value ? empty_state.value.actions : []));
 const page_el = ref(null);
 // the first screen's button opens the panel's own Source picker (one picker, grammar N7)
 async function pick_source() {
@@ -114,12 +114,18 @@ async function pick_source() {
 	item?.scrollIntoView({ block: "nearest" });
 	item?.click();
 }
-async function on_empty_action() {
+// an empty number's button: the filter it names, opened as a click on its item would
+async function on_empty_action(key) {
 	panel_open.value = true;
 	await nextTick();
+	const field = String(key || "").replace(/^filter:0:/, "");
 	const section = page_el.value?.querySelector("[data-section-filters]");
+	const item = section?.querySelector(
+		`[data-row="filter:${CSS.escape(field)}"] [data-item-open]`
+	);
 	section?.scrollIntoView({ block: "nearest" });
-	section?.querySelector("button")?.focus();
+	if (item) item.click();
+	else section?.querySelector("button")?.focus();
 }
 const show_chart = computed(
 	() =>
@@ -608,9 +614,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:columns="table?.columns || []"
 					:rows="table?.rows || []"
 					:state="table_state"
-					:message="m.error.value ? __('Could not show this') : ''"
 					:detail="m.error.value || ''"
-					:actions="m.error.value ? [{ key: 'retry', label: __('Retry') }] : null"
 					:total="table ? table.total : null"
 					:total_capped="!!table?.total_capped"
 					:sort="m.is_formula.value ? null : m.sort.value"

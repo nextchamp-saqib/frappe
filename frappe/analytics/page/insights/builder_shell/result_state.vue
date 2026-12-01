@@ -44,6 +44,11 @@ const buttons = computed(() => {
 		return [{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" }];
 	return [];
 });
+// a failure says that the result could not be shown, in red, and what failed under it in grey, as
+// frappe-ui's chartcard-error and numbercard-error do: one failed state everywhere (critic 6 #28)
+const headline = computed(() =>
+	props.kind === "failed" ? props.message || __("Could not show the result") : props.message
+);
 const role = computed(() =>
 	props.kind === "failed" || props.kind === "refused" ? "alert" : "status"
 );
@@ -56,7 +61,7 @@ const role = computed(() =>
 			:title="title"
 			:subtitle="subtitle"
 			:loading="kind === 'loading'"
-			:error="kind === 'failed' || kind === 'refused' ? message || ' ' : undefined"
+			:error="kind === 'failed' || kind === 'refused' ? headline || ' ' : undefined"
 			:empty="kind === 'empty' || kind === 'first'"
 		>
 			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
@@ -65,7 +70,7 @@ const role = computed(() =>
 					<span
 						class="text-sm-medium"
 						:class="kind === 'refused' ? 'text-ink-gray-8' : 'text-ink-red-7'"
-						>{{ message }}</span
+						>{{ headline }}</span
 					>
 					<span v-if="detail" class="text-p-sm text-ink-gray-5">{{ detail }}</span>
 					<div v-if="buttons.length" class="mt-1 flex gap-2">
@@ -83,9 +88,7 @@ const role = computed(() =>
 			</template>
 			<template #empty>
 				<div class="flex max-w-xs flex-col items-center gap-1 px-2" role="status">
-					<span class="text-p-sm text-ink-gray-7">{{
-						message || __("No data to show")
-					}}</span>
+					<span class="text-p-sm text-ink-gray-7">{{ message }}</span>
 					<span v-if="detail" class="text-p-sm text-ink-gray-5">{{ detail }}</span>
 					<div v-if="buttons.length" class="mt-1 flex gap-2">
 						<Button
@@ -120,7 +123,7 @@ const role = computed(() =>
 		role="alert"
 		:data-result-state="kind"
 	>
-		<span class="text-sm-medium text-ink-red-7">{{ message }}</span>
+		<span class="text-sm-medium text-ink-red-7">{{ headline }}</span>
 		<span v-if="detail" class="max-w-md text-p-sm text-ink-gray-5">{{ detail }}</span>
 		<div v-if="buttons.length" class="mt-1 flex gap-2">
 			<Button

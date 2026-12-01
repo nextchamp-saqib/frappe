@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import CurrencyRefusal from "./builder_shell/currency_refusal.vue";
 import NumberCard from "./builder_shell/number_card.vue";
 import { has_values, number_figures } from "./builder_shell/number_figures.js";
-import { number_empty } from "./dashboard/card_filters.js";
+import { number_empty } from "./empty_words.js";
 import { metric_href } from "./explore_link.js";
 import { plural } from "./explore/state.js";
 import { keep_way, way_of } from "./metric/metric_ways.js";
