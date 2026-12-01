@@ -209,12 +209,13 @@ test("a date before or after a day leaves the day out, as Desk's Before and Afte
   );
 });
 
-test("a group of a tree is it or under it, in words, and keeps that when edited", () => {
+// critic 7 #15: said by its name, as the bar and the card say it; the step says what is under it
+test("a group of a tree is said by its name, and keeps what is under it when edited", () => {
   const f = ["territory", UNDER, "India"];
   const value = condition_value(f, "list");
   assert.deepEqual(value, ["India"]);
   assert.deepEqual(condition_summary(f, "list"), {
-    text: "India or under it",
+    text: "India",
     more: 0,
   });
   // Apply as it was: the operator stays
@@ -239,14 +240,14 @@ test("a group of a tree is it or under it, in words, and keeps that when edited"
   );
   assert.equal(
     condition_words(f, (x) => ({ territory: "Territory" }[x])),
-    "Territory is India or under it"
+    "Territory is India"
   ); // several groups, as a dashboard's card runs them: each is said
   assert.deepEqual(
     condition_summary(
       ["territory", UNDER, ["North India", "South India", "West India"]],
       "list"
     ),
-    { text: "North India, South India or under them", more: 1 }
+    { text: "North India, South India", more: 1 }
   );
 });
 

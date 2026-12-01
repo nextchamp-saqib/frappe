@@ -698,9 +698,7 @@ def causes_alone(
 			by = [
 				part
 				for part in parts
-				if not (
-					any_value((), own_range) if part == "period" else any_value(own[part], None, free)
-				)
+				if not (any_value((), own_range) if part == "period" else any_value(own[part], None, free))
 			]
 		return {"by": by}
 	except (frappe.ValidationError, frappe.PermissionError):
@@ -2285,8 +2283,8 @@ def condition_words(
 	# a list (or a text matched whole): "is", the values, "not" before them
 	values = list(value) if isinstance(value, list | tuple) else [value]
 	if op == DESCENDANTS:
-		under = _("{0} or under them") if len(values) > 1 else _("{0} or under it")
-		return f"{label} " + _("is") + " " + under.format(", ".join(said(v) for v in values))
+		# a group takes in what is under it, as the bar's value does: said by its name (critic 7 #15)
+		return f"{label} " + _("is") + " " + ", ".join(said(v) for v in values)
 	if len(values) == 1 and values[0] in (None, "") and op in ("=", "!="):
 		return f"{label} " + (_("is not set") if op == "=" else _("is set"))
 	named = [said(v) for v in values if v not in (None, "")]

@@ -208,11 +208,10 @@ function summary_of(
 		}
 		const names = values.slice(0, every ? undefined : 2).join(", ");
 		const more = every ? 0 : Math.max(values.length - 2, 0);
-		// several groups (a dashboard's card opened in Explore): each, and what is under them
-		if (op === UNDER)
-			return values.length === 1
-				? { text: __("{0} or under it", [values[0]]), more: 0 }
-				: { text: __("{0} or under them", [names]), more };
+		// a group of a tree takes in what is under it ("descendants of (inclusive)"), as the bar's
+		// value does: said by its name alone, as the bar and the card say it; the condition's step
+		// says "and all under it" once, beside each group that has any (critic 7 #15)
+		if (op === UNDER) return { text: names, more };
 		return { text: value.not ? __("not {0}", [names]) : names, more };
 	}
 	if (kind === "number") {
