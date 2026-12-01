@@ -30,6 +30,8 @@ import {
 	why_not as column_why_not,
 } from "./new_columns.js";
 import { is_numeric, source_of, spec_filters } from "./state.js";
+import { list_columns, list_rows } from "./result_columns.js";
+import { cell_text, value_formats } from "../builder_shell/result_format.js";
 
 const props = defineProps({
 	// the kind it makes: one of KINDS
@@ -267,7 +269,10 @@ async function add_condition(k) {
 function condition_words(f) {
 	const field = field_of(f[0]) || { fieldtype: "Data" };
 	// the one way a condition is said (critic 5 A-4)
-	return condition_said(label_of(f[0]), f, condition_kind(field), { __ });
+	return condition_said(label_of(f[0]), f, condition_kind(field), {
+		__,
+		...value_formats(host),
+	});
 }
 
 // -- the column as the spec keeps it
@@ -331,7 +336,7 @@ async function ask(column) {
 		});
 		if (mine !== asked) return;
 		if (out.reason) return (server_why.value = out.reason);
-		preview.value = (out.rows || []).map((r) => shown_value(r[key]));
+		preview.value = shown_values(out, key);
 	} catch {
 		if (mine === asked) preview.value = [];
 	}
@@ -378,11 +383,18 @@ const why_not = computed(
 		unfit.value ||
 		server_why.value
 );
-function shown_value(v) {
-	if (v === null || v === undefined || v === "") return __("not set");
-	if (typeof v === "number")
-		return v.toLocaleString(host.locale || undefined, { maximumFractionDigits: 2 });
-	return String(v);
+// each row's value as the result's list writes it: an amount in its own row's currency (C-24)
+function shown_values(out, key) {
+	const columns = out.columns || [];
+	const column = columns.find((c) => c.name === key);
+	const shown = column && list_columns([column], { __ })[0];
+	const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
+	return list_rows(columns, out.rows || [], { locale: host.locale, day, __ }).map((r) => {
+		const v = r[key];
+		if (v === null || v === undefined || v === "") return __("not set");
+		if (typeof v !== "number" || !shown) return String(v);
+		return cell_text(v, shown, r, host.locale, host.number_formats) ?? String(v);
+	});
 }
 const kind_label = computed(() => __(KINDS.find((k) => k.value === props.kind)?.label || ""));
 

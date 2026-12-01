@@ -11,7 +11,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "./editor_step.vue";
 import FormulaBox from "./formula_box.vue";
-import { evaluate, problem, unit_of } from "../explore/formula.js";
+import { evaluate, problem, unit_of, unknown_name } from "../explore/formula.js";
 
 const props = defineProps({
 	// the formula it opens on, or null for a new one
@@ -24,8 +24,10 @@ const props = defineProps({
 	part_format: { type: Function, default: () => "number" },
 	// picks a value of the step's source as a part of the formula's own; null when left
 	pick_part: { type: Function, required: true },
-	// the result's last row: { label, value_of(token) }, or null
-	sample: { type: Object, default: null },
+	// the result's last row: { label, value_of(token), currency? }, or one such per row of its
+	// last period where a group keeps currencies apart (one per currency); or null
+	sample: { type: [Object, Array], default: null },
+	// (value, unit, currency) => its text, as the result's table writes it
 	format_value: {
 		type: Function,
 		default: (x, unit) =>
@@ -97,15 +99,30 @@ const missing = computed(() =>
 const why_not = computed(() => {
 	if (!label.value.trim()) return __("Give the formula a name.");
 	if (missing.value) return __("A value it names was removed: take it out.");
-	return problem(line.value, __);
+	const labels = choices.value.map((c) => c.label);
+	return unknown_name(typed.value, labels, __("value"), __) || problem(line.value, __);
 });
+const samples = computed(() =>
+	!props.sample ? [] : Array.isArray(props.sample) ? props.sample : [props.sample]
+);
+// in its unit, each row in its own currency: "₹ 18,34,09,368.70 · $ 5,417,856.23" (U5)
 const preview = computed(() => {
-	if (!props.sample || problem(line.value, __) || missing.value) return [];
+	if (!samples.value.length || problem(line.value, __) || missing.value) return [];
 	if (line.value.some((t) => t.part !== undefined)) return [];
-	const x = evaluate(line.value, props.sample.value_of);
-	if (x === null) return [__("cannot be worked out (÷ 0, or a value has no number)")];
-	return [props.format_value(x, unit.value)];
+	const many = samples.value.length > 1;
+	return samples.value.map((s) => {
+		const x = evaluate(line.value, s.value_of);
+		const text =
+			x === null
+				? __("cannot be worked out (÷ 0, or a value has no number)")
+				: props.format_value(x, unit.value, s.currency || null);
+		// one per currency says whose it is when its text does not
+		return many && !(unit.value === "currency" && s.currency) ? `${s.label}: ${text}` : text;
+	});
 });
+const preview_label = computed(() =>
+	samples.value.length === 1 ? samples.value[0].label || "" : ""
+);
 
 function apply() {
 	if (why_not.value) return;
@@ -141,7 +158,7 @@ onMounted(() =>
 	<div ref="root" class="flex min-w-0 flex-1 flex-col" data-formula-editor>
 		<EditorStep
 			:preview="preview"
-			:preview_label="sample?.label || ''"
+			:preview_label="preview_label"
 			:why_not="why_not"
 			:apply_label="number ? __('Apply') : __('Add formula')"
 			@apply="apply"

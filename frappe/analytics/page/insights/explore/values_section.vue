@@ -42,6 +42,7 @@ import {
 	number_keys,
 	numbers_with,
 	numbers_of,
+	metric_unit,
 	shows_default_count,
 	own_value_name,
 	renamed,
@@ -168,6 +169,11 @@ watch(
 		const out = { ...metric_doctypes.value };
 		for (const m of found || []) out[m.name] = m.doctype;
 		metric_doctypes.value = out;
+		// and its unit, which a formula over it follows (U5)
+		ex.metric_units.value = {
+			...ex.metric_units.value,
+			...Object.fromEntries((found || []).map((m) => [m.name, metric_unit(m)])),
+		};
 	},
 	{ immediate: true }
 );
@@ -683,6 +689,7 @@ function chip_label(n, k) {
 }
 function format_of(n) {
 	if (n.kind === "formula") return n.format || "number";
+	if (n.kind === "saved") return ex.metric_units.value[n.name] || "number";
 	if (n.currency) return "currency";
 	if (n.doctype) return "number";
 	const f =
@@ -719,29 +726,53 @@ function own_part_level(where) {
 		groups: [{ label: "", items: [row] }, ...level.groups],
 	};
 }
+// what a formula gives on the result's last row; where a group keeps currencies apart, on each
+// row of the last period, one per currency or company, each in its own currency (U5, critic 5 C-3)
 const sample = computed(() => {
 	const r = ex.result?.value;
-	const row = r?.rows?.[r.rows.length - 1];
-	if (!row || !step.value || ex.at.value !== ex.steps.value.indexOf(step.value)) return null;
+	const last = r?.rows?.[r.rows.length - 1];
+	if (!last || !step.value || ex.at.value !== ex.steps.value.indexOf(step.value)) return null;
 	const keys = number_keys(step.value, label_of, __);
 	const at = (name) => r.columns.findIndex((c) => c.name === name);
-	const cell = (name) => (Array.isArray(row) ? row[at(name)] : row[name]);
-	const head = r.columns.find((c) => c.kind !== "metric");
-	// the row's name as the result writes it: "Nov 2026"
-	const shown_head =
-		head &&
-		list_rows([head], [{ [head.name]: cell(head.name) }], { locale: host.locale, __ })[0];
-	return {
-		label: head ? String(shown_head[head.name] ?? "") : __("Now"),
-		value_of: (t) => {
-			const k = shown.value.findIndex((x) => x.id === t.v);
-			return k >= 0 && at(keys[k]) >= 0 ? cell(keys[k]) : null;
-		},
-	};
+	const cell = (row, name) => (Array.isArray(row) ? row[at(name)] : row[name]);
+	const time = r.columns.find((c) => c.kind === "time");
+	const apart = r.columns.filter((c) => c.currency_group);
+	const rows =
+		apart.length && r.rows.length > 1
+			? r.rows.filter((row) => !time || cell(row, time.name) === cell(last, time.name))
+			: [last];
+	// the currency of each row, as the amount the formula reads says it
+	const amount = r.columns.find((c) => c.currency_field || c.currency_by);
+	const currency_of = (row) =>
+		amount?.currency_field
+			? cell(row, amount.currency_field)
+			: amount?.currency_by
+			? amount.currency_by.currencies[cell(row, amount.currency_by.field)]
+			: r.columns.find((c) => c.kind === "metric" && c.currency)?.currency || null;
+	const head = apart[0] || r.columns.find((c) => c.kind !== "metric");
+	return rows.map((row) => {
+		// the row's name as the result writes it: "Nov 2026", "USD"
+		const shown_head =
+			head &&
+			list_rows([head], [{ [head.name]: cell(row, head.name) }], {
+				locale: host.locale,
+				__,
+			})[0];
+		return {
+			label: head ? String(shown_head[head.name] ?? "") : __("Now"),
+			currency: currency_of(row),
+			value_of: (t) => {
+				const k = shown.value.findIndex((x) => x.id === t.v);
+				return k >= 0 && at(keys[k]) >= 0 ? cell(row, keys[k]) : null;
+			},
+		};
+	});
 });
-function format_value(x, unit) {
-	const n = x.toLocaleString(host.locale || undefined, { maximumFractionDigits: 2 });
-	return unit === "percent" ? `${n}%` : n;
+// as the result's table writes a number, in the formula's unit (C-24: one way to write it)
+function format_value(x, unit, currency) {
+	const type =
+		unit === "currency" && currency ? "currency" : unit === "percent" ? "percent" : "number";
+	return cell_text(x, { type, currency }, {}, host.locale, host.number_formats) ?? String(x);
 }
 function move(k, delta) {
 	if (!step.value.numbers.length) return;
