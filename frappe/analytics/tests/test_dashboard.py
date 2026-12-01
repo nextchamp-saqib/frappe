@@ -297,9 +297,15 @@ class TestDashboard(IntegrationTestCase):
 		both = {"doctype": ORDER, "doctypes": [ORDER, COMPANY]}
 		self.assertIsNone(why({}))
 		# no row of either under the bar's period
-		self.assertEqual(why({}, time_range=json.dumps(past)), {**both, "cause": "bar"})
+		self.assertEqual(why({}, time_range=json.dumps(past)), {**both, "cause": "bar", "by": ["period"]})
+		# the bar's filter, on a field both have, emptied it; its period did not
+		self.assertEqual(
+			why({}, filters=json.dumps([["name", "=", "nothing"]])), {**both, "cause": "bar", "by": ["name"]}
+		)
 		# none under the card's own period
-		self.assertEqual(why({"time": {"interval": "month", "range": past}}), {**both, "cause": "own"})
+		self.assertEqual(
+			why({"time": {"interval": "month", "range": past}}), {**both, "cause": "own", "by": ["period"]}
+		)
 		frappe.db.delete(ORDER)
 		frappe.db.delete(COMPANY)
 		try:
