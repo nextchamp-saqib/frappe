@@ -176,8 +176,10 @@ function picked({ item, value, path }) {
 	// Check's "Yes and No" is the field as it is; "Yes and No, named…" is ranges of its own names
 	const ranges = value !== undefined && ["ranges", "steps"].includes(item?.key) ? value : null;
 	if (ranges) {
+		// a Check's two names are its Yes and No, not "in ranges" (critic 5 C-5)
+		const check = row.field.fieldtype === "Check";
 		const label = {
-			ranges: __("{0} in ranges", [row.field.label]),
+			ranges: __(check ? "{0}: Yes and No" : "{0} in ranges", [row.field.label]),
 			steps: __("{0} in steps", [row.field.label]),
 		}[item.key];
 		const c = ranges_column(name, label, ranges, __);
@@ -323,6 +325,8 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 			<RangesEditor
 				v-if="level.editor === 'ranges'"
 				:ranges="own_ranges(level)?.ui.ranges || level.ranges || []"
+				:check="level.field?.fieldtype === 'Check'"
+				:num="num"
 				:done="done"
 			/>
 			<StepsEditor
