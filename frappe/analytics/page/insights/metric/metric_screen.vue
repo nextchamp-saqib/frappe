@@ -92,7 +92,11 @@ const empty_state = computed(() => {
 			where: "page",
 			many: plural(__(m.doc.document_type || "")),
 			title: m.title.value,
-			own_keys: [...new Set(filters.map((f) => f[0]))].map((f) => [`0:${f}`, m.label_of(f)]),
+			// a reader who may not change the metric is offered no button that opens its filters
+			// (critic 6 #11)
+			own_keys: m.can_write.value
+				? [...new Set(filters.map((f) => f[0]))].map((f) => [`0:${f}`, m.label_of(f)])
+				: [],
 			own: describe_filters(filters, {
 				__,
 				label_of: m.label_of,
