@@ -14,6 +14,7 @@ from frappe.analytics.spec import (
 	options_of_type,
 	parse_options,
 	parse_stored,
+	refuse_overlapping_ranges,
 	rename_metric,
 	saved_metrics,
 )
@@ -60,6 +61,9 @@ class Chart(Document):
 			# not their sources
 			if not self.flags.renaming_metric:
 				engine.check(spec)
+				# a spec saved now has no two ranges that hold one value; one saved before still opens
+				if self.is_new() or self.has_value_changed("spec"):
+					refuse_overlapping_ranges(spec)
 		# stored in one canonical form, so a change shows as a change in the chart's history
 		self.spec = frappe.as_json(dump_stored(spec, self.chart_type), indent=1)
 		if self.options:

@@ -1686,6 +1686,43 @@ def parse_chart_type(value) -> str:
 	return _choice(value, "chart.chart_type", "chart_type")
 
 
+def refuse_overlapping_ranges(spec: Spec) -> None:
+	"""Refuse a group in ranges, in the spec or any of its steps, whose ranges share more than an
+	end, in the words of Explore's ranges editor. A value in two ranges is counted in the first
+	only, so the second's group would be short with no word. Ranges that only touch, as steps do
+	(0-50,000, 50,000-1,00,000), give the shared end to the first and stand. Called where a
+	chart is saved, so Flow and the API meet it; a query of a spec saved before still reads its
+	ranges first-wins (`terms.range_case`), with no version step (ticket 154)."""
+	for g in spec.group_by:
+		if isinstance(g, RangeGroup) and (both := ranges_overlap(g.ranges)):
+			i, j, held = both
+			refuse(
+				_("{0}: ranges {1} and {2} both hold {3}: a value can be in one range only").format(
+					frappe.bold(g.label or g.key), i + 1, j + 1, frappe.format(held, {"fieldtype": "Float"})
+				)
+			)
+	for step in spec.steps.values():
+		refuse_overlapping_ranges(step)
+
+
+def ranges_overlap(ranges) -> tuple[int, int, float] | None:
+	"""The first two ranges that share more than an end, as their places and a number both hold
+	(island `ranges.js` `ranges_overlap`, the one rule on both sides); None when none do."""
+	ends = [
+		(float("-inf") if r.start is None else r.start, float("inf") if r.end is None else r.end)
+		for r in ranges
+	]
+	for i, (a, b) in enumerate(ends):
+		for j in range(i + 1, len(ends)):
+			c, d = ends[j]
+			lo, hi = max(a, c), min(b, d)
+			# both ends are in a range: a one-number range on another's end is in both too
+			if lo < hi or (lo == hi and (a == b or c == d)):
+				starts = [x for x in (ranges[i].start, ranges[j].start) if x is not None]
+				return i, j, max(starts) if starts else min(b, d)
+	return None
+
+
 def parse_stored(value, chart_type: str) -> Spec | Rows:
 	"""What a Chart of `chart_type` holds: a rows query for a List, a query for any other type. Its
 	type is read as a value of the stored spec, so a type a newer version adds is refused as one."""

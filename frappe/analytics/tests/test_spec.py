@@ -1699,6 +1699,38 @@ class TestChartDocument(IntegrationTestCase):
 		self.assertFalse(meta.allow_rename)
 		self.assertFalse(meta.has_field("query"))
 
+	def test_a_chart_saved_with_ranges_that_hold_one_value_twice_is_refused(self):
+		"""Ranges that share more than an end are refused where a chart is saved, in the ranges
+		editor's words, so Flow and the API meet it; ranges that only touch stand, and a query of
+		such a spec still reads first-wins (ticket 149's overlap, ticket 154)."""
+
+		def spec(ranges):
+			return v1(
+				metrics=[{"key": "days", "label": "Days", "step": "by day", "aggregate": "count"}],
+				group_by=[{"field": "todos", "key": "size", "label": "ToDos", "ranges": ranges}],
+				steps={
+					"by day": {
+						"metrics": [TODO],
+						"group_by": ["date"],
+						"filters": [["description", "=", MARK]],
+					}
+				},
+			)
+
+		overlap = [{"label": "Few", "to": 2}, {"label": "Some", "from": 1, "to": 5}]
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.chart(spec(overlap))
+		frappe.clear_last_message()
+		self.assertIn("ranges 1 and 2 both hold 1", str(caught.exception))
+		self.assertIn("a value can be in one range only", str(caught.exception))
+		# touching ranges stand
+		self.chart(spec([{"label": "Few", "to": 1}, {"label": "Some", "from": 1, "to": 5}]))
+		# a query of it reads first-wins: each day's one ToDo is Few
+		from frappe.analytics.engine import run
+
+		got = run(spec(overlap))
+		self.assertEqual({tuple(r) for r in got["rows"]}, {("Few", 3)})
+
 	def test_the_stored_spec_is_canonical_and_checked(self):
 		messy = {"metrics": [{"aggregate": "count", "label": "ToDos", "doctype": "ToDo"}], "version": 1}
 		c = self.chart(messy)
