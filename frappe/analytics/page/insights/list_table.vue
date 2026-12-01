@@ -278,7 +278,7 @@ const widest = computed(() => {
 		// 3px over what the page draws: `cut` keeps 2px for a canvas that measures a hair wide
 		const whole = c.figure ? null : whole_kind(values);
 		// a name cut no further than its neighbours read alike ("Belgaum…" twice, critic 7 #13)
-		const font = !c.figure && !whole && !c.measure ? cell_font.value : null;
+		const font = !c.figure && whole !== "code" && !c.measure ? cell_font.value : null;
 		const distinct = font
 			? distinct_width(values, (x) => measure(x, font)) + (c.extra || 0) + 3
 			: 0;
