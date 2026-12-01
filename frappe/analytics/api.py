@@ -2418,12 +2418,18 @@ def _worked_with(metrics: list[dict], limit: int | None = DOCTYPES_SHOWN) -> lis
 		for doctype in _dashboard_doctypes(name):
 			scores[doctype] = scores.get(doctype, 0) + count
 
-	ordered = sorted(scores, key=lambda d: -scores[d])
+	ordered = most_first(scores)
 	by_use = sorted((m for m in metrics if m.get("doctype")), key=lambda m: -(m.get("charts") or 0))
 	for m in by_use:
 		if m["doctype"] not in ordered:
 			ordered.append(m["doctype"])
 	return _explorable(ordered)[:limit]
+
+
+def most_first(scores: dict) -> list[str]:
+	"""The names by score, most first, and a tie by name: the database returns tied routes in no set
+	order, and home and the Source picker read this list in two requests (critic 7 #23)."""
+	return sorted(scores, key=lambda d: (-scores[d], d))
 
 
 def _dashboard_doctypes(dashboard: str) -> set[str]:

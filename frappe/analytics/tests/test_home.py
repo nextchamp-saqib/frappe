@@ -4,7 +4,7 @@
 import json
 
 import frappe
-from frappe.analytics.api import get_home, get_list, get_sources
+from frappe.analytics.api import get_home, get_list, get_sources, most_first
 from frappe.analytics.terms import singular, stem
 from frappe.tests import IntegrationTestCase
 
@@ -149,6 +149,12 @@ class TestInsightsHome(IntegrationTestCase):
 	def test_the_doctypes_worked_with_come_whole_after_the_often_explored(self):
 		sources = get_sources()
 		self.assertEqual(sources["used"][: len(sources["often"])], sources["often"])
+
+	def test_doctypes_tied_in_use_keep_one_order(self):
+		"""Critic 7 #23: home and the Source picker list the often explored in one order, though
+		the database returns routes visited as often in no set order."""
+		self.assertEqual(most_first({"ToDo": 1, "Note": 1, "Contact": 2}), ["Contact", "Note", "ToDo"])
+		self.assertEqual(most_first({"Note": 1, "ToDo": 1, "Contact": 2}), ["Contact", "Note", "ToDo"])
 
 	def test_a_search_finds_a_plural_typed(self):
 		"""Critic 5 C-9: "orders" finds a chart or a metric named "Order …" as well as "… Orders"."""
