@@ -14,6 +14,24 @@ export const METRIC_CARD_WIDTH = card_width("Number");
 export const metric_number = (metric) => ({ version: 1, metrics: [{ metric }] });
 
 /**
+ * The refusal a metric's page shows, as its card's: each way's grouping over the metric's number.
+ * The page reads its own definition, and also by month; the card reads the saved metric over the
+ * dashboard's period, so only the grouping each way adds carries over (critic 7 #13).
+ */
+export function card_refusal(metric, refusal) {
+	if (!refusal) return null;
+	return {
+		...refusal,
+		ways: (refusal.ways || []).map((w) => ({
+			...w,
+			spec: w.spec?.group_by
+				? { ...metric_number(metric), group_by: w.spec.group_by }
+				: null,
+		})),
+	};
+}
+
+/**
  * The card of `metric`: `{title, chart_type, width, spec}`. `refused` is the engine's refusal of
  * its number (null when it adds no currencies), `kept` the name of the way the person keeps on it.
  */

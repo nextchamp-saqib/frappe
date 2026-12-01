@@ -70,8 +70,10 @@ export function keep_way(metric, way) {
 
 /** A metric's card as this person reads it (metric_card.js): its number, asked of the engine, and
  * the way kept on the metric when that number adds several currencies. A failed ask makes the
- * plain number, which the card refuses with its ways as any card does. */
-export async function read_metric_card(metric, title = "") {
+ * plain number, which the card refuses with its ways as any card does. `known`, `{refused, kept}`,
+ * is what a screen already read of the saved metric (its page): then nothing is asked again. */
+export async function read_metric_card(metric, title = "", known = null) {
+	if (known) return metric_card(metric, { title, ...known });
 	const refused = await call("frappe.analytics.api.query", {
 		spec: metric_number(metric),
 		number: 1,

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { metric_card } from "./metric_card.js";
+import { card_refusal, metric_card } from "./metric_card.js";
 
 const refused = {
   says: "Net Sales adds amounts in ₹ and $.",
@@ -74,5 +74,45 @@ describe("a metric's card is one shape by either door (critic 7 #2, #13)", () =>
         .group_by,
       undefined
     );
+  });
+
+  test("the metric page's refusal makes the same card, though the page reads by month and its own definition", () => {
+    const page = {
+      says: "Net Sales adds amounts in ₹ and $.",
+      ways: [
+        {
+          way: "per_company",
+          spec: {
+            version: 1,
+            metrics: [
+              {
+                doctype: "Sales Invoice",
+                aggregate: "sum",
+                field: "base_net_total",
+              },
+            ],
+            time: { interval: "month" },
+            group_by: ["company"],
+          },
+        },
+        {
+          way: "per_currency",
+          spec: {
+            version: 1,
+            metrics: [{}],
+            group_by: ["company.default_currency"],
+          },
+        },
+      ],
+    };
+    for (const kept of ["per_company", "per_currency", ""])
+      assert.deepEqual(
+        metric_card("Net Sales", {
+          refused: card_refusal("Net Sales", page),
+          kept,
+        }),
+        metric_card("Net Sales", { refused, kept })
+      );
+    assert.equal(card_refusal("Net Sales", null), null);
   });
 });
