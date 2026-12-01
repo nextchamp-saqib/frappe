@@ -48,7 +48,7 @@ import {
 	is_record,
 	resolve,
 } from "./record_filters.js";
-import { number_rows } from "./grid_rows.js";
+import { card_width, number_rows } from "./grid_rows.js";
 import {
 	WIDTH_SHARE,
 	card_title,
@@ -312,8 +312,7 @@ async function add_chart(from) {
 		? d.add_item({
 				chart: from.chart,
 				chart_doc: { title: from.title },
-				// a number takes a quarter of the row, as Insights' number cards do
-				...(from.chart_type === "Number" ? { width: "Quarter" } : {}),
+				width: card_width(from.chart_type),
 		  })
 		: d.add_item({
 				// a DocType starts as its count, the product's default and the person's to change: a

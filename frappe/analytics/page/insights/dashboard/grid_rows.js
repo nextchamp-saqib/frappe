@@ -7,6 +7,16 @@ const SPANS = {
 	mid: { Full: 12, Half: 6, Third: 6, Quarter: 6 },
 };
 
+/** The width a chart takes when it is put on a dashboard, at every door (Add Chart, Add to
+ * Dashboard): a number a quarter of the row, as Insights' number cards do; a table or a list the
+ * whole row, as the seeded dashboards have theirs, so its columns read whole and a short card beside
+ * it leaves no blank under itself (critic 7 #5); any other chart half. */
+export function card_width(chart_type) {
+	if (chart_type === "Number") return "Quarter";
+	if (chart_type === "Table" || chart_type === "List") return "Full";
+	return "Half";
+}
+
 export function number_rows(items, is_number, layout = "wide") {
 	const spans = SPANS[layout];
 	const rows = [];

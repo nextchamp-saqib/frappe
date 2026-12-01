@@ -32,3 +32,18 @@ test("critic 5 #14, #15: each figure of a row moves down to the lowest one's lin
   assert.deepEqual(figure_pads([88, 66, 66.4, 100]), [12, 34, 33.5, 0]);
   assert.deepEqual(figure_pads([50, 50]), [0, 0]);
 });
+
+test("critic 7 #5: a table or a list goes on a dashboard across the row, a number at a quarter", async () => {
+  const { card_width } = await import("./grid_rows.js");
+  assert.equal(card_width("Table"), "Full");
+  assert.equal(card_width("List"), "Full");
+  assert.equal(card_width("Number"), "Quarter");
+  assert.equal(card_width("Line"), "Half");
+  assert.equal(card_width(undefined), "Half");
+  // the critic's board: two numbers, Top 10, a line. The table starts its own row, so no short card
+  // stands beside it with a blank under itself
+  const items = ["Number", "Number", "Table", "Line"].map((type, k) =>
+    card(String(k), card_width(type), type)
+  );
+  assert.deepEqual([...number_rows(items, is_number)], ["0", "1"]);
+});
