@@ -409,14 +409,11 @@ export function use_dashboard(name) {
 	}
 
 	async function refuse_if_changed(charts) {
+		// the lists' call, which names who changed it as the lists do (`modified_by_name`)
 		const [board, stored] = await Promise.all([
-			call("frappe.client.get_value", {
-				doctype: "Dashboard",
-				filters: name(),
-				fieldname: ["modified", "modified_by"],
-			}),
+			last_changed_board(),
 			charts.length
-				? call("frappe.client.get_list", {
+				? call("frappe.analytics.api.get_list", {
 						doctype: "Chart",
 						filters: [["name", "in", charts.map((c) => c.name)]],
 						fields: ["name", "chart_name", "modified", "modified_by"],
@@ -428,10 +425,11 @@ export function use_dashboard(name) {
 		const chart = charts.find((c) => now[c.name] && now[c.name].modified !== c.modified);
 		const changed =
 			board?.modified !== dash.value.modified
-				? { by: board?.modified_by, at: board?.modified }
+				? { by: board?.modified_by, by_name: board?.modified_by_name, at: board?.modified }
 				: chart
 				? {
 						by: now[chart.name].modified_by,
+						by_name: now[chart.name].modified_by_name,
 						at: now[chart.name].modified,
 						chart: now[chart.name].chart_name || chart.name,
 				  }
@@ -445,12 +443,19 @@ export function use_dashboard(name) {
 
 	/** Who changed the dashboard last, and when, for a Save the server refused. */
 	async function last_change() {
-		const board = await call("frappe.client.get_value", {
+		const board = await last_changed_board().catch(() => null);
+		return board
+			? { by: board.modified_by, by_name: board.modified_by_name, at: board.modified }
+			: null;
+	}
+	async function last_changed_board() {
+		const rows = await call("frappe.analytics.api.get_list", {
 			doctype: "Dashboard",
-			filters: name(),
-			fieldname: ["modified", "modified_by"],
-		}).catch(() => null);
-		return board ? { by: board.modified_by, at: board.modified } : null;
+			filters: [["name", "=", name()]],
+			fields: ["name", "modified", "modified_by"],
+			limit_page_length: 1,
+		});
+		return rows?.[0] || null;
 	}
 
 	/** Whether the dashboard holds Desk's own charts or number cards, which Desk's own view draws.

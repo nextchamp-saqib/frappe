@@ -41,6 +41,7 @@ import BarButton from "./bar_button.vue";
 import CardEditor from "./card_editor.vue";
 import DashboardCard from "./dashboard_card.vue";
 import { delete_words as deleting_words } from "./delete_words.js";
+import { stale_words } from "./stale_words.js";
 import FilterControl from "./filter_control.vue";
 import { record_groups } from "./filter_pick.js";
 import IntervalPicker from "./interval_picker.vue";
@@ -652,20 +653,14 @@ async function show_stale() {
 	el.scrollIntoView({ block: "nearest", behavior: "smooth" });
 	el.querySelector("button")?.focus({ preventScroll: true });
 }
-const stale_title = computed(() => {
-	const c = changed.value;
-	if (!c?.by)
-		return __("This dashboard or one of its charts has been modified after you opened it");
-	const who = c.by === host.user ? __("You") : host.full_name?.(c.by) || c.by;
-	const when = relative_time(c.at, host.locale, host.timezone);
-	return c.chart
-		? __("{0} changed the chart {1} {2}, after you opened this dashboard", [
-				who,
-				c.chart,
-				when,
-		  ])
-		: __("{0} changed this dashboard {1}, after you opened it", [who, when]);
-});
+const stale_title = computed(() =>
+	stale_words(
+		changed.value,
+		host.user,
+		changed.value?.by ? relative_time(changed.value.at, host.locale, host.timezone) : "",
+		__
+	)
+);
 async function reload() {
 	if (has_changes() && !(await discard_question.ask())) return;
 	discard();

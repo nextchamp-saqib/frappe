@@ -28,11 +28,13 @@ const error = ref("");
 onMounted(async () => {
 	try {
 		const [d, used] = await Promise.all([
-			call("frappe.client.get_value", {
+			// the lists' call: it names the maker as the lists do (`owner_name`), not by login
+			call("frappe.analytics.api.get_list", {
 				doctype: "Chart",
-				fieldname: ["owner", "creation"],
-				filters: props.chart,
-			}),
+				fields: ["name", "owner", "creation"],
+				filters: [["name", "=", props.chart]],
+				limit_page_length: 1,
+			}).then((rows) => rows?.[0]),
 			call("frappe.client.get_list", {
 				doctype: "Dashboard",
 				fields: ["name", "dashboard_name"],
@@ -50,7 +52,8 @@ onMounted(async () => {
 
 const created_by = computed(() => {
 	const owner = doc.value?.owner;
-	return owner ? host.full_name?.(owner) || owner : "";
+	if (!owner) return "";
+	return owner === host.user ? __("You") : doc.value.owner_name || "";
 });
 
 function open_dashboard(d) {

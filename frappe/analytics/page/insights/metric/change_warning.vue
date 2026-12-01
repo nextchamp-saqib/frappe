@@ -24,9 +24,7 @@ const emit = defineEmits(["update:open", "save", "save_new"]);
 
 const host = useHost();
 const format = use_format();
-const kinds = computed(() =>
-	used_in_kinds(props.used, (u) => host.full_name?.(u) || u).filter((k) => k.items.length)
-);
+const kinds = computed(() => used_in_kinds(props.used, () => "").filter((k) => k.items.length));
 const kind = ref(null);
 const open_kind = computed(() => kinds.value.find((k) => k.key === kind.value) || null);
 

@@ -17,7 +17,7 @@ export function twin_titles(charts = []) {
 }
 
 /** Each kind with its rows; a chart's row has its type's icon, and a twin's says whose it is. */
-export function used_in_kinds(used, full_name = (u) => u) {
+export function used_in_kinds(used, full_name = () => "") {
 	if (!used) return [];
 	const twins = twin_titles(used.charts);
 	return [

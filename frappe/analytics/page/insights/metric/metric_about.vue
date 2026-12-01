@@ -2,7 +2,7 @@
 // About this metric: who made it and when, and Used in: Charts,
 // Dashboards and Metrics, one row a kind with its count; a row opens its list in place.
 import { computed, onMounted, ref } from "vue";
-import { Button, ItemListRow } from "frappe-ui";
+import { Button, ItemListRow, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
@@ -24,6 +24,19 @@ const used = ref(null);
 const error = ref("");
 const kind = ref(null); // the kind whose list is open
 
+// the maker as the lists name them (`owner_name`), not by login: the session knows only its own
+const owner_name = ref("");
+onMounted(() => {
+	if (!props.info.name || !props.info.owner || props.info.owner === host.user) return;
+	call("frappe.analytics.api.get_list", {
+		doctype: "Metric",
+		fields: ["name", "owner"],
+		filters: [["name", "=", props.info.name]],
+		limit_page_length: 1,
+	})
+		.then((rows) => (owner_name.value = rows?.[0]?.owner_name || ""))
+		.catch(() => {});
+});
 onMounted(async () => {
 	try {
 		used.value = await props.where_used();
@@ -32,11 +45,12 @@ onMounted(async () => {
 	}
 });
 
-const kinds = computed(() => used_in_kinds(used.value, (u) => host.full_name?.(u) || u));
+const kinds = computed(() => used_in_kinds(used.value, () => ""));
 const open_kind = computed(() => kinds.value.find((k) => k.key === kind.value) || null);
 const created_by = computed(() => {
 	const owner = props.info.owner;
-	return owner ? host.full_name?.(owner) || owner : "";
+	if (!owner) return "";
+	return owner === host.user ? __("You") : owner_name.value;
 });
 function follow(item) {
 	emit("close");
