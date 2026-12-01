@@ -33,7 +33,15 @@ import { translate as __ } from "@framework/ui/utils";
 import ConditionStep from "./condition_step.vue";
 import ListState from "./list_state.vue";
 import OptionList from "./option_list.vue";
-import { key_action, no_match, page, search_groups, step, typed_at } from "./option_list.js";
+import {
+	first_pick,
+	key_action,
+	no_match,
+	page,
+	search_groups,
+	step,
+	typed_at,
+} from "./option_list.js";
 
 const props = defineProps({
 	root: { type: Object, required: true },
@@ -123,7 +131,7 @@ function land() {
 	// with what can be done to its item (a value's) opens at its top, its current choice marked
 	const k = flat.value.findIndex((i) => i.key === current_key.value);
 	const top_first = level.value.top_first && !query.value;
-	highlight.value = k >= 0 && !top_first ? k : Math.max(step(flat.value, -1, 1), 0);
+	highlight.value = k >= 0 && !top_first ? k : Math.max(first_pick(flat.value), 0);
 	nextTick(() => {
 		if (k >= 0 && !top_first) list.value?.scroll_to(k, "center");
 		focus_step();
@@ -162,7 +170,7 @@ watch(
 watch(
 	() => level.value.search && level.value.groups,
 	() => {
-		if (level.value.search) highlight.value = Math.max(step(flat.value, -1, 1), 0);
+		if (level.value.search) highlight.value = Math.max(first_pick(flat.value), 0);
 	}
 );
 

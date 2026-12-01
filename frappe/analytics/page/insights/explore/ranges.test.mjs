@@ -141,9 +141,20 @@ test("critic 6 #20: the ranges proposed are drawn from the field's own lowest an
   ]);
   // a small count
   assert.deepEqual(proposed_ranges(1, 7), [
-    [0, 3],
-    [3, 6],
-    [6, ""],
+    [0, 2],
+    [2, 4],
+    [4, ""],
+  ]);
+  // values far from 0 start near their lowest; a rate under 1 rounds to tenths
+  assert.deepEqual(proposed_ranges(1000, 1100), [
+    [1000, 1050],
+    [1050, 1100],
+    [1100, ""],
+  ]);
+  assert.deepEqual(proposed_ranges(0, 0.3), [
+    [0, 0.1],
+    [0.1, 0.2],
+    [0.2, ""],
   ]);
   // every value the same, or none: nothing to propose from
   assert.equal(proposed_ranges(5, 5), null);

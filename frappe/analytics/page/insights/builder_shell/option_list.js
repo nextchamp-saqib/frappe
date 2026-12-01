@@ -259,6 +259,11 @@ export function flatten(groups) {
 // which the picker's foot then says whole (N3, critic 6 #26)
 const stops = (it) => it && (!it.disabled || Boolean(it.title));
 
+// the first row that can be picked, where a list opens its highlight; -1 when none can
+export function first_pick(items) {
+	return items.findIndex((it) => it && !it.disabled);
+}
+
 // the next row the highlight moves to, past disabled rows, wrapping; -1 when none can take it
 export function step(items, from, delta) {
 	const n = items.length;

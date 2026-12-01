@@ -1237,7 +1237,12 @@ export function steps_after_gone(steps, i, ctx = {}) {
 	return JSON.parse(JSON.stringify(steps.slice(i + 1))).flatMap((s, k) => {
 		const label = (name) =>
 			(!k && named.get(name)) || (ctx.label_of ? ctx.label_of(i + 1 + k, name) : name);
-		return follow_columns(s, () => null, label, __);
+		const gone = follow_columns(s, () => null, label, __);
+		// a value that reads no column (Count of the result's rows, a saved metric) goes too
+		return [
+			...gone,
+			...s.numbers.map((n) => __("the value {0}", [value_label(n, label, __)])),
+		];
 	});
 }
 

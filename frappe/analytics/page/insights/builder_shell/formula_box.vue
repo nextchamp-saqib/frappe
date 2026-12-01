@@ -107,7 +107,10 @@ function keys(e) {
 // a pasted formula is read as typed whole: "Count + 1" is a chip, a sign and a number
 function paste(e) {
 	e.preventDefault();
-	take(typed.value + (e.clipboardData?.getData("text") || ""));
+	const t = e.target;
+	const text = e.clipboardData?.getData("text") || "";
+	const at = t.selectionStart ?? typed.value.length;
+	take(typed.value.slice(0, at) + text + typed.value.slice(t.selectionEnd ?? at));
 }
 const words = computed(() => (tokens.value.length ? text_of(tokens.value, chip_words) : ""));
 const is_named = (t) => t.v || t.part !== undefined;

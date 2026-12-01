@@ -1279,6 +1279,19 @@ test("critic 6 #9: removing a step names what the steps after it lose", () => {
   const { steps } = filter_result([first], ["count", ">", 20]);
   assert.deepEqual(steps_after_gone(steps, 1, tctx), []);
   assert.deepEqual(steps_after_gone(steps, 0, tctx), ["the filter on Count"]);
+  // a later step that only counts the result's rows names its Count (the review of 155)
+  const again = new_step(SI);
+  again.group = [{ field: "customer" }];
+  const { steps: two } = add_after([again], "group");
+  two[1].group = [{ field: "customer" }];
+  const counted = [
+    ...two,
+    {
+      ...new_step({ type: "Result" }),
+      numbers: [{ kind: "field", aggregate: "Count", id: "c" }],
+    },
+  ];
+  assert.deepEqual(steps_after_gone(counted, 1, tctx), ["the value Count"]);
 });
 
 test("a grouping of another field under ranges keeps the ranges, on the new result's Count", () => {

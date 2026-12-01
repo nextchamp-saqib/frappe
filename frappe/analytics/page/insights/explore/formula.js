@@ -124,7 +124,7 @@ export function read_typed(text, choices, { final = true } = {}) {
 			names.some(([n]) => n.length > low.trimEnd().length && n.startsWith(low.trimEnd()))
 		)
 			break;
-		const number = /^\d+(\.\d+)?/.exec(low);
+		const number = /^(\d+(\.\d+)?|\.\d+)/.exec(low);
 		if (hit) {
 			tokens.push({ ...hit[1] });
 			at += hit[0].length;

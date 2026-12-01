@@ -70,13 +70,16 @@ export function proposed_ranges(lo, hi) {
 	const a = number(lo);
 	const b = number(hi);
 	if (a === null || b === null || !(b > a) || b <= 0) return null;
-	const s = round_up(b / 3);
+	const from = Math.max(a, 0);
+	const s = round_up((b - from) / 3);
+	// from a round number at or below the lowest value, so values far from 0 are not all in one
+	const base = Number((Math.floor(from / s) * s).toPrecision(12));
 	const out = a < 0 ? [["", 0]] : [];
-	return [...out, [0, s], [s, 2 * s], [2 * s, ""]];
+	return [...out, [base, base + s], [base + s, base + 2 * s], [base + 2 * s, ""]];
 }
 // the round number at or above x: 1, 2, 2.5 or 5 times a power of ten; a whole number below ten
 function round_up(x) {
-	if (x <= 10) return Math.ceil(x);
+	if (x >= 1 && x <= 10) return Math.ceil(x);
 	const p = 10 ** Math.floor(Math.log10(x));
 	const m = [1, 2, 2.5, 5, 10].find((c) => x / p <= c);
 	return Number((m * p).toPrecision(12));

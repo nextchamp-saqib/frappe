@@ -89,6 +89,7 @@ for (const [typed, tokens, rest, final = true] of [
   ["Count+1", [C, PLUS, one], ""],
   ["count + 1", [C, PLUS, one], ""],
   ["Count + 1.5", [C, PLUS, { n: "1.5" }], ""],
+  ["Count * .5", [C, { op: "*" }, { n: ".5" }], ""],
   // a name with spaces, a name that starts another, a name with brackets, a name that starts with a digit
   ["Advance Paid + 1", [AP, PLUS, one], ""],
   ["Count of Customers - Count", [{ v: "customers" }, { op: "-" }, C], ""],
