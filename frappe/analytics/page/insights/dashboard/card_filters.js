@@ -168,7 +168,8 @@ const WHY_INTERVAL = {
  * `skipped` is the result's `skipped_filters`; `values` the bar's values the card was sent
  * (`{fieldname: value}`); `filters` the dashboard's; `left_out` the fieldnames of the filters with a
  * value whose `applies_to` leaves the card out (`left_out_for`); `interval` the bar's "Show by", said only on a card that draws a
- * series (`series`): a number or a list never reads by week.
+ * series (`series`): a number or a list never reads by week. `metrics` are the card's values
+ * (`{name, label}`): a filter that reached some of them says the others by name (`part`).
  */
 export function skip_notes(
 	{
@@ -179,6 +180,7 @@ export function skip_notes(
 		interval = null,
 		series = true,
 		title = "",
+		metrics = [],
 	} = {},
 	__ = ID
 ) {
@@ -186,10 +188,27 @@ export function skip_notes(
 	const seen = new Set();
 	const by_field = Object.fromEntries(filters.map((f) => [f.fieldname, f]));
 	const label_of = (k) => __(by_field[k]?.label || k);
+	// the card's values a filter did not reach, when it reached others: those are named, and the
+	// filter's value still leads the subtitle (critic 8 FH1)
+	const missed_values = (k) => {
+		const missed = new Set(
+			skipped.filter((s) => s.metric && s.filter?.[0] === k).map((s) => s.metric)
+		);
+		const named = metrics.filter((m) => missed.has(m.name));
+		return named.length && named.length < metrics.length
+			? named.map((m) => m.label || m.name)
+			: null;
+	};
 	const every = (k, why) => {
 		if (seen.has(k)) return;
 		seen.add(k);
-		out.push({ key: k, short: __("every {0}", [label_of(k).toLowerCase()]), why });
+		const every_one = __("every {0}", [label_of(k).toLowerCase()]);
+		const part = missed_values(k);
+		out.push(
+			part
+				? { key: k, short: __("{0}: {1}", [part.join(", "), every_one]), why, part: true }
+				: { key: k, short: every_one, why }
+		);
 	};
 	for (const s of skipped) {
 		if (s.interval) {
@@ -289,7 +308,15 @@ export function card_subtitle({
 	__ = ID,
 }) {
 	const said_period = show_period && !any_time_beside_a_day ? period : "";
-	const missed = notes.map((n) => n.short).join(" · ");
+	const missed = notes
+		.filter((n) => !n.part)
+		.map((n) => n.short)
+		.join(" · ");
+	// a filter that reached some of the values: the values it reached first, then the others
+	const missed_part = notes
+		.filter((n) => n.part)
+		.map((n) => n.short)
+		.join(" · ");
 	// the period leads, after the person's own description (U4), so a subtitle cut on one line
 	// never cuts it; what the bar did not reach comes next (critic 6 #16, #19). The card's own
 	// conditions are one part, joined as the panel joins them (critic 5 A-4)
@@ -298,6 +325,7 @@ export function card_subtitle({
 		said_period,
 		missed,
 		...reached,
+		missed_part,
 		joined_conditions(own, __),
 	].filter(Boolean);
 	const said = parts.join(" · ");

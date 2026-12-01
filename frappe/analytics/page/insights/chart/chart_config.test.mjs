@@ -2165,3 +2165,126 @@ describe("critic 7 #21: a grouping in ranges is named on its axis in the short f
     assert.deepEqual(range_axis([], fmt), {});
   });
 });
+
+describe("ticket 169: amounts split by company, one period, quarters", () => {
+  const COMPANY = {
+    name: "company",
+    label: "Company",
+    kind: "group",
+    currency_group: true,
+    currency_apart: true,
+  };
+  const BOTH = {
+    field: "company",
+    currencies: { "Harbor Supply": "USD", "Kaveri Traders": "INR" },
+  };
+  const PURCHASES = {
+    ...SALES,
+    name: "purchases",
+    label: "Purchases",
+    currency_by: BOTH,
+    currencies: ["INR", "USD"],
+  };
+
+  test("an amount in one currency beside one in two is drawn on its currency's axis (critic 8 FH2)", () => {
+    // Net Sales of one customer of Kaveri Traders: the engine says it in ₹ alone
+    const NET = {
+      ...SALES,
+      name: "net_sales",
+      currency: "INR",
+      currency_by: {
+        field: "company",
+        currencies: { "Kaveri Traders": "INR" },
+      },
+    };
+    const c = chart_config(
+      "Bar",
+      [MONTH, COMPANY, PURCHASES, NET],
+      [
+        ["2026-01-01", "Harbor Supply", 45328984.62, 0],
+        ["2026-01-01", "Kaveri Traders", 23537750, 4796313.2],
+        ["2026-02-01", "Harbor Supply", 40000000, 0],
+        ["2026-02-01", "Kaveri Traders", 20000000, 3000000],
+      ],
+      {},
+      ENV
+    );
+    assert.deepEqual(c.notes, []);
+    assert.deepEqual(c.component_props.y, [
+      "Purchases · Kaveri Traders",
+      "Net Sales · Kaveri Traders",
+    ]);
+    assert.deepEqual(c.component_props.y2, ["Purchases · Harbor Supply"]);
+  });
+
+  test("a line of one period shows its point (critic 8 FH4)", () => {
+    const one = chart_config(
+      "Line",
+      [MONTH, SALES],
+      [["2026-12-01", 478376.5]],
+      {},
+      ENV
+    );
+    assert.equal(
+      one.component_props.seriesConfig["Net Sales"].showDataPoints,
+      true
+    );
+    const many = chart_config(
+      "Line",
+      [MONTH, SALES],
+      monthly.map(([p, v]) => [p, v]),
+      {},
+      ENV
+    );
+    assert.ok(!many.component_props.seriesConfig["Net Sales"].showDataPoints);
+  });
+
+  test("a bar of one number per company draws each on its currency's axis (critic 8 FH5)", () => {
+    const BY = { ...SALES, currency_by: BOTH, currencies: ["INR", "USD"] };
+    const c = chart_config(
+      "Bar",
+      [COMPANY, BY],
+      [
+        ["Harbor Supply", 8861599.95],
+        ["Kaveri Traders", 299711488.6],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(c.type, "bar");
+    assert.deepEqual(c.notes, []);
+    assert.deepEqual(c.component_props.y, ["Kaveri Traders"]);
+    assert.deepEqual(c.component_props.y2, ["Harbor Supply"]);
+    assert.deepEqual(c.component_props.data, [
+      {
+        [c.component_props.x]: "Net Sales",
+        "Kaveri Traders": 299711488.6,
+        "Harbor Supply": 8861599.95,
+      },
+    ]);
+    // a click reads the company, not the one category
+    const point = point_for_event(c, {
+      row: c.component_props.data[0],
+      name: "Harbor Supply",
+    });
+    assert.deepEqual(point.group, { company: "Harbor Supply" });
+  });
+
+  test("a quarter axis names its quarters, not months (critic 8 FH2)", () => {
+    const QUARTER = { ...MONTH, label: "Quarter", interval: "quarter" };
+    const c = chart_config(
+      "Line",
+      [QUARTER, COUNT],
+      [
+        ["2026-01-01", 1],
+        ["2026-04-01", 2],
+        ["2026-07-01", 3],
+      ],
+      {},
+      ENV
+    );
+    const x = c.component_props.xAxis;
+    assert.equal(x.type, "category");
+    assert.equal(x.format("2026-04-01"), "Q2 2026");
+  });
+});

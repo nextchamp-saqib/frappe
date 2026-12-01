@@ -157,6 +157,13 @@ async function load() {
 		error.value = { message: props.item.locked, permission: true };
 		return;
 	}
+	if (props.editing && way.value && !from_metric.value) {
+		// Edit shows what Save keeps: a way pressed for this visit is not the chart's (a way pressed
+		// in Edit is the panel's, and saved); the way a reader keeps on the metric is theirs, said
+		// so, and stays (critic 8 O2)
+		way.value = "";
+		refusal_kept = null;
+	}
 	const id = ++request;
 	const asked = same_question();
 	loading.value = true;
@@ -415,6 +422,7 @@ const notes = computed(() => {
 			interval: props.interval,
 			series: !is_number.value && !is_list.value,
 			title: title.value,
+			metrics: (result.value?.columns || []).filter((c) => c.kind === "metric"),
 		},
 		__
 	);
@@ -601,7 +609,8 @@ const state = computed(() => {
 // the bar's filters that reached the card and narrow it: one the card's own filter implies is
 // said, and offered, once, as the card's own (critic 4 #11)
 const reached_filters = computed(() => {
-	const missed = new Set(notes.value.map((n) => n.key));
+	// a filter that reached some of the card's values reached the card: its value is said
+	const missed = new Set(notes.value.filter((n) => !n.part).map((n) => n.key));
 	const own = own_spec.value?.filters || [];
 	const held = data.value?.run?.record_as_filters || {};
 	const ran = Object.fromEntries((data.value?.run?.filters || []).map((f) => [f[0], f[1]]));

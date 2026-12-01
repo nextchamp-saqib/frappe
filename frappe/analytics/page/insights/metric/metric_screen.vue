@@ -43,8 +43,7 @@ import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
 import RenameDialog from "./rename_dialog.vue";
-import { METRIC_CARD_WIDTH, card_refusal } from "./metric_card.js";
-import { read_metric_card } from "./metric_ways.js";
+import { METRIC_CARD_WIDTH, metric_card } from "./metric_card.js";
 import { is_used } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
 
@@ -281,15 +280,10 @@ function menu_closed(what) {
 	closed = { at: performance.now(), what };
 }
 
-// a dashboard shows charts: the metric goes on as its card, the one Add Chart makes (metric_card.js),
-// from the refusal and the way this page already read of the saved metric; unsaved changes or a
-// read still running are not the saved metric's, so then the card asks
+// a dashboard shows charts: the metric goes on as its card, the one Add Chart makes (metric_card.js);
+// the way this person keeps on it stays theirs, not the shared chart's (U1)
 async function number_chart() {
-	const known =
-		m.dirty.value || m.loading.value
-			? null
-			: { refused: card_refusal(m.name.value, m.refusal.value), kept: m.way.value || "" };
-	const { name } = await write_chart(await read_metric_card(m.name.value, m.title.value, known));
+	const { name } = await write_chart(metric_card(m.name.value, { title: m.title.value }));
 	return [name];
 }
 

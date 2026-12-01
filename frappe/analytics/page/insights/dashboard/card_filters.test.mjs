@@ -645,3 +645,47 @@ test("the bar's Show by leads what reached a card that draws a series", () => {
     []
   );
 });
+
+test("a filter that reached some of a card's values names the others, after the value it reached (critic 8 FH1)", () => {
+  const skipped = [
+    {
+      metric: "purchases",
+      filter: ["customer", "=", "Jaipur Timber Works"],
+      doctype: "Purchase Invoice",
+      reason: "record",
+    },
+  ];
+  const metrics = [
+    { name: "purchases", label: "Purchases" },
+    { name: "net_sales", label: "Net Sales" },
+  ];
+  const values = { customer: "Jaipur Timber Works" };
+  const notes = skip_notes({ skipped, values, filters: [CUSTOMER], metrics });
+  assert.deepEqual(
+    notes.map((n) => [n.short, Boolean(n.part)]),
+    [["Purchases: every customer", true]]
+  );
+  assert.match(
+    notes[0].why,
+    /Purchase Invoice is not set up for the Customer filter/
+  );
+  assert.equal(
+    card_subtitle({
+      period: "Last 12 months",
+      reached: ["Jaipur Timber Works"],
+      notes,
+    }),
+    "Last 12 months · Jaipur Timber Works · Purchases: every customer"
+  );
+  // every value missed: the card says it as before
+  const all = skip_notes({
+    skipped: [...skipped, { ...skipped[0], metric: "net_sales" }],
+    values,
+    filters: [CUSTOMER],
+    metrics,
+  });
+  assert.deepEqual(
+    all.map((n) => [n.short, Boolean(n.part)]),
+    [["every customer", false]]
+  );
+});

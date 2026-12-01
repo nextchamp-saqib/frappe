@@ -140,7 +140,13 @@ function said_of(card) {
 			: parts.every((x) => x.text && x.text === parts[0].text)
 			? __("In {0} DocTypes", [parts.length])
 			: parts.map((x) => __("{0}: {1}", [__(x.doctype), x.text || __("none")])).join(" · ");
-	return { text, reached: !parts.some((x) => x.pick), pick: parts.some((x) => x.pick) };
+	return {
+		text,
+		reached: !parts.some((x) => x.pick),
+		// a DocType of the card that has no field: the filter reaches the card in part (critic 8 FH3)
+		part: parts.some((x) => !x.text),
+		pick: parts.some((x) => x.pick),
+	};
 }
 const where_text = computed(() => {
 	if (!props.cards.length) return __("No cards yet");
@@ -151,6 +157,11 @@ const where_text = computed(() => {
 			? __("Pick a field for 1 card")
 			: __("Pick a field for {0} cards", [picks]);
 	const reached = said.filter((x) => x.reached).length;
+	const part = said.filter((x) => x.reached && x.part).length;
+	if (part)
+		return reached === props.cards.length
+			? __("Every card, {0} in part", [part])
+			: __("{0} of {1} cards, {2} in part", [reached, props.cards.length, part]);
 	return reached === props.cards.length
 		? __("Every card")
 		: __("{0} of {1} cards", [reached, props.cards.length]);

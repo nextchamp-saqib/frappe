@@ -221,12 +221,13 @@ function drawn_config(chart_type, columns, rows, options, env) {
 	}
 	options = options || {};
 	const fmt = formatters(env);
-	const shape = read_shape(columns || [], rows || [], env, type);
+	const read = read_shape(columns || [], rows || [], env, type);
+	const shape = by_currency_alone(read, type);
 
 	// amounts of several currencies that this chart would draw on one scale: the table instead
 	const apart = one_scale_currencies(type, shape);
 	if (apart.length) {
-		const config = table_config(shape, options, fmt, env);
+		const config = table_config(read, options, fmt, env);
 		const why =
 			type !== "line" && type !== "bar"
 				? "These amounts are in {0}, and this chart has one scale: they show as a table."
@@ -243,7 +244,29 @@ function drawn_config(chart_type, columns, rows, options, env) {
 	const config = build
 		? build(shape, options, fmt, env)
 		: axis_config(type, shape, options, fmt, env);
+	if (shape !== read) {
+		// the one category is no group of the result: a click on it reads the value whole
+		for (const k of Object.keys(config.meta.x_values)) config.meta.x_values[k] = {};
+		config.meta.groups = config.meta.groups.filter((g) => g !== ONE_CATEGORY);
+	}
 	return { type, notes: [], ...config };
+}
+
+const ONE_CATEGORY = "__value";
+/** A Bar or Line of values split only by the records whose currency they are (one number per
+ * company): one category, each company's part on its currency's axis, as a chart over time draws
+ * them, not a table under words that say it is not split (critic 8 FH5). */
+function by_currency_alone(shape, type) {
+	if (type !== "bar" && type !== "line") return shape;
+	if (shape.time || !shape.groups.length || !shape.groups.every((g) => g.currency_group))
+		return shape;
+	const one = shape.metrics.length === 1 ? shape.metrics[0] : null;
+	const label = one ? one.label || one.name : "";
+	return {
+		...shape,
+		groups: [{ name: ONE_CATEGORY, kind: "group", label: "" }, ...shape.groups],
+		records: shape.records.map((r) => ({ ...r, [ONE_CATEGORY]: label })),
+	};
 }
 
 /**
@@ -344,12 +367,20 @@ function read_shape(columns, rows, env, type) {
 		(c) => (c.kind === "group" || c.kind === "time") && !dropped.has(c.name)
 	);
 	if (!others.length) dropped.clear();
+	// beside an amount in two currencies, one whose rows hold one keeps its company: the chart
+	// puts it on that currency's axis, not on none (critic 8 FH2)
+	const spans = columns.some(
+		(c) =>
+			c.kind === "metric" &&
+			!dropped.has(currency_column(c)) &&
+			currencies_in(c, records).length > 1
+	);
 	columns = columns
 		.filter((c) => !dropped.has(c.name))
 		.map((c) => {
 			if (c.kind !== "metric" || !currency_column(c)) return c;
 			const currencies = currencies_in(c, records);
-			return currencies.length > 1 || !records.length
+			return currencies.length > 1 || !records.length || (spans && type !== "table")
 				? c
 				: {
 						...c,
@@ -630,6 +661,9 @@ function axis_config(type, shape, options, fmt, env) {
 			])
 		);
 	}
+	// a line of one period has no stroke to draw: its point shows (critic 8 FH4)
+	if (new Set(props.data.map((row) => row[props.x])).size === 1)
+		for (const c of Object.values(props.seriesConfig)) c.showDataPoints = true;
 	const notes = [];
 	// said as a value of a third unit is: what is not drawn, why, and where it is
 	if (split_columns.length && metrics.length > 1 && !two_axes)
@@ -932,7 +966,10 @@ function time_axis(shape, count, env, values = []) {
 	if (count === 1) return { type: "category", format };
 	if (shape.grain === "day")
 		return { type: "time", timeGrain: "day", format, ...day_ticks(env, values) };
-	if (shape.grain !== "week") return { type: "time", timeGrain: shape.grain, format };
+	// a quarter is named as a quarter ("Q1 2026"): frappe-ui's time axis ticks it in months, which
+	// put Q4 2025 under "Oct" and said "Oct" twice (critic 8 FH2)
+	if (shape.grain !== "week" && shape.grain !== "quarter")
+		return { type: "time", timeGrain: shape.grain, format };
 	return { type: "category", format, echartOptions: { axisLabel: { rotate: 0 } } };
 }
 

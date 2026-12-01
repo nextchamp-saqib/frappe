@@ -49,7 +49,7 @@ import {
 	resolve,
 } from "./record_filters.js";
 import { card_width, number_rows } from "./grid_rows.js";
-import { read_metric_card } from "../metric/metric_ways.js";
+import { metric_card } from "../metric/metric_card.js";
 import {
 	WIDTH_SHARE,
 	card_title,
@@ -329,7 +329,7 @@ async function add_chart(from) {
 				.catch(() => null)
 		: null;
 	// a metric is its card, the one its page's Add to Dashboard makes (metric_card.js)
-	const card = from.metric ? await read_metric_card(from.metric, from.title) : null;
+	const card = from.metric ? metric_card(from.metric, { title: from.title }) : null;
 	const item = from.chart
 		? d.add_item({
 				chart: from.chart,
