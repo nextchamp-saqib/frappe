@@ -378,6 +378,49 @@ class TestReaderFixes(IntegrationTestCase):
 		result = run(monthly, RunOptions(time_range=days))
 		self.assertEqual(len(result["rows"]), 2)
 
+	def test_a_number_kept_apart_by_company_reads_the_dashboards_period(self):
+		"""Critic 6 #2: a Number grouped by company (one figure per currency) read its last month
+		under every period the bar picked, so a certified card showed nothing for any of them."""
+		from frappe.analytics.spec import DateRange
+
+		by_company = {
+			"version": 1,
+			"metrics": [self.metric()],
+			"group_by": ["company"],
+			"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
+		}
+		today = "2026-11-20"
+		self.enterContext(self.freeze_time(today))
+		days = DateRange(str(self.last_month), today)
+		result = run(by_company, RunOptions(time_range=days, compare_to_date=True))
+		per_company = run(
+			{**by_company, "time": {"range": {"from": str(self.last_month), "to": today}}},
+			RunOptions(compare_to_date=True),
+		)
+		self.assertEqual(result["rows"], per_company["rows"])
+		self.assertEqual(result["covers"]["interval"], None)
+		# without the bar's period it still reads its own last month
+		self.assertEqual(run(by_company, RunOptions(compare_to_date=True))["covers"]["interval"], "month")
+
+	def test_an_empty_number_over_time_names_its_last_period(self):
+		"""Critic 6 #3: a Number over time with no row at all read as its whole range ("Last 12
+		months") where one with rows names its last month: it names the month it reads either way."""
+		nothing = {
+			"version": 1,
+			"metrics": [self.metric()],
+			"group_by": ["company"],
+			"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
+			"filters": [["company", "=", "ART No Such Company"]],
+		}
+		self.enterContext(self.freeze_time("2026-11-20"))
+		result = run(nothing, RunOptions(compare_to_date=True))
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(
+			result["partial"]["last"], {"period": "2026-11-01", "from": "2026-11-01", "to": "2026-11-20"}
+		)
+		# a chart that is not a number card says no period of its own
+		self.assertNotIn("partial", run(nothing))
+
 	def test_a_child_table_is_read_through_its_parent(self):
 		spec = {
 			"version": 1,

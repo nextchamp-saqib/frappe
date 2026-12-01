@@ -33,11 +33,14 @@ from frappe.analytics.periods import (
 	moment,
 	partial_periods,
 	period_key,
+	period_of,
+	period_start,
 	previous_period,
 	range_bounds,
 	range_filters,
 	same_days_before,
 )
+from frappe.analytics.periods import now as now_in
 from frappe.analytics.spec import (
 	EACH_FIELDS,
 	FORMULA_REF,
@@ -285,11 +288,12 @@ def number_for_period(spec: Spec, options: RunOptions) -> Spec:
 	"""A Number card read on a dashboard's period reads that period, not its own latest bucket in
 	it: under a calendar period (this quarter, last month, today) its interval is the period's
 	unit, so its one bucket is the period to date, compared with the same days of the one before;
-	under any other range its interval goes, and it reads the whole range. A number shown as a
-	change keeps its interval: a change needs one."""
+	under any other range its interval goes, and it reads the whole range. A number kept apart by
+	a grouping (one figure per company) reads it so for each figure. A number shown as a change
+	keeps its interval: a change needs one."""
 	if not options.compare_to_date or not (options.time_range or options.any_time):
 		return spec
-	if not spec.interval or spec.group_by or any(m.show_as in NEEDS_TIME for m in spec.metrics):
+	if not spec.interval or any(m.show_as in NEEDS_TIME for m in spec.metrics):
 		return spec
 	r = options.time_range
 	# a fiscal year is a range, not an interval
@@ -588,7 +592,7 @@ class Query:
 			result["in_each_currency"] = apart
 		if left_out := self.left_out():
 			result["left_out"] = left_out
-		if partial := self.partial_periods(keys):
+		if partial := self.partial_periods(keys or self.last_period_read()):
 			result["partial"] = partial
 		if self.range:
 			# the days the numbers cover, for a card to say
@@ -661,6 +665,16 @@ class Query:
 			for g in self.group_by:
 				query.term(g.key)
 				self.columns_meta.setdefault(g.key, query.column_meta(g.key))
+
+	def last_period_read(self) -> set:
+		"""A Number over time with no row at all still reads its last period, the one that holds
+		the last day it reads, as one with rows does: its card names that period, not its range."""
+		if not (self.compare_to_date and self.interval and self.range):
+			return set()
+		_start, end = self.date_bounds()
+		today = now_in(self.interval)
+		last = min(period_of(self.interval, end), today) if end else today
+		return {(period_key(period_start(self.interval, last), self.interval),)}
 
 	def partial_periods(self, keys) -> dict | None:
 		"""`periods.partial_periods` of the result's keys. With `compare_to_date`, the last bucket's
