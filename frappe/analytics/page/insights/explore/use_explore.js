@@ -779,9 +779,11 @@ export function use_explore(props, { embedded = false } = {}) {
 			at: computed(() => i),
 			step: s,
 			fields: computed(() => fields_of(i)),
-			// its fields are not known: asked and not answered, or the ask failed (critic 7 #18)
+			// its fields are not known: asked and not answered, or the ask failed (critic 7 #18). A
+			// DocType's only: a later step's key changes with every edit before it, and a step just
+			// made opens its picker at once (ticket 164 review)
 			fields_state: computed(() =>
-				!steps.value[i] || described[source_key(i)]
+				steps.value[i]?.source.type !== "DocType" || described[source_key(i)]
 					? null
 					: fields_failed[source_key(i)]
 					? "failed"
