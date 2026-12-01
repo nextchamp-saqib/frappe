@@ -1456,6 +1456,23 @@ describe("the Chart tab's options (spec part 11)", () => {
     );
   });
 
+  test("a Row's value axis takes three even splits, so no label is dropped (critic 7 #29)", () => {
+    const row = chart_config(
+      "Row",
+      [MONTH, SALES],
+      monthly,
+      {}
+    ).component_props;
+    assert.equal(row.yAxis.echartOptions.splitNumber, 3);
+    const bar = chart_config(
+      "Bar",
+      [MONTH, SALES],
+      monthly,
+      {}
+    ).component_props;
+    assert.equal(bar.yAxis.echartOptions, undefined);
+  });
+
   test("a formula in another unit than its values reads on the right axis (UR22)", () => {
     const BILLED = {
       name: "billed",

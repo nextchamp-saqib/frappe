@@ -1062,6 +1062,10 @@ function axis_props(type, options, metric, fmt) {
 		// echarts sizes the label column a few pixels short of what the browser draws, which
 		// clips the first letter of the longest name
 		props.echartOptions = { grid: { left: 16, bottom: 4 } };
+		// a value axis that runs across a card has room for few labels, and frappe-ui hides the
+		// ones that touch: in a phone's card "₹ 2 Cr, ₹ 6 Cr, ₹ 12 Cr" with no ₹ 0 (critic 7 #29).
+		// Three splits keep every tick's label, evenly, at any width a card has
+		props.yAxis.echartOptions = { splitNumber: 3 };
 	}
 	if (options.stacked) props.stacked = options.stacked === "percent" ? "normalized" : true;
 	if (options.show_values) props.showDataLabels = true;
