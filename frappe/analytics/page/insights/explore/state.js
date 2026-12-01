@@ -936,6 +936,8 @@ export function rows_of_result(out) {
 		total: out.rows.length,
 		other: Boolean(out.other),
 		...(out.limited_by ? { limited_by: out.limited_by } : {}),
+		// the conditions compared in each currency, said by the filters over these rows (critic 6 #5)
+		...(out.in_each_currency ? { in_each_currency: out.in_each_currency } : {}),
 	};
 }
 

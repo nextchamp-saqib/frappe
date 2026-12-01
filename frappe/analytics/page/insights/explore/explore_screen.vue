@@ -335,26 +335,29 @@ const subtitle = computed(() => {
 	// the first N after the filters they are taken from, as its own part
 	return [line, shown_after.value].filter(Boolean).join(" · ");
 });
-// the first N taken from the groups a filter on the result keeps, said after that filter, as the
-// result is made (critic 5 A-1)
+// the first N the result shows, in Show's words (`show_words`, ticket 151): a grouped step's own,
+// and a filter step's, taken from the groups its filter keeps and said after it (critic 5 A-1).
+// The line says them wherever Show does, a step whose filter went too (critic 6 #5)
 const shown_after = computed(() => {
 	const all = ex.steps.value;
 	const i = all.indexOf(step.value);
-	// the first N still shape the rows when the filter goes: only "after the filter" goes, in
-	// Show (critic 6 #5)
-	if (!takes_show(all, i)) return "";
-	const before = all[i - 1];
-	const v = ex.view(i - 1);
+	const s = step.value;
+	const own =
+		current_mode.value === "grouped" && Boolean(s?.limit) && !s.group.some((g) => g.interval);
+	const k = takes_show(all, i) ? i - 1 : own ? i : -1;
+	if (k < 0) return "";
+	const shown = all[k];
+	const v = ex.view(k);
 	const labels = v.labels.value;
 	const parts = {
-		groups: orderable_groups(before, (f) => ex.group_label(i - 1, f)),
+		groups: orderable_groups(shown, (f) => ex.group_label(k, f)),
 		labels,
-		names: labels.map((l, k) => [l, v.value_keys.value[k]]),
+		names: labels.map((l, n) => [l, v.value_keys.value[n]]),
 	};
 	const no_other = Boolean(
-		ex.result.value?.other_refused || other_after(all, i - 1, labels, __)
+		ex.result.value?.other_refused || (k < i && other_after(all, k, labels, __))
 	);
-	return show_words(before, parts, __, { no_other, each_currency: each_currency.value });
+	return show_words(shown, parts, __, { no_other, each_currency: each_currency.value });
 });
 // the title over that line: the Chart tab's, or the chart's, unless the page's head says it (a
 // saved chart's name is the page's title, said once)

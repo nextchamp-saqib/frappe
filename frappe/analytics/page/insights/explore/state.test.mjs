@@ -1943,6 +1943,12 @@ test("a filter step after the first N keeps what the reader's permissions limit 
   );
 });
 
+test("critic 6 #5: a filter step after the first N says which conditions are in each currency", () => {
+  const in_each_currency = { filters: ["sum_of_grand_total"] };
+  const out = rows_of_result({ columns: [], rows: [], in_each_currency });
+  assert.deepEqual(out.in_each_currency, in_each_currency);
+});
+
 test("critic 5 C-13: a filter on a result keeps the grouped step's order, as its Order item says", () => {
   const first = new_step(SI);
   first.group = [{ field: "customer" }];

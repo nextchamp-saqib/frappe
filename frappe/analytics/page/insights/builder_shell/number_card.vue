@@ -134,6 +134,7 @@ const figure = ref(null);
 // so the card turns short only when the figures themselves do not fit, never for a label's length
 // (critic 6 #6)
 const widths = ref([]);
+const group_widths = ref([]);
 const text_width = (el) => {
 	const range = document.createRange();
 	range.selectNodeContents(el);
@@ -155,10 +156,19 @@ function overflows() {
 	const room = box.getBoundingClientRect().width + 0.01;
 	const line = (ws) => ws.reduce((a, w) => a + w, 0) + GAP * Math.max(ws.length - 1, 0);
 	// wrapped, a value's figures are one line of their own
-	if (parted.value) return each.some((w) => w > room);
-	if (wrapped.value)
-		return groups.value.some((g) => line(g.items.map((t) => each[t.k] || 0)) > room);
-	return line(each) > room;
+	// a value's name over its figures is never cut either: a group is as wide as its name or its
+	// figures' line, whichever is wider
+	const names = [...box.querySelectorAll("[data-group]")].map((el) => {
+		const name = el.querySelector("[data-figure-value]");
+		return name ? text_width(name) : 0;
+	});
+	const group_width = (g, j, ws) => Math.max(names[j] || 0, line(ws(g)));
+	const own = (g) => g.items.map((t) => each[t.k] || 0);
+	// a group keeps its whole width, as a figure does: the card steps down, never cuts it
+	group_widths.value = groups.value.map((g, j) => (parted.value ? 0 : group_width(g, j, own)));
+	if (parted.value) return each.some((w) => w > room) || names.some((w) => w > room);
+	if (wrapped.value) return groups.value.some((g, j) => group_width(g, j, own) > room);
+	return line(groups.value.map((g, j) => group_width(g, j, own))) > room;
 }
 let fitting = 0;
 async function fit() {
@@ -168,6 +178,7 @@ async function fit() {
 	wrapped.value = false;
 	parted.value = false;
 	widths.value = [];
+	group_widths.value = [];
 	await nextTick();
 	while (run === fitting && overflows()) {
 		if (Math.max(step.value, first.value) < SIZES.length - 1)
@@ -363,6 +374,12 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 						:key="g.name || `figure${j}`"
 						class="flex min-w-0 max-w-full flex-col"
 						:data-figure-group="g.name || undefined"
+						:data-group="j"
+						:style="
+							group_widths[j]
+								? { minWidth: `min(${group_widths[j]}px, 100%)` }
+								: undefined
+						"
 					>
 						<!-- the value's name, once over its figures -->
 						<Tooltip v-if="g.name" :text="g.name" :disabled="!cut[`group${j}`]">
