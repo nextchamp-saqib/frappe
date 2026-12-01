@@ -32,6 +32,7 @@ import {
 	filter_of,
 	UNDER,
 } from "../builder_shell/conditions.js";
+import { amount_unit } from "../builder_shell/amount_unit.js";
 import { cell_text } from "../builder_shell/result_format.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
@@ -149,12 +150,11 @@ function value(n) {
 	if (other) return other;
 	if (n.kind === "saved") return __("saved metric");
 	if (n.kind === "formula") return __("formula");
-	const f = n.field && n.aggregate !== "Count" ? field_of(n.field) : null;
-	if (f?.fieldtype !== "Currency") return "";
-	// in the field label's own casing, as the result's head says it: "(Company Currency)"
-	if (COMPANY.test(f.label)) return __("Company Currency");
-	const twin = ex.fields.value.some((x) => x.label === `${f.label} (Company Currency)`);
-	return twin ? __("{0} Currency", [String(step.value.source.name).split(" ").pop()]) : "";
+	if (!n.field || n.aggregate === "Count") return "";
+	// the currency that tells an amount from its twin, by the one rule (amount_unit.js, critic 7
+	// #17); an amount with none says nothing here
+	const unit = amount_unit(ex.fields.value, step.value.source.name, n.field, __);
+	return typeof unit === "object" ? unit.text : "";
 }
 
 // -- a value of another DocType (grammar U3, choice 6): it says which, and counts by its own date
