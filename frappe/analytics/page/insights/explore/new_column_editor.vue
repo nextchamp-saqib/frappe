@@ -265,7 +265,9 @@ const CASES = [
 async function add_condition(k) {
 	const level = fields_level(ex, {
 		mode: "filter",
-		accept: may_read,
+		// a condition's field is read when the column shows (calculated.py): one the reader may
+		// only filter by is not offered (critic 7 #2)
+		accept: (f) => may_read(f) && !f.filter_only,
 		title: __("When"),
 		placeholder: __("When…"),
 		new_column: false,

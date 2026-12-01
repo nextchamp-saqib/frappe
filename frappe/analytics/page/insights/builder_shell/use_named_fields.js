@@ -36,7 +36,7 @@ export function use_named_fields(source, names, fields) {
 					known.set(f.fieldname, {
 						...f,
 						label: f.fieldname.includes(".")
-							? String(f.label).replace(/: /g, SEP)
+							? String(f.label).replace(/: /, SEP)
 							: f.label,
 					});
 			} catch {

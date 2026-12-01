@@ -57,8 +57,9 @@ def refuse(message, exc=frappe.ValidationError):
 	frappe.throw(message, exc, title=_("Linked field"))
 
 
-# the framework engine's refusal of a field: "…access field: <strong>Sales Order.ignore_pricing_rule</strong>"
-FIELD_REFUSAL = re.compile(r"access (?:child table )?field: (?:<strong>)?([^<.]+)\.(\w+)")
+# the framework engine's refusal of a field names it in bold, in any language:
+# "…access field: <strong>Sales Order.ignore_pricing_rule</strong>"
+FIELD_REFUSAL = re.compile(r"<strong>([^<.]+)\.(\w+)</strong>")
 
 
 def refuse_field(doctype: str, fieldname: str):
@@ -66,7 +67,11 @@ def refuse_field(doctype: str, fieldname: str):
 	(grammar N2; critic 7 #2)."""
 	df = frappe.get_meta(doctype).get_field(fieldname)
 	label = _(df.label) if df and df.label else fieldname
-	refuse(_("You cannot read {0} of {1}").format(label, _(doctype)), frappe.PermissionError)
+	frappe.throw(
+		_("You cannot read {0} of {1}").format(label, _(doctype)),
+		frappe.PermissionError,
+		title=_("Not permitted"),
+	)
 
 
 @contextmanager
