@@ -6,6 +6,8 @@
 //   it; Alt+↑ and Alt+↓ move it. Nothing shows only on hover (N1).
 //   `broken`: it cannot be read as it stands; its value is the reason, in red (I3)
 //   `readonly`: not a control at all: no hover, no ×, no focus (I4)
+//   `note`: why a read-only item is not a control, on hover and spoken ("You cannot read this
+//   field"), with a lock in place of its icon
 // Where the name and the value do not both fit, a value that has a short form takes it first
 // ("> 3,00,000" for "more than 3,00,000"); then the name gives way, down to its first word and an
 // ellipsis, keeping as much as fits (a word cut keeps three letters or goes whole); then the value
@@ -27,6 +29,7 @@ const props = defineProps({
 	removable: { type: Boolean, default: true },
 	readonly: { type: Boolean, default: false },
 	broken: { type: String, default: "" },
+	note: { type: String, default: "" },
 	// finds the item again when a change redraws it, so a closing picker gives it the focus back
 	focus_key: { type: String, default: "" },
 });
@@ -160,38 +163,45 @@ defineExpose({ focus: () => button.value?.focus() });
 </script>
 
 <template>
-	<!-- read-only: what it holds, as text -->
-	<div
-		v-if="readonly"
-		class="flex h-7 min-w-0 items-center gap-2 rounded-4 bg-surface-gray-1 pl-2 pr-2 text-base"
-		:aria-label="name"
-		data-item
-		data-readonly
-	>
-		<span
-			v-if="icon"
-			:class="icon"
-			class="size-4 shrink-0 text-ink-gray-4"
-			aria-hidden="true"
-		/>
-		<span
-			v-if="shown.text"
-			class="grid min-w-0 flex-1 items-center"
-			:class="rest ? LINE.rest : LINE.one"
+	<!-- read-only: what it holds, as text; a note says why on hover -->
+	<Tooltip v-if="readonly" :text="note" :disabled="!note">
+		<div
+			class="flex h-7 min-w-0 items-center gap-2 rounded-4 bg-surface-gray-1 pl-2 pr-2 text-base"
+			:aria-label="note ? `${name}. ${note}` : name"
+			data-item
+			data-readonly
+			:data-note="note || undefined"
 		>
-			<span class="truncate text-ink-gray-7" :title="label">{{ head }}</span>
-			<span ref="rest_el" class="truncate whitespace-pre text-ink-gray-7" :title="label">{{
-				rest_shown
-			}}</span>
-			<span class="ml-2 flex min-w-0 justify-end gap-1 text-sm text-ink-gray-5">
-				<span ref="value_el" class="truncate" :title="shown.text">{{ value_text }}</span>
-				<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
+			<span
+				v-if="icon || note"
+				:class="note ? 'lucide-lock' : icon"
+				class="size-4 shrink-0 text-ink-gray-4"
+				aria-hidden="true"
+			/>
+			<span
+				v-if="shown.text"
+				class="grid min-w-0 flex-1 items-center"
+				:class="rest ? LINE.rest : LINE.one"
+			>
+				<span class="truncate text-ink-gray-7" :title="label">{{ head }}</span>
+				<span
+					ref="rest_el"
+					class="truncate whitespace-pre text-ink-gray-7"
+					:title="label"
+					>{{ rest_shown }}</span
+				>
+				<span class="ml-2 flex min-w-0 justify-end gap-1 text-sm text-ink-gray-5">
+					<span ref="value_el" class="truncate" :title="shown.text">{{
+						value_text
+					}}</span>
+					<span v-if="shown.more" class="shrink-0">+{{ shown.more }}</span>
+				</span>
 			</span>
-		</span>
-		<span v-else class="min-w-0 flex-1 truncate text-ink-gray-7" :title="label">{{
-			label
-		}}</span>
-	</div>
+			<span v-else class="min-w-0 flex-1 truncate text-ink-gray-7" :title="label">{{
+				label
+			}}</span>
+		</div>
+	</Tooltip>
 
 	<div
 		v-else

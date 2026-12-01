@@ -106,6 +106,8 @@ class TestValuesAsGetList(IntegrationTestCase):
 				{"fieldname": "salary", "fieldtype": "Int", "label": "Salary", "permlevel": 1},
 				{"fieldname": "amount", "fieldtype": "Int", "label": "Amount"},
 				{"fieldname": "posted", "fieldtype": "Date", "label": "Posted"},
+				# a field Desk keeps out of reports: no picker lists it, a saved filter may name it
+				{"fieldname": "note", "fieldtype": "Data", "label": "Note", "report_hide": 1},
 			],
 			_permissions(select=[SELECTOR_ROLE], read=[READER_ROLE], leveled=[LEVELED_ROLE]),
 			search_fields="code,target",
@@ -586,3 +588,34 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.assertEqual({r["name"] for r in out["rows"]}, {"s1", "s2"})
 		self.assertFalse(any("salary" in r for r in out["rows"]))
 		self.assertFalse({c["name"] for c in out["columns"]} & {"salary", "target.salary"})
+
+	def test_a_field_a_picker_does_not_list_is_named_and_said_unread(self):
+		"""Critic 6 #6: a saved filter on a field the pickers do not list was said to be "Not a field
+		of … any more" (Is Cancelled, which Desk keeps out of reports; Status of a DocType the
+		reader may only select; User Type, of permission level 1). It is named by its label, and
+		says whether the reader may read it."""
+		frappe.set_user(READER)
+		listed = {f["fieldname"] for f in api.describe_source({"doctype": SOURCE})["fields"]}
+		self.assertFalse({"note", "salary"} & listed)
+		named = {
+			f["fieldname"]: f
+			for f in api.get_field_labels(
+				SOURCE, ["note", "salary", "code", "creation", "target.label", "target.secret", "gone"]
+			)
+		}
+		self.assertEqual(
+			{k: (f["label"], f["can_read"]) for k, f in named.items()},
+			{
+				"note": ("Note", True),
+				"salary": ("Salary", False),
+				"code": ("Code", True),
+				"creation": ("Created On", True),
+				"target.label": ("Target: Label", True),
+				"target.secret": ("Target: Secret", False),
+			},
+		)
+		frappe.set_user(SELECTOR)
+		named = {f["fieldname"]: f["can_read"] for f in api.get_field_labels(SOURCE, '["amount", "code"]')}
+		self.assertEqual(named, {"amount": False, "code": True})
+		frappe.set_user(LEVELED)
+		self.assertTrue(api.get_field_labels(SOURCE, ["salary"])[0]["can_read"])

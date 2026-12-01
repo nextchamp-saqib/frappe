@@ -1385,6 +1385,17 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertEqual(
 			[(c["name"], c["title"]) for c in used["charts"]], [(self.chart.name, "Spec test chart")]
 		)
+		self.assertNotIn("unread", used)
+		# a chart the user may not read is counted, so the Delete confirm says the Metric is in use
+		# though it cannot name that chart (critic 6 #28)
+		from unittest.mock import patch
+
+		real = frappe.has_permission
+		with patch.object(
+			frappe, "has_permission", lambda doctype, *a, **k: doctype != "Chart" and real(doctype, *a, **k)
+		):
+			used = where_used(self.OLD)
+		self.assertEqual((used["charts"], used["unread"]), ([], 1))
 		# once nothing names it, it goes
 		frappe.delete_doc("Metric", self.FORMULA)
 		frappe.delete_doc("Chart", self.chart.name, force=True)

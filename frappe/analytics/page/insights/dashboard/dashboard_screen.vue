@@ -25,13 +25,7 @@ import ResultState from "../builder_shell/result_state.vue";
 import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { relative_time } from "../dates.js";
-import {
-	dashboard_href,
-	desk_dashboard_href,
-	explore_href,
-	refused_go,
-	refused_ways,
-} from "../explore_link.js";
+import { dashboard_href, desk_dashboard_href, explore_href } from "../explore_link.js";
 import { describe } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import { pick_date_field } from "../explore/state.js";
@@ -83,13 +77,9 @@ async function open() {
 	await d.load();
 	// a dashboard of Desk's own charts and cards, with no items, is drawn by Desk's own view, in
 	// this address's place: Back returns to where the person came from. One with nothing on it is
-	// this page's, and says it is empty.
-	if (
-		dash.value &&
-		!dash.value.items.length &&
-		!d.editing.value &&
-		(await d.has_desk_widgets())
-	) {
+	// this page's, and says it is empty; one with nothing on it that opens for the person is
+	// refused here, as any dashboard is (critic 6 #9)
+	if (dash.value?.desk_view && !dash.value.locked && !d.editing.value) {
 		host.navigate?.(desk_dashboard_href(dash.value.name), { replace: true });
 		return;
 	}
@@ -951,11 +941,8 @@ const SPAN = {
 			<ResultState
 				v-else-if="dash?.locked && !editing"
 				kind="refused"
-				:message="__('You cannot see this dashboard\'s numbers')"
-				:detail="dash.locked"
-				:actions="refused_ways(__)"
+				:message="dash.locked"
 				data-dashboard-locked
-				@action="(k) => refused_go(host, k)"
 			/>
 			<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
 				<div class="flex flex-wrap items-center gap-2" data-filter-bar>

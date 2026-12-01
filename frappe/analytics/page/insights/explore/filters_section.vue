@@ -35,6 +35,8 @@ import {
 import { period_key, period_words, range_of_period } from "../builder_shell/periods.js";
 import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
+import { field_state } from "../builder_shell/named_fields.js";
+import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { keep_filters, range_of_condition } from "./state.js";
 
@@ -57,12 +59,22 @@ const self_doctype = computed(() =>
 	step.value?.source?.type === "DocType" ? step.value.source.name : null
 );
 
+// a saved filter's field the pickers do not list (one Desk keeps out of reports, one the reader
+// may not read) is asked for by name: it is named, never called gone (critic 6 #6)
+const named = use_named_fields(
+	() => self_doctype.value,
+	() => (step.value?.filters || []).map((f) => f[0]),
+	() => ex.fields.value
+);
+const state_of = (name) => field_state(name, ex.fields.value, named.value);
 function field_of(name) {
 	if (name === "docstatus")
 		// matched as a list of its three words, so it carries a list's icon
 		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Select" };
-	return ex.fields.value.find((f) => f.fieldname === name) || null;
+	return state_of(name).field || null;
 }
+// a field the reader may not read: shown as it is saved, not changed or removed here
+const refused = (name) => name !== "docstatus" && Boolean(state_of(name).refused);
 // an amount with a twin in the company's currency says which it is, as the picker did (N4)
 const twins = computed(() =>
 	currency_twins(ex.fields.value, currency_noun(step.value?.source?.name), __)
@@ -106,7 +118,7 @@ function summary(f) {
 }
 // a filter on a field the source no longer has is shown with its reason, never dropped (I3)
 function broken(f) {
-	if (field_of(f[0])) return "";
+	if (field_of(f[0]) || state_of(f[0]).waiting) return "";
 	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
@@ -376,7 +388,8 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 					:label="label_of(f[0])"
 					:value="summary(f)"
 					:broken="broken(f)"
-					:readonly="readonly"
+					:readonly="readonly || refused(f[0])"
+					:note="refused(f[0]) ? __('You cannot read this field') : ''"
 					:active="open?.index === k"
 					:focus_key="`filter:${ex.at.value}:${f[0]}`"
 					:data-row="`filter:${f[0]}`"

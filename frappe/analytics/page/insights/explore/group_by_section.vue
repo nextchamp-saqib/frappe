@@ -16,6 +16,8 @@ import Section from "../builder_shell/section.vue";
 import StepsEditor from "../builder_shell/steps_editor.vue";
 import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
+import { field_state } from "../builder_shell/named_fields.js";
+import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { hold_focus } from "../builder_shell/focus_back.js";
 import {
 	INTERVALS,
@@ -45,7 +47,16 @@ const groupable = (f) =>
 	(f.can_group !== false || is_date(f) || is_numeric(f.fieldtype)) &&
 	!f.via_related &&
 	!one_each.value.has(f.fieldname);
-const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
+// a saved group's field the pickers do not list is asked for by name, as a filter's (critic 6 #6)
+const named = use_named_fields(
+	() => (step.value?.source?.type === "DocType" ? step.value.source.name : null),
+	() => (step.value?.group || []).map((g) => g.field),
+	() => ex.fields.value
+);
+const state_of = (name) => field_state(name, ex.fields.value, named.value);
+const field_of = (name) => state_of(name).field || null;
+// a field the reader may not read: shown as it is saved, not changed or removed here
+const refused = (name) => Boolean(state_of(name).refused);
 const label_of = (name) => field_of(name)?.label || ex.label_of(ex.at.value, name);
 const ranges_of = (name) =>
 	step.value?.calculated.find((c) => c.fieldname === name && c.ui?.ranges) || null;
@@ -78,16 +89,20 @@ function steps_of(level) {
 	return made?.kind === "steps" ? made : null;
 }
 function icon_of(g) {
+	if (apart(g)) return "lucide-coins";
 	if (ranges_of(g.field)) return "lucide-ruler";
 	const f = field_of(g.field);
 	return f ? field_icon(f) : "lucide-circle-alert";
 }
+// a group that keeps each currency's amounts apart is said so, not by its field's system name
+const apart = (g) => Boolean(ex.apart_groups?.value.has(g.field));
 function name_of(g) {
+	if (apart(g)) return __("Each currency apart");
 	const c = ranges_of(g.field);
 	return c ? label_of(c.ui.of) : label_of(g.field);
 }
 function broken(g) {
-	if (field_of(g.field) || ranges_of(g.field)) return "";
+	if (field_of(g.field) || ranges_of(g.field) || state_of(g.field).waiting) return "";
 	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
@@ -329,6 +344,8 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 			:label="name_of(g)"
 			:value="value_of(g)"
 			:broken="broken(g)"
+			:readonly="refused(g.field)"
+			:note="refused(g.field) ? __('You cannot read this field') : ''"
 			:active="open?.index === k"
 			:focus_key="`group:${ex.at.value}:${k}`"
 			:data-row="`group:${g.field}`"
@@ -337,9 +354,10 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 			@move="(d) => move(k, d)"
 		/>
 	</Section>
+	<!-- a new picker for each item: + handing over to an item's own (critic 6 #18) starts unsearched -->
 	<PickerPopover
 		v-if="open && root"
-		:key="ex.fields.value.length ? 'ready' : 'loading'"
+		:key="`${ex.fields.value.length ? 'ready' : 'loading'}:${open.index}`"
 		:anchor="open.anchor"
 		:opener="open.opener"
 		width="anchor"
@@ -355,6 +373,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 				:ranges="own_ranges(level)?.ui.ranges || level.ranges || []"
 				:check="level.field?.fieldtype === 'Check'"
 				:num="num"
+				:spread="level.field ? () => ex.spread(level.field.fieldname) : null"
 				:done="done"
 			/>
 			<StepsEditor
