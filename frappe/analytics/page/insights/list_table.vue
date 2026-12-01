@@ -35,7 +35,14 @@ import { translate as __ } from "@framework/ui/utils";
 import ScrollButtons from "./builder_shell/scroll_buttons.vue";
 import ScrollShades from "./builder_shell/scroll_shades.vue";
 import { use_scroll_edges } from "./builder_shell/scroll_edges.js";
-import { cut_at_word, mark_of, plan_columns, plan_tracks, whole_kind } from "./list_fit.js";
+import {
+	cut_at_word,
+	distinct_width,
+	mark_of,
+	plan_columns,
+	plan_tracks,
+	whole_kind,
+} from "./list_fit.js";
 
 const props = defineProps({
 	// [{key, label, width?: a grid track (none: fitted, list_fit.js), figure?: true (never cut),
@@ -270,7 +277,13 @@ const widest = computed(() => {
 			: 0;
 		// 3px over what the page draws: `cut` keeps 2px for a canvas that measures a hair wide
 		const whole = c.figure ? null : whole_kind(values);
+		// a name cut no further than its neighbours read alike ("Belgaum…" twice, critic 7 #13)
+		const font = !c.figure && !whole && !c.measure ? cell_font.value : null;
+		const distinct = font
+			? distinct_width(values, (x) => measure(x, font)) + (c.extra || 0) + 3
+			: 0;
 		return {
+			distinct,
 			value: value + (c.extra || 0) + 3,
 			head,
 			head_word,
@@ -297,7 +310,11 @@ function plan_for(shown, soft = false) {
 	const cols = shown.map(({ c, w }) =>
 		c.width
 			? { fixed: px(c.width) ?? 0, value: 0 }
-			: { ...w, figure: !!c.figure || read_whole_in(w, soft) }
+			: {
+					...w,
+					figure: !!c.figure || read_whole_in(w, soft),
+					code: !c.figure && w.whole === "code",
+			  }
 	);
 	if (props.menu) cols.push({ fixed: 2 * rem(), value: 0 });
 	return plan_columns(cols, edges.width.value, {

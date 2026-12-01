@@ -2,7 +2,11 @@
 // - a figure (a number, an amount, a date) and a text read whole (an ID, a code, a short status:
 //   `read_whole`) are never cut, at any width: the column is as wide as its widest value;
 // - a head is never narrower than its words: it is cut, if at all, after a word ("Posting…",
-//   never "Posti…"), and heads are made whole before any text is (critic 6 #19);
+//   never "Posti…"), and heads are made whole before any text is (critic 6 #19), except the head
+//   of a column of codes ("INR"), which is made whole last: a long head over short codes gives
+//   way before the names (critic 7 #13);
+// - a text is not cut so far that two of its values read alike ("Belgaum…" twice: `distinct`,
+//   the least width at which every value's cut differs) while other room can be had (critic 7 #13);
 // - a text with a part that is never cut (`keep`: a period's own date before its "(to date)")
 //   gives way down to that part, not below it (critic 6 #17);
 // - when the table fits by squeezing, the heads are made whole first; the other texts give way, down to a least width, cut at a
@@ -17,7 +21,8 @@
 // [{ figure: bool, value: px (widest value), head: px (its head), fixed?: px, extra?: px of the
 //   value that is not text (an icon), so a text's least width is its own, keep?: px of the part
 //   of its values never cut, head_word?: px of its head's words cut after the first, sort?: its
-//   head's sort mark, "shown" or "resting" (mark_of) }]
+//   head's sort mark, "shown" or "resting" (mark_of), code?: a column of codes read whole (its
+//   head gives way first), distinct?: px a text needs so that no two of its values read alike }]
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
 // narrowest a text column gives way to; ease: what a text is raised to once the heads are whole,
 // before any text is made whole (`tight` says one is under it); cap: [least, most] px a text grows to in a table that
@@ -51,18 +56,21 @@ export function plan_columns(
 		.filter((i) => !columns[i].figure && columns[i].fixed == null);
 	let free = Math.floor(room) - sum();
 	if (free < 0) {
-		// it scrolls: every head whole, every figure whole, each text up to `most`
+		// it scrolls: every head whole but a code's, every figure whole, each text up to `most`
 		const widths = columns.map((c, i) =>
-			c.fixed != null || c.figure
+			c.code
+				? width[i]
+				: c.fixed != null || c.figure
 				? whole[i]
 				: Math.max(Math.min(whole[i], most + (c.extra || 0)), head(c), floor(c))
 		);
 		const total = widths.reduce((a, b) => a + b, 0) + chrome;
 		return { widths, grow: -1, total, scroll: true };
 	}
-	// the heads whole first: a head is a few letters, and a cut head hides what a column is
+	// the heads whole first: a head is a few letters, and a cut head hides what a column is; a
+	// code's head only up to its values, the rest of it last
 	const heads = columns.map((c, i) =>
-		c.fixed != null ? width[i] : Math.max(width[i], head(c))
+		c.fixed != null ? width[i] : Math.max(width[i], c.code ? width[i] : head(c))
 	);
 	free = fill(
 		width,
@@ -70,7 +78,10 @@ export function plan_columns(
 		columns.map((c, i) => i),
 		free
 	);
-	// then each text up to `ease`, so a name reads ("Sacramento…")
+	// then each text so that no two of its values read alike, then up to `ease`, so a name reads
+	// ("Sacramento…")
+	const apart = columns.map((c, i) => Math.min(whole[i], Math.max(width[i], c.distinct || 0)));
+	free = fill(width, apart, texts, free);
 	const eased = columns.map((c, i) =>
 		Math.min(whole[i], Math.max(width[i], ease + (c.extra || 0)))
 	);
@@ -83,7 +94,14 @@ export function plan_columns(
 		width[i] = whole[i];
 		free -= need;
 	}
-	fill(width, whole, texts, free);
+	free = fill(width, whole, texts, free);
+	// last, a code's head whole
+	fill(
+		width,
+		columns.map((c, i) => (c.code ? whole[i] : width[i])),
+		columns.map((c, i) => i),
+		free
+	);
 	const cut = texts.find((i) => width[i] < whole[i]);
 	const grow = cut ?? texts[0] ?? (n ? 0 : -1);
 	return { widths: width, grow, total: sum(), scroll: sum() > Math.floor(room), tight };
@@ -131,6 +149,38 @@ export function cut_at_word(text, room, width) {
 	}
 	const head = kept.replace(/[\s,;:&·\-–—(/]+$/, "");
 	return head ? `${head}…` : null;
+}
+
+// the least width at which no two values of a text column read alike once cut at a word
+// (`cut_at_word`), up to the widest value; at most `most` values are compared
+export function distinct_width(values, width, { most = 200 } = {}) {
+	const texts = [...new Set(values.filter((v) => v != null && v !== "").map(String))].slice(
+		0,
+		most
+	);
+	if (texts.length < 2) return 0;
+	const as_cut = (v, room) => cut_at_word(v, room, width) ?? (width(v) <= room ? v : "…");
+	// the widths where a cut changes: each value's words with "…", and each value whole
+	const stops = new Set();
+	for (const v of texts) {
+		stops.add(Math.ceil(width(v)));
+		let kept = "";
+		for (const word of v.split(/(?<=\s)/)) {
+			kept += word;
+			stops.add(Math.ceil(width(`${kept.trimEnd()}…`)));
+		}
+	}
+	// more room never makes two cuts alike: the least stop where they differ, by halves
+	const sorted = [...stops].sort((a, b) => a - b);
+	const apart = (room) => new Set(texts.map((v) => as_cut(v, room))).size === texts.length;
+	let [lo, hi] = [0, sorted.length - 1];
+	if (!apart(sorted[hi])) return sorted[hi];
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (apart(sorted[mid])) hi = mid;
+		else lo = mid + 1;
+	}
+	return sorted[lo];
 }
 
 // a text read whole, as a figure: one word each (an ID, a code) up to 32 letters, or short (a

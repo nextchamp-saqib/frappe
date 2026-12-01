@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 
 import {
   cut_at_word,
+  distinct_width,
   plan_columns,
   plan_tracks,
   read_whole,
@@ -355,5 +356,77 @@ describe("critic 6 #17, second round: the sort arrow nobody sees takes no room",
       143,
       "Outstanding Amount whole, its arrow beside it"
     );
+  });
+});
+
+describe("critic 7 #13: a long head over codes gives way before the names", () => {
+  // Sales Order by Customer with a currency way, at 1440 (a box of 811px): Customer ("Belgaum
+  // Engineering Works"), "Currency of Sum of Grand Total (Company Currency)" over "INR" and "USD",
+  // Count, Sum of Grand Total (Company Currency)
+  const cols = [
+    { value: 214, head: 62, distinct: 150 },
+    { value: 34, head: 330, head_word: 70, figure: true, code: true },
+    { value: 26, head: 40, figure: true },
+    { value: 128, head: 250, head_word: 32, figure: true },
+  ];
+  test("the names are whole, the code's head is cut after a word", () => {
+    const p = plan_columns(cols, 811, { least: 64, ease: 96 });
+    assert.equal(p.scroll, false);
+    // before: Customer 90px ("Belgaum…" twice) under a whole 330px head
+    assert.ok(p.widths[0] >= 214, `names whole, got ${p.widths[0]}`);
+    assert.ok(
+      p.widths[1] >= 70 && p.widths[1] < 330,
+      `code head cut, got ${p.widths[1]}`
+    );
+    assert.ok(p.widths[3] >= 250, "the figure's head whole");
+    assert.equal(used(p), 811);
+  });
+  test("in a table that scrolls the code's head gives way too (Kaveri at 900)", () => {
+    const p = plan_columns(cols, 273, { least: 64, ease: 96, cap: [128, 256] });
+    assert.equal(p.scroll, true);
+    assert.equal(p.widths[1], 70);
+    assert.ok(p.widths[0] >= 136);
+  });
+  test("with room for all, the code's head is whole too", () => {
+    const p = plan_columns(cols, 1200, { least: 64, ease: 96 });
+    assert.ok(p.widths[1] >= 330);
+    assert.ok(p.widths[0] >= 214);
+  });
+  test("short of room, a name keeps what tells it from its neighbour before others ease", () => {
+    const p = plan_columns(
+      [
+        { value: 214, head: 62, distinct: 150 },
+        { value: 200, head: 50 },
+      ],
+      24 + 16 + 64 + 150 + 30,
+      { least: 64, ease: 96 }
+    );
+    assert.equal(p.widths[0], 150);
+  });
+});
+
+describe("distinct_width: the least width at which no two names read alike", () => {
+  const w = (t) => t.length * 7;
+  test("two names sharing a first word need their second", () => {
+    const names = [
+      "Belgaum Electricals",
+      "Belgaum Engineering Works",
+      "Agra Builders",
+    ];
+    const room = distinct_width(names, w);
+    const cuts = names.map((v) => cut_at_word(v, room, w) ?? v);
+    assert.equal(new Set(cuts).size, 3, cuts.join(" | "));
+    // one word less does not tell them apart
+    assert.equal(
+      cut_at_word("Belgaum Electricals", room - 1, w) ?? "",
+      "Belgaum…"
+    );
+  });
+  test("names that differ by their first word need nothing past it", () => {
+    assert.equal(
+      distinct_width(["Agra Builders", "Kaveri Traders"], w),
+      w("Agra…")
+    );
+    assert.equal(distinct_width(["One"], w), 0);
   });
 });
