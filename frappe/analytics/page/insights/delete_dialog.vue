@@ -63,10 +63,18 @@ function follow(item) {
 		<template #actions>
 			<div class="flex justify-end gap-2">
 				<template v-if="held">
-					<Button :label="__('Close')" @click="emit('update:open', false)" />
+					<Button
+						variant="outline"
+						:label="__('Close')"
+						@click="emit('update:open', false)"
+					/>
 				</template>
 				<template v-else>
-					<Button :label="__('Cancel')" @click="emit('update:open', false)" />
+					<Button
+						variant="outline"
+						:label="__('Cancel')"
+						@click="emit('update:open', false)"
+					/>
 					<Button
 						variant="solid"
 						theme="red"

@@ -260,7 +260,7 @@ const changed = (r) => `${r.modified_by} · ${when(r.modified)}`;
 			</div>
 			<template #actions>
 				<div class="flex justify-end gap-2">
-					<Button :label="__('Cancel')" @click="removing = null" />
+					<Button variant="outline" :label="__('Cancel')" @click="removing = null" />
 					<Button
 						variant="solid"
 						theme="red"

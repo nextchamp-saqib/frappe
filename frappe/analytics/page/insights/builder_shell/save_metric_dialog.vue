@@ -67,7 +67,7 @@ async function save() {
 		:dismissible="false"
 		:title="__('Save as Metric')"
 		:actions="[
-			{ label: __('Cancel'), onClick: ({ close }) => close() },
+			{ label: __('Cancel'), variant: 'outline', onClick: ({ close }) => close() },
 			{
 				label: __('Save'),
 				variant: 'solid',

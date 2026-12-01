@@ -97,7 +97,11 @@ async function create() {
 		</form>
 		<template #actions>
 			<div class="flex justify-end gap-2">
-				<Button :label="__('Cancel')" @click="emit('update:open', false)" />
+				<Button
+					variant="outline"
+					:label="__('Cancel')"
+					@click="emit('update:open', false)"
+				/>
 				<Button
 					variant="solid"
 					:label="__('Create')"

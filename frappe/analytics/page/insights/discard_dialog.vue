@@ -22,7 +22,11 @@ const emit = defineEmits(["update:open", "discard"]);
 		<p class="text-p-base text-ink-gray-7">{{ description }}</p>
 		<template #actions>
 			<div class="flex justify-end gap-2">
-				<Button :label="__('Cancel')" @click="emit('update:open', false)" />
+				<Button
+					variant="outline"
+					:label="__('Cancel')"
+					@click="emit('update:open', false)"
+				/>
 				<Button
 					variant="solid"
 					theme="red"

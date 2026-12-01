@@ -398,7 +398,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 		<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking_words }}</p>
 		<template #actions>
 			<div class="flex justify-end gap-2">
-				<Button :label="__('Cancel')" @click="asking = null" />
+				<Button variant="outline" :label="__('Cancel')" @click="asking = null" />
 				<Button
 					variant="solid"
 					theme="red"

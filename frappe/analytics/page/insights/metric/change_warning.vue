@@ -49,8 +49,12 @@ function follow(item) {
 		:open="open"
 		:title="__('Save {0}?', [title])"
 		:actions="[
-			{ label: __('Cancel'), onClick: ({ close }) => close() },
-			{ label: __('Save as New Metric'), onClick: () => emit('save_new') },
+			{ label: __('Cancel'), variant: 'outline', onClick: ({ close }) => close() },
+			{
+				label: __('Save as New Metric'),
+				variant: 'outline',
+				onClick: () => emit('save_new'),
+			},
 			{ label: __('Save'), variant: 'solid', loading: saving, onClick: () => emit('save') },
 		]"
 		data-metric="warning"

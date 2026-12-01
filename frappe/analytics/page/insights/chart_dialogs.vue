@@ -108,7 +108,7 @@ defineExpose({ rename, remove });
 		</form>
 		<template #actions>
 			<div class="flex justify-end gap-2">
-				<Button :label="__('Cancel')" @click="renaming = null" />
+				<Button variant="outline" :label="__('Cancel')" @click="renaming = null" />
 				<Button
 					variant="solid"
 					:label="__('Rename')"

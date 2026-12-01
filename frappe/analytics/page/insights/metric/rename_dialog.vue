@@ -53,7 +53,7 @@ async function rename() {
 		size="md"
 		:title="__('Rename Metric')"
 		:actions="[
-			{ label: __('Cancel'), onClick: ({ close }) => close() },
+			{ label: __('Cancel'), variant: 'outline', onClick: ({ close }) => close() },
 			{
 				label: __('Rename'),
 				variant: 'solid',
