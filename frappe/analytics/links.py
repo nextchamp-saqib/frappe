@@ -14,6 +14,7 @@ the row stays. Inside a summary the related DocType is queried by the engine its
 """
 
 import re
+from contextlib import contextmanager
 
 from pypika import functions as fn
 from pypika.terms import Criterion, Field, Term
@@ -54,6 +55,31 @@ PARENT = "parent"
 
 def refuse(message, exc=frappe.ValidationError):
 	frappe.throw(message, exc, title=_("Linked field"))
+
+
+# the framework engine's refusal of a field: "…access field: <strong>Sales Order.ignore_pricing_rule</strong>"
+FIELD_REFUSAL = re.compile(r"access (?:child table )?field: (?:<strong>)?([^<.]+)\.(\w+)")
+
+
+def refuse_field(doctype: str, fieldname: str):
+	"""A field the user may not read, said by its label, since a screen says it to a person
+	(grammar N2; critic 7 #2)."""
+	df = frappe.get_meta(doctype).get_field(fieldname)
+	label = _(df.label) if df and df.label else fieldname
+	refuse(_("You cannot read {0} of {1}").format(label, _(doctype)), frappe.PermissionError)
+
+
+@contextmanager
+def fields_by_label():
+	"""Around a query the framework's engine checks (its filters, a metric's own): a field it
+	refuses is said by `refuse_field`."""
+	try:
+		yield
+	except frappe.PermissionError as e:
+		if not (m := FIELD_REFUSAL.search(str(e))):
+			raise
+		frappe.clear_last_message()
+		refuse_field(m[1], m[2])
 
 
 def can_read(doctype: str, parent_doctype: str | None = None) -> bool:
@@ -278,9 +304,7 @@ class Links:
 				self.engine.check_select_field_permission(doctype, fieldname, parent)
 		except frappe.PermissionError:
 			frappe.clear_last_message()
-			df = frappe.get_meta(doctype).get_field(fieldname)
-			label = _(df.label) if df and df.label else fieldname
-			refuse(_("You cannot read {0} of {1}").format(label, _(doctype)), frappe.PermissionError)
+			refuse_field(doctype, fieldname)
 
 	def check(self, path: str, *, for_filtering: bool = False):
 		"""The user may select every DocType on the path, and may read (or, `for_filtering`, filter
@@ -604,23 +628,24 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 	engine = Engine.for_doctype(r.doctype, parent_doctype=parent)
 	# the key and the field are checked as read: the engine would leave out a key the user may not
 	# read and still group by it
-	if r.link_field != PARENT:
-		engine.check_select_field_permission(r.doctype, r.link_field, parent)
-	if r.field:
-		engine.check_select_field_permission(r.doctype, r.field, parent)
-	q = frappe.qb.get_query(
-		r.doctype,
-		fields=[
-			f"{r.link_field} as _k",
-			aggregate_term(r.aggregate, frappe.qb.DocType(r.doctype)[r.field]).as_("_v")
-			if r.aggregate == "avg"
-			else {AGGREGATES[r.aggregate]: r.field or "*", "as": "_v"},
-		],
-		filters=filters + extra,
-		group_by=r.link_field,
-		ignore_permissions=False,
-		parent_doctype=parent,
-	)
+	with fields_by_label():
+		if r.link_field != PARENT:
+			engine.check_select_field_permission(r.doctype, r.link_field, parent)
+		if r.field:
+			engine.check_select_field_permission(r.doctype, r.field, parent)
+		q = frappe.qb.get_query(
+			r.doctype,
+			fields=[
+				f"{r.link_field} as _k",
+				aggregate_term(r.aggregate, frappe.qb.DocType(r.doctype)[r.field]).as_("_v")
+				if r.aggregate == "avg"
+				else {AGGREGATES[r.aggregate]: r.field or "*", "as": "_v"},
+			],
+			filters=filters + extra,
+			group_by=r.link_field,
+			ignore_permissions=False,
+			parent_doctype=parent,
+		)
 	if reach is not None:
 		q = q.where(frappe.qb.DocType(r.doctype)[r.link_field].isin(reach))
 	return q
@@ -774,7 +799,8 @@ def select_terms(doctype: str, fields: list, **kwargs):
 	`Links`) is a field of another table."""
 	own = [f for f in fields if not isinstance(f, Term)]
 	terms = [f for f in fields if isinstance(f, Term)]
-	q = frappe.qb.get_query(doctype, fields=own or None, **kwargs)
+	with fields_by_label():
+		q = frappe.qb.get_query(doctype, fields=own or None, **kwargs)
 	if terms:
 		if not own:
 			# the engine selects `name` when it is given no field

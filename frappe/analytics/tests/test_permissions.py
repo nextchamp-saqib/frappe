@@ -743,6 +743,10 @@ class TestValuesAsGetList(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.PermissionError, "You cannot read Salary of AP Target"):
 			api.query(self.query(["target.salary"]))
 		frappe.clear_last_message()
+		# so does the framework's own refusal of a plain filter (a metric's, a saved chart's)
+		with self.assertRaisesRegex(frappe.PermissionError, "You cannot read Salary of AP Source"):
+			api.query(self.query([], filters=[["salary", "=", 30]]))
+		frappe.clear_last_message()
 		# a source the user may not read has no step into its Links
 		frappe.set_user(SELECTOR)
 		self.refused(api.describe_link, SOURCE, "target")

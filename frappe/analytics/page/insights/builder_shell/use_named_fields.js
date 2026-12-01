@@ -4,6 +4,7 @@ import { shallowRef, watch } from "vue";
 import { call } from "frappe-ui";
 
 import { named_source, unlisted } from "./named_fields.js";
+import { SEP } from "../explore/state.js";
 
 // what each source's names were found to be (named_source's key), for the page's life: name ->
 // field, null (no field), undefined (being asked)
@@ -30,7 +31,14 @@ export function use_named_fields(source, names, fields) {
 					...(src.parent_doctype ? { parent_doctype: src.parent_doctype } : {}),
 				});
 				for (const n of ask) known.set(n, null);
-				for (const f of found || []) known.set(f.fieldname, f);
+				// a linked record's field reads as the pickers write it: "Project › Copied From"
+				for (const f of found || [])
+					known.set(f.fieldname, {
+						...f,
+						label: f.fieldname.includes(".")
+							? String(f.label).replace(/: /g, SEP)
+							: f.label,
+					});
 			} catch {
 				// not known either way: asked again on the next change, never said gone
 				for (const n of ask) known.delete(n);

@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.currency import currency_columns
-from frappe.analytics.links import Links, derived_group_column, need_read
+from frappe.analytics.links import Links, derived_group_column, fields_by_label, need_read
 from frappe.analytics.periods import period_last, period_span
 from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
 from frappe.analytics.steps import StepQuery
@@ -314,13 +314,14 @@ class Behind:
 			ignore_permissions=False,
 			parent_doctype=parent_doctype,
 		)
-		count = frappe.qb.get_query(
-			doctype,
-			fields=["name"],
-			filters=plain,
-			ignore_permissions=False,
-			parent_doctype=parent_doctype,
-		)
+		with fields_by_label():
+			count = frappe.qb.get_query(
+				doctype,
+				fields=["name"],
+				filters=plain,
+				ignore_permissions=False,
+				parent_doctype=parent_doctype,
+			)
 		if metric.date_field and engine.is_term(metric.date_field, derived):
 			query = query.orderby(terms(metric.date_field, for_filtering=True), order=Order.desc)
 		query, count = links.apply(query), count_terms.links.apply(count)
