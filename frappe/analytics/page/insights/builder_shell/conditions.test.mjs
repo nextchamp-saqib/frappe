@@ -112,8 +112,8 @@ test("the item says what the filter does, short", () => {
 
 test("a filter the step cannot edit is still said", () => {
   assert.equal(
-    condition_summary(["posting_date", ">", "2026-01-01"], "date").text,
-    "after 2026-01-01"
+    condition_summary(["posting_date", ">=", "2026-01-01"], "date").text,
+    "From 2026-01-01"
   );
   assert.equal(
     condition_summary(["posting_date", "timespan", "last 7 days"], "date").text,
@@ -186,9 +186,9 @@ test("is set and is not set, on every kind, by the engine's rule of what empty i
   assert.ok(!has_set({ fieldname: "docstatus", fieldtype: "Select" }));
 });
 
-test("a date on or before, on or after a day: the day is in, said as the period says it", () => {
-  const before = ["due_date", "<=", "2026-06-30"];
-  const after = ["due_date", ">=", "2026-08-22"];
+test("a date before or after a day leaves the day out, as Desk's Before and After do, said as the period says it (critic 5 C-14)", () => {
+  const before = ["due_date", "<", "2026-06-30"];
+  const after = ["due_date", ">", "2026-08-22"];
   assert.deepEqual(condition_value(before, "date"), { before: "2026-06-30" });
   assert.deepEqual(condition_value(after, "date"), { after: "2026-08-22" });
   assert.deepEqual(
@@ -199,10 +199,14 @@ test("a date on or before, on or after a day: the day is in, said as the period 
     filter_of("due_date", "date", { after: "2026-08-22" }),
     after
   );
-  assert.equal(condition_summary(before, "date").text, "Up to 2026-06-30");
-  assert.equal(condition_summary(after, "date").text, "From 2026-08-22");
-  // a strict one, from Desk, is said and not held
-  assert.equal(condition_value(["due_date", "<", "2026-06-30"], "date"), null);
+  assert.equal(condition_summary(before, "date").text, "Before 2026-06-30");
+  assert.equal(condition_summary(after, "date").text, "After 2026-08-22");
+  // Desk's On or Before is said and not held
+  assert.equal(condition_value(["due_date", "<=", "2026-06-30"], "date"), null);
+  assert.equal(
+    condition_summary(["due_date", "<=", "2026-06-30"], "date").text,
+    "Up to 2026-06-30"
+  );
 });
 
 test("a group of a tree is it or under it, in words, and keeps that when edited", () => {

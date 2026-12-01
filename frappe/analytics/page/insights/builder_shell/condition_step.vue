@@ -266,7 +266,7 @@ const own_value = computed(() => {
 		to_date: can_to_date.value && to_date.value,
 	};
 });
-// what the step will make, in the item's words: "Last 8 weeks to date", "Up to 30-06-2026"
+// what the step will make, in the item's words: "Last 8 weeks to date", "Before 30-06-2026"
 const host = useHost();
 // the site's way of writing a date, in frappe-ui's DatePicker as dayjs reads it ("DD-MM-YYYY")
 const date_format = (host.date_format || "yyyy-mm-dd").toUpperCase();

@@ -7,7 +7,8 @@
 //   a number  { op, value, to? }                  ↔  "=", "!=", ">", ">=", "<", "<=", "between"
 //   a text    { op, value }                       ↔  "=", "!=", "like", "not like" (the words, no %)
 //   a date    a period's words | { between }      ↔  "timespan" (Desk's), "between"
-//             { before } | { after }              ↔  "<=", ">=" (the day itself is in)
+//             { before } | { after }              ↔  "<", ">" (the day itself is out, as Desk's
+//                                                   Before and After leave it out)
 //   any kind  { set: true | false }               ↔  "is", "set" | "not set": what empty is, is
 //                                                   the engine's (IS_SET_EMPTY_VALUES)
 import { OPERATORS } from "./item_summary.js";
@@ -69,13 +70,13 @@ export const DATE_FILTER_PERIODS = [
 	"Last year",
 ];
 
-// as the period's item says them ("From 22-08-2026"), so a date reads one way everywhere
+// as the period's item says them ("After 22-08-2026"), so a date reads one way everywhere
 const DATE_WORDS = {
 	"=": "on {0}",
 	"!=": "not on {0}",
-	">": "after {0}",
+	">": "After {0}",
 	">=": "From {0}",
-	"<": "before {0}",
+	"<": "Before {0}",
 	"<=": "Up to {0}",
 };
 
@@ -97,8 +98,8 @@ export function condition_value(filter, kind) {
 	}
 	if (kind === "date") {
 		if (op === "between" && Array.isArray(value)) return { between: [...value] };
-		if (op === "<=") return { before: String(value) };
-		if (op === ">=") return { after: String(value) };
+		if (op === "<") return { before: String(value) };
+		if (op === ">") return { after: String(value) };
 		if (op === "timespan") {
 			const v = String(value || "").toLowerCase();
 			return DATE_FILTER_PERIODS.find((p) => p.toLowerCase() === v) || null;
@@ -133,8 +134,8 @@ export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false
 	}
 	if (kind === "date") {
 		if (value.between) return [fieldname, "between", [...value.between]];
-		if (value.before) return [fieldname, "<=", value.before];
-		if (value.after) return [fieldname, ">=", value.after];
+		if (value.before) return [fieldname, "<", value.before];
+		if (value.after) return [fieldname, ">", value.after];
 		if (typeof value === "string" && DATE_FILTER_PERIODS.includes(value))
 			return [fieldname, "timespan", value.toLowerCase()];
 		return null;
