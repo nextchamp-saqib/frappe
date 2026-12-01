@@ -304,7 +304,11 @@ export function period_of_spec(
 	const grain = time?.interval;
 	if (!["day", "week", "month", "quarter", "year"].includes(grain)) return "";
 	const day = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-	const now = day(new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())));
+	// the site's day ("YYYY-MM-DD", dates.js `today`), else a Date's own day
+	const now =
+		typeof today === "string"
+			? new Date(`${today.slice(0, 10)}T00:00:00Z`)
+			: day(new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())));
 	const week_start = Math.max(0, WEEKDAYS.indexOf(String(first_day || "sunday").toLowerCase()));
 	const start_of = (d, unit) => {
 		const x = day(d);

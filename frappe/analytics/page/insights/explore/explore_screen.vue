@@ -517,7 +517,7 @@ const table_card = computed(
 const many = computed(() => {
 	// values over several DocTypes: no one of them is the one with no rows (critic 6 #5)
 	if (current_mode.value !== "rows" && result.value?.empty?.doctypes?.length > 1)
-		return many_of(result.value.empty.doctypes, __);
+		return many_of(result.value.empty.doctypes, __, host.locale);
 	if (ex.counted.value) return ex.counted.value;
 	const s = ex.steps.value[0]?.source;
 	return s ? plural(__(s.name)) : __("rows");

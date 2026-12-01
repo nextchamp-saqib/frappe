@@ -623,6 +623,11 @@ test("the period a Number reads, from its spec alone, as its result says it (gra
     "Dec 2026 (to date)"
   );
   assert.equal(at({ interval: "month" }), "Dec 2026 (to date)");
+  // the site's day, as dates.js `today` gives it, not the browser's clock
+  assert.equal(
+    period_of_spec({ interval: "month" }, { today: "2027-01-01" }),
+    "Jan 2027 (to date)"
+  );
   assert.equal(
     at({ interval: "quarter", range: { calendar: "current", unit: "year" } }),
     "Q4 2026 (to date)"

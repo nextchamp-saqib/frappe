@@ -570,7 +570,16 @@ test("a number with nothing yet, emptied by a filter, names the filter, not 'yet
 test("several DocTypes are named, never 'data' or 'rows' (ticket 162's #6)", () => {
   assert.equal(
     many_of(["Quotation", "Sales Order", "Sales Invoice"], __),
+    "Quotations, Sales Orders, or Sales Invoices"
+  );
+  // the list's words are the reader's language's
+  assert.equal(
+    many_of(["Quotation", "Sales Order", "Sales Invoice"], __, "en-GB"),
     "Quotations, Sales Orders or Sales Invoices"
+  );
+  assert.equal(
+    many_of(["Quotation", "Sales Order"], __, "de"),
+    "Quotations oder Sales Orders"
   );
   assert.equal(many_of(["Sales Invoice"], __), "Sales Invoices");
   const card = empty_words(
@@ -580,7 +589,7 @@ test("several DocTypes are named, never 'data' or 'rows' (ticket 162's #6)", () 
         by: ["territory"],
         doctypes: ["Quotation", "Sales Order", "Sales Invoice"],
       },
-      many: many_of(["Quotation", "Sales Order", "Sales Invoice"], __),
+      many: many_of(["Quotation", "Sales Order", "Sales Invoice"], __, "en-GB"),
       period: "This year",
       period_reaches: true,
       reached: [[...company, true], territory],

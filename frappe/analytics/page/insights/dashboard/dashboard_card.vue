@@ -24,6 +24,7 @@ import { value_formats } from "../builder_shell/result_format.js";
 import ResultView from "../explore/result_view.vue";
 import CardActions from "./card_actions.vue";
 import { has_values, number_figures, period_of_spec } from "../builder_shell/number_figures.js";
+import { today } from "../dates.js";
 import {
 	card_period,
 	card_subtitle,
@@ -490,6 +491,7 @@ const figure_period = computed(() => {
 	// its range in place of the period its loaded self says (ticket 162's #12)
 	if (["failed", "refused"].includes(state.value) && is_number.value && !props.timespan)
 		return period_of_spec(own_spec.value?.time, {
+			today: today(host.timezone),
 			first_day: host.first_day_of_the_week,
 			locale: host.locale,
 			__,
@@ -621,7 +623,7 @@ const many = computed(() => {
 		].filter(Boolean)
 	);
 	// over several DocTypes, each named ("Quotations, Sales Orders or Sales Invoices")
-	return many_of(r.empty?.doctypes || [...names], __);
+	return many_of(r.empty?.doctypes || [...names], __, host.locale);
 });
 // the bar's value the reader's User Permissions allow alone ("Kaveri Traders" for Kaveri): a
 // button to change it would change nothing (critic 6 #11)

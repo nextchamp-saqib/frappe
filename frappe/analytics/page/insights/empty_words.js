@@ -13,10 +13,10 @@ const lower = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 
 /** What an empty result counts, in the plural: one DocType's ("Sales Invoices"), or several
  * joined ("Quotations, Sales Orders or Sales Invoices"), never "data" or "rows" (ticket 162's #6). */
-export function many_of(doctypes = [], __ = ID) {
+export function many_of(doctypes = [], __ = ID, locale = "en") {
 	const names = [...new Set(doctypes.filter(Boolean))].map((d) => plural(__(d)));
-	if (names.length < 2) return names[0] || "";
-	return __("{0} or {1}", [names.slice(0, -1).join(", "), names[names.length - 1]]);
+	// the list's commas and "or" in the reader's language
+	return new Intl.ListFormat(locale || "en", { type: "disjunction" }).format(names);
 }
 
 // a period in a sentence as the subtitle says it: "today", "this month", "in the last 12 months",
