@@ -427,6 +427,47 @@ class TestReaderFixes(IntegrationTestCase):
 		}
 		self.assertIsNone((run(later, RunOptions(compare_to_date=True)).get("partial") or {}).get("last"))
 
+	def test_a_number_over_time_reads_its_last_period_whatever_its_aggregate(self):
+		"""Critic 7 #4: a Number of a sum read this month, empty, and one of an average read the last
+		month with rows, so one saved chart and its Explore said two periods."""
+		self.enterContext(self.freeze_time("2026-12-05"))
+		company = self.companies[0][1]
+
+		def last(aggregate, **spec):
+			metric = {**self.metric(), "aggregate": aggregate}
+			result = run(
+				{
+					"version": 1,
+					"metrics": [metric],
+					"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
+					"filters": [["company", "=", company]],
+					**spec,
+				},
+				RunOptions(compare_to_date=True),
+			)
+			return result["rows"][-1], result["partial"]["last"]["period"]
+
+		for aggregate in ("sum", "avg"):
+			with self.subTest(aggregate):
+				row, partial = last(aggregate)
+				self.assertEqual(row[0], "2026-12-01")
+				self.assertIn(row[-1], (0, None))
+				self.assertEqual(partial, "2026-12-01")
+				# kept apart by company, each company's row of this month
+				row, _ = last(aggregate, group_by=["company"])
+				self.assertEqual(row[:2], ["2026-12-01", company])
+		# a chart that is not a number draws the periods with rows only, as before
+		metric = {**self.metric(), "aggregate": "avg"}
+		chart = run(
+			{
+				"version": 1,
+				"metrics": [metric],
+				"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
+				"filters": [["company", "=", company]],
+			}
+		)
+		self.assertEqual(chart["rows"][-1][0], "2026-11-01")
+
 	def test_a_child_table_is_read_through_its_parent(self):
 		spec = {
 			"version": 1,

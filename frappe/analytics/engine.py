@@ -34,6 +34,7 @@ from frappe.analytics.periods import (
 	partial_periods,
 	period_bounds,
 	period_key,
+	period_of,
 	period_start,
 	previous_period,
 	range_bounds,
@@ -550,6 +551,11 @@ class Query:
 		for metric in self.requested:
 			keys.update(self.keys_of(metric))
 		self.fill_periods(keys)
+		if keys and (read := self.last_period_read(keys)):
+			# a Number reads its last period with rows or not: a value that fills no empty period
+			# (an average) names the period a sum does, not the last one with rows (critic 7 #4)
+			groups = {k[1:] for k in keys} if self.group_by else {()}
+			keys.update((*period, *group) for period in read for group in groups)
 
 		rows = []
 		for key in keys:
@@ -674,17 +680,22 @@ class Query:
 				query.term(g.key)
 				self.columns_meta.setdefault(g.key, query.column_meta(g.key))
 
-	def last_period_read(self) -> set:
-		"""A Number over time with no row at all still reads its last period, the one that holds
-		the last day it reads, as one with rows does: its card names that period, not its range. A
-		range that starts after today reads no period yet, so it names none."""
-		if not (self.compare_to_date and self.interval and self.range):
+	def last_period_read(self, keys=()) -> set:
+		"""The period a Number over time reads, with rows or not: the one that holds the last day
+		its range reads, up to today's (or a later one with rows, a due date ahead), where
+		`fill_periods` stops; with no range, today's. Its card names that period, not its range, and
+		says it empty when nothing is in it yet (grammar U10). A range that starts after today reads
+		no period yet, so it names none."""
+		if not (self.compare_to_date and self.interval):
 			return set()
-		start, end = period_bounds(self.interval, self.date_bounds())
+		start, end = period_bounds(self.interval, self.date_bounds()) if self.range else (None, None)
 		today = now_in(self.interval)
 		if start and start > today:
 			return set()
-		last = min(end, today) if end else today
+		seen = [period_of(self.interval, k[0]) for k in keys if k and k[0]]
+		last = max([today, *seen])
+		if end:
+			last = min(end, last)
 		return {(period_key(period_start(self.interval, last), self.interval),)}
 
 	def partial_periods(self, keys) -> dict | None:
