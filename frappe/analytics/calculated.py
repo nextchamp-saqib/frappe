@@ -299,39 +299,65 @@ class Column:
 		return out
 
 	def in_one_currency(self, for_filtering: bool) -> Criterion | None:
-		"""Where an arithmetic's value is in the one currency its result is said in (`amounts`):
-		each amount it reads is in that currency, or is 0, which is 0 in any currency, as a sum's zero
-		amount adds no currency (`engine.amounts_term`). Grand Total - Advance Paid of an order whose
-		advance is 0 is its Grand Total, whatever currency the advance says, or none (critic 6 #2).
-		None when every row has one currency."""
+		"""Where an arithmetic's value is in one currency, the one its result is said in (`amounts`,
+		its first amount's): that amount says its currency, and each other amount is in it, or is
+		0, which is 0 in any currency, as a sum's zero amount adds no currency
+		(`engine.amounts_term`). Grand Total - Advance Paid of an order whose advance is 0 is its
+		Grand Total, whatever currency the advance says, or none (critic 6 #2). A result in no
+		currency (a ratio of two amounts) only needs its amounts in one. None when every row has
+		one currency."""
 		found, pairs = self.amounts()
 		if not pairs:
 			return None
-		home = self.side(found, for_filtering)
-		same = [home.notnull()]
-		for name, path in self.currency_parts():
+		parts = self.currency_parts()
+		same = []
+		for name, _path in parts:
 			if name in self.derived and (inner := Column(self.derived[name], self.links, self.derived)):
 				if isinstance(inner.c, Arithmetic) and (own := inner.in_one_currency(for_filtering)):
 					same.append(own)
 				# a first set whose amounts' currencies differ has no value: nor has this column
 				elif isinstance(inner.c, FirstSet) and (gap := inner.currency_gap()) is not None:
 					same.append(gap.negate())
-			if path == found:
-				continue
-			amount = self.arithmetic(("ref", name), for_filtering)
-			same.append((amount == 0) | (self.side(path, for_filtering) == home))
-		return Criterion.all(same)
+		amount = {name: self.arithmetic(("ref", name), for_filtering) for name, _path in parts}
+
+		def one(a: str, b: str) -> Criterion | None:
+			# two codes are compared here: a database cannot type two bare parameters
+			if is_currency_code(a) and is_currency_code(b):
+				return None if a == b else False
+			return self.side(a, for_filtering) == self.side(b, for_filtering)
+
+		if found and found != "?":
+			# the amount the result is said in says its currency, zero or not: its rows are shown in it
+			if not is_currency_code(found):
+				same.append(self.side(found, for_filtering).notnull())
+			for name, path in parts:
+				if path == found or (match := one(path, found)) is None:
+					continue
+				same.append(amount[name] == 0 if match is False else (amount[name] == 0) | match)
+		else:
+			for k, (a, pa) in enumerate(parts):
+				for b, pb in parts[k + 1 :]:
+					if pa == pb or (match := one(pa, pb)) is None:
+						continue
+					zero = (amount[a] == 0) | (amount[b] == 0)
+					same.append(zero if match is False else zero | match)
+		return Criterion.all(same) if same else None
 
 	def unset_parts(self) -> list[tuple[str, str, Criterion]]:
-		"""The amounts of an arithmetic that are not 0 and say no currency, each with its currency
-		path and the rows where it does: the screen names the field to fill in (critic 6 #2)."""
-		_found, pairs = self.amounts()
+		"""The amounts of an arithmetic that say no currency where they need one, each with its
+		currency path and the rows where it does, for the screen to name the field to fill in
+		(critic 6 #2): the amount the result is said in on every row, another one where it is not 0."""
+		found, pairs = self.amounts()
 		if not pairs or not isinstance(self.c, Arithmetic):
 			return []
 		out = []
 		for name, path in self.currency_parts():
-			amount = self.arithmetic(("ref", name), True)
-			out.append((name, path, (amount != 0) & self.side(path, True).isnull()))
+			if is_currency_code(path):
+				continue
+			unset = self.side(path, True).isnull()
+			if path != found:
+				unset = (self.arithmetic(("ref", name), True) != 0) & unset
+			out.append((name, path, unset))
 		return out
 
 	def currency_gap(self, unset_only: bool = False) -> Criterion | None:
@@ -347,7 +373,8 @@ class Column:
 			if unset_only:
 				return Criterion.any([gap for _n, _p, gap in self.unset_parts()])
 			# a row where the condition is unknown (an amount says none) has no value either
-			return Case().when(self.in_one_currency(True), 0).else_(1) == 1
+			one = self.in_one_currency(True)
+			return None if one is None else Case().when(one, 0).else_(1) == 1
 		gaps = []
 		for a, b in pairs:
 			x, y = self.side(a, True), self.side(b, True)
