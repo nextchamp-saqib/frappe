@@ -378,6 +378,18 @@ export function new_column_level({ name = "", accept = () => true, made, column 
 		title: name ? __('New column "{0}"', [name]) : __("New column"),
 		placeholder: __("What does the column do?"),
 		noun: __("kind of column"),
+		// words that name no kind are the column's name, as a list's + reads them: 'Make a new
+		// column "Days doubled"…', then its kinds (critic 7 #35)
+		...(name || column
+			? {}
+			: {
+					create: (text) => ({
+						key: "__new_column_named",
+						label: __('Make a new column "{0}"…', [text]),
+						icon: "lucide-square-function",
+						next: () => new_column_level({ name: text, accept, made }),
+					}),
+			  }),
 		// each kind says what it does: the names alone do not
 		hints: "always",
 		groups: [
@@ -738,12 +750,18 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			if (!by_field.has(f.fieldname)) by_field.set(f.fieldname, []);
 			by_field.get(f.fieldname).push([agg, f]);
 		}
-	const search_only = [...by_field.values()].flat().map(([agg, f]) => ({
+	// the step's new columns first, as in each kind's list (S7): "sum" lists "Sum of Still to pay"
+	// before the amounts of the form (critic 7 #36)
+	const found = [...by_field.values()].flat();
+	const search_only = [
+		...found.filter(([, f]) => f.made),
+		...found.filter(([, f]) => !f.made),
+	].map(([agg, f]) => ({
 		key: `${agg}:${f.fieldname}`,
 		label: __(AGGREGATES.find((a) => a.value === agg).of, [
 			twins.get(f.fieldname)?.label || f.label,
 		]),
-		hint: twins.get(f.fieldname)?.hint || "",
+		hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
 		...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
 		icon: AGG_ICONS[agg],
 		field: f,
