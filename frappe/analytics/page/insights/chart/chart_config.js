@@ -78,8 +78,6 @@ export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
 // `OTHERS_KEY`, written out so this file imports nothing)
 export const OTHERS_KEY = "__others__";
 
-// a reading this large prints shortened on Number
-const COMPACT_FROM = 100000;
 // the slices a ring draws before the rest are one "Others" when the person set no number:
 // frappe-ui's own default, named here so the Chart tab says what is drawn
 export const DEFAULT_SLICES = 8;
@@ -555,7 +553,10 @@ function axis_config(type, shape, options, fmt, env) {
 						env,
 						data.map((row) => row[x])
 				  )
-				: {}),
+				: range_axis(
+						data.map((row) => row[x]),
+						fmt
+				  )),
 		},
 	};
 
@@ -964,6 +965,23 @@ export function day_ticks(env, values = []) {
 	};
 }
 
+// a grouping in ranges ("2,00,000–3,00,000", "5,00,000 and more") is named on its axis in the one
+// short form ("2 L–3 L"), as the value axis writes its numbers; its table and tooltip keep the
+// whole: frappe-ui otherwise cuts a long label in its middle ("2,00,0…00,000", critic 7 #21)
+const BIG_NUMBER = "\\d{1,3}(?:,\\d{2,3})+(?:\\.\\d+)?|\\d{5,}(?:\\.\\d+)?";
+export function range_axis(labels, fmt) {
+	const one = new RegExp(BIG_NUMBER);
+	const every = () => new RegExp(BIG_NUMBER, "g");
+	const texts = labels.filter((v) => v != null).map(String);
+	// every label numbers and a few words ("Up to 0"), and some with a number to shorten
+	const ranged = (t) =>
+		/\d/.test(t) && t.replace(every(), "").replace(/[\d\s.,–—-]/g, "").length <= 12;
+	if (!texts.some((t) => one.test(t)) || !texts.every(ranged)) return {};
+	const short = (t) =>
+		String(t).replace(every(), (n) => fmt.compact(Number(n.replace(/,/g, "")), {}) || n);
+	return { format: short };
+}
+
 function week_label(value, env) {
 	const d = to_date(value);
 	if (!d) return String(value ?? "");
@@ -1124,13 +1142,9 @@ function donut_config(shape, options, fmt, env) {
 		category: "category",
 		value: "value",
 		centerLabel: translate(env, "Total"),
-		// the readout sits in the ring's hole: shortened from a lakh, as a Number is, else in full
-		format: metric
-			? (value) =>
-					Math.abs(value) >= COMPACT_FROM
-						? fmt.compact(value, metric)
-						: fmt.full(value, metric)
-			: undefined,
+		// the slices, the tooltip and the legend in full; the ring's hole is ring_readout.vue's,
+		// whole while it fits (`center`, critic 7 #14)
+		format: metric ? (value) => fmt.full(value, metric) : undefined,
 		// the slices go round in the result's order, the Order section's, as the table lists them:
 		// "Other" last, never first for being the biggest. frappe-ui still keeps the largest when
 		// it folds the tail into "Others".
@@ -1156,7 +1170,14 @@ function donut_config(shape, options, fmt, env) {
 					]),
 			  ]
 			: [];
-	return { component_props: props, meta, notes };
+	const center = metric
+		? {
+				whole: (value) => fmt.full(value, metric),
+				short: (value) =>
+					Math.abs(value) >= 1000 ? fmt.compact(value, metric) : fmt.full(value, metric),
+		  }
+		: null;
+	return { component_props: props, meta, notes, center };
 }
 
 // ---------------------------------------------------------------------------

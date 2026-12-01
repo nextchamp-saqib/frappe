@@ -11,6 +11,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { chart_config, point_for_event } from "./chart_config.js";
 import { short_amount } from "./short_amount.js";
 import ChartNote from "./chart_note.vue";
+import RingReadout from "./ring_readout.vue";
 import ResultTable from "./result_table.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import "./dark_ramp.css";
@@ -228,6 +229,16 @@ function on_number_open() {
 					><slot name="title_suffix"
 				/></template>
 				<template v-if="$slots.actions" #actions><slot name="actions" /></template>
+				<!-- a ring's hole: the figure whole while it fits (ring_readout.vue) -->
+				<template v-if="config?.center" #center="c">
+					<RingReadout
+						:label="c.label"
+						:value="c.value"
+						:percent="c.percent"
+						:whole="config.center.whole"
+						:short="config.center.short"
+					/>
+				</template>
 				<template v-if="empty_text" #empty>
 					<span class="max-w-sm text-p-sm text-ink-gray-5">{{ empty_text }}</span>
 				</template>

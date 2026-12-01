@@ -12,6 +12,7 @@ import {
   DEFAULT_SLICES,
   format_period,
   point_for_event,
+  range_axis,
   shade_of,
   sort_rows,
   time_grain,
@@ -2127,4 +2128,23 @@ test("a Table of values kept apart by currency, grouped by nothing else, draws t
   assert.equal(table.columns[0].kind, "group");
   assert.equal(table.total_label, "Total");
   assert.ok(table.totals || table.total_texts);
+});
+
+describe("critic 7 #21: a grouping in ranges is named on its axis in the short form", () => {
+  const fmt = { compact: (n) => (n >= 1e5 ? `${n / 1e5} L` : String(n)) };
+  test("each number of a range label is shortened; the label's words stay", () => {
+    const { format } = range_axis(
+      ["Up to 0", "0–1,00,000", "2,00,000–3,00,000", "5,00,000 and more"],
+      fmt
+    );
+    assert.equal(format("2,00,000–3,00,000"), "2 L–3 L");
+    assert.equal(format("5,00,000 and more"), "5 L and more");
+  });
+  test("names are left alone", () => {
+    assert.deepEqual(
+      range_axis(["Jaipur Timber Works", "Shop 12,000"], fmt),
+      {}
+    );
+    assert.deepEqual(range_axis([], fmt), {});
+  });
 });
