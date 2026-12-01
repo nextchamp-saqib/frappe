@@ -177,7 +177,9 @@ function figures_of(
 		["count", "count_distinct"].includes(String(metric.aggregate).toLowerCase()) ||
 		(!metric.aggregate && metric.fieldtype === "Int");
 	const all = sums(last);
-	const figures = !counted && all.every((f) => f.value === 0) ? [] : all;
+	// a 0 the engine read from records (`read_rows`: a sum of 0 over real rows) is an answer: the
+	// figure 0, never no figure or "—" beside another value's (critic 7 #1)
+	const figures = !counted && !metric.read_rows && all.every((f) => f.value === 0) ? [] : all;
 	let period = "";
 	// a period to date with nothing in it yet (the first of a month): the card's one empty state,
 	// said as that, with no figure and no change (T3, critic 5 #13); the period's plain name

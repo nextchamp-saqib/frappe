@@ -576,3 +576,36 @@ test("a value read without the groups that keep other values' currencies apart i
     ]
   );
 });
+
+test("a sum of 0 over real rows is the figure 0, alone or beside a count, never no figure or '—' (critic 7 #1)", () => {
+  const advance = {
+    name: "advance",
+    kind: "metric",
+    aggregate: "sum",
+    fieldtype: "Float",
+  };
+  const rows_count = {
+    name: "n",
+    kind: "metric",
+    aggregate: "count",
+    fieldtype: "Int",
+  };
+  const alone = number_figures([{ ...advance, read_rows: true }], [[0]]);
+  assert.deepEqual(
+    alone.figures.map((f) => f.value),
+    [0]
+  );
+  const beside = number_figures(
+    [{ ...advance, read_rows: true }, rows_count],
+    [[0, 327]]
+  );
+  assert.deepEqual(
+    beside.figures.map((f) => [f.group, f.value]),
+    [
+      ["advance", 0],
+      ["n", 327],
+    ]
+  );
+  // a sum of no rows is still no figure
+  assert.deepEqual(number_figures([advance], [[0]]).figures, []);
+});
