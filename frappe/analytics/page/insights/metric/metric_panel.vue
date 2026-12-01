@@ -13,6 +13,7 @@ import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import { source_level, values_level } from "../builder_shell/levels.js";
+import { amount_unit } from "../builder_shell/amount_unit.js";
 import FiltersSection from "../explore/filters_section.vue";
 import { go, metric_href } from "../explore_link.js";
 
@@ -162,7 +163,10 @@ function pick({ item, path }) {
 	}
 }
 
-const value_field = computed(() => m.fields.value.find((f) => f.fieldname === doc.field) || null);
+// an amount says which currency it is in, as the value picker said it (critic 7 #17)
+const value_unit = computed(() =>
+	doc.aggregate === "Count" ? "" : amount_unit(m.fields.value, doc.document_type, doc.field, __)
+);
 
 // -- Format
 
@@ -289,7 +293,7 @@ const format_text = computed(() =>
 					:icon="doc.aggregate === 'Count' ? 'lucide-hash' : 'lucide-sigma'"
 					:label="m.fields_ready.value ? m.value_label.value : ''"
 					:placeholder="m.fields_ready.value ? '' : __('Loading…')"
-					:value="value_field?.fieldtype === 'Currency' ? __('amount') : ''"
+					:value="value_unit"
 					:active="open?.what === 'value'"
 					:removable="false"
 					:readonly="!edit"
