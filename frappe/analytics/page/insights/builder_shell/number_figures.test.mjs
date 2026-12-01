@@ -518,3 +518,13 @@ test("over a plain grouping, a count or a sum adds up and says so; any other val
   assert.deepEqual(kept.notes, []);
   assert.equal(kept.figures.length, 2);
 });
+
+test("a sum of 0 the engine read from records is an answer, not no rows (T3, ticket 149)", () => {
+  const net = { name: "net", kind: "metric", aggregate: "sum" };
+  // every payment nets to 0: the engine says it read them
+  assert.equal(has_values([{ ...net, read_rows: true }], [[0]]), true);
+  // the same 0 over no record is nothing
+  assert.equal(has_values([net], [[0]]), false);
+  // a value not set is nothing, read or not
+  assert.equal(has_values([{ ...net, read_rows: true }], [[null]]), false);
+});

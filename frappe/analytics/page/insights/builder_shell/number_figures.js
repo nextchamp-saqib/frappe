@@ -309,14 +309,17 @@ function day_range(range, locale) {
 
 /** Whether a result has anything to show: a value that is set and not nought. A count of 0, a sum
  * of no rows and a series of empty periods are all "no rows", said in one empty state (T3, N7),
- * never drawn as "0", "—" or bare axes. A result with no values (a list) has rows or not. */
+ * never drawn as "0", "—" or bare axes. A nought the engine read from records (`read_rows`: a sum
+ * of 0 over real rows, Received − Paid where each payment nets to 0) is an answer, and shows.
+ * A result with no values (a list) has rows or not. */
 export function has_values(columns = [], rows = []) {
 	const at = columns.map((c, k) => (c.kind === "metric" ? k : -1)).filter((k) => k >= 0);
 	if (!at.length) return rows.length > 0;
 	return rows.some((row) =>
 		at.some((k) => {
 			const v = Array.isArray(row) ? row[k] : row[columns[k].name];
-			return v !== null && v !== undefined && v !== "" && Number(v) !== 0;
+			if (v === null || v === undefined || v === "") return false;
+			return Number(v) !== 0 || Boolean(columns[k].read_rows);
 		})
 	);
 }

@@ -739,9 +739,12 @@ class Amounts:
 				[head_term(terms.links, head)], [*read.filters, *amounts], terms=terms, distinct=True
 			)
 			if head != path and keeps_apart(path, self.c.group_keys) == head:
-				# kept apart by the head: each row's currency is its head's (`currency_by`)
-				of_head = self.currency_by_key(path, keys, read.links)
-				currencies = set(of_head.values())
+				# kept apart by the head: each row's currency is its head's (`currency_by`), a row of
+				# zero amounts too, which adds no currency (critic 6 #41)
+				currencies = set(self.currency_by_key(path, keys, read.links).values())
+				terms = read.new_terms()
+				every = read.query([head_term(terms.links, head)], read.filters, terms=terms, distinct=True)
+				of_head = self.currency_by_key(path, every, read.links)
 			else:
 				of_head, currencies = None, self.doctype_currencies(path, keys, read.links)
 			# amounts of several currencies are kept apart by the path, which the user must read
@@ -776,11 +779,13 @@ class Amounts:
 			)
 		)
 
-	def read_from_rows(self, metric, heads, links):
+	def read_from_rows(self, metric, heads, links, every=()):
 		"""The currencies of an amount read from its rows (`reads_from_rows`): those of the records
-		its rows with an amount name."""
-		of_head = self.currency_by_key(self.from_rows[metric.key], sorted(set(heads)), links)
-		self.currencies[metric.key] = set(of_head.values())
+		its rows with an amount name. Each record its rows name (`every`) says the currency of its
+		row, a row of zero amounts too: $ 0, not a 0 of no currency (critic 6 #41)."""
+		path = self.from_rows[metric.key]
+		of_head = self.currency_by_key(path, sorted(set(heads) | set(every)), links)
+		self.currencies[metric.key] = {of_head[h] for h in set(heads) if h in of_head}
 		self.head_currencies[metric.key] = of_head
 
 	def unread_currencies(self, metric, read, path, amounts) -> set[str] | None:

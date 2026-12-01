@@ -227,13 +227,9 @@ class Column:
 				return Case().when(Criterion.all(same), value)
 			case Arithmetic():
 				value = self.arithmetic(parse_formula(c.formula), for_filtering)
-				_path, pairs = self.amounts()
-				if not pairs:
-					return value
-
-				# only where each pair of amounts is in one currency (`amounts`)
-				same = [self.side(a, for_filtering) == self.side(b, for_filtering) for a, b in pairs]
-				return Case().when(Criterion.all(same), value)
+				# only where its amounts are in one currency (`in_one_currency`)
+				one = self.in_one_currency(for_filtering)
+				return value if one is None else Case().when(one, value)
 			case TextColumn():
 				text = fn.Trim(self.ref(c.path, for_filtering))
 				if c.take == "first_word":
@@ -282,6 +278,62 @@ class Column:
 			return ValueWrapper(path)
 		return fn.NullIf(self.ref(path, for_filtering), ValueWrapper(""))
 
+	def currency_parts(self) -> list[tuple[str, str]]:
+		"""The amounts an arithmetic reads, each by name with its currency path: a Currency field
+		whose row says its currency, or a new column that is itself an amount."""
+		out = []
+		for name in dict.fromkeys(self.c.names()):
+			if name in self.derived:
+				d = self.derived[name]
+				path = (
+					Column(d, self.links, self.derived).amounts_path()
+					if isinstance(d, Arithmetic | FirstSet)
+					else None
+				)
+			elif self.fieldtype(name) == "Currency":
+				path = self.links.currency_path_of(name, {})
+			else:
+				path = None
+			if path and path != "?":
+				out.append((name, path))
+		return out
+
+	def in_one_currency(self, for_filtering: bool) -> Criterion | None:
+		"""Where an arithmetic's value is in the one currency its result is said in (`amounts`):
+		each amount it reads is in that currency, or is 0, which is 0 in any currency, as a sum's zero
+		amount adds no currency (`engine.amounts_term`). Grand Total - Advance Paid of an order whose
+		advance is 0 is its Grand Total, whatever currency the advance says, or none (critic 6 #2).
+		None when every row has one currency."""
+		found, pairs = self.amounts()
+		if not pairs:
+			return None
+		home = self.side(found, for_filtering)
+		same = [home.notnull()]
+		for name, path in self.currency_parts():
+			if name in self.derived and (inner := Column(self.derived[name], self.links, self.derived)):
+				if isinstance(inner.c, Arithmetic) and (own := inner.in_one_currency(for_filtering)):
+					same.append(own)
+				# a first set whose amounts' currencies differ has no value: nor has this column
+				elif isinstance(inner.c, FirstSet) and (gap := inner.currency_gap()) is not None:
+					same.append(gap.negate())
+			if path == found:
+				continue
+			amount = self.arithmetic(("ref", name), for_filtering)
+			same.append((amount == 0) | (self.side(path, for_filtering) == home))
+		return Criterion.all(same)
+
+	def unset_parts(self) -> list[tuple[str, str, Criterion]]:
+		"""The amounts of an arithmetic that are not 0 and say no currency, each with its currency
+		path and the rows where it does: the screen names the field to fill in (critic 6 #2)."""
+		_found, pairs = self.amounts()
+		if not pairs or not isinstance(self.c, Arithmetic):
+			return []
+		out = []
+		for name, path in self.currency_parts():
+			amount = self.arithmetic(("ref", name), True)
+			out.append((name, path, (amount != 0) & self.side(path, True).isnull()))
+		return out
+
 	def currency_gap(self, unset_only: bool = False) -> Criterion | None:
 		"""The rows on which this arithmetic has no value because two of its amounts are in different
 		currencies, or one says none (`term`); None when every row has one currency. A number over it
@@ -291,6 +343,11 @@ class Column:
 		pairs = self.amounts()[1]
 		if not pairs:
 			return None
+		if isinstance(self.c, Arithmetic):
+			if unset_only:
+				return Criterion.any([gap for _n, _p, gap in self.unset_parts()])
+			# a row where the condition is unknown (an amount says none) has no value either
+			return Case().when(self.in_one_currency(True), 0).else_(1) == 1
 		gaps = []
 		for a, b in pairs:
 			x, y = self.side(a, True), self.side(b, True)

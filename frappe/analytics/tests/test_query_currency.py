@@ -1106,10 +1106,11 @@ class TestMixedCurrencies(IntegrationTestCase):
 		size = {"field": "amount", "key": "size", "ranges": [{"label": "small", "to": 6}]}
 		got = run({"version": 1, "metrics": [count], "filters": [over, mine], "group_by": [size]})
 		self.assertEqual(got["in_each_currency"], {"filters": ["amount"], "groups": ["size"]})
-		# one ledger, one currency: nothing to say
+		# another filter beside it does not take the words off: the comparison is the same, each row
+		# in its own currency, whichever rows the others keep (critic 6 #5)
 		one = ["ledger", "=", self.ledgers[0]]
 		got = run({"version": 1, "metrics": [count], "filters": [over, mine, one], "group_by": [size]})
-		self.assertNotIn("in_each_currency", got)
+		self.assertEqual(got["in_each_currency"], {"filters": ["amount"], "groups": ["size"]})
 		# a list of the rows
 		rows = get_rows(
 			{"version": 1, "source": {"doctype": self.DOCTYPE}, "columns": ["name"], "filters": [over, mine]}
@@ -1397,3 +1398,215 @@ class TestMixedCurrencies(IntegrationTestCase):
 		one = run({**spec, "filters": [["name", "in", [self.amounts[0], third.name]]]})
 		self.assertNotIn("currency_group", one["columns"][0])
 		self.assertEqual(self.by_group(one, "ledger"), {self.ledgers[0]: 25, ledger.name: 75})
+
+	def test_a_zero_amount_is_in_no_currency_and_an_amount_with_none_is_named(self):
+		"""Amount less Own, where Own is 0 and says no currency: the amount, in its currency, as a sum's
+		zero adds no currency (critic 6 #2: Grand Total - Advance Paid of every Sales Order). Where
+		Own is not 0 and says none, the row has no value, and the number names Own's currency field."""
+		from frappe.analytics.api import get_rows
+
+		left = {"key": "left", "label": "Left", "arithmetic": "{amount} - {own_amount}", "format": "currency"}
+		spec = {
+			"version": 1,
+			"calculated": [left],
+			"metrics": [{**self.metric("left"), "key": "total"}],
+			"group_by": ["ledger"],
+			"filters": [["name", "in", self.amounts]],
+		}
+
+		def values():
+			rows = get_rows(
+				{
+					"version": 1,
+					"source": {"doctype": self.DOCTYPE},
+					"columns": ["name", "left"],
+					"calculated": [left],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			return {r["name"]: r["left"] for r in rows["rows"]}
+
+		frappe.db.set_value(self.DOCTYPE, self.amounts[0], {"currency": None, "own_amount": 0})
+		try:
+			self.assertEqual(values(), {self.amounts[0]: 10, self.amounts[1]: 5})
+			result = run(spec)
+			self.assertNotIn("left_out", result)
+			self.assertEqual(sorted(r[-1] for r in result["rows"]), [5, 10])
+			# not 0 and in no currency: left out, and the amount and its currency field are named
+			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "own_amount", 3)
+			self.assertEqual(values(), {self.amounts[0]: None, self.amounts[1]: 5})
+			result = run(spec)
+			self.assertEqual(result["left_out"][0]["unset"], 1)
+			self.assertEqual(
+				result["left_out"][0]["unset_by"], [{"field": "Own", "currency_field": "Currency"}]
+			)
+			# in another currency than the amount's and 0: the amount still
+			frappe.db.set_value(
+				self.DOCTYPE, self.amounts[0], {"currency": self.currencies[1], "own_amount": 0}
+			)
+			self.assertEqual(values(), {self.amounts[0]: 10, self.amounts[1]: 5})
+		finally:
+			frappe.db.set_value(
+				self.DOCTYPE, self.amounts[0], {"currency": self.currencies[0], "own_amount": 5}
+			)
+
+	def test_a_group_of_zero_amounts_is_in_its_records_currency(self):
+		"""By ledger, a ledger whose amounts are all 0 is in its own currency, not in the other's:
+		"$ 0", never a 0 on the ₹ axis (critic 6 #41). The amounts add none, so nothing is refused."""
+		frappe.db.set_value(self.DOCTYPE, self.amounts[1], {"amount": 0, "base_own_amount": 0})
+		try:
+			net = {
+				"key": "net",
+				"label": "Net",
+				"arithmetic": "{amount} - {base_own_amount}",
+				"format": "currency",
+			}
+			for field, calculated in (("amount", []), ("net", [net])):
+				result = run(
+					{
+						"version": 1,
+						"calculated": calculated,
+						"metrics": [{**self.metric(field), "key": "total"}],
+						"group_by": ["ledger"],
+						"filters": [["name", "in", self.amounts]],
+					}
+				)
+				self.assertNotIn("refused", result)
+				column = next(c for c in result["columns"] if c["name"] == "total")
+				self.assertEqual(
+					column["currency_by"]["currencies"],
+					dict(zip(self.ledgers, self.currencies, strict=True)),
+					field,
+				)
+		finally:
+			frappe.db.set_value(self.DOCTYPE, self.amounts[1], {"amount": 10, "base_own_amount": 7})
+
+	def test_the_rows_of_a_refused_step_are_refused_with_its_ways(self):
+		"""A filter on a step's Count, then a value of two currencies in that step: its rows are the
+		refusal and its ways, never "nothing matches" (critic 6 #1). The query of the same step says
+		the same, and the filter's words stay while it is refused (critic 6 #5)."""
+		from frappe.analytics.api import get_rows, query
+
+		steps = {
+			"first": {
+				"metrics": [
+					{"key": "count", "label": "Count", "doctype": self.DOCTYPE, "aggregate": "count"},
+					{**self.metric("own_amount"), "key": "own"},
+				],
+				"group_by": ["plain_amount"],
+				"filters": [["name", "in", self.amounts], ["own_amount", ">", 1]],
+			}
+		}
+		rows = get_rows(
+			{
+				"version": 1,
+				"source": {"step": "first"},
+				"steps": steps,
+				"columns": ["plain_amount", "count", "own"],
+				"filters": [["count", ">", 0]],
+			}
+		)
+		self.assertEqual(rows["rows"], [])
+		self.assertEqual(rows["refused"]["step"], "first")
+		self.assertTrue(rows["refused"]["ways"])
+		self.assertEqual(rows["in_each_currency"], {"filters": ["own_amount"]})
+		later = {
+			"version": 1,
+			"metrics": [
+				{"key": "count", "label": "Count", "step": "first", "aggregate": "max", "field": "count"},
+				{
+					"key": "own",
+					"label": "Own",
+					"step": "first",
+					"aggregate": "max",
+					"field": "own",
+					"format": "currency",
+				},
+			],
+			"group_by": ["plain_amount"],
+			"filters": [["count", ">", 0]],
+			"steps": steps,
+		}
+		result = query(later)
+		self.assertTrue(result["refused"]["ways"])
+		self.assertEqual(result["in_each_currency"], {"filters": ["own_amount"]})
+		# a way taken: the step's rows are its groups, each in its currency
+		way = result["refused"]["ways"][0]["spec"]
+		taken = get_rows(
+			{
+				"version": 1,
+				"source": {"step": "first"},
+				"steps": way["steps"],
+				"columns": ["plain_amount", "count", "own"],
+				"filters": [["count", ">", 0]],
+			}
+		)
+		self.assertNotIn("refused", taken)
+		self.assertEqual(len(taken["rows"]), 2)
+		self.assertNotIn("refused", query(way))
+
+	def test_a_filter_on_an_amount_of_two_currencies_says_so_beside_another_filter(self):
+		"""Own more than 1 compares each row in its own currency, with or without a second filter, and
+		on a later step too: the words follow the condition (critic 6 #5)."""
+		base = {
+			"version": 1,
+			"metrics": [{"key": "count", "label": "Count", "doctype": self.DOCTYPE, "aggregate": "count"}],
+			"filters": [["name", "in", self.amounts], ["own_amount", ">", 1]],
+		}
+		self.assertEqual(run(base)["in_each_currency"], {"filters": ["own_amount"]})
+		narrowed = {**base, "filters": [*base["filters"], ["name", "=", self.amounts[0]]]}
+		self.assertEqual(run(narrowed)["in_each_currency"], {"filters": ["own_amount"]})
+		later = {
+			"version": 1,
+			"metrics": [{"key": "c", "label": "C", "step": "first", "aggregate": "max", "field": "count"}],
+			"group_by": ["ledger"],
+			"filters": [["count", ">", 0]],
+			"steps": {"first": {**{k: v for k, v in base.items() if k != "version"}, "group_by": ["ledger"]}},
+		}
+		self.assertEqual(run(later)["in_each_currency"], {"filters": ["own_amount"]})
+
+	def test_a_sum_of_zero_over_rows_says_it_read_them(self):
+		"""A sum of 0 over real rows is an answer, the same 0 over no record is nothing (T3, ticket
+		149): the column says which, as `read_rows`, so a card shows "0" or its empty state."""
+		zero = {"key": "zero", "label": "Zero", "arithmetic": "{amount} - {amount}"}
+
+		def column(names, metric=None):
+			result = run(
+				{
+					"version": 1,
+					"calculated": [zero],
+					"metrics": [metric or {**self.metric("zero"), "key": "total"}],
+					"filters": [["name", "in", names]],
+				}
+			)
+			return result["rows"][0][-1], next(c for c in result["columns"] if c["name"] == "total")
+
+		value, read = column(self.amounts)
+		self.assertEqual((value, read.get("read_rows")), (0, True))
+		value, nothing = column(["no such record"])
+		self.assertEqual((value, nothing.get("read_rows")), (0, None))
+		# a count of none read none
+		count = {"key": "total", "label": "Count", "doctype": self.DOCTYPE, "aggregate": "count"}
+		self.assertNotIn("read_rows", column(["no such record"], count)[1])
+
+	def test_a_preview_of_a_new_column_says_why_a_row_has_no_value(self):
+		"""The new column's first rows say why one is not set, in the words a number over it says
+		(ticket 149, critic 6 #2): Own is not 0 and says no currency."""
+		from frappe.analytics.api import preview_column
+
+		left = {"key": "left", "label": "Left", "arithmetic": "{amount} - {own_amount}", "format": "currency"}
+		args = {
+			"source": {"doctype": self.DOCTYPE},
+			"column": left,
+			"filters": [["name", "in", self.amounts]],
+		}
+		self.assertNotIn("left_out", preview_column(**args))
+		frappe.db.set_value(self.DOCTYPE, self.amounts[0], {"currency": None, "own_amount": 3})
+		try:
+			out = preview_column(**args)
+			self.assertEqual(out["left_out"][0]["unset"], 1)
+			self.assertEqual(out["left_out"][0]["unset_by"], [{"field": "Own", "currency_field": "Currency"}])
+		finally:
+			frappe.db.set_value(
+				self.DOCTYPE, self.amounts[0], {"currency": self.currencies[0], "own_amount": 5}
+			)

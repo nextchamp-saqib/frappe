@@ -650,6 +650,9 @@ class Query:
 		# a query run beside another, for its numbers (the rest as Other, the groups over time), is
 		# offered to no one: it has no ways
 		out["refused"] = self.amounts.refusal(with_ways=not self.is_sub_query)
+		# a condition says "in each currency" while the value is refused too (critic 6 #5)
+		if apart := self.in_each_currency():
+			out["in_each_currency"] = apart
 		return out
 
 	def group_columns(self):
@@ -897,6 +900,18 @@ class Query:
 			return 0
 		return value
 
+	def read_rows(self, metric) -> bool:
+		"""Whether the metric's value came from records. A sum of 0 over real rows is an answer, the
+		same 0 over no record is nothing (T3): a column whose every value is 0 says it read records,
+		as `read_rows`. A count of 0, or a value not set on any row, read none."""
+		if isinstance(metric, FormulaMetric):
+			return any(self.read_rows(p) for p in self.parts_of(metric))
+		values = self.values.get(metric.key)
+		if not isinstance(values, dict):
+			return False
+		counts = metric.aggregate in ("count", "count_distinct")
+		return any(v is not None and not (counts and v == 0) for v in values.values())
+
 	def zero_when_empty(self, metric) -> bool:
 		if isinstance(metric, FormulaMetric):
 			return any(self.zero_when_empty(p) for p in self.parts_of(metric))
@@ -1075,6 +1090,13 @@ class Query:
 			unset = column.currency_gap(unset_only=True)
 			if unset_rows := read.query([fn.Count("*")], terms=terms).where(unset).run()[0][0]:
 				left["unset"] = unset_rows
+				# which amount says none, and the field that would say it, for the screen to name
+				# (critic 6 #2)
+				left["unset_by"] = [
+					{"field": column.label(name), "currency_field": terms.links.column(path)["path_label"]}
+					for name, path, gap in column.unset_parts()
+					if read.query([fn.Count("*")], terms=terms).where(gap).run()[0][0]
+				]
 			out.append(left)
 		return out
 
@@ -1082,7 +1104,8 @@ class Query:
 		"""The filters and the groupings in ranges that compare amounts of more than one currency,
 		each row in its own currency (critic 5 A-2): `{"filters": [field], "groups": [key]}`, for
 		a screen, Flow and a saved chart to say "in each currency" beside the condition. Empty when
-		every amount compared is in one currency."""
+		every amount compared is in one currency. An earlier step's are said too: the words follow
+		the condition, not the step shown (critic 6 #5)."""
 		filters, groups = {}, {}
 		ranges = [g for g in self.group_by if isinstance(g, RangeGroup)]
 		for metric in self.metrics.values():
@@ -1095,6 +1118,8 @@ class Query:
 					return step_column_apart(source.columns.get(name))
 
 				names = filter_fields_of(*on_result)
+				for kind, inner in (source.result.get("in_each_currency") or {}).items():
+					(filters if kind == "filters" else groups).update(dict.fromkeys(inner, True))
 			else:
 				read = self.doctype_read(metric)
 
@@ -1240,7 +1265,10 @@ class Query:
 				f"_g{self.group_keys.index(keeps_apart(self.amounts.from_rows[metric.key], self.group_keys))}"
 			)
 			self.amounts.read_from_rows(
-				metric, [r[head] for r in rows if r[head] and r["_amounts"]], read.links
+				metric,
+				[r[head] for r in rows if r[head] and r["_amounts"]],
+				read.links,
+				every=[r[head] for r in rows if r[head]],
 			)
 		if self.keeps_empty_groups(metric):
 			# the groups without the number's own filters, in a query of their own
@@ -1540,7 +1568,11 @@ class Query:
 				column = {**column, "currency_apart": True}
 			columns.append(column)
 		for metric in self.requested:
-			columns.append(metric_column(metric, self))
+			column = metric_column(metric, self)
+			# said only where it is needed: a 0 the card would otherwise read as nothing
+			if self.read_rows(metric) and not any(self.value_of(metric, k) for k in self.keys_of(metric)):
+				column["read_rows"] = True
+			columns.append(column)
 		return columns
 
 	def sort(self, rows, columns):
@@ -1920,7 +1952,9 @@ def is_term(fieldname: str, derived: dict) -> bool:
 
 def amounts_apart(read, name: str, derived: dict) -> bool:
 	"""Whether `name`, an amount of a DocType's rows, is in more than one currency on the rows the
-	read keeps, its own filters on it aside: a condition on it compares each row in its own."""
+	user may read: a condition on it compares each row in its own. Read without the other
+	filters, so a second filter beside it does not take the words off it: the comparison is the
+	same (critic 6 #5)."""
 	links = read.links
 	if not read.has_field(name) or links.fieldtype_of(name, derived) != "Currency":
 		return False
@@ -1928,8 +1962,7 @@ def amounts_apart(read, name: str, derived: dict) -> bool:
 	if not path or is_currency_code(path) or not links.can_read(path):
 		return False
 	terms = read.new_terms()
-	others = [f for f in read.filters if name not in filter_fields(f)]
-	q = read.query([terms(path).as_("currency")], others, terms=terms, distinct=True).limit(2)
+	q = read.query([terms(path).as_("currency")], [], terms=terms, distinct=True).limit(2)
 	return len({r[0] for r in q.run() if r[0]}) > 1
 
 
