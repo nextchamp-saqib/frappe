@@ -31,6 +31,7 @@ import {
 	has_day_filter,
 	implied_by_own,
 	not_held_filters,
+	own_period_filter,
 	period_note,
 	reached_words,
 	skip_notes,
@@ -481,8 +482,21 @@ const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
 	return data.value?.chart?.options || props.item.chart_doc?.options || {};
 });
+// a card with no range of its own whose one date condition holds its days ("Created On Last
+// month"): that condition is its period, said as a period is, first (critic 6 #16)
+const own_date = computed(() =>
+	props.timespan || own_spec.value?.time?.range
+		? null
+		: own_period_filter(own_spec.value?.filters)
+);
+const own_date_words = computed(() => {
+	const r = own_date.value?.range;
+	if (!r) return "";
+	return r.words ? __(r.words) : range_label(r, { __, locale: host.locale });
+});
 const period_text = computed(() => {
 	if (rows_mode.value) return "";
+	if (own_date_words.value) return own_date_words.value;
 	const date_skipped = skipped.value.includes("(date)");
 	if (props.timespan && !date_skipped)
 		return period_label(props.timespan, { __, locale: host.locale });
@@ -491,14 +505,17 @@ const period_text = computed(() => {
 });
 const filter_fields = computed(() => data.value?.chart?.filter_fields || {});
 const own_filters_text = computed(() =>
-	describe_filters(own_spec.value?.filters || [], {
-		__,
-		apart: result.value?.in_each_currency?.filters || [],
-		// the chart's own fields by their labels, a Check's 1 as Yes (critic 5 A-4)
-		label_of: (f) => filter_fields.value[f]?.label || humanize(f),
-		field_of: (f) => filter_fields.value[f] || null,
-		...value_formats(host),
-	})
+	describe_filters(
+		(own_spec.value?.filters || []).filter((f, k) => k !== own_date.value?.index),
+		{
+			__,
+			apart: result.value?.in_each_currency?.filters || [],
+			// the chart's own fields by their labels, a Check's 1 as Yes (critic 5 A-4)
+			label_of: (f) => filter_fields.value[f]?.label || humanize(f),
+			field_of: (f) => filter_fields.value[f] || null,
+			...value_formats(host),
+		}
+	)
 );
 // a Number over time reads its last period: the card says that one ("Nov 2026 (to date)"), and
 // still says when the dashboard's period did not reach it (U4)
@@ -552,6 +569,7 @@ const subtitle = computed(() =>
 		any_time_beside_a_day:
 			!props.timespan &&
 			!own_spec.value?.time?.range &&
+			!own_date.value &&
 			has_day_filter(own_spec.value?.filters),
 	})
 );
@@ -634,7 +652,7 @@ const empty = computed(() =>
 			period_reaches: period_reaches.value,
 			own_period: own_spec.value?.time?.range
 				? range_label(own_spec.value.time.range, { __, locale: host.locale })
-				: "",
+				: own_date_words.value,
 			own: own_filters_text.value,
 			reached: reached_filters.value.map(([k, v]) => [
 				k,

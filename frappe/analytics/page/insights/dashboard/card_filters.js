@@ -1,7 +1,7 @@
 // What a dashboard's filters reach. Pure, so it is tested with `node --test`.
 
 import { ANY_TIME } from "./periods.js";
-import { UNDER, filter_words } from "../builder_shell/conditions.js";
+import { DATE_FILTER_PERIODS, UNDER, filter_words } from "../builder_shell/conditions.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -97,6 +97,28 @@ export function has_day_filter(filters) {
 					[f[2]].flat().some((v) => typeof v === "string" && ISO_DAY.test(v)))
 	);
 }
+/** A card's one condition on a date, read as its period where it has no range of its own: two
+ * days ("Created On between 2020-06-08 and 2020-07-08") or a period ("Created On Last month"). A
+ * card says a period one way, first, whether its range or a filter holds it (U4, I2, critic 6 #16):
+ * `{index, range}` with `range` `{from, to}` for `range_label`, or `{words}` ("Last month"); null
+ * when no such condition, or more than one, holds the card's days. */
+export function own_period_filter(filters) {
+	const dated = [];
+	(filters || []).forEach((f, index) => {
+		if (!Array.isArray(f) || f.length < 3) return;
+		const op = String(f[1]).toLowerCase();
+		if (op === "timespan") {
+			const v = String(f[2] || "").toLowerCase();
+			const words = DATE_FILTER_PERIODS.find((p) => p.toLowerCase() === v);
+			dated.push(words ? { index, range: { words } } : null);
+		} else if (op === "between" && Array.isArray(f[2]) && f[2].every((v) => ISO_DAY.test(v)))
+			dated.push({ index, range: { from: f[2][0], to: f[2][1] } });
+		else if ([f[2]].flat().some((v) => typeof v === "string" && ISO_DAY.test(v)))
+			dated.push(null);
+	});
+	return dated.length === 1 ? dated[0] : null;
+}
+
 /** A chart's own filters as a card's subtitle says them, each in `condition_said`'s words, the one
  * way a condition is said (I2, U4, critic 5 A-4): "Territory is South India", "Created On Last
  * month", "Grand Total more than 3,00,000". `field_of` gives a field's meta (a Check's 1 reads
@@ -266,17 +288,20 @@ export function card_subtitle({
 	any_time_beside_a_day = false,
 	__ = ID,
 }) {
+	const said_period = show_period && !any_time_beside_a_day ? period : "";
 	const missed = notes.map((n) => n.short).join(" · ");
-	// the card's own conditions are one part, joined as the panel joins them (critic 5 A-4)
-	return [
-		missed && missed[0].toUpperCase() + missed.slice(1),
+	// the period leads, after the person's own description (U4), so a subtitle cut on one line
+	// never cuts it; what the bar did not reach comes next (critic 6 #16, #19). The card's own
+	// conditions are one part, joined as the panel joins them (critic 5 A-4)
+	const parts = [
 		String(description || "").trim(),
-		show_period && !any_time_beside_a_day ? period : "",
+		said_period,
+		missed,
 		...reached,
 		joined_conditions(own, __),
-	]
-		.filter(Boolean)
-		.join(" · ");
+	].filter(Boolean);
+	const said = parts.join(" · ");
+	return said && said[0].toUpperCase() + said.slice(1);
 }
 
 // whether the bar's filter `key` adds nothing to the card's own filters, so the subtitle says it

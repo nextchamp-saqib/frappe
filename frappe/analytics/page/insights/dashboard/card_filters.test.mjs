@@ -10,6 +10,7 @@ import {
   implied_by_own,
   has_day_filter,
   filters_after_removal,
+  own_period_filter,
   period_note,
   reached_words,
   skip_notes,
@@ -291,7 +292,7 @@ test("a card says a filter left out by Applies to", () => {
   );
 });
 
-test("what the bar missed leads the subtitle, then the description; the period line can be off", () => {
+test("the period leads the subtitle after the description, then what the bar missed (critic 6 #16, #19)", () => {
   const parts = {
     description: "Where our open orders stand",
     period: "This year",
@@ -301,19 +302,50 @@ test("what the bar missed leads the subtitle, then the description; the period l
   };
   assert.equal(
     card_subtitle(parts),
-    "Not by week · Where our open orders stand · This year · Agra Builders · Territory is South India"
+    "Where our open orders stand · This year · not by week · Agra Builders · Territory is South India"
   );
   // off: the period goes, a filter of the card's own and what the bar did still show
   assert.equal(
     card_subtitle({ ...parts, show_period: false }),
-    "Not by week · Where our open orders stand · Agra Builders · Territory is South India"
+    "Where our open orders stand · not by week · Agra Builders · Territory is South India"
   );
   assert.equal(
-    card_subtitle({ ...parts, notes: [] }),
-    "Where our open orders stand · This year · Agra Builders · Territory is South India"
+    card_subtitle({ ...parts, description: "" }),
+    "This year · not by week · Agra Builders · Territory is South India"
+  );
+  assert.equal(
+    card_subtitle({ ...parts, description: "", show_period: false }),
+    "Not by week · Agra Builders · Territory is South India"
   );
   assert.equal(card_subtitle({ period: "Last 12 months" }), "Last 12 months");
   assert.equal(card_subtitle({ description: "  ", period: "" }), "");
+});
+
+test("a card's one condition on a date is its period (critic 6 #16)", () => {
+  assert.deepEqual(
+    own_period_filter([
+      ["company", "=", "Kaveri Traders"],
+      ["creation", "between", ["2020-06-08", "2020-07-08"]],
+    ]),
+    { index: 1, range: { from: "2020-06-08", to: "2020-07-08" } }
+  );
+  assert.deepEqual(
+    own_period_filter([["creation", "Timespan", "last month"]]),
+    {
+      index: 0,
+      range: { words: "Last month" },
+    }
+  );
+  // none, two, or one the period list cannot say: said as a condition
+  assert.equal(own_period_filter([["company", "=", "A"]]), null);
+  assert.equal(
+    own_period_filter([
+      ["creation", "timespan", "last month"],
+      ["posting_date", ">", "2020-01-01"],
+    ]),
+    null
+  );
+  assert.equal(own_period_filter([["creation", ">", "2020-01-01"]]), null);
 });
 
 test("a number over time names its figure's period, and none before its figures are read", () => {
