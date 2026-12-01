@@ -757,7 +757,7 @@ function report() {
 			kind: "icon",
 			onClick: () => d.refresh_key.value++,
 		});
-		if (dash.value.can_write)
+		if (d.can_edit.value)
 			actions.push({
 				label: __("Edit"),
 				icon: "pencil",
@@ -1025,7 +1025,7 @@ const SPAN = {
 						:detail="
 							editing
 								? __('Add a saved chart, a metric or a DocType with Add Chart.')
-								: dash.can_write
+								: d.can_edit.value
 								? __('Edit it to add charts.')
 								: ''
 						"
@@ -1039,7 +1039,7 @@ const SPAN = {
 											variant: 'solid',
 										},
 								  ]
-								: dash.can_write
+								: d.can_edit.value
 								? [{ key: 'edit', label: __('Edit'), icon: 'lucide-pencil' }]
 								: null
 						"

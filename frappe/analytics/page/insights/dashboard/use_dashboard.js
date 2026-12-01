@@ -77,8 +77,14 @@ export function use_dashboard(name) {
 			return;
 		}
 		read_url_state();
-		if (dash.value.can_write && take_open_in_edit()) start_editing();
+		if (can_edit.value && take_open_in_edit()) start_editing();
 	}
+
+	// Edit is offered on what this page draws: a dashboard it refuses, or one Desk's own view draws,
+	// is no place to edit; one Save there would have Insights draw Desk's dashboard (critic 7 #4)
+	const can_edit = computed(() =>
+		Boolean(dash.value?.can_write && !dash.value.locked && !dash.value.desk_view)
+	);
 
 	function take_open_in_edit() {
 		try {
@@ -484,6 +490,7 @@ export function use_dashboard(name) {
 		interval,
 		refresh_key,
 		editing,
+		can_edit,
 		period_changed,
 		interval_changed,
 		changed_values,
