@@ -199,6 +199,23 @@ test("removing a column names what rests on it, and takes it along", () => {
     "the filter on it",
     "the column Late",
   ]);
+  // grouped in ranges, the grouping goes with it and is named
+  const ranged = {
+    ...step,
+    calculated: [
+      ...step.calculated,
+      {
+        fieldname: "days_range",
+        label: "Days in ranges",
+        ui: { of: "days", ranges: [[0, 9, "Short"]] },
+      },
+    ],
+    group: [{ field: "days_range" }],
+  };
+  assert.equal(users_of(ranged, "days")[0], "the grouping by it");
+  const left = without_column(ranged, "days");
+  assert.deepEqual(left.group, []);
+  assert.deepEqual(left.calculated, []);
   // a value with no name of its own is named as the panel names it
   const unnamed = {
     ...step,

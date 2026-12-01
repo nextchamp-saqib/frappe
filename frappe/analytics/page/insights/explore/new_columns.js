@@ -330,7 +330,10 @@ export function typed_value(text) {
  * kind and its name, as later_gone says what a change takes (critic 7 #31). */
 export function users_of(step, key, label_of = (n) => n, __ = ID) {
 	const out = [];
-	if (step.group.some((g) => g.field === key)) out.push(__("the grouping by it"));
+	// a grouping in steps or ranges reads the column through its ranges column
+	const over = (name) =>
+		name === key || step.calculated.some((c) => c.fieldname === name && c.ui?.of === key);
+	if (step.group.some((g) => over(g.field))) out.push(__("the grouping by it"));
 	for (const n of step.numbers || []) {
 		const parts = [n, ...(n.parts || [])];
 		if (
@@ -353,6 +356,7 @@ export function users_of(step, key, label_of = (n) => n, __ = ID) {
 /** The step without the column `key` and everything that rests on it (asked first, A4). */
 export function without_column(step, key) {
 	const gone = new Set([key]);
+	for (const c of step.calculated) if (c.ui?.of === key) gone.add(c.fieldname);
 	// a column reading a gone one goes too, and what reads it, in the order they were made
 	for (const c of new_columns(step))
 		if (names_of(c.column).some((n) => gone.has(n))) gone.add(c.fieldname);
