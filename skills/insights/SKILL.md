@@ -19,7 +19,7 @@ If a tool says Insights is not enabled for this site, tell the user an administr
 - With no metric that fits, count the DocType's rows yourself with an aggregate. Read its fields with `insights_find(doctype=...)`. Never guess a fieldname.
 - A name in the question (a firm, a person, a place) is usually a record of a Link field: find the field among the DocType's Links with `insights_find(doctype=...)` and filter it by the record's name.
 - "Under" a group of a tree (a DocType whose records nest, such as a Region) is `descendants of (inclusive)`: `["region", "descendants of (inclusive)", "Europe"]` holds for Europe and every group under it, at any depth, also through a Link (`["customer.region", "descendants of (inclusive)", "Europe"]`). Never filter the group's parent field: it holds only the groups directly under it. Never match the group's name with `like`.
-- A submitted document has `docstatus` 1. An aggregate of a submittable DocType needs `["docstatus", "=", 1]`, as saved metrics have.
+- A submitted document has `docstatus` 1, a cancelled one 2. An aggregate of a DocType that can be submitted says in its own filters which documents it counts: `["docstatus", "!=", 2]` (not Cancelled) by default, as Desk's charts and Explore count them, or `["docstatus", "=", 1]` when the person asks for submitted ones only, as saved metrics have. Never leave it out: the spec then counts cancelled documents too.
 
 ## The spec, version 1
 
