@@ -267,14 +267,18 @@ def like_text(text: str) -> str:
 
 
 def singular(text: str) -> str:
-	"""A search's words with its last one's plural "s" dropped, so a LIKE on them finds the singular
-	name and the plural alike ("orders" finds Order Value and Sales Orders), as the island's pickers
-	find a plural typed (option_list.js `singulars`, critic 5 C-9)."""
+	"""A search's words with its last one's plural ending dropped, so a LIKE on them finds the
+	singular name and the plural alike ("orders" finds Order Value and Sales Orders, "entries"
+	Journal Entry, "taxes" Tax), as the island's pickers find a plural typed (option_list.js
+	`singulars`, critic 5 C-9). The stem is the shortest of the singulars it tries, so one LIKE
+	holds them all."""
 	words = text.rsplit(" ", 1)
 	last = words[-1]
-	if len(last) < 4 or not last.lower().endswith("s") or last.lower().endswith("ss"):
+	lower = last.lower()
+	if len(last) < 4 or not lower.endswith("s") or lower.endswith("ss"):
 		return text
-	return " ".join([*words[:-1], last[:-1]])
+	cut = 3 if lower.endswith("ies") else 2 if lower.endswith("es") else 1
+	return " ".join([*words[:-1], last[:-cut]])
 
 
 def range_case(term, ranges):

@@ -117,6 +117,8 @@ class TestInsightsHome(IntegrationTestCase):
 		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True, ignore_missing=True)
 		self.assertIn(chart.name, [c["name"] for c in get_home("AH Widgets")["charts"]])
 		self.assertEqual(singular("Sales Orders"), "Sales Order")
+		self.assertEqual(singular("journal entries"), "journal entr")
+		self.assertEqual(singular("taxes"), "tax")
 		self.assertEqual(singular("address"), "address")
 		self.assertEqual(singular("gas"), "gas")
 
