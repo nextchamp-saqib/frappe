@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { limited_note } from "../chart/chart_config.js";
+import { result_note } from "../chart/chart_config.js";
 import { describe_filters, number_empty } from "../dashboard/card_filters.js";
 import { plural } from "../explore/state.js";
 import ChartNote from "../chart/chart_note.vue";
@@ -58,7 +58,7 @@ const panel_open = ref(true);
 // what the reader's permissions let them read: said once, under the number, for the number, the
 // chart by month and the rows alike (critic 5 A-6)
 const limited = computed(() =>
-	limited_note((m.number.value || m.by_month.value || m.rows.value)?.limited_by, { __ })
+	result_note(m.number.value || m.by_month.value || m.rows.value, { __ })
 );
 const number = computed(() =>
 	m.number.value

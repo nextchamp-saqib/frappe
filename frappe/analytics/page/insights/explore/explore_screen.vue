@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { limited_note } from "../chart/chart_config.js";
+import { result_note } from "../chart/chart_config.js";
 import ChartNote from "../chart/chart_note.vue";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -236,7 +236,7 @@ const one_figure = computed(() => {
 const number_like = computed(() => ex.chart_type.value === "Number" && one_figure.value);
 // what the reader's permissions let them read, said once in the line over the result, whatever
 // shows under it: a number, a chart, a Table, a list or nothing (critic 5 A-6, C-8)
-const limited = computed(() => limited_note((result.value || rows.value)?.limited_by, { __ }));
+const limited = computed(() => result_note(result.value || rows.value, { __ }));
 // a number's first load: NumberCard's own placeholder, not a table's (T4)
 const number_loading = computed(
 	() =>

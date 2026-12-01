@@ -25,7 +25,7 @@ from pypika.terms import Case, Field
 
 import frappe
 from frappe import _, _lt
-from frappe.analytics.calculated import is_calculated, kind_of
+from frappe.analytics.calculated import Column, is_calculated, kind_of
 from frappe.analytics.currency import Amounts, Context, keeps_apart
 from frappe.analytics.links import Links, derived_group_column, parent_of, select_terms
 from frappe.analytics.periods import (
@@ -586,6 +586,8 @@ class Query:
 			result["limited_by"] = limits
 		if apart := self.in_each_currency():
 			result["in_each_currency"] = apart
+		if left_out := self.left_out():
+			result["left_out"] = left_out
 		if partial := self.partial_periods(keys):
 			result["partial"] = partial
 		if self.range:
@@ -1031,6 +1033,30 @@ class Query:
 		"""A metric read by a time interval needs a date field to put its rows on."""
 		if self.interval and not metric.date_field:
 			frappe.throw(_("Metric {0} has no date field for a time interval").format(metric.label))
+
+	def left_out(self) -> list[dict]:
+		"""The rows a number over a new column leaves out because the column has no value there: two
+		of its amounts are in different currencies (`calculated.Column.currency_gap`, critic 5 C-6).
+		`[{"metric", "label", "doctype", "rows"}]`, for the result to say, as it says what a
+		permission narrows. A number never leaves rows out without a word."""
+		out = []
+		for metric in self.metrics.values():
+			if not isinstance(metric, AggregateMetric) or metric.step or not metric.field:
+				continue
+			made = self.derived.get(metric.field)
+			if not is_calculated(made):
+				continue
+			read = self.doctype_read(metric)
+			terms = read.new_terms()
+			gap = Column(made, terms.links, self.derived).currency_gap()
+			if gap is None:
+				continue
+			rows = read.query([fn.Count("*")], terms=terms).where(gap).run()[0][0]
+			if rows:
+				out.append(
+					{"metric": metric.key, "label": metric.label, "doctype": read.doctype, "rows": rows}
+				)
+		return out
 
 	def in_each_currency(self) -> dict:
 		"""The filters and the groupings in ranges that compare amounts of more than one currency,

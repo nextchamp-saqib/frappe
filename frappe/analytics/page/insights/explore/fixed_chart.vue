@@ -12,7 +12,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { limited_note } from "../chart/chart_config.js";
+import { result_note } from "../chart/chart_config.js";
 import ChartNote from "../chart/chart_note.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
@@ -230,7 +230,7 @@ const list_filters = computed(() => {
 });
 // what the reader's permissions let them read: said once over the result, whatever its shape
 // (a chart, a list, a table or no rows), as Explore says it (critic 5 A-6, C-8)
-const limited = computed(() => limited_note(result.value?.limited_by, { __ }));
+const limited = computed(() => result_note(result.value, { __ }));
 const why = computed(() => why_fixed(props.chart.spec, __));
 const note = computed(() =>
 	is_list.value

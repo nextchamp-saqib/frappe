@@ -8,6 +8,7 @@ import {
   chart_config,
   day_ticks,
   limited_note,
+  result_note,
   DEFAULT_SLICES,
   format_period,
   point_for_event,
@@ -1862,4 +1863,22 @@ test("a day axis names each tick's month, and leaves the pad past its days blank
     "{primary|Oct}"
   );
   assert.equal(f(new Date(2026, 11, 3).getTime(), 0, { level: 0 }), "");
+});
+
+test("a result says the rows a number leaves out, beside what a permission narrows (critic 5 C-6)", () => {
+  const left_out = [
+    { metric: "net", label: "Net", doctype: "Sales Invoice", rows: 3 },
+  ];
+  assert.equal(
+    result_note({ left_out }),
+    "Net leaves out 3 rows: their two currencies differ"
+  );
+  assert.equal(
+    result_note({
+      left_out: [{ ...left_out[0], rows: 1 }],
+      limited_by: [{ doctype: "Company", values: ["Kaveri"] }],
+    }),
+    "Shows only what you can read: Kaveri · Net leaves out 1 row: its two currencies differ"
+  );
+  assert.equal(result_note({}), "");
 });

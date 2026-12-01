@@ -154,6 +154,29 @@ export function limited_note(limited_by, env = {}) {
 	return translate(env, "Shows only what you can read: {0}", [shown]);
 }
 
+/** The rows a number leaves out because its new column has no value there, two of its amounts
+ * being in different currencies (the engine's `left_out`, critic 5 C-6): said beside what a
+ * permission narrows, never left unsaid. */
+export function left_out_note(left_out, env = {}) {
+	return (left_out || [])
+		.map((l) =>
+			l.rows === 1
+				? translate(env, "{0} leaves out 1 row: its two currencies differ", [l.label])
+				: translate(env, "{0} leaves out {1} rows: their two currencies differ", [
+						l.label,
+						Number(l.rows).toLocaleString(env.locale || undefined),
+				  ])
+		)
+		.join(" · ");
+}
+
+/** What a result says beside it: what a permission narrows, and the rows a number leaves out. */
+export function result_note(result, env = {}) {
+	return [limited_note(result?.limited_by, env), left_out_note(result?.left_out, env)]
+		.filter(Boolean)
+		.join(" · ");
+}
+
 function drawn_config(chart_type, columns, rows, options, env) {
 	const type = String(chart_type || "Bar").toLowerCase();
 	if (!CHART_TYPES.map((t) => t.toLowerCase()).includes(type)) {

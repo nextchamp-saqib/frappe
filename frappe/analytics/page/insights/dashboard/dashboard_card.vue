@@ -16,7 +16,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { limited_note } from "../chart/chart_config.js";
+import { result_note } from "../chart/chart_config.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
@@ -452,7 +452,7 @@ const notes = computed(() => {
 // the info mark says the bar's misses and what the reader's User Permissions let them read
 // ("Shows what you can read: Kaveri Traders"), which the subtitle does not lead with
 const info_notes = computed(() => {
-	const limited = limited_note(result.value?.limited_by, { __ });
+	const limited = result_note(result.value, { __ });
 	return limited ? [...notes.value, { key: "(limited)", why: limited }] : notes.value;
 });
 const own_options = computed(() => {

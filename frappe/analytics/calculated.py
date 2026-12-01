@@ -225,12 +225,8 @@ class Column:
 				if not pairs:
 					return value
 
-				# only where each pair of amounts is in one currency (`amounts`); a column over a column
-				# that names its currency compares that code
-				def side(p):
-					return ValueWrapper(p) if is_currency_code(p) else self.ref(p, for_filtering)
-
-				same = [side(a) == side(b) for a, b in pairs]
+				# only where each pair of amounts is in one currency (`amounts`)
+				same = [self.side(a, for_filtering) == self.side(b, for_filtering) for a, b in pairs]
 				return Case().when(Criterion.all(same), value)
 			case TextColumn():
 				text = fn.Trim(self.ref(c.path, for_filtering))
@@ -271,6 +267,26 @@ class Column:
 		return (a * ValueWrapper(1.0)) / fn.NullIf(b, 0)
 
 	# currency (standard 4: no number adds amounts of currencies a reader cannot tell apart)
+
+	def side(self, path: str, for_filtering: bool) -> Term:
+		"""One currency of a pair (`amounts`): a column over a column that names its code compares
+		that code."""
+		return ValueWrapper(path) if is_currency_code(path) else self.ref(path, for_filtering)
+
+	def currency_gap(self) -> Criterion | None:
+		"""The rows on which this arithmetic has no value because two of its amounts are in different
+		currencies, or one says none (`term`); None when every row has one currency. A number over it
+		says how many it leaves out (critic 5 C-6)."""
+		if not isinstance(self.c, Arithmetic):
+			return None
+		pairs = self.amounts()[1]
+		if not pairs:
+			return None
+		gaps = []
+		for a, b in pairs:
+			x, y = self.side(a, True), self.side(b, True)
+			gaps += [x != y, x.isnull(), y.isnull()]
+		return Criterion.any(gaps)
 
 	def currency_path(self) -> str | None:
 		"""Where the currency of an arithmetic's result is read on each row, as a Currency field's is

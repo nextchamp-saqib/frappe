@@ -197,7 +197,14 @@ def insights_query(
 		"rows": result["rows"][:MAX_ROWS],
 		"row_count": len(result["rows"]),
 	}
-	for key in ("skipped_filters", "partial", "not_permitted", "refused", "empty_periods_not_filled"):
+	for key in (
+		"skipped_filters",
+		"partial",
+		"not_permitted",
+		"refused",
+		"empty_periods_not_filled",
+		"left_out",
+	):
 		if result.get(key):
 			out[key] = result[key]
 	_add_limited_by(out, result)

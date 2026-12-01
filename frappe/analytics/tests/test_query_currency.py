@@ -957,6 +957,15 @@ class TestMixedCurrencies(IntegrationTestCase):
 			return {r["name"]: r["left"] for r in rows["rows"]}
 
 		self.assertEqual(values(), dict.fromkeys(self.amounts, 5))
+		# every row in one currency: nothing is left out, nothing said
+		whole = {
+			"version": 1,
+			"calculated": [left],
+			"metrics": [{**self.metric("left"), "key": "total"}],
+			"group_by": ["ledger"],
+			"filters": [["name", "in", self.amounts]],
+		}
+		self.assertNotIn("left_out", run(whole))
 		# the row's own currency is no longer its ledger's: its two amounts do not subtract
 		frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[1])
 		try:
@@ -972,6 +981,11 @@ class TestMixedCurrencies(IntegrationTestCase):
 				}
 			)
 			self.assertEqual(sorted(r[-1] for r in result["rows"]), [0, 5])
+			# and the result says the row it leaves out, never silently (critic 5 C-6)
+			self.assertEqual(
+				result["left_out"],
+				[{"metric": "total", "label": "Amount", "doctype": self.DOCTYPE, "rows": 1}],
+			)
 		finally:
 			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[0])
 
