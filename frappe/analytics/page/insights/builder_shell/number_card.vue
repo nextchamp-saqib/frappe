@@ -215,7 +215,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					</div>
 					<!-- one line, as a chart card's subtitle: the period leads, so a cut never cuts it -->
 					<Tooltip
-						v-if="subtitle && !refused && !error && !loading"
+						v-if="subtitle && !refused && !loading"
 						:text="subtitle"
 						:disabled="!cut.subtitle"
 					>
