@@ -234,5 +234,129 @@
   "kind": "list",
   "docstatus": true,
   "says": "Document Status is Submitted"
+ },
+ {
+  "label": "Status",
+  "filter": [
+   "status",
+   "in",
+   [
+    "Draft",
+    "Paid",
+    "Overdue"
+   ]
+  ],
+  "kind": "list",
+  "says": "Status is Draft, Paid, Overdue"
+ },
+ {
+  "label": "Rating",
+  "filter": [
+   "rating",
+   ">",
+   3
+  ],
+  "kind": "number",
+  "says": "Rating more than 3"
+ },
+ {
+  "label": "Subject",
+  "filter": [
+   "subject",
+   "=",
+   null
+  ],
+  "kind": "text",
+  "says": "Subject is not set"
+ },
+ {
+  "label": "Subject",
+  "filter": [
+   "subject",
+   "in",
+   [
+    "a",
+    "b"
+   ]
+  ],
+  "kind": "text",
+  "says": "Subject is a, b"
+ },
+ {
+  "label": "Grand Total",
+  "filter": [
+   "grand_total",
+   "=",
+   null
+  ],
+  "kind": "number",
+  "says": "Grand Total is not set"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   ">",
+   "2026-04-01"
+  ],
+  "kind": "date",
+  "says": "Created On After 2026-04-01"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   "<",
+   "2026-04-01"
+  ],
+  "kind": "date",
+  "says": "Created On Before 2026-04-01"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   ">=",
+   "2026-04-01"
+  ],
+  "kind": "date",
+  "says": "Created On From 2026-04-01"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   "<=",
+   "2026-04-01"
+  ],
+  "kind": "date",
+  "says": "Created On Up to 2026-04-01"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   "between",
+   [
+    "2026-04-01",
+    "2026-06-30"
+   ]
+  ],
+  "kind": "date",
+  "says": "Created On 2026-04-01 to 2026-06-30"
+ },
+ {
+  "label": "Document Status",
+  "filter": [
+   "docstatus",
+   "in",
+   [
+    0,
+    1
+   ]
+  ],
+  "kind": "list",
+  "docstatus": true,
+  "says": "Document Status is Draft, Submitted"
  }
 ]

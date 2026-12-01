@@ -66,8 +66,10 @@ async function read(start = 0, spec = props.chart.spec) {
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
 		});
 	// an unsaved list is read as Explore reads a list's rows
-	if (!props.chart.name)
+	if (!props.chart.name) {
+		filter_fields.value = {};
 		return call("frappe.analytics.api.get_rows", { rows: spec, start, limit: PAGE });
+	}
 	const answer = await call("frappe.analytics.api.get_chart_data", {
 		chart: props.chart.name,
 		start,

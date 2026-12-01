@@ -17,7 +17,8 @@ const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
 export const UNDER = "descendants of (inclusive)";
 
-const NUMERIC = new Set(["Int", "Float", "Currency", "Percent", "Duration"]);
+// as the engine reads them (`terms.NUMERIC_TYPES`, less Check, which is listed as Yes or No)
+const NUMERIC = new Set(["Int", "Long Int", "Float", "Currency", "Percent", "Rating", "Duration"]);
 const LISTED = new Set(["Select", "Check"]);
 
 /** How a field is matched: "list", "number", "text" or "date". */
@@ -152,9 +153,14 @@ export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false
 export function condition_summary(
 	filter,
 	kind,
-	{ label = String, fmt = String, day = String, __ = ID } = {}
+	{ label = String, fmt = String, day = String, __ = ID, all: every = false } = {}
 ) {
 	const [, op, raw] = filter;
+	// a text matched whole is said as a list of its values (`api.condition_words` does too)
+	if (kind === "text" && ["=", "!=", "in", "not in"].includes(op)) kind = "list";
+	// a number compared with nothing is what "is set" says
+	if (kind === "number" && (raw == null || raw === "") && ["=", "!="].includes(op))
+		return { text: op === "=" ? __("is not set") : __("is set"), more: 0 };
 	if (op === "is")
 		return {
 			text: String(raw).toLowerCase() === "set" ? __("is set") : __("is not set"),
@@ -183,15 +189,15 @@ export function condition_summary(
 		if (!values.length && all.length === 1 && ["=", "!="].includes(op))
 			return { text: value.not ? __("is set") : __("is not set"), more: 0 };
 		if (values.length < all.length && op !== UNDER) {
-			const shown = values.slice(0, 2).join(", ");
-			const more = Math.max(values.length - 2, 0);
+			const shown = values.slice(0, every ? undefined : 2).join(", ");
+			const more = every ? 0 : Math.max(values.length - 2, 0);
 			const said = values.length
 				? __("{0} or empty", [more ? `${shown} +${more}` : shown])
 				: __("empty");
 			return { text: value.not ? __("not {0}", [said]) : said, more: 0 };
 		}
-		const names = values.slice(0, 2).join(", ");
-		const more = Math.max(values.length - 2, 0);
+		const names = values.slice(0, every ? undefined : 2).join(", ");
+		const more = every ? 0 : Math.max(values.length - 2, 0);
 		// several groups (a dashboard's card opened in Explore): each, and what is under them
 		if (op === UNDER)
 			return values.length === 1
@@ -231,7 +237,8 @@ const SAID_WITH_IS = new Set(["=", "!=", "in", "not in", UNDER]);
  * condition is said; a metric's description says it in the same words (`api.condition_in_words`,
  * the cases in `conditions.cases.json`). Critic 5 A-4. */
 export function condition_said(name, filter, kind, opts = {}) {
-	const { text, more } = condition_summary(filter, kind, opts);
+	// the sentence names every value; the item's "+N" is its cut (critic 5 A-4)
+	const { text, more } = condition_summary(filter, kind, { ...opts, all: true });
 	if (!text) return name || "";
 	const is =
 		["list", "text"].includes(kind) && SAID_WITH_IS.has(filter[1]) && !/^is /.test(text);

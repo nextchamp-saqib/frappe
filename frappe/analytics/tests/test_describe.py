@@ -177,9 +177,11 @@ class TestDescribe(IntegrationTestCase):
 			cases = json.load(f)
 		for c in cases:
 			field, op, value = c["filter"]
-			if c.get("docstatus"):
-				value = ["Draft", "Submitted", "Cancelled"][value]
-			with self.subTest(c["says"]):
+			# a day as the cases write it, and a document's status in words, as the island's test does
+			with self.subTest(c["says"]), patch("frappe.utils.formatdate", lambda d: d):
+				if c.get("docstatus"):
+					self.assertEqual(api.condition_in_words([field, op, value], ENTRY), c["says"])
+					continue
 				self.assertEqual(
 					api.condition_words(c["label"], [field, op, value], c["kind"], c.get("check", False)),
 					c["says"],

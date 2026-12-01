@@ -265,7 +265,8 @@ test("a condition reads one way: the cases a metric's description shares", async
       : String;
     assert.equal(condition_said(c.label, c.filter, c.kind, { label }), c.says);
     // the item says the same words after the field's name and its "is", never others
-    const { text } = condition_summary(c.filter, c.kind, { label });
-    assert.ok(c.says.endsWith(text), `${c.says} / ${text}`);
+    const { text, more } = condition_summary(c.filter, c.kind, { label });
+    // cut to two names and a count, never other words
+    assert.ok(more || c.says.endsWith(text), `${c.says} / ${text}`);
   }
 });

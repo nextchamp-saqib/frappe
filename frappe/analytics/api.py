@@ -1747,17 +1747,18 @@ def in_words(m: dict) -> str:
 	return text
 
 
-# the operators whose value can be a day, said as the site writes it
-DAY_OPS = frozenset(("=", "!=", ">", "<", ">=", "<=", "between", "in", "not in"))
-
-
 def condition_in_words(f, doctype=None) -> str:
 	"""A metric's filter as its description says it: the field's label, then `condition_words`."""
 	field, op, value = f
 	label, kind, check = field, None, False
 	if doctype and field == "docstatus":
 		label, kind = _("Document Status"), "list"
-		value = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}.get(frappe.utils.cint(value), value)
+		words = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}
+		value = (
+			[words.get(frappe.utils.cint(v), v) for v in value]
+			if isinstance(value, list | tuple)
+			else words.get(frappe.utils.cint(value), value)
+		)
 	elif doctype and frappe.db.exists("DocType", doctype, cache=True):
 		meta = frappe.get_meta(doctype)
 		label = _(meta.get_label(field))
@@ -1789,7 +1790,11 @@ def condition_words(label: str, f, kind: str | None = None, check: bool = False)
 			kind = "date"
 		elif op in ("like", "not like"):
 			kind = "text"
-		elif isinstance(one, int | float) and not isinstance(one, bool) and op not in ("in", "not in"):
+		elif op == "is":
+			kind = "list"
+		elif (isinstance(one, int | float) and not isinstance(one, bool) and op not in ("in", "not in")) or (
+			op in (">", ">=", "<", "<=", "between") and re.fullmatch(r"-?\d+(\.\d+)?", str(one))
+		):
 			kind = "number"
 		else:
 			kind = "list"
@@ -1826,12 +1831,14 @@ def condition_words(label: str, f, kind: str | None = None, check: bool = False)
 		word = {
 			"=": _("on {0}"),
 			"!=": _("not on {0}"),
-			">": _("after {0}"),
+			">": _("After {0}"),
 			">=": _("From {0}"),
-			"<": _("before {0}"),
+			"<": _("Before {0}"),
 			"<=": _("Up to {0}"),
 		}.get(op, op + " {0}")
 		return f"{label} " + word.format(said(value))
+	if kind == "number" and value in (None, "") and op in ("=", "!="):
+		return f"{label} " + (_("is not set") if op == "=" else _("is set"))
 	if kind == "number":
 		if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
 			return f"{label} " + _("{0} to {1}").format(said(value[0]), said(value[1]))
