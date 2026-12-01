@@ -5,6 +5,7 @@
 
 import { joined_conditions } from "./dashboard/card_filters.js";
 import { has_values } from "./builder_shell/number_figures.js";
+import { left_out_note } from "./chart/chart_config.js";
 
 const ID = (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i] ?? "");
 const lower = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
@@ -68,6 +69,10 @@ export function empty_words(
 		})),
 	];
 	const explore = [{ key: "explore", label: __("Open in Explore"), icon: "lucide-compass" }];
+	// every row it read was left out for its currencies: that is said, with what to fill in, not
+	// a filter that kept none (critic 6 #2)
+	if (why?.cause === "left_out")
+		return { message: left_out_note(why.left_out, { __ }), actions: page ? [] : explore };
 	if (why?.cause === "none")
 		return {
 			message:

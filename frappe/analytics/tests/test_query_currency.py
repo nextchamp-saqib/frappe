@@ -1645,6 +1645,19 @@ class TestMixedCurrencies(IntegrationTestCase):
 			self.assertEqual(
 				result["left_out"][0]["unset_by"], [{"field": "Own", "currency_field": "Currency"}]
 			)
+			# its every row left out, it is empty for that reason, not for a filter
+			from frappe.analytics.api import query
+
+			only = query(
+				{
+					"version": 1,
+					"calculated": [back],
+					"metrics": [{**self.metric("back"), "key": "total"}],
+					"filters": [["name", "=", self.amounts[0]]],
+				}
+			)
+			self.assertEqual(only["empty"]["cause"], "left_out")
+			self.assertEqual(only["empty"]["left_out"][0]["rows"], 1)
 			self.assertEqual(values(ratio)[self.amounts[0]], 1)
 		finally:
 			frappe.db.set_value(

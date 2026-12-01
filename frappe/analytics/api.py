@@ -610,6 +610,10 @@ def with_why_empty(result: dict, spec: Spec | Rows, options: RunOptions | None =
 	"""The result, with `empty` (`why_empty`) when it shows nothing and nothing refused it."""
 	if result.get("refused") or result.get("not_permitted") or not shows_nothing(result):
 		return result
+	if left_out := result.get("left_out"):
+		# rows were read and left out for their currencies: that is why, not the filters
+		result["empty"] = {"cause": "left_out", "left_out": left_out}
+		return result
 	if why := why_empty(spec, options):
 		result["empty"] = why
 	return result

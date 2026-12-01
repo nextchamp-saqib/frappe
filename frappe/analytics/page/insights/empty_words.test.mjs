@@ -279,3 +279,28 @@ test("a number says the same words wherever it is drawn (critic 5 A-5)", () => {
     ["filter:period"]
   );
 });
+
+test("an answer whose every row is left out for its currencies says so, not a filter (critic 6 #2)", () => {
+  const why = {
+    cause: "left_out",
+    left_out: [
+      {
+        label: "Paid minus total",
+        rows: 3,
+        unset: 3,
+        unset_by: [
+          { field: "Advance Paid", currency_field: "Party Account Currency" },
+        ],
+      },
+    ],
+  };
+  const out = empty_words({
+    why,
+    many: "Sales Orders",
+    own: [["docstatus", "!=", 2]],
+  });
+  assert.equal(
+    out.message,
+    "Paid minus total leaves out 3 rows: an amount on each says no currency. Advance Paid has no Party Account Currency: fill it in, or filter those rows out."
+  );
+});
