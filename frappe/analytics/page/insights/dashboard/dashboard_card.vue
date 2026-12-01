@@ -51,6 +51,7 @@ import {
 import { way_of } from "../metric/metric_ways.js";
 import { plural } from "../explore/state.js";
 import { can_retry, stale_note } from "../errors.js";
+import { csv_lines } from "../csv.js";
 
 const props = defineProps({
 	item: { type: Object, required: true },
@@ -688,16 +689,8 @@ function on_point_click(point) {
 function download() {
 	const r = result.value;
 	if (!r) return;
-	const cell = (v) => {
-		const s = v === null || v === undefined ? "" : String(v);
-		return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-	};
-	const lines = [r.columns.map((c) => cell(c.label || c.name)).join(",")];
-	for (const row of r.rows) {
-		lines.push(
-			r.columns.map((c, k) => cell(Array.isArray(row) ? row[k] : row[c.name])).join(",")
-		);
-	}
+	// a status and a Check in words, as the card says them (csv.js, critic 7 #9)
+	const lines = csv_lines(r.columns, r.rows, __);
 	const blob = new Blob([lines.join("\n")], { type: "text/csv" });
 	const a = document.createElement("a");
 	a.href = URL.createObjectURL(blob);
