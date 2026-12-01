@@ -195,23 +195,27 @@ function move(k, delta) {
 // -- remove: a shown field goes from the list; a new column goes, after what uses it is named
 const asking = ref(null); // { key, users }
 function remove(it) {
+	// what a later step rests on it is named the same way as in this step (A4, critic 6 #9)
+	const later = it.made ? ex.gone_with((s) => Object.assign(s, without_column(s, it.key))) : [];
 	if (
 		!it.made ||
 		(made_of(it.key) &&
 			kind_of(made_of(it.key)) === "period" &&
-			!users_of(step.value, it.key).length)
+			!users_of(step.value, it.key).length &&
+			!later.length)
 	) {
 		if (is_list.value) set_shown(shown.value.filter((x) => x !== it.key));
 		if (it.made) drop(it.key);
 		return;
 	}
-	const users = users_of(step.value, it.key, (n) => label_of(n), __);
-	if (users.length) return (asking.value = { key: it.key, users });
+	const users = [...users_of(step.value, it.key, (n) => label_of(n), __), ...later];
+	if (users.length) return (asking.value = { key: it.key, users, later: later.length > 0 });
 	drop(it.key);
 }
 // removed after the dialog asked: the section's + takes the focus, as Group By's does (C-21)
 const section_el = ref(null);
 function drop_asked(key) {
+	if (asking.value?.later) ex.asked();
 	drop(key);
 	hold_focus(() => section_el.value?.$el?.querySelector?.("[data-add]"));
 }

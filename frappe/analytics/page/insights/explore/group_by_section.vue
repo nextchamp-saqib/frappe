@@ -200,6 +200,14 @@ function picked({ item, value, path }) {
 	const group = [...step.value.group];
 	if (k >= 0) group[k] = g;
 	else group.push(g);
+	// a grouping changed asks first when a later step rests on it, as a removal does (A4, critic 6 #9)
+	if (before && before.field !== g.field) {
+		const gone = ex.gone_with((s) => (s.group = group));
+		if (gone.length) return (asking.value = { k, gone, group, before });
+	}
+	change_group(group, before, g);
+}
+function change_group(group, before, g) {
 	set_group(group);
 	if (before && before.field !== g.field) drop_ranges(before.field);
 }
@@ -218,9 +226,10 @@ function remove(k) {
 	drop(k);
 }
 function confirm_remove() {
-	const { k } = asking.value;
+	const { k, group, before } = asking.value;
 	asking.value = null;
 	ex.asked();
+	if (group) return change_group(group, before, group[k]);
 	drop(k);
 	focus_add();
 }
@@ -249,6 +258,13 @@ function goes_here(k) {
 }
 const asking_words = computed(() => {
 	if (!asking.value) return "";
+	const { k, gone, group, before } = asking.value;
+	if (group)
+		return __("Change {0} to {1}, and remove {2}?", [
+			ex.label_of(ex.at.value, before.field),
+			ex.label_of(ex.at.value, group[k].field),
+			gone.join(", "),
+		]);
 	const all = [
 		ex.label_of(ex.at.value, step.value.group[asking.value.k]?.field),
 		...asking.value.gone,
@@ -340,7 +356,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 	<Dialog
 		size="md"
 		:open="Boolean(asking)"
-		:title="__('Remove a grouping in use')"
+		:title="asking?.group ? __('Change a grouping in use') : __('Remove a grouping in use')"
 		@update:open="(v) => v || (asking = null)"
 	>
 		<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking_words }}</p>
@@ -350,7 +366,7 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 				<Button
 					variant="solid"
 					theme="red"
-					:label="__('Remove')"
+					:label="asking?.group ? __('Change') : __('Remove')"
 					data-confirm-remove
 					@click="confirm_remove"
 				/>
