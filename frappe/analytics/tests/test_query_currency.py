@@ -922,6 +922,17 @@ class TestMixedCurrencies(IntegrationTestCase):
 					dict(zip(self.ledgers, self.currencies, strict=True)),
 				)
 			self.assertEqual(len(rows["rows"]), 2)
+			# with only the amount shown, its rows still say its currency
+			only = get_rows(
+				{
+					"version": 1,
+					"source": {"step": "first"},
+					"steps": spec["steps"],
+					"columns": ["amount"],
+					"filters": [["amount", ">", 5]],
+				}
+			)
+			self.assertTrue(all(r.get(apart) for r in only["rows"]), only["rows"])
 
 	def test_a_new_column_over_amounts_of_two_currency_fields_is_one_currency_on_each_row(self):
 		"""Amount (its ledger's currency) less Own (the row's own currency): a value in that currency
@@ -963,6 +974,50 @@ class TestMixedCurrencies(IntegrationTestCase):
 			self.assertEqual(sorted(r[-1] for r in result["rows"]), [0, 5])
 		finally:
 			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[0])
+
+	def test_a_new_column_over_two_currency_fields_takes_only_a_currency_of_its_amounts(self):
+		"""A currency named for it must be one of its amounts' (each value is in both), and a column
+		over a column that names a code compares that code (review of critic 5 C-6)."""
+		from frappe.analytics.api import get_rows
+
+		def rows(*calculated):
+			return get_rows(
+				{
+					"version": 1,
+					"source": {"doctype": self.DOCTYPE},
+					"columns": ["name", calculated[-1]["key"]],
+					"calculated": list(calculated),
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+
+		left = {"key": "left", "label": "Left", "arithmetic": "{amount} - {own_amount}", "format": "currency"}
+		# named as one of its amounts: that amount's currency
+		named = rows({**left, "currency": "own_amount"})
+		self.assertEqual(named["columns"][-1]["currency_field"], "currency")
+		# a code its amounts may not be in is refused, not written beside a dollar value
+		with self.assertRaises(frappe.ValidationError) as caught:
+			rows({**left, "currency": self.currencies[0]})
+		self.assertIn("not the one it names", str(caught.exception))
+		frappe.clear_last_message()
+		# a column over a column in a named code: each row's own currency against that code
+		inr = {"key": "inr", "label": "In", "arithmetic": "{amount} * 1", "currency": self.currencies[0]}
+		less = {"key": "less", "label": "Less", "arithmetic": "{inr} - {own_amount}", "format": "currency"}
+		got = rows(inr, less)
+		own = dict(
+			frappe.get_all(self.DOCTYPE, {"name": ["in", self.amounts]}, ["name", "currency"], as_list=1)
+		)
+		self.assertEqual(
+			{r["name"]: r["less"] is not None for r in got["rows"]},
+			{n: own[n] == self.currencies[0] for n in self.amounts},
+		)
+		# two codes named on either side: no row makes them one
+		usd = {"key": "usd", "label": "Out", "arithmetic": "{amount} * 1", "currency": self.currencies[1]}
+		both = {"key": "both", "label": "Both", "arithmetic": "{inr} - {usd}", "format": "currency"}
+		with self.assertRaises(frappe.ValidationError) as caught:
+			rows(inr, usd, both)
+		self.assertIn("adds amounts of two currencies", str(caught.exception))
+		frappe.clear_last_message()
 
 	def test_a_way_of_a_refused_step_fixes_both_steps(self):
 		refused = self.refused(self.two_steps({}))

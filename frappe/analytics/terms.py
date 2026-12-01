@@ -300,16 +300,23 @@ def outside_ranges(ranges) -> tuple[tuple[float, str] | None, tuple[float, str] 
 	"""The groups of a value in none of `ranges`: below them all ("Below 0", when every range has a
 	start), above them all ("Above 5,00,000", when every range has an end), and between two."""
 	starts, ends = [r.start for r in ranges], [r.end for r in ranges]
+	taken = {r.label for r in ranges}
+
+	def own(label):
+		# never a person's own range's label, whose rows it would join
+		return label if label not in taken else _("{0} (outside the ranges)").format(label)
+
 	below = above = None
 	if None not in starts:
 		least = min(starts)
-		below = (least, _("Below {0}").format(range_number(least)))
+		below = (least, own(_("Below {0}").format(range_number(least))))
 	if None not in ends:
 		most = max(ends)
-		above = (most, _("Above {0}").format(range_number(most)))
-	return below, above, _("In no range")
+		above = (most, own(_("Above {0}").format(range_number(most))))
+	return below, above, own(_("In no range"))
 
 
 def range_number(value) -> str:
-	"""A range's end as the site writes a number: "2,00,000"."""
-	return fmt_money(value, precision=0 if float(value).is_integer() else None)
+	"""A range's end as the site writes a number, with its own decimals: "2,00,000", "0.125"."""
+	decimals = max(0, -Decimal(str(value)).normalize().as_tuple().exponent)
+	return fmt_money(value, precision=decimals)

@@ -1562,13 +1562,6 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 	for name in engine.filter_fields_of(*query.filters):
 		if name not in source.columns and name not in derived and "." not in name:
 			frappe.throw(_("{0} has no column {1}").format(source.label, frappe.bold(name)))
-	data, total = dq.rows(
-		list(query.filters),
-		columns,
-		start=start,
-		limit=limit,
-		order_by=[(o.by, o.order) for o in query.order_by],
-	)
 	out_columns = []
 	for c in columns:
 		meta = dq.column_meta(c)
@@ -1577,9 +1570,20 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 		if c in source.columns:
 			meta |= {k: v for k, v in source.columns[c].items() if k in CURRENCY_KEYS and v}
 		out_columns.append(meta)
+	# the column that says an amount's currency is read beside it, shown or not, as `doctype_rows`
+	# reads it, so no amount loses its sign
+	said = [m.get("currency_field") or (m.get("currency_by") or {}).get("field") for m in out_columns]
+	extra = [f for f in dict.fromkeys(said) if f and f not in columns and f in source.columns]
+	data, total = dq.rows(
+		list(query.filters),
+		[*columns, *extra],
+		start=start,
+		limit=limit,
+		order_by=[(o.by, o.order) for o in query.order_by],
+	)
 	return {
 		"columns": out_columns,
-		"rows": [{c: as_json_value(r.get(c)) for c in columns} for r in data],
+		"rows": [{c: as_json_value(r.get(c)) for c in (*columns, *extra)} for r in data],
 		"total": total,
 		"start": start,
 		"limit": limit,

@@ -1424,7 +1424,8 @@ export function range_words([from, to], __ = (t, a) => fill(t, a)) {
 
 /** Group By in ranges: a new column whose value is the range a row's `field` falls in, as the
  * person typed them ("1 to 5", "6 to 20"). Both ends of a range are in it, and a value takes the
- * first range it falls in; a value in none has no group. The spec holds it as a group in ranges. */
+ * first range it falls in; a value in none says where it is ("Below 0", "In no range": the engine's
+ * `outside_ranges`). The spec holds it as a group in ranges. */
 export function ranges_column(field, label, ranges, __ = (t, a) => fill(t, a)) {
 	const kept = ranges.filter(([from, to]) => has_number(from) || has_number(to));
 	return {

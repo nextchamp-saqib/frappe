@@ -317,6 +317,13 @@ class TestLadder(IntegrationTestCase):
 			rows({"label": "low", "to": 50}, {"label": "high", "from": 300}),
 			[("low", 4), ("high", 3), ("In no range", 4)],
 		)
+		# a start with decimals is written with them
+		self.assertEqual(rows({"label": "x", "from": 30.5}), [("Below 30.5", 2), ("x", 9)])
+		# never joined to a person's own range of the same name
+		self.assertEqual(
+			rows({"label": "Below 80", "from": 80}),
+			[("Below 80 (outside the ranges)", 5), ("Below 80", 6)],
+		)
 		# on a step's rows alike
 		orders = {"field": "al_orders", "ranges": [{"label": "many", "from": 3}], "key": "orders"}
 		on_step = {"metrics": [self.on_step("Customers")], "group_by": [orders], "steps": STEPS}

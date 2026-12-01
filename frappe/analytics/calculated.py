@@ -25,6 +25,7 @@ from frappe.analytics.spec import (
 	IfColumn,
 	PeriodColumn,
 	TextColumn,
+	is_currency_code,
 	is_date,
 	parse_formula,
 )
@@ -223,8 +224,13 @@ class Column:
 				_path, pairs = self.amounts()
 				if not pairs:
 					return value
-				# only where each pair of amounts is in one currency (`amounts`)
-				same = [self.ref(a, for_filtering) == self.ref(b, for_filtering) for a, b in pairs]
+
+				# only where each pair of amounts is in one currency (`amounts`); a column over a column
+				# that names its currency compares that code
+				def side(p):
+					return ValueWrapper(p) if is_currency_code(p) else self.ref(p, for_filtering)
+
+				same = [side(a) == side(b) for a, b in pairs]
 				return Case().when(Criterion.all(same), value)
 			case TextColumn():
 				text = fn.Trim(self.ref(c.path, for_filtering))
@@ -269,8 +275,8 @@ class Column:
 	def currency_path(self) -> str | None:
 		"""Where the currency of an arithmetic's result is read on each row, as a Currency field's is
 		(`terms.currency_path`): the one its `currency` says (`Links.currency_said`; a code is
-		itself), else that of the amounts it adds. None for a plain number. Refuses amounts of two
-		currencies added or subtracted."""
+		itself), else that of the amounts it adds. None for a plain number. Refuses amounts of a
+		linked record added to others, and a named currency its amounts may not be in (`amounts`)."""
 		found = self.amounts_path()
 		return None if found == "?" else found
 
@@ -320,6 +326,13 @@ class Column:
 							", ".join(self.label(r) for r in c.names() if self.fieldtype(r) == "Currency"),
 						)
 					)
+				if a and b and a != b and is_currency_code(a) and is_currency_code(b):
+					# two currencies named, which no row can make one
+					refuse(
+						_("{0} adds amounts of two currencies: {1} and {2}").format(
+							frappe.bold(name_of(c)), a, b
+						)
+					)
 				if a and b and a != b and (a, b) not in pairs:
 					pairs.append((a, b))
 				return a or b
@@ -331,9 +344,20 @@ class Column:
 			return None if b else a
 
 		found = walk(parse_formula(c.formula))
-		if c.currency:
-			return self.links.currency_said(c.currency), pairs
-		return found, pairs
+		if not c.currency:
+			return found, pairs
+		said = self.links.currency_said(c.currency)
+		if pairs and not all(said in pair for pair in pairs):
+			# each value is in the currency of both its amounts: a currency named must be theirs
+			refuse(
+				_(
+					"{0} is in the currency of {1}, not the one it names. Name the currency of one of them"
+				).format(
+					frappe.bold(name_of(c)),
+					", ".join(self.label(r) for r in c.names() if self.fieldtype(r) == "Currency"),
+				)
+			)
+		return said, pairs
 
 	def column(self) -> dict:
 		"""The column a result shows for it."""
