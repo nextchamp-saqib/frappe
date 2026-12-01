@@ -827,7 +827,9 @@ function report() {
 			onClick: () =>
 				host.navigate?.(`/desk/dashboard/${encodeURIComponent(dash.value.name)}`),
 		});
-		if (dash.value.can_delete)
+		// a refusal offers a way out, not an editor: no Delete where the page refuses or Desk's view
+		// draws it, by Edit's guard (critic 7 #4)
+		if (dash.value.can_delete && !dash.value.locked && !dash.value.desk_view)
 			actions.push({ label: __("Delete"), onClick: () => (deleting.value = true) });
 	}
 	emit("actions", actions);
