@@ -13,6 +13,7 @@ import {
 	DatePicker,
 	DateRangePicker,
 	Dialog,
+	Dialogs,
 	Dropdown,
 	ErrorMessage,
 	FormControl,
@@ -25,6 +26,7 @@ import {
 	Tabs,
 	TextInput,
 	Tooltip,
+	dialog as ui_dialog,
 } from "frappe-ui";
 import { List, ListCell, ListHeader, ListHeaderCellSort, ListRow, ListRows } from "frappe-ui/list";
 import { BarChart, ChartContainer, LineChart, NumberCard } from "frappe-ui/charts";
@@ -203,6 +205,31 @@ const many_tabs = Array.from({ length: 14 }, (_, i) => ({
 }));
 
 const dialog = ref({ plain: false, long: false });
+// frappe-ui's own one-question dialogs, as an app calls them: their size is the standard for a
+// confirm, a delete and a name asked for (md, 448); a free dialog's is Dialog's default (lg, 512)
+const confirm_ref = () =>
+	ui_dialog.confirm({
+		title: "Discard your changes?",
+		message: "What you changed since you opened this chart is lost.",
+		confirmLabel: "Discard",
+		onConfirm: () => {},
+	});
+const danger_ref = () =>
+	ui_dialog.danger({
+		title: "Delete Net sales by month?",
+		message: "It is removed from every dashboard that shows it.",
+		confirmLabel: "Delete",
+		onConfirm: () => {},
+	});
+const prompt_ref = () =>
+	ui_dialog.prompt({
+		title: "Save as Chart",
+		fields: [
+			{ name: "title", label: "Title", type: "text", defaultValue: "Net sales by month" },
+		],
+		confirmLabel: "Save",
+		onConfirm: () => {},
+	});
 
 const text = ref({ plain: "", preset: "Kaveri Traders", error: "12" });
 const date = ref({
@@ -527,7 +554,16 @@ const SECTIONS = [
 						label="Open a long dialog"
 						@click="dialog.long = true"
 					/>
+					<Button
+						data-ref="dialog-confirm"
+						label="dialog.confirm"
+						@click="confirm_ref"
+					/>
+					<Button data-ref="dialog-danger" label="dialog.danger" @click="danger_ref" />
+					<Button data-ref="dialog-prompt" label="dialog.prompt" @click="prompt_ref" />
 				</div>
+				<!-- the imperative dialogs' host: the island's mount renders no FrappeUIProvider -->
+				<Dialogs />
 				<Dialog
 					v-model:open="dialog.plain"
 					title="Save chart"
