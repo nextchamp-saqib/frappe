@@ -30,20 +30,23 @@ function type_of(c) {
 	return "text";
 }
 
-/** The one name of a grouping that keeps currencies apart (critic 6 #15), wherever it is said:
- * Group By, Order, Show, the next step's header and a table's head. "Currency of Net Sales" names
- * the values it keeps apart, so two such groupings (a company's currency, a party's) never read
- * alike; "Currency" when it names none. Null for a column that keeps none apart. */
+/** The one name of a grouping by a currency that keeps amounts apart (critic 6 #15), wherever it
+ * is said: Group By, Order, Show, the next step's header and a table's head. "Currency of Net
+ * Sales" names the values whose currency it is, so two such groupings (a company's currency, a
+ * party's) never read alike. Null for any other column: a grouping by the company that says a
+ * currency keeps its own name, as its values are companies. A later step's rows carry no `kind`:
+ * a value is told by the currency it reads. */
 export function currency_group_label(c, columns, __ = ID) {
 	if (!c?.currency_group) return null;
 	const whose = columns
 		.filter(
 			(m) =>
-				m.kind === "metric" &&
-				(m.currency_field === c.name || m.currency_by?.field === c.name)
+				!m.currency_group &&
+				m.currency_field &&
+				group_key(m.currency_field) === group_key(c.name)
 		)
 		.map((m) => m.label || m.name);
-	return whose.length ? __("Currency of {0}", [whose.join(", ")]) : __("Currency");
+	return whose.length ? __("Currency of {0}", [whose.join(", ")]) : null;
 }
 
 /** Each grouping of `columns` that keeps currencies apart, by its name as a step names it
@@ -69,7 +72,7 @@ export function list_columns(columns, { __ = ID } = {}) {
 		// Customer named by its full name is a name. The list tells them apart by the values
 		// (list_fit.js `whole_kind`), so a Link carries no mark of its own here
 		if (is_period(c)) out.keep_key = date_key_of(c);
-		if (c.currency_group) out.label = currency_group_label(c, columns, __);
+		if (c.currency_group) out.label = currency_group_label(c, columns, __) || out.label;
 		if (type === "currency") {
 			if (c.currency_field) out.currency_key = c.currency_field;
 			else if (c.currency_by) out.currency_key = currency_key_of(c);

@@ -288,6 +288,7 @@ async function run_live() {
 		time_range: run.time_range || undefined,
 		interval: run.interval || undefined,
 		compare_to_date: chart_type.value === "Number" ? 1 : 0,
+		number: chart_type.value === "Number" ? 1 : 0,
 		// a card is made in Edit: the draft's filters reach it as they will once it is saved
 		draft_filters: props.filters,
 	});

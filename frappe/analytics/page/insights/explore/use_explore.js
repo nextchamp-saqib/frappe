@@ -482,6 +482,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				const out = await ask("frappe.analytics.api.query", {
 					spec: spec.value,
 					compare_to_date: compares(s) ? 1 : 0,
+					// a Number card reads a value with no currency once (critic 6 #15)
+					number: chart_type_of(s) === "Number" ? 1 : 0,
 					// a Table's total row: the spec run without its groups, right for an average too
 					totals: chart_type_of(s) === "Table" ? 1 : 0,
 				});
@@ -1364,14 +1366,17 @@ export function use_explore(props, { embedded = false } = {}) {
 	// (a currency way's): said as "Each currency apart", left out of a suggested title (critic 6 #15)
 	// each grouping that keeps currencies apart, to its one name (`currency_group_label`), read
 	// from the result shown: the rows of a later step name an earlier step's grouping too
-	const apart_labels = computed(() =>
-		currency_group_labels(
-			(current_mode.value === "rows" ? rows.value : result.value)?.columns || [],
-			__
-		)
+	const shown_columns = computed(
+		() => (current_mode.value === "rows" ? rows.value : result.value)?.columns || []
 	);
-	const apart_groups = computed(() => new Set(apart_labels.value.keys()));
-	const is_apart = (field) => apart_labels.value.has(group_key(field));
+	const apart_labels = computed(() => currency_group_labels(shown_columns.value, __));
+	const apart_groups = computed(
+		() =>
+			new Set(
+				shown_columns.value.filter((c) => c.currency_group).map((c) => group_key(c.name))
+			)
+	);
+	const is_apart = (field) => apart_groups.value.has(group_key(field));
 	// a grouping as Group By, Order, Show and a step's header say it (critic 6 #15)
 	const group_label = (i, field) =>
 		apart_labels.value.get(group_key(field)) || label_of(i, field);

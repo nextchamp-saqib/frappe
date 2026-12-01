@@ -268,3 +268,54 @@ test("a metric's Decimals reach the list (critic 6 #22)", () => {
   assert.equal(one.precision, 1);
   assert.equal("precision" in none, false);
 });
+
+test("a grouping by the company that says a currency keeps its name; a later step's rows name each currency", () => {
+  const by_company = [
+    { name: "company", label: "Company", kind: "group", currency_group: true },
+    {
+      name: "net_sales",
+      label: "Net Sales",
+      kind: "metric",
+      fieldtype: "Currency",
+      currency_by: {
+        field: "company",
+        currencies: { "Kaveri Traders": "INR" },
+      },
+    },
+  ];
+  assert.deepEqual(
+    list_columns(by_company).map((c) => c.label),
+    ["Company", "Net Sales"]
+  );
+  // rows of a later step carry no `kind` (critic 6 #15)
+  const rows = [
+    {
+      name: "company_default_currency",
+      label: "Default Currency",
+      currency_group: true,
+    },
+    {
+      name: "party_account_currency",
+      label: "Party Account Currency",
+      currency_group: true,
+    },
+    {
+      name: "net_sales",
+      label: "Net Sales",
+      fieldtype: "Currency",
+      currency_field: "company_default_currency",
+    },
+    {
+      name: "outstanding",
+      label: "Outstanding Amount",
+      fieldtype: "Currency",
+      currency_field: "party_account_currency",
+    },
+  ];
+  assert.deepEqual(
+    list_columns(rows)
+      .slice(0, 2)
+      .map((c) => c.label),
+    ["Currency of Net Sales", "Currency of Outstanding Amount"]
+  );
+});

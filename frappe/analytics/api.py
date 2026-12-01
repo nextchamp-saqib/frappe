@@ -102,7 +102,7 @@ SEARCH_LIMIT = 100
 
 
 def run_options(
-	filters=None, time_range=None, compare_to_date=False, interval=None, record_filters=()
+	filters=None, time_range=None, compare_to_date=False, interval=None, record_filters=(), number=False
 ) -> RunOptions:
 	"""What a request adds to a spec: a dashboard's filter values (`{fieldname: value}` or a list
 	of `[field, operator, value]`), its time range (a range of the spec, or `"any"`), the Number
@@ -118,6 +118,7 @@ def run_options(
 		compare_to_date=bool(frappe.utils.cint(compare_to_date)),
 		interval=parse_interval(interval),
 		record_filters=tuple(record_filters),
+		number=bool(frappe.utils.cint(number)),
 	)
 
 
@@ -134,8 +135,10 @@ def query(
 	interval: str | None = None,
 	totals: bool | int = False,
 	draft_filters: str | list | None = None,
+	number: bool | int = False,
 ) -> dict:
 	"""A spec's result, as the session user. `interval` replaces the spec's, where it has one.
+	`number`: drawn as a Number card, a value with no currency is one figure (`RunOptions.number`).
 	`totals`: with a Table's total row, the spec run without its groups (`engine.totals`).
 	`draft_filters`: a dashboard's filters as Edit holds them, for a card not saved yet."""
 	check_enabled()
@@ -145,7 +148,7 @@ def query(
 		entries = draft_entries(draft_filters, doctypes=spec_doctypes(parsed))
 		filters, record_filters = split_filters(entries, None, loads(filters))
 	options = run_options(
-		filters, time_range, compare_to_date, interval=interval, record_filters=record_filters
+		filters, time_range, compare_to_date, interval=interval, record_filters=record_filters, number=number
 	)
 	result = with_why_empty(engine.run(parsed, options), parsed, options)
 	if frappe.utils.cint(totals):
@@ -268,6 +271,7 @@ def get_chart_data(
 		compare_to_date=doc.chart_type == "Number",
 		interval=interval,
 		record_filters=record_filters,
+		number=doc.chart_type == "Number",
 	)
 	out = {
 		"chart": chart_of(doc),

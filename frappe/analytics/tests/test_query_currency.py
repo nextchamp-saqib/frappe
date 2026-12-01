@@ -5,7 +5,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.analytics.engine import run, totals
+from frappe.analytics.engine import RunOptions, run, totals
 from frappe.analytics.periods import range_bounds
 from frappe.analytics.spec import RollingRange, parse, parse_range
 from frappe.analytics.steps import column_name
@@ -1666,7 +1666,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 			)
 
 	def test_a_value_with_no_currency_is_read_over_none_of_the_groups_that_keep_others_apart(self):
-		"""Amount kept apart by its ledger, Own by its row's currency, and a unique count beside them:
+		"""On a Number card: Amount kept apart by its ledger, Own by its row's currency, and a unique count beside them:
 		the count is not read by the grouping that keeps only Own apart, never one per pair of them
 		(critic 6 #15). A sum is read by every group, as the rows are."""
 		spec = {
@@ -1685,7 +1685,10 @@ class TestMixedCurrencies(IntegrationTestCase):
 			"group_by": ["ledger", "currency"],
 			"filters": [["name", "in", self.amounts]],
 		}
-		result = run(spec)
+		# a table reads every value by every group: each row's count is that row's
+		table = run(spec)
+		self.assertNotIn("read_without", {c["name"]: c for c in table["columns"]}["records"])
+		result = run(spec, RunOptions(number=True))
 		self.assertNotIn("refused", result)
 		columns = {c["name"]: c for c in result["columns"]}
 		# Own's currency grouping is known before any number is read: the count is read without it.

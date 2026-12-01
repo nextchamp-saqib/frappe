@@ -176,6 +176,10 @@ class RunOptions:
 	interval: str | None = None
 	# a dashboard's filters on a record, each source by its own field
 	record_filters: tuple[RecordFilter, ...] = ()
+	# a Number card: a value with no currency of its own is read over none of the groups that keep
+	# other values' currencies apart, one figure (`Query.read_without`). A table or a step reads
+	# every value by every group, so each row's value is that row's
+	number: bool = False
 
 
 def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
@@ -888,7 +892,8 @@ class Query:
 			self.values[metric.key] = self.run_doctype_metric(metric)
 
 	def read_without(self, metric) -> tuple[int, ...]:
-		"""The places of the spec's groups a value is not read by: a group that keeps apart the
+		"""On a Number card (`RunOptions.number`), the places of the spec's groups a value is not
+		read by: a group that keeps apart the
 		currencies of other values only. A grouping that keeps currencies apart belongs to the values
 		it keeps apart (one Net Sales per company currency, one Outstanding Amount per party
 		currency), and a value with no currency of its own (a unique count of customers) is read
@@ -906,6 +911,7 @@ class Query:
 		groups = self.amounts.currency_groups
 		if (
 			not groups
+			or not self.options.number
 			or not isinstance(metric, AggregateMetric)
 			or metric.step
 			or metric.aggregate in ("count", "sum")
@@ -922,6 +928,12 @@ class Query:
 			return key
 		at = 1 if self.interval else 0
 		return tuple(None if k - at in skip else v for k, v in enumerate(key))
+
+	def read_values(self, metric):
+		# a value read without some groups has no keys of its own: its values are read as they are
+		if self.read_without(metric):
+			return self.values[metric.key].values()
+		return (self.value_of(metric, k) for k in self.keys_of(metric))
 
 	def keys_of(self, metric):
 		if self.read_without(metric):
@@ -1631,7 +1643,7 @@ class Query:
 				# the same value on every row of these groups: a card takes it once
 				column["read_without"] = [self.group_by[i].key for i in skip]
 			# said only where it is needed: a 0 the card would otherwise read as nothing
-			if self.read_rows(metric) and not any(self.value_of(metric, k) for k in self.keys_of(metric)):
+			if self.read_rows(metric) and not any(self.read_values(metric)):
 				column["read_rows"] = True
 			columns.append(column)
 		return columns

@@ -66,6 +66,7 @@ async function read(start = 0, spec = props.chart.spec) {
 			spec,
 			// a Number card compares its last period with the one before
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
+			number: props.chart.chart_type === "Number" ? 1 : 0,
 		});
 	// an unsaved list is read as Explore reads a list's rows
 	if (!props.chart.name) {

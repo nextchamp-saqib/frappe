@@ -77,6 +77,8 @@ const shortened = ref(false);
 // several figures stay on one line, in every card at every width (critic 5 #27): they step down
 // and shorten as one; only figures that still do not fit, shortened, go onto lines of their own
 const wrapped = ref(false);
+// the last step: a value's own figures wrap too, one under another, each whole with its label
+const parted = ref(false);
 const first = computed(() => (shown.value.length > 1 ? 1 : 0));
 const size = computed(() => SIZES[Math.max(step.value, first.value)]);
 const texts = computed(() =>
@@ -141,12 +143,19 @@ const GAP = 12; // gap-x-3
 function overflows() {
 	const box = el_of(figure.value);
 	if (!box) return false;
-	const each = [...box.querySelectorAll("[data-figure]")].map(text_width);
+	// a figure is as wide as its number or its label, whichever is wider: the label that tells two
+	// figures apart is never the part cut (critic 6 #15)
+	const each = [...box.querySelectorAll("[data-figure-item]")].map((item) =>
+		Math.max(
+			...[...item.querySelectorAll("[data-figure], [data-figure-label]")].map(text_width)
+		)
+	);
 	widths.value = each;
 	// in fractions of a pixel: a figure a part of a pixel too wide drew its "…" (critic 5 B-5)
 	const room = box.getBoundingClientRect().width + 0.01;
 	const line = (ws) => ws.reduce((a, w) => a + w, 0) + GAP * Math.max(ws.length - 1, 0);
 	// wrapped, a value's figures are one line of their own
+	if (parted.value) return each.some((w) => w > room);
 	if (wrapped.value)
 		return groups.value.some((g) => line(g.items.map((t) => each[t.k] || 0)) > room);
 	return line(each) > room;
@@ -157,6 +166,7 @@ async function fit() {
 	step.value = 0;
 	shortened.value = false;
 	wrapped.value = false;
+	parted.value = false;
 	widths.value = [];
 	await nextTick();
 	while (run === fitting && overflows()) {
@@ -164,6 +174,8 @@ async function fit() {
 			step.value = Math.max(step.value, first.value) + 1;
 		else if (!shortened.value) shortened.value = true;
 		else if (!wrapped.value && shown.value.length > 1) wrapped.value = true;
+		else if (!parted.value && groups.value.some((g) => g.items.length > 1))
+			parted.value = true;
 		else break;
 		await nextTick();
 	}
@@ -361,11 +373,15 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 								>{{ g.name }}</span
 							>
 						</Tooltip>
-						<span class="flex min-w-0 max-w-full flex-nowrap items-baseline gap-x-3">
+						<span
+							class="flex min-w-0 max-w-full items-baseline gap-x-3 gap-y-0.5"
+							:class="parted ? 'flex-wrap' : 'flex-nowrap'"
+						>
 							<span
 								v-for="t in g.items"
 								:key="t.label || t.currency || t.k"
 								class="flex min-w-0 max-w-full flex-col"
+								data-figure-item
 								:style="
 									widths[t.k]
 										? { minWidth: `min(${widths[t.k]}px, 100%)` }
