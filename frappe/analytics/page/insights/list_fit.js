@@ -15,7 +15,8 @@
 //   the table fills its box and no blank grows after the last;
 // - when even the least widths do not fit, the table scrolls sideways and squeezing gains
 //   nothing: each text keeps its own width up to half the box (at least `cap[0]`, at most
-//   `cap[1]`), so a name reads whole beside the columns it scrolls past, and two columns show.
+//   `cap[1]`), so a name reads whole beside the columns it scrolls past, and two columns show;
+//   the first text gives way so that no column stands across the box's edge at the start.
 // Widths are in px, measured by the caller (list_table.vue measures with the cells' own fonts).
 
 // [{ figure: bool, value: px (widest value), head: px (its head), fixed?: px, extra?: px of the
@@ -64,11 +65,37 @@ export function plan_columns(
 				? whole[i]
 				: Math.max(Math.min(whole[i], most + (c.extra || 0)), head(c), floor(c))
 		);
+		// a column the box's edge would cut in two reads as a cut head and a cut figure ("Net Sale",
+		// "24-11-202"): the first text gives way, down to its least, so that the columns it shows
+		// at the start end inside the box (critic 7, dashboards #14)
+		const t = texts[0];
+		if (t !== undefined && t < n - 1) {
+			const low = Math.max(floor(columns[t]), Math.min(whole[t], least));
+			let end = Math.floor(room) - pad / 2;
+			for (let i = 0; i < t; i++) end -= widths[i] + gap;
+			let fits = -1;
+			for (let i = t + 1; i < n; i++) {
+				end -= gap + widths[i];
+				if (end < low) break;
+				fits = end;
+			}
+			if (fits >= 0) widths[t] = Math.min(widths[t], fits);
+		}
 		const total = widths.reduce((a, b) => a + b, 0) + chrome;
 		return { widths, grow: -1, total, scroll: true };
 	}
-	// the heads whole first: a head is a few letters, and a cut head hides what a column is; a
-	// code's head only up to its values, the rest of it last
+	// each text first so that no two of its values read alike, then up to `ease`, so a name reads
+	// ("Sacramento…"): a head is already at least its first word ("Outstanding…"), and every name
+	// of a table cut to its first word hides more than a head's last words (critic 7, dashboards
+	// #14 (d))
+	const apart = columns.map((c, i) => Math.min(whole[i], Math.max(width[i], c.distinct || 0)));
+	free = fill(width, apart, texts, free);
+	const eased = columns.map((c, i) =>
+		Math.min(whole[i], Math.max(width[i], ease + (c.extra || 0)))
+	);
+	free = fill(width, eased, texts, free);
+	// then the heads whole: a cut head hides what a column is; a code's head only up to its
+	// values, the rest of it last
 	const heads = columns.map((c, i) =>
 		c.fixed != null ? width[i] : Math.max(width[i], c.code ? width[i] : head(c))
 	);
@@ -78,14 +105,6 @@ export function plan_columns(
 		columns.map((c, i) => i),
 		free
 	);
-	// then each text so that no two of its values read alike, then up to `ease`, so a name reads
-	// ("Sacramento…")
-	const apart = columns.map((c, i) => Math.min(whole[i], Math.max(width[i], c.distinct || 0)));
-	free = fill(width, apart, texts, free);
-	const eased = columns.map((c, i) =>
-		Math.min(whole[i], Math.max(width[i], ease + (c.extra || 0)))
-	);
-	free = fill(width, eased, texts, free);
 	const tight = texts.some((i) => width[i] < eased[i]);
 	// then as many texts whole as the room allows, the cheapest first; the rest share what is left
 	for (const i of [...texts].sort((a, b) => whole[a] - width[a] - (whole[b] - width[b]))) {

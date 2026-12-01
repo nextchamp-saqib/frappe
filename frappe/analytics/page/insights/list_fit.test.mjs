@@ -385,7 +385,8 @@ describe("critic 7 #13: a long head over codes gives way before the names", () =
     const p = plan_columns(cols, 273, { least: 64, ease: 96, cap: [128, 256] });
     assert.equal(p.scroll, true);
     assert.equal(p.widths[1], 70);
-    assert.ok(p.widths[0] >= 136);
+    // the name at its half of the box, less what lets Count end inside it
+    assert.equal(p.widths[0], 119);
   });
   test("with room for all, the code's head is whole too", () => {
     const p = plan_columns(cols, 1200, { least: 64, ease: 96 });
@@ -428,5 +429,89 @@ describe("distinct_width: the least width at which no two names read alike", () 
       w("Agra…")
     );
     assert.equal(distinct_width(["One"], w), 0);
+  });
+});
+
+describe("critic 7, dashboards #14: no column stands across the box's edge when a table scrolls", () => {
+  const left = (p, k) =>
+    12 + p.widths.slice(0, k).reduce((a, b) => a + b, 0) + 16 * k;
+  test("(a) Top 10 Customers at 390: Net Sales and its figures end inside the box", () => {
+    // as measured: a box of 312px; the names at half the box (156) put Net Sales' end at 318
+    const cols = [
+      { value: 222, head: 66 }, // Customer: "Safeguard Industrial Supplies"
+      { value: 134, head: 59, sort: "shown", figure: true }, // Net Sales
+      { value: 32, head: 100, head_word: 46, figure: true }, // Sales Invoices
+      { value: 128, head: 147, head_word: 96, figure: true }, // Outstanding Amount
+    ];
+    const p = plan_columns(cols, 312, { least: 64, ease: 96, cap: [128, 256] });
+    assert.equal(p.scroll, true);
+    assert.ok(left(p, 2) - 16 <= 312, `Net Sales ends at ${left(p, 2) - 16}`);
+    assert.equal(p.widths[0], 150);
+  });
+  test("(b) a metric's rows at 390: the date ends inside the box", () => {
+    // a box of 346px: Customer Name, Status ("Unpaid", read whole), Posting Date, Net Total, ID
+    const cols = [
+      { value: 190, head: 104, head_word: 75 },
+      { value: 46, head: 44, figure: true },
+      { value: 80, head: 98, head_word: 58, figure: true },
+      { value: 70, head: 207, head_word: 32, figure: true },
+      { value: 150, head: 20, figure: true },
+    ];
+    const p = plan_columns(cols, 346, { least: 64, ease: 96, cap: [128, 256] });
+    assert.equal(p.scroll, true);
+    assert.ok(left(p, 3) - 16 <= 346, `the date ends at ${left(p, 3) - 16}`);
+    assert.ok(p.widths[0] >= 75);
+  });
+  test("(c) View rows at 1440: after an ID, the first text gives way so no figure shows as its sign", () => {
+    // as measured: a box of 865px; ID, Customer Name, Net Total, Posting Date, Payment Due Date,
+    // Grand Total (whose "₹" stood alone at the edge), Status, Customer, ...
+    const cols = [
+      { value: 158, head: 20, figure: true, code: true },
+      { value: 240, head: 110, head_word: 75 },
+      { value: 110, head: 189, head_word: 32, figure: true },
+      { value: 80, head: 97, head_word: 54, figure: true },
+      { value: 80, head: 115, head_word: 63, figure: true },
+      { value: 111, head: 80, head_word: 45, figure: true },
+      { value: 46, head: 44, figure: true },
+      { value: 240, head: 66 },
+      { value: 36, head: 180, head_word: 60, figure: true, code: true }, // Default Currency
+      { value: 36, head: 190, head_word: 44, figure: true, code: true }, // Party Account Currency
+    ];
+    const p = plan_columns(cols, 865, { least: 64, ease: 96, cap: [128, 256] });
+    assert.equal(p.scroll, true);
+    // every column that starts inside the box ends inside it
+    let x = 12;
+    for (const w of p.widths) {
+      if (x >= 865) break;
+      assert.ok(x + w <= 865, `a column from ${x} to ${x + w}`);
+      x += w + 16;
+    }
+    assert.ok(p.widths[1] >= 75);
+  });
+  test("(d) a half-width card: the names ease before the heads grow past their first word", () => {
+    // Top 10 Customers in a card half of 1440 (a box of about 500px): every name was "Jaipur…"
+    // (64px) while "Sales Invoices" and "Outstanding Amount" took their whole heads
+    const cols = [
+      { value: 222, head: 66 },
+      { value: 134, head: 59, sort: "shown", figure: true },
+      { value: 32, head: 100, head_word: 46, figure: true },
+      { value: 128, head: 147, head_word: 96, figure: true },
+    ];
+    const p = plan_columns(cols, 500, { least: 64, ease: 96, cap: [128, 256] });
+    assert.equal(p.scroll, false);
+    assert.ok(p.widths[0] >= 96, `names at ${p.widths[0]}`);
+    assert.ok(p.widths[2] >= 46 && p.widths[3] >= 128);
+    assert.equal(used(p), 500);
+  });
+  test("a first text never goes under its head's first word for it", () => {
+    const p = plan_columns(
+      [
+        { value: 222, head: 120, head_word: 110 },
+        { value: 200, head: 50, figure: true },
+      ],
+      312,
+      { least: 64, ease: 96, cap: [128, 256] }
+    );
+    assert.ok(p.widths[0] >= 110);
   });
 });
