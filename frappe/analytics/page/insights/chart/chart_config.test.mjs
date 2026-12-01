@@ -1954,3 +1954,46 @@ test("an hour's bucket reads on the 24-hour clock, never AM or PM (critic 6 #29)
   assert.match(label, /14:00/);
   assert.doesNotMatch(label, /AM|PM/);
 });
+
+test("a document's status and a Check are said in words on the chart, as in its table (critic 6 #40)", () => {
+  const columns = [
+    {
+      name: "docstatus",
+      label: "Document Status",
+      kind: "group",
+      fieldtype: "Data",
+    },
+    { name: "c", label: "Count", kind: "metric", fieldtype: "Int" },
+  ];
+  for (const type of ["Bar", "Donut"]) {
+    const config = chart_config(type, columns, [
+      [1, 95],
+      [2, 1],
+    ]);
+    const said = JSON.stringify(config.component_props.data);
+    assert.ok(
+      said.includes("Submitted") && said.includes("Cancelled"),
+      `${type}: ${said}`
+    );
+    assert.ok(
+      !said.includes('"1"') && !said.includes('"2"'),
+      `${type}: ${said}`
+    );
+  }
+  const check = [
+    {
+      name: "is_return",
+      label: "Is Return",
+      kind: "group",
+      fieldtype: "Check",
+    },
+    { name: "d", label: "Day", kind: "group", fieldtype: "Data" },
+    { name: "c", label: "Count", kind: "metric", fieldtype: "Int" },
+  ];
+  const split = chart_config("Bar", check, [
+    [0, "a", 3],
+    [1, "a", 2],
+  ]);
+  const said = JSON.stringify(split.component_props.data);
+  assert.ok(said.includes("No") && said.includes("Yes"), said);
+});

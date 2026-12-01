@@ -487,12 +487,19 @@ function axis_config(type, shape, options, fmt, env) {
 	const data = records.map((record) => {
 		const row = { ...record };
 		const x_raw = record[x];
-		const x_key = x_raw == null ? not_set(x_column, shape) : time ? x_raw : String(x_raw);
+		const x_key =
+			x_raw == null
+				? not_set(x_column, shape)
+				: time
+				? x_raw
+				: group_text(x_column, x_raw, env);
 		row[x] = x_key;
 		meta.x_values[x_key] = time ? { time: x_raw } : { group: { [x]: x_raw } };
 		if (split_columns.length) {
 			const key = split_columns
-				.map((c) => (record[c.name] == null ? not_set(c, shape) : String(record[c.name])))
+				.map((c) =>
+					record[c.name] == null ? not_set(c, shape) : group_text(c, record[c.name], env)
+				)
 				.join(" · ");
 			row[SERIES_KEY] = key;
 			meta.split_values[key] = Object.fromEntries(
@@ -727,7 +734,9 @@ function one_bar(type, shape, options, fmt, env, meta) {
 	const series = {};
 	for (const record of records) {
 		const key =
-			record[group.name] == null ? not_set(group, shape) : String(record[group.name]);
+			record[group.name] == null
+				? not_set(group, shape)
+				: group_text(group, record[group.name], env);
 		row[key] = (row[key] || 0) + (to_number(record[metric.name]) || 0);
 		meta.split_values[key] = { [group.name]: record[group.name] };
 		series[key] = { format: value_format(metric, options, fmt) };
@@ -1072,7 +1081,7 @@ function donut_config(shape, options, fmt, env) {
 						? not_set(c, shape)
 						: c.kind === "time"
 						? format_period(record[c.name], shape.grain, env)
-						: String(record[c.name])
+						: group_text(c, record[c.name], env)
 				)
 				.join(" · ");
 			if (!totals.has(label)) {
@@ -1494,6 +1503,15 @@ export function describe_range(range, env = {}) {
 // helpers
 
 // a group's empty value: its column's own name for it ("Not assigned", "No tags"), else "Not Set"
+// a document's status and a Check are said in words, as the table under the chart says them
+// (critic 6 #40)
+const DOCSTATUS = { 0: "Draft", 1: "Submitted", 2: "Cancelled" };
+function group_text(column, value, env) {
+	if (column.name === "docstatus" && DOCSTATUS[value]) return translate(env, DOCSTATUS[value]);
+	if (column.fieldtype === "Check") return translate(env, Number(value) ? "Yes" : "No");
+	return String(value);
+}
+
 function not_set(column, shape) {
 	return column?.empty_label || shape.not_set;
 }

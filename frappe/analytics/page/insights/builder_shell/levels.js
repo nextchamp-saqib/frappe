@@ -462,9 +462,11 @@ function row_of(
 		if ((mode === "group" || mode === "column") && is_date(f) && grains)
 			row.next = () => grain_level(f);
 		// a number by each value, in steps or in ranges; a Check by Yes and No (UR15, RP-B3)
+		// a document's status is three words, not a number to step or range (critic 6 #40)
 		if (
 			mode === "group" &&
 			(is_numeric(f.fieldtype) || f.fieldtype === "Check") &&
+			f.fieldname !== "docstatus" &&
 			!f.calculated
 		)
 			row.next = () => grouping_level(f);
