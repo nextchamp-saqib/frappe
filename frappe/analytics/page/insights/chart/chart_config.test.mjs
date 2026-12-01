@@ -1948,3 +1948,9 @@ test("a result says the rows a number leaves out, beside what a permission narro
     "Net leaves out 3 rows: an amount on each says no currency. Advance Paid has no Party Account Currency: fill it in, or filter those rows out."
   );
 });
+
+test("an hour's bucket reads on the 24-hour clock, never AM or PM (critic 6 #29)", () => {
+  const label = format_period("2026-11-24 14:00:00", "hour", { locale: "en" });
+  assert.match(label, /14:00/);
+  assert.doesNotMatch(label, /AM|PM/);
+});

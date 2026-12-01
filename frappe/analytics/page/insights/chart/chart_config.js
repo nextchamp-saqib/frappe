@@ -1446,8 +1446,16 @@ export function format_period(value, grain, env = {}) {
 			return `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
 		case "month":
 			return date({ month: "short", year: "numeric" });
+		// a time of day on the 24-hour clock Desk's Time format writes by default, never "2:00 PM"
+		// (critic 6 #29)
 		case "hour":
-			return date({ day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+			return date({
+				day: "numeric",
+				month: "short",
+				hour: "2-digit",
+				minute: "2-digit",
+				hourCycle: "h23",
+			});
 		case "week":
 			return translate(env, "Week of {0}", [
 				date({ day: "numeric", month: "short", year: "numeric" }),
