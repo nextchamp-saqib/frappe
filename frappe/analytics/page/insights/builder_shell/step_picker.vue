@@ -30,7 +30,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ConditionStep from "./condition_step.vue";
 import OptionList from "./option_list.vue";
-import { key_action, no_match, page, search_groups, step } from "./option_list.js";
+import { key_action, no_match, page, search_groups, step, typed_at } from "./option_list.js";
 
 const props = defineProps({
 	root: { type: Object, required: true },
@@ -140,7 +140,9 @@ onMounted(() => {
 });
 let typed = null;
 watch(query, (q) => {
-	highlight.value = Math.max(step(flat.value, -1, 1), 0);
+	// on the name as typed: Enter picks it, wherever its group sits (option_list.js typed_at)
+	highlight.value = Math.max(typed_at(flat.value, q), 0);
+	if (highlight.value > 0) nextTick(() => list.value?.scroll_to(highlight.value, "center"));
 	if (!level.value.search) return;
 	clearTimeout(typed);
 	typed = setTimeout(() => level.value.search?.(q.trim()), 250);

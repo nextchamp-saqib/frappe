@@ -1,13 +1,15 @@
 <script setup>
 // Add Chart: one picker (grammar P1, P4) of what a card can be: a saved chart, a Metric the user
 // can compute (certified first), or a DocType they read (the ones they use most first, then
-// every other). It hangs from the page head's right end, under the button Desk draws there.
+// every other by its module). It hangs from the page head's right end, under the button Desk
+// draws there.
 import { reactive } from "vue";
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import PickerPopover from "../builder_shell/picker_popover.vue";
-import { doctype_groups } from "../doctype_groups.js";
+import { source_level } from "../builder_shell/levels.js";
+import { metric_icon } from "../builder_shell/saved_metrics.js";
 
 const props = defineProps({
 	// the element whose top right corner the menu hangs from
@@ -34,6 +36,7 @@ const anchor = {
 };
 
 const level = reactive({
+	fixed: true,
 	title: __("Add Chart"),
 	placeholder: __("Add a chart, a metric or a DocType…"),
 	noun: __("chart, metric or DocType"),
@@ -75,25 +78,26 @@ Promise.all([
 				chart: c,
 			})),
 		},
-		{
+		// Explore's list of DocTypes, its metrics after the often explored, as on its landing
+		// (grammar T1, P4: metrics sit in one place in every list of what to explore)
+		...with_metrics(source_level(sources?.doctypes ? sources : null).groups || [], {
 			label: __("Metrics"),
 			items: (metrics || []).map((m) => ({
 				key: `metric:${m.name}`,
 				label: m.metric_name || m.name,
-				search: `${m.doctype || ""} ${m.description || ""}`,
-				icon: m.certified ? "lucide-badge-check" : "lucide-sigma",
+				terms: `${m.doctype || ""} ${m.description || ""}`,
+				icon: metric_icon(m),
 				hint: m.doctype ? __(m.doctype) : __("Formula"),
 			})),
-		},
-		...doctype_groups(sources?.doctypes || [], {
-			__,
-			key: (d) => `doctype:${d.name}`,
-			hint: __("DocType"),
-			often: sources?.often,
 		}),
 	].filter((g) => g.items.length);
 	level.loading = false;
 });
+
+function with_metrics(groups, metrics) {
+	const at = groups.findIndex((g) => g.label === __("Often explored")) + 1;
+	return [...groups.slice(0, at), metrics, ...groups.slice(at)];
+}
 
 function pick({ item }) {
 	const [kind, ...rest] = item.key.split(":");
@@ -104,7 +108,8 @@ function pick({ item }) {
 			title: item.chart.chart_name,
 			chart_type: item.chart.chart_type,
 		});
-	else emit("pick", kind === "metric" ? { metric: name } : { doctype: name });
+	else if (kind === "metric") emit("pick", { metric: name });
+	else if (item.source) emit("pick", { doctype: item.source.name });
 }
 </script>
 

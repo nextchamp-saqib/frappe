@@ -67,50 +67,93 @@ function word_start(text, q) {
 
 // a row's `terms` are words a search finds it by that it does not show ("Sales Invoice" for its
 // Items, under the heading "Rows of Sales Invoice"); a hint that only places it (a DocType's
-// module) is not searched: "cust" is not the module Custom
-function rank_item(it, q) {
+// module) is not searched: "cust" is not the module Custom. Its `aliases` are other whole names it
+// is known by (a DocType's reports: "General Ledger" for GL Entry), and a field is known by its
+// fieldname too ("posting date" for the Delivery Note field labelled "Date"): typed whole, an alias
+// ranks as the name typed; a part of one finds nothing ("payment" is not Sales Invoice for its
+// report Sales Payment Summary).
+export function rank_item(it, q) {
+	let r = rank_once(it, q);
+	// "orders" finds Sales Order: a plural typed is tried as its singular (Std 5); a fieldname
+	// typed as it is written, "posting_date", as its words
+	const spaced = q.replaceAll("_", " ");
+	for (const other of [spaced, ...singulars(spaced)])
+		if (r < 0 && other !== q) r = rank_once(it, other);
+	return r;
+}
+
+function rank_once(it, q) {
 	const hint = it.hint_searched === false ? "" : it.hint;
 	const r = rank(it.label, q, [hint, it.terms].filter(Boolean).join(" · "));
-	if (r < 0) return r;
 	// the name as typed comes before a name that only holds it ("Commission Rate" before
 	// "Commission Rate (%)"); within a rank, a whole word typed comes before a prefix of a longer
 	// word (grammar P4)
 	if (r === 0) return exact(String(it.label).toLowerCase(), q) ? 0 : 1;
+	if (aliases_of(it).includes(q)) return 1;
+	if (r < 0) return r;
 	return 2 * r + (whole_word(it.label, q) ? 0 : 1);
 }
 
-// the groups a search leaves, headings kept, each group's rows by rank and then in their order;
-// rows only a search reaches (fields of linked records) come last under their own heading. A level
-// names the group most people want (`first_stays`: "Often explored") keeps it first.
+function aliases_of(it) {
+	const out = (it.aliases || []).map((a) => String(a).toLowerCase());
+	const fieldname = it.field?.fieldname;
+	if (fieldname) out.push(String(fieldname).split(".").pop().replaceAll("_", " "));
+	return out;
+}
+
+// what a plural typed may be the plural of, most likely first: "orders" order, "addresses"
+// address, "entries" entry. English only, as the DocTypes' own names are.
+export function singulars(q) {
+	const words = q.split(/\s+/);
+	const last = words.pop() || "";
+	if (last.length < 4 || !last.endsWith("s") || last.endsWith("ss")) return [];
+	const out = [last.slice(0, -1)];
+	if (last.endsWith("es")) out.push(last.slice(0, -2));
+	if (last.endsWith("ies")) out.push(last.slice(0, -3) + "y");
+	return out.map((w) => [...words, w].join(" "));
+}
+
+// where a list's highlight lands on a search, wherever its group sits (a level whose groups keep
+// their order, `fixed`): on the name as typed (or one of its other names), else on the first row
+// whose name holds the words, else on the first row; `skip` says a row that cannot be picked
+export function typed_at(items, query, skip = (it) => it.disabled) {
+	const q = String(query || "")
+		.trim()
+		.toLowerCase();
+	const ranks = items.map((it) => (skip(it) ? -1 : q ? rank_item(it, q) : 5));
+	for (const best of [(r) => r >= 0 && r <= 1, (r) => r >= 0 && r < NAME_RANKS, (r) => r >= 0]) {
+		const at = ranks.findIndex(best);
+		if (at >= 0) return at;
+	}
+	return -1;
+}
+
+// rank_item's ranks below this are a match in the row's own name; from it, in its hint or terms
+export const NAME_RANKS = 8;
+
+// the groups a search leaves, headings kept, each group's rows by rank and then in their order (a
+// group `ranked` already keeps its own); rows only a search reaches (fields of linked records) come
+// last under their own heading. A list of things to pick from by what they are, not by how close
+// the words are (the DocTypes and metrics, `fixed`), keeps its groups in one order for every
+// search and every reader, so a reader learns where each kind sits; the highlight goes to the
+// name as typed instead (`typed_at`).
 export function search_groups(level, query, further_label = "Fields of linked records") {
 	const q = String(query || "")
 		.trim()
 		.toLowerCase();
-	const keep = (items) =>
+	const keep = (items, ranked = false) =>
 		items
 			.map((it, k) => ({ it, k, r: rank_item(it, q) }))
 			.filter((x) => x.r >= 0)
-			.sort((a, b) => (q ? a.r - b.r : 0) || a.k - b.k)
+			.sort((a, b) => (q && !ranked ? a.r - b.r : 0) || a.k - b.k)
 			.map((x) => x.it);
 	const best = (items) => Math.min(...items.map((it) => rank_item(it, q)));
 	const groups = (level.groups || [])
-		.map((g) => ({ ...g, items: keep(g.items || []) }))
+		.map((g) => ({ ...g, items: keep(g.items || [], g.ranked) }))
 		.filter((g) => g.items.length);
 	// searched, the group holding the closest match comes first ("item code": Item Code, not
 	// an earlier group's Customer's Item Code)
-	if (q) {
-		const at = level.first_stays ? groups.findIndex((g) => g.label === level.first_stays) : -1;
-		const first = at >= 0 ? groups.splice(at, 1) : [];
-		groups.sort((a, b) => best(a.items) - best(b.items));
-		// the named group stays first, unless only another holds the name as typed: Enter picks
-		// Quotation for "quotation", not an often explored Supplier Quotation
-		if (
-			first.length &&
-			!(best(first[0].items) > 0 && groups.length && best(groups[0].items) === 0)
-		)
-			groups.unshift(...first);
-		else groups.splice(1, 0, ...first);
-	}
+	if (q && !level.fixed) groups.sort((a, b) => best(a.items) - best(b.items));
 	// a row only a search reaches may name its own heading (`group`: a saved metric among fields);
 	// the heading of the closest match comes first
 	if (q && level.search_only?.length) {

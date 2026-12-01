@@ -65,6 +65,7 @@ from frappe.analytics.terms import (
 	currency_path,
 	holds_groups,
 	like_text,
+	singular,
 )
 from frappe.analytics.usage import metric_users
 from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
@@ -1052,26 +1053,58 @@ def get_sources() -> dict:
 	readable = set(get_doctypes_with_read())
 	rows = frappe.get_all(
 		"DocType",
-		filters={"name": ["in", list(readable)], "istable": 0, "issingle": 0},
-		fields=["name", "module"],
+		filters={"name": ["in", list(readable)], "istable": 0, "issingle": 0, "is_virtual": 0},
+		fields=["name", "module", "description"],
 	)
 	used = visits(frappe.session.user)
-	doctypes = [
-		{"name": r.name, "label": _(r.name), "module": r.module, "visits": used.get(r.name, 0)} for r in rows
-	]
+	reports = _report_names()
+	doctypes = []
+	for r in rows:
+		d = {"name": r.name, "label": _(r.name), "module": r.module, "visits": used.get(r.name, 0)}
+		# the words a search finds it by beside its name (critic 5 C-9: "bill", "general ledger")
+		if r.description:
+			d["description"] = _first_sentence(_(r.description))
+		if r.name in reports:
+			d["reports"] = reports[r.name]
+		doctypes.append(d)
 	doctypes.sort(key=lambda d: (-d["visits"], d["label"]))
+	worked_with = _worked_with(certified_by_use(_uses()), limit=None)
 	return {
 		"doctypes": doctypes,
 		# home's Explore tiles, which the lists of DocTypes show first as "Often explored"
-		"often": often_explored(),
+		"often": worked_with[:DOCTYPES_SHOWN],
+		# every DocType the user works with, most first: a search offers these first
+		"used": worked_with,
 		"metrics": [
-			{"name": m.name, "label": m.metric_name or m.name, "document_type": m.doctype}
+			{"name": m.name, "label": m.metric_name or m.name, "document_type": m.doctype, "certified": 1}
 			for m in search_metrics(None)
 			# Explore opens a metric on its one DocType: a formula over several has none
 			if m.certified and m.doctype
 		],
 		"fiscal_year": bool(frappe.get_hooks("analytics_fiscal_year")),
 	}
+
+
+def _report_names() -> dict[str, list[str]]:
+	"""The standard reports' names by the DocType each reports on: other names a DocType is known by
+	("General Ledger" for GL Entry), which a search finds it by (critic 5 C-9)."""
+	out = {}
+	for r in frappe.get_all(
+		"Report",
+		filters={"disabled": 0, "is_standard": "Yes"},
+		fields=["name", "ref_doctype"],
+		order_by="name asc",
+	):
+		names = out.setdefault(r.ref_doctype, [])
+		names += {r.name, _(r.name)} - set(names)
+	return out
+
+
+def _first_sentence(text: str) -> str:
+	"""A description's first sentence, what it says the DocType is: "A bill from a supplier for what
+	you bought." The rest explains how it works, which a search should not find it by."""
+	text = strip_html(text).strip()
+	return text.split(". ", 1)[0][:160]
 
 
 def visits(user: str) -> dict:
@@ -1606,7 +1639,7 @@ def search_metrics(
 		filters = [of_doctype, "and", *filters] if filters else of_doctype
 	or_filters = None
 	if text:
-		like = f"%{like_text(text)}%"
+		like = f"%{like_text(singular(text))}%"
 		or_filters = [
 			["metric_name", "like", like],
 			["description", "like", like],
@@ -1864,7 +1897,7 @@ def get_home(text: str | None = None) -> dict:
 	ones whose name matches, certified or not."""
 	check_enabled()
 	text = (text or "").strip()
-	like = f"%{like_text(text)}%" if text else None
+	like = f"%{like_text(singular(text))}%" if text else None
 	can_use_spec = _spec_checker()
 
 	dashboards = frappe.get_list(
@@ -1917,22 +1950,8 @@ def get_home(text: str | None = None) -> dict:
 		"can_create_dashboard": frappe.has_permission("Dashboard", "create"),
 		"can_create_chart": frappe.has_permission("Chart", "create"),
 	}
-	if text:
-		names = frappe.get_all(
-			"DocType",
-			filters={"name": ["like", like], "istable": 0, "issingle": 0, "is_virtual": 0},
-			pluck="name",
-			order_by="name asc",
-			limit=40,
-		)
-		# the ones the user works with first, then those whose name starts with the text
-		usual = _worked_with(metrics)
-		low = text.lower()
-		names.sort(
-			key=lambda d: (d not in usual, not d.lower().startswith(low), usual.index(d) if d in usual else 0)
-		)
-		home["doctypes"] = [{"name": d} for d in _explorable(names)][:8]
-	else:
+	# a search's DocTypes are Explore's own list (get_sources), found as every picker finds them
+	if not text:
 		home["doctypes"] = _with_counts(_worked_with(metrics))
 	return home
 
@@ -1955,12 +1974,17 @@ def certified_by_use(uses: dict) -> list:
 
 def often_explored() -> list[str]:
 	"""The DocTypes home's Explore tiles show, in their order, without their counts."""
+	return _worked_with(certified_by_use(_uses()))
+
+
+def _uses() -> dict:
+	"""How many of the user's charts use each metric."""
 	uses = {}
 	for chart in frappe.get_list(
 		"Chart", fields=["spec", "options", "chart_type"], order_by="modified desc", limit=CHARTS_READ
 	):
 		count_uses(uses, read_chart(chart)[0])
-	return _worked_with(certified_by_use(uses))
+	return uses
 
 
 def _parsed(text, chart_type: str) -> Spec | Rows | None:
@@ -2048,7 +2072,7 @@ def desk_widgets(dashboards: list[str]) -> dict[str, tuple[int, int]]:
 	}
 
 
-def _worked_with(metrics: list[dict]) -> list[str]:
+def _worked_with(metrics: list[dict], limit: int | None = DOCTYPES_SHOWN) -> list[str]:
 	"""The DocTypes the user opened most in the last 90 days (Route History): a list or form counts
 	for its DocType, a dashboard for each DocType its charts read. Then those the team's metrics
 	count, most used first, so a new user with no history still gets a list."""
@@ -2076,7 +2100,7 @@ def _worked_with(metrics: list[dict]) -> list[str]:
 	for m in by_use:
 		if m["doctype"] not in ordered:
 			ordered.append(m["doctype"])
-	return _explorable(ordered)[:DOCTYPES_SHOWN]
+	return _explorable(ordered)[:limit]
 
 
 def _dashboard_doctypes(dashboard: str) -> set[str]:

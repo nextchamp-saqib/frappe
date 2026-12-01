@@ -1,5 +1,6 @@
-// The DocTypes a person picks from, as a picker's groups: the ones they use most first, then
-// every other by name (grammar P4). The framework's own DocTypes are not offered first.
+// The DocTypes a person picks from: the ones they use most first (grammar P4), and the words a
+// search finds each by. Every list of DocTypes groups them with levels.js `source_level`.
+import { NAME_RANKS, rank_item } from "./builder_shell/option_list.js";
 
 export const SYSTEM = new Set([
 	"Core",
@@ -31,29 +32,44 @@ export function often_doctypes(doctypes, often = null) {
 		.slice(0, 8);
 }
 
-/** `doctypes` and `often` as get_sources gives them ({name, label, module, visits}, names);
- * `key` makes a row's key. */
-export function doctype_groups(
-	doctypes,
-	{ __ = (s) => s, key = (d) => d.name, hint = "", often: names = null } = {}
-) {
-	const often = often_doctypes(doctypes, names);
-	const often_names = new Set(often.map((d) => d.name));
-	const row = (d) => ({
-		key: key(d),
-		label: d.label || d.name,
-		search: `${d.name} ${d.module || ""}`,
-		icon: "lucide-table",
-		hint,
-	});
-	return [
-		{ label: __("Often used DocTypes"), items: often.map(row) },
-		{
-			label: __("Every DocType"),
-			items: doctypes
-				.filter((d) => !often_names.has(d.name))
-				.sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name))
-				.map(row),
-		},
-	].filter((g) => g.items.length);
+/** What a DocType's row is found by beside its label (option_list.js `rank_item`): its name in
+ * English and its description ("A bill from a supplier…": "bill" finds Purchase Invoice), and its
+ * reports' names typed whole ("General Ledger" finds GL Entry). */
+export function doctype_words(d) {
+	return {
+		terms: [d.name, d.description].filter(Boolean).join(" · "),
+		aliases: d.reports || [],
+	};
+}
+
+// the name as typed (or a report's), a name that holds the words, words only of its description
+const tier = (r) => (r <= 1 ? 0 : r < NAME_RANKS ? 1 : 2);
+
+/** Home's search over the DocTypes (get_sources' `doctypes`, `often` and `used`): those a search
+ * finds, the name as typed first, then those whose name holds the words, then those whose
+ * description does; in each, the ones the person works with first, then as close as the words
+ * are, then by name. "invoice": Sales Invoice and Purchase Invoice, not Invoice Discounting,
+ * which nobody here uses (critic 5 B-4). */
+export function find_doctypes(sources, query) {
+	const q = String(query || "")
+		.trim()
+		.toLowerCase();
+	if (!q) return [];
+	const order = new Map();
+	for (const name of [...(sources?.often || []), ...(sources?.used || [])])
+		if (!order.has(name)) order.set(name, order.size);
+	return (sources?.doctypes || [])
+		.map((d) => {
+			const r = rank_item({ label: d.label || d.name, ...doctype_words(d) }, q);
+			return { d, r, used: order.has(d.name) ? order.get(d.name) : Infinity };
+		})
+		.filter((x) => x.r >= 0)
+		.sort(
+			(a, b) =>
+				tier(a.r) - tier(b.r) ||
+				a.used - b.used ||
+				a.r - b.r ||
+				(a.d.label || a.d.name).localeCompare(b.d.label || b.d.name)
+		)
+		.map((x) => x.d);
 }

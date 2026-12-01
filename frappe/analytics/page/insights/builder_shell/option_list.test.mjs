@@ -13,7 +13,9 @@ import {
   no_match,
   rank,
   search_groups,
+  singulars,
   step,
+  typed_at,
 } from "./option_list.js";
 import { focus_back } from "./focus_back.js";
 
@@ -508,18 +510,22 @@ test("a saved metric is found by its name, under its own heading, before the fie
   );
 });
 
-test("a search keeps the first group first where the level says so, and leaves a module unsearched", () => {
+test("a fixed list keeps its groups in one order for every search, and leaves a module unsearched", () => {
   const level = {
-    first_stays: "Often explored",
+    fixed: true,
     groups: [
-      {
-        label: "Rows of Sales Order",
-        items: [it("soi", "Items", { terms: "Sales Order" })],
-      },
       {
         label: "Often explored",
         items: [
           it("si", "Sales Invoice", { hint: "Accounts", hint_searched: false }),
+          it("sq", "Supplier Quotation"),
+        ],
+      },
+      {
+        label: "Metrics",
+        items: [
+          it("m:pi", "Purchase Invoices"),
+          it("m:pay", "Payments Received"),
         ],
       },
       {
@@ -533,6 +539,7 @@ test("a search keeps the first group first where the level says so, and leaves a
             hint: "Accounts",
             hint_searched: false,
           }),
+          it("pe", "Payment Entry"),
         ],
       },
       {
@@ -541,36 +548,108 @@ test("a search keeps the first group first where the level says so, and leaves a
           it("cs", "Client Script", { hint: "Custom", hint_searched: false }),
         ],
       },
-    ],
-  };
-  assert.deepEqual(
-    search_groups(level, "invoice").map((g) => [
-      g.label,
-      g.items.map((i) => i.key),
-    ]),
-    [
-      ["Often explored", ["si"]],
-      ["Accounts", ["idisc", "pi"]],
-    ]
-  );
-  // without the flag the closest match leads, as a field list's does
-  assert.equal(
-    search_groups({ ...level, first_stays: null }, "invoice")[0].label,
-    "Accounts"
-  );
-  assert.deepEqual(search_groups(level, "cust"), []);
-  // only another group holding the name as typed goes before it: Enter picks that name
-  const quotation = {
-    first_stays: "Often explored",
-    groups: [
-      { label: "Often explored", items: [it("sq", "Supplier Quotation")] },
       { label: "Selling", items: [it("q", "Quotation")] },
     ],
   };
+  const shape = (q) =>
+    search_groups(level, q).map((g) => [g.label, g.items.map((i) => i.key)]);
+  assert.deepEqual(shape("invoice"), [
+    ["Often explored", ["si"]],
+    ["Metrics", ["m:pi"]],
+    ["Accounts", ["idisc", "pi"]],
+  ]);
+  // "purchase" and "payment" leave Metrics where "invoice" does (critic 5 C-25)
   assert.deepEqual(
-    search_groups(quotation, "quotation").map((g) => g.label),
-    ["Selling", "Often explored"]
+    shape("payment").map((g) => g[0]),
+    ["Metrics", "Accounts"]
   );
+  // without the flag the closest match leads, as a field list's does
+  assert.equal(
+    search_groups({ ...level, fixed: false }, "invoice")[0].label,
+    "Accounts"
+  );
+  assert.deepEqual(search_groups(level, "cust"), []);
+  // the name as typed keeps its group's place; the highlight goes to it instead
+  const rows = search_groups(level, "quotation").flatMap((g) => g.items);
+  assert.deepEqual(
+    rows.map((i) => i.key),
+    ["sq", "q"]
+  );
+  assert.equal(typed_at(rows, "quotation"), 1);
+  assert.equal(typed_at(rows, "quot"), 0);
+});
+
+test("a plural typed finds the singular name (critic 5 C-9)", () => {
+  const level = {
+    groups: [
+      {
+        label: "Selling",
+        items: [
+          it("so", "Sales Order"),
+          it("pe", "Payment Entry"),
+          it("si", "Sales Invoice"),
+          it("addr", "Address"),
+          it("sle", "Stock Ledger Entry"),
+        ],
+      },
+    ],
+  };
+  const keys = (q) =>
+    search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+  assert.deepEqual(keys("orders"), ["so"]);
+  assert.deepEqual(keys("payments"), ["pe"]);
+  assert.deepEqual(keys("invoices"), ["si"]);
+  assert.deepEqual(keys("sales orders"), ["so"]);
+  assert.deepEqual(keys("addresses"), ["addr"]);
+  assert.deepEqual(keys("ledger entries"), ["sle"]);
+  assert.deepEqual(singulars("address"), []);
+  assert.deepEqual(singulars("xyzzy"), []);
+});
+
+test("a row is found by its other names: a report's, a field's fieldname (critic 5 C-9, C-31)", () => {
+  const fields = {
+    groups: [
+      {
+        label: "Delivery Note",
+        items: [
+          it("set_posting_time", "Edit Posting Date and Time", {
+            field: { fieldname: "set_posting_time", fieldtype: "Check" },
+          }),
+          it("posting_date", "Date", {
+            field: { fieldname: "posting_date", fieldtype: "Date" },
+          }),
+        ],
+      },
+    ],
+  };
+  const keys = (level, q) =>
+    search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+  // the field whose name is the words typed comes before one that holds them in its label
+  assert.deepEqual(keys(fields, "posting date"), [
+    "posting_date",
+    "set_posting_time",
+  ]);
+  assert.deepEqual(keys(fields, "posting_date")[0], "posting_date");
+  // another name counts typed whole: a part of a fieldname finds nothing
+  assert.deepEqual(keys(fields, "posting"), ["set_posting_time"]);
+  const doctypes = {
+    groups: [
+      {
+        label: "Accounts",
+        items: [
+          it("gle", "GL Entry", { aliases: ["General Ledger"] }),
+          it("si", "Sales Invoice", { aliases: ["Sales Payment Summary"] }),
+          it("pi", "Purchase Invoice", {
+            terms: "A bill from a supplier for what you bought",
+          }),
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(keys(doctypes, "general ledger"), ["gle"]);
+  assert.deepEqual(keys(doctypes, "general ledgers"), ["gle"]);
+  assert.deepEqual(keys(doctypes, "payment"), []);
+  assert.deepEqual(keys(doctypes, "bill"), ["pi"]);
 });
 
 test("the name as typed ranks above a name that only holds it", () => {

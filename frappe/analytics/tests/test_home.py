@@ -1,8 +1,11 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
 
+import json
+
 import frappe
-from frappe.analytics.api import get_home, get_list
+from frappe.analytics.api import get_home, get_list, get_sources
+from frappe.analytics.terms import singular
 from frappe.tests import IntegrationTestCase
 
 USER = "insights-home-test@example.com"
@@ -61,19 +64,61 @@ class TestInsightsHome(IntegrationTestCase):
 	def setUp(self):
 		self.addCleanup(frappe.set_user, "Administrator")
 
-	def test_search_offers_data_tables_not_child_tables_or_machinery(self):
-		names = [d["name"] for d in get_home("contact")["doctypes"]]
+	def test_search_offers_data_tables_not_child_tables_or_virtual_ones(self):
+		"""Home's search lists Explore's own DocTypes (get_sources), as every picker of them does."""
+		names = {d["name"] for d in get_sources()["doctypes"]}
 		self.assertIn("Contact", names)
 		self.assertNotIn("Contact Email", names)  # a child table
-		names = [d["name"] for d in get_home("doctype")["doctypes"]]
-		self.assertNotIn("DocType", names)  # the framework's own
+		virtual = set(frappe.get_all("DocType", filters={"is_virtual": 1}, pluck="name"))
+		self.assertFalse(names & virtual)  # no table to read rows from
+		self.assertNotIn("doctypes", get_home("contact"))
 
 	def test_a_user_is_offered_only_what_they_may_read(self):
 		frappe.set_user(USER)
-		self.assertEqual([d["name"] for d in get_home("AH ")["doctypes"]], [READABLE])
-		home = get_home()
-		for d in home["doctypes"] + get_home("contact")["doctypes"] + get_home("user")["doctypes"]:
-			self.assertTrue(frappe.has_permission(d["name"], "read"), d["name"])
+		names = [d["name"] for d in get_sources()["doctypes"]]
+		self.assertIn(READABLE, names)
+		self.assertNotIn(UNREADABLE, names)
+		for name in names + [d["name"] for d in get_home()["doctypes"]]:
+			self.assertTrue(frappe.has_permission(name, "read"), name)
+
+	def test_a_doctype_is_known_by_its_reports_names(self):
+		"""Critic 5 C-9: "general ledger" finds GL Entry by its report, General Ledger."""
+		report = frappe.get_all(
+			"Report",
+			filters={"disabled": 0, "is_standard": "Yes", "ref_doctype": ["in", ["User", "Contact", "ToDo"]]},
+			fields=["name", "ref_doctype"],
+			limit=1,
+		)[0]
+		row = next(d for d in get_sources()["doctypes"] if d["name"] == report.ref_doctype)
+		self.assertIn(report.name, row["reports"])
+
+	def test_a_doctype_is_found_by_the_first_sentence_of_its_description(self):
+		"""Critic 5 C-9: "bill" finds Purchase Invoice, "A bill from a supplier for what you bought." """
+		frappe.db.set_value("DocType", READABLE, "description", "A note kept. More about how it works.")
+		self.addCleanup(frappe.db.set_value, "DocType", READABLE, "description", None)
+		row = next(d for d in get_sources()["doctypes"] if d["name"] == READABLE)
+		self.assertEqual(row["description"], "A note kept")
+
+	def test_the_doctypes_worked_with_come_whole_after_the_often_explored(self):
+		sources = get_sources()
+		self.assertEqual(sources["used"][: len(sources["often"])], sources["often"])
+
+	def test_a_search_finds_a_plural_typed(self):
+		"""Critic 5 C-9: "orders" finds a chart or a metric named "Order …" as well as "… Orders"."""
+		spec = {"version": 1, "metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}]}
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "AH Widget Count",
+				"chart_type": "Number",
+				"spec": json.dumps(spec),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True, ignore_missing=True)
+		self.assertIn(chart.name, [c["name"] for c in get_home("AH Widgets")["charts"]])
+		self.assertEqual(singular("Sales Orders"), "Sales Order")
+		self.assertEqual(singular("address"), "address")
+		self.assertEqual(singular("gas"), "gas")
 
 	def test_the_lists_say_who_changed_a_record_by_full_name(self):
 		"""Ticket 134: the lists name who changed a record as home does, never "You" or an email."""

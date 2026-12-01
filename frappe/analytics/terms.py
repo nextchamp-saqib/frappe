@@ -266,6 +266,17 @@ def like_text(text: str) -> str:
 	return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def singular(text: str) -> str:
+	"""A search's words with its last one's plural "s" dropped, so a LIKE on them finds the singular
+	name and the plural alike ("orders" finds Order Value and Sales Orders), as the island's pickers
+	find a plural typed (option_list.js `singulars`, critic 5 C-9)."""
+	words = text.rsplit(" ", 1)
+	last = words[-1]
+	if len(last) < 4 or not last.lower().endswith("s") or last.lower().endswith("ss"):
+		return text
+	return " ".join([*words[:-1], last[:-1]])
+
+
 def range_case(term, ranges):
 	"""The label of the first range `term`'s value falls in (both ends included), else NULL."""
 	case = Case()

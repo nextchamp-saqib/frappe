@@ -30,8 +30,8 @@ import {
 import { followable } from "../explore/links.js";
 import { KINDS } from "../explore/new_columns.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
-import { often_doctypes, SYSTEM } from "../doctype_groups.js";
-import { saved_metric_rows } from "./saved_metrics.js";
+import { doctype_words, often_doctypes } from "../doctype_groups.js";
+import { metric_icon, saved_metric_rows } from "./saved_metrics.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
 const holds_time = (f) =>
@@ -710,17 +710,17 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 							key: `saved:${m.name}`,
 							label: m.metric_name || m.name,
 							hint,
-							icon: "lucide-circle-check",
+							icon: metric_icon(m),
 							number: { kind: "saved", name: m.name },
 						});
 						const others = (all || []).filter((m) => m.doctype !== self);
+						// each group named, so a search that empties one never leaves the
+						// step's title standing over the next group as if it were empty
 						return {
 							groups: [
 								{
-									label: "",
-									items: (mine || []).map((m) =>
-										item(m, m.certified ? __("certified") : "")
-									),
+									label: __("Of {0}", [__(self)]),
+									items: (mine || []).map((m) => item(m, "")),
 								},
 								{
 									label: __("Of other DocTypes"),
@@ -773,7 +773,7 @@ export function nouns(source) {
 
 /** The DocTypes Explore can open: the rows of the current source's tables first, then the often
  * explored (doctype_groups.js `often_doctypes`, the one rule every list of DocTypes uses), then
- * every other by its module, the framework's own last (critic 87 #13). */
+ * every other by its module, A to Z once (critic 5 C-26). A search keeps that order (P4, C-25). */
 // `metrics`: Explore's first landing offers the certified Metrics after the often explored
 // DocTypes (grammar T1); the Source item of a step does not, a metric being a value of it
 export function source_level(
@@ -794,6 +794,7 @@ export function source_level(
 		label: d.label || d.name,
 		hint: d.module ? __(d.module) : "",
 		hint_searched: false,
+		...doctype_words(d),
 		icon: "lucide-file-text",
 		source: { type: "DocType", name: d.name },
 	});
@@ -805,9 +806,7 @@ export function source_level(
 		if (!modules.has(d.module)) modules.set(d.module, []);
 		modules.get(d.module).push(d);
 	}
-	const order = [...modules.keys()].sort(
-		(a, b) => SYSTEM.has(a) - SYSTEM.has(b) || String(a).localeCompare(String(b))
-	);
+	const order = [...modules.keys()].sort((a, b) => String(__(a)).localeCompare(String(__(b))));
 	const groups = [];
 	if (current && tables.length)
 		groups.push({
@@ -832,7 +831,7 @@ export function source_level(
 				label: m.label,
 				hint: __(m.document_type),
 				hint_searched: false,
-				icon: "lucide-gauge",
+				icon: metric_icon(m),
 				metric: m,
 			})),
 		});
@@ -842,7 +841,7 @@ export function source_level(
 		placeholder: saved.length ? __("Search DocTypes and metrics") : __("Search DocTypes"),
 		noun: saved.length ? __("DocType or metric") : __("DocType"),
 		hints: "always",
-		first_stays: visited.length ? __("Often explored") : null,
+		fixed: true,
 		groups,
 	};
 }

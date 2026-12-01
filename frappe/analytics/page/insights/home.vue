@@ -2,8 +2,8 @@
 // /desk/insights: where a user starts. Home asks "what do you want to look at?": one box that
 // finds a DocType, a dashboard or a chart; then the DocTypes the user works with,
 // each one click into Explore; their dashboards; recent charts; last the numbers the team tracks.
-// Every list comes from frappe.analytics.api.get_home, which leaves out what
-// the user may not read.
+// Every list comes from frappe.analytics.api.get_home, and a search's DocTypes from get_sources
+// (Explore's own list); both leave out what the user may not read.
 import { computed, onMounted, ref, watch } from "vue";
 import { Button, call, ItemListRow, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -14,7 +14,9 @@ import ListTable from "./list_table.vue";
 import { CHART_ICONS, chart_type_word } from "./chart_kinds.js";
 import { relative_time } from "./dates.js";
 import { error_text } from "./errors.js";
-import { home_options } from "./home_search.js";
+import { metric_icon } from "./builder_shell/saved_metrics.js";
+import { doctype_words, find_doctypes } from "./doctype_groups.js";
+import { home_options, home_start } from "./home_search.js";
 import {
 	chart_href,
 	dashboard_door,
@@ -43,11 +45,23 @@ onMounted(() => {
 	load();
 });
 
+// the DocTypes a search finds, as Explore's lists find them: asked once, on the first search
+let sources = null;
+function load_sources() {
+	sources ??= call("frappe.analytics.api.get_sources").catch((e) => {
+		sources = null;
+		throw e;
+	});
+	return sources;
+}
+
 async function load(search = "") {
 	try {
-		const answer = await call("frappe.analytics.api.get_home", {
-			text: search,
-		});
+		const [answer, doctypes] = await Promise.all([
+			call("frappe.analytics.api.get_home", { text: search }),
+			search ? load_sources() : null,
+		]);
+		if (doctypes) answer.sources = doctypes;
 		if (search !== text.value.trim()) return; // a later search is on its way
 		search_error.value = "";
 		if (search) results.value = answer;
@@ -85,8 +99,8 @@ watch(text, (value) => {
 	search_timer = setTimeout(() => load(value.trim()), 200);
 });
 
-// one list for the keyboard: DocTypes, dashboards, metrics and charts, ranked as a picker ranks
-// (home_search.js)
+// one list for the keyboard: DocTypes, metrics, dashboards and charts, in that order for every
+// word, each ranked as a picker ranks (home_search.js)
 const options = computed(() => {
 	const r = text.value.trim() && results.value;
 	if (!r) return [];
@@ -95,16 +109,31 @@ const options = computed(() => {
 			{
 				label: __("Explore"),
 				shown: 5,
-				items: r.doctypes.map((d) => ({
+				// in find_doctypes' order: the ones the person works with first
+				ranked: true,
+				items: find_doctypes(r.sources, text.value).map((d) => ({
 					key: `doctype:${d.name}`,
 					icon: "lucide-table",
-					label: __(d.name),
+					label: d.label || __(d.name),
 					hint: __("See its rows, group and chart them"),
 					hint_searched: false,
-					// found by its name in English too
-					terms: d.name,
+					...doctype_words(d),
 					href: explore_href({ doctype: d.name }),
 					go: () => open_explore({ doctype: d.name }),
+				})),
+			},
+			{
+				label: __("Metrics"),
+				shown: 6,
+				items: (r.metrics || []).map((m) => ({
+					key: `metric:${m.name}`,
+					icon: metric_icon(m),
+					label: m.metric_name || m.name,
+					hint: m.doctype ? __("Metric of {0}", [__(m.doctype)]) : __("Formula"),
+					// the server finds a metric by its description too
+					terms: m.description || "",
+					href: metric_href(m.name),
+					go: () => go(host, metric_href(m.name)),
 				})),
 			},
 			{
@@ -117,20 +146,6 @@ const options = computed(() => {
 					hint_searched: false,
 					href: dashboard_door(d),
 					go: () => open_dashboard(d),
-				})),
-			},
-			{
-				label: __("Metrics"),
-				shown: 6,
-				items: (r.metrics || []).map((m) => ({
-					key: `metric:${m.name}`,
-					icon: m.certified ? "lucide-badge-check" : "lucide-sigma",
-					label: m.metric_name || m.name,
-					hint: m.doctype ? __("Metric of {0}", [__(m.doctype)]) : __("Formula"),
-					// the server finds a metric by its description too
-					terms: m.description || "",
-					href: metric_href(m.name),
-					go: () => go(host, metric_href(m.name)),
 				})),
 			},
 			{
@@ -150,6 +165,9 @@ const options = computed(() => {
 		text.value
 	);
 });
+
+// a new list starts on the name as typed, wherever its group sits
+watch(options, (now) => (active.value = home_start(now, text.value)));
 
 function on_key(event) {
 	const count = options.value.length;

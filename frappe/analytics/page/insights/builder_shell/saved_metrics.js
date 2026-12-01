@@ -4,13 +4,18 @@
 // (critic 5 #6: two searches in one picker agree).
 const ID = (t, a) => (a ? t.replace(/\{(\d+)\}/g, (_, k) => a[k]) : t);
 
+/** A metric's mark, the same in every list that shows one (critic 5 C-27): certified, or not. */
+export function metric_icon(m) {
+	return m?.certified ? "lucide-badge-check" : "lucide-sigma";
+}
+
 /** `saved`: search_metrics' answer for every DocType; `self`: the step's DocType. */
 export function saved_metric_rows(saved, self, __ = ID) {
 	const row = (m, hint) => ({
 		key: `saved:${m.name}`,
 		label: m.metric_name || m.name,
 		hint,
-		icon: "lucide-circle-check",
+		icon: metric_icon(m),
 		number: { kind: "saved", name: m.name },
 	});
 	const own = (m) => m.doctype === self;

@@ -12,8 +12,7 @@ import { translate as __ } from "@framework/ui/utils";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
-import { values_level } from "../builder_shell/levels.js";
-import { doctype_groups } from "../doctype_groups.js";
+import { source_level, values_level } from "../builder_shell/levels.js";
 import FiltersSection from "../explore/filters_section.vue";
 import { go, metric_href } from "../explore_link.js";
 
@@ -69,19 +68,14 @@ function open_from(what, el, root, current, depth = 0) {
 
 let sources = null;
 function source_root() {
-	const level = reactive({
-		title: __("Source"),
-		placeholder: __("Count or add up the rows of…"),
-		noun: __("DocType"),
-		loading: !sources,
-		groups: sources ? doctype_groups(sources.doctypes, { __, often: sources.often }) : [],
-	});
+	// Explore's list of DocTypes (one list, grammar N7), under the metric's own words
+	const own = { title: __("Source"), placeholder: __("Count or add up the rows of…") };
+	const level = reactive({ ...source_level(sources), ...own });
 	if (!sources)
 		call("frappe.analytics.api.get_sources")
 			.then((s) => {
-				sources = { doctypes: s?.doctypes || [], often: s?.often || [] };
-				level.groups = doctype_groups(sources.doctypes, { __, often: sources.often });
-				level.loading = false;
+				sources = s || { doctypes: [] };
+				Object.assign(level, source_level(sources), own, { loading: false });
 			})
 			.catch(() => {
 				level.loading = false;
@@ -154,7 +148,7 @@ function date_root() {
 
 function pick({ item, path }) {
 	const what = open.value?.what;
-	if (what === "source") m.set_source(item.key);
+	if (what === "source") m.set_source(item.source.name);
 	else if (what === "date") doc.date_field = item.key || null;
 	else if (what === "value") {
 		const number = item.number || {};
@@ -274,7 +268,12 @@ const format_text = computed(() =>
 					:readonly="!edit"
 					focus_key="source"
 					data-row="source"
-					@open="(el) => open_from('source', el, source_root(), [doc.document_type])"
+					@open="
+						(el) =>
+							open_from('source', el, source_root(), [
+								`DocType:${doc.document_type}`,
+							])
+					"
 				/>
 			</Section>
 			<FiltersSection v-if="doc.document_type" :readonly="!edit" />

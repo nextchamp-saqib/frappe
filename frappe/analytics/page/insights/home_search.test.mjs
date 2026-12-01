@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { home_options } from "./home_search.js";
+import { find_doctypes } from "./doctype_groups.js";
+import { home_options, home_start } from "./home_search.js";
 
 const groups = () => [
   {
@@ -41,13 +42,61 @@ test("the name as typed comes first, a name that only mentions it in its descrip
   assert.deepEqual(keys, ["metric:ns", "metric:mns", "metric:aiv", "chart:ns"]);
 });
 
-test("the group with the name as typed comes first", () => {
+test("the groups keep one order; the highlight starts on the name as typed (critic 5 B-4)", () => {
   const g = groups();
   g[1].items.push({ key: "chart:exact", label: "Sales", hint_searched: false });
   g[0].items = g[0].items.filter((it) => it.key !== "metric:ns");
   const options = home_options(g, "sales");
-  assert.equal(options[0].key, "chart:exact");
-  assert.equal(options[0].group, "Charts");
+  assert.deepEqual(
+    [...new Set(options.map((o) => o.group))],
+    ["Metrics", "Charts"]
+  );
+  assert.equal(options[home_start(options, "sales")].key, "chart:exact");
+  assert.equal(home_start(options, "net"), 0);
+});
+
+test("home finds a DocType as Explore's lists do: the ones worked with first (critic 5 B-4, C-9)", () => {
+  const sources = {
+    doctypes: [
+      { name: "Invoice Discounting", module: "Accounts" },
+      { name: "POS Invoice", module: "Accounts" },
+      {
+        name: "Purchase Invoice",
+        module: "Accounts",
+        description: "A bill from a supplier for what you bought",
+      },
+      {
+        name: "Sales Invoice",
+        module: "Accounts",
+        reports: ["Sales Payment Summary"],
+        description: "A bill to a customer for what you sold",
+      },
+      { name: "Sales Order", module: "Selling" },
+      {
+        name: "Payment Entry",
+        module: "Accounts",
+        description: "Money you received or paid, matched against invoices",
+      },
+      { name: "GL Entry", module: "Accounts", reports: ["General Ledger"] },
+    ],
+    often: ["Sales Invoice", "Sales Order"],
+    used: ["Sales Invoice", "Sales Order", "Purchase Invoice"],
+  };
+  const names = (q) => find_doctypes(sources, q).map((d) => d.name);
+  // a name that holds the word before a description that does, the ones worked with first
+  assert.deepEqual(names("invoice"), [
+    "Sales Invoice",
+    "Purchase Invoice",
+    "Invoice Discounting",
+    "POS Invoice",
+    "Payment Entry",
+  ]);
+  assert.deepEqual(names("orders"), ["Sales Order"]);
+  assert.deepEqual(names("payments"), ["Payment Entry"]);
+  assert.deepEqual(names("general ledger"), ["GL Entry"]);
+  assert.deepEqual(names("bill"), ["Sales Invoice", "Purchase Invoice"]);
+  // the name as typed first, whoever uses what
+  assert.deepEqual(names("pos invoice")[0], "POS Invoice");
 });
 
 test("each group keeps its count after ranking, so the best rows are the ones kept", () => {
