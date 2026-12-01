@@ -16,7 +16,7 @@ import { relative_time } from "./dates.js";
 import { error_text } from "./errors.js";
 import { metric_icon } from "./builder_shell/saved_metrics.js";
 import { doctype_words, find_doctypes } from "./doctype_groups.js";
-import { home_options, home_start } from "./home_search.js";
+import { home_options, home_placeholder, home_start } from "./home_search.js";
 import {
 	chart_href,
 	dashboard_door,
@@ -40,9 +40,15 @@ const text = ref("");
 const searching = ref(false);
 const denied = ref(new Set());
 
+// below `sm` the box says the short form, as list_table.vue drops its columns there
+const narrow = ref(false);
+const placeholder = computed(() => home_placeholder(narrow.value, __));
 onMounted(() => {
 	emit("title", __("Insights"));
 	load();
+	const sm = window.matchMedia("(min-width: 640px)");
+	narrow.value = !sm.matches;
+	sm.addEventListener?.("change", () => (narrow.value = !sm.matches));
 });
 
 // the DocTypes a search finds, as Explore's lists find them: asked once, on the first search
@@ -300,7 +306,8 @@ const CARD =
 						role="combobox"
 						:aria-expanded="options.length > 0"
 						aria-controls="insights-home-results"
-						:placeholder="__('Find a DocType, dashboard, metric or chart')"
+						:placeholder="placeholder"
+						:aria-label="__('Find a DocType, dashboard, metric or chart')"
 						@keydown="on_key"
 					>
 						<template #prefix>

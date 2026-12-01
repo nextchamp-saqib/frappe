@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { find_doctypes } from "./doctype_groups.js";
-import { home_options, home_start } from "./home_search.js";
+import { home_options, home_placeholder, home_start } from "./home_search.js";
 
 const groups = () => [
   {
@@ -114,4 +114,14 @@ test("each group keeps its count after ranking, so the best rows are the ones ke
     home_options(g, "net sales").map((o) => o.key),
     ["b"]
   );
+});
+
+test("home's box names its four groups where they fit, and a short whole form on a phone (critic 6 #21)", () => {
+  const wide = home_placeholder(false);
+  for (const word of ["DocType", "dashboard", "metric", "chart"])
+    assert.ok(wide.includes(word), word);
+  const phone = home_placeholder(true);
+  // the box at 360 holds 236px of 16px Inter, about 30 letters; the four groups take 42
+  assert.ok(phone.length <= 30, phone);
+  assert.ok(!phone.endsWith("…"), "a whole phrase, not one that reads as cut");
 });
