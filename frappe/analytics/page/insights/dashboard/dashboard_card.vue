@@ -36,7 +36,7 @@ import {
 	reached_words,
 	skip_notes,
 } from "./card_filters.js";
-import { empty_words } from "../empty_words.js";
+import { empty_words, number_empty } from "../empty_words.js";
 import { period_label, range_label, range_of } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
@@ -490,9 +490,13 @@ const figure_period = computed(() => {
 	const p =
 		["number", "empty"].includes(state.value) && is_number.value && figures.value?.period;
 	if (!p) return "";
-	return props.timespan && skipped.value.includes("(date)")
-		? __("{0}, not the dashboard's period", [p])
-		: p;
+	if (props.timespan && skipped.value.includes("(date)"))
+		return __("{0}, not the dashboard's period", [p]);
+	// under the bar's calendar period it reads that period whole: said in the bar's words, as its
+	// neighbours say it ("This year", not "2026 (to date)"; grammar U10, ticket 162's #10)
+	const bar = props.timespan ? range_of(props.timespan) : null;
+	if (bar?.calendar && bar.unit === result.value?.covers?.interval) return "";
+	return p;
 });
 // the bar's values and interval that reached this card, so a filtered card never reads as
 // unfiltered (U6)
@@ -506,6 +510,21 @@ const reached_text = computed(() =>
 			notes: notes.value,
 		},
 		__
+	)
+);
+// the same, each with its fieldname, so an empty state names only those the server says emptied
+// it (`why.by`); the date filter said as the period is "period" there
+const own_filters_keyed = computed(() =>
+	(own_spec.value?.filters || []).flatMap((f, k) =>
+		k === own_date.value?.index
+			? []
+			: describe_filters([f], {
+					__,
+					apart: result.value?.in_each_currency?.filters || [],
+					label_of: (x) => filter_fields.value[x]?.label || humanize(x),
+					field_of: (x) => filter_fields.value[x] || null,
+					...value_formats(host),
+			  }).map((words) => [Array.isArray(f) ? f[0] : f?.any?.[0]?.[0] ?? null, words])
 	)
 );
 // a value of the bar as its button says it: the subtitle names it alone ("Kaveri Traders", U6);
@@ -526,8 +545,9 @@ const subtitle = computed(() =>
 			figure: figure_period.value,
 			range: period_text.value,
 			of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
-			// an empty number was read too: it names the period that left it empty
-			read: ["number", "empty"].includes(state.value),
+			// an empty number was read too: it names the period that left it empty; one that failed
+			// says the period it asked for, as its neighbours do (ticket 162's #12)
+			read: state.value !== "loading",
 		}),
 		reached: reached_text.value,
 		own: own_filters_text.value,
@@ -595,18 +615,6 @@ const many = computed(() => {
 	);
 	return names.size === 1 ? plural(__([...names][0])) : "";
 });
-// a number over time whose last period is empty while the periods before are not
-const empty_last = computed(() => {
-	const r = result.value;
-	if (!is_number.value || !r || !has_values(r.columns, r.rows) || !figures.value?.period)
-		return null;
-	const bucket = String(figures.value.bucket ?? "").slice(0, 10);
-	return {
-		period: figures.value.period,
-		grain: r.covers?.interval || own_spec.value?.time?.interval || "",
-		partial: Boolean(bucket) && String(r.partial?.last?.period || "").slice(0, 10) === bucket,
-	};
-});
 // the bar's value the reader's User Permissions allow alone ("Kaveri Traders" for Kaveri): a
 // button to change it would change nothing (critic 6 #11)
 function pinned(key, value) {
@@ -617,31 +625,36 @@ function pinned(key, value) {
 		only && only.count === 1 && picked.length === 1 && picked[0] === only.values?.[0]
 	);
 }
-const empty = computed(() =>
-	empty_words(
-		{
-			why: result.value?.empty || null,
-			many: many.value,
-			title: title.value,
-			period: period_reaches.value
-				? period_label(props.timespan, { __, locale: host.locale })
-				: "",
-			period_reaches: period_reaches.value,
-			own_period: own_spec.value?.time?.range
-				? range_label(own_spec.value.time.range, { __, locale: host.locale })
-				: own_date_words.value,
-			own: own_filters_text.value,
-			reached: reached_filters.value.map(([k, v]) => [
-				k,
-				__(filter_labels.value[k] || k),
-				bar_words(k, v),
-				pinned(k, v),
-			]),
-			last: empty_last.value,
-		},
-		__
-	)
-);
+// the one empty state's words (empty_words.js); a number's own: the period it read named when it
+// is the cause (number_empty)
+const empty = computed(() => {
+	const why = result.value?.empty || null;
+	// a date filter said as the card's period is its period there too
+	const date = own_date.value && own_spec.value?.filters?.[own_date.value.index]?.[0];
+	const args = {
+		why:
+			date && why?.by ? { ...why, by: why.by.map((k) => (k === date ? "period" : k)) } : why,
+		many: many.value,
+		title: title.value,
+		period: period_reaches.value
+			? period_label(props.timespan, { __, locale: host.locale })
+			: "",
+		period_reaches: period_reaches.value,
+		own_period: own_spec.value?.time?.range
+			? range_label(own_spec.value.time.range, { __, locale: host.locale })
+			: own_date_words.value,
+		own: own_filters_keyed.value,
+		reached: reached_filters.value.map(([k, v]) => [
+			k,
+			__(filter_labels.value[k] || k),
+			bar_words(k, v),
+			pinned(k, v),
+		]),
+	};
+	return is_number.value && figures.value
+		? number_empty({ result: result.value, number: figures.value, ...args }, __)
+		: empty_words(args, __);
+});
 // a value that does not add up over a grouping says why, never a sum of each group's
 const empty_message = computed(() => figures.value?.refused || empty.value.message);
 const empty_actions = computed(() =>
