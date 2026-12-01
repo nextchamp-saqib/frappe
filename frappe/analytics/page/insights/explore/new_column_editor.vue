@@ -14,6 +14,7 @@ import EditorStep from "../builder_shell/editor_step.vue";
 import FormulaBox from "../builder_shell/formula_box.vue";
 import { condition_kind, condition_said, filter_of } from "../builder_shell/conditions.js";
 import { fields_level, raw_value } from "../builder_shell/levels.js";
+import { is_docstatus } from "../field_words.js";
 import { said_names, unit_of, unknown_name } from "./formula.js";
 import {
 	company_first,
@@ -128,8 +129,7 @@ async function pick(accept, title, placeholder, extra) {
 
 // arithmetic: the box over number fields and number columns; a Check's 1 and 0 are no number
 // to work with, nor Document Status's 0, 1 and 2: both are states (critic 5 C-17)
-const number = (f) =>
-	field_kind(f) === "number" && f?.fieldtype !== "Check" && f?.fieldname !== "docstatus";
+const number = (f) => field_kind(f) === "number" && f?.fieldtype !== "Check" && !is_docstatus(f);
 // a field and its twin keep their twin label and hint once used too, on the chip as in the list
 // (critic 6 #38)
 const twins = computed(() =>
@@ -284,10 +284,12 @@ async function add_condition(k) {
 }
 function condition_words(f) {
 	const field = field_of(f[0]) || { fieldtype: "Data" };
-	// the one way a condition is said (critic 5 A-4)
+	// the one way a condition is said (critic 5 A-4); an amount the rows hold in several
+	// currencies is compared in each row's own, said so as a filter says it (U1, critic 7 #37)
 	return condition_said(label_of(f[0]), f, condition_kind(field), {
 		__,
 		...value_formats(host),
+		each_currency: (field.currencies?.length || 0) > 1,
 	});
 }
 
@@ -588,10 +590,13 @@ onMounted(() =>
 							<span v-if="j" class="self-center px-0.5 text-sm text-ink-gray-5">{{
 								__("and")
 							}}</span>
+							<!-- a long condition is cut with an ellipsis, whole on hover (I2) -->
 							<Button
+								class="max-w-full"
 								size="sm"
 								icon-right="lucide-x"
 								:label="condition_words(f)"
+								:title="condition_words(f)"
 								:aria-label="__('Take {0} out', [condition_words(f)])"
 								@click="b.when = b.when.filter((_, i) => i !== j)"
 							/>

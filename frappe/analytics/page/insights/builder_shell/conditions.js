@@ -12,7 +12,7 @@
 //   any kind  { set: true | false }               ↔  "is", "set" | "not set": what empty is, is
 //                                                   the engine's (IS_SET_EMPTY_VALUES)
 import { OPERATORS } from "./item_summary.js";
-import { value_words } from "../field_words.js";
+import { is_docstatus, value_words } from "../field_words.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 
@@ -25,7 +25,7 @@ const LISTED = new Set(["Select", "Check"]);
 /** How a field is matched: "list", "number", "text" or "date". */
 export function condition_kind(field) {
 	if (!field) return "text";
-	if (field.fieldname === "docstatus") return "list";
+	if (is_docstatus(field)) return "list";
 	if (field.is_date || ["Date", "Datetime"].includes(field.fieldtype)) return "date";
 	if (NUMERIC.has(field.fieldtype)) return "number";
 	if (LISTED.has(field.fieldtype)) return "list";
@@ -37,12 +37,12 @@ export function condition_kind(field) {
 /** Whether a list's step offers "contains": a Link's records are named by words; a Select's few
  * values are all in its checklist. */
 export function has_contains(field) {
-	return field?.fieldname !== "docstatus" && field?.fieldtype === "Link" && !!field.options;
+	return !is_docstatus(field) && field?.fieldtype === "Link" && !!field.options;
 }
 
 /** Whether a field's step offers "is set": a Check is always set (0 is No), so is the status. */
 export function has_set(field) {
-	return field?.fieldname !== "docstatus" && field?.fieldtype !== "Check";
+	return !is_docstatus(field) && field?.fieldtype !== "Check";
 }
 
 /** How a filter is matched: its field's kind, unless its operator needs another. A "contains" on
@@ -264,8 +264,8 @@ const COMPARED = new Set([">", ">=", "<", "<=", "between"]);
  * is a date, a number compared is a number, words matched are text, anything else a list. */
 export function kind_of_filter(f, field = null) {
 	const [name, op, value] = f;
-	if (field || name === "docstatus")
-		return filter_kind(field || { fieldname: "docstatus", fieldtype: "Select" }, f);
+	if (field || is_docstatus({ fieldname: name }))
+		return filter_kind(field || { fieldname: name, fieldtype: "Select" }, f);
 	const one = Array.isArray(value) ? value[0] : value;
 	if (op === "timespan" || (typeof one === "string" && ISO_DAY.test(one))) return "date";
 	if (op === "like" || op === "not like") return "text";

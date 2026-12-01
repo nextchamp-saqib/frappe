@@ -9,6 +9,8 @@ import { reactive } from "vue";
 import { call } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
+import { error_text } from "../errors.js";
+
 import { AGGREGATES, INTERVALS, is_numeric, plural } from "../explore/state.js";
 import { meta_now } from "../explore/meta.js";
 import { condition_kind, DATE_FILTER_PERIODS, has_contains, has_set } from "./conditions.js";
@@ -34,7 +36,7 @@ import { KINDS } from "../explore/new_columns.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
 import { doctype_words, often_doctypes, use_order } from "../doctype_groups.js";
 import { metric_icon, saved_metric_rows } from "./saved_metrics.js";
-import { DOCSTATUS } from "../field_words.js";
+import { DOCSTATUS, is_docstatus } from "../field_words.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
 const holds_time = (f) =>
@@ -63,8 +65,14 @@ function later(head, load) {
 			(out) => {
 				Object.assign(level, out, { loading: false });
 			},
-			() => {
+			(e) => {
 				level.loading = false;
+				// a refusal is said as one, with nothing to retry (T5, T6; critic 7 #2)
+				if (e?.exc_type === "PermissionError") {
+					level.error = error_text(e, __);
+					level.retry = null;
+					return;
+				}
 				level.error = __("Could not load this list. The site did not answer.");
 				level.retry = run;
 			}
@@ -136,7 +144,7 @@ export function condition_level(
 		// the search asked and not answered yet
 		loading: null,
 	});
-	if (field.fieldname === "docstatus")
+	if (is_docstatus(field))
 		f.choices = Object.entries(DOCSTATUS).map(([key, label]) => ({ key, label: __(label) }));
 	else if (field.fieldtype === "Check")
 		f.choices = [
@@ -215,7 +223,7 @@ export function condition_level(
 /** A list's value as the filter holds it: a Check's "1" is 1, a Document Status's "1" is 1, a number
  * picked from a list is a number. */
 export function raw_value(field) {
-	if (field.fieldtype === "Check" || field.fieldname === "docstatus") return (v) => Number(v);
+	if (field.fieldtype === "Check" || is_docstatus(field)) return (v) => Number(v);
 	if (["Int", "Float", "Currency", "Percent", "Duration"].includes(field.fieldtype))
 		return (v) => Number(v);
 	return (v) => v;
@@ -230,6 +238,7 @@ export function raw_value(field) {
  *   mode "column": a list's column: a date goes on to its grain, any other is the field
  *   mode "pick":   a pick is the field (a column, a value's field)
  * `accept` keeps the rows that can be picked; a Link that is not picked can still be followed.
+ * A field the reader may only filter by (`filter_only`, as the engine answers) is a filter's alone.
  * The step's new columns come first, under "New columns" (grammar S7); `new_column` ends the list
  * with "Make a new column…", whose editor comes back to this list with the column picked (choice
  * 17 B), and offers words that name no field as a new column's name.
@@ -248,6 +257,7 @@ export function fields_level(
 	} = {}
 ) {
 	const self = self_of(v);
+	accept = may_use(mode, accept);
 	// a step just made: its fields are on their way (the picker is drawn again when they come)
 	if (!v.fields.value.length)
 		return { title, placeholder: placeholder || __("Loading…"), loading: true, groups: [] };
@@ -286,6 +296,13 @@ export function fields_level(
 	if (new_column && self && v.make_column)
 		with_new_column(level, v, accept, (f) => row_of(f, { v, mode, fiscal, grains }));
 	return level;
+}
+
+/** `accept` for a job: a field of a linked record the reader may only filter by (`api.linked_fields`,
+ * the engine's own answer) is offered to a filter alone, never shown, grouped or counted (critic 7
+ * #2). */
+export function may_use(mode, accept = () => true) {
+	return mode === "filter" ? accept : (f) => !f.filter_only && accept(f);
 }
 
 // the step's new columns, first: a field of the source from then on (grammar S7)
@@ -466,7 +483,7 @@ function row_of(
 		if (
 			mode === "group" &&
 			(is_numeric(f.fieldtype) || f.fieldtype === "Check") &&
-			f.fieldname !== "docstatus" &&
+			!is_docstatus(f) &&
 			!f.calculated
 		)
 			row.next = () => grouping_level(f);
@@ -476,6 +493,14 @@ function row_of(
 	}
 	if (!pickable && row.into) row.next = row.into;
 	return row;
+}
+
+// what a Link of the step is followed from: its DocType source (the engine reads `link.field` of
+// it), or none for a step's result, whose Link is read as the record's own
+function from_of(v) {
+	const s = v.step.value?.source;
+	if (s?.type !== "DocType") return null;
+	return { doctype: s.name, parent_doctype: s.parent_doctype || null };
 }
 
 // a Link's own fields, one step further: a pick there does what a pick at the top does
@@ -488,9 +513,11 @@ function link_level(link, { v, mode, fiscal, grains = true }) {
 			noun: __("field"),
 		},
 		async () => {
-			const out = await linked_level(link.options, link.fieldname, labels);
-			const accept =
-				mode === "group" ? (f) => f.can_group !== false || is_date(f) : (f) => !f.each;
+			const out = await linked_level(link.options, link.fieldname, labels, from_of(v));
+			const accept = may_use(
+				mode,
+				mode === "group" ? (f) => f.can_group !== false || is_date(f) : (f) => !f.each
+			);
 			const rows = grouped(out.own, {
 				v,
 				self: link.options,
