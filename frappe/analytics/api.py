@@ -759,13 +759,16 @@ def _desk_denied(doc) -> list[str]:
 @frappe.whitelist()
 @frappe.read_only()
 def get_dashboards() -> dict:
-	"""The dashboards the user may add a chart to, and whether they may make one."""
+	"""The dashboards the user may add a chart to, and whether they may make one. One drawn by Desk's
+	own view (`desk_widgets`) is not one: Insights cannot draw it (critic 6 #10)."""
 	check_enabled()
 	names = [
 		d.name
 		for d in frappe.get_list("Dashboard", fields=["name"], order_by="modified desc", limit=100)
 		if frappe.has_permission("Dashboard", "write", d.name)
 	]
+	desk = desk_only(names)
+	names = [n for n in names if n not in desk]
 	return {"dashboards": names, "can_create": frappe.has_permission("Dashboard", "create")}
 
 
@@ -1478,7 +1481,9 @@ def column_left_out(value: dict, doctype: str, key: str) -> list[dict]:
 	spec = {
 		"version": 1,
 		"calculated": value["calculated"],
-		"metrics": [{"key": key, "label": label, "doctype": doctype, "aggregate": "sum", "field": key}],
+		"metrics": [
+			{"key": f"sum_of_{key}", "label": label, "doctype": doctype, "aggregate": "sum", "field": key}
+		],
 		"filters": value["filters"],
 	}
 	return engine.run(parse(spec)).get("left_out") or []
@@ -2291,6 +2296,15 @@ def desk_widgets(dashboards: list[str]) -> dict[str, tuple[int, int]]:
 	`get_permitted_charts` and `get_permitted_cards`, which its view calls)."""
 	from frappe.desk.doctype.dashboard.dashboard import get_permitted_cards, get_permitted_charts
 
+	return {
+		name: (n, len(get_permitted_charts(name)) + len(get_permitted_cards(name)))
+		for name, n in desk_only(dashboards).items()
+	}
+
+
+def desk_only(dashboards: list[str]) -> dict[str, int]:
+	"""Of the dashboards, those drawn by Desk's own view (Desk's charts and number cards, no items),
+	each with how many widgets it holds."""
 	if not dashboards:
 		return {}
 	widgets = {}
@@ -2309,11 +2323,7 @@ def desk_widgets(dashboards: list[str]) -> dict[str, tuple[int, int]]:
 			pluck="parent",
 		)
 	)
-	return {
-		name: (n, len(get_permitted_charts(name)) + len(get_permitted_cards(name)))
-		for name, n in widgets.items()
-		if name not in with_items
-	}
+	return {name: n for name, n in widgets.items() if name not in with_items}
 
 
 def _worked_with(metrics: list[dict], limit: int | None = DOCTYPES_SHOWN) -> list[str]:
