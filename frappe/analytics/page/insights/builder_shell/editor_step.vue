@@ -41,10 +41,14 @@ function enter(e) {
 </script>
 
 <template>
-	<div class="flex min-w-0 flex-1 flex-col" data-editor-step @keydown.enter.exact="enter">
+	<div
+		class="flex min-h-0 min-w-0 flex-1 flex-col"
+		data-editor-step
+		@keydown.enter.exact="enter"
+	>
 		<div
 			ref="body"
-			class="flex flex-1 flex-col gap-3 overflow-y-auto p-3"
+			class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3"
 			:style="{ maxHeight: max_height }"
 		>
 			<slot />

@@ -342,6 +342,7 @@ defineExpose({ back, done, depth });
 		<ConditionStep
 			v-if="kind === 'condition'"
 			:key="'c' + depth"
+			class="min-h-0"
 			:field="level.field"
 			:value="level.value !== undefined ? level.value : value"
 			:or="!!level.or"
@@ -355,8 +356,9 @@ defineExpose({ back, done, depth });
 			v-for="{ e, at } in editors"
 			v-show="kind === 'editor' && e === editor_entry"
 			:key="at"
-			class="contents"
+			class="contents [&>*]:min-h-0"
 		>
+			<!-- each editor shrinks to the popover's room, its own body scrolling (critic 6 r2 #2) -->
 			<component
 				:is="e.level.component"
 				v-if="e.level.component"

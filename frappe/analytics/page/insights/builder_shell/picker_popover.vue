@@ -50,6 +50,15 @@ const asking = ref(false);
 // Where neither side has its full height, its list is as tall as the room on the side it opens:
 // its search and its foot stay in the window.
 const FULL = 440;
+// the room a bar fixed at the window's foot takes (Desk's mobile nav at 390): no side counts it,
+// and the popover keeps out of it, its buttons on the screen (critic 6 r2 #2)
+function bar_height() {
+	const nav = document.querySelector("frappe-mobile-nav");
+	const r = nav?.getBoundingClientRect?.();
+	return r && r.height && r.top < window.innerHeight ? window.innerHeight - r.top : 0;
+}
+const bar = bar_height();
+const padding = { top: 10, right: 10, left: 10, bottom: 10 + bar };
 const LIST = 320;
 // a list of a few rows is as tall as its search, its rows and its foot; one the server searches,
 // a long one, or one whose rows open a step of their own keeps the full height
@@ -65,7 +74,7 @@ function needs(level) {
 function choose_side(full = props.full ?? needs(props.root)) {
 	const r = props.anchor?.getBoundingClientRect?.();
 	if (!r) return { side: "bottom", list: LIST };
-	const below = window.innerHeight - r.bottom - 14;
+	const below = window.innerHeight - bar - r.bottom - 14;
 	if (full < FULL)
 		return { side: below >= full || below >= r.top ? "bottom" : "top", list: LIST };
 	const fit = (room) => Math.max(120, Math.min(LIST, room - (FULL - LIST)));
@@ -102,18 +111,23 @@ function pick(e) {
 		:side="side"
 		align="start"
 		:offset="4"
+		:collision-padding="padding"
 		:dismissible="!asking"
 		@update:open="(v) => v || close()"
 	>
 		<template #trigger><span class="hidden" /></template>
 		<div
 			class="flex flex-col"
-			:style="{ width: (wide ? Math.max(px, 320) : px) + 'px' }"
+			:style="{
+				width: (wide ? Math.max(px, 320) : px) + 'px',
+				// never taller than the room on its side: an editor's body scrolls, its foot stays
+				maxHeight: 'var(--reka-popper-available-height)',
+			}"
 			data-picker-popover
 			:data-side="side"
 		>
 			<StepPicker
-				class="flex-1"
+				class="min-h-0 flex-1"
 				:root="root"
 				:current="current"
 				:value="value"
