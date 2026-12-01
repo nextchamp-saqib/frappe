@@ -23,8 +23,13 @@ class TestDashboard(IntegrationTestCase):
 				frappe.get_list("Dashboard")
 
 	def test_filters_that_are_not_a_list_are_refused(self):
-		for stored, words in (("5", "must be an object"), ('{"version": 1, "filters": 5}', "must be a list")):
-			dashboard = frappe.get_doc(
-				{"doctype": "Dashboard", "dashboard_name": "_Test Filters", "filters_json": stored}
-			)
-			self.assertRaisesRegex(frappe.ValidationError, words, dashboard.validate)
+		# while Insights is off, a dashboard gains no filters at all, whatever their shape
+		with self.change_settings("System Settings", enable_analytics=1):
+			for stored, words in (
+				("5", "must be an object"),
+				('{"version": 1, "filters": 5}', "must be a list"),
+			):
+				dashboard = frappe.get_doc(
+					{"doctype": "Dashboard", "dashboard_name": "_Test Filters", "filters_json": stored}
+				)
+				self.assertRaisesRegex(frappe.ValidationError, words, dashboard.validate)
