@@ -2167,7 +2167,7 @@ def condition_in_words(f, doctype=None) -> str:
 		label, kind = _("Document Status"), "list"
 		if field == PARENT_STATUS:
 			# a child row's document's status, said with whose it is, as Explore's panel says it
-			label = " › ".join((_(links.parent_of(doctype)), label))
+			label = " \u203a ".join((_(links.parent_of(doctype)), label))
 		words = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}
 		value = (
 			[words.get(frappe.utils.cint(v), v) for v in value]
