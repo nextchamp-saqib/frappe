@@ -271,10 +271,13 @@ def singular(text: str) -> str:
 	singular name and the plural alike ("orders" finds Order Value and Sales Orders, "entries"
 	Journal Entry, "taxes" Tax), as the island's pickers find a plural typed (option_list.js
 	`singulars`, critic 5 C-9). The stem is the shortest of the singulars it tries, so one LIKE
-	holds them all."""
+	holds them all. A word of five letters or more loses its last "e" too, so "quote" finds the
+	Quotation charts, as the pickers' `stems` do (critic 6 #43)."""
 	words = text.rsplit(" ", 1)
 	last = words[-1]
 	lower = last.lower()
+	if len(last) >= 5 and lower.endswith("e") and not lower.endswith("ee"):
+		return " ".join([*words[:-1], last[:-1]])
 	if len(last) < 4 or not lower.endswith("s") or lower.endswith("ss"):
 		return text
 	cut = 3 if lower.endswith("ies") else 2 if lower.endswith("es") else 1

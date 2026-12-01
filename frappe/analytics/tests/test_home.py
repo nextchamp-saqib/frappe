@@ -121,6 +121,10 @@ class TestInsightsHome(IntegrationTestCase):
 		self.assertEqual(singular("taxes"), "tax")
 		self.assertEqual(singular("address"), "address")
 		self.assertEqual(singular("gas"), "gas")
+		# critic 6 #43: "quote" finds what is named Quotation; a short word keeps its "e"
+		self.assertEqual(singular("quote"), "quot")
+		self.assertEqual(singular("rate"), "rate")
+		self.assertEqual(singular("fee"), "fee")
 
 	def test_the_lists_say_who_changed_a_record_by_full_name(self):
 		"""Ticket 134: the lists name who changed a record as home does, never "You" or an email."""
