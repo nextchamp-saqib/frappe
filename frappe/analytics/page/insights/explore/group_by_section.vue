@@ -54,6 +54,13 @@ function value_of(g) {
 	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
 	if (!c) return "";
+	const words = ranges_value(c);
+	// an amount of several currencies falls in a range by its own currency (critic 5 A-2)
+	return (ex.in_each_currency?.value?.groups || []).includes(c.fieldname)
+		? __("{0} in each currency", [words])
+		: words;
+}
+function ranges_value(c) {
 	const made = ranges_kind(c.ui.ranges, __, num);
 	if (made.kind === "steps") return __("by {0}", [num(made.size)]);
 	if (made.kind === "yes_no") return __("Yes and No");

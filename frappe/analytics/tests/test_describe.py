@@ -183,7 +183,13 @@ class TestDescribe(IntegrationTestCase):
 					self.assertEqual(api.condition_in_words([field, op, value], ENTRY), c["says"])
 					continue
 				self.assertEqual(
-					api.condition_words(c["label"], [field, op, value], c["kind"], c.get("check", False)),
+					api.condition_words(
+						c["label"],
+						[field, op, value],
+						c["kind"],
+						c.get("check", False),
+						c.get("each_currency", False),
+					),
 					c["says"],
 				)
 

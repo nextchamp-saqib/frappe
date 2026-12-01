@@ -1019,6 +1019,41 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertIn("adds amounts of two currencies", str(caught.exception))
 		frappe.clear_last_message()
 
+	def test_a_condition_on_an_amount_of_two_currencies_is_marked_in_each_currency(self):
+		"""A filter or a grouping in ranges over an amount whose rows are in two currencies compares
+		each row in its own: the result says which, for every screen and Flow to say "in each
+		currency" (critic 5 A-2, the effort owner's pick (a))."""
+		from frappe.analytics.api import get_rows
+
+		count = {"key": "n", "label": "N", "doctype": self.DOCTYPE, "aggregate": "count"}
+		over = ["amount", ">", 0]
+		mine = ["name", "in", self.amounts]
+		size = {"field": "amount", "key": "size", "ranges": [{"label": "small", "to": 6}]}
+		got = run({"version": 1, "metrics": [count], "filters": [over, mine], "group_by": [size]})
+		self.assertEqual(got["in_each_currency"], {"filters": ["amount"], "groups": ["size"]})
+		# one ledger, one currency: nothing to say
+		one = ["ledger", "=", self.ledgers[0]]
+		got = run({"version": 1, "metrics": [count], "filters": [over, mine, one], "group_by": [size]})
+		self.assertNotIn("in_each_currency", got)
+		# a list of the rows
+		rows = get_rows(
+			{"version": 1, "source": {"doctype": self.DOCTYPE}, "columns": ["name"], "filters": [over, mine]}
+		)
+		self.assertEqual(rows["in_each_currency"], {"filters": ["amount"]})
+		# a later step's rows, filtered by an amount each in its ledger's currency
+		spec = self.two_steps({}, group_by=("name", "ledger.currency"))
+		rows = get_rows(
+			{"version": 1, "source": {"step": "first"}, "steps": spec["steps"], "filters": [over]}
+		)
+		self.assertEqual(rows["in_each_currency"], {"filters": ["amount"]})
+		# a number over that step, filtered alike
+		on_step = {
+			**spec,
+			"metrics": [{"key": "n", "label": "N", "aggregate": "count", "step": "first"}],
+			"filters": [over],
+		}
+		self.assertEqual(run(on_step)["in_each_currency"], {"filters": ["amount"]})
+
 	def test_a_way_of_a_refused_step_fixes_both_steps(self):
 		refused = self.refused(self.two_steps({}))
 		self.assertEqual(refused["metrics"], ["total"])

@@ -201,6 +201,7 @@ def insights_query(
 		if result.get(key):
 			out[key] = result[key]
 	_add_limited_by(out, result)
+	_add_in_each_currency(out, result)
 	if len(result["rows"]) > MAX_ROWS:
 		out["note"] = _("Only the first {0} rows are shown here; a chart shows them all.").format(MAX_ROWS)
 	_add_explore(out, canonical, chart_type)
@@ -226,6 +227,7 @@ def _list_query(spec: dict) -> dict:
 	if result.get("not_permitted"):
 		out["not_permitted"] = result["not_permitted"]
 	_add_limited_by(out, result)
+	_add_in_each_currency(out, result)
 	_add_explore(out, dump_stored(parsed, "List"), "List")
 	return out
 
@@ -249,6 +251,19 @@ def _add_limited_by(out: dict, result: dict) -> None:
 		)
 	if notes:
 		out["limited_by_note"] = " ".join(notes)
+
+
+def _add_in_each_currency(out: dict, result: dict) -> None:
+	"""The conditions that compare amounts of several currencies, each row in its own, as the
+	result says them on screen ("Grand Total more than 10,00,000 in each currency", critic 5 A-2)."""
+	apart = result.get("in_each_currency")
+	if not apart:
+		return
+	out["in_each_currency"] = apart
+	names = [*apart.get("filters", []), *apart.get("groups", [])]
+	out["in_each_currency_note"] = _(
+		'The conditions on {0} compare each row\'s amount in its own currency: say "in each currency" with them.'
+	).format(", ".join(names))
 
 
 def _refused(e: Exception) -> dict:

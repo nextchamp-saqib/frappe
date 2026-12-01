@@ -471,6 +471,7 @@ const filter_fields = computed(() => data.value?.chart?.filter_fields || {});
 const own_filters_text = computed(() =>
 	describe_filters(own_spec.value?.filters || [], {
 		__,
+		apart: result.value?.in_each_currency?.filters || [],
 		// the chart's own fields by their labels, a Check's 1 as Yes (critic 5 A-4)
 		label_of: (f) => filter_fields.value[f]?.label || humanize(f),
 		field_of: (f) => filter_fields.value[f] || null,

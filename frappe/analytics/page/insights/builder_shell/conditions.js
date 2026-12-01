@@ -150,7 +150,16 @@ export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false
  * `label` names a list's value ("1" of a Check is "Yes"); `fmt` writes a number; `day` a date.
  * The item's words are `condition_words`' after the field's name and its "is": the same words,
  * cut, never others (critic 5 A-4). */
-export function condition_summary(
+export function condition_summary(filter, kind, opts = {}) {
+	const out = summary_of(filter, kind, opts);
+	// an amount of several currencies compares each row in its own (critic 5 A-2): the result says
+	// which (`in_each_currency`), and the condition says so wherever it is said
+	if (opts.each_currency && out.text)
+		return { ...out, text: (opts.__ || ID)("{0} in each currency", [out.text]) };
+	return out;
+}
+
+function summary_of(
 	filter,
 	kind,
 	{ label = String, fmt = String, day = String, __ = ID, all: every = false } = {}
@@ -271,7 +280,15 @@ export function kind_of_filter(f, field = null) {
  * `field_of` when the caller has it (a Check's 1 reads Yes, a document's status its word). */
 export function filter_words(
 	f,
-	{ label_of = (x) => x, field_of = () => null, fmt = String, day = String, __ = ID } = {}
+	{
+		label_of = (x) => x,
+		field_of = () => null,
+		fmt = String,
+		day = String,
+		__ = ID,
+		// the fields a result compares in each row's own currency (`in_each_currency`)
+		apart = [],
+	} = {}
 ) {
 	const field = field_of(f[0]) || null;
 	const label = (v) => {
@@ -280,5 +297,11 @@ export function filter_words(
 		if (ISO_DAY.test(String(v))) return day(v);
 		return __(String(v));
 	};
-	return condition_said(label_of(f[0]), f, kind_of_filter(f, field), { label, fmt, day, __ });
+	return condition_said(label_of(f[0]), f, kind_of_filter(f, field), {
+		label,
+		fmt,
+		day,
+		__,
+		each_currency: apart.includes(f[0]),
+	});
 }

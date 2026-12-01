@@ -298,6 +298,7 @@ const own_conditions = computed(() =>
 		const fields = ex.view(i).fields.value || [];
 		return describe_filters(f, {
 			__,
+			apart: ex.in_each_currency.value.filters || [],
 			label_of: (x) => ex.label_of(i, x),
 			field_of: (x) => fields.find((d) => d.fieldname === x) || null,
 			...value_formats(host),

@@ -263,9 +263,16 @@ test("a condition reads one way: the cases a metric's description shares", async
       : c.docstatus
       ? (v) => ["Draft", "Submitted", "Cancelled"][v]
       : String;
-    assert.equal(condition_said(c.label, c.filter, c.kind, { label }), c.says);
+    const each_currency = Boolean(c.each_currency);
+    assert.equal(
+      condition_said(c.label, c.filter, c.kind, { label, each_currency }),
+      c.says
+    );
     // the item says the same words after the field's name and its "is", never others
-    const { text, more } = condition_summary(c.filter, c.kind, { label });
+    const { text, more } = condition_summary(c.filter, c.kind, {
+      label,
+      each_currency,
+    });
     // cut to two names and a count, never other words
     assert.ok(more || c.says.endsWith(text), `${c.says} / ${text}`);
   }

@@ -360,7 +360,8 @@ function where_one(f) {
 	};
 	const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
 	const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);
-	return condition_said(cond_label(f[0]), f, kind, { label, fmt, day, __ });
+	const each_currency = (ex.in_each_currency?.value?.filters || []).includes(f[0]);
+	return condition_said(cond_label(f[0]), f, kind, { label, fmt, day, __, each_currency });
 }
 function where_words(where) {
 	return where.map(where_one).join(__(" and "));

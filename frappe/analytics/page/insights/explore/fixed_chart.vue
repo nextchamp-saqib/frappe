@@ -219,6 +219,7 @@ const list_filters = computed(() => {
 	const spec = props.chart.spec || {};
 	const out = describe_filters(spec.filters || [], {
 		__,
+		apart: result.value?.in_each_currency?.filters || [],
 		label_of,
 		field_of,
 		...value_formats(host),

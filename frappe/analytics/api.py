@@ -1421,6 +1421,29 @@ def preview_column(
 		return {"reason": strip_html(str(e))}
 
 
+def rows_in_each_currency(query: Rows, meta, parent_doctype, derived: dict) -> dict:
+	"""`{"in_each_currency": {"filters": [field]}}` when a filter of a DocType's rows compares
+	amounts of more than one currency, each row in its own (critic 5 A-2, `engine.in_each_currency`)."""
+	if not query.filters:
+		return {}
+	links_ = Links(query.source.doctype, query.source.parent_doctype)
+	read = engine.DocTypeRead(
+		doctype=query.source.doctype,
+		meta=meta,
+		parent_doctype=parent_doctype,
+		links=links_,
+		terms=engine.doctype_terms(derived, links_),
+		derived=derived,
+		filters=list(query.filters),
+	)
+	apart = [
+		n
+		for n in dict.fromkeys(engine.filter_fields_of(*query.filters))
+		if engine.amounts_apart(read, n, derived)
+	]
+	return {"in_each_currency": {"filters": apart}} if apart else {}
+
+
 def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -> dict:
 	"""A page of a DocType's rows. `with_name`: each row holds its document's name, a column or not,
 	so it can open it."""
@@ -1544,6 +1567,7 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 		"total_capped": total >= bound,
 		"start": start,
 		"limit": limit,
+		**rows_in_each_currency(query, meta, parent_doctype, derived),
 	}
 
 
@@ -1581,7 +1605,12 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 		limit=limit,
 		order_by=[(o.by, o.order) for o in query.order_by],
 	)
+	# a filter on an amount of several currencies compares each row in its own (critic 5 A-2)
+	apart = [
+		n for n in engine.filter_fields_of(*query.filters) if engine.step_column_apart(source.columns.get(n))
+	]
 	return {
+		**({"in_each_currency": {"filters": apart}} if apart else {}),
 		"columns": out_columns,
 		"rows": [{c: as_json_value(r.get(c)) for c in (*columns, *extra)} for r in data],
 		"total": total,
@@ -1776,12 +1805,17 @@ def condition_in_words(f, doctype=None) -> str:
 	return condition_words(label, [field, op, value], kind, check)
 
 
-def condition_words(label: str, f, kind: str | None = None, check: bool = False) -> str:
+def condition_words(
+	label: str, f, kind: str | None = None, check: bool = False, each_currency: bool = False
+) -> str:
 	"""A condition in the words every screen says it (`conditions.js` `condition_said`; the cases
 	in `builder_shell/conditions.cases.json` hold both to one sentence, critic 5 A-4): "Status is
 	Unpaid, Overdue", "Grand Total more than 3,00,000", "Is Return is Yes", "Created On This
 	month". `kind` is how the field is matched (list, number, text, date), else read from the value;
-	`check`: a Check's 1 and 0 read Yes and No."""
+	`check`: a Check's 1 and 0 read Yes and No; `each_currency`: an amount of several currencies,
+	compared in each row's own (a result's `in_each_currency`, critic 5 A-2)."""
+	if each_currency:
+		return _("{0} in each currency").format(condition_words(label, f, kind, check))
 	_field, op, value = f
 	op = str(op).lower()
 	one = value[0] if isinstance(value, list | tuple) and value else value

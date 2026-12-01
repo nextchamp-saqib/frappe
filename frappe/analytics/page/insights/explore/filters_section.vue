@@ -100,7 +100,9 @@ function summary(f) {
 		if (field?.fieldtype === "Check") return Number(v) ? __("Yes") : __("No");
 		return __(String(v));
 	};
-	return condition_summary(f, kind, { label, fmt, day, __ });
+	// an amount of several currencies is compared in each row's own (critic 5 A-2)
+	const each_currency = (ex.in_each_currency?.value?.filters || []).includes(f[0]);
+	return condition_summary(f, kind, { label, fmt, day, __, each_currency });
 }
 // a filter on a field the source no longer has is shown with its reason, never dropped (I3)
 function broken(f) {

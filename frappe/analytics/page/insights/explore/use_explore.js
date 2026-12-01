@@ -1295,7 +1295,13 @@ export function use_explore(props, { embedded = false } = {}) {
 		return `${base}${path}${qs ? `?${qs}` : ""}`;
 	}
 
+	// the conditions the result compares in each row's own currency: `{filters, groups}` (A-2)
+	const in_each_currency = computed(
+		() => (current_mode.value === "rows" ? rows.value : result.value)?.in_each_currency || {}
+	);
+
 	const api = {
+		in_each_currency,
 		steps,
 		at,
 		step,

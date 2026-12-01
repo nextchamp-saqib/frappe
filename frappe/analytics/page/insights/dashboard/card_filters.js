@@ -112,18 +112,20 @@ export function describe_filters(
 		// a number and a day in the site's formats, as the panel's items say them (`value_formats`)
 		fmt = String,
 		day = String,
+		// the fields the result compares in each row's own currency (`in_each_currency`, A-2)
+		apart = [],
 	} = {}
 ) {
 	const out = [];
 	for (const f of filters || []) {
 		// any of several conditions: each said, joined by "or"
 		if (f && !Array.isArray(f) && Array.isArray(f.any)) {
-			const parts = describe_filters(f.any, { __, label_of, field_of, fmt, day });
+			const parts = describe_filters(f.any, { __, label_of, field_of, fmt, day, apart });
 			if (parts.length) out.push(parts.join(` ${__("or")} `));
 			continue;
 		}
 		if (!Array.isArray(f) || f.length < 3) continue;
-		out.push(filter_words(f, { label_of, field_of, fmt, day, __ }));
+		out.push(filter_words(f, { label_of, field_of, fmt, day, __, apart }));
 	}
 	return out;
 }

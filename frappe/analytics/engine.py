@@ -63,6 +63,7 @@ from frappe.analytics.spec import (
 	dump_filter,
 	dump_step,
 	filter_fields,
+	is_currency_code,
 	leaves,
 	metric_of_doc,
 	parse,
@@ -583,6 +584,8 @@ class Query:
 			return result
 		if limits := limited_by(spec_doctypes(self.spec)):
 			result["limited_by"] = limits
+		if apart := self.in_each_currency():
+			result["in_each_currency"] = apart
 		if partial := self.partial_periods(keys):
 			result["partial"] = partial
 		if self.range:
@@ -1028,6 +1031,38 @@ class Query:
 		"""A metric read by a time interval needs a date field to put its rows on."""
 		if self.interval and not metric.date_field:
 			frappe.throw(_("Metric {0} has no date field for a time interval").format(metric.label))
+
+	def in_each_currency(self) -> dict:
+		"""The filters and the groupings in ranges that compare amounts of more than one currency,
+		each row in its own currency (critic 5 A-2): `{"filters": [field], "groups": [key]}`, for
+		a screen, Flow and a saved chart to say "in each currency" beside the condition. Empty when
+		every amount compared is in one currency."""
+		filters, groups = {}, {}
+		ranges = [g for g in self.group_by if isinstance(g, RangeGroup)]
+		for metric in self.metrics.values():
+			if not isinstance(metric, AggregateMetric):
+				continue
+			if metric.step:
+				source, on_result = self.step_plan(metric)
+
+				def apart(name, source=source):
+					return step_column_apart(source.columns.get(name))
+
+				names = filter_fields_of(*on_result)
+			else:
+				read = self.doctype_read(metric)
+
+				def apart(name, read=read):
+					return amounts_apart(read, name, self.derived)
+
+				names = [n for n in filter_fields_of(*read.filters) if read.has_field(n)]
+			for name in names:
+				if name not in filters and apart(name):
+					filters[name] = True
+			for g in ranges:
+				if g.key not in groups and apart(g.field):
+					groups[g.key] = True
+		return {k: list(v) for k, v in (("filters", filters), ("groups", groups)) if v}
 
 	def doctype_read(self, metric) -> "DocTypeRead":
 		"""How a metric reads its DocType: the source, and every filter it takes (its own first).
@@ -1835,6 +1870,30 @@ def is_term(fieldname: str, derived: dict) -> bool:
 	"""A field the engine cannot name by itself: a related value, a group in ranges, a linked
 	field's path."""
 	return fieldname in derived or "." in fieldname
+
+
+def amounts_apart(read, name: str, derived: dict) -> bool:
+	"""Whether `name`, an amount of a DocType's rows, is in more than one currency on the rows the
+	read keeps, its own filters on it aside: a condition on it compares each row in its own."""
+	links = read.links
+	if not read.has_field(name) or links.fieldtype_of(name, derived) != "Currency":
+		return False
+	path = links.currency_path_of(name, derived)
+	if not path or is_currency_code(path) or not links.can_read(path):
+		return False
+	terms = read.new_terms()
+	others = [f for f in read.filters if name not in filter_fields(f)]
+	q = read.query([terms(path).as_("currency")], others, terms=terms, distinct=True).limit(2)
+	return len({r[0] for r in q.run() if r[0]}) > 1
+
+
+def step_column_apart(column) -> bool:
+	"""Whether a step's column is an amount whose rows are in more than one currency."""
+	if not column:
+		return False
+	if by := column.get("currency_by"):
+		return len(set(by.get("currencies", {}).values())) > 1
+	return bool(column.get("currency_field")) and len(column.get("currencies") or ()) > 1
 
 
 def doctype_terms(derived: dict, links: Links):

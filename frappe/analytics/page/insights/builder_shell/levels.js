@@ -110,7 +110,16 @@ export function condition_level(
 	}
 	const set = !is_only && has_set(field);
 	if (kind !== "list")
-		return { ...head, field: { label: field.label, fieldtype: field.fieldtype, kind, set } };
+		return {
+			...head,
+			field: {
+				label: field.label,
+				fieldtype: field.fieldtype,
+				kind,
+				set,
+				fieldname: field.fieldname,
+			},
+		};
 	const f = reactive({
 		label: field.label,
 		fieldtype: field.fieldtype,

@@ -358,5 +358,16 @@
   "kind": "list",
   "docstatus": true,
   "says": "Document Status is Draft, Submitted"
+ },
+ {
+  "label": "Grand Total",
+  "filter": [
+   "grand_total",
+   ">",
+   500
+  ],
+  "kind": "number",
+  "each_currency": true,
+  "says": "Grand Total more than 500 in each currency"
  }
 ]

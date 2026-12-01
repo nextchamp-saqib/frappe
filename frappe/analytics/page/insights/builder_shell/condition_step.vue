@@ -12,7 +12,7 @@
 //     its separators; Enter applies, and the foot says what is missing before it can
 // "Is set" and "is not set" are offered where the field says `set`; what empty is, is the
 // engine's (IS_SET_EMPTY_VALUES).
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, ref, watch } from "vue";
 import { Button, Checkbox, DatePicker, Select, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -68,6 +68,18 @@ const root = ref(null);
 const list = ref(null);
 
 // is set, is not set: the same two words on every kind
+// an amount of several currencies is compared in each row's own (critic 5 A-2): the result marks
+// a filter on it, and a result's column says it before there is one (a filter from a column head)
+const explore = inject("explore", null);
+const each_currency = computed(() => {
+	const name = props.field.fieldname;
+	if (!explore || !name) return false;
+	if ((explore.in_each_currency?.value?.filters || []).includes(name)) return true;
+	const c = explore.result?.value?.columns?.find((x) => x.name === name);
+	if (!c) return false;
+	if (c.currency_by) return new Set(Object.values(c.currency_by.currencies || {})).size > 1;
+	return Boolean(c.currency_field) && (c.currencies || []).length > 1;
+});
 const SET_OPS = props.field.set
 	? [
 			{ label: __("is set"), value: "set" },
@@ -815,7 +827,14 @@ onMounted(() => {
 				<p v-if="is_set_op(op)" class="px-1 text-sm text-ink-gray-6">
 					{{ empty_words(op) }}
 				</p>
-				<div v-else class="flex items-center gap-2">
+				<p
+					v-else-if="each_currency"
+					class="px-1 text-sm text-ink-gray-6"
+					data-each-currency
+				>
+					{{ __("In each currency: each row is compared in its own") }}
+				</p>
+				<div v-if="!is_set_op(op)" class="flex items-center gap-2">
 					<TextInput
 						v-model="num"
 						size="sm"
