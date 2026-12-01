@@ -874,11 +874,18 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 
 <template>
 	<div ref="root_el" class="h-full" data-explore="root">
+		<!-- refused, or a DocType this site does not have: said once, with the ways out (T6, critic 6 #44) -->
 		<ResultState
-			v-if="ex.load_error.value && ex.load_kind.value === 'refused'"
+			v-if="ex.load_error.value && ['refused', 'missing'].includes(ex.load_kind.value)"
 			kind="refused"
 			:message="ex.load_error.value"
-			:detail="refused_detail(__)"
+			:detail="
+				ex.load_kind.value === 'missing'
+					? __(
+							'It may belong to an app this site does not have. Explore something else, or go Home.'
+					  )
+					: refused_detail(__)
+			"
 			:actions="refused_ways(__)"
 			data-explore="refused"
 			@action="(k) => refused_go(host, k)"
