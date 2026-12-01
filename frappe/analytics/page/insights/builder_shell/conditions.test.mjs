@@ -223,14 +223,20 @@ test("a group of a tree is said by its name, and keeps what is under it when edi
     filter_of("territory", "list", value, String, { tree: true }),
     f
   );
-  // a new pick of one group on a tree holds what is under it; two groups, or "is not", by name
+  // a new pick of one group on a tree holds what is under it, and of two groups what is under
+  // either, one condition, so a step with no "Or…" (an If column's) applies it (ticket 171);
+  // "is not" by name
   assert.deepEqual(
     filter_of("territory", "list", ["North India"], String, { tree: true }),
     ["territory", UNDER, "North India"]
   );
   assert.deepEqual(
     filter_of("territory", "list", ["India", "Nepal"], String, { tree: true }),
-    ["territory", "in", ["India", "Nepal"]]
+    ["territory", UNDER, ["India", "Nepal"]]
+  );
+  assert.deepEqual(
+    condition_value(["territory", UNDER, ["India", "Nepal"]], "list"),
+    ["India", "Nepal"]
   );
   assert.deepEqual(
     filter_of("territory", "list", { not: true, values: ["India"] }, String, {

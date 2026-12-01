@@ -1,7 +1,7 @@
 // A filter of a step ([field, op, value], as the spec holds it) as the condition step edits it, and
 // back; and what its item says (grammar I2). Kept apart from the components so it is tested.
 //   a list    [values] | { not: true, values }   ↔  "=", "!=", "in", "not in", and on a tree that
-//                                                   holds groups one value is it or under it, the
+//                                                   holds groups each value is it or under it, the
 //                                                   framework's "descendants of (inclusive)"
 //             { op: "like" | "not like", value }  ↔  "like", "not like" (a Link's)
 //   a number  { op, value, to? }                  ↔  "=", "!=", ">", ">=", "<", "<=", "between"
@@ -125,8 +125,8 @@ export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false
 		const not = !Array.isArray(value) && value.not;
 		const values = (Array.isArray(value) ? value : value.values || []).map(raw);
 		if (!values.length) return null;
-		// a group of a tree holds the records under it
-		if (values.length === 1 && tree && !not) return [fieldname, UNDER, values[0]];
+		// a group of a tree holds the records under it; several groups, the records under any
+		if (tree && !not) return [fieldname, UNDER, values.length === 1 ? values[0] : values];
 		if (values.length === 1) return [fieldname, not ? "!=" : "=", values[0]];
 		return [fieldname, not ? "not in" : "in", values];
 	}

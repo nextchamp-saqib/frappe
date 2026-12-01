@@ -123,12 +123,6 @@ const match = ref(
 const negate = computed(() => (match.value === "not" ? "not" : "is"));
 const checklist = computed(() => match.value === "is" || match.value === "not");
 const words = ref(["like", "not like"].includes(props.value?.op) ? props.value.value ?? "" : "");
-// a group takes in what is under it, one group a condition
-const tree_many = computed(() =>
-	props.field.tree && match.value === "is" && picked.value.size > 1
-		? __("A group takes in what is under it: pick one, and Or… for the next")
-		: ""
-);
 // a new way of matching takes the focus to what it asks for
 watch(match, () => nextTick(() => root.value?.querySelector("[data-match-body] input")?.focus()));
 const search = ref("");
@@ -384,8 +378,7 @@ const why_not = computed(() => {
 	}
 	if (kind.value === "list") {
 		if (checklist.value && values_loading.value) return __("Loading the values…");
-		if (checklist.value) return tree_many.value;
-		if (is_set_op(match.value)) return "";
+		if (checklist.value || is_set_op(match.value)) return "";
 		return String(words.value).trim() ? "" : __("Type a value");
 	}
 	if (kind.value !== "number") return "";
@@ -565,14 +558,6 @@ onMounted(() => {
 					:empty_text="values_empty"
 					@pick="click_toggle"
 				/>
-				<p
-					v-if="tree_many"
-					class="mt-auto border-t border-outline-gray-1 px-2.5 py-1.5 text-sm text-ink-gray-6"
-					role="status"
-					data-step-why
-				>
-					{{ tree_many }}
-				</p>
 			</template>
 			<div v-else class="flex flex-col gap-2 p-2" data-match-body>
 				<TextInput
@@ -593,8 +578,7 @@ onMounted(() => {
 			applies comes first, so a 271px panel still says it beside "n chosen" (grammar A2,
 			critic 5 B-9) -->
 			<div
-				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
-				:class="{ 'mt-auto': !tree_many || !checklist }"
+				class="mt-auto flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				data-step-foot
 			>
 				<span
