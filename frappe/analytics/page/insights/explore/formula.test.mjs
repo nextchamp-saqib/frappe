@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parse_text, unit_of, unknown_name } from "./formula.js";
+import {
+  parse_text,
+  read_typed,
+  said_names,
+  unit_of,
+  unknown_name,
+} from "./formula.js";
 
 // values by key: an amount, a count, a plain number and a percent
 const FORMATS = {
@@ -51,4 +57,94 @@ test("critic 5 C-29: words that name nothing the box can take are said, a number
   assert.equal(unknown_name("bill", labels, "value"), "");
   assert.equal(unknown_name("12.5", labels, "value"), "");
   assert.equal(unknown_name("  ", labels, "value"), "");
+});
+
+// The formula box's grammar (critic 6 #8): what is typed or pasted, against the parts it gives and
+// what stays typed. Both boxes read through it: a Formula value's and a new column's.
+const CHOICES = [
+  { label: "Count", token: { v: "count" } },
+  { label: "Count of Customers", token: { v: "customers" } },
+  { label: "Advance Paid", token: { v: "advance_paid" } },
+  {
+    label: "Grand Total",
+    hint: "company currency",
+    token: { v: "base_grand_total" },
+  },
+  {
+    label: "Grand Total",
+    hint: "invoice currency",
+    token: { v: "grand_total" },
+  },
+  { label: "Total (Company Currency)", token: { v: "base_total" } },
+  { label: "2026 Target", token: { v: "target" } },
+];
+const C = { v: "count" };
+const AP = { v: "advance_paid" };
+const PLUS = { op: "+" };
+const one = { n: "1" };
+
+for (const [typed, tokens, rest, final = true] of [
+  // a name, a sign and a number, with or without spaces, in any case
+  ["Count + 1", [C, PLUS, one], ""],
+  ["Count+1", [C, PLUS, one], ""],
+  ["count + 1", [C, PLUS, one], ""],
+  ["Count + 1.5", [C, PLUS, { n: "1.5" }], ""],
+  // a name with spaces, a name that starts another, a name with brackets, a name that starts with a digit
+  ["Advance Paid + 1", [AP, PLUS, one], ""],
+  ["Count of Customers - Count", [{ v: "customers" }, { op: "-" }, C], ""],
+  [
+    "Total (Company Currency) / 100",
+    [{ v: "base_total" }, { op: "/" }, { n: "100" }],
+    "",
+  ],
+  ["2026 Target * 2", [{ v: "target" }, { op: "*" }, { n: "2" }], ""],
+  // twins by their hint; the name alone names two, so it stays typed for the person to pick
+  [
+    "Grand Total (invoice currency) × 2",
+    [{ v: "grand_total" }, { op: "*" }, { n: "2" }],
+    "",
+  ],
+  ["Grand Total + 1", [], "Grand Total + 1"],
+  // brackets and the signs as the buttons write them
+  [
+    "(Count + 1) * 2",
+    [{ p: "(" }, C, PLUS, one, { p: ")" }, { op: "*" }, { n: "2" }],
+    "",
+  ],
+  ["2 ÷ Count − 1", [{ n: "2" }, { op: "/" }, C, { op: "-" }, one], ""],
+  // a word that names nothing stays typed, with all after it, at the start, the middle and the end
+  ["Foo + Count", [], "Foo + Count"],
+  ["Count + Foo + 1", [C, PLUS], "Foo + 1"],
+  ["Count + Foo", [C, PLUS], "Foo"],
+  // while typing, the last word may still grow into a longer name, and a number into a longer one
+  ["Count", [], "Count", false],
+  ["Count + 1", [C, PLUS], "1", false],
+  ["Count of", [], "Count of", false],
+]) {
+  test(`the box reads ${JSON.stringify(typed)}${
+    final ? "" : " while typing"
+  }`, () => {
+    const read = read_typed(typed, CHOICES, { final });
+    assert.deepEqual(read.tokens, tokens);
+    assert.equal(read.rest, rest);
+  });
+}
+
+test("critic 6 #8: the word a box cannot read is named alone, not with the signs after it", () => {
+  const labels = said_names(CHOICES);
+  assert.equal(read_typed("Count + Foo + 1", CHOICES).word, "Foo");
+  assert.equal(read_typed("Grand Total + 1", CHOICES).word, "Grand Total");
+  assert.equal(
+    read_typed("Grand Total (inv", CHOICES, { final: false }).word,
+    "Grand Total (inv"
+  );
+  assert.equal(
+    unknown_name("Foo + 1", labels, "value"),
+    'No value named "Foo": pick one, or take the words out.'
+  );
+  assert.equal(
+    unknown_name("Grand Total + 1", labels, "value"),
+    '"Grand Total" names more than one value: pick one from the list.'
+  );
+  assert.equal(unknown_name("Grand Total (inv", labels, "value"), "");
 });

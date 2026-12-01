@@ -11,7 +11,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "./editor_step.vue";
 import FormulaBox from "./formula_box.vue";
-import { evaluate, problem, unit_of, unknown_name } from "../explore/formula.js";
+import { evaluate, problem, said_names, unit_of, unknown_name } from "../explore/formula.js";
 
 const props = defineProps({
 	// the formula it opens on, or null for a new one
@@ -99,8 +99,10 @@ const missing = computed(() =>
 const why_not = computed(() => {
 	if (!label.value.trim()) return __("Give the formula a name.");
 	if (missing.value) return __("A value it names was removed: take it out.");
-	const labels = choices.value.map((c) => c.label);
-	return unknown_name(typed.value, labels, __("value"), __) || problem(line.value, __);
+	return (
+		unknown_name(typed.value, said_names(choices.value), __("value"), __) ||
+		problem(line.value, __)
+	);
 });
 const samples = computed(() =>
 	!props.sample ? [] : Array.isArray(props.sample) ? props.sample : [props.sample]

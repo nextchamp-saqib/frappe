@@ -8,7 +8,7 @@ import { computed, nextTick, ref } from "vue";
 import { Button, ItemListRow } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
-import { SIGN, text_of } from "../explore/formula.js";
+import { SIGN, read_typed, text_of } from "../explore/formula.js";
 
 const props = defineProps({
 	// what a chip can name, drawn as buttons under the box: [{ key, label, token, hint? }]
@@ -31,47 +31,61 @@ const input = ref(null);
 const hl = ref(0);
 // what typing finds a choice by: its name and its hint, as the field's own label writes a twin
 // ("Total (Company Currency)", critic 5 C-7)
+const pool = computed(() => props.search || props.choices);
 const said = (c) => (c.hint ? `${c.label} (${c.hint})` : c.label).toLowerCase();
+// what is typed and not read yet, and the word being typed (critic 6 #8): one reading for every
+// key, button and paste, read_typed's
+const reading = computed(() => read_typed(typed.value, pool.value, { final: false }));
 const suggestions = computed(() => {
-	const q = typed.value.trim().toLowerCase();
+	const q = reading.value.word.toLowerCase();
 	if (!q || /^[\d.]+$/.test(q)) return [];
-	const all = (props.search || props.choices).filter((v) => said(v).includes(q));
-	// a name's start first
-	return all.sort((a, b) => said(b).startsWith(q) - said(a).startsWith(q));
+	// the name typed whole first, then a name's start
+	const rank = (v) => (v.label.toLowerCase() === q ? 2 : said(v).startsWith(q) ? 1 : 0);
+	return pool.value.filter((v) => said(v).includes(q)).sort((a, b) => rank(b) - rank(a));
 });
-// one write for all the parts a key adds: the model is the owner's, and reads the old tokens
-// until the owner draws again, so a second write in the same key would drop the first
-function push(...parts) {
-	tokens.value = [...tokens.value, ...parts];
-	typed.value = "";
+// a twin's hint, on its chip and its button as on its row (critic 6 #38): "Grand Total" alone
+// would read as either
+const same_token = (a, b) => (a.v ? a.v === b.v : a.part !== undefined && a.part === b.part);
+function twin_hint(t) {
+	const c = pool.value.find((x) => same_token(x.token, t));
+	if (!c?.hint) return "";
+	return pool.value.some((x) => x !== c && x.label === c.label) ? c.hint : "";
+}
+const chip_words = (t) => (twin_hint(t) ? `${props.name(t)} (${twin_hint(t)})` : props.name(t));
+function done(parts, rest = "") {
+	if (parts.length) tokens.value = [...tokens.value, ...parts];
+	typed.value = rest;
 	hl.value = 0;
 	nextTick(() => input.value?.focus());
 }
-// a number still being typed, as its part
-function typed_number() {
-	const n = typed.value.trim();
-	return /^\d+(\.\d+)?$/.test(n) ? [{ n }] : [];
+// one write for all the parts a key adds: the model is the owner's, and reads the old tokens
+// until the owner draws again, so a second write in the same key would drop the first
+function push(...parts) {
+	done(parts);
 }
-function flush_number() {
-	const n = typed_number();
-	if (n.length) push(...n);
+// the text read as parts, as far as it reads: a word it cannot read stays typed with all after
+// it, signs too, so nothing typed is dropped and the foot names that word
+function take(text) {
+	const r = read_typed(text, pool.value);
+	done(r.tokens, r.rest);
+}
+// a suggestion takes the place of the word being typed; what follows it is read on
+function choose(s) {
+	const r = reading.value;
+	const after = read_typed(r.rest.trimStart().slice(r.word.length), pool.value);
+	done([...r.tokens, { ...s.token }, ...after.tokens], after.rest);
 }
 function keys(e) {
 	const ch = e.key;
 	// a sign or a bracket that goes on a name a choice has is part of it: "Grand Total (INR)"
-	const q = (typed.value + ch).trim().toLowerCase();
+	const q = (reading.value.rest + ch).trim().toLowerCase();
 	const in_name =
-		!/^[\d.]+$/.test(typed.value.trim()) &&
-		typed.value.trim() &&
-		(props.search || props.choices).some((c) => said(c).includes(q));
+		reading.value.rest.trim() &&
+		!/^[\d.]+$/.test(reading.value.rest.trim()) &&
+		pool.value.some((c) => said(c).includes(q));
 	if (ch.length === 1 && "+-*/×÷−()".includes(ch) && !in_name) {
 		e.preventDefault();
-		// a word that names nothing stays typed, so the box says so: a sign never drops it (C-29)
-		if (typed.value.trim() && !typed_number().length) return;
-		const part = "()".includes(ch)
-			? { p: ch }
-			: { op: { "×": "*", "÷": "/", "−": "-" }[ch] || ch };
-		push(...typed_number(), part);
+		take(typed.value + ch);
 	} else if (ch === "Backspace" && !typed.value && tokens.value.length) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -85,15 +99,24 @@ function keys(e) {
 	} else if (ch === "Enter") {
 		e.preventDefault();
 		e.stopPropagation();
-		if (suggestions.value.length) push({ ...suggestions.value[hl.value].token });
-		else if (typed.value.trim()) flush_number();
+		if (suggestions.value.length) choose(suggestions.value[hl.value]);
+		else if (typed.value.trim()) take(typed.value);
 		else emit("apply");
 	}
 }
-const words = computed(() => (tokens.value.length ? text_of(tokens.value, props.name) : ""));
+// a pasted formula is read as typed whole: "Count + 1" is a chip, a sign and a number
+function paste(e) {
+	e.preventDefault();
+	take(typed.value + (e.clipboardData?.getData("text") || ""));
+}
+const words = computed(() => (tokens.value.length ? text_of(tokens.value, chip_words) : ""));
 const is_named = (t) => t.v || t.part !== undefined;
 
-defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScroll: true }) });
+defineExpose({
+	push,
+	flush_number: () => typed.value.trim() && take(typed.value),
+	focus: () => input.value?.focus({ preventScroll: true }),
+});
 </script>
 
 <template>
@@ -109,9 +132,12 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 					v-if="is_named(t)"
 					class="inline-block h-6 max-w-full truncate rounded-3 bg-surface-white px-1.5 text-base leading-6 shadow-sm"
 					:class="missing(t) ? 'text-ink-red-7' : 'text-ink-gray-8'"
-					:title="name(t)"
+					:title="chip_words(t)"
 					data-chip
-					>{{ name(t) }}</span
+					>{{ name(t)
+					}}<span v-if="twin_hint(t)" class="ml-1 text-ink-gray-5">{{
+						twin_hint(t)
+					}}</span></span
 				>
 				<span v-else class="px-0.5 text-base text-ink-gray-6">{{
 					t.op ? SIGN[t.op] : t.p ?? t.n
@@ -126,6 +152,7 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 				:aria-label="words ? __('Formula: {0}', [words]) : label || __('Formula')"
 				data-formula-typed
 				@keydown="keys"
+				@paste="paste"
 			/>
 		</div>
 		<div
@@ -142,16 +169,14 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 				:aria-selected="k === hl"
 				:active="k === hl"
 				@mousemove="hl = k"
-				@click="push({ ...s.token })"
+				@click="choose(s)"
 			>
 				<template #prefix
 					><span :class="s.icon || 'lucide-sigma'" class="size-4 text-ink-gray-5"
 				/></template>
 				{{ s.label }}
 				<template #suffix
-					><span class="text-xs text-ink-gray-5">{{
-						k === hl ? __("Enter") : s.hint || ""
-					}}</span></template
+					><span class="text-xs text-ink-gray-5">{{ s.hint || "" }}</span></template
 				>
 			</ItemListRow>
 		</div>
@@ -161,8 +186,8 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 				:key="c.key"
 				size="sm"
 				class="max-w-full"
-				:label="c.label"
-				:tooltip="c.label"
+				:label="chip_words(c.token)"
+				:tooltip="chip_words(c.token)"
 				data-formula-value
 				@click="push({ ...c.token })"
 			/>
@@ -173,20 +198,10 @@ defineExpose({ push, flush_number, focus: () => input.value?.focus({ preventScro
 				variant="ghost"
 				:label="s"
 				:aria-label="s"
-				@click="push(...typed_number(), { op })"
+				@click="take(typed + op)"
 			/>
-			<Button
-				size="sm"
-				variant="ghost"
-				label="("
-				@click="push(...typed_number(), { p: '(' })"
-			/>
-			<Button
-				size="sm"
-				variant="ghost"
-				label=")"
-				@click="push(...typed_number(), { p: ')' })"
-			/>
+			<Button size="sm" variant="ghost" label="(" @click="take(typed + '(')" />
+			<Button size="sm" variant="ghost" label=")" @click="take(typed + ')')" />
 			<slot name="add" />
 		</div>
 	</div>

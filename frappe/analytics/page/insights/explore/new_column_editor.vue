@@ -14,7 +14,7 @@ import EditorStep from "../builder_shell/editor_step.vue";
 import FormulaBox from "../builder_shell/formula_box.vue";
 import { condition_kind, condition_said, filter_of } from "../builder_shell/conditions.js";
 import { fields_level, raw_value } from "../builder_shell/levels.js";
-import { unit_of, unknown_name } from "./formula.js";
+import { said_names, unit_of, unknown_name } from "./formula.js";
 import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import {
 	KINDS,
@@ -376,7 +376,7 @@ const why_not = computed(
 			(inner_function(typed.value, __) ||
 				unknown_name(
 					typed.value,
-					searchable.value.map((x) => x.label),
+					said_names(searchable.value),
 					__("number field"),
 					__
 				))) ||

@@ -75,13 +75,84 @@ export function problem(tokens, __ = ID) {
 	return "";
 }
 
-/** Words typed in a formula box that are no number and start no name it can take, said with
- * what to do (critic 5 C-29): 'No value named "zzz": pick one, or take the words out.'. `labels`
- * are the names the box finds by typing; `noun` what they are ("value", "field"). */
+const SIGN_KEYS = { "+": "+", "-": "-", "*": "*", "/": "/", "×": "*", "÷": "/", "−": "-" };
+const BOUNDARY = /[\s+\-*/×÷−()]/;
+
+/** The first word of typed text a box cannot read as it stands: up to its first sign or closing
+ * bracket, as a name never holds one. */
+function first_word(text) {
+	return String(text || "")
+		.split(/[+*/×÷−)]|\s-|-\s/)[0]
+		.trim();
+}
+
+/** The names a box's choices are found by: each label, and a twin's "label (hint)". */
+export function said_names(choices) {
+	return choices.flatMap((c) => (c.hint ? [c.label, `${c.label} (${c.hint})`] : [c.label]));
+}
+
+/** What is typed or pasted in a formula box, read as its parts (critic 6 #8): names of `choices`
+ * ({ label, hint?, token }; a twin by "label (hint)", a label two share by neither), numbers,
+ * signs and brackets, left to right, case aside. Reading stops at a word it cannot read; that
+ * and all after it stay typed (`rest`), and `word` is that word alone. While typing (`final`
+ * false) the last name or number is not read yet: it may grow into a longer one. */
+export function read_typed(text, choices, { final = true } = {}) {
+	const s = String(text || "");
+	const shared = new Map();
+	for (const c of choices)
+		shared.set(c.label.toLowerCase(), (shared.get(c.label.toLowerCase()) || 0) + 1);
+	const names = [];
+	for (const c of choices) {
+		if (c.hint) names.push([`${c.label} (${c.hint})`.toLowerCase(), c.token]);
+		if (shared.get(c.label.toLowerCase()) === 1) names.push([c.label.toLowerCase(), c.token]);
+	}
+	names.sort((a, b) => b[0].length - a[0].length);
+	// a name or a number ends at a sign, a bracket or a space; at the end only once typing ends
+	const ends = (low, k) => (k === low.length ? final : BOUNDARY.test(low[k]));
+	const tokens = [];
+	let at = 0;
+	while (at < s.length) {
+		if (/\s/.test(s[at])) {
+			at++;
+			continue;
+		}
+		const low = s.slice(at).toLowerCase();
+		const hit = names.find(([n]) => low.startsWith(n) && ends(low, n.length));
+		// while typing, "Count of" may yet be "Count of Customers"
+		if (
+			!final &&
+			names.some(([n]) => n.length > low.trimEnd().length && n.startsWith(low.trimEnd()))
+		)
+			break;
+		const number = /^\d+(\.\d+)?/.exec(low);
+		if (hit) {
+			tokens.push({ ...hit[1] });
+			at += hit[0].length;
+		} else if (number && ends(low, number[0].length)) {
+			tokens.push({ n: number[0] });
+			at += number[0].length;
+		} else if (SIGN_KEYS[low[0]]) {
+			tokens.push({ op: SIGN_KEYS[low[0]] });
+			at++;
+		} else if ("()".includes(low[0])) {
+			tokens.push({ p: low[0] });
+			at++;
+		} else break;
+	}
+	const rest = s.slice(at);
+	return { tokens, rest, word: first_word(rest) };
+}
+
+/** Words typed in a formula box that it cannot read, said with what to do (critic 5 C-29, critic 6
+ * #8): 'No value named "zzz": pick one, or take the words out.', or a name two share. Only the
+ * first such word is named, not the signs after it. `labels` are the names the box finds by
+ * typing (`said_names`); `noun` what they are ("value", "field"). */
 export function unknown_name(typed, labels, noun, __ = ID) {
-	const q = String(typed || "").trim();
+	const q = first_word(typed);
 	if (!q || /^[\d.]+$/.test(q)) return "";
 	const low = q.toLowerCase();
+	if (labels.filter((l) => String(l).toLowerCase() === low).length > 1)
+		return __('"{0}" names more than one {1}: pick one from the list.', [q, noun]);
 	if (labels.some((l) => String(l).toLowerCase().includes(low))) return "";
 	return __('No {0} named "{1}": pick one, or take the words out.', [noun, q]);
 }
