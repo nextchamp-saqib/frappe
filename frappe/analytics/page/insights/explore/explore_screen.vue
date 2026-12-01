@@ -56,9 +56,18 @@ import SaveDialog from "./save_dialog.vue";
 import StepSections from "./step_sections.vue";
 import { head_options } from "./head_menu.js";
 import { orderable_groups, other_refusal, show_words } from "./order.js";
+import { hold_focus } from "../builder_shell/focus_back.js";
 import ShowEditor from "./show_editor.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
-import { cannot_save, offers_next, plural, spec_filters, takes_show } from "./state.js";
+import {
+	cannot_save,
+	offers_next,
+	other_after,
+	plural,
+	reads_groups,
+	spec_filters,
+	takes_show,
+} from "./state.js";
 import { use_explore } from "./use_explore.js";
 
 const props = defineProps({
@@ -113,6 +122,19 @@ const made_from = computed(() =>
 
 // Keep: the way shown for the visit becomes the chart's, saved at once
 const keeping_way = ref(false);
+// a way taken: the grouping it added takes the focus, where the change shows; with none, Group
+// By's + (critic 5 C-21: the button that had it is gone, and the focus fell to the page)
+async function take_way(way) {
+	const i = ex.at.value;
+	const had = new Set((ex.steps.value[i]?.group || []).map((g) => g.field));
+	await ex.take_way(way);
+	const k = (ex.steps.value[i]?.group || []).findIndex((g) => !had.has(g.field));
+	hold_focus(
+		() =>
+			root_el.value?.querySelector(`[data-focus-key="group:${i}:${k}"]`) ||
+			root_el.value?.querySelector("[data-section-group] [data-add]")
+	);
+}
 async function keep_way() {
 	keeping_way.value = true;
 	ex.visit_keep();
@@ -283,7 +305,7 @@ const subtitle = computed(() => {
 	// a later step works on the first step's rows: the period is the first step's, and the
 	// filters are every step's, in their order
 	const range = ex.steps.value[0]?.range;
-	return card_subtitle({
+	const line = card_subtitle({
 		description: o.description,
 		show_period: o.show_period !== false,
 		any_time_beside_a_day: !range && step_filters.value.some(has_day_filter),
@@ -296,6 +318,27 @@ const subtitle = computed(() => {
 		own: own_conditions.value,
 		__,
 	});
+	// the first N after the filters they are taken from, as its own part
+	return [line, shown_after.value].filter(Boolean).join(" · ");
+});
+// the first N taken from the groups a filter on the result keeps, said after that filter, as the
+// result is made (critic 5 A-1)
+const shown_after = computed(() => {
+	const all = ex.steps.value;
+	const i = all.indexOf(step.value);
+	if (!takes_show(all, i)) return "";
+	const before = all[i - 1];
+	const v = ex.view(i - 1);
+	const labels = v.labels.value;
+	const parts = {
+		groups: orderable_groups(before, (f) => v.label_of(v.at.value, f)),
+		labels,
+		names: labels.map((l, k) => [l, v.value_keys.value[k]]),
+	};
+	const no_other = Boolean(
+		ex.result.value?.other_refused || other_after(all, i - 1, labels, __)
+	);
+	return show_words(before, parts, __, { no_other });
 });
 // the title over that line: the Chart tab's, or the chart's, unless the page's head says it (a
 // saved chart's name is the page's title, said once)
@@ -422,11 +465,11 @@ const table_words = computed(() => {
 // each head of the result is a menu (choice 18 C): the panel's own steps, on the step shown
 const panel_ask = ref(null); // {kind: "filter", step, key, anchor}: a section opens its step
 provide("panel_ask", panel_ask);
-// the step whose sort orders the table: after a filter on a result that shows its first N, the
-// grouped step's Order, which takes them (critic 4 F-1)
+// the step whose sort orders the table: after a filter on a grouped result, the grouped step's
+// Order, which the rows keep and its item says (critic 4 F-1, critic 5 C-13)
 const sorted_step = computed(() => {
 	const i = ex.steps.value.indexOf(step.value);
-	return takes_show(ex.steps.value, i) ? ex.steps.value[i - 1] : step.value;
+	return reads_groups(ex.steps.value, i) ? ex.steps.value[i - 1] : step.value;
 });
 function head_menu(c) {
 	const s = step.value;
@@ -986,7 +1029,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:refused="ex.refused.value"
 					:taking="ex.taking.value"
 					data-explore="currency-refusal"
-					@take="ex.take_way"
+					@take="take_way"
 				/>
 				<!-- what the result is: its title where the page's head does not say it, and its period
 				and filters (U4), over whatever shows under it -->

@@ -242,6 +242,15 @@ function blocked(n) {
 }
 function actions(n) {
 	const own = [];
+	// a formula opens in its editor, which names it too; its list is a Back away (A1b, critic 5
+	// C-2): the row its current choice is, so the picker opens one step into it
+	if (n.kind === "formula" && !n.show_as)
+		own.push({
+			key: "formula",
+			label: __("Change the formula…"),
+			icon: "lucide-square-function",
+			next: () => ({ kind: "editor", editor: "formula", title: __("Formula") }),
+		});
 	// a formula is named in its own editor, and an added column after its value
 	if (n.kind !== "formula" && !n.show_as)
 		own.push({
@@ -549,6 +558,10 @@ function picked({ item, value, path }) {
 		const named = own_name(old);
 		numbers[k] = { ...n, id: old.id, ...(named ? { label: named, key: old.key } : {}) };
 		if (!numbers[k].key) delete numbers[k].key;
+		// what a later step rests on it (a filter on its column) goes with the change: asked
+		// first, naming it, never silently (A4, N6, critic 5 C-10)
+		const later = ex.gone_with((s) => (s.numbers = numbers));
+		if (later.length) return (asking.value = { k, resting: [], later, change: numbers });
 		return set_numbers(numbers);
 	}
 	set_numbers(
@@ -657,16 +670,23 @@ function keep_way_group() {
 }
 const asking = ref(null);
 function remove_with_formulas() {
-	const { k, resting, later } = asking.value;
+	const { k, resting, later, change } = asking.value;
 	asking.value = null;
 	if (later.length) ex.asked();
+	if (change) return set_numbers(change);
 	set_numbers(shown.value.filter((x, i) => i !== k && !resting.includes(x)));
 	drop_month();
 	keep_way_group();
 }
 const asking_words = computed(() => {
 	if (!asking.value) return "";
-	const { k, resting, later } = asking.value;
+	const { k, resting, later, change } = asking.value;
+	if (change)
+		return __("Change {0} to {1}, and remove {2}?", [
+			label(shown.value[k], k),
+			own_name(change[k]) || product_name(change[k]),
+			later.join(", "),
+		]);
 	const names = resting.map((x) => label(x, shown.value.indexOf(x)));
 	const parts = [...later];
 	if (names.length === 1) parts.unshift(__("the formula {0}", [names[0]]));
@@ -914,7 +934,7 @@ function metric_doc(n) {
 	<Dialog
 		size="md"
 		:open="Boolean(asking)"
-		:title="__('Remove a value a formula uses')"
+		:title="asking?.change ? __('Change a value in use') : __('Remove a value a formula uses')"
 		@update:open="(v) => v || (asking = null)"
 	>
 		<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking_words }}</p>
@@ -924,7 +944,7 @@ function metric_doc(n) {
 				<Button
 					variant="solid"
 					theme="red"
-					:label="__('Remove')"
+					:label="asking?.change ? __('Change') : __('Remove')"
 					data-confirm-remove
 					@click="remove_with_formulas"
 				/>
