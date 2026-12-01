@@ -1037,7 +1037,8 @@ class Query:
 	def left_out(self) -> list[dict]:
 		"""The rows a number over a new column leaves out because the column has no value there: two
 		of its amounts are in different currencies (`calculated.Column.currency_gap`, critic 5 C-6).
-		`[{"metric", "label", "doctype", "rows"}]`, for the result to say, as it says what a
+		`[{"metric", "label", "doctype", "rows", "unset"?}]`, `unset` the rows of those on which an amount
+		says no currency, for the result to say, as it says what a
 		permission narrows. A number never leaves rows out without a word."""
 		out = []
 		for metric in self.metrics.values():
@@ -1048,14 +1049,19 @@ class Query:
 				continue
 			read = self.doctype_read(metric)
 			terms = read.new_terms()
-			gap = Column(made, terms.links, self.derived).currency_gap()
+			column = Column(made, terms.links, self.derived)
+			gap = column.currency_gap()
 			if gap is None:
 				continue
 			rows = read.query([fn.Count("*")], terms=terms).where(gap).run()[0][0]
-			if rows:
-				out.append(
-					{"metric": metric.key, "label": metric.label, "doctype": read.doctype, "rows": rows}
-				)
+			if not rows:
+				continue
+			left = {"metric": metric.key, "label": metric.label, "doctype": read.doctype, "rows": rows}
+			# of those, the rows on which an amount says no currency: told apart, as a reason of its own
+			unset = column.currency_gap(unset_only=True)
+			if unset_rows := read.query([fn.Count("*")], terms=terms).where(unset).run()[0][0]:
+				left["unset"] = unset_rows
+			out.append(left)
 		return out
 
 	def in_each_currency(self) -> dict:

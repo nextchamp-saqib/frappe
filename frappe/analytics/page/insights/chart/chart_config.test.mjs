@@ -1903,4 +1903,17 @@ test("a result says the rows a number leaves out, beside what a permission narro
     "Shows only what you can read: Kaveri · Net leaves out 1 row: its two currencies differ"
   );
   assert.equal(result_note({}), "");
+  // an amount that says no currency is its own reason, never "differ"
+  assert.equal(
+    result_note({ left_out: [{ ...left_out[0], rows: 1495, unset: 1495 }] }),
+    "Net leaves out 1,495 rows: an amount on each says no currency"
+  );
+  assert.equal(
+    result_note({ left_out: [{ ...left_out[0], unset: 1 }] }),
+    "Net leaves out 3 rows: their two currencies differ, or an amount says none"
+  );
+  assert.equal(
+    result_note({ left_out: [{ ...left_out[0], rows: 1, unset: 1 }] }),
+    "Net leaves out 1 row: an amount on it says no currency"
+  );
 });

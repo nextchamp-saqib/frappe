@@ -279,10 +279,10 @@ class Column:
 		that code."""
 		return ValueWrapper(path) if is_currency_code(path) else self.ref(path, for_filtering)
 
-	def currency_gap(self) -> Criterion | None:
+	def currency_gap(self, unset_only: bool = False) -> Criterion | None:
 		"""The rows on which this arithmetic has no value because two of its amounts are in different
 		currencies, or one says none (`term`); None when every row has one currency. A number over it
-		says how many it leaves out (critic 5 C-6)."""
+		says how many it leaves out (critic 5 C-6). `unset_only`: those where one says none."""
 		if not isinstance(self.c, Arithmetic | FirstSet):
 			return None
 		pairs = self.amounts()[1]
@@ -291,7 +291,7 @@ class Column:
 		gaps = []
 		for a, b in pairs:
 			x, y = self.side(a, True), self.side(b, True)
-			gaps += [x != y, x.isnull(), y.isnull()]
+			gaps += [x.isnull(), y.isnull()] if unset_only else [x != y, x.isnull(), y.isnull()]
 		return Criterion.any(gaps)
 
 	def currency_path(self) -> str | None:

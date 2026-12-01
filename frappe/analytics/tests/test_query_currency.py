@@ -986,6 +986,11 @@ class TestMixedCurrencies(IntegrationTestCase):
 				result["left_out"],
 				[{"metric": "total", "label": "Amount", "doctype": self.DOCTYPE, "rows": 1}],
 			)
+			# a row whose own currency is not set is left out for that reason, said apart
+			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", None)
+			result = run({**whole, "metrics": [{**self.metric("left"), "key": "total"}]})
+			self.assertEqual(result["left_out"][0]["rows"], 1)
+			self.assertEqual(result["left_out"][0]["unset"], 1)
 		finally:
 			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "currency", self.currencies[0])
 

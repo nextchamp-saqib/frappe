@@ -160,15 +160,20 @@ export function limited_note(limited_by, env = {}) {
  * being in different currencies (the engine's `left_out`, critic 5 C-6): said beside what a
  * permission narrows, never left unsaid. */
 export function left_out_note(left_out, env = {}) {
+	const count = (n) => Number(n).toLocaleString(env.locale || undefined);
+	// why: the two currencies differ, or an amount says none (`unset`), or some of each
+	const words = (l) => {
+		const unset = l.unset || 0;
+		if (l.rows === 1)
+			return unset
+				? "{0} leaves out 1 row: an amount on it says no currency"
+				: "{0} leaves out 1 row: its two currencies differ";
+		if (!unset) return "{0} leaves out {1} rows: their two currencies differ";
+		if (unset === l.rows) return "{0} leaves out {1} rows: an amount on each says no currency";
+		return "{0} leaves out {1} rows: their two currencies differ, or an amount says none";
+	};
 	return (left_out || [])
-		.map((l) =>
-			l.rows === 1
-				? translate(env, "{0} leaves out 1 row: its two currencies differ", [l.label])
-				: translate(env, "{0} leaves out {1} rows: their two currencies differ", [
-						l.label,
-						Number(l.rows).toLocaleString(env.locale || undefined),
-				  ])
-		)
+		.map((l) => translate(env, words(l), [l.label, count(l.rows)]))
 		.join(" · ");
 }
 
