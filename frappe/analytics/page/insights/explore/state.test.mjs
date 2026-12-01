@@ -587,6 +587,7 @@ import {
   range_words,
   takes_show,
   reads_groups,
+  steps_after_gone,
   in_engine,
   ranges_column,
   shown_label,
@@ -1270,6 +1271,14 @@ test("critic 6 #9: removing the grouping a later step rests on asks the same wha
     later_gone(two, 0, (s) => (s.group = [{ field: "territory" }]), tctx),
     ["the group by customer"]
   );
+});
+
+test("critic 6 #9: removing a step names what the steps after it lose", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps } = filter_result([first], ["count", ">", 20]);
+  assert.deepEqual(steps_after_gone(steps, 1, tctx), []);
+  assert.deepEqual(steps_after_gone(steps, 0, tctx), ["the filter on Count"]);
 });
 
 test("a grouping of another field under ranges keeps the ranges, on the new result's Count", () => {

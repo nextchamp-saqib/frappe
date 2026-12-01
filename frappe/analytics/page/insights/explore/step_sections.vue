@@ -5,7 +5,7 @@
 // with a × that removes it, always shown (N1); its sections are headed as the first's. Each
 // section reads its own step: this provides the explore state as that step sees it.
 import { computed, inject, nextTick, onMounted, provide, ref, watch } from "vue";
-import { Button } from "frappe-ui";
+import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import ColumnsSection from "./columns_section.vue";
@@ -14,7 +14,7 @@ import GroupBySection from "./group_by_section.vue";
 import OrderSection from "./order_section.vue";
 import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
-import { INTERVALS, after_close, is_empty_step } from "./state.js";
+import { INTERVALS, after_close, is_empty_step, steps_after_gone } from "./state.js";
 
 const props = defineProps({
 	index: { type: Number, required: true },
@@ -72,6 +72,18 @@ function closed(kind) {
 	if (out.length < ex.steps.value.length) ex.remove_step(props.index);
 }
 
+// removing a step the steps after it read asks first, naming what they lose (A4, critic 6 #9)
+const asking = ref(null); // the words of what goes
+function remove() {
+	const gone = steps_after_gone(ex.steps.value, props.index, { label_of: ex.label_of, __ });
+	if (gone.length) return (asking.value = __("Remove this step and {0}?", [gone.join(", ")]));
+	ex.remove_step(props.index);
+}
+function confirm_remove() {
+	asking.value = null;
+	ex.remove_step(props.index);
+}
+
 const root = ref(null);
 async function open_section(kind) {
 	await nextTick();
@@ -118,9 +130,29 @@ watch(
 						: __('Remove this step')
 				"
 				data-step-remove
-				@click="ex.remove_step(index)"
+				@click="remove"
 			/>
 		</div>
+		<Dialog
+			size="md"
+			:open="Boolean(asking)"
+			:title="__('Remove a step in use')"
+			@update:open="(v) => v || (asking = null)"
+		>
+			<p class="text-p-base text-ink-gray-7" data-ask-remove>{{ asking }}</p>
+			<template #actions>
+				<div class="flex justify-end gap-2">
+					<Button :label="__('Cancel')" @click="asking = null" />
+					<Button
+						variant="solid"
+						theme="red"
+						:label="__('Remove')"
+						data-confirm-remove
+						@click="confirm_remove"
+					/>
+				</div>
+			</template>
+		</Dialog>
 		<SourceSection v-if="index === 0" />
 		<template v-if="step">
 			<ColumnsSection v-if="has_columns" />

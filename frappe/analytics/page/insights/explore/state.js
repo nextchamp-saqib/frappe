@@ -1227,6 +1227,20 @@ export function later_gone(steps, i, change, ctx = {}) {
 	return reconcile(before, after, ctx).gone;
 }
 
+/** What removing step i takes from the steps after it, which read its result, in words (A4,
+ * critic 6 #9): their filters, groupings and values, each named as a change that leaves them no
+ * result names them. */
+export function steps_after_gone(steps, i, ctx = {}) {
+	const __ = ctx.__ || ((t, a) => fill(t, a));
+	// a column of step i's result is named as step i names it
+	const named = steps[i + 1] ? column_labels(steps, i, ctx) : new Map();
+	return JSON.parse(JSON.stringify(steps.slice(i + 1))).flatMap((s, k) => {
+		const label = (name) =>
+			(!k && named.get(name)) || (ctx.label_of ? ctx.label_of(i + 1 + k, name) : name);
+		return follow_columns(s, () => null, label, __);
+	});
+}
+
 /** A later step's references to the result before it, each renamed by `follow`, or removed with
  * what holds it when `follow` gives null. Returns what was removed, in words. */
 function follow_columns(step, follow, label, __) {
