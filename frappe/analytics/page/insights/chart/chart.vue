@@ -215,6 +215,7 @@ function on_number_open() {
 				v-bind="shared"
 				:order="order"
 				:surface="surface"
+				:framed="!card"
 				@row-click="on_select"
 			>
 				<template v-if="$slots.title_suffix" #title-suffix

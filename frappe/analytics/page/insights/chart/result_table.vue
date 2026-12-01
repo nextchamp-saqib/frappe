@@ -24,6 +24,9 @@ const props = defineProps({
 	order: { type: Array, default: null },
 	// what it sits on, for its sticky head, foot and first column: "card" (a dashboard's) or "base"
 	surface: { type: String, default: "card" },
+	// not in a card (Explore, a saved chart): the table is framed as every other result is, its
+	// count under the frame, its rows as far in as theirs (critic 6 #35)
+	framed: { type: Boolean, default: false },
 });
 const emit = defineEmits(["row-click"]);
 
@@ -115,7 +118,7 @@ const sort_of = computed(() => (sort.value.by ? sort.value : saved.value));
 		<ResultView
 			class="h-full"
 			listed
-			:framed="false"
+			:framed="framed"
 			:columns="list_columns"
 			:rows="rows"
 			:sort="sort_of"
