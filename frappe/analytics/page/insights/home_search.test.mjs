@@ -42,17 +42,18 @@ test("the name as typed comes first, a name that only mentions it in its descrip
   assert.deepEqual(keys, ["metric:ns", "metric:mns", "metric:aiv", "chart:ns"]);
 });
 
-test("the groups keep one order; the highlight starts on the name as typed (critic 5 B-4)", () => {
+test("the group of the name as typed leads; the highlight starts on it (critic 7 dashboards #18)", () => {
   const g = groups();
   g[1].items.push({ key: "chart:exact", label: "Sales", hint_searched: false });
   g[0].items = g[0].items.filter((it) => it.key !== "metric:ns");
   const options = home_options(g, "sales");
   assert.deepEqual(
     [...new Set(options.map((o) => o.group))],
-    ["Metrics", "Charts"]
+    ["Charts", "Metrics"]
   );
   assert.equal(options[home_start(options, "sales")].key, "chart:exact");
-  assert.equal(home_start(options, "net"), 0);
+  // a name that holds the words, wherever its group sits
+  assert.equal(options[home_start(options, "net")].key, "chart:ns");
 });
 
 test("home finds a DocType as Explore's lists do: the ones worked with first (critic 5 B-4, C-9)", () => {
@@ -124,4 +125,10 @@ test("home's box names its four groups where they fit, and a short whole form on
   // the box at 360 holds 236px of 16px Inter, about 30 letters; the four groups take 42
   assert.ok(phone.length <= 30, phone);
   assert.ok(!phone.endsWith("…"), "a whole phrase, not one that reads as cut");
+  // it names what it lists first, in the order it lists them (critic 7 #28)
+  assert.ok(
+    phone.indexOf("DocType") >= 0 &&
+      phone.indexOf("DocType") < phone.indexOf("metric"),
+    phone
+  );
 });

@@ -218,9 +218,9 @@ export const NAME_RANKS = 8;
 // the groups a search leaves, headings kept, each group's rows by rank and then in their order (a
 // group `ranked` already keeps its own); rows only a search reaches (fields of linked records) come
 // last under their own heading. A list of things to pick from by what they are, not by how close
-// the words are (the DocTypes and metrics, `fixed`), keeps its groups in one order for every
-// search and every reader, so a reader learns where each kind sits; the highlight goes to the
-// name as typed instead (`typed_at`). A level may list other groups once a search is typed
+// the words are (the DocTypes and metrics, `fixed`), keeps its groups in one order among groups
+// as close as each other (`tier`), so a reader learns where each kind sits; a group holding the
+// name as typed, then one holding a name with the words, leads. A level may list other groups once a search is typed
 // (`searched`): the DocTypes as one list in home's order (a group `by_use`), so a table of rows
 // or a module's heading never puts a name that only holds the words above Sales Invoice.
 export function search_groups(level, query, further_label = "Fields of linked records") {
@@ -247,6 +247,10 @@ export function search_groups(level, query, further_label = "Fields of linked re
 	// searched, the group holding the closest match comes first ("item code": Item Code, not
 	// an earlier group's Customer's Item Code)
 	if (q && !level.fixed) groups.sort((a, b) => best(a.items) - best(b.items));
+	// a fixed list keeps its order among groups as close as each other, but the name as typed, then
+	// a name that holds the words, leads it: "Outstanding Amount" finds the metric and the chart of
+	// that name before a DocType that only mentions it (critic 7 dashboards #18, over critic 5 B-4)
+	else if (q) groups.sort((a, b) => tier(best(a.items)) - tier(best(b.items)));
 	// a row only a search reaches may name its own heading (`group`: a saved metric among fields);
 	// the heading of the closest match comes first
 	if (q && level.search_only?.length) {
@@ -289,6 +293,16 @@ export function shows_hint(row, level, hinted) {
 	const it = row.item;
 	if (!it.hint || it.hint === row.heading) return false;
 	return level.hints === "always" || it.hint_always || hinted.has(it.key);
+}
+
+/** A linked record's field, "Customer › Territory", as { record: "Customer", field: "Territory" }:
+ * the row keeps the field whole and cuts the record, since the field is what tells rows apart
+ * ("Inter Company Invoice Reference › Posting Date", "… › Due Date"). Null for a plain name. */
+export function path_parts(label) {
+	const s = String(label ?? "");
+	const at = s.lastIndexOf(" › "); // explore/state.js SEP
+	if (at <= 0) return null;
+	return { record: s.slice(0, at), field: s.slice(at + 3) };
 }
 
 // one line per heading and per row, for a list drawn a window at a time

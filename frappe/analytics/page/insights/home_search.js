@@ -20,9 +20,10 @@ export function home_start(options, query) {
 }
 
 // what the box says it finds: the four groups where the words fit, and on a phone, where the 16px
-// box holds about 30 letters and the four are cut (critic 6 #21), the two most looked for, whole
+// box holds about 30 letters and the four are cut (critic 6 #21), the first two groups it lists and
+// charts: it said "dashboard or chart" and listed DocTypes and metrics first (critic 7 #28)
 export function home_placeholder(narrow, __ = (s) => s) {
 	return narrow
-		? __("Find a dashboard or chart")
-		: __("Find a DocType, dashboard, metric or chart");
+		? __("Find a DocType, metric, chart")
+		: __("Find a DocType, metric, dashboard or chart");
 }

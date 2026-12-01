@@ -10,6 +10,7 @@ import {
   flatten,
   key_action,
   page,
+  path_parts,
   no_match,
   rank,
   search_groups,
@@ -249,6 +250,23 @@ describe("rows that could be confused", () => {
       "base_grand_total",
       "grand_total",
     ]);
+  });
+});
+
+describe("a linked record's field", () => {
+  test("the field is kept whole and the record is the part that gives way", () => {
+    assert.deepEqual(
+      path_parts("Inter Company Invoice Reference › Posting Date"),
+      {
+        record: "Inter Company Invoice Reference",
+        field: "Posting Date",
+      }
+    );
+    assert.deepEqual(path_parts("Customer › Territory › Parent Territory"), {
+      record: "Customer › Territory",
+      field: "Parent Territory",
+    });
+    assert.equal(path_parts("Posting Date"), null);
   });
 });
 
@@ -521,7 +539,7 @@ test("a saved metric is found by its name, under its own heading, before the fie
   );
 });
 
-test("a fixed list keeps its groups in one order for every search, and leaves a module unsearched", () => {
+test("a fixed list keeps its groups in one order among equally close ones, the name as typed leads, and leaves a module unsearched (critic 7 dashboards #18)", () => {
   const level = {
     fixed: true,
     groups: [
@@ -580,13 +598,13 @@ test("a fixed list keeps its groups in one order for every search, and leaves a 
     "Accounts"
   );
   assert.deepEqual(search_groups(level, "cust"), []);
-  // the name as typed keeps its group's place; the highlight goes to it instead
+  // the name as typed brings its group first; the highlight goes to it
   const rows = search_groups(level, "quotation").flatMap((g) => g.items);
   assert.deepEqual(
     rows.map((i) => i.key),
-    ["sq", "q"]
+    ["q", "sq"]
   );
-  assert.equal(typed_at(rows, "quotation"), 1);
+  assert.equal(typed_at(rows, "quotation"), 0);
   assert.equal(typed_at(rows, "quot"), 0);
 });
 
