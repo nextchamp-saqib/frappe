@@ -106,6 +106,18 @@ const panel_open = computed(
 function select(item) {
 	selected.value = item._key;
 }
+// a narrow screen draws the panel under the grid, as Explore draws its own under the result
+// (critic 7 #8): a card picked there brings the panel into view
+const panel_el = ref(null);
+watch([selected, () => panel_open.value], ([key, open]) => {
+	if (!key || !open) return;
+	nextTick(() => {
+		const panel = panel_el.value;
+		const left = (el) => el?.getBoundingClientRect().left ?? 0;
+		const under = panel && left(panel) <= left(root.value) + 1;
+		if (under) panel.scrollIntoView({ block: "start", behavior: "smooth" });
+	});
+});
 function deselect() {
 	selected.value = null;
 }
@@ -974,195 +986,216 @@ const SPAN = {
 </script>
 
 <template>
-	<div ref="root" class="dashboard-screen flex h-full min-h-0 w-full" data-dashboard>
-		<div class="dashboard-main min-h-0 min-w-0 flex-1 overflow-y-auto" @click="on_main_click">
-			<ResultState
-				v-if="d.load_error.value"
-				kind="failed"
-				:message="__('This dashboard could not load')"
-				:detail="d.load_error.value"
-				data-dashboard-retry
-				@action="open()"
-			/>
-			<ResultState
-				v-else-if="dash?.locked && !editing"
-				kind="refused"
-				:message="dash.locked"
-				data-dashboard-locked
-			/>
-			<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
-				<div class="flex flex-wrap items-center gap-2" data-filter-bar>
-					<PeriodPicker ref="period_picker" v-model="d.timespan.value" />
-					<IntervalPicker v-if="shows_interval" v-model="d.interval.value" />
-					<FilterControl
-						v-for="f in filters"
-						:key="f.fieldname"
-						:ref="(el) => (filter_controls[f.fieldname] = el)"
-						:filter="f"
-						:value="d.values.value[f.fieldname] || null"
-						:editing="editing"
-						:cards="editing ? cards_for(f) : []"
-						@value="
-							(v) => (d.values.value = { ...d.values.value, [f.fieldname]: v || '' })
-						"
-						@applies_to="(v) => set_applies_to(f, v)"
-						@remove="d.remove_filter(f.fieldname)"
-						@field="(dt, field) => d.set_record_field(f.fieldname, dt, field)"
-						@swap="(item) => swap_filter(f.fieldname, item)"
-					/>
-					<template v-if="editing">
-						<BarButton
-							v-if="!add_filter_reason"
-							action
-							variant="ghost"
-							icon="lucide-plus"
-							:label="__('Filter')"
-							:name="__('Add a dashboard filter')"
-							:root="filter_root"
-							data-add-filter
-							@pick="add_filter"
-						/>
-						<Button
-							v-else
-							variant="ghost"
-							icon-left="lucide-plus"
-							:label="__('Filter')"
-							:tooltip="add_filter_reason"
-							disabled
-							data-add-filter
-						/>
-						<span v-if="add_filter_reason" class="text-sm text-ink-gray-5">{{
-							add_filter_reason
-						}}</span>
-					</template>
-					<span class="flex-1" />
-					<span class="text-sm text-ink-gray-5" data-dashboard-access>{{
-						access_text
-					}}</span>
-				</div>
-				<div v-if="stale" ref="stale_box" class="scroll-my-4">
-					<Alert
-						theme="amber"
-						:title="stale_title"
-						:description="
-							__(
-								'Your changes are not saved. Reload shows the latest and drops your changes; Save as a copy keeps them as a new dashboard.'
-							)
-						"
-						:primary-action="{ label: __('Save as a copy'), onClick: save_copy }"
-						:secondary-action="{ label: __('Reload'), onClick: reload }"
-						data-dashboard-stale
-					/>
-				</div>
-				<p v-if="d.note.value" class="-mt-2 text-p-sm text-ink-gray-5" data-dashboard-note>
-					{{ d.note.value }}
-				</p>
-
-				<!-- the product's own words, never stored as a card: gone once there is one -->
-				<div
-					v-if="!items.length"
-					class="rounded-4 border border-dashed border-outline-gray-2"
-					data-dashboard-empty
-				>
-					<ResultState
-						kind="empty"
-						icon="lucide-layout-dashboard"
-						:message="__('This dashboard is empty')"
-						:detail="
-							editing
-								? __('Add a saved chart, a metric or a DocType with Add Chart.')
-								: d.can_edit.value
-								? __('Edit it to add charts.')
-								: ''
-						"
-						:actions="
-							editing
-								? [
-										{
-											key: 'add',
-											label: __('Add Chart'),
-											icon: 'lucide-plus',
-											variant: 'solid',
-										},
-								  ]
-								: d.can_edit.value
-								? [{ key: 'edit', label: __('Edit'), icon: 'lucide-pencil' }]
-								: null
-						"
-						@action="(k) => (k === 'add' ? open_add_chart() : start_editing())"
-					/>
-				</div>
-
-				<div class="sr-only" aria-live="polite" data-move-said>{{ moved_words }}</div>
-				<div class="dashboard-grid">
-					<div
-						v-for="item in items"
-						:key="item._key"
-						class="min-w-0"
-						:class="[
-							SPAN[item.width] || SPAN.Half,
-							level_rows.wide.has(item._key) ? 'level-wide' : '',
-							level_rows.mid.has(item._key) ? 'level-mid' : '',
-							landing(item),
-							dragging === item._key ? 'opacity-50' : '',
-						]"
-						:data-grid-item="item._key"
-						:draggable="editing"
-						@dragstart="on_drag_start(item, $event)"
-						@dragover.prevent="drag_over = item._key"
-						@drop.prevent="on_drop(item)"
-						@dragend="dragging = drag_over = null"
-					>
-						<DashboardCard
-							:item="item"
-							:dashboard="dash.name"
-							:values="d.values_for(item.chart || item._key, d.is_fresh(item))"
-							:left_out="d.left_out_for(item.chart || item._key, d.is_fresh(item))"
-							:filters="d.filters_for(item)"
-							:timespan="d.timespan.value"
-							:interval="d.interval.value"
-							:refresh_key="d.refresh_key.value"
+	<div ref="root" class="dashboard-screen h-full min-h-0 w-full" data-dashboard>
+		<!-- the panel beside the grid, or under it on a narrow screen, as Explore draws its own -->
+		<div class="dashboard-body flex h-full min-h-0 w-full">
+			<div
+				class="dashboard-main min-h-0 min-w-0 flex-1 overflow-y-auto"
+				@click="on_main_click"
+			>
+				<ResultState
+					v-if="d.load_error.value"
+					kind="failed"
+					:message="__('This dashboard could not load')"
+					:detail="d.load_error.value"
+					data-dashboard-retry
+					@action="open()"
+				/>
+				<ResultState
+					v-else-if="dash?.locked && !editing"
+					kind="refused"
+					:message="dash.locked"
+					data-dashboard-locked
+				/>
+				<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
+					<div class="flex flex-wrap items-center gap-2" data-filter-bar>
+						<PeriodPicker ref="period_picker" v-model="d.timespan.value" />
+						<IntervalPicker v-if="shows_interval" v-model="d.interval.value" />
+						<FilterControl
+							v-for="f in filters"
+							:key="f.fieldname"
+							:ref="(el) => (filter_controls[f.fieldname] = el)"
+							:filter="f"
+							:value="d.values.value[f.fieldname] || null"
 							:editing="editing"
-							:selected="editing && selected === item._key"
-							:editor="editors[item._key] || null"
-							@select="select(item)"
-							@text="(t) => (item.text = t)"
-							@remove="remove(item)"
-							@grip="pressed_grip = true"
-							@resize="(e) => start_resize(item, e)"
-							@width="(w) => set_width(item, w)"
-							@drill="(at) => (drill = at)"
-							@explore="(spec, left_out) => open_in_explore(item, spec, left_out)"
-							@open_filter="
-								(k) =>
-									k === 'timespan'
-										? period_picker?.open()
-										: filter_controls[k]?.open_value()
+							:cards="editing ? cards_for(f) : []"
+							@value="
+								(v) =>
+									(d.values.value = {
+										...d.values.value,
+										[f.fieldname]: v || '',
+									})
 							"
+							@applies_to="(v) => set_applies_to(f, v)"
+							@remove="d.remove_filter(f.fieldname)"
+							@field="(dt, field) => d.set_record_field(f.fieldname, dt, field)"
+							@swap="(item) => swap_filter(f.fieldname, item)"
 						/>
+						<template v-if="editing">
+							<BarButton
+								v-if="!add_filter_reason"
+								action
+								variant="ghost"
+								icon="lucide-plus"
+								:label="__('Filter')"
+								:name="__('Add a dashboard filter')"
+								:root="filter_root"
+								data-add-filter
+								@pick="add_filter"
+							/>
+							<Button
+								v-else
+								variant="ghost"
+								icon-left="lucide-plus"
+								:label="__('Filter')"
+								:tooltip="add_filter_reason"
+								disabled
+								data-add-filter
+							/>
+							<span v-if="add_filter_reason" class="text-sm text-ink-gray-5">{{
+								add_filter_reason
+							}}</span>
+						</template>
+						<span class="flex-1" />
+						<span class="text-sm text-ink-gray-5" data-dashboard-access>{{
+							access_text
+						}}</span>
+					</div>
+					<div v-if="stale" ref="stale_box" class="scroll-my-4">
+						<Alert
+							theme="amber"
+							:title="stale_title"
+							:description="
+								__(
+									'Your changes are not saved. Reload shows the latest and drops your changes; Save as a copy keeps them as a new dashboard.'
+								)
+							"
+							:primary-action="{ label: __('Save as a copy'), onClick: save_copy }"
+							:secondary-action="{ label: __('Reload'), onClick: reload }"
+							data-dashboard-stale
+						/>
+					</div>
+					<p
+						v-if="d.note.value"
+						class="-mt-2 text-p-sm text-ink-gray-5"
+						data-dashboard-note
+					>
+						{{ d.note.value }}
+					</p>
+
+					<!-- the product's own words, never stored as a card: gone once there is one -->
+					<div
+						v-if="!items.length"
+						class="rounded-4 border border-dashed border-outline-gray-2"
+						data-dashboard-empty
+					>
+						<ResultState
+							kind="empty"
+							icon="lucide-layout-dashboard"
+							:message="__('This dashboard is empty')"
+							:detail="
+								editing
+									? __(
+											'Add a saved chart, a metric or a DocType with Add Chart.'
+									  )
+									: d.can_edit.value
+									? __('Edit it to add charts.')
+									: ''
+							"
+							:actions="
+								editing
+									? [
+											{
+												key: 'add',
+												label: __('Add Chart'),
+												icon: 'lucide-plus',
+												variant: 'solid',
+											},
+									  ]
+									: d.can_edit.value
+									? [{ key: 'edit', label: __('Edit'), icon: 'lucide-pencil' }]
+									: null
+							"
+							@action="(k) => (k === 'add' ? open_add_chart() : start_editing())"
+						/>
+					</div>
+
+					<div class="sr-only" aria-live="polite" data-move-said>{{ moved_words }}</div>
+					<div class="dashboard-grid">
+						<div
+							v-for="item in items"
+							:key="item._key"
+							class="min-w-0"
+							:class="[
+								SPAN[item.width] || SPAN.Half,
+								level_rows.wide.has(item._key) ? 'level-wide' : '',
+								level_rows.mid.has(item._key) ? 'level-mid' : '',
+								landing(item),
+								dragging === item._key ? 'opacity-50' : '',
+							]"
+							:data-grid-item="item._key"
+							:draggable="editing"
+							@dragstart="on_drag_start(item, $event)"
+							@dragover.prevent="drag_over = item._key"
+							@drop.prevent="on_drop(item)"
+							@dragend="dragging = drag_over = null"
+						>
+							<DashboardCard
+								:item="item"
+								:dashboard="dash.name"
+								:values="d.values_for(item.chart || item._key, d.is_fresh(item))"
+								:left_out="
+									d.left_out_for(item.chart || item._key, d.is_fresh(item))
+								"
+								:filters="d.filters_for(item)"
+								:timespan="d.timespan.value"
+								:interval="d.interval.value"
+								:refresh_key="d.refresh_key.value"
+								:editing="editing"
+								:selected="editing && selected === item._key"
+								:editor="editors[item._key] || null"
+								@select="select(item)"
+								@text="(t) => (item.text = t)"
+								@remove="remove(item)"
+								@grip="pressed_grip = true"
+								@resize="(e) => start_resize(item, e)"
+								@width="(w) => set_width(item, w)"
+								@drill="(at) => (drill = at)"
+								@explore="
+									(spec, left_out) => open_in_explore(item, spec, left_out)
+								"
+								@open_filter="
+									(k) =>
+										k === 'timespan'
+											? period_picker?.open()
+											: filter_controls[k]?.open_value()
+								"
+							/>
+						</div>
 					</div>
 				</div>
 			</div>
-		</div>
 
-		<aside
-			v-show="panel_open"
-			class="flex w-[19rem] shrink-0 flex-col border-l border-outline-gray-1 pt-2"
-			data-builder-panel
-		>
-			<template v-if="editing">
-				<CardEditor
-					v-for="item in items.filter(
-						(i) => opens_panel(i) && (editors[i._key] || i._key === selected)
-					)"
-					v-show="item._key === selected"
-					:key="item._key"
-					:item="item"
-					@ready="(e) => (editors[item._key] = markRaw(e))"
-					@title="(t) => set_title(item, t)"
-				/>
-			</template>
-		</aside>
+			<aside
+				v-show="panel_open"
+				ref="panel_el"
+				class="dashboard-panel flex w-[19rem] shrink-0 flex-col border-l border-outline-gray-1 pt-2"
+				data-builder-panel
+			>
+				<template v-if="editing">
+					<CardEditor
+						v-for="item in items.filter(
+							(i) => opens_panel(i) && (editors[i._key] || i._key === selected)
+						)"
+						v-show="item._key === selected"
+						:key="item._key"
+						:item="item"
+						@ready="(e) => (editors[item._key] = markRaw(e))"
+						@title="(t) => set_title(item, t)"
+					/>
+				</template>
+			</aside>
+		</div>
 
 		<AddChartMenu
 			v-if="adding"
@@ -1242,8 +1275,29 @@ const SPAN = {
 </template>
 
 <style>
+.dashboard-screen {
+	container: dashboard-screen / inline-size;
+}
 .dashboard-main {
 	container-type: inline-size;
+}
+/* a screen too narrow for the panel beside a grid of some width: the panel goes under the grid,
+across the screen, and the two scroll as one page, as Explore's panel goes under its result
+(critic 7 #8: beside it, every card became a 44px strip) */
+@container dashboard-screen (max-width: 719.98px) {
+	.dashboard-body {
+		flex-direction: column;
+		overflow-y: auto;
+	}
+	.dashboard-body > .dashboard-main {
+		flex: none;
+		overflow: visible;
+	}
+	.dashboard-body > .dashboard-panel {
+		width: 100%;
+		border-left-width: 0;
+		border-top-width: 1px;
+	}
 }
 .dashboard-grid {
 	display: grid;
