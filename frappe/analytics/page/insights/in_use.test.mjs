@@ -22,6 +22,21 @@ describe("a Delete confirm knows what holds the thing (critic 6 #28)", () => {
     assert.equal(is_held(h), true);
   });
 
+  test("a chart and a metric of one name say their kind in words (critic 7 #21)", () => {
+    const h = metric_holders({
+      charts: [{ name: "c1", title: "Average Invoice Value", dashboards: [] }],
+      metrics: ["Average Invoice Value"],
+      dashboards: [],
+    });
+    assert.deepEqual(
+      h.items.map((i) => [i.name, i.kind]),
+      [
+        ["Average Invoice Value", "Chart"],
+        ["Average Invoice Value", "Metric"],
+      ]
+    );
+  });
+
   test("a metric used only by what the person may not read is held too", () => {
     const h = metric_holders({
       charts: [],

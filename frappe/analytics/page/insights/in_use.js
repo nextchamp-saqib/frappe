@@ -13,12 +13,16 @@ export function metric_holders(used) {
 			...(used.charts || []).map((c) => ({
 				key: `chart:${c.name}`,
 				name: c.title || c.name,
+				// a chart and a metric may share a name: the kind is said in words, which the
+				// dialog translates (critic 7 #21)
+				kind: "Chart",
 				icon: "lucide-chart-column",
 				href: chart_href(c.name),
 			})),
 			...(used.metrics || []).map((n) => ({
 				key: `metric:${n}`,
 				name: n,
+				kind: "Metric",
 				icon: "lucide-sigma",
 				href: metric_href(n),
 			})),

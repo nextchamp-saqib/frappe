@@ -46,13 +46,20 @@ function follow(item) {
 			<template v-else-if="held">
 				<p v-if="holders.items.length">{{ words.held }}</p>
 				<ul v-if="holders.items.length" class="flex flex-col gap-1" data-delete-holders>
-					<li v-for="item in holders.items" :key="item.key">
+					<li
+						v-for="item in holders.items"
+						:key="item.key"
+						class="flex items-center gap-2"
+					>
 						<Button
 							variant="ghost"
 							:icon-left="item.icon"
 							:label="item.name"
 							@click="follow(item)"
 						/>
+						<span v-if="item.kind" class="text-p-sm text-ink-gray-5">
+							{{ __(item.kind) }}
+						</span>
 					</li>
 				</ul>
 				<p v-if="holders.unread">{{ words.unread(holders.unread) }}</p>
