@@ -46,6 +46,8 @@ async function load() {
 		const q = search.value.trim();
 		const rows = await call("frappe.analytics.api.get_list", {
 			doctype: "Chart",
+			// what would refuse the reader is not offered; the page is full without it (critic 7 #3)
+			leave_out_locked: 1,
 			fields: ["name", "chart_name", "chart_type", "spec", "modified", "modified_by"],
 			filters: q ? [["chart_name", "like", `%${q}%`]] : [],
 			order_by: "modified desc",

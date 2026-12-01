@@ -35,6 +35,8 @@ async function load() {
 		const q = search.value.trim();
 		const rows = await call("frappe.analytics.api.get_list", {
 			doctype: "Dashboard",
+			// what would refuse the reader is not offered; the page is full without it (critic 7 #3)
+			leave_out_locked: 1,
 			fields: ["name", "dashboard_name", "modified", "modified_by", "owner"],
 			filters: q ? [["dashboard_name", "like", `%${q}%`]] : [],
 			order_by: "modified desc",

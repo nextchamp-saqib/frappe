@@ -202,7 +202,15 @@ class TestInsightsHome(IntegrationTestCase):
 		rows = get_list("Dashboard", ["name", "modified_by"], [["name", "=", board.name]])
 		self.assertEqual(
 			rows,
-			[{"name": board.name, "modified_by": USER, "desk_view": False, "modified_by_name": "Home"}],
+			[
+				{
+					"name": board.name,
+					"modified_by": USER,
+					"desk_view": False,
+					"locked": False,
+					"modified_by_name": "Home",
+				}
+			],
 		)
 		with self.assertRaises(frappe.PermissionError):
 			get_list("User", ["name"])
