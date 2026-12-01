@@ -365,6 +365,8 @@ function day_range(range, locale) {
 	const to = d(range.to);
 	if (!from || !to) return "";
 	const month = new Intl.DateTimeFormat(locale, { month: "short" }).format(to);
+	// one day is said once: "1 Nov", never "1–1 Nov" (critic 8 FH4)
+	if (from.getTime() === to.getTime()) return `${from.getDate()} ${month}`;
 	if (from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear())
 		return `${from.getDate()}–${to.getDate()} ${month}`;
 	const day = (x) =>

@@ -3,7 +3,7 @@
 // as Combobox and Dropdown open, and flips above when there is no room below (grammar P2, choice
 // 2 pick B). `anchor` is what it is placed against (a section's heading, so it sits on the items' left edge
 // as wide as the items); `opener` is what takes the focus back when it closes (A3).
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Popover } from "frappe-ui";
 
 import StepPicker from "./step_picker.vue";
@@ -93,6 +93,33 @@ function close() {
 	emit("close");
 	focus_back(props.opener || props.anchor, { root: page, fallback });
 }
+
+// A press outside closes the picker and does nothing else (A2): the click it ends in does not go
+// on to what is under it, a row that opens its record and leaves the page (critic 8 FH3). frappe-ui's
+// Dropdown takes that click the same way. A press inside any layer (this one, a Select it opened)
+// is the picker's own.
+function swallow(e) {
+	e.preventDefault();
+	e.stopPropagation();
+	forget();
+}
+function forget() {
+	window.removeEventListener("click", swallow, true);
+	window.removeEventListener("pointerdown", forget, true);
+}
+function on_press(e) {
+	if (asking.value || e.button) return;
+	const inside = e
+		.composedPath()
+		.some((n) => n instanceof Element && n.hasAttribute("data-dismissable-layer"));
+	if (inside) return;
+	forget();
+	window.addEventListener("click", swallow, true);
+	// a press that ends in no click (a drag) leaves nothing behind: the next press forgets it
+	setTimeout(() => window.addEventListener("pointerdown", forget, true));
+}
+onMounted(() => window.addEventListener("pointerdown", on_press, true));
+onBeforeUnmount(() => window.removeEventListener("pointerdown", on_press, true));
 function pick(e) {
 	emit("pick", e);
 	close();

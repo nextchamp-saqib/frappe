@@ -1076,11 +1076,15 @@ function add_new_columns(step, columns = []) {
 	}
 }
 
-/** The chart a result reads best as, when the user has not picked one. */
-export function auto_chart_type(step) {
+/** The chart a result reads best as, when the user has not picked one. `unit_of(n)`, a value's unit
+ * (`value_unit`): a Row has one axis, so one unit, and values of two units read as a Bar, each on
+ * an axis of its own; a Row would draw the first and leave the other out (critic 8 O1). */
+export function auto_chart_type(step, unit_of = null) {
 	if (!step.group.length) return "Number";
 	// periods and ranges as Bar, names as Row (many read along its axis)
-	return by_category(step) ? "Row" : "Bar";
+	if (!by_category(step)) return "Bar";
+	const units = new Set(numbers_of(step).map((n) => (unit_of ? unit_of(n) : "number")));
+	return units.size > 1 ? "Bar" : "Row";
 }
 
 /** Whether a step groups only by fields' values: no period, no ranges. */
@@ -1095,8 +1099,18 @@ function by_category(step) {
 	);
 }
 
-export function chart_type_of(step) {
-	return step.chart_type || auto_chart_type(step);
+export function chart_type_of(step, unit_of = null) {
+	return step.chart_type || auto_chart_type(step, unit_of);
+}
+
+/** Step i's chart type. A step that only filters the result before it draws as that step does, its
+ * groups along the axis, until the person picks one of its own: never a Number of a result over
+ * time (ticket 166's finding 1). `unit_in(i)` gives step i's `unit_of`. */
+export function chart_type_at(steps, i, unit_in = () => null) {
+	const step = steps[i];
+	if (!step.chart_type && i > 0 && is_filter_step(step))
+		return chart_type_at(steps, i - 1, unit_in);
+	return chart_type_of(step, unit_in(i));
 }
 
 /** A field's kind of column for New column, from its fieldtype. */
@@ -1941,6 +1955,9 @@ export function linked_field(prefix, prefix_labels, f) {
 		via: prefix || undefined,
 		// one the reader may only filter by (api.linked_fields)
 		...(f.filter_only ? { filter_only: true } : {}),
+		// a Link to a tree of groups: "Customer › Territory is India" holds what is under India, as
+		// "Territory is India" does, one meaning for one sentence (ticket 166's finding 2)
+		...(f.tree ? { tree: true } : {}),
 	};
 }
 

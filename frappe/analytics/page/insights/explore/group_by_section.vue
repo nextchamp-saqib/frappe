@@ -4,7 +4,7 @@
 // groups (each value, or in ranges); Related records at the foot bring a value of each record's
 // related list as a new column. A click on an item opens it on its choice now: a date on its
 // grain, with Back to its field.
-import { computed, inject, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { useHost } from "@framework/ui/island";
@@ -112,6 +112,13 @@ function broken(g) {
 	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
+// one the reader may not read: the result's refusal offers to remove it (critic 8 #12)
+watchEffect(() => {
+	ex.refused_parts.group = (step.value?.group || []).flatMap((g, k) =>
+		refused(g.field) ? [{ label: name_of(g), remove: () => remove(k) }] : []
+	);
+});
+onBeforeUnmount(() => delete ex.refused_parts.group);
 
 // -- the picker
 const open = ref(null); // {anchor, opener, index (-1 adds), current, depth}

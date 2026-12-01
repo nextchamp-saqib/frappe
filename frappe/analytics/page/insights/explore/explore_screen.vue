@@ -522,6 +522,7 @@ const many = computed(() => {
 	const s = ex.steps.value[0]?.source;
 	return s ? plural(__(s.name)) : __("rows");
 });
+const refused_parts = computed(() => Object.values(ex.refused_parts).flat());
 const table_words = computed(() => {
 	// a failure: the one failed state's line over what failed (result_state.vue, critic 6 #28)
 	if (table_state.value === "failed")
@@ -529,7 +530,16 @@ const table_words = computed(() => {
 			detail: ex.error.value,
 			actions: ex.error_retry.value ? null : [],
 		};
-	if (table_state.value === "refused") return { message: ex.error.value, actions: [] };
+	// the items the reader may not read, each with a button that removes it (critic 8 #12)
+	if (table_state.value === "refused")
+		return {
+			message: ex.error.value,
+			actions: refused_parts.value.map((p, k) => ({
+				key: `remove:${k}`,
+				label: __("Remove {0}", [p.label]),
+				icon: "lucide-x",
+			})),
+		};
 	if (table_state.value !== "empty") return {};
 	// the one empty state, as a number and a dashboard's card say it (empty_words.js, critic 6 #11)
 	const shown = current_mode.value === "rows" ? ex.rows.value : result.value;
@@ -615,6 +625,7 @@ const slices_why = computed(() =>
 );
 function table_action(key) {
 	if (key === "retry") return ex.refresh();
+	if (key.startsWith("remove:")) return refused_parts.value[Number(key.slice(7))]?.remove();
 	if (key.startsWith("filter:")) open_filter(key.slice(7));
 }
 // an empty result's button: the filter it names, opened as a click on its item would; "period" is

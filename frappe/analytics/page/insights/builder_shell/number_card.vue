@@ -298,8 +298,13 @@ const rounded = computed(() =>
 );
 const delta_text = computed(() => {
 	if (rounded.value === null) return "";
+	// a change said as an amount carries its sign, so it never reads as the figure of the period
+	// it is compared with ("+₹ 4,78,376.50 vs 1 Nov", critic 8 FH4)
 	if (props.delta.figure)
-		return text({ ...props.delta.figure, value: Math.abs(props.delta.value) });
+		return `${props.delta.value < 0 ? "−" : props.delta.value > 0 ? "+" : ""}${text({
+			...props.delta.figure,
+			value: Math.abs(props.delta.value),
+		})}`;
 	return `${Math.abs(rounded.value).toLocaleString(props.locale)}${props.delta.unit || "%"}`;
 });
 const TONE = { good: "text-ink-green-7", bad: "text-ink-red-7", neutral: "text-ink-gray-6" };

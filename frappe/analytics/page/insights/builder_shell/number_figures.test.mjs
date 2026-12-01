@@ -659,3 +659,24 @@ test("the period a Number reads, from its spec alone, as its result says it (gra
     ""
   );
 });
+
+test("a period to date of one day is compared with one day, said once (critic 8 FH4)", () => {
+  const out = number_figures(
+    [
+      month,
+      { name: "n", kind: "metric", aggregate: "count", fieldtype: "Int" },
+    ],
+    [["2026-12-01", 3]],
+    {
+      partial: {
+        last: {
+          period: "2026-12-01",
+          from: "2026-12-01",
+          to: "2026-12-01",
+          previous: { from: "2026-11-01", to: "2026-11-01", values: { n: 0 } },
+        },
+      },
+    }
+  );
+  assert.equal(out.delta.caption, "vs 1 Nov");
+});

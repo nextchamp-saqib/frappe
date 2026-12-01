@@ -32,7 +32,7 @@ import {
 	over_parts,
 	with_over,
 	without_over,
-	chart_type_of,
+	chart_type_at,
 	date_field_of,
 	offered_date_field,
 	distinct_labels,
@@ -75,6 +75,7 @@ import {
 	same_work,
 	starting_filters,
 	value_label,
+	value_unit,
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
@@ -175,6 +176,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	const error_retry = ref(false);
 	// "refused": the step asks what cannot be answered as it stands, which the person changes
 	const error_kind = ref(null);
+	// the items of the panel the reader may not read, by section, each `{label, remove}`: a result
+	// refused for one offers to remove it (critic 8 #12)
+	const refused_parts = reactive({});
 	// the engine refused a number that would add amounts of several currencies, with its ways
 	const refused = shallowRef(null);
 	const taking = ref("");
@@ -284,6 +288,19 @@ export function use_explore(props, { embedded = false } = {}) {
 		today: today(host.timezone),
 	}));
 	const fields = computed(() => fields_of(shown.value));
+	// a value's unit in step i, by the one rule the spec is written by (`value_unit`)
+	const unit_in = (i) => {
+		const fields = fields_of(i);
+		const values = steps.value[i] ? numbers_of(steps.value[i]) : [];
+		return (n) =>
+			value_unit(n, {
+				field_type: (f, x) =>
+					x.doctype ? null : fields.find((y) => y.fieldname === f)?.fieldtype,
+				metric_units: metric_units.value,
+				values,
+			});
+	};
+	const type_at = (i) => chart_type_at(steps.value, i, unit_in);
 	const related = computed(() =>
 		step.value?.source.type === "DocType"
 			? described_related[source_key(shown.value)] || []
@@ -347,9 +364,13 @@ export function use_explore(props, { embedded = false } = {}) {
 	// a number without a group, with an interval, and a Number grouped by its date: its last
 	// period against the one before, read whether or not it has rows, as a saved Number reads it
 	// (grammar U10, critic 7 #4); another grouping beside the date keeps its currencies apart
-	const compares = (s) =>
-		Boolean(s?.compare && !s.group.length) ||
-		(chart_type_of(s) === "Number" && s.group.some((g) => g.interval));
+	const compares = (i) => {
+		const s = steps.value[i];
+		return (
+			Boolean(s?.compare && !s.group.length) ||
+			(type_at(i) === "Number" && s.group.some((g) => g.interval))
+		);
+	};
 	const spec = computed(() =>
 		step.value && current_mode.value !== "rows"
 			? to_spec(steps.value, shown.value, ctx.value)
@@ -503,11 +524,11 @@ export function use_explore(props, { embedded = false } = {}) {
 			} else {
 				const out = await ask("frappe.analytics.api.query", {
 					spec: spec.value,
-					compare_to_date: compares(s) ? 1 : 0,
+					compare_to_date: compares(i) ? 1 : 0,
 					// a Number card reads a value with no currency once (critic 6 #15)
-					number: chart_type_of(s) === "Number" ? 1 : 0,
+					number: type_at(i) === "Number" ? 1 : 0,
 					// a Table's total row: the spec run without its groups, right for an average too
-					totals: chart_type_of(s) === "Table" ? 1 : 0,
+					totals: type_at(i) === "Table" ? 1 : 0,
 				});
 				if (mine !== request) return;
 				result.value = out;
@@ -599,7 +620,7 @@ export function use_explore(props, { embedded = false } = {}) {
 	// -- the chart
 
 	const chart_type = computed({
-		get: () => (step.value ? chart_type_of(step.value) : "Bar"),
+		get: () => (step.value ? type_at(shown.value) : "Bar"),
 		set: (v) => (step.value.chart_type = v),
 	});
 	// a result drawn as a Table asks again for its totals
@@ -717,16 +738,20 @@ export function use_explore(props, { embedded = false } = {}) {
 		const r = shown_rows.value;
 		if (!r || current_mode.value !== "rows" || step.value?.source.type !== "Result")
 			return null;
+		// the step's period keeps its grain: a time axis, as the step before drew it
 		const columns = r.columns.map((c) => ({
 			...c,
-			kind: is_numeric(c.fieldtype) ? "metric" : "group",
+			kind: c.interval ? "time" : is_numeric(c.fieldtype) ? "metric" : "group",
 		}));
-		if (!columns.some((c) => c.kind === "metric") || !columns.some((c) => c.kind === "group"))
+		if (
+			!columns.some((c) => c.kind === "metric") ||
+			!columns.some((c) => c.kind === "group" || c.kind === "time")
+		)
 			return null;
 		return {
 			columns,
 			rows: r.rows.map((row) => columns.map((c) => row[c.name])),
-			chart_type: chart_type_of(steps.value[shown.value - 1] || step.value),
+			chart_type: type_at(shown.value),
 			// what the reader's permissions limit the rows to, said under the chart
 			limited_by: r.limited_by || null,
 		};
@@ -928,7 +953,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				title,
 				chart_type: as_list
 					? "List"
-					: current_mode.value === "rows"
+					: current_mode.value === "rows" && !rows_chart.value
 					? "Table"
 					: chart_type.value,
 				spec: base,
@@ -1536,6 +1561,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_kind,
 		error_retry,
 		error_kind,
+		refused_parts,
 		refused,
 		visit,
 		visit_back,

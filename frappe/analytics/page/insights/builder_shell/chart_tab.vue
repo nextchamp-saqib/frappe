@@ -60,8 +60,13 @@ const emit = defineEmits(["update:chart_type", "update:options"]);
 const host = useHost();
 // the result the chart draws, for its values and what it groups by
 const ex = inject("explore", null);
+// a later step that only filters draws its rows (`rows_chart`), not a result of its own
 const columns = computed(
-	() => ex?.shown_result?.value?.columns || ex?.result?.value?.columns || []
+	() =>
+		ex?.rows_chart?.value?.columns ||
+		ex?.shown_result?.value?.columns ||
+		ex?.result?.value?.columns ||
+		[]
 );
 const values = computed(() =>
 	values_of(columns.value, props.options || {}, {
@@ -69,7 +74,10 @@ const values = computed(() =>
 		amounts: currency_amounts(
 			type.value === "Area" ? "Line" : type.value,
 			columns.value,
-			ex?.shown_result?.value?.rows || ex?.result?.value?.rows || []
+			ex?.rows_chart?.value?.rows ||
+				ex?.shown_result?.value?.rows ||
+				ex?.result?.value?.rows ||
+				[]
 		),
 	})
 );

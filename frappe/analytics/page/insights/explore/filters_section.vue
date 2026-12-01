@@ -9,7 +9,7 @@
 // Mounted by Explore and by the metric screen. It reads inject("explore"): { step, fields,
 // label_of, at, take, date_field, related, sources? }, one step of one source.
 import { is_docstatus, value_words } from "../field_words.js";
-import { computed, inject, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -120,6 +120,13 @@ function broken(f) {
 	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
 }
+// one the reader may not read: the result's refusal offers to remove it (critic 8 #12)
+watchEffect(() => {
+	ex.refused_parts.filters = items.value.flatMap(({ f, k }) =>
+		refused(f[0]) ? [{ label: label_of(f[0]), remove: () => remove(k) }] : []
+	);
+});
+onBeforeUnmount(() => delete ex.refused_parts.filters);
 
 // -- the picker: {anchor, opener, index (-1 adds, "period"), current, depth, value, kind}. A value
 // the step cannot hold (a period the list does not offer, "is set") is { other: its words }: the
@@ -280,11 +287,11 @@ function picked({ value, path }) {
 	const name = ex.take(row.field);
 	const field = { ...row.field, fieldname: name };
 	const at = typeof open.value?.index === "number" ? open.value.index : -1;
-	if (name === date_field.value) {
-		// a filter changed to the date field is the period now: it is not kept as well
-		if (at >= 0) remove(at);
+	// the period item sets the period; a condition added on the period's date is a filter beside
+	// it, both kept ("Last 3 months" and "after 31-03-2026"), never the period replaced without a
+	// word (ticket 166's finding 3)
+	if (name === date_field.value && open.value.index === "period")
 		return set_period(range_of_period(value));
-	}
 	const kind =
 		open.value.kind && name === open.value.current[0]
 			? open.value.kind

@@ -5,7 +5,7 @@
 // "not shown". Grouped, the section lists the new columns only: Group By and Values pick what
 // shows. + ends with "Make a new column…"; grouped, it opens the kinds at once. A new column opens
 // in its editor; removing one that something uses asks first, naming it (A4).
-import { computed, inject, nextTick, ref } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watchEffect } from "vue";
 import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -221,6 +221,14 @@ function move(k, delta) {
 	[cols[k], cols[to]] = [cols[to], cols[k]];
 	set_shown(cols);
 }
+
+// one the reader may not read: the result's refusal offers to remove it (critic 8 #12)
+watchEffect(() => {
+	ex.refused_parts.columns = items.value.flatMap((it) =>
+		refused(it.key) ? [{ label: label_of(it.key), remove: () => remove(it) }] : []
+	);
+});
+onBeforeUnmount(() => delete ex.refused_parts.columns);
 
 // -- remove: a shown field goes from the list; a new column goes, after what uses it is named
 const asking = ref(null); // { key, users }

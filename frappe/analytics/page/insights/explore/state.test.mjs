@@ -2035,3 +2035,49 @@ test("a formula over a saved metric is in the metric's unit: an amount ÷ 2 is a
   assert.equal(metric_unit({ format: "Currency" }), "currency");
   assert.equal(metric_unit({ format: "" }), "number");
 });
+
+import { chart_type_at } from "./state.js";
+
+test("groups of names with values of two units draw as a Bar, an axis each, not a Row of one (critic 8 O1)", () => {
+  const s = new_step(SI);
+  s.numbers = [
+    { kind: "field", aggregate: "Sum", field: "advance_paid", id: "a" },
+    { kind: "field", aggregate: "Count", id: "c" },
+  ];
+  s.group = [{ field: "status" }];
+  const unit_of = (n) => (n.field === "advance_paid" ? "currency" : "number");
+  assert.equal(auto_chart_type(s, unit_of), "Bar");
+  // one unit: a Row, as before
+  s.numbers = [s.numbers[1]];
+  assert.equal(auto_chart_type(s, unit_of), "Row");
+});
+
+test("a step that only filters the result draws as the step it filters (ticket 166's finding 1)", () => {
+  const by_month = new_step(SI);
+  by_month.numbers = [{ kind: "field", aggregate: "Count", id: "c" }];
+  by_month.group = [{ field: "posting_date", interval: "Monthly" }];
+  const filter = new_step({ type: "Result" });
+  filter.filters = [["count", ">", 0]];
+  assert.equal(chart_type_at([by_month, filter], 1), "Bar");
+  by_month.chart_type = "Line";
+  assert.equal(chart_type_at([by_month, filter], 1), "Line");
+  // a type picked on the filtering step is its own
+  filter.chart_type = "Table";
+  assert.equal(chart_type_at([by_month, filter], 1), "Table");
+});
+
+test("a linked Link to a tree is a tree, as the field on the source is (ticket 166's finding 2)", () => {
+  const territory = {
+    fieldname: "territory",
+    label: "Territory",
+    fieldtype: "Link",
+    options: "Territory",
+    tree: true,
+  };
+  assert.equal(linked_field("customer", ["Customer"], territory).tree, true);
+  assert.equal(
+    linked_field("customer", ["Customer"], { ...territory, tree: undefined })
+      .tree,
+    undefined
+  );
+});
