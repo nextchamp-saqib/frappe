@@ -428,26 +428,6 @@ def _own_rows(doc, table, rows: list) -> list[dict]:
 	]
 
 
-@frappe.whitelist()
-@frappe.read_only()
-def get_keep(chart: str) -> dict:
-	"""What Keep on a chart's way changes, for one who may write the chart: the number of dashboards
-	it is on. Every dashboard counts, also one the user may not read, since the chart changes on
-	each; no dashboard's name is sent."""
-	check_enabled()
-	doc = frappe.read_doc("Chart", chart)
-	if not frappe.has_permission("Chart", "write", doc):
-		return {"can_write": False}
-	dashboards = frappe.get_all(
-		"Dashboard Item",
-		filters={"parenttype": "Dashboard", "chart": chart},
-		fields=["parent"],
-		distinct=True,
-		pluck="parent",
-	)
-	return {"can_write": True, "dashboards": len(dashboards)}
-
-
 def _shows_totals(doc) -> bool:
 	"""A Table shows its total row unless its options turn it off."""
 	return loads_options(doc.options or "").get("totals") is not False
@@ -617,9 +597,11 @@ def causes_alone(
 ) -> dict:
 	"""What of a result's filters emptied it (`why_empty`). A filter is named only when removing it
 	alone leaves rows; when none does, those that leave nothing by themselves are (each must
-	change); when none of these either, they left nothing together, and `by` is empty. A read per
-	filter, two when none frees it alone, and none when there is one filter: it is the cause. A
-	filter the reader may not use here is said by the result already: then nothing is told."""
+	change); when none of these either, they left nothing together, and `by` is empty. The period
+	(the request's, else the spec's own) is one of them. A read per filter, two when none frees it
+	alone, none when there is one: it is the cause; a read asked twice is asked once. A filter the
+	reader may not use here is said by the result already: then nothing is told, and the refusal
+	is logged."""
 	own_range = None if options.time_range or options.any_time else spec.range
 	own = {}
 	for f in spec.filters:
@@ -627,6 +609,8 @@ def causes_alone(
 	# each value's own conditions, as one set: a count of every row has none
 	sets = list(dict.fromkeys(tuple(m.filters) for m in values)) or [()]
 	parent = next((m.parent_doctype for m in values if m.parent_doctype), None)
+	nothing = RunOptions()
+	read = {}
 
 	def rows(filters, time_range, request=bar):
 		query = Rows(
@@ -638,7 +622,10 @@ def causes_alone(
 			date_field=date_field,
 			range=time_range,
 		)
-		return bool(list_rows(query, request, 0, 1)["rows"])
+		key = repr((query, request))
+		if key not in read:
+			read[key] = bool(list_rows(query, request, 0, 1)["rows"])
+		return read[key]
 
 	def any_value(filters, time_range, request=bar):
 		return any(rows((*filters, *s), time_range, request) for s in sets)
@@ -646,7 +633,7 @@ def causes_alone(
 	try:
 		# the period alone, before any filter: nothing in it at all, so no filter would change it
 		# (critic 7 #4; ticket 162's #11). A Number reads its last period, not its whole range
-		if (period := period_read(spec, options)) and not rows((), period, RunOptions()):
+		if (period := period_read(spec, options)) and not rows((), period, nothing):
 			return {"by": ["period"]}
 		if cause == "bar":
 			parts = (["period"] if bar.time_range else []) + [
@@ -665,12 +652,12 @@ def causes_alone(
 				)
 
 			return {"by": [p for p in parts if rows((), None, without(p))]}
-		# a value whose own conditions leave nothing, whatever the filters: that is the cause
-		if all(s for s in sets) and not any_value((), None):
+		# a value whose own conditions leave nothing, whatever the period and filters: the cause
+		if all(s for s in sets) and not any_value((), None, nothing):
 
 			def emptied(filters):
 				# of a value's conditions, those whose removal alone leaves rows; else all of them
-				alone = [f for f in filters if rows([g for g in filters if g is not f], None)]
+				alone = [f for f in filters if rows([g for g in filters if g is not f], None, nothing)]
 				return alone if len(filters) > 1 and alone else filters
 
 			return {
@@ -687,25 +674,39 @@ def causes_alone(
 					for m in {m.name or m.label: m for m in values if m.filters}.values()
 				],
 			}
-		parts = (["period"] if own_range else []) + list(own)
+		# the period is the request's when it has one, else the spec's own
+		period = bar.time_range or own_range
+		parts = (["period"] if period else []) + list(own)
 		if len(parts) < 2:
 			return {"by": parts}
-		by = []
-		for part in parts:
-			kept = [f for key, fs in own.items() if key != part for f in fs]
-			if any_value(kept, None if part == "period" else own_range):
-				by.append(part)
+		# the request without its period, and the spec's range: what a part is read under
+		free = replace(bar, time_range=None)
+
+		def under(part_is_period, filters):
+			if bar.time_range:
+				return any_value(filters, None, free if part_is_period else bar)
+			return any_value(filters, None if part_is_period else own_range)
+
+		by = [
+			part
+			for part in parts
+			if under(part == "period", [f for key, fs in own.items() if key != part for f in fs])
+		]
 		if not by:
 			# none frees it alone: those that leave nothing by themselves (this month, and a status
 			# no invoice has), each to change; none of these either, they left nothing together
 			by = [
 				part
 				for part in parts
-				if not any_value(own.get(part, ()), own_range if part == "period" else None)
+				if not (
+					any_value((), own_range) if part == "period" else any_value(own[part], None, free)
+				)
 			]
 		return {"by": by}
 	except (frappe.ValidationError, frappe.PermissionError):
+		# said by the result already; logged, so a shape that cannot be told is found
 		frappe.clear_last_message()
+		frappe.log_error(title="Analytics: an empty result's cause could not be told")
 		return {}
 
 
@@ -1396,8 +1397,10 @@ def describe(source, steps: dict) -> dict:
 			# read from the document, since a row's own copy can differ (`Document.discard` sets the
 			# document's alone, a row inserted after submit keeps 0) (critic 7 #3)
 			fields = [f for f in fields if f["fieldname"] != "docstatus"]
-			status = _describe({**STATUS_FIELD, "label": f"{_(parent)}: {_(STATUS_FIELD['label'])}"})
-			fields.insert(1, {**status, "fieldname": PARENT_STATUS, "via": "parent"})
+			# listed as the row's own field, as the row's own status was, so the pickers show it
+			# without a search and Flow's field list names it; said with whose status it is
+			label = " \u203a ".join((_(parent), _(STATUS_FIELD["label"])))
+			fields.insert(1, {**_describe({**STATUS_FIELD, "label": label}), "fieldname": PARENT_STATUS})
 	read = Links(doctype, parent)
 	for f in list(fields):
 		if (
@@ -1476,6 +1479,10 @@ def describe_link(doctype: str, path: str | None = None, parent_doctype: str | N
 		)
 	prefix = f"{path}." if path else ""
 	fields = linked_fields(read, path, target)
+	if not path:
+		# a step's result reads a linked field's value into its table to filter by it
+		# (`StepSource.linked_column`): only what the user reads is offered
+		fields = [f for f in fields if not f.get("filter_only")]
 	for f in list(fields):
 		if f["fieldtype"] != "Link" or not f.get("options") or f["fieldname"] in ("owner", "modified_by"):
 			continue
@@ -1486,7 +1493,8 @@ def describe_link(doctype: str, path: str | None = None, parent_doctype: str | N
 					label=f"{f['label']}: {d['label']}",
 					via=f["fieldname"],
 				)
-				fields.append(d)
+				if path or not d.get("filter_only"):
+					fields.append(d)
 	return {"doctype": target, "fields": fields}
 
 

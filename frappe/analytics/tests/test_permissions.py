@@ -739,6 +739,9 @@ class TestValuesAsGetList(IntegrationTestCase):
 			}
 			self.assertEqual({k: step[k] for k in ("label", "secret")}, {"label": False, "secret": True})
 			self.assertNotIn("salary", step)
+			# reached from a step's result, a linked field is read into its table: only those read
+			own = {f["fieldname"] for f in api.describe_link(TARGET)["fields"]}
+			self.assertEqual(own, {"label"}, user)
 		# a refusal names the field by its label, not its fieldname
 		with self.assertRaisesRegex(frappe.PermissionError, "You cannot read Salary of AP Target"):
 			api.query(self.query(["target.salary"]))
