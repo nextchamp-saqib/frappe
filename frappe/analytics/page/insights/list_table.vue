@@ -96,6 +96,12 @@ const SURFACES = {
 	card: ["bg-surface-elevation-2", "from-surface-elevation-2", "max-sm:bg-surface-elevation-2"],
 };
 const bg = computed(() => SURFACES[props.surface][0]);
+// frappe-ui's list draws its dividers in outline-gray-1, which in dark is elevation-2 itself: on a
+// card they would not show (critic 6 #13)
+const DIVIDERS = {
+	base: "",
+	card: "dark:[&_[data-slot=list-divider]]:border-outline-gray-2 dark:[&_[data-slot=list-header-border]]:border-outline-gray-2",
+};
 const hide = (c) =>
 	fit.value
 		? fit.value.dropped.has(c.key)
@@ -378,7 +384,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 <template>
 	<div
 		class="relative"
-		:class="scroll ? 'flex min-h-0 flex-col overflow-hidden' : ''"
+		:class="[scroll ? 'flex min-h-0 flex-col overflow-hidden' : '', DIVIDERS[surface]]"
 		data-list-table
 	>
 		<div
