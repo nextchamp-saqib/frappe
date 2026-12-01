@@ -45,24 +45,42 @@ export function cell_text(value, column, row = {}, locale = "en-US", formats = n
 	if (value === null || value === undefined || value === "") return null;
 	const currency =
 		column.type === "currency" ? column.currency || row[column.currency_key] : null;
+	// the value's own decimals (a metric's Decimals, a field's precision): every cell of it is
+	// written with them, as its figure is ("50.0%" under Decimals 1, critic 6 #22)
+	const digits = Number.isInteger(column.precision) ? column.precision : null;
+	const fixed =
+		digits === null ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits };
 	const site = formats && (formats.currencies?.[currency] || formats.number_format);
 	if (site && column.type === "count")
 		return formatNumber(value, { numberFormat: site, precision: 0 });
-	if (site && column.type === "number") return formatNumber(value, { numberFormat: site });
+	if (site && column.type === "number")
+		return formatNumber(value, {
+			numberFormat: site,
+			...(digits === null ? {} : { precision: digits }),
+		});
 	if (site && column.type === "currency")
-		return formatCurrency(value, { numberFormat: site, currency, precision: 2 });
+		return formatCurrency(value, { numberFormat: site, currency, precision: digits ?? 2 });
 	if (column.type === "count") return nf(locale, { maximumFractionDigits: 0 }).format(value);
-	if (column.type === "number") return nf(locale, { maximumFractionDigits: 2 }).format(value);
+	if (column.type === "number")
+		return nf(locale, digits === null ? { maximumFractionDigits: 2 } : fixed).format(value);
 	if (column.type === "percent")
-		return nf(locale, { style: "percent", maximumFractionDigits: 1 }).format(value / 100);
+		return nf(locale, {
+			style: "percent",
+			...(digits === null ? { maximumFractionDigits: 1 } : fixed),
+		}).format(value / 100);
 	if (column.type === "currency") {
 		if (!currency)
-			return nf(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
-				value
-			);
-		return nf(locale, { style: "currency", currency, currencyDisplay: "narrowSymbol" }).format(
-			value
-		);
+			return nf(locale, {
+				minimumFractionDigits: 2,
+				maximumFractionDigits: 2,
+				...fixed,
+			}).format(value);
+		return nf(locale, {
+			style: "currency",
+			currency,
+			currencyDisplay: "narrowSymbol",
+			...fixed,
+		}).format(value);
 	}
 	return String(value);
 }

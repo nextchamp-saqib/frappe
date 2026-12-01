@@ -71,3 +71,33 @@ test("numbers are numeric; text and dates are not", () => {
   assert.ok(!is_numeric({ type: "text" }));
   assert.ok(!is_numeric({ type: "date" }));
 });
+
+test("a cell keeps its value's own decimals, as its figure does (critic 6 #22)", () => {
+  assert.equal(
+    cell_text(50, { type: "percent", precision: 1 }, {}, "en-US"),
+    "50.0%"
+  );
+  assert.equal(
+    cell_text(52.64, { type: "percent", precision: 1 }, {}, "en-US"),
+    "52.6%"
+  );
+  assert.equal(cell_text(50, { type: "percent" }, {}, "en-US"), "50%");
+  assert.equal(
+    cell_text(3.5, { type: "number", precision: 2 }, {}, "en-US"),
+    "3.50"
+  );
+  assert.equal(
+    cell_text(
+      1234.5,
+      { type: "currency", currency: "USD", precision: 0 },
+      {},
+      "en-US"
+    ),
+    "$1,235"
+  );
+  const site = { number_format: "#,###.##", currencies: {} };
+  assert.equal(
+    cell_text(3.5, { type: "number", precision: 2 }, {}, "en-US", site),
+    "3.50"
+  );
+});
