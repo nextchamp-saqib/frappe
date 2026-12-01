@@ -702,7 +702,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 
 	def test_the_pickers_offer_of_a_linked_doctype_what_the_engine_lets_the_user_use(self):
 		"""Critic 7 #2: Desk User reads Project's level 1 and only selects its level 0, so Sales
-		Invoice offered Kaveri "Project › Copied From" (level 1), which the engine refuses, and its
+		Invoice offered Kaveri "Project > Copied From" (level 1), which the engine refuses, and its
 		"Fields of Project" step was refused as a source. Every list asks the engine: the search
 		fields are read, the other level-0 fields only filter, level 1 is offered nowhere."""
 		for user in (READER, LEVEL_ONLY):
