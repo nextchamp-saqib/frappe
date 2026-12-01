@@ -1,15 +1,17 @@
 <script setup>
-// Add Chart: one picker (grammar P1, P4) of what a card can be: a saved chart, a Metric the user
-// can compute (certified first), or a DocType they read (the ones they use most first, then
-// every other by its module). It hangs from the page head's right end, under the button Desk
+// Add Chart: one picker (grammar P1, P4) of what a card can be: a DocType they read (the ones they
+// use most first), a Metric the user can compute (certified first), a saved chart (another
+// person's says whose), then every other DocType by its module (`add_chart_groups`). It hangs from the page head's right end, under the button Desk
 // draws there.
 import { reactive } from "vue";
 import { call } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import { source_level } from "../builder_shell/levels.js";
 import { metric_icon } from "../builder_shell/saved_metrics.js";
+import { add_chart_groups, chart_hint } from "./add_chart_groups.js";
 
 const props = defineProps({
 	// the element whose top right corner the menu hangs from
@@ -18,6 +20,7 @@ const props = defineProps({
 	on_dashboard: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["pick", "close"]);
+const host = useHost();
 
 const WIDTH = 320;
 const ICONS = {
@@ -45,9 +48,10 @@ const level = reactive({
 	groups: [],
 });
 Promise.all([
-	call("frappe.client.get_list", {
+	// the lists' call: each row names its maker (`owner_name`)
+	call("frappe.analytics.api.get_list", {
 		doctype: "Chart",
-		fields: ["name", "chart_name", "chart_type"],
+		fields: ["name", "chart_name", "chart_type", "owner"],
 		order_by: "modified desc",
 		limit_page_length: 500,
 	}).catch(() => []),
@@ -67,13 +71,7 @@ Promise.all([
 			key: `chart:${c.name}`,
 			label: c.chart_name || c.name,
 			icon: ICONS[c.chart_type] || "lucide-chart-column",
-			hint: here.has(c.name)
-				? __("on this dashboard")
-				: twins.has(`${c.chart_name || c.name}|${c.chart_type}`)
-				? // two charts of one name and type: told apart by the ID, as Desk's Link search
-				  // shows a title with its name (P3)
-				  `${__(c.chart_type)} · ${c.name}`
-				: __(c.chart_type),
+			hint: chart_hint(c, { here, twins, user: host.user }, __),
 			chart: c,
 		})),
 	};
@@ -88,21 +86,17 @@ Promise.all([
 		})),
 	};
 	const doctypes = source_level(sources?.doctypes ? sources : null);
-	level.groups = [
+	// metrics before saved charts, browsed and searched (critic 6 #8, #27)
+	const { groups, searched } = add_chart_groups(
 		saved_charts,
-		// Explore's list of DocTypes, its metrics after the often explored, as on its landing
-		// (grammar T1, P4: metrics sit in one place in every list of what to explore)
-		...with_metrics(doctypes.groups || [], metric_group),
-	].filter((g) => g.items.length);
-	// searched, its DocTypes are one list in home's order, as in every list of them (critic 6 #13)
-	level.searched = [saved_charts, ...(doctypes.searched || []), metric_group];
+		metric_group,
+		doctypes,
+		__("Often explored")
+	);
+	level.groups = groups;
+	level.searched = searched;
 	level.loading = false;
 });
-
-function with_metrics(groups, metrics) {
-	const at = groups.findIndex((g) => g.label === __("Often explored")) + 1;
-	return [...groups.slice(0, at), metrics, ...groups.slice(at)];
-}
 
 function pick({ item }) {
 	const [kind, ...rest] = item.key.split(":");
