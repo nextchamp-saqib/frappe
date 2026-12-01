@@ -82,6 +82,7 @@ from frappe.analytics.terms import (
 	column_of,
 	is_tree,
 	local_dict,
+	outside_ranges,
 	source_has_field,
 )
 from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
@@ -1299,7 +1300,15 @@ class Query:
 
 	def keep_range_order(self, group):
 		if isinstance(group, RangeGroup):
-			self.group_orders.setdefault(group.key, {r.label: i for i, r in enumerate(group.ranges)})
+			order = {r.label: i for i, r in enumerate(group.ranges)}
+			# a value in no range: below them first, above them and between two after them
+			below, above, between = outside_ranges(group.ranges)
+			if below:
+				order.setdefault(below[1], -1)
+			for label in (above and above[1], between):
+				if label:
+					order.setdefault(label, len(order))
+			self.group_orders.setdefault(group.key, order)
 
 	def check_made(self, metric, links, names=()):
 		"""The new columns a metric reads, checked where they are made (`calculated.Column.check`),

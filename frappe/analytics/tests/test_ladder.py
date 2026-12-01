@@ -305,6 +305,23 @@ class TestLadder(IntegrationTestCase):
 		on_step = {"metrics": [self.on_step("Customers")], "group_by": [orders], "steps": STEPS}
 		self.assertEqual([r[0] for r in run(on_step)["rows"]], ["many", "two", "one"])
 
+	def test_a_value_in_no_range_says_where_it_is_not_that_it_is_not_set(self):
+		# critic 5 C-4: credit notes below a grouping "from 0" read "Not Set", though each has an amount
+		def rows(*ranges, **kw):
+			group = {"field": "amount", "ranges": list(ranges), "key": "size"}
+			return [tuple(r) for r in run({"metrics": [self.count()], "group_by": [group], **kw})["rows"]]
+
+		self.assertEqual(rows({"label": "80 and more", "from": 80}), [("Below 80", 5), ("80 and more", 6)])
+		self.assertEqual(rows({"label": "up to 80", "to": 80}), [("up to 80", 6), ("Above 80", 5)])
+		self.assertEqual(
+			rows({"label": "low", "to": 50}, {"label": "high", "from": 300}),
+			[("low", 4), ("high", 3), ("In no range", 4)],
+		)
+		# on a step's rows alike
+		orders = {"field": "al_orders", "ranges": [{"label": "many", "from": 3}], "key": "orders"}
+		on_step = {"metrics": [self.on_step("Customers")], "group_by": [orders], "steps": STEPS}
+		self.assertEqual([r[0] for r in run(on_step)["rows"]], ["Below 3", "many"])
+
 	# 3. a step over an earlier step's result
 
 	def test_step_columns(self):

@@ -14,7 +14,7 @@ import frappe
 from frappe import _
 from frappe.database.operator_map import OPERATOR_MAP, func_is
 from frappe.database.query import IS_SET_EMPTY_VALUES
-from frappe.utils.data import convert_type_for_between_filters, get_timespan_date_range
+from frappe.utils.data import convert_type_for_between_filters, fmt_money, get_timespan_date_range
 
 # a metric's aggregate (spec.AGGREGATES) as the framework's query engine names it
 AGGREGATES = {
@@ -278,7 +278,8 @@ def singular(text: str) -> str:
 
 
 def range_case(term, ranges):
-	"""The label of the first range `term`'s value falls in (both ends included), else NULL."""
+	"""The label of the first range `term`'s value falls in (both ends included). A value in none
+	says where it is (`outside_ranges`); only no value is NULL, "Not Set" (critic 5 C-4)."""
 	case = Case()
 	for r in ranges:
 		conditions = []
@@ -287,4 +288,28 @@ def range_case(term, ranges):
 		if r.end is not None:
 			conditions.append(term <= r.end)
 		case = case.when(Criterion.all(conditions), r.label)
-	return case
+	below, above, between = outside_ranges(ranges)
+	if below:
+		case = case.when(term < below[0], below[1])
+	if above:
+		case = case.when(term > above[0], above[1])
+	return case.when(term.notnull(), between)
+
+
+def outside_ranges(ranges) -> tuple[tuple[float, str] | None, tuple[float, str] | None, str]:
+	"""The groups of a value in none of `ranges`: below them all ("Below 0", when every range has a
+	start), above them all ("Above 5,00,000", when every range has an end), and between two."""
+	starts, ends = [r.start for r in ranges], [r.end for r in ranges]
+	below = above = None
+	if None not in starts:
+		least = min(starts)
+		below = (least, _("Below {0}").format(range_number(least)))
+	if None not in ends:
+		most = max(ends)
+		above = (most, _("Above {0}").format(range_number(most)))
+	return below, above, _("In no range")
+
+
+def range_number(value) -> str:
+	"""A range's end as the site writes a number: "2,00,000"."""
+	return fmt_money(value, precision=0 if float(value).is_integer() else None)
