@@ -27,11 +27,12 @@
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
 // narrowest a text column gives way to; ease: what a text is raised to once the heads are whole,
 // before any text is made whole (`tight` says one is under it); cap: [least, most] px a text grows to in a table that
-// scrolls, half the box between them; extra: tracks after the columns (a row's ⋯)
+// scrolls, half the box between them; extra: tracks after the columns (a row's ⋯); shade: px of
+// the fade over the right edge of a table that scrolls
 export function plan_columns(
 	columns,
 	room,
-	{ gap = 16, pad = 24, least = 64, ease = least, cap = [128, 256], extra = 0 } = {}
+	{ gap = 16, pad = 24, least = 64, ease = least, cap = [128, 256], extra = 0, shade = 0 } = {}
 ) {
 	const n = columns.length;
 	const head = (c) => Math.ceil((c.head || 0) + mark_of(c));
@@ -71,7 +72,8 @@ export function plan_columns(
 		const t = texts[0];
 		if (t !== undefined && t < n - 1) {
 			const low = Math.max(floor(columns[t]), Math.min(whole[t], least));
-			let end = Math.floor(room) - pad / 2;
+			// the fade at the edge of a table that scrolls (`shade`) lies over what is under it
+			let end = Math.floor(room) - pad / 2 - shade;
 			for (let i = 0; i < t; i++) end -= widths[i] + gap;
 			let fits = -1;
 			for (let i = t + 1; i < n; i++) {

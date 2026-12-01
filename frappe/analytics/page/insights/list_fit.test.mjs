@@ -447,6 +447,19 @@ describe("critic 7, dashboards #14: no column stands across the box's edge when 
     assert.equal(p.scroll, true);
     assert.ok(left(p, 2) - 16 <= 312, `Net Sales ends at ${left(p, 2) - 16}`);
     assert.equal(p.widths[0], 150);
+    // with the 40px fade over the edge, the figures end before it: 162's second look, where
+    // "₹ 3,39,63,296.7" lay under the fade
+    const s = plan_columns(cols, 312, {
+      least: 64,
+      ease: 96,
+      cap: [128, 256],
+      shade: 40,
+    });
+    assert.ok(
+      left(s, 2) - 16 <= 312 - 40,
+      `under the fade: ${left(s, 2) - 16}`
+    );
+    assert.equal(s.widths[0], 110);
   });
   test("(b) a metric's rows at 390: the date ends inside the box", () => {
     // a box of 346px: Customer Name, Status ("Unpaid", read whole), Posting Date, Net Total, ID

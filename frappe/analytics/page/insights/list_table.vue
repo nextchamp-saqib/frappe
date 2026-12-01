@@ -321,6 +321,8 @@ function plan_for(shown, soft = false) {
 		least: 4 * rem(),
 		ease: 6 * rem(),
 		cap: [8 * rem(), 16 * rem()],
+		// scroll_shades.vue's fade, w-10
+		shade: props.scroll ? 2.5 * rem() : 0,
 	});
 }
 const fit = computed(() => {
