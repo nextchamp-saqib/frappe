@@ -73,7 +73,7 @@ from frappe.analytics.terms import (
 from frappe.analytics.usage import metric_users
 from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
-from frappe.model import default_fields, no_value_fields, table_fields
+from frappe.model import no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read, validate_desk_user
 from frappe.utils import getdate, strip_html
 
@@ -582,14 +582,15 @@ def why_empty(spec: Spec | Rows, options: RunOptions | None = None) -> dict | No
 			cause = "bar"
 	out["cause"] = cause
 	# over several DocTypes, of those with rows: a filter is named when one of them would show
-	readable = {d: f for (d, f), first in zip(dated.items(), firsts, strict=True) if first["rows"]}
-	out.update(causes_alone(spec, readable, values, bar, cause, options))
+	readable = [d for d, first in zip(dated, firsts, strict=True) if first["rows"]]
+	out.update(causes_alone(spec, dated, readable, values, bar, cause, options))
 	return out
 
 
 def causes_alone(
 	spec: Spec | Rows,
 	dated: dict,
+	readable: list,
 	values: list,
 	bar: RunOptions,
 	cause: str,
@@ -601,35 +602,38 @@ def causes_alone(
 	(the request's, else the spec's own) is one of them. A read per filter, two when none frees it
 	alone, none when there is one: it is the cause; a read asked twice is asked once. A filter the
 	reader may not use here is said by the result already: then nothing is told, and the refusal
-	is logged. Over several DocTypes (`dated`: each by its date field) a filter is read on each
-	that has its field, and a part is named when any of them would show rows."""
+	is logged. Over several DocTypes (`dated`: each of the spec's by its date field) only those
+	with rows (`readable`) are read, a filter on each that can make its field, and a part is named
+	when any of them would show rows; a value of a DocType with no rows is not a cause."""
 	own_range = None if options.time_range or options.any_time else spec.range
 	own = {}
 	for f in spec.filters:
 		own.setdefault(filter_fields(f)[0], []).append(f)
-	# each DocType's values' own conditions, as sets: a count of every row has none
-	sets = {
-		d: list(dict.fromkeys(tuple(m.filters) for m in values if m.doctype == d or len(dated) == 1)) or [()]
-		for d in dated
-	}
+	one = len(dated) == 1
+
+	def of(m, d):
+		# a value read on this DocType: its own, or one through a child table of the spec's one DocType
+		return m.doctype == d or (one and m.doctype not in dated)
+
+	# each readable DocType's values' own conditions, as sets: a count of every row has none
+	sets = {d: list(dict.fromkeys(tuple(m.filters) for m in values if of(m, d))) or [()] for d in readable}
 	parents = {
-		d: next(
-			(m.parent_doctype for m in values if (m.doctype == d or len(dated) == 1) and m.parent_doctype),
-			None,
-		)
-		for d in dated
+		d: next((m.parent_doctype for m in values if of(m, d) and m.parent_doctype), None) for d in readable
 	}
+	derived = {**spec.related_by_key(), **spec.calculated_by_key()}
+	if isinstance(spec, Spec):
+		derived.update(spec.range_groups())
 	nothing = RunOptions()
 	read = {}
+	links_ = {}
 
 	def has(doctype, f):
-		meta = frappe.get_meta(doctype)
-		return (
-			all(
-				n.split(".")[0] in default_fields or meta.has_field(n.split(".")[0]) for n in filter_fields(f)
-			)
-			or len(dated) == 1
-		)
+		# over several DocTypes a filter reaches those that can make its field, as the engine reads it
+		if one:
+			return True
+		if doctype not in links_:
+			links_[doctype] = Links(doctype, parents[doctype])
+		return all(links_[doctype].can_make(n, derived) for n in filter_fields(f))
 
 	def rows_in(doctype, filters, time_range, request):
 		query = Rows(
@@ -647,10 +651,10 @@ def causes_alone(
 		return read[key]
 
 	def rows(filters, time_range, request=bar):
-		return any(rows_in(d, filters, time_range, request) for d in dated)
+		return any(rows_in(d, filters, time_range, request) for d in readable)
 
 	def any_value(filters, time_range, request=bar):
-		return any(rows_in(d, (*filters, *s), time_range, request) for d in dated for s in sets[d])
+		return any(rows_in(d, (*filters, *s), time_range, request) for d in readable for s in sets[d])
 
 	try:
 		# the period alone, before any filter: nothing in it at all, so no filter would change it
@@ -675,21 +679,17 @@ def causes_alone(
 
 			return {"by": [p for p in parts if rows((), None, without(p))]}
 		# a value whose own conditions leave nothing, whatever the period and filters: the cause
-		if all(s for d in dated for s in sets[d]) and not any_value((), None, nothing):
+		if all(s for d in readable for s in sets[d]) and not any_value((), None, nothing):
+			# the values read on a DocType with rows, each with the DocType it is read on
+			on = {}
+			for m in values:
+				if m.filters and (d := next((d for d in readable if of(m, d)), None)):
+					on.setdefault(m.name or m.label, (m, d))
 
-			def emptied(m):
+			def emptied(m, d):
 				# of a value's conditions, those whose removal alone leaves rows; else all of them
 				filters = m.filters
-				alone = [
-					f
-					for f in filters
-					if rows_in(
-						m.doctype if m.doctype in dated else next(iter(dated)),
-						[g for g in filters if g is not f],
-						None,
-						nothing,
-					)
-				]
+				alone = [f for f in filters if rows_in(d, [g for g in filters if g is not f], None, nothing)]
 				return alone if len(filters) > 1 and alone else filters
 
 			return {
@@ -698,10 +698,10 @@ def causes_alone(
 					{
 						"label": m.name or m.label,
 						"conditions": [
-							condition_in_words(f, m.doctype) for f in emptied(m) if isinstance(f, Filter)
+							condition_in_words(f, m.doctype) for f in emptied(m, d) if isinstance(f, Filter)
 						],
 					}
-					for m in {m.name or m.label: m for m in values if m.filters}.values()
+					for m, d in on.values()
 				],
 			}
 		# the period is the request's when it has one, else the spec's own

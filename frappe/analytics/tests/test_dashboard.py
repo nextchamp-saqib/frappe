@@ -313,6 +313,63 @@ class TestDashboard(IntegrationTestCase):
 		finally:
 			frappe.db.rollback()
 
+	def test_a_value_of_a_doctype_with_no_rows_is_not_a_cause(self):
+		"""Review of critic 6 #5: with one of two DocTypes empty, the other's read took the empty one's
+		value and filters, so it named filters that emptied nothing, or failed on a field it lacks."""
+
+		def why(company_filter):
+			metrics = [
+				{
+					"label": "Lost orders",
+					"key": "a",
+					"doctype": ORDER,
+					"aggregate": "count",
+					"date_field": "creation",
+					"filters": [["status", "=", "Lost"]],
+				},
+				{
+					"label": "Companies",
+					"key": "b",
+					"doctype": COMPANY,
+					"aggregate": "count",
+					"date_field": "creation",
+					"filters": [company_filter],
+				},
+			]
+			spec = {
+				"version": 1,
+				"metrics": metrics,
+				"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
+				"filters": [["name", "!=", "nothing"]],
+			}
+			return api.query(json.dumps(spec)).get("empty")
+
+		frappe.db.delete(COMPANY)
+		try:
+			for company_filter in (["owner", "=", "Administrator"], ["title", "=", "x"]):
+				empty = why(company_filter)
+				self.assertEqual((empty["cause"], empty["by"]), ("own", []), company_filter)
+				self.assertEqual([v["label"] for v in empty["value"]], ["Lost orders"], company_filter)
+		finally:
+			frappe.db.rollback()
+
+	def test_a_filter_on_a_new_column_over_several_doctypes_is_read_on_each(self):
+		"""Review of critic 6 #5: a filter on a new column was dropped where a DocType has no field
+		of its name, so the period was named for what the filter emptied."""
+		metrics = [
+			{"label": d, "key": f"n{k}", "doctype": d, "aggregate": "count", "date_field": "creation"}
+			for k, d in enumerate((ORDER, COMPANY))
+		]
+		spec = {
+			"version": 1,
+			"calculated": [{"key": "who", "label": "Who", "first_set": ["owner"], "else": "x"}],
+			"metrics": metrics,
+			"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
+			"filters": [["who", "=", "nobody"]],
+		}
+		empty = api.query(json.dumps(spec)).get("empty")
+		self.assertEqual((empty["cause"], empty["by"]), ("own", ["who"]))
+
 	# applies_to
 
 	def test_a_filter_without_applies_to_reaches_every_chart(self):
