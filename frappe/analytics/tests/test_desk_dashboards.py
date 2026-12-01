@@ -3,8 +3,10 @@
 """One of Desk's own dashboards (number cards and charts, no items) is listed as Desk's, and only to
 one for whom something on it opens (critic 5 #11)."""
 
+import json
+
 import frappe
-from frappe.analytics.api import get_home, get_list
+from frappe.analytics.api import get_dashboard, get_dashboards, get_home, get_list
 from frappe.tests import IntegrationTestCase
 
 READER = "qzx-desk-reader@example.com"
@@ -50,3 +52,43 @@ class TestDeskDashboards(IntegrationTestCase):
 			home = {d.name: d for d in get_home()["dashboards"] if d.name in self.boards}
 		self.assertEqual(list(home), [todos])
 		self.assertTrue(home[todos].desk_view)
+
+	def test_a_desk_dashboard_that_opens_for_nothing_is_refused_by_the_page(self):
+		"""Critic 6 #9: Kaveri's typed address of Desk's Project dashboard went to Desk's own
+		refusal, a fourth shape; it is refused as any dashboard is, naming what she cannot read."""
+		todos, errors = self.boards
+		with self.set_user(READER):
+			opened = get_dashboard(todos)
+			self.assertTrue(opened["desk_view"])
+			self.assertNotIn("locked", opened)
+			refused = get_dashboard(errors)
+		self.assertTrue(refused["desk_view"])
+		self.assertEqual(refused["locked"], "You cannot read Error Log")
+
+	def test_a_desk_dashboard_is_no_place_to_add_a_chart_to(self):
+		"""Insights cannot draw it: Add to Dashboard leaves it out, and adding is refused (critic 6 #10)."""
+		spec = {"version": 1, "metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}]}
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "Qzx Desk Count",
+				"chart_type": "Number",
+				"spec": json.dumps(spec),
+			}
+		).insert()
+		ours = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": "Qzx Insights Board",
+				"items": [{"item_type": "Chart", "chart": chart.name}],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		self.addCleanup(frappe.delete_doc, "Dashboard", ours.name, force=True)
+		offered = get_dashboards()["dashboards"]
+		self.assertIn(ours.name, offered)
+		self.assertFalse(set(self.boards) & set(offered))
+		board = frappe.get_doc("Dashboard", self.boards[0])
+		self.assertRaises(frappe.ValidationError, board.add_chart, chart.name)
+		frappe.clear_last_message()
+		self.assertFalse(frappe.get_all("Dashboard Item", filters={"parent": self.boards[0]}))

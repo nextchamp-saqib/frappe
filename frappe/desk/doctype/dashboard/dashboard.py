@@ -146,6 +146,16 @@ class Dashboard(Document):
 		check_enabled()
 		self.check_permission("write")
 		frappe.read_doc("Chart", chart)
+		from frappe.analytics.api import desk_only
+
+		# Desk's own view draws it, and Insights cannot: a card added here would hide its widgets
+		if desk_only([self.name]):
+			frappe.throw(
+				_(
+					"{0} is drawn by Desk, and Insights cannot draw its charts yet: add the chart to another dashboard"
+				).format(self.dashboard_name or self.name),
+				title=_("Not an Insights dashboard"),
+			)
 		if any(i.item_type == "Chart" and i.chart == chart for i in self.get("items") or []):
 			return {"added": False}
 		self.append("items", {"item_type": "Chart", "chart": chart, "width": width or "Half"})

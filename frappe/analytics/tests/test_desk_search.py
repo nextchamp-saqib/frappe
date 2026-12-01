@@ -44,6 +44,21 @@ class TestDeskSearch(IntegrationTestCase):
 		self.assertGreater(metric["index"], 100)
 		self.assertLess(chart["index"], 100)
 
+	def test_two_charts_of_one_name_are_told_apart(self):
+		"""Grammar N4: two rows never read alike; each says its type, as home's search does."""
+		spec = {"version": 1, "metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}]}
+		twin = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "Qzx Open ToDos",
+				"chart_type": "Bar",
+				"spec": json.dumps(spec),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", twin.name, force=True)
+		labels = {r["label"] for r in awesomebar_search("qzx open todos") if r["type"] == "Chart"}
+		self.assertEqual(labels, {"Qzx Open ToDos · Number Chart", "Qzx Open ToDos · Bar Chart"})
+
 	def test_a_typed_name_ranks_above_desks_own_rows(self):
 		"""Desk scores its rows by fuzzy_match.js: "Net Sales" against the report "Payment Terms
 		Status for Sales Order" scores 213, and an exact name of 9 letters 345 (measured in Desk)."""

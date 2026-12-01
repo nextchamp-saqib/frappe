@@ -26,27 +26,37 @@ def awesomebar_search(txt: str) -> list[dict]:
 	):
 		if not frappe.has_permission(doctype, "read"):
 			continue
+		kind_field = "chart_type" if doctype == "Chart" else "aggregate"
 		found = frappe.get_list(
 			doctype,
 			filters=[[title_field, "like", like]],
-			fields=["name", title_field],
+			fields=["name", title_field, kind_field],
 			order_by=f"{title_field} asc",
 			limit=READ,
 			as_list=True,
 		)
 		found = sorted(found, key=lambda row: -rank(row[1], txt))
-		opens = [(name, title) for name, title in found if not refused(doctype, name)]
+		opens = [row for row in found if not refused(doctype, row[0])][:LIMIT]
+		titles = [title for _name, title, _kind in opens]
 		out += [
 			{
-				"label": label.format(title),
-				"value": label.format(title),
+				"label": named(label, title, kind, doctype, titles),
+				"value": named(label, title, kind, doctype, titles),
 				"type": _(doctype),
 				"index": rank(title, txt),
 				"route": f"/desk/insights/{path}/{quote(name, safe='')}",
 			}
-			for name, title in opens[:LIMIT]
+			for name, title, kind in opens
 		]
 	return out
+
+
+def named(label: str, title: str, kind: str | None, doctype: str, titles: list[str]) -> str:
+	"""A row's label; two charts of one name are told apart by their type, as home's search shows
+	them ("Net Sales · Bar"), so two rows never read alike (grammar N4, critic 6 #8)."""
+	if doctype == "Chart" and kind and titles.count(title) > 1:
+		return label.format(_("{0} · {1}").format(title, _(kind)))
+	return label.format(title)
 
 
 def refused(doctype: str, name: str) -> str | None:
