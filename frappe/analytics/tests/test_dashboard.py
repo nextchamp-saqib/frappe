@@ -441,6 +441,10 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual((board["charts"], board["usable"], board.get("locked")), (3, 1, None))
 		for title in TITLES:
 			self.assertEqual(api.get_chart_data(self.charts[title], dashboard=DASHBOARD)["locked"], refusal)
+		# Add Chart's list leaves out what would refuse them
+		listed = api.get_list("Chart", fields=["name", "chart_name"], limit_page_length=50)
+		locked = {r["chart_name"]: r["locked"] for r in listed if r["chart_name"].startswith("ADB")}
+		self.assertEqual(locked, {"ADB Total": True, "ADB Count": True, "ADB Companies": False})
 		companies = api.get_chart_data(self.charts["ADB Companies"], dashboard=DASHBOARD)
 		self.assertNotIn("locked", companies)
 		self.assertEqual(companies["result"]["rows"], [[3]])

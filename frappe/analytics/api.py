@@ -641,14 +641,15 @@ def chart_access(spec: Spec | Rows) -> list[str]:
 def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
 	"""The DocTypes behind the spec's metrics, through formulas and earlier steps, or behind a rows
 	query's source, that the user cannot read. `within` holds the steps being visited."""
+	related = _denied_related(spec.related)
 	if isinstance(spec, Rows):
 		if spec.source.step:
 			step = AggregateMetric("rows", "rows", "count", step=spec.source.step)
-			return _denied_sources(Spec(metrics=(step,), steps=spec.steps))
+			return list(dict.fromkeys(_denied_sources(Spec(metrics=(step,), steps=spec.steps)) + related))
 		if links.can_read(spec.source.doctype, spec.source.parent_doctype):
-			return []
-		return [spec.source.doctype]
-	denied = []
+			return related
+		return list(dict.fromkeys([spec.source.doctype, *related]))
+	denied = related
 
 	def visit(m, depth=0):
 		if depth > MAX_FORMULA_DEPTH:
@@ -673,6 +674,19 @@ def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
 	for m in spec.metrics:
 		visit(m)
 	return list(dict.fromkeys(d for d in denied if d))
+
+
+def _denied_related(related) -> list[str]:
+	"""The DocTypes whose rows a spec's related values add up that the user cannot read. A child
+	table's rows of their own parent (`link_field` "parent") are the source's, asked with it."""
+	denied = []
+	for r in related:
+		if r.link_field == links.PARENT or not frappe.db.exists("DocType", r.doctype, cache=True):
+			continue
+		parent = links.parent_of(r.doctype, r.parent_doctype) if frappe.get_meta(r.doctype).istable else None
+		if not links.can_read(r.doctype, parent):
+			denied.append(r.doctype)
+	return denied
 
 
 def _fields(spec: Spec) -> dict:
@@ -2155,6 +2169,20 @@ def get_list(
 		for row in rows:
 			row["desk_view"] = row.get("name") in desk
 		rows = [r for r in rows if r.get("name") not in desk or desk[r.name][1]]
+	if doctype == "Chart":
+		# a chart that would refuse the user says so, so a picker leaves it out (critic 6 #7)
+		can_use_spec = _spec_checker()
+		stored = {
+			c.name: c
+			for c in frappe.get_all(
+				"Chart",
+				filters={"name": ["in", [r.name for r in rows if r.get("name")] or [""]]},
+				fields=["name", "spec", "chart_type"],
+			)
+		}
+		for row in rows:
+			if c := stored.get(row.get("name")):
+				row["locked"] = not can_use_spec(_parsed(c.spec, c.chart_type))
 	for row in rows:
 		if row.get("modified_by"):
 			row["modified_by_name"] = frappe.utils.get_fullname(row["modified_by"])

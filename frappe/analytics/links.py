@@ -659,7 +659,7 @@ def related_fieldtype(r: Related) -> str:
 
 
 def related_doctypes(doctype: str) -> list[dict]:
-	"""DocTypes whose records relate to a record of `doctype`, that the user may select: its child
+	"""DocTypes whose records relate to a record of `doctype`, that the user may read: its child
 	tables, then what the form's Connections tab lists, then the other DocTypes with a Link to it,
 	then those with a Dynamic Link. One entry per (doctype, link_field)."""
 	meta = frappe.get_meta(doctype)

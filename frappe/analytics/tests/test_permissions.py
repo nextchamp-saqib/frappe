@@ -108,6 +108,8 @@ class TestValuesAsGetList(IntegrationTestCase):
 				{"fieldname": "secret", "fieldtype": "Data", "label": "Secret"},
 				{"fieldname": "salary", "fieldtype": "Int", "label": "Salary", "permlevel": 1},
 				{"fieldname": "grade", "fieldtype": "Int", "label": "Grade"},
+				# a Link that is not a search field: a user who only selects Target cannot follow it
+				{"fieldname": "lead", "fieldtype": "Link", "options": TARGET, "label": "Lead"},
 			],
 			_permissions(select=[SELECTOR_ROLE, READER_ROLE], read=[TARGET_ROLE], leveled=[LEVELED_ROLE]),
 			search_fields="label",
@@ -212,27 +214,29 @@ class TestValuesAsGetList(IntegrationTestCase):
 	# P0-1: a value the spec derives names a field the user may filter by, not read
 
 	def test_a_derived_value_reads_only_readable_fields(self):
-		secrets = [s[3] for s in SOURCES]
-		x = self.related("x", "secret", via="target")
-		# SELECTOR only selects Source: each is refused for the source itself (`links.can_read`)
-		frappe.set_user(SELECTOR)
-		self.no_secret_in_get_list(SOURCE, ["name", "secret"], secrets)
+		# READER may filter by `target.grade` (select on Target), not read it, nor Source's salary
+		frappe.set_user(READER)
+		self.no_secret_in_get_list(SOURCE, ["name", "target.grade"], [t[4] for t in TARGETS])
+		# a group in ranges returns a value computed from the field
+		grade = self.ranges("x", "target.grade")
+		self.refused(api.query, self.query([grade]))
+		self.refused(rows, self.query([grade]), {"group": {"x": "low"}})
+		x = self.related("x", "salary", via="target")
 		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "x"], related=[x]))
 		self.refused(api.query, self.query(["x"], related=[x]))
-		self.refused(rows, self.query(["x"], related=[x]), {"group": {"x": "s-alpha"}})
-		# a group in ranges returns a value computed from the field
-		self.no_secret_in_get_list(SOURCE, ["name", "amount"], [s[5] for s in SOURCES])
-		self.refused(api.query, self.query([self.ranges("x", "amount")]))
-		self.refused(rows, self.query([self.ranges("x", "amount")]), {"group": {"x": "low"}})
+		self.refused(rows, self.query(["x"], related=[x]), {"group": {"x": 30}})
 		# a Sum over a related value returns a value computed from the field
 		self.refused(
 			api.query,
 			self.query(
 				[],
 				metric={"label": "S", "doctype": SOURCE, "aggregate": "sum", "field": "y"},
-				related=[self.related("y", "amount", aggregate="sum", via="target")],
+				related=[self.related("y", "salary", aggregate="sum", via="target")],
 			),
 		)
+		# SELECTOR only selects Source: refused for the source itself (`links.can_read`)
+		frappe.set_user(SELECTOR)
+		self.refused(api.query, self.query(["x"], related=[self.related("x", "secret", via="target")]))
 
 	def test_a_source_the_user_only_selects_is_refused_where_get_list_counts_it(self):
 		"""Critic 6 #7: `get_list` gives a user with select alone a DocType's rows and counts them;
@@ -488,7 +492,14 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.no_secret_in_get_list(SOURCE, ["name", "backup"], ["t1", "t2"])
 		self.refused(api.query, self.query(["backup.name"]))
 		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "backup.label"]))
-		# READER selects Target: through `target`, its search field reads as get_list gives it
+		# READER selects Target, whose search field is `label`: its Link `lead` is not one they read,
+		# so neither is a field of the record it holds; LEVELED reads Target and follows it
+		frappe.set_user(READER)
+		self.refused(api.query, self.query(["target.lead.label"]))
+		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "target.lead.label"]))
+		frappe.set_user(LEVELED)
+		self.assertEqual(api.query(self.query(["target.lead.label"]))["rows"], [[None, 3]])
+		# through `target`, the search field of Target reads as get_list gives it
 		frappe.set_user(READER)
 		expected = {r.tl for r in frappe.get_list(SOURCE, fields=["target.label as tl"])}
 		self.assertEqual(expected, {"One", "Two"})
@@ -585,6 +596,11 @@ class TestValuesAsGetList(IntegrationTestCase):
 		# and not offered: ANCHOR reads Target and only selects Source
 		frappe.set_user(ANCHOR)
 		self.refused(api.get_rows, code)
+		self.assertEqual(api.chart_access(api.parse_rows(code)), [SOURCE])
+		by_code = self.query(
+			[], metric={"label": "N", "doctype": TARGET, "aggregate": "count"}, related=[code["related"][0]]
+		)
+		self.assertEqual(api.chart_access(api.parse({**by_code, "group_by": ["r"]})), [SOURCE])
 		self.assertEqual(api.get_rows(self.rows_of(TARGET, ["name"]))["total"], 3)
 		self.assertNotIn(SOURCE, {r["doctype"] for r in links.related_doctypes(TARGET)})
 

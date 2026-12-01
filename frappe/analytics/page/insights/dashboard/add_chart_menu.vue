@@ -59,8 +59,10 @@ Promise.all([
 	}).catch(() => []),
 	call("frappe.analytics.api.search_metrics", {}).catch(() => []),
 	call("frappe.analytics.api.get_sources").catch(() => ({ doctypes: [] })),
-]).then(([charts, metrics, sources]) => {
+]).then(([all_charts, metrics, sources]) => {
 	const here = new Set(props.on_dashboard);
+	// a chart on a DocType the person cannot read would only refuse them (critic 6 #7)
+	const charts = (all_charts || []).filter((c) => !c.locked);
 	const seen = {};
 	for (const c of charts || []) {
 		const k = `${c.chart_name || c.name}|${c.chart_type}`;
