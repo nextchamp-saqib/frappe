@@ -303,6 +303,10 @@ const own_conditions = computed(() =>
 		});
 	})
 );
+// the engine takes the first N of each currency the result keeps apart (critic 5 A-12)
+const each_currency = computed(() =>
+	Boolean(ex.result.value?.columns?.some((c) => c.currency_group))
+);
 const subtitle = computed(() => {
 	const o = ex.chart_options.value;
 	// a later step works on the first step's rows: the period is the first step's, and the
@@ -341,7 +345,7 @@ const shown_after = computed(() => {
 	const no_other = Boolean(
 		ex.result.value?.other_refused || other_after(all, i - 1, labels, __)
 	);
-	return show_words(before, parts, __, { no_other });
+	return show_words(before, parts, __, { no_other, each_currency: each_currency.value });
 });
 // the title over that line: the Chart tab's, or the chart's, unless the page's head says it (a
 // saved chart's name is the page's title, said once)
@@ -531,7 +535,7 @@ const slices = computed(() => {
 	const parts = slices_parts.value;
 	if (!parts) return null;
 	return {
-		words: show_words(step.value, parts, __),
+		words: show_words(step.value, parts, __, { each_currency: each_currency.value }),
 		open: (el) => (slices_open.value = { anchor: el }),
 		active: Boolean(slices_open.value),
 	};
@@ -1027,19 +1031,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					@back="ex.visit_back"
 					@keep="keep_way"
 				/>
-				<!-- a number that would add two currencies: the ways in place of the result -->
-				<CurrencyRefusal
-					v-if="ex.refused.value"
-					class="min-h-[240px] flex-1 rounded-5 border border-outline-gray-2"
-					:refused="ex.refused.value"
-					:taking="ex.taking.value"
-					data-explore="currency-refusal"
-					@take="take_way"
-				/>
 				<!-- what the result is: its title where the page's head does not say it, and its period
 				and filters (U4), over whatever shows under it -->
 				<div
-					v-if="step && !ex.refused.value && (result_title || subtitle || limited)"
+					v-if="step && (result_title || subtitle || limited)"
 					class="min-w-0 shrink-0"
 					data-explore="result-head"
 				>
@@ -1060,6 +1055,16 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						data-explore="limited"
 					/>
 				</div>
+				<!-- a number that would add two currencies: the ways in place of the result, under its period
+					line as any result is (critic 5 A-7) -->
+				<CurrencyRefusal
+					v-if="ex.refused.value"
+					class="min-h-[240px] flex-1 rounded-5 border border-outline-gray-2"
+					:refused="ex.refused.value"
+					:taking="ex.taking.value"
+					data-explore="currency-refusal"
+					@take="take_way"
+				/>
 				<template v-if="show_chart && !ex.refused.value">
 					<div
 						v-if="number_card"
