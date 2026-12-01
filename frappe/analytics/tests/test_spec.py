@@ -30,6 +30,7 @@ from frappe.analytics.spec import (
 	dump_options,
 	dump_rows,
 	dump_stored,
+	dump_stored_metric,
 	key_of,
 	metric_of_doc,
 	parse,
@@ -38,6 +39,7 @@ from frappe.analytics.spec import (
 	parse_rows,
 	parse_steps,
 	parse_stored,
+	parse_stored_metric,
 	rename_metric,
 	saved_metrics,
 )
@@ -977,6 +979,18 @@ def places_read(read, value) -> set[str]:
 	return seen
 
 
+# what a Metric stores, of each shape
+STORED_METRICS = {
+	"stored aggregate": {"version": 1, "doctype": "ToDo", "aggregate": "count", "good_direction": "higher"},
+	"stored formula": {
+		"version": 1,
+		"formula": "{a} / 2",
+		"parts": [{"metric": "Net Sales", "key": "a"}],
+		"good_direction": "lower",
+	},
+}
+
+
 def every_reader():
 	"""Each example with what reads it."""
 	for name, value in {**EXAMPLES, **MORE_EXAMPLES}.items():
@@ -989,6 +1003,9 @@ def every_reader():
 	yield "stored list", lambda v: parse_stored(v, "List"), ROWS_EXAMPLES["doctype"]
 	yield "stored bar", lambda v: parse_stored(v, "Bar"), EXAMPLES["saved"]
 	yield "dashboard filters", parse_dashboard_filters, DASHBOARD_FILTERS
+	# what a Metric holds
+	for name, value in STORED_METRICS.items():
+		yield name, lambda v: parse_stored_metric(v, "N"), value
 
 
 class TestTheVersionOnSave(IntegrationTestCase):
@@ -1572,6 +1589,50 @@ class TestMetricIntegrity(IntegrationTestCase):
 			dump(rename_metric(parse(EXAMPLES["saved"]), "Net Sales", "Revenue"))["metrics"],
 			[{"metric": "Revenue", "key": "net_sales"}],
 		)
+
+	def test_a_metric_stores_a_metric_of_the_spec(self):
+		"""A Metric stores the spec's metric or formula with its version; its name is its key and
+		label, and it reads back as it was written."""
+		stored = {
+			"version": 1,
+			"doctype": "ToDo",
+			"aggregate": "count",
+			"filters": [["status", "=", "Open"]],
+			"date_field": "date",
+			"precision": 1,
+			"good_direction": "lower",
+		}
+		m = parse_stored_metric(json.dumps(stored), "Open ToDos")
+		self.assertEqual(
+			(m.key, m.label, m.name, m.good_direction), ("open_todos", "Open ToDos", "Open ToDos", "lower")
+		)
+		self.assertEqual(dump_stored_metric(m), stored)
+		formula = {
+			"version": 1,
+			"formula": "{open} * 100 / {all}",
+			"parts": [{"metric": "Open ToDos", "key": "open"}, {"metric": "All ToDos", "key": "all"}],
+			"format": "percent",
+		}
+		self.assertEqual(dump_stored_metric(parse_stored_metric(formula, "Share Open")), formula)
+		# a child table's rows, read through the parent named
+		child = {"version": 1, "doctype": "Has Role", "parent_doctype": "User", "aggregate": "count"}
+		self.assertEqual(parse_stored_metric(child, "Roles").parent_doctype, "User")
+
+	def test_a_stored_metric_refuses_what_its_document_or_its_use_says(self):
+		count = {"version": 1, "doctype": "ToDo", "aggregate": "count"}
+		for value, words in (
+			({**count, "label": "x"}, "its name is its key and its label"),
+			({**count, "show_as": "change"}, "a chart that uses it says how it is shown"),
+			({"version": 1, "metric": "Open ToDos"}, "not another Metric's name"),
+			({"version": 1, "formula": "{a}", "parts": [{**TODO, "key": "a"}]}, "names saved Metrics"),
+			({"version": 1, "formula": "{a} + {b}", "parts": [{"metric": "X", "key": "a"}]}, "no part has"),
+			({"doctype": "ToDo", "aggregate": "count"}, "needs its version"),
+			({**count, "version": 2}, "made by a newer version of Frappe"),
+		):
+			with self.subTest(value), self.assertRaises(SpecError) as caught:
+				parse_stored_metric(value, "N")
+			frappe.clear_last_message()
+			self.assertIn(words, str(caught.exception))
 
 	def test_a_metric_document_as_a_metric(self):
 		m = metric_of_doc(frappe.get_doc("Metric", self.OLD))

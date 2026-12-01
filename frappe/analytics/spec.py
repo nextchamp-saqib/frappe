@@ -51,6 +51,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		"metric.currency",
 		*("metric.show_as=change", "metric.show_as=percent_change", "metric.show_as=running_total"),
 		"metric.show_as=share_of_total",
+		# which way a change of the number reads as good, as a Number card colours it
+		*("metric.good_direction", "metric.good_direction=higher", "metric.good_direction=lower"),
 		*("metric.aggregate=count", "metric.aggregate=count_distinct", "metric.aggregate=sum"),
 		*("metric.aggregate=avg", "metric.aggregate=min", "metric.aggregate=max"),
 		*("metric.format=number", "metric.format=currency", "metric.format=percent"),
@@ -58,6 +60,7 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("formula.format", "formula.precision"),
 		*("formula.show_as=change", "formula.show_as=percent_change", "formula.show_as=running_total"),
 		"formula.show_as=share_of_total",
+		*("formula.good_direction", "formula.good_direction=higher", "formula.good_direction=lower"),
 		*("formula.format=number", "formula.format=currency", "formula.format=percent"),
 		*("group.field", "group.ranges", "group.each", "group.key", "group.label"),
 		*("group_range.label", "group_range.from", "group_range.to"),
@@ -442,7 +445,7 @@ class AggregateMetric:
 	# where each row's currency is read when the field does not say it (`currency_said`)
 	currency: str | None = None
 	show_as: str | None = None
-	# a saved Metric's own: which way a change reads as good
+	# which way a change reads as good
 	good_direction: str | None = None
 	# the Metric document this was read from
 	name: str | None = None
@@ -1190,6 +1193,9 @@ def _metric(value, where: str, part=False) -> Metric:
 			format=_choice(r.get("format", "number"), "formula.format", f"{where}.format"),
 			precision=_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
 			show_as=show_as,
+			good_direction=_choice(
+				r.get("good_direction"), "formula.good_direction", f"{where}.good_direction", required=False
+			),
 		)
 
 	r = _Reader(value, where).object("metric", "a metric")
@@ -1222,6 +1228,9 @@ def _metric(value, where: str, part=False) -> Metric:
 		),
 		precision=_int(r.get("precision"), f"{where}.precision", 0, 9, required=False),
 		show_as=show_as,
+		good_direction=_choice(
+			r.get("good_direction"), "metric.good_direction", f"{where}.good_direction", required=False
+		),
 	)
 
 
@@ -1978,6 +1987,7 @@ def dump_metric(m: Metric) -> dict:
 				"format": m.format if m.format != "number" else None,
 				"precision": m.precision,
 				"show_as": m.show_as,
+				"good_direction": m.good_direction,
 			}
 		)
 	return _clean(
@@ -1994,6 +2004,7 @@ def dump_metric(m: Metric) -> dict:
 			"precision": m.precision,
 			"currency": m.currency,
 			"show_as": m.show_as,
+			"good_direction": m.good_direction,
 		}
 	)
 
@@ -2116,6 +2127,53 @@ def rename_metric(spec: Spec | Rows, old: str, new: str) -> Spec | Rows:
 
 	steps = {name: in_spec(s) for name, s in spec.steps.items()}
 	return replace(in_spec(spec) if isinstance(spec, Spec) else spec, steps=steps)
+
+
+# a Metric document's spec: a metric of the spec, named by its document
+
+
+def parse_stored_metric(value, name: str) -> AggregateMetric | FormulaMetric:
+	"""What a Metric document stores, as the metric it computes: the spec's `metric` or `formula`
+	shape with its `version`. Its key and label are the document's name, and a formula's parts are
+	saved Metrics, so what names what is a graph of Metric names."""
+	return _read(loads(value), "metric", lambda v: _stored_metric(v, name))
+
+
+def dump_stored_metric(m: AggregateMetric | FormulaMetric) -> dict:
+	"""What a Metric document stores of `m` (read by `parse_stored_metric`), with the lowest version
+	that reads it."""
+	body = {k: v for k, v in dump_metric(m).items() if k not in ("key", "label")}
+	return {"version": _lowest_version(lambda v: _stored_metric(v, m.label), body), **body}
+
+
+def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
+	where = _("Metric {0}").format(name)
+	if "metric" in value:
+		refuse(_("{0} is an aggregate or a formula, not another Metric's name").format(where))
+	for key in ("key", "label"):
+		if key in value:
+			refuse(_("{0} holds no {1}: its name is its key and its label").format(where, key))
+	if "show_as" in value:
+		refuse(_("{0} holds no show_as: a chart that uses it says how it is shown").format(where))
+	if "step" in value:
+		refuse(_("{0} reads a DocType: a step is a chart's own").format(where))
+	body = {k: v for k, v in value.items() if k != "version"}
+	m = _metric({**body, "label": name}, where)
+	if isinstance(m, FormulaMetric):
+		keys = [p.key for p in m.parts]
+		for i, p in enumerate(m.parts):
+			if not isinstance(p, SavedMetric):
+				refuse(
+					_("{0}: a Metric's formula names saved Metrics; save {1} as a Metric first").format(
+						where, f"parts[{i}]"
+					)
+				)
+		if len(set(keys)) != len(keys):
+			refuse(_("{0}: two parts have one key").format(where))
+		for ref in FORMULA_REF.findall(m.formula):
+			if ref not in keys:
+				refuse(_("{0}: the formula names {1}, which no part has as its key").format(where, ref))
+	return replace(m, name=name)
 
 
 # a Metric document as a metric of the spec
