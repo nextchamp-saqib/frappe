@@ -578,7 +578,9 @@ onMounted(() => {
 				</p>
 			</div>
 			<!-- one foot, as frappe-ui MultiSelect's: what is chosen and the keys at its start (a
-			hint that has no room is left out whole), Clear and Apply at its end -->
+			hint that has no room is left out whole), Clear and Apply at its end. The key that
+			applies comes first and the hints take two lines, so a 271px panel still says it
+			beside "n chosen" (grammar A2, critic 5 B-9) -->
 			<div
 				class="flex items-center gap-2 border-t border-outline-gray-1 p-1.5"
 				:class="{ 'mt-auto': !tree_many || !checklist }"
@@ -592,17 +594,17 @@ onMounted(() => {
 				>
 				<span
 					v-else
-					class="flex h-4 min-w-0 flex-1 flex-wrap items-center gap-x-3 overflow-hidden whitespace-nowrap px-1.5 text-xs leading-4 text-ink-gray-5"
+					class="flex max-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 overflow-hidden whitespace-nowrap px-1.5 text-xs leading-4 text-ink-gray-5"
 					data-step-keys
 				>
 					<span v-if="picked.size" class="text-ink-gray-7" aria-live="polite">{{
 						__("{0} chosen", [picked.size])
 					}}</span>
-					<span v-if="values_flat.length"
-						><kbd class="font-sans">Enter</kbd> {{ __("Tick") }}</span
-					>
 					<span
 						><kbd class="font-sans">{{ apply_key }} Enter</kbd> {{ __("Apply") }}</span
+					>
+					<span v-if="values_flat.length"
+						><kbd class="font-sans">Enter</kbd> {{ __("Tick") }}</span
 					>
 					<span><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
 				</span>
