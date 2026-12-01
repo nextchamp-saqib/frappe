@@ -415,8 +415,17 @@ defineExpose({ back, done, depth });
 				@into="into"
 				@remove="remove"
 			/>
+			<!-- a row that cannot be picked, highlighted: the foot says why, whole (N3, critic 6 #26) -->
+			<p
+				v-if="hints && flat[highlight]?.disabled && flat[highlight]?.title"
+				class="mt-auto shrink-0 border-t border-outline-gray-1 px-3 py-1.5 text-xs text-ink-gray-6"
+				role="status"
+				data-step-why
+			>
+				{{ flat[highlight].title }}
+			</p>
 			<div
-				v-if="hints"
+				v-else-if="hints"
 				class="mt-auto flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
 				data-step-keys
 			>

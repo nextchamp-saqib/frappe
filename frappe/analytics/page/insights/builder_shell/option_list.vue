@@ -151,8 +151,14 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							? 'bg-surface-alpha-gray-2'
 							: '',
 					]"
-					@mousemove="r.item.disabled || emit('update:highlight', r.index)"
-					@click="r.item.disabled || emit('pick', r.item)"
+					@mousemove="
+						(!r.item.disabled || why_not(r.item)) && emit('update:highlight', r.index)
+					"
+					@click="
+						r.item.disabled
+							? why_not(r.item) && emit('update:highlight', r.index)
+							: emit('pick', r.item)
+					"
 				>
 					<ItemListRow
 						class="!bg-transparent"
@@ -177,15 +183,16 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						<!-- a checklist's rows take ItemListRow's ink, gray-7 and a ticked one gray-8, as
 						     MultiSelect's do (critic 6 #25, measured: 0.22 and 0.09) -->
 						<!-- a row that says why it cannot be picked keeps its name whole: the reason gives way -->
-						<span v-if="why_not(r.item)" class="flex min-w-0 items-center gap-2">
-							<span class="shrink-0 leading-tighter">{{ r.item.label }}</span>
-							<!-- a reason cut by the row's width is read whole in frappe-ui's Tooltip (N3) -->
-							<Tooltip :text="why_not(r.item)">
+						<!-- a reason cut by the row's width is read whole in frappe-ui's Tooltip, over the
+						     whole row, and in the picker's foot while the row is highlighted (N3, critic 6 #26) -->
+						<Tooltip v-if="why_not(r.item)" :text="why_not(r.item)">
+							<span class="flex min-w-0 items-center gap-2">
+								<span class="shrink-0 leading-tighter">{{ r.item.label }}</span>
 								<span class="ml-auto min-w-0 truncate text-sm text-ink-gray-5">{{
 									why_not(r.item)
 								}}</span>
-							</Tooltip>
-						</span>
+							</span>
+						</Tooltip>
 						<!-- a hint gives way to the name: "Sales Taxes and Charges" stays whole -->
 						<span v-else-if="show_hint(r)" class="flex min-w-0 items-center gap-2">
 							<span class="max-w-full shrink-0 truncate leading-tighter">{{

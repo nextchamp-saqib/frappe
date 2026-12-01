@@ -289,6 +289,16 @@ describe("keys", () => {
     assert.equal(step([it("x", "X", { disabled: true })], 0, 1), -1);
   });
 
+  test("critic 6 #26: a row that says why it cannot be picked is a stop, so the keys reach its reason", () => {
+    const why = [
+      it("a", "A"),
+      it("b", "B", { disabled: true, title: "No permission" }),
+      it("c", "C"),
+    ];
+    assert.equal(step(why, 0, 1), 1);
+    assert.equal(page(why, 0, 1, 1), 1);
+  });
+
   test("a checklist: Enter or Space ticks the highlighted row, Ctrl or ⌘ Enter applies", () => {
     const row = { has_row: true, depth: 1 };
     assert.equal(

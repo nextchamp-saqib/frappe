@@ -255,13 +255,17 @@ export function flatten(groups) {
 	return rows;
 }
 
+// a row the keys stop on: one that can be picked, or one that says why it cannot (its `title`),
+// which the picker's foot then says whole (N3, critic 6 #26)
+const stops = (it) => it && (!it.disabled || Boolean(it.title));
+
 // the next row the highlight moves to, past disabled rows, wrapping; -1 when none can take it
 export function step(items, from, delta) {
 	const n = items.length;
 	if (!n) return -1;
 	for (let k = 1; k <= n; k++) {
 		const at = (((from + delta * k) % n) + n) % n;
-		if (!items[at]?.disabled) return at;
+		if (stops(items[at])) return at;
 	}
 	return -1;
 }
@@ -272,8 +276,8 @@ export function page(items, from, delta, size = 10) {
 	const n = items.length;
 	if (!n) return -1;
 	let at = Math.min(Math.max(from + delta * size, 0), n - 1);
-	for (; at >= 0 && at < n; at += delta) if (!items[at]?.disabled) return at;
-	for (at = from + delta; at >= 0 && at < n; at -= delta) if (!items[at]?.disabled) return at;
+	for (; at >= 0 && at < n; at += delta) if (stops(items[at])) return at;
+	for (at = from + delta; at >= 0 && at < n; at -= delta) if (stops(items[at])) return at;
 	return from;
 }
 
