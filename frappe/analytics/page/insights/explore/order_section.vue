@@ -47,9 +47,12 @@ const other_refused = computed(() =>
 );
 // a filter on the result comes before the first N: they are taken from the groups it keeps
 // (critic 5 A-1), so Show says so, as the result is made
+// said only while a filter is there: a step left with none is no filter (critic 6 #5)
 const after = computed(
 	() =>
-		reads_groups(ex.steps.value, ex.at.value + 1) && !step.value?.group.some((g) => g.interval)
+		reads_groups(ex.steps.value, ex.at.value + 1) &&
+		Boolean(ex.steps.value[ex.at.value + 1]?.filters.length) &&
+		!step.value?.group.some((g) => g.interval)
 );
 // a step after it, or the engine, that leaves no Other: Show says "no Other", not drop it
 const show_value = computed(() =>
@@ -58,7 +61,7 @@ const show_value = computed(() =>
 			other_refused.value || other_after(ex.steps.value, ex.at.value, labels.value, __)
 		),
 		after: after.value,
-		each_currency: Boolean(ex.result.value?.columns?.some((c) => c.currency_group)),
+		each_currency: ex.ranks_each_currency.value,
 	})
 );
 const time_only = computed(() => {

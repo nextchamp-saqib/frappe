@@ -717,6 +717,29 @@ export function use_explore(props, { embedded = false } = {}) {
 		steps.value = steps.value.slice(0, i);
 		at.value = steps.value.length - 1;
 	}
+	/** A field's lowest and highest values over step i's rows, as the engine reads them: `{ lo,
+	 * hi }`, or null. Over amounts of several currencies the engine refuses one Min and offers it
+	 * per currency; the ends are the lowest and highest of those, as a range compares each row in
+	 * its own currency (critic 6 #20). */
+	async function spread(i, field) {
+		const copy = JSON.parse(JSON.stringify(steps.value.slice(0, i + 1)));
+		Object.assign(copy[i], {
+			group: [],
+			sort: null,
+			limit: null,
+			compare: null,
+			other: false,
+		});
+		copy[i].numbers = ["Min", "Max"].map((aggregate) => ({ kind: "field", aggregate, field }));
+		let out = await call("frappe.analytics.api.query", { spec: to_spec(copy, i, ctx.value) });
+		const way = out?.refused?.ways?.find((w) => w.way === "per_currency");
+		if (way) out = await call("frappe.analytics.api.query", { spec: way.spec });
+		const rows = (out?.rows || []).filter((r) => r.length >= 2);
+		const ends = (k) => rows.map((r) => r[r.length - k]).filter((v) => typeof v === "number");
+		const lo = ends(2);
+		const hi = ends(1);
+		return lo.length && hi.length ? { lo: Math.min(...lo), hi: Math.max(...hi) } : null;
+	}
 	/** The explore state as one step's sections read it: `step`, its fields, its labels. The
 	 * panel draws every step's sections; the result shown is the last step's. */
 	function view(i) {
@@ -753,6 +776,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			asked: () => (asked = true),
 			// a new column made in its editor (choice 17 B): a field of the step from then on
 			make_column: (column) => make_column(column, i),
+			// a field's lowest and highest values over this step's rows, for the ranges proposed
+			spread: (field) => spread(i, field),
 		};
 	}
 
@@ -789,10 +814,12 @@ export function use_explore(props, { embedded = false } = {}) {
 		const count = values.length === 1 && values[0] === __("Count");
 		const and = (list) => list.reduce((a, b) => __("{0} and {1}", [a, b]));
 		const what = count || !values.length ? many : and(values);
-		const by = step.value.group.map((g) => {
-			const grain = INTERVALS.find((i) => i.value === g.interval);
-			return grain ? __(grain.label) : word(shown.value, g.field);
-		});
+		const by = step.value.group
+			.filter((g) => !apart_groups.value.has(g.field))
+			.map((g) => {
+				const grain = INTERVALS.find((i) => i.value === g.interval);
+				return grain ? __(grain.label) : word(shown.value, g.field);
+			});
 		const title = by.length ? __("{0} by {1}", [what, and(by)]) : what;
 		return title.slice(0, 120);
 	});
@@ -1328,9 +1355,24 @@ export function use_explore(props, { embedded = false } = {}) {
 	const in_each_currency = computed(
 		() => (current_mode.value === "rows" ? rows.value : result.value)?.in_each_currency || {}
 	);
+	// the first N are taken in each currency where the groups shown keep currencies apart, the
+	// rows of a step that filters them too: one reading for Show and the line (critic 6 #5)
+	// the groups that keep amounts of each currency apart, which the person may not have picked
+	// (a currency way's): said as "Each currency apart", left out of a suggested title (critic 6 #15)
+	const apart_groups = computed(
+		() =>
+			new Set(
+				((current_mode.value === "rows" ? rows.value : result.value)?.columns || [])
+					.filter((c) => c.currency_group)
+					.map((c) => c.name)
+			)
+	);
+	const ranks_each_currency = computed(() => apart_groups.value.size > 0);
 
 	const api = {
 		in_each_currency,
+		ranks_each_currency,
+		apart_groups,
 		steps,
 		at,
 		step,

@@ -221,18 +221,11 @@ const show_chart = computed(
 );
 // a Number is one card, as a dashboard draws it: its values side by side, a figure per currency
 // or company where a group keeps them apart, and of its last period where it is grouped by its date
-// a result that is one figure (or one per currency or company, or a last period): what a Number
-// draws; a result grouped by anything else is many figures, and is not offered a Number (N7)
-const one_figure = computed(() => {
-	const r = result.value;
-	if (!r) return current_mode.value === "number";
-	if (current_mode.value === "number") return true;
-	const groups = r.columns.filter((c) => c.kind === "group");
-	const timed = r.columns.some((c) => c.kind === "time");
-	return (
-		(groups.length > 0 || timed) && groups.every((c) => c.currency_group || c.currency_apart)
-	);
-});
+// a Number is one card whatever the step groups by, in either order of clicks (critic 6 #10): a
+// figure per currency or company where a group keeps them apart, its last period where it is
+// grouped by its date, and over any other grouping what every group adds up to, said under it, or
+// refused in words where the value does not add up (`number_figures`)
+const one_figure = computed(() => current_mode.value !== "rows");
 const number_like = computed(() => ex.chart_type.value === "Number" && one_figure.value);
 // what the reader's permissions let them read, said once in the line over the result, whatever
 // shows under it: a number, a chart, a Table, a list or nothing (critic 5 A-6, C-8)
@@ -319,9 +312,7 @@ const own_conditions = computed(() =>
 	})
 );
 // the engine takes the first N of each currency the result keeps apart (critic 5 A-12)
-const each_currency = computed(() =>
-	Boolean(ex.result.value?.columns?.some((c) => c.currency_group))
-);
+const each_currency = computed(() => ex.ranks_each_currency.value);
 const subtitle = computed(() => {
 	const o = ex.chart_options.value;
 	// a later step works on the first step's rows: the period is the first step's, and the
@@ -348,7 +339,8 @@ const subtitle = computed(() => {
 const shown_after = computed(() => {
 	const all = ex.steps.value;
 	const i = all.indexOf(step.value);
-	if (!takes_show(all, i)) return "";
+	// a step left with no filter is no filter: nothing is taken after one (critic 6 #5)
+	if (!takes_show(all, i) || !step.value.filters.length) return "";
 	const before = all[i - 1];
 	const v = ex.view(i - 1);
 	const labels = v.labels.value;
@@ -385,18 +377,12 @@ const types = computed(() =>
 		? ["Table"]
 		: current_mode.value === "number"
 		? ["Number", "Table"]
-		: one_figure.value
-		? ["Bar", "Row", "Line", "Donut", "Number", "Table"]
-		: ["Bar", "Row", "Line", "Donut", "Table"]
+		: ["Bar", "Row", "Line", "Donut", "Number", "Table"]
 );
 const types_why_not = computed(() =>
 	as_list.value
 		? __("A list of rows is a table: add a value or a group to draw a chart")
-		: current_mode.value === "number"
-		? __("A single number draws as a Number or a Table")
-		: __(
-				"A Number is one figure: remove the groups, or group by a date to show its last period"
-		  )
+		: __("A single number draws as a Number or a Table")
 );
 // a second grouping splits the series: bars can stack
 const split = computed(
@@ -1129,6 +1115,12 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:empty_actions="number_empty.actions"
 							@action="table_action"
 						/>
+						<!-- what the figure adds up over, the groups it does not show (critic 6 #10) -->
+						<ChartNote
+							v-if="number_card.notes?.length"
+							:note="number_card.notes[0]"
+							data-explore="number-note"
+						/>
 					</div>
 					<!-- a chart that cannot be drawn is hidden, still told what to draw; the note says why -->
 					<!-- below md the page scrolls: 58% of a long result would be screens tall -->
@@ -1197,7 +1189,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				</p>
 				<div
 					v-if="step && table_card && !ex.refused.value"
-					class="flex min-h-0 shrink flex-col overflow-hidden rounded-5 border border-outline-gray-2 p-3"
+					class="flex min-h-0 shrink flex-col overflow-hidden"
 					:class="dim"
 					:aria-busy="replacing || undefined"
 					data-explore="table-card"
