@@ -178,10 +178,18 @@ export function left_out_note(left_out, env = {}) {
 	const what = (l) =>
 		(l.unset_by || [])
 			.map((u) =>
-				translate(env, "{0} has no {1}: fill it in, or filter those rows out.", [
-					u.field,
-					u.currency_field,
-				])
+				u.first
+					? // the column is in its first amount's currency, so that one needs a currency even
+					  // where it is 0: the other order is a way too (critic 6 #2)
+					  translate(
+							env,
+							"{0} has no {1}, and the column is in the first amount's currency: put another amount first, fill {1} in, or filter those rows out.",
+							[u.field, u.currency_field]
+					  )
+					: translate(env, "{0} has no {1}: fill it in, or filter those rows out.", [
+							u.field,
+							u.currency_field,
+					  ])
 			)
 			.join(" ");
 	return (left_out || [])

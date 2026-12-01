@@ -21,7 +21,7 @@ from decimal import Decimal
 
 from pypika import Order
 from pypika import functions as fn
-from pypika.terms import Case, Field
+from pypika.terms import Case, Field, NullValue
 
 import frappe
 from frappe import _, _lt
@@ -367,6 +367,7 @@ class Query:
 		# a formula part's is the formula's id and the part's key
 		self.metrics = {}
 		self.refs = {}  # a formula's id -> {its reference: the id of the metric it names}
+		self.skips = {}  # a value's id -> the places of the groups it is not read by (`read_without`)
 		self.trees = {}  # a formula's id -> its parsed tree
 		self.shows_how = set()  # saved metrics shown another way: their column's label says how
 		self.requested = [self.resolve(m, m.key) for m in spec.metrics]
@@ -886,7 +887,46 @@ class Query:
 		else:
 			self.values[metric.key] = self.run_doctype_metric(metric)
 
+	def read_without(self, metric) -> tuple[int, ...]:
+		"""The places of the spec's groups a value is not read by: a group that keeps apart the
+		currencies of other values only. A grouping that keeps currencies apart belongs to the values
+		it keeps apart (one Net Sales per company currency, one Outstanding Amount per party
+		currency), and a value with no currency of its own (a unique count of customers) is read
+		over none of them: one figure, not one per pair (critic 6 #15). A sum or a count read over
+		them adds up to the same answer, so it is read by every group, as the rows are; a value
+		that does not add up is read without the others. A step's value, a part of a formula and an
+		amount whose currency is read from its rows are read by every group."""
+		# kept as first read, when its value is: a group found to keep currencies apart only once
+		# amounts are read from their rows (`from_rows`) came after, and the value was read by it
+		if metric.key not in self.skips:
+			self.skips[metric.key] = self.groups_not_its_own(metric)
+		return self.skips[metric.key]
+
+	def groups_not_its_own(self, metric) -> tuple[int, ...]:
+		groups = self.amounts.currency_groups
+		if (
+			not groups
+			or not isinstance(metric, AggregateMetric)
+			or metric.step
+			or metric.aggregate in ("count", "sum")
+			or metric.key in self.amounts.from_rows
+			or any(metric.key in refs.values() for refs in self.refs.values())
+		):
+			return ()
+		own = keeps_apart(self.amounts.amount_paths.get(metric.key), self.group_keys)
+		return tuple(i for i, g in enumerate(self.group_by) if g.key in groups and g.key != own)
+
+	def own_key(self, metric, key: tuple) -> tuple:
+		"""A row's key as `metric` is read (`read_without`): the groups it is not read by are None."""
+		if not (skip := self.read_without(metric)):
+			return key
+		at = 1 if self.interval else 0
+		return tuple(None if k - at in skip else v for k, v in enumerate(key))
+
 	def keys_of(self, metric):
+		if self.read_without(metric):
+			# its value is the same on every row of the groups it is not read by: it makes none
+			return set()
 		if isinstance(metric, FormulaMetric):
 			keys = set()
 			for part in self.parts_of(metric):
@@ -898,7 +938,7 @@ class Query:
 		if isinstance(metric, FormulaMetric):
 			parts = {ref: self.value_of(self.metrics[i], key) for ref, i in self.refs[metric.key].items()}
 			return evaluate(self.trees[metric.key], parts)
-		value = self.values[metric.key].get(key)
+		value = self.values[metric.key].get(self.own_key(metric, key))
 		if value is None and metric.aggregate in ZERO_WHEN_EMPTY:
 			return 0
 		return value
@@ -1095,8 +1135,15 @@ class Query:
 				left["unset"] = unset_rows
 				# which amount says none, and the field that would say it, for the screen to name
 				# (critic 6 #2)
+				# `first`: the amount the column is said in (its first), which needs its currency even
+				# where it is 0: the screen says to put another first (critic 6 #2)
+				home = column.amounts_path()
 				left["unset_by"] = [
-					{"field": column.label(name), "currency_field": terms.links.column(path)["path_label"]}
+					{
+						"field": column.label(name),
+						"currency_field": terms.links.column(path)["path_label"],
+						**({"first": True} if path == home else {}),
+					}
 					for name, path, gap in column.unset_parts()
 					if read.query([fn.Count("*")], terms=terms).where(gap).run()[0][0]
 				]
@@ -1209,8 +1256,13 @@ class Query:
 			else:
 				fields.append({"DATE_TRUNC": [f"'{self.interval}'", metric.date_field], "as": "_period"})
 				group_by.append("_period")
+		skip = self.read_without(metric)
 		for i, g in enumerate(self.group_by):
 			name = g.key
+			if i in skip:
+				# a group that keeps other values' currencies apart: not read by, the same key shape
+				fields.append(NullValue().as_(f"_g{i}"))
+				continue
 			if isinstance(g, EachGroup):
 				check_list_column(doctype, g.field)
 				# the framework's own column, not a field of the DocType: checked as `get_list` does
@@ -1575,6 +1627,9 @@ class Query:
 			columns.append(column)
 		for metric in self.requested:
 			column = metric_column(metric, self)
+			if skip := self.read_without(metric):
+				# the same value on every row of these groups: a card takes it once
+				column["read_without"] = [self.group_by[i].key for i in skip]
 			# said only where it is needed: a 0 the card would otherwise read as nothing
 			if self.read_rows(metric) and not any(self.value_of(metric, k) for k in self.keys_of(metric)):
 				column["read_rows"] = True

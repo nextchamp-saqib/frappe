@@ -1947,6 +1947,25 @@ test("a result says the rows a number leaves out, beside what a permission narro
     }),
     "Net leaves out 3 rows: an amount on each says no currency. Advance Paid has no Party Account Currency: fill it in, or filter those rows out."
   );
+  // the amount the column is said in, first: the other order is a way too
+  assert.equal(
+    result_note({
+      left_out: [
+        {
+          ...left_out[0],
+          unset: 3,
+          unset_by: [
+            {
+              field: "Advance Paid",
+              currency_field: "Party Account Currency",
+              first: true,
+            },
+          ],
+        },
+      ],
+    }),
+    "Net leaves out 3 rows: an amount on each says no currency. Advance Paid has no Party Account Currency, and the column is in the first amount's currency: put another amount first, fill Party Account Currency in, or filter those rows out."
+  );
 });
 
 test("an hour's bucket reads on the 24-hour clock, never AM or PM (critic 6 #29)", () => {

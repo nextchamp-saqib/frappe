@@ -22,7 +22,7 @@ const number = (v) => {
  * @param {Array} rows     the result's rows, each an array in the columns' order
  * @param {Object} [opts]  { partial: the result's partial buckets, covers: the days the result
  *   read (none: all of them), locale, __ }
- * @returns {{ figures: Array<{value, currency, type, label?}>, period: string, delta: Object|null, bucket,
+ * @returns {{ figures: Array<{value, currency, type, label?, group?}>, period: string, delta: Object|null, bucket,
  *   nothing_yet: string, notes: string[], refused?: string }}
  *   `notes`: what the card does not show (a grouping it adds up over); `refused`: why it shows no
  *   figure (a value that does not add up over a grouping), in words.
@@ -65,15 +65,15 @@ export function number_figures(columns = [], rows = [], opts = {}) {
 		notes = [__("A number adds up every group: {0} not shown.", [groups])];
 	}
 	if (metrics.length === 1) return { ...figures_of(columns, rows, metrics[0], opts), notes };
-	// several values: each says whose it is; one with nothing to show says so, never left out
+	// several values: each figure says whose it is as `group`, the value's name, said once over its
+	// figures by the card; `label` keeps only what tells two figures of one value apart (its
+	// currency, its company), so that part is never the one cut (critic 6 #15). One with nothing
+	// to show says so, never left out.
 	const each = metrics.map((m) => figures_of(columns, rows, m, opts));
 	const figures = each.flatMap((out, k) => {
-		const name = metrics[k].label || metrics[k].name;
-		if (!out.figures.length) return [{ value: null, type: "number", label: name }];
-		return out.figures.map((f) => ({
-			...f,
-			label: f.label ? `${name} · ${f.label}` : name,
-		}));
+		const group = metrics[k].label || metrics[k].name;
+		if (!out.figures.length) return [{ value: null, type: "number", group }];
+		return out.figures.map((f) => ({ ...f, group }));
 	});
 	const at = each.find((out) => out.bucket !== null) || each[0];
 	const nothing_yet = each.every((out) => out.nothing_yet) ? at.nothing_yet : "";
@@ -108,9 +108,14 @@ function figures_of(
 	// a value that says no currency beside amounts kept apart, and does not add up (a formula
 	// over them, an average, a unique count), is a figure per row of those groups: never added
 	// across them (critic 5 C-1). A count or a sum of a plain number adds up as one figure.
+	// A value the engine read without some of those groups (`read_without`: they keep other
+	// values' currencies apart, critic 6 #15) is the same on each of their rows: taken once.
+	const without = new Set(metric.read_without || []);
 	const apart =
 		c < 0 && b < 0 && !adds_up(metric)
-			? columns.map((col, k) => (col.currency_group ? k : -1)).filter((k) => k >= 0)
+			? columns
+					.map((col, k) => (col.currency_group && !without.has(col.name) ? k : -1))
+					.filter((k) => k >= 0)
 			: [];
 	const format = metric_format(metric);
 	// the value's own decimals (a metric's Decimals): every figure of it is written with them
@@ -146,8 +151,9 @@ function figures_of(
 			// company is by its company: each card says which way it takes (U1, critic 4 #14)
 			const label =
 				b >= 0 ? row[b] ?? null : c >= 0 ? row[c] ?? null : apart.length ? of_apart : null;
-			if (by_key.has(key)) by_key.get(key).value += v;
-			else by_key.set(key, { value: v, currency: cur, label });
+			if (by_key.has(key)) {
+				if (!without.size) by_key.get(key).value += v;
+			} else by_key.set(key, { value: v, currency: cur, label });
 		}
 		const out = [...by_key.values()].sort(
 			(x, y) =>

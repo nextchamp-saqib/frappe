@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 
 import { figure_text, has_values, number_figures } from "./number_figures.js";
 
+// a figure as a card says it: the value's name over its figures, then what tells them apart
+const said = (f) => [f.group, f.label].filter(Boolean).join(" · ");
+
 const amount = {
   name: "net",
   kind: "metric",
@@ -172,8 +175,8 @@ test("several values are one card's figures, each by its name, with no one chang
     [[900, 12]]
   );
   assert.deepEqual(out.figures, [
-    { value: 900, currency: null, type: "number", label: "Biggest" },
-    { value: 12, currency: null, type: "number", label: "Smallest" },
+    { value: 900, currency: null, type: "number", group: "Biggest" },
+    { value: 12, currency: null, type: "number", group: "Smallest" },
   ]);
   assert.equal(out.delta, null);
 });
@@ -193,7 +196,7 @@ test("a value with nothing beside one that has a figure is said, not left out", 
     [[0, 0]]
   );
   assert.deepEqual(
-    out.figures.map((f) => [f.label, f.value]),
+    out.figures.map((f) => [said(f), f.value]),
     [
       ["Invoices", 0],
       ["Average", null],
@@ -220,7 +223,7 @@ test("an amount in two currencies beside a count: each currency is a figure of i
     ]
   );
   assert.deepEqual(
-    out.figures.map((f) => [f.label, f.value, f.currency]),
+    out.figures.map((f) => [said(f), f.value, f.currency]),
     [
       ["net · INR", 300, "INR"],
       ["net · USD", 5, "USD"],
@@ -441,7 +444,7 @@ test("a value beside amounts kept apart by currency is a figure in each, never t
     ]
   );
   assert.deepEqual(
-    out.figures.map((f) => [f.label, f.value, f.currency]),
+    out.figures.map((f) => [said(f), f.value, f.currency]),
     [
       ["net · INR", 366818737.4, "INR"],
       ["net · USD", 10835712.45, "USD"],
@@ -527,4 +530,49 @@ test("a sum of 0 the engine read from records is an answer, not no rows (T3, tic
   assert.equal(has_values([net], [[0]]), false);
   // a value not set is nothing, read or not
   assert.equal(has_values([{ ...net, read_rows: true }], [[null]]), false);
+});
+
+test("a value read without the groups that keep other values' currencies apart is one figure, named once (critic 6 #15)", () => {
+  const company = {
+    name: "company.default_currency",
+    kind: "group",
+    currency_group: true,
+  };
+  const party = {
+    name: "party_account_currency",
+    kind: "group",
+    currency_group: true,
+  };
+  const net = {
+    name: "ns",
+    label: "Net Sales",
+    kind: "metric",
+    aggregate: "sum",
+    format: "Currency",
+    currency_field: "company.default_currency",
+  };
+  const billed = {
+    name: "cb",
+    label: "Customers Billed",
+    kind: "metric",
+    aggregate: "count_distinct",
+    fieldtype: "Int",
+    read_without: ["company.default_currency", "party_account_currency"],
+  };
+  const out = number_figures(
+    [company, party, net, billed],
+    [
+      ["INR", "INR", 366735737.4, 83],
+      ["INR", "USD", 83000, 83],
+      ["USD", "USD", 10835712.45, 83],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [f.group, f.label ?? null, f.value]),
+    [
+      ["Net Sales", "INR", 366818737.4],
+      ["Net Sales", "USD", 10835712.45],
+      ["Customers Billed", null, 83],
+    ]
+  );
 });

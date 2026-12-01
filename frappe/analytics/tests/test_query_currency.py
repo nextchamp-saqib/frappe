@@ -1643,7 +1643,8 @@ class TestMixedCurrencies(IntegrationTestCase):
 				}
 			)
 			self.assertEqual(
-				result["left_out"][0]["unset_by"], [{"field": "Own", "currency_field": "Currency"}]
+				result["left_out"][0]["unset_by"],
+				[{"field": "Own", "currency_field": "Currency", "first": True}],
 			)
 			# its every row left out, it is empty for that reason, not for a filter
 			from frappe.analytics.api import query
@@ -1663,3 +1664,33 @@ class TestMixedCurrencies(IntegrationTestCase):
 			frappe.db.set_value(
 				self.DOCTYPE, self.amounts[0], {"currency": self.currencies[0], "own_amount": 5}
 			)
+
+	def test_a_value_with_no_currency_is_read_over_none_of_the_groups_that_keep_others_apart(self):
+		"""Amount kept apart by its ledger, Own by its row's currency, and a unique count beside them:
+		the count is not read by the grouping that keeps only Own apart, never one per pair of them
+		(critic 6 #15). A sum is read by every group, as the rows are."""
+		spec = {
+			"version": 1,
+			"metrics": [
+				{**self.metric("amount"), "key": "amount"},
+				{**self.metric("own_amount"), "key": "own"},
+				{
+					"key": "records",
+					"label": "Records",
+					"doctype": self.DOCTYPE,
+					"aggregate": "count_distinct",
+					"field": "name",
+				},
+			],
+			"group_by": ["ledger", "currency"],
+			"filters": [["name", "in", self.amounts]],
+		}
+		result = run(spec)
+		self.assertNotIn("refused", result)
+		columns = {c["name"]: c for c in result["columns"]}
+		# Own's currency grouping is known before any number is read: the count is read without it.
+		# Amount's ledger keeps its currencies apart only once its rows are read (`from_rows`), after
+		# the count was read by it: one per ledger, as before
+		self.assertEqual(columns["records"]["read_without"], ["currency"])
+		self.assertNotIn("read_without", columns["amount"])
+		self.assertEqual(sorted(r[-1] for r in result["rows"]), [1, 1])

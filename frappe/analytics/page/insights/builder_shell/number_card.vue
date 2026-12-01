@@ -52,7 +52,7 @@ const present = (v) => v !== null && v !== undefined && !Number.isNaN(v);
 // a labelled figure with no value is one of several: it stays, as a dash
 const shown = computed(() =>
 	props.figures.some((f) => present(f.value))
-		? props.figures.filter((f) => present(f.value) || f.label)
+		? props.figures.filter((f) => present(f.value) || f.label || f.group)
 		: []
 );
 const text = (f) =>
@@ -80,10 +80,21 @@ const wrapped = ref(false);
 const first = computed(() => (shown.value.length > 1 ? 1 : 0));
 const size = computed(() => SIZES[Math.max(step.value, first.value)]);
 const texts = computed(() =>
-	shown.value.map((f) => {
+	shown.value.map((f, k) => {
 		const whole = text(f);
-		return { ...f, whole, text: shortened.value ? short_text(f) : whole };
+		return { ...f, k, whole, text: shortened.value ? short_text(f) : whole };
 	})
+);
+// several values, one of several figures: the value's name once over its figures, each figure
+// under what tells it apart (its currency); a value's figures stay on one line, and values that do
+// not fit go a value per line (critic 6 #15). A figure with no `group` is a group of its own.
+const groups = computed(() =>
+	texts.value.reduce((out, t) => {
+		const last = out[out.length - 1];
+		if (t.group && last?.name === t.group) last.items.push(t);
+		else out.push({ name: t.group || "", items: [t] });
+		return out;
+	}, [])
 );
 // a text cut to one line has its whole on hover, in frappe-ui's Tooltip, and only when it is cut
 // (grammar I2, critic 6 #18, #19, #31): each `[data-cut]` measured when the card's size or its
@@ -108,7 +119,11 @@ watch(head, (now, before) => {
 });
 onBeforeUnmount(() => head_observer.disconnect());
 watch(
-	() => [props.title, props.subtitle, texts.value.map((t) => t.label || "").join("|")],
+	() => [
+		props.title,
+		props.subtitle,
+		texts.value.map((t) => `${t.group || ""}:${t.label || ""}`).join("|"),
+	],
 	measure_cut
 );
 
@@ -130,8 +145,11 @@ function overflows() {
 	widths.value = each;
 	// in fractions of a pixel: a figure a part of a pixel too wide drew its "…" (critic 5 B-5)
 	const room = box.getBoundingClientRect().width + 0.01;
-	if (wrapped.value) return each.some((w) => w > room);
-	return each.reduce((a, w) => a + w, 0) + GAP * Math.max(each.length - 1, 0) > room;
+	const line = (ws) => ws.reduce((a, w) => a + w, 0) + GAP * Math.max(ws.length - 1, 0);
+	// wrapped, a value's figures are one line of their own
+	if (wrapped.value)
+		return groups.value.some((g) => line(g.items.map((t) => each[t.k] || 0)) > room);
+	return line(each) > room;
 }
 let fitting = 0;
 async function fit() {
@@ -170,7 +188,7 @@ watch(() => shown.value.map(text).join("|"), fit);
 // a figure measured before the page's font came is measured again
 document.fonts?.ready.then(() => fit());
 const spoken = computed(() =>
-	texts.value.map((t) => (t.label ? `${t.label} ${t.whole}` : t.whole)).join(__(" and "))
+	texts.value.map((t) => [t.group, t.label, t.whole].filter(Boolean).join(" ")).join(__(" and "))
 );
 // the change as it is written, to one decimal: its arrow and tone follow what is written, so
 // "0%" never has an arrow
@@ -329,23 +347,55 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					@click="opens && emit('open')"
 				>
 					<span
-						v-for="(t, k) in texts"
-						:key="t.label || t.currency || k"
+						v-for="(g, j) in groups"
+						:key="g.name || `figure${j}`"
 						class="flex min-w-0 max-w-full flex-col"
-						:style="widths[k] ? { minWidth: `min(${widths[k]}px, 100%)` } : undefined"
+						:data-figure-group="g.name || undefined"
 					>
-						<!-- a figure of one company among several says whose it is -->
-						<Tooltip v-if="t.label" :text="t.label" :disabled="!cut[`label${k}`]">
+						<!-- the value's name, once over its figures -->
+						<Tooltip v-if="g.name" :text="g.name" :disabled="!cut[`group${j}`]">
 							<span
 								class="truncate text-sm font-normal text-ink-gray-5"
-								data-figure-label
-								:data-cut="`label${k}`"
-								>{{ t.label }}</span
+								data-figure-value
+								:data-cut="`group${j}`"
+								>{{ g.name }}</span
 							>
 						</Tooltip>
-						<Tooltip :text="t.whole" :disabled="!t.whole || t.whole === t.text">
-							<span class="max-w-full truncate" data-figure>{{ t.text }}</span>
-						</Tooltip>
+						<span class="flex min-w-0 max-w-full flex-nowrap items-baseline gap-x-3">
+							<span
+								v-for="t in g.items"
+								:key="t.label || t.currency || t.k"
+								class="flex min-w-0 max-w-full flex-col"
+								:style="
+									widths[t.k]
+										? { minWidth: `min(${widths[t.k]}px, 100%)` }
+										: undefined
+								"
+							>
+								<!-- a figure of one company or currency among several says whose it is -->
+								<Tooltip
+									v-if="t.label"
+									:text="t.label"
+									:disabled="!cut[`label${t.k}`]"
+								>
+									<span
+										class="truncate font-normal text-ink-gray-5"
+										:class="g.name ? 'text-xs' : 'text-sm'"
+										data-figure-label
+										:data-cut="`label${t.k}`"
+										>{{ t.label }}</span
+									>
+								</Tooltip>
+								<Tooltip
+									:text="t.whole"
+									:disabled="!t.whole || t.whole === t.text"
+								>
+									<span class="max-w-full truncate" data-figure>{{
+										t.text
+									}}</span>
+								</Tooltip>
+							</span>
+						</span>
 					</span>
 				</component>
 				<div
