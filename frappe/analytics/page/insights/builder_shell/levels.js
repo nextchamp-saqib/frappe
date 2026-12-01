@@ -487,7 +487,9 @@ function row_of(
 			mode === "group" &&
 			(is_numeric(f.fieldtype) || f.fieldtype === "Check") &&
 			!is_docstatus(f) &&
-			!f.calculated
+			// a new column of numbers is a number field: by each value, in steps or in ranges
+			// (critic 7 #33); a grouping in ranges or a related value is not
+			(!f.calculated || f.made)
 		)
 			row.next = () => grouping_level(f);
 	}
@@ -846,8 +848,8 @@ export function nouns(source) {
 
 // -- Source
 
-/** The DocTypes Explore can open: the rows of the current source's tables first, then the often
- * explored (doctype_groups.js `often_doctypes`, the one rule every list of DocTypes uses), then
+/** The DocTypes Explore can open: the often explored (doctype_groups.js `often_doctypes`, the one
+ * rule every list of DocTypes uses), then the rows of the current source's tables, then
  * every other by its module, A to Z once (critic 5 C-26). A search lists the DocTypes as one, in
  * home's order, and the metrics after them (critic 6 #13). */
 // `metrics`: Explore's first landing offers the certified Metrics after the often explored
@@ -895,9 +897,11 @@ export function source_level(
 		icon: "lucide-table-2",
 		source: { type: "DocType", name: t.doctype, parent_doctype: current },
 	}));
+	// the often explored first, in home's order; the current source's tables after them, not
+	// above Sales Invoice (critic 7 #23)
+	if (visited.length) groups.push({ label: __("Often explored"), items: visited.map(row) });
 	if (current && tables.length)
 		groups.push({ label: __("Rows of {0}", [__(current)]), items: table_rows });
-	if (visited.length) groups.push({ label: __("Often explored"), items: visited.map(row) });
 	const saved = metrics ? sources.metrics || [] : [];
 	const metric_group = {
 		label: __("Metrics"),
@@ -924,9 +928,13 @@ export function source_level(
 				...(current
 					? table_rows.map((t) => ({
 							...t,
+							// searched, a table is a DocType among DocTypes: named as one, "Sales
+							// Invoice Item", and found by its field's name too, "Items" (ticket 164)
+							label: __(t.source.name),
+							aliases: [t.label],
 							hint: __("Rows of {0}", [__(current)]),
 							hint_searched: false,
-							terms: [t.source.name, __(current)].join(" · "),
+							terms: [t.label, __(current)].join(" · "),
 					  }))
 					: []),
 				...doctypes.map(row),
