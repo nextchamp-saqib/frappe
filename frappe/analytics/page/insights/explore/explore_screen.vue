@@ -251,12 +251,15 @@ const number_card = computed(() => {
 	if (number_loading.value) return { figures: [], delta: null, loading: true };
 	const r = result.value;
 	if (!r || !number_like.value) return null;
-	return number_figures(r.columns, r.rows, {
+	const n = number_figures(r.columns, r.rows, {
 		partial: r.partial,
 		covers: r.covers,
 		locale: host.locale,
 		__,
 	});
+	// a count of 0 over no rows is no data, as a dashboard's card reads it: its empty state, never
+	// a "0" (T3, critic 5 A-5)
+	return has_values(r.columns, r.rows) ? n : { ...n, figures: [], delta: null };
 });
 // a number with nothing to show says why, as its dashboard card does: its last period empty while
 // those before are not ("No Sales Invoices yet this month"), or no row of its DocType at all;
