@@ -492,15 +492,21 @@ const root = computed(() => {
 	// what can be done to it first, then what it can change to, its own marked with its field
 	const current = open.value.current;
 	const field = current.length > 1 && n.kind === "field" ? field_of(n.field) : null;
-	const items = level.groups[0].items.map((it) =>
+	// every kind (Count, Sum of…, Average of…, a saved metric, a formula), then the certified
+	// metrics: the first group alone was the certified metrics whenever any exist (critic 6 #42)
+	const kinds = level.groups.find((g) => !g.label)?.items || [];
+	const items = kinds.map((it) =>
 		it.key === current[0] && field ? { ...it, hint: field.label } : it
 	);
+	const certified = level.groups.filter((g) => g.label && g.items !== kinds);
 	return {
 		...level,
 		placeholder: __("Change the value…"),
 		top_first: true,
 		// a column beside a value follows its value: its own list is what it shows
-		groups: n.show_as ? actions(n) : [...actions(n), { label: __("Change it to"), items }],
+		groups: n.show_as
+			? actions(n)
+			: [...actions(n), { label: __("Change it to"), items }, ...certified],
 		search_only: n.show_as ? [] : level.search_only,
 	};
 });
