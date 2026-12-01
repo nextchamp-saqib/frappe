@@ -38,6 +38,7 @@ import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
 import { list_rows } from "./result_columns.js";
+import { keep_as_own } from "./way_groups.js";
 import {
 	INTERVALS,
 	number_keys,
@@ -683,7 +684,7 @@ function keep_way_group() {
 	if (!g) return;
 	const amount = (n) => n.kind === "field" && field_of(n.field)?.fieldtype === "Currency";
 	if (shown.value.some(amount)) return;
-	ex.by_way.value.delete(`${i}:${g.field}`);
+	step.value.group = keep_as_own(step.value, g.field);
 	ex.note.value = {
 		text: __("{0} stays in Group By, as yours now", [ex.label_of(i, g.field)]),
 		description: __(

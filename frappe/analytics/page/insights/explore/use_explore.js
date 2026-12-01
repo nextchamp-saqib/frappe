@@ -80,6 +80,7 @@ import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_w
 import { column_words, missing_columns } from "./missing_columns.js";
 import { currency_group_labels, group_key, keeps_currencies_apart } from "./result_columns.js";
 import { as_field, kind_of } from "./new_columns.js";
+import { mark_way_groups, way_group_keys, without_way_groups } from "./way_groups.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
 function browser_storage() {
@@ -612,11 +613,10 @@ export function use_explore(props, { embedded = false } = {}) {
 		step.value ? offered_date_field(step.value, base_fields(shown.value)) : null
 	);
 
-	// the groups a way of a refusal added, by step: "step:field". Its value removed, the panel
-	// says the group stays as the person's (grammar N6)
-	const by_way = ref(new Set());
-	// the way each step's groups were added by, by step: taken again when what it rests on changes
-	const way_taken = new Map();
+	// the groups a way of a refusal added, by step: "step:field", read from the marks the steps
+	// keep (way_groups.js), so a saved chart and a kept draft know them. Its value removed, the
+	// panel says the group stays as the person's (grammar N6)
+	const by_way = computed(() => way_group_keys(steps.value));
 	// a way of a refusal is an edit like any other: its spec's steps in place of the ones it
 	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
 	async function take_way(way) {
@@ -643,13 +643,11 @@ export function use_explore(props, { embedded = false } = {}) {
 				// a number stays a number: a figure per currency or company, not a bar each
 				s.chart_type = before.chart_type || (mode(before) === "number" ? "Number" : null);
 				if (before.options) s.options = before.options;
-				for (const g of s.group)
-					if (!before.group.some((b) => b.field === g.field)) {
-						by_way.value.add(`${k}:${g.field}`);
-						way_taken.set(k, way.way);
-					}
 			});
-			steps.value = [...next, ...steps.value.slice(i + 1)];
+			steps.value = [
+				...next.map((s, k) => mark_way_groups(s, steps.value[k], way.way)),
+				...steps.value.slice(i + 1),
+			];
 			at.value = Math.min(at.value, steps.value.length - 1);
 			if (was_saved)
 				visit.value = {
@@ -667,7 +665,6 @@ export function use_explore(props, { embedded = false } = {}) {
 		const v = visit.value;
 		if (!v) return;
 		visit.value = null;
-		by_way.value = new Set();
 		steps.value = JSON.parse(v.before);
 		at.value = Math.min(at.value, steps.value.length - 1);
 	}
@@ -846,12 +843,10 @@ export function use_explore(props, { embedded = false } = {}) {
 	 * `label` names what changed. */
 	function retake_way(i, label) {
 		const s = steps.value[i];
-		const added = s.group.filter((g) => by_way.value.has(`${i}:${g.field}`));
-		if (!added.length) return;
-		for (const g of added) by_way.value.delete(`${i}:${g.field}`);
-		s.group = s.group.filter((g) => !added.includes(g));
-		retaking.value = { i, way: way_taken.get(i), label };
-		way_taken.delete(i);
+		const { group, way, count } = without_way_groups(s);
+		if (!count) return;
+		s.group = group;
+		retaking.value = { i, way, label };
 	}
 	watch(loading, (now) => {
 		const r = retaking.value;
