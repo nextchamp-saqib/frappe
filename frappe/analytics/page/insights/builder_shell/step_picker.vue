@@ -243,11 +243,15 @@ function done(value) {
 	// a new column made from a field list: back to that list (past the kinds), picked there; an
 	// editor's question that came along goes back to the list too
 	const made = top.value.level.made;
-	if (made && stack.value.length > 2) {
+	// the list the column was asked from: below the editor and its kinds, one or two (a name typed
+	// in the kinds is a kinds step of its own, critic 7 #35)
+	let at = stack.value.length - 2;
+	while (at >= 0 && typeof stack.value[at].level.editor === "function") at--;
+	if (made && at >= 0) {
 		const row = made(value);
 		if (row) {
 			const { resolve, return_focus, pops = 1 } = top.value;
-			stack.value.pop();
+			stack.value.length = at + 2;
 			pop();
 			if (resolve)
 				Object.assign(top.value, { resolve, return_focus, pops: Math.max(1, pops - 2) });
