@@ -733,14 +733,14 @@ onMounted(() => {
 					v-if="own === 'between' || own === 'after'"
 					class="flex flex-col gap-1.5 text-xs text-ink-gray-5"
 				>
-					{{ own === "after" ? __("On or after") : __("From") }}
+					{{ own === "after" ? __("After") : __("From") }}
 					<DatePicker v-model="from" size="sm" :format="date_format" data-date-from />
 				</label>
 				<label
 					v-if="own === 'between' || own === 'before'"
 					class="flex flex-col gap-1.5 text-xs text-ink-gray-5"
 				>
-					{{ own === "before" ? __("On or before") : __("To") }}
+					{{ own === "before" ? __("Before") : __("To") }}
 					<DatePicker v-model="to" size="sm" :format="date_format" data-date-to />
 				</label>
 			</div>
