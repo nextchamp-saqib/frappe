@@ -3,10 +3,12 @@
 // with the period under it, where a chart card says it (grammar U4, which NumberCard has no line
 // for), then the figure. A sum over
 // two currencies is one figure per currency, never one added figure (U1), each written as Desk
-// writes it when the site's formats are given. A figure keeps NumberCard's size while it fits the
-// card; one that does not steps down a size, then another, then a value's name over its figures is
-// cut to them, and only where the figures still do not fit are they shortened ("₹ 36.68 Cr"), all to
-// one precision, its whole text on hover. No value, a load and a failure are NumberCard's own
+// writes it when the site's formats are given. Several values give way in one order (critic 7 #14,
+// second round): all on one line whole, a size down and another; then the values wrap to rows,
+// names and figures whole; then a value's own figures one under another; only a value that alone
+// does not fit its row has its figures shortened ("₹ 36.68 Cr", one precision on the card); a
+// value's name, which tells two figures apart, is cut last, after a word. A cut or short text is
+// whole on hover. No value, a load and a failure are NumberCard's own
 // three states, with Retry on a failure; no rows is said as the chart card says it, with what left
 // nothing. A refusal is not a failure: it is said in plain ink with
 // a lock, as the page and the chart card say it (T6). Several values are figures side by side, each
@@ -18,6 +20,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { figure_text } from "./number_figures.js";
+import { cut_at_word } from "../list_fit.js";
 import { refusal_parts, refused_go } from "../explore_link.js";
 import { short_amount, short_decimals } from "../chart/short_amount.js";
 
@@ -68,7 +71,9 @@ const short_opts = (f) => ({ currency: f.currency || null, host: host || {} });
 const short_places = computed(() =>
 	Math.max(
 		0,
-		...shown.value.filter(gains).map((f) => short_decimals(f.value, short_opts(f)).decimals)
+		...shown.value
+			.filter((f, k) => gains(f) && short.value.includes(group_of.value[k]))
+			.map((f) => short_decimals(f.value, short_opts(f)).decimals)
 	)
 );
 // a figure is shortened only where its short form is shorter: "1,400", never "1.40 K"
@@ -89,21 +94,34 @@ function short_text(f) {
 // the figure's fit, measured: one figure starts at NumberCard's size, several a size down
 const SIZES = ["text-3xl-semibold", "text-2xl-semibold", "text-xl-semibold"];
 const step = ref(0);
-// a value's name over its figures gives way (cut, whole on hover) before any figure turns short:
-// the figures fit the room the card truly has (critic 7 #14)
-const names_cut = ref(false);
-const shortened = ref(false);
-// several figures stay on one line, in every card at every width (critic 5 #27): they step down
-// and shorten as one; only figures that still do not fit, shortened, go onto lines of their own
+// the values wrap to rows, each whole (as at 390)
 const wrapped = ref(false);
-// the last step: a value's own figures wrap too, one under another, each whole with its label
+// a value's own figures wrap too, one under another, each whole with its label
 const parted = ref(false);
+// the values (their groups' indices) that alone do not fit a row: their figures turn short
+const short = ref([]);
+// last, a value's name wider than a row is cut after a word: { [group]: its cut text }
+const names_cut = ref({});
+const shortened = computed(() => short.value.length > 0);
 const first = computed(() => (shown.value.length > 1 ? 1 : 0));
 const size = computed(() => SIZES[Math.max(step.value, first.value)]);
+// each figure's value, by the index of its group (`groups`)
+const group_of = computed(() => {
+	let j = -1;
+	return shown.value.map((f, k) => {
+		if (!(k && f.group && shown.value[k - 1].group === f.group)) j++;
+		return j;
+	});
+});
 const texts = computed(() =>
 	shown.value.map((f, k) => {
 		const whole = text(f);
-		return { ...f, k, whole, text: shortened.value ? short_text(f) : whole };
+		return {
+			...f,
+			k,
+			whole,
+			text: short.value.includes(group_of.value[k]) ? short_text(f) : whole,
+		};
 	})
 );
 // several values, one of several figures: the value's name once over its figures, each figure
@@ -160,9 +178,12 @@ const text_width = (el) => {
 	return range.getBoundingClientRect().width;
 };
 const GAP = 12; // gap-x-3
-function overflows() {
+const pen = document.createElement("canvas").getContext("2d");
+// where the card stands: whether all fit on one line, the values whose figures alone are wider than
+// a row, and those whose name is
+function state() {
 	const box = el_of(figure.value);
-	if (!box) return false;
+	if (!box) return null;
 	// a figure is as wide as its number or its label, whichever is wider: the label that tells two
 	// figures apart is never the part cut (critic 6 #15)
 	const each = [...box.querySelectorAll("[data-figure-item]")].map((item) =>
@@ -174,50 +195,78 @@ function overflows() {
 	// in fractions of a pixel: a figure a part of a pixel too wide drew its "…" (critic 5 B-5)
 	const room = box.getBoundingClientRect().width + 0.01;
 	const line = (ws) => ws.reduce((a, w) => a + w, 0) + GAP * Math.max(ws.length - 1, 0);
-	// wrapped, a value's figures are one line of their own
-	// a group is as wide as its value's name or its figures' line, whichever is wider, until the
-	// names give way (`names_cut`): then as wide as its figures, its name cut to them
-	const names = [...box.querySelectorAll("[data-group]")].map((el) => {
-		const name = el.querySelector("[data-figure-value]");
-		return name ? text_width(name) : 0;
-	});
-	const group_width = (g, j, ws) => Math.max(names_cut.value ? 0 : names[j] || 0, line(ws(g)));
+	const name_els = [...box.querySelectorAll("[data-group]")].map((el) =>
+		el.querySelector("[data-figure-value]")
+	);
+	const names = groups.value.map((g) => (g.name ? measure_text(g.name, name_els) : 0));
 	const own = (g) => g.items.map((t) => each[t.k] || 0);
-	// a group keeps its whole width, as a figure does: the card steps down, never cuts it
-	group_widths.value = groups.value.map((g, j) => (parted.value ? 0 : group_width(g, j, own)));
-	if (parted.value)
-		return each.some((w) => w > room) || (!names_cut.value && names.some((w) => w > room));
-	if (wrapped.value) return groups.value.some((g, j) => group_width(g, j, own) > room);
-	return line(groups.value.map((g, j) => group_width(g, j, own))) > room;
+	// a value's figures: one line, or one under another once parted
+	const figs = (g) => (parted.value ? Math.max(...own(g)) : line(own(g)));
+	// a value is as wide as its name or its figures, whichever is wider, until its name is cut
+	group_widths.value = groups.value.map((g, j) =>
+		Math.min(room, Math.max(j in names_cut.value ? 0 : names[j], figs(g)))
+	);
+	const full = groups.value.map((g, j) => Math.max(names[j], figs(g)));
+	return {
+		room,
+		name_els,
+		one_line: line(full) <= room,
+		figures_over: groups.value.map((g, j) => j).filter((j) => figs(groups.value[j]) > room),
+		names_over: groups.value.map((g, j) => j).filter((j) => names[j] > room),
+	};
+}
+// the canvas's font as the element draws: the `font` shorthand reads "" under tabular-nums
+function pen_for(el) {
+	const cs = getComputedStyle(el);
+	pen.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+	return (x) => pen.measureText(x).width;
+}
+function measure_text(text, els) {
+	const el = els.find(Boolean);
+	return el ? pen_for(el)(text) : 0;
 }
 let fitting = 0;
 async function fit() {
 	const run = ++fitting;
 	step.value = 0;
-	names_cut.value = false;
-	shortened.value = false;
 	wrapped.value = false;
 	parted.value = false;
+	short.value = [];
+	names_cut.value = {};
 	widths.value = [];
 	group_widths.value = [];
 	await nextTick();
-	// shortened only where that keeps the figures on fewer lines: figures that wrap anyway wrap
-	// whole, and turn short only where whole they still do not fit (critic 7 #14)
-	while (run === fitting && overflows()) {
-		if (Math.max(step.value, first.value) < SIZES.length - 1)
-			step.value = Math.max(step.value, first.value) + 1;
-		else if (!names_cut.value && groups.value.some((g) => g.name)) names_cut.value = true;
-		else if (!shortened.value) shortened.value = true;
-		else if (!wrapped.value && shown.value.length > 1)
-			[wrapped.value, shortened.value] = [true, false];
-		else if (!parted.value && groups.value.some((g) => g.items.length > 1))
-			[parted.value, shortened.value] = [true, false];
-		else break;
-		await nextTick();
-		if (!shortened.value && (wrapped.value || parted.value) && overflows()) {
-			shortened.value = true;
-			await nextTick();
+	while (run === fitting) {
+		const now = state();
+		if (!now) break;
+		if (!wrapped.value) {
+			if (now.one_line) break;
+			if (Math.max(step.value, first.value) < SIZES.length - 1)
+				step.value = Math.max(step.value, first.value) + 1;
+			else wrapped.value = true;
+		} else if (now.figures_over.length) {
+			const more = now.figures_over.filter(
+				(j) => !short.value.includes(j) && groups.value[j].items.some(gains)
+			);
+			if (!parted.value && now.figures_over.some((j) => groups.value[j].items.length > 1))
+				parted.value = true;
+			else if (more.length) short.value = [...short.value, ...more];
+			else break;
+		} else {
+			// last, a name wider than its row, cut after a word (whole on hover)
+			const cut_names = Object.fromEntries(
+				now.names_over
+					.filter((j) => !(j in names_cut.value))
+					.map((j) => {
+						const el = now.name_els[j];
+						const w = el ? pen_for(el) : (x) => pen.measureText(x).width;
+						return [j, cut_at_word(groups.value[j].name, now.room, w)];
+					})
+			);
+			if (!Object.keys(cut_names).length) break;
+			names_cut.value = { ...names_cut.value, ...cut_names };
 		}
+		await nextTick();
 	}
 	if (run === fitting) measure_cut();
 }
@@ -411,12 +460,16 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 						"
 					>
 						<!-- the value's name, once over its figures -->
-						<Tooltip v-if="g.name" :text="g.name" :disabled="!cut[`group${j}`]">
+						<Tooltip
+							v-if="g.name"
+							:text="g.name"
+							:disabled="!cut[`group${j}`] && !names_cut[j]"
+						>
 							<span
 								class="truncate text-sm font-normal text-ink-gray-5"
 								data-figure-value
 								:data-cut="`group${j}`"
-								>{{ g.name }}</span
+								>{{ names_cut[j] || g.name }}</span
 							>
 						</Tooltip>
 						<span
