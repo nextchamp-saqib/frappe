@@ -433,6 +433,7 @@ function pick(event) {
 			:current="current"
 			:value="step_value"
 			:open_depth="open_depth"
+			:width="editing ? 320 : undefined"
 			icon="lucide-filter"
 			:name="shown_value ? spoken(name, summary, __) : __('{0}: {1}', [name, any_label])"
 			:class="editing ? 'rounded-r-none' : ''"
