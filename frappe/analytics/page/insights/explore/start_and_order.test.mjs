@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   NOT_CANCELLED,
+  PARENT_NOT_CANCELLED,
   docstatus_as_list,
   filter_result,
   filters_from_spec,
@@ -27,8 +28,20 @@ test("a DocType that can be submitted starts without its cancelled documents (cr
   assert.deepEqual(NOT_CANCELLED, ["docstatus", "!=", 2]);
   // one that cannot, a child table, or a meta not read: nothing
   assert.deepEqual(starting_filters({ is_submittable: 0 }), []);
-  assert.deepEqual(starting_filters({ is_submittable: 1, istable: 1 }), []);
   assert.deepEqual(starting_filters(null), []);
+  // a child table's rows by their document's status, read from the document (critic 7 #3)
+  const child = { is_submittable: 0, istable: 1 };
+  assert.deepEqual(starting_filters(child, { is_submittable: 1 }), [
+    PARENT_NOT_CANCELLED,
+  ]);
+  assert.deepEqual(PARENT_NOT_CANCELLED, ["parent.docstatus", "!=", 2]);
+  assert.deepEqual(starting_filters(child, { is_submittable: 0 }), []);
+  assert.deepEqual(starting_filters(child), []);
+  assert.deepEqual(starting_filters({ is_submittable: 1, istable: 1 }), []);
+  assert.deepEqual(
+    docstatus_as_list(["parent.docstatus", "<", 2]),
+    PARENT_NOT_CANCELLED
+  );
   // each start is its own list: changing one leaves the next as it was
   starting_filters({ is_submittable: 1 })[0][2] = 1;
   assert.deepEqual(starting_filters({ is_submittable: 1 }), [
