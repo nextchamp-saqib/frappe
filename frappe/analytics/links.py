@@ -127,8 +127,15 @@ def parents_of(doctype: str) -> list[str]:
 	return sorted(parents)
 
 
+def readable_parent(doctype: str, parents: list[str]) -> str:
+	"""Of a child DocType's parents (by name), the first the user reads it through; the first when
+	they read none, whose refusal is then the one said (critic 7 #3)."""
+	return next((p for p in parents if can_read(doctype, p)), parents[0])
+
+
 def parent_of(doctype: str, wanted: str | None = None) -> str:
-	"""The parent a child DocType is read through: `wanted` when it is one, else the first by name."""
+	"""The parent a child DocType is read through: `wanted` when it is one, else the first by name
+	the user reads it through (`readable_parent`)."""
 	parents = parents_of(doctype)
 	if not parents:
 		refuse(_("{0} is not a table of any DocType").format(doctype))
@@ -136,7 +143,7 @@ def parent_of(doctype: str, wanted: str | None = None) -> str:
 		if wanted not in parents:
 			refuse(_("{0} is not a table of {1}").format(doctype, wanted))
 		return wanted
-	return parents[0]
+	return readable_parent(doctype, parents)
 
 
 class Links:
@@ -755,7 +762,7 @@ def related_doctypes(doctype: str) -> list[dict]:
 			parents = table_parents.get(related)
 			if not parents:
 				return
-			parent = parents[0]
+			parent = readable_parent(related, parents)
 		if not can_read(related, parent):
 			return
 		seen.add(key)

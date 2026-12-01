@@ -9,6 +9,9 @@ from frappe.analytics import api, engine, flow_tools
 from frappe.tests import IntegrationTestCase
 
 ORDER, LINE = "CS Order", "CS Order Line"
+# a parent of the same table, first by name, that the reader may not read
+LEDGER = "CS Ledger"
+ROLE, READER = "CS Reader", "cs-reader@example.com"
 
 
 def _drop(name):
@@ -28,7 +31,10 @@ def _doctype(name, fields, **extra):
 			"fields": fields,
 			"permissions": []
 			if extra.get("istable")
-			else [{"role": "System Manager", "read": 1, "write": 1, "create": 1, "submit": 1, "cancel": 1}],
+			else [
+				{"role": "System Manager", "read": 1, "write": 1, "create": 1, "submit": 1, "cancel": 1},
+				*([{"role": ROLE, "read": 1}] if name == ORDER else []),
+			],
 			**extra,
 		}
 	).insert()
@@ -57,12 +63,24 @@ class TestChildStatus(IntegrationTestCase):
 		super().setUpClass()
 		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1, commit=True))
 		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": ROLE, "desk_access": 1}).insert()
 		_doctype(LINE, [{"fieldname": "qty", "fieldtype": "Int", "label": "Qty"}], istable=1)
 		_doctype(
 			ORDER,
 			[{"fieldname": "lines", "fieldtype": "Table", "options": LINE, "label": "Lines"}],
 			is_submittable=1,
 		)
+
+		_doctype(
+			LEDGER,
+			[{"fieldname": "lines", "fieldtype": "Table", "options": LINE, "label": "Lines"}],
+			is_submittable=1,
+		)
+		frappe.delete_doc("User", READER, force=True, ignore_missing=True)
+		frappe.get_doc(
+			{"doctype": "User", "email": READER, "first_name": "CS", "send_welcome_email": 0}
+		).insert().add_roles(ROLE, "Desk User")
 
 		def order(*qty):
 			return frappe.get_doc({"doctype": ORDER, "lines": [{"qty": q} for q in qty]}).insert()
@@ -78,7 +96,8 @@ class TestChildStatus(IntegrationTestCase):
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		for name in (ORDER, LINE):
+		frappe.delete_doc("User", READER, force=True, ignore_missing=True)
+		for name in (LEDGER, ORDER, LINE):
 			_drop(name)
 		frappe.db.commit()
 		super().tearDownClass()
@@ -116,7 +135,8 @@ class TestChildStatus(IntegrationTestCase):
 	def test_a_metric_says_whose_status_it_counts_by(self):
 		self.assertEqual(
 			api.condition_in_words(["parent.docstatus", "!=", 2], LINE),
-			f"{ORDER} \u203a Document Status is not Cancelled",
+			# the first parent by name the reader reads the rows through
+			f"{LEDGER} \u203a Document Status is not Cancelled",
 		)
 		self.assertEqual(api.condition_in_words(["docstatus", "=", 1], ORDER), "Document Status is Submitted")
 
@@ -135,3 +155,14 @@ class TestChildStatus(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError) as caught:
 			metric.insert()
 		self.assertIn("Save a chart of its rows instead", str(caught.exception))
+
+	def test_a_table_opened_without_its_document_is_read_through_one_the_reader_reads(self):
+		"""Its first parent by name (CS Ledger) is one the reader may not read: the address with no
+		parent, the rows and the panel read it through CS Order, which she reads (critic 7 #3)."""
+		frappe.set_user(READER)
+		described = api.describe_source({"doctype": LINE})
+		self.assertEqual(described["source"]["parent_doctype"], ORDER)
+		rows = api.get_rows({"version": 1, "source": {"doctype": LINE}, "columns": ["qty"]}, limit=50)
+		self.assertEqual(rows["total"], 5)
+		frappe.set_user("Administrator")
+		self.assertEqual(api.describe_source({"doctype": LINE})["source"]["parent_doctype"], LEDGER)

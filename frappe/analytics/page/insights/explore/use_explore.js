@@ -1478,6 +1478,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			return `${base}?spec=${encodeURIComponent(JSON.stringify(spec.value))}`;
 		const path = s.source.type === "DocType" ? `/${encodeURIComponent(s.source.name)}` : "";
 		const q = new URLSearchParams();
+		// a child table's rows name their document, or the link reopens on another (critic 7 #3)
+		if (s.source.parent_doctype) q.set("parent", s.source.parent_doctype);
 		if (step.value.filters.length)
 			q.set("filters", JSON.stringify(spec_filters(step.value.filters, step.value.joins)));
 		const qs = q.toString();
