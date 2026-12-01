@@ -55,10 +55,11 @@ class Metric(Document):
 	def validate_parts(self, metric: FormulaMetric) -> FormulaMetric:
 		"""Each part is another Metric, named as it is stored, and none reaches this one again."""
 		for name in {p.metric for p in metric.parts}:
-			if name in (self.name, self.metric_name):
+			# by the name as stored: MariaDB finds "net sales" as "Net Sales"
+			real = frappe.db.get_value("Metric", name, "name") or name
+			if real in (self.name, self.metric_name):
 				frappe.throw(_("A formula cannot use its own metric"), title=_("Invalid Metric"))
-			real = frappe.db.get_value("Metric", name, "name")
-			if not real:
+			if not frappe.db.exists("Metric", real):
 				frappe.throw(
 					_("Metric {0} in the formula does not exist").format(frappe.bold(name)),
 					title=_("Invalid Metric"),

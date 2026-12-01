@@ -492,6 +492,7 @@ export function use_metric(props) {
 		const meta = await load_meta(doctype);
 		doc.document_type = doctype;
 		doc.parent_doctype = null;
+		doc.currency = null;
 		// a DocType that can be submitted starts without its cancelled documents, as Explore does (U1)
 		doc.filters = starting_filters(meta);
 		doc.field = null;

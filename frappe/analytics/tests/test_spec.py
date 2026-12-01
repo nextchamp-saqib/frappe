@@ -1689,6 +1689,14 @@ class TestMetricIntegrity(IntegrationTestCase):
 		finally:
 			frappe.db.delete("Metric", loop.name)
 
+	def test_a_formula_cannot_name_itself_in_another_case(self):
+		doc = frappe.get_doc("Metric", self.OLD)
+		doc.spec = json.dumps({"version": 1, **_formula("{a} + 1", self.OLD.lower())})
+		with self.assertRaises(frappe.ValidationError) as caught:
+			doc.save()
+		frappe.clear_last_message()
+		self.assertIn("its own metric", str(caught.exception))
+
 
 class TestChartDocument(IntegrationTestCase):
 	@classmethod

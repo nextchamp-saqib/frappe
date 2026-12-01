@@ -164,6 +164,8 @@ function pick({ item, path }) {
 		const aggregate = number.aggregate || "Count";
 		doc.aggregate = aggregate;
 		doc.field = aggregate === "Count" ? null : number.field || null;
+		// the currency was the old value's: a new value says its own, or none
+		doc.currency = number.currency || null;
 		// a count is never money, whatever the value was before
 		if (aggregate === "Count" && doc.format === "Currency") doc.format = "Number";
 		const f = m.fields.value.find((x) => x.fieldname === doc.field);
