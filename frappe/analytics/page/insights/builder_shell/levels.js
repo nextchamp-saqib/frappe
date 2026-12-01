@@ -11,7 +11,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { error_text } from "../errors.js";
 
-import { AGGREGATES, INTERVALS, is_numeric, plural } from "../explore/state.js";
+import { AGGREGATES, INTERVALS, is_numeric, pick_date_field, plural } from "../explore/state.js";
 import { meta_now } from "../explore/meta.js";
 import { condition_kind, DATE_FILTER_PERIODS, has_contains, has_set } from "./conditions.js";
 import {
@@ -264,7 +264,9 @@ export function fields_level(
 	const own = v.fields.value.filter((f) => !f.via && !f.made);
 	const made = v.fields.value.filter((f) => f.made && !f.list_only);
 	const deeper = v.fields.value.filter((f) => f.via);
-	const date_field = v.date_field?.value || null;
+	// a view with no date of its own (a metric's Filters: its date is a section of its own) still
+	// leads with the record's date, so "invoice date" finds Posting Date there too (critic 7 #11)
+	const date_field = v.date_field?.value || (self ? pick_date_field(own) : null);
 	if (
 		mode === "filter" &&
 		self &&
