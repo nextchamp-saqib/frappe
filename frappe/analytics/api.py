@@ -1730,7 +1730,6 @@ def in_words(m: dict) -> str:
 
 # the operators whose value can be a day, said as the site writes it
 DAY_OPS = frozenset(("=", "!=", ">", "<", ">=", "<=", "between", "in", "not in"))
-NUMERIC_TYPES = frozenset(("Int", "Float", "Currency", "Percent", "Duration"))
 
 
 def condition_in_words(f, doctype=None) -> str:
