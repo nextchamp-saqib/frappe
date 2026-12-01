@@ -67,7 +67,17 @@ class Metric(Document):
 			self.validate_no_cycle()
 			return
 
-		valid = set(frappe.get_meta(self.document_type).get_valid_columns())
+		meta = frappe.get_meta(self.document_type)
+		if meta.istable:
+			# a Metric names no document to read the rows through, which the engine needs, so it
+			# could never be shown (critic 7 #3)
+			frappe.throw(
+				_(
+					"{0} holds rows of other documents: a Metric counts a DocType of its own. Save a chart of its rows instead."
+				).format(_(self.document_type)),
+				title=_("Invalid Metric"),
+			)
+		valid = set(meta.get_valid_columns())
 		for fieldname in (self.field, self.date_field):
 			if fieldname and fieldname not in valid:
 				frappe.throw(

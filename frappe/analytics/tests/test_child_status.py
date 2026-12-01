@@ -119,3 +119,19 @@ class TestChildStatus(IntegrationTestCase):
 			f"{ORDER} \u203a Document Status is not Cancelled",
 		)
 		self.assertEqual(api.condition_in_words(["docstatus", "=", 1], ORDER), "Document Status is Submitted")
+
+	def test_a_metric_of_a_child_tables_rows_is_refused_when_saved(self):
+		"""A Metric names no parent, so the engine could never read it: refused in words, not at
+		every run with a system message."""
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "CS Lines",
+				"type": "Aggregate",
+				"document_type": LINE,
+				"aggregate": "Count",
+			}
+		)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			metric.insert()
+		self.assertIn("Save a chart of its rows instead", str(caught.exception))

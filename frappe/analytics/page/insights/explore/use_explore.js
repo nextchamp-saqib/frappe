@@ -1286,6 +1286,27 @@ export function use_explore(props, { embedded = false } = {}) {
 			} else if (doctype || q.metric) {
 				let source = doctype ? { type: "DocType", name: doctype } : null;
 				if (source && q.parent) source.parent_doctype = q.parent;
+				// a child table opened without its document (an address, a kept draft, a link) is
+				// the Source picker's "Rows of …": read through its parent, which the address then
+				// names, so it starts as that does, with the document's status (critic 7 #3)
+				if (source && !q.parent && (await load_meta(source.name))?.istable) {
+					const out = await call("frappe.analytics.api.describe_source", {
+						source: { doctype: source.name },
+					});
+					const parent = out.source?.parent_doctype;
+					const others = (out.parent_doctypes || []).filter((p) => p !== parent);
+					if (others.length) took_parent = { name: source.name, parent, others };
+					if (intent) explore_intent(source.name, intent);
+					const query = new URLSearchParams({ ...q, parent });
+					go(
+						host,
+						`/desk/insights/explore/${encodeURIComponent(source.name)}?${query}`,
+						{
+							replace: true,
+						}
+					);
+					return;
+				}
 				// with a DocType given, the metric's date only picks the grouping: a failed lookup opens it ungrouped
 				const info = q.metric ? metric_info([q.metric]) : null;
 				const known = info
@@ -1342,8 +1363,29 @@ export function use_explore(props, { embedded = false } = {}) {
 					read_draft(draft_key)?.steps?.length;
 				if (intent?.kept && store) take_kept(store, intent.kept, draft_key);
 				const draft = plain && !intent?.fresh ? read_draft(draft_key) : null;
+				// work kept before the address named the parent reads through the same one
+				const kept_first = draft?.steps?.[0]?.source;
+				if (
+					kept_first?.name === source.name &&
+					source.parent_doctype &&
+					!kept_first.parent_doctype
+				)
+					kept_first.parent_doctype = source.parent_doctype;
 				take_baseline = true;
 				if (plain && intent?.fresh) note.value = offer_kept(draft_key);
+				// a table of several documents, opened without one: say whose rows these are
+				if (
+					took_parent?.name === source.name &&
+					took_parent.parent === source.parent_doctype
+				)
+					note.value = {
+						text: __("Rows of {0}", [__(took_parent.parent)]),
+						description: __(
+							"{0} is also a table of {1}: open one of those and pick its rows under Source.",
+							[__(source.name), took_parent.others.map((d) => __(d)).join(", ")]
+						),
+					};
+				took_parent = null;
 				if (draft?.steps?.length && !same_work(draft.steps, next)) {
 					take_baseline = false;
 					baseline.value = JSON.stringify(next);
@@ -1409,6 +1451,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 
 	let opened = null;
+	// the parent a child table opened without one was given, for the note of the next opening
+	let took_parent = null;
 	watch(
 		() => JSON.stringify([props.route, props.query]),
 		(key) => {
