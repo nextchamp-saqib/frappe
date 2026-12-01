@@ -9,6 +9,8 @@
 //                  create?(txt): the row that makes what was typed, offered last unless a row has
 //                  that name ('Create "Q4 Review"'),
 //                  search?(txt): asks the server as the search is typed and replaces groups,
+//                  searched?: the groups a typed search ranks in place of `groups` (a list of
+//                  DocTypes as one, option_list.js search_groups),
 //                  current?: the key it holds now, where `current` cannot say it (one list for each
 //                  of several rows above it), top_first?: opens at its top, not on its current }
 //   a condition  { kind: "condition", title, field: { label, fieldtype, choices? }, value?: the

@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { doctype_words, often_doctypes } from "./doctype_groups.js";
+import {
+  doctype_words,
+  find_doctypes,
+  often_doctypes,
+} from "./doctype_groups.js";
 
 test("one rule for every list of DocTypes: home's, in its order, when it is given", () => {
   const doctypes = [
@@ -35,4 +39,21 @@ test("a DocType is found by its English name and its reports' names", () => {
     terms: "ToDo",
     aliases: [],
   });
+});
+
+test("home finds a DocType by another form of its name: quote, Quotation (critic 6 #43)", () => {
+  const sources = {
+    doctypes: [
+      {
+        name: "Terms and Conditions",
+        description: "Terms to quote on a sales document",
+      },
+      { name: "Quotation" },
+      { name: "Sales Order" },
+    ],
+    often: ["Sales Order"],
+  };
+  const names = (q) => find_doctypes(sources, q).map((d) => d.name);
+  assert.deepEqual(names("quote"), ["Quotation", "Terms and Conditions"]);
+  assert.deepEqual(names("quot"), ["Quotation", "Terms and Conditions"]);
 });

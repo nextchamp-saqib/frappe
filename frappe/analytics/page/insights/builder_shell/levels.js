@@ -30,7 +30,7 @@ import {
 import { followable } from "../explore/links.js";
 import { KINDS } from "../explore/new_columns.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
-import { doctype_words, often_doctypes } from "../doctype_groups.js";
+import { doctype_words, often_doctypes, use_order } from "../doctype_groups.js";
 import { metric_icon, saved_metric_rows } from "./saved_metrics.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
@@ -795,7 +795,8 @@ export function nouns(source) {
 
 /** The DocTypes Explore can open: the rows of the current source's tables first, then the often
  * explored (doctype_groups.js `often_doctypes`, the one rule every list of DocTypes uses), then
- * every other by its module, A to Z once (critic 5 C-26). A search keeps that order (P4, C-25). */
+ * every other by its module, A to Z once (critic 5 C-26). A search lists the DocTypes as one, in
+ * home's order, and the metrics after them (critic 6 #13). */
 // `metrics`: Explore's first landing offers the certified Metrics after the often explored
 // DocTypes (grammar T1); the Source item of a step does not, a metric being a value of it
 export function source_level(
@@ -811,12 +812,14 @@ export function source_level(
 		};
 	if (!sources) return { loading: true, placeholder: __("Search DocTypes"), groups: [] };
 	const doctypes = sources.doctypes || [];
+	const used = use_order(sources);
 	const row = (d) => ({
 		key: `DocType:${d.name}`,
 		label: d.label || d.name,
 		hint: d.module ? __(d.module) : "",
 		hint_searched: false,
 		...doctype_words(d),
+		used: used.get(d.name),
 		icon: "lucide-file-text",
 		source: { type: "DocType", name: d.name },
 	});
@@ -830,40 +833,60 @@ export function source_level(
 	}
 	const order = [...modules.keys()].sort((a, b) => String(__(a)).localeCompare(String(__(b))));
 	const groups = [];
+	const table_rows = tables.map((t) => ({
+		key: `Table:${t.doctype}`,
+		// the group's heading names the record they are rows of
+		label: __(t.label || t.doctype),
+		hint: t.label && t.label !== t.doctype ? __(t.doctype) : "",
+		terms: __(current),
+		icon: "lucide-table-2",
+		source: { type: "DocType", name: t.doctype, parent_doctype: current },
+	}));
 	if (current && tables.length)
-		groups.push({
-			label: __("Rows of {0}", [__(current)]),
-			items: tables.map((t) => ({
-				key: `Table:${t.doctype}`,
-				// the group's heading names the record they are rows of
-				label: __(t.label || t.doctype),
-				hint: t.label && t.label !== t.doctype ? __(t.doctype) : "",
-				terms: __(current),
-				icon: "lucide-table-2",
-				source: { type: "DocType", name: t.doctype, parent_doctype: current },
-			})),
-		});
+		groups.push({ label: __("Rows of {0}", [__(current)]), items: table_rows });
 	if (visited.length) groups.push({ label: __("Often explored"), items: visited.map(row) });
 	const saved = metrics ? sources.metrics || [] : [];
-	if (saved.length)
-		groups.push({
-			label: __("Metrics"),
-			items: saved.map((m) => ({
-				key: `Metric:${m.name}`,
-				label: m.label,
-				hint: __(m.document_type),
-				hint_searched: false,
-				icon: metric_icon(m),
-				metric: m,
-			})),
-		});
+	const metric_group = {
+		label: __("Metrics"),
+		items: saved.map((m) => ({
+			key: `Metric:${m.name}`,
+			label: m.label,
+			hint: __(m.document_type),
+			hint_searched: false,
+			icon: metric_icon(m),
+			metric: m,
+		})),
+	};
+	if (saved.length) groups.push(metric_group);
 	for (const m of order)
 		groups.push({ label: __(m || "Other"), items: modules.get(m).map(row) });
+	// searched, the DocTypes are one list in home's order (option_list.js `by_use`), each row
+	// saying where it sits, and the metrics after them as on home: under the headings, "invoices"
+	// listed eleven tables of Sales Invoice above it (critic 6 #13)
+	const searched = [
+		{
+			label: __("DocTypes"),
+			by_use: true,
+			items: [
+				...(current
+					? table_rows.map((t) => ({
+							...t,
+							hint: __("Rows of {0}", [__(current)]),
+							hint_searched: false,
+							terms: [t.source.name, __(current)].join(" · "),
+					  }))
+					: []),
+				...doctypes.map(row),
+			],
+		},
+		metric_group,
+	];
 	return {
 		placeholder: saved.length ? __("Search DocTypes and metrics") : __("Search DocTypes"),
 		noun: saved.length ? __("DocType or metric") : __("DocType"),
 		hints: "always",
 		fixed: true,
 		groups,
+		searched,
 	};
 }

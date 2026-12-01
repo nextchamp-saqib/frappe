@@ -2,6 +2,8 @@
 // A level is { groups: [{ label, items }], search_only?: items, search_only_label? }; an item is
 // { key, label, hint?, disabled?, next?, into?, group? }. Kept apart from the component so it is tested.
 
+import { RECORD_DATES } from "../field_words.js";
+
 const WORD = /[^\p{L}\p{N}]+/u;
 
 // how well a row meets a search (grammar P4): its whole name (or the last part of a path, "Sales
@@ -66,25 +68,28 @@ function word_start(text, q) {
 }
 
 // a row's `terms` are words a search finds it by that it does not show ("Sales Invoice" for its
-// Items, under the heading "Rows of Sales Invoice"); a hint that only places it (a DocType's
-// module) is not searched: "cust" is not the module Custom. Its `aliases` are other whole names it
-// is known by (a DocType's reports: "General Ledger" for GL Entry), and a field is known by its
-// fieldname too ("posting date" for the Delivery Note field labelled "Date"): typed whole, an alias
-// ranks as the name typed; a part of one finds nothing ("payment" is not Sales Invoice for its
-// report Sales Payment Summary).
+// Items, under the heading "Rows of Sales Invoice"), and a field's fieldname in words is one
+// ("posting" finds the Delivery Note field labelled "Date", posting_date); a hint that only places
+// it (a DocType's module) is not searched: "cust" is not the module Custom. Its `aliases` are
+// other whole names it is known by (a DocType's reports: "General Ledger" for GL Entry; a field's
+// fieldname, and a record's own date by each name ERPNext gives one, so "posting date" finds Sales
+// Order's Date, transaction_date): typed whole, an alias ranks as the name typed; a part of one
+// finds nothing ("payment" is not Sales Invoice for its report Sales Payment Summary).
 export function rank_item(it, q) {
 	let r = rank_once(it, q);
-	// "orders" finds Sales Order: a plural typed is tried as its singular (Std 5); a fieldname
-	// typed as it is written, "posting_date", as its words
+	// "orders" finds Sales Order: a plural typed is tried as its singular, and "quote" without its
+	// last "e", so it finds Quotation (Std 5); a fieldname typed as it is written, "posting_date",
+	// as its words
 	const spaced = q.replaceAll("_", " ");
-	for (const other of [spaced, ...singulars(spaced)])
+	for (const other of [spaced, ...singulars(spaced), ...stems(spaced)])
 		if (r < 0 && other !== q) r = rank_once(it, other);
 	return r;
 }
 
 function rank_once(it, q) {
 	const hint = it.hint_searched === false ? "" : it.hint;
-	const r = rank(it.label, q, [hint, it.terms].filter(Boolean).join(" · "));
+	const fieldname = it.field?.fieldname ? words_of(it.field.fieldname) : "";
+	const r = rank(it.label, q, [hint, it.terms, fieldname].filter(Boolean).join(" · "));
 	// the name as typed comes before a name that only holds it ("Commission Rate" before
 	// "Commission Rate (%)"); within a rank, a whole word typed comes before a prefix of a longer
 	// word (grammar P4)
@@ -97,8 +102,18 @@ function rank_once(it, q) {
 function aliases_of(it) {
 	const out = (it.aliases || []).map((a) => String(a).toLowerCase());
 	const fieldname = it.field?.fieldname;
-	if (fieldname) out.push(String(fieldname).split(".").pop().replaceAll("_", " "));
+	if (fieldname) {
+		out.push(words_of(fieldname));
+		// a child table's rows carry their record's date as parent.posting_date
+		if (RECORD_DATES.includes(String(fieldname).split(".").pop()))
+			out.push(...RECORD_DATES.map(words_of));
+	}
 	return out;
+}
+
+// a fieldname as the words it is written with: "customer.posting_date" is "posting date"
+function words_of(fieldname) {
+	return String(fieldname).split(".").pop().replaceAll("_", " ");
 }
 
 // what a plural typed may be the plural of, most likely first: "orders" order, "addresses"
@@ -111,6 +126,32 @@ export function singulars(q) {
 	if (last.endsWith("es")) out.push(last.slice(0, -2));
 	if (last.endsWith("ies")) out.push(last.slice(0, -3) + "y");
 	return out.map((w) => [...words, w].join(" "));
+}
+
+// a word typed as another form of one in a name: "quote" for Quotation, "invoice" for Invoicing.
+// English only, last word only, of five letters or more, so a short field word ("rate", "date")
+// does not find what only starts as it does ("Ratio").
+export function stems(q) {
+	const words = q.split(/\s+/);
+	const last = words.pop() || "";
+	if (last.length < 5 || !last.endsWith("e") || last.endsWith("ee")) return [];
+	return [[...words, last.slice(0, -1)].join(" ")];
+}
+
+// how close a match rank_item's rank is: the name as typed (or another name of it), a name that
+// holds the words, words only of its terms or description
+export const tier = (r) => (r <= 1 ? 0 : r < NAME_RANKS ? 1 : 2);
+
+// home's order for what a search finds (critic 5 B-4, critic 6 #13), one rule for every list of
+// DocTypes: by tier; in each, what the person works with first (a row's `used`, its place among
+// them), then as close as the words are, then by name. `a` and `b` are { it, r }.
+export function by_use(a, b) {
+	return (
+		tier(a.r) - tier(b.r) ||
+		(a.it.used ?? Infinity) - (b.it.used ?? Infinity) ||
+		a.r - b.r ||
+		String(a.it.label).localeCompare(String(b.it.label))
+	);
 }
 
 // where a list's highlight lands on a search, wherever its group sits (a level whose groups keep
@@ -136,20 +177,24 @@ export const NAME_RANKS = 8;
 // last under their own heading. A list of things to pick from by what they are, not by how close
 // the words are (the DocTypes and metrics, `fixed`), keeps its groups in one order for every
 // search and every reader, so a reader learns where each kind sits; the highlight goes to the
-// name as typed instead (`typed_at`).
+// name as typed instead (`typed_at`). A level may list other groups once a search is typed
+// (`searched`): the DocTypes as one list in home's order (a group `by_use`), so a table of rows
+// or a module's heading never puts a name that only holds the words above Sales Invoice.
 export function search_groups(level, query, further_label = "Fields of linked records") {
 	const q = String(query || "")
 		.trim()
 		.toLowerCase();
-	const keep = (items, ranked = false) =>
+	const order = (g) => (a, b) =>
+		!q ? a.k - b.k : g.by_use ? by_use(a, b) : (g.ranked ? 0 : a.r - b.r) || a.k - b.k;
+	const keep = (items, g = {}) =>
 		items
 			.map((it, k) => ({ it, k, r: rank_item(it, q) }))
 			.filter((x) => x.r >= 0)
-			.sort((a, b) => (q && !ranked ? a.r - b.r : 0) || a.k - b.k)
+			.sort(order(g))
 			.map((x) => x.it);
 	const best = (items) => Math.min(...items.map((it) => rank_item(it, q)));
-	const groups = (level.groups || [])
-		.map((g) => ({ ...g, items: keep(g.items || [], g.ranked) }))
+	const groups = ((q && level.searched) || level.groups || [])
+		.map((g) => ({ ...g, items: keep(g.items || [], g) }))
 		.filter((g) => g.items.length);
 	// searched, the group holding the closest match comes first ("item code": Item Code, not
 	// an earlier group's Customer's Item Code)

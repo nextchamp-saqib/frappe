@@ -14,6 +14,7 @@ import {
   rank,
   search_groups,
   singulars,
+  stems,
   step,
   typed_at,
 } from "./option_list.js";
@@ -630,8 +631,11 @@ test("a row is found by its other names: a report's, a field's fieldname (critic
     "set_posting_time",
   ]);
   assert.deepEqual(keys(fields, "posting_date")[0], "posting_date");
-  // another name counts typed whole: a part of a fieldname finds nothing
-  assert.deepEqual(keys(fields, "posting"), ["set_posting_time"]);
+  // a word of a fieldname finds it after the names that hold the word (critic 6 #24)
+  assert.deepEqual(keys(fields, "posting"), [
+    "set_posting_time",
+    "posting_date",
+  ]);
   const doctypes = {
     groups: [
       {
@@ -703,4 +707,115 @@ test("a whole word typed ranks above a prefix of a longer one; an Is field reads
   );
   assert.equal(rank("Is Return (Credit Note)", "return"), 0);
   assert.equal(rank("Has Batch No", "batch no"), 0);
+});
+
+test("a search lists DocTypes as one, in home's order: a table of rows never leads (critic 6 #13)", () => {
+  const dt = (key, label, used, extra = {}) =>
+    it(key, label, { used, ...extra });
+  const table = (key, label, doctype) =>
+    it(key, label, {
+      hint: "Rows of Sales Invoice",
+      hint_searched: false,
+      terms: `${doctype} · Sales Invoice`,
+    });
+  const level = {
+    fixed: true,
+    groups: [],
+    searched: [
+      {
+        label: "DocTypes",
+        by_use: true,
+        items: [
+          table("t-pay", "Payment Schedule", "Payment Schedule"),
+          table("t-items", "Items", "Sales Invoice Item"),
+          table("t-tax", "Taxes", "Sales Taxes and Charges"),
+          dt("disc", "Invoice Discounting"),
+          dt("pos", "POS Invoice"),
+          dt("si", "Sales Invoice", 0),
+          dt("pi", "Purchase Invoice", 2),
+          dt("pe", "Payment Entry", 1),
+          dt("pr", "Payment Request"),
+        ],
+      },
+      { label: "Metrics", items: [it("m", "Invoiced Amount")] },
+    ],
+  };
+  const keys = (q) =>
+    search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+  assert.deepEqual(keys("invoices"), [
+    "si",
+    "pi",
+    "disc",
+    "pos",
+    "t-items",
+    "t-pay",
+    "t-tax",
+    "m",
+  ]);
+  assert.deepEqual(keys("payment"), ["pe", "pr", "t-pay"]);
+  // Enter takes the name a person works with, not the table above it
+  const rows = search_groups(level, "payment").flatMap((g) => g.items);
+  assert.equal(rows[typed_at(rows, "payment")].key, "pe");
+  // with nothing typed, the level's own groups stand
+  assert.deepEqual(search_groups(level, ""), []);
+});
+
+test("a word typed as another form of a name finds it: quote, Quotation (critic 6 #43)", () => {
+  const level = {
+    groups: [
+      {
+        label: "Selling",
+        items: [
+          it("q", "Quotation"),
+          it("tc", "Terms and Conditions", {
+            terms: "Terms to quote on a sales document",
+          }),
+          it("rate", "Rate"),
+          it("ratio", "Ratio"),
+        ],
+      },
+    ],
+  };
+  const keys = (q) =>
+    search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+  // the name ranks above a description that holds the word itself
+  assert.deepEqual(keys("quote"), ["q", "tc"]);
+  assert.deepEqual(keys("quotes"), ["q", "tc"]);
+  // a short word keeps its "e": "rate" is not Ratio
+  assert.deepEqual(keys("rate"), ["rate"]);
+  assert.deepEqual(stems("quote"), ["quot"]);
+  assert.deepEqual(stems("sales invoice"), ["sales invoic"]);
+  assert.deepEqual(stems("date"), []);
+  assert.deepEqual(stems("fee"), []);
+});
+
+test("a record's date is found by each name ERPNext gives one (critic 6 #24)", () => {
+  const field = (fieldname, label) =>
+    it(fieldname, label, { field: { fieldname, fieldtype: "Date" } });
+  const level = {
+    groups: [
+      {
+        label: "Sales Order",
+        items: [
+          field("delivery_date", "Delivery Date"),
+          field("transaction_date", "Date"),
+        ],
+      },
+    ],
+  };
+  const keys = (q) =>
+    search_groups(level, q).flatMap((g) => g.items.map((i) => i.key));
+  assert.deepEqual(keys("posting date"), ["transaction_date"]);
+  assert.deepEqual(keys("transaction date"), ["transaction_date"]);
+  assert.deepEqual(keys("transaction"), ["transaction_date"]);
+  assert.deepEqual(keys("date")[0], "transaction_date");
+  const dn = {
+    groups: [{ label: "", items: [field("posting_date", "Date")] }],
+  };
+  assert.deepEqual(
+    search_groups(dn, "transaction date").flatMap((g) =>
+      g.items.map((i) => i.key)
+    ),
+    ["posting_date"]
+  );
 });

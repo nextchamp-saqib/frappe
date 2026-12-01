@@ -61,36 +61,41 @@ Promise.all([
 		seen[k] = (seen[k] || 0) + 1;
 	}
 	const twins = new Set(Object.keys(seen).filter((k) => seen[k] > 1));
+	const saved_charts = {
+		label: __("Saved charts"),
+		items: (charts || []).map((c) => ({
+			key: `chart:${c.name}`,
+			label: c.chart_name || c.name,
+			icon: ICONS[c.chart_type] || "lucide-chart-column",
+			hint: here.has(c.name)
+				? __("on this dashboard")
+				: twins.has(`${c.chart_name || c.name}|${c.chart_type}`)
+				? // two charts of one name and type: told apart by the ID, as Desk's Link search
+				  // shows a title with its name (P3)
+				  `${__(c.chart_type)} · ${c.name}`
+				: __(c.chart_type),
+			chart: c,
+		})),
+	};
+	const metric_group = {
+		label: __("Metrics"),
+		items: (metrics || []).map((m) => ({
+			key: `metric:${m.name}`,
+			label: m.metric_name || m.name,
+			terms: `${m.doctype || ""} ${m.description || ""}`,
+			icon: metric_icon(m),
+			hint: m.doctype ? __(m.doctype) : __("Formula"),
+		})),
+	};
+	const doctypes = source_level(sources?.doctypes ? sources : null);
 	level.groups = [
-		{
-			label: __("Saved charts"),
-			items: (charts || []).map((c) => ({
-				key: `chart:${c.name}`,
-				label: c.chart_name || c.name,
-				icon: ICONS[c.chart_type] || "lucide-chart-column",
-				hint: here.has(c.name)
-					? __("on this dashboard")
-					: twins.has(`${c.chart_name || c.name}|${c.chart_type}`)
-					? // two charts of one name and type: told apart by the ID, as Desk's Link search
-					  // shows a title with its name (P3)
-					  `${__(c.chart_type)} · ${c.name}`
-					: __(c.chart_type),
-				chart: c,
-			})),
-		},
+		saved_charts,
 		// Explore's list of DocTypes, its metrics after the often explored, as on its landing
 		// (grammar T1, P4: metrics sit in one place in every list of what to explore)
-		...with_metrics(source_level(sources?.doctypes ? sources : null).groups || [], {
-			label: __("Metrics"),
-			items: (metrics || []).map((m) => ({
-				key: `metric:${m.name}`,
-				label: m.metric_name || m.name,
-				terms: `${m.doctype || ""} ${m.description || ""}`,
-				icon: metric_icon(m),
-				hint: m.doctype ? __(m.doctype) : __("Formula"),
-			})),
-		}),
+		...with_metrics(doctypes.groups || [], metric_group),
 	].filter((g) => g.items.length);
+	// searched, its DocTypes are one list in home's order, as in every list of them (critic 6 #13)
+	level.searched = [saved_charts, ...(doctypes.searched || []), metric_group];
 	level.loading = false;
 });
 

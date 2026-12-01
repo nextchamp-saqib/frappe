@@ -22,3 +22,7 @@ export function field_words(fieldname, __ = ID) {
 			.replace(/\b\w/g, (c) => c.toUpperCase())
 	);
 }
+
+// the names ERPNext gives a record's own date, the date it is counted by: a search for one finds
+// the field of another ("posting date" finds Sales Order's Date, transaction_date; critic 6 #24)
+export const RECORD_DATES = ["posting_date", "transaction_date"];
