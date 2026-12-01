@@ -814,19 +814,24 @@ export function use_explore(props, { embedded = false } = {}) {
 		} else s.calculated.push(field);
 		return field.fieldname;
 	}
-	// A currency way's groups rest on the amounts of the values it was taken for: a column such a
-	// value reads changed, they go, and the way is taken again once the result asks for it, so no
-	// grouping stays that the person did not pick (critic 7 #8, A4, N6)
+	// A currency way's groups rest on the amounts of the values it was taken for: a value changed,
+	// or a column one reads, they go, and the way is taken again once the result asks for it, so
+	// no grouping stays that the person did not pick (critic 7 #8, A4, N6)
 	const retaking = ref(null); // {i, way, label}
 	function way_rests_on(i, field) {
-		const s = steps.value[i];
 		const reads = (n) => [n, ...(n.parts || [])].some((p) => p.field === field.fieldname);
-		if (!(s.numbers || []).some(reads)) return;
+		if ((steps.value[i].numbers || []).some(reads))
+			retake_way(i, field.label || field.fieldname);
+	}
+	/** Step i's groups a way added go, and the way is taken again if the result asks for it;
+	 * `label` names what changed. */
+	function retake_way(i, label) {
+		const s = steps.value[i];
 		const added = s.group.filter((g) => by_way.value.has(`${i}:${g.field}`));
 		if (!added.length) return;
 		for (const g of added) by_way.value.delete(`${i}:${g.field}`);
 		s.group = s.group.filter((g) => !added.includes(g));
-		retaking.value = { i, way: way_taken.get(i), label: field.label || field.fieldname };
+		retaking.value = { i, way: way_taken.get(i), label };
 		way_taken.delete(i);
 	}
 	watch(loading, (now) => {
@@ -842,9 +847,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		} else
 			note.value = {
 				text: __("{0} changed: Group By no longer keeps each currency apart", [r.label]),
-				description: __(
-					"The way that grouped by currency was taken for the column as it was."
-				),
+				description: __("The way that grouped by currency was taken for it as it was."),
 			};
 	});
 
@@ -1470,6 +1473,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		taking,
 		take_way,
 		by_way,
+		retake_way,
 		reopen: () => open().catch(load_failed),
 		opening,
 		page_size,

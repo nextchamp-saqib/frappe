@@ -583,6 +583,8 @@ function picked({ item, value, path }) {
 		// first, naming it, never silently (A4, N6, critic 5 C-10)
 		const later = ex.gone_with((s) => (s.numbers = numbers));
 		if (later.length) return (asking.value = { k, resting: [], later, change: numbers });
+		// a currency way taken for the value as it was is taken again for it (critic 7 #8)
+		ex.retake_way?.(ex.at.value, product_name(old));
 		return set_numbers(numbers);
 	}
 	set_numbers(
@@ -694,7 +696,10 @@ function remove_with_formulas() {
 	const { k, resting, later, change } = asking.value;
 	asking.value = null;
 	if (later.length) ex.asked();
-	if (change) return set_numbers(change);
+	if (change) {
+		ex.retake_way?.(ex.at.value, product_name(shown.value[k]));
+		return set_numbers(change);
+	}
 	set_numbers(shown.value.filter((x, i) => i !== k && !resting.includes(x)));
 	drop_month();
 	keep_way_group();
