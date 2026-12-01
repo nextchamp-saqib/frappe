@@ -290,8 +290,11 @@ frappe.views.Page = class Page {
 				rows++;
 			}
 			button?.prop("disabled", Boolean(action.disabled));
-			// why it cannot be pressed now, on hover; gone with the reason (the button is reused)
-			button?.attr("title", action.title || null);
+			// why it cannot be pressed now, on hover; gone with the reason (the button is reused).
+			// An icon says it in its own Espresso tooltip, never a second, native one
+			const tip = action.kind === "icon" && button?.data("es-tooltip");
+			if (tip) tip.set_text(action.title || action.label);
+			else button?.attr("title", action.title || null);
 		});
 		// a button's or an icon's menu row is for a narrow screen only: with no row of its own the
 		// menu shows only there, and with none it does not show, rather than say "No options"

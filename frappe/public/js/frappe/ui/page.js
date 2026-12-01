@@ -190,12 +190,10 @@ frappe.ui.Page = class Page {
 
 		// keyboard shortcuts
 		let menu_btn = this.menu_btn_group.find("button");
-		menu_btn
-			.attr("title", __("Menu"))
-			.tooltip({ delay: { show: 600, hide: 100 }, trigger: "hover" })
-			.on("click mousedown", function () {
-				$(this).tooltip("hide");
-			});
+		// Espresso's tooltip, as frappe-ui's beside it on a page that holds an island: one tooltip
+		// on a screen (it hides on a press by itself)
+		menu_btn.attr("aria-label", __("Menu")).removeAttr("title");
+		frappe.ui.tooltip(menu_btn, { text: __("Menu") });
 		frappe.ui.keys.get_shortcut_group(this.page_actions[0]).add(menu_btn);
 
 		// The Menu / Actions dropdowns are espresso menus. The old bootstrap
@@ -284,12 +282,10 @@ frappe.ui.Page = class Page {
 
 		button.appendTo(this.icon_group.removeClass("hide"));
 		button.click(click);
-		// the tooltip moves `title` aside, so the button keeps its name for a screen reader; a
-		// click hides the tooltip, which would cover what the button opens
-		button
-			.attr({ title: __(tooltip_label), "aria-label": __(tooltip_label) })
-			.tooltip({ delay: { show: 600, hide: 100 }, trigger: "hover" })
-			.on("click mousedown", () => button.tooltip("hide"));
+		// Espresso's tooltip, the Menu's beside it: it hides on a press, which would cover what the
+		// button opens, and the button keeps its name for a screen reader
+		button.attr("aria-label", __(tooltip_label)).removeAttr("title");
+		frappe.ui.tooltip(button, { text: __(tooltip_label) });
 
 		return button;
 	}
