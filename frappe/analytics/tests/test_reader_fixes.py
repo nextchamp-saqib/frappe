@@ -420,6 +420,12 @@ class TestReaderFixes(IntegrationTestCase):
 		)
 		# a chart that is not a number card says no period of its own
 		self.assertNotIn("partial", run(nothing))
+		# a range that starts after today reads no period yet: it names none, not this month
+		later = {
+			**nothing,
+			"time": {"interval": "month", "range": {"from": "2027-01-01", "to": "2027-01-31"}},
+		}
+		self.assertIsNone((run(later, RunOptions(compare_to_date=True)).get("partial") or {}).get("last"))
 
 	def test_a_child_table_is_read_through_its_parent(self):
 		spec = {

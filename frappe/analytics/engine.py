@@ -32,8 +32,8 @@ from frappe.analytics.periods import (
 	fill_periods,
 	moment,
 	partial_periods,
+	period_bounds,
 	period_key,
-	period_of,
 	period_start,
 	previous_period,
 	range_bounds,
@@ -671,12 +671,15 @@ class Query:
 
 	def last_period_read(self) -> set:
 		"""A Number over time with no row at all still reads its last period, the one that holds
-		the last day it reads, as one with rows does: its card names that period, not its range."""
+		the last day it reads, as one with rows does: its card names that period, not its range. A
+		range that starts after today reads no period yet, so it names none."""
 		if not (self.compare_to_date and self.interval and self.range):
 			return set()
-		_start, end = self.date_bounds()
+		start, end = period_bounds(self.interval, self.date_bounds())
 		today = now_in(self.interval)
-		last = min(period_of(self.interval, end), today) if end else today
+		if start and start > today:
+			return set()
+		last = min(end, today) if end else today
 		return {(period_key(period_start(self.interval, last), self.interval),)}
 
 	def partial_periods(self, keys) -> dict | None:
