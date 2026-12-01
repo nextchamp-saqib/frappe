@@ -547,10 +547,10 @@ function axis_config(type, shape, options, fmt, env) {
 					// unsplit, an amount per currency has its currencies along the axis
 					...series_style(in_currency(m), options, fmt, env, metrics.length === 1),
 					...hue(m),
-					// a line among bars marks its points, as the bars mark theirs; among lines
-					// it is drawn as they are, or one series has markers and the next none
+					// a line is frappe-ui's line wherever it is drawn: among bars as among lines, put
+					// on the second axis or picked by the person (one mark style per kind, critic 5 A-11)
 					...(props.y2?.includes(m.name) && !options.series?.[m.name]?.type
-						? { type: "line", ...(type === "line" ? {} : { showDataPoints: true }) }
+						? { type: "line" }
 						: mark_style(type, m, options)),
 				},
 			])

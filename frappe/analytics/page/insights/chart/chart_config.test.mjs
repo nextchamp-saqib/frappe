@@ -54,7 +54,7 @@ const monthly = [
 ];
 
 describe("axis charts", () => {
-  test("a line on the second axis marks its points among bars, and not among lines", () => {
+  test("a line on the second axis is drawn as every line: among bars as among lines", () => {
     const line = chart_config("Line", [MONTH, SALES, COUNT], monthly, {}, ENV);
     const lines = line.component_props.seriesConfig;
     assert.equal(lines["Invoices"].type, "line");
@@ -63,9 +63,23 @@ describe("axis charts", () => {
       Boolean(lines["Net Sales"].showDataPoints)
     );
     const bar = chart_config("Bar", [MONTH, SALES, COUNT], monthly, {}, ENV);
+    const among_bars = bar.component_props.seriesConfig["Invoices"];
+    assert.equal(among_bars.type, "line");
     assert.equal(
-      bar.component_props.seriesConfig["Invoices"].showDataPoints,
-      true
+      Boolean(among_bars.showDataPoints),
+      Boolean(lines["Invoices"].showDataPoints)
+    );
+    // a line the person picks on a Bar chart is the same line
+    const picked = chart_config(
+      "Bar",
+      [MONTH, SALES, COUNT],
+      monthly,
+      { series: { Invoices: { type: "line" } } },
+      ENV
+    );
+    assert.equal(
+      Boolean(picked.component_props.seriesConfig["Invoices"].showDataPoints),
+      Boolean(among_bars.showDataPoints)
     );
   });
 
