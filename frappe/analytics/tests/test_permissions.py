@@ -619,3 +619,26 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.assertEqual(named, {"amount": False, "code": True})
 		frappe.set_user(LEVELED)
 		self.assertTrue(api.get_field_labels(SOURCE, ["salary"])[0]["can_read"])
+
+	def test_a_child_tables_fields_are_named_through_the_steps_own_parent(self):
+		"""Has Role read through User names its `parent` User, not its first parent by name."""
+		frappe.set_user("Administrator")
+		named = {
+			f["fieldname"]: f["label"]
+			for f in api.get_field_labels("Has Role", ["parent", "parent.full_name"], parent_doctype="User")
+		}
+		self.assertEqual(named, {"parent": "User", "parent.full_name": "User: Full Name"})
+
+	def test_only_a_desk_user_is_told_a_doctypes_field_labels(self):
+		"""Desk sends a DocType's fields to a Desk user only: a Website User and Guest are refused."""
+		website = "ap-website@example.com"
+		if not frappe.db.exists("User", website):
+			frappe.get_doc(
+				{"doctype": "User", "email": website, "first_name": "Web", "user_type": "Website User"}
+			).insert(ignore_permissions=True)
+		self.addCleanup(frappe.delete_doc, "User", website, force=True, ignore_missing=True)
+		for user in (website, "Guest"):
+			frappe.set_user(user)
+			with self.assertRaises(frappe.PermissionError):
+				api.get_field_labels(SOURCE, ["code"])
+		frappe.set_user("Administrator")

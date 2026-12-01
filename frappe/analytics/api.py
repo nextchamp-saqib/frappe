@@ -1743,7 +1743,8 @@ def get_metric_named_fields(name: str) -> list[dict]:
 	for doctype, fieldname in named:
 		if not fieldname or "." in fieldname or fieldname in seen:
 			continue
-		if not (field := _named_field(doctype, fieldname)):
+		through = doc.document_type if doc.document_type in links.parents_of(doctype) else None
+		if not (field := _named_field(doctype, fieldname, through)):
 			continue
 		seen.add(fieldname)
 		out.append({**field, "is_date": field["fieldtype"] in ("Date", "Datetime")})
@@ -1752,14 +1753,15 @@ def get_metric_named_fields(name: str) -> list[dict]:
 
 @frappe.whitelist()
 @frappe.read_only()
-def get_field_labels(doctype: str, fieldnames: str | list) -> list[dict]:
+def get_field_labels(doctype: str, fieldnames: str | list, parent_doctype: str | None = None) -> list[dict]:
 	"""Each named field of `doctype` by its label, type, a Select's or Link's options, and whether
 	the user may read it (`can_read`); a name that is no field of it is left out. What a saved
 	filter or grouping says of a field the pickers do not list, rather than calling it gone (critic
 	6 #6): one Desk keeps out of reports (`report_hide`, as Stock Ledger Entry's Is Cancelled), or
 	one the user may not read (its permission level, or a DocType they may only select). A label
 	is not data: Desk sends a DocType's fields, with their labels, to any Desk user
-	(`frappe.desk.form.load.getdoctype`). `link.field` is a field of the Link's DocType."""
+	(`frappe.desk.form.load.getdoctype`). `link.field` is a field of the Link's DocType. A child
+	DocType is read through `parent_doctype`, as the step reads it (default: its first parent)."""
 	check_enabled()
 	validate_desk_user()
 	if not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
@@ -1769,7 +1771,7 @@ def get_field_labels(doctype: str, fieldnames: str | list) -> list[dict]:
 		if not isinstance(name, str) or not name:
 			continue
 		head, _dot, tail = name.partition(".")
-		field = _named_field(doctype, head)
+		field = _named_field(doctype, head, parent_doctype)
 		if field and tail:
 			inner = None
 			if "." not in tail and field["fieldtype"] == "Link" and field["options"]:
@@ -1784,11 +1786,12 @@ def get_field_labels(doctype: str, fieldnames: str | list) -> list[dict]:
 	return out
 
 
-def _named_field(doctype: str, fieldname: str) -> dict | None:
+def _named_field(doctype: str, fieldname: str, parent_doctype: str | None = None) -> dict | None:
 	"""A field of `doctype` in words, and whether the user may read it, as `describe_source` would
-	list it: a standard field, a child row's `parent`, or a field with a value."""
+	list it: a standard field, a child row's `parent`, or a field with a value. A child DocType is
+	read through `parent_doctype`, else its first parent, as `describe_source` reads it."""
 	meta = frappe.get_meta(doctype)
-	parent = links.parent_of(doctype) if meta.istable and links.parents_of(doctype) else None
+	parent = links.parent_of(doctype, parent_doctype) if meta.istable and links.parents_of(doctype) else None
 	standard = next((f for f in STANDARD_FIELDS if f["fieldname"] == fieldname), None)
 	df = meta.get_field(fieldname)
 	if fieldname == "parent" and parent:

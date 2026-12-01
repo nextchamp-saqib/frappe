@@ -92,3 +92,37 @@ class TestDeskDashboards(IntegrationTestCase):
 		self.assertRaises(frappe.ValidationError, board.add_chart, chart.name)
 		frappe.clear_last_message()
 		self.assertFalse(frappe.get_all("Dashboard Item", filters={"parent": self.boards[0]}))
+
+	def test_a_desk_dashboards_report_chart_is_refused_by_its_reports_doctype(self):
+		"""A Report chart has no DocType of its own: the refusal names its report's (Kaveri's Project
+		dashboard holds only the report chart Project Summary)."""
+		report = frappe.get_doc(
+			{
+				"doctype": "Report",
+				"report_name": "Qzx Error Report",
+				"ref_doctype": "Error Log",
+				"report_type": "Report Builder",
+				"is_standard": "No",
+				"module": "Core",
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Report", report.name, force=True)
+		chart = frappe.get_doc(
+			{
+				"doctype": "Dashboard Chart",
+				"chart_name": "Qzx Error Report Chart",
+				"chart_type": "Report",
+				"report_name": report.name,
+				"type": "Bar",
+				"is_public": 1,
+				"use_report_chart": 1,
+				"filters_json": "{}",
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard Chart", chart.name, force=True)
+		board = frappe.get_doc(
+			{"doctype": "Dashboard", "dashboard_name": "Qzx Desk Report", "charts": [{"chart": chart.name}]}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", board.name, force=True)
+		with self.set_user(READER):
+			self.assertEqual(get_dashboard(board.name)["locked"], "You cannot read Error Log")

@@ -49,7 +49,7 @@ const groupable = (f) =>
 	!one_each.value.has(f.fieldname);
 // a saved group's field the pickers do not list is asked for by name, as a filter's (critic 6 #6)
 const named = use_named_fields(
-	() => (step.value?.source?.type === "DocType" ? step.value.source.name : null),
+	() => step.value?.source,
 	() => (step.value?.group || []).map((g) => g.field),
 	() => ex.fields.value
 );

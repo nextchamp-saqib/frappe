@@ -62,7 +62,7 @@ const self_doctype = computed(() =>
 // a saved filter's field the pickers do not list (one Desk keeps out of reports, one the reader
 // may not read) is asked for by name: it is named, never called gone (critic 6 #6)
 const named = use_named_fields(
-	() => self_doctype.value,
+	() => step.value?.source,
 	() => (step.value?.filters || []).map((f) => f[0]),
 	() => ex.fields.value
 );

@@ -28,3 +28,16 @@ export function field_state(name, fields, named) {
 	const field = named.get(name);
 	return field ? { field, refused: !field.can_read } : { gone: true };
 }
+
+/** What a step's names are asked of and cached by: a DocType, and a child table's through its
+ * step's own parent (Sales Taxes and Charges read through Sales Invoice names its `parent` Sales
+ * Invoice, not the table's first parent). null for a source that is not a DocType. */
+export function named_source(source) {
+	if (source?.type !== "DocType" || !source.name) return null;
+	const parent_doctype = source.parent_doctype || null;
+	return {
+		doctype: source.name,
+		parent_doctype,
+		key: `${source.name}\u0000${parent_doctype || ""}`,
+	};
+}

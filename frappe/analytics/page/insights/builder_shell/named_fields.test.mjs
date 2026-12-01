@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { field_state, unlisted } from "./named_fields.js";
+import { field_state, named_source, unlisted } from "./named_fields.js";
 
 const fields = [{ fieldname: "posting_date" }, { fieldname: "company" }];
 const is_cancelled = {
@@ -77,5 +77,32 @@ describe("a saved filter on a field the pickers do not list (critic 6 #6)", () =
     assert.deepEqual(field_state("company", fields, null), {
       field: fields[1],
     });
+  });
+});
+
+describe("names are asked of the step's own source", () => {
+  test("a child table read through one parent is not the same source as through another", () => {
+    const sinv = named_source({
+      type: "DocType",
+      name: "Sales Taxes and Charges",
+      parent_doctype: "Sales Invoice",
+    });
+    const sord = named_source({
+      type: "DocType",
+      name: "Sales Taxes and Charges",
+      parent_doctype: "Sales Order",
+    });
+    assert.equal(sinv.parent_doctype, "Sales Invoice");
+    assert.notEqual(sinv.key, sord.key);
+    assert.deepEqual(named_source({ type: "DocType", name: "Item" }), {
+      doctype: "Item",
+      parent_doctype: null,
+      key: "Item\u0000",
+    });
+  });
+
+  test("a result has nothing to ask", () => {
+    assert.equal(named_source({ type: "Result" }), null);
+    assert.equal(named_source(null), null);
   });
 });
