@@ -30,14 +30,37 @@ function type_of(c) {
 	return "text";
 }
 
+/** The one name of a grouping that keeps currencies apart (critic 6 #15), wherever it is said:
+ * Group By, Order, Show, the next step's header and a table's head. "Currency of Net Sales" names
+ * the values it keeps apart, so two such groupings (a company's currency, a party's) never read
+ * alike; "Currency" when it names none. Null for a column that keeps none apart. */
+export function currency_group_label(c, columns, __ = ID) {
+	if (!c?.currency_group) return null;
+	const whose = columns
+		.filter(
+			(m) =>
+				m.kind === "metric" &&
+				(m.currency_field === c.name || m.currency_by?.field === c.name)
+		)
+		.map((m) => m.label || m.name);
+	return whose.length ? __("Currency of {0}", [whose.join(", ")]) : __("Currency");
+}
+
+/** Each grouping of `columns` that keeps currencies apart, by its name as a step names it
+ * (`company.default_currency`, or `company_default_currency` in a later step's rows), to its
+ * one name (`currency_group_label`). */
+export function currency_group_labels(columns = [], __ = ID) {
+	const out = new Map();
+	for (const c of columns) {
+		const label = currency_group_label(c, columns, __);
+		if (label) out.set(group_key(c.name), label);
+	}
+	return out;
+}
+export const group_key = (name) => String(name).replace(/[^A-Za-z0-9]+/g, "_");
+
 /** The list's columns. */
 export function list_columns(columns, { __ = ID } = {}) {
-	// two columns that say a currency name the amounts whose currency each is
-	const several = columns.filter((c) => c.currency_group).length > 1;
-	const whose = (c) =>
-		columns
-			.filter((m) => m.kind === "metric" && m.currency_field === c.name)
-			.map((m) => m.label || m.name);
 	return columns.map((c) => {
 		const type = type_of(c);
 		const out = { key: c.name, label: c.label || c.name, type };
@@ -46,8 +69,7 @@ export function list_columns(columns, { __ = ID } = {}) {
 		// Customer named by its full name is a name. The list tells them apart by the values
 		// (list_fit.js `whole_kind`), so a Link carries no mark of its own here
 		if (is_period(c)) out.keep_key = date_key_of(c);
-		if (several && c.currency_group && whose(c).length)
-			out.label = __("Currency of {0}", [whose(c).join(", ")]);
+		if (c.currency_group) out.label = currency_group_label(c, columns, __);
 		if (type === "currency") {
 			if (c.currency_field) out.currency_key = c.currency_field;
 			else if (c.currency_by) out.currency_key = currency_key_of(c);

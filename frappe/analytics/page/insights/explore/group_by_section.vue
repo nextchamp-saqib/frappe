@@ -62,6 +62,8 @@ const ranges_of = (name) =>
 	step.value?.calculated.find((c) => c.fieldname === name && c.ui?.ranges) || null;
 
 function value_of(g) {
+	// which values it keeps apart, so two such items never read alike (critic 6 #15)
+	if (apart(g)) return ex.group_label(ex.at.value, g.field);
 	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
 	if (!c) return "";
@@ -95,7 +97,7 @@ function icon_of(g) {
 	return f ? field_icon(f) : "lucide-circle-alert";
 }
 // a group that keeps each currency's amounts apart is said so, not by its field's system name
-const apart = (g) => Boolean(ex.apart_groups?.value.has(g.field));
+const apart = (g) => Boolean(ex.is_apart?.(g.field));
 function name_of(g) {
 	if (apart(g)) return __("Each currency apart");
 	const c = ranges_of(g.field);
@@ -272,7 +274,7 @@ function goes_here(k) {
 	const left = s.group.filter((_, i) => i !== k);
 	const labels = ex.labels.value;
 	const parts = {
-		groups: orderable_groups(s, (f) => ex.label_of(ex.at.value, f)),
+		groups: orderable_groups(s, (f) => ex.group_label(ex.at.value, f)),
 		labels,
 		names: labels.map((l, i) => [l, ex.value_keys.value[i]]),
 	};

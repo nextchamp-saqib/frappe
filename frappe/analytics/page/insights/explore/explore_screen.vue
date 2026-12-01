@@ -340,13 +340,14 @@ const subtitle = computed(() => {
 const shown_after = computed(() => {
 	const all = ex.steps.value;
 	const i = all.indexOf(step.value);
-	// a step left with no filter is no filter: nothing is taken after one (critic 6 #5)
-	if (!takes_show(all, i) || !step.value.filters.length) return "";
+	// the first N still shape the rows when the filter goes: only "after the filter" goes, in
+	// Show (critic 6 #5)
+	if (!takes_show(all, i)) return "";
 	const before = all[i - 1];
 	const v = ex.view(i - 1);
 	const labels = v.labels.value;
 	const parts = {
-		groups: orderable_groups(before, (f) => v.label_of(v.at.value, f)),
+		groups: orderable_groups(before, (f) => ex.group_label(i - 1, f)),
 		labels,
 		names: labels.map((l, k) => [l, v.value_keys.value[k]]),
 	};
@@ -545,7 +546,7 @@ const slices_parts = computed(() => {
 	const s = step.value;
 	if (!s?.group.length) return null;
 	const v = ex.view(ex.steps.value.indexOf(s));
-	const label_of = (f) => v.label_of(v.at.value, f);
+	const label_of = (f) => ex.group_label(v.at.value, f);
 	const labels = v.labels.value;
 	return {
 		groups: orderable_groups(s, label_of),

@@ -49,7 +49,7 @@ const before = computed(() => {
 	// a date grouped by month is named by its grain, as the result's column is
 	const name = (g) => {
 		const grain = g.interval && INTERVALS.find((i) => i.value === g.interval);
-		return grain ? __(grain.label) : ex.label_of(props.index - 1, g.field);
+		return grain ? __(grain.label) : ex.group_label(props.index - 1, g.field);
 	};
 	return __("by {0}", [prev.group.map(name).join(", ")]);
 });

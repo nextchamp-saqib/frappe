@@ -25,7 +25,7 @@ import {
 
 const ex = inject("explore");
 const step = computed(() => ex.step.value);
-const label_of = (f) => ex.label_of(ex.at.value, f);
+const label_of = (f) => ex.group_label(ex.at.value, f);
 const groups = computed(() => (step.value ? orderable_groups(step.value, label_of) : []));
 const labels = computed(() => ex.labels.value);
 // a sort names a value by its label (the panel) or its key (a column head)

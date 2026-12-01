@@ -78,6 +78,7 @@ import {
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
+import { currency_group_labels, group_key } from "./result_columns.js";
 import { as_field, kind_of } from "./new_columns.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
@@ -817,7 +818,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		const and = (list) => list.reduce((a, b) => __("{0} and {1}", [a, b]));
 		const what = count || !values.length ? many : and(values);
 		const by = step.value.group
-			.filter((g) => !apart_groups.value.has(g.field))
+			.filter((g) => !is_apart(g.field))
 			.map((g) => {
 				const grain = INTERVALS.find((i) => i.value === g.interval);
 				return grain ? __(grain.label) : word(shown.value, g.field);
@@ -1361,20 +1362,27 @@ export function use_explore(props, { embedded = false } = {}) {
 	// rows of a step that filters them too: one reading for Show and the line (critic 6 #5)
 	// the groups that keep amounts of each currency apart, which the person may not have picked
 	// (a currency way's): said as "Each currency apart", left out of a suggested title (critic 6 #15)
-	const apart_groups = computed(
-		() =>
-			new Set(
-				((current_mode.value === "rows" ? rows.value : result.value)?.columns || [])
-					.filter((c) => c.currency_group)
-					.map((c) => c.name)
-			)
+	// each grouping that keeps currencies apart, to its one name (`currency_group_label`), read
+	// from the result shown: the rows of a later step name an earlier step's grouping too
+	const apart_labels = computed(() =>
+		currency_group_labels(
+			(current_mode.value === "rows" ? rows.value : result.value)?.columns || [],
+			__
+		)
 	);
+	const apart_groups = computed(() => new Set(apart_labels.value.keys()));
+	const is_apart = (field) => apart_labels.value.has(group_key(field));
+	// a grouping as Group By, Order, Show and a step's header say it (critic 6 #15)
+	const group_label = (i, field) =>
+		apart_labels.value.get(group_key(field)) || label_of(i, field);
 	const ranks_each_currency = computed(() => apart_groups.value.size > 0);
 
 	const api = {
 		in_each_currency,
 		ranks_each_currency,
 		apart_groups,
+		is_apart,
+		group_label,
 		steps,
 		at,
 		step,
