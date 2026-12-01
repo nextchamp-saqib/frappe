@@ -768,7 +768,9 @@ class TestQuery(IntegrationTestCase):
 		frappe.db.set_value("Metric", "AQ Orders", "certified", 1)
 		self.addCleanup(frappe.db.set_value, "Metric", "AQ Orders", "certified", 0)
 		offered = [m for m in api.get_sources()["metrics"] if m["name"].startswith("AQ ")]
-		self.assertEqual(offered, [{"name": "AQ Orders", "label": "AQ Orders", "document_type": ORDER}])
+		self.assertEqual(
+			offered, [{"name": "AQ Orders", "label": "AQ Orders", "document_type": ORDER, "certified": 1}]
+		)
 
 	def test_search_by_doctype_is_not_cut_by_the_limit_first(self):
 		"""Metrics of other DocTypes that sort first do not crowd out the ones asked for."""
