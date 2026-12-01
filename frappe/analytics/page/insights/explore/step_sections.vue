@@ -15,6 +15,7 @@ import OrderSection from "./order_section.vue";
 import SourceSection from "./source_section.vue";
 import ValuesSection from "./values_section.vue";
 import { INTERVALS, after_close, is_empty_step, steps_after_gone } from "./state.js";
+import { hold_focus } from "../builder_shell/focus_back.js";
 
 const props = defineProps({
 	index: { type: Number, required: true },
@@ -77,11 +78,21 @@ const asking = ref(null); // the words of what goes
 function remove() {
 	const gone = steps_after_gone(ex.steps.value, props.index, { label_of: ex.label_of, __ });
 	if (gone.length) return (asking.value = __("Remove this step and {0}?", [gone.join(", ")]));
-	ex.remove_step(props.index);
+	remove_now();
 }
 function confirm_remove() {
 	asking.value = null;
+	remove_now();
+}
+// the step goes with its ×: the focus goes to the step before's Values +, the way to a step after
+// it, not to the page (critic 6 #9)
+function remove_now() {
+	const panel = root.value?.parentElement;
+	const before = props.index - 1;
 	ex.remove_step(props.index);
+	hold_focus(() =>
+		panel?.querySelector(`[data-step="${before}"] [data-section-values] [data-add]`)
+	);
 }
 
 const root = ref(null);
