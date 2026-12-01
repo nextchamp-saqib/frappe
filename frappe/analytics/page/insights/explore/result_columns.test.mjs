@@ -2,7 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { format_period } from "../chart/chart_config.js";
-import { list_columns, list_rows } from "./result_columns.js";
+import {
+  currency_group_labels,
+  list_columns,
+  list_rows,
+} from "./result_columns.js";
 
 const COLUMNS = [
   { name: "posting_date", label: "Month", kind: "time", interval: "month" },
@@ -167,6 +171,31 @@ test("two currency columns say whose currency each is", () => {
   );
   // one keeps its plain name
   assert.equal(list_columns(columns.slice(0, 2))[1].label, "Currency");
+});
+
+test("critic 7 #7: a currency grouping has the same name for a reader whose rows hold one currency", () => {
+  // the engine marks such a grouping `currency_apart` only: the spec keeps currencies apart there
+  const one = (name) => ({
+    name,
+    label: "Default Currency",
+    kind: "group",
+    currency_apart: true,
+  });
+  const columns = [
+    one("company.default_currency"),
+    {
+      name: "net_sales",
+      label: "Net Sales",
+      kind: "metric",
+      format: "Currency",
+      currency_field: "company.default_currency",
+    },
+  ];
+  assert.equal(list_columns(columns)[0].label, "Currency of Net Sales");
+  assert.equal(
+    currency_group_labels(columns).get("company_default_currency"),
+    "Currency of Net Sales"
+  );
 });
 
 test("an amount in each company's currency writes each row in its company's", () => {

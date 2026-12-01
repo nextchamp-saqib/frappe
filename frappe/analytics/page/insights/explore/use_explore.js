@@ -78,7 +78,7 @@ import {
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
-import { currency_group_labels, group_key } from "./result_columns.js";
+import { currency_group_labels, group_key, keeps_currencies_apart } from "./result_columns.js";
 import { as_field, kind_of } from "./new_columns.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
@@ -1370,17 +1370,19 @@ export function use_explore(props, { embedded = false } = {}) {
 		() => (current_mode.value === "rows" ? rows.value : result.value)?.columns || []
 	);
 	const apart_labels = computed(() => currency_group_labels(shown_columns.value, __));
+	// said by what the spec keeps apart, the same for a reader whose rows hold one currency (critic 7
+	// #7); ranked in each currency only where the rows hold several
 	const apart_groups = computed(
 		() =>
 			new Set(
-				shown_columns.value.filter((c) => c.currency_group).map((c) => group_key(c.name))
+				shown_columns.value.filter(keeps_currencies_apart).map((c) => group_key(c.name))
 			)
 	);
 	const is_apart = (field) => apart_groups.value.has(group_key(field));
 	// a grouping as Group By, Order, Show and a step's header say it (critic 6 #15)
 	const group_label = (i, field) =>
 		apart_labels.value.get(group_key(field)) || label_of(i, field);
-	const ranks_each_currency = computed(() => apart_groups.value.size > 0);
+	const ranks_each_currency = computed(() => shown_columns.value.some((c) => c.currency_group));
 
 	const api = {
 		in_each_currency,

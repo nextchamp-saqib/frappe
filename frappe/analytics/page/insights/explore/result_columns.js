@@ -35,13 +35,14 @@ function type_of(c) {
  * Sales" names the values whose currency it is, so two such groupings (a company's currency, a
  * party's) never read alike. Null for any other column: a grouping by the company that says a
  * currency keeps its own name, as its values are companies. A later step's rows carry no `kind`:
- * a value is told by the currency it reads. */
+ * a value is told by the currency it reads. Named by what the spec keeps apart (`currency_apart`),
+ * not by the currencies a reader's rows hold, so every reader reads one name (critic 7 #7). */
 export function currency_group_label(c, columns, __ = ID) {
-	if (!c?.currency_group) return null;
+	if (!keeps_currencies_apart(c)) return null;
 	const whose = columns
 		.filter(
 			(m) =>
-				!m.currency_group &&
+				!keeps_currencies_apart(m) &&
 				m.currency_field &&
 				group_key(m.currency_field) === group_key(c.name)
 		)
@@ -60,6 +61,8 @@ export function currency_group_labels(columns = [], __ = ID) {
 	}
 	return out;
 }
+// a grouping the spec keeps currencies apart by, also where a reader's rows hold one currency
+export const keeps_currencies_apart = (c) => Boolean(c?.currency_group || c?.currency_apart);
 export const group_key = (name) => String(name).replace(/[^A-Za-z0-9]+/g, "_");
 
 /** The list's columns. */
@@ -72,7 +75,8 @@ export function list_columns(columns, { __ = ID } = {}) {
 		// Customer named by its full name is a name. The list tells them apart by the values
 		// (list_fit.js `whole_kind`), so a Link carries no mark of its own here
 		if (is_period(c)) out.keep_key = date_key_of(c);
-		if (c.currency_group) out.label = currency_group_label(c, columns, __) || out.label;
+		if (keeps_currencies_apart(c))
+			out.label = currency_group_label(c, columns, __) || out.label;
 		if (type === "currency") {
 			if (c.currency_field) out.currency_key = c.currency_field;
 			else if (c.currency_by) out.currency_key = currency_key_of(c);
