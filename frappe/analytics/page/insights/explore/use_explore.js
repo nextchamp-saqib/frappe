@@ -140,6 +140,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	const dirty = computed(
 		() =>
 			Boolean(chart_ref.value) &&
+			// a saved chart still loading has its steps as saved: nothing changed yet (critic 6 #30)
+			saved_steps.value !== null &&
 			!only_visit() &&
 			JSON.stringify(own_steps.value) !== saved_steps.value &&
 			!same_steps(JSON.parse(saved_steps.value || "[]"), own_steps.value, ctx.value)
@@ -171,6 +173,12 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_error.value = plain_error(e);
 		load_kind.value =
 			e?.exc_type === "PermissionError" ? "refused" : can_retry(e) ? "failed" : null;
+	}
+	// a DocType the address names that this site does not have (an app it lacks): said once for the
+	// page, with a way out, never a blank panel and a live Save (grammar T5, T6; critic 6 #44)
+	function not_on_site(name) {
+		load_error.value = __("{0} is not on this site", [__(name)]);
+		load_kind.value = "missing";
 	}
 	const opening = ref(false);
 	const page_size = ref(20);
@@ -385,7 +393,16 @@ export function use_explore(props, { embedded = false } = {}) {
 		}
 		try {
 			// the columns of every step, the empty last one too: its pickers list them
-			for (let j = 0; j <= at.value; j++) await ensure_fields(j);
+			for (let j = 0; j <= at.value; j++) {
+				try {
+					await ensure_fields(j);
+				} catch (e) {
+					const source = steps.value[j]?.source;
+					if (e?.exc_type !== "DoesNotExistError" || source?.type !== "DocType") throw e;
+					if (mine === request) not_on_site(source.name);
+					return;
+				}
+			}
 			if (mine !== request) return;
 			const s = steps.value[i];
 			if (s.source.type === "Result") {
@@ -481,7 +498,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				(more || (asked && asked === shown_key))
 			)
 				stale.value = {
-					...stale_note(e, shown_time, { __, locale: host.locale, more }),
+					...stale_note(e, shown_time, { __, host, more }),
 					retry: () => refresh({ more }),
 				};
 			else {
