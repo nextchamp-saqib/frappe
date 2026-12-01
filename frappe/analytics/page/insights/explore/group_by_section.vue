@@ -67,7 +67,8 @@ function value_of(g) {
 	if (apart(g)) return ex.group_label(ex.at.value, g.field);
 	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
-	if (!c) return "";
+	// a Check grouped as it is falls in Yes and No: the item says so, as its picker did (critic 7 #34)
+	if (!c) return field_of(g.field)?.fieldtype === "Check" ? __("Yes and No") : "";
 	const words = ranges_value(c);
 	// an amount of several currencies falls in a range by its own currency (critic 5 A-2)
 	return (ex.in_each_currency?.value?.groups || []).includes(c.fieldname)
