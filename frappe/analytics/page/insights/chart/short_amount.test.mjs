@@ -88,3 +88,11 @@ test("without a host, the browser writes the same shape", () => {
   assert.equal(short_amount(1234, { locale: "en-US" }), "1.23 K");
   assert.equal(short_amount(null), "");
 });
+
+test("a number that rounds up to the next unit is written in it", () => {
+  assert.equal(short_amount(999999, { currency: "USD", host }), "$ 1 M");
+  assert.equal(short_amount(9999999, { currency: "INR", host }), "₹ 1 Cr");
+  assert.equal(short_amount(999.999, { currency: "INR", host }), "₹ 1 K");
+  assert.equal(short_amount(-99999.999, { currency: "INR", host }), "₹ -1 L");
+  assert.equal(short_amount(999994, { currency: "USD", host }), "$ 999.99 K");
+});

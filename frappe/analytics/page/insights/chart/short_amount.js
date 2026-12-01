@@ -46,7 +46,15 @@ export function short_amount(
 		? formats?.currencies?.[currency] || (currency === host.currency ? site : "")
 		: site;
 	const system = SYSTEMS[INDIAN.test(groups) ? "indian" : "default"];
-	const [divisor, unit] = system.find(([d]) => Math.abs(Math.round(n)) >= d) || [1, ""];
+	const units = [...system, [1, ""]];
+	let at = units.findIndex(([d]) => Math.abs(Math.round(n)) >= d);
+	// a number that rounds up to the next unit is written in it: 999999 is "1 M", never "1,000 K"
+	while (
+		at > 0 &&
+		Math.abs(Number((n / units[at][0]).toFixed(digits))) * units[at][0] >= units[at - 1][0]
+	)
+		at--;
+	const [divisor, unit] = units[at];
 	const short = Number((n / divisor).toFixed(digits));
 	const decimals = (String(short).split(".")[1] || "").length;
 	const text = written(short, decimals, currency, host, locale);
