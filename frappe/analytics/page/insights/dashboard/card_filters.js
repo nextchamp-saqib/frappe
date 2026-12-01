@@ -205,6 +205,22 @@ export function skip_notes(
 	return out;
 }
 
+/** What the bar reached on a card, as its subtitle says it (U6): the words of each value that
+ * reached it (`values`), led on a card that draws a series by the bar's Show by where it is not the
+ * card's own and reached it ("By week"). One the card does not take is in `notes`, as
+ * `skip_notes` says it ("not by week"). */
+export function reached_words(
+	{ values = [], interval = null, own_interval = null, series = true, notes = [] } = {},
+	__ = ID
+) {
+	const by =
+		series &&
+		interval &&
+		interval !== own_interval &&
+		!notes.some((n) => n.key === "(interval)");
+	return by ? [__("By {0}", [__(interval)]), ...values] : [...values];
+}
+
 /** A number over time under the bar's period reads its last period within it: "Nov 2026" under "Last
  * 30 days". Where that period starts after the bar's first day the card shows less than the bar
  * says, so it says so as the bar's other misses are said (U6): `{key, short, why}`, else null.

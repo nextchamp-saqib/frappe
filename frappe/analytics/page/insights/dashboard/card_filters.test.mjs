@@ -13,6 +13,7 @@ import {
   has_day_filter,
   filters_after_removal,
   period_note,
+  reached_words,
   skip_notes,
   not_held_filters,
   spec_as_run,
@@ -620,5 +621,152 @@ test("critic 5 A-5: an empty number says the card's words wherever it is drawn",
       own_period: "Last 12 months",
     }).message,
     "No Sales Invoices in last 12 months"
+  );
+});
+
+// Every card kind under every setting of the bar: what the server skips for it, then what the card
+// says (its subtitle and its empty state), as dashboard_card.vue puts them together. A card that
+// throws here is blank on the dashboard (critic 6 #1).
+const KINDS = {
+  number: { series: false, own_interval: "month", skips: "number" },
+  trend: { series: true, own_interval: "month" },
+  breakdown: { series: true, own_interval: null, skips: "no_interval" },
+  table: { series: true, own_interval: null, skips: "no_interval" },
+  list: { series: false, own_interval: null, skips: "list" },
+};
+const INTERVALS = [null, "hour", "day", "week", "month", "quarter", "year"];
+const BARS = {
+  none: { values: {}, skipped: [], left_out: [] },
+  reached: { values: { company: "Kaveri Traders" }, skipped: [], left_out: [] },
+  two_values: {
+    values: { territory: ["North India", "West India"] },
+    skipped: [],
+    left_out: [],
+  },
+  no_field: {
+    values: { company: "Kaveri Traders" },
+    skipped: [{ filter: ["company", "=", "Kaveri Traders"] }],
+    left_out: [],
+  },
+  record: {
+    values: { territory: "United States" },
+    skipped: [
+      {
+        filter: ["territory", "=", "United States"],
+        reason: "record",
+        doctype: "Item",
+      },
+    ],
+    left_out: [],
+  },
+  left_out: { values: {}, skipped: [], left_out: ["company"] },
+};
+const BAR_FILTERS = [
+  company,
+  { fieldname: "territory", label: "Territory", options: "Territory" },
+];
+const PERIODS = [null, "Last 3 months"];
+
+// the interval the server skips for a kind, and why (engine.request_interval, api's list)
+function server_skips(kind, interval) {
+  if (!interval || interval === kind.own_interval) return [];
+  if (kind.skips) return [{ interval, reason: kind.skips }];
+  if (interval === "hour") return [{ interval, reason: "days" }];
+  return [];
+}
+
+test("every card kind says what the bar reached and what it did not, under every setting", () => {
+  let cases = 0;
+  for (const [kind_name, kind] of Object.entries(KINDS))
+    for (const interval of INTERVALS)
+      for (const [bar_name, bar] of Object.entries(BARS))
+        for (const period of PERIODS) {
+          const at = `${kind_name}, by ${interval}, ${bar_name}, ${period}`;
+          const skipped = [...bar.skipped, ...server_skips(kind, interval)];
+          const notes = skip_notes({
+            skipped,
+            values: bar.values,
+            filters: BAR_FILTERS,
+            left_out: bar.left_out,
+            interval,
+            series: kind.series,
+            title: "Net Sales",
+          });
+          const missed = new Set(notes.map((n) => n.key));
+          const reached = Object.entries(bar.values).filter(
+            ([k]) => !missed.has(k)
+          );
+          const words = reached_words({
+            values: reached.map(([, v]) => [v].flat().join(", ")),
+            interval,
+            own_interval: kind.own_interval,
+            series: kind.series,
+            notes,
+          });
+          const subtitle = card_subtitle({
+            period: period || "This year",
+            reached: words,
+            own: [],
+            notes,
+          });
+          const empty = empty_state({
+            many: "Sales Invoices",
+            title: "Net Sales",
+            period: period || "",
+            period_reaches: Boolean(period),
+            reached: reached.map(([k, v]) => [k, k, `${k} ${v}`]),
+          });
+          for (const text of [
+            subtitle,
+            empty.message,
+            ...notes.map((n) => n.why),
+          ]) {
+            assert.equal(typeof text, "string", at);
+            assert.doesNotMatch(text, /undefined|null|\{\d\}/, at);
+          }
+          assert.ok(empty.message, at);
+          // Show by is said once on a card that draws a series, and never on a number or a list
+          const said_by = /(^| · )By /.test(subtitle);
+          const said_not_by = /(^|· )[Nn]ot by /.test(subtitle);
+          const by_taken =
+            kind.series && interval && interval !== kind.own_interval;
+          const not_taken = by_taken && skipped.some((s) => s.interval);
+          assert.equal(
+            said_by,
+            Boolean(by_taken && !not_taken),
+            `${at}: ${subtitle}`
+          );
+          assert.equal(said_not_by, Boolean(not_taken), `${at}: ${subtitle}`);
+          // a value the card did not take reads "every …"; one it took is named
+          for (const n of notes.filter((n) => !n.key.startsWith("(")))
+            assert.match(subtitle, new RegExp(`every ${n.key}`, "i"), at);
+          for (const [, v] of reached)
+            assert.ok(subtitle.includes([v].flat().join(", ")), at);
+          cases++;
+        }
+  assert.equal(cases, 5 * 7 * 6 * 2);
+});
+
+test("the bar's Show by leads what reached a card that draws a series", () => {
+  assert.deepEqual(
+    reached_words({
+      values: ["Kaveri Traders"],
+      interval: "week",
+      own_interval: "month",
+    }),
+    ["By week", "Kaveri Traders"]
+  );
+  // its own interval, a number or list, or one the card did not take ("not by week"): not said
+  assert.deepEqual(
+    reached_words({ values: [], interval: "month", own_interval: "month" }),
+    []
+  );
+  assert.deepEqual(reached_words({ interval: "week", series: false }), []);
+  assert.deepEqual(
+    reached_words({
+      interval: "week",
+      notes: [{ key: "(interval)", short: "not by week" }],
+    }),
+    []
   );
 });

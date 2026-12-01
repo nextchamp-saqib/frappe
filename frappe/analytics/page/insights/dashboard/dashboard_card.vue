@@ -33,6 +33,7 @@ import {
 	implied_by_own,
 	not_held_filters,
 	period_note,
+	reached_words,
 	skip_notes,
 } from "./card_filters.js";
 import { period_label, range_label, range_of } from "./periods.js";
@@ -490,14 +491,18 @@ const figure_period = computed(() => {
 });
 // the bar's values and interval that reached this card, so a filtered card never reads as
 // unfiltered (U6)
-const reached_text = computed(() => {
-	const out = reached_filters.value.map(([, v]) => value_of_bar(v));
-	const own_interval = own_spec.value?.time?.interval || null;
-	const series = !is_number.value && !is_list.value;
-	if (series && props.interval && props.interval !== own_interval && !missed.has("(interval)"))
-		out.unshift(__("By {0}", [__(props.interval)]));
-	return out;
-});
+const reached_text = computed(() =>
+	reached_words(
+		{
+			values: reached_filters.value.map(([, v]) => value_of_bar(v)),
+			interval: props.interval,
+			own_interval: own_spec.value?.time?.interval || null,
+			series: !is_number.value && !is_list.value,
+			notes: notes.value,
+		},
+		__
+	)
+);
 // a value of the bar as its button says it: the subtitle names it alone ("Kaveri Traders", U6);
 // an empty state's words name its filter too ("Territory United States"), as the button does (D1)
 function value_of_bar(value) {
