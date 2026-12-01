@@ -505,6 +505,33 @@ export function is_filter_step(step) {
 	return step?.source.type === "Result" && !step.group.length && !step.numbers.length;
 }
 
+/** The unit of a value, "currency" or "number", by one rule whatever it is (U5): a value that
+ * names its currency is an amount; a saved metric is in its Format (`metric_units`); a count is a
+ * number; an aggregate of a Currency field (`field_type`) is an amount; a formula is in the unit
+ * the person picked, else in the one its parts give (`unit_of`), each part by this same rule, a
+ * formula over another formula too (critic 6 #7). `values` are the step's values, which a
+ * formula's chips name. */
+export function value_unit(n, { field_type = () => null, metric_units = {}, values = [] } = {}) {
+	const unit = (x, seen) => {
+		if (!x) return "number";
+		if (x.kind === "saved") return metric_units[x.name] || "number";
+		if (x.kind === "formula") {
+			if (x.format) return x.format;
+			if (seen.has(x)) return "number";
+			const inner = new Set(seen).add(x);
+			const of = (t) =>
+				unit(t.v ? values.find((v) => v.id === t.v) : x.parts?.[t.part], inner);
+			const found = unit_of(x.tokens || [], of);
+			return ["currency", "percent"].includes(found) ? found : "number";
+		}
+		if (x.currency) return "currency";
+		if (!x.field || ["Count", "Count Distinct"].includes(x.aggregate || "Count"))
+			return "number";
+		return field_type(x.field, x) === "Currency" ? "currency" : "number";
+	};
+	return unit(n, new Set());
+}
+
 /** A saved Metric's unit, as its Format says (`search_metrics`' row): "currency", "percent" or
  * "number". */
 export function metric_unit(m) {
@@ -565,6 +592,13 @@ function step_spec(steps, i, ctx) {
 		n.show_as && show_as_fits(n.show_as, step) ? { show_as: n.show_as } : {};
 	const shown = numbers_of(step);
 	const metrics = [];
+	// a saved metric is in its own Format: a formula over an amount is an amount (U5, critic 5 C-3)
+	const unit_of_value = (n) =>
+		value_unit(n, {
+			field_type: (f, x) => (x.doctype ? null : field_type(f)),
+			metric_units: ctx.metric_units || {},
+			values: shown,
+		});
 	const formula_def = (n, k) => {
 		const key = keys[k];
 		const label = labels[k];
@@ -579,13 +613,11 @@ function step_spec(steps, i, ctx) {
 		);
 		const at = (t) => shown.findIndex((x) => x.id === t.v);
 		const key_of_token = (t) => (t.v ? keys[at(t)] : parts[t.part]?.key);
-		const format_of = (t) => {
-			// a saved metric taken as its own part is in its Format, as one shown is
-			if (t.part !== undefined)
-				return parts[t.part]?.format || def_format(n.parts?.[t.part] || {});
-			const k = at(t);
-			return metrics[k]?.format || (k >= 0 ? def_format(shown[k]) : "number");
-		};
+		// each part in its unit by the one rule, a formula over a formula too (critic 6 #7)
+		const format_of = (t) =>
+			t.part !== undefined
+				? parts[t.part]?.format || unit_of_value(n.parts?.[t.part])
+				: unit_of_value(shown[at(t)]);
 		const out = {
 			...show_as(n),
 			key,
@@ -597,13 +629,6 @@ function step_spec(steps, i, ctx) {
 		if (parts.length) out.parts = parts;
 		return out;
 	};
-	// a saved metric is in its own Format: a formula over an amount is an amount (U5, critic 5 C-3)
-	const def_format = (n) =>
-		n.kind === "field"
-			? aggregate_def(n, "", "").format || "number"
-			: n.kind === "saved"
-			? ctx.metric_units?.[n.name] || "number"
-			: "number";
 	shown.forEach((n, k) => {
 		const key = keys[k];
 		if (n.kind === "saved") {
@@ -689,6 +714,36 @@ export function keep_filters(filters, joins = [], keep) {
 	return out;
 }
 
+/** The filter a fresh exploration of a DocType that can be submitted starts with: without the
+ * cancelled documents, as Desk's charts count them (grammar U1). The person sees it and may
+ * remove it. */
+export const NOT_CANCELLED = ["docstatus", "!=", 2];
+
+/** The filters a fresh exploration of a DocType starts with, by its meta. */
+export function starting_filters(meta) {
+	return meta?.is_submittable && !meta.istable ? [[...NOT_CANCELLED]] : [];
+}
+
+/** A document's status compared as a number, as Desk's charts write it ("docstatus < 2"), as the
+ * statuses it holds, so it reads "not Cancelled", never a number (critic 6 #40). */
+export function docstatus_as_list(f) {
+	const [name, op, value] = f;
+	const n = Number(value);
+	if (name !== "docstatus" || !["<", "<=", ">", ">="].includes(op) || !Number.isInteger(n))
+		return f;
+	const holds = {
+		"<": (s) => s < n,
+		"<=": (s) => s <= n,
+		">": (s) => s > n,
+		">=": (s) => s >= n,
+	};
+	const held = [0, 1, 2].filter(holds[op]);
+	const left = [0, 1, 2].filter((s) => !held.includes(s));
+	if (left.length === 1) return [name, "!=", left[0]];
+	if (held.length === 1) return [name, "=", held[0]];
+	return held.length ? [name, "in", held] : f;
+}
+
 /** The spec's filters as the panel's rows and the joins between them; null for one the panel
  * cannot draw (an `all` inside an `any`). */
 export function filters_from_spec(list = []) {
@@ -699,7 +754,7 @@ export function filters_from_spec(list = []) {
 		if (!Array.isArray(leaves) || !leaves.every(Array.isArray)) return null;
 		leaves.forEach((leaf, k) => {
 			joins.push(k ? "or" : "and");
-			filters.push([...leaf]);
+			filters.push(docstatus_as_list([...leaf]));
 		});
 	}
 	return { filters, joins };
@@ -1116,7 +1171,12 @@ export function reconcile(before, after, ctx = {}) {
 	const gone = [];
 	for (let j = 0; j < steps.length; j++) {
 		if (j > 0 && steps[j].source.type === "Result") {
-			const now = result_columns(steps, j - 1, ctx);
+			// a later step reads the groups of the step before (offers_next); one with no grouping
+			// is one row, whatever its values, so the steps after go and are named (critic 6 #9)
+			const now =
+				mode(read_step(steps, j - 1)) === "grouped"
+					? result_columns(steps, j - 1, ctx)
+					: null;
 			if (!now) {
 				// no result to work on: the steps after go, each of their parts named (critic 4 F-2)
 				const named = before?.[j - 1] ? column_labels(before, j - 1, ctx) : new Map();
@@ -1146,6 +1206,13 @@ export function reconcile(before, after, ctx = {}) {
 		gone.push(...drop_dangling_sort(steps[j], before?.[j], j, ctx, __));
 	}
 	return { steps, gone };
+}
+
+/** The step whose result step i gives on: itself, or the one a filter step reads. */
+function read_step(steps, i) {
+	let k = i;
+	while (k > 0 && is_filter_step(steps[k])) k--;
+	return steps[k];
 }
 
 /** What a change to step i takes from the steps after it, in words, so a removal asks first (A4,

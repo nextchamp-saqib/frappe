@@ -48,6 +48,7 @@ import {
 	renamed,
 	show_as_short,
 	value_label,
+	value_unit,
 	with_id,
 } from "./state.js";
 
@@ -715,14 +716,13 @@ const others = computed(() => {
 function chip_label(n, k) {
 	return n.show_as ? `${label(n, k)}: ${show_as_short(n.show_as, __)}` : label(n, k);
 }
+// a value's unit by the one rule the spec is written by (`value_unit`, critic 6 #7)
 function format_of(n) {
-	if (n.kind === "formula") return n.format || "number";
-	if (n.kind === "saved") return ex.metric_units.value[n.name] || "number";
-	if (n.currency) return "currency";
-	if (n.doctype) return "number";
-	const f =
-		n.field && !["Count", "Count Distinct"].includes(n.aggregate) ? field_of(n.field) : null;
-	return f?.fieldtype === "Currency" ? "currency" : "number";
+	return value_unit(n, {
+		field_type: (f, x) => (x.doctype ? null : field_of(f)?.fieldtype),
+		metric_units: ex.metric_units.value,
+		values: shown.value,
+	});
 }
 const part_label = (p) => (p ? value_label(p, label_of, __) : "");
 // a value of the formula's own, picked as a step of the same picker, named by what it is. "Only
@@ -779,7 +779,7 @@ const sample = computed(() => {
 			? cell(row, amount.currency_field)
 			: amount?.currency_by
 			? amount.currency_by.currencies[cell(row, amount.currency_by.field)]
-			: r.columns.find((c) => c.kind === "metric" && c.currency)?.currency || null;
+			: one_currency(r.columns);
 	const head = apart[0] || r.columns.find((c) => c.kind !== "metric");
 	return rows.map((row) => {
 		// the row's name as the result writes it: "Nov 2026", "USD"
@@ -799,6 +799,15 @@ const sample = computed(() => {
 		};
 	});
 });
+// the one currency of the result's amounts, said by a column or by its one currency read (a
+// reader of one company: Kaveri's ₹, critic 6 #7)
+function one_currency(columns) {
+	const amounts = columns.filter((c) => c.kind === "metric" && c.format === "Currency");
+	const found = new Set(
+		amounts.flatMap((c) => (c.currency ? [c.currency] : c.currencies || []))
+	);
+	return found.size === 1 ? [...found][0] : null;
+}
 // as the result's table writes a number, in the formula's unit (C-24: one way to write it)
 function format_value(x, unit, currency) {
 	const type =

@@ -72,6 +72,7 @@ import {
 	to_spec,
 	period_grain,
 	same_work,
+	starting_filters,
 	value_label,
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
@@ -455,6 +456,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				if (mine !== request) return;
 				rows.value = more ? { ...out, rows: [...rows.value.rows, ...out.rows] } : out;
 				result.value = null;
+				// the rows of a step refused for adding two currencies: its refusal and ways (critic 6 #1)
+				refused.value = out.refused || null;
 			} else {
 				const out = await ask("frappe.analytics.api.query", {
 					spec: spec.value,
@@ -569,7 +572,13 @@ export function use_explore(props, { embedded = false } = {}) {
 	// a way of a refusal is an edit like any other: its spec's steps in place of the ones it
 	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
 	async function take_way(way) {
-		const i = shown.value;
+		// a way fixes the step that was refused: an earlier one when the rows shown read it, and the
+		// steps after it stay (critic 6 #1)
+		const named = refused.value?.step;
+		const at_step = named
+			? steps.value.findIndex((_s, k) => result_name(steps.value, k, ctx.value) === named)
+			: -1;
+		const i = at_step >= 0 ? at_step : shown.value;
 		const before = JSON.stringify(steps.value);
 		const was_saved = Boolean(chart_ref.value) && !embedded && !changed.value && !dirty.value;
 		const from = refused.value;
@@ -1169,6 +1178,9 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 				next = [new_step(source)];
 				const filters = parse(q.filters);
+				// a fresh start of a DocType that can be submitted leaves its cancelled ones out (U1)
+				if (!filters && !q.metric && !source.parent_doctype)
+					next[0].filters = starting_filters(await load_meta(source.name));
 				if (Array.isArray(filters)) {
 					const given = list_filters(source.name, filters);
 					const shown = filters_from_spec(given.filters) || { filters: [], joins: [] };
@@ -1257,13 +1269,13 @@ export function use_explore(props, { embedded = false } = {}) {
 		const first = steps.value[0];
 		baseline.value = null;
 		take_baseline = true;
-		steps.value = [
-			new_step(
-				first.source.type === "Result"
-					? { type: "DocType", name: first.source.name }
-					: first.source
-			),
-		];
+		const source =
+			first.source.type === "Result"
+				? { type: "DocType", name: first.source.name }
+				: first.source;
+		const fresh = new_step(source);
+		if (!source.parent_doctype) fresh.filters = starting_filters(meta_now(source.name));
+		steps.value = [fresh];
 		at.value = 0;
 		note.value = null;
 	}

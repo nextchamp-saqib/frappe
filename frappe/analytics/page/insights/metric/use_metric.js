@@ -19,6 +19,7 @@ import {
 	metric_of_doc,
 	number_label,
 	pick_date_field,
+	starting_filters,
 } from "../explore/state.js";
 import { keep_way, kept_way } from "./metric_ways.js";
 
@@ -459,8 +460,10 @@ export function use_metric(props) {
 	// a new source: none of the old one's fields, its own date
 	async function set_source(doctype) {
 		if (doctype === doc.document_type) return;
+		const meta = await load_meta(doctype);
 		doc.document_type = doctype;
-		doc.filters = [];
+		// a DocType that can be submitted starts without its cancelled documents, as Explore does (U1)
+		doc.filters = starting_filters(meta);
 		doc.field = null;
 		if (doc.aggregate !== "Count") doc.aggregate = "Count";
 		sort.value = null;
