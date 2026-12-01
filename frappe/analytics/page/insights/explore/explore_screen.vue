@@ -363,7 +363,13 @@ const result_title = computed(() => {
 // a Number names its figure by its value; the chart's title is the line over it
 const number_title = computed(() => {
 	const values = (result.value?.columns || []).filter((c) => c.kind === "metric");
-	const name = values.length === 1 ? values[0].label || values[0].name : ex.counted.value;
+	// before a result (a load or a failure), the value's own name, never what it counts
+	const name =
+		values.length === 1
+			? values[0].label || values[0].name
+			: !result.value && ex.labels.value.length === 1
+			? ex.labels.value[0]
+			: ex.counted.value;
 	return [page_title.value, result_title.value].includes(name) ? "" : name;
 });
 const chart_options = computed(() => {
