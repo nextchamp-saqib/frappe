@@ -11,7 +11,7 @@
 // a lock, as the page and the chart card say it (T6). Several values are figures side by side, each
 // labelled; one with nothing to show is a dash, never left out.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { Button, Skeleton } from "frappe-ui";
+import { Button, Skeleton, Tooltip } from "frappe-ui";
 import { ChartCard } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -83,6 +83,33 @@ const texts = computed(() =>
 		return { ...f, whole, text: shortened.value ? short_text(f) : whole };
 	})
 );
+// a text cut to one line has its whole on hover, in frappe-ui's Tooltip, and only when it is cut
+// (grammar I2, critic 6 #18, #19, #31): each `[data-cut]` measured when the card's size or its
+// words change
+const head = ref(null);
+const cut = ref({});
+async function measure_cut() {
+	await nextTick();
+	const box = head.value;
+	if (!box) return;
+	cut.value = Object.fromEntries(
+		[...box.querySelectorAll("[data-cut]")].map((el) => [
+			el.dataset.cut,
+			el.scrollWidth > el.clientWidth + 1,
+		])
+	);
+}
+const head_observer = new ResizeObserver(() => measure_cut());
+watch(head, (now, before) => {
+	if (before) head_observer.unobserve(before);
+	if (now) head_observer.observe(now);
+});
+onBeforeUnmount(() => head_observer.disconnect());
+watch(
+	() => [props.title, props.subtitle, texts.value.map((t) => t.label || "").join("|")],
+	measure_cut
+);
+
 const figure = ref(null);
 // the figures' own widths, measured: a figure keeps its whole width and its label is cut to it,
 // so the card turns short only when the figures themselves do not fit, never for a label's length
@@ -120,6 +147,7 @@ async function fit() {
 		else break;
 		await nextTick();
 	}
+	if (run === fitting) measure_cut();
 }
 // fitted again when the card's width changes, not when the figure's own size does
 let width = 0;
@@ -172,23 +200,31 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 				: 'empty'
 		"
 	>
-		<div class="relative flex min-w-0 flex-col gap-1.5">
+		<div ref="head" class="relative flex min-w-0 flex-col gap-1.5">
 			<div class="flex min-w-0 items-start justify-between gap-3" data-slot="chart-header">
 				<div class="min-w-0">
 					<div class="flex min-w-0 items-center gap-1.5 text-sm text-ink-gray-5">
-						<span class="min-w-0 truncate" :title="title">{{ title }}</span>
+						<Tooltip :text="title" :disabled="!cut.title">
+							<span class="min-w-0 truncate" data-cut="title">{{ title }}</span>
+						</Tooltip>
 						<span v-if="$slots['title-suffix']" class="flex h-0 shrink-0 items-center">
 							<slot name="title-suffix" />
 						</span>
 					</div>
-					<div
+					<!-- one line, as a chart card's subtitle: the period leads, so a cut never cuts it -->
+					<Tooltip
 						v-if="subtitle && !refused && !error && !loading"
-						class="break-words text-p-xs text-ink-gray-5"
-						:title="subtitle"
-						data-number-subtitle
+						:text="subtitle"
+						:disabled="!cut.subtitle"
 					>
-						{{ subtitle }}
-					</div>
+						<div
+							class="truncate text-p-xs text-ink-gray-5"
+							data-number-subtitle
+							data-cut="subtitle"
+						>
+							{{ subtitle }}
+						</div>
+					</Tooltip>
 				</div>
 				<!-- one title line high, as NumberCard's: a button here does not push the figure down -->
 				<div v-if="$slots.actions" class="flex h-5 shrink-0 items-center justify-end">
@@ -279,7 +315,9 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 							: '',
 					]"
 					:aria-label="opens ? __('{0}: see the rows behind it', [spoken]) : spoken"
-					:title="opens ? __('See the rows behind this number') : undefined"
+					:title="
+						opens && !shortened ? __('See the rows behind this number') : undefined
+					"
 					data-number-open
 					:data-fit="shortened ? 'short' : size"
 					@click="opens && emit('open')"
@@ -291,16 +329,17 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 						:style="widths[k] ? { minWidth: `min(${widths[k]}px, 100%)` } : undefined"
 					>
 						<!-- a figure of one company among several says whose it is -->
-						<span
-							v-if="t.label"
-							class="truncate text-sm font-normal text-ink-gray-5"
-							:title="t.label"
-							data-figure-label
-							>{{ t.label }}</span
-						>
-						<span class="max-w-full truncate" :title="t.whole" data-figure>{{
-							t.text
-						}}</span>
+						<Tooltip v-if="t.label" :text="t.label" :disabled="!cut[`label${k}`]">
+							<span
+								class="truncate text-sm font-normal text-ink-gray-5"
+								data-figure-label
+								:data-cut="`label${k}`"
+								>{{ t.label }}</span
+							>
+						</Tooltip>
+						<Tooltip :text="t.whole" :disabled="!t.whole || t.whole === t.text">
+							<span class="max-w-full truncate" data-figure>{{ t.text }}</span>
+						</Tooltip>
 					</span>
 				</component>
 				<div
