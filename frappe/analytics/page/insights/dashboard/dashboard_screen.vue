@@ -37,7 +37,7 @@ import DashboardCard from "./dashboard_card.vue";
 import { delete_words as deleting_words } from "./delete_words.js";
 import { stale_words } from "./stale_words.js";
 import FilterControl from "./filter_control.vue";
-import { record_groups } from "./filter_pick.js";
+import { record_groups, rows_only_words } from "./filter_pick.js";
 import IntervalPicker from "./interval_picker.vue";
 import PeriodPicker from "./period_picker.vue";
 import {
@@ -482,6 +482,15 @@ function filter_root() {
 			level.search_only_label = __("Other records");
 			level.empty = __("The cards share no other field to filter on.");
 			level.loading = false;
+			// a record only the cards' rows link to (Item, on an invoice's items) is no filter of
+			// the bar's: a search for it says where it is (critic 7 #20). Until Saqib's pick of how
+			// such a record reaches a card (ticket 158's Answer), this is all it does
+			rows_only(chart_items, records).then((rows) => {
+				const none = level.no_match;
+				level.no_match = (q) =>
+					rows_only_words(q, rows, __) ||
+					(none ? none(q) : __('No {0} named "{1}"', [level.noun, q]));
+			});
 		})
 		.catch((e) => {
 			level.loading = false;
@@ -489,6 +498,29 @@ function filter_root() {
 		});
 	last_filter_level = level;
 	return level;
+}
+// the Links of the cards' DocTypes' child tables to records no field of the cards' own links:
+// [{record, table, parent}]
+async function rows_only(chart_items, records) {
+	const parents = [...new Set(chart_items.flatMap(item_doctypes))];
+	const tables = parents.flatMap((parent) =>
+		(metas[parent]?.fields || [])
+			.filter((f) => ["Table", "Table MultiSelect"].includes(f.fieldtype) && f.options)
+			.map((f) => ({ parent, table: f.options }))
+	);
+	const rows = [];
+	const seen = new Set();
+	for (const { parent, table } of tables) {
+		const meta = await load_meta(table).catch(() => null);
+		for (const f of meta?.fields || []) {
+			const record = f.fieldtype === "Link" ? f.options : null;
+			if (!record || record === "DocType" || records.has(record) || seen.has(record))
+				continue;
+			seen.add(record);
+			rows.push({ record, table, parent });
+		}
+	}
+	return rows;
 }
 // + Filter's list again, with the row of `key` leading to its value step (`next`)
 function fields_step(key) {

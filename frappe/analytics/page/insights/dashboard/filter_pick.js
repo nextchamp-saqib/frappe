@@ -167,3 +167,34 @@ export function record_groups(records, total, row, __ = (s) => s, options = [], 
 		],
 	};
 }
+
+/** Why + Filter finds no field by the words `query` (critic 7 #20): a record the cards' DocTypes
+ * link only from their rows (Item, on Sales Invoice's items) cannot be a dashboard filter, which
+ * reaches a card by a field of its own record; the search says so, and on what to filter a card
+ * instead, rather than that no field has the name. `rows` are `{record, table, parent}`: a Link to
+ * `record` on the child DocType `table` of the card's DocType `parent`. null when none matches. */
+export function rows_only_words(
+	query,
+	rows,
+	__ = (s, a) => s.replace(/\{(\d)\}/g, (_, k) => a[k])
+) {
+	const q = String(query || "")
+		.trim()
+		.toLowerCase();
+	if (!q) return null;
+	const named = (r) => String(__(r.record)).toLowerCase();
+	const hit =
+		rows.find((r) => named(r) === q) ||
+		rows.find((r) => named(r).startsWith(q)) ||
+		rows.find((r) =>
+			named(r)
+				.split(/\s+/)
+				.some((w) => w.startsWith(q))
+		);
+	if (!hit) return null;
+	return __("{0} is on the rows of {1}: filter a card on {2}", [
+		__(hit.record),
+		__(hit.parent),
+		__(hit.table),
+	]);
+}

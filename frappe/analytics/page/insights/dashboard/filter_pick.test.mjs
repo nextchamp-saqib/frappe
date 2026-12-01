@@ -11,6 +11,7 @@ import {
   is_own_address,
   picked,
   record_groups,
+  rows_only_words,
   same_value,
   set_address_values,
   tree_rows,
@@ -291,4 +292,33 @@ test("critic 6 #26: + Filter's options Desk keeps for itself (Series, Is Opening
   assert.deepEqual(record_groups(records, 2, (r) => r.doctype).groups, [
     { label: "Records", items: ["Territory"] },
   ]);
+});
+
+// critic 7 #20: "item" said 'No field named "item"'; Item is on the rows of an invoice
+test("a record only the cards' rows link to says where it is and what to filter instead", () => {
+  const rows = [
+    { record: "Item", table: "Sales Invoice Item", parent: "Sales Invoice" },
+    {
+      record: "Warehouse",
+      table: "Sales Invoice Item",
+      parent: "Sales Invoice",
+    },
+    {
+      record: "Item Group",
+      table: "Sales Invoice Item",
+      parent: "Sales Invoice",
+    },
+  ];
+  const item =
+    "Item is on the rows of Sales Invoice: filter a card on Sales Invoice Item";
+  assert.equal(rows_only_words("item", rows), item);
+  assert.equal(rows_only_words(" Item ", rows), item);
+  assert.equal(
+    rows_only_words("group", rows),
+    "Item Group is on the rows of Sales Invoice: filter a card on Sales Invoice Item"
+  );
+  assert.equal(rows_only_words("ware", rows).split(" ")[0], "Warehouse");
+  assert.equal(rows_only_words("customer", rows), null);
+  assert.equal(rows_only_words("", rows), null);
+  assert.equal(rows_only_words("item", []), null);
 });
