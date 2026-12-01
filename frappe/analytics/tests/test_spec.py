@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import frappe
+from frappe.analytics import engine
 from frappe.analytics import spec as spec_module
 from frappe.analytics.engine import run
 from frappe.analytics.spec import (
@@ -32,7 +33,6 @@ from frappe.analytics.spec import (
 	dump_stored,
 	dump_stored_metric,
 	key_of,
-	metric_of_doc,
 	parse,
 	parse_dashboard_filters,
 	parse_options,
@@ -43,6 +43,7 @@ from frappe.analytics.spec import (
 	rename_metric,
 	saved_metrics,
 )
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 TODO = {"key": "todos", "label": "ToDos", "doctype": "ToDo", "aggregate": "count"}
@@ -1278,10 +1279,23 @@ def check_upgrade(kind: str, n: int, upgrade: Upgrade) -> bool:
 	return not calls
 
 
-def _metric(name, **fields):
+def _metric(name, spec):
 	if frappe.db.exists("Metric", name):
 		frappe.delete_doc("Metric", name, force=True)
-	return frappe.get_doc({"doctype": "Metric", "metric_name": name, "type": "Aggregate", **fields}).insert()
+	return frappe.get_doc(metric_doc(name, spec)).insert()
+
+
+def _formula(formula: str, *names: str, **more) -> dict:
+	"""A formula over saved Metrics, each named in `formula` by its key, `{a}`, `{b}`..."""
+	return {
+		"formula": formula,
+		"parts": [{"metric": n, "key": k} for n, k in zip(names, "abcdef", strict=False)],
+		**more,
+	}
+
+
+def _parts(name) -> list[str]:
+	return [p["metric"] for p in json.loads(frappe.db.get_value("Metric", name, "spec"))["parts"]]
 
 
 class TestMetricIntegrity(IntegrationTestCase):
@@ -1305,29 +1319,10 @@ class TestMetricIntegrity(IntegrationTestCase):
 			frappe.get_doc(
 				{"doctype": "ToDo", "description": MARK, "status": status, "date": "2026-01-15"}
 			).insert()
-		_metric(
-			self.OLD,
-			document_type="ToDo",
-			aggregate="Count",
-			date_field="date",
-			filters=json.dumps([["status", "=", "Open"], ["description", "=", MARK]]),
-		)
-		_metric(
-			"Spec Test All ToDos",
-			document_type="ToDo",
-			aggregate="Count",
-			date_field="date",
-			filters=json.dumps([["description", "=", MARK]]),
-		)
-		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": self.FORMULA,
-				"type": "Formula",
-				"formula": "{%s} * 100 / {Spec Test All ToDos}" % self.OLD,
-				"format": "Percent",
-			}
-		).insert()
+		todos = {"doctype": "ToDo", "aggregate": "count", "date_field": "date"}
+		_metric(self.OLD, {**todos, "filters": [["status", "=", "Open"], ["description", "=", MARK]]})
+		_metric("Spec Test All ToDos", {**todos, "filters": [["description", "=", MARK]]})
+		_metric(self.FORMULA, _formula("{a} * 100 / {b}", self.OLD, "Spec Test All ToDos", format="percent"))
 		# as an object with show_as, inside a formula's parts, and in a step
 		self.chart = frappe.get_doc(
 			{
@@ -1450,8 +1445,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertEqual(before["open"], [2])
 		frappe.rename_doc("Metric", self.OLD, self.NEW)
 
-		formula = frappe.db.get_value("Metric", self.FORMULA, "formula")
-		self.assertEqual(formula, "{%s} * 100 / {Spec Test All ToDos}" % self.NEW)
+		self.assertEqual(_parts(self.FORMULA), [self.NEW, "Spec Test All ToDos"])
 		spec = parse(frappe.db.get_value("Chart", self.chart.name, "spec"))
 		self.assertEqual(saved_metrics(spec), {self.NEW, "Spec Test All ToDos"})
 		# keys stay, so the sort and the result columns are as they were
@@ -1477,9 +1471,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		odd = 'Spec Test 50% _ "é" \\ ToDos'
 		frappe.rename_doc("Metric", self.OLD, odd)
 		self.addCleanup(frappe.db.delete, "Metric", odd)
-		self.assertEqual(
-			frappe.db.get_value("Metric", self.FORMULA, "formula"), "{%s} * 100 / {Spec Test All ToDos}" % odd
-		)
+		self.assertEqual(_parts(self.FORMULA), [odd, "Spec Test All ToDos"])
 		spec = parse(frappe.db.get_value("Chart", self.chart.name, "spec"))
 		self.assertEqual(saved_metrics(spec), {odd, "Spec Test All ToDos"})
 		from frappe.analytics.api import where_used
@@ -1634,85 +1626,62 @@ class TestMetricIntegrity(IntegrationTestCase):
 			frappe.clear_last_message()
 			self.assertIn(words, str(caught.exception))
 
-	def test_a_metric_document_as_a_metric(self):
-		m = metric_of_doc(frappe.get_doc("Metric", self.OLD))
+	def test_a_metric_document_is_its_spec_and_what_lists_filter_by(self):
+		m = engine.load_metric(self.OLD)
 		self.assertEqual(
 			(m.key, m.label, m.doctype, m.aggregate, m.date_field, m.name),
 			("spec_test_open_todos", self.OLD, "ToDo", "count", "date", self.OLD),
 		)
-		f = metric_of_doc(frappe.get_doc("Metric", self.FORMULA))
-		self.assertEqual(f.formula, "{spec_test_open_todos} * 100 / {spec_test_all_todos}")
+		f = engine.load_metric(self.FORMULA)
+		self.assertEqual(f.formula, "{a} * 100 / {b}")
 		self.assertEqual([p.metric for p in f.parts], [self.OLD, "Spec Test All ToDos"])
 		self.assertEqual(f.format, "percent")
-		with self.assertRaises(frappe.ValidationError):
-			metric_of_doc({"name": "x", "type": "Aggregate", "aggregate": "Median", "document_type": "ToDo"})
-		frappe.clear_last_message()
-
-	def test_a_metric_is_read_by_its_version(self):
-		"""A Metric stores the lowest version that reads it, as a Chart's spec does; one of a newer
-		version is refused by name, and one with no version is not read."""
-		self.assertEqual(frappe.db.get_value("Metric", self.OLD, "version"), 1)
+		# set from the spec on every save, whatever was sent
 		doc = frappe.get_doc("Metric", self.OLD)
-		for version, words in ((2, "made by a newer version of Frappe"), (0, "needs its version")):
-			with self.subTest(version), self.assertRaises(SpecError) as caught:
-				metric_of_doc({**doc.as_dict(), "version": version})
-			frappe.clear_last_message()
-			self.assertIn(words, str(caught.exception))
-		with (
-			patch.object(spec_module, "CURRENT_VERSION", 2),
-			patch.dict(spec_module.UPGRADES["metric"], {1: Upgrade(lambda v: v)}),
-		):
-			self.assertEqual(metric_of_doc({**doc.as_dict(), "version": 2}).name, self.OLD)
+		self.assertEqual((doc.type, doc.document_type), ("Aggregate", "ToDo"))
+		doc.update({"type": "Formula", "document_type": "User"})
+		doc.save()
+		self.assertEqual((doc.type, doc.document_type), ("Aggregate", "ToDo"))
+		formula = frappe.get_doc("Metric", self.FORMULA)
+		self.assertEqual((formula.type, formula.document_type), ("Formula", None))
+		# stored in one canonical form
+		self.assertEqual(json.loads(doc.spec)["version"], 1)
+
+	def test_a_metric_of_a_newer_version_is_refused_by_name(self):
+		frappe.db.set_value(
+			"Metric", self.OLD, "spec", json.dumps({"version": 2, "doctype": "ToDo", "aggregate": "median"})
+		)
+		frappe.clear_document_cache("Metric", self.OLD)
+		with self.assertRaises(SpecError) as caught:
+			engine.load_metric(self.OLD)
+		frappe.clear_last_message()
+		self.assertIn("made by a newer version of Frappe", str(caught.exception))
 
 	def test_the_metric_form_refuses(self):
-		for fields, words in (
-			({"aggregate": "Sum"}, "needs a field"),
-			({"aggregate": "Sum", "field": "nope"}, "has no field"),
-			({"filters": "{"}, "valid JSON"),
-			({"filters": '{"a": 1}'}, "a list"),
+		todo = {"doctype": "ToDo"}
+		for spec, words in (
+			({**todo, "aggregate": "sum"}, "field must be a field name"),
+			({**todo, "aggregate": "sum", "field": "nope"}, "has no field"),
+			({**todo, "aggregate": "count", "filters": {"a": 1}}, "must be a list"),
+			({**todo, "aggregate": "count", "parent_doctype": "User"}, "not a child table"),
+			(_formula("{a} + 1", "Spec Test Bad"), "its own metric"),
+			(_formula("{a} + 1", "No Such Metric"), "does not exist"),
+			(_formula("{a} ** 2", self.OLD), "Invalid formula"),
 		):
-			with self.subTest(fields), self.assertRaises(frappe.ValidationError) as caught:
-				frappe.get_doc(
-					{
-						"doctype": "Metric",
-						"metric_name": "Spec Test Bad",
-						"type": "Aggregate",
-						"document_type": "ToDo",
-						**fields,
-					}
-				).insert()
+			with self.subTest(spec), self.assertRaises(frappe.ValidationError) as caught:
+				frappe.get_doc(metric_doc("Spec Test Bad", spec)).insert()
 			frappe.clear_last_message()
 			self.assertIn(words, str(caught.exception))
-		for formula, words in (
-			("{Spec Test Bad} + 1", "its own metric"),
-			("{No Such Metric} + 1", "does not exist"),
-			("{%s} ** 2" % self.OLD, "Invalid formula"),
-			("", "needs a formula"),
-		):
-			with self.subTest(formula), self.assertRaises(frappe.ValidationError) as caught:
-				frappe.get_doc(
-					{
-						"doctype": "Metric",
-						"metric_name": "Spec Test Bad",
-						"type": "Formula",
-						"formula": formula,
-					}
-				).insert()
-			frappe.clear_last_message()
-			self.assertIn(words, str(caught.exception))
+		with self.assertRaises(frappe.ValidationError) as caught:
+			frappe.get_doc({"doctype": "Metric", "metric_name": "Spec Test Bad"}).insert()
+		frappe.clear_last_message()
+		self.assertIn("needs a spec", str(caught.exception))
 
 	def test_a_formula_cannot_reach_its_own_metric_through_another(self):
-		loop = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "Spec Test Loop",
-				"type": "Formula",
-				"formula": "{%s} + 1" % self.FORMULA,
-			}
-		).insert()
+		loop = _metric("Spec Test Loop", _formula("{a} + 1", self.FORMULA))
 		try:
 			formula = frappe.get_doc("Metric", self.FORMULA)
-			formula.formula = "{%s} * 2" % loop.name
+			formula.spec = json.dumps({"version": 1, **_formula("{a} * 2", loop.name)})
 			with self.assertRaises(frappe.ValidationError) as caught:
 				formula.save()
 			frappe.clear_last_message()

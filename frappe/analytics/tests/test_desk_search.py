@@ -1,6 +1,7 @@
 import json
 
 import frappe
+from frappe.analytics.tests import metric_doc
 from frappe.desk.search import awesomebar_search
 from frappe.tests import IntegrationTestCase
 
@@ -25,9 +26,7 @@ class TestDeskSearch(IntegrationTestCase):
 				"spec": json.dumps(spec),
 			}
 		).insert()
-		metric = frappe.get_doc(
-			{"doctype": "Metric", "metric_name": "Qzx Open", "document_type": "ToDo", "aggregate": "Count"}
-		).insert()
+		metric = frappe.get_doc(metric_doc("Qzx Open", {"doctype": "ToDo", "aggregate": "count"})).insert()
 		self.chart, self.metric = chart.name, metric.name
 
 	def tearDown(self):
@@ -71,12 +70,7 @@ class TestDeskSearch(IntegrationTestCase):
 			{"doctype": "Chart", "chart_name": "Qzx Errors", "chart_type": "Number", "spec": json.dumps(spec)}
 		).insert()
 		metric = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "Qzx Errors",
-				"document_type": "Error Log",
-				"aggregate": "Count",
-			}
+			metric_doc("Qzx Errors", {"doctype": "Error Log", "aggregate": "count"})
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
@@ -97,12 +91,7 @@ class TestDeskSearch(IntegrationTestCase):
 			{"doctype": "Chart", "chart_name": "Qzx Coins", "chart_type": "Number", "spec": json.dumps(spec)}
 		).insert()
 		metric = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "Qzx Coins",
-				"document_type": "Currency",
-				"aggregate": "Count",
-			}
+			metric_doc("Qzx Coins", {"doctype": "Currency", "aggregate": "count"})
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)

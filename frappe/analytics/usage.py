@@ -9,26 +9,40 @@ here, as the database holds it, without the session user's permissions: the call
 import json
 
 import frappe
-from frappe.analytics.spec import FORMULA_REF, parse_stored, saved_metrics
+from frappe.analytics.spec import parse_stored, parse_stored_metric, saved_metrics
 from frappe.analytics.terms import like_text
 
 
 def formulas_naming(metric: str) -> list[str]:
-	"""The formula Metrics whose formula names `metric`."""
-	rows = frappe.get_all(
+	"""The formula Metrics one of whose parts is `metric`."""
+	out = []
+	for m in frappe.get_all(
 		"Metric",
-		filters={"type": "Formula", "formula": ["like", f"%{{{like_text(metric)}}}%"]},
-		fields=["name", "formula"],
-	)
-	return [r.name for r in rows if metric in FORMULA_REF.findall(r.formula or "")]
+		filters={"type": "Formula"},
+		or_filters=[["spec", "like", f"%{like_text(s)}%"] for s in sorted(_spelt({metric}))],
+		fields=["name", "spec"],
+	):
+		try:
+			parts = parse_stored_metric(m.spec, m.name).parts
+		except frappe.ValidationError:
+			# a spec this version cannot read names nothing it can rewrite
+			frappe.clear_last_message()
+			continue
+		if any(p.metric == metric for p in parts):
+			out.append(m.name)
+	return out
+
+
+def _spelt(names: set[str]) -> set[str]:
+	"""Each name as text and as JSON escapes it: a spec with neither cannot name it."""
+	return {s for n in names for s in (n, json.dumps(n)[1:-1])}
 
 
 def charts_naming(names: set[str]) -> list[dict]:
 	"""The Charts whose spec (its steps included) reads one of the Metrics `names`."""
 	if not names:
 		return []
-	# a spec holds a name as text or as JSON escapes it: a spec with neither cannot name it
-	spelt = {s for n in names for s in (n, json.dumps(n)[1:-1])}
+	spelt = _spelt(names)
 	out = []
 	for c in frappe.get_all(
 		"Chart",

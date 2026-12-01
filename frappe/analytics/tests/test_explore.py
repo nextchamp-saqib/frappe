@@ -12,6 +12,7 @@ import frappe
 from frappe.analytics import api
 from frappe.analytics.engine import RunOptions, run
 from frappe.analytics.spec import dump, parse
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, add_months, get_first_day, getdate, today
 
@@ -312,9 +313,7 @@ class TestExplore(IntegrationTestCase):
 		).insert()
 
 	def test_a_name_with_an_accent_is_found(self):
-		metric = frappe.get_doc(
-			{"doctype": "Metric", "metric_name": "EX Café 5%", "document_type": ORDER, "aggregate": "Count"}
-		).insert()
+		metric = frappe.get_doc(metric_doc("EX Café 5%", {"doctype": ORDER, "aggregate": "count"})).insert()
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
 		# the chart's spec is stored as JSON escapes it: `Café`
 		chart = self.chart("EX Café chart", "Bar", {"version": 1, "metrics": [{"metric": metric.name}]})

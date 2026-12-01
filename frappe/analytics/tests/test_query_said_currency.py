@@ -4,9 +4,12 @@
 every way a Currency field is. The fixture is the test's own and has ERPNext's `Bin` shape: a stock
 value as a Float on a store, whose ledger (a company) says the currency."""
 
+import json
+
 import frappe
 from frappe.analytics.engine import run
 from frappe.analytics.spec import SpecError, dump, parse
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 
@@ -302,18 +305,14 @@ class TestSaidCurrency(IntegrationTestCase):
 		from frappe.analytics import api
 
 		metric = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "AQS Stock Value",
-				"type": "Aggregate",
-				"document_type": self.STOCK,
-				"aggregate": "Sum",
-				"field": "stock_value",
-				"currency": self.PATH,
-			}
+			metric_doc(
+				"AQS Stock Value",
+				{"doctype": self.STOCK, "aggregate": "sum", "field": "stock_value", "currency": self.PATH},
+			)
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
-		self.assertEqual(metric.format, "Number")
+		# an aggregate that says where its currency is read is an amount
+		self.assertEqual(json.loads(metric.spec)["format"], "currency")
 		chart = frappe.get_doc(
 			{
 				"doctype": "Chart",
@@ -336,9 +335,7 @@ class TestSaidCurrency(IntegrationTestCase):
 		taken = api.get_chart_data(chart.name, dashboard=dashboard.name, way="per_company")["result"]
 		self.assertEqual(self.by_group(taken, "store.ledger"), self.oracle("ledger"))
 		with self.assertRaisesRegex(frappe.ValidationError, "says its currency already"):
-			frappe.get_doc(
-				{**metric.as_dict(), "name": None, "metric_name": "AQS Own", "field": "own_value"}
-			).insert()
+			frappe.get_doc(metric_doc("AQS Own", {**json.loads(metric.spec), "field": "own_value"})).insert()
 
 	def test_a_later_step_reads_the_currency_an_earlier_step_says(self):
 		inner = {"metrics": [self.value()], "group_by": ["store.ledger"]}

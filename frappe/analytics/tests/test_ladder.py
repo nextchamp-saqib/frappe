@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.analytics import api, engine
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, get_last_day, getdate, today
 
@@ -168,31 +169,25 @@ class TestLadder(IntegrationTestCase):
 		_user(OUTSIDER, ["Desk User"])
 
 		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "AL Orders",
-				"document_type": ORDER,
-				"aggregate": "Count",
-				"date_field": "posting_date",
-			}
+			metric_doc("AL Orders", {"doctype": ORDER, "aggregate": "count", "date_field": "posting_date"})
 		).insert()
 		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "AL Order Total",
-				"document_type": ORDER,
-				"aggregate": "Sum",
-				"field": "amount",
-				"date_field": "posting_date",
-			}
+			metric_doc(
+				"AL Order Total",
+				{"doctype": ORDER, "aggregate": "sum", "field": "amount", "date_field": "posting_date"},
+			)
 		).insert()
 		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "AL Average",
-				"type": "Formula",
-				"formula": "{AL Order Total} / {AL Orders}",
-			}
+			metric_doc(
+				"AL Average",
+				{
+					"formula": "{al_order_total} / {al_orders}",
+					"parts": [
+						{"metric": "AL Order Total", "key": "al_order_total"},
+						{"metric": "AL Orders", "key": "al_orders"},
+					],
+				},
+			)
 		).insert()
 		frappe.db.commit()
 

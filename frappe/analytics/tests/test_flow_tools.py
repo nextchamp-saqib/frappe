@@ -17,6 +17,7 @@ from frappe.analytics.flow_tools import (
 	insights_save_metric,
 )
 from frappe.analytics.spec import dump, parse
+from frappe.analytics.tests import metric_doc
 from frappe.flow import ToolContext
 from frappe.flow.daemon.callback import confirm_prompt
 from frappe.flow.doctype.flow_skill.flow_skill import sync_skills
@@ -97,16 +98,16 @@ class TestFlowTools(IntegrationTestCase):
 			).insert()
 		frappe.set_user("Administrator")
 		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": METRIC,
-				"type": "Aggregate",
-				"document_type": "ToDo",
-				"aggregate": "Count",
-				"date_field": "date",
-				"filters": json.dumps([["status", "=", "Open"]]),
-				"certified": 1,
-			}
+			metric_doc(
+				METRIC,
+				{
+					"doctype": "ToDo",
+					"aggregate": "count",
+					"date_field": "date",
+					"filters": [["status", "=", "Open"]],
+				},
+				certified=1,
+			)
 		).insert()
 		frappe.db.commit()
 
@@ -142,9 +143,11 @@ class TestFlowTools(IntegrationTestCase):
 				insights_save_metric,
 				{
 					"name": "FT Metric",
-					"doctype": "ToDo",
-					"aggregate": "count",
-					"filters": [["status", "=", "Closed"]],
+					"metric": {
+						"doctype": "ToDo",
+						"aggregate": "count",
+						"filters": [["status", "=", "Closed"]],
+					},
 				},
 			),
 			(insights_add_to_dashboard, {"charts": ["abc"], "dashboard": "FT Board", "create": True}),
@@ -413,9 +416,7 @@ class TestFlowTools(IntegrationTestCase):
 			insights_save_metric(
 				name="FT Closed ToDos",
 				description="ToDos closed",
-				doctype="ToDo",
-				aggregate="count",
-				filters=[["status", "=", "Closed"]],
+				metric={"doctype": "ToDo", "aggregate": "count", "filters": [["status", "=", "Closed"]]},
 				ctx=ctx(DESK_USER),
 			)
 		self.assertFalse(frappe.db.exists("Metric", "FT Closed ToDos"))
@@ -425,22 +426,32 @@ class TestFlowTools(IntegrationTestCase):
 		out = insights_save_metric(
 			name="FT Closed ToDos",
 			description="ToDos closed",
-			doctype="ToDo",
-			aggregate="count",
-			filters=[["status", "=", "Closed"]],
-			date_field="date",
+			metric={
+				"doctype": "ToDo",
+				"aggregate": "count",
+				"filters": [["status", "=", "Closed"]],
+				"date_field": "date",
+			},
 			ctx=ctx(ANALYST),
 		)
 		self.assertEqual(out["link"], "/desk/insights/metrics/FT%20Closed%20ToDos")
-		self.assertEqual(frappe.db.get_value("Metric", "FT Closed ToDos", "aggregate"), "Count")
+		stored = frappe.db.get_value(
+			"Metric", "FT Closed ToDos", ["type", "document_type", "spec"], as_dict=True
+		)
+		self.assertEqual((stored["type"], stored["document_type"]), ("Aggregate", "ToDo"))
+		self.assertEqual(json.loads(stored["spec"])["aggregate"], "count")
 		formula = insights_save_metric(
 			name="FT Closed Share",
 			description="Closed over open",
-			formula="{FT Closed ToDos} / {FT Open ToDos}",
-			format="percent",
+			metric={
+				"formula": "{closed} / {open}",
+				"parts": [{"metric": "FT Closed ToDos", "key": "closed"}, {"metric": METRIC, "key": "open"}],
+				"format": "percent",
+			},
 			ctx=ctx(ANALYST),
 		)
-		self.assertEqual(frappe.db.get_value("Metric", formula["metric"], "format"), "Percent")
+		stored = frappe.db.get_value("Metric", formula["metric"], ["type", "spec"], as_dict=True)
+		self.assertEqual((stored["type"], json.loads(stored["spec"])["format"]), ("Formula", "percent"))
 		frappe.set_user(DESK_USER)
 		rows = insights_query(
 			spec=spec(out["use_as"], filters=[["description", "like", f"{PREFIX}%"]]), ctx=ctx(DESK_USER)
@@ -511,11 +522,11 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertEqual(json.loads(read("Chart", out["chart"], ["spec"])["spec"])["columns"], ["status"])
 		# a Metric's decimal places
 		frappe.set_user(ANALYST)
-		metric = insights_save_metric(
-			name="FT Decimals", description="d", doctype="ToDo", decimals=1, ctx=ctx(ANALYST)
-		)
-		self.assertEqual(frappe.get_doc("Metric", metric["metric"]).decimals, "1")
-		self.assertIn("Decimal places: 1", confirm_prompt(insights_save_metric, {"name": "x", "decimals": 1}))
+		places = {"doctype": "ToDo", "aggregate": "count", "precision": 1}
+		metric = insights_save_metric(name="FT Decimals", description="d", metric=places, ctx=ctx(ANALYST))
+		self.assertEqual(json.loads(frappe.get_doc("Metric", metric["metric"]).spec)["precision"], 1)
+		prompt = confirm_prompt(insights_save_metric, {"name": "x", "metric": places})
+		self.assertIn("Decimal places: 1", prompt)
 		# a dashboard's period and interval, made with them and changed after
 		frappe.set_user(MANAGER)
 		period = {"last": 30, "unit": "day"}
@@ -578,7 +589,10 @@ class TestFlowTools(IntegrationTestCase):
 			(insights_find, {"search": "FT"}),
 			(insights_query, {"spec": spec()}),
 			(insights_save_chart, {"title": "FT Off", "spec": spec(), "chart_type": "Number"}),
-			(insights_save_metric, {"name": "FT Off", "description": "off", "doctype": "ToDo"}),
+			(
+				insights_save_metric,
+				{"name": "FT Off", "description": "off", "metric": {"doctype": "ToDo", "aggregate": "count"}},
+			),
 			(insights_add_to_dashboard, {"charts": ["x"], "dashboard": "FT Off", "create": True}),
 		)
 		self.assertEqual([t.name for t, _args in calls], [t.name for t in TOOLS])

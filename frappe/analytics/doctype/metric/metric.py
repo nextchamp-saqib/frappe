@@ -5,8 +5,16 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics.links import Links
-from frappe.analytics.spec import FORMULA_REF, dump_stored, metric_version, parse_stored, rename_metric
+from frappe.analytics import engine
+from frappe.analytics.spec import (
+	FormulaMetric,
+	Spec,
+	dump_stored,
+	dump_stored_metric,
+	parse_stored,
+	parse_stored_metric,
+	rename_metric,
+)
 from frappe.analytics.usage import charts_naming, formulas_naming, metric_users
 from frappe.model.document import Document
 
@@ -20,88 +28,59 @@ class Metric(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		aggregate: DF.Literal["Count", "Sum", "Average", "Min", "Max", "Count Distinct"]
 		certified: DF.Check
-		currency: DF.Data | None
-		date_field: DF.Literal[None]
-		decimals: DF.Literal["", "0", "1", "2", "3", "4", "5", "6"]
 		description: DF.SmallText | None
 		document_type: DF.Link | None
-		field: DF.Literal[None]
-		filters: DF.Code | None
-		format: DF.Literal["Number", "Currency", "Percent"]
-		formula: DF.Code | None
-		good_direction: DF.Literal["", "Higher", "Lower"]
 		metric_name: DF.Data
+		spec: DF.Code
 		type: DF.Literal["Aggregate", "Formula"]
-		version: DF.Int
 	# end: auto-generated types
 
 	def validate(self):
-		if self.filters:
-			try:
-				filters = json.loads(self.filters)
-			except ValueError as e:
-				frappe.throw(_("Filters must be valid JSON: {0}").format(str(e)), title=_("Invalid Metric"))
-			if not isinstance(filters, list):
-				frappe.throw(
-					_("Filters must be a list of [field, operator, value]"), title=_("Invalid Metric")
-				)
-		if self.type == "Formula" and not self.formula:
-			frappe.throw(_("A Formula metric needs a formula"), title=_("Invalid Metric"))
-		if self.type != "Formula" and self.aggregate != "Count" and not self.field:
-			frappe.throw(_("{0} needs a field").format(_(self.aggregate)), title=_("Invalid Metric"))
-		# the metric the spec reads, as the lowest version that reads it: refuses an aggregate, a
-		# format, a filter or a formula it cannot read
-		self.version = metric_version(self)
+		"""The spec is the metric; what lists filter by is set from it here, and only here."""
+		if not self.spec:
+			frappe.throw(_("A Metric needs a spec"), title=_("Invalid Metric"))
+		metric = parse_stored_metric(self.spec, self.name)
+		if isinstance(metric, FormulaMetric):
+			metric = self.validate_parts(metric)
+		# checked as a chart that held it would be: its DocType, its parent, its fields, its
+		# currency, and a formula's parts as Metrics the user may read
+		engine.check(Spec(metrics=(metric,)))
+		self.type = "Formula" if isinstance(metric, FormulaMetric) else "Aggregate"
+		# a formula's DocTypes are its parts', which change when a part does: none is kept
+		self.document_type = None if isinstance(metric, FormulaMetric) else metric.doctype
+		# stored in one canonical form, so a change shows as a change in the metric's history
+		self.spec = frappe.as_json(dump_stored_metric(metric), indent=1)
 
-		if self.type == "Formula":
-			for ref in FORMULA_REF.findall(self.formula):
-				if ref == self.name or ref == self.metric_name:
-					frappe.throw(_("A formula cannot use its own metric"), title=_("Invalid Metric"))
-				if not frappe.db.exists("Metric", ref):
-					frappe.throw(
-						_("Metric {0} in the formula does not exist").format(frappe.bold(ref)),
-						title=_("Invalid Metric"),
-					)
-			self.validate_no_cycle()
-			return
-
-		meta = frappe.get_meta(self.document_type)
-		if meta.istable:
-			# a Metric names no document to read the rows through, which the engine needs, so it
-			# could never be shown (critic 7 #3)
-			frappe.throw(
-				_(
-					"{0} holds rows of other documents: a Metric counts a DocType of its own. Save a chart of its rows instead."
-				).format(_(self.document_type)),
-				title=_("Invalid Metric"),
-			)
-		valid = set(meta.get_valid_columns())
-		for fieldname in (self.field, self.date_field):
-			if fieldname and fieldname not in valid:
+	def validate_parts(self, metric: FormulaMetric) -> FormulaMetric:
+		"""Each part is another Metric, named as it is stored, and none reaches this one again."""
+		for name in {p.metric for p in metric.parts}:
+			if name in (self.name, self.metric_name):
+				frappe.throw(_("A formula cannot use its own metric"), title=_("Invalid Metric"))
+			real = frappe.db.get_value("Metric", name, "name")
+			if not real:
 				frappe.throw(
-					_("{0} has no field {1}").format(self.document_type, frappe.bold(fieldname)),
+					_("Metric {0} in the formula does not exist").format(frappe.bold(name)),
 					title=_("Invalid Metric"),
 				)
-		if self.currency:
-			# checked as a spec's value is (`Links.amount_currency_path`)
-			Links(self.document_type).amount_currency_path(self.field, {}, self.currency, strict=True)
+			# a name in another case finds it in MariaDB but not in `where_used`, the delete guard or a
+			# rename, as a Chart's saved metrics
+			if real != name:
+				metric = _renamed(metric, name, real)
+		self.validate_no_cycle(metric)
+		return metric
 
-	def validate_no_cycle(self):
+	def validate_no_cycle(self, metric: FormulaMetric):
 		"""A formula that reaches this metric again through the formulas it names would never resolve."""
 		own = {self.name, self.metric_name}
 		seen = set()
-		pending = [(ref, ref) for ref in FORMULA_REF.findall(self.formula)]
+		pending = [(p.metric, p.metric) for p in metric.parts]
 		while pending:
 			ref, through = pending.pop()
 			if ref in seen:
 				continue
 			seen.add(ref)
-			metric = frappe.db.get_value("Metric", ref, ["type", "formula"], as_dict=True)
-			if not metric or metric.type != "Formula":
-				continue
-			for inner in FORMULA_REF.findall(metric.formula or ""):
+			for inner in engine.metric_parts(ref):
 				if inner in own:
 					frappe.throw(
 						_("A formula cannot use its own metric, also not through {0}").format(
@@ -126,7 +105,7 @@ class Metric(Document):
 			)
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
-		if merge and "{" + old + "}" in (frappe.db.get_value("Metric", new, "formula") or ""):
+		if merge and old in engine.metric_parts(new):
 			frappe.throw(
 				_("Metric {0} names {1} in its formula: merged, it would name itself").format(
 					frappe.bold(new), frappe.bold(old)
@@ -136,10 +115,10 @@ class Metric(Document):
 
 	def after_rename(self, old: str, new: str, merge: bool = False) -> None:
 		"""Every formula and Chart that names the Metric names it by its new name."""
-		ref = "{" + old + "}"
 		for name in formulas_naming(old):
-			formula = frappe.db.get_value("Metric", name, "formula")
-			frappe.db.set_value("Metric", name, "formula", formula.replace(ref, "{" + new + "}"))
+			formula = parse_stored_metric(frappe.db.get_value("Metric", name, "spec"), name)
+			spec = frappe.as_json(dump_stored_metric(_renamed(formula, old, new)), indent=1)
+			frappe.db.set_value("Metric", name, "spec", spec)
 		for c in charts_naming({old}):
 			chart = frappe.get_doc("Chart", c["name"])
 			renamed = rename_metric(parse_stored(chart.spec, chart.chart_type), old, new)
@@ -151,6 +130,11 @@ class Metric(Document):
 			chart.flags.ignore_permissions = True
 			chart.flags.renaming_metric = True
 			chart.save()
+
+
+def _renamed(formula: FormulaMetric, old: str, new: str) -> FormulaMetric:
+	"""The formula with its part `old` named `new`; the part's key, which the formula names, stays."""
+	return rename_metric(Spec(metrics=(formula,)), old, new).metrics[0]
 
 
 def _rename_saved_numbers(value, old: str, new: str) -> bool:

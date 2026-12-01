@@ -222,19 +222,8 @@ def _use(place: str):
 
 # no rows means 0 for these; for the others no rows means no value
 ZERO_WHEN_EMPTY = frozenset({"count", "count_distinct", "sum"})
-# the Metric DocType's Select shows Desk's words; they mean these
-DOCTYPE_AGGREGATES = {
-	"Count": "count",
-	"Count Distinct": "count_distinct",
-	"Sum": "sum",
-	"Average": "avg",
-	"Min": "min",
-	"Max": "max",
-}
-DOCTYPE_FORMATS = {"Number": "number", "Currency": "currency", "Percent": "percent"}
 # a change compares each period with the one before
 NEEDS_TIME = frozenset({"change", "percent_change"})
-GOOD_DIRECTIONS = ("Higher", "Lower")
 
 KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # a currency as its code: a fieldname is lower-case, so the two are never confused
@@ -2174,86 +2163,6 @@ def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
 			if ref not in keys:
 				refuse(_("{0}: the formula names {1}, which no part has as its key").format(where, ref))
 	return replace(m, name=name)
-
-
-# a Metric document as a metric of the spec
-
-
-def metric_of_doc(doc) -> AggregateMetric | FormulaMetric:
-	"""A Metric document (or its dict) as the metric it computes, read as its `version` says. A
-	formula's references name Metric documents; here they become saved parts, so the formula is
-	complete in itself."""
-	return _read(_metric_body(doc), "metric", _metric_doc)
-
-
-def metric_version(doc) -> int:
-	"""The lowest version of Frappe that reads a Metric document, which it stores on save."""
-	return _lowest_version(_metric_doc, {k: v for k, v in _metric_body(doc).items() if k != "version"})
-
-
-def _metric_body(doc) -> dict:
-	d = doc.as_dict() if hasattr(doc, "as_dict") else dict(doc)
-	# a document saved before it had a version holds 0, which says none
-	return {k: v for k, v in d.items() if k != "version" or v}
-
-
-def _metric_doc(value: dict) -> AggregateMetric | FormulaMetric:
-	d = frappe._dict(value)
-	name = d.name or d.metric_name
-	where = _("Metric {0}").format(name)
-	label = name
-	shape = "formula" if d.type == "Formula" else "metric"
-	fmt = _choice(DOCTYPE_FORMATS.get(d.format or "Number"), f"{shape}.format", f"{where}: format")
-	precision = int(d.decimals) if d.decimals not in (None, "") else None
-	good = d.good_direction or None
-	if good not in (None, *GOOD_DIRECTIONS):
-		refuse(
-			_("{0} is not a value of {1}. Use one of: {2}").format(
-				frappe.bold(repr(good)), f"{where}: good_direction", ", ".join(GOOD_DIRECTIONS)
-			)
-		)
-	key = key_of(name)
-	if d.type == "Formula":
-		if d.currency:
-			refuse(_("{0}: a formula's currency is its parts'").format(where))
-		formula = _text(d.formula, f"{where}: formula", most=1000)
-		parse_formula(formula)
-		parts, refs = [], {}
-		for ref in dict.fromkeys(FORMULA_REF.findall(formula)):
-			k, n = key_of(ref), 2
-			while k in {p.key for p in parts} or k == key:
-				k, n = f"{key_of(ref)}_{n}", n + 1
-			refs[ref] = k
-			parts.append(SavedMetric(ref, k))
-		return FormulaMetric(
-			key=key,
-			label=label,
-			formula=FORMULA_REF.sub(lambda m: "{" + refs[m.group(1)] + "}", formula),
-			parts=tuple(parts),
-			format=fmt,
-			precision=precision,
-			good_direction=good,
-			name=name,
-		)
-	aggregate = _choice(
-		DOCTYPE_AGGREGATES.get(d.aggregate or "Count"), "metric.aggregate", f"{where}: aggregate"
-	)
-	filters = loads(d.filters) if isinstance(d.filters, str) else d.filters
-	return AggregateMetric(
-		key=key,
-		label=label,
-		aggregate=aggregate,
-		doctype=_text(d.document_type, f"{where}: document_type"),
-		field=_path(d.field or None, f"{where}: field", required=aggregate != "count")
-		if aggregate != "count"
-		else None,
-		filters=parse_filters(filters or [], f"{where}: filters"),
-		date_field=_path(d.date_field or None, f"{where}: date_field", required=False),
-		**_amount(fmt, _currency(d.currency or None, f"{where}: currency"), aggregate, False, where),
-		precision=precision,
-		good_direction=good,
-		name=name,
-	)
 
 
 # formulas: numbers, {references} and + - * / ( )

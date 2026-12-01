@@ -26,7 +26,7 @@ def awesomebar_search(txt: str) -> list[dict]:
 	):
 		if not frappe.has_permission(doctype, "read"):
 			continue
-		kind_field = "chart_type" if doctype == "Chart" else "aggregate"
+		kind_field = "chart_type" if doctype == "Chart" else "type"
 		found = frappe.get_list(
 			doctype,
 			filters=[[title_field, "like", like]],

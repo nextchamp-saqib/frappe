@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.analytics.api import get_dashboards, get_list, where_used
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 READER = "qzx-list-reader@example.com"
@@ -28,12 +29,7 @@ class TestLists(IntegrationTestCase):
 		self.made = {}
 		for doctype in ("ToDo", "Error Log"):
 			metric = frappe.get_doc(
-				{
-					"doctype": "Metric",
-					"metric_name": f"Qzx List {doctype}",
-					"document_type": doctype,
-					"aggregate": "Count",
-				}
+				metric_doc(f"Qzx List {doctype}", {"doctype": doctype, "aggregate": "count"})
 			).insert()
 			spec = {"version": 1, "metrics": [{"key": "n", "metric": metric.name}]}
 			chart = frappe.get_doc(
@@ -106,12 +102,13 @@ class TestLists(IntegrationTestCase):
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
 		formula = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "Qzx List Formula",
-				"type": "Formula",
-				"formula": f"{{{todo}}} + {{{errors}}}",
-			}
+			metric_doc(
+				"Qzx List Formula",
+				{
+					"formula": "{todo} + {errors}",
+					"parts": [{"metric": todo, "key": "todo"}, {"metric": errors, "key": "errors"}],
+				},
+			)
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Metric", formula.name, force=True)
 		used = where_used(todo)

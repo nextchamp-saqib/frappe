@@ -4,6 +4,7 @@
 
 import frappe
 from frappe.analytics.access import who_can_change
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 READER = "acc-reader@example.com"
@@ -74,12 +75,7 @@ class TestMetricLock(IntegrationTestCase):
 			frappe.get_doc({"doctype": "User", "email": READER, "first_name": "Acc"}).insert()
 		frappe.get_doc("User", READER).add_roles("Desk User")
 		cls.metric = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "ACC Error Logs",
-				"document_type": "Error Log",
-				"aggregate": "Count",
-			}
+			metric_doc("ACC Error Logs", {"doctype": "Error Log", "aggregate": "count"})
 		).insert()
 
 	def test_a_reader_who_cannot_read_its_doctype_is_told_why(self):
@@ -94,13 +90,10 @@ class TestMetricLock(IntegrationTestCase):
 		from frappe.analytics.api import get_metric_named_fields
 
 		metric = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "ACC Seen Error Logs",
-				"document_type": "Error Log",
-				"aggregate": "Count",
-				"filters": '[["seen", "=", 1]]',
-			}
+			metric_doc(
+				"ACC Seen Error Logs",
+				{"doctype": "Error Log", "aggregate": "count", "filters": [["seen", "=", 1]]},
+			)
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
 		with self.set_user(READER):

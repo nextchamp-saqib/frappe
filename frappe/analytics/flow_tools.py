@@ -14,8 +14,7 @@ import frappe
 from frappe import _
 from frappe.analytics import api, check_enabled, engine, is_enabled
 from frappe.analytics.spec import (
-	DOCTYPE_AGGREGATES,
-	DOCTYPE_FORMATS,
+	CURRENT_VERSION,
 	dump,
 	dump_stored,
 	parse,
@@ -28,8 +27,6 @@ from frappe.utils import strip_html
 
 ChartType = Literal["Number", "Line", "Bar", "Row", "Donut", "Table", "List"]
 Width = Literal["Full", "Half", "Third", "Quarter"]
-Aggregate = Literal["count", "count_distinct", "sum", "avg", "min", "max"]
-Format = Literal["number", "currency", "percent"]
 Interval = Literal["Hour", "Day", "Week", "Month", "Quarter", "Year"]
 
 # what the model reads of a result; the chart itself shows every row
@@ -357,16 +354,17 @@ def insights_save_chart(
 
 
 def _metric_words(args: dict) -> str:
-	what = args.get("formula") or " ".join(
-		str(args.get(k)) for k in ("aggregate", "field", "doctype") if args.get(k)
+	metric = args.get("metric") if isinstance(args.get("metric"), dict) else {}
+	what = metric.get("formula") or " ".join(
+		str(metric.get(k)) for k in ("aggregate", "field", "doctype") if metric.get(k)
 	)
 	lines = [_("Save the metric {0}: {1}").format(args.get("name", "?"), what)]
-	if args.get("filters"):
-		lines.append(_("Where: {0}").format(json.dumps(args["filters"], default=str)))
-	if args.get("date_field"):
-		lines.append(_("Dated by: {0}").format(args["date_field"]))
-	if args.get("decimals") is not None:
-		lines.append(_("Decimal places: {0}").format(args["decimals"]))
+	if metric.get("filters"):
+		lines.append(_("Where: {0}").format(json.dumps(metric["filters"], default=str)))
+	if metric.get("date_field"):
+		lines.append(_("Dated by: {0}").format(metric["date_field"]))
+	if metric.get("precision") is not None:
+		lines.append(_("Decimal places: {0}").format(metric["precision"]))
 	return "\n".join(lines)
 
 
@@ -375,55 +373,30 @@ def _metric_words(args: dict) -> str:
 	confirm_prompt=lambda args: _metric_words(args),
 	display_template="Saving the metric {{ name }}",
 )
-def insights_save_metric(
-	name: str,
-	description: str,
-	doctype: str | None = None,
-	aggregate: Aggregate | None = None,
-	field: str | None = None,
-	filters: list[list] | None = None,
-	date_field: str | None = None,
-	formula: str | None = None,
-	format: Format = "number",
-	currency: str | None = None,
-	decimals: int | None = None,
-	*,
-	ctx: ToolContext,
-) -> dict:
+def insights_save_metric(name: str, description: str, metric: dict, *, ctx: ToolContext) -> dict:
 	"""Save a Metric: a number people reuse by name, in charts and other metrics. Only some roles
-	may; a refusal says so. `currency` says where an aggregate's currency is read when its field
-	does not say it, as on a spec's value. `decimals` (0 to 6) is how many decimal places it shows;
-	left out, 0 for a count and 2 otherwise.
+	may; a refusal says so.
 
-	Either an aggregate (`doctype`, `aggregate`, `field` unless it counts, `filters` as
-	[field, operator, value] lists, `date_field` for periods), or a `formula` over saved Metrics by
-	name, such as "{Net Sales} / {Sales Invoices}". A spec then names it as {"metric": name}.
+	`metric` is a metric as a spec holds one, without `key`, `label` and `show_as` (its name is its
+	label; a chart that uses it says how it is shown): an aggregate (`doctype`, `parent_doctype` for
+	a child table's rows, `aggregate`, `field` unless it counts, `filters`, `date_field` for periods,
+	`format`, `currency`, `precision` for its decimal places), or a `formula` whose `parts` are saved
+	Metrics, such as {"formula": "{net} / {invoices}", "parts": [{"metric": "Net Sales", "key":
+	"net"}, {"metric": "Sales Invoices", "key": "invoices"}]}. Either may say `good_direction`
+	("higher" or "lower"). A spec then names it as {"metric": name}.
 	"""
 	check_enabled()
 	_check_create("Metric")
-	values = {
-		"doctype": "Metric",
-		"metric_name": name,
-		"description": description,
-		"format": {v: k for k, v in DOCTYPE_FORMATS.items()}[format],
-		# a Select of "0" to "6": a number it does not hold is refused by the field's own check
-		"decimals": None if decimals is None else str(decimals),
-	}
-	if formula:
-		values.update({"type": "Formula", "formula": formula, "date_field": date_field})
-	else:
-		values.update(
-			{
-				"type": "Aggregate",
-				"document_type": doctype,
-				"aggregate": {v: k for k, v in DOCTYPE_AGGREGATES.items()}[aggregate or "count"],
-				"field": field,
-				"filters": json.dumps(filters) if filters else None,
-				"date_field": date_field,
-				"currency": currency,
-			}
-		)
-	doc = frappe.get_doc(values).insert()
+	if not isinstance(metric, dict):
+		frappe.throw(_("metric must be an object"))
+	doc = frappe.get_doc(
+		{
+			"doctype": "Metric",
+			"metric_name": name,
+			"description": description,
+			"spec": json.dumps({"version": CURRENT_VERSION, **metric}),
+		}
+	).insert()
 	return {"metric": doc.name, "link": metric_href(doc.name), "use_as": {"metric": doc.name}}
 
 

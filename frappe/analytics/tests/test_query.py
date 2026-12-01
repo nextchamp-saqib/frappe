@@ -10,6 +10,7 @@ import frappe
 from frappe.analytics import api, engine, links
 from frappe.analytics.engine import RunOptions, run
 from frappe.analytics.spec import parse_filters
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate
 from frappe.utils.data import get_first_day, get_first_day_of_week, get_quarter_start, get_year_start
@@ -145,32 +146,31 @@ class TestQuery(IntegrationTestCase):
 			if frappe.db.exists("Metric", name):
 				frappe.delete_doc("Metric", name, force=True)
 		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "AQ Order Total",
-				"document_type": ORDER,
-				"aggregate": "Sum",
-				"field": "amount",
-				"date_field": "posting_date",
-				"format": "Currency",
-			}
+			metric_doc(
+				"AQ Order Total",
+				{
+					"doctype": ORDER,
+					"aggregate": "sum",
+					"field": "amount",
+					"date_field": "posting_date",
+					"format": "currency",
+				},
+			)
 		).insert()
 		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "AQ Orders",
-				"document_type": ORDER,
-				"aggregate": "Count",
-				"date_field": "posting_date",
-			}
+			metric_doc("AQ Orders", {"doctype": ORDER, "aggregate": "count", "date_field": "posting_date"})
 		).insert()
 		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "AQ Average",
-				"type": "Formula",
-				"formula": "{AQ Order Total} / {AQ Orders}",
-			}
+			metric_doc(
+				"AQ Average",
+				{
+					"formula": "{aq_order_total} / {aq_orders}",
+					"parts": [
+						{"metric": "AQ Order Total", "key": "aq_order_total"},
+						{"metric": "AQ Orders", "key": "aq_orders"},
+					],
+				},
+			)
 		).insert()
 		frappe.db.commit()
 
@@ -776,13 +776,7 @@ class TestQuery(IntegrationTestCase):
 		"""Metrics of other DocTypes that sort first do not crowd out the ones asked for."""
 		others = [
 			frappe.get_doc(
-				{
-					"doctype": "Metric",
-					"metric_name": f"AQ 0{i:02d} Returns",
-					"document_type": RETURN,
-					"aggregate": "Count",
-					"certified": 1,
-				}
+				metric_doc(f"AQ 0{i:02d} Returns", {"doctype": RETURN, "aggregate": "count"}, certified=1)
 			).insert()
 			for i in range(100)
 		]
@@ -794,13 +788,7 @@ class TestQuery(IntegrationTestCase):
 	def test_search_reads_past_a_page_of_metrics_the_user_cannot_compute(self):
 		locked = [
 			frappe.get_doc(
-				{
-					"doctype": "Metric",
-					"metric_name": f"AQ 0{i:02d} Errors",
-					"document_type": "Error Log",
-					"aggregate": "Count",
-					"certified": 1,
-				}
+				metric_doc(f"AQ 0{i:02d} Errors", {"doctype": "Error Log", "aggregate": "count"}, certified=1)
 			).insert()
 			for i in range(100)
 		]

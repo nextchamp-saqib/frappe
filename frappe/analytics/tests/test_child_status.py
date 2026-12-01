@@ -6,6 +6,7 @@ differ from it."""
 
 import frappe
 from frappe.analytics import api, engine, flow_tools
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 ORDER, LINE = "CS Order", "CS Order Line"
@@ -140,21 +141,30 @@ class TestChildStatus(IntegrationTestCase):
 		)
 		self.assertEqual(api.condition_in_words(["docstatus", "=", 1], ORDER), "Document Status is Submitted")
 
-	def test_a_metric_of_a_child_tables_rows_is_refused_when_saved(self):
-		"""A Metric names no parent, so the engine could never read it: refused in words, not at
-		every run with a system message."""
+	def test_a_metric_of_a_child_tables_rows_reads_them_through_its_document(self):
+		"""A Metric names the document its rows are read through, as a chart's metric does, and says
+		whose status it counts by (ticket 163's first pick)."""
+		filters = [["parent.docstatus", "!=", 2]]
 		metric = frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": "CS Lines",
-				"type": "Aggregate",
-				"document_type": LINE,
-				"aggregate": "Count",
-			}
+			metric_doc(
+				"CS Lines",
+				{"doctype": LINE, "parent_doctype": ORDER, "aggregate": "count", "filters": filters},
+			)
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
+		self.assertEqual((metric.type, metric.document_type), ("Aggregate", LINE))
+		self.assertEqual(api.query({"version": 1, "metrics": [{"metric": metric.name}]})["rows"], [[3]])
+		[found] = api.search_metrics(names=[metric.name])
+		self.assertEqual(found["parent_doctype"], ORDER)
+		self.assertEqual(
+			found["words"], f"Count of {LINE} rows where {ORDER} \u203a Document Status is not Cancelled"
 		)
+		self.assertIsNone(api.get_metric_lock(metric.name))
+		# one that names no document is refused in words when saved, as a chart's metric is
 		with self.assertRaises(frappe.ValidationError) as caught:
-			metric.insert()
-		self.assertIn("Save a chart of its rows instead", str(caught.exception))
+			frappe.get_doc(metric_doc("CS Lines Alone", {"doctype": LINE, "aggregate": "count"})).insert()
+		frappe.clear_last_message()
+		self.assertIn("name the one it is read through as parent_doctype", str(caught.exception))
 
 	def test_a_table_opened_without_its_document_is_read_through_one_the_reader_reads(self):
 		"""Its first parent by name (CS Ledger) is one the reader may not read: the address with no

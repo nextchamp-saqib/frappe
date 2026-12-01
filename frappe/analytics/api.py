@@ -13,7 +13,7 @@ import re
 from dataclasses import replace
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.analytics import OFTEN_GROUPED, check_enabled, engine, links
 from frappe.analytics import rows as point_rows
 from frappe.analytics.calculated import kind_of
@@ -26,6 +26,7 @@ from frappe.analytics.spec import (
 	ANY_TIME,
 	EACH_FIELDS,
 	AggregateMetric,
+	AnyOf,
 	Arithmetic,
 	DateRange,
 	Filter,
@@ -38,6 +39,7 @@ from frappe.analytics.spec import (
 	dump,
 	dump_period,
 	dump_rows,
+	dump_stored_metric,
 	filter_fields,
 	key_of,
 	leaves,
@@ -1981,8 +1983,14 @@ def get_metric_lock(name: str) -> str | None:
 	page says it once, as a chart's lock, rather than asking for numbers and fields it is refused."""
 	check_enabled()
 	frappe.read_doc("Metric", name)
-	denied = [d for d in sorted(engine.metric_doctypes(name)) if not links.can_read(d)]
+	denied = metric_access(name)
 	return _locked_message(denied) if denied else None
+
+
+def metric_access(name: str) -> list[str]:
+	"""What the user lacks to compute the saved Metric `name`, by the rule a chart that holds it
+	follows (`chart_access`): a child table is read through its parent, a formula through its parts."""
+	return chart_access(Spec(metrics=(SavedMetric(name, key_of(name)),)))
 
 
 @frappe.whitelist()
@@ -1992,21 +2000,17 @@ def get_metric_named_fields(name: str) -> list[dict]:
 	`get_field_labels` gives them: what its page needs to say its filters in words ("Published is
 	Yes") to a reader refused its DocType's rows, never their stored values (critic 5 #20)."""
 	check_enabled()
-	doc = frappe.read_doc("Metric", name)
-	if doc.type == "Formula" or not doc.document_type:
+	frappe.read_doc("Metric", name)
+	metric = engine.read_metric(name)
+	if not isinstance(metric, AggregateMetric):
 		return []
-	# (DocType, field): a 4-part filter names a child table's field by its own DocType
-	named = [(doc.document_type, doc.field), (doc.document_type, doc.date_field)]
-	for f in loads(doc.filters) or []:
-		if isinstance(f, list | tuple) and len(f) >= 3:
-			named.append((f[0], f[1]) if len(f) == 4 else (doc.document_type, f[0]))
+	named = [metric.field, metric.date_field, *(f.field for f in leaves(metric.filters))]
 	out = []
 	seen = set()
-	for doctype, fieldname in named:
+	for fieldname in named:
 		if not fieldname or "." in fieldname or fieldname in seen:
 			continue
-		through = doc.document_type if doc.document_type in links.parents_of(doctype) else None
-		if not (field := _named_field(doctype, fieldname, through)):
+		if not (field := _named_field(metric.doctype, fieldname, metric.parent_doctype)):
 			continue
 		seen.add(fieldname)
 		out.append({**field, "is_date": field["fieldtype"] in ("Date", "Datetime")})
@@ -2123,39 +2127,27 @@ def _search_metrics(like: str | None, doctype: str | None, names) -> list[dict]:
 			"Metric",
 			filters=filters,
 			or_filters=or_filters,
-			fields=[
-				"name",
-				"metric_name",
-				"description",
-				"type",
-				"document_type",
-				"aggregate",
-				"field",
-				"date_field",
-				"formula",
-				"filters",
-				"format",
-				"decimals",
-				"certified",
-				"good_direction",
-			],
+			fields=["name", "metric_name", "description", "type", "document_type", "certified"],
 			order_by="certified desc, metric_name asc, name asc",
 			limit=SEARCH_LIMIT,
 			limit_start=start,
 		)
 		for m in rows:
+			metric = engine.read_metric(m.name)
 			doctypes = engine.metric_doctypes(m.name)
-			if not doctypes or not all(links.can_read(d) for d in doctypes):
+			if not metric or not doctypes or metric_access(m.name):
 				continue
 			m["doctype"] = next(iter(doctypes)) if len(doctypes) == 1 else None
 			m["doctypes"] = sorted(doctypes)
 			if doctype and m["doctype"] != doctype:
 				continue
-			m["filters"] = loads(m.filters) or []
-			if m.type == "Formula" and not m.date_field:
-				m["date_field"] = engine.formula_date_field(m.formula)
-			m["field_label"] = _field_label(m)
-			m["words"] = in_words(m)
+			# what the Metric stores, and what is read of it: its date and its words
+			m["spec"] = dump_stored_metric(metric)
+			if isinstance(metric, AggregateMetric) and metric.parent_doctype:
+				m["parent_doctype"] = metric.parent_doctype
+			m["date_field"] = engine.metric_date_field(metric)
+			m["field_label"] = _field_label(metric)
+			m["words"] = in_words(metric, m["field_label"])
 			m["key"] = key_of(m.name)
 			out.append(m)
 			if len(out) == SEARCH_LIMIT:
@@ -2166,47 +2158,59 @@ def _search_metrics(like: str | None, doctype: str | None, names) -> list[dict]:
 
 def _field_label(metric) -> str | None:
 	"""The label a person reads for the aggregated field ("Grand Total"), not its fieldname."""
-	field = metric.get("field")
-	if not field or metric.get("type") == "Formula":
+	if not isinstance(metric, AggregateMetric) or not metric.field:
 		return None
 	try:
-		return frappe.get_meta(metric.get("document_type")).get_label(field)
+		return frappe.get_meta(metric.doctype).get_label(metric.field)
 	except frappe.DoesNotExistError:
 		frappe.clear_last_message()
-		return field
+		return metric.field
 
 
-def in_words(m: dict) -> str:
-	if m.get("type") == "Formula":
-		return _("Computed as {0}").format(readable_formula(m.get("formula") or ""))
-	of = _("{0} rows").format(_(m.get("document_type")))
-	aggregate = m.get("aggregate") or "Count"
-	if aggregate == "Count":
+AGGREGATE_WORDS = {
+	"sum": _lt("Sum of {0}"),
+	"avg": _lt("Average of {0}"),
+	"min": _lt("Minimum of {0}"),
+	"max": _lt("Maximum of {0}"),
+	"count_distinct": _lt("Unique count of {0}"),
+}
+
+
+def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = None) -> str:
+	"""What a saved metric computes, as its description in a list says it."""
+	if isinstance(metric, FormulaMetric):
+		names = {p.key: p.metric for p in metric.parts}
+		return _("Computed as {0}").format(readable_formula(metric.formula, names))
+	of = _("{0} rows").format(_(metric.doctype))
+	if metric.aggregate == "count":
 		text = _("Count of {0}").format(of)
 	else:
-		word = {
-			"Sum": _("Sum of {0}"),
-			"Average": _("Average of {0}"),
-			"Min": _("Minimum of {0}"),
-			"Max": _("Maximum of {0}"),
-			"Count Distinct": _("Unique count of {0}"),
-		}.get(aggregate, aggregate + " {0}")
-		text = _("{0} of {1}").format(word.format(m.get("field_label") or m.get("field")), of)
-	conditions = [condition_in_words(f, m.get("document_type")) for f in m.get("filters") or []]
-	if conditions:
-		text += " " + _("where {0}").format(_(" and ").join(conditions))
+		word = str(AGGREGATE_WORDS[metric.aggregate])
+		text = _("{0} of {1}").format(word.format(field_label or metric.field), of)
+	if metric.filters:
+		said = [_condition_said(f, metric.doctype, metric.parent_doctype) for f in metric.filters]
+		text += " " + _("where {0}").format(_(" and ").join(said))
 	return text
 
 
-def condition_in_words(f, doctype=None) -> str:
-	"""A metric's filter as its description says it: the field's label, then `condition_words`."""
+def _condition_said(f, doctype: str, parent_doctype: str | None) -> str:
+	"""A filter in words; one of several, in brackets, its parts joined by "or" or "and"."""
+	if isinstance(f, Filter):
+		return condition_in_words(f, doctype, parent_doctype)
+	joined = _(" or ") if isinstance(f, AnyOf) else _(" and ")
+	return "(" + joined.join(_condition_said(x, doctype, parent_doctype) for x in f.items) + ")"
+
+
+def condition_in_words(f, doctype=None, parent_doctype: str | None = None) -> str:
+	"""A metric's filter as its description says it: the field's label, then `condition_words`. A
+	child table's rows are read through `parent_doctype` (default: `links.parent_of`'s)."""
 	field, op, value = f
 	label, kind, check = field, None, False
 	if doctype and field in ("docstatus", PARENT_STATUS):
 		label, kind = _("Document Status"), "list"
 		if field == PARENT_STATUS:
 			# a child row's document's status, said with whose it is, as Explore's panel says it
-			label = " \u203a ".join((_(links.parent_of(doctype)), label))
+			label = " \u203a ".join((_(links.parent_of(doctype, parent_doctype)), label))
 		words = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}
 		value = (
 			[words.get(frappe.utils.cint(v), v) for v in value]
@@ -2375,10 +2379,7 @@ def where_used(metric: str) -> dict:
 			if i.parent in readable:
 				on.setdefault(i.chart, set()).add(i.parent)
 	metrics = [
-		m
-		for m in users["metrics"]
-		if frappe.has_permission("Metric", "read", m)
-		and all(links.can_read(d) for d in engine.metric_doctypes(m))
+		m for m in users["metrics"] if frappe.has_permission("Metric", "read", m) and not metric_access(m)
 	]
 	# what uses it that the user may not read: the Metric cannot be deleted for those too, so its
 	# Delete confirm says so before Delete is offered (critic 6 #28)
@@ -2487,7 +2488,7 @@ def _list_page(doctype, fields, filters, order_by, start: int, limit: int) -> li
 		# as its page's lock (`get_metric_lock`)
 		for row in rows:
 			if row.get("name"):
-				row["locked"] = not all(links.can_read(d) for d in engine.metric_doctypes(row.name))
+				row["locked"] = bool(metric_access(row.name))
 	for row in rows:
 		if row.get("modified_by"):
 			row["modified_by_name"] = frappe.utils.get_fullname(row["modified_by"])

@@ -77,9 +77,9 @@ from frappe.analytics.spec import (
 	filter_fields,
 	is_currency_code,
 	leaves,
-	metric_of_doc,
 	parse,
 	parse_formula,
+	parse_stored_metric,
 )
 from frappe.analytics.spec import Order as SpecOrder
 from frappe.analytics.steps import StepQuery, StepSource
@@ -1761,14 +1761,35 @@ def order_value(fieldtype: str | None):
 # metrics
 
 
-def load_metric(name: str):
-	"""A Metric document the user may read, as the metric it computes."""
+def load_metric(name: str) -> AggregateMetric | FormulaMetric:
+	"""A Metric document the user may read, as the metric it computes: the one reader of its spec
+	for a query."""
 	if not isinstance(name, str) or not frappe.db.exists("Metric", name, cache=True):
 		frappe.throw(_("Metric {0} not found").format(name), frappe.DoesNotExistError)
 	doc = frappe.get_cached_doc("Metric", name)
 	if not frappe.has_permission("Metric", "read", doc):
 		frappe.throw(_("Not permitted to read Metric {0}").format(name), frappe.PermissionError)
-	return metric_of_doc(doc)
+	return parse_stored_metric(doc.spec, doc.name)
+
+
+def read_metric(name: str) -> AggregateMetric | FormulaMetric | None:
+	"""A Metric as the metric it computes, whoever asks: what names what and what it reads, which
+	the callers filter by the user's permissions. None for a name that is no Metric, or a spec this
+	version cannot read."""
+	if not isinstance(name, str) or not frappe.db.exists("Metric", name, cache=True):
+		return None
+	doc = frappe.get_cached_doc("Metric", name)
+	try:
+		return parse_stored_metric(doc.spec, doc.name)
+	except frappe.ValidationError:
+		frappe.clear_last_message()
+		return None
+
+
+def metric_parts(name: str) -> list[str]:
+	"""The Metrics a formula Metric names; none for an aggregate."""
+	metric = read_metric(name)
+	return [p.metric for p in metric.parts] if isinstance(metric, FormulaMetric) else []
 
 
 def metric_column(metric, query):
@@ -2208,28 +2229,25 @@ class DocTypeRead:
 		return q
 
 
-def formula_date_field(formula: str | None) -> str | None:
-	"""The date field a saved formula with none of its own reads over time: that of the first
-	Metric it names that has one."""
-	for ref in FORMULA_REF.findall(formula or ""):
-		if field := frappe.get_cached_value("Metric", ref, "date_field"):
+def metric_date_field(metric: AggregateMetric | FormulaMetric, depth=0) -> str | None:
+	"""The date field a saved metric reads over time: an aggregate's own, a formula's that of the
+	first part that has one, as Explore offers its period."""
+	if isinstance(metric, AggregateMetric):
+		return metric.date_field
+	if depth > MAX_FORMULA_DEPTH:
+		return None
+	for p in metric.parts:
+		if (part := read_metric(p.metric)) and (field := metric_date_field(part, depth + 1)):
 			return field
 	return None
 
 
 def metric_doctypes(m, depth=0) -> set[str]:
 	"""The DocTypes a Metric document reads, through formulas; a name that is no Metric reads none."""
-	if depth > MAX_FORMULA_DEPTH:
-		return set()
-	row = frappe.get_cached_value("Metric", m, ["type", "document_type", "formula"], as_dict=True)
-	if not row:
-		return set()
-	if row.type == "Formula":
-		out = set()
-		for ref in FORMULA_REF.findall(row.formula or ""):
-			out |= metric_doctypes(ref, depth + 1)
-		return out
-	return {row.document_type} if row.document_type else set()
+	metric = read_metric(m) if depth <= MAX_FORMULA_DEPTH else None
+	if isinstance(metric, FormulaMetric):
+		return set().union(*(metric_doctypes(p.metric, depth + 1) for p in metric.parts))
+	return {metric.doctype} if metric else set()
 
 
 def spec_doctypes(spec: Spec | Rows) -> set[str]:

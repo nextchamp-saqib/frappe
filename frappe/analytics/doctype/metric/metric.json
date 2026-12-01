@@ -10,21 +10,10 @@
   "type",
   "certified",
   "column_break_main",
-  "format",
-  "decimals",
-  "good_direction",
-  "description",
-  "source_section",
   "document_type",
-  "date_field",
-  "column_break_source",
-  "aggregate",
-  "field",
-  "currency",
-  "filters",
-  "formula_section",
-  "formula",
-  "version"
+  "description",
+  "spec_section",
+  "spec"
  ],
  "fields": [
   {
@@ -37,14 +26,14 @@
    "unique": 1
   },
   {
-   "default": "Aggregate",
+   "description": "Set from the spec: an aggregate or a formula",
    "fieldname": "type",
    "fieldtype": "Select",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Type",
    "options": "Aggregate\nFormula",
-   "reqd": 1
+   "read_only": 1
   },
   {
    "default": "0",
@@ -59,18 +48,14 @@
    "fieldtype": "Column Break"
   },
   {
-   "default": "Number",
-   "fieldname": "format",
-   "fieldtype": "Select",
-   "label": "Format",
-   "options": "Number\nCurrency\nPercent"
-  },
-  {
-   "description": "Which way of a change is good news. Empty: a change is shown without a colour.",
-   "fieldname": "good_direction",
-   "fieldtype": "Select",
-   "label": "Better When",
-   "options": "\nHigher\nLower"
+   "description": "Set from the spec: the DocType an aggregate reads; none for a formula",
+   "fieldname": "document_type",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Document Type",
+   "options": "DocType",
+   "read_only": 1
   },
   {
    "fieldname": "description",
@@ -78,92 +63,22 @@
    "label": "Description"
   },
   {
-   "depends_on": "eval: doc.type == 'Aggregate'",
-   "fieldname": "source_section",
-   "fieldtype": "Section Break",
-   "label": "Source"
+   "fieldname": "spec_section",
+   "fieldtype": "Section Break"
   },
   {
-   "fieldname": "document_type",
-   "fieldtype": "Link",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "label": "Document Type",
-   "mandatory_depends_on": "eval: doc.type == 'Aggregate'",
-   "options": "DocType"
-  },
-  {
-   "description": "The default time field. Charts over time bucket by it.",
-   "fieldname": "date_field",
-   "fieldtype": "Select",
-   "label": "Date Field"
-  },
-  {
-   "fieldname": "column_break_source",
-   "fieldtype": "Column Break"
-  },
-  {
-   "default": "Count",
-   "fieldname": "aggregate",
-   "fieldtype": "Select",
-   "label": "Aggregate",
-   "mandatory_depends_on": "eval: doc.type == 'Aggregate'",
-   "options": "Count\nSum\nAverage\nMin\nMax\nCount Distinct"
-  },
-  {
-   "depends_on": "eval: doc.aggregate != 'Count'",
-   "fieldname": "field",
-   "fieldtype": "Select",
-   "label": "Of Field",
-   "mandatory_depends_on": "eval: doc.type == 'Aggregate' && doc.aggregate != 'Count'"
-  },
-  {
-   "description": "Where an amount's currency is read when its field does not say it: a currency code, or a field or path of Links that holds the currency.",
-   "fieldname": "currency",
-   "fieldtype": "Data",
-   "hidden": 1,
-   "label": "Currency"
-  },
-  {
-   "description": "The engine's filter list, for example [[\"docstatus\", \"=\", 1]]",
-   "fieldname": "filters",
+   "description": "The metric, as a chart's spec holds one, with its version (frappe.analytics.spec)",
+   "fieldname": "spec",
    "fieldtype": "Code",
-   "label": "Filters",
-   "options": "JSON"
-  },
-  {
-   "depends_on": "eval: doc.type == 'Formula'",
-   "fieldname": "formula_section",
-   "fieldtype": "Section Break",
-   "label": "Formula"
-  },
-  {
-   "description": "Arithmetic over other metrics in braces, for example {Net Sales} / {Sales Invoices}. Type { to pick a metric.",
-   "fieldname": "formula",
-   "fieldtype": "Code",
-   "label": "Formula",
-   "mandatory_depends_on": "eval: doc.type == 'Formula'"
-  },
-  {
-   "description": "The lowest version of Frappe that reads this metric, set on save",
-   "fieldname": "version",
-   "fieldtype": "Int",
-   "hidden": 1,
-   "label": "Version",
-   "read_only": 1
-  },
-  {
-   "description": "Decimal places. Empty means 0 for counts and 2 otherwise.",
-   "fieldname": "decimals",
-   "fieldtype": "Select",
-   "label": "Decimals",
-   "options": "\n0\n1\n2\n3\n4\n5\n6"
+   "label": "Spec",
+   "options": "JSON",
+   "reqd": 1
   }
  ],
  "icon": "hash",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-30 21:00:00.000000",
+ "modified": "2026-12-01 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Metric",

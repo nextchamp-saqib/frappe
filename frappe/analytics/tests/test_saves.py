@@ -7,6 +7,7 @@ import json
 
 import frappe
 from frappe.analytics import api
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 PREFIX = "ASR"
@@ -191,25 +192,24 @@ class TestSaveAsRead(IntegrationTestCase):
 	# a metric, as its page saves it (only a System Manager may write a Metric)
 
 	def metric(self) -> frappe._dict:
-		return frappe.get_doc(
-			{"doctype": "Metric", "metric_name": "ASR Count", "document_type": "ToDo", "aggregate": "Count"}
-		).insert()
+		return frappe.get_doc(metric_doc("ASR Count", {"doctype": "ToDo", "aggregate": "count"})).insert()
 
 	def test_a_metric_saves_as_read_and_again_with_what_the_save_returned(self):
 		read = self.metric()
 		first = api.save_as_read("Metric", read.name, {"description": "mine"}, str(read.modified))
-		second = api.save_as_read("Metric", read.name, {"decimals": "2"}, str(first["modified"]))
+		places = {"version": 1, "doctype": "ToDo", "aggregate": "count", "precision": 2}
+		second = api.save_as_read("Metric", read.name, {"spec": json.dumps(places)}, str(first["modified"]))
 		stored = frappe.get_doc("Metric", read.name)
-		self.assertEqual((stored.description, stored.decimals), ("mine", "2"))
+		self.assertEqual((stored.description, json.loads(stored.spec)), ("mine", places))
 		self.assertEqual(str(stored.modified), str(second["modified"]))
 
-	def test_a_metrics_decimals_are_its_numbers_places(self):
+	def test_a_metrics_precision_is_its_numbers_places(self):
 		# a DocType is saved in developer mode only when no field takes a name of its controller
 		frappe.get_doc("DocType", "Metric").validate_field_name_conflicts()
 		# no field hides `Document.precision`, which the form calls on every Float field
 		self.assertTrue(callable(frappe.get_doc({"doctype": "Metric"}).precision))
 		metric = self.metric()
-		metric.decimals = "1"
+		metric.spec = json.dumps({"version": 1, "doctype": "ToDo", "aggregate": "count", "precision": 1})
 		metric.save()
 		[column] = api.query({"version": 1, "metrics": [{"metric": metric.name}]})["columns"]
 		self.assertEqual(column["precision"], 1)

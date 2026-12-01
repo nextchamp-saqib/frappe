@@ -6,6 +6,7 @@ import json
 import frappe
 from frappe.analytics.api import get_home, get_list, get_sources, most_first
 from frappe.analytics.terms import singular, stem
+from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 USER = "insights-home-test@example.com"
@@ -105,15 +106,7 @@ class TestInsightsHome(IntegrationTestCase):
 		frappe.get_doc(
 			{"doctype": "Chart", "chart_name": CHART, "chart_type": "Number", "spec": json.dumps(spec)}
 		).insert()
-		frappe.get_doc(
-			{
-				"doctype": "Metric",
-				"metric_name": CHART,
-				"document_type": SELECTED,
-				"aggregate": "Count",
-				"certified": 1,
-			}
-		).insert()
+		frappe.get_doc(metric_doc(CHART, {"doctype": SELECTED, "aggregate": "count"}, certified=1)).insert()
 		self.addCleanup(_clean_selected)
 
 		def offered(home):
