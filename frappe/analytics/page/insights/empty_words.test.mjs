@@ -74,7 +74,7 @@ const CASES = [
       period_reaches: true,
       reached: [territory],
     },
-    "No Sales Invoices in last 3 months for Territory United States",
+    "No Sales Invoices in the last 3 months for Territory United States",
     ["period", "filter:territory"],
   ],
   // -- a card: none under its own; Open in Explore
@@ -87,7 +87,7 @@ const CASES = [
       own: ["Status is Overdue"],
       reached: [company],
     },
-    "No Sales Invoices in last month where Status is Overdue",
+    "No Sales Invoices last month where Status is Overdue",
     ["explore"],
   ],
   [
@@ -123,7 +123,7 @@ const CASES = [
       many: "Sales Invoices",
       own_period: "This month",
     },
-    "No Sales Invoices in this month",
+    "No Sales Invoices this month",
     ["filter:period"],
   ],
   [
@@ -151,7 +151,7 @@ const CASES = [
         ["is_return", "Is Return"],
       ],
     },
-    "No Sales Invoices in this month where Status is Overdue and Is Return is Yes",
+    "No Sales Invoices this month where Status is Overdue and Is Return is Yes",
     ["filter:period", "filter:status", "filter:is_return"],
   ],
   [
@@ -211,6 +211,180 @@ const CASES = [
       reached: [[...company, true], territory],
     },
     "No Sales Invoices for Company Kaveri Traders, Territory United States",
+    ["filter:territory"],
+  ],
+  // -- critic 7 #6: only what the server says emptied it is named and offered (`why.by`)
+  [
+    "page, this month empties it; Document Status emptied nothing",
+    {
+      where: "page",
+      why: { cause: "own", by: ["period"] },
+      many: "Sales Invoices",
+      own_period: "This month",
+      own: [["docstatus", "Document Status is not Cancelled"]],
+      own_keys: [["0:docstatus", "Document Status"]],
+    },
+    "No Sales Invoices this month",
+    ["filter:period"],
+  ],
+  [
+    "page, a status no invoice has; the period and Document Status left rows",
+    {
+      where: "page",
+      why: { cause: "own", by: ["status"] },
+      many: "Sales Invoices",
+      own_period: "Last 12 months",
+      own: [
+        ["docstatus", "Document Status is not Cancelled"],
+        ["status", "Status is Draft"],
+      ],
+      own_keys: [
+        ["0:docstatus", "Document Status"],
+        ["0:status", "Status"],
+      ],
+    },
+    "No Sales Invoices where Status is Draft",
+    ["filter:0:status"],
+  ],
+  [
+    "page, two filters that left nothing only together: said, none offered",
+    {
+      where: "page",
+      why: { cause: "own", by: [] },
+      many: "Sales Invoices",
+      own: [
+        ["customer", "Customer is Agra Builders"],
+        ["status", "Status is Paid"],
+      ],
+      own_keys: [
+        ["0:customer", "Customer"],
+        ["0:status", "Status"],
+      ],
+    },
+    "No Sales Invoices where Customer is Agra Builders and Status is Paid",
+    [],
+  ],
+  // -- critic 7 #5: a saved metric's own filter is the cause: named in words, nothing to press
+  [
+    "page, the metric's own filter (Subcontracting Order)",
+    {
+      where: "page",
+      why: {
+        cause: "own",
+        by: [],
+        value: [
+          {
+            label: "Purchase Order Grand Total",
+            conditions: ["Is Subcontracted is Yes"],
+          },
+        ],
+      },
+      many: "Purchase Orders",
+      own_period: "Last 12 months",
+    },
+    "No Purchase Orders where Is Subcontracted is Yes: Purchase Order Grand Total counts only those",
+    [],
+  ],
+  [
+    "card, the metric's own filter",
+    {
+      why: {
+        cause: "own",
+        by: [],
+        value: [
+          {
+            label: "Purchase Order Grand Total",
+            conditions: ["Is Subcontracted is Yes"],
+          },
+        ],
+      },
+      many: "Purchase Orders",
+      period: "This year",
+      period_reaches: true,
+    },
+    "No Purchase Orders where Is Subcontracted is Yes: Purchase Order Grand Total counts only those",
+    [],
+  ],
+  // -- ticket 162's #6: Explore from an empty card; Company is pinned, so the server does not name it
+  [
+    "page from a card, Kaveri, Territory United States",
+    {
+      where: "page",
+      why: { cause: "own", by: ["territory"] },
+      many: "Sales Invoices",
+      own_period: "This year",
+      own: [
+        ["company", "Company is Kaveri Traders"],
+        ["territory", "Territory is United States"],
+      ],
+      own_keys: [
+        ["0:company", "Company"],
+        ["0:territory", "Territory"],
+      ],
+    },
+    "No Sales Invoices where Territory is United States",
+    ["filter:0:territory"],
+  ],
+  // -- ticket 162's #11: the card's own period (Dec to date) has nothing at all: it is the cause,
+  // not the bar's Territory
+  [
+    "card, a number's own last period empties it alone",
+    {
+      why: { cause: "bar", by: ["period"] },
+      many: "Sales Invoices",
+      own_period: "Last 12 months",
+      reached: [[...company, true], territory],
+      last: { period: "Dec 2026 (to date)", grain: "month", partial: true },
+    },
+    "No Sales Invoices yet this month",
+    ["explore"],
+  ],
+  [
+    "card, a list's own period empties it alone",
+    {
+      why: { cause: "bar", by: ["period"] },
+      many: "Sales Invoices",
+      own_period: "Last month",
+      reached: [territory],
+    },
+    "No Sales Invoices last month",
+    ["explore"],
+  ],
+  // -- ticket 162's #9: a period in the sentence as the subtitle says it, never "in today"
+  [
+    "card, the bar's Today",
+    {
+      why: { cause: "bar", by: ["period"] },
+      many: "Sales Invoices",
+      period: "Today",
+      period_reaches: true,
+      reached: [[...company, true]],
+    },
+    "No Sales Invoices today",
+    ["period"],
+  ],
+  [
+    "card, the bar's This week and a filter",
+    {
+      why: { cause: "bar", by: ["period", "territory"] },
+      many: "Sales Invoices",
+      period: "This week",
+      period_reaches: true,
+      reached: [territory],
+    },
+    "No Sales Invoices this week for Territory United States",
+    ["period", "filter:territory"],
+  ],
+  [
+    "card, the bar's filter alone, the period said nowhere",
+    {
+      why: { cause: "bar", by: ["territory"] },
+      many: "Sales Invoices",
+      period: "This year",
+      period_reaches: true,
+      reached: [[...company, true], territory],
+    },
+    "No Sales Invoices for Territory United States",
     ["filter:territory"],
   ],
 ];
@@ -273,7 +447,7 @@ test("a number says the same words wherever it is drawn (critic 5 A-5)", () => {
     },
     __
   );
-  assert.equal(page.message, "No Sales Invoices in last 12 months");
+  assert.equal(page.message, "No Sales Invoices in the last 12 months");
   assert.deepEqual(
     page.actions.map((a) => a.key),
     ["filter:period"]
@@ -302,5 +476,33 @@ test("an answer whose every row is left out for its currencies says so, not a fi
   assert.equal(
     out.message,
     "Paid minus total leaves out 3 rows: an amount on each says no currency. Advance Paid has no Party Account Currency: fill it in, or filter those rows out."
+  );
+});
+
+test("a number whose period has nothing at all names that period, not the bar's filter (ticket 162's #11)", () => {
+  const card = number_empty(
+    {
+      result: {
+        columns: [{ name: "period", kind: "time" }, count],
+        rows: [["2026-12-01", null]],
+        covers: { interval: "month" },
+        partial: { last: { period: "2026-12-01" } },
+        empty: { doctype: "Sales Invoice", cause: "bar", by: ["period"] },
+      },
+      number: {
+        figures: [],
+        period: "Dec 2026 (to date)",
+        bucket: "2026-12-01",
+      },
+      many: "Sales Invoices",
+      own_period: "Last 12 months",
+      reached: [territory],
+    },
+    __
+  );
+  assert.equal(card.message, "No Sales Invoices yet this month");
+  assert.deepEqual(
+    card.actions.map((a) => a.key),
+    ["explore"]
   );
 });
