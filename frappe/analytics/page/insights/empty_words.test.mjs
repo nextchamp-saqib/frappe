@@ -102,6 +102,18 @@ const CASES = [
     "No Items that Active Subcontracted Items counts",
     ["explore"],
   ],
+  [
+    "card, its own cause with no title and nothing named",
+    { why: { cause: "own" }, many: "Opportunities" },
+    "No Opportunities that this card counts",
+    ["explore"],
+  ],
+  [
+    "card, no cause told (several DocTypes) and nothing named",
+    { many: "rows", title: "Pipeline" },
+    "No rows",
+    [],
+  ],
   // -- a page (Explore, a saved chart): its own, each a button that opens it in the panel
   [
     "page, this month (Kaveri's count)",

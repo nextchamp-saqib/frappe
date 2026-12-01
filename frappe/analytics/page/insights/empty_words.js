@@ -106,12 +106,13 @@ export function empty_words(
 		message = __("No {0} in {1} where {2}", [noun, lower(own_range), conditions]);
 	else if (own_range) message = __("No {0} in {1}", [noun, lower(own_range)]);
 	else if (own.length) message = __("No {0} where {1}", [noun, conditions]);
-	// a page with no cause told (a later step) names nothing it does not know
-	else if (title && (why?.cause === "own" || !page))
-		message = __("No {0} that {1} counts", [noun, title]);
+	// a card names its value, or itself; a page with no cause told (a later step) names nothing
+	// it does not know
+	else if (!page) message = __("No {0} that {1} counts", [noun, title || __("this card")]);
+	else if (title && why?.cause === "own") message = __("No {0} that {1} counts", [noun, title]);
 	else message = __("No {0}", [noun]);
-	const named = own_range || own.length;
-	return { message, actions: page ? own_buttons : named || title ? explore : [] };
+	// a card's own conditions are changed in Explore, always one step away (T3)
+	return { message, actions: page ? own_buttons : explore };
 }
 
 /** What an empty number says, wherever a number is drawn: a dashboard's card, Explore, a saved

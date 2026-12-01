@@ -4,6 +4,7 @@
 // `inject("explore")`.
 //
 // Address: /desk/insights/explore[/<DocType>]?filters=|metric=|chart=|spec=
+import { not_on_site, unsaved } from "./open_states.js";
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 
 import { call } from "frappe-ui";
@@ -137,14 +138,15 @@ export function use_explore(props, { embedded = false } = {}) {
 	const visit = shallowRef(null);
 	const only_visit = () =>
 		Boolean(visit.value) && JSON.stringify(steps.value) === visit.value.after;
-	const dirty = computed(
-		() =>
-			Boolean(chart_ref.value) &&
-			// a saved chart still loading has its steps as saved: nothing changed yet (critic 6 #30)
-			saved_steps.value !== null &&
-			!only_visit() &&
-			JSON.stringify(own_steps.value) !== saved_steps.value &&
-			!same_steps(JSON.parse(saved_steps.value || "[]"), own_steps.value, ctx.value)
+	// a saved chart still loading has its steps as saved: nothing changed yet (critic 6 #30)
+	const dirty = computed(() =>
+		unsaved({
+			chart: chart_ref.value,
+			saved: saved_steps.value,
+			own: own_steps.value,
+			only_visit: only_visit(),
+			same: (a, b) => same_steps(a, b, ctx.value),
+		})
 	);
 	// the steps as the screen opened, once its first result settled them (a default sort, a
 	// date field): work the person did is what differs from them, and only that is kept or asked
@@ -176,7 +178,7 @@ export function use_explore(props, { embedded = false } = {}) {
 	}
 	// a DocType the address names that this site does not have (an app it lacks): said once for the
 	// page, with a way out, never a blank panel and a live Save (grammar T5, T6; critic 6 #44)
-	function not_on_site(name) {
+	function say_not_on_site(name) {
 		load_error.value = __("{0} is not on this site", [__(name)]);
 		load_kind.value = "missing";
 	}
@@ -398,8 +400,8 @@ export function use_explore(props, { embedded = false } = {}) {
 					await ensure_fields(j);
 				} catch (e) {
 					const source = steps.value[j]?.source;
-					if (e?.exc_type !== "DoesNotExistError" || source?.type !== "DocType") throw e;
-					if (mine === request) not_on_site(source.name);
+					if (!not_on_site(e, source)) throw e;
+					if (mine === request) say_not_on_site(source.name);
 					return;
 				}
 			}
