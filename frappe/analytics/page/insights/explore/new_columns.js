@@ -344,8 +344,8 @@ export function users_of(step, key, label_of = (n) => n, __ = ID) {
 		)
 			out.push(__("the value {0}", [value_label(n, label_of, __)]));
 	}
-	if (step.filters.some((f) => filter_names(f).includes(key))) out.push(__("the filter on it"));
-	if (step.sort?.by === key) out.push(__("the order by it"));
+	if (step.filters.some((f) => filter_names(f).some(over))) out.push(__("the filter on it"));
+	if (step.sort && over(step.sort.by)) out.push(__("the order by it"));
 	if (step.date_field === key) out.push(__("the period read on it"));
 	for (const c of new_columns(step))
 		if (c.fieldname !== key && names_of(c.column).includes(key))

@@ -213,6 +213,18 @@ test("removing a column names what rests on it, and takes it along", () => {
     group: [{ field: "days_range" }],
   };
   assert.equal(users_of(ranged, "days")[0], "the grouping by it");
+  // a filter and an order on the ranges are named too, as they go with it
+  const on_ranges = {
+    ...ranged,
+    filters: [["days_range", "=", "Short"]],
+    joins: ["and"],
+    sort: { by: "days_range", order: "asc" },
+  };
+  const said = users_of(on_ranges, "days");
+  assert.ok(
+    said.includes("the filter on it") && said.includes("the order by it"),
+    said
+  );
   const left = without_column(ranged, "days");
   assert.deepEqual(left.group, []);
   assert.deepEqual(left.calculated, []);
