@@ -3,6 +3,7 @@
 // show it the same way on every visit. Only the way's name is kept: its spec is the one the
 // engine offers for the metric as it is now.
 import { call } from "frappe-ui";
+import { metric_card, metric_number } from "./metric_card.js";
 
 const DOCTYPE = "Metric";
 const KEY = "analytics_ways";
@@ -65,4 +66,18 @@ export function keep_way(metric, way) {
 			throw e;
 		});
 	return saving;
+}
+
+/** A metric's card as this person reads it (metric_card.js): its number, asked of the engine, and
+ * the way kept on the metric when that number adds several currencies. A failed ask makes the
+ * plain number, which the card refuses with its ways as any card does. */
+export async function read_metric_card(metric, title = "") {
+	const refused = await call("frappe.analytics.api.query", {
+		spec: metric_number(metric),
+		number: 1,
+	})
+		.then((r) => r?.refused || null)
+		.catch(() => null);
+	const kept = refused ? await kept_way(metric) : "";
+	return metric_card(metric, { title, refused, kept });
 }

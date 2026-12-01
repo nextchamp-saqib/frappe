@@ -22,6 +22,9 @@ const props = defineProps({
 	prepare: { type: Function, default: null },
 	// the screen stays and says where the chart went (`added`), instead of opening the dashboard
 	stay: { type: Boolean, default: false },
+	// the card's width, when the caller's chart has its own (a metric's card); else a row of
+	// numbers goes on as narrow cards, side by side
+	width: { type: String, default: "" },
 });
 const emit = defineEmits(["close", "added"]);
 
@@ -79,10 +82,9 @@ async function pick({ item }) {
 	busy.value = true;
 	error.value = "";
 	try {
-		// a row of numbers goes on as narrow cards, side by side
 		const charts =
 			props.charts.length || !props.prepare ? props.charts : await props.prepare();
-		const width = charts.length > 1 ? "Quarter" : "Half";
+		const width = props.width || (charts.length > 1 ? "Quarter" : "Half");
 		let dashboard = item.dashboard;
 		let rest = charts;
 		if (item.create) {

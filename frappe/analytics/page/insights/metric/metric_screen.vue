@@ -43,6 +43,8 @@ import ChangeWarning from "./change_warning.vue";
 import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
 import RenameDialog from "./rename_dialog.vue";
+import { METRIC_CARD_WIDTH } from "./metric_card.js";
+import { read_metric_card } from "./metric_ways.js";
 import { is_used } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
 
@@ -279,13 +281,9 @@ function menu_closed(what) {
 	closed = { at: performance.now(), what };
 }
 
-// a dashboard shows charts: the metric goes on as a Number chart of it
+// a dashboard shows charts: the metric goes on as its card, the one Add Chart makes (metric_card.js)
 async function number_chart() {
-	const { name } = await write_chart({
-		title: m.title.value,
-		chart_type: "Number",
-		spec: kept_way.value?.spec || { version: 1, metrics: [{ metric: m.name.value }] },
-	});
+	const { name } = await write_chart(await read_metric_card(m.name.value, m.title.value));
 	return [name];
 }
 
@@ -690,6 +688,7 @@ ask_before_leaving(host, unsaved, async () => {
 			v-if="add_at && m.name.value"
 			:anchor="add_at"
 			:prepare="number_chart"
+			:width="METRIC_CARD_WIDTH"
 			@close="menu_closed('add')"
 		/>
 		<SaveMetricDialog
