@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { figure_text, has_values, number_figures } from "./number_figures.js";
+import {
+  figure_text,
+  has_values,
+  number_figures,
+  period_of_spec,
+} from "./number_figures.js";
 
 // a figure as a card says it: the value's name over its figures, then what tells them apart
 const said = (f) => [f.group, f.label].filter(Boolean).join(" · ");
@@ -608,4 +613,44 @@ test("a sum of 0 over real rows is the figure 0, alone or beside a count, never 
   );
   // a sum of no rows is still no figure
   assert.deepEqual(number_figures([advance], [[0]]).figures, []);
+});
+
+test("the period a Number reads, from its spec alone, as its result says it (grammar U10, ticket 162's #12)", () => {
+  const today = new Date(2026, 11, 1);
+  const at = (time, first_day) => period_of_spec(time, { today, first_day });
+  assert.equal(
+    at({ interval: "month", range: { last: 1, unit: "year" } }),
+    "Dec 2026 (to date)"
+  );
+  assert.equal(at({ interval: "month" }), "Dec 2026 (to date)");
+  assert.equal(
+    at({ interval: "quarter", range: { calendar: "current", unit: "year" } }),
+    "Q4 2026 (to date)"
+  );
+  assert.equal(
+    at({ interval: "month", range: { calendar: "previous", unit: "year" } }),
+    "Dec 2025"
+  );
+  assert.equal(
+    at({ interval: "month", range: { from: "2026-01-01", to: "2026-03-15" } }),
+    "Mar 2026 (to date)"
+  );
+  assert.equal(
+    at({ interval: "month", range: { from: "2026-01-01", to: "2026-03-31" } }),
+    "Mar 2026"
+  );
+  assert.equal(at({ interval: "day" }), "Dec 1, 2026");
+  // a week starts on the site's first day: Sunday 29 Nov, or Monday 30 Nov
+  assert.match(at({ interval: "week" }), /Nov 29, 2026 \(to date\)/);
+  assert.match(at({ interval: "week" }, "Monday"), /Nov 30, 2026 \(to date\)/);
+  // what the spec alone cannot tell: no interval, a range not begun, a fiscal year
+  assert.equal(at({ range: { last: 1, unit: "year" } }), "");
+  assert.equal(at({ interval: "month", range: { from: "2027-01-01" } }), "");
+  assert.equal(
+    at({
+      interval: "month",
+      range: { calendar: "current", unit: "fiscal_year" },
+    }),
+    ""
+  );
 });

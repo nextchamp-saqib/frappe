@@ -290,6 +290,59 @@ export function figure_text(f, { locale, formats = null } = {}) {
 	}).format(f.value);
 }
 
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+/** The period a Number over time reads, from its spec's `time` alone (grammar U10), in the words
+ * its figure's period says when it has a result ("Dec 2026 (to date)"): for a card whose result
+ * failed or has not come. The last period its range reaches, up to today; with no range, today's.
+ * "" when the spec alone cannot tell (no interval, an hour, a fiscal year, a range not begun).
+ * `first_day` is the site's first day of the week (System Settings), Sunday when unset. */
+export function period_of_spec(
+	time,
+	{ today = new Date(), first_day = null, locale, __ = ID } = {}
+) {
+	const grain = time?.interval;
+	if (!["day", "week", "month", "quarter", "year"].includes(grain)) return "";
+	const day = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+	const now = day(new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())));
+	const week_start = Math.max(0, WEEKDAYS.indexOf(String(first_day || "sunday").toLowerCase()));
+	const start_of = (d, unit) => {
+		const x = day(d);
+		if (unit === "week") x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() - week_start + 7) % 7));
+		else if (unit === "month") x.setUTCDate(1);
+		else if (unit === "quarter") x.setUTCMonth(Math.floor(x.getUTCMonth() / 3) * 3, 1);
+		else if (unit === "year") x.setUTCMonth(0, 1);
+		return x;
+	};
+	const end_of = (start, unit) => {
+		const x = new Date(start);
+		if (unit === "day") return x;
+		if (unit === "week") x.setUTCDate(x.getUTCDate() + 6);
+		else {
+			x.setUTCMonth(x.getUTCMonth() + { month: 1, quarter: 3, year: 12 }[unit], 1);
+			x.setUTCDate(0);
+		}
+		return x;
+	};
+	const r = time.range || null;
+	let end = now;
+	if (r?.calendar === "previous") {
+		if (!["day", "week", "month", "quarter", "year"].includes(r.unit)) return "";
+		end = new Date(start_of(now, r.unit));
+		end.setUTCDate(end.getUTCDate() - 1);
+	} else if (r?.calendar && r.calendar !== "current") return "";
+	else if (r?.calendar === "current" && r.unit === "fiscal_year") return "";
+	else if (r?.from || r?.to) {
+		const from = r.from ? new Date(`${String(r.from).slice(0, 10)}T00:00:00Z`) : null;
+		const to = r.to ? new Date(`${String(r.to).slice(0, 10)}T00:00:00Z`) : null;
+		if (from && from > now) return "";
+		if (to && to < now) end = to;
+	}
+	const start = start_of(end, grain);
+	const period = format_period(start.toISOString().slice(0, 10), grain, { locale, __ });
+	return end < end_of(start, grain) ? __("{0} (to date)", [period]) : period;
+}
+
 /** The first day of the period before the one that starts on `iso`, as the result writes it. */
 function period_before(iso, grain) {
 	const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);

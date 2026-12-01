@@ -23,7 +23,7 @@ import ResultState from "../builder_shell/result_state.vue";
 import { value_formats } from "../builder_shell/result_format.js";
 import ResultView from "../explore/result_view.vue";
 import CardActions from "./card_actions.vue";
-import { has_values, number_figures } from "../builder_shell/number_figures.js";
+import { has_values, number_figures, period_of_spec } from "../builder_shell/number_figures.js";
 import {
 	card_period,
 	card_subtitle,
@@ -36,7 +36,7 @@ import {
 	reached_words,
 	skip_notes,
 } from "./card_filters.js";
-import { empty_words, number_empty } from "../empty_words.js";
+import { empty_words, many_of, number_empty } from "../empty_words.js";
 import { period_label, range_label, range_of } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
@@ -49,7 +49,6 @@ import {
 	spec_as_run,
 } from "./use_dashboard.js";
 import { way_of } from "../metric/metric_ways.js";
-import { plural } from "../explore/state.js";
 import { can_retry, stale_note } from "../errors.js";
 import { csv_lines } from "../csv.js";
 
@@ -487,6 +486,14 @@ const own_filters_text = computed(() =>
 // a Number over time reads its last period: the card says that one ("Nov 2026 (to date)"), and
 // still says when the dashboard's period did not reach it (U4)
 const figure_period = computed(() => {
+	// one that failed or was refused says the period it would read, from its spec (U10): never
+	// its range in place of the period its loaded self says (ticket 162's #12)
+	if (["failed", "refused"].includes(state.value) && is_number.value && !props.timespan)
+		return period_of_spec(own_spec.value?.time, {
+			first_day: host.first_day_of_the_week,
+			locale: host.locale,
+			__,
+		});
 	const p =
 		["number", "empty"].includes(state.value) && is_number.value && figures.value?.period;
 	if (!p) return "";
@@ -613,7 +620,8 @@ const many = computed(() => {
 			...Object.values(r.drill || {}).map((d) => d.doctype),
 		].filter(Boolean)
 	);
-	return names.size === 1 ? plural(__([...names][0])) : "";
+	// over several DocTypes, each named ("Quotations, Sales Orders or Sales Invoices")
+	return many_of(r.empty?.doctypes || [...names], __);
 });
 // the bar's value the reader's User Permissions allow alone ("Kaveri Traders" for Kaveri): a
 // button to change it would change nothing (critic 6 #11)

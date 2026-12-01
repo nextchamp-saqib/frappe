@@ -6,9 +6,18 @@
 import { joined_conditions } from "./dashboard/card_filters.js";
 import { has_values } from "./builder_shell/number_figures.js";
 import { left_out_note } from "./chart/chart_config.js";
+import { plural } from "./explore/state.js";
 
 const ID = (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i] ?? "");
 const lower = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+
+/** What an empty result counts, in the plural: one DocType's ("Sales Invoices"), or several
+ * joined ("Quotations, Sales Orders or Sales Invoices"), never "data" or "rows" (ticket 162's #6). */
+export function many_of(doctypes = [], __ = ID) {
+	const names = [...new Set(doctypes.filter(Boolean))].map((d) => plural(__(d)));
+	if (names.length < 2) return names[0] || "";
+	return __("{0} or {1}", [names.slice(0, -1).join(", "), names[names.length - 1]]);
+}
 
 // a period in a sentence as the subtitle says it: "today", "this month", "in the last 12 months",
 // "in Nov 2026", never "in today" (ticket 162's #9)
@@ -19,6 +28,18 @@ function in_period(words, __) {
 	if (RELATIVE.test(words)) return lower(words);
 	if (COUNTED.test(words)) return __("in the {0}", [lower(words)]);
 	return __("in {0}", [words]);
+}
+/** A Number's period on a page that shows its range too: which of the range it is, so the line
+ * and the panel's period item read together ("Dec 2026 (to date), the last month of the last 12
+ * months"; grammar U10, ticket 162's #7). Without a range or a grain, the period alone. */
+export function number_period_of_range(figure, range, grain, __ = ID) {
+	if (!figure || !range || !grain) return figure || "";
+	const of = COUNTED.test(range)
+		? __("the {0}", [lower(range)])
+		: RELATIVE.test(range)
+		? lower(range)
+		: range;
+	return __("{0}, the last {1} of {2}", [figure, __(grain), of]);
 }
 const no = (noun, when, __) => (when ? __("No {0} {1}", [noun, when]) : __("No {0}", [noun]));
 

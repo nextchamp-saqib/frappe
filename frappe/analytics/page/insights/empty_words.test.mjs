@@ -3,7 +3,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { empty_words, number_empty } from "./empty_words.js";
+import {
+  empty_words,
+  many_of,
+  number_empty,
+  number_period_of_range,
+} from "./empty_words.js";
 
 const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
 const company = ["company", "Company", "Company Kaveri Traders"];
@@ -559,5 +564,50 @@ test("a number with nothing yet, emptied by a filter, names the filter, not 'yet
   assert.deepEqual(
     out.actions.map((a) => a.key),
     ["filter:0:status"]
+  );
+});
+
+test("several DocTypes are named, never 'data' or 'rows' (ticket 162's #6)", () => {
+  assert.equal(
+    many_of(["Quotation", "Sales Order", "Sales Invoice"], __),
+    "Quotations, Sales Orders or Sales Invoices"
+  );
+  assert.equal(many_of(["Sales Invoice"], __), "Sales Invoices");
+  const card = empty_words(
+    {
+      why: {
+        cause: "bar",
+        by: ["territory"],
+        doctypes: ["Quotation", "Sales Order", "Sales Invoice"],
+      },
+      many: many_of(["Quotation", "Sales Order", "Sales Invoice"], __),
+      period: "This year",
+      period_reaches: true,
+      reached: [[...company, true], territory],
+    },
+    __
+  );
+  assert.equal(
+    card.message,
+    "No Quotations, Sales Orders or Sales Invoices for Territory United States"
+  );
+  assert.deepEqual(
+    card.actions.map((a) => a.key),
+    ["filter:territory"]
+  );
+});
+
+test("a Number's period beside its range says which of the range it is (ticket 162's #7)", () => {
+  assert.equal(
+    number_period_of_range("Dec 2026 (to date)", "Last 12 months", "month", __),
+    "Dec 2026 (to date), the last month of the last 12 months"
+  );
+  assert.equal(
+    number_period_of_range("Q4 2026 (to date)", "This year", "quarter", __),
+    "Q4 2026 (to date), the last quarter of this year"
+  );
+  assert.equal(
+    number_period_of_range("Dec 2026 (to date)", "", "month", __),
+    "Dec 2026 (to date)"
   );
 });
