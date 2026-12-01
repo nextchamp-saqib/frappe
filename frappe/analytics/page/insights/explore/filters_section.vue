@@ -8,7 +8,7 @@
 //
 // Mounted by Explore and by the metric screen. It reads inject("explore"): { step, fields,
 // label_of, at, take, date_field, related, sources? }, one step of one source.
-import { value_words } from "../field_words.js";
+import { is_docstatus, value_words } from "../field_words.js";
 import { computed, inject, ref, watch } from "vue";
 import { Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -61,14 +61,17 @@ const named = use_named_fields(
 	() => (step.value?.filters || []).map((f) => f[0]),
 	() => ex.fields.value
 );
-const state_of = (name) => field_state(name, ex.fields.value, named.value);
+const state_of = (name) => field_state(name, ex.fields.value, named.value, { filter: true });
 function field_of(name) {
 	if (name === "docstatus")
 		// matched as a list of its three words, so it carries a list's icon
 		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Select" };
-	return state_of(name).field || null;
+	const field = state_of(name).field || null;
+	// a child row's document's status ("Stock Entry › Document Status") is matched the same way
+	return field && is_docstatus(field) ? { ...field, fieldtype: "Select" } : field;
 }
-// a field the reader may not read: shown as it is saved, not changed or removed here
+// a field the reader may not filter by: marked in red with why, and removed or changed by the
+// person (I3, T6; critic 7 #2)
 const refused = (name) => name !== "docstatus" && Boolean(state_of(name).refused);
 // an amount with a twin in the company's currency says which it is, as the picker did (N4)
 const twins = computed(() =>
@@ -112,6 +115,7 @@ function summary(f) {
 }
 // a filter on a field the source no longer has is shown with its reason, never dropped (I3)
 function broken(f) {
+	if (refused(f[0])) return __("You cannot read this field");
 	if (field_of(f[0]) || state_of(f[0]).waiting) return "";
 	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
@@ -424,8 +428,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 					:label="label_of(f[0])"
 					:value="summary(f)"
 					:broken="broken(f)"
-					:readonly="readonly || refused(f[0])"
-					:note="refused(f[0]) ? __('You cannot read this field') : ''"
+					:readonly="readonly"
 					:active="open?.index === k"
 					:focus_key="`filter:${ex.at.value}:${f[0]}`"
 					:data-row="`filter:${f[0]}`"

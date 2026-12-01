@@ -55,7 +55,8 @@ const named = use_named_fields(
 );
 const state_of = (name) => field_state(name, ex.fields.value, named.value);
 const field_of = (name) => state_of(name).field || null;
-// a field the reader may not read: shown as it is saved, not changed or removed here
+// a field the reader may not read: marked in red with why, and removed or changed by the person
+// (I3, T6; critic 7 #2)
 const refused = (name) => Boolean(state_of(name).refused);
 const label_of = (name) => field_of(name)?.label || ex.label_of(ex.at.value, name);
 const ranges_of = (name) =>
@@ -104,6 +105,7 @@ function name_of(g) {
 	return c ? label_of(c.ui.of) : label_of(g.field);
 }
 function broken(g) {
+	if (refused(g.field)) return __("You cannot read this field");
 	if (field_of(g.field) || ranges_of(g.field) || state_of(g.field).waiting) return "";
 	if (step.value?.source?.type === "Result") return __("No longer in the result");
 	return __("Not a field of {0} any more", [__(step.value?.source?.name || "")]);
@@ -350,8 +352,6 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 			:label="name_of(g)"
 			:value="value_of(g)"
 			:broken="broken(g)"
-			:readonly="refused(g.field)"
-			:note="refused(g.field) ? __('You cannot read this field') : ''"
 			:active="open?.index === k"
 			:focus_key="`group:${ex.at.value}:${k}`"
 			:data-row="`group:${g.field}`"

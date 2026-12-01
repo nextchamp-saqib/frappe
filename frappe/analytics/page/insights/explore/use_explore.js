@@ -236,7 +236,11 @@ export function use_explore(props, { embedded = false } = {}) {
 			};
 		});
 		const names = new Set(own.map((f) => f.fieldname));
-		const linked = (s.linked || []).filter((f) => !names.has(f.fieldname));
+		// a linked record's field the step keeps from a pick: its rights are asked by name
+		// (named_fields.js), as the pick may be one the reader cannot read (critic 7 #2)
+		const linked = (s.linked || [])
+			.filter((f) => !names.has(f.fieldname))
+			.map((f) => ({ ...f, kept: true }));
 		linked.forEach((f) => names.add(f.fieldname));
 		// a link back to the same DocType (Amended From, Return Against) only repeats its fields
 		const base = base_fields(i);
@@ -304,7 +308,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		if (field.fieldname.includes(".")) {
 			const known = base_fields(i).some((f) => f.fieldname === field.fieldname);
 			if (!known) {
-				const { calculated, new_column, ...plain } = field;
+				const { calculated, new_column, kept, ...plain } = field;
 				s.linked = [
 					...(s.linked || []).filter((f) => f.fieldname !== field.fieldname),
 					plain,
@@ -325,11 +329,12 @@ export function use_explore(props, { embedded = false } = {}) {
 	let request = 0;
 
 	const current_mode = computed(() => (step.value ? mode(step.value) : "rows"));
-	// a number without a group, with an interval, and a Number grouped only by its date: its last
-	// period against the one before
+	// a number without a group, with an interval, and a Number grouped by its date: its last
+	// period against the one before, read whether or not it has rows, as a saved Number reads it
+	// (grammar U10, critic 7 #4); another grouping beside the date keeps its currencies apart
 	const compares = (s) =>
 		Boolean(s?.compare && !s.group.length) ||
-		(chart_type_of(s) === "Number" && s.group.length === 1 && Boolean(s.group[0].interval));
+		(chart_type_of(s) === "Number" && s.group.some((g) => g.interval));
 	const spec = computed(() =>
 		step.value && current_mode.value !== "rows"
 			? to_spec(steps.value, shown.value, ctx.value)
@@ -495,9 +500,17 @@ export function use_explore(props, { embedded = false } = {}) {
 			}
 		} catch (e) {
 			if (mine !== request) return;
-			// a source the user may not read: nothing on the screen can help, so it says only that
-			if (e?.exc_type === "PermissionError") load_failed(e);
-			else if (
+			// a source the user may not read: nothing on the screen can help, so it says only that.
+			// Once its fields were read, the refusal is of a part (a field, a related DocType): the
+			// panel stays, the part is marked there, and the result says what to remove (T6;
+			// critic 7 #2)
+			if (e?.exc_type === "PermissionError" && !described[source_key(i)]) load_failed(e);
+			else if (e?.exc_type === "PermissionError") {
+				error.value = __("{0}. Remove it to see the result.", [
+					plain_error(e).replace(/\.$/, ""),
+				]);
+				error_kind.value = "refused";
+			} else if (
 				can_retry(e) &&
 				(result.value || rows.value) &&
 				(more || (asked && asked === shown_key))
@@ -591,6 +604,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	// the groups a way of a refusal added, by step: "step:field". Its value removed, the panel
 	// says the group stays as the person's (grammar N6)
 	const by_way = ref(new Set());
+	// the way each step's groups were added by, by step: taken again when what it rests on changes
+	const way_taken = new Map();
 	// a way of a refusal is an edit like any other: its spec's steps in place of the ones it
 	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
 	async function take_way(way) {
@@ -618,8 +633,10 @@ export function use_explore(props, { embedded = false } = {}) {
 				s.chart_type = before.chart_type || (mode(before) === "number" ? "Number" : null);
 				if (before.options) s.options = before.options;
 				for (const g of s.group)
-					if (!before.group.some((b) => b.field === g.field))
+					if (!before.group.some((b) => b.field === g.field)) {
 						by_way.value.add(`${k}:${g.field}`);
+						way_taken.set(k, way.way);
+					}
 			});
 			steps.value = [...next, ...steps.value.slice(i + 1)];
 			at.value = Math.min(at.value, steps.value.length - 1);
@@ -791,10 +808,45 @@ export function use_explore(props, { embedded = false } = {}) {
 		const s = steps.value[i];
 		const field = as_field(column);
 		const at = s.calculated.findIndex((c) => c.fieldname === field.fieldname);
-		if (at >= 0) s.calculated.splice(at, 1, field);
-		else s.calculated.push(field);
+		if (at >= 0) {
+			if (JSON.stringify(s.calculated[at]) !== JSON.stringify(field)) way_rests_on(i, field);
+			s.calculated.splice(at, 1, field);
+		} else s.calculated.push(field);
 		return field.fieldname;
 	}
+	// A currency way's groups rest on the amounts of the values it was taken for: a column such a
+	// value reads changed, they go, and the way is taken again once the result asks for it, so no
+	// grouping stays that the person did not pick (critic 7 #8, A4, N6)
+	const retaking = ref(null); // {i, way, label}
+	function way_rests_on(i, field) {
+		const s = steps.value[i];
+		const reads = (n) => [n, ...(n.parts || [])].some((p) => p.field === field.fieldname);
+		if (!(s.numbers || []).some(reads)) return;
+		const added = s.group.filter((g) => by_way.value.has(`${i}:${g.field}`));
+		if (!added.length) return;
+		for (const g of added) by_way.value.delete(`${i}:${g.field}`);
+		s.group = s.group.filter((g) => !added.includes(g));
+		retaking.value = { i, way: way_taken.get(i), label: field.label || field.fieldname };
+		way_taken.delete(i);
+	}
+	watch(loading, (now) => {
+		const r = retaking.value;
+		if (now || !r || error.value) return;
+		retaking.value = null;
+		const way = refused.value?.ways?.find((w) => w.way === r.way);
+		if (way) {
+			take_way(way);
+			note.value = {
+				text: __("{0} changed: {1}, taken again for it", [r.label, way.label]),
+			};
+		} else
+			note.value = {
+				text: __("{0} changed: Group By no longer keeps each currency apart", [r.label]),
+				description: __(
+					"The way that grouped by currency was taken for the column as it was."
+				),
+			};
+	});
 
 	// -- saving
 
@@ -1227,9 +1279,13 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 				next = [new_step(source)];
 				const filters = parse(q.filters);
-				// a fresh start of a DocType that can be submitted leaves its cancelled ones out (U1)
-				if (!filters && !q.metric && !source.parent_doctype)
-					next[0].filters = starting_filters(await load_meta(source.name));
+				// a fresh start of a DocType that can be submitted leaves its cancelled ones out, and
+				// a child table's rows those of its cancelled documents (U1, critic 7 #3)
+				if (!filters && !q.metric)
+					next[0].filters = starting_filters(
+						await load_meta(source.name),
+						await load_meta(source.parent_doctype)
+					);
 				if (Array.isArray(filters)) {
 					const given = list_filters(source.name, filters);
 					const shown = filters_from_spec(given.filters) || { filters: [], joins: [] };
@@ -1309,6 +1365,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	function start_over() {
 		settled = null;
 		clear_draft();
+		// a kept draft the page could not open is left from its refusal too (critic 7 #2)
+		load_error.value = null;
+		load_kind.value = null;
 		// a saved chart goes back to what was saved
 		if (draft_key?.startsWith("chart:")) {
 			note.value = null;
@@ -1323,7 +1382,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				? { type: "DocType", name: first.source.name }
 				: first.source;
 		const fresh = new_step(source);
-		if (!source.parent_doctype) fresh.filters = starting_filters(meta_now(source.name));
+		// both metas were read when the source opened
+		fresh.filters = starting_filters(meta_now(source.name), meta_now(source.parent_doctype));
 		steps.value = [fresh];
 		at.value = 0;
 		note.value = null;
@@ -1443,6 +1503,10 @@ export function use_explore(props, { embedded = false } = {}) {
 		go_to_source,
 		change_source,
 		start_over,
+		// the kept work that came back, as its note offers to leave it: "Start over" or "Discard"
+		kept_back: computed(() =>
+			note.value?.action?.onClick === start_over ? note.value.action.label : null
+		),
 		link,
 		result_name: (i) => result_name(steps.value, i, ctx.value),
 		rows_chart,

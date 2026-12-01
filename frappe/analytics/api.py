@@ -20,13 +20,14 @@ from frappe.analytics.calculated import kind_of
 from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count, spec_doctypes
 from frappe.analytics.links import Links
-from frappe.analytics.periods import range_bounds, range_filters
+from frappe.analytics.periods import period_last, range_bounds, range_filters
 from frappe.analytics.rows import readable_formula
 from frappe.analytics.spec import (
 	ANY_TIME,
 	EACH_FIELDS,
 	AggregateMetric,
 	Arithmetic,
+	DateRange,
 	Filter,
 	FormulaMetric,
 	Rows,
@@ -37,6 +38,7 @@ from frappe.analytics.spec import (
 	dump,
 	dump_period,
 	dump_rows,
+	filter_fields,
 	key_of,
 	leaves,
 	loads,
@@ -73,7 +75,7 @@ from frappe.analytics.user_permissions import limited_by, restricting_doctype, s
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read, validate_desk_user
-from frappe.utils import strip_html
+from frappe.utils import getdate, strip_html
 
 GROUPABLE_TYPES = {
 	"Link",
@@ -95,6 +97,9 @@ STANDARD_FIELDS = [
 	# a status stored as a number: grouped and filtered, never added up
 	{"fieldname": "docstatus", "label": "Document Status", "fieldtype": "Int", "can_aggregate": False},
 ]
+STATUS_FIELD = STANDARD_FIELDS[-1]
+# the status of a child row's document, the one a child row is counted by (`describe`)
+PARENT_STATUS = "parent.docstatus"
 # a page of a source's rows holds at most this many
 MAX_PAGE = 500
 # a search answers at most this many metrics
@@ -543,33 +548,37 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 
 
 def why_empty(spec: Spec | Rows, options: RunOptions | None = None) -> dict | None:
-	"""Why a result shows nothing, as narrowly as one or two more reads can say (grammar T3):
+	"""Why a result shows nothing, as narrowly as a few more reads can say (grammar T3):
 	`{"doctype", "cause"}`, where `cause` is `none` (no row of the DocType the user may read, with
 	`limited` when their User Permissions narrow it), `bar` (rows, but none under the request's
 	filters and period) or `own` (rows under those, but none under the spec's own filters, period or
-	value). Over several DocTypes each is read by its own date field, `doctypes` names them, and a
-	cause holds for all of them: `none` when none has a row, `bar` when none has one under the
-	request's (critic 6 #5). None for a spec over steps. Each read asks for one row, so it costs a
-	page of one and a count capped at `COUNT_UPPER_BOUND`."""
+	value). Over one DocType it says which did it (`causes_alone`): `by`, the filters ("period", a
+	fieldname) whose removal alone would leave rows, the only ones a screen names and offers to
+	change; and, for `own`, `value`, the values whose own conditions leave nothing by themselves (a
+	saved metric's filter), in words. Over several DocTypes each is read by its own date field,
+	`doctypes` names them, and a cause holds for all of them: `none` when none has a row, `bar` when
+	none has one under the request's (critic 6 #5). None for a spec over steps. Each read asks for
+	one row: a page of one and a count capped at `COUNT_UPPER_BOUND`, one more per filter named."""
 	if spec.steps or (isinstance(spec, Rows) and not spec.source.doctype):
 		return None
 	doctypes = spec_doctypes(spec)
 	if not doctypes:
 		return None
+	values = []
 	if isinstance(spec, Rows):
 		dated = {spec.source.doctype: spec.date_field}
 	else:
 		dated = {}
-		for m in engine.Query(spec).metrics.values():
+		metrics = engine.Query(spec).metrics.values()
+		values = [m for m in metrics if isinstance(m, AggregateMetric)]
+		for m in metrics:
 			if getattr(m, "doctype", None) in doctypes:
 				dated.setdefault(m.doctype, getattr(m, "date_field", None))
 		for doctype in sorted(doctypes - dated.keys()):
 			dated[doctype] = None
 		if len(dated) == 1 and not next(iter(dated.values())):
 			# one DocType read through another's metric (a child table's parent): its date field
-			fields = [
-				m.date_field for m in engine.Query(spec).metrics.values() if getattr(m, "date_field", None)
-			]
+			fields = [m.date_field for m in metrics if getattr(m, "date_field", None)]
 			dated = {next(iter(dated)): fields[0] if fields else None}
 	out = {"doctype": next(iter(dated))}
 	if len(dated) > 1:
@@ -584,13 +593,136 @@ def why_empty(spec: Spec | Rows, options: RunOptions | None = None) -> dict | No
 	if not any(f["rows"] for f in firsts):
 		return {**out, "cause": "none", "limited": any(bool(f.get("limited_by")) for f in firsts)}
 	options = options or RunOptions()
+	bar = RunOptions(
+		filters=options.filters, time_range=options.time_range, record_filters=options.record_filters
+	)
+	cause = "own"
 	if options.filters or options.record_filters or options.time_range:
-		bar = RunOptions(
-			filters=options.filters, time_range=options.time_range, record_filters=options.record_filters
-		)
 		if not any(read(d, bar)["rows"] for d, first in zip(dated, firsts, strict=True) if first["rows"]):
-			return {**out, "cause": "bar"}
-	return {**out, "cause": "own"}
+			cause = "bar"
+	out["cause"] = cause
+	if len(dated) == 1:
+		out.update(causes_alone(spec, out["doctype"], dated[out["doctype"]], values, bar, cause, options))
+	return out
+
+
+def causes_alone(
+	spec: Spec | Rows,
+	doctype: str,
+	date_field: str | None,
+	values: list,
+	bar: RunOptions,
+	cause: str,
+	options,
+) -> dict:
+	"""What of a result's filters emptied it (`why_empty`). A filter is named only when removing it
+	alone leaves rows; when none does, those that leave nothing by themselves are (each must
+	change); when none of these either, they left nothing together, and `by` is empty. A read per
+	filter, two when none frees it alone, and none when there is one filter: it is the cause. A
+	filter the reader may not use here is said by the result already: then nothing is told."""
+	own_range = None if options.time_range or options.any_time else spec.range
+	own = {}
+	for f in spec.filters:
+		own.setdefault(filter_fields(f)[0], []).append(f)
+	# each value's own conditions, as one set: a count of every row has none
+	sets = list(dict.fromkeys(tuple(m.filters) for m in values)) or [()]
+	parent = next((m.parent_doctype for m in values if m.parent_doctype), None)
+
+	def rows(filters, time_range, request=bar):
+		query = Rows(
+			source=Source(doctype=doctype, parent_doctype=parent),
+			columns=("name",),
+			filters=tuple(filters),
+			related=spec.related,
+			calculated=spec.calculated,
+			date_field=date_field,
+			range=time_range,
+		)
+		return bool(list_rows(query, request, 0, 1)["rows"])
+
+	def any_value(filters, time_range, request=bar):
+		return any(rows((*filters, *s), time_range, request) for s in sets)
+
+	try:
+		# the period alone, before any filter: nothing in it at all, so no filter would change it
+		# (critic 7 #4; ticket 162's #11). A Number reads its last period, not its whole range
+		if (period := period_read(spec, options)) and not rows((), period, RunOptions()):
+			return {"by": ["period"]}
+		if cause == "bar":
+			parts = (["period"] if bar.time_range else []) + [
+				*dict.fromkeys(filter_fields(f)[0] for f in bar.filters),
+				*(r.fieldname for r in bar.record_filters),
+			]
+			if len(parts) < 2:
+				return {"by": parts}
+
+			def without(part):
+				return replace(
+					bar,
+					time_range=None if part == "period" else bar.time_range,
+					filters=tuple(f for f in bar.filters if filter_fields(f)[0] != part),
+					record_filters=tuple(r for r in bar.record_filters if r.fieldname != part),
+				)
+
+			return {"by": [p for p in parts if rows((), None, without(p))]}
+		# a value whose own conditions leave nothing, whatever the filters: that is the cause
+		if all(s for s in sets) and not any_value((), None):
+
+			def emptied(filters):
+				# of a value's conditions, those whose removal alone leaves rows; else all of them
+				alone = [f for f in filters if rows([g for g in filters if g is not f], None)]
+				return alone if len(filters) > 1 and alone else filters
+
+			return {
+				"by": [],
+				"value": [
+					{
+						"label": m.name or m.label,
+						"conditions": [
+							condition_in_words(f, doctype)
+							for f in emptied(m.filters)
+							if isinstance(f, Filter)
+						],
+					}
+					for m in {m.name or m.label: m for m in values if m.filters}.values()
+				],
+			}
+		parts = (["period"] if own_range else []) + list(own)
+		if len(parts) < 2:
+			return {"by": parts}
+		by = []
+		for part in parts:
+			kept = [f for key, fs in own.items() if key != part for f in fs]
+			if any_value(kept, None if part == "period" else own_range):
+				by.append(part)
+		if not by:
+			# none frees it alone: those that leave nothing by themselves (this month, and a status
+			# no invoice has), each to change; none of these either, they left nothing together
+			by = [
+				part
+				for part in parts
+				if not any_value(own.get(part, ()), own_range if part == "period" else None)
+			]
+		return {"by": by}
+	except (frappe.ValidationError, frappe.PermissionError):
+		frappe.clear_last_message()
+		return {}
+
+
+def period_read(spec: Spec | Rows, options: RunOptions):
+	"""The days a result reads, as a range: the request's period or the spec's own, and for a
+	Number over time its last period (`Query.last_period_read`). None for any time, or an hour."""
+	if isinstance(spec, Spec) and options.compare_to_date:
+		number = engine.number_for_period(spec, options)
+		if number.interval and number.interval != "hour":
+			last = engine.Query(number, options=options).last_period_read()
+			if not last:
+				return None
+			start = next(iter(last))[0]
+			return DateRange(str(start), str(period_last(number.interval, getdate(start))))
+	if options.any_time:
+		return None
+	return options.time_range or spec.range
 
 
 def shows_nothing(result: dict) -> bool:
@@ -1256,6 +1388,14 @@ def describe(source, steps: dict) -> dict:
 		fields.insert(
 			0, _describe({"fieldname": "parent", "label": _(parent), "fieldtype": "Link", "options": parent})
 		)
+		if frappe.get_meta(parent).is_submittable:
+			# a row is as submitted or cancelled as its document: its status is the document's,
+			# read from the document, since a row's own copy can differ (`Document.discard` sets the
+			# document's alone, a row inserted after submit keeps 0) (critic 7 #3)
+			fields = [f for f in fields if f["fieldname"] != "docstatus"]
+			status = _describe({**STATUS_FIELD, "label": f"{_(parent)}: {_(STATUS_FIELD['label'])}"})
+			fields.insert(1, {**status, "fieldname": PARENT_STATUS, "via": "parent"})
+	read = Links(doctype, parent)
 	for f in list(fields):
 		if (
 			f["fieldtype"] != "Link"
@@ -1263,15 +1403,11 @@ def describe(source, steps: dict) -> dict:
 			or f["fieldname"] in ("name", "owner", "modified_by")
 		):
 			continue
-		target = f["options"]
-		if not frappe.has_permission(target, "select"):
-			continue
-		for t in _permitted_fields(target, standard=False):
-			d = _describe(t)
+		for d in linked_fields(read, f["fieldname"], f["options"]):
 			if not d["can_group"]:
 				continue
-			d["fieldname"] = f"{f['fieldname']}.{t['fieldname']}"
-			d["label"] = f"{f['label']}: {t['label']}"
+			d["fieldname"] = f"{f['fieldname']}.{d['fieldname']}"
+			d["label"] = f"{f['label']}: {d['label']}"
 			d["via"] = f["fieldname"]
 			fields.append(d)
 	if not parent:
@@ -1288,6 +1424,67 @@ def describe(source, steps: dict) -> dict:
 		out["source"]["parent_doctype"] = parent
 		out["parent_doctypes"] = links.parents_of(doctype)
 	return out
+
+
+def linked_fields(read: Links, path: str | None, target: str) -> list[dict]:
+	"""The fields of `target`, the DocType the Link `path` of `read`'s source leads to (or the
+	source itself, read as a linked record, when there is no `path`), that the
+	user may use there, as the engine answers for `path.field` (`Links.can_read`, which asks the
+	framework's own checks for a selected and for a filtered field): one the user may only filter
+	by is `filter_only`, as `frappe.get_list` lets a user with select alone filter by every
+	permlevel-0 field and return only the search and title fields (critic 7 #2)."""
+	if not frappe.has_permission(target, "select"):
+		return []
+	out = []
+	for t in _value_fields(target):
+		at = f"{path}.{t['fieldname']}" if path else t["fieldname"]
+		if not read.can_read(at, for_filtering=True):
+			continue
+		d = _describe(t)
+		if not read.can_read(at):
+			d["filter_only"] = True
+		out.append(d)
+	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def describe_link(doctype: str, path: str | None = None, parent_doctype: str | None = None) -> dict:
+	"""The fields a picker offers of a linked record: of the DocType the Link `path` of `doctype`
+	leads to (at any depth, `project.customer`), or of `doctype` itself, followed from a step's
+	result, each as `linked_fields` says the user may use it, and its Links' fields one level more
+	(`via`), as `describe_source` gives a source's. It needs select on that DocType, not read: a
+	linked record's fields are what `frappe.get_list` gives as `link.field`."""
+	check_enabled()
+	if not frappe.db.exists("DocType", doctype):
+		frappe.throw(_("DocType {0} not found").format(doctype), frappe.DoesNotExistError)
+	if path:
+		parent = links.parent_of(doctype, parent_doctype) if frappe.get_meta(doctype).istable else None
+		links.need_read(doctype, parent)
+		read = Links(doctype, parent)
+		target = read.link_target(path)
+		if not target:
+			links.refuse(_("{0} is not a Link of {1}").format(path, _(doctype)))
+	else:
+		read, target = Links(doctype), doctype
+	if not frappe.has_permission(target, "select"):
+		frappe.throw(
+			_("Insufficient Permission for {0}").format(frappe.bold(_(target))), frappe.PermissionError
+		)
+	prefix = f"{path}." if path else ""
+	fields = linked_fields(read, path, target)
+	for f in list(fields):
+		if f["fieldtype"] != "Link" or not f.get("options") or f["fieldname"] in ("owner", "modified_by"):
+			continue
+		for d in linked_fields(read, f"{prefix}{f['fieldname']}", f["options"]):
+			if d["can_group"]:
+				d.update(
+					fieldname=f"{f['fieldname']}.{d['fieldname']}",
+					label=f"{f['label']}: {d['label']}",
+					via=f["fieldname"],
+				)
+				fields.append(d)
+	return {"doctype": target, "fields": fields}
 
 
 def add_currencies(doctype: str, fields: list[dict], parent: str | None) -> None:
@@ -1392,28 +1589,31 @@ def list_columns(doctype: str) -> list[dict]:
 
 
 def _permitted_fields(doctype, standard=True, parent_doctype=None):
+	"""A source's own fields the user reads: the source needs read (`links.need_read`)."""
 	meta = frappe.get_meta(doctype)
 	permitted = set(meta.get_permitted_fieldnames(parenttype=parent_doctype, permission_type="read") or [])
-	if not permitted and not parent_doctype:
-		permitted = set(meta.get_permitted_fieldnames(permission_type="select") or [])
-	out = []
-	if standard:
-		out.extend(dict(f) for f in STANDARD_FIELDS)
-	for df in meta.fields:
-		# a layout field, a virtual one (no column) and one Desk keeps out of reports are the form's
-		if df.fieldtype in no_value_fields or df.fieldtype in table_fields or df.is_virtual or df.report_hide:
-			continue
-		if df.fieldname not in permitted or df.fieldname in TREE_FIELDS:
-			continue
-		out.append(
-			{
-				"fieldname": df.fieldname,
-				"label": _(df.label or df.fieldname),
-				"fieldtype": df.fieldtype,
-				"options": df.options,
-			}
-		)
-	return out
+	out = [dict(f) for f in STANDARD_FIELDS] if standard else []
+	return out + [f for f in _value_fields(doctype) if f["fieldname"] in permitted]
+
+
+def _value_fields(doctype) -> list[dict]:
+	"""A DocType's fields with a value a reader can name, whoever reads them: a layout field, a
+	virtual one (no column) and one Desk keeps out of reports are the form's, and a tree's
+	bookkeeping is no one's."""
+	return [
+		{
+			"fieldname": df.fieldname,
+			"label": _(df.label or df.fieldname),
+			"fieldtype": df.fieldtype,
+			"options": df.options,
+		}
+		for df in frappe.get_meta(doctype).fields
+		if df.fieldtype not in no_value_fields
+		and df.fieldtype not in table_fields
+		and not df.is_virtual
+		and not df.report_hide
+		and df.fieldname not in TREE_FIELDS
+	]
 
 
 def _describe(f: dict) -> dict:
@@ -1798,24 +1998,30 @@ def get_field_labels(doctype: str, fieldnames: str | list, parent_doctype: str |
 		if field and tail:
 			inner = None
 			if "." not in tail and field["fieldtype"] == "Link" and field["options"]:
-				inner = _named_field(field["options"], tail, linked=True)
-			field = inner and {
-				**inner,
-				"label": f"{field['label']}: {inner['label']}",
-				"can_read": field["can_read"] and inner["can_read"],
-			}
+				inner = _named_field(field["options"], tail)
+			field = inner and {**inner, "label": f"{field['label']}: {inner['label']}"}
 		if field:
-			out.append({**field, "fieldname": name})
+			out.append({**field, "fieldname": name, **_field_rights(doctype, name, parent_doctype)})
 	return out
 
 
-def _named_field(
-	doctype: str, fieldname: str, parent_doctype: str | None = None, linked: bool = False
-) -> dict | None:
-	"""A field of `doctype` in words, and whether the user may read it, as `describe_source` would
-	list it: a standard field, a child row's `parent`, or a field with a value. A child DocType is
-	read through `parent_doctype`, else its first parent, as `describe_source` reads it. `linked`:
-	a field of a linked record, which select on its DocType reads as `link.field` (`links.can_read`)."""
+def _field_rights(doctype: str, name: str, parent_doctype: str | None = None) -> dict:
+	"""Whether the user may read the field or path `name` of `doctype` (`can_read`: shown, grouped,
+	counted) and filter by it (`can_filter`), as the engine answers (`Links.can_read`, the rule of
+	`linked_fields`): a field of a linked record the user may only select is filtered by, not read."""
+	meta = frappe.get_meta(doctype)
+	parent = links.parent_of(doctype, parent_doctype) if meta.istable and links.parents_of(doctype) else None
+	if not links.can_read(doctype, parent):
+		return {"can_read": False, "can_filter": False}
+	read = Links(doctype, parent)
+	return {"can_read": read.can_read(name), "can_filter": read.can_read(name, for_filtering=True)}
+
+
+def _named_field(doctype: str, fieldname: str, parent_doctype: str | None = None) -> dict | None:
+	"""A field of `doctype` in words, and whether the user may read it (`_field_rights`), as
+	`describe_source` would list it: a standard field, a child row's `parent`, or a field with a
+	value. A child DocType is read through `parent_doctype`, else its first parent, as
+	`describe_source` reads it."""
 	meta = frappe.get_meta(doctype)
 	parent = links.parent_of(doctype, parent_doctype) if meta.istable and links.parents_of(doctype) else None
 	standard = next((f for f in STANDARD_FIELDS if f["fieldname"] == fieldname), None)
@@ -1836,13 +2042,7 @@ def _named_field(
 		}
 	else:
 		return None
-	can_read = frappe.has_permission(doctype, "select") if linked else links.can_read(doctype, parent)
-	if can_read and not standard and fieldname != "parent":
-		permitted = meta.get_permitted_fieldnames(parenttype=parent, permission_type="read") or []
-		if not permitted and linked:
-			permitted = meta.get_permitted_fieldnames(permission_type="select") or []
-		can_read = fieldname in permitted
-	return {"fieldname": fieldname, **field, "can_read": bool(can_read)}
+	return {"fieldname": fieldname, **field, **_field_rights(doctype, fieldname, parent)}
 
 
 @frappe.whitelist()
@@ -1963,8 +2163,11 @@ def condition_in_words(f, doctype=None) -> str:
 	"""A metric's filter as its description says it: the field's label, then `condition_words`."""
 	field, op, value = f
 	label, kind, check = field, None, False
-	if doctype and field == "docstatus":
+	if doctype and field in ("docstatus", PARENT_STATUS):
 		label, kind = _("Document Status"), "list"
+		if field == PARENT_STATUS:
+			# a child row's document's status, said with whose it is, as Explore's panel says it
+			label = " › ".join((_(links.parent_of(doctype)), label))
 		words = {0: _("Draft"), 1: _("Submitted"), 2: _("Cancelled")}
 		value = (
 			[words.get(frappe.utils.cint(v), v) for v in value]
@@ -2097,7 +2300,23 @@ def where_used(metric: str) -> dict:
 	if not frappe.has_permission("Metric", "read", metric):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	users = metric_users(metric)
-	charts = [c for c in users["charts"] if frappe.has_permission("Chart", "read", c["name"])]
+	# one whose page would refuse the user is one they may not read: it is counted, not offered
+	# (critic 7 #3)
+	can_use_spec = _spec_checker()
+	specs = {
+		c.name: _parsed(c.spec, c.chart_type)
+		for c in frappe.get_all(
+			"Chart",
+			filters={"name": ["in", [c["name"] for c in users["charts"]] or [""]]},
+			fields=["name", "spec", "chart_type"],
+		)
+	}
+	charts = [
+		c
+		for c in users["charts"]
+		if frappe.has_permission("Chart", "read", c["name"])
+		and (specs.get(c["name"]) is None or can_use_spec(specs[c["name"]]))
+	]
 	names = [c["name"] for c in charts]
 	owners = (
 		dict(frappe.get_all("Chart", {"name": ["in", names]}, ["name", "owner"], as_list=True))
@@ -2116,7 +2335,12 @@ def where_used(metric: str) -> dict:
 		for i in items:
 			if i.parent in readable:
 				on.setdefault(i.chart, set()).add(i.parent)
-	metrics = [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)]
+	metrics = [
+		m
+		for m in users["metrics"]
+		if frappe.has_permission("Metric", "read", m)
+		and all(links.can_read(d) for d in engine.metric_doctypes(m))
+	]
 	# what uses it that the user may not read: the Metric cannot be deleted for those too, so its
 	# Delete confirm says so before Delete is offered (critic 6 #28)
 	unread = len(users["charts"]) - len(charts) + len(users["metrics"]) - len(metrics)
@@ -2156,23 +2380,51 @@ def get_list(
 	filters: list | dict | None = None,
 	order_by: str | None = None,
 	limit_page_length: int = 20,
+	leave_out_locked: bool = False,
 ) -> list[dict]:
 	"""The charts', dashboards' and metrics' lists: `frappe.client.get_list`'s rows, each with
 	`modified_by_name`, the full name of who changed it last, as home says it, and `owner_name`,
-	who made it, when `owner` is asked for. A dashboard says whether Desk's own view draws it
-	(`desk_view`); one with nothing on it that opens for the user is left out."""
+	who made it, when `owner` is asked for. Each row says whether its page would refuse the user
+	(`locked`: by `chart_access` and `links.can_read`, the rule Desk's search, home and Add Chart
+	follow). A dashboard says whether Desk's own view draws it (`desk_view`); one of those that opens
+	nothing for the user is left out. With `leave_out_locked`, every locked row is left out and the
+	page is read on until it is full, so a list's count is the count of what it shows (critic 7 #3)."""
 	check_enabled()
 	if doctype not in LISTED:
 		frappe.throw(_("Insights lists only Charts, Dashboards and Metrics"), frappe.PermissionError)
+	limit = frappe.utils.cint(limit_page_length)
+	if not frappe.utils.cint(leave_out_locked):
+		return _list_page(doctype, fields, filters, order_by, 0, limit)
+	if fields and "name" not in fields:
+		fields = ["name", *fields]
+	out = []
+	step = max(limit, 100) if limit else 0
+	for start in itertools.count(0, step or 1):
+		rows = _list_page(doctype, fields, filters, order_by, start, step)
+		out += [r for r in rows if not r.get("locked")]
+		if not step or len(rows) < step or len(out) >= limit:
+			return out[:limit] if limit else out
+
+
+def _list_page(doctype, fields, filters, order_by, start: int, limit: int) -> list[dict]:
 	rows = frappe.get_list(
-		doctype, fields=fields, filters=filters, order_by=order_by, limit_page_length=limit_page_length
+		doctype,
+		fields=fields,
+		filters=filters,
+		order_by=order_by,
+		limit_start=start,
+		limit=limit,
 	)
+	names = [r.name for r in rows if r.get("name")]
 	if doctype == "Dashboard":
-		# one drawn by Desk's own view says so, and is listed only when something on it opens (critic 5 #11)
-		desk = desk_widgets([r.name for r in rows if r.get("name")])
+		counts = _chart_counts(names, _spec_checker())
 		for row in rows:
-			row["desk_view"] = row.get("name") in desk
-		rows = [r for r in rows if r.get("name") not in desk or desk[r.name][1]]
+			c = counts.get(row.get("name"))
+			row["desk_view"] = bool(c) and not c["new"]
+			# nothing on it opens for the user: its page refuses it, and home leaves it out
+			row["locked"] = bool(c and c["charts"] and not c["usable"])
+		# one drawn by Desk's own view is listed only when something on it opens (critic 5 #11)
+		rows = [r for r in rows if not (r["desk_view"] and r["locked"])]
 	if doctype == "Chart":
 		# a chart that would refuse the user says so, so a picker leaves it out (critic 6 #7)
 		can_use_spec = _spec_checker()
@@ -2180,13 +2432,18 @@ def get_list(
 			c.name: c
 			for c in frappe.get_all(
 				"Chart",
-				filters={"name": ["in", [r.name for r in rows if r.get("name")] or [""]]},
+				filters={"name": ["in", names or [""]]},
 				fields=["name", "spec", "chart_type"],
 			)
 		}
 		for row in rows:
 			if c := stored.get(row.get("name")):
 				row["locked"] = not can_use_spec(_parsed(c.spec, c.chart_type))
+	if doctype == "Metric":
+		# as its page's lock (`get_metric_lock`)
+		for row in rows:
+			if row.get("name"):
+				row["locked"] = not all(links.can_read(d) for d in engine.metric_doctypes(row.name))
 	for row in rows:
 		if row.get("modified_by"):
 			row["modified_by_name"] = frappe.utils.get_fullname(row["modified_by"])

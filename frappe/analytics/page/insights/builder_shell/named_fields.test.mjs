@@ -106,3 +106,53 @@ describe("names are asked of the step's own source", () => {
     assert.equal(named_source(null), null);
   });
 });
+
+describe("a linked record's field the reader may only filter by (critic 7 #2)", () => {
+  const status = {
+    fieldname: "project.status",
+    via: "project",
+    filter_only: true,
+  };
+  const copied = {
+    fieldname: "project.copied_from",
+    via: "project",
+    kept: true,
+  };
+  const said = {
+    fieldname: "project.copied_from",
+    label: "Project: Copied From",
+    can_read: false,
+    can_filter: false,
+  };
+  const listed = [...fields, status, copied];
+
+  test("a filter takes it; a grouping or a column is refused it", () => {
+    assert.deepEqual(
+      field_state("project.status", listed, null, { filter: true }),
+      {
+        field: status,
+      }
+    );
+    assert.equal(field_state("project.status", listed, null).refused, true);
+  });
+
+  test("a pick the step kept is asked by name, and refused as the server says", () => {
+    assert.deepEqual(
+      unlisted(["project.copied_from", "project.status"], listed),
+      ["project.copied_from"]
+    );
+    assert.deepEqual(field_state("project.copied_from", listed, new Map()), {
+      field: copied,
+    });
+    const named = new Map([["project.copied_from", said]]);
+    assert.deepEqual(field_state("project.copied_from", listed, named), {
+      field: said,
+      refused: true,
+    });
+    assert.equal(
+      field_state("project.copied_from", listed, named, { filter: true })
+        .refused,
+      true
+    );
+  });
+});

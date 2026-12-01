@@ -305,6 +305,9 @@ export function may_use(mode, accept = () => true) {
 	return mode === "filter" ? accept : (f) => !f.filter_only && accept(f);
 }
 
+// a Link a picker goes into for this job: one the reader may only filter by leads a filter alone
+const follows = (f, self, mode) => followable({ ...f, via: undefined }, self) && may_use(mode)(f);
+
 // the step's new columns, first: a field of the source from then on (grammar S7)
 function made_group(made, { v, mode, fiscal, grains, accept }) {
 	return {
@@ -417,7 +420,7 @@ function no_field_named(v) {
 
 function grouped(fields, { v, self, mode, accept, lead, fiscal, linked = null, grains = true }) {
 	const meta = self ? meta_now(self) : null;
-	const keep = (f) => accept(f) || followable({ ...f, via: undefined }, self);
+	const keep = (f) => accept(f) || follows(f, self, mode);
 	const groups = field_groups(fields.filter(keep), {
 		meta,
 		lead,
@@ -468,7 +471,7 @@ function row_of(
 		...(aliases ? { aliases } : {}),
 		icon: field_icon(f),
 		field: f,
-		disabled: !pickable && !followable({ ...f, via: undefined }, self),
+		disabled: !pickable && !follows(f, self, mode),
 	};
 	if (pickable) {
 		if (mode === "filter")
@@ -488,7 +491,7 @@ function row_of(
 		)
 			row.next = () => grouping_level(f);
 	}
-	if (followable({ ...f, via: undefined }, self) && f.fieldtype === "Link" && f.options) {
+	if (follows(f, self, mode) && f.fieldtype === "Link" && f.options) {
 		row.into = () => link_level(f, { v, mode, fiscal, grains });
 	}
 	if (!pickable && row.into) row.next = row.into;

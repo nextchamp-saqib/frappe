@@ -16,19 +16,22 @@ from frappe.tests import IntegrationTestCase
 SOURCE, TARGET = "AP Source", "AP Target"
 SELECTOR_ROLE, READER_ROLE, LEVELED_ROLE = "AP Selector", "AP Reader", "AP Leveled"
 TARGET_ROLE = "AP Target Reader"  # read on Target without level 1
+LEVEL_ONLY_ROLE = "AP Level Only"  # select on Target, and read on its level 1, as Desk User has on Project
 SELECTOR = "ap-selector@example.com"  # select on both DocTypes
 READER = "ap-reader@example.com"  # read on Source without level 1, select on Target
 LEVELED = "ap-leveled@example.com"  # read on both, with level 1
 RELATER = "ap-relater@example.com"  # read on both, without level 1
 ANCHOR = "ap-anchor@example.com"  # read on Target without level 1, select on Source
+LEVEL_ONLY = "ap-level-only@example.com"  # READER, and read on Target's level 1 alone
 USERS = {
 	SELECTOR: [SELECTOR_ROLE],
 	READER: [READER_ROLE],
 	LEVELED: [LEVELED_ROLE],
 	RELATER: [READER_ROLE, TARGET_ROLE],
 	ANCHOR: [SELECTOR_ROLE, TARGET_ROLE],
+	LEVEL_ONLY: [READER_ROLE, LEVEL_ONLY_ROLE],
 }
-ROLES = [SELECTOR_ROLE, READER_ROLE, LEVELED_ROLE, TARGET_ROLE]
+ROLES = [SELECTOR_ROLE, READER_ROLE, LEVELED_ROLE, TARGET_ROLE, LEVEL_ONLY_ROLE]
 
 # name, label (a search field), secret and grade (permlevel 0, not search fields), salary (permlevel 1)
 TARGETS = [
@@ -63,7 +66,9 @@ def _doctype(name, fields, permissions, search_fields):
 	).insert()
 
 
-def _permissions(select: list[str], read: list[str], leveled: list[str]) -> list[dict]:
+def _permissions(
+	select: list[str], read: list[str], leveled: list[str], level_only: tuple[str, ...] = ()
+) -> list[dict]:
 	# a DocPerm row grants read, write, create and more by default: name every right
 	none = dict.fromkeys(
 		("select", "read", "write", "create", "delete", "report", "export", "print", "email", "share"), 0
@@ -71,7 +76,7 @@ def _permissions(select: list[str], read: list[str], leveled: list[str]) -> list
 	out = [{"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1}]
 	out += [{**none, "role": r, "select": 1} for r in select]
 	out += [{**none, "role": r, "read": 1} for r in read + leveled]
-	out += [{**none, "role": r, "read": 1, "permlevel": 1} for r in leveled]
+	out += [{**none, "role": r, "read": 1, "permlevel": 1} for r in [*leveled, *level_only]]
 	return out
 
 
@@ -111,7 +116,12 @@ class TestValuesAsGetList(IntegrationTestCase):
 				# a Link that is not a search field: a user who only selects Target cannot follow it
 				{"fieldname": "lead", "fieldtype": "Link", "options": TARGET, "label": "Lead"},
 			],
-			_permissions(select=[SELECTOR_ROLE, READER_ROLE], read=[TARGET_ROLE], leveled=[LEVELED_ROLE]),
+			_permissions(
+				select=[SELECTOR_ROLE, READER_ROLE, LEVEL_ONLY_ROLE],
+				read=[TARGET_ROLE],
+				leveled=[LEVELED_ROLE],
+				level_only=(LEVEL_ONLY_ROLE,),
+			),
 			search_fields="label",
 		)
 		_doctype(
@@ -689,6 +699,53 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.assertEqual(named, {"amount": False, "code": False})
 		frappe.set_user(LEVELED)
 		self.assertTrue(api.get_field_labels(SOURCE, ["salary"])[0]["can_read"])
+
+	def test_the_pickers_offer_of_a_linked_doctype_what_the_engine_lets_the_user_use(self):
+		"""Critic 7 #2: Desk User reads Project's level 1 and only selects its level 0, so Sales
+		Invoice offered Kaveri "Project › Copied From" (level 1), which the engine refuses, and its
+		"Fields of Project" step was refused as a source. Every list asks the engine: the search
+		fields are read, the other level-0 fields only filter, level 1 is offered nowhere."""
+		for user in (READER, LEVEL_ONLY):
+			frappe.set_user(user)
+			fields = {f["fieldname"]: f for f in api.describe_source({"doctype": SOURCE})["fields"]}
+			linked = {k: bool(f.get("filter_only")) for k, f in fields.items() if f.get("via") == "target"}
+			self.assertEqual(
+				linked,
+				{"target.label": False, "target.secret": True, "target.grade": True, "target.lead": True},
+				user,
+			)
+			# each as the engine answers it, grouped and filtered
+			api.query(self.query(["target.label"]))
+			self.refused(api.query, self.query(["target.secret"]))
+			api.query(self.query([], filters=[["target.secret", "=", "gamma"]]))
+			self.refused(api.query, self.query(["target.salary"]))
+			named = {
+				f["fieldname"]: (f["can_read"], f["can_filter"])
+				for f in api.get_field_labels(SOURCE, ["target.label", "target.secret", "target.salary"])
+			}
+			self.assertEqual(
+				named,
+				{
+					"target.label": (True, True),
+					"target.secret": (False, True),
+					"target.salary": (False, False),
+				},
+				user,
+			)
+			# the step into Target's own fields needs select, not read, and lists the same
+			step = {
+				f["fieldname"]: bool(f.get("filter_only"))
+				for f in api.describe_link(SOURCE, "target")["fields"]
+			}
+			self.assertEqual({k: step[k] for k in ("label", "secret")}, {"label": False, "secret": True})
+			self.assertNotIn("salary", step)
+		# a refusal names the field by its label, not its fieldname
+		with self.assertRaisesRegex(frappe.PermissionError, "You cannot read Salary of AP Target"):
+			api.query(self.query(["target.salary"]))
+		frappe.clear_last_message()
+		# a source the user may not read has no step into its Links
+		frappe.set_user(SELECTOR)
+		self.refused(api.describe_link, SOURCE, "target")
 
 	def test_a_child_tables_fields_are_named_through_the_steps_own_parent(self):
 		"""Has Role read through User names its `parent` User, not its first parent by name."""

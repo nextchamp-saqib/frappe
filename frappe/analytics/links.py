@@ -268,11 +268,19 @@ class Links:
 	# permlevel-0 field: a caller asks for it by name with `for_filtering=True`.
 
 	def check_field(self, doctype: str, fieldname: str, *, for_filtering: bool = False):
+		"""The engine's check; its refusal names the field by its label, not `doctype.fieldname`,
+		since a screen says it to a person (grammar N2; critic 7 #2)."""
 		parent = self.parent_doctype if doctype == self.doctype else None
-		if for_filtering:
-			self.engine.check_filter_field_permission(doctype, fieldname, parent)
-		else:
-			self.engine.check_select_field_permission(doctype, fieldname, parent)
+		try:
+			if for_filtering:
+				self.engine.check_filter_field_permission(doctype, fieldname, parent)
+			else:
+				self.engine.check_select_field_permission(doctype, fieldname, parent)
+		except frappe.PermissionError:
+			frappe.clear_last_message()
+			df = frappe.get_meta(doctype).get_field(fieldname)
+			label = _(df.label) if df and df.label else fieldname
+			refuse(_("You cannot read {0} of {1}").format(label, _(doctype)), frappe.PermissionError)
 
 	def check(self, path: str, *, for_filtering: bool = False):
 		"""The user may select every DocType on the path, and may read (or, `for_filtering`, filter
@@ -282,12 +290,17 @@ class Links:
 			return
 		hops, doctype, fieldname = self.walk(path)
 		for from_doctype, segment, to in hops:
+			# a hop many paths share (a picker asks every field of a Link) is checked once
+			hop = (from_doctype, segment, for_filtering)
+			if hop in self.checked:
+				continue
 			if segment != PARENT:
 				self.check_field(from_doctype, segment, for_filtering=for_filtering)
 			if not frappe.has_permission(to, "select"):
 				refuse(
 					_("Insufficient Permission for {0}").format(frappe.bold(_(to))), frappe.PermissionError
 				)
+			self.checked.add(hop)
 		if fieldname != PARENT:
 			self.check_field(doctype, fieldname, for_filtering=for_filtering)
 		self.checked.add(key)

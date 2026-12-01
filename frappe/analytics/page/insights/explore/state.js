@@ -719,9 +719,16 @@ export function keep_filters(filters, joins = [], keep) {
  * remove it. */
 export const NOT_CANCELLED = ["docstatus", "!=", 2];
 
-/** The filters a fresh exploration of a DocType starts with, by its meta. */
-export function starting_filters(meta) {
-	return meta?.is_submittable && !meta.istable ? [[...NOT_CANCELLED]] : [];
+/** The same for the rows of a child table: a row is as cancelled as its document, read from the
+ * document (`api.describe` offers it as "Stock Entry › Document Status", critic 7 #3). */
+export const PARENT_NOT_CANCELLED = ["parent.docstatus", "!=", 2];
+
+/** The filters a fresh exploration of a DocType starts with, by its meta; a child table's by its
+ * document's, `parent_meta`. */
+export function starting_filters(meta, parent_meta = null) {
+	if (meta?.istable || parent_meta)
+		return parent_meta?.is_submittable ? [[...PARENT_NOT_CANCELLED]] : [];
+	return meta?.is_submittable ? [[...NOT_CANCELLED]] : [];
 }
 
 /** A document's status compared as a number, as Desk's charts write it ("docstatus < 2"), as the
@@ -729,8 +736,8 @@ export function starting_filters(meta) {
 export function docstatus_as_list(f) {
 	const [name, op, value] = f;
 	const n = Number(value);
-	if (name !== "docstatus" || !["<", "<=", ">", ">="].includes(op) || !Number.isInteger(n))
-		return f;
+	const status = name === "docstatus" || name === PARENT_NOT_CANCELLED[0];
+	if (!status || !["<", "<=", ">", ">="].includes(op) || !Number.isInteger(n)) return f;
 	const holds = {
 		"<": (s) => s < n,
 		"<=": (s) => s <= n,
@@ -1932,6 +1939,8 @@ export function linked_field(prefix, prefix_labels, f) {
 		can_aggregate: Boolean(f.can_aggregate),
 		is_date: Boolean(f.is_date),
 		via: prefix || undefined,
+		// one the reader may only filter by (api.linked_fields)
+		...(f.filter_only ? { filter_only: true } : {}),
 	};
 }
 

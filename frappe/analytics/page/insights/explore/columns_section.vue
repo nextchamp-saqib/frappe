@@ -15,6 +15,8 @@ import Section from "../builder_shell/section.vue";
 import { fields_level, new_column_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { hold_focus } from "../builder_shell/focus_back.js";
+import { field_state } from "../builder_shell/named_fields.js";
+import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import {
 	PERIOD_UNITS,
 	column_key,
@@ -45,6 +47,15 @@ const shown = computed(() => {
 const made = computed(() => new_columns(step.value));
 const made_of = (name) => made.value.find((c) => c.fieldname === name)?.column || null;
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
+// a column of a field the reader may not read is marked in red, to remove or change (I3; critic 7
+// #2): the list's own columns, as a saved filter's or group's field is asked by name
+const named = use_named_fields(
+	() => step.value?.source,
+	() => (is_list.value ? shown.value.filter((k) => !made_of(k)) : []),
+	() => ex.fields.value
+);
+const refused = (name) =>
+	!made_of(name) && Boolean(field_state(name, ex.fields.value, named.value).refused);
 const label_of = (name) => {
 	if (name === "name") return __("ID");
 	if (name === "parent") return __(step.value?.source.parent_doctype || "Parent");
@@ -273,6 +284,7 @@ const asking_words = computed(() =>
 				:icon="icon_of(it)"
 				:label="label_of(it.key)"
 				:value="value_of(it)"
+				:broken="refused(it.key) ? __('You cannot read this field') : ''"
 				:removable="!is_list || it.made || shown.length > 1"
 				:active="open?.index === k"
 				:focus_key="`column:${it.key}`"

@@ -1,6 +1,6 @@
 // What the builder's levels (levels.js) read of a source beyond its own fields: a field's icon, a
 // linked DocType's fields, the related records, and what can be brought from them.
-import { describe } from "../explore/links.js";
+import { describe, describe_link } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import {
 	SEP,
@@ -31,15 +31,18 @@ export function source_icon(source) {
 	return "lucide-file-text";
 }
 
-/** A linked DocType's fields, as the step names them: "Customer › Territory", `customer.territory`. */
-export async function linked_level(doctype, prefix, prefix_labels) {
+/** A linked DocType's fields, as the step names them: "Customer › Territory", `customer.territory`.
+ * `from`: the step's DocType source the Link `prefix` is followed from, whose `link.field` the
+ * engine reads; none for a step's result. */
+export async function linked_level(doctype, prefix, prefix_labels, from = null) {
 	// its meta, so its list view's fields come first
 	await load_meta(doctype);
-	const out = await describe(doctype);
+	const out = from
+		? await describe_link(from.doctype, prefix, from.parent_doctype)
+		: await describe_link(doctype);
 	const named = (f) =>
 		linked_field(prefix, prefix_labels, { ...f, label: String(f.label).replace(/: /, SEP) });
 	return {
-		related: out.related || [],
 		own: out.fields.filter((f) => !f.via).map(named),
 		deeper: out.fields.filter((f) => f.via).map(named),
 	};
