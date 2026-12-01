@@ -7,7 +7,7 @@
 // shows whole on hover.
 // The search and the keys are the step picker's; this draws `groups` and reports a pick.
 import { computed, nextTick, ref, watch } from "vue";
-import { Checkbox, ItemListRow, Tooltip } from "frappe-ui";
+import { Checkbox, ItemListRow } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import { confusable, flatten, shows_hint } from "./option_list.js";
@@ -34,8 +34,8 @@ const rows = computed(() => flatten(props.groups));
 const items = computed(() => rows.value.filter((r) => r.kind === "item"));
 const hinted = computed(() => confusable(props.level));
 const show_hint = (r) => shows_hint(r, props.level, hinted.value);
-// a row that cannot be picked says why, in view, where the hint goes (N3); a title alone is
-// never seen by keys or touch
+// a row that cannot be picked says why in the picker's foot (N3); a title alone is never seen by
+// keys or touch
 const why_not = (it) => (it.disabled && it.title) || "";
 const is_current = (it) => props.current != null && it.key === props.current;
 const is_checked = (it) => !!props.checked?.has(it.key);
@@ -132,7 +132,6 @@ defineExpose({ scroll_to, scroll_to_current, items });
 					:aria-selected="checked ? is_checked(r.item) : is_current(r.item)"
 					:aria-disabled="r.item.disabled || undefined"
 					:aria-description="why_not(r.item) || undefined"
-					:title="why_not(r.item) || undefined"
 					:data-k="r.index"
 					:data-depth="r.item.depth || undefined"
 					:style="
@@ -182,17 +181,11 @@ defineExpose({ scroll_to, scroll_to_current, items });
 						</template>
 						<!-- a checklist's rows take ItemListRow's ink, gray-7 and a ticked one gray-8, as
 						     MultiSelect's do (critic 6 #25, measured: 0.22 and 0.09) -->
-						<!-- a row that says why it cannot be picked keeps its name whole: the reason gives way -->
-						<!-- a reason cut by the row's width is read whole in frappe-ui's Tooltip, over the
-						     whole row, and in the picker's foot while the row is highlighted (N3, critic 6 #26) -->
-						<Tooltip v-if="why_not(r.item)" :text="why_not(r.item)">
-							<span class="flex min-w-0 items-center gap-2">
-								<span class="shrink-0 leading-tighter">{{ r.item.label }}</span>
-								<span class="ml-auto min-w-0 truncate text-sm text-ink-gray-5">{{
-									why_not(r.item)
-								}}</span>
-							</span>
-						</Tooltip>
+						<!-- a row that cannot be picked says why once, in the picker's foot, while the pointer or
+						     the keys are on it; its name ends in an ellipsis where it is cut (critic 7 #26) -->
+						<span v-if="why_not(r.item)" class="block truncate leading-tighter">{{
+							r.item.label
+						}}</span>
 						<!-- a hint gives way to the name: "Sales Taxes and Charges" stays whole -->
 						<span v-else-if="show_hint(r)" class="flex min-w-0 items-center gap-2">
 							<span class="max-w-full shrink-0 truncate leading-tighter">{{

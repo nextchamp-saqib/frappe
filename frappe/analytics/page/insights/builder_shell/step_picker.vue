@@ -425,9 +425,10 @@ defineExpose({ back, done, depth });
 				@into="into"
 				@remove="remove"
 			/>
-			<!-- a row that cannot be picked, highlighted: the foot says why, whole (N3, critic 6 #26) -->
+			<!-- a row that cannot be picked, highlighted by the pointer, a tap or the keys: the foot says
+			     why, whole, the one place it is said (N3, critic 7 #26) -->
 			<p
-				v-if="hints && flat[highlight]?.disabled && flat[highlight]?.title"
+				v-if="flat[highlight]?.disabled && flat[highlight]?.title"
 				class="mt-auto shrink-0 border-t border-outline-gray-1 px-3 py-1.5 text-xs text-ink-gray-6"
 				role="status"
 				data-step-why
@@ -436,19 +437,29 @@ defineExpose({ back, done, depth });
 			</p>
 			<div
 				v-else-if="hints"
-				class="mt-auto flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
+				class="mt-auto flex min-h-7 shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-outline-gray-1 px-3 py-1 text-xs text-ink-gray-5"
 				data-step-keys
 			>
+				<!-- a narrow foot wraps between hints, never inside one; with four, Esc goes: every
+				     popover closes by it (critic 7 #27) -->
 				<!-- no Enter when there is nothing to pick: an empty, loading or failed list -->
-				<span v-if="flat.length && !level.loading && !level.error"
+				<span
+					v-if="flat.length && !level.loading && !level.error"
+					class="whitespace-nowrap"
 					><kbd class="font-sans">Enter</kbd>
 					{{ flat[highlight]?.next ? __("Next") : __("Pick") }}</span
 				>
-				<span v-if="flat.some((i) => i.into)"
+				<span v-if="flat.some((i) => i.into)" class="whitespace-nowrap"
 					><kbd class="font-sans">→</kbd> {{ __("Its fields") }}</span
 				>
-				<span v-if="depth"><kbd class="font-sans">←</kbd> {{ __("Back") }}</span>
-				<span v-if="!inline"><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span>
+				<span v-if="depth" class="whitespace-nowrap"
+					><kbd class="font-sans">←</kbd> {{ __("Back") }}</span
+				>
+				<span
+					v-if="!inline && !(depth && flat.some((i) => i.into))"
+					class="whitespace-nowrap"
+					><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span
+				>
 			</div>
 		</template>
 	</div>
