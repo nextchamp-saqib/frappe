@@ -76,10 +76,13 @@ export function metric_target(metric) {
 	return { doctype: metric.document_type || undefined, metric: metric.name };
 }
 
-// A metric's page; a new one with the fields it starts from (Explore's Save as Metric).
+// A metric's page; a new one with the spec it starts from and the name offered for it (Explore's
+// Save as Metric).
 export const metric_href = (name) => `/desk/insights/metrics/${encodeURIComponent(name)}`;
-export function new_metric_href(doc) {
-	return `/desk/insights/metrics/new?doc=${encodeURIComponent(JSON.stringify(doc))}`;
+export function new_metric_href({ spec, name }) {
+	const query = new URLSearchParams({ spec: JSON.stringify(spec) });
+	if (name) query.set("name", name);
+	return `/desk/insights/metrics/new?${query}`;
 }
 
 // A value as JSON with its keys in order, so two specs that say the same compare equal.

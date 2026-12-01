@@ -40,7 +40,7 @@ export const AGGREGATES = [
 
 // the screen's words and the spec's
 export const SPEC_VERSION = 1;
-const SPEC_AGGREGATES = {
+export const SPEC_AGGREGATES = {
 	Count: "count",
 	"Count Distinct": "count_distinct",
 	Sum: "sum",
@@ -405,40 +405,6 @@ function unique_key(key, taken) {
 	return out;
 }
 
-/** A Metric document's fields (saved or not) as a metric of the spec, as `spec.metric_of_doc` reads
- * a saved one: an aggregate, or a formula whose `{Metric Name}` references become saved parts. */
-export function metric_of_doc(d, label) {
-	label = String(label || d.metric_name || d.name || "").replace(/[{}]/g, "") || "Value";
-	const key = key_of(label);
-	const out = { key, label, format: String(d.format || "Number").toLowerCase() };
-	if (d.decimals !== undefined && d.decimals !== null && d.decimals !== "")
-		out.precision = Number(d.decimals);
-	if (d.type === "Formula") {
-		const taken = new Set([key]);
-		const keys = {};
-		for (const [, ref] of String(d.formula || "").matchAll(/\{([^{}]+)\}/g))
-			keys[ref] ||= unique_key(key_of(ref), taken);
-		return {
-			...out,
-			formula: String(d.formula || "").replace(
-				/\{([^{}]+)\}/g,
-				(_, ref) => `{${keys[ref]}}`
-			),
-			parts: Object.entries(keys).map(([metric, k]) => ({ metric, key: k })),
-		};
-	}
-	const aggregate = SPEC_AGGREGATES[d.aggregate || "Count"] || "count";
-	const filters =
-		typeof d.filters === "string" ? JSON.parse(d.filters || "[]") : d.filters || [];
-	const m = { ...out, doctype: d.document_type, aggregate };
-	if (aggregate !== "count" && d.field) m.field = d.field;
-	if (filters.length) m.filters = filters.map((f) => [...f]);
-	if (d.date_field) m.date_field = d.date_field;
-	if (d.currency) Object.assign(m, { format: "currency", currency: d.currency });
-	return m;
-}
-
-/** The date field the step's numbers read over time, or null. */
 export function date_field_of(step, fields = []) {
 	const dated = step.group.find((g) => g.interval);
 	if (dated) return dated.field;
@@ -532,10 +498,10 @@ export function value_unit(n, { field_type = () => null, metric_units = {}, valu
 	return unit(n, new Set());
 }
 
-/** A saved Metric's unit, as its Format says (`search_metrics`' row): "currency", "percent" or
- * "number". */
+/** A saved Metric's unit, as its spec's format says (`search_metrics`' row): "currency",
+ * "percent" or "number". */
 export function metric_unit(m) {
-	const f = String(m?.format || "").toLowerCase();
+	const f = m?.spec?.format;
 	return f === "currency" || f === "percent" ? f : "number";
 }
 

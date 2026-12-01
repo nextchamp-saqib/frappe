@@ -1,0 +1,79 @@
+// node --test frappe/analytics/page/insights/metric/metric_spec.test.mjs
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { metric_fields, metric_inline, metric_spec } from "./metric_spec.js";
+
+const ROWS = {
+  version: 1,
+  doctype: "Sales Invoice Item",
+  parent_doctype: "Sales Invoice",
+  aggregate: "sum",
+  field: "amount",
+  filters: [["parent.docstatus", "!=", 2]],
+  date_field: "parent.posting_date",
+  format: "currency",
+  precision: 1,
+  good_direction: "higher",
+};
+
+test("a stored metric reads back as it was stored through the page's fields", () => {
+  const fields = metric_fields(ROWS);
+  assert.equal(fields.aggregate, "Sum");
+  assert.equal(fields.parent_doctype, "Sales Invoice");
+  assert.equal(fields.good_direction, "Higher");
+  assert.equal(fields.decimals, "1");
+  assert.deepEqual(metric_spec(fields), ROWS);
+  const count = { version: 1, doctype: "ToDo", aggregate: "count" };
+  assert.deepEqual(metric_spec(metric_fields(count)), count);
+});
+
+test("a formula is typed with Metric names and stored with its parts", () => {
+  const fields = {
+    type: "Formula",
+    formula: "{Net Sales} / {Orders} * 100",
+    format: "Percent",
+  };
+  const stored = metric_spec(fields);
+  assert.deepEqual(stored, {
+    version: 1,
+    formula: "{net_sales} / {orders} * 100",
+    parts: [
+      { metric: "Net Sales", key: "net_sales" },
+      { metric: "Orders", key: "orders" },
+    ],
+    format: "percent",
+  });
+  assert.equal(metric_fields(stored).formula, fields.formula);
+});
+
+test("a formula's part keeps its key after the part was renamed", () => {
+  const before = {
+    version: 1,
+    formula: "{net_sales} / {orders}",
+    parts: [
+      { metric: "Revenue", key: "net_sales" },
+      { metric: "Orders", key: "orders" },
+    ],
+  };
+  const fields = metric_fields(before);
+  assert.equal(fields.formula, "{Revenue} / {Orders}");
+  assert.deepEqual(metric_spec(fields, before), before);
+});
+
+test("a Metric's decimals are its places, as the spec reads a saved one", () => {
+  const fields = {
+    type: "Formula",
+    formula: "{A} / {B}",
+    format: "Percent",
+    decimals: "1",
+  };
+  assert.equal(metric_inline(fields, "Conversion").precision, 1);
+  assert.equal(
+    metric_inline({ ...fields, decimals: "" }, "Conversion").precision,
+    undefined
+  );
+  assert.equal(metric_inline(fields, "Conversion").key, "conversion");
+  assert.equal(metric_inline(fields, "Conversion").version, undefined);
+});

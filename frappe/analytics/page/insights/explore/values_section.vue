@@ -45,6 +45,7 @@ import {
 	numbers_with,
 	numbers_of,
 	metric_unit,
+	SPEC_AGGREGATES,
 	shows_default_count,
 	own_value_name,
 	renamed,
@@ -842,6 +843,8 @@ function move(k, delta) {
 }
 watch(open, (o) => o && check_metric_permission());
 
+// Save as Metric: the value as the Metric it would store (`metric/metric_spec.js`'s shape) and
+// the name offered for it
 function metric_doc(n) {
 	const s = step.value;
 	const date_field = ex.date_field.value;
@@ -852,43 +855,39 @@ function metric_doc(n) {
 		...(n.where || []),
 	];
 	const field = field_of(n.field);
+	const aggregate = SPEC_AGGREGATES[n.aggregate || "Count"] || "count";
+	const of_value = (spec) => {
+		if (aggregate !== "count" && n.field) spec.field = n.field;
+		if (n.currency) Object.assign(spec, { format: "currency", currency: n.currency });
+		return spec;
+	};
 	// a value of another DocType is a Metric of that DocType, by its own date and filters: the
 	// step's are on its own DocType's fields
-	if (n.doctype)
-		return {
-			type: "Aggregate",
-			document_type: n.doctype,
-			aggregate: n.aggregate || "Count",
-			filters: JSON.stringify(n.where || []),
-			format: "Number",
-			...(n.field && n.aggregate !== "Count" ? { field: n.field } : {}),
-			...(n.date_field ? { date_field: n.date_field } : {}),
-			...(n.currency ? { format: "Currency", currency: n.currency } : {}),
-			metric_name: own_name(n) || product_name(n),
-		};
-	const doc = {
-		type: "Aggregate",
-		document_type: s.source.name,
-		aggregate: n.aggregate || "Count",
-		filters: JSON.stringify(filters),
-		format:
-			field?.fieldtype === "Currency" && n.aggregate !== "Count Distinct"
-				? "Currency"
-				: "Number",
-	};
-	if (n.field && doc.aggregate !== "Count") doc.field = n.field;
-	if (n.currency) Object.assign(doc, { format: "Currency", currency: n.currency });
+	if (n.doctype) {
+		const spec = of_value({ version: 1, doctype: n.doctype, aggregate });
+		if (n.parent_doctype) spec.parent_doctype = n.parent_doctype;
+		if (n.where?.length) spec.filters = n.where.map((f) => [...f]);
+		if (n.date_field) spec.date_field = n.date_field;
+		return { name: own_name(n) || product_name(n), spec };
+	}
+	const spec = { version: 1, doctype: s.source.name };
+	if (s.source.parent_doctype) spec.parent_doctype = s.source.parent_doctype;
+	spec.aggregate = aggregate;
+	if (filters.length) spec.filters = filters.map((f) => [...f]);
+	if (field?.fieldtype === "Currency" && aggregate !== "count_distinct")
+		spec.format = "currency";
+	of_value(spec);
+	// a date the step makes (a new column) is no field of the DocType: the Metric has no date
+	const own_date = date_field && field_of(date_field);
+	if (own_date && !own_date.calculated) spec.date_field = date_field;
 	// its name is what the value says: the person's, else the product's with its filters, never
 	// a bare "Count" for a filtered count (grammar N5)
-	doc.metric_name =
+	const name =
 		own_name(n) ||
 		(filters.length
 			? __("{0} where {1}", [product_name({ ...n, where: [] }), where_words(filters)])
 			: product_name(n));
-	// a date of another record or a step's column is not the DocType's: the Metric has no date
-	const own_date = date_field && field_of(date_field);
-	if (own_date && !own_date.calculated && !date_field.includes(".")) doc.date_field = date_field;
-	return doc;
+	return { name, spec };
 }
 </script>
 

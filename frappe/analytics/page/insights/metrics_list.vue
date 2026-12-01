@@ -12,6 +12,7 @@ import { relative_time } from "./dates.js";
 import { go, metric_href } from "./explore_link.js";
 import RecordList from "./record_list.vue";
 import { AGGREGATES } from "./explore/state.js";
+import { metric_fields } from "./metric/metric_spec.js";
 
 defineProps({
 	route: { type: Array, default: () => [] },
@@ -22,6 +23,14 @@ const host = useHost();
 
 // Explore's words for each way ("Unique Count", not the engine's "Count Distinct"; critic 5 #21)
 const HOW = Object.fromEntries(AGGREGATES.map((a) => [a.value, __(a.label)]));
+// an aggregate's way, in those words, as its spec says it
+function aggregate_of(row) {
+	try {
+		return metric_fields(JSON.parse(row.spec || "{}")).aggregate;
+	} catch {
+		return "";
+	}
+}
 const PAGE = 200;
 const metrics = ref(null);
 const more = ref(false);
@@ -42,7 +51,7 @@ async function load() {
 				"name",
 				"metric_name",
 				"type",
-				"aggregate",
+				"spec",
 				"document_type",
 				"certified",
 				"modified",
@@ -59,7 +68,7 @@ async function load() {
 			return {
 				name: r.name,
 				title: r.metric_name || r.name,
-				how: formula ? __("Formula") : HOW[r.aggregate] || r.aggregate || "",
+				how: formula ? __("Formula") : HOW[aggregate_of(r)] || "",
 				reads: formula ? __("Other metrics") : r.document_type ? __(r.document_type) : "",
 				certified: Boolean(r.certified),
 				modified: r.modified,

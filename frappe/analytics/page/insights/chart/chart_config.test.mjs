@@ -1127,7 +1127,7 @@ describe("numbers a reader must not misread", () => {
     assert.equal(config.delta.tone, "neutral");
     const lower = chart_config(
       "Number",
-      [MONTHLY, { ...SALES, good_direction: "Lower" }],
+      [MONTHLY, { ...SALES, good_direction: "lower" }],
       rows,
       {},
       ENV

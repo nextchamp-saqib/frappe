@@ -45,7 +45,7 @@ test("one figure over time reads its last period and its change against the one 
         ...amount,
         currency_field: null,
         currency: "INR",
-        good_direction: "Higher",
+        good_direction: "higher",
       },
     ],
     [

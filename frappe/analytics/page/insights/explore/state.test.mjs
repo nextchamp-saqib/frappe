@@ -9,7 +9,6 @@ import {
   condition_of_range,
   key_of,
   list_filters,
-  metric_of_doc,
   mode,
   new_step,
   range_as_filter,
@@ -1879,18 +1878,6 @@ test("a result grouped by one thing holds one row of it each", () => {
   assert.deepEqual([...one_per_row([two, again], 1)], []);
 });
 
-test("a Metric's decimals are its places, as the spec reads a saved one", () => {
-  const doc = {
-    metric_name: "Conversion",
-    type: "Formula",
-    formula: "{A} / {B}",
-    format: "Percent",
-    decimals: "1",
-  };
-  assert.equal(metric_of_doc(doc).precision, 1);
-  assert.equal(metric_of_doc({ ...doc, decimals: "" }).precision, undefined);
-});
-
 import { title_values } from "./state.js";
 
 test("critic 4 F-29: a chart's name says each value once, a share of it beside it adds nothing", () => {
@@ -2032,8 +2019,8 @@ test("a formula over a saved metric is in the metric's unit: an amount ÷ 2 is a
   assert.deepEqual(own_half.parts, [
     { metric: "Net Sales", key: own_half.parts[0].key },
   ]);
-  assert.equal(metric_unit({ format: "Currency" }), "currency");
-  assert.equal(metric_unit({ format: "" }), "number");
+  assert.equal(metric_unit({ spec: { format: "currency" } }), "currency");
+  assert.equal(metric_unit({ spec: {} }), "number");
 });
 
 import { chart_type_at } from "./state.js";

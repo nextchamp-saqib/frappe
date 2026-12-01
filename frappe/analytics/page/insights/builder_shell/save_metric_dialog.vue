@@ -9,7 +9,7 @@ import { error_text } from "../errors.js";
 
 const props = defineProps({
 	open: { type: Boolean, default: false },
-	// the Metric's fields but its name: {type, document_type, aggregate, field, date_field, ...}
+	// the Metric's values but its name: {spec, description, certified}
 	doc: { type: Object, default: null },
 	name: { type: String, default: "" },
 });

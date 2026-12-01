@@ -240,7 +240,7 @@ function figures_of(
 			const good = metric.good_direction;
 			const up = value > 0;
 			const tone =
-				!good || value === 0 ? "neutral" : (good === "Higher") === up ? "good" : "bad";
+				!good || value === 0 ? "neutral" : (good === "higher") === up ? "good" : "bad";
 			delta = { value, unit: pts ? " pts" : from_zero ? "" : "%", tone, caption };
 			if (from_zero)
 				delta.figure = {

@@ -1,10 +1,11 @@
 // The metric page's state: one Metric document, edited in place, and what the
 // page shows of it: the number at any time, the number by month, and the rows it counts. A saved
 // metric with no change asks the engine by its name; a changed or new one asks with its fields
-// inline, so the page shows what Save would store.
+// inline, so the page shows what Save would store. A Metric stores the spec's metric: the page
+// edits it as fields (`metric_spec.js` turns one into the other).
 //
-// Address: /desk/insights/metrics/<name>, or /desk/insights/metrics/new?doc=<json> (Explore's
-// Save as Metric gives the fields of the value it was on).
+// Address: /desk/insights/metrics/<name>, or /desk/insights/metrics/new?spec=<json>&name=<name>
+// (Explore's Save as Metric gives the spec of the value it was on, and a name for it).
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 
 import { call } from "frappe-ui";
@@ -16,23 +17,25 @@ import { field_words } from "../field_words.js";
 import { load_meta, meta_now } from "../explore/meta.js";
 import {
 	condition_words,
-	metric_of_doc,
 	number_label,
 	pick_date_field,
 	starting_filters,
 } from "../explore/state.js";
+import { metric_fields, metric_inline, metric_spec } from "./metric_spec.js";
 import { keep_way, kept_way } from "./metric_ways.js";
 
 // the fields the page edits; the rest of the document stays as it is
 export const EDITED = [
 	"type",
 	"document_type",
+	"parent_doctype",
 	"aggregate",
 	"field",
 	"date_field",
 	"filters",
 	"formula",
 	"format",
+	"currency",
 	"decimals",
 	"good_direction",
 	"certified",
@@ -55,6 +58,17 @@ function parse_filters(value) {
 
 const plain_error = (e) => error_text(e, __);
 
+// a Metric document as the page's fields: its spec's, and its own
+function fields_of(d) {
+	let spec = {};
+	try {
+		spec = JSON.parse(d.spec || "{}") || {};
+	} catch {
+		// a spec the page cannot read opens empty; the engine says why it is refused
+	}
+	return { ...metric_fields(spec), certified: d.certified, description: d.description };
+}
+
 export function use_metric(props) {
 	const name = computed(() => {
 		const n = props.route[0] ? decodeURIComponent(props.route[0]) : "new";
@@ -63,6 +77,7 @@ export function use_metric(props) {
 
 	const doc = reactive({}); // the fields of EDITED, as the page has them
 	const saved = ref(null); // the same fields as stored, as JSON: tells a change
+	let stored_spec = null; // the spec as stored: a formula's parts keep their keys on a save
 	// why the saved metric cannot be computed by this reader (`get_metric_lock`), as a chart's lock
 	// is: the page asks for none of its numbers, rows or fields (critic 4 #19)
 	const lock = ref(null);
@@ -152,8 +167,9 @@ export function use_metric(props) {
 					),
 				]);
 				lock.value = locked || null;
-				Object.assign(doc, pick(d));
-				saved.value = JSON.stringify(pick(d));
+				Object.assign(doc, pick(fields_of(d)));
+				saved.value = JSON.stringify(pick(fields_of(d)));
+				stored_spec = JSON.parse(d.spec || "null");
 				info.value = {
 					name: d.name,
 					metric_name: d.metric_name,
@@ -171,20 +187,25 @@ export function use_metric(props) {
 					if (draft.modified) info.value.modified = draft.modified;
 				}
 			} else {
-				let given = {};
+				let given = null;
 				try {
-					given = JSON.parse(props.query?.doc || "{}") || {};
+					given = JSON.parse(props.query?.spec || "null");
 				} catch {
-					given = {};
+					given = null;
 				}
 				Object.assign(
 					doc,
-					pick({ type: "Aggregate", aggregate: "Count", format: "Number", ...given })
+					pick(
+						given
+							? metric_fields(given)
+							: { type: "Aggregate", aggregate: "Count", format: "Number" }
+					)
 				);
-				given_name.value = given.metric_name
-					? { name: given.metric_name, what: counted() }
+				given_name.value = props.query?.name
+					? { name: props.query.name, what: counted() }
 					: null;
 				saved.value = null;
+				stored_spec = null;
 				const create = await call("frappe.client.has_permission", {
 					doctype: "Metric",
 					docname: "",
@@ -210,6 +231,7 @@ export function use_metric(props) {
 		fields_error.value = "";
 		if (is_formula.value || !doc.document_type) return;
 		const source = doc.document_type;
+		const parent_doctype = doc.parent_doctype || undefined;
 		if (locked_now()) {
 			fields.value = named_fields();
 			// their labels and types, so a filter reads "Published is Yes", not its stored "1"
@@ -225,7 +247,9 @@ export function use_metric(props) {
 		fields_ready.value = false;
 		try {
 			const [out] = await Promise.all([
-				call("frappe.analytics.api.describe_source", { source: { doctype: source } }),
+				call("frappe.analytics.api.describe_source", {
+					source: { doctype: source, parent_doctype },
+				}),
 				load_meta(source),
 			]);
 			if (source !== doc.document_type) return;
@@ -311,7 +335,7 @@ export function use_metric(props) {
 		return inline(label);
 	}
 	function inline(label = own_label()) {
-		return metric_of_doc(pick(doc), label);
+		return metric_inline(pick(doc), label);
 	}
 	const spec_of = (metric, more = {}) => ({ version: 1, metrics: [metric], ...more });
 
@@ -421,7 +445,12 @@ export function use_metric(props) {
 					call("frappe.analytics.api.get_rows", {
 						rows: {
 							version: 1,
-							source: { doctype: doc.document_type },
+							source: {
+								doctype: doc.document_type,
+								...(doc.parent_doctype
+									? { parent_doctype: doc.parent_doctype }
+									: {}),
+							},
 							columns: columns_of(),
 							filters: parse_filters(doc.filters),
 							order_by: sort.value ? [sort.value] : [],
@@ -462,6 +491,7 @@ export function use_metric(props) {
 		if (doctype === doc.document_type) return;
 		const meta = await load_meta(doctype);
 		doc.document_type = doctype;
+		doc.parent_doctype = null;
 		// a DocType that can be submitted starts without its cancelled documents, as Explore does (U1)
 		doc.filters = starting_filters(meta);
 		doc.field = null;
@@ -480,12 +510,17 @@ export function use_metric(props) {
 		const out = await save_as_read(
 			"Metric",
 			name.value,
-			{ ...d, filters: JSON.stringify(d.filters) },
+			{
+				spec: JSON.stringify(metric_spec(d, stored_spec)),
+				description: d.description,
+				certified: d.certified,
+			},
 			info.value.modified
 		);
 		stored_modified = out.modified;
 		info.value = { ...info.value, modified: out.modified };
-		saved.value = JSON.stringify(pick(out));
+		saved.value = JSON.stringify(pick(fields_of(out)));
+		stored_spec = JSON.parse(out.spec || "null");
 		restored.value = false;
 		write_draft();
 		return out;
@@ -506,7 +541,12 @@ export function use_metric(props) {
 	// the fields a new Metric is inserted with; save_metric_dialog offers its name, selected
 	function new_doc() {
 		const d = pick(doc);
-		return { ...d, filters: JSON.stringify(d.filters), metric_name: suggested_name() };
+		return {
+			metric_name: suggested_name(),
+			spec: JSON.stringify(metric_spec(d)),
+			description: d.description,
+			certified: d.certified,
+		};
 	}
 	// before and after: the stored metric and the page's, at any time
 	async function before_after() {

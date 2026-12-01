@@ -33,7 +33,9 @@ const edit = computed(() => m.can_write.value);
 provide("explore", {
 	step: computed(() => ({
 		get source() {
-			return { type: "DocType", name: doc.document_type };
+			const source = { type: "DocType", name: doc.document_type };
+			if (doc.parent_doctype) source.parent_doctype = doc.parent_doctype;
+			return source;
 		},
 		get filters() {
 			return m.parse_filters(doc.filters);
@@ -90,7 +92,13 @@ function source_root() {
 // offers no saved metric and no formula (grammar N7, critic 5 #7)
 
 const view = {
-	step: computed(() => ({ source: { type: "DocType", name: doc.document_type } })),
+	step: computed(() => ({
+		source: {
+			type: "DocType",
+			name: doc.document_type,
+			...(doc.parent_doctype ? { parent_doctype: doc.parent_doctype } : {}),
+		},
+	})),
 	fields: m.fields,
 };
 // getters, so a picker opened while the fields load fills when they come (T4)
