@@ -429,6 +429,8 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 			}
 			if (s.source.type === "DocType") await load_meta(s.source.name);
+			// a child table's document's, for Start over's filter on its status (critic 7 #3)
+			if (s.source.parent_doctype) await load_meta(s.source.parent_doctype);
 			if (mode(s) === "rows" && !s.sort && s.source.type === "DocType") {
 				const meta = meta_now(s.source.name);
 				s.sort = {
