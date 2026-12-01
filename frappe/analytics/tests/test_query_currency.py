@@ -277,6 +277,8 @@ class TestMixedCurrencies(IntegrationTestCase):
 		ways = self.ways(refused)
 		self.assertEqual(ways["per_currency"]["spec"]["group_by"], ["currency"])
 		per_ledger = ways["per_company"]
+		# named by what it does, as a way that reads no twin is (critic 5 A-3), not by the amount
+		self.assertEqual(per_ledger["label"], "In each ledger's currency")
 		self.assertIn("reads Base Own in place of Own", per_ledger["changes"])
 		self.assertEqual(per_ledger["spec"]["metrics"][0]["field"], "base_own_amount")
 		self.assertEqual(self.by_group(run(per_ledger["spec"]), "ledger"), dict.fromkeys(self.ledgers, 7))

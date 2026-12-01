@@ -589,14 +589,14 @@ class Amounts:
 		for key, twin in swaps.items():
 			metric = self.c.metrics[key]
 			links = self.c.read(metric).links
-			twin_label, label = links.column(twin)["label"], links.column(metric.field)["label"]
-			if twin_label == label:
+			twin_label, own_label = links.column(twin)["label"], links.column(metric.field)["label"]
+			if twin_label == own_label:
 				# ERPNext labels an amount and its twin alike: say the twin by what it is in
 				changes = _("{0}, and reads {1} in the {2}'s currency").format(
-					changes, label, labels[0].lower()
+					changes, own_label, labels[0].lower()
 				)
 			else:
-				changes = _("{0}, and reads {1} in place of {2}").format(changes, twin_label, label)
+				changes = _("{0}, and reads {1} in place of {2}").format(changes, twin_label, own_label)
 		other = spec.other and len(group_by) == len(spec.group_by)
 		if spec.other and not other:
 			changes = without_other(changes)
