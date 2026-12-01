@@ -71,9 +71,12 @@ export function proposed_ranges(lo, hi) {
 	const b = number(hi);
 	if (a === null || b === null || !(b > a) || b <= 0) return null;
 	const from = Math.max(a, 0);
-	const s = round_up((b - from) / 3);
 	// from a round number at or below the lowest value, so values far from 0 are not all in one
-	const base = Number((Math.floor(from / s) * s).toPrecision(12));
+	const start = (s) => Number((Math.floor(from / s) * s).toPrecision(12));
+	let s = round_up((b - from) / 3);
+	// the open range holds the highest values: a step rounded up can start it above them
+	if (start(s) + 2 * s >= b) s = round_down((b - from) / 3);
+	const base = start(s);
 	const out = a < 0 ? [["", 0]] : [];
 	return [...out, [base, base + s], [base + s, base + 2 * s], [base + 2 * s, ""]];
 }
@@ -82,6 +85,13 @@ function round_up(x) {
 	if (x >= 1 && x <= 10) return Math.ceil(x);
 	const p = 10 ** Math.floor(Math.log10(x));
 	const m = [1, 2, 2.5, 5, 10].find((c) => x / p <= c);
+	return Number((m * p).toPrecision(12));
+}
+// the round number at or below x, as round_up's
+function round_down(x) {
+	if (x >= 1 && x <= 10) return Math.floor(x);
+	const p = 10 ** Math.floor(Math.log10(x));
+	const m = [10, 5, 2.5, 2, 1].find((c) => x / p >= c);
 	return Number((m * p).toPrecision(12));
 }
 

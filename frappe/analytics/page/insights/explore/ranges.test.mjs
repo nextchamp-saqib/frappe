@@ -147,15 +147,42 @@ test("critic 6 #20: the ranges proposed are drawn from the field's own lowest an
   ]);
   // values far from 0 start near their lowest; a rate under 1 rounds to tenths
   assert.deepEqual(proposed_ranges(1000, 1100), [
-    [1000, 1050],
-    [1050, 1100],
-    [1100, ""],
+    [1000, 1025],
+    [1025, 1050],
+    [1050, ""],
   ]);
   assert.deepEqual(proposed_ranges(0, 0.3), [
     [0, 0.1],
     [0.1, 0.2],
     [0.2, ""],
   ]);
+  // a step rounded up would start the open range above every value (sums per customer up to
+  // 90,000 in steps of 50,000): the step is rounded down instead
+  assert.deepEqual(proposed_ranges(3, 90_000), [
+    [0, 25_000],
+    [25_000, 50_000],
+    [50_000, ""],
+  ]);
+  for (const [lo, hi] of [
+    [0, 1],
+    [1, 2],
+    [0, 7],
+    [3, 31],
+    [1000, 1100],
+    [0, 0.3],
+    [0.5, 0.9],
+    [12, 6001],
+    [-5, 99],
+    [17, 449_999],
+    [0, 1_000_000],
+    [2_500, 2_501],
+    [0, 89_999.5],
+  ]) {
+    const r = proposed_ranges(lo, hi);
+    // the open range holds the highest value
+    assert.ok(r.at(-1)[0] < hi, `${lo}–${hi}: ${JSON.stringify(r)}`);
+    assert.equal(ranges_overlap(r), null);
+  }
   // every value the same, or none: nothing to propose from
   assert.equal(proposed_ranges(5, 5), null);
   assert.equal(proposed_ranges(null, null), null);
