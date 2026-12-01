@@ -467,10 +467,13 @@ const period_text = computed(() => {
 	const own = range_label(own_spec.value?.time?.range || null, { __, locale: host.locale });
 	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
 });
+const filter_fields = computed(() => data.value?.chart?.filter_fields || {});
 const own_filters_text = computed(() =>
 	describe_filters(own_spec.value?.filters || [], {
 		__,
-		label_of: humanize,
+		// the chart's own fields by their labels, a Check's 1 as Yes (critic 5 A-4)
+		label_of: (f) => filter_fields.value[f]?.label || humanize(f),
+		field_of: (f) => filter_fields.value[f] || null,
 		...value_formats(host),
 	})
 );
@@ -518,6 +521,7 @@ const subtitle = computed(() =>
 		reached: reached_text.value,
 		own: own_filters_text.value,
 		notes: notes.value,
+		__,
 		any_time_beside_a_day:
 			!props.timespan &&
 			!own_spec.value?.time?.range &&

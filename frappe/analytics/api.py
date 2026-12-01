@@ -303,11 +303,26 @@ def get_chart_data(
 		return {**out, "locked": _locked_message(denied)}
 	if not start:
 		with_why_empty(result, spec, options)
+	out["chart"]["filter_fields"] = filter_fields_of(spec)
 	if record_filters:
 		out["run"]["record_as_filters"] = record_as_filters(
 			spec, record_filters, result.get("skipped_filters", ())
 		)
 	return {**out, "result": result}
+
+
+def filter_fields_of(spec: Spec | Rows) -> dict[str, dict]:
+	"""The label and type of each field the spec's own filters name, for a card to say them as the
+	panel does ("Is Return is Yes", critic 5 A-4). Only for a spec over one DocType."""
+	doctypes = spec_doctypes(spec)
+	if len(doctypes) != 1 or getattr(spec, "steps", None):
+		return {}
+	meta = frappe.get_meta(next(iter(doctypes)))
+	out = {}
+	for f in leaves(spec.filters):
+		if df := meta.get_field(f[0]):
+			out[f[0]] = {"fieldname": f[0], "label": _(df.label), "fieldtype": df.fieldtype}
+	return out
 
 
 def record_as_filters(spec: Spec | Rows, record_filters, skipped) -> dict[str, list | None]:

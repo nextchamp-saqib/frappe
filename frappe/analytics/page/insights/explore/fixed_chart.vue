@@ -74,8 +74,11 @@ async function read(start = 0, spec = props.chart.spec) {
 		page_length: PAGE,
 	});
 	if (answer.locked) throw new Error(answer.locked);
+	filter_fields.value = answer.chart?.filter_fields || {};
 	return answer.result;
 }
+// the fields the chart's own filters name, so a Check reads Yes (critic 5 A-4)
+const filter_fields = shallowRef({});
 
 // a request's answer is shown only while it is the last one asked (a way, then Back)
 let request = 0;
@@ -205,11 +208,19 @@ const columns = computed(() =>
 );
 // a list's filters and its period, said as its card says them, so its count reads as filtered
 const label_of = (f) =>
-	(result.value?.columns || []).find((c) => c.name === f)?.label || field_words(f, __);
+	filter_fields.value[f]?.label ||
+	(result.value?.columns || []).find((c) => c.name === f)?.label ||
+	field_words(f, __);
+const field_of = (f) => filter_fields.value[f] || null;
 const list_filters = computed(() => {
 	if (!is_list.value) return [];
 	const spec = props.chart.spec || {};
-	const out = describe_filters(spec.filters || [], { __, label_of, ...value_formats(host) });
+	const out = describe_filters(spec.filters || [], {
+		__,
+		label_of,
+		field_of,
+		...value_formats(host),
+	});
 	if (spec.date_field && spec.time?.range)
 		out.unshift(`${label_of(spec.date_field)} ${range_label(spec.time.range, { __ })}`);
 	return out;
