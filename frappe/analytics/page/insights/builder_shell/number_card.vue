@@ -89,10 +89,15 @@ const texts = computed(() =>
 	})
 );
 const figure = ref(null);
+// the text's own width against its box's, both in fractions of a pixel: scrollWidth rounds, so a
+// figure a part of a pixel too wide drew its "…" and was taken as fitting (critic 5 B-5)
+function too_wide(el) {
+	const range = document.createRange();
+	range.selectNodeContents(el);
+	return range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.01;
+}
 const overflows = () =>
-	[...(el_of(figure.value)?.querySelectorAll("[data-figure]") || [])].some(
-		(el) => el.scrollWidth > el.clientWidth + 1
-	);
+	[...(el_of(figure.value)?.querySelectorAll("[data-figure]") || [])].some(too_wide);
 let fitting = 0;
 async function fit() {
 	const run = ++fitting;
