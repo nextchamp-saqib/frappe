@@ -2066,3 +2066,60 @@ test("the Table chart type says a status and a Check in words, as the Bar and it
     ["No", "Yes"]
   );
 });
+
+test("a Table of values kept apart by currency, grouped by nothing else, draws the currency groupings by their one name and labels its Total (critic 7 #10)", () => {
+  const OWN = {
+    name: "company.default_currency",
+    label: "Default Currency",
+    kind: "group",
+    fieldtype: "Link",
+    currency_group: true,
+  };
+  const PARTY = {
+    name: "party_account_currency",
+    label: "Party Account Currency",
+    kind: "group",
+    fieldtype: "Link",
+    currency_group: true,
+  };
+  const amount = (name, by) => ({
+    name,
+    label: name,
+    kind: "metric",
+    fieldtype: "Currency",
+    format: "Currency",
+    aggregate: "sum",
+    currency_field: by,
+  });
+  const columns = [
+    OWN,
+    PARTY,
+    amount("Net Sales", OWN.name),
+    {
+      name: "Customers Billed",
+      label: "Customers Billed",
+      kind: "metric",
+      fieldtype: "Int",
+      aggregate: "count_distinct",
+    },
+    amount("Outstanding Amount", PARTY.name),
+  ];
+  const rows = [
+    ["INR", "INR", 36673573740, 65, 37257078],
+    ["INR", "USD", 83000, 1, 0],
+    ["USD", "USD", 10835712.45, 17, 534802.79],
+  ];
+  const { table } = chart_config("Table", columns, rows);
+  assert.deepEqual(
+    table.columns.slice(0, 2).map((c) => c.label),
+    ["Currency of Net Sales", "Currency of Outstanding Amount"]
+  );
+  assert.deepEqual(
+    table.rows.map((r) => table.columns[0].format(r[OWN.name], r)),
+    ["INR", "INR", "USD"]
+  );
+  // the Total row's first column says what it is
+  assert.equal(table.columns[0].kind, "group");
+  assert.equal(table.total_label, "Total");
+  assert.ok(table.totals || table.total_texts);
+});

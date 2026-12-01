@@ -4,6 +4,7 @@
 // a document status and a Check in words. Amounts stay numbers: the list writes them in their
 // currency's own format.
 import { period_label } from "../chart/chart_config.js";
+import { value_words } from "../field_words.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
 // the name the engine gives a step's period column (spec.py PERIOD)
@@ -96,7 +97,6 @@ export function list_columns(columns, { __ = ID } = {}) {
  * `partial` is the result's partial buckets: the first and last period say the days they hold,
  * as the chart's axis says them ("Nov 2025 (from 29 Nov)", "Nov 2026 (to date)"). */
 export function list_rows(columns, rows, { locale, day = String, partial = null, __ = ID } = {}) {
-	const DOCSTATUS = { 0: __("Draft"), 1: __("Submitted"), 2: __("Cancelled") };
 	const grains = {};
 	for (const c of columns) {
 		// a later step reads the step before's period as its "period" column, a plain date
@@ -116,7 +116,9 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 		for (const c of columns) {
 			const v = out[c.name];
 			if (v === null || v === undefined || v === "") continue;
-			if (c.name === "docstatus") out[c.name] = DOCSTATUS[v] ?? String(v);
+			// a document's status and a Check in words (field_words.js, critic 7 #9)
+			const words = value_words(c, v, __);
+			if (words !== null) out[c.name] = words;
 			else if (grains[c.name]) {
 				out[c.name] = period_label(v, grains[c.name], {
 					locale,
@@ -124,8 +126,7 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 					partial: c.kind === "time" ? partial : null,
 				});
 				out[date_key_of(c)] = period_label(v, grains[c.name], { locale, __ });
-			} else if (c.fieldtype === "Check") out[c.name] = v ? __("Yes") : __("No");
-			else if (["Date", "Datetime"].includes(c.fieldtype)) out[c.name] = day(v, c);
+			} else if (["Date", "Datetime"].includes(c.fieldtype)) out[c.name] = day(v, c);
 		}
 		return out;
 	});

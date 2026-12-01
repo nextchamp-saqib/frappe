@@ -70,6 +70,7 @@
 import { number_figures } from "../builder_shell/number_figures.js";
 import { short_amount } from "./short_amount.js";
 import { value_words } from "../field_words.js";
+import { currency_group_label } from "../explore/result_columns.js";
 
 export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
 
@@ -319,6 +320,9 @@ export function sort_rows(rows, by, order = "asc") {
 // the result, read once
 
 function read_shape(columns, rows, env, type) {
+	// as the engine gave them: a grouping that keeps currencies apart is named by the values whose
+	// currency it is (`currency_group_label`), which a column read in one currency no longer says
+	const given = columns;
 	let records = rows.map((row) =>
 		Object.fromEntries(columns.map((column, i) => [column.name, row[i]]))
 	);
@@ -369,6 +373,7 @@ function read_shape(columns, rows, env, type) {
 	const grain = time ? time.interval || time_grain(records.map((r) => r[time.name])) : null;
 	return {
 		columns,
+		given,
 		time,
 		groups,
 		metrics,
@@ -1196,11 +1201,17 @@ function table_config(shape, options, fmt, env) {
 		const values = new Set(records.map((r) => r[c.name]));
 		if (values.size === 1 && signs.has([...values][0])) printed.add(c.name);
 	}
+	// unless they are all that tells the rows apart: then they are drawn, by the name the table
+	// under every other chart gives them, and the Total sits under them (critic 7 #10)
+	const told = (c) => (c.kind === "group" || c.kind === "time") && !printed.has(c.name);
+	if (records.length > 1 && !shape.columns.some(told))
+		for (const c of shape.columns) if (c.kind === "group") printed.delete(c.name);
+	const __ = (text, args) => translate(env, text, args);
 	const columns = shape.columns
 		.filter((column) => !printed.has(column.name))
 		.map((column) => ({
 			name: column.name,
-			label: column.label || column.name,
+			label: currency_group_label(column, shape.given, __) || column.label || column.name,
 			kind: column.kind,
 			align: column.kind === "metric" ? "end" : "start",
 			format:
