@@ -9,6 +9,7 @@ import {
   steps_ranges,
   yes_no_ranges,
   ranges_overlap,
+  proposed_ranges,
 } from "./ranges.js";
 
 test("steps of a size are ranges with both ends, then the rest as one", () => {
@@ -122,4 +123,31 @@ test("ranges that share more than an end are found; ranges that only touch are n
     ]),
     [0, 1]
   );
+});
+
+test("critic 6 #20: the ranges proposed are drawn from the field's own lowest and highest values", () => {
+  // an amount up to 48 lakh: three ranges of 20 lakh from 0, the last open
+  assert.deepEqual(proposed_ranges(12.5, 4_812_345), [
+    [0, 2_000_000],
+    [2_000_000, 4_000_000],
+    [4_000_000, ""],
+  ]);
+  // a quantity with returns below 0: what is below 0 first
+  assert.deepEqual(proposed_ranges(-174, 5966), [
+    ["", 0],
+    [0, 2000],
+    [2000, 4000],
+    [4000, ""],
+  ]);
+  // a small count
+  assert.deepEqual(proposed_ranges(1, 7), [
+    [0, 3],
+    [3, 6],
+    [6, ""],
+  ]);
+  // every value the same, or none: nothing to propose from
+  assert.equal(proposed_ranges(5, 5), null);
+  assert.equal(proposed_ranges(null, null), null);
+  // what it proposes never overlaps
+  assert.equal(ranges_overlap(proposed_ranges(-174, 5966)), null);
 });

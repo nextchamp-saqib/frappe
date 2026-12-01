@@ -4,13 +4,15 @@
 // the list as state.js `ranges_column` takes it: [[from, to, label?], …]. A Check's Yes and No are
 // two names only (critic 5 C-5). Numbers are written as the site writes them, and a name left
 // empty shows the range's ends as its placeholder, never as the person's words (N5, critic 5 C-19).
-import { computed, ref } from "vue";
+// New ranges are proposed from the field's own lowest and highest values (critic 6 #20), and a
+// number typed is written as the site writes it once the input is left.
+import { computed, onMounted, ref } from "vue";
 import { Button, TextInput } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "./editor_step.vue";
 import { parse_number } from "./item_summary.js";
-import { ranges_overlap } from "../explore/ranges.js";
+import { proposed_ranges, ranges_overlap } from "../explore/ranges.js";
 
 const props = defineProps({
 	ranges: { type: Array, default: () => [] },
@@ -18,6 +20,8 @@ const props = defineProps({
 	check: { type: Boolean, default: false },
 	// a number as the site writes it: "5,00,000"
 	num: { type: Function, default: (n) => Number(n).toLocaleString() },
+	// the field's lowest and highest values, asked of the engine: () => Promise<{ lo, hi } | null>
+	spread: { type: Function, default: null },
 	done: { type: Function, required: true },
 });
 
@@ -33,21 +37,27 @@ function ends(from, to) {
 	if (b !== "") return __("Up to {0}", [props.num(b)]);
 	return "";
 }
-const rows = ref(
-	(props.ranges.length
-		? props.ranges
-		: [
-				[1, 5],
-				[6, 20],
-				[21, ""],
-		  ]
-	).map(([from, to, label]) => ({
+const as_rows = (ranges) =>
+	ranges.map(([from, to, label]) => ({
 		from: shown(from),
 		to: shown(to),
 		// a name the product wrote (its ends) is a placeholder again, not the person's
 		label: label && label !== ends(from, to) ? label : "",
-	}))
-);
+	}));
+const blank = () => [0, 1, 2].map(() => ({ from: "", to: "", label: "" }));
+const rows = ref(props.ranges.length ? as_rows(props.ranges) : blank());
+// new ranges wait for the field's values, then are proposed from them, unless typed in first
+const reading = ref(!props.ranges.length && !props.check && Boolean(props.spread));
+const untouched = JSON.stringify(rows.value);
+onMounted(async () => {
+	if (!reading.value) return;
+	const s = await Promise.resolve(props.spread()).catch(() => null);
+	reading.value = false;
+	const proposed = s && proposed_ranges(s.lo, s.hi);
+	if (proposed && JSON.stringify(rows.value) === untouched) rows.value = as_rows(proposed);
+});
+// a number typed is written as the site writes it when the input is left: "500000" is "5,00,000"
+const tidy = (r, end) => (r[end] = shown(r[end]));
 // a Check: No and Yes, the two names
 const names = ref(
 	props.check
@@ -60,6 +70,7 @@ const names = ref(
 );
 const why_not = computed(() => {
 	if (props.check) return "";
+	if (reading.value) return __("Reading the values…");
 	if (!rows.value.length) return __("Add a range");
 	for (const [k, r] of rows.value.entries()) {
 		const from = read(r.from);
@@ -122,6 +133,7 @@ function apply() {
 						v-model="r.from"
 						size="sm"
 						inputmode="decimal"
+						@blur="tidy(r, 'from')"
 						:class="k ? 'mt-1.5' : ''"
 						:aria-label="__('Range {0} from', [k + 1])"
 						:data-step-focus="k === 0 ? '' : undefined"
@@ -130,6 +142,7 @@ function apply() {
 						v-model="r.to"
 						size="sm"
 						inputmode="decimal"
+						@blur="tidy(r, 'to')"
 						:class="k ? 'mt-1.5' : ''"
 						:placeholder="__('and up')"
 						:aria-label="__('Range {0} to', [k + 1])"

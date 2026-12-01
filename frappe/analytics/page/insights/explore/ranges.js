@@ -63,6 +63,25 @@ export function steps_ranges({ size, from = 0, to = "" }, __ = fill, num = words
 	return out;
 }
 
+/** Three ranges over a field's own values, from its lowest and highest (critic 6 #20): from 0 in
+ * a round step, the last open, with what is below 0 first when there is any. Null when the values
+ * give no spread. */
+export function proposed_ranges(lo, hi) {
+	const a = number(lo);
+	const b = number(hi);
+	if (a === null || b === null || !(b > a) || b <= 0) return null;
+	const s = round_up(b / 3);
+	const out = a < 0 ? [["", 0]] : [];
+	return [...out, [0, s], [s, 2 * s], [2 * s, ""]];
+}
+// the round number at or above x: 1, 2, 2.5 or 5 times a power of ten; a whole number below ten
+function round_up(x) {
+	if (x <= 10) return Math.ceil(x);
+	const p = 10 ** Math.floor(Math.log10(x));
+	const m = [1, 2, 2.5, 5, 10].find((c) => x / p <= c);
+	return Number((m * p).toPrecision(12));
+}
+
 /** The first two of `ranges` ([from, to, …], an empty end open) that share more than an end, as
  * their places [i, j]; null when none do. A value in two ranges is counted in the first only
  * (`terms.range_case`), so the second's group would be short with no word; ranges that only touch,
