@@ -4,7 +4,7 @@
 // `calculated`, where `column` is the spec's own shape, so it is written and read back unchanged.
 // Pure, so it is tested with `node --test`.
 import { problem, spec_text } from "./formula.js";
-import { keep_filters } from "./state.js";
+import { keep_filters, value_label } from "./state.js";
 
 const ID = (s, a = []) => String(s).replace(/\{(\d+)\}/g, (_, k) => a[k] ?? "");
 
@@ -326,7 +326,8 @@ export function typed_value(text) {
 // -- what rests on a column (grammar A4)
 
 /** What of the step uses the column `key`, in words, for the question asked before it goes:
- * its groups, values, filters, sort, date and the other new columns that read it. */
+ * its groups, values, filters, sort, date and the other new columns that read it, each by its
+ * kind and its name, as later_gone says what a change takes (critic 7 #31). */
 export function users_of(step, key, label_of = (n) => n, __ = ID) {
 	const out = [];
 	if (step.group.some((g) => g.field === key)) out.push(__("the grouping by it"));
@@ -338,13 +339,14 @@ export function users_of(step, key, label_of = (n) => n, __ = ID) {
 					p.field === key || (p.where || []).some((f) => filter_names(f).includes(key))
 			)
 		)
-			out.push(n.label || __("a value over it"));
+			out.push(__("the value {0}", [value_label(n, label_of, __)]));
 	}
-	if (step.filters.some((f) => filter_names(f).includes(key))) out.push(__("its filter"));
+	if (step.filters.some((f) => filter_names(f).includes(key))) out.push(__("the filter on it"));
 	if (step.sort?.by === key) out.push(__("the order by it"));
 	if (step.date_field === key) out.push(__("the period read on it"));
 	for (const c of new_columns(step))
-		if (c.fieldname !== key && names_of(c.column).includes(key)) out.push(c.label);
+		if (c.fieldname !== key && names_of(c.column).includes(key))
+			out.push(__("the column {0}", [c.label]));
 	return out;
 }
 

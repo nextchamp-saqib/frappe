@@ -193,11 +193,22 @@ test("removing a column names what rests on it, and takes it along", () => {
       label: "Average of Days",
     },
   ];
+  // each thing by its kind and its name: a column is never called a value (critic 7 #31)
   assert.deepEqual(users_of(step, "days"), [
-    "Average of Days",
-    "its filter",
-    "Late",
+    "the value Average of Days",
+    "the filter on it",
+    "the column Late",
   ]);
+  // a value with no name of its own is named as the panel names it
+  const unnamed = {
+    ...step,
+    numbers: [{ kind: "field", aggregate: "Average", field: "days" }],
+  };
+  const named = users_of(unnamed, "days", (n) => (n === "days" ? "Days" : n));
+  assert.ok(
+    /^the value \S/.test(named[0]) && named[0].includes("Days"),
+    named[0]
+  );
   const out = without_column(step, "days");
   assert.deepEqual(out.calculated, []);
   assert.deepEqual(out.group, []);
