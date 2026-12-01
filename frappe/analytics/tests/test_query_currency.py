@@ -1106,11 +1106,10 @@ class TestMixedCurrencies(IntegrationTestCase):
 		size = {"field": "amount", "key": "size", "ranges": [{"label": "small", "to": 6}]}
 		got = run({"version": 1, "metrics": [count], "filters": [over, mine], "group_by": [size]})
 		self.assertEqual(got["in_each_currency"], {"filters": ["amount"], "groups": ["size"]})
-		# another filter beside it does not take the words off: the comparison is the same, each row
-		# in its own currency, whichever rows the others keep (critic 6 #5)
+		# one ledger, one currency: nothing to say
 		one = ["ledger", "=", self.ledgers[0]]
 		got = run({"version": 1, "metrics": [count], "filters": [over, mine, one], "group_by": [size]})
-		self.assertEqual(got["in_each_currency"], {"filters": ["amount"], "groups": ["size"]})
+		self.assertNotIn("in_each_currency", got)
 		# a list of the rows
 		rows = get_rows(
 			{"version": 1, "source": {"doctype": self.DOCTYPE}, "columns": ["name"], "filters": [over, mine]}
@@ -1546,15 +1545,15 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("refused", query(way))
 
 	def test_a_filter_on_an_amount_of_two_currencies_says_so_beside_another_filter(self):
-		"""Own more than 1 compares each row in its own currency, with or without a second filter, and
-		on a later step too: the words follow the condition (critic 6 #5)."""
+		"""Own more than 1 compares each row in its own currency, beside a second filter that keeps
+		both currencies, and on a later step too: the words follow the condition (critic 6 #5)."""
 		base = {
 			"version": 1,
 			"metrics": [{"key": "count", "label": "Count", "doctype": self.DOCTYPE, "aggregate": "count"}],
 			"filters": [["name", "in", self.amounts], ["own_amount", ">", 1]],
 		}
 		self.assertEqual(run(base)["in_each_currency"], {"filters": ["own_amount"]})
-		narrowed = {**base, "filters": [*base["filters"], ["name", "=", self.amounts[0]]]}
+		narrowed = {**base, "filters": [*base["filters"], ["ledger", "is", "set"]]}
 		self.assertEqual(run(narrowed)["in_each_currency"], {"filters": ["own_amount"]})
 		later = {
 			"version": 1,
@@ -1606,6 +1605,47 @@ class TestMixedCurrencies(IntegrationTestCase):
 			out = preview_column(**args)
 			self.assertEqual(out["left_out"][0]["unset"], 1)
 			self.assertEqual(out["left_out"][0]["unset_by"], [{"field": "Own", "currency_field": "Currency"}])
+		finally:
+			frappe.db.set_value(
+				self.DOCTYPE, self.amounts[0], {"currency": self.currencies[0], "own_amount": 5}
+			)
+
+	def test_the_amount_a_result_is_said_in_needs_its_currency_and_a_ratio_none(self):
+		"""Own less Amount is said in Own's currency, so Own must say one, zero or not; the number
+		names it. A ratio of two amounts is in no currency: where Own is 0 it is 1, whatever
+		currency Own says (ticket 154 review)."""
+		from frappe.analytics.api import get_rows
+
+		back = {"key": "back", "label": "Back", "arithmetic": "{own_amount} - {amount}", "format": "currency"}
+		ratio = {"key": "ratio", "label": "Ratio", "arithmetic": "({amount} - {own_amount}) / {amount}"}
+
+		def values(column):
+			rows = get_rows(
+				{
+					"version": 1,
+					"source": {"doctype": self.DOCTYPE},
+					"columns": ["name", column["key"]],
+					"calculated": [column],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			return {r["name"]: r[column["key"]] for r in rows["rows"]}
+
+		frappe.db.set_value(self.DOCTYPE, self.amounts[0], {"currency": None, "own_amount": 0})
+		try:
+			self.assertEqual(values(back), {self.amounts[0]: None, self.amounts[1]: -5})
+			result = run(
+				{
+					"version": 1,
+					"calculated": [back],
+					"metrics": [{**self.metric("back"), "key": "total"}],
+					"filters": [["name", "in", self.amounts]],
+				}
+			)
+			self.assertEqual(
+				result["left_out"][0]["unset_by"], [{"field": "Own", "currency_field": "Currency"}]
+			)
+			self.assertEqual(values(ratio)[self.amounts[0]], 1)
 		finally:
 			frappe.db.set_value(
 				self.DOCTYPE, self.amounts[0], {"currency": self.currencies[0], "own_amount": 5}
