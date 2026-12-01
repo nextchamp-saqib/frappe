@@ -960,14 +960,14 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					class="flex shrink-0 items-center gap-2 pt-2 text-p-sm text-ink-gray-6"
 					:class="on_number_card ? 'px-1' : ''"
 					role="alert"
-					:title="stale.description"
+					:title="`${stale.text}. ${stale.description}`"
 					data-card-stale
 				>
 					<span
 						class="lucide-triangle-alert size-4 shrink-0 text-ink-amber-6"
 						aria-hidden="true"
 					/>
-					<span class="min-w-0 flex-1 truncate">{{ stale.text }}</span>
+					<span class="min-w-0 flex-1 truncate">{{ stale.short }}</span>
 					<Button
 						size="sm"
 						variant="ghost"

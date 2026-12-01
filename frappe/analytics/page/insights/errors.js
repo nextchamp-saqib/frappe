@@ -35,6 +35,12 @@ export function stale_note(e, at, { __ = same, locale, more = false } = {}) {
 			: time
 			? __("Could not refresh: this is the result of {0}", [time])
 			: __("Could not refresh: this is the result from before"),
+		// a dashboard card's line: the time first, so a narrow card does not cut it
+		short: more
+			? __("Could not load more rows")
+			: time
+			? __("Not refreshed since {0}", [time])
+			: __("Not refreshed"),
 		description: error_text(e, __),
 	};
 }

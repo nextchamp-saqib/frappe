@@ -66,6 +66,7 @@ test("a failed refresh says the result on screen is old, and what failed (critic
   });
   assert.equal(note.text, "Could not refresh: this is the result of 14:05");
   assert.match(note.description, /Could not reach the site/);
+  assert.equal(note.short, "Not refreshed since 14:05");
   assert.match(
     stale_note(new TypeError("Failed to fetch"), null).text,
     /from before/
