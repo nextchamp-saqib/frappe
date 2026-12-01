@@ -17,6 +17,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { figure_text } from "./number_figures.js";
+import { refusal_parts, refused_go } from "../explore_link.js";
 import { short_amount } from "../chart/short_amount.js";
 
 const props = defineProps({
@@ -58,6 +59,7 @@ const text = (f) =>
 	present(f.value) ? figure_text(f, { locale: props.locale, formats: props.formats }) : "—";
 // shortened as the chart's axis writes it: the one short form (short_amount.js)
 const host = useHost();
+const refusal = refusal_parts({}, __);
 function short_text(f) {
 	if (f.type === "percent" || !present(f.value)) return text(f);
 	return short_amount(f.value, {
@@ -234,19 +236,23 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 
 			<!-- in place of the figure: a refusal of currencies with its ways (a metric tile) -->
 			<slot v-if="$slots.body" name="body" />
+			<!-- the one refusal (result_state.vue, critic 6 #9): what is refused, what to do, and the
+			ways out, as a chart card, a page and a dashboard say it -->
 			<template v-else-if="refused">
-				<div
-					class="flex min-w-0 items-center gap-1.5 text-sm-medium text-ink-gray-8"
-					role="alert"
-				>
-					<span
-						class="lucide-lock size-3.5 shrink-0 text-ink-gray-5"
-						aria-hidden="true"
-					/>
-					<span class="min-w-0 truncate" :title="refused">{{ refused }}</span>
+				<div class="text-sm-medium text-ink-gray-8" role="alert" data-refused>
+					{{ refused }}
 				</div>
-				<div class="truncate text-sm text-ink-gray-5">
-					{{ __("Ask your System Manager for access") }}
+				<div class="text-p-sm text-ink-gray-5">{{ refusal.detail }}</div>
+				<div class="mt-1 flex gap-2">
+					<Button
+						v-for="b in refusal.actions"
+						:key="b.key"
+						size="sm"
+						variant="subtle"
+						:icon-left="b.icon"
+						:label="b.label"
+						@click="refused_go(host, b.key)"
+					/>
 				</div>
 			</template>
 
