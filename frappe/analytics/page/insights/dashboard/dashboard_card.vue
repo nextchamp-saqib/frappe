@@ -48,6 +48,7 @@ import {
 	spec_as_run,
 } from "./use_dashboard.js";
 import { save_as_read } from "../charts.js";
+import { way_of } from "../metric/metric_ways.js";
 import { plural } from "../explore/state.js";
 import { can_retry, is_changed_since, stale_note } from "../errors.js";
 
@@ -190,6 +191,14 @@ async function load() {
 			if (!ex.value && !way.value) {
 				refused_modified = answer.chart.modified;
 				know_keep();
+				// a chart of one saved metric reads the way this person keeps on that metric, as
+				// its tile and its page do, never asks again (U1, critic 6 #4)
+				const kept =
+					!kept_declined && (await metric_way(answer.chart.spec, answer.result.refused));
+				if (kept && id === request) {
+					from_metric.value = true;
+					return take(kept);
+				}
 			}
 			return;
 		}
@@ -302,7 +311,19 @@ async function take(w) {
 		taking.value = "";
 	}
 }
+// the way kept on the one saved metric a chart shows, if the refusal still offers it
+async function metric_way(spec, refused) {
+	const metrics = spec?.metrics || [];
+	if (metrics.length !== 1 || !metrics[0].metric) return null;
+	return way_of(metrics[0].metric, refused);
+}
+// Back from the kept way reads the refusal for this visit, not the kept way again
+let kept_declined = false;
+// the way shown is the one kept on the chart's metric, not one pressed on this card
+const from_metric = ref(false);
 function back() {
+	kept_declined = true;
+	from_metric.value = false;
 	way.value = "";
 	refusal_kept = null;
 	load();
@@ -967,6 +988,8 @@ const FRAME = "rounded-4 border bg-surface-elevation-2";
 					:taken_detail="
 						keep_stale
 							? __('This chart changed since you opened it. Reload to see it.')
+							: from_metric
+							? __('Kept for you on this metric')
 							: can_keep
 							? ''
 							: __('For this visit')
