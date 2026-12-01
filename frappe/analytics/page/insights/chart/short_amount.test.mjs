@@ -95,4 +95,6 @@ test("a number that rounds up to the next unit is written in it", () => {
   assert.equal(short_amount(999.999, { currency: "INR", host }), "₹ 1 K");
   assert.equal(short_amount(-99999.999, { currency: "INR", host }), "₹ -1 L");
   assert.equal(short_amount(999994, { currency: "USD", host }), "$ 999.99 K");
+  assert.equal(short_amount(0, { currency: "USD", host }), "$ 0");
+  assert.equal(short_amount(0.4, { host }), "0.4");
 });

@@ -48,6 +48,7 @@ export function short_amount(
 	const system = SYSTEMS[INDIAN.test(groups) ? "indian" : "default"];
 	const units = [...system, [1, ""]];
 	let at = units.findIndex(([d]) => Math.abs(Math.round(n)) >= d);
+	if (at < 0) at = units.length - 1;
 	// a number that rounds up to the next unit is written in it: 999999 is "1 M", never "1,000 K"
 	while (
 		at > 0 &&
