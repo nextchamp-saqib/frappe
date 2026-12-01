@@ -29,14 +29,15 @@ const emit = defineEmits(["apply"]);
 
 const input = ref(null);
 const hl = ref(0);
+// what typing finds a choice by: its name and its hint, as the field's own label writes a twin
+// ("Total (Company Currency)", critic 5 C-7)
+const said = (c) => (c.hint ? `${c.label} (${c.hint})` : c.label).toLowerCase();
 const suggestions = computed(() => {
 	const q = typed.value.trim().toLowerCase();
 	if (!q || /^[\d.]+$/.test(q)) return [];
-	const all = (props.search || props.choices).filter((v) => v.label.toLowerCase().includes(q));
+	const all = (props.search || props.choices).filter((v) => said(v).includes(q));
 	// a name's start first
-	return all.sort(
-		(a, b) => b.label.toLowerCase().startsWith(q) - a.label.toLowerCase().startsWith(q)
-	);
+	return all.sort((a, b) => said(b).startsWith(q) - said(a).startsWith(q));
 });
 // one write for all the parts a key adds: the model is the owner's, and reads the old tokens
 // until the owner draws again, so a second write in the same key would drop the first
@@ -62,9 +63,11 @@ function keys(e) {
 	const in_name =
 		!/^[\d.]+$/.test(typed.value.trim()) &&
 		typed.value.trim() &&
-		(props.search || props.choices).some((c) => c.label.toLowerCase().includes(q));
+		(props.search || props.choices).some((c) => said(c).includes(q));
 	if (ch.length === 1 && "+-*/×÷−()".includes(ch) && !in_name) {
 		e.preventDefault();
+		// a word that names nothing stays typed, so the box says so: a sign never drops it (C-29)
+		if (typed.value.trim() && !typed_number().length) return;
 		const part = "()".includes(ch)
 			? { p: ch }
 			: { op: { "×": "*", "÷": "/", "−": "-" }[ch] || ch };
