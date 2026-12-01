@@ -1235,6 +1235,43 @@ test("critic 4 F-2: removing what a later step rests on names what goes with it,
   );
 });
 
+test("critic 6 #9: removing the grouping a later step rests on asks the same whatever the values", () => {
+  const first = new_step(SI);
+  first.group = [{ field: "customer" }];
+  const { steps } = filter_result([first], ["count", ">", 20]);
+  const ungroup = (s) => (s.group = []);
+  // Count alone, Count and an Average, an Average alone: no grouping is one row, which a later
+  // step cannot read again, so the filter on it goes and is named
+  assert.deepEqual(later_gone(steps, 0, ungroup, tctx), [
+    "the filter on Count",
+  ]);
+  steps[0].numbers = [
+    { kind: "field", aggregate: "Count", id: "a" },
+    { kind: "field", aggregate: "Avg", field: "total_qty", id: "b" },
+  ];
+  assert.deepEqual(later_gone(steps, 0, ungroup, tctx), [
+    "the filter on Count",
+  ]);
+  const after = copy(steps);
+  ungroup(after[0]);
+  const out = reconcile(steps, after, tctx);
+  assert.equal(out.steps.length, 1);
+  // another grouping in its place keeps the filter: the result still has its Count
+  assert.deepEqual(
+    later_gone(steps, 0, (s) => (s.group = [{ field: "territory" }]), tctx),
+    []
+  );
+  // a later step grouped by the grouping that goes names it
+  const again = new_step(SI);
+  again.group = [{ field: "customer" }];
+  const { steps: two } = add_after([again], "group");
+  two[1].group = [{ field: "customer" }];
+  assert.deepEqual(
+    later_gone(two, 0, (s) => (s.group = [{ field: "territory" }]), tctx),
+    ["the group by customer"]
+  );
+});
+
 test("a grouping of another field under ranges keeps the ranges, on the new result's Count", () => {
   const first = new_step(SI);
   first.group = [{ field: "customer" }];
