@@ -793,6 +793,20 @@ test("a word typed as another form of a name finds it: quote, Quotation (critic 
   assert.deepEqual(keys("quotes"), ["q", "tc"]);
   // a short word keeps its "e": "rate" is not Ratio
   assert.deepEqual(keys("rate"), ["rate"]);
+  // a stem only where no name holds the words as typed: "state" lists Statement, not Status
+  const states = {
+    groups: [
+      { label: "", items: [it("st", "Status"), it("bs", "Bank Statement")] },
+    ],
+  };
+  const found = search_groups(states, "state").flatMap((g) =>
+    g.items.map((i) => i.key)
+  );
+  assert.deepEqual(found, ["bs"]);
+  assert.equal(
+    typed_at([it("st", "Status"), it("bs", "Bank Statement")], "state"),
+    1
+  );
   assert.deepEqual(stems("quote"), ["quot"]);
   assert.deepEqual(stems("sales invoice"), ["sales invoic"]);
   assert.deepEqual(stems("date"), []);

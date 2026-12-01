@@ -1,6 +1,6 @@
 // The DocTypes a person picks from: the ones they use most first (grammar P4), and the words a
 // search finds each by. Every list of DocTypes groups them with levels.js `source_level`.
-import { by_use, rank_item } from "./builder_shell/option_list.js";
+import { by_use, rank_item, stem_ok } from "./builder_shell/option_list.js";
 
 export const SYSTEM = new Set([
 	"Core",
@@ -63,11 +63,16 @@ export function find_doctypes(sources, query) {
 		.toLowerCase();
 	if (!q) return [];
 	const order = use_order(sources);
-	return (sources?.doctypes || [])
-		.map((d) => {
-			const it = { label: d.label || d.name, ...doctype_words(d), used: order.get(d.name) };
-			return { d, it, r: rank_item(it, q) };
-		})
+	const rows = (sources?.doctypes || []).map((d) => ({
+		d,
+		it: { label: d.label || d.name, ...doctype_words(d), used: order.get(d.name) },
+	}));
+	const stem = stem_ok(
+		rows.map((x) => x.it),
+		q
+	);
+	return rows
+		.map((x) => ({ ...x, r: rank_item(x.it, q, stem) }))
 		.filter((x) => x.r >= 0)
 		.sort(by_use)
 		.map((x) => x.d);

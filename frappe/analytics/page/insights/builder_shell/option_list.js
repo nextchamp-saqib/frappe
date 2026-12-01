@@ -75,15 +75,25 @@ function word_start(text, q) {
 // fieldname, and a record's own date by each name ERPNext gives one, so "posting date" finds Sales
 // Order's Date, transaction_date): typed whole, an alias ranks as the name typed; a part of one
 // finds nothing ("payment" is not Sales Invoice for its report Sales Payment Summary).
-export function rank_item(it, q) {
+export function rank_item(it, q, stem = true) {
 	let r = rank_once(it, q);
-	// "orders" finds Sales Order: a plural typed is tried as its singular, and "quote" without its
-	// last "e", so it finds Quotation (Std 5); a fieldname typed as it is written, "posting_date",
-	// as its words
+	// "orders" finds Sales Order: a plural typed is tried as its singular, and, where the list
+	// allows it (`stem_ok`), "quote" without its last "e", so it finds Quotation (Std 5); a
+	// fieldname typed as it is written, "posting_date", as its words
 	const spaced = q.replaceAll("_", " ");
-	for (const other of [spaced, ...singulars(spaced), ...stems(spaced)])
+	for (const other of [spaced, ...singulars(spaced), ...(stem ? stems(spaced) : [])])
 		if (r < 0 && other !== q) r = rank_once(it, other);
 	return r;
+}
+
+// whether a list finds the words by their stem: only when no row's name holds them as typed, so
+// "state" lists Statement, not Status, and "quote" finds Quotation (critic 6 #43). The server's
+// search does the same (terms.py search_likes).
+export function stem_ok(items, q) {
+	return !items.some((it) => {
+		const r = rank_item(it, q, false);
+		return r >= 0 && r < NAME_RANKS;
+	});
 }
 
 function rank_once(it, q) {
@@ -161,7 +171,8 @@ export function typed_at(items, query, skip = (it) => it.disabled) {
 	const q = String(query || "")
 		.trim()
 		.toLowerCase();
-	const ranks = items.map((it) => (skip(it) ? -1 : q ? rank_item(it, q) : 5));
+	const stem = stem_ok(items, q);
+	const ranks = items.map((it) => (skip(it) ? -1 : q ? rank_item(it, q, stem) : 5));
 	for (const best of [(r) => r >= 0 && r <= 1, (r) => r >= 0 && r < NAME_RANKS, (r) => r >= 0]) {
 		const at = ranks.findIndex(best);
 		if (at >= 0) return at;
@@ -186,14 +197,19 @@ export function search_groups(level, query, further_label = "Fields of linked re
 		.toLowerCase();
 	const order = (g) => (a, b) =>
 		!q ? a.k - b.k : g.by_use ? by_use(a, b) : (g.ranked ? 0 : a.r - b.r) || a.k - b.k;
+	const listed = (q && level.searched) || level.groups || [];
+	const stem = stem_ok(
+		[...listed.flatMap((g) => g.items || []), ...(level.search_only || [])],
+		q
+	);
 	const keep = (items, g = {}) =>
 		items
-			.map((it, k) => ({ it, k, r: rank_item(it, q) }))
+			.map((it, k) => ({ it, k, r: rank_item(it, q, stem) }))
 			.filter((x) => x.r >= 0)
 			.sort(order(g))
 			.map((x) => x.it);
-	const best = (items) => Math.min(...items.map((it) => rank_item(it, q)));
-	const groups = ((q && level.searched) || level.groups || [])
+	const best = (items) => Math.min(...items.map((it) => rank_item(it, q, stem)));
+	const groups = listed
 		.map((g) => ({ ...g, items: keep(g.items || [], g) }))
 		.filter((g) => g.items.length);
 	// searched, the group holding the closest match comes first ("item code": Item Code, not

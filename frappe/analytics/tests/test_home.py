@@ -5,7 +5,7 @@ import json
 
 import frappe
 from frappe.analytics.api import get_home, get_list, get_sources
-from frappe.analytics.terms import singular
+from frappe.analytics.terms import singular, stem
 from frappe.tests import IntegrationTestCase
 
 USER = "insights-home-test@example.com"
@@ -121,10 +121,25 @@ class TestInsightsHome(IntegrationTestCase):
 		self.assertEqual(singular("taxes"), "tax")
 		self.assertEqual(singular("address"), "address")
 		self.assertEqual(singular("gas"), "gas")
-		# critic 6 #43: "quote" finds what is named Quotation; a short word keeps its "e"
-		self.assertEqual(singular("quote"), "quot")
-		self.assertEqual(singular("rate"), "rate")
-		self.assertEqual(singular("fee"), "fee")
+
+	def test_a_search_tries_a_stem_only_when_the_words_find_nothing(self):
+		"""Critic 6 #43: "quote" finds a chart named "… Quotation …"; "state" finds "… Statement …"
+		and not "… Status …", as the island's pickers do (option_list.js `stem_ok`)."""
+		spec = {"version": 1, "metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}]}
+		names = {}
+		for title in ("AH Quotation Count", "AH Statement Count", "AH Status Count"):
+			chart = frappe.get_doc(
+				{"doctype": "Chart", "chart_name": title, "chart_type": "Number", "spec": json.dumps(spec)}
+			).insert()
+			self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True, ignore_missing=True)
+			names[title] = chart.name
+		found = lambda text: {c["name"] for c in get_home(text)["charts"]}  # noqa: E731
+		self.assertEqual(found("AH Quote"), {names["AH Quotation Count"]})
+		self.assertEqual(found("AH State"), {names["AH Statement Count"]})
+		self.assertEqual(stem("quote"), "quot")
+		self.assertIsNone(stem("rate"))
+		self.assertIsNone(stem("fee"))
+		self.assertEqual(singular("quote"), "quote")
 
 	def test_the_lists_say_who_changed_a_record_by_full_name(self):
 		"""Ticket 134: the lists name who changed a record as home does, never "You" or an email."""

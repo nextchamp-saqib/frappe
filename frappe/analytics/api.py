@@ -66,7 +66,7 @@ from frappe.analytics.terms import (
 	currency_path,
 	holds_groups,
 	like_text,
-	singular,
+	search_likes,
 )
 from frappe.analytics.usage import metric_users
 from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
@@ -1824,8 +1824,16 @@ def search_metrics(
 	"""The saved Metrics the user can compute, certified first. Each says the one DocType it reads
 	(`doctype`; none for a formula over several), all it reads (`doctypes`), its date field and,
 	in words, what it counts.
-	`doctype` keeps those that read only it; `names` those of these names."""
+	`doctype` keeps those that read only it; `names` those of these names. `text` is tried as
+	typed, then by its stem only when that finds none (terms.search_likes)."""
 	check_enabled()
+	for like in search_likes(text) if text else [None]:
+		if found := _search_metrics(like, doctype, names):
+			return found
+	return []
+
+
+def _search_metrics(like: str | None, doctype: str | None, names) -> list[dict]:
 	filters = []
 	if names := loads(names):
 		filters.append(["name", "in", list(names)])
@@ -1834,8 +1842,7 @@ def search_metrics(
 		of_doctype = [["document_type", "=", doctype], "or", ["type", "=", "Formula"]]
 		filters = [of_doctype, "and", *filters] if filters else of_doctype
 	or_filters = None
-	if text:
-		like = f"%{like_text(singular(text))}%"
+	if like:
 		or_filters = [
 			["metric_name", "like", like],
 			["description", "like", like],
@@ -2154,15 +2161,24 @@ def get_home(text: str | None = None) -> dict:
 	ones whose name matches, certified or not."""
 	check_enabled()
 	text = (text or "").strip()
-	like = f"%{like_text(singular(text))}%" if text else None
+	# each list tries the words as typed, then their stem only when that finds none
+	likes = search_likes(text) if text else [None]
 	can_use_spec = _spec_checker()
 
-	dashboards = frappe.get_list(
-		"Dashboard",
-		filters={"dashboard_name": ["like", like]} if like else None,
-		fields=["name", "dashboard_name", "modified"],
-		order_by="modified desc",
-		limit=50,
+	def first_found(read):
+		for like in likes:
+			if rows := read(like):
+				return rows
+		return []
+
+	dashboards = first_found(
+		lambda like: frappe.get_list(
+			"Dashboard",
+			filters={"dashboard_name": ["like", like]} if like else None,
+			fields=["name", "dashboard_name", "modified"],
+			order_by="modified desc",
+			limit=50,
+		)
 	)
 	counts = _chart_counts([d.name for d in dashboards], can_use_spec)
 	for d in dashboards:
@@ -2176,12 +2192,14 @@ def get_home(text: str | None = None) -> dict:
 
 	charts = []
 	uses = {}
-	for chart in frappe.get_list(
-		"Chart",
-		filters={"chart_name": ["like", like]} if like else None,
-		fields=["name", "chart_name", "chart_type", "spec", "options", "modified_by", "modified"],
-		order_by="modified desc",
-		limit=CHARTS_READ,
+	for chart in first_found(
+		lambda like: frappe.get_list(
+			"Chart",
+			filters={"chart_name": ["like", like]} if like else None,
+			fields=["name", "chart_name", "chart_type", "spec", "options", "modified_by", "modified"],
+			order_by="modified desc",
+			limit=CHARTS_READ,
+		)
 	):
 		spec = read_chart(chart)[0]
 		count_uses(uses, spec)

@@ -56,4 +56,11 @@ test("home finds a DocType by another form of its name: quote, Quotation (critic
   const names = (q) => find_doctypes(sources, q).map((d) => d.name);
   assert.deepEqual(names("quote"), ["Quotation", "Terms and Conditions"]);
   assert.deepEqual(names("quot"), ["Quotation", "Terms and Conditions"]);
+  const states = {
+    doctypes: [{ name: "Status Log" }, { name: "Bank Statement Import" }],
+  };
+  assert.deepEqual(
+    find_doctypes(states, "state").map((d) => d.name),
+    ["Bank Statement Import"]
+  );
 });
