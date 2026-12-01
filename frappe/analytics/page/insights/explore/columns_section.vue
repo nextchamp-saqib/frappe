@@ -283,9 +283,10 @@ const asking_words = computed(() =>
 			/>
 		</template>
 	</Section>
+	<!-- a new picker for each item: + handing over to an item's own (critic 6 #18) starts unsearched -->
 	<PickerPopover
 		v-if="open"
-		:key="ex.fields.value.length ? 'ready' : 'loading'"
+		:key="`${ex.fields.value.length ? 'ready' : 'loading'}:${open.index}`"
 		:anchor="open.anchor"
 		:opener="open.opener"
 		width="anchor"
