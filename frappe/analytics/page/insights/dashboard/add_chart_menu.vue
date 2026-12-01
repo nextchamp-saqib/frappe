@@ -22,7 +22,8 @@ const props = defineProps({
 const emit = defineEmits(["pick", "close"]);
 const host = useHost();
 
-const WIDTH = 320;
+// the one width of a picker with no items to line up with (picker_popover.vue's, critic 6 #25)
+const WIDTH = 272;
 const ICONS = {
 	Number: "lucide-hash",
 	Line: "lucide-chart-line",

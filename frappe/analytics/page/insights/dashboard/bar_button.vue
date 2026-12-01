@@ -14,7 +14,6 @@ const props = defineProps({
 	current: { type: Array, default: () => [] },
 	value: { default: null },
 	open_depth: { type: Number, default: 0 },
-	width: { type: Number, default: 272 },
 	hints: { type: Boolean, default: true },
 	variant: { type: String, default: "subtle" },
 	icon: { type: String, default: null },
@@ -113,7 +112,6 @@ defineExpose({
 		:current="current"
 		:value="value"
 		:open_depth="open_depth"
-		:width="width"
 		:hints="hints"
 		@pick="pick"
 		@close="close"

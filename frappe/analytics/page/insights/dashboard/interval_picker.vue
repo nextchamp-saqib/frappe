@@ -45,7 +45,6 @@ function pick({ item }) {
 	<BarButton
 		:root="root"
 		:current="current"
-		:width="208"
 		icon="lucide-chart-line"
 		:label="label"
 		:name="label"

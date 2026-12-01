@@ -73,7 +73,6 @@ function pick({ value: v }) {
 	<BarButton
 		ref="bar"
 		:root="root"
-		:width="248"
 		icon="lucide-calendar"
 		:label="label"
 		:name="__('Period: {0}', [label])"
