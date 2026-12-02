@@ -170,6 +170,8 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 		*("options.Bar.axis_to_range_end", "options.Line.axis_to_range_end"),
 		*("options.Donut.shape", "options.Donut.shape=full", "options.Donut.shape=half"),
 		*("options.Table.totals", "options.Table.color_scale", "options.Table.color_scale=sequential"),
+		# a table read across: the result column whose values become columns, and a total of each row
+		*("options.Table.across", "options.Table.total_column"),
 		# a dashboard's filters, as `Dashboard.filters_json` stores them; `api.clean_filters` reads each
 		*("dashboard_filters.version", "dashboard_filters.filters"),
 	),
@@ -1830,9 +1832,13 @@ def _options(value: dict, chart_type: str) -> dict:
 				| "sparkline"
 				| "area"
 				| "totals"
+				| "total_column"
 				| "axis_to_range_end"
 			):
 				_bool(v, at)
+			case "across":
+				# a result column's key: the table draws it plain when the result has no such column
+				_key(v, at)
 			case "stacked":
 				# stacked, or each category's stack to 100%
 				if not isinstance(v, bool):

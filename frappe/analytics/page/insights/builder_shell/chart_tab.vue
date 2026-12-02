@@ -421,6 +421,84 @@ function open_totals(el) {
 		}
 	);
 }
+// a table of two groupings or more can read one across (choice 20 B): a grouping a person sees,
+// not one that only keeps currencies apart
+const across_offers = computed(() => {
+	const printed = new Set(
+		columns.value.flatMap((c) => [c.currency_field, c.currency_said_by]).filter(Boolean)
+	);
+	return columns.value.filter(
+		(c) =>
+			(c.kind === "group" || c.kind === "time") &&
+			!c.currency_group &&
+			!c.currency_apart &&
+			!printed.has(c.name)
+	);
+});
+const across = computed(() => across_offers.value.find((c) => c.name === o.value.across) || null);
+const label_of = (c) => c.label || c.name;
+const across_words = computed(() => (across.value ? label_of(across.value) : __("Nothing")));
+const totals_words = computed(
+	() =>
+		[
+			o.value.totals !== false && __("Total row"),
+			across.value && o.value.total_column && __("Total column"),
+		]
+			.filter(Boolean)
+			.join(", ") || __("None")
+);
+function open_across(el) {
+	choices(
+		el,
+		"across",
+		__("Across"),
+		[
+			...across_offers.value.map((c) => [
+				c.name,
+				label_of(c),
+				{ icon: c.kind === "time" ? "lucide-calendar" : "lucide-columns-3" },
+			]),
+			[
+				"none",
+				__("Nothing: a row for each {0}", [
+					across_offers.value.map(label_of).join(__(" and ")),
+				]),
+				{ icon: "lucide-rows-3" },
+			],
+		],
+		across.value?.name || "none",
+		(k) => set("across", k === "none" ? null : k)
+	);
+}
+function open_layout_totals(el) {
+	const entries = across.value
+		? [
+				["both", __("A total row and a total column")],
+				["row", __("A total row")],
+				["column", __("A total column")],
+				["none", __("No totals")],
+		  ]
+		: [
+				["row", __("A total row")],
+				["none", __("No totals")],
+		  ];
+	const row = o.value.totals !== false;
+	const column = Boolean(across.value && o.value.total_column);
+	choices(
+		el,
+		"totals",
+		__("Totals"),
+		entries,
+		row && column ? "both" : row ? "row" : column ? "column" : "none",
+		(k) => {
+			// the total row is shown unless it is turned off; a total column only when set
+			const next = { ...o.value, totals: false, total_column: true };
+			if (k === "both" || k === "row") delete next.totals;
+			if (k === "row" || k === "none") delete next.total_column;
+			emit("update:options", next);
+		}
+	);
+}
 function open_scale(el, v) {
 	choices(
 		el,
@@ -612,7 +690,35 @@ const MARK_ICON = {
 
 		<!-- a list of rows has no values to total -->
 		<template v-if="shows.table && values.length">
-			<Section :title="__('Totals')" :can_add="false" :count="1">
+			<!-- a table of two groupings: what goes across, and its totals (choice 20 B) -->
+			<Section
+				v-if="across_offers.length > 1"
+				:title="__('Layout')"
+				:can_add="false"
+				:count="2"
+			>
+				<Item
+					icon="lucide-columns-3"
+					:label="__('Across')"
+					:value="across_words"
+					:removable="false"
+					:active="is_open('across')"
+					focus_key="chart:across"
+					data-option="across"
+					@open="open_across"
+				/>
+				<Item
+					icon="lucide-sigma"
+					:label="__('Totals')"
+					:value="totals_words"
+					:removable="false"
+					:active="is_open('totals')"
+					focus_key="chart:totals"
+					data-option="totals"
+					@open="open_layout_totals"
+				/>
+			</Section>
+			<Section v-else :title="__('Totals')" :can_add="false" :count="1">
 				<Item
 					icon="lucide-sigma"
 					:label="__('Total row')"

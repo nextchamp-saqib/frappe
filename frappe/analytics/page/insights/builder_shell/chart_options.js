@@ -40,7 +40,7 @@ export const OPTION_KEYS = {
 	],
 	Donut: ["palette", "max_series", "shape"],
 	Number: ["color", "sparkline"],
-	Table: ["totals", "color_scale"],
+	Table: ["totals", "color_scale", "across", "total_column"],
 };
 // OPTION_KEYS:end
 
@@ -134,6 +134,10 @@ export function option_words(key, value, __ = ID) {
 			return value === false ? __("no total row") : "";
 		case "color_scale":
 			return __("the colour scale");
+		case "across":
+			return __("the grouping across");
+		case "total_column":
+			return __("the total column");
 		case "max_series":
 			return __("the most series shown");
 		case "color":

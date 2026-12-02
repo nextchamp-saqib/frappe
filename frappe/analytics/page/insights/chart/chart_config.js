@@ -294,8 +294,9 @@ export function point_for_event(config, event) {
 	}
 	if (config.type === "table") {
 		const row = event.row || {};
-		if (meta.time) point.time = row[meta.time];
-		for (const name of meta.groups) point.group[name] = row[name];
+		// a table read across: a row's total holds no value of the grouping across, and reads all
+		if (meta.time && meta.time in row) point.time = row[meta.time];
+		for (const name of meta.groups) if (name in row) point.group[name] = row[name];
 		point.metric = event.metric || meta.metric;
 		point.value = point.metric in row ? row[point.metric] : null;
 		return point;
@@ -1299,32 +1300,16 @@ function table_config(shape, options, fmt, env) {
 								: group_text(column, value, env),
 		}));
 
-	// counts and sums add up; an average, a distinct count, a formula or a percent does not
-	const adds_up = (m) =>
-		"aggregate" in m ? ["count", "sum"].includes(m.aggregate) : metric_format(m) !== "Percent";
+	const pivoted = options.across ? pivot_config(shape, columns, options, fmt, env) : null;
+	if (pivoted) return pivoted;
+
 	// the engine's totals (the spec run without its groups) are right for an average too
 	const given = env.totals || {};
 	const adding =
 		records.length > 1 && options.totals !== false
 			? metrics.filter((m) => adds_up(m) && !(m.name in given))
 			: [];
-	const sum = (m, rows) => rows.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0);
-	const totals = {};
-	// amounts of several currencies total once per currency, never into one figure (U1); a
-	// currency of one row has nothing to add
-	const total_texts = {};
-	for (const m of adding) {
-		const currencies = currencies_in(m, records);
-		if (currencies.length < 2) {
-			totals[m.name] = sum(m, records);
-			continue;
-		}
-		const of = currencies.map((c) => records.filter((r) => currency_of(m, r) === c));
-		if (of.some((rows) => rows.length > 1))
-			total_texts[m.name] = of.map((rows, k) =>
-				fmt.full(sum(m, rows), in_currency(m, currencies[k]))
-			);
-	}
+	const { totals, total_texts } = added_totals(adding, records, fmt);
 	if (records.length > 1 && options.totals !== false)
 		for (const m of metrics) {
 			const total = given[m.name];
@@ -1342,7 +1327,7 @@ function table_config(shape, options, fmt, env) {
 		for (const m of metrics) {
 			if (m.show_as !== "share_of_total" || m.name in totals || m.name in total_texts)
 				continue;
-			if (Math.abs(sum(m, records) - 100) < 1e-6) totals[m.name] = 100;
+			if (Math.abs(sum_of(m, records) - 100) < 1e-6) totals[m.name] = 100;
 		}
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
@@ -1365,6 +1350,155 @@ function table_config(shape, options, fmt, env) {
 			metrics: metrics.map((m) => m.name),
 			time: time?.name || null,
 			groups: groups.map((g) => g.name),
+		},
+		empty: !records.length,
+	};
+}
+
+// counts and sums add up; an average, a distinct count, a formula or a percent does not
+const adds_up = (m) =>
+	"aggregate" in m ? ["count", "sum"].includes(m.aggregate) : metric_format(m) !== "Percent";
+const sum_of = (m, rows) => rows.reduce((t, r) => t + (to_number(r[m.name]) || 0), 0);
+
+// each column's total down its rows: amounts of several currencies total once per currency, never
+// into one figure (U1); a currency of one row has nothing to add
+function added_totals(adding, records, fmt) {
+	const totals = {};
+	const total_texts = {};
+	for (const m of adding) {
+		const currencies = currencies_in(m, records);
+		if (currencies.length < 2) {
+			totals[m.name] = sum_of(m, records);
+			continue;
+		}
+		const of = currencies.map((c) => records.filter((r) => currency_of(m, r) === c));
+		if (of.some((rows) => rows.length > 1))
+			total_texts[m.name] = of.map((rows, k) =>
+				fmt.full(sum_of(m, rows), in_currency(m, currencies[k]))
+			);
+	}
+	return { totals, total_texts };
+}
+
+// the most cells a row of a table read across holds: past it, the last values across are not shown
+export const MAX_ACROSS_CELLS = 24;
+
+/** A Table read across (`options.across`, choice 20 B): one grouping's values become columns, a
+ * column for each value and each of its values, and the other groupings stay rows. Drawn from the
+ * result's own rows, the engine's query is the same. A row of the result's other groups that are not
+ * drawn (the currency of its amounts) stays a row of its own, so a row is of one currency. The
+ * total row adds each column down; the total column (`total_column`) adds a row across. A grouping
+ * across that the result no longer has, or with nothing left to read down, is the plain table. */
+function pivot_config(shape, columns, options, fmt, env) {
+	const across = columns.find(
+		(c) => c.name === options.across && (c.kind === "group" || c.kind === "time")
+	);
+	const down = columns.filter((c) => c !== across && c.kind !== "metric");
+	if (!across || !down.length) return null;
+	const { metrics, records } = shape;
+	const __ = (text, args) => translate(env, text, args);
+	// every grouping but the one across tells a row apart, drawn or not
+	const keys = shape.columns.filter(
+		(c) => (c.kind === "group" || c.kind === "time") && c.name !== across.name
+	);
+	const values = [];
+	const seen = new Set();
+	for (const r of records) {
+		const k = JSON.stringify(r[across.name] ?? null);
+		if (seen.has(k)) continue;
+		seen.add(k);
+		values.push(r[across.name] ?? null);
+	}
+	const room = Math.max(1, Math.floor(MAX_ACROSS_CELLS / Math.max(metrics.length, 1)));
+	const shown = values.slice(0, room);
+	const notes = [];
+	if (values.length > room)
+		notes.push(
+			__("{0} not shown.", [
+				values.length - room === 1
+					? across.format(values[room])
+					: __("{0} and {1} more", [
+							across.format(values[room]),
+							values.length - room - 1,
+					  ]),
+			])
+		);
+
+	const cell = (m, j) => `${m.name}@${j}`;
+	const by_key = new Map();
+	for (const r of records) {
+		const j = shown.findIndex(
+			(v) => JSON.stringify(v) === JSON.stringify(r[across.name] ?? null)
+		);
+		if (j < 0) continue;
+		const k = JSON.stringify(keys.map((c) => r[c.name] ?? null));
+		if (!by_key.has(k))
+			by_key.set(k, Object.fromEntries(keys.map((c) => [c.name, r[c.name]])));
+		const row = by_key.get(k);
+		for (const m of metrics) row[cell(m, j)] = r[m.name];
+	}
+	const rows = [...by_key.values()];
+	const several = metrics.length > 1;
+	const name_of = (m) => m.label || m.name;
+	const amount = (m) => (value, row) =>
+		value == null ? "" : fmt.full(value, in_currency(m, currency_of(m, row)));
+	// a cell is its value's, under one value across; it drills into both groupings
+	const cells = shown.flatMap((v, j) =>
+		metrics.map((m) => ({
+			name: cell(m, j),
+			label: several ? `${across.format(v)} · ${name_of(m)}` : across.format(v),
+			kind: "metric",
+			align: "end",
+			format: amount(m),
+			metric: m.name,
+			across: { name: across.name, value: v },
+		}))
+	);
+	// a row's total, across: only of a value that adds up, of a row of one currency
+	const summed = options.total_column ? metrics.filter(adds_up) : [];
+	const row_totals = summed.map((m) => ({
+		name: `${m.name}@total`,
+		label: several ? `${__("Total")} · ${name_of(m)}` : __("Total"),
+		kind: "metric",
+		align: "end",
+		format: amount(m),
+		metric: m.name,
+	}));
+	for (const row of rows)
+		for (const m of summed) {
+			const xs = shown.map((v, j) => to_number(row[cell(m, j)])).filter((x) => x != null);
+			row[`${m.name}@total`] = xs.length ? xs.reduce((a, b) => a + b, 0) : null;
+		}
+	// each drawn column as a value of its own, for the total row and the colour scale
+	const as_metric = (c) => ({ ...metrics.find((m) => m.name === c.metric), name: c.name });
+	const adding =
+		rows.length > 1 && options.totals !== false
+			? [...cells, ...row_totals].map(as_metric).filter(adds_up)
+			: [];
+	const { totals, total_texts } = added_totals(adding, rows, fmt);
+	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
+	// a value's colour scale spans all its cells, so a darker cell is a larger one anywhere
+	const shade = {};
+	for (const [name, scale] of Object.entries(color_scale(metrics, records, options, notes, env)))
+		for (const c of cells) if (c.metric === name) shade[c.name] = scale;
+
+	return {
+		component_props: {},
+		table: {
+			columns: [...down, ...cells, ...row_totals],
+			rows,
+			totals: has_totals ? totals : null,
+			total_texts: has_totals ? total_texts : null,
+			total_label: __("Total"),
+			shade,
+			across: across.name,
+		},
+		notes,
+		meta: {
+			metric: metrics[0]?.name || null,
+			metrics: metrics.map((m) => m.name),
+			time: shape.time?.name || null,
+			groups: shape.groups.map((g) => g.name),
 		},
 		empty: !records.length,
 	};

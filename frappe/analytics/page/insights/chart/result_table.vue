@@ -32,10 +32,17 @@ const emit = defineEmits(["row-click"]);
 
 const sort = ref({ by: null, order: "asc" });
 
-// a metric cell drills into its own column's metric
+// a metric cell drills into its own column's metric; a cell of a table read across, into its
+// value across too (chart_config.js `pivot_config`)
 function on_row(row, key) {
 	const column = columns.value.find((c) => c.name === key);
-	emit("row-click", { row, metric: column?.kind === "metric" ? column.name : undefined });
+	if (column?.kind !== "metric") return emit("row-click", { row, metric: undefined });
+	if (!column.metric) return emit("row-click", { row, metric: column.name });
+	const across = column.across ? { [column.across.name]: column.across.value } : {};
+	emit("row-click", {
+		row: { ...row, ...across, [column.metric]: row[column.name] },
+		metric: column.metric,
+	});
 }
 
 const table = computed(() => props.config.table);

@@ -8,6 +8,7 @@ import {
   chart_config,
   day_ticks,
   limited_note,
+  MAX_ACROSS_CELLS,
   result_note,
   DEFAULT_SLICES,
   format_period,
@@ -2287,4 +2288,207 @@ describe("ticket 169: amounts split by company, one period, quarters", () => {
     assert.equal(x.type, "category");
     assert.equal(x.format("2026-04-01"), "Q2 2026");
   });
+});
+
+// ---------------------------------------------------------------------------
+// a Table read across (choice 20 B, ticket 174)
+
+const CUSTOMER = {
+  name: "customer",
+  label: "Customer",
+  kind: "group",
+  fieldtype: "Link",
+};
+const STATE = {
+  name: "status",
+  label: "Status",
+  kind: "group",
+  fieldtype: "Select",
+};
+const INVOICES = {
+  name: "n",
+  label: "Invoices",
+  kind: "metric",
+  fieldtype: "Int",
+  aggregate: "count",
+};
+const DAYS = {
+  name: "d",
+  label: "Days",
+  kind: "metric",
+  fieldtype: "Float",
+  aggregate: "avg",
+};
+const BY_TWO = [
+  ["Agra", "Paid", 3],
+  ["Agra", "Overdue", 1],
+  ["Bina", "Paid", 2],
+];
+
+test("a Table across a grouping: a column for each of its values, from the result's own rows", () => {
+  const { table, notes } = chart_config(
+    "Table",
+    [CUSTOMER, STATE, INVOICES],
+    BY_TWO,
+    {
+      across: "status",
+      total_column: true,
+    }
+  );
+  assert.deepEqual(
+    table.columns.map((c) => c.label),
+    ["Customer", "Paid", "Overdue", "Total"]
+  );
+  assert.deepEqual(
+    table.rows.map((r) => [r.customer, r["n@0"], r["n@1"], r["n@total"]]),
+    [
+      ["Agra", 3, 1, 4],
+      ["Bina", 2, undefined, 2],
+    ]
+  );
+  // an empty cell is empty, never a 0 the result did not say
+  assert.equal(
+    table.columns[2].format(table.rows[1]["n@1"], table.rows[1]),
+    ""
+  );
+  assert.deepEqual(table.totals, { "n@0": 5, "n@1": 1, "n@total": 6 });
+  assert.deepEqual(notes, []);
+});
+
+test("a cell drills into both groupings; a row's total into its own", () => {
+  const config = chart_config("Table", [CUSTOMER, STATE, INVOICES], BY_TWO, {
+    across: "status",
+    total_column: true,
+  });
+  const cell = config.table.columns.find((c) => c.name === "n@1");
+  const point = point_for_event(config, {
+    row: {
+      ...config.table.rows[0],
+      [cell.across.name]: cell.across.value,
+      n: 1,
+    },
+    metric: "n",
+  });
+  assert.deepEqual(point.group, { customer: "Agra", status: "Overdue" });
+  assert.equal(point.value, 1);
+  const total = point_for_event(config, {
+    row: { ...config.table.rows[0], n: 4 },
+    metric: "n",
+  });
+  assert.deepEqual(total.group, { customer: "Agra" });
+});
+
+test("across a date with two values: a column for each period and value; an average has no total", () => {
+  const month = {
+    name: "period",
+    label: "Posting Date",
+    kind: "time",
+    interval: "month",
+  };
+  const { table } = chart_config(
+    "Table",
+    [month, CUSTOMER, INVOICES, DAYS],
+    [
+      ["2026-10-01", "Agra", 2, 10],
+      ["2026-11-01", "Agra", 4, 20],
+      ["2026-11-01", "Bina", 1, 5],
+    ],
+    { across: "period", total_column: true },
+    { locale: "en-US" }
+  );
+  assert.deepEqual(
+    table.columns.map((c) => c.label),
+    [
+      "Customer",
+      "Oct 2026 · Invoices",
+      "Oct 2026 · Days",
+      "Nov 2026 · Invoices",
+      "Nov 2026 · Days",
+      "Total · Invoices",
+    ]
+  );
+  assert.deepEqual(table.totals, { "n@0": 2, "n@1": 5, "n@total": 7 });
+});
+
+test("too many values across: the first shown, the rest said not shown", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => [
+    "Agra",
+    `S${String(i).padStart(2, "0")}`,
+    i,
+  ]);
+  const { table, notes } = chart_config(
+    "Table",
+    [CUSTOMER, STATE, INVOICES],
+    rows,
+    {
+      across: "status",
+    }
+  );
+  assert.equal(table.columns.length, 1 + MAX_ACROSS_CELLS);
+  assert.deepEqual(notes, [
+    `S${MAX_ACROSS_CELLS} and ${29 - MAX_ACROSS_CELLS} more not shown.`,
+  ]);
+});
+
+test("a grouping across the result no longer has, or one grouping alone: the plain table", () => {
+  const gone = chart_config("Table", [CUSTOMER, INVOICES], [["Agra", 4]], {
+    across: "status",
+  });
+  assert.equal(gone.table.across, undefined);
+  assert.deepEqual(
+    gone.table.columns.map((c) => c.name),
+    ["customer", "n"]
+  );
+  const alone = chart_config("Table", [STATE, INVOICES], [["Paid", 4]], {
+    across: "status",
+  });
+  assert.equal(alone.table.across, undefined);
+});
+
+test("amounts across in two currencies: a row per currency, a total per currency, never one sum (U1)", () => {
+  const net = {
+    name: "net",
+    label: "Net",
+    kind: "metric",
+    fieldtype: "Currency",
+    aggregate: "sum",
+    currency_field: "currency",
+  };
+  const cur = {
+    name: "currency",
+    label: "Currency",
+    kind: "group",
+    currency_group: true,
+  };
+  const { table } = chart_config(
+    "Table",
+    [CUSTOMER, STATE, cur, net],
+    [
+      ["Agra", "Paid", "INR", 100],
+      ["Agra", "Overdue", "INR", 50],
+      ["Bina", "Paid", "USD", 7],
+      ["Cora", "Paid", "USD", 3],
+    ],
+    { across: "status", total_column: true },
+    { locale: "en-US" }
+  );
+  assert.deepEqual(
+    table.rows.map((r) => [r.customer, r.currency, r["net@total"]]),
+    [
+      ["Agra", "INR", 150],
+      ["Bina", "USD", 7],
+      ["Cora", "USD", 3],
+    ]
+  );
+  assert.equal(table.totals?.["net@0"], undefined);
+  assert.equal(table.total_texts["net@0"].length, 2);
+});
+
+test("a colour scale across spans every cell of its value", () => {
+  const { table } = chart_config("Table", [CUSTOMER, STATE, INVOICES], BY_TWO, {
+    across: "status",
+    color_scale: { n: "sequential" },
+  });
+  assert.deepEqual(table.shade["n@0"], { lo: 1, hi: 3 });
+  assert.deepEqual(table.shade["n@1"], { lo: 1, hi: 3 });
 });

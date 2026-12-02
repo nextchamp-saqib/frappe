@@ -47,3 +47,37 @@ test("a CSV says a status and a Check in words and a currency grouping by its on
     ['"A ""b"", c"', '"x,y"']
   );
 });
+
+test("a Table read across exports as it is drawn: a column for each value across", async () => {
+  const { export_lines } = await import("./csv.js");
+  const columns = [
+    { name: "customer", label: "Customer", kind: "group" },
+    { name: "status", label: "Status", kind: "group" },
+    {
+      name: "n",
+      label: "Invoices",
+      kind: "metric",
+      fieldtype: "Int",
+      aggregate: "count",
+    },
+  ];
+  const rows = [
+    ["Agra, Ltd", "Paid", 3],
+    ["Agra, Ltd", "Overdue", 1],
+    ["Bina", "Paid", 2],
+  ];
+  assert.deepEqual(
+    export_lines(
+      "Table",
+      { across: "status", total_column: true },
+      columns,
+      rows
+    ),
+    ["Customer,Paid,Overdue,Total", '"Agra, Ltd",3,1,4', "Bina,2,,2"]
+  );
+  assert.equal(export_lines("Table", {}, columns, rows).length, 4);
+  assert.equal(
+    export_lines("Bar", { across: "status" }, columns, rows)[0],
+    "Customer,Status,Invoices"
+  );
+});

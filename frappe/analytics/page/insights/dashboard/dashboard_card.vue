@@ -51,7 +51,7 @@ import {
 } from "./use_dashboard.js";
 import { way_of } from "../metric/metric_ways.js";
 import { can_retry, stale_note } from "../errors.js";
-import { csv_lines } from "../csv.js";
+import { export_lines } from "../csv.js";
 
 const props = defineProps({
 	item: { type: Object, required: true },
@@ -721,8 +721,12 @@ function on_point_click(point) {
 function download() {
 	const r = result.value;
 	if (!r) return;
-	// a status and a Check in words, as the card says them (csv.js, critic 7 #9)
-	const lines = csv_lines(r.columns, r.rows, __);
+	// a status and a Check in words, as the card says them (csv.js, critic 7 #9); a table read
+	// across, as it is drawn
+	const lines = export_lines(chart_type.value, options.value, r.columns, r.rows, {
+		locale: host.locale,
+		__,
+	});
 	const blob = new Blob([lines.join("\n")], { type: "text/csv" });
 	const a = document.createElement("a");
 	a.href = URL.createObjectURL(blob);
