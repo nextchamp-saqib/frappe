@@ -1,7 +1,7 @@
 // A Number's result as the number card reads it: one figure per currency, never one sum of two
 // (grammar U1), and one per value where it has several, side by side on one card; the period the
-// figures are of when the result is over time; and, for one figure, its change against the period
-// before: a percent, or from nothing the change in the value's own unit.
+// figures are of when the result is over time; and, for each value of one figure, its change against
+// the period before: a percent, or from nothing the change in the value's own unit.
 import { format_period, metric_format, time_grain } from "../chart/chart_config.js";
 import {
 	formatCurrency,
@@ -29,7 +29,9 @@ const number = (v) => {
  *   `nothing_yet` names the period to date that has nothing yet ("Dec 2026"), else "".
  *   `bucket` is the time value the figures are of (null with no time), for the rows behind them.
  *   `delta` is { value, unit: "%" | " pts" | "", tone: "good" | "bad" | "neutral", caption }, and
- *   `figure` ({ currency, type }) where the change is in the value's unit: from nothing.
+ *   `figure` ({ currency, type }) where the change is in the value's unit: from nothing. With
+ *   several values each figure of a value that has one carries its own `delta` (no caption), and
+ *   the top `delta` is only the period they are compared with, `{ value: null, caption }`.
  */
 export function number_figures(columns = [], rows = [], opts = {}) {
 	const metrics = columns.filter((c) => c.kind === "metric");
@@ -69,18 +71,25 @@ export function number_figures(columns = [], rows = [], opts = {}) {
 	// figures by the card; `label` keeps only what tells two figures of one value apart (its
 	// currency, its company), so that part is never the one cut (critic 6 #15). One with nothing
 	// to show says so, never left out.
-	const each = metrics.map((m) => figures_of(columns, rows, m, opts));
+	// Each value of one figure has its own change, as a card of one value has, against the one
+	// period before that all of them read: said once, as the card's `delta.caption` with no value.
+	const each = metrics.map((m) => figures_of(columns, rows, m, { ...opts, among: true }));
 	const figures = each.flatMap((out, k) => {
 		const group = metrics[k].label || metrics[k].name;
 		if (!out.figures.length) return [{ value: null, type: "number", group }];
+		if (out.delta && out.figures.length === 1) {
+			const { caption, ...delta } = out.delta;
+			return [{ ...out.figures[0], group, delta }];
+		}
 		return out.figures.map((f) => ({ ...f, group }));
 	});
 	const at = each.find((out) => out.bucket !== null) || each[0];
 	const nothing_yet = each.every((out) => out.nothing_yet) ? at.nothing_yet : "";
+	const caption = each.find((out) => out.delta?.caption)?.delta.caption;
 	return {
 		figures: nothing_yet ? [] : figures,
 		period: at.period,
-		delta: null,
+		delta: caption && !nothing_yet ? { value: null, caption } : null,
 		bucket: at.bucket,
 		nothing_yet,
 		notes,
@@ -93,7 +102,7 @@ function figures_of(
 	columns,
 	rows,
 	metric,
-	{ partial = null, covers = null, locale, __ = ID } = {}
+	{ partial = null, covers = null, locale, __ = ID, among = false } = {}
 ) {
 	const at = (name) => columns.findIndex((c) => c.name === name);
 	const m = at(metric.name);
@@ -193,7 +202,10 @@ function figures_of(
 			period = __("{0} (to date)", [period]);
 		}
 	}
-	if (nothing_yet) return { figures: [], period, delta: null, bucket: last, nothing_yet };
+	// a count of nothing yet beside other values is its 0 and its change, as the engine read it;
+	// alone, it is the card's one empty state
+	if (nothing_yet && !(among && counted))
+		return { figures: [], period, delta: null, bucket: last, nothing_yet };
 
 	// a change only for one figure: two currencies have no one change (U1)
 	let delta = null;

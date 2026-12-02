@@ -40,7 +40,9 @@ const props = defineProps({
 	// the site's number formats, as the result table takes them
 	formats: { type: Object, default: null },
 	// one figure's change against the period before: { value, unit, tone, caption, figure? }, in
-	// the figure's own unit when `figure` ({ currency, type }) is given
+	// the figure's own unit when `figure` ({ currency, type }) is given. Several values carry their
+	// changes on their figures (`figure.delta`), and this is only what they are compared with,
+	// { value: null, caption }.
 	delta: { type: Object, default: null },
 	// the figure opens what is behind it (the rows), by a click or Enter
 	opens: { type: Boolean, default: false },
@@ -161,6 +163,7 @@ watch(
 	() => [
 		props.title,
 		props.subtitle,
+		props.delta?.caption,
 		texts.value.map((t) => `${t.group || ""}:${t.label || ""}`).join("|"),
 	],
 	measure_cut
@@ -188,7 +191,11 @@ function state() {
 	// figures apart is never the part cut (critic 6 #15)
 	const each = [...box.querySelectorAll("[data-figure-item]")].map((item) =>
 		Math.max(
-			...[...item.querySelectorAll("[data-figure], [data-figure-label]")].map(text_width)
+			...[
+				...item.querySelectorAll(
+					"[data-figure], [data-figure-label], [data-figure-change]"
+				),
+			].map(text_width)
 		)
 	);
 	widths.value = each;
@@ -288,27 +295,43 @@ onBeforeUnmount(() => observer.disconnect());
 watch(() => shown.value.map(text).join("|"), fit);
 // a figure measured before the page's font came is measured again
 document.fonts?.ready.then(() => fit());
-const spoken = computed(() =>
-	texts.value.map((t) => [t.group, t.label, t.whole].filter(Boolean).join(" ")).join(__(" and "))
-);
 // the change as it is written, to one decimal: its arrow and tone follow what is written, so
 // "0%" never has an arrow
-const rounded = computed(() =>
-	props.delta?.value == null ? null : Math.round(props.delta.value * 10) / 10
-);
-const delta_text = computed(() => {
-	if (rounded.value === null) return "";
+const rounded_of = (d) => (d?.value == null ? null : Math.round(d.value * 10) / 10);
+function change_text(d) {
+	const r = rounded_of(d);
+	if (r === null) return "";
 	// a change said as an amount carries its sign, so it never reads as the figure of the period
 	// it is compared with ("+₹ 4,78,376.50 vs 1 Nov", critic 8 FH4)
-	if (props.delta.figure)
-		return `${props.delta.value < 0 ? "−" : props.delta.value > 0 ? "+" : ""}${text({
-			...props.delta.figure,
-			value: Math.abs(props.delta.value),
+	if (d.figure)
+		return `${d.value < 0 ? "−" : d.value > 0 ? "+" : ""}${text({
+			...d.figure,
+			value: Math.abs(d.value),
 		})}`;
-	return `${Math.abs(rounded.value).toLocaleString(props.locale)}${props.delta.unit || "%"}`;
-});
+	return `${Math.abs(r).toLocaleString(props.locale)}${d.unit || "%"}`;
+}
 const TONE = { good: "text-ink-green-7", bad: "text-ink-red-7", neutral: "text-ink-gray-6" };
-const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || TONE.neutral);
+const tone_of = (d) => (rounded_of(d) ? TONE[d.tone] : null) || TONE.neutral;
+const arrow_of = (d) => (rounded_of(d) > 0 ? "lucide-arrow-up-right" : "lucide-arrow-down-right");
+const rounded = computed(() => rounded_of(props.delta));
+const delta_text = computed(() => change_text(props.delta));
+const tone = computed(() => tone_of(props.delta));
+// several values' changes are against one period, said once in the card's head
+const compared = computed(() =>
+	props.delta && props.delta.value == null && texts.value.some((t) => t.delta)
+		? props.delta.caption || ""
+		: ""
+);
+const spoken = computed(
+	() =>
+		texts.value
+			.map((t) =>
+				[t.group, t.label, t.whole, t.delta && change_text(t.delta)]
+					.filter(Boolean)
+					.join(" ")
+			)
+			.join(__(" and ")) + (compared.value ? `, ${compared.value}` : "")
+);
 </script>
 
 <template>
@@ -337,20 +360,24 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 							<slot name="title-suffix" />
 						</span>
 					</div>
-					<!-- one line, as a chart card's subtitle: the period leads, so a cut never cuts it -->
-					<Tooltip
-						v-if="subtitle && !refused && !loading"
-						:text="subtitle"
-						:disabled="!cut.subtitle"
+					<!-- one line, as a chart card's subtitle: the period leads, so a cut never cuts it.
+					Several values' changes are against one period, said once on a line under it: at the
+					head's right or the period line's end it was what a narrow card cut (choice 21 A,
+					ticket 174). Both lines are the one block a dashboard's row reserves room for. -->
+					<div
+						v-if="(subtitle || compared) && !refused && !loading"
+						class="text-p-xs text-ink-gray-5"
+						data-number-subtitle
 					>
-						<div
-							class="truncate text-p-xs text-ink-gray-5"
-							data-number-subtitle
-							data-cut="subtitle"
-						>
-							{{ subtitle }}
-						</div>
-					</Tooltip>
+						<Tooltip v-if="subtitle" :text="subtitle" :disabled="!cut.subtitle">
+							<div class="truncate" data-cut="subtitle">{{ subtitle }}</div>
+						</Tooltip>
+						<Tooltip v-if="compared" :text="compared" :disabled="!cut.compared">
+							<div class="truncate" data-number-compared data-cut="compared">
+								{{ compared }}
+							</div>
+						</Tooltip>
+					</div>
 				</div>
 				<!-- one title line high, as NumberCard's: a button here does not push the figure down -->
 				<div v-if="$slots.actions" class="flex h-5 shrink-0 items-center justify-end">
@@ -514,6 +541,23 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 										t.text
 									}}</span>
 								</Tooltip>
+								<!-- this value's change against the period before (choice 21 A) -->
+								<span
+									v-if="t.delta && change_text(t.delta)"
+									class="flex items-center gap-1 whitespace-nowrap text-sm-medium"
+									:class="tone_of(t.delta)"
+									data-figure-change
+								>
+									<span
+										v-if="rounded_of(t.delta) !== 0"
+										class="size-4 shrink-0"
+										:class="arrow_of(t.delta)"
+										aria-hidden="true"
+									/>
+									<span class="tabular-nums" data-number-delta>{{
+										change_text(t.delta)
+									}}</span>
+								</span>
 							</span>
 						</span>
 					</span>
@@ -525,10 +569,7 @@ const tone = computed(() => (rounded.value ? TONE[props.delta.tone] : null) || T
 					<span
 						v-if="rounded !== 0"
 						class="size-4 shrink-0"
-						:class="[
-							tone,
-							rounded > 0 ? 'lucide-arrow-up-right' : 'lucide-arrow-down-right',
-						]"
+						:class="[tone, arrow_of(delta)]"
 						aria-hidden="true"
 					/>
 					<span

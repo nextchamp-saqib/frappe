@@ -680,3 +680,174 @@ test("a period to date of one day is compared with one day, said once (critic 8 
   );
   assert.equal(out.delta.caption, "vs 1 Nov");
 });
+
+test("several values over time: each value's change against the one period before, said once (choice 21 A)", () => {
+  const week = { name: "week", kind: "time", interval: "week" };
+  const out = number_figures(
+    [
+      week,
+      {
+        name: "count",
+        label: "Count",
+        kind: "metric",
+        aggregate: "count",
+        fieldtype: "Int",
+      },
+      {
+        name: "share",
+        label: "Paid share",
+        kind: "metric",
+        format: "Percent",
+        good_direction: "higher",
+      },
+      {
+        name: "days",
+        label: "Days",
+        kind: "metric",
+        aggregate: "avg",
+        good_direction: "lower",
+      },
+    ],
+    [
+      ["2026-11-15", 3, 33.3, 25],
+      ["2026-11-22", 3, 100, 20],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [
+      f.group,
+      f.value,
+      f.delta && Math.round(f.delta.value * 10) / 10,
+      f.delta?.unit,
+      f.delta?.tone,
+    ]),
+    [
+      ["Count", 3, 0, "%", "neutral"],
+      ["Paid share", 100, 66.7, " pts", "good"],
+      ["Days", 20, -20, "%", "good"],
+    ]
+  );
+  assert.ok(out.figures.every((f) => !("caption" in f.delta)));
+  assert.equal(out.delta.value, null);
+  assert.match(out.delta.caption, /^vs /);
+});
+
+test("several values to date: each compared with the same days before, from the engine's one read", () => {
+  const out = number_figures(
+    [
+      { name: "week", kind: "time", interval: "week" },
+      {
+        name: "n",
+        label: "Invoices",
+        kind: "metric",
+        aggregate: "count",
+        fieldtype: "Int",
+      },
+      {
+        name: "paid",
+        label: "Paid",
+        kind: "metric",
+        aggregate: "count",
+        fieldtype: "Int",
+      },
+    ],
+    [["2026-11-29", 4, 2]],
+    {
+      partial: {
+        last: {
+          period: "2026-11-29",
+          previous: {
+            from: "2026-11-22",
+            to: "2026-11-24",
+            values: { n: 2, paid: 0 },
+          },
+        },
+      },
+    }
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [f.group, f.delta.value, f.delta.unit]),
+    [
+      ["Invoices", 100, "%"],
+      ["Paid", 2, ""],
+    ]
+  );
+  assert.equal(out.delta.caption, "vs 22–24 Nov");
+});
+
+test("a value of two currencies among several has no change; the others keep theirs (U1)", () => {
+  const out = number_figures(
+    [
+      month,
+      currency,
+      amount,
+      {
+        name: "n",
+        label: "Invoices",
+        kind: "metric",
+        aggregate: "count",
+        fieldtype: "Int",
+      },
+    ],
+    [
+      ["2026-10-01", "INR", 100, 1],
+      ["2026-11-01", "INR", 300, 2],
+      ["2026-11-01", "USD", 5, 1],
+    ]
+  );
+  assert.ok(
+    out.figures.filter((f) => f.group === "net").every((f) => !f.delta)
+  );
+  assert.equal(out.figures.find((f) => f.group === "Invoices").value, 3);
+  assert.equal(
+    out.figures.find((f) => f.group === "Invoices").delta.value,
+    200
+  );
+  assert.equal(out.delta.caption, "vs Oct 2026");
+});
+
+test("a count of nothing yet beside other values is 0 with its change, not a dash", () => {
+  const counted = (name) => ({
+    name,
+    label: name,
+    kind: "metric",
+    aggregate: "count",
+    fieldtype: "Int",
+  });
+  const partial = {
+    last: {
+      period: "2026-12-01",
+      previous: {
+        from: "2026-11-01",
+        to: "2026-11-02",
+        values: { Invoices: 10, Paid: 6 },
+      },
+    },
+  };
+  const out = number_figures(
+    [month, counted("Invoices"), counted("Paid")],
+    [
+      ["2026-11-01", 135, 21],
+      ["2026-12-01", 3, 0],
+    ],
+    { partial }
+  );
+  assert.deepEqual(
+    out.figures.map((f) => [f.group, f.value, f.delta.value]),
+    [
+      ["Invoices", 3, -70],
+      ["Paid", 0, -100],
+    ]
+  );
+  assert.equal(out.nothing_yet, "");
+  const none = number_figures(
+    [month, counted("Invoices"), counted("Paid")],
+    [
+      ["2026-11-01", 135, 21],
+      ["2026-12-01", 0, 0],
+    ],
+    { partial }
+  );
+  assert.deepEqual(none.figures, []);
+  assert.equal(none.nothing_yet, "Dec 2026");
+});
