@@ -9,7 +9,12 @@ import { Button } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import { currency_amounts, DEFAULT_SLICES, series_color } from "../chart/chart_config.js";
+import {
+	currency_amounts,
+	DEFAULT_SLICES,
+	goes_across,
+	series_color,
+} from "../chart/chart_config.js";
 import ChartOptionEditor from "./chart_option_editor.vue";
 import ChartTypes from "./chart_types.vue";
 import Item from "./item.vue";
@@ -421,20 +426,9 @@ function open_totals(el) {
 		}
 	);
 }
-// a table of two groupings or more can read one across (choice 20 B): a grouping a person sees,
-// not one that only keeps currencies apart
-const across_offers = computed(() => {
-	const printed = new Set(
-		columns.value.flatMap((c) => [c.currency_field, c.currency_said_by]).filter(Boolean)
-	);
-	return columns.value.filter(
-		(c) =>
-			(c.kind === "group" || c.kind === "time") &&
-			!c.currency_group &&
-			!c.currency_apart &&
-			!printed.has(c.name)
-	);
-});
+// a table of two groupings or more can read one across (choice 20 B): the groupings
+// chart_config.js lets go across
+const across_offers = computed(() => columns.value.filter((c) => goes_across(c, columns.value)));
 const across = computed(() => across_offers.value.find((c) => c.name === o.value.across) || null);
 const label_of = (c) => c.label || c.name;
 const across_words = computed(() => (across.value ? label_of(across.value) : __("Nothing")));

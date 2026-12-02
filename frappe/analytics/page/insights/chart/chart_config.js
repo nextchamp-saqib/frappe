@@ -1383,16 +1383,32 @@ function added_totals(adding, records, fmt) {
 // the most cells a row of a table read across holds: past it, the last values across are not shown
 export const MAX_ACROSS_CELLS = 24;
 
+/** Whether a Table can read a result column across (choice 20 B): a grouping a person sees, never
+ * one that keeps amounts' currencies apart or says an amount's currency, which a row's total would
+ * add across (U1). The Chart tab offers these; the table draws any other plain. */
+export function goes_across(column, columns = []) {
+	if (!column || (column.kind !== "group" && column.kind !== "time")) return false;
+	if (column.currency_group || column.currency_apart) return false;
+	return !columns.some(
+		(m) =>
+			m.kind === "metric" &&
+			[m.currency_field, m.currency_said_by, m.currency_by?.field].includes(column.name)
+	);
+}
+
 /** A Table read across (`options.across`, choice 20 B): one grouping's values become columns, a
  * column for each value and each of its values, and the other groupings stay rows. Drawn from the
  * result's own rows, the engine's query is the same. A row of the result's other groups that are not
  * drawn (the currency of its amounts) stays a row of its own, so a row is of one currency. The
- * total row adds each column down; the total column (`total_column`) adds a row across. A grouping
- * across that the result no longer has, or with nothing left to read down, is the plain table. */
+ * total row adds each column down; the total column (`total_column`) adds a row across, every value
+ * of it, shown or not. A grouping across that the result no longer has or that may not go across
+ * (`goes_across`), or with nothing left to read down, is the plain table. `env.all_across` draws
+ * every value across, for an export. */
 function pivot_config(shape, columns, options, fmt, env) {
-	const across = columns.find(
-		(c) => c.name === options.across && (c.kind === "group" || c.kind === "time")
-	);
+	const source = shape.columns.find((c) => c.name === options.across);
+	const across = goes_across(source, shape.columns)
+		? columns.find((c) => c.name === options.across)
+		: null;
 	const down = columns.filter((c) => c !== across && c.kind !== "metric");
 	if (!across || !down.length) return null;
 	const { metrics, records } = shape;
@@ -1409,7 +1425,9 @@ function pivot_config(shape, columns, options, fmt, env) {
 		seen.add(k);
 		values.push(r[across.name] ?? null);
 	}
-	const room = Math.max(1, Math.floor(MAX_ACROSS_CELLS / Math.max(metrics.length, 1)));
+	const room = env.all_across
+		? values.length
+		: Math.max(1, Math.floor(MAX_ACROSS_CELLS / Math.max(metrics.length, 1)));
 	const shown = values.slice(0, room);
 	const notes = [];
 	if (values.length > room)
@@ -1425,17 +1443,23 @@ function pivot_config(shape, columns, options, fmt, env) {
 		);
 
 	const cell = (m, j) => `${m.name}@${j}`;
+	// a row's total, across: only of a value that adds up, of a row of one currency; it adds the
+	// values not shown too, as its drill reads them
+	const summed = options.total_column ? metrics.filter(adds_up) : [];
 	const by_key = new Map();
 	for (const r of records) {
-		const j = shown.findIndex(
-			(v) => JSON.stringify(v) === JSON.stringify(r[across.name] ?? null)
-		);
-		if (j < 0) continue;
 		const k = JSON.stringify(keys.map((c) => r[c.name] ?? null));
 		if (!by_key.has(k))
 			by_key.set(k, Object.fromEntries(keys.map((c) => [c.name, r[c.name]])));
 		const row = by_key.get(k);
-		for (const m of metrics) row[cell(m, j)] = r[m.name];
+		for (const m of summed) {
+			const x = to_number(r[m.name]);
+			if (x != null) row[`${m.name}@total`] = (row[`${m.name}@total`] ?? 0) + x;
+		}
+		const j = shown.findIndex(
+			(v) => JSON.stringify(v) === JSON.stringify(r[across.name] ?? null)
+		);
+		if (j >= 0) for (const m of metrics) row[cell(m, j)] = r[m.name];
 	}
 	const rows = [...by_key.values()];
 	const several = metrics.length > 1;
@@ -1454,8 +1478,6 @@ function pivot_config(shape, columns, options, fmt, env) {
 			across: { name: across.name, value: v },
 		}))
 	);
-	// a row's total, across: only of a value that adds up, of a row of one currency
-	const summed = options.total_column ? metrics.filter(adds_up) : [];
 	const row_totals = summed.map((m) => ({
 		name: `${m.name}@total`,
 		label: several ? `${__("Total")} · ${name_of(m)}` : __("Total"),
@@ -1464,11 +1486,6 @@ function pivot_config(shape, columns, options, fmt, env) {
 		format: amount(m),
 		metric: m.name,
 	}));
-	for (const row of rows)
-		for (const m of summed) {
-			const xs = shown.map((v, j) => to_number(row[cell(m, j)])).filter((x) => x != null);
-			row[`${m.name}@total`] = xs.length ? xs.reduce((a, b) => a + b, 0) : null;
-		}
 	// each drawn column as a value of its own, for the total row and the colour scale
 	const as_metric = (c) => ({ ...metrics.find((m) => m.name === c.metric), name: c.name });
 	const adding =
@@ -1492,6 +1509,14 @@ function pivot_config(shape, columns, options, fmt, env) {
 			total_label: __("Total"),
 			shade,
 			across: across.name,
+			// what tells two rows apart that the table does not draw (an amount's currency): an
+			// export writes it, where no sign says it
+			kept: keys
+				.filter((k) => !down.some((d) => d.name === k.name))
+				.map((k) => ({
+					name: k.name,
+					label: currency_group_label(k, shape.given, __) || k.label || k.name,
+				})),
 		},
 		notes,
 		meta: {

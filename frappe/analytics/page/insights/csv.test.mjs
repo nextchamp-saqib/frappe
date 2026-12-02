@@ -81,3 +81,54 @@ test("a Table read across exports as it is drawn: a column for each value across
     "Customer,Status,Invoices"
   );
 });
+
+test("a Table read across exports each row's currency, and every value across past the cap", async () => {
+  const { export_lines } = await import("./csv.js");
+  const columns = [
+    { name: "customer", label: "Customer", kind: "group" },
+    { name: "period", label: "Posting Date", kind: "time", interval: "month" },
+    { name: "currency", label: "Currency", kind: "group" },
+    {
+      name: "net",
+      label: "Net",
+      kind: "metric",
+      fieldtype: "Currency",
+      aggregate: "sum",
+      currency_field: "currency",
+    },
+  ];
+  const lines = export_lines(
+    "Table",
+    { across: "period" },
+    columns,
+    [
+      ["A", "2026-10-01", "INR", 100],
+      ["A", "2026-11-01", "INR", 50],
+      ["A", "2026-10-01", "USD", 5],
+    ],
+    { locale: "en-US" }
+  );
+  assert.deepEqual(lines, [
+    "Customer,Currency,Oct 2026,Nov 2026",
+    "A,INR,100,50",
+    "A,USD,5,",
+  ]);
+  const many = Array.from({ length: 30 }, (_, i) => ["A", `S${i}`, 1]);
+  const wide = export_lines(
+    "Table",
+    { across: "status" },
+    [
+      { name: "customer", label: "Customer", kind: "group" },
+      { name: "status", label: "Status", kind: "group" },
+      {
+        name: "n",
+        label: "N",
+        kind: "metric",
+        aggregate: "count",
+        fieldtype: "Int",
+      },
+    ],
+    many
+  );
+  assert.equal(wide[0].split(",").length, 31);
+});

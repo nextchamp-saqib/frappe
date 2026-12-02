@@ -9,6 +9,7 @@ import {
   day_ticks,
   limited_note,
   MAX_ACROSS_CELLS,
+  goes_across,
   result_note,
   DEFAULT_SLICES,
   format_period,
@@ -2491,4 +2492,51 @@ test("a colour scale across spans every cell of its value", () => {
   });
   assert.deepEqual(table.shade["n@0"], { lo: 1, hi: 3 });
   assert.deepEqual(table.shade["n@1"], { lo: 1, hi: 3 });
+});
+
+test("a grouping that keeps currencies apart never goes across: the plain table, no sum of ₹ and $ (U1)", () => {
+  const company = {
+    name: "company",
+    label: "Company",
+    kind: "group",
+    currency_group: true,
+  };
+  const net = {
+    name: "net",
+    label: "Net",
+    kind: "metric",
+    fieldtype: "Currency",
+    aggregate: "sum",
+    currency_by: {
+      field: "company",
+      currencies: { "In Co": "INR", "US Co": "USD" },
+    },
+  };
+  const { table } = chart_config(
+    "Table",
+    [CUSTOMER, company, net],
+    [
+      ["A", "In Co", 100],
+      ["A", "US Co", 5],
+      ["B", "In Co", 7],
+    ],
+    { across: "company", total_column: true }
+  );
+  assert.equal(table.across, undefined);
+  assert.ok(!table.columns.some((c) => c.name.endsWith("@total")));
+  assert.equal(goes_across(company, [CUSTOMER, company, net]), false);
+  assert.equal(goes_across(CUSTOMER, [CUSTOMER, company, net]), true);
+});
+
+test("past the cap, a row's total still adds every value across, as its drill reads", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => [
+    "Agra",
+    `S${String(i).padStart(2, "0")}`,
+    1,
+  ]);
+  const { table } = chart_config("Table", [CUSTOMER, STATE, INVOICES], rows, {
+    across: "status",
+    total_column: true,
+  });
+  assert.equal(table.rows[0]["n@total"], 30);
 });

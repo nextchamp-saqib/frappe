@@ -32,15 +32,20 @@ export function csv_lines(columns = [], rows = [], __ = ID) {
 }
 
 /** A drawn table's lines (chart_config.js `table`), as it is shown: a table read across is
- * exported read across, its groupings in words and its amounts plain numbers. */
+ * exported read across, its groupings in words, its amounts plain numbers beside the currency
+ * that tells its rows apart. */
 export function table_lines(table) {
-	const lines = [table.columns.map((c) => cell(c.label || c.name)).join(",")];
-	for (const r of table.rows)
-		lines.push(
-			table.columns
-				.map((c) => cell(c.kind === "metric" ? r[c.name] : c.format(r[c.name], r)))
-				.join(",")
-		);
+	// the groupings it does not draw (an amount's currency) after the ones it does, before the amounts
+	const at = table.columns.findIndex((c) => c.kind === "metric");
+	const kept = (table.kept || []).map((k) => ({ ...k, kind: "kept" }));
+	const columns =
+		at < 0
+			? [...table.columns, ...kept]
+			: [...table.columns.slice(0, at), ...kept, ...table.columns.slice(at)];
+	const text = (c, r) =>
+		c.kind === "metric" || c.kind === "kept" ? r[c.name] : c.format(r[c.name], r);
+	const lines = [columns.map((c) => cell(c.label || c.name)).join(",")];
+	for (const r of table.rows) lines.push(columns.map((c) => cell(text(c, r))).join(","));
 	return lines;
 }
 
@@ -48,7 +53,11 @@ export function table_lines(table) {
  * result's rows. `env` as chart_config takes it ({ locale, __ }). */
 export function export_lines(chart_type, options, columns = [], rows = [], env = {}) {
 	if (chart_type === "Table" && options?.across) {
-		const { table } = chart_config("Table", columns, rows, options, env);
+		// every value across: the display's cap is not the file's
+		const { table } = chart_config("Table", columns, rows, options, {
+			...env,
+			all_across: true,
+		});
 		if (table?.across) return table_lines(table);
 	}
 	return csv_lines(columns, rows, env.__ || ID);
