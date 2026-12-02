@@ -1705,7 +1705,8 @@ class TestMetricIntegrity(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError) as caught:
 			doc.save()
 		frappe.clear_last_message()
-		self.assertIn("its own metric", str(caught.exception))
+		# where names differ by case (SQLite, Postgres) the other case is no Metric at all
+		self.assertRegex(str(caught.exception), "its own metric|does not exist")
 
 
 class TestChartDocument(IntegrationTestCase):
