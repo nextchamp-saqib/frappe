@@ -62,19 +62,26 @@ def explore_href(spec: dict, chart_type: str | None = None) -> str:
 
 
 @tool(display_template="Looking up data in Insights")
-def insights_find(search: str | None = None, doctype: str | None = None, *, ctx: ToolContext) -> dict:
+def insights_find(
+	search: str | None = None, doctype: str | None = None, dataset: str | None = None, *, ctx: ToolContext
+) -> dict:
 	"""Find what Insights can count for this user.
 
 	With `search` (a word or a few, such as "sales" or "invoice"): the saved Metrics that match any
-	word, certified first, and the DocTypes the user may read whose name matches one. With neither: the
-	certified Metrics and the DocTypes the user works with most.
+	word, certified first, the DocTypes the user may read whose name matches one, and the Datasets
+	(named tables a System Manager defined) the user may read whose name or description matches one.
+	With neither: the certified Metrics, the DocTypes the user works with most, and the Datasets.
 	With `doctype`: its fields (each marked group, number or date when it can be one of them), its
 	Link fields with the DocType each reaches (look that DocType up for its fields, then use the path
 	`link_field.field`), the DocTypes whose records point at it, and the saved Metrics that read it.
+	With `dataset`: its columns, marked the same way. A spec reads it with `"dataset": "<name>"` in
+	place of `doctype` on a metric (version 2), and a Link column's DocType fields as `column.field`.
 	"""
 	check_enabled()
 	if doctype:
 		return _describe(doctype)
+	if dataset:
+		return _describe_dataset(dataset)
 	words = (search or "").lower().split()
 	if words:
 		# a metric matches on its name or description as one phrase: look for each word
@@ -82,18 +89,27 @@ def insights_find(search: str | None = None, doctype: str | None = None, *, ctx:
 		metrics = sorted(found.values(), key=lambda m: (not m["certified"], m["metric_name"]))
 	else:
 		metrics = [m for m in api.search_metrics() if m.certified]
-	doctypes = api.get_sources()["doctypes"]
+	sources = api.get_sources()
+	doctypes, on_datasets = sources["doctypes"], sources["datasets"]
 	if words:
 		doctypes = [d for d in doctypes if any(w in d["label"].lower() for w in words)]
-	return {
+		on_datasets = [
+			d for d in on_datasets if any(w in f"{d['name']} {d['description'] or ''}".lower() for w in words)
+		]
+	out = {
 		"metrics": [_metric(m) for m in metrics],
 		"doctypes": [d["name"] for d in doctypes[:MAX_DOCTYPES]],
 		"today": frappe.utils.today(),
 	}
+	if on_datasets:
+		out["datasets"] = [d["name"] for d in on_datasets[:MAX_DOCTYPES]]
+	return out
 
 
 def _metric(m: dict) -> dict:
 	out = {"name": m["name"], "means": m["words"], "doctype": m["doctype"], "date_field": m["date_field"]}
+	if m.get("dataset"):
+		out["dataset"] = m["dataset"]
 	if m.get("description"):
 		out["description"] = m["description"]
 	if m.get("certified"):
@@ -136,6 +152,29 @@ def _describe(doctype: str) -> dict:
 		out["pointed_at_by"] = [
 			{"doctype": r["doctype"], "link_field": r["link_field"]} for r in related[:MAX_RELATED]
 		]
+	return out
+
+
+def _describe_dataset(name: str) -> dict:
+	try:
+		described = api.describe_dataset(name)
+	except (frappe.PermissionError, frappe.DoesNotExistError) as e:
+		return _refused(e)
+	columns = []
+	for f in described["fields"]:
+		uses = [
+			word
+			for word, yes in (
+				("group", f["can_group"]),
+				("number", f["can_aggregate"]),
+				("date", f["is_date"]),
+			)
+			if yes
+		]
+		columns.append(f"{f['fieldname']}: {f['label']} ({', '.join([f['fieldtype'], *uses])})")
+	out = {"dataset": name, "columns": columns}
+	if described.get("description"):
+		out["description"] = described["description"]
 	return out
 
 

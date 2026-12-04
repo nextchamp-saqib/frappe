@@ -81,8 +81,9 @@ def formula_parts(q, m, point) -> dict:
 				"metric": part_id,
 				"label": part.label,
 				"type": "Aggregate" if aggregate else "Formula",
-				"source": (part.step or part.doctype) if aggregate else None,
-				"step": bool(aggregate and part.step),
+				"source": (part.dataset or part.step or part.doctype) if aggregate else None,
+				"step": bool(aggregate and part.step and not part.dataset),
+				"dataset": bool(aggregate and part.dataset),
 				"value": q.value_of(part, key),
 				# how its value prints: format, precision and currency
 				"column": engine.metric_column(part, q),
@@ -415,8 +416,11 @@ class Behind:
 			],
 			"total": total,
 			"list_view": None,
-			# the step's own spec, with the steps it reads, to drill one level further
-			"drill": {"spec": dump(replace(source.spec, steps=q.steps)), "metric": inner_metric},
+			# the step's own spec, with the steps it reads, to drill one level further; a Dataset's row
+			# is the bottom
+			"drill": {"spec": dump(replace(source.spec, steps=q.steps)), "metric": inner_metric}
+			if source.spec
+			else None,
 		}
 
 

@@ -14,7 +14,7 @@ from dataclasses import replace
 
 import frappe
 from frappe import _, _lt
-from frappe.analytics import OFTEN_GROUPED, check_enabled, engine, links
+from frappe.analytics import OFTEN_GROUPED, check_enabled, datasets, engine, links
 from frappe.analytics import rows as point_rows
 from frappe.analytics.calculated import kind_of
 from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
@@ -26,6 +26,7 @@ from frappe.analytics.spec import (
 	ANY_TIME,
 	EACH_FIELDS,
 	AggregateMetric,
+	AllOf,
 	AnyOf,
 	Arithmetic,
 	DateRange,
@@ -455,6 +456,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	start = max(0, int(start or 0))
 	page_length = max(1, min(int(page_length or 20), MAX_PAGE))
 	skipped, not_permitted = [], []
+	query = engine.as_steps(query)
 	source, step = query.source.doctype, None
 	if source:
 		links_ = Links(source, query.source.parent_doctype)
@@ -810,6 +812,9 @@ def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
 	query's source, that the user cannot read. `within` holds the steps being visited."""
 	related = _denied_related(spec.related)
 	if isinstance(spec, Rows):
+		if spec.source.dataset:
+			denied = [] if datasets.can_read(spec.source.dataset) else [dataset_words(spec.source.dataset)]
+			return list(dict.fromkeys(denied + related))
 		if spec.source.step:
 			step = AggregateMetric("rows", "rows", "count", step=spec.source.step)
 			return list(dict.fromkeys(_denied_sources(Spec(metrics=(step,), steps=spec.steps)) + related))
@@ -831,6 +836,9 @@ def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
 		if isinstance(m, FormulaMetric):
 			for p in m.parts:
 				visit(p, depth + 1)
+		elif m.dataset:
+			if not datasets.can_read(m.dataset):
+				denied.append(dataset_words(m.dataset))
 		elif m.step:
 			if m.step not in within and m.step in spec.steps:
 				inner = Spec(**{**_fields(spec.steps[m.step]), "steps": spec.steps})
@@ -841,6 +849,11 @@ def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
 	for m in spec.metrics:
 		visit(m)
 	return list(dict.fromkeys(d for d in denied if d))
+
+
+def dataset_words(name: str) -> str:
+	"""A Dataset as a lock names what the user cannot read: "You cannot read Dataset Online Orders"."""
+	return _("Dataset {0}").format(name)
 
 
 def _denied_related(related) -> list[str]:
@@ -1343,6 +1356,10 @@ def get_sources() -> dict:
 			if m.certified and m.doctype
 		],
 		"fiscal_year": bool(frappe.get_hooks("analytics_fiscal_year")),
+		# the Datasets the user may read, a source beside the DocTypes
+		"datasets": [
+			{"name": d.name, "label": d.name, "description": d.description} for d in datasets.readable()
+		],
 	}
 
 
@@ -1393,6 +1410,8 @@ def describe_source(source: str | dict, steps: str | dict | None = None) -> dict
 
 
 def describe(source, steps: dict) -> dict:
+	if source.dataset:
+		return describe_dataset(source.dataset)
 	if source.step:
 		if source.step not in steps:
 			refuse(_("{0} is not a step of this query").format(source.step))
@@ -1470,6 +1489,31 @@ def describe(source, steps: dict) -> dict:
 		out["source"]["parent_doctype"] = parent
 		out["parent_doctypes"] = links.parents_of(doctype)
 	return out
+
+
+def describe_dataset(name: str) -> dict:
+	"""A Dataset's declared columns, as a DocType's fields are described, and through each Link
+	column the fields of the DocType it reaches, one level, as `column.field`. Its rows are not read:
+	describing it runs no SQL."""
+	fields = []
+	for c in datasets.declared(name):
+		fields.append(_describe(c))
+		if c.fieldtype != "Link" or not c.options:
+			continue
+		for d in linked_fields(Links(c.options), None, c.options):
+			if not d["can_group"]:
+				continue
+			d["fieldname"] = f"{c.fieldname}.{d['fieldname']}"
+			d["label"] = f"{c.label}: {d['label']}"
+			d["via"] = c.fieldname
+			fields.append(d)
+	doc = frappe.get_cached_doc("Dataset", name)
+	return {
+		"source": {"dataset": name},
+		"description": doc.description,
+		"fields": fields,
+		"calculated": {},
+	}
 
 
 def over_rows(parent: str, doctype: str) -> dict:
@@ -1708,7 +1752,7 @@ def get_rows(
 	sort, a page, and a count of the matching rows. `time_range` on `date_field` is a period only
 	the server can bound (a fiscal year, the last hours), as a request adds it to a query."""
 	check_enabled()
-	query = parse_rows(rows)
+	query = engine.as_steps(parse_rows(rows))
 	time_range = parse_range(loads(time_range), "time_range") if time_range else query.range
 	date_field = date_field or query.date_field
 	if time_range and date_field:
@@ -2022,6 +2066,8 @@ def get_metric_named_fields(name: str) -> list[dict]:
 	if not isinstance(metric, AggregateMetric):
 		return []
 	named = [metric.field, metric.date_field, *(f.field for f in leaves(metric.filters))]
+	if metric.dataset:
+		return dataset_named_fields(metric.dataset, named)
 	out = []
 	seen = set()
 	for fieldname in named:
@@ -2031,6 +2077,29 @@ def get_metric_named_fields(name: str) -> list[dict]:
 			continue
 		seen.add(fieldname)
 		out.append({**field, "is_date": field["fieldtype"] in ("Date", "Datetime")})
+	return out
+
+
+def dataset_named_fields(name: str, named: list) -> list[dict]:
+	"""The columns of a Dataset a saved Metric names, as `get_field_labels` gives fields, to a user
+	who may read the Dataset; none to another."""
+	if not datasets.can_read(name):
+		return []
+	columns = {c.fieldname: c for c in datasets.declared(name)}
+	out = []
+	for fieldname in dict.fromkeys(filter(None, named)):
+		if c := columns.get(fieldname):
+			out.append(
+				{
+					"fieldname": fieldname,
+					"label": c.label,
+					"fieldtype": c.fieldtype,
+					"options": c.options if c.fieldtype in ("Select", "Link") else None,
+					"can_read": True,
+					"can_filter": True,
+					"is_date": c.fieldtype in ("Date", "Datetime"),
+				}
+			)
 	return out
 
 
@@ -2152,10 +2221,14 @@ def _search_metrics(like: str | None, doctype: str | None, names) -> list[dict]:
 		for m in rows:
 			metric = engine.read_metric(m.name)
 			doctypes = engine.metric_doctypes(m.name)
-			if not metric or not doctypes or metric_access(m.name):
+			on_datasets = engine.metric_datasets(m.name)
+			if not metric or not (doctypes or on_datasets) or metric_access(m.name):
 				continue
-			m["doctype"] = next(iter(doctypes)) if len(doctypes) == 1 else None
+			m["doctype"] = next(iter(doctypes)) if len(doctypes) == 1 and not on_datasets else None
 			m["doctypes"] = sorted(doctypes)
+			if on_datasets:
+				m["dataset"] = next(iter(on_datasets)) if len(on_datasets) == 1 and not doctypes else None
+				m["datasets"] = sorted(on_datasets)
 			if doctype and m["doctype"] != doctype:
 				continue
 			# what the Metric stores, and what is read of it: its date and its words
@@ -2177,6 +2250,9 @@ def _field_label(metric) -> str | None:
 	"""The label a person reads for the aggregated field ("Grand Total"), not its fieldname."""
 	if not isinstance(metric, AggregateMetric) or not metric.field:
 		return None
+	if metric.dataset:
+		columns = {c.fieldname: c.label for c in datasets.declared(metric.dataset)}
+		return columns.get(metric.field, metric.field)
 	try:
 		return frappe.get_meta(metric.doctype).get_label(metric.field)
 	except frappe.DoesNotExistError:
@@ -2198,16 +2274,26 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 	if isinstance(metric, FormulaMetric):
 		names = {p.key: p.metric for p in metric.parts}
 		return _("Computed as {0}").format(readable_formula(metric.formula, names))
-	of = _("{0} rows").format(_(metric.doctype))
+	of = _("{0} rows").format(metric.dataset or _(metric.doctype))
 	if metric.aggregate == "count":
 		text = _("Count of {0}").format(of)
 	else:
 		word = str(AGGREGATE_WORDS[metric.aggregate])
 		text = _("{0} of {1}").format(word.format(field_label or metric.field), of)
-	if metric.filters:
+	if metric.filters and metric.dataset:
+		text += " " + _("where {0}").format(_(" and ").join(dataset_condition(f) for f in metric.filters))
+	elif metric.filters:
 		said = [_condition_said(f, metric.doctype, metric.parent_doctype) for f in metric.filters]
 		text += " " + _("where {0}").format(_(" and ").join(said))
 	return text
+
+
+def dataset_condition(f) -> str:
+	"""A condition on a Dataset's column, as it is written: its column, operator and value."""
+	if isinstance(f, AnyOf | AllOf):
+		joined = _(" or ") if isinstance(f, AnyOf) else _(" and ")
+		return "(" + joined.join(dataset_condition(x) for x in f.items) + ")"
+	return f"{f.field} {f.operator} {f.value}"
 
 
 def _condition_said(f, doctype: str, parent_doctype: str | None) -> str:

@@ -25,6 +25,7 @@ from pypika.terms import Case, Field, NullValue
 
 import frappe
 from frappe import _, _lt
+from frappe.analytics import datasets
 from frappe.analytics.calculated import Column, is_calculated, kind_of
 from frappe.analytics.currency import Amounts, Context, keeps_apart
 from frappe.analytics.links import (
@@ -59,6 +60,7 @@ from frappe.analytics.spec import (
 	AllOf,
 	AnyOf,
 	CalendarRange,
+	DatasetStep,
 	DateRange,
 	EachGroup,
 	FieldGroup,
@@ -69,6 +71,7 @@ from frappe.analytics.spec import (
 	RollingRange,
 	Rows,
 	SavedMetric,
+	Source,
 	Spec,
 	Time,
 	TimeRange,
@@ -328,6 +331,8 @@ def check(spec: Spec) -> None:
 	for metric in q.metrics.values():
 		if isinstance(metric, AggregateMetric) and metric.doctype:
 			q.check_doctype_metric(metric)
+		elif isinstance(metric, AggregateMetric) and metric.dataset:
+			q.check_dataset_metric(metric)
 		elif isinstance(metric, AggregateMetric):
 			q.check_each(metric)
 
@@ -359,7 +364,8 @@ class Query:
 		self.spec = spec
 		# the spec as it is saved, before a request changes it: the ways of a refusal are made of it
 		self.stored = stored or spec
-		self.steps = spec.steps if steps is None else steps
+		# its own: a metric on a Dataset adds the Dataset's step while it is resolved
+		self.steps = dict(spec.steps if steps is None else steps)
 		self.options = options = options or RunOptions()
 		self.interval = spec.interval
 		self.group_by = spec.group_by
@@ -486,6 +492,9 @@ class Query:
 			resolved = replace(saved, key=id, label=m.label or saved.label, show_as=m.show_as)
 		else:
 			resolved = replace(m, key=id)
+		if isinstance(resolved, AggregateMetric) and resolved.dataset:
+			# read as an earlier step's rows, so everything a step can do works on it
+			resolved = replace(resolved, step=dataset_step(self.steps, resolved.dataset))
 		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
 		if isinstance(resolved, FormulaMetric):
@@ -1175,6 +1184,27 @@ class Query:
 			)
 		self.need_date_field(metric)
 
+	def check_dataset_metric(self, metric):
+		"""Every column a metric on a Dataset names, and every field of the spec it takes, is one of
+		its declared columns, or a field of the DocType a Link column reaches. Reads no rows: a
+		Dataset declares its columns."""
+		columns = {c.fieldname: c for c in datasets.declared(metric.dataset)}
+		named = [metric.field, metric.date_field, *filter_fields_of(*metric.filters, *self.filters)]
+		named += [g.field for g in self.group_by if not isinstance(g, EachGroup)]
+		for name in filter(None, named):
+			if not dataset_has(columns, name, self.derived):
+				frappe.throw(
+					_("Dataset {0} has no column {1} for {2}").format(
+						frappe.bold(metric.dataset), frappe.bold(name), metric.label
+					)
+				)
+		self.check_each(metric)
+		if self.range and not metric.date_field:
+			frappe.throw(
+				_("Metric {0} has no date field for the query's time range").format(frappe.bold(metric.label))
+			)
+		self.need_date_field(metric)
+
 	def need_date_field(self, metric):
 		"""A metric read by a time interval needs a date field to put its rows on."""
 		if self.interval and not metric.date_field:
@@ -1498,6 +1528,17 @@ class Query:
 				pushed.append(f if isinstance(f, AnyOf | AllOf) else Filter(*f))
 
 		source = self.step_source(metric.step, pushed)
+		if metric.dataset:
+			# a dashboard's map names a field of each DocType it filters; a Dataset is none of them
+			for r in self.options.record_filters:
+				entry = {
+					"metric": metric.key,
+					"filter": r.as_list(),
+					"dataset": metric.dataset,
+					"reason": "record",
+				}
+				if entry not in self.skipped_filters:
+					self.skipped_filters.append(entry)
 		for skipped in source.skipped_filters:
 			entry = {"metric": metric.key, **skipped}
 			if entry not in self.skipped_filters:
@@ -1928,6 +1969,17 @@ def record_filters_for(
 def check_rows(rows) -> None:
 	"""What a rows query's own shape cannot say: its DocType, and every field it names, exist, and its
 	date is a date. Reads no rows."""
+	if rows.source.dataset:
+		columns = {c.fieldname: c for c in datasets.declared(rows.source.dataset)}
+		derived = rows.related_by_key()
+		named = [*rows.columns, *filter_fields_of(*rows.filters), *(o.by for o in rows.order_by)]
+		for name in filter(None, (*named, rows.date_field)):
+			if not dataset_has(columns, name, derived):
+				frappe.throw(
+					_("Dataset {0} has no column {1}").format(rows.source.dataset, frappe.bold(name)),
+					title=_("Invalid List"),
+				)
+		rows = as_steps(rows)
 	if rows.source.step:
 		if rows.calculated:
 			c = rows.calculated[0]
@@ -2071,6 +2123,8 @@ def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=
 	step's, on the step's own sources) and a dashboard's filters on a record taken where they
 	apply."""
 	spec = steps[name]
+	if isinstance(spec, DatasetStep):
+		return datasets.source(name, spec.dataset)
 	depth = getattr(frappe.local, "analytics_step_depth", 0)
 	if depth >= MAX_STEP_DEPTH:
 		frappe.throw(_("Steps nest too deep at {0}").format(name))
@@ -2095,6 +2149,9 @@ def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSourc
 	dashboard's filters on a record and set of filters pushed down into it."""
 	if name not in steps:
 		frappe.throw(_("{0} is not a step of this query").format(frappe.bold(name)))
+	if isinstance(steps[name], DatasetStep):
+		# its rows are the Dataset's alone, whatever the other steps and filters
+		return datasets.source(name, steps[name].dataset)
 	cache = local_dict("analytics_step_sources")
 	everything = json.dumps(
 		[
@@ -2109,6 +2166,35 @@ def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSourc
 	if key not in cache:
 		cache[key] = run_step(name, steps, list(pushed), record_filters=record_filters)
 	return cache[key]
+
+
+def dataset_step(steps: dict, dataset: str) -> str:
+	"""The name of the step that reads `dataset` in `steps`, added when it is not there: one no step
+	a person named has."""
+	name = f"dataset:{dataset}"
+	while name in steps and steps[name] != DatasetStep(dataset):
+		name += ":"
+	steps[name] = DatasetStep(dataset)
+	return name
+
+
+def as_steps(rows: Rows) -> Rows:
+	"""A list of a Dataset's rows as a list of a step's: how the engine reads it."""
+	if not rows.source.dataset:
+		return rows
+	steps = dict(rows.steps)
+	return replace(rows, source=Source(step=dataset_step(steps, rows.source.dataset)), steps=steps)
+
+
+def dataset_has(columns: dict, name: str, derived: dict) -> bool:
+	"""Whether a Dataset with these declared columns has `name`: a column, a value the spec makes,
+	or a field of the DocType one of its Link columns reaches (`customer.territory`), read as a
+	step's Link column is."""
+	if name in columns or name in derived:
+		return True
+	head, dot, rest = name.partition(".")
+	c = columns.get(head)
+	return bool(dot and c and c.fieldtype == "Link" and c.options and Links(c.options).has(rest))
 
 
 def amounts_term(metric, doctype: str):
@@ -2286,14 +2372,24 @@ def metric_doctypes(m, depth=0) -> set[str]:
 	metric = read_metric(m) if depth <= MAX_FORMULA_DEPTH else None
 	if isinstance(metric, FormulaMetric):
 		return set().union(*(metric_doctypes(p.metric, depth + 1) for p in metric.parts))
-	return {metric.doctype} if metric else set()
+	return {metric.doctype} - {None} if metric else set()
+
+
+def metric_datasets(m, depth=0) -> set[str]:
+	"""The Datasets a Metric document reads, through formulas."""
+	metric = read_metric(m) if depth <= MAX_FORMULA_DEPTH else None
+	if isinstance(metric, FormulaMetric):
+		return set().union(*(metric_datasets(p.metric, depth + 1) for p in metric.parts))
+	return {metric.dataset} - {None} if metric else set()
 
 
 def spec_doctypes(spec: Spec | Rows) -> set[str]:
 	"""The DocTypes a spec's metrics, or a rows query, read, through saved metrics, formulas and
 	steps: the ones a dashboard's filter by fieldname or on a record reaches."""
 	out = {spec.source.doctype} - {None} if isinstance(spec, Rows) else set()
-	for s in (*(() if isinstance(spec, Rows) else (spec,)), *spec.steps.values()):
+	# a Dataset's step reads no DocType
+	steps = (s for s in spec.steps.values() if not isinstance(s, DatasetStep))
+	for s in (*(() if isinstance(spec, Rows) else (spec,)), *steps):
 		for m in s.metrics:
 			for part in (m, *getattr(m, "parts", ())):
 				if isinstance(part, SavedMetric):
@@ -2309,7 +2405,9 @@ def spec_doctypes(spec: Spec | Rows) -> set[str]:
 def inner_has_field(spec: Spec, steps: dict, record_filters=()):
 	"""A function that tells whether a field exists on a source of a step's spec, so a filter on it
 	can be pushed down into the step. A step it reads is the one the request runs, with the
-	dashboard's filters on a record."""
+	dashboard's filters on a record. A Dataset has nothing below its rows."""
+	if isinstance(spec, DatasetStep):
+		return lambda fieldname: False
 	q = Query(spec, steps=steps)
 	derived = set(q.derived)
 	sources = []
@@ -2317,7 +2415,8 @@ def inner_has_field(spec: Spec, steps: dict, record_filters=()):
 		if not isinstance(metric, AggregateMetric):
 			continue
 		if metric.step:
-			names = set(load_step(metric.step, steps, record_filters).columns)
+			# `q.steps`: the steps with the Datasets this spec reads
+			names = set(load_step(metric.step, q.steps, record_filters).columns)
 			sources.append(lambda f, names=names: f in names or f in derived)
 		else:
 			meta = frappe.get_meta(metric.doctype)
