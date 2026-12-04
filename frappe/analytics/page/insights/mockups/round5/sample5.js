@@ -3,7 +3,9 @@
 // so nothing here is one app's special case. Invented people and numbers; nothing is read.
 import { translate as __ } from "@framework/ui/utils";
 
-export { cell, run, type_words } from "./run5.js";
+import { ROSTER, limited_of, readers_of } from "./run5.js";
+
+export { cell, limited_of, readers_of, run, type_words } from "./run5.js";
 
 // A column in DocField's words, as a Dataset Column stores it: fieldname, label, fieldtype, options
 export const TYPES = [
@@ -126,36 +128,30 @@ const SIGN_IN_COLUMNS = [
 	{ fieldname: "sign_ins", label: "Sign Ins", fieldtype: "Int", options: "" },
 ];
 
-// The site's roles, with the people who hold each (enabled Desk users)
+// The site's roles, with the people who hold each (enabled Desk users, run5.js ROSTER)
 export const ROLES = [
-	{ name: "Accounts User", people: 6 },
-	{ name: "Dashboard Manager", people: 2 },
-	{ name: "Desk User", people: 41 },
-	{ name: "Projects User", people: 12 },
-	{ name: "Report Manager", people: 3 },
-	{ name: "Sales User", people: 14 },
-	{ name: "Support Team", people: 8 },
-	{ name: "System Manager", people: 2 },
-];
+	"Accounts User",
+	"Dashboard Manager",
+	"Desk User",
+	"Projects User",
+	"Report Manager",
+	"Sales User",
+	"Support Team",
+	"System Manager",
+].map((name) => ({ name, people: readers_of([name]).length }));
 export const people_of = (role) => ROLES.find((r) => r.name === role)?.people || 0;
 
 // What each Dataset's readers see on the DocTypes its query reads, and what they read here: the
 // honest part of choice 26. A DocType limits a person (its own rules, User Permissions); the
 // Dataset does not.
 export const LIMITS = {
-	assignments: {
-		doctype: "ToDo",
-		why: __("ToDo shows a person only the ToDos assigned to them or by them"),
-		limited: { "Projects User": 11, "Desk User": 39, "Support Team": 8, "Sales User": 13 },
-		sees_there: __("their own"),
-	},
-	invoices: {
-		doctype: "Sales Invoice",
-		why: __("User Permissions limit them to one Company"),
-		limited: { "Sales User": 3, "Accounts User": 1 },
-		sees_there: __("one company's"),
-	},
+	assignments: { doctype: "ToDo" },
+	invoices: { doctype: "Sales Invoice" },
 };
+/** How many of a role's people (or of several roles', each once) see fewer rows on the DocTypes Dataset `key` reads. */
+export const limited_count = (key, roles) => limited_of(readers_of(roles), key).length;
+export const readers_count = (roles) => readers_of(roles).length;
+export { ROSTER };
 
 export const DATASETS = {
 	assignments: {

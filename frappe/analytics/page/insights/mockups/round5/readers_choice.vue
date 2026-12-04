@@ -23,7 +23,17 @@ import Frame4 from "../round4/frame4.vue";
 import Page5 from "./page5.vue";
 import SqlBox from "./sql_box.vue";
 import { role_level } from "./levels5.js";
-import { LIMITS, cell, editable, people_of, type_words } from "./sample5.js";
+import {
+	LIMITS,
+	cell,
+	editable,
+	limited_count,
+	limited_of,
+	people_of,
+	readers_count,
+	readers_of,
+	type_words,
+} from "./sample5.js";
 
 const props = defineProps({ idea: { type: String, required: true } });
 
@@ -46,13 +56,10 @@ const ds = computed(() => sets.value[which.value === "reader" ? "assignments" : 
 const limits = computed(() => LIMITS[ds.value.key]);
 const total = computed(() => ds.value.total.toLocaleString("en-IN"));
 const people = (r) => people_of(r);
-const limited = (r) => limits.value.limited[r] || 0;
 
 // what is said of one role, in B's step and C's list
 function said_of(role, d = ds.value) {
-	const l = LIMITS[d.key];
-	const n = people_of(role);
-	const k = l.limited[role] || 0;
+	const k = limited_count(d.key, [role]);
 	const all = __("They will read all {0} rows.", [d.total.toLocaleString("en-IN")]);
 	if (!k) return all;
 	return d.key === "assignments"
@@ -66,8 +73,8 @@ function said_of(role, d = ds.value) {
 		  );
 }
 // every reader together, for C
-const readers_total = computed(() => ds.value.roles.reduce((s, r) => s + people_of(r), 0));
-const readers_limited = computed(() => ds.value.roles.reduce((s, r) => s + limited(r), 0));
+const readers_total = computed(() => readers_count(ds.value.roles));
+const readers_limited = computed(() => limited_count(ds.value.key, ds.value.roles));
 
 // ---- the picker: a role to add; in B a step that says what adding it means
 const open = ref(null);
@@ -103,44 +110,21 @@ watch(which, () => (open.value = null));
 
 // ---- C: who, by name
 const who_open = ref(false);
-const FIRST = [
-	"Meera Iyer",
-	"Ravi Menon",
-	"Ana Costa",
-	"Jon Park",
-	"Li Wei",
-	"Sara Khan",
-	"Omar Haddad",
-	"Priya Nair",
-	"Tom Berg",
-	"Aiko Sato",
-	"Lucas Silva",
-	"Nina Roy",
-	"Dev Patel",
-	"Ella Novak",
-];
-const who_rows = computed(() => {
-	const rows = [];
-	for (const role of ds.value.roles) {
-		const n = people_of(role);
-		const k = limited(role);
-		for (let i = 0; i < n; i++)
-			rows.push({
-				name: `${role}-${i}`,
-				person: FIRST[(i + role.length) % FIRST.length],
-				role,
-				there:
-					i < k
-						? ds.value.key === "assignments"
-							? __("{0}, their own", [12 + ((i * 7) % 30)])
-							: __("One company's")
-						: __("All"),
-				here: __("All"),
-				more: i < k,
-			});
-	}
-	return rows.sort((a, b) => Number(b.more) - Number(a.more));
-});
+const who_rows = computed(() =>
+	readers_of(ds.value.roles)
+		.map((p, i) => ({
+			name: p.name,
+			person: p.name,
+			roles: p.roles.filter((r) => ds.value.roles.includes(r)).join(", "),
+			there: !limited_of([p], ds.value.key).length
+				? __("All")
+				: ds.value.key === "assignments"
+				? __("{0}, their own", [12 + ((i * 7) % 30)])
+				: __("One company's"),
+			more: Boolean(limited_of([p], ds.value.key).length),
+		}))
+		.sort((a, b) => Number(b.more) - Number(a.more))
+);
 
 // ---- the writer's page: the query and a few rows at the left (read only here), the panel right
 const columns = computed(() =>
@@ -173,11 +157,18 @@ const tab = ref("Data");
 		<!-- the writer -->
 		<Page5 v-if="which !== 'reader'" :title="ds.title" :parent="__('Datasets')" :height="560">
 			<template #actions>
-				<Button variant="solid" icon-left="lucide-save" :label="__('Save')" />
+				<Button
+					variant="solid"
+					icon-left="lucide-save"
+					:label="__('Save')"
+					disabled
+					:title="__('Only its readers change in this mockup')"
+				/>
 			</template>
 			<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto p-4">
 				<SqlBox
 					v-model="sql"
+					readonly
 					:rows="6"
 					:max_lines="7"
 					:said="__('{0} rows · read in {1} s', [total, ds.seconds])"
@@ -200,6 +191,7 @@ const tab = ref("Data");
 						:label="c.fieldname"
 						:value="type_words(c)"
 						:removable="false"
+						readonly
 					/>
 				</Section>
 				<Section
@@ -398,27 +390,27 @@ const tab = ref("Data");
 			<div class="flex flex-col gap-3">
 				<p class="text-p-base text-ink-gray-6">
 					{{
-						__("Each person on the readers' roles, what they see on {0}, and here.", [
-							limits.doctype,
-						])
+						__(
+							"Each person who holds a reader role reads all {0} rows here. The rows they see on {1}:",
+							[total, limits.doctype]
+						)
 					}}
 				</p>
 				<div class="max-h-80 overflow-auto">
 					<ListTable
 						:columns="[
-							{ key: 'person', label: __('Person'), width: 'minmax(8rem,1.4fr)' },
+							{ key: 'person', label: __('Person'), width: 'minmax(8rem,1.3fr)' },
 							{
-								key: 'role',
-								label: __('Role'),
-								width: 'minmax(7rem,1fr)',
+								key: 'roles',
+								label: __('Their reader roles'),
+								width: 'minmax(7rem,1.2fr)',
 								phone: false,
 							},
 							{
 								key: 'there',
-								label: __('Rows on {0}', [limits.doctype]),
-								width: 'minmax(8rem,1.2fr)',
+								label: __('On {0}', [limits.doctype]),
+								width: 'minmax(7rem,1fr)',
 							},
-							{ key: 'here', label: __('Rows here'), width: '5.5rem' },
 						]"
 						:rows="who_rows"
 					/>

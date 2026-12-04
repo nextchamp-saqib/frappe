@@ -17,6 +17,7 @@ import {
 	TabList,
 	TabTrigger,
 	Tabs,
+	TextInput,
 	Textarea,
 	dialog,
 } from "frappe-ui";
@@ -158,8 +159,9 @@ function save() {
 			{ name: "title", label: __("Title"), type: "text", defaultValue: "", required: true },
 		],
 		confirmLabel: __("Save"),
-		onConfirm: ({ values, close }) => {
-			ds.value.title = values.title.trim() || __("Assignments");
+		onConfirm: ({ values, close, setError }) => {
+			if (!values.title?.trim()) return setError(__("A Dataset needs a title"));
+			ds.value.title = values.title.trim();
 			saved.value = true;
 			dirty.value = false;
 			close();
@@ -223,8 +225,11 @@ function open_column_row(row) {
 	open_type(row.col, el, el);
 }
 const STEPS = ["Query", "Columns", "Readers"];
+// a step after Query opens only on rows of the query as it stands, as Next does
 const step_disabled = computed(() =>
-	rows_ok.value ? {} : { Columns: __("Run the query first"), Readers: __("Run the query first") }
+	rows_ok.value && !stale.value
+		? {}
+		: { Columns: why_not_save.value, Readers: why_not_save.value }
 );
 
 // ---- C: a head says its column's type, and its menu sets it
@@ -293,6 +298,10 @@ const LIST_ROWS = Object.values(DATASETS).map((d) => ({
 	readers: d.roles.length ? d.roles.join(", ") : __("System Manager only"),
 	changed: d.changed === __("Not saved") ? __("Administrator · today") : d.changed,
 }));
+const search = ref("");
+const listed = computed(() =>
+	LIST_ROWS.filter((r) => r.title.toLowerCase().includes(search.value.trim().toLowerCase()))
+);
 function open_listed(row) {
 	open_case("saved", row.name);
 	if (row.name === "assignments") ds.value.title = __("Open Assignments");
@@ -330,6 +339,24 @@ function open_listed(row) {
 				/>
 			</template>
 			<div class="flex min-w-0 flex-1 flex-col gap-3 overflow-auto p-4">
+				<div class="flex items-center gap-3">
+					<div class="w-full max-w-72">
+						<TextInput
+							v-model="search"
+							type="search"
+							:placeholder="__('Search datasets by name')"
+						>
+							<template #prefix
+								><span
+									class="lucide-search size-4 text-ink-gray-5"
+									aria-hidden="true"
+							/></template>
+						</TextInput>
+					</div>
+					<span class="ml-auto text-sm text-ink-gray-5">{{
+						__("{0} datasets", [listed.length])
+					}}</span>
+				</div>
 				<ListTable
 					:columns="[
 						{ key: 'title', label: __('Title'), width: 'minmax(10rem,2fr)' },
@@ -347,7 +374,7 @@ function open_listed(row) {
 							phone: false,
 						},
 					]"
-					:rows="LIST_ROWS"
+					:rows="listed"
 					clickable
 					@open="open_listed"
 				/>
@@ -391,11 +418,15 @@ function open_listed(row) {
 				<Section
 					:title="__('Columns')"
 					:can_add="false"
-					:count="ds.columns.length"
-					:empty="__('Run the query to find its columns')"
+					:count="rows_ok ? ds.columns.length : 0"
+					:empty="
+						outcome?.refused
+							? __('Its columns show again when the query runs')
+							: __('Run the query to find its columns')
+					"
 				>
 					<Item
-						v-for="c in ds.columns"
+						v-for="c in rows_ok ? ds.columns : []"
 						:key="c.fieldname"
 						:icon="field_icon(c)"
 						:label="c.fieldname"

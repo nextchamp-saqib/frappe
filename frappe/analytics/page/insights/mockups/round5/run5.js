@@ -52,3 +52,81 @@ export function cell(column, row) {
 		return Number(v).toLocaleString("en-IN");
 	return String(v);
 }
+
+// The site's Desk users and their roles, so that who reads a Dataset is counted once per person
+// (choice 26). Three are System Managers; ToDo shows everyone else only their own ToDos; three
+// Sales Users are held to one Company by User Permissions.
+const NAMES = [
+	"Meera Iyer",
+	"Ravi Menon",
+	"Ana Costa",
+	"Jon Park",
+	"Li Wei",
+	"Sara Khan",
+	"Omar Haddad",
+	"Priya Nair",
+	"Tom Berg",
+	"Aiko Sato",
+	"Lucas Silva",
+	"Nina Roy",
+	"Dev Patel",
+	"Ella Novak",
+	"Kofi Mensah",
+	"Lena Vogel",
+	"Arjun Rao",
+	"Maya Cohen",
+	"Ivan Petrov",
+	"Zara Ahmed",
+	"Noah Brooks",
+	"Hana Kim",
+	"Felix Wong",
+	"Ines Duarte",
+	"Sam Okafor",
+	"Rhea Kapoor",
+	"Leo Martin",
+	"Tara Singh",
+	"Yusuf Demir",
+	"Clara Lind",
+	"Raj Malhotra",
+	"Eva Horvat",
+	"Ben Adler",
+	"Mira Shah",
+	"Paulo Reis",
+	"Asha Pillai",
+	"Karl Weber",
+	"Lina Haddad",
+	"Victor Lam",
+	"Grace Liu",
+	"Elias Frank",
+];
+const SPANS = {
+	"Projects User": [0, 11],
+	"Sales User": [10, 23],
+	"Accounts User": [20, 25],
+	"Support Team": [26, 33],
+	"Report Manager": [34, 36],
+	"Dashboard Manager": [37, 38],
+};
+const SYSTEM_MANAGERS = new Set([0, 39, 40]);
+const ONE_COMPANY = new Set([10, 12, 20]);
+export const ROSTER = NAMES.map((name, i) => ({
+	name,
+	roles: [
+		"Desk User",
+		...Object.entries(SPANS)
+			.filter(([, [a, b]]) => i >= a && i <= b)
+			.map(([r]) => r),
+		...(SYSTEM_MANAGERS.has(i) ? ["System Manager"] : []),
+	],
+	// what limits them on the DocTypes each sample Dataset reads
+	limited: { assignments: !SYSTEM_MANAGERS.has(i), invoices: ONE_COMPANY.has(i) },
+}));
+
+/** The people who hold any of `roles`, each once. */
+export function readers_of(roles, roster = ROSTER) {
+	return roster.filter((p) => p.roles.some((r) => roles.includes(r)));
+}
+/** Of `people`, those whom the DocTypes Dataset `key` reads show fewer rows than it gives. */
+export function limited_of(people, key) {
+	return people.filter((p) => p.limited[key]);
+}

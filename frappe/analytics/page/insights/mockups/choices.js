@@ -791,7 +791,7 @@ export const CHOICES = [
 		round: 5,
 		wide: true,
 		title: "Where Datasets live, and how one is written",
-		ask: "A Dataset is a named table of rows that a SQL query gives, for when the rows a person needs are not one DocType's: a count joined from two tables, a union, a figure only SQL can make. Once saved, it is explored and charted like a DocType. A System Manager writes it: the query, then each column's type (a Link column names the DocType its values are records of, which is the one place a join is defined; a Currency column names its currency), then the roles that may read it. The sample is a Dataset over two framework DocTypes, ToDo and Comment, and a saved one over sales invoices. Try a new one from empty ('Type the sample query', then Run), the wrong guess (assigned_to holds Users and is guessed Data), a saved one, the four refusals, and 390.",
+		ask: "A Dataset is a named table of rows that a SQL query gives, for when the rows a person needs are not one DocType's: a count joined from two tables, a union, a figure only SQL can make. Once saved, it is explored and charted like a DocType. A System Manager writes it: the query, then each column's type (a Link column names the DocType its values are records of, which is the one place a join is defined; a Currency column names its currency), then the roles that may read it. The sample is a Dataset over two framework DocTypes, ToDo and Comment, and a saved one over sales invoices. Try a new one from empty ('Type the sample query', then Run), the wrong guess (assigned_to holds Users and is guessed Data), a saved one, the four refusals, and 390. Not drawn in any idea: a column's label, made from its name as the backend makes it (assigned_to → Assigned To), and changed on the Desk form until a page offers it.",
 		ideas: [
 			{
 				letter: "A",
@@ -831,13 +831,13 @@ export const CHOICES = [
 				letter: "A",
 				name: "A group of their own, as Metrics have",
 				for: "The picker lists 'Datasets' after 'Often explored', as it lists Metrics; on Home a Dataset is a card among the DocTypes, by use, its line saying 'Dataset · 1,284 rows'. In Explore the rows' foot says they were read from its query now, and how long it took. The word is said where it is met, once.",
-				cost: "A person meets a new word. The often-used Dataset is in two groups when searched by its DocType's name ('todo'): under Datasets and in the search's one list.",
+				cost: "A person meets a new word. A Dataset over ToDo is not found by searching 'todo' unless its name or description says it.",
 			},
 			{
 				letter: "B",
 				name: "No group: beside the DocType it reads",
 				for: "Nothing to learn: a Dataset is listed under the module of the first table its query reads, beside that DocType ('Open Assignments, reads ToDo'), and in 'Often explored' when used. Its icon alone tells it apart. Explore says what differs only in the source's About (ⓘ).",
-				cost: "A query over three tables sits by the first; a Dataset of a Data Source (later) has no DocType to sit beside. A person is not told the rows are read each time, nor why a row does not open.",
+				cost: "A query over three tables sits by the first; a Dataset of a Data Source (later) has no DocType to sit beside. A person is told the rows are read each time, and why a row does not open, only if they open About.",
 			},
 			{
 				letter: "C",

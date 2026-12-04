@@ -155,7 +155,31 @@ function source_root() {
 			],
 		});
 	}
-	return { title: __("Explore"), placeholder: __("Search DocTypes and Datasets"), groups };
+	// searched, every DocType once, as Explore's search lists them; a Dataset is found by its name
+	// from the top in every idea, in its own group (A, C) or among the DocTypes (B)
+	const all = [...new Set(MODULES.flatMap((m) => m.doctypes))].sort().map((d) => dt_row(d));
+	const datasets = reads.value ? [ds_row({ hint: __("ToDo, Comment") }), ...others.value] : [];
+	const searched =
+		props.idea === "B"
+			? [
+					{
+						label: __("DocTypes"),
+						items: [...all, ...datasets].sort((a, b) =>
+							a.label.localeCompare(b.label)
+						),
+					},
+			  ]
+			: [
+					{ label: __("DocTypes"), items: all },
+					{ label: __("Datasets"), items: datasets },
+			  ];
+	return {
+		title: __("Explore"),
+		placeholder:
+			props.idea === "B" ? __("Search DocTypes") : __("Search DocTypes and Datasets"),
+		groups,
+		searched,
+	};
 }
 const picker_key = computed(() => `${props.idea}-${viewer.value}`);
 function from_picker({ item }) {
@@ -228,7 +252,7 @@ function group_root() {
 	const users = ds.columns.find((c) => c.fieldname === "assigned_to");
 	return {
 		title: __("Group by"),
-		placeholder: __("Search the columns of {0}", [NAME]),
+		placeholder: __("Search columns"),
 		hints: "always",
 		groups: [
 			{
@@ -522,7 +546,7 @@ watch(which, () => (open.value = null));
 									/>
 								</template>
 								<template #default>
-									<div class="flex w-72 flex-col gap-1.5 p-1 text-p-sm">
+									<div class="flex w-72 flex-col gap-1.5 p-3 text-p-sm">
 										<span class="text-base-medium text-ink-gray-8">{{
 											NAME
 										}}</span>

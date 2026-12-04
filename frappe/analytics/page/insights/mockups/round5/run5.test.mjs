@@ -55,3 +55,20 @@ test("a column says its type, and a cell its row's currency", () => {
   );
   assert.equal(cell({ fieldname: "d", fieldtype: "Data" }, { d: null }), "");
 });
+
+test("a person on two reader roles is counted once", async () => {
+  const { readers_of, limited_of, ROSTER } = await import("./run5.js");
+  assert.equal(readers_of(["Projects User"]).length, 12);
+  assert.equal(readers_of(["Desk User"]).length, ROSTER.length);
+  assert.equal(
+    readers_of(["Desk User", "Projects User"]).length,
+    ROSTER.length
+  );
+  assert.equal(readers_of(["Projects User", "Sales User"]).length, 24);
+  assert.equal(
+    limited_of(readers_of(["Projects User"]), "assignments").length,
+    11
+  );
+  assert.equal(limited_of(readers_of(["Sales User"]), "invoices").length, 3);
+  assert.equal(limited_of(readers_of(["Accounts User"]), "invoices").length, 1);
+});

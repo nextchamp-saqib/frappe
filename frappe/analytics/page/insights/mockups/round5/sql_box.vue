@@ -15,6 +15,8 @@ const props = defineProps({
 	running: { type: Boolean, default: false },
 	// the run's verdict beside Run: "1,284 rows · 0.21 s"
 	said: { type: String, default: "" },
+	// shown, not written: no Run
+	readonly: { type: Boolean, default: false },
 });
 const emit = defineEmits(["run"]);
 const lines = computed(() => Math.max(props.rows, sql.value.split("\n").length));
@@ -43,8 +45,10 @@ function key(e) {
 			</div>
 			<textarea
 				v-model="sql"
-				class="min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pl-1 pr-3 font-mono text-sm leading-5 text-ink-gray-8 placeholder:text-ink-gray-4 focus:ring-0"
+				class="min-w-0 flex-1 resize-none overflow-hidden whitespace-pre border-0 bg-transparent py-2 pl-1 pr-3 font-mono text-sm leading-5 text-ink-gray-8 placeholder:text-ink-gray-4 focus:ring-0"
 				:rows="lines"
+				wrap="off"
+				:readonly="readonly"
 				spellcheck="false"
 				:placeholder="__('select … from `tabToDo`')"
 				:aria-label="__('Query')"
@@ -52,25 +56,28 @@ function key(e) {
 				@keydown="key"
 			/>
 		</div>
-		<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-			<p class="min-w-0 flex-1 text-p-sm text-ink-gray-5">
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+			<p class="min-w-[min(100%,20rem)] flex-1 text-p-sm text-ink-gray-5">
 				{{
 					__(
 						"A SELECT on this site's database. It is run read-only, for at most 15 seconds and 100,000 rows."
 					)
 				}}
 			</p>
-			<span v-if="said" class="text-sm text-ink-gray-6 tabular-nums" data-run-said>{{
-				said
-			}}</span>
-			<Button
-				icon-left="lucide-play"
-				:label="__('Run')"
-				:loading="running"
-				:title="__('Run (Ctrl+Enter)')"
-				data-run
-				@click="emit('run')"
-			/>
+			<div class="ml-auto flex shrink-0 items-center gap-3">
+				<span v-if="said" class="text-sm tabular-nums text-ink-gray-6" data-run-said>{{
+					said
+				}}</span>
+				<Button
+					v-if="!readonly"
+					icon-left="lucide-play"
+					:label="__('Run')"
+					:loading="running"
+					:title="__('Run (Ctrl+Enter)')"
+					data-run
+					@click="emit('run')"
+				/>
+			</div>
 		</div>
 	</div>
 </template>
