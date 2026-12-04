@@ -523,12 +523,28 @@ const many = computed(() => {
 	return s ? plural(__(s.name)) : __("rows");
 });
 const refused_parts = computed(() => Object.values(ex.refused_parts).flat());
+// a value of the rows' document is added up on the document: Explore opens it there
+const document_ways = computed(() =>
+	ex.error_document.value
+		? [
+				{
+					key: "document",
+					label: __("Explore {0}", [__(ex.error_document.value)]),
+					icon: "lucide-telescope",
+				},
+		  ]
+		: []
+);
 const table_words = computed(() => {
 	// a failure: the one failed state's line over what failed (result_state.vue, critic 6 #28)
 	if (table_state.value === "failed")
 		return {
 			detail: ex.error.value,
-			actions: ex.error_retry.value ? null : [],
+			actions: document_ways.value.length
+				? document_ways.value
+				: ex.error_retry.value
+				? null
+				: [],
 		};
 	// the items the reader may not read, each with a button that removes it (critic 8 #12)
 	if (table_state.value === "refused")
@@ -625,6 +641,7 @@ const slices_why = computed(() =>
 );
 function table_action(key) {
 	if (key === "retry") return ex.refresh();
+	if (key === "document") return ex.go_to_source("DocType", ex.error_document.value);
 	if (key.startsWith("remove:")) return refused_parts.value[Number(key.slice(7))]?.remove();
 	if (key.startsWith("filter:")) open_filter(key.slice(7));
 }
@@ -1251,9 +1268,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:title="number_title"
 						:error="ex.error.value"
 						:retry="Boolean(ex.error_retry.value)"
+						:error_actions="document_ways"
 						:locale="host.locale"
 						:formats="host.number_formats"
 						@retry="ex.refresh()"
+						@action="table_action"
 					/>
 				</div>
 

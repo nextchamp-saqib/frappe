@@ -10,6 +10,7 @@ import {
   column_key,
   inner_function,
   names_of,
+  of_parent,
   summary,
   users_of,
   why_not,
@@ -334,4 +335,49 @@ test("a list keeps its date with no period of its own, so a dashboard's period r
   const out = list_spec([step], 0, ["name"], { fields });
   assert.equal(out.date_field, "transaction_date");
   assert.equal(out.time, undefined);
+});
+
+test("a column of the rows' document only is not added up over its rows (Links.of_parent)", () => {
+  const twice = {
+    key: "twice",
+    label: "Twice",
+    arithmetic: "{parent.grand_total} * 2",
+  };
+  const earlier = { twice: { fieldname: "twice", column: twice } };
+  const field_of = (n) => earlier[n] || null;
+  assert.equal(of_parent(twice, field_of), true);
+  // through a Link of the document, and through an earlier column of it
+  assert.equal(
+    of_parent({ key: "c", text: "parent.customer.territory" }, field_of),
+    true
+  );
+  assert.equal(
+    of_parent({ key: "a", arithmetic: "{twice} + 1" }, field_of),
+    true
+  );
+  assert.equal(
+    of_parent(
+      {
+        key: "r",
+        if: [{ when: [["parent.is_return", "=", 1]], then: 1 }],
+        else: 0,
+      },
+      field_of
+    ),
+    true
+  );
+  // a column that reads the row's own value is the row's
+  assert.equal(
+    of_parent(
+      { key: "s", arithmetic: "{amount} / {parent.grand_total}" },
+      field_of
+    ),
+    false
+  );
+  assert.equal(
+    of_parent({ key: "q", arithmetic: "{qty} * 2" }, field_of),
+    false
+  );
+  // a column that reads nothing is the same on every row, not the document's
+  assert.equal(of_parent({ key: "k", arithmetic: "1" }, field_of), false);
 });

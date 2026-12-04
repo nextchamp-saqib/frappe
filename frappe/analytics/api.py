@@ -1439,7 +1439,17 @@ def describe(source, steps: dict) -> dict:
 			or f["fieldname"] in ("name", "owner", "modified_by")
 		):
 			continue
+		if parent and f["fieldname"] == "parent":
+			f["over_rows"] = over_rows(parent, doctype)
 		for d in linked_fields(read, f["fieldname"], f["options"]):
+			if "over_rows" in f and d["can_aggregate"] and not d.get("filter_only"):
+				f["over_rows"]["fields"].append(
+					{
+						"fieldname": f"parent.{d['fieldname']}",
+						"label": d["label"],
+						"fieldtype": d["fieldtype"],
+					}
+				)
 			if not d["can_group"]:
 				continue
 			d["fieldname"] = f"{f['fieldname']}.{d['fieldname']}"
@@ -1460,6 +1470,13 @@ def describe(source, steps: dict) -> dict:
 		out["source"]["parent_doctype"] = parent
 		out["parent_doctypes"] = links.parents_of(doctype)
 	return out
+
+
+def over_rows(parent: str, doctype: str) -> dict:
+	"""The document's number fields a child table's rows hold, which the engine does not add up over
+	the rows (`Query.check_parent_value`), and why in its words, `{0}` a field's label: for the value
+	picker to show them without offering them."""
+	return {"words": strip_html(engine.parent_value_words("{0}", parent, doctype)), "fields": []}
 
 
 def linked_fields(read: Links, path: str | None, target: str) -> list[dict]:

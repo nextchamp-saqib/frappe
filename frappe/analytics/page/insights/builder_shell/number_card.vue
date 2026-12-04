@@ -51,6 +51,8 @@ const props = defineProps({
 	empty: { type: Boolean, default: false },
 	empty_message: { type: String, default: "" },
 	empty_actions: { type: Array, default: () => [] },
+	// a failed state's way out, beside or in place of Retry: [{ key, label, icon }]
+	error_actions: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["retry", "open", "action"]);
 
@@ -414,13 +416,23 @@ const spoken = computed(
 					{{ __("Could not show the result") }}
 				</div>
 				<div class="text-p-sm text-ink-gray-5" :title="error">{{ error }}</div>
-				<div v-if="retry" class="mt-1 flex">
+				<div v-if="retry || error_actions.length" class="mt-1 flex flex-wrap gap-2">
 					<Button
+						v-if="retry"
 						size="sm"
 						variant="subtle"
 						icon-left="lucide-rotate-cw"
 						:label="__('Retry')"
 						@click="emit('retry')"
+					/>
+					<Button
+						v-for="b in error_actions"
+						:key="b.key"
+						size="sm"
+						variant="subtle"
+						:icon-left="b.icon"
+						:label="b.label"
+						@click.stop.prevent="emit('action', b.key)"
 					/>
 				</div>
 			</template>

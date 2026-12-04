@@ -215,7 +215,12 @@ async function load() {
 			return;
 		}
 		data.value = null;
-		error.value = { message: error_text(e), permission: is_permission_error(e) };
+		error.value = {
+			message: error_text(e),
+			permission: is_permission_error(e),
+			// a refusal of what the card asks is said, with no Retry: a second try gives the same
+			retry: can_retry(e),
+		};
 		// a way that failed, or is no longer offered, is not asked again: Retry reads the refusal
 		way.value = "";
 		refusal_kept = null;
@@ -843,6 +848,7 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:delta="figures?.delta || null"
 					:loading="state === 'loading'"
 					:error="state === 'failed' ? error.message : ''"
+					:retry="error?.retry !== false"
 					:refused="state === 'refused' ? error.message : ''"
 					:locale="host.locale"
 					:formats="host.number_formats || null"
@@ -990,7 +996,13 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 							: ''
 					"
 					:detail="state === 'failed' ? error.message : ''"
-					:actions="state === 'empty' ? empty_actions : null"
+					:actions="
+						state === 'empty'
+							? empty_actions
+							: state === 'failed' && error?.retry === false
+							? []
+							: null
+					"
 					:class="is_number ? 'min-h-[100px]' : ''"
 					@action="on_state_action"
 				>

@@ -581,7 +581,7 @@ ask_before_leaving(host, unsaved, async () => {
 							? ''
 							: m.error.value || m.number.value?.refused?.says || ''
 					"
-					:retry="!m.number.value?.refused"
+					:retry="!m.number.value?.refused && m.error_retry.value"
 					:empty="empty"
 					:empty_message="empty ? empty_message : ''"
 					:empty_actions="empty_actions"
@@ -659,6 +659,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:rows="table?.rows || []"
 					:state="table_state"
 					:detail="m.error.value || ''"
+					:actions="m.error_retry.value ? null : []"
 					:total="table ? table.total : null"
 					:total_capped="!!table?.total_capped"
 					:sort="m.is_formula.value ? null : m.sort.value"

@@ -711,8 +711,36 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 		field: f,
 		number: { kind: "field", aggregate: agg, field: f.fieldname },
 	});
+	// a value of the rows' document (Sales Invoice's Grand Total, on its items) is the same on each
+	// of its rows: the engine refuses a sum or an average of it over them, so a search shows it
+	// with the engine's words why (describe's `over_rows`), and never offers it
+	const document = fields.find((f) => f.fieldname === "parent");
+	const over_rows = document?.over_rows;
+	const of_document = over_rows
+		? number_fields(over_rows.fields.map((f) => ({ ...f, can_aggregate: true })))
+		: [];
+	const of_each = over_rows ? __("Of each {0}", [__(document.options)]) : "";
+	// its amounts in two currencies read as one amount, each with its currency (U1)
+	const document_twins = over_rows
+		? currency_twins(of_document, currency_noun(__(document.options)), __)
+		: new Map();
+	// a row that says why it cannot be picked shows no hint (option_list.vue): the currency is
+	// said in its name
+	const document_label = (f) => {
+		const twin = document_twins.get(f.fieldname);
+		return twin ? __("{0} ({1})", [twin.label, twin.hint]) : f.label;
+	};
+	const not_added = (agg) => (f) => ({
+		...value_row(agg)(f),
+		...(f.made ? {} : { label: document_label(f), hint: "" }),
+		disabled: true,
+		title: over_rows.words.replace("{0}", document_twins.get(f.fieldname)?.label || f.label),
+	});
+	const once_a_row = (agg) => ["Sum", "Average"].includes(agg);
 	// the step's new columns first (S7); the list ends with "Make a new column…" (choice 17 B)
 	const of = (agg, list) => () => {
+		const refused = once_a_row(agg) && over_rows ? (f) => f.of_parent : () => false;
+		const row = (f) => (refused(f) ? not_added(agg)(f) : value_row(agg)(f));
 		const level = {
 			title: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
 			placeholder: __("Search the number fields"),
@@ -720,10 +748,16 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			groups: [
 				{
 					label: __("New columns"),
-					items: list.filter((f) => f.made).map(value_row(agg)),
+					items: list.filter((f) => f.made).map(row),
 				},
-				{ label: "", items: list.filter((f) => !f.made).map(value_row(agg)) },
+				{ label: "", items: list.filter((f) => !f.made).map(row) },
 			].filter((g) => g.items.length),
+			...(once_a_row(agg) && of_document.length
+				? {
+						search_only: of_document.map(not_added(agg)),
+						search_only_label: of_each,
+				  }
+				: {}),
 		};
 		if (!self || !v.make_column) return level;
 		const fits = new Set(list.map((f) => f.fieldtype));
@@ -755,20 +789,27 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 	// the step's new columns first, as in each kind's list (S7): "sum" lists "Sum of Still to pay"
 	// before the amounts of the form (critic 7 #36)
 	const found = [...by_field.values()].flat();
-	const search_only = [
-		...found.filter(([, f]) => f.made),
-		...found.filter(([, f]) => !f.made),
-	].map(([agg, f]) => ({
-		key: `${agg}:${f.fieldname}`,
-		label: __(AGGREGATES.find((a) => a.value === agg).of, [
-			twins.get(f.fieldname)?.label || f.label,
-		]),
-		hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
-		...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
-		icon: AGG_ICONS[agg],
-		field: f,
-		number: { kind: "field", aggregate: agg, field: f.fieldname },
-	}));
+	const search_only = [...found.filter(([, f]) => f.made), ...found.filter(([, f]) => !f.made)]
+		.filter(([agg, f]) => !(once_a_row(agg) && f.of_parent))
+		.map(([agg, f]) => ({
+			key: `${agg}:${f.fieldname}`,
+			label: __(AGGREGATES.find((a) => a.value === agg).of, [
+				twins.get(f.fieldname)?.label || f.label,
+			]),
+			hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
+			...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
+			icon: AGG_ICONS[agg],
+			field: f,
+			number: { kind: "field", aggregate: agg, field: f.fieldname },
+		}));
+	search_only.push(
+		...of_document.map((f) => ({
+			...not_added("Sum")(f),
+			label: __(AGGREGATES.find((a) => a.value === "Sum").of, [document_label(f)]),
+			icon: AGG_ICONS.Sum,
+			group: of_each,
+		}))
+	);
 	const items = [
 		{
 			key: "Count",

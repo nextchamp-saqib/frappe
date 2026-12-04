@@ -118,6 +118,9 @@ INTERVAL_LABELS = {
 FORMAT_FIELDTYPES = {"number": "Number", "currency": "Currency", "percent": "Percent"}
 # the aggregates that add, average or compare amounts: a count of them is a count
 AMOUNT_AGGREGATES = frozenset({"sum", "avg", "min", "max"})
+# the aggregates that read a value once for each row: over a child table's rows, a value of their
+# parent is counted once for each of them (`Query.check_parent_value`)
+ONCE_A_ROW = frozenset({"sum", "avg", "count"})
 # a group by each member cannot be added up from the SQL groups for these: a record with two
 # members is in two of them
 NOT_BY_EACH = frozenset({"avg", "count_distinct"})
@@ -327,6 +330,18 @@ def check(spec: Spec) -> None:
 			q.check_doctype_metric(metric)
 		elif isinstance(metric, AggregateMetric):
 			q.check_each(metric)
+
+
+class ParentValueError(frappe.ValidationError):
+	"""A sum, an average or a count over a child table's rows of a value of their parent."""
+
+
+def parent_value_words(label: str, parent: str, child: str) -> str:
+	"""Why a value of a parent is not added up over its child rows, and where to add it up: one
+	sentence for the engine's refusal and for the pickers that do not offer it."""
+	return _(
+		"{0} is a value of each {1}, not of its {2} rows: added up here, it counts once for each row. Add it up on {1}."
+	).format(frappe.bold(label), _(parent), _(child))
 
 
 class Query:
@@ -1139,6 +1154,7 @@ class Query:
 			check_list_column(metric.doctype, g.field)
 		# a new column says which of its fields is missing, in its own words
 		self.check_made(metric, links, named)
+		self.check_parent_value(metric, links)
 		for name in filter(None, named):
 			if not has_field(name):
 				if whose := self.related_elsewhere(metric, name, metric.doctype):
@@ -1276,6 +1292,7 @@ class Query:
 					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(name), metric.label)
 				)
 		self.check_made(metric, links)
+		self.check_parent_value(metric, links)
 		self.check_each(metric)
 		filters = list(metric.filters)
 		for f in leaves(metric.filters):
@@ -1569,6 +1586,28 @@ class Query:
 				title=_("New column"),
 			)
 		self.check_date_field(metric, fieldtype)
+
+	def check_parent_value(self, metric, links):
+		"""A child table's rows hold their parent's values once for each row: a sum, an average or a
+		count of one would count each parent as many times as it has rows, so it is refused, never
+		answered. A minimum, a maximum and a unique count read it as the parent holds it, and a
+		parent's field still groups and filters the rows."""
+		if metric.aggregate not in ONCE_A_ROW or not metric.field:
+			return
+		if not links.of_parent(metric.field, self.derived):
+			return
+		made = self.derived.get(metric.field)
+		if made is not None:
+			label = made.label or made.key
+		elif metric.field == "parent":
+			label = _("The {0} it belongs to").format(_(links.parent_doctype))
+		else:
+			label = links.column(metric.field)["label"]
+		frappe.throw(
+			parent_value_words(label, links.parent_doctype, metric.doctype),
+			ParentValueError,
+			title=_("Value of each {0}").format(_(links.parent_doctype)),
+		)
 
 	def check_each(self, metric):
 		"""A group by each member of a list column puts a record with two members in two groups, so

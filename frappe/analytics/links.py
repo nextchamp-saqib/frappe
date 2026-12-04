@@ -424,6 +424,21 @@ class Links:
 			return not is_calculated(d) or all(self.can_make(n, derived) for n in d.names())
 		return self.has(name)
 
+	def of_parent(self, name: str, derived: dict) -> bool:
+		"""Whether a value of a child table's row is its parent's, the same on each of the parent's
+		rows: a field of the parent or of a record it links to (`parent.grand_total`,
+		`parent.customer.credit_limit`), a summary of the records that point at one of those, or a
+		new column that reads only such values."""
+		if not self.parent_doctype:
+			return False
+		d = derived.get(name)
+		if isinstance(d, Related):
+			return bool(d.via) and is_parent_path(d.via)
+		if is_calculated(d):
+			names = d.names()
+			return bool(names) and all(self.of_parent(n, derived) for n in names)
+		return d is None and is_parent_path(name)
+
 	def fieldtype_of(self, name: str, derived: dict) -> str:
 		"""The fieldtype of a field, a path, or a value the spec makes of a row."""
 		if name not in derived:
@@ -585,6 +600,10 @@ class Links:
 
 
 # related records
+
+
+def is_parent_path(path: str) -> bool:
+	return path == PARENT or path.startswith(f"{PARENT}.")
 
 
 def check_related(r: Related):

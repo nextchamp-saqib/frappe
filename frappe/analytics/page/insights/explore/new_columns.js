@@ -78,6 +78,21 @@ export function names_of(column) {
 	return [...new Set(out)];
 }
 
+/** Whether a column reads only values of its rows' document (`parent.grand_total`, an earlier
+ * column of them), the same on each of the document's rows: the engine refuses adding it up over
+ * them (`Links.of_parent`). `field_of(name)` gives a field or an earlier new column. */
+export function of_parent(column, field_of = () => null) {
+	const names = names_of(column);
+	return (
+		names.length > 0 &&
+		names.every((n) => {
+			if (n === "parent" || n.startsWith("parent.")) return true;
+			const earlier = field_of(n)?.column;
+			return Boolean(earlier) && of_parent(earlier, field_of);
+		})
+	);
+}
+
 /** What a value of a field is, as the engine reads it for a new column: number, text, date, time. */
 export function field_kind(f) {
 	if (!f) return null;

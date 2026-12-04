@@ -88,6 +88,8 @@ export function use_metric(props) {
 	const load_error = ref(null);
 	// the open failed in a way a second try may mend: offered with a Retry (T5)
 	const load_retry = ref(false);
+	// the number failed in a way a second try may mend, not a refusal of what it asks
+	const error_retry = ref(true);
 	const ready = ref(false);
 	// unsaved changes to a saved metric come back after the person went elsewhere inside Desk,
 	// which an island cannot stop
@@ -395,6 +397,7 @@ export function use_metric(props) {
 		const mine = ++request;
 		loading.value = true;
 		error.value = null;
+		error_retry.value = true;
 		refused.value = false;
 		try {
 			if (is_formula.value ? !doc.formula : !doc.document_type) {
@@ -471,6 +474,7 @@ export function use_metric(props) {
 			// an answer to the fields as they were is not shown beside an error about these
 			if (!more) number.value = by_month.value = rows.value = null;
 			error.value = plain_error(e);
+			error_retry.value = can_retry(e);
 			refused.value = is_permission_error(e);
 		} finally {
 			if (mine === request) loading.value = false;
@@ -596,6 +600,7 @@ export function use_metric(props) {
 		can_write,
 		load_error,
 		load_retry,
+		error_retry,
 		reopen,
 		restored,
 		discard,

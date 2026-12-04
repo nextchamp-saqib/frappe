@@ -85,7 +85,7 @@ import {
 	group_key,
 	keeps_currencies_apart,
 } from "./result_columns.js";
-import { as_field, kind_of } from "./new_columns.js";
+import { as_field, kind_of, of_parent } from "./new_columns.js";
 import { mark_way_groups, way_group_keys, without_way_groups } from "./way_groups.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
@@ -176,6 +176,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	const error_retry = ref(false);
 	// "refused": the step asks what cannot be answered as it stands, which the person changes
 	const error_kind = ref(null);
+	// the document whose value the engine would not add up over its rows: where to add it up
+	const error_document = ref(null);
 	// the items of the panel the reader may not read, by section, each `{label, remove}`: a result
 	// refused for one offers to remove it (critic 8 #12)
 	const refused_parts = reactive({});
@@ -241,6 +243,11 @@ export function use_explore(props, { embedded = false } = {}) {
 				calculated: true,
 				related: c.related || undefined,
 				made: c.column ? true : undefined,
+				// a column of the rows' document only: not added up over its rows (Links.of_parent)
+				of_parent:
+					c.column && s.source.parent_doctype && of_parent(c.column, of)
+						? true
+						: undefined,
 				// a date by its grain is a list's column only: grouped, Group By takes the date itself
 				list_only: c.column && kind_of(c.column) === "period" ? true : undefined,
 			};
@@ -428,6 +435,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		error.value = null;
 		error_retry.value = false;
 		error_kind.value = null;
+		error_document.value = null;
 		refused.value = null;
 		if (!more) {
 			if (i !== shown_at) result.value = rows.value = null;
@@ -560,6 +568,8 @@ export function use_explore(props, { embedded = false } = {}) {
 			else {
 				error.value = plain_error(e);
 				error_retry.value = can_retry(e);
+				if (e?.exc_type === "ParentValueError")
+					error_document.value = steps.value[i]?.source.parent_doctype || null;
 			}
 		} finally {
 			if (mine === request) loading.value = false;
@@ -1561,6 +1571,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_kind,
 		error_retry,
 		error_kind,
+		error_document,
 		refused_parts,
 		refused,
 		visit,
