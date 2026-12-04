@@ -45,6 +45,10 @@ const VIEWS = {
 	check_names: defineAsyncComponent(() => import("./round4/check_names_choice.vue")),
 	my_order_long: defineAsyncComponent(() => import("./round4/my_order_choice.vue")),
 	show_popovers: defineAsyncComponent(() => import("./round4/show_choice.vue")),
+	// the fifth round (ticket 179): the Dataset screens
+	dataset_write: defineAsyncComponent(() => import("./round5/write_choice.vue")),
+	dataset_explore: defineAsyncComponent(() => import("./round5/explore_choice.vue")),
+	dataset_readers: defineAsyncComponent(() => import("./round5/readers_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -77,13 +81,24 @@ const ROUNDS = [
 		),
 		choices: CHOICES.filter((c) => c.round === 4),
 	},
+	{
+		n: 5,
+		title: __("Fifth round: the Dataset screens"),
+		choices: CHOICES.filter((c) => c.round === 5),
+	},
 ];
 // a choice's number on the page: its place, or its own ("22a") where one choice has parts
 const number = (c) => c.number || String(CHOICES.indexOf(c) + 1);
-const ROUND_NAMES = { 2: __("Second round"), 3: __("Third round"), 4: __("Fourth round") };
+const ROUND_NAMES = {
+	2: __("Second round"),
+	3: __("Third round"),
+	4: __("Fourth round"),
+	5: __("Fifth round"),
+};
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
 const first_of_round_4 = CHOICES.find((c) => c.round === 4)?.id;
+const first_of_round_5 = CHOICES.find((c) => c.round === 5)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -172,6 +187,22 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						{{
 							__(
 								"Five things wait for a drawing before they are built (ticket 138): where a number says its currency, a pivot, a compare on a card of several values, and three small editors. Made of the parts the screens are built of now (builder_shell, the island's one table, the number card, the currency refusal), so what is drawn is what would be built. Each idea says what building it touches and what the spec stores."
+							)
+						}}
+					</p>
+				</div>
+				<div
+					v-if="!one && c.id === first_of_round_5"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="5"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Fifth round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"The Dataset screens (ticket 179). A Dataset's backend is built (ticket 178): a SQL query a System Manager writes, its typed columns and its readers. No screen knows one yet; the Desk form is the only way in. Three choices: where a Dataset is written, how a person meets one in Explore, and how its readers are told what they see. Each opens with what it is on any site; the samples are over framework DocTypes beside one over sales invoices."
 							)
 						}}
 					</p>

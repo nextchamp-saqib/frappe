@@ -784,4 +784,107 @@ export const CHOICES = [
 		touches:
 			"explore/show_editor.vue gives way to a list level (builder_shell/levels.js), with 'Another number…' as an editor step; chart_tab.vue's Slices opens the same level. A check row in option_list.vue for 'The rest as Other'. Spec: none new (`limit`, `other`).",
 	},
+	// ---- the fifth round (ticket 179): the Dataset screens, before any is built
+	{
+		id: "dataset_write",
+		number: "24",
+		round: 5,
+		wide: true,
+		title: "Where Datasets live, and how one is written",
+		ask: "A Dataset is a named table of rows that a SQL query gives, for when the rows a person needs are not one DocType's: a count joined from two tables, a union, a figure only SQL can make. Once saved, it is explored and charted like a DocType. A System Manager writes it: the query, then each column's type (a Link column names the DocType its values are records of, which is the one place a join is defined; a Currency column names its currency), then the roles that may read it. The sample is a Dataset over two framework DocTypes, ToDo and Comment, and a saved one over sales invoices. Try a new one from empty ('Type the sample query', then Run), the wrong guess (assigned_to holds Users and is guessed Data), a saved one, the four refusals, and 390.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A page like a Metric's",
+				for: "The query and its rows at the left, a panel at the right with Columns, Readers and Description, as a Metric's page has its result left and its parts right. A column is an item: its type at the right, a click opens the type picker (a Link goes on to its DocType, a Currency to its currency). Everything is on one screen, made of the parts Explore and a Metric already use.",
+				cost: "A wrong guess is spotted by reading the panel against the result, two places apart. Nine columns or more scroll the panel. At 390 the panel goes under the rows.",
+			},
+			{
+				letter: "B",
+				name: "Three steps: Query, Columns, Readers",
+				for: "One step at a time, in the order the work is done. Columns is a table of a row a column with its first values beside its type, so a wrong guess shows next to the values that prove it. A first run goes on to Columns by itself.",
+				cost: "A saved one is reopened at Query, and a change to its readers is two clicks away. Three tabs for what is often one change. A wizard where Desk's forms and Explore have none.",
+			},
+			{
+				letter: "C",
+				name: "The result is the editor",
+				for: "Each head of the result says its column's name and type, and its menu sets the type, as a result's head already offers sort and filter (S5). The type is read beside the values. Readers are a frappe-ui MultiSelect over the query; the description is in the ⋯ menu.",
+				cost: "A head is cut on narrow columns ('assigned_to · Link · User'), and a menu on a head is found only by opening it. A Link or Currency goes from the menu to a picker: two surfaces. The description is hidden.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "The familiar page: a Metric's layout, the panel's items and its type picker, with nothing new to learn and no step to go back to. B's first values beside a type are the best help for a wrong guess: A takes them as the type picker's hint where a column's first values are a DocType's names ('Link · User, every one of the first 100').",
+		},
+		touches:
+			"A new page `page/insights/dataset/` (dataset_screen.vue on the Metric page's layout: builder_shell's Section and Item, picker_popover with a types level and the DocType list, list_table.vue for the rows), a Datasets list beside metrics_list.vue under Definitions, and the router. Server: a `run` method that runs an unsaved query under the same guards as a save and gives the first rows, the columns with their guessed types, the row count and the time; a check of the first 100 values of a Data column against a few DocTypes' names, for the Link hint. The Desk form stays for what the page does not show. Spec: none (a Dataset is its own document).",
+	},
+	{
+		id: "dataset_explore",
+		number: "25",
+		round: 5,
+		wide: true,
+		title: "A Dataset as a thing to explore",
+		ask: "To a person exploring, a Dataset is one more thing whose rows they can count, group and chart, next to the DocTypes they know. Three things differ, and only three: its rows are read from its query each time it opens (not kept), a row is not a document so it does not open one, and it is read only by the roles its writer listed. A Link column works as a Link field does: its DocType's fields are one step away (Assigned To › Full Name). The ideas differ in where Home and Explore's source picker put Datasets, and in how Explore says what differs. See it as a reader (Meera, a Projects User), as a person without the role (Ravi: the same lock as a DocType's), and with a query that now fails.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A group of their own, as Metrics have",
+				for: "The picker lists 'Datasets' after 'Often explored', as it lists Metrics; on Home a Dataset is a card among the DocTypes, by use, its line saying 'Dataset · 1,284 rows'. In Explore the rows' foot says they were read from its query now, and how long it took. The word is said where it is met, once.",
+				cost: "A person meets a new word. The often-used Dataset is in two groups when searched by its DocType's name ('todo'): under Datasets and in the search's one list.",
+			},
+			{
+				letter: "B",
+				name: "No group: beside the DocType it reads",
+				for: "Nothing to learn: a Dataset is listed under the module of the first table its query reads, beside that DocType ('Open Assignments, reads ToDo'), and in 'Often explored' when used. Its icon alone tells it apart. Explore says what differs only in the source's About (ⓘ).",
+				cost: "A query over three tables sits by the first; a Dataset of a Data Source (later) has no DocType to sit beside. A person is not told the rows are read each time, nor why a row does not open.",
+			},
+			{
+				letter: "C",
+				name: "A place of their own",
+				for: "Home has a 'Datasets' row of cards under Explore, with one line of what they are; the picker ends with 'Datasets…', a step into them. Explore of one opens with a line saying the three differences. A System Manager sees every Dataset there.",
+				cost: "One more row on Home and a step in the picker for a few tables; a person must know a Dataset is not a DocType to find it. A line over every Dataset's result.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "As Metrics are offered today: a group in the same picker and a card on Home among the DocTypes, by use; the person meets the word where they see it, and nothing else changes. B hides the reason a row does not open; C puts a separate place in front of a few tables. A takes C's honesty in one short foot line, not a banner.",
+		},
+		touches:
+			"builder_shell/levels.js `source_level` (a Datasets group fed by `get_sources`, which ticket 178 gives a reader), home.vue (a Dataset card among the often explored: the use counts take a Dataset), explore/state.js (a Dataset step as a source: its columns as fields, a Link column's DocType fields through `describe_source`), result_view.vue (the foot line, no row link for a Dataset), result_state.vue (the lock and the failed query as they are). Spec: the `dataset` key of decision 4 B; nothing new.",
+	},
+	{
+		id: "dataset_readers",
+		number: "26",
+		round: 5,
+		wide: true,
+		title: "Who reads a Dataset, said honestly",
+		ask: "A Dataset's role list is its only gate. A reader with one of its roles reads every row its query gives, and what limits that person on the DocTypes the query reads does not apply: a DocType's own rules (ToDo shows a person only their own ToDos) and User Permissions (a Sales User limited to one Company). An empty list means System Manager only. The ideas differ in when the writer is told this, as they add a role, and in whether a reader is told anything. Add a role to Open Assignments (over ToDo) and to Submitted Invoices, then see what a reader sees.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A line beside the roles, always",
+				for: "Under Readers one grey line says it in the Dataset's own terms ('Each reader sees all 1,284 rows. On ToDo most people see only their own ToDos: that limit does not apply here'). Adding a role is one pick. A reader is told nothing: the rows are what the writer chose.",
+				cost: "A line read once and then not seen. It says 'most people' without saying who; the writer must know their site's permissions to weigh it.",
+			},
+			{
+				letter: "B",
+				name: "A step when a role is added",
+				for: "Picking a role opens a step in the same picker: how many people hold it, and what they will see that they do not see on the DocType ('On ToDo, 11 of them see only the ToDos assigned to them or by them; here they see everyone's'), then 'Add as readers'. The item then says '12 people · all rows'. A reader is told in the source's About.",
+				cost: "One more click for every role added; a step that says the same thing each time is soon clicked through. Counting who sees less on a DocType runs a permission check per person (capped, said 'about' above a few hundred).",
+			},
+			{
+				letter: "C",
+				name: "Who, by name",
+				for: "Under the roles: how many people read it and how many of them see fewer rows on the DocType; 'See who' lists each person, their role, what they see on the DocType and here. Nothing stands between the writer and a pick. A reader sees one line over the rows.",
+				cost: "The same per-person check as B, for every reader, each time the page opens. A list of people where most writers want a yes or no. The reader's line is on every view.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "Saqib does not want complexity pushed to the person: A says the one rule in the Dataset's own terms, where the roles are, without a step or a list, and a reader is not burdened with how a writer chose. B's count of who sees less is the honest number; it can join A's line later ('11 of the 12 see only their own on ToDo') once the per-person check is measured cheap.",
+		},
+		touches:
+			"The Dataset page's Readers section (choice 24's panel): A adds a line from what the query reads (its tables, from Link columns and the FROM; a DocType with a permission query or User Permissions in use is named). B and C need a server method that counts, for a role's people, who has a permission query condition or User Permissions on those DocTypes (frappe.permissions; capped). C's list is a Dialog with the island's table; the reader's line goes in result_view.vue. No spec change; no stored key.",
+	},
 ];
