@@ -5,6 +5,7 @@ the document; its SQL only reads, on a connection of its own, under a timeout. I
 plain table of their own, committed so the Dataset's connection reads them, dropped after."""
 
 import datetime
+import time
 from unittest.mock import patch
 
 import frappe
@@ -296,6 +297,9 @@ class TestDatasetSQL(IntegrationTestCase):
 		self.assertEqual((names, len(rows)), (["qty"], 8))
 		names, rows = self.rows(f"select qty from {TABLE} -- every order")
 		self.assertEqual(len(rows), 40)
+		# an unclosed comment would hide the limit on SQLite
+		with self.assertRaisesRegex(frappe.ValidationError, "not closed"):
+			self.rows(f"select qty from {TABLE}) x /*", limit=5)
 
 	def test_a_select_that_writes_is_refused_by_its_read_only_transaction(self):
 		if frappe.db.db_type == "sqlite":
@@ -330,6 +334,21 @@ class TestDatasetSQL(IntegrationTestCase):
 			self.assertRaisesRegex(frappe.ValidationError, "longer than 1"),
 		):
 			self.rows(sleep)
+
+	def test_a_write_request_reads_without_waiting_for_its_own_lock(self):
+		"""On SQLite a POST request's transaction holds the writer lock: the Dataset's connection,
+		read-only, must not wait for it (a Desk form's save reads the query)."""
+		had = getattr(frappe.local, "request", None)
+		frappe.local.request = frappe._dict(method="POST")
+		try:
+			frappe.db.rollback()
+			started = time.monotonic()
+			_names, rows = self.rows(f"select qty from {TABLE}")
+			self.assertEqual(len(rows), 40)
+			self.assertLess(time.monotonic() - started, 5)
+		finally:
+			frappe.local.request = had
+			frappe.db.rollback()
 
 	def test_the_database_stops_at_the_limit(self):
 		_names, rows = self.rows(f"select qty from {TABLE}", limit=7)

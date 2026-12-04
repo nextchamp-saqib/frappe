@@ -1794,7 +1794,7 @@ def preview_column(
 		made = query.calculated[-1]
 		reads = [n for n in made.names() if n != "name"]
 		query = replace(query, columns=tuple(dict.fromkeys(("name", *reads, made.key))))
-		if query.source.step:
+		if query.source.step or query.source.dataset:
 			refuse(_("Make {0} in the first step: a new column is made on a DocType's rows").format(made.key))
 		out = doctype_rows(query, 0, max(1, min(int(limit or 5), 20)))
 		if isinstance(made, Arithmetic) and any(r.get(made.key) is None for r in out["rows"]):

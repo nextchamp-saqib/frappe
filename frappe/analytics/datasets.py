@@ -108,6 +108,11 @@ def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[st
 	check_safe_sql_query(query or "")
 	# one statement, stopped by the database at the limit; the newline ends a trailing comment
 	sql = re.sub(r"[\s;]+$", "", query)
+	if sql.count("/*") > sql.count("*/"):
+		# SQLite reads an unclosed comment to the end: it would hide the limit below
+		frappe.throw(
+			_("{0}: its query has a comment that is not closed").format(label), title=_("Dataset query")
+		)
 	wrapped = f"select * from (\n{sql}\n) dataset_rows limit {int(limit)}"
 	db = own_connection()
 	try:
@@ -164,6 +169,10 @@ def own_connection():
 		password=conf.db_password,
 		cur_db_name=conf.db_name,
 	)
+	if db.db_type == "sqlite":
+		# read-only from its first transaction: a write request's (`is_write_request`) would wait for
+		# the writer lock the request's own connection holds
+		db.in_read_only_transaction = True
 	db.connect()
 	return db
 
