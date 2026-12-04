@@ -18,6 +18,7 @@ The rules that make one safe live here, once:
 
 import datetime
 import re
+import time
 from decimal import Decimal
 
 import frappe
@@ -111,12 +112,13 @@ def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[st
 	db = own_connection()
 	try:
 		with db.read_only(), db.execution_timeout(TIMEOUT):
+			stop_sqlite_after(db, TIMEOUT)
 			rows = db.sql(wrapped)
 			names = [d[0] for d in db.get_description() or ()]
 	except frappe.ValidationError:
 		raise
 	except Exception as e:
-		if isinstance(e, frappe.QueryTimeoutError) or db.is_statement_timeout(e):
+		if isinstance(e, frappe.QueryTimeoutError) or db.is_statement_timeout(e) or stopped_sqlite(db, e):
 			frappe.throw(
 				_("{0} ran longer than {1} seconds: group or filter in its query").format(label, TIMEOUT),
 				title=_("Dataset too slow"),
@@ -127,6 +129,19 @@ def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[st
 	finally:
 		db.close()
 	return names, list(rows)
+
+
+def stop_sqlite_after(db, seconds: float):
+	"""SQLite's `execution_timeout` only waits for a lock: stop a statement that runs past `seconds`
+	from its progress handler. Set on the connection the read-only transaction opened."""
+	if db.db_type != "sqlite":
+		return
+	deadline = time.monotonic() + seconds
+	db._conn.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+
+
+def stopped_sqlite(db, e: Exception) -> bool:
+	return db.db_type == "sqlite" and "interrupted" in str(e)
 
 
 def own_connection():

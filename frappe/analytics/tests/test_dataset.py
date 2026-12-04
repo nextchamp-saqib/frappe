@@ -318,9 +318,12 @@ class TestDatasetSQL(IntegrationTestCase):
 		self.assertEqual(frappe.db.sql(bump)[0][0], 1)
 
 	def test_a_query_that_runs_past_the_timeout_is_refused(self):
-		if frappe.db.db_type == "sqlite":
-			self.skipTest("the framework has no statement timeout on SQLite")
-		sleep = "select pg_sleep(3) as s" if frappe.db.db_type == "postgres" else "select sleep(3) as s"
+		# SQLite has no sleep: a count over every 6-tuple of the 40 orders (4 billion) runs for a minute
+		pairs = ", ".join(f"{TABLE} t{i}" for i in range(6))
+		sleep = {
+			"postgres": "select pg_sleep(3) as s",
+			"sqlite": f"select count(*) as s from {pairs}",
+		}.get(frappe.db.db_type, "select sleep(3) as s")
 		with (
 			patch.object(datasets, "TIMEOUT", 1),
 			self.assertRaisesRegex(frappe.ValidationError, "longer than 1"),

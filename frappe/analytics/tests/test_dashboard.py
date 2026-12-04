@@ -8,7 +8,7 @@ import json
 import frappe
 from frappe.analytics import api
 from frappe.analytics.rows import rows
-from frappe.analytics.spec import SpecError
+from frappe.analytics.spec import CURRENT_VERSION, SpecError
 from frappe.tests import IntegrationTestCase
 
 ORDER = "ADB Order"
@@ -449,7 +449,10 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(stored["version"], 1)
 		self.assertEqual([f["fieldname"] for f in stored["filters"]], ["company"])
 		for value, words in (
-			({"version": 2, "filters": stored["filters"]}, "made by a newer version of Frappe"),
+			(
+				{"version": CURRENT_VERSION + 1, "filters": stored["filters"]},
+				"made by a newer version of Frappe",
+			),
 			(stored["filters"], "must be an object"),
 			({"filters": stored["filters"]}, "needs its version"),
 		):
