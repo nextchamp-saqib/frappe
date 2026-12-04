@@ -1,0 +1,135 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  column_problem,
+  merge_columns,
+  readers_line,
+  stored_columns,
+  type_level,
+} from "./columns.js";
+import { refusal } from "./refusals.js";
+
+test("a run keeps what was said of a column it still gives, and types a new one as guessed", () => {
+  const declared = [
+    {
+      fieldname: "owner",
+      label: "Changed By",
+      fieldtype: "Link",
+      options: "User",
+    },
+    { fieldname: "gone", label: "Gone", fieldtype: "Int", options: null },
+  ];
+  const found = [
+    { fieldname: "owner", label: "Owner", fieldtype: "Data", names_of: "User" },
+    { fieldname: "total", label: "Total", fieldtype: "Float" },
+  ];
+  const out = merge_columns(declared, found);
+  assert.deepEqual(
+    out.map((c) => [c.fieldname, c.label, c.fieldtype, c.options]),
+    [
+      ["owner", "Changed By", "Link", "User"],
+      ["total", "Total", "Float", null],
+    ]
+  );
+  // the hint rides along, and is never stored
+  assert.equal(out[0].names_of, "User");
+  assert.equal("names_of" in stored_columns(out)[0], false);
+});
+
+test("the type picker offers the guessed Link first, and only where the type differs", () => {
+  const lists = {
+    doctypes: () => ({}),
+    currencies: () => ({}),
+    label_editor: () => ({}),
+  };
+  const c = {
+    fieldname: "owner",
+    label: "Owner",
+    fieldtype: "Data",
+    names_of: "User",
+  };
+  const groups = type_level(c, [c], lists).groups;
+  assert.equal(groups[1].items[0].label, "Link · User");
+  const linked = { ...c, fieldtype: "Link", options: "User" };
+  assert.equal(
+    type_level(linked, [linked], lists).groups.some((g) =>
+      g.items[0].key.startsWith("Suggest")
+    ),
+    false
+  );
+});
+
+test("a Link names a DocType and a Currency its currency before a save", () => {
+  const amount = { fieldname: "amount", fieldtype: "Currency", options: null };
+  const code = { fieldname: "currency", fieldtype: "Data" };
+  assert.match(
+    column_problem({ fieldname: "x", fieldtype: "Link" }, []),
+    /DocType/
+  );
+  assert.match(column_problem(amount, [amount, code]), /currency/);
+  assert.equal(
+    column_problem({ ...amount, options: "currency" }, [amount, code]),
+    ""
+  );
+  assert.equal(column_problem({ ...amount, options: "USD" }, [amount]), "");
+});
+
+test("the readers' line names the DocTypes whose User Permissions do not apply, always", () => {
+  assert.equal(
+    readers_line({
+      roles: ["Sales User"],
+      reads: ["Version", "User"],
+      total: 8244,
+    }),
+    `Each reader sees all ${(8244).toLocaleString()} rows: User Permissions on Version and User do not apply here.`
+  );
+  assert.match(
+    readers_line({ roles: [], reads: ["ToDo"] }),
+    /^Only System Managers read it\..*ToDo/
+  );
+  assert.match(
+    readers_line({ roles: ["A"], reads: [] }),
+    /User Permissions do not apply here/
+  );
+});
+
+test("each refusal is said in the page's words", () => {
+  const said = (text, q = "select 1") => refusal(text, q).kind;
+  assert.equal(
+    said(
+      "Read-Only queries are allowed",
+      "with t as (select 1) select * from t"
+    ),
+    "with"
+  );
+  assert.equal(
+    said("Read-Only queries are allowed", "update x set y = 1"),
+    "write"
+  );
+  assert.equal(
+    said("The query: its query writes, and a Dataset only reads"),
+    "write"
+  );
+  assert.equal(
+    said("The query ran longer than 15 seconds: group or filter in its query"),
+    "timeout"
+  );
+  assert.equal(said("The query gives more than 100000 rows: group"), "row_cap");
+  assert.equal(
+    said("The query: its query has a comment that is not closed"),
+    "comment"
+  );
+  assert.equal(
+    said("Dataset <b>X</b>: its query gives no column <b>total</b>"),
+    "missing"
+  );
+  const db = refusal(
+    "The query: the database refused its query: (1054, 'Unknown column')",
+    ""
+  );
+  assert.deepEqual(
+    [db.kind, db.detail],
+    ["database", "(1054, 'Unknown column')"]
+  );
+});

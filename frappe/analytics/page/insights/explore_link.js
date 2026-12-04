@@ -5,10 +5,12 @@
 // each JSON when it is not a plain name. Every door
 // to a screen builds its link here, and goes there through the host (`useHost().navigate`).
 
-export function explore_href({ doctype, filters, metric, chart, spec, left_out } = {}) {
+export function explore_href({ doctype, dataset, filters, metric, chart, spec, left_out } = {}) {
 	let path = "/desk/insights/explore";
 	if (doctype) path += "/" + encodeURIComponent(doctype);
 	const params = new URLSearchParams();
+	// a Dataset by a parameter: the path's first part is a DocType's name, and "Dataset" is one
+	if (dataset) params.set("dataset", dataset);
 	if (filters?.length) params.set("filters", JSON.stringify(filters));
 	if (metric) params.set("metric", metric);
 	if (chart) params.set("chart", chart);
@@ -79,6 +81,8 @@ export function metric_target(metric) {
 // A metric's page; a new one with the spec it starts from and the name offered for it (Explore's
 // Save as Metric).
 export const metric_href = (name) => `/desk/insights/metrics/${encodeURIComponent(name)}`;
+// A Dataset's page, where its writer writes it and a reader reads its columns.
+export const dataset_href = (name) => `/desk/insights/datasets/${encodeURIComponent(name)}`;
 export function new_metric_href({ spec, name }) {
 	const query = new URLSearchParams({ spec: JSON.stringify(spec) });
 	if (name) query.set("name", name);

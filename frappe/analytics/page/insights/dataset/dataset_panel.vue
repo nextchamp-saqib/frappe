@@ -1,0 +1,241 @@
+<script setup>
+// A Dataset's panel (choice 24 A): Columns, Readers and Description, as a Metric's panel draws its
+// sections (grammar S1). A column is an item whose type picker sets its label and its type: where
+// its first values are names of one DocType, "Link · <DocType>" is offered first; a Link goes on to
+// its DocType, a Currency to its currency. Readers are roles, with one line under them, always
+// (choice 26 A): every reader sees every row, whatever limits them on the DocTypes it reads. A
+// reader of the Dataset meets its columns and description as text, and no Readers.
+import { computed, reactive, ref } from "vue";
+import { call, Textarea } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import Item from "../builder_shell/item.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
+import Section from "../builder_shell/section.vue";
+import LabelStep from "./label_step.vue";
+import {
+	column_problem,
+	currency_level,
+	doctype_level,
+	readers_line,
+	role_level,
+	type_current,
+	type_icon,
+	type_level,
+	type_words,
+} from "./columns.js";
+
+const props = defineProps({
+	// {columns, roles, description}: what the page holds now
+	doc: { type: Object, required: true },
+	can_write: { type: Boolean, default: false },
+	// the columns are those of the query as it stands: else they wait for a run
+	columns_ready: { type: Boolean, default: true },
+	columns_empty: { type: String, default: "" },
+	// the DocTypes its query reads, and how many rows its last run gave
+	reads: { type: Array, default: () => [] },
+	total: { type: Number, default: null },
+	readonly_note: { type: String, default: "" },
+});
+
+// -- the lists the pickers offer, asked once
+const lists = reactive({ doctypes: null, currencies: null, roles: null });
+function listed(key, ask, make) {
+	const level = reactive({ ...make([]), loading: !lists[key] });
+	if (lists[key]) Object.assign(level, make(lists[key]));
+	else
+		ask()
+			.then((rows) => {
+				lists[key] = rows || [];
+				Object.assign(level, make(lists[key]), { loading: false });
+			})
+			.catch(() =>
+				Object.assign(level, { loading: false, error: __("The list could not load.") })
+			);
+	return level;
+}
+const doctypes = () =>
+	listed(
+		"doctypes",
+		() => call("frappe.analytics.api.get_sources").then((s) => s?.doctypes || []),
+		(rows) => doctype_level(rows, __)
+	);
+const currencies = (c) =>
+	listed(
+		"currencies",
+		() =>
+			call("frappe.client.get_list", {
+				doctype: "Currency",
+				filters: { enabled: 1 },
+				fields: ["name", "currency_name"],
+				order_by: "name asc",
+				limit_page_length: 0,
+			}),
+		(rows) => currency_level(c, props.doc.columns, rows, __)
+	);
+const label_editor = (c) => ({
+	kind: "editor",
+	title: __("Label"),
+	full: 150,
+	component: LabelStep,
+	props: { label: c.label || "", made: made_label(c.fieldname) },
+});
+const made_label = (name) =>
+	String(name)
+		.split("_")
+		.filter(Boolean)
+		.map((w) => w[0].toUpperCase() + w.slice(1))
+		.join(" ");
+
+// -- one picker at a time, opened from an item or a section's +
+const open = ref(null); // {kind, col?, anchor, opener, root, current, depth}
+function open_type(c, el) {
+	if (!props.can_write) return;
+	open.value = {
+		kind: "type",
+		col: c,
+		anchor: el.closest("section")?.querySelector("[data-section-head]") || el,
+		opener: el,
+		root: type_level(
+			c,
+			props.doc.columns,
+			{ doctypes, currencies: () => currencies(c), label_editor },
+			__
+		),
+		current: type_current(c),
+		// a Link or a Currency opens on its DocType or its currency, Back to the types
+		depth: ["Link", "Currency"].includes(c.fieldtype) && c.options ? 1 : 0,
+	};
+}
+function open_roles({ anchor, opener }) {
+	open.value = {
+		kind: "role",
+		anchor,
+		opener,
+		root: listed(
+			"roles",
+			() => call("frappe.analytics.api.get_reader_roles"),
+			(rows) => role_level(rows, props.doc.roles, __)
+		),
+		current: [],
+		depth: 0,
+	};
+}
+function pick({ item, value }) {
+	const o = open.value;
+	if (!o || !item) return;
+	if (o.kind === "type" && item.key === "Label" && typeof value === "string")
+		o.col.label = value;
+	else if (o.kind === "type" && item.set) Object.assign(o.col, item.set);
+	else if (o.kind === "role" && item.role) props.doc.roles.push(item.role);
+}
+const people = (r) => {
+	const n = lists.roles?.find((x) => x.name === r)?.people;
+	if (n === undefined) return "";
+	return n === 1 ? __("1 person") : __("{0} people", [n]);
+};
+
+const told = computed(() =>
+	readers_line({ roles: props.doc.roles, reads: props.reads, total: props.total }, __)
+);
+// a reader's people are asked once, so each role on the list says how many hold it
+if (props.can_write)
+	call("frappe.analytics.api.get_reader_roles")
+		.then((rows) => (lists.roles = rows || []))
+		.catch(() => null);
+</script>
+
+<template>
+	<div class="flex flex-col" data-dataset-panel>
+		<p
+			v-if="!can_write && readonly_note"
+			class="border-b border-outline-gray-1 py-3 text-p-sm text-ink-gray-5"
+			data-readonly-note
+		>
+			<span
+				class="lucide-lock mr-1 inline-block size-3.5 align-[-2px]"
+				aria-hidden="true"
+			/>{{ readonly_note }}
+		</p>
+		<Section
+			:title="__('Columns')"
+			:can_add="false"
+			:count="columns_ready ? doc.columns.length : 0"
+			:empty="columns_empty || __('Run the query to find its columns')"
+			:readonly="!can_write"
+			data-section="columns"
+		>
+			<Item
+				v-for="c in columns_ready ? doc.columns : []"
+				:key="c.fieldname"
+				:icon="type_icon(c.fieldtype)"
+				:label="c.label || c.fieldname"
+				:value="type_words(c)"
+				:broken="can_write ? column_problem(c, doc.columns, __) : ''"
+				:note="c.label && c.label !== made_label(c.fieldname) ? c.fieldname : ''"
+				:active="open?.col === c"
+				:removable="false"
+				:readonly="!can_write"
+				:focus_key="`col:${c.fieldname}`"
+				:data-row="`col:${c.fieldname}`"
+				@open="(el) => open_type(c, el)"
+			/>
+		</Section>
+		<Section
+			v-if="can_write"
+			:title="__('Readers')"
+			:add_label="__('Add readers')"
+			:adding="open?.kind === 'role'"
+			:count="doc.roles.length"
+			:empty="__('System Manager only')"
+			data-section="readers"
+			@add="open_roles"
+		>
+			<Item
+				v-for="r in doc.roles"
+				:key="r"
+				icon="lucide-users"
+				:label="r"
+				:value="people(r)"
+				:focus_key="`role:${r}`"
+				:data-row="`role:${r}`"
+				@open="() => null"
+				@remove="doc.roles.splice(doc.roles.indexOf(r), 1)"
+			/>
+			<p class="text-p-sm text-ink-gray-5" data-dataset="readers-line">{{ told }}</p>
+		</Section>
+		<Section
+			v-if="can_write || doc.description"
+			:title="__('Description')"
+			:can_add="false"
+			:count="1"
+			data-section="description"
+		>
+			<Textarea
+				v-if="can_write"
+				:model-value="doc.description || ''"
+				:rows="3"
+				:placeholder="__('What its rows are, for whoever reads it')"
+				:aria-label="__('Description')"
+				data-dataset="description"
+				@update:model-value="(v) => (doc.description = v || null)"
+			/>
+			<p v-else class="whitespace-pre-line text-base text-ink-gray-7">
+				{{ doc.description }}
+			</p>
+		</Section>
+
+		<PickerPopover
+			v-if="open"
+			:key="open.kind + (open.col?.fieldname || '')"
+			:anchor="open.anchor"
+			:opener="open.opener"
+			:root="open.root"
+			:current="open.current"
+			:open_depth="open.depth"
+			width="anchor"
+			@pick="pick"
+			@close="open = null"
+		/>
+	</div>
+</template>

@@ -1,8 +1,8 @@
 <script setup>
-// Where a Dataset's SELECT is written (ticket 179): the SQL in a monospace box on frappe-ui's
-// subtle Textarea surface (its own classes, as a box around a gutter), its line numbers in a gutter as Desk's Code field draws them, and under it what a
-// run is allowed and Run, which Ctrl+Enter also presses. A drawing of Desk's Code control (no code
-// editor ships in frappe-ui); the real screen takes the Code control as the Dataset form has it.
+// Where a Dataset's SELECT is written: the SQL in a monospace box on frappe-ui's subtle Textarea
+// surface (its own classes, as a box around a gutter), its line numbers in a gutter as Desk's Code
+// field draws them, and under it what a run is allowed and Run, which Ctrl+Enter also presses.
+// A textarea, not a code editor: frappe-ui ships none, and Desk's (Ace) is not in the island.
 import { computed } from "vue";
 import { Button } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";

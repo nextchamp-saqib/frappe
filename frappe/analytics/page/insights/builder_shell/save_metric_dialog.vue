@@ -1,7 +1,7 @@
 <script setup>
 // Save as Metric: a value's ⋯ saves it as a Metric document under the name typed
 // here. The host gives the document's fields; the server's validation and permission rules apply
-// (a Metric is made by a System Manager).
+// (a Metric is made by a System Manager). A new Dataset is saved by the same dialog.
 import { nextTick, ref, watch } from "vue";
 import { call, Dialog, ErrorMessage, FormControl } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -12,7 +12,26 @@ const props = defineProps({
 	// the Metric's values but its name: {spec, description, certified}
 	doc: { type: Object, default: null },
 	name: { type: String, default: "" },
+	doctype: { type: String, default: "Metric" },
 });
+// what is typed is the document's name field, under each DocType's words
+const WORDS = {
+	Metric: {
+		field_name: "metric_name",
+		title: __("Save as Metric"),
+		field: __("Metric Name"),
+		refused: __("You cannot create metrics"),
+		failed: __("Could not save the Metric"),
+	},
+	Dataset: {
+		field_name: "dataset_name",
+		title: __("Save Dataset"),
+		field: __("Dataset Name"),
+		refused: __("You cannot create datasets"),
+		failed: __("Could not save the Dataset"),
+	},
+};
+const words = WORDS[props.doctype];
 const emit = defineEmits(["update:open", "saved"]);
 
 const metric_name = ref("");
@@ -23,7 +42,7 @@ watch(
 	() => props.open,
 	(open) => {
 		if (!open) return;
-		metric_name.value = props.doc?.metric_name || props.name;
+		metric_name.value = props.doc?.[words.field_name] || props.name;
 		error.value = "";
 		// the name is a suggestion: selected, so typing replaces it (N5); the dialog gives the
 		// focus to its first control once it opens
@@ -45,15 +64,13 @@ async function save() {
 	error.value = "";
 	try {
 		const doc = await call("frappe.client.insert", {
-			doc: { doctype: "Metric", ...props.doc, metric_name: name },
+			doc: { doctype: props.doctype, ...props.doc, [words.field_name]: name },
 		});
 		emit("saved", doc.name);
 		emit("update:open", false);
 	} catch (e) {
 		error.value =
-			e?.exc_type === "PermissionError"
-				? __("You cannot create metrics")
-				: error_text(e, __) || __("Could not save the Metric");
+			e?.exc_type === "PermissionError" ? words.refused : error_text(e, __) || words.failed;
 	} finally {
 		saving.value = false;
 	}
@@ -65,7 +82,7 @@ async function save() {
 		:open="open"
 		size="md"
 		:dismissible="false"
-		:title="__('Save as Metric')"
+		:title="words.title"
 		:actions="[
 			{ label: __('Cancel'), variant: 'outline', onClick: ({ close }) => close() },
 			{
@@ -82,7 +99,7 @@ async function save() {
 		<div ref="field" class="flex flex-col gap-3">
 			<FormControl
 				v-model="metric_name"
-				:label="__('Metric Name')"
+				:label="words.field"
 				data-explore="metric-name"
 				@keydown.enter="save"
 			/>

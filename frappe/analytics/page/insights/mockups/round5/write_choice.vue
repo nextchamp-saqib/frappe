@@ -30,7 +30,7 @@ import { field_icon } from "../../builder_shell/use_field_picker.js";
 import ListTable from "../../list_table.vue";
 import Page5 from "./page5.vue";
 import Result5 from "./result5.vue";
-import SqlBox from "./sql_box.vue";
+import SqlBox from "../../dataset/sql_box.vue";
 import { role_level, type_current, type_level } from "./levels5.js";
 import {
 	ASSIGNMENTS_SQL,

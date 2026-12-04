@@ -1,0 +1,277 @@
+// A Dataset's columns as its page says and sets them: a column in DocField's words (fieldname,
+// label, fieldtype, options), what a run of its query found, and the picker's levels for its type
+// (a Link then its DocType, a Currency then its currency), its label and a role to add as readers.
+// No imports, so the node tests read it as it is; `__` is the screen's translate.
+
+const ID = (s, a = []) => String(s).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
+
+// the types a Dataset Column takes (`datasets.FIELDTYPES`), each with what it holds
+export const TYPES = [
+	{ type: "Data", hint: "text" },
+	{ type: "Int", hint: "a whole number" },
+	{ type: "Float", hint: "a number" },
+	{ type: "Currency", hint: "an amount of money" },
+	{ type: "Date", hint: "a day" },
+	{ type: "Datetime", hint: "a day and a time" },
+	{ type: "Check", hint: "yes or no" },
+	{ type: "Link", hint: "a record of a DocType" },
+	{ type: "Select", hint: "one of a few words" },
+];
+const ICONS = {
+	Data: "lucide-type",
+	Int: "lucide-hash",
+	Float: "lucide-hash",
+	Currency: "lucide-hash",
+	Date: "lucide-calendar",
+	Datetime: "lucide-calendar",
+	Check: "lucide-square-check",
+	Link: "lucide-link",
+	Select: "lucide-list",
+};
+export const type_icon = (fieldtype) => ICONS[fieldtype] || "lucide-type";
+const is_code = (v) => /^[A-Z]{3}$/.test(v || "");
+
+/** What an item says a column is: "Link · User", "Currency · company_currency". */
+export function type_words(c) {
+	if (c.fieldtype === "Link") return c.options ? `Link · ${c.options}` : "Link";
+	if (c.fieldtype === "Currency") return c.options ? `Currency · ${c.options}` : "Currency";
+	return c.fieldtype;
+}
+
+/** Why a column cannot be saved as it is, else "": a Link names a DocType, a Currency its currency. */
+export function column_problem(c, columns, __ = ID) {
+	if (c.fieldtype === "Link" && !c.options) return __("Pick the DocType it links to");
+	if (c.fieldtype === "Currency") {
+		const holder = columns.some((x) => x.fieldname === c.options && x !== c);
+		if (!is_code(c.options) && !holder) return __("Pick its currency");
+	}
+	return "";
+}
+
+/**
+ * The columns after a run: each column the query gives, in its order, keeping what was said of a
+ * column of the same name (its type, label, options), else typed as the run guessed. A guess that a
+ * Data column's values are names of a DocType (`names_of`) rides along as the picker's hint.
+ */
+export function merge_columns(declared, found) {
+	const said = new Map((declared || []).map((c) => [c.fieldname, c]));
+	return (found || []).map((g) => {
+		const before = said.get(g.fieldname);
+		const hint = g.names_of ? { names_of: g.names_of } : {};
+		if (before) {
+			const { names_of, ...kept } = before;
+			return { ...kept, ...hint };
+		}
+		return {
+			fieldname: g.fieldname,
+			label: g.label,
+			fieldtype: g.fieldtype,
+			options: null,
+			...hint,
+		};
+	});
+}
+
+/** What is stored of the columns: DocField's words, without the run's hints. */
+export function stored_columns(columns) {
+	return columns.map((c) => ({
+		fieldname: c.fieldname,
+		label: c.label || c.fieldname,
+		fieldtype: c.fieldtype,
+		options: c.options || null,
+	}));
+}
+
+/** The DocTypes a Link may name, as a list level of the step picker. */
+export function doctype_level(doctypes, __ = ID) {
+	return {
+		title: __("Link to"),
+		placeholder: __("Search DocTypes"),
+		noun: __("DocType"),
+		groups: [
+			{
+				label: "",
+				items: doctypes.map((d) => ({
+					key: `DocType:${d.name}`,
+					label: d.label || d.name,
+					hint: d.module || "",
+					icon: "lucide-file-text",
+					set: { fieldtype: "Link", options: d.name },
+				})),
+			},
+		],
+	};
+}
+
+/** A Currency's currency: each row's own from a column that holds it, or one for every row. */
+export function currency_level(c, columns, currencies, __ = ID) {
+	const holders = columns.filter(
+		(x) =>
+			x !== c &&
+			((x.fieldtype === "Link" && x.options === "Currency") ||
+				(x.fieldtype === "Data" && /currency/.test(x.fieldname)))
+	);
+	return {
+		title: __("In which currency"),
+		placeholder: __("Search currencies"),
+		noun: __("currency"),
+		groups: [
+			{
+				label: __("Each row's own, from a column"),
+				items: holders.length
+					? holders.map((x) => ({
+							key: `Column:${x.fieldname}`,
+							label: x.label || x.fieldname,
+							hint: x.fieldname,
+							icon: "lucide-link",
+							set: { fieldtype: "Currency", options: x.fieldname },
+					  }))
+					: [
+							{
+								key: "none",
+								label: __("No column holds a currency"),
+								icon: "lucide-info",
+								disabled: true,
+							},
+					  ],
+			},
+			{
+				label: __("One for every row"),
+				items: currencies.map((x) => ({
+					key: `Code:${x.name}`,
+					label: x.currency_name || x.name,
+					hint: x.name,
+					icon: "lucide-banknote",
+					set: { fieldtype: "Currency", options: x.name },
+				})),
+			},
+		],
+	};
+}
+
+/**
+ * The picker of column `c`: its label first, then where its first values are names of a DocType,
+ * "Link · <DocType>" offered, then every type (a Link goes on to its DocType, a Currency to its
+ * currency). `lists` holds the DocTypes and currencies, or a loader of them (`() => level`).
+ */
+export function type_level(c, columns, { doctypes, currencies, label_editor }, __ = ID) {
+	const groups = [
+		{
+			label: "",
+			items: [
+				{
+					key: "Label",
+					label: __("Label"),
+					hint: c.label || c.fieldname,
+					icon: "lucide-pencil",
+					next: () => label_editor(c),
+				},
+			],
+		},
+	];
+	if (c.names_of && !(c.fieldtype === "Link" && c.options === c.names_of))
+		groups.push({
+			label: __("Its values are names of a DocType"),
+			items: [
+				{
+					key: `Suggest:${c.names_of}`,
+					label: `Link · ${c.names_of}`,
+					hint: __("its first 100 values"),
+					icon: "lucide-sparkles",
+					set: { fieldtype: "Link", options: c.names_of },
+				},
+			],
+		});
+	groups.push({
+		label: __("Type"),
+		items: TYPES.map((t) => ({
+			key: t.type,
+			label: t.type,
+			hint: __(t.hint),
+			icon: type_icon(t.type),
+			set: ["Link", "Currency"].includes(t.type)
+				? undefined
+				: { fieldtype: t.type, options: null },
+			next:
+				t.type === "Link"
+					? () => doctypes()
+					: t.type === "Currency"
+					? () => currencies()
+					: undefined,
+		})),
+	});
+	return {
+		title: c.label || c.fieldname,
+		placeholder: __("Search types"),
+		noun: __("type"),
+		hints: "always",
+		top_first: true,
+		groups,
+	};
+}
+
+/** Where the type picker opens on: the column's type, and its DocType or currency. */
+export function type_current(c) {
+	if (c.fieldtype === "Link") return ["Link", `DocType:${c.options}`];
+	if (c.fieldtype === "Currency")
+		return ["Currency", is_code(c.options) ? `Code:${c.options}` : `Column:${c.options}`];
+	return [c.fieldtype];
+}
+
+/** The roles not yet among the readers, each with how many people hold it. */
+export function role_level(roles, taken, __ = ID) {
+	const people = (n) => (n === 1 ? __("1 person") : __("{0} people", [n]));
+	return {
+		title: __("Add readers"),
+		placeholder: __("Search roles"),
+		noun: __("role"),
+		hints: "always",
+		groups: [
+			{
+				label: "",
+				items: roles
+					.filter((r) => !taken.includes(r.name))
+					.map((r) => ({
+						key: r.name,
+						label: r.name,
+						hint: people(r.people),
+						icon: "lucide-users",
+						role: r.name,
+					})),
+			},
+		],
+	};
+}
+
+/** "Sales Invoice and Company", "ToDo, Comment and User": the DocTypes a query reads. */
+export function and_list(names, __ = ID) {
+	if (names.length < 2) return names.join("");
+	return __("{0} and {1}", [names.slice(0, -1).join(", "), names[names.length - 1]]);
+}
+
+/**
+ * The one line under the readers (choice 26 A), always: every reader sees every row, and the User
+ * Permissions of the DocTypes the query reads do not limit them here. `total`: the rows of the last
+ * run, if known.
+ */
+export function readers_line({ roles, reads, total = null }, __ = ID) {
+	const where = reads.length ? and_list(reads, __) : "";
+	if (!roles.length)
+		return where
+			? __(
+					"Only System Managers read it. A reader you add sees every row it gives: User Permissions on {0} do not apply here.",
+					[where]
+			  )
+			: __(
+					"Only System Managers read it. A reader you add sees every row it gives: User Permissions do not apply here."
+			  );
+	const rows =
+		total === null
+			? __("Each reader sees every row it gives")
+			: total === 1
+			? __("Each reader sees its 1 row")
+			: __("Each reader sees all {0} rows", [total.toLocaleString()]);
+	return where
+		? __("{0}: User Permissions on {1} do not apply here.", [rows, where])
+		: __("{0}: User Permissions do not apply here.", [rows]);
+}
