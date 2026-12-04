@@ -132,6 +132,7 @@ const columns = computed(() =>
 		key: c.fieldname,
 		label: c.fieldname,
 		align: ["Int", "Currency"].includes(c.fieldtype) ? "end" : undefined,
+		figure: ["Int", "Currency", "Date"].includes(c.fieldtype) || undefined,
 		format: (_, row) => cell(c, row),
 	}))
 );
