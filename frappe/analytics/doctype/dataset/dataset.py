@@ -1,9 +1,19 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
 
+import json
+
 import frappe
 from frappe import _
 from frappe.analytics import datasets
+from frappe.analytics.spec import (
+	dump_stored,
+	dump_stored_metric,
+	parse_stored,
+	parse_stored_metric,
+	rename_dataset,
+)
+from frappe.analytics.usage import dataset_users
 from frappe.model.document import Document
 
 
@@ -72,4 +82,54 @@ class Dataset(Document):
 				c.options = None
 
 	def on_trash(self):
+		"""A Dataset that a Chart or a Metric reads stays: deleting it would break them."""
 		datasets.only_writers()
+		users = dataset_users(self.name)
+		names = [_("metric {0}").format(m) for m in users["metrics"]]
+		names += [_("chart {0}").format(c["title"] or c["name"]) for c in users["charts"]]
+		if names:
+			frappe.throw(
+				_("Dataset {0} is used by {1}. Remove it from them first.").format(
+					frappe.bold(self.name), ", ".join(names)
+				),
+				frappe.LinkExistsError,
+				title=_("Dataset in Use"),
+			)
+
+	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
+		datasets.only_writers()
+		if merge:
+			frappe.throw(_("Two Datasets cannot be merged"), title=_("Cannot Merge"))
+
+	def after_rename(self, old: str, new: str, merge: bool = False) -> None:
+		"""Every Metric and Chart that reads the Dataset reads it by its new name."""
+		users = dataset_users(old)
+		for name in users["metrics"]:
+			metric = parse_stored_metric(frappe.db.get_value("Metric", name, "spec"), name)
+			spec = frappe.as_json(dump_stored_metric(rename_dataset(metric, old, new)), indent=1)
+			frappe.db.set_value("Metric", name, "spec", spec)
+		for c in users["charts"]:
+			chart = frappe.get_doc("Chart", c["name"])
+			renamed = rename_dataset(parse_stored(chart.spec, chart.chart_type), old, new)
+			chart.spec = frappe.as_json(dump_stored(renamed, chart.chart_type), indent=1)
+			if chart.options:
+				options = json.loads(chart.options)
+				_rename_explore_source(options.get("explore"), old, new)
+				chart.options = json.dumps(options)
+			chart.flags.ignore_permissions = True
+			# a rename rewrites charts the renamer may not read: their shape is checked, not their sources
+			chart.flags.renaming_metric = True
+			chart.save()
+
+
+def _rename_explore_source(value, old: str, new: str) -> None:
+	"""Rename the Dataset in the Explore steps a Chart keeps beside its spec (a step's source
+	`{"type": "Dataset", "name": old}`, wherever it sits)."""
+	if isinstance(value, dict):
+		if value.get("type") == "Dataset" and value.get("name") == old:
+			value["name"] = new
+		for v in value.values():
+			_rename_explore_source(v, old, new)
+	elif isinstance(value, list):
+		for v in value:
+			_rename_explore_source(v, old, new)

@@ -29,7 +29,7 @@ from frappe.utils.safe_exec import check_safe_sql_query
 
 # how long one read of a Dataset's SQL may run; a chart runs it on every view
 TIMEOUT = 15
-# rows read on save, to learn and check the columns
+# rows read on save, to learn and check the columns; also the rows a run shows its writer
 SAMPLE = 100
 # a column's name: what a spec can name and a step's rows keep as it is (`steps.column_name`)
 FIELDNAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -143,6 +143,21 @@ def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[st
 	return names, list(rows)
 
 
+def refuse_past_cap(rows: list, label: str):
+	if len(rows) > MAX_ROWS:
+		frappe.throw(
+			_("{0} gives more than {1} rows: group or filter in its query").format(
+				label, frappe.format(MAX_ROWS, "Int")
+			),
+			title=_("Too many rows"),
+		)
+
+
+def reads_in_request() -> list[dict]:
+	"""The Datasets this request read, each with its rows and how long its query took."""
+	return list(local_dict("analytics_dataset_reads").values())
+
+
 def stop_sqlite_after(db, seconds: float):
 	"""SQLite's `execution_timeout` only waits for a lock: stop a statement that runs past `seconds`
 	from its progress handler. Set on the connection the read-only transaction opened."""
@@ -199,6 +214,72 @@ def guess_columns(names: list[str], rows: list[tuple]) -> list[dict]:
 	return out
 
 
+def preview(query: str) -> dict:
+	"""What a query gives, for its writer before it is saved: its columns typed as a save would type
+	them (a Data column whose first values are all names of one DocType says which), its first rows,
+	how many it gives and how long it took, and the DocTypes it reads. Every guard a read has."""
+	only_writers()
+	label = _("The query")
+	began = time.monotonic()
+	names, rows = read_rows(query, MAX_ROWS + 1, label)
+	seconds = round(time.monotonic() - began, 2)
+	refuse_past_cap(rows, label)
+	reads = doctypes_read(query)
+	columns = guess_columns(names, rows)
+	for i, c in enumerate(columns):
+		if c["fieldtype"] == "Data":
+			c["names_of"] = names_of(c["fieldname"], [r[i] for r in rows[:SAMPLE]], reads)
+	return {
+		"columns": columns,
+		"rows": [list(r) for r in rows[:SAMPLE]],
+		"total": len(rows),
+		"seconds": seconds,
+		"reads": reads,
+	}
+
+
+# a table a query names: `tabToDo`, "tabToDo", tabToDo
+TABLE = re.compile(r"[`\"]tab([^`\"]{1,140})[`\"]|\btab([A-Za-z][A-Za-z0-9_]{0,139})\b")
+
+
+def doctypes_read(query: str) -> list[str]:
+	"""The DocTypes whose tables the query names, in the order it names them: whose User Permissions
+	and rules its readers skip."""
+	found = []
+	for quoted, bare in TABLE.findall(query or ""):
+		name = quoted or bare
+		if name not in found and frappe.db.exists("DocType", name, cache=True):
+			found.append(name)
+	return found
+
+
+def names_of(fieldname: str, values: list, reads: list[str]) -> str | None:
+	"""The DocType whose names all of a column's first values are, of a few likely ones: what a
+	field of that name links to on a DocType the query reads, a DocType named as the column, and
+	User for values that look like users'. None when no one holds them all."""
+	values = sorted({str(v) for v in values if v not in (None, "")})
+	if not values:
+		return None
+	likely = []
+	for doctype in reads:
+		f = frappe.get_meta(doctype).get_field(fieldname)
+		if f and f.fieldtype == "Link" and f.options:
+			likely.append(f.options)
+	base = re.sub(r"_(id|name)$", "", fieldname)
+	likely.append(frappe.unscrub(base))
+	if any("@" in v for v in values) or {"Administrator", "Guest"} & set(values):
+		likely.append("User")
+	for doctype in dict.fromkeys(likely):
+		if not frappe.db.exists("DocType", doctype, cache=True):
+			continue
+		meta = frappe.get_meta(doctype)
+		if meta.issingle or meta.istable or meta.is_virtual:
+			continue
+		if frappe.db.count(doctype, {"name": ["in", values]}) == len(values):
+			return doctype
+	return None
+
+
 def check_columns(columns, names: list[str], label: str):
 	"""Each declared column is one the query gives, named as a spec can name it, once."""
 	seen = set()
@@ -241,14 +322,15 @@ class DatasetSource(StepSource):
 
 	def __init__(self, key: str, doc):
 		columns = doc.columns
+		began = time.monotonic()
 		names, rows = read_rows(doc.query, MAX_ROWS + 1, _("Dataset {0}").format(frappe.bold(doc.name)))
-		if len(rows) > MAX_ROWS:
-			frappe.throw(
-				_("Dataset {0} gives more than {1} rows: group or filter in its query").format(
-					frappe.bold(doc.name), frappe.format(MAX_ROWS, "Int")
-				),
-				title=_("Too many rows"),
-			)
+		refuse_past_cap(rows, _("Dataset {0}").format(frappe.bold(doc.name)))
+		# what Explore's foot says: "read from its query now, in 0.21 s"
+		local_dict("analytics_dataset_reads")[doc.name] = {
+			"name": doc.name,
+			"rows": len(rows),
+			"seconds": round(time.monotonic() - began, 2),
+		}
 		check_columns(columns, names, _("Dataset {0}").format(frappe.bold(doc.name)))
 		at = {n: i for i, n in enumerate(names)}
 		self.dataset = doc.name

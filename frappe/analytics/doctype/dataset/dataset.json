@@ -1,6 +1,6 @@
 {
  "actions": [],
- "allow_rename": 0,
+ "allow_rename": 1,
  "autoname": "field:dataset_name",
  "creation": "2026-12-04 12:00:00",
  "doctype": "DocType",
@@ -88,7 +88,7 @@
  ],
  "icon": "table",
  "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-04 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

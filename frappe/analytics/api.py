@@ -73,7 +73,7 @@ from frappe.analytics.terms import (
 	like_text,
 	search_likes,
 )
-from frappe.analytics.usage import metric_users
+from frappe.analytics.usage import dataset_users, metric_users
 from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
@@ -164,6 +164,13 @@ def query(
 		result["totals"] = (
 			engine.totals(parsed, options, result["columns"]) if parsed.group_by or parsed.interval else {}
 		)
+	return with_dataset_reads(result)
+
+
+def with_dataset_reads(result: dict) -> dict:
+	"""A result read from a Dataset says so: its rows were read from its query now, in so long."""
+	if reads := datasets.reads_in_request():
+		result["dataset_reads"] = reads
 	return result
 
 
@@ -1491,6 +1498,112 @@ def describe(source, steps: dict) -> dict:
 	return out
 
 
+@frappe.whitelist()
+@frappe.read_only()
+def get_dataset(name: str) -> dict:
+	"""A Dataset as its page shows it. A System Manager gets the document, its SQL included, and the
+	DocTypes its query reads; a reader with the role only its name, description and columns."""
+	check_enabled()
+	datasets.need_read(name)
+	doc = frappe.get_cached_doc("Dataset", name)
+	out = {
+		"name": doc.name,
+		"description": doc.description,
+		"columns": datasets.declared(name),
+		"modified": doc.modified,
+		"can_write": "System Manager" in frappe.get_roles(),
+	}
+	if out["can_write"]:
+		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
+		out["reads"] = datasets.doctypes_read(doc.query)
+	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_datasets() -> list[dict]:
+	"""The Datasets the user may read, for their list: a writer also sees what each reads and who."""
+	check_enabled()
+	writer = "System Manager" in frappe.get_roles()
+	names = [d.name for d in datasets.readable()]
+	if not names:
+		return []
+	rows = frappe.get_all(
+		"Dataset",
+		filters={"name": ["in", names]},
+		fields=["name", "description", "query", "modified", "modified_by"],
+	)
+	roles = {}
+	if writer:
+		for r in frappe.get_all(
+			"Has Role", filters={"parenttype": "Dataset", "parent": ["in", names]}, fields=["parent", "role"]
+		):
+			roles.setdefault(r.parent, []).append(r.role)
+	out = []
+	for r in rows:
+		d = {
+			"name": r.name,
+			"description": r.description,
+			"modified": r.modified,
+			"modified_by": r.modified_by,
+			"modified_by_name": frappe.utils.get_fullname(r.modified_by),
+		}
+		if writer:
+			d["reads"] = datasets.doctypes_read(r.query)
+			d["roles"] = sorted(roles.get(r.name, []))
+		out.append(d)
+	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_reader_roles() -> list[dict]:
+	"""The roles a Dataset's writer may add as its readers, each with how many enabled users hold it:
+	the roles Desk users are given, not the automatic ones."""
+	datasets.only_writers()
+	users = frappe.qb.DocType("User")
+	has_role = frappe.qb.DocType("Has Role")
+	counts = dict(
+		frappe.qb.from_(has_role)
+		.join(users)
+		.on(users.name == has_role.parent)
+		.where((has_role.parenttype == "User") & (users.enabled == 1) & (users.user_type == "System User"))
+		.groupby(has_role.role)
+		.select(has_role.role, frappe.query_builder.functions.Count(has_role.parent))
+		.run()
+	)
+	# a System Manager reads every Dataset; the automatic roles are no choice
+	skip = {"System Manager", "Administrator", "Guest", "All"}
+	return [
+		{"name": r, "people": counts.get(r, 0)}
+		for r in frappe.get_all(
+			"Role", filters={"disabled": 0, "desk_access": 1}, pluck="name", order_by="name"
+		)
+		if r not in skip
+	]
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def dataset_used_in(name: str) -> dict:
+	"""The Charts and Metrics that read the Dataset, for its Delete confirm: those the writer may
+	read, and how many more they may not (`unread`)."""
+	check_enabled()
+	datasets.only_writers()
+	users = dataset_users(name)
+	charts = [c for c in users["charts"] if frappe.has_permission("Chart", "read", c["name"])]
+	metrics = [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)]
+	unread = len(users["charts"]) - len(charts) + len(users["metrics"]) - len(metrics)
+	return {"charts": charts, "metrics": metrics, "unread": unread}
+
+
+@frappe.whitelist(methods=["POST"])
+def run_dataset_query(query: str) -> dict:
+	"""What an unsaved Dataset's query gives, for its writer (`datasets.preview`)."""
+	check_enabled()
+	return datasets.preview(query)
+
+
 def describe_dataset(name: str) -> dict:
 	"""A Dataset's declared columns, as a DocType's fields are described, and through each Link
 	column the fields of the DocType it reaches, one level, as `column.field`. Its rows are not read:
@@ -1766,7 +1879,7 @@ def get_rows(
 	# a list a permission narrows says so, as a number or a chart of the same rows does (critic 5 C-8)
 	if not out.get("not_permitted") and (limits := limited_by(spec_doctypes(query))):
 		out["limited_by"] = limits
-	return with_why_empty(out, query) if not start and not query.source.step else out
+	return with_dataset_reads(with_why_empty(out, query) if not start and not query.source.step else out)
 
 
 @frappe.whitelist()

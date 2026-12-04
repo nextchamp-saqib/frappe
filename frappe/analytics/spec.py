@@ -2175,6 +2175,51 @@ def rename_metric(spec: Spec | Rows, old: str, new: str) -> Spec | Rows:
 	return replace(in_spec(spec) if isinstance(spec, Spec) else spec, steps=steps)
 
 
+def datasets_read(spec: Spec | Rows | AggregateMetric | FormulaMetric) -> set[str]:
+	"""The names of the Datasets a spec, a list or a metric reads, its steps and formulas' parts
+	included. A saved Metric's own are its document's, not this spec's."""
+	names = set()
+
+	def visit(m):
+		if isinstance(m, AggregateMetric) and m.dataset:
+			names.add(m.dataset)
+		for p in getattr(m, "parts", ()):
+			visit(p)
+
+	if isinstance(spec, AggregateMetric | FormulaMetric):
+		visit(spec)
+		return names
+	if isinstance(spec, Rows) and spec.source.dataset:
+		names.add(spec.source.dataset)
+	for s in (*((spec,) if isinstance(spec, Spec) else ()), *spec.steps.values()):
+		for m in s.metrics:
+			visit(m)
+	return names
+
+
+def rename_dataset(spec: Spec | Rows | AggregateMetric | FormulaMetric, old: str, new: str):
+	"""The spec, list or metric with every read of the Dataset `old` reading `new`."""
+
+	def renamed(m):
+		if isinstance(m, AggregateMetric) and m.dataset == old:
+			return replace(m, dataset=new)
+		if isinstance(m, FormulaMetric):
+			return replace(m, parts=tuple(renamed(p) for p in m.parts))
+		return m
+
+	if isinstance(spec, AggregateMetric | FormulaMetric):
+		return renamed(spec)
+
+	def in_spec(s: Spec) -> Spec:
+		return replace(s, metrics=tuple(renamed(m) for m in s.metrics))
+
+	steps = {name: in_spec(s) for name, s in spec.steps.items()}
+	if isinstance(spec, Rows):
+		source = replace(spec.source, dataset=new) if spec.source.dataset == old else spec.source
+		return replace(spec, source=source, steps=steps)
+	return replace(in_spec(spec), steps=steps)
+
+
 # a Metric document's spec: a metric of the spec, named by its document
 
 

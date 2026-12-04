@@ -1,15 +1,17 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
-"""What names what: the one reader of which Charts and formula Metrics name a Metric.
+"""What names what: the one reader of which Charts and formula Metrics name a Metric, and of which
+Charts and Metrics read a Dataset.
 
-About's "Used in", the refusal to delete a Metric in use and the rewrite after a rename all read it
-here, as the database holds it, without the session user's permissions: the callers filter.
+About's "Used in", the refusal to delete a Metric or a Dataset in use and the rewrite after a rename
+all read it here, as the database holds it, without the session user's permissions: the callers
+filter.
 """
 
 import json
 
 import frappe
-from frappe.analytics.spec import parse_stored, parse_stored_metric, saved_metrics
+from frappe.analytics.spec import datasets_read, parse_stored, parse_stored_metric, saved_metrics
 from frappe.analytics.terms import like_text
 
 
@@ -65,3 +67,23 @@ def metric_users(metric: str) -> dict:
 	one of those formulas."""
 	formulas = formulas_naming(metric)
 	return {"metrics": formulas, "charts": charts_naming({metric, *formulas})}
+
+
+def dataset_users(dataset: str) -> dict:
+	"""The Metrics and the Charts whose spec reads the Dataset `dataset`, its steps and formulas'
+	parts included. A Chart that reads it only through a saved Metric is that Metric's."""
+	like = [["spec", "like", f"%{like_text(s)}%"] for s in sorted(_spelt({dataset}))]
+	metrics, charts = [], []
+	for m in frappe.get_all("Metric", or_filters=like, fields=["name", "spec"]):
+		try:
+			if dataset in datasets_read(parse_stored_metric(m.spec, m.name)):
+				metrics.append(m.name)
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+	for c in frappe.get_all("Chart", or_filters=like, fields=["name", "chart_name", "chart_type", "spec"]):
+		try:
+			if dataset in datasets_read(parse_stored(c.spec, c.chart_type)):
+				charts.append({"name": c.name, "title": c.chart_name, "chart_type": c.chart_type})
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+	return {"metrics": metrics, "charts": charts}
