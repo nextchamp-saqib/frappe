@@ -568,7 +568,14 @@ export function use_explore(props, { embedded = false } = {}) {
 			else {
 				error.value = plain_error(e);
 				error_retry.value = can_retry(e);
-				if (e?.exc_type === "ParentValueError")
+				// the step's document, when the refused value can only be of it: a saved metric
+				// may read another table's rows, and the refusal does not say which
+				const reads_saved = (n) =>
+					n.kind === "saved" || (n.parts || []).some((p) => p.kind === "saved");
+				if (
+					e?.exc_type === "ParentValueError" &&
+					!(steps.value[i]?.numbers || []).some(reads_saved)
+				)
 					error_document.value = steps.value[i]?.source.parent_doctype || null;
 			}
 		} finally {

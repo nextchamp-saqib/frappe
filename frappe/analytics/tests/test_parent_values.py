@@ -10,7 +10,9 @@ import json
 import frappe
 from frappe.analytics import api, engine
 from frappe.analytics.engine import ParentValueError
+from frappe.analytics.flow_tools import insights_query
 from frappe.analytics.tests import metric_doc
+from frappe.flow import ToolContext
 from frappe.tests import IntegrationTestCase
 
 # a framework child table with more than one row a parent
@@ -136,6 +138,14 @@ class TestParentValues(IntegrationTestCase):
 		doc.name = "PV Sessions"
 		doc.db_insert()
 		self.assertRefused({"key": "m", "label": "M", "metric": "PV Sessions"})
+
+	def test_flow_is_told_the_same_words(self):
+		out = insights_query(
+			spec={"version": 1, "metrics": [metric("sum", "parent.simultaneous_sessions")]},
+			ctx=ToolContext(session_id="parent-values-test", agent="Test Agent", user="Administrator"),
+		)
+		self.assertIn(WORDS, out["error"])
+		self.assertNotIn("rows", out)
 
 	def test_a_chart_that_holds_one_is_refused_where_it_is_saved(self):
 		chart = {

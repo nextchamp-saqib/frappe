@@ -61,7 +61,7 @@ export function stale_note(e, at, { __ = same, host = null, more = false } = {})
 
 /** A failure that a second try may mend: offered with a Retry. */
 export function can_retry(e) {
-	return is_unreachable(e) || is_server_failure(e);
+	return is_unreachable(e) || is_server_failure(e) || is_rate_limited(e);
 }
 
 /** A save refused because the document changed since the screen read it (`check_if_latest`). */
@@ -99,6 +99,11 @@ function is_unreachable(e) {
 		e.name === "TypeError" &&
 		/failed to fetch|networkerror|load failed|network request failed/i.test(e.message || "")
 	);
+}
+
+// the site's rate limit: a later try is answered
+function is_rate_limited(e) {
+	return (e?.status ?? e?.response?.status) === 429;
 }
 
 // the site failed on the request: what it says then is its exception, not a reason

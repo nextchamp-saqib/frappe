@@ -90,3 +90,24 @@ test("a failed refresh tells the time on the site's clock, as the site writes a 
   // no host format: the 24-hour clock of the site's zone
   assert.equal(clock_text(at, { time_zone: "America/New_York" }), "04:00");
 });
+
+test("a refusal of what is asked offers no Retry; the site's rate limit does", () => {
+  const refused = Object.assign(new Error("x"), {
+    exc_type: "ParentValueError",
+    status: 417,
+    messages: [
+      "<strong>Grand Total</strong> is a value of each Sales Invoice, not of its Sales Invoice Item rows: added up here, it counts once for each row. Add it up on Sales Invoice.",
+    ],
+  });
+  assert.match(
+    error_text(refused),
+    /^Grand Total is a value of each Sales Invoice/
+  );
+  assert.equal(can_retry(refused), false);
+  const limited = Object.assign(new Error("x"), {
+    exc_type: "RateLimitExceededError",
+    status: 429,
+    messages: ["Too many requests"],
+  });
+  assert.equal(can_retry(limited), true);
+});
