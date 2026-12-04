@@ -50,6 +50,7 @@ import {
 	own_value_name,
 	renamed,
 	show_as_short,
+	reads_own_rows,
 	value_label,
 	value_unit,
 	with_id,
@@ -168,7 +169,8 @@ async function learn_metrics(names) {
 		() => []
 	);
 	const out = { ...metric_doctypes.value };
-	for (const m of found || []) out[m.name] = m.doctype;
+	// a Metric on a Dataset is keyed apart: a DocType of the same name is another source
+	for (const m of found || []) out[m.name] = m.dataset ? `Dataset:${m.dataset}` : m.doctype;
 	metric_doctypes.value = out;
 	// and its unit, which a formula over it follows (U5)
 	ex.metric_units.value = {
@@ -208,12 +210,15 @@ watch(
 	{ immediate: true }
 );
 function other_doctype(n) {
-	const self = step.value?.source.type === "DocType" ? step.value.source.name : null;
+	const s = step.value?.source;
+	const self =
+		s?.type === "DocType" ? s.name : s?.type === "Dataset" ? `Dataset:${s.name}` : null;
 	if (n.kind === "field" && n.doctype) return __(n.doctype);
 	if (n.kind !== "saved" || !(n.name in metric_doctypes.value)) return "";
 	const d = metric_doctypes.value[n.name];
 	if (!d) return __("several DocTypes");
-	return d === self ? "" : __(d);
+	if (d === self) return "";
+	return d.startsWith("Dataset:") ? __("Dataset {0}", [d.slice(8)]) : __(d);
 }
 const reads_others = computed(() => shown.value.some((n) => other_doctype(n)));
 
@@ -236,7 +241,8 @@ function blocked(n) {
 	if (!n) return "";
 	// whose and for what, as every refusal for a role says it (critic 6 r2 #4)
 	if (can_save_metric.value === false) return __("You cannot create metrics");
-	if (step.value?.source.type !== "DocType") return __("Only a value of a DocType's rows");
+	if (!reads_own_rows(step.value?.source))
+		return __("Only a value of a DocType's or a Dataset's rows");
 	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
 	if (n.doctype) return "";
@@ -867,7 +873,10 @@ function metric_doc(n) {
 		if (n.date_field) spec.date_field = n.date_field;
 		return { name: own_name(n) || product_name(n), spec };
 	}
-	const spec = { version: 1, doctype: s.source.name };
+	const spec =
+		s.source.type === "Dataset"
+			? { version: 2, dataset: s.source.name }
+			: { version: 1, doctype: s.source.name };
 	if (s.source.parent_doctype) spec.parent_doctype = s.source.parent_doctype;
 	spec.aggregate = aggregate;
 	if (filters.length) spec.filters = filters.map((f) => [...f]);

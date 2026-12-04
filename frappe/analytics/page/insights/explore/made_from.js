@@ -4,12 +4,14 @@ import { filters_from_spec } from "./state.js";
 
 const DOCTYPE = { kind: "Source", icon: "lucide-table" };
 const METRIC = { kind: "Metric", icon: "lucide-hash" };
+const DATASET = { kind: "Dataset", icon: "lucide-database" };
 
 // from Explore's steps: each step that reads a DocType, and each saved number
 export function made_from_steps(steps, __) {
 	const out = new Map();
 	for (const s of steps || []) {
 		if (s.source?.type === "DocType") add(out, s.source.name, DOCTYPE, __);
+		else if (s.source?.type === "Dataset") add(out, s.source.name, DATASET, __);
 		for (const n of s.numbers || []) if (n.kind === "saved") add(out, n.name, METRIC, __);
 	}
 	return [...out.values()];
@@ -22,10 +24,12 @@ export function made_from_spec(spec, __) {
 		if (!sp || typeof sp !== "object") return;
 		// a list reads its source's rows
 		if (sp.source?.doctype) add(out, sp.source.doctype, DOCTYPE, __);
+		else if (sp.source?.dataset) add(out, sp.source.dataset, DATASET, __);
 		for (const m of sp.metrics || []) {
 			for (const part of [m, ...(m?.parts || [])]) {
 				if (part?.metric) add(out, part.metric, METRIC, __);
 				else if (part?.doctype) add(out, part.doctype, DOCTYPE, __);
+				else if (part?.dataset) add(out, part.dataset, DATASET, __);
 			}
 		}
 		for (const d of Object.values(sp.steps || {})) walk(d);

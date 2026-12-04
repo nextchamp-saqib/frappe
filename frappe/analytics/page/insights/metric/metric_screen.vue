@@ -91,7 +91,10 @@ const empty_state = computed(() => {
 			result: m.number.value,
 			number: number.value,
 			where: "page",
-			many: plural(__(m.doc.document_type || "")),
+			many:
+				m.source.value?.type === "Dataset"
+					? m.source.value.name
+					: plural(__(m.source.value?.name || "")),
 			title: m.title.value,
 			// a reader who may not change the metric is offered no button that opens its filters
 			// (critic 6 #11)
@@ -381,6 +384,8 @@ const kept_way = computed(
 const explore_link = computed(() =>
 	kept_way.value
 		? explore_href({ doctype: m.doc.document_type || undefined, spec: kept_way.value.spec })
+		: m.doc.dataset
+		? explore_href({ dataset: m.doc.dataset, metric: m.name.value })
 		: explore_href({ doctype: m.doc.document_type || undefined, metric: m.name.value })
 );
 
@@ -430,7 +435,7 @@ function report() {
 			disabled:
 				!m.dirty.value ||
 				Boolean(m.invalid.value) ||
-				(m.is_new.value && !m.doc.document_type && !m.doc.formula),
+				(m.is_new.value && !m.has_source.value && !m.doc.formula),
 			onClick: save,
 		});
 	if (saved) {
@@ -459,7 +464,7 @@ watch(
 		m.invalid.value,
 		m.is_new.value,
 		panel_open.value,
-		m.doc.document_type,
+		m.has_source.value,
 		m.is_formula.value,
 		m.refused.value,
 	],
@@ -478,7 +483,7 @@ const discarding = ref(false);
 const discard_question = pending_question(discarding);
 function unsaved() {
 	if (!m.ready.value || !m.can_write.value || saved_as.value) return false;
-	if (m.is_new.value) return Boolean(m.doc.document_type || m.doc.formula);
+	if (m.is_new.value) return Boolean(m.has_source.value || m.doc.formula);
 	return m.dirty.value;
 }
 ask_before_leaving(host, unsaved, async () => {
@@ -563,7 +568,7 @@ ask_before_leaving(host, unsaved, async () => {
 				/>
 				<!-- a metric the person may not read says so once, in the page's own state below -->
 				<NumberCard
-					v-if="(m.is_formula.value || m.doc.document_type) && !m.refused.value"
+					v-if="(m.is_formula.value || m.has_source.value) && !m.refused.value"
 					class="shrink-0 sm:max-w-sm"
 					:class="dim"
 					:aria-busy="replacing || undefined"
@@ -573,7 +578,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:subtitle="__('Any time')"
 					:figures="number?.figures || []"
 					:loading="
-						!number && !m.error.value && (m.is_formula.value || !!m.doc.document_type)
+						!number && !m.error.value && (m.is_formula.value || m.has_source.value)
 					"
 					:refused="m.refused.value ? m.error.value : ''"
 					:error="
@@ -640,7 +645,7 @@ ask_before_leaving(host, unsaved, async () => {
 					@action="(k) => refused_go(host, k)"
 				/>
 				<ResultState
-					v-else-if="!m.is_formula.value && !m.doc.document_type"
+					v-else-if="!m.is_formula.value && !m.has_source.value"
 					kind="first"
 					:message="__('What does this metric count?')"
 					:detail="__('The DocType whose rows the metric counts or adds up')"

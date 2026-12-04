@@ -28,6 +28,7 @@ import { keep_way, kept_way } from "./metric_ways.js";
 export const EDITED = [
 	"type",
 	"document_type",
+	"dataset",
 	"parent_doctype",
 	"aggregate",
 	"field",
@@ -130,7 +131,9 @@ export function use_metric(props) {
 	const given_name = ref(null);
 	const counted = () =>
 		JSON.stringify(
-			["document_type", "aggregate", "field", "filters", "formula"].map((f) => pick(doc)[f])
+			["document_type", "dataset", "aggregate", "field", "filters", "formula"].map(
+				(f) => pick(doc)[f]
+			)
 		);
 	const is_formula = computed(() => doc.type === "Formula");
 	// a metric not read yet, or that failed to open, is still the one its address names (critic 5 B-6)
@@ -222,6 +225,30 @@ export function use_metric(props) {
 		}
 	}
 
+	// -- the source: a DocType, or a Dataset, whose rows it counts
+
+	const source_name = () => doc.dataset || doc.document_type || null;
+	const has_source = computed(() => Boolean(doc.dataset || doc.document_type));
+	// the source as the step sections and the engine name it
+	const source = computed(() =>
+		doc.dataset
+			? { type: "Dataset", name: doc.dataset }
+			: doc.document_type
+			? {
+					type: "DocType",
+					name: doc.document_type,
+					...(doc.parent_doctype ? { parent_doctype: doc.parent_doctype } : {}),
+			  }
+			: null
+	);
+	const source_arg = () =>
+		doc.dataset
+			? { dataset: doc.dataset }
+			: {
+					doctype: doc.document_type,
+					...(doc.parent_doctype ? { parent_doctype: doc.parent_doctype } : {}),
+			  };
+
 	// -- the source's fields: the DocType's own (a Metric's fields and filters are its own)
 
 	const fields = shallowRef([]);
@@ -231,15 +258,14 @@ export function use_metric(props) {
 	async function load_fields() {
 		fields.value = [];
 		fields_error.value = "";
-		if (is_formula.value || !doc.document_type) return;
-		const source = doc.document_type;
-		const parent_doctype = doc.parent_doctype || undefined;
+		if (is_formula.value || !has_source.value) return;
+		const source = source_name();
 		if (locked_now()) {
 			fields.value = named_fields();
 			// their labels and types, so a filter reads "Published is Yes", not its stored "1"
 			call("frappe.analytics.api.get_metric_named_fields", { name: name.value })
 				.then((found) => {
-					if (!locked_now() || source !== doc.document_type || !found?.length) return;
+					if (!locked_now() || source !== source_name() || !found?.length) return;
 					const known = new Map(found.map((f) => [f.fieldname, f]));
 					fields.value = fields.value.map((f) => ({ ...f, ...known.get(f.fieldname) }));
 				})
@@ -249,17 +275,15 @@ export function use_metric(props) {
 		fields_ready.value = false;
 		try {
 			const [out] = await Promise.all([
-				call("frappe.analytics.api.describe_source", {
-					source: { doctype: source, parent_doctype },
-				}),
-				load_meta(source),
+				call("frappe.analytics.api.describe_source", { source: source_arg() }),
+				doc.dataset ? null : load_meta(source),
 			]);
-			if (source !== doc.document_type) return;
+			if (source !== source_name()) return;
 			fields.value = (out.fields || []).filter(
 				(f) => !f.fieldname.includes(".") && !f.calculated
 			);
 		} catch (e) {
-			if (source !== doc.document_type) return;
+			if (source !== source_name()) return;
 			// anything but a refusal: the pickers say the fields did not load, never "no number"
 			if (!is_permission_error(e)) {
 				fields.value = [];
@@ -268,7 +292,7 @@ export function use_metric(props) {
 			}
 			fields.value = named_fields();
 		} finally {
-			if (source === doc.document_type) fields_ready.value = true;
+			if (source === source_name()) fields_ready.value = true;
 		}
 	}
 	// a source the person may not read: the fields the metric names, in words, so its filters are
@@ -358,6 +382,15 @@ export function use_metric(props) {
 	const has_chart = computed(() => is_formula.value || Boolean(doc.date_field));
 
 	function columns_of() {
+		if (doc.dataset) {
+			// a Dataset's rows have no name: its date, its value, then its first columns
+			const own = fields.value.filter((f) => !f.via).map((f) => f.fieldname);
+			const first = [doc.date_field, doc.aggregate !== "Count" ? doc.field : null];
+			return [...new Set([...first.filter((f) => f && own.includes(f)), ...own])].slice(
+				0,
+				5
+			);
+		}
 		const meta = meta_now(doc.document_type);
 		const have = new Set(fields.value.map((f) => f.fieldname));
 		const title_field =
@@ -400,7 +433,7 @@ export function use_metric(props) {
 		error_retry.value = true;
 		refused.value = false;
 		try {
-			if (is_formula.value ? !doc.formula : !doc.document_type) {
+			if (is_formula.value ? !doc.formula : !has_source.value) {
 				number.value = by_month.value = rows.value = null;
 				return;
 			}
@@ -434,7 +467,7 @@ export function use_metric(props) {
 			}
 			if (!is_formula.value) {
 				if (!fields.value.length) await load_fields();
-				if (!sort.value) {
+				if (!sort.value && !(doc.dataset && !doc.date_field)) {
 					sort.value = {
 						by:
 							doc.date_field ||
@@ -447,13 +480,8 @@ export function use_metric(props) {
 				asks.push(
 					call("frappe.analytics.api.get_rows", {
 						rows: {
-							version: 1,
-							source: {
-								doctype: doc.document_type,
-								...(doc.parent_doctype
-									? { parent_doctype: doc.parent_doctype }
-									: {}),
-							},
+							version: doc.dataset ? 2 : 1,
+							source: source_arg(),
 							columns: columns_of(),
 							filters: parse_filters(doc.filters),
 							order_by: sort.value ? [sort.value] : [],
@@ -491,10 +519,11 @@ export function use_metric(props) {
 		}
 	);
 	// a new source: none of the old one's fields, its own date
-	async function set_source(doctype) {
-		if (doctype === doc.document_type) return;
-		const meta = await load_meta(doctype);
-		doc.document_type = doctype;
+	async function set_source({ type, name: picked }) {
+		if (type === source.value?.type && picked === source_name()) return;
+		const meta = type === "DocType" ? await load_meta(picked) : null;
+		doc.document_type = type === "DocType" ? picked : null;
+		doc.dataset = type === "Dataset" ? picked : null;
 		doc.parent_doctype = null;
 		doc.currency = null;
 		// a DocType that can be submitted starts without its cancelled documents, as Explore does (U1)
@@ -633,6 +662,8 @@ export function use_metric(props) {
 		page_size,
 		has_chart,
 		refresh,
+		source,
+		has_source,
 		set_source,
 		save,
 		new_doc,

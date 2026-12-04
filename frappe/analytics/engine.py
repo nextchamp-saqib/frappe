@@ -2383,21 +2383,6 @@ def metric_datasets(m, depth=0) -> set[str]:
 	return {metric.dataset} - {None} if metric else set()
 
 
-def spec_datasets(spec: Spec | Rows) -> set[str]:
-	"""The Datasets a spec's metrics, or a rows query, read, through saved metrics, formulas and
-	steps."""
-	out = {spec.source.dataset} - {None} if isinstance(spec, Rows) else set()
-	steps = (s for s in spec.steps.values() if not isinstance(s, DatasetStep))
-	for s in (*(() if isinstance(spec, Rows) else (spec,)), *steps):
-		for m in s.metrics:
-			for part in (m, *getattr(m, "parts", ())):
-				if isinstance(part, SavedMetric):
-					out |= metric_datasets(part.metric)
-				elif isinstance(part, AggregateMetric) and part.dataset:
-					out.add(part.dataset)
-	return out
-
-
 def spec_doctypes(spec: Spec | Rows) -> set[str]:
 	"""The DocTypes a spec's metrics, or a rows query, read, through saved metrics, formulas and
 	steps: the ones a dashboard's filter by fieldname or on a record reaches."""

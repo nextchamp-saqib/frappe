@@ -72,6 +72,7 @@ import {
 	offers_next,
 	other_after,
 	plural,
+	read_from_query,
 	reads_groups,
 	spec_filters,
 	takes_show,
@@ -447,12 +448,24 @@ const table = computed(() => {
 	if (current_mode.value === "rows") {
 		const r = shown_rows.value;
 		return r
-			? { columns: r.columns, rows: r.rows, total: r.total, total_capped: !!r.total_capped }
+			? {
+					columns: r.columns,
+					rows: r.rows,
+					total: r.total,
+					total_capped: !!r.total_capped,
+					read_from: read_from_query(r.dataset_reads, __),
+			  }
 			: null;
 	}
 	const r = shown_result.value;
 	return r
-		? { columns: r.columns, rows: r.rows, total: r.rows.length, partial: r.partial || null }
+		? {
+				columns: r.columns,
+				rows: r.rows,
+				total: r.rows.length,
+				partial: r.partial || null,
+				read_from: read_from_query(r.dataset_reads, __),
+		  }
 		: null;
 });
 // the rows open their form; a child table's rows have none of their own
@@ -520,6 +533,7 @@ const many = computed(() => {
 		return many_of(result.value.empty.doctypes, __, host.locale);
 	if (ex.counted.value) return ex.counted.value;
 	const s = ex.steps.value[0]?.source;
+	if (s?.type === "Dataset") return s.name;
 	return s ? plural(__(s.name)) : __("rows");
 });
 const refused_parts = computed(() => Object.values(ex.refused_parts).flat());
@@ -668,6 +682,7 @@ const first_root = computed(() =>
 				failed: ex.sources_failed.value,
 				retry: () => ex.load_sources().catch(() => null),
 				metrics: true,
+				datasets: true,
 		  })
 );
 function first_pick({ item }) {
@@ -1316,6 +1331,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:total="table ? table.total : null"
 					:total_capped="!!table?.total_capped"
 					:partial="table?.partial || null"
+					:read_from="table?.read_from || ''"
 					:sort="sorted_step?.sort"
 					sortable
 					:head_menu="head_menu"

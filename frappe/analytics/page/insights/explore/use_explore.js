@@ -15,6 +15,7 @@ import { write_chart } from "../charts.js";
 import { can_retry, error_text, stale_note } from "../errors.js";
 import { today } from "../dates.js";
 import {
+	explore_href,
 	explore_intent,
 	go,
 	run_over_chart,
@@ -34,6 +35,7 @@ import {
 	without_over,
 	chart_type_at,
 	date_field_of,
+	reads_own_rows,
 	offered_date_field,
 	distinct_labels,
 	is_empty_step,
@@ -386,6 +388,11 @@ export function use_explore(props, { embedded = false } = {}) {
 
 	function default_columns(i) {
 		const s = steps.value[i];
+		// a Dataset's rows: its declared columns, as its writer ordered them
+		if (s.source.type === "Dataset")
+			return base_fields(i)
+				.filter((f) => !f.via)
+				.map((f) => f.fieldname);
 		if (s.source.type !== "DocType") return [];
 		const have = new Set(base_fields(i).map((f) => f.fieldname));
 		const meta = meta_now(s.source.name);
@@ -830,7 +837,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			// DocType's only: a later step's key changes with every edit before it, and a step just
 			// made opens its picker at once (ticket 164 review)
 			fields_state: computed(() =>
-				steps.value[i]?.source.type !== "DocType" || described[source_key(i)]
+				!reads_own_rows(steps.value[i]?.source) || described[source_key(i)]
 					? null
 					: fields_failed[source_key(i)]
 					? "failed"
@@ -924,6 +931,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		if (!step.value) return "";
 		const first = steps.value[0].source;
 		const before = shown.value > 0 ? steps.value[shown.value - 1].group[0] : null;
+		// a Dataset's name already names its rows ("Document Changes"): it is not made plural
+		if (!before && first.type === "Dataset") return first.name;
 		return plural(
 			before ? word(shown.value - 1, before.field) : __(first.label || first.name)
 		);
@@ -1061,6 +1070,11 @@ export function use_explore(props, { embedded = false } = {}) {
 		how = { fresh: true },
 		replace = false
 	) {
+		if (type === "Dataset") {
+			if (props.query?.dataset === name && !props.route?.[0] && !how.kept) return;
+			explore_intent(`Dataset:${name}`, how);
+			return go(host, explore_href({ dataset: name }), { replace });
+		}
 		const parent = parent_doctype ? `?parent=${encodeURIComponent(parent_doctype)}` : "";
 		// the source on screen picked again: nothing opens, so nothing is marked
 		if (is_here(name, parent_doctype) && !how.kept) return;
@@ -1209,7 +1223,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		const q = props.query || {};
 		const doctype = props.route[0] ? decodeURIComponent(props.route[0]) : null;
 		// the pick that opened this, taken at once, so a mark never outlives its opening
-		const intent = embedded ? null : take_explore_intent(doctype);
+		const intent = embedded
+			? null
+			: take_explore_intent(q.dataset && !doctype ? `Dataset:${q.dataset}` : doctype);
 		let next = null;
 		let next_at = 0;
 		try {
@@ -1330,13 +1346,52 @@ export function use_explore(props, { embedded = false } = {}) {
 				if (chart_type) next[next.length - 1].chart_type = chart_type;
 				next_at = next.length - 1;
 				take_baseline = true;
+			} else if (q.dataset && !doctype && !q.metric) {
+				// a Dataset opens as a DocType does, on its rows, with the work kept on it
+				const source = { type: "Dataset", name: q.dataset };
+				const own = intent;
+				next = [new_step(source)];
+				const filters = parse(q.filters);
+				if (Array.isArray(filters)) {
+					const shown = filters_from_spec(filters) || { filters: [], joins: [] };
+					next[0].filters = shown.filters;
+					next[0].joins = shown.joins;
+				}
+				draft_key = `${source.type}:${source.name}`;
+				take_baseline = true;
+				const plain = !embedded && !filters;
+				const store = plain && own ? browser_storage() : null;
+				if (own?.fresh && store) keep_aside(store, draft_key);
+				if (own?.kept && store) take_kept(store, own.kept, draft_key);
+				const draft = plain && !own?.fresh ? read_draft(draft_key) : null;
+				if (plain && own?.fresh) note.value = offer_kept(draft_key);
+				if (draft?.steps?.length && !same_work(draft.steps, next)) {
+					take_baseline = false;
+					baseline.value = JSON.stringify(next);
+					next = draft.steps;
+					next_at = draft.at || 0;
+					chart_ref.value = draft.chart || null;
+					note.value = {
+						text: __("Your unsaved work here is back."),
+						action: { label: __("Start over"), onClick: start_over },
+					};
+				}
 			} else if (doctype || q.metric) {
-				let source = doctype ? { type: "DocType", name: doctype } : null;
+				// a Metric on a Dataset opens on the Dataset, as one on a DocType opens on it
+				let source = doctype
+					? { type: "DocType", name: doctype }
+					: q.dataset
+					? { type: "Dataset", name: q.dataset }
+					: null;
 				if (source && q.parent) source.parent_doctype = q.parent;
 				// a child table opened without its document (an address, a kept draft, a link) is
 				// the Source picker's "Rows of …": read through its parent, which the address then
 				// names, so it starts as that does, with the document's status (critic 7 #3)
-				if (source && !q.parent && (await load_meta(source.name))?.istable) {
+				if (
+					source?.type === "DocType" &&
+					!q.parent &&
+					(await load_meta(source.name))?.istable
+				) {
 					const out = await call("frappe.analytics.api.describe_source", {
 						source: { doctype: source.name },
 					});
@@ -1357,12 +1412,14 @@ export function use_explore(props, { embedded = false } = {}) {
 				// with a DocType given, the metric's date only picks the grouping: a failed lookup opens it ungrouped
 				const info = q.metric ? metric_info([q.metric]) : null;
 				const known = info
-					? (await (doctype ? info.catch(() => ({})) : info))[q.metric]
+					? (await (source ? info.catch(() => ({})) : info))[q.metric]
 					: null;
 				if (!source && q.metric) {
-					if (!known?.doctype)
+					if (!known?.doctype && !known?.dataset)
 						throw new Error(__("Metric {0} not found, or not one source", [q.metric]));
-					source = { type: "DocType", name: known.doctype };
+					source = known.dataset
+						? { type: "Dataset", name: known.dataset }
+						: { type: "DocType", name: known.doctype };
 				}
 				next = [new_step(source)];
 				const filters = parse(q.filters);
@@ -1374,7 +1431,11 @@ export function use_explore(props, { embedded = false } = {}) {
 						await load_meta(source.parent_doctype)
 					);
 				if (Array.isArray(filters)) {
-					const given = list_filters(source.name, filters);
+					// a Dataset has no child tables: its filters are its own columns'
+					const given =
+						source.type === "Dataset"
+							? { filters, dropped: 0 }
+							: list_filters(source.name, filters);
 					const shown = filters_from_spec(given.filters) || { filters: [], joins: [] };
 					next[0].filters = shown.filters;
 					next[0].joins = shown.joins;
@@ -1394,7 +1455,11 @@ export function use_explore(props, { embedded = false } = {}) {
 				}
 				if (q.metric) next[0].numbers = [with_id({ kind: "saved", name: q.metric })];
 				// a metric opens as its page draws it: by month along its date
-				if (known?.date_field && known.doctype === source.name) {
+				const of_source =
+					source.type === "Dataset"
+						? known?.dataset === source.name
+						: known?.doctype === source.name;
+				if (known?.date_field && of_source) {
 					next[0].group = [{ field: known.date_field, interval: "Monthly" }];
 					next[0].chart_type = "Bar";
 				}
@@ -1520,6 +1585,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			return `${base}?spec=${encodeURIComponent(JSON.stringify(spec.value))}`;
 		const path = s.source.type === "DocType" ? `/${encodeURIComponent(s.source.name)}` : "";
 		const q = new URLSearchParams();
+		if (s.source.type === "Dataset") q.set("dataset", s.source.name);
 		// a child table's rows name their document, or the link reopens on another (critic 7 #3)
 		if (s.source.parent_doctype) q.set("parent", s.source.parent_doctype);
 		if (step.value.filters.length)

@@ -33,9 +33,7 @@ const edit = computed(() => m.can_write.value);
 provide("explore", {
 	step: computed(() => ({
 		get source() {
-			const source = { type: "DocType", name: doc.document_type };
-			if (doc.parent_doctype) source.parent_doctype = doc.parent_doctype;
-			return source;
+			return m.source.value || { type: "DocType", name: null };
 		},
 		get filters() {
 			return m.parse_filters(doc.filters);
@@ -73,12 +71,14 @@ let sources = null;
 function source_root() {
 	// Explore's list of DocTypes (one list, grammar N7), under the metric's own words
 	const own = { title: __("Source"), placeholder: __("Count or add up the rows of…") };
-	const level = reactive({ ...source_level(sources), ...own });
+	const level = reactive({ ...source_level(sources, { datasets: true }), ...own });
 	if (!sources)
 		call("frappe.analytics.api.get_sources")
 			.then((s) => {
 				sources = s || { doctypes: [] };
-				Object.assign(level, source_level(sources), own, { loading: false });
+				Object.assign(level, source_level(sources, { datasets: true }), own, {
+					loading: false,
+				});
 			})
 			.catch(() => {
 				level.loading = false;
@@ -92,13 +92,7 @@ function source_root() {
 // offers no saved metric and no formula (grammar N7, critic 5 #7)
 
 const view = {
-	step: computed(() => ({
-		source: {
-			type: "DocType",
-			name: doc.document_type,
-			...(doc.parent_doctype ? { parent_doctype: doc.parent_doctype } : {}),
-		},
-	})),
+	step: computed(() => ({ source: m.source.value || { type: "DocType", name: null } })),
 	fields: m.fields,
 };
 // getters, so a picker opened while the fields load fills when they come (T4)
@@ -157,7 +151,7 @@ function date_root() {
 
 function pick({ item, path }) {
 	const what = open.value?.what;
-	if (what === "source") m.set_source(item.source.name);
+	if (what === "source") m.set_source(item.source);
 	else if (what === "date") doc.date_field = item.key || null;
 	else if (what === "value") {
 		const number = item.number || {};
@@ -175,7 +169,9 @@ function pick({ item, path }) {
 
 // an amount says which currency it is in, as the value picker said it (critic 7 #17)
 const value_unit = computed(() =>
-	doc.aggregate === "Count" ? "" : amount_unit(m.fields.value, doc.document_type, doc.field, __)
+	doc.aggregate === "Count"
+		? ""
+		: amount_unit(m.fields.value, m.source.value?.name, doc.field, __)
 );
 // and its name is the field's without the currency the value says, as Explore's item names it
 const value_name = computed(() =>
@@ -280,9 +276,9 @@ const format_text = computed(() =>
 				data-section="source"
 			>
 				<Item
-					icon="lucide-table"
-					:label="doc.document_type ? __(doc.document_type) : ''"
-					:placeholder="__('Pick a DocType')"
+					:icon="doc.dataset ? 'lucide-database' : 'lucide-table'"
+					:label="m.source.value ? __(m.source.value.name) : ''"
+					:placeholder="__('Pick a DocType or a Dataset')"
 					:active="open?.what === 'source'"
 					:removable="false"
 					:readonly="!edit"
@@ -291,16 +287,18 @@ const format_text = computed(() =>
 					@open="
 						(el) =>
 							open_from('source', el, source_root(), [
-								`DocType:${doc.document_type}`,
+								doc.dataset
+									? `Dataset:${doc.dataset}`
+									: `DocType:${doc.document_type}`,
 							])
 					"
 				/>
 			</Section>
-			<FiltersSection v-if="doc.document_type" :readonly="!edit" />
+			<FiltersSection v-if="m.has_source.value" :readonly="!edit" />
 			<Section
 				:title="__('Value')"
 				:can_add="false"
-				:count="doc.document_type ? 1 : 0"
+				:count="m.has_source.value ? 1 : 0"
 				:empty="__('Pick a source first')"
 				:readonly="!edit"
 				data-section="values"
@@ -332,7 +330,7 @@ const format_text = computed(() =>
 			<Section
 				:title="__('Date')"
 				:can_add="false"
-				:count="doc.document_type ? 1 : 0"
+				:count="m.has_source.value ? 1 : 0"
 				:empty="__('Pick a source first')"
 				:readonly="!edit"
 				data-section="date"

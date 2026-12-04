@@ -2789,6 +2789,8 @@ def get_home(text: str | None = None) -> dict:
 	# a search's DocTypes are Explore's own list (get_sources), found as every picker finds them
 	if not text:
 		home["doctypes"] = _with_counts(_worked_with(metrics))
+		# a Dataset sits among them, without a count: counting would run its query (choice 25 A)
+		home["datasets"] = [{"name": d.name, "description": d.description} for d in datasets.readable()]
 	return home
 
 

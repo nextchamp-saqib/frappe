@@ -51,7 +51,7 @@ function self_of(v) {
 function self_label(v) {
 	const s = v.step.value?.source;
 	if (!s) return "";
-	if (s.type === "DocType") return __(s.label || s.name);
+	if (s.type === "DocType" || s.type === "Dataset") return __(s.label || s.name);
 	return __("The result before");
 }
 
@@ -863,7 +863,14 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 								{
 									label: __("Of other DocTypes"),
 									items: others.map((m) =>
-										item(m, m.doctype ? __(m.doctype) : __("several DocTypes"))
+										item(
+											m,
+											m.doctype
+												? __(m.doctype)
+												: m.dataset
+												? __("Dataset {0}", [m.dataset])
+												: __("several DocTypes")
+										)
 									),
 								},
 							].filter((g) => g.items.length),
@@ -917,7 +924,7 @@ export function nouns(source) {
 // DocTypes (grammar T1); the Source item of a step does not, a metric being a value of it
 export function source_level(
 	sources,
-	{ current = null, tables = [], failed = false, retry, metrics = false } = {}
+	{ current = null, tables = [], failed = false, retry, metrics = false, datasets = false } = {}
 ) {
 	if (!sources && failed)
 		return {
@@ -975,6 +982,21 @@ export function source_level(
 			metric: m,
 		})),
 	};
+	// the Datasets the person may read, a group of their own, as Metrics are (choice 25 A): a row
+	// says which DocTypes it reads to its writer, else what it is
+	const dataset_group = {
+		label: __("Datasets"),
+		items: (datasets ? sources.datasets || [] : []).map((d) => ({
+			key: `Dataset:${d.name}`,
+			label: d.label || d.name,
+			hint: d.reads?.length ? d.reads.map((r) => __(r)).join(", ") : __("Dataset"),
+			hint_searched: false,
+			terms: [d.description || "", ...(d.reads || [])].join(" "),
+			icon: "lucide-database",
+			source: { type: "Dataset", name: d.name },
+		})),
+	};
+	if (dataset_group.items.length) groups.push(dataset_group);
 	if (saved.length) groups.push(metric_group);
 	for (const m of order)
 		groups.push({ label: __(m || "Other"), items: modules.get(m).map(row) });
@@ -1001,10 +1023,15 @@ export function source_level(
 				...doctypes.map(row),
 			],
 		},
+		dataset_group,
 		metric_group,
 	];
 	return {
-		placeholder: saved.length ? __("Search DocTypes and metrics") : __("Search DocTypes"),
+		placeholder: saved.length
+			? __("Search DocTypes and metrics")
+			: dataset_group.items.length
+			? __("Search DocTypes and Datasets")
+			: __("Search DocTypes"),
 		noun: saved.length ? __("DocType or metric") : __("DocType"),
 		hints: "always",
 		fixed: true,

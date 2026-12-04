@@ -30,6 +30,7 @@ export function metric_fields(spec) {
 		...out,
 		type: "Aggregate",
 		document_type: s.doctype || null,
+		dataset: s.dataset || null,
 		parent_doctype: s.parent_doctype || null,
 		aggregate: AGGREGATE_WORDS[s.aggregate] || "Count",
 		field: s.field || null,
@@ -42,7 +43,8 @@ export function metric_fields(spec) {
 /** The spec a Metric stores of the page's fields. A formula's parts keep the keys they have in
  * `before` (the spec as stored), so a part renamed since keeps the key its answers carry. */
 export function metric_spec(d, before = null) {
-	const out = { version: 1 };
+	// a Dataset's metric is a spec of the version that knows the key
+	const out = { version: d.type !== "Formula" && d.dataset ? 2 : 1 };
 	if (d.type === "Formula") {
 		const kept = Object.fromEntries((before?.parts || []).map((p) => [p.metric, p.key]));
 		const taken = new Set();
@@ -59,7 +61,8 @@ export function metric_spec(d, before = null) {
 		out.parts = Object.entries(keys).map(([metric, key]) => ({ metric, key }));
 	} else {
 		const aggregate = SPEC_AGGREGATES[d.aggregate || "Count"] || "count";
-		out.doctype = d.document_type || null;
+		if (d.dataset) out.dataset = d.dataset;
+		else out.doctype = d.document_type || null;
 		if (d.parent_doctype) out.parent_doctype = d.parent_doctype;
 		out.aggregate = aggregate;
 		if (aggregate !== "count" && d.field) out.field = d.field;

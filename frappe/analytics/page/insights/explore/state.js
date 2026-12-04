@@ -81,7 +81,7 @@ const NUMERIC = ["Int", "Float", "Currency", "Percent", "Duration"];
 
 export function new_step(source) {
 	return {
-		source, // {type: "DocType", name, parent_doctype?} | {type: "Result"}
+		source, // {type: "DocType", name, parent_doctype?} | {type: "Dataset", name} | {type: "Result"}
 		filters: [], // [fieldname, operator, value]
 		// how each filter joins the one before it, by its place: "or", else "and" (choice 11, C)
 		joins: [],
@@ -432,10 +432,15 @@ export function pick_date_field(fields, step = null) {
 	return dates[0]?.fieldname || null;
 }
 
-/** What a step reads, as the spec names a source: `{doctype, parent_doctype?}` or `{step}`. */
+/** Whether a step reads rows of its own (a DocType's, a Dataset's), not an earlier step's. */
+export const reads_own_rows = (source) => source?.type === "DocType" || source?.type === "Dataset";
+
+/** What a step reads, as the spec names a source: `{doctype, parent_doctype?}`, `{dataset}` or
+ * `{step}`. */
 export function source_of(steps, i, ctx = {}) {
 	const s = steps[i].source;
 	if (s.type === "Result") return { step: result_name(steps, i - 1, ctx) };
+	if (s.type === "Dataset") return { dataset: s.name };
 	const out = { doctype: s.name };
 	if (s.parent_doctype) out.parent_doctype = s.parent_doctype;
 	return out;
@@ -911,7 +916,21 @@ export function rows_of_result(out) {
 		...(out.limited_by ? { limited_by: out.limited_by } : {}),
 		// the conditions compared in each currency, said by the filters over these rows (critic 6 #5)
 		...(out.in_each_currency ? { in_each_currency: out.in_each_currency } : {}),
+		...(out.dataset_reads ? { dataset_reads: out.dataset_reads } : {}),
 	};
+}
+
+/** The foot's word on a Dataset's rows (choice 25 A): read from its query now, in so long. */
+export function read_from_query(
+	reads,
+	__ = (t, a = []) => t.replace(/\{(\d+)\}/g, (_, i) => a[i])
+) {
+	if (!reads?.length) return "";
+	const s = reads.reduce((n, r) => n + (r.seconds || 0), 0);
+	const said = s < 0.1 ? "0.1" : s < 10 ? s.toFixed(1) : String(Math.round(s));
+	return reads.length === 1
+		? __("read from its query now, in {0} s", [said])
+		: __("read from {0} queries now, in {1} s", [reads.length, said]);
 }
 
 /** A step's spec as the step after it reads it: never with the rest as "Other", which is no group
@@ -933,8 +952,7 @@ export function rows_args(steps, i, default_columns, ctx = {}) {
 		columns: step.columns || default_columns || [],
 	};
 	if (step.filters.length) rows.filters = spec_filters(step.filters, step.joins);
-	const date_field =
-		step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
+	const date_field = reads_own_rows(step.source) ? date_field_of(step, ctx.fields?.[i]) : null;
 	const period = range_as_filter(step.range, date_field, ctx.today);
 	if (period) rows.filters = [...(rows.filters || []), period];
 	const calculated = spec_columns(step);
@@ -999,8 +1017,7 @@ export function list_spec(steps, i, default_columns, ctx = {}) {
 	if (related.length) rows.related = related;
 	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
 	// its date even with no period of its own: a dashboard's period reads it
-	const date_field =
-		step.source.type === "DocType" ? date_field_of(step, ctx.fields?.[i]) : null;
+	const date_field = reads_own_rows(step.source) ? date_field_of(step, ctx.fields?.[i]) : null;
 	if (date_field) rows.date_field = date_field;
 	if (date_field && step.range) rows.time = { range: { ...step.range } };
 	if (step.limit) rows.limit = step.limit;
@@ -1013,14 +1030,18 @@ export function list_spec(steps, i, default_columns, ctx = {}) {
  * an earlier result, a filter it cannot show). */
 export function steps_from_rows(rows) {
 	const source = rows?.source;
-	if (!source?.doctype || rows.steps) return null;
+	if (!(source?.doctype || source?.dataset) || rows.steps) return null;
 	const shown = filters_from_spec(rows.filters);
 	if (!shown) return null;
-	const step = new_step({
-		type: "DocType",
-		name: source.doctype,
-		...(source.parent_doctype ? { parent_doctype: source.parent_doctype } : {}),
-	});
+	const step = new_step(
+		source.dataset
+			? { type: "Dataset", name: source.dataset }
+			: {
+					type: "DocType",
+					name: source.doctype,
+					...(source.parent_doctype ? { parent_doctype: source.parent_doctype } : {}),
+			  }
+	);
 	step.columns = [...(rows.columns || [])];
 	step.filters = shown.filters;
 	step.joins = shown.joins;
@@ -1595,13 +1616,16 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (keys.size > 1 && [...keys].some((x) => !x.startsWith("doctype\u0000"))) return null;
 	const date_field = reads.find((r) => r.key === home && r.date_field)?.date_field || null;
 	const own = (d) => {
-		if (!d || d.kind !== "field" || !d.doctype) return;
+		if (!d || d.kind !== "field" || !(d.doctype || d.dataset)) return;
 		if (source_key(d) === home) {
 			delete d.doctype;
+			delete d.dataset;
 			delete d.date_field;
 			delete d.parent_doctype;
-		} else if (d.parent_doctype) throw new Error("child");
-		else if (!d.date_field) delete d.date_field;
+		} else if (d.parent_doctype || d.dataset) {
+			// a value read beside the step's own source is a DocType's: a child's or a Dataset's is not
+			throw new Error("child");
+		} else if (!d.date_field) delete d.date_field;
 	};
 	try {
 		for (const n of numbers) [n, ...(n.parts || [])].forEach(own);
@@ -1629,6 +1653,8 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			if (spec.limit && spec.other) grouped.other = true;
 			return steps;
 		}
+	} else if (kind === "dataset") {
+		steps = [new_step({ type: "Dataset", name })];
 	} else {
 		const source = { type: "DocType", name };
 		if (parent_doctype) source.parent_doctype = parent_doctype;
@@ -1699,6 +1725,7 @@ function plain_filters(spec) {
 
 function source_key(s) {
 	if (s.step) return `step\u0000${s.step}\u0000`;
+	if (s.dataset) return `dataset\u0000${s.dataset}\u0000`;
 	return `doctype\u0000${s.doctype}\u0000${s.parent_doctype || ""}`;
 }
 
@@ -1846,6 +1873,7 @@ function number_from_metric(m, id_of = () => null) {
 		field: d.aggregate === "count" ? null : d.field || null,
 		where: (d.filters || []).map((f) => [...f]),
 		...(d.doctype ? { doctype: d.doctype, date_field: d.date_field || null } : {}),
+		...(d.dataset ? { dataset: d.dataset, date_field: d.date_field || null } : {}),
 		...(d.parent_doctype ? { parent_doctype: d.parent_doctype } : {}),
 		// where an amount's currency is read when its field does not say it
 		...(d.currency ? { currency: d.currency } : {}),

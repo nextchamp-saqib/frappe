@@ -36,12 +36,14 @@ const root = computed(() =>
 				tables: tables.value,
 				failed: ex.sources_failed.value,
 				retry: () => ex.load_sources().catch(() => null),
+				datasets: true,
 		  })
 		: null
 );
 const current = computed(() => {
 	const s = first.value;
 	if (!s) return [];
+	if (s.type === "Dataset") return [`Dataset:${s.name}`];
 	return [s.parent_doctype ? `Table:${s.name}` : `DocType:${s.name}`];
 });
 function show(el) {
@@ -52,7 +54,11 @@ function picked({ item }) {
 	const s = item?.source;
 	if (!s) return;
 	const here = first.value;
-	if (here?.name === s.name && (here.parent_doctype || null) === (s.parent_doctype || null))
+	if (
+		here?.type === s.type &&
+		here?.name === s.name &&
+		(here.parent_doctype || null) === (s.parent_doctype || null)
+	)
 		return;
 	// a saved chart stays itself on another source; Explore opens the source picked
 	if (ex.chart_ref.value) ex.change_source(s);

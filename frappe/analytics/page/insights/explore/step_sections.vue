@@ -30,7 +30,7 @@ const view = ex.view(props.index);
 provide("explore", view);
 const step = computed(() => view.step.value);
 const source_name = computed(() =>
-	step.value?.source.type === "DocType"
+	step.value?.source.type === "DocType" || step.value?.source.type === "Dataset"
 		? __(step.value.source.label || step.value.source.name)
 		: __("the result before")
 );

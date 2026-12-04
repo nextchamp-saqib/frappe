@@ -48,6 +48,8 @@ const props = defineProps({
 	clickable: { type: Boolean, default: false },
 	// the result's partial buckets (frappe.analytics.engine), said on the period's first and last row
 	partial: { type: Object, default: null },
+	// a Dataset's rows: "read from its query now, in 0.4 s", after the count
+	read_from: { type: String, default: "" },
 });
 const emit = defineEmits(["sort", "more", "action", "open"]);
 const host = useHost();
@@ -136,9 +138,14 @@ const has_more = computed(
 				data-load-more
 				@click="emit('more')"
 			/>
-			<span aria-live="polite">{{
-				__("{0} of {1}", [number(rows.length), number(count) + (total_capped ? "+" : "")])
-			}}</span>
+			<span aria-live="polite"
+				>{{
+					__("{0} of {1}", [
+						number(rows.length),
+						number(count) + (total_capped ? "+" : ""),
+					])
+				}}<template v-if="read_from"> · {{ read_from }}</template></span
+			>
 			<ScrollButtons
 				v-if="sideways.left || sideways.right"
 				:left="sideways.left"

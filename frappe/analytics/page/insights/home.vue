@@ -117,16 +117,31 @@ const options = computed(() => {
 				shown: 5,
 				// in find_doctypes' order: the ones the person works with first
 				ranked: true,
-				items: find_doctypes(r.sources, text.value).map((d) => ({
-					key: `doctype:${d.name}`,
-					icon: "lucide-table",
-					label: d.label || __(d.name),
-					hint: __("See its rows, group and chart them"),
-					hint_searched: false,
-					...doctype_words(d),
-					href: explore_href({ doctype: d.name }),
-					go: () => open_explore({ doctype: d.name }),
-				})),
+				items: find_doctypes(r.sources, text.value)
+					.map((d) => ({
+						key: `doctype:${d.name}`,
+						icon: "lucide-table",
+						label: d.label || __(d.name),
+						hint: __("See its rows, group and chart them"),
+						hint_searched: false,
+						...doctype_words(d),
+						href: explore_href({ doctype: d.name }),
+						go: () => open_explore({ doctype: d.name }),
+					}))
+					.concat(
+						(r.sources?.datasets || [])
+							.filter((d) =>
+								d.name.toLowerCase().includes(text.value.trim().toLowerCase())
+							)
+							.map((d) => ({
+								key: `dataset:${d.name}`,
+								icon: "lucide-database",
+								label: d.name,
+								hint: __("Dataset"),
+								href: explore_href({ dataset: d.name }),
+								go: () => open_explore({ dataset: d.name }),
+							}))
+					),
 			},
 			{
 				label: __("Metrics"),
@@ -229,7 +244,10 @@ function follow(event, then) {
 const open_explore = (target) => {
 	// a DocType picked here starts fresh, and Explore asked for here shows its sources: work left
 	// unsaved is offered, not laid over them
-	if (!target.filters && !target.metric) explore_intent(target.doctype || null, { fresh: true });
+	if (!target.filters && !target.metric)
+		explore_intent(target.dataset ? `Dataset:${target.dataset}` : target.doctype || null, {
+			fresh: true,
+		});
 	go(host, explore_href(target));
 };
 const open_dashboard = (dashboard) => go(host, dashboard_door(dashboard));
@@ -424,6 +442,33 @@ const CARD =
 								}}</span>
 								<span class="truncate text-sm text-ink-gray-5">{{
 									rows(doctype.count, doctype.capped)
+								}}</span>
+							</span>
+							<span
+								class="lucide-chevron-right ml-auto size-4 shrink-0 text-ink-gray-4"
+								aria-hidden="true"
+							/>
+						</a>
+						<a
+							v-for="d in home.datasets || []"
+							:key="`dataset:${d.name}`"
+							:href="explore_href({ dataset: d.name })"
+							:class="CARD"
+							data-home="dataset"
+							@click="follow($event, () => open_explore({ dataset: d.name }))"
+						>
+							<span
+								class="grid size-8 shrink-0 place-items-center rounded-4 bg-surface-gray-2"
+								aria-hidden="true"
+							>
+								<span class="lucide-database size-4 text-ink-gray-6" />
+							</span>
+							<span class="flex min-w-0 flex-col gap-1">
+								<span class="truncate text-base-medium text-ink-gray-8">{{
+									d.name
+								}}</span>
+								<span class="truncate text-sm text-ink-gray-5">{{
+									__("Dataset")
 								}}</span>
 							</span>
 							<span

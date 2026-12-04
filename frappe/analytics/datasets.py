@@ -133,10 +133,14 @@ def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[st
 				_("{0} ran longer than {1} seconds: group or filter in its query").format(label, TIMEOUT),
 				title=_("Dataset too slow"),
 			)
-		# the database's words quote the SQL: only for one who may read it
-		detail = f": {e}" if "System Manager" in frappe.get_roles() else ""
+		# the database's words quote the SQL: only for one who may read it; a reader is told who can help
+		if "System Manager" in frappe.get_roles():
+			frappe.throw(
+				_("{0}: the database refused its query: {1}").format(label, e), title=_("Dataset query")
+			)
 		frappe.throw(
-			_("{0}: the database refused its query{1}").format(label, detail), title=_("Dataset query")
+			_("{0} could not be read just now. A System Manager can see why.").format(label),
+			title=_("Dataset query"),
 		)
 	finally:
 		db.close()

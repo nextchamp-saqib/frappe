@@ -25,7 +25,13 @@ export function saved_metric_rows(saved, self, __ = ID) {
 		.map((m) => ({
 			...row(
 				m,
-				own(m) ? __("saved metric") : m.doctype ? __(m.doctype) : __("several DocTypes")
+				own(m)
+					? __("saved metric")
+					: m.doctype
+					? __(m.doctype)
+					: m.dataset
+					? __("Dataset {0}", [m.dataset])
+					: __("several DocTypes")
 			),
 			group: __("Saved metrics"),
 		}));

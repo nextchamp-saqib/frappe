@@ -274,7 +274,7 @@ class TestDatasetRead(IntegrationTestCase):
 		self.as_user(READER)
 		with self.assertRaises(frappe.ValidationError) as caught:
 			run(v2(metrics=[amount()]))
-		self.assertIn("the database refused its query", str(caught.exception))
+		self.assertIn("A System Manager can see why", str(caught.exception))
 		self.assertNotIn("nothing", str(caught.exception))
 		self.assertNotIn(TABLE, str(caught.exception))
 
@@ -308,8 +308,8 @@ class TestDatasetRead(IntegrationTestCase):
 		self.assertIn("amount", json.dumps(described))
 		answer = flow_tools.insights_query(spec=v2(metrics=[amount()]), ctx=ctx)
 		self.assertNotIn("error", answer)
-		# Explore has no screen for a Dataset yet: no link to it
-		self.assertNotIn("explore", answer)
+		# Explore opens a spec on a Dataset as it opens one on a DocType
+		self.assertIn("/desk/insights/explore?spec=", answer["explore"])
 		self.as_user(OTHER)
 		refused = flow_tools.insights_find(
 			dataset=NAME, ctx=ToolContext(session_id="ds-test", agent="Test Agent", user=OTHER)

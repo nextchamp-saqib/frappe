@@ -16,6 +16,7 @@ import DiscardDialog from "../discard_dialog.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
+import { read_from_query } from "../explore/state.js";
 import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
 import RenameDialog from "../metric/rename_dialog.vue";
 import { metric_holders } from "../in_use.js";
@@ -188,7 +189,15 @@ async function read_rows({ more = false } = {}) {
 const shown = computed(() => {
 	if (!can_write.value) {
 		const r = rows.value;
-		return r ? { columns: r.columns, rows: r.rows, total: r.total, pages: true } : null;
+		return r
+			? {
+					columns: r.columns,
+					rows: r.rows,
+					total: r.total,
+					pages: true,
+					read_from: read_from_query(r.dataset_reads, __),
+			  }
+			: null;
 	}
 	const r = run.value;
 	if (!r) return null;
@@ -419,7 +428,7 @@ function unsaved() {
 }
 ask_before_leaving(host, unsaved, () => discard_question.ask());
 
-const readonly_note = __("You can read this dataset; a System Manager can change it");
+const readonly_note = __("You can read this Dataset; a System Manager can change it");
 const columns_empty = computed(() =>
 	run_error.value
 		? __("Its columns show again when the query runs")
@@ -562,6 +571,7 @@ const columns_empty = computed(() =>
 					:message="__('It gives no rows')"
 					:detail="rows_error"
 					:total="shown ? shown.total : null"
+					:read_from="shown?.read_from || ''"
 					:pages="true"
 					:more_loading="more_loading"
 					data-dataset="rows"

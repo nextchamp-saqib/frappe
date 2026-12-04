@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { made_from_spec, why_fixed } from "./made_from.js";
+import { made_from_spec, made_from_steps, why_fixed } from "./made_from.js";
 
 const COUNT = { aggregate: "count", doctype: "Sales Invoice" };
 
@@ -117,5 +117,24 @@ test("a list is made from its source's rows", () => {
   assert.deepEqual(
     made_from_spec(list, (s) => s),
     [{ label: "Sales Order", kind: "Source", icon: "lucide-table" }]
+  );
+});
+
+test("a chart on a Dataset says it reads the Dataset", () => {
+  const spec = {
+    version: 2,
+    metrics: [{ key: "n", dataset: "Document Changes", aggregate: "count" }],
+    group_by: ["ref_doctype"],
+  };
+  assert.deepEqual(
+    made_from_spec(spec, (s) => s).map((m) => [m.label, m.kind]),
+    [["Document Changes", "Dataset"]]
+  );
+  assert.deepEqual(
+    made_from_steps(
+      [{ source: { type: "Dataset", name: "Document Changes" } }],
+      (s) => s
+    ).map((m) => m.kind),
+    ["Dataset"]
   );
 });
