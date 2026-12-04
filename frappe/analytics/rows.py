@@ -83,10 +83,11 @@ def formula_parts(q, m, point) -> dict:
 				"type": "Aggregate" if aggregate else "Formula",
 				"source": (part.dataset or part.step or part.doctype) if aggregate else None,
 				"step": bool(aggregate and part.step and not part.dataset),
-				"dataset": bool(aggregate and part.dataset),
 				"value": q.value_of(part, key),
 				# how its value prints: format, precision and currency
 				"column": engine.metric_column(part, q),
+				# a part on a Dataset: its source names the Dataset
+				**({"dataset": True} if aggregate and part.dataset else {}),
 			}
 		)
 	return {
