@@ -311,8 +311,9 @@ class TestDatasetSQL(IntegrationTestCase):
 			if frappe.db.db_type == "postgres"
 			else f"select nextval({SEQUENCE}) as n"
 		)
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaisesRegex(frappe.ValidationError, "only reads") as caught:
 			self.rows(bump)
+		self.assertNotIsInstance(caught.exception, frappe.InReadOnlyMode)
 		frappe.clear_last_message()
 		# the sequence was not moved: its first value is still to come
 		self.assertEqual(frappe.db.sql(bump)[0][0], 1)

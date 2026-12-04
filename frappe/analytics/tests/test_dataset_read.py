@@ -264,6 +264,20 @@ class TestDatasetRead(IntegrationTestCase):
 			frappe.get_doc("Dataset", NAME).check_permission("read")
 		self.assertNotIn(TABLE, json.dumps(api.describe_source({"dataset": NAME})))
 
+	def test_a_reader_gets_no_sql_when_the_query_fails(self):
+		frappe.db.set_value("Dataset", NAME, "query", f"select order_date, nothing from {TABLE}")
+		frappe.clear_document_cache("Dataset", NAME)
+		self.addCleanup(frappe.clear_document_cache, "Dataset", NAME)
+		self.addCleanup(frappe.db.set_value, "Dataset", NAME, "query", dataset_doc()["query"])
+		with self.assertRaisesRegex(frappe.ValidationError, "nothing"):
+			run(v2(metrics=[amount()]))
+		self.as_user(READER)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			run(v2(metrics=[amount()]))
+		self.assertIn("the database refused its query", str(caught.exception))
+		self.assertNotIn("nothing", str(caught.exception))
+		self.assertNotIn(TABLE, str(caught.exception))
+
 	def test_more_rows_than_the_cap_are_refused(self):
 		with patch.object(datasets, "MAX_ROWS", 10):
 			with self.assertRaisesRegex(frappe.ValidationError, "more than 10 rows"):
