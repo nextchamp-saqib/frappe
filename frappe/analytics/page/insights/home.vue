@@ -117,8 +117,21 @@ const options = computed(() => {
 				shown: 5,
 				// in find_doctypes' order: the ones the person works with first
 				ranked: true,
-				items: find_doctypes(r.sources, text.value)
-					.map((d) => ({
+				// a Dataset that holds the words leads: the few named tables, before the many DocTypes
+				items: [
+					...(r.sources?.datasets || [])
+						.filter((d) =>
+							d.name.toLowerCase().includes(text.value.trim().toLowerCase())
+						)
+						.map((d) => ({
+							key: `dataset:${d.name}`,
+							icon: "lucide-database",
+							label: d.name,
+							hint: __("Dataset"),
+							href: explore_href({ dataset: d.name }),
+							go: () => open_explore({ dataset: d.name }),
+						})),
+					...find_doctypes(r.sources, text.value).map((d) => ({
 						key: `doctype:${d.name}`,
 						icon: "lucide-table",
 						label: d.label || __(d.name),
@@ -127,21 +140,8 @@ const options = computed(() => {
 						...doctype_words(d),
 						href: explore_href({ doctype: d.name }),
 						go: () => open_explore({ doctype: d.name }),
-					}))
-					.concat(
-						(r.sources?.datasets || [])
-							.filter((d) =>
-								d.name.toLowerCase().includes(text.value.trim().toLowerCase())
-							)
-							.map((d) => ({
-								key: `dataset:${d.name}`,
-								icon: "lucide-database",
-								label: d.name,
-								hint: __("Dataset"),
-								href: explore_href({ dataset: d.name }),
-								go: () => open_explore({ dataset: d.name }),
-							}))
-					),
+					})),
+				],
 			},
 			{
 				label: __("Metrics"),
@@ -150,7 +150,11 @@ const options = computed(() => {
 					key: `metric:${m.name}`,
 					icon: metric_icon(m),
 					label: m.metric_name || m.name,
-					hint: m.doctype ? __("Metric of {0}", [__(m.doctype)]) : __("Formula"),
+					hint: m.doctype
+						? __("Metric of {0}", [__(m.doctype)])
+						: m.dataset
+						? __("Metric of {0}", [m.dataset])
+						: __("Formula"),
 					// the server finds a metric by its description too
 					terms: m.description || "",
 					href: metric_href(m.name),

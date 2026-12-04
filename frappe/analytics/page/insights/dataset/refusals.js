@@ -62,6 +62,21 @@ export function refusal(text, query, __ = ID) {
 			detail: __("Run the query to see what it gives now, then save."),
 		};
 	const refused = said.match(/the database refused its query(?::\s*([\s\S]*))?$/i);
+	// a column the tables do not have, as MariaDB, Postgres and SQLite name it
+	const unknown = refused?.[1]?.match(
+		/Unknown column '([^']+)'(?: in '([^']+)')?|column "?([^"\s]+)"? does not exist|no such column: (\S+)/i
+	);
+	if (unknown) {
+		const column = unknown[1] || unknown[3] || unknown[4];
+		const where = unknown[2] && !/field list|SELECT/i.test(unknown[2]) ? unknown[2] : "";
+		return {
+			kind: "unknown_column",
+			message: where
+				? __("No column {0} here, in {1}", [column, where])
+				: __("No column {0} here", [column]),
+			detail: __("Check its spelling, and that its table is in the query."),
+		};
+	}
 	if (refused)
 		return {
 			kind: "database",

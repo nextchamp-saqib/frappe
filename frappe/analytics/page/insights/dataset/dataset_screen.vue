@@ -460,7 +460,7 @@ const columns_empty = computed(() =>
 		<ResultState
 			v-else-if="is_new && !can_write"
 			kind="refused"
-			:message="__('You cannot make a dataset')"
+			:message="__('You cannot make a Dataset')"
 			:detail="
 				__('A Dataset reads the database with SQL, so only a System Manager writes one.')
 			"
@@ -509,13 +509,6 @@ const columns_empty = computed(() =>
 					:said="said"
 					@run="run_query"
 				/>
-				<p
-					v-else-if="doc.description"
-					class="whitespace-pre-line text-p-base text-ink-gray-7"
-					data-dataset="about"
-				>
-					{{ doc.description }}
-				</p>
 
 				<template v-if="can_write">
 					<ResultState

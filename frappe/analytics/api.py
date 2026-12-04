@@ -1560,6 +1560,7 @@ def get_datasets() -> list[dict]:
 def get_reader_roles() -> list[dict]:
 	"""The roles a Dataset's writer may add as its readers, each with how many enabled users hold it:
 	the roles Desk users are given, not the automatic ones."""
+	check_enabled()
 	datasets.only_writers()
 	users = frappe.qb.DocType("User")
 	has_role = frappe.qb.DocType("Has Role")

@@ -133,3 +133,22 @@ test("each refusal is said in the page's words", () => {
     ["database", "(1054, 'Unknown column')"]
   );
 });
+
+test("a column the tables do not have is named, on each database", () => {
+  for (const said of [
+    `The query: the database refused its query: (1054, "Unknown column 'nosuch' in 'WHERE'")`,
+    'The query: the database refused its query: column "nosuch" does not exist',
+    "The query: the database refused its query: no such column: nosuch",
+  ]) {
+    const r = refusal(said, "");
+    assert.equal(r.kind, "unknown_column");
+    assert.match(r.message, /^No column nosuch here/);
+  }
+  assert.equal(
+    refusal(
+      `x: the database refused its query: (1054, "Unknown column 'a.b' in 'WHERE'")`,
+      ""
+    ).message,
+    "No column a.b here, in WHERE"
+  );
+});

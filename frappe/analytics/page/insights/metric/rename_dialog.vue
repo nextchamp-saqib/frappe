@@ -21,7 +21,7 @@ const WORDS = {
 	Dataset: {
 		title: __("Rename Dataset"),
 		field: __("Dataset Name"),
-		note: __("Metrics and charts that read this dataset change with it."),
+		note: __("Metrics and charts that read this Dataset change with it."),
 		failed: __("Could not rename the dataset"),
 	},
 };

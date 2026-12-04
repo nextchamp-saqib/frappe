@@ -174,6 +174,10 @@ class TestDatasetScreens(IntegrationTestCase):
 			frappe.delete_doc("Dataset", RENAMED, force=True)
 
 	def test_a_read_says_how_long_its_query_took(self):
+		# a request starts with none and reads each Dataset once; tests share one request, so what
+		# those before read is let go
+		frappe.local.analytics_dataset_reads = None
+		frappe.local.analytics_dataset_sources = None
 		out = api.query({"version": 2, "metrics": [{"key": "n", "dataset": NAME, "aggregate": "count"}]})
 		self.assertEqual([(r["name"], r["rows"]) for r in out["dataset_reads"]], [(NAME, 40)])
 		rows = api.get_rows({"version": 2, "source": {"dataset": NAME}, "columns": ["region"]}, limit=5)

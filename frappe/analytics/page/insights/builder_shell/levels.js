@@ -1004,6 +1004,9 @@ export function source_level(
 	// saying where it sits, and the metrics after them as on home: under the headings, "invoices"
 	// listed eleven tables of Sales Invoice above it (critic 6 #13)
 	const searched = [
+		// the few Datasets lead the many DocTypes when both hold the name: groups go by their
+		// closest match first, so one found only by its description stays under a DocType's name
+		dataset_group,
 		{
 			label: __("DocTypes"),
 			by_use: true,
@@ -1023,15 +1026,17 @@ export function source_level(
 				...doctypes.map(row),
 			],
 		},
-		dataset_group,
 		metric_group,
 	];
 	return {
-		placeholder: saved.length
-			? __("Search DocTypes and metrics")
-			: dataset_group.items.length
-			? __("Search DocTypes and Datasets")
-			: __("Search DocTypes"),
+		placeholder:
+			saved.length && dataset_group.items.length
+				? __("Search DocTypes, Datasets and metrics")
+				: saved.length
+				? __("Search DocTypes and metrics")
+				: dataset_group.items.length
+				? __("Search DocTypes and Datasets")
+				: __("Search DocTypes"),
 		noun: saved.length ? __("DocType or metric") : __("DocType"),
 		hints: "always",
 		fixed: true,

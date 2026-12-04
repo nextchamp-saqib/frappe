@@ -102,9 +102,10 @@ function open_type(c, el) {
 			{ doctypes, currencies: () => currencies(c), label_editor },
 			__
 		),
+		// it opens on its label and types, as every column's does, its type checked; a Link's
+		// DocType and a Currency's currency are one step on
 		current: type_current(c),
-		// a Link or a Currency opens on its DocType or its currency, Back to the types
-		depth: ["Link", "Currency"].includes(c.fieldtype) && c.options ? 1 : 0,
+		depth: 0,
 	};
 }
 function open_roles({ anchor, opener }) {
