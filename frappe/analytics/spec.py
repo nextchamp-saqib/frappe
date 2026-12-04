@@ -28,7 +28,7 @@ from typing import Any, NamedTuple
 import frappe
 from frappe import _, _lt
 
-CURRENT_VERSION = 1
+CURRENT_VERSION = 2
 
 # A place is `<shape>.<key>`, a value of a fixed list `<shape>.<key>=<value>`. A shape is what the
 # readers read wherever it sits: a step and a formula's part are a query and a metric. A filter is a
@@ -177,6 +177,11 @@ KEY_VERSIONS: dict[str, int] = dict.fromkeys(
 	),
 	1,
 )
+KEY_VERSIONS |= {
+	# a Dataset as a metric's and a list's source, beside a DocType (`frappe.analytics.datasets`)
+	"metric.dataset": 2,
+	"source.dataset": 2,
+}
 
 
 class Upgrade(NamedTuple):
@@ -190,13 +195,24 @@ class Upgrade(NamedTuple):
 	after: dict | None = None
 
 
+def as_it_is(value: dict) -> dict:
+	"""The upgrade of a version whose next only adds places: what it stored reads as it is."""
+	return value
+
+
 # what is stored -> version n -> its upgrade to n + 1
 UPGRADES: dict[str, dict[int, Upgrade]] = {
-	"query": {},
-	"rows": {},
-	"options": {},
-	"dashboard_filters": {},
-	"metric": {},
+	kind: {1: Upgrade(as_it_is, before=example, after=example)}
+	for kind, example in (
+		(
+			"query",
+			{"version": 1, "metrics": [{"key": "n", "label": "N", "doctype": "ToDo", "aggregate": "count"}]},
+		),
+		("rows", {"version": 1, "source": {"doctype": "ToDo"}, "columns": ["description"]}),
+		("options", {"version": 1, "title": "ToDos"}),
+		("dashboard_filters", {"version": 1, "filters": [{"fieldname": "status"}]}),
+		("metric", {"version": 1, "doctype": "ToDo", "aggregate": "count"}),
+	)
 }
 
 # the places and values read while `dump` reads what it writes, to learn its version
@@ -420,13 +436,16 @@ class SavedMetric:
 
 @dataclass(frozen=True, slots=True)
 class AggregateMetric:
-	"""An aggregate of a DocType's rows (`doctype`) or of an earlier step's rows (`step`)."""
+	"""An aggregate of a DocType's rows (`doctype`), of an earlier step's rows (`step`) or of a
+	Dataset's rows (`dataset`). The engine reads a Dataset's as a step's: while a query runs, a
+	metric on a Dataset holds both, the step being the query's own (`engine.Query.resolve`)."""
 
 	key: str
 	label: str
 	aggregate: str
 	doctype: str | None = None
 	step: str | None = None
+	dataset: str | None = None
 	parent_doctype: str | None = None
 	field: str | None = None
 	filters: tuple[Filter, ...] = ()
@@ -602,10 +621,19 @@ class Spec:
 
 
 @dataclass(frozen=True, slots=True)
+class DatasetStep:
+	"""The rows of a Dataset as an earlier step's: a query's own step, made while it runs, never
+	parsed or stored (`dump` leaves it out)."""
+
+	dataset: str
+
+
+@dataclass(frozen=True, slots=True)
 class Source:
 	doctype: str | None = None
 	parent_doctype: str | None = None
 	step: str | None = None
+	dataset: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1191,12 +1219,9 @@ def _metric(value, where: str, part=False) -> Metric:
 
 	r = _Reader(value, where).object("metric", "a metric")
 	aggregate = _choice(r.get("aggregate"), "metric.aggregate", f"{where}.aggregate")
-	doctype = _text(r.get("doctype"), f"{where}.doctype", required=False)
-	step = _text(r.get("step"), f"{where}.step", required=False, most=MAX_STEP_NAME)
-	if bool(doctype) == bool(step):
-		refuse(_("{0} needs one of doctype and step").format(where))
-	if step and r.get("parent_doctype"):
-		refuse(_("{0}: a step has no parent_doctype").format(where))
+	doctype, step, dataset = _source(r, where)
+	if dataset and r.get("currency") is not None:
+		refuse(_("{0}: a Dataset's value says its currency in its Currency column").format(where))
 	if not label and value.get("key") is None:
 		refuse(_("{0} needs a key or a label").format(where))
 	k = key(label)
@@ -1206,6 +1231,7 @@ def _metric(value, where: str, part=False) -> Metric:
 		aggregate=aggregate,
 		doctype=doctype,
 		step=step,
+		dataset=dataset,
 		parent_doctype=_text(r.get("parent_doctype"), f"{where}.parent_doctype", required=False),
 		field=_path(r.get("field"), f"{where}.field", required=aggregate != "count"),
 		filters=parse_filters(r.get("filters"), f"{where}.filters", any_of=True),
@@ -1223,6 +1249,21 @@ def _metric(value, where: str, part=False) -> Metric:
 			r.get("good_direction"), "metric.good_direction", f"{where}.good_direction", required=False
 		),
 	)
+
+
+def _source(r: dict, where: str) -> tuple[str | None, str | None, str | None]:
+	"""What a metric or a rows query reads: one of a DocType, an earlier step and a Dataset. Only a
+	DocType's rows are a child table's, read through a `parent_doctype`."""
+	doctype = _text(r.get("doctype"), f"{where}.doctype", required=False)
+	step = _text(r.get("step"), f"{where}.step", required=False, most=MAX_STEP_NAME)
+	dataset = _text(r.get("dataset"), f"{where}.dataset", required=False)
+	if sum(map(bool, (doctype, step, dataset))) != 1:
+		refuse(_("{0} needs one of doctype, step and dataset").format(where or _("The source")))
+	if step and r.get("parent_doctype"):
+		refuse(_("{0}: a step has no parent_doctype").format(where))
+	if dataset and r.get("parent_doctype"):
+		refuse(_("{0}: a Dataset has no parent_doctype").format(where))
+	return doctype, step, dataset
 
 
 def is_currency_code(value) -> bool:
@@ -1604,11 +1645,10 @@ def _query(value: dict) -> Spec:
 
 def parse_source(value, where="source") -> Source:
 	r = _Reader(value, where).object("source", "a source")
-	doctype = _text(r.get("doctype"), f"{where}.doctype", required=False)
-	step = _text(r.get("step"), f"{where}.step", required=False, most=MAX_STEP_NAME)
-	if bool(doctype) == bool(step):
-		refuse(_("{0} needs one of doctype and step").format(where))
-	return Source(doctype, _text(r.get("parent_doctype"), f"{where}.parent_doctype", required=False), step)
+	doctype, step, dataset = _source(r, where)
+	return Source(
+		doctype, _text(r.get("parent_doctype"), f"{where}.parent_doctype", required=False), step, dataset
+	)
 
 
 def parse_rows(value) -> Rows:
@@ -1893,8 +1933,8 @@ def dump(spec: Spec) -> dict:
 	"""The canonical JSON of a spec, `parse(dump(spec)) == spec`, with the lowest version that
 	reads it."""
 	out = _dump_spec(spec)
-	if spec.steps:
-		out["steps"] = {name: _dump_spec(s) for name, s in spec.steps.items()}
+	if steps := query_steps(spec.steps):
+		out["steps"] = {name: _dump_spec(s) for name, s in steps.items()}
 	return {"version": _lowest_version(_query, out), **out}
 
 
@@ -1907,6 +1947,7 @@ def dump_rows(rows: Rows) -> dict:
 				"doctype": rows.source.doctype,
 				"parent_doctype": rows.source.parent_doctype,
 				"step": rows.source.step,
+				"dataset": rows.source.dataset,
 			}
 		),
 		**_clean(
@@ -1922,13 +1963,21 @@ def dump_rows(rows: Rows) -> dict:
 			}
 		),
 	}
-	if rows.steps:
-		out["steps"] = {name: _dump_spec(s) for name, s in rows.steps.items()}
+	if steps := query_steps(rows.steps):
+		out["steps"] = {name: _dump_spec(s) for name, s in steps.items()}
 	return {"version": _lowest_version(_rows, out), **out}
 
 
-def dump_step(spec: Spec) -> dict:
-	"""The canonical JSON of a step's query, as it sits in a spec's `steps`: no version of its own."""
+def query_steps(steps: dict) -> dict[str, Spec]:
+	"""A spec's steps that are queries: those a person made, not a query's own for a Dataset."""
+	return {name: s for name, s in steps.items() if isinstance(s, Spec)}
+
+
+def dump_step(spec: Spec | DatasetStep) -> dict:
+	"""The canonical JSON of a step's query, as it sits in a spec's `steps`: no version of its own.
+	A Dataset's step, a query's own, is said by its Dataset."""
+	if isinstance(spec, DatasetStep):
+		return {"dataset": spec.dataset}
 	return _dump_spec(spec)
 
 
@@ -1989,7 +2038,9 @@ def dump_metric(m: Metric) -> dict:
 		{
 			**common,
 			"doctype": m.doctype,
-			"step": m.step,
+			# while a query runs, a metric on a Dataset reads it as a step of its own: it is stored as read
+			"step": None if m.dataset else m.step,
+			"dataset": m.dataset,
 			"parent_doctype": m.parent_doctype,
 			"aggregate": m.aggregate,
 			"field": m.field,
@@ -2151,7 +2202,7 @@ def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
 	if "show_as" in value:
 		refuse(_("{0} holds no show_as: a chart that uses it says how it is shown").format(where))
 	if "step" in value:
-		refuse(_("{0} reads a DocType: a step is a chart's own").format(where))
+		refuse(_("{0} reads a DocType or a Dataset: a step is a chart's own").format(where))
 	body = {k: v for k, v in value.items() if k != "version"}
 	m = _metric({**body, "label": name}, where)
 	if isinstance(m, FormulaMetric):

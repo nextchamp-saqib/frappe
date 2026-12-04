@@ -14,6 +14,7 @@ from frappe.analytics import engine
 from frappe.analytics import spec as spec_module
 from frappe.analytics.engine import run
 from frappe.analytics.spec import (
+	CURRENT_VERSION,
 	AggregateMetric,
 	CalendarRange,
 	DateRange,
@@ -47,6 +48,8 @@ from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
 TODO = {"key": "todos", "label": "ToDos", "doctype": "ToDo", "aggregate": "count"}
+# a version this one does not read yet
+NEWER = CURRENT_VERSION + 1
 MARK = "spec-v1-test"
 
 
@@ -223,6 +226,37 @@ EXAMPLES = {
 			}
 		},
 	),
+	# a Dataset beside a DocType, and a step over it
+	"dataset": {
+		"version": 2,
+		"metrics": [
+			{
+				"key": "amount",
+				"label": "Amount",
+				"dataset": "Online Orders",
+				"aggregate": "sum",
+				"field": "amount",
+			},
+			{"key": "months", "label": "Months", "step": "monthly", "aggregate": "count"},
+		],
+		"group_by": ["region"],
+		"steps": {
+			"monthly": {
+				"metrics": [
+					{
+						"key": "amount",
+						"label": "Amount",
+						"dataset": "Online Orders",
+						"aggregate": "sum",
+						"field": "amount",
+						"date_field": "order_date",
+					}
+				],
+				"group_by": ["region"],
+				"time": {"interval": "month"},
+			}
+		},
+	},
 }
 
 
@@ -493,11 +527,11 @@ class TestSpecRefusals(IntegrationTestCase):
 		refused(self, v1(metrics=[{**TODO, "aggregate": "Sum"}]), "'Sum'", "aggregate")
 		refused(self, v1(metrics=[{**TODO, "aggregate": "sum"}]), "metrics[0].field must be a field name")
 		refused(self, v1(metrics=[{**TODO, "field": "a b", "aggregate": "sum"}]), "'a b'")
-		refused(self, v1(metrics=[{**TODO, "step": "x"}]), "needs one of doctype and step")
+		refused(self, v1(metrics=[{**TODO, "step": "x"}]), "needs one of doctype, step and dataset")
 		refused(
 			self,
 			v1(metrics=[{k: v for k, v in TODO.items() if k != "doctype"}]),
-			"needs one of doctype and step",
+			"needs one of doctype, step and dataset",
 		)
 		refused(self, v1(metrics=[{"aggregate": "count", "doctype": "ToDo"}]), "needs a key or a label")
 		refused(
@@ -748,6 +782,33 @@ class TestSpecRefusals(IntegrationTestCase):
 			self, v1(metrics=[TODO], steps={"s": {"metrics": [{**on, "step": "t"}]}}), "t", "is not a step"
 		)
 
+	def test_a_dataset_is_named_beside_a_doctype(self):
+		amount = {"key": "a", "label": "A", "dataset": "Orders", "aggregate": "sum", "field": "amount"}
+		spec = parse({"version": CURRENT_VERSION, "metrics": [amount]})
+		self.assertEqual(spec.metrics[0].dataset, "Orders")
+		self.assertEqual(dump(spec), {"version": 2, "metrics": [amount]})
+		refused(self, v1(metrics=[{**amount, "doctype": "ToDo"}]), "needs one of doctype, step and dataset")
+		refused(
+			self,
+			v1(metrics=[{**amount, "step": "s"}], steps={"s": {"metrics": [TODO]}}),
+			"needs one of doctype, step and dataset",
+		)
+		refused(self, v1(metrics=[{**amount, "parent_doctype": "ToDo"}]), "a Dataset has no parent_doctype")
+		refused(self, v1(metrics=[{**amount, "currency": "USD"}]), "says its currency in its Currency column")
+		refused(self, v1(metrics=[{**amount, "dataset": ""}]), "dataset must be a text")
+		rows = parse_rows({"version": 2, "source": {"dataset": "Orders"}})
+		self.assertEqual(rows.source.dataset, "Orders")
+		self.assertEqual(dump_rows(rows), {"version": 2, "source": {"dataset": "Orders"}})
+		with self.assertRaisesRegex(SpecError, "needs one of doctype, step and dataset"):
+			parse_rows({"version": 2, "source": {"dataset": "Orders", "doctype": "ToDo"}})
+		frappe.clear_last_message()
+		# a saved Metric reads a Dataset as it reads a DocType
+		stored = {"version": 2, "dataset": "Orders", "aggregate": "count"}
+		self.assertEqual(dump_stored_metric(parse_stored_metric(stored, "Orders Count")), stored)
+		# what names no Dataset is still stored at version 1, which every earlier site reads
+		self.assertEqual(dump(parse(v1(metrics=[TODO])))["version"], 1)
+		self.assertEqual(dump_rows(parse_rows(ROWS_EXAMPLES["doctype"]))["version"], 1)
+
 	def test_rows_and_steps_sent_alone(self):
 		rows = parse_rows(
 			v1(
@@ -760,8 +821,8 @@ class TestSpecRefusals(IntegrationTestCase):
 		self.assertEqual(rows.source.parent_doctype, "Sales Invoice")
 		self.assertEqual(rows.columns, ("item_code", "parent.customer"))
 		for bad, words in (
-			(v1(source={}), "needs one of doctype and step"),
-			(v1(source={"doctype": "A", "step": "s"}), "needs one of doctype and step"),
+			(v1(source={}), "needs one of doctype, step and dataset"),
+			(v1(source={"doctype": "A", "step": "s"}), "needs one of doctype, step and dataset"),
 			(v1(source={"step": "s"}), "is not a step"),
 			(v1(source={"doctype": "A"}, columns=["a b"]), "columns[0]"),
 			(v1(source={"doctype": "A"}, related=[EXAMPLES["related"]["related"][0]] * 2), "used twice"),
@@ -780,7 +841,7 @@ class TestSpecRefusals(IntegrationTestCase):
 
 class TestSpecVersions(IntegrationTestCase):
 	def test_a_newer_or_unknown_version_is_refused(self):
-		refused(self, {"version": 2, "metrics": [TODO]}, "version 2", "newer")
+		refused(self, {"version": NEWER, "metrics": [TODO]}, f"version {NEWER}", "newer")
 		refused(self, {"version": 0, "metrics": [TODO]}, "version 0 cannot be read")
 		refused(self, {"version": "1", "metrics": [TODO]}, "whole number")
 		refused(self, {"version": True, "metrics": [TODO]}, "whole number")
@@ -875,6 +936,7 @@ ROWS_EXAMPLES = {
 		"source": {"step": "by customer"},
 		"steps": {"by customer": {"metrics": [TODO], "group_by": ["owner"], "limit": 5}},
 	},
+	"dataset": {"version": 2, "source": {"dataset": "Online Orders"}, "columns": ["region", "amount"]},
 }
 # what the Chart tab writes on every type
 CHART_TAB = {
@@ -996,6 +1058,13 @@ STORED_METRICS = {
 		"parts": [{"metric": "Net Sales", "key": "a"}],
 		"good_direction": "lower",
 	},
+	"stored on a dataset": {
+		"version": 2,
+		"dataset": "Online Orders",
+		"aggregate": "sum",
+		"field": "amount",
+		"date_field": "order_date",
+	},
 }
 
 
@@ -1058,43 +1127,41 @@ class TestTheVersionOnSave(IntegrationTestCase):
 		self.assertEqual(dump_options({"version": 1}, "Bar"), {})
 
 	def test_dump_writes_the_lowest_version(self):
-		"""Under a version 2 that adds the hour, a new timespan and a palette: what uses none of them
-		is still stored as version 1, which every site reads."""
-		identity = Upgrade(lambda value: value)
-		added = {"time.interval=hour": 2, "filter.timespan=last 3 days": 2, "options.Bar.palette=warm": 2}
-		with (
-			patch.object(spec_module, "CURRENT_VERSION", 2),
-			patch.dict(spec_module.KEY_VERSIONS, added),
-			patch.dict(spec_module.UPGRADES, {k: {1: identity} for k in ("query", "rows", "options")}),
-		):
+		"""Under a next version that adds the hour, a new timespan and a palette: what uses none of
+		them is still stored as version 1, which every site reads."""
+		added = dict.fromkeys(
+			("time.interval=hour", "filter.timespan=last 3 days", "options.Bar.palette=warm"), NEWER
+		)
+		with as_next_version(added):
 			hourly = v1(metrics=[TODO], time={"interval": "hour"})
 			self.assertEqual(dump(parse(v1(metrics=[TODO], time={"interval": "day"})))["version"], 1)
-			self.assertEqual(dump(parse(hourly))["version"], 2)
-			self.assertEqual(dump(parse({**hourly, "version": 2}))["version"], 2)
+			self.assertEqual(dump(parse(hourly))["version"], NEWER)
+			self.assertEqual(dump(parse({**hourly, "version": NEWER}))["version"], NEWER)
 			# a newer value inside a step is newer too
 			stepped = v1(
 				metrics=[{"key": "n", "label": "N", "step": "s", "aggregate": "count"}],
 				steps={"s": {"metrics": [TODO], "time": {"interval": "hour"}}},
 			)
-			self.assertEqual(dump(parse(stepped))["version"], 2)
+			self.assertEqual(dump(parse(stepped))["version"], NEWER)
 			rows = ROWS_EXAMPLES["doctype"]
 			self.assertEqual(dump_rows(parse_rows(rows))["version"], 1)
 			recent = {**rows, "filters": [["creation", "timespan", "last 3 days"]]}
-			self.assertEqual(dump_rows(parse_rows(recent))["version"], 2)
+			self.assertEqual(dump_rows(parse_rows(recent))["version"], NEWER)
 			self.assertEqual(dump_options({"palette": "sequential"}, "Bar")["version"], 1)
-			self.assertEqual(dump_options({"palette": "warm"}, "Bar")["version"], 2)
+			self.assertEqual(dump_options({"palette": "warm"}, "Bar")["version"], NEWER)
 
 	def test_an_upgrade_runs_once(self):
 		"""Each registered upgrade turns its example into the one it says, stores it above the
-		version it upgrades from, and does not run on what it wrote. A made-up version 2 of each kind
-		shows the test catches an upgrade whose `writes` misses a place."""
+		version it upgrades from, and does not run on what it wrote; one that only lets a version be
+		read as it is changes nothing. A made-up next version of each kind shows the test catches an
+		upgrade whose `writes` misses a place."""
 		weekly = v1(metrics=[TODO], time={"interval": "week"})
 		made_up = {
 			"query": (
 				"time.interval=iso_week",
 				lambda v: {**v, "time": {**v["time"], "interval": "iso_week"}},
 				weekly,
-				{**weekly, "version": 2, "time": {"interval": "iso_week"}},
+				{**weekly, "version": NEWER, "time": {"interval": "iso_week"}},
 			),
 			"rows": (
 				"order.order=descending",
@@ -1102,7 +1169,7 @@ class TestTheVersionOnSave(IntegrationTestCase):
 				ROWS_EXAMPLES["doctype"],
 				{
 					**ROWS_EXAMPLES["doctype"],
-					"version": 2,
+					"version": NEWER,
 					"order_by": [{"by": "item_code", "order": "descending"}],
 				},
 			),
@@ -1110,7 +1177,7 @@ class TestTheVersionOnSave(IntegrationTestCase):
 				"options.Bar.palette=blues",
 				lambda v: {**v, "palette": "blues"},
 				{"palette": "sequential"},
-				{"version": 2, "palette": "blues"},
+				{"version": NEWER, "palette": "blues"},
 			),
 		}
 		for kind, upgrades in spec_module.UPGRADES.items():
@@ -1126,20 +1193,12 @@ class TestTheVersionOnSave(IntegrationTestCase):
 					return rewrite(value)
 
 				upgrade = Upgrade(counted, writes=(place,), before=before, after=after)
-				with (
-					patch.object(spec_module, "CURRENT_VERSION", 2),
-					patch.dict(spec_module.UPGRADES, {kind: {1: upgrade}}),
-					patch.dict(spec_module.KEY_VERSIONS, {place: 2}),
-				):
-					self.assertTrue(check_upgrade(kind, 1, upgrade))
+				with as_next_version({place: NEWER}, {kind: upgrade}):
+					self.assertTrue(check_upgrade(kind, CURRENT_VERSION, upgrade))
 					self.assertEqual(len(calls), 1)
 				# the same upgrade with its place left at version 1: stored as 1, upgraded again
-				with (
-					patch.object(spec_module, "CURRENT_VERSION", 2),
-					patch.dict(spec_module.UPGRADES, {kind: {1: upgrade}}),
-					patch.dict(spec_module.KEY_VERSIONS, {place: 1}),
-				):
-					self.assertFalse(check_upgrade(kind, 1, upgrade))
+				with as_next_version({place: 1}, {kind: upgrade}):
+					self.assertFalse(check_upgrade(kind, CURRENT_VERSION, upgrade))
 
 	def test_released_versions_are_frozen(self):
 		"""No entry at or below a released version differs from that version's snapshot."""
@@ -1158,13 +1217,15 @@ class TestTheVersionOnSave(IntegrationTestCase):
 				self.assertEqual(spec_module.KEY_VERSIONS.get(place), version, place)
 
 	def test_a_newer_value_is_refused_by_what_this_version_cannot_read(self):
-		message = refused(self, {"version": 2, "metrics": [TODO], "pivot": []}, "newer version")
+		message = refused(self, {"version": NEWER, "metrics": [TODO], "pivot": []}, "newer version")
 		self.assertIn("<strong>pivot</strong> is not a key of a query", message)
 		self.assertNotIn("Use one of", message)
-		refused(self, {"version": 2, "metrics": [TODO]}, "version 2", "reads up to 1")
+		refused(
+			self, {"version": NEWER, "metrics": [TODO]}, f"version {NEWER}", f"reads up to {CURRENT_VERSION}"
+		)
 		for value, words in (
-			({"version": 2, "show_values": "always"}, "options.show_values must be true or false"),
-			({"version": 2, "trend_line": True}, "options.trend_line"),
+			({"version": NEWER, "show_values": "always"}, "options.show_values must be true or false"),
+			({"version": NEWER, "trend_line": True}, "options.trend_line"),
 		):
 			with self.subTest(words), self.assertRaises(SpecError) as caught:
 				parse_options(value, "Bar")
@@ -1266,17 +1327,48 @@ class TestTheVersionOnSave(IntegrationTestCase):
 			self.assertIn(words, str(caught.exception))
 
 
+def as_next_version(places: dict, upgrades: dict | None = None):
+	"""A made-up next version: `places` at their versions, `upgrades` by kind from this version (the
+	others read as they are)."""
+	from contextlib import ExitStack
+
+	stack = ExitStack()
+	stack.enter_context(patch.object(spec_module, "CURRENT_VERSION", NEWER))
+	stack.enter_context(patch.dict(spec_module.KEY_VERSIONS, places))
+	stack.enter_context(
+		patch.dict(
+			spec_module.UPGRADES,
+			{
+				kind: {
+					**done,
+					CURRENT_VERSION: (upgrades or {}).get(kind) or Upgrade(spec_module.as_it_is),
+				}
+				for kind, done in spec_module.UPGRADES.items()
+			},
+		)
+	)
+	return stack
+
+
 def check_upgrade(kind: str, n: int, upgrade: Upgrade) -> bool:
 	"""The upgrade gives its `after` from its `before`, stores it above version n, and reading
-	what it wrote does not run it again."""
+	what it wrote does not run it again. One that writes nothing lets version n be read as it is:
+	its example reads and is stored the same."""
 	read, write = {
 		"query": (parse, dump),
 		"rows": (parse_rows, dump_rows),
 		"options": (lambda v: parse_options(v, "Bar"), lambda o: dump_options(o, "Bar")),
+		"dashboard_filters": (parse_dashboard_filters, dump_dashboard_filters),
+		"metric": (
+			lambda v: parse_stored_metric(v, "Example"),
+			lambda m: dump_stored_metric(m),
+		),
 	}[kind]
 	if any(spec_module.KEY_VERSIONS.get(place) != n + 1 for place in upgrade.writes):
 		return False
 	after = write(read(upgrade.before))
+	if not upgrade.writes:
+		return upgrade.rewrite(dict(upgrade.before)) == upgrade.before and after == upgrade.after
 	if after != upgrade.after or after["version"] <= n:
 		return False
 	calls = []
@@ -1507,7 +1599,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertEqual(options["palette"], ["red"])
 
 	def test_a_rename_rewrites_a_chart_whose_options_this_version_cannot_read(self):
-		newer = json.dumps({"version": 2, "show_values": "always"})
+		newer = json.dumps({"version": NEWER, "show_values": "always"})
 		frappe.db.set_value("Chart", self.chart.name, "options", newer)
 		frappe.rename_doc("Metric", self.OLD, self.NEW)
 		self.assertIn(self.NEW, frappe.db.get_value("Chart", self.chart.name, "spec"))
@@ -1557,7 +1649,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		).insert()
 		self.dashboard.append("items", {"item_type": "Chart", "chart": other.name, "width": "Half"})
 		self.dashboard.save()
-		frappe.db.set_value("Chart", other.name, "spec", json.dumps({"version": 2, "metrics": []}))
+		frappe.db.set_value("Chart", other.name, "spec", json.dumps({"version": NEWER, "metrics": []}))
 		frappe.clear_document_cache("Chart", other.name)
 		from frappe.analytics.api import get_dashboard, get_dashboard_filter_fields
 
@@ -1629,7 +1721,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 			({"version": 1, "formula": "{a}", "parts": [{**TODO, "key": "a"}]}, "names saved Metrics"),
 			({"version": 1, "formula": "{a} + {b}", "parts": [{"metric": "X", "key": "a"}]}, "no part has"),
 			({"doctype": "ToDo", "aggregate": "count"}, "needs its version"),
-			({**count, "version": 2}, "made by a newer version of Frappe"),
+			({**count, "version": NEWER}, "made by a newer version of Frappe"),
 		):
 			with self.subTest(value), self.assertRaises(SpecError) as caught:
 				parse_stored_metric(value, "N")
@@ -1659,7 +1751,10 @@ class TestMetricIntegrity(IntegrationTestCase):
 
 	def test_a_metric_of_a_newer_version_is_refused_by_name(self):
 		frappe.db.set_value(
-			"Metric", self.OLD, "spec", json.dumps({"version": 2, "doctype": "ToDo", "aggregate": "median"})
+			"Metric",
+			self.OLD,
+			"spec",
+			json.dumps({"version": NEWER, "doctype": "ToDo", "aggregate": "median"}),
 		)
 		frappe.clear_document_cache("Metric", self.OLD)
 		with self.assertRaises(SpecError) as caught:
@@ -1839,12 +1934,12 @@ class TestChartDocument(IntegrationTestCase):
 			for field, value, reason in (
 				(
 					"spec",
-					{"version": 2, "metrics": [TODO], "pivot": []},
+					{"version": NEWER, "metrics": [TODO], "pivot": []},
 					"This query was made by a newer version of Frappe: pivot is not a key of a query",
 				),
 				(
 					"options",
-					{"version": 2, "show_values": "always"},
+					{"version": NEWER, "show_values": "always"},
 					"This chart's drawing was made by a newer version of Frappe: options.show_values must be true or false",
 				),
 			):
@@ -1873,7 +1968,7 @@ class TestChartDocument(IntegrationTestCase):
 		from frappe.analytics.api import get_chart_data
 		from frappe.modules.import_file import import_doc
 
-		newer = {"version": 2, "metrics": [TODO], "pivot": []}
+		newer = {"version": NEWER, "metrics": [TODO], "pivot": []}
 		import_doc(
 			{
 				"doctype": "Chart",
@@ -1900,7 +1995,7 @@ class TestChartDocument(IntegrationTestCase):
 				"name": name,
 				"chart_name": "Spec doc test standard type",
 				"chart_type": "Sankey",
-				"spec": json.dumps({"version": 2, "metrics": [TODO]}),
+				"spec": json.dumps({"version": NEWER, "metrics": [TODO]}),
 			}
 		)
 		self.assertEqual(frappe.db.get_value("Chart", name, "chart_type"), "Sankey")
@@ -1930,7 +2025,7 @@ class TestChartDocument(IntegrationTestCase):
 			({"limit": 5}, "use max_series"),
 			({"stacked": "all"}, "is not a value of options.stacked"),
 			({"trend_line": True}, "is not a key of a Bar chart's options"),
-			({"version": 2, "max_series": 5}, "newer version of Frappe"),
+			({"version": NEWER, "max_series": 5}, "newer version of Frappe"),
 		):
 			with self.subTest(options), self.assertRaises(SpecError) as caught:
 				self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps(options))
@@ -2009,18 +2104,17 @@ class TestListChartsAndChartTypes(IntegrationTestCase):
 	def test_a_chart_type_a_newer_version_adds_is_refused_as_newer(self):
 		self.refused_stored(EXAMPLES["saved"], "Sankey", "is not a value of chart_type")
 		self.refused_stored(
-			{**EXAMPLES["saved"], "version": 2}, "Sankey", "made by a newer version of Frappe"
+			{**EXAMPLES["saved"], "version": NEWER}, "Sankey", "made by a newer version of Frappe"
 		)
-		identity = Upgrade(lambda value: value)
-		with (
-			patch.object(spec_module, "CURRENT_VERSION", 2),
-			patch.dict(spec_module.KEY_VERSIONS, {"chart.chart_type=List": 2}),
-			patch.dict(spec_module.UPGRADES, {k: {1: identity} for k in ("query", "rows", "options")}),
-		):
-			# a List of version 2 is stored at 2, a Bar of the same spec at 1
-			self.assertEqual(dump_stored(parse_stored(ROWS_EXAMPLES["list"], "List"), "List")["version"], 2)
+		with as_next_version({"chart.chart_type=List": NEWER}):
+			# a List of the next version is stored at it, a Bar of the same spec at 1
+			self.assertEqual(
+				dump_stored(parse_stored(ROWS_EXAMPLES["list"], "List"), "List")["version"], NEWER
+			)
 			self.assertEqual(dump_stored(parse_stored(EXAMPLES["saved"], "Bar"), "Bar")["version"], 1)
 		with patch.dict(spec_module.KEY_VERSIONS):
 			# a site whose version has no List refuses a list as a newer one
 			del spec_module.KEY_VERSIONS["chart.chart_type=List"]
-			self.refused_stored({**ROWS_EXAMPLES["list"], "version": 2}, "List", "made by a newer version")
+			self.refused_stored(
+				{**ROWS_EXAMPLES["list"], "version": NEWER}, "List", "made by a newer version"
+			)
