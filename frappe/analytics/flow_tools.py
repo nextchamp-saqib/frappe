@@ -322,6 +322,9 @@ def _refused(e: Exception) -> dict:
 
 
 def _add_explore(out: dict, spec: dict, chart_type: str | None) -> None:
+	# Explore has no screen for a Dataset yet: its link would open on "not on this site"
+	if engine.spec_datasets(parse_stored(spec, chart_type or "Bar")):
+		return
 	out["explore"] = explore_href(spec, chart_type)
 
 

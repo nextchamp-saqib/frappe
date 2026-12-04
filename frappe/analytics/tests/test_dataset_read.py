@@ -308,6 +308,8 @@ class TestDatasetRead(IntegrationTestCase):
 		self.assertIn("amount", json.dumps(described))
 		answer = flow_tools.insights_query(spec=v2(metrics=[amount()]), ctx=ctx)
 		self.assertNotIn("error", answer)
+		# Explore has no screen for a Dataset yet: no link to it
+		self.assertNotIn("explore", answer)
 		self.as_user(OTHER)
 		refused = flow_tools.insights_find(
 			dataset=NAME, ctx=ToolContext(session_id="ds-test", agent="Test Agent", user=OTHER)
