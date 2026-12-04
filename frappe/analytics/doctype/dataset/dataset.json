@@ -1,0 +1,114 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:dataset_name",
+ "creation": "2026-12-04 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "dataset_name",
+  "kind",
+  "column_break_main",
+  "description",
+  "query_section",
+  "query",
+  "columns_section",
+  "columns",
+  "roles_section",
+  "roles"
+ ],
+ "fields": [
+  {
+   "fieldname": "dataset_name",
+   "fieldtype": "Data",
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "label": "Dataset Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "SQL",
+   "description": "Where its rows come from",
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Kind",
+   "options": "SQL",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "What its rows are, for the people and the assistant who read it",
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description"
+  },
+  {
+   "fieldname": "query_section",
+   "fieldtype": "Section Break",
+   "label": "Query"
+  },
+  {
+   "depends_on": "eval: doc.kind == 'SQL'",
+   "description": "A SELECT on this site's database. Each read runs it read-only, for at most 15 seconds, and takes at most 100,000 rows. Name each column in lower case: <code>sum(amount) as total_amount</code>.",
+   "fieldname": "query",
+   "fieldtype": "Code",
+   "label": "Query",
+   "mandatory_depends_on": "eval: doc.kind == 'SQL'",
+   "options": "SQL"
+  },
+  {
+   "fieldname": "columns_section",
+   "fieldtype": "Section Break",
+   "label": "Columns"
+  },
+  {
+   "description": "The columns charts read, typed as a DocType's fields: a Link column reaches its DocType's fields, a Currency column says its currency (a code, or the column that holds each row's). Left empty, they are filled from what the query gives when you save.",
+   "fieldname": "columns",
+   "fieldtype": "Table",
+   "label": "Columns",
+   "options": "Dataset Column"
+  },
+  {
+   "fieldname": "roles_section",
+   "fieldtype": "Section Break",
+   "label": "Who May Read It"
+  },
+  {
+   "description": "A user with one of these roles reads every row the query gives, whatever their permissions on the tables it reads. With none, only a System Manager reads it.",
+   "fieldname": "roles",
+   "fieldtype": "Table",
+   "label": "Roles",
+   "options": "Has Role"
+  }
+ ],
+ "icon": "table",
+ "links": [],
+ "modified": "2026-12-04 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Analytics",
+ "name": "Dataset",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "dataset_name",
+ "track_changes": 1
+}
