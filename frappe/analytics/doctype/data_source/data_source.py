@@ -6,7 +6,7 @@ import time
 
 import frappe
 from frappe import _
-from frappe.analytics import datasets
+from frappe.analytics import check_enabled, datasets
 from frappe.model.document import Document
 from frappe.rate_limiter import rate_limit
 from frappe.utils import now_datetime
@@ -120,6 +120,7 @@ class DataSource(Document):
 	def test_connection(self) -> dict:
 		"""Connect as it is saved, run `select 1` in a read-only transaction and ask whether its
 		account can write. Keeps the answer in `account_can_write`, `last_checked`, `last_error`."""
+		check_enabled()
 		datasets.only_writers()
 		began = time.monotonic()
 		can_write, error = None, None
@@ -158,12 +159,14 @@ class DataSource(Document):
 	@frappe.whitelist()
 	def get_tables(self) -> list[str]:
 		"""The tables and views of its database (its schema, on Postgres), by name."""
+		check_enabled()
 		datasets.only_writers()
 		return [r[0] for r in self.read_schema("tables")]
 
 	@frappe.whitelist()
 	def get_columns(self, table: str) -> list[dict]:
 		"""A table's columns, each with its database type and the fieldtype a Dataset would give it."""
+		check_enabled()
 		datasets.only_writers()
 		return [
 			{"name": name, "type": kind, "fieldtype": fieldtype_of(kind)}

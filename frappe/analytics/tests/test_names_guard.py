@@ -13,7 +13,8 @@ SITE_DOCTYPE = "AT Guard Site Chart"
 class TestNamesGuard(IntegrationTestCase):
 	def test_reads_the_names_from_the_module(self):
 		self.assertEqual(
-			guard.analytics_doctypes(), ["Chart", "Dashboard Item", "Dataset", "Dataset Column", "Metric"]
+			guard.analytics_doctypes(),
+			["Chart", "Dashboard Item", "Data Source", "Dataset", "Dataset Column", "Metric"],
 		)
 
 	def test_passes_on_a_site_whose_doctypes_are_the_modules_own(self):
