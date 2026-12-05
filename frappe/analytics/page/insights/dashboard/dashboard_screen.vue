@@ -26,6 +26,7 @@ import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { relative_time } from "../dates.js";
 import { dashboard_href, desk_dashboard_href, explore_href } from "../explore_link.js";
+import { copy_href, standard_note } from "../standard.js";
 import { describe } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import { pick_date_field } from "../explore/state.js";
@@ -787,12 +788,26 @@ const access_text = computed(() => {
 			: "";
 	// who may change it is said to a reader only: a writer has Edit
 	if (dash.value.can_write) return "";
+	if (changers.value?.standard) return standard_note(changers.value, __);
 	const who = [...(changers.value?.roles || [])];
 	if (changers.value?.owner) who.unshift(changers.value.owner);
 	return who.length
 		? __("Read only. {0} can change it.", [who.join(__(" or "))])
 		: __("Read only.");
 });
+
+// a standard one is changed as a copy, which opens in its place
+async function duplicate() {
+	try {
+		const out = await call("frappe.analytics.page.insights.api.duplicate", {
+			doctype: "Dashboard",
+			name: dash.value.name,
+		});
+		host.navigate?.(copy_href("Dashboard", out.name));
+	} catch (e) {
+		host.notify?.(error_text(e), "red");
+	}
+}
 
 // -- the page head
 
@@ -1059,9 +1074,18 @@ const SPAN = {
 							}}</span>
 						</template>
 						<span class="flex-1" />
-						<span class="text-sm text-ink-gray-5" data-dashboard-access>{{
-							access_text
-						}}</span>
+						<span class="text-sm text-ink-gray-5" data-dashboard-access
+							>{{ access_text }}
+							<button
+								v-if="!editing && changers?.standard && changers.can_duplicate"
+								type="button"
+								class="ml-1 whitespace-nowrap text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
+								data-duplicate
+								@click="duplicate"
+							>
+								{{ __("Duplicate") }}
+							</button></span
+						>
 					</div>
 					<div v-if="stale" ref="stale_box" class="scroll-my-4">
 						<Alert

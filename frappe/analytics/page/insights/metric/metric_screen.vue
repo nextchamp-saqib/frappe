@@ -22,6 +22,7 @@ import { write_chart } from "../charts.js";
 import DeleteDialog from "../delete_dialog.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import { metric_holders } from "../in_use.js";
+import { copy_href, standard_note } from "../standard.js";
 import NumberCard from "../builder_shell/number_card.vue";
 import { has_values, number_figures } from "../builder_shell/number_figures.js";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
@@ -199,12 +200,26 @@ const readonly_note = computed(() => {
 	// a refused reader cannot read its numbers: the refusal says so, and nothing beside it says
 	// "Read only" (critic 6 #9)
 	if (m.can_write.value || m.refused.value) return "";
+	if (changers.value?.standard) return standard_note(changers.value, __);
 	const who = [...(changers.value?.roles || [])];
 	if (changers.value?.owner) who.unshift(changers.value.owner);
 	return who.length
 		? __("Read only. {0} can change it.", [who.join(__(" or "))])
 		: __("Read only.");
 });
+
+// a standard one is changed as a copy, which opens in its place
+async function duplicate() {
+	try {
+		const out = await call("frappe.analytics.page.insights.api.duplicate", {
+			doctype: "Metric",
+			name: m.name.value,
+		});
+		go(host, copy_href("Metric", out.name));
+	} catch (e) {
+		host.notify?.(error_text(e, __), "red");
+	}
+}
 
 // -- Rename and Delete, a writer's, from the page's menu
 const renaming = ref(false);
@@ -517,7 +532,13 @@ ask_before_leaving(host, unsaved, async () => {
 		>
 			<PanelTabs v-if="panel_open" :tabs="['Data']" class="builder-panel">
 				<template #Data>
-					<MetricPanel :m="m" :readonly_note="readonly_note" />
+					<MetricPanel
+						:m="m"
+						:readonly_note="readonly_note"
+						:copy_action="
+							changers?.standard && changers.can_duplicate ? duplicate : null
+						"
+					/>
 				</template>
 			</PanelTabs>
 

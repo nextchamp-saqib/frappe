@@ -37,6 +37,7 @@ import {
 	refused_ways,
 } from "../explore_link.js";
 import { chart_menu, chart_permissions, duplicate_chart } from "../chart_actions.js";
+import { standard_note } from "../standard.js";
 import ChartDialogs from "../chart_dialogs.vue";
 import {
 	card_period,
@@ -734,7 +735,9 @@ watch(
 		may.value = null;
 		if (!name) return;
 		const p = await chart_permissions(name).catch(() => null);
-		if (name === chart_ref.value?.name) may.value = p;
+		// an app's chart is not renamed or deleted here, whatever the role may do (`get_chart`)
+		if (name === chart_ref.value?.name)
+			may.value = p && chart_ref.value.standard ? { ...p, write: false, delete: false } : p;
 	},
 	{ immediate: true }
 );
@@ -776,6 +779,7 @@ watch(
 const reader_note = computed(() => {
 	const c = chart_ref.value;
 	if (!c || c.can_write || !changers.value) return "";
+	if (changers.value.standard) return standard_note(changers.value, __);
 	const who = [...(changers.value.roles || [])];
 	if (changers.value.owner) who.unshift(changers.value.owner);
 	return who.length
@@ -1050,6 +1054,15 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						data-explore="reader-note"
 					>
 						{{ reader_note }}
+						<button
+							v-if="changers?.standard && changers.can_duplicate"
+							type="button"
+							class="ml-1 whitespace-nowrap text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
+							data-duplicate
+							@click="duplicate"
+						>
+							{{ __("Duplicate") }}
+						</button>
 					</p>
 					<StepSections
 						v-for="(s, i) in ex.steps.value"

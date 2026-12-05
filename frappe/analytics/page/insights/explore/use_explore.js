@@ -1155,6 +1155,7 @@ export function use_explore(props, { embedded = false } = {}) {
 						name: c.name,
 						title: c.title || c.name,
 						can_write: c.can_write,
+						standard: c.standard,
 						modified: c.modified,
 					};
 					load_error.value = c.locked;
@@ -1187,6 +1188,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					name: c.name,
 					title,
 					can_write: c.can_write,
+					standard: c.standard,
 					modified: c.modified,
 				};
 				if (!next) {

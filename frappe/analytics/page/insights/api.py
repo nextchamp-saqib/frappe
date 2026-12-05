@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import frappe
 from frappe import _, _lt
-from frappe.analytics import check_enabled, datasets, engine, links
+from frappe.analytics import check_enabled, datasets, engine, links, standard
 from frappe.analytics import rows as point_rows
 from frappe.analytics.api import (
 	CHARTS_READ,
@@ -120,7 +120,8 @@ def get_chart(name: str) -> dict:
 	"""A saved Chart as Explore opens it, without its result."""
 	check_enabled()
 	doc = frappe.read_doc("Chart", name)
-	out = {**chart_of(doc), "can_write": frappe.has_permission("Chart", "write", doc)}
+	# `standard`: an app's, which no role changes here
+	out = {**chart_of(doc), "can_write": can_change(doc), "standard": standard.is_locked(doc)}
 	spec, refused = read_chart(doc)
 	if refused:
 		out["locked"] = refused
@@ -165,6 +166,39 @@ def _own_rows(doc, table, rows: list) -> list[dict]:
 	return [
 		{k: v for k, v in row.items() if meta.has_field(k) or (k == "name" and v in ours)} for row in rows
 	]
+
+
+def can_change(doc, ptype: str = "write") -> bool:
+	"""Whether the user may change `doc`: its permission, and never a standard one outside developer
+	mode, Administrator included, whom permissions do not stop."""
+	return frappe.has_permission(doc.doctype, ptype, doc) and not standard.is_locked(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def duplicate(doctype: str, name: str) -> dict:
+	"""A copy of a Metric, Chart, Dataset or Dashboard the user may read, as the site's own: what
+	changes a standard one. It is named "<title> (copy)", and is never standard, nor certified."""
+	check_enabled()
+	if doctype not in standard.LOCKED:
+		frappe.throw(_("Not a DocType of Insights: {0}").format(doctype), frappe.PermissionError)
+	doc = frappe.read_doc(doctype, name)
+	copy = frappe.copy_doc(doc)
+	copy.is_standard = 0
+	copy.module = None
+	if doctype == "Metric":
+		copy.certified = 0
+	if doctype == "Dashboard":
+		copy.is_default = 0
+	title = doc.meta.title_field
+	wanted = _("{0} (copy)").format(doc.get(title))
+	# a Chart's name is a hash: only the others take their title as their name
+	n = 2
+	while doctype != "Chart" and frappe.db.exists(doctype, wanted):
+		wanted = _("{0} (copy {1})").format(doc.get(title), n)
+		n += 1
+	copy.set(title, wanted)
+	copy.insert()
+	return {"name": copy.name}
 
 
 # dashboards
@@ -212,8 +246,8 @@ def get_dashboard(name: str) -> dict:
 		# the period the bar opens on (a spec range, "any" or none); the address overrides it for one visit
 		"time_range": dump_period(parse_period(doc.get("time_range"))),
 		"items": items,
-		"can_write": frappe.has_permission("Dashboard", "write", doc),
-		"can_delete": frappe.has_permission("Dashboard", "delete", doc),
+		"can_write": can_change(doc),
+		"can_delete": can_change(doc, "delete"),
 		# who made it: one who may change another's dashboard is told whose it is (std 8)
 		"owner": doc.owner,
 		"owner_name": frappe.utils.get_fullname(doc.owner),
@@ -261,8 +295,11 @@ def get_dashboards() -> dict:
 	check_enabled()
 	names = [
 		d.name
-		for d in frappe.get_list("Dashboard", fields=["name"], order_by="modified desc", limit=100)
+		for d in frappe.get_list(
+			"Dashboard", fields=["name", "is_standard"], order_by="modified desc", limit=100
+		)
 		if frappe.has_permission("Dashboard", "write", d.name)
+		and not (d.is_standard and not standard.changes_allowed())
 	]
 	counts = _chart_counts(names, _spec_checker())
 	names = [
@@ -526,9 +563,9 @@ def get_dataset(name: str) -> dict:
 		"modified": doc.modified,
 		# its source's title only: never its host, the table or the SQL
 		"data_source": doc.data_source,
-		"can_write": "System Manager" in frappe.get_roles(),
+		"can_write": "System Manager" in frappe.get_roles() and not standard.is_locked(doc),
 	}
-	if out["can_write"]:
+	if "System Manager" in frappe.get_roles():
 		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
 		# another database's tables are no DocType's
 		out["reads"] = [] if doc.data_source else datasets.doctypes_read(doc.query)

@@ -30,6 +30,7 @@ import {
 	refused_go,
 	refused_ways,
 } from "../explore_link.js";
+import { copy_href, standard_note } from "../standard.js";
 import DatasetPanel from "./dataset_panel.vue";
 import SqlBox from "./sql_box.vue";
 import { column_problem, merge_columns, stored_columns } from "./columns.js";
@@ -636,7 +637,36 @@ function unsaved() {
 }
 ask_before_leaving(host, unsaved, () => discard_question.ask());
 
-const readonly_note = __("Read only. System Manager can change it.");
+// a standard one says whose it is (`who_can_change`), any other who can change it
+const changers = ref(null);
+watch(
+	() => (ready.value && !is_new.value && !can_write.value ? name.value : null),
+	async (n) => {
+		changers.value = null;
+		if (!n) return;
+		const who = await call("frappe.analytics.access.who_can_change", {
+			doctype: "Dataset",
+			name: n,
+		}).catch(() => null);
+		if (n === name.value) changers.value = who;
+	},
+	{ immediate: true }
+);
+const readonly_note = computed(
+	() => standard_note(changers.value, __) || __("Read only. System Manager can change it.")
+);
+// a standard one is changed as a copy, which opens in its place
+async function duplicate() {
+	try {
+		const out = await call("frappe.analytics.page.insights.api.duplicate", {
+			doctype: "Dataset",
+			name: name.value,
+		});
+		go(host, copy_href("Dataset", out.name));
+	} catch (e) {
+		host.notify?.(error_text(e, __), "red");
+	}
+}
 const columns_empty = computed(() => {
 	if (kind.value === "Table")
 		return run_error.value
@@ -696,6 +726,9 @@ const columns_empty = computed(() => {
 						:reads="reads"
 						:total="run && !stale ? run.total : null"
 						:readonly_note="readonly_note"
+						:copy_action="
+							changers?.standard && changers.can_duplicate ? duplicate : null
+						"
 					/>
 				</template>
 			</PanelTabs>

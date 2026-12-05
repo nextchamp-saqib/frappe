@@ -9,6 +9,7 @@
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 
 import { call } from "frappe-ui";
+import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { save_as_read } from "../charts.js";
 import { can_retry, error_text, is_permission_error } from "../errors.js";
@@ -70,6 +71,7 @@ function fields_of(d) {
 }
 
 export function use_metric(props) {
+	const host = useHost();
 	const name = computed(() => {
 		const n = props.route[0] ? decodeURIComponent(props.route[0]) : "new";
 		return n === "new" ? null : n;
@@ -182,7 +184,10 @@ export function use_metric(props) {
 					modified: d.modified,
 				};
 				stored_modified = d.modified;
-				can_write.value = Boolean(write?.has_permission);
+				// a standard one changes only in developer mode, also for Administrator, whom
+				// permissions do not stop (`standard.is_locked`)
+				can_write.value =
+					Boolean(write?.has_permission) && !(d.is_standard && !host.developer_mode);
 				const draft = can_write.value ? read_draft() : null;
 				restored.value = Boolean(draft) && JSON.stringify(draft.fields) !== saved.value;
 				if (restored.value) {

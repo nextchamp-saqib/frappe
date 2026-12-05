@@ -36,6 +36,8 @@ const props = defineProps({
 	reads: { type: Array, default: () => [] },
 	total: { type: Number, default: null },
 	readonly_note: { type: String, default: "" },
+	// a standard one's Duplicate, beside the note, when the reader may make the copy
+	copy_action: { type: Function, default: null },
 });
 
 // -- the lists the pickers offer, asked once
@@ -158,6 +160,15 @@ if (props.can_write)
 				class="lucide-lock mr-1 inline-block size-3.5 align-[-2px]"
 				aria-hidden="true"
 			/>{{ readonly_note }}
+			<button
+				v-if="copy_action"
+				type="button"
+				class="ml-1 whitespace-nowrap text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
+				data-duplicate
+				@click="copy_action"
+			>
+				{{ __("Duplicate") }}
+			</button>
 		</p>
 		<Section
 			:title="__('Columns')"
