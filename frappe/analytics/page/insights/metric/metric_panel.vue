@@ -4,7 +4,7 @@
 // (I1) that open the step picker on their current choice (A1), beside the panel (choice 2). The
 // Filters section is Explore's, given the metric as a step. One who may only read the metric
 // meets items that are text, not controls, and one line that says who may change it (I4).
-import { computed, provide, reactive, ref } from "vue";
+import { computed, provide, reactive, ref, watch } from "vue";
 import { call, Select, Switch, Textarea } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -19,7 +19,7 @@ import { go, metric_href } from "../explore_link.js";
 
 const props = defineProps({
 	m: { type: Object, required: true }, // use_metric()
-	// who may change it, for a reader: "You can read this metric; System Manager can change it"
+	// who may change it, for a reader: "Read only. System Manager can change it."
 	readonly_note: { type: String, default: "" },
 });
 
@@ -192,6 +192,24 @@ const DIRECTIONS = [
 	{ label: __("Higher"), value: "Higher" },
 	{ label: __("Lower"), value: "Lower" },
 ];
+// the value's field says its format (a count, an amount, a percent): no Format to pick; a plain
+// number or a formula may be money, said here (S14). A stored format still reads and wins.
+const says_format = computed(() => {
+	if (m.is_formula.value) return false;
+	if (["Count", "Count Distinct"].includes(doc.aggregate)) return true;
+	const f = m.fields.value.find((x) => x.fieldname === doc.field);
+	return ["Currency", "Percent", "Int"].includes(f?.fieldtype);
+});
+// "Better when" is off unless the metric has one; once shown it stays while the page is open
+const had_direction = ref(false);
+watch(
+	() => [m.name.value, doc.good_direction],
+	([name, now], before) => {
+		if (before && name !== before[0]) had_direction.value = false;
+		if (now) had_direction.value = true;
+	},
+	{ immediate: true }
+);
 const bind = (field) => ({
 	modelValue: doc[field] ?? "",
 	"onUpdate:modelValue": (v) => (doc[field] = v || null),
@@ -379,16 +397,21 @@ const format_text = computed(() =>
 				v-if="edit"
 				class="grid grid-cols-[6rem_1fr] items-center gap-x-2 gap-y-2 text-sm text-ink-gray-5"
 			>
-				<span>{{ __("Format") }}</span>
-				<Select :options="FORMATS" v-bind="bind('format')" data-metric="format" />
+				<template v-if="!says_format">
+					<span>{{ __("Format") }}</span>
+					<Select :options="FORMATS" v-bind="bind('format')" data-metric="format" />
+				</template>
 				<span>{{ __("Decimals") }}</span>
 				<Select :options="DECIMALS" v-bind="bind('decimals')" data-metric="decimals" />
-				<span>{{ __("Better when") }}</span>
-				<Select
-					:options="DIRECTIONS"
-					v-bind="bind('good_direction')"
-					data-metric="good_direction"
-				/>
+				<!-- only where it was set, so it can be changed or cleared (S14) -->
+				<template v-if="had_direction">
+					<span>{{ __("Better when") }}</span>
+					<Select
+						:options="DIRECTIONS"
+						v-bind="bind('good_direction')"
+						data-metric="good_direction"
+					/>
+				</template>
 				<span class="text-base text-ink-gray-8">{{ __("Certified") }}</span>
 				<div class="flex justify-end">
 					<Switch
