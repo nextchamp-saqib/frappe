@@ -50,6 +50,8 @@ import {
 	spec_as_run,
 } from "./use_dashboard.js";
 import { can_retry, stale_note } from "../errors.js";
+import { read_failure } from "../data_source/words.js";
+import { go } from "../explore_link.js";
 import { export_lines } from "../csv.js";
 
 const props = defineProps({
@@ -193,12 +195,18 @@ async function load() {
 			return;
 		}
 		data.value = null;
-		error.value = {
-			message: error_text(e),
-			permission: is_permission_error(e),
-			// a refusal of what the card asks is said, with no Retry: a second try gives the same
-			retry: can_retry(e),
-		};
+		// a Data Source that failed, or a Dataset too slow: its own words, Retry, and for a System
+		// Manager the way to it (choice 29 A)
+		const failed = read_failure(e, title.value, __);
+		error.value = failed
+			? { message: failed.message, detail: failed.detail, retry: true, open: failed.open }
+			: {
+					message: error_text(e),
+					permission: is_permission_error(e),
+					// a refusal of what the card asks is said, with no Retry: a second try gives
+					// the same
+					retry: can_retry(e),
+			  };
 	} finally {
 		if (id === request) loading.value = false;
 	}
@@ -706,7 +714,17 @@ function on_state_action(key) {
 	else if (key === "period") emit("open_filter", "timespan");
 	else if (key.startsWith("filter:")) emit("open_filter", key.slice("filter:".length));
 	else if (key === "explore") full_menu.value[0].onClick();
+	else if (key === "open" && error.value?.open) go(host, error.value.open.href);
 }
+// a failed card's buttons: Retry, and the way to what failed
+const failed_actions = computed(() =>
+	error.value?.open
+		? [
+				{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
+				{ key: "open", label: error.value.open.label, icon: error.value.open.icon },
+		  ]
+		: null
+);
 
 // a number in a row of numbers puts its figure on the row's line (grid_rows.js): measured again
 // whenever the card's size changes, as when its figures, subtitle or width do
@@ -762,7 +780,13 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:figures="figures?.figures || []"
 					:delta="figures?.delta || null"
 					:loading="state === 'loading'"
-					:error="state === 'failed' ? error.message : ''"
+					:error="state === 'failed' ? error.detail ?? error.message : ''"
+					:error_message="
+						state === 'failed' && error.detail != null ? error.message : ''
+					"
+					:error_actions="
+						state === 'failed' && error.open ? failed_actions.slice(1) : []
+					"
 					:retry="error?.retry !== false"
 					:refused="state === 'refused' ? error.message : ''"
 					:locale="host.locale"
@@ -901,12 +925,16 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 							  )
 							: state === 'empty'
 							? empty_message
+							: state === 'failed' && error.detail != null
+							? error.message
 							: ''
 					"
-					:detail="state === 'failed' ? error.message : ''"
+					:detail="state === 'failed' ? error.detail ?? error.message : ''"
 					:actions="
 						state === 'empty'
 							? empty_actions
+							: state === 'failed' && error?.open
+							? failed_actions
 							: state === 'failed' && error?.retry === false
 							? []
 							: null

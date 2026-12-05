@@ -13,6 +13,8 @@ const props = defineProps({
 	doc: { type: Object, default: null },
 	name: { type: String, default: "" },
 	doctype: { type: String, default: "Metric" },
+	// (name) => the saved name: a save of the caller's own, in place of inserting `doc`
+	insert: { type: Function, default: null },
 });
 // what is typed is the document's name field, under each DocType's words
 const WORDS = {
@@ -29,6 +31,13 @@ const WORDS = {
 		field: __("Dataset Name"),
 		refused: __("You cannot create datasets"),
 		failed: __("Could not save the Dataset"),
+	},
+	"Data Source": {
+		field_name: "title",
+		title: __("Save Data Source"),
+		field: __("Title"),
+		refused: __("You cannot create Data Sources"),
+		failed: __("Could not save the Data Source"),
 	},
 };
 const words = WORDS[props.doctype];
@@ -63,10 +72,14 @@ async function save() {
 	saving.value = true;
 	error.value = "";
 	try {
-		const doc = await call("frappe.client.insert", {
-			doc: { doctype: props.doctype, ...props.doc, [words.field_name]: name },
-		});
-		emit("saved", doc.name);
+		const saved = props.insert
+			? await props.insert(name)
+			: (
+					await call("frappe.client.insert", {
+						doc: { doctype: props.doctype, ...props.doc, [words.field_name]: name },
+					})
+			  ).name;
+		emit("saved", saved);
 		emit("update:open", false);
 	} catch (e) {
 		error.value =

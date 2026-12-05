@@ -24,6 +24,12 @@ const WORDS = {
 		note: __("Metrics and charts that read this Dataset change with it."),
 		failed: __("Could not rename the dataset"),
 	},
+	"Data Source": {
+		title: __("Rename Data Source"),
+		field: __("Title"),
+		note: __("Datasets that read it change with it."),
+		failed: __("Could not rename the Data Source"),
+	},
 };
 const words = WORDS[props.doctype];
 const emit = defineEmits(["update:open", "renamed"]);

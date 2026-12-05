@@ -88,10 +88,15 @@ const role = computed(() =>
 						:class="kind === 'refused' ? 'text-ink-gray-8' : 'text-ink-red-7'"
 						>{{ headline }}</span
 					>
-					<span v-if="detail_text" class="text-p-sm text-ink-gray-5">{{
-						detail_text
-					}}</span>
-					<div v-if="buttons.length" class="mt-1 flex gap-2">
+					<!-- a long reason is cut, whole on hover: the title and the buttons stay in a
+					narrow card -->
+					<span
+						v-if="detail_text"
+						class="line-clamp-3 text-p-sm text-ink-gray-5"
+						:title="detail_text"
+						>{{ detail_text }}</span
+					>
+					<div v-if="buttons.length" class="mt-1 flex flex-wrap justify-center gap-2">
 						<Button
 							v-for="b in buttons"
 							:key="b.key"

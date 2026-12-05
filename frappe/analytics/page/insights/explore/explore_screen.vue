@@ -72,6 +72,7 @@ import {
 	takes_show,
 } from "./state.js";
 import { use_explore } from "./use_explore.js";
+import { read_failure } from "../data_source/words.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -506,7 +507,34 @@ const document_ways = computed(() =>
 		  ]
 		: []
 );
+// a Data Source that failed, or a Dataset too slow (choice 29 A): its own words, Retry, and for a
+// System Manager the way to it; a reader, one neutral sentence with the chart's name
+const source_failed = computed(() =>
+	table_state.value === "failed" && ex.error_exc.value
+		? read_failure(ex.error_exc.value, chart_ref.value?.title || __("The result"), __)
+		: null
+);
+const failed_ways = computed(() =>
+	source_failed.value?.open
+		? [
+				{
+					key: "open",
+					label: source_failed.value.open.label,
+					icon: source_failed.value.open.icon,
+				},
+		  ]
+		: []
+);
 const table_words = computed(() => {
+	if (source_failed.value)
+		return {
+			message: source_failed.value.message,
+			detail: source_failed.value.detail,
+			actions: [
+				{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
+				...failed_ways.value,
+			],
+		};
 	// a failure: the one failed state's line over what failed (result_state.vue, critic 6 #28)
 	if (table_state.value === "failed")
 		return {
@@ -612,6 +640,8 @@ const slices_why = computed(() =>
 );
 function table_action(key) {
 	if (key === "retry") return ex.refresh();
+	if (key === "open" && source_failed.value?.open)
+		return go(host, source_failed.value.open.href);
 	if (key === "document") return ex.go_to_source("DocType", ex.error_document.value);
 	if (key.startsWith("remove:")) return refused_parts.value[Number(key.slice(7))]?.remove();
 	if (key.startsWith("filter:")) open_filter(key.slice(7));
@@ -1213,9 +1243,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 				>
 					<NumberCard
 						:title="number_title"
-						:error="ex.error.value"
+						:error="source_failed ? source_failed.detail : ex.error.value"
+						:error_message="source_failed?.message || ''"
 						:retry="Boolean(ex.error_retry.value)"
-						:error_actions="document_ways"
+						:error_actions="source_failed ? failed_ways : document_ways"
 						:locale="host.locale"
 						:formats="host.number_formats"
 						@retry="ex.refresh()"

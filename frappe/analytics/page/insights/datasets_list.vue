@@ -1,7 +1,7 @@
 <script setup>
 // The datasets list, /desk/insights/datasets: every Dataset the user may read, in the metrics
-// list's shape (record_list.vue). A writer's rows also say which DocTypes it reads and who reads
-// it; its ⋯ copies its link. New Dataset is the head's, for whoever may make one (a System
+// list's shape (record_list.vue). A writer's rows also say what it reads (DocTypes, or a Data
+// Source) and who reads it; its ⋯ copies its link. New Dataset is the head's, for whoever may make one (a System
 // Manager).
 import { computed, ref } from "vue";
 import { call } from "frappe-ui";
@@ -33,7 +33,12 @@ async function load() {
 		all.value = rows.map((r) => ({
 			name: r.name,
 			title: r.name,
-			reads: r.reads ? and_list(r.reads, __) : "",
+			// another database's, by its Data Source; else the DocTypes its query reads
+			reads: r.data_source
+				? __("Data Source {0}", [r.data_source])
+				: r.reads
+				? and_list(r.reads, __)
+				: "",
 			readers: r.roles
 				? r.roles.length
 					? r.roles.join(", ")

@@ -24,6 +24,7 @@ const SCREENS = {
 	metrics: defineAsyncComponent(() => import("./metric/metric_screen.vue")),
 	// "datasets", as "metrics"
 	datasets: defineAsyncComponent(() => import("./dataset/dataset_screen.vue")),
+	"data-sources": defineAsyncComponent(() => import("./data_source/data_source_screen.vue")),
 };
 // a plural address with no name is its list, which the sidebar opens
 const LISTS = {
@@ -31,6 +32,7 @@ const LISTS = {
 	dashboards: defineAsyncComponent(() => import("./dashboards_list.vue")),
 	metrics: defineAsyncComponent(() => import("./metrics_list.vue")),
 	datasets: defineAsyncComponent(() => import("./datasets_list.vue")),
+	"data-sources": defineAsyncComponent(() => import("./data_sources_list.vue")),
 };
 
 // frappe-ui's own components, the reference a critic compares a control with; its code loads only
@@ -61,6 +63,7 @@ const DOCTYPES = {
 	dashboards: "Dashboard",
 	metrics: "Metric",
 	datasets: "Dataset",
+	"data-sources": "Data Source",
 };
 watch(
 	() => DOCTYPES[props.route[0]] || null,

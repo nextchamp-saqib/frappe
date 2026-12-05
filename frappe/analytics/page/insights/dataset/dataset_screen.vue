@@ -6,7 +6,7 @@
 //
 // Mounted by the Insights page for /desk/insights/datasets/<name> and /desk/insights/datasets/new.
 import { computed, reactive, ref, shallowRef, watch } from "vue";
-import { Alert, call } from "frappe-ui";
+import { Alert, Button, call, Dropdown, TabButtons } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since, is_permission_error } from "../errors.js";
@@ -14,6 +14,7 @@ import { error_text, is_changed_since, is_permission_error } from "../errors.js"
 import DeleteDialog from "../delete_dialog.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
+import PickerPopover from "../builder_shell/picker_popover.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import { read_from_query } from "../explore/state.js";
@@ -33,6 +34,7 @@ import DatasetPanel from "./dataset_panel.vue";
 import SqlBox from "./sql_box.vue";
 import { column_problem, merge_columns, stored_columns } from "./columns.js";
 import { refusal } from "./refusals.js";
+import { read_failure } from "../data_source/words.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -52,9 +54,10 @@ const load_error = ref("");
 const refused = ref("");
 const can_write = ref(false);
 const doc = reactive({ dataset_name: "", description: null, query: "", columns: [], roles: [] });
-// another database it reads, by its Data Source's title, and whether it reads one table there: their
-// screens come later, so this page runs and saves them as they are
+// another database it reads, by its Data Source's title, and what it holds there: SQL in that
+// database's own dialect, or one table read whole (choice 28 A)
 const source = ref(null);
+const kind = ref("SQL");
 const table = ref(null);
 let full = null; // the document as last read or saved, for Save
 const snapshot = ref("");
@@ -65,6 +68,9 @@ const state = () =>
 		description: doc.description || null,
 		columns: stored_columns(doc.columns),
 		roles: doc.roles,
+		source: source.value,
+		kind: kind.value,
+		table: table.value,
 	});
 const dirty = computed(() => ready.value && state() !== snapshot.value);
 
@@ -78,6 +84,8 @@ const stale = computed(() => ran.value !== null && ran.value !== doc.query);
 // -- what a reader sees: the rows as Explore reads them
 const rows = shallowRef(null);
 const rows_error = ref("");
+// a read of its source that failed: the card's words, and for a System Manager "Open <source>"
+const rows_failed = ref(null);
 const more_loading = ref(false);
 
 let loading = 0;
@@ -87,12 +95,19 @@ async function load() {
 	load_error.value = refused.value = "";
 	run.value = rows.value = run_error.value = ran.value = null;
 	rows_error.value = "";
+	rows_failed.value = null;
 	full = null;
 	reads.value = [];
 	Object.assign(doc, { dataset_name: "", description: null, query: "", columns: [], roles: [] });
 	source.value = null;
+	kind.value = "SQL";
 	table.value = null;
 	if (is_new.value) {
+		// "New Dataset on it", from a Data Source's page: one of its tables, to begin with
+		if (props.query.data_source) {
+			source.value = props.query.data_source;
+			kind.value = "Table";
+		}
 		const r = await call("frappe.client.has_permission", {
 			doctype: "Dataset",
 			docname: "",
@@ -139,6 +154,7 @@ function took(d) {
 		roles: (full?.roles || []).map((r) => r.role),
 	});
 	source.value = d.data_source || full?.data_source || null;
+	kind.value = full?.kind === "Table" ? "Table" : "SQL";
 	table.value = full?.kind === "Table" ? full.table : null;
 	if (d.reads) reads.value = d.reads;
 	snapshot.value = state();
@@ -148,7 +164,8 @@ watch(name, load, { immediate: true });
 async function run_query() {
 	if (!can_write.value || running.value) return;
 	const query = doc.query;
-	if (!table.value && !query.trim()) {
+	if (kind.value === "Table" && !table.value) return;
+	if (kind.value === "SQL" && !query.trim()) {
 		run.value = null;
 		ran.value = query;
 		run_error.value = { kind: "empty", message: __("Write a SELECT first"), detail: "" };
@@ -159,7 +176,7 @@ async function run_query() {
 		const out = await call("frappe.analytics.api.run_dataset_query", {
 			query,
 			data_source: source.value,
-			kind: table.value ? "Table" : "SQL",
+			kind: kind.value,
 			table: table.value,
 		});
 		run.value = out;
@@ -169,12 +186,171 @@ async function run_query() {
 		reads.value = out.reads || [];
 	} catch (e) {
 		run.value = null;
-		run_error.value = refusal(error_text(e, __), query, __);
+		run_error.value = run_refusal(e, query);
 	} finally {
 		ran.value = query;
 		running.value = false;
 	}
 }
+
+// a refusal of a run in the page's words; a Data Source that failed, with Retry and the way to it;
+// a table too big to read whole, with the way to SQL
+function run_refusal(e, query) {
+	const failed = read_failure(e, __("The table"), __);
+	if (failed)
+		return {
+			kind: "source",
+			failed: true,
+			message: failed.message,
+			detail: failed.detail,
+			actions: [
+				{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
+				...(failed.open
+					? [{ key: "open", label: failed.open.label, icon: "lucide-database-zap" }]
+					: []),
+			],
+			href: failed.open?.href,
+		};
+	const said = refusal(error_text(e, __), query, __);
+	if (said.kind === "row_cap" && kind.value === "Table")
+		return {
+			...said,
+			message: __("{0} has more than {1} rows, and a table is read whole", [
+				table.value,
+				(100000).toLocaleString(host.locale || undefined),
+			]),
+			detail: __("Write SQL that groups or filters it, so it gives fewer rows."),
+			actions: [{ key: "sql", label: __("Write SQL instead"), icon: "lucide-square-pen" }],
+		};
+	return said;
+}
+function on_refusal(key) {
+	if (key === "retry") run_query();
+	if (key === "open" && run_error.value?.href) go(host, run_error.value.href);
+	if (key === "sql") {
+		const name = table.value;
+		set_kind("SQL");
+		if (name && !doc.query.trim()) doc.query = `select *\nfrom ${name}`;
+	}
+}
+
+// -- the top row (choice 28 A): what it reads, what it holds there, and which table
+const sources = ref(null); // the Data Sources, for the Reads menu: a System Manager's
+function load_sources() {
+	if (sources.value) return;
+	call("frappe.analytics.api.get_data_sources")
+		.then((rows) => (sources.value = rows || []))
+		.catch(() => (sources.value = []));
+}
+watch(can_write, (w) => w && load_sources(), { immediate: true });
+const source_type = computed(
+	() => sources.value?.find((s) => s.name === source.value)?.database_type || ""
+);
+const reads_menu = computed(() => [
+	{
+		group: __("Reads"),
+		hideLabel: true,
+		options: [
+			{
+				label: __("This site's database"),
+				icon: source.value ? "lucide-database" : "lucide-check",
+				onClick: () => set_source(null),
+			},
+			...(sources.value || []).map((s) => ({
+				label: s.enabled ? s.name : __("{0} (turned off)", [s.name]),
+				icon: source.value === s.name ? "lucide-check" : "lucide-database-zap",
+				onClick: () => set_source(s.name),
+			})),
+			{
+				label: __("Connect another database…"),
+				icon: "lucide-plus",
+				onClick: () => go(host, "/desk/insights/data-sources/new"),
+			},
+		],
+	},
+]);
+function forget_run() {
+	run.value = run_error.value = ran.value = null;
+	doc.columns = [];
+}
+function set_source(name) {
+	if (name === source.value) return;
+	source.value = name;
+	table.value = null;
+	if (!name) kind.value = "SQL";
+	forget_run();
+}
+const KINDS = [
+	{ value: "Table", label: __("One table") },
+	{ value: "SQL", label: __("SQL") },
+];
+function set_kind(k) {
+	if (k === kind.value) return;
+	kind.value = k;
+	table.value = null;
+	forget_run();
+}
+const picker = ref(null);
+function open_tables(e) {
+	const el = e.currentTarget;
+	const root = reactive({
+		title: __("Tables of {0}", [source.value]),
+		placeholder: __("Search tables"),
+		hints: "always",
+		loading: true,
+		error: "",
+		groups: [],
+	});
+	const ask = () => {
+		Object.assign(root, { loading: true, error: "" });
+		call("frappe.analytics.api.get_source_tables", { name: source.value })
+			.then((tables) => {
+				root.groups = [
+					{
+						label: "",
+						items: (tables || []).map((t) => ({
+							key: t.name,
+							label: t.name,
+							hint:
+								t.rows == null
+									? ""
+									: t.rows === 1
+									? __("1 row")
+									: __("{0} rows", [
+											Number(t.rows).toLocaleString(
+												host.locale || undefined
+											),
+									  ]),
+							icon: "lucide-table-2",
+							table: t.name,
+						})),
+					},
+				];
+			})
+			.catch((err) => {
+				const failed = read_failure(err, source.value, __);
+				root.error = failed ? failed.message : error_text(err, __);
+			})
+			.finally(() => (root.loading = false));
+	};
+	root.retry = ask;
+	ask();
+	picker.value = { anchor: el, opener: el, root };
+}
+function picked({ item }) {
+	if (!item?.table) return;
+	table.value = item.table;
+	forget_run();
+	run_query();
+}
+const sql_hint = computed(() =>
+	source.value
+		? __(
+				"A SELECT in {0}'s own SQL, run on {1}: read-only, for at most 15 seconds and 100,000 rows.",
+				[source_type.value || __("its database"), source.value]
+		  )
+		: ""
+);
 
 async function read_rows({ more = false } = {}) {
 	const start = more ? rows.value?.rows.length || 0 : 0;
@@ -191,8 +367,10 @@ async function read_rows({ more = false } = {}) {
 		});
 		rows.value = more ? { ...out, rows: [...rows.value.rows, ...out.rows] } : out;
 		rows_error.value = "";
+		rows_failed.value = null;
 	} catch (e) {
-		rows_error.value = error_text(e, __);
+		rows_failed.value = read_failure(e, name.value, __);
+		rows_error.value = rows_failed.value?.detail || error_text(e, __);
 	} finally {
 		more_loading.value = false;
 	}
@@ -242,6 +420,12 @@ const said = computed(() => {
 		? __("1 row · read in {0} s", [r.seconds])
 		: __("{0} rows · read in {1} s", [n, r.seconds]);
 });
+const rows_failed_actions = computed(() => [
+	{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
+	...(rows_failed.value?.open
+		? [{ key: "open", label: rows_failed.value.open.label, icon: rows_failed.value.open.icon }]
+		: []),
+]);
 const table_state = computed(() => {
 	if (can_write.value) return shown.value?.rows.length ? "rows" : "empty";
 	if (rows_error.value) return "failed";
@@ -251,7 +435,8 @@ const table_state = computed(() => {
 
 // -- Save
 const why_not_save = computed(() => {
-	if (!table.value && !doc.query.trim()) return __("Write a query first");
+	if (kind.value === "Table" && !table.value) return __("Pick a table first");
+	if (kind.value === "SQL" && !doc.query.trim()) return __("Write a query first");
 	if (run_error.value && !stale.value)
 		return __("The query is refused: change it and run it again");
 	if (!run.value || stale.value)
@@ -269,7 +454,10 @@ const saved_as = ref(null);
 watch(name, () => (saved_as.value = null));
 function payload() {
 	return {
-		query: doc.query,
+		data_source: source.value,
+		kind: kind.value,
+		table: kind.value === "Table" ? table.value : null,
+		query: kind.value === "Table" ? "" : doc.query,
 		description: doc.description || null,
 		columns: stored_columns(doc.columns),
 		roles: doc.roles.map((role) => ({ role })),
@@ -437,16 +625,20 @@ const discarding = ref(false);
 const discard_question = pending_question(discarding);
 function unsaved() {
 	if (!ready.value || !can_write.value || saved_as.value) return false;
-	return is_new.value ? Boolean(doc.query.trim()) : dirty.value;
+	return is_new.value ? Boolean(doc.query.trim() || table.value) : dirty.value;
 }
 ask_before_leaving(host, unsaved, () => discard_question.ask());
 
 const readonly_note = __("Read only. System Manager can change it.");
-const columns_empty = computed(() =>
-	run_error.value
+const columns_empty = computed(() => {
+	if (kind.value === "Table")
+		return run_error.value
+			? __("Its columns show again when the table is read")
+			: __("Pick a table to find its columns");
+	return run_error.value
 		? __("Its columns show again when the query runs")
-		: __("Run the query to find its columns")
-);
+		: __("Run the query to find its columns");
+});
 </script>
 
 <template>
@@ -514,19 +706,55 @@ const columns_empty = computed(() =>
 					:primary-action="{ label: __('Reload'), onClick: reload }"
 					data-dataset="stale"
 				/>
-				<p v-if="source" class="text-sm text-ink-gray-6" data-dataset="source">
-					{{
-						can_write && table
-							? __("Reads table {0} of Data Source {1}", [table, source])
-							: __("Reads Data Source {0}", [source])
-					}}
+				<!-- a writer's top row: what it reads, what it holds there, and which table (28 A) -->
+				<div
+					v-if="can_write"
+					class="flex flex-wrap items-center gap-2"
+					data-dataset="top-row"
+				>
+					<span class="text-sm text-ink-gray-6">{{ __("Reads") }}</span>
+					<Dropdown :options="reads_menu" align="start">
+						<Button
+							:icon-left="source ? 'lucide-database-zap' : 'lucide-database'"
+							icon-right="lucide-chevron-down"
+							:label="source || __('This site\'s database')"
+							data-dataset="reads"
+						/>
+					</Dropdown>
+					<TabButtons
+						v-if="source"
+						:model-value="kind"
+						:options="KINDS"
+						data-dataset="kind"
+						@update:model-value="set_kind"
+					/>
+					<Button
+						v-if="source && kind === 'Table'"
+						:icon-left="table ? 'lucide-table-2' : undefined"
+						icon-right="lucide-chevron-down"
+						:label="table || __('Pick a table')"
+						data-dataset="table"
+						@click="open_tables"
+					/>
+					<p
+						v-if="kind === 'Table' && run && said"
+						class="ml-auto text-sm tabular-nums text-ink-gray-5"
+						data-dataset="table-said"
+					>
+						{{ said }}
+					</p>
+				</div>
+				<p v-else-if="source" class="text-sm text-ink-gray-6" data-dataset="source">
+					{{ __("Reads Data Source {0}", [source]) }}
 				</p>
 				<SqlBox
-					v-if="can_write && !table"
+					v-if="can_write && kind === 'SQL'"
 					v-model="doc.query"
 					:rows="6"
 					:running="running"
 					:said="said"
+					:hint="sql_hint"
+					:placeholder="source ? __('select … from orders') : ''"
 					@run="run_query"
 				/>
 
@@ -538,14 +766,29 @@ const columns_empty = computed(() =>
 					/>
 					<ResultState
 						v-else-if="run_error"
-						kind="refused"
+						:kind="run_error.failed ? 'failed' : 'refused'"
 						class="min-h-[16rem]"
 						:icon="run_error.kind === 'empty' ? 'lucide-square-pen' : undefined"
 						:message="run_error.message"
 						:detail="run_error.detail"
-						:actions="[]"
+						:actions="run_error.actions || []"
 						:data-refusal="run_error.kind"
 						data-dataset="refusal"
+						@action="on_refusal"
+					/>
+					<ResultState
+						v-else-if="kind === 'Table' && !run"
+						kind="empty"
+						icon="lucide-table-2"
+						class="min-h-[16rem]"
+						:message="__('Pick a table of {0}', [source])"
+						:detail="
+							__(
+								'It is read whole. Its columns are found from it, and you confirm their types.'
+							)
+						"
+						:actions="[]"
+						data-dataset="pick-table"
 					/>
 					<ResultState
 						v-else-if="!run"
@@ -581,19 +824,34 @@ const columns_empty = computed(() =>
 					:columns="shown?.columns || []"
 					:rows="shown?.rows || []"
 					:state="table_state"
-					:message="__('It gives no rows')"
+					:message="rows_failed?.message || __('It gives no rows')"
 					:detail="rows_error"
+					:actions="rows_failed ? rows_failed_actions : null"
 					:total="shown ? shown.total : null"
 					:read_from="shown?.read_from || ''"
 					:pages="true"
 					:more_loading="more_loading"
 					data-dataset="rows"
 					@more="read_rows({ more: true })"
-					@action="(k) => k === 'retry' && read_rows()"
+					@action="
+						(k) =>
+							k === 'open'
+								? go(host, rows_failed.open.href)
+								: k === 'retry' && read_rows()
+					"
 				/>
 			</main>
 		</div>
 
+		<PickerPopover
+			v-if="picker"
+			:anchor="picker.anchor"
+			:opener="picker.opener"
+			:width="300"
+			:root="picker.root"
+			@pick="picked"
+			@close="picker = null"
+		/>
 		<SaveMetricDialog
 			doctype="Dataset"
 			:open="Boolean(naming)"

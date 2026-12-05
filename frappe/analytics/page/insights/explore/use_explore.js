@@ -162,6 +162,8 @@ export function use_explore(props, { embedded = false } = {}) {
 	// what load_error is: "refused" (the person may not read it), "failed" (a Retry may mend it)
 	const load_kind = ref(null);
 	const error_retry = ref(false);
+	// what the failed request rejected with, for words of a Data Source's failure (choice 29 A)
+	const error_exc = shallowRef(null);
 	// "refused": the step asks what cannot be answered as it stands, which the person changes
 	const error_kind = ref(null);
 	// the document whose value the engine would not add up over its rows: where to add it up
@@ -427,6 +429,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		stale.value = null;
 		error.value = null;
 		error_retry.value = false;
+		error_exc.value = null;
 		error_kind.value = null;
 		error_document.value = null;
 		refused.value = null;
@@ -563,7 +566,10 @@ export function use_explore(props, { embedded = false } = {}) {
 				};
 			else {
 				error.value = plain_error(e);
-				error_retry.value = can_retry(e);
+				error_exc.value = e;
+				// a Data Source that failed, or a Dataset too slow, may answer on a second try
+				error_retry.value =
+					can_retry(e) || /^Source|^DatasetTooSlow$/.test(e?.exc_type || "");
 				// the step's document, when the refused value can only be of it: a saved metric
 				// may read another table's rows, and the refusal does not say which
 				const reads_saved = (n) =>
@@ -1570,6 +1576,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		load_error,
 		load_kind,
 		error_retry,
+		error_exc,
 		error_kind,
 		error_document,
 		refused_parts,

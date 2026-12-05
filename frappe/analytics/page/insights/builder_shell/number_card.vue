@@ -53,6 +53,8 @@ const props = defineProps({
 	empty_actions: { type: Array, default: () => [] },
 	// a failed state's way out, beside or in place of Retry: [{ key, label, icon }]
 	error_actions: { type: Array, default: () => [] },
+	// its red line, when the failure has words of its own ("Data Source Warehouse did not answer")
+	error_message: { type: String, default: "" },
 });
 const emit = defineEmits(["retry", "open", "action"]);
 
@@ -405,9 +407,12 @@ const spoken = computed(
 			what failed in grey, and the one Retry under it -->
 			<template v-else-if="error">
 				<div class="text-sm-medium text-ink-red-7" role="alert">
-					{{ __("Could not show the result") }}
+					{{ error_message || __("Could not show the result") }}
 				</div>
-				<div class="text-p-sm text-ink-gray-5" :title="error">{{ error }}</div>
+				<!-- a long reason is cut, whole on hover: the buttons stay in the card -->
+				<div class="line-clamp-2 text-p-sm text-ink-gray-5" :title="error">
+					{{ error }}
+				</div>
 				<div v-if="retry || error_actions.length" class="mt-1 flex flex-wrap gap-2">
 					<Button
 						v-if="retry"

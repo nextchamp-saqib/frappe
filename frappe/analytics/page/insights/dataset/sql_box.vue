@@ -17,6 +17,10 @@ const props = defineProps({
 	said: { type: String, default: "" },
 	// shown, not written: no Run
 	readonly: { type: Boolean, default: false },
+	// on a Data Source: the line under the box names its database and dialect, and the example
+	// is no DocType's table
+	hint: { type: String, default: "" },
+	placeholder: { type: String, default: "" },
 });
 const emit = defineEmits(["run"]);
 const lines = computed(() => Math.max(props.rows, sql.value.split("\n").length));
@@ -50,7 +54,7 @@ function key(e) {
 				wrap="off"
 				:readonly="readonly"
 				spellcheck="false"
-				:placeholder="__('select … from `tabToDo`')"
+				:placeholder="placeholder || __('select … from `tabToDo`')"
 				:aria-label="__('Query')"
 				data-sql
 				@keydown="key"
@@ -59,6 +63,7 @@ function key(e) {
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
 			<p class="min-w-[min(100%,20rem)] flex-1 text-p-sm text-ink-gray-5">
 				{{
+					hint ||
 					__(
 						"A SELECT on this site's database. It is run read-only, for at most 15 seconds and 100,000 rows."
 					)
