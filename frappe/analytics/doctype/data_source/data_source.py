@@ -115,6 +115,18 @@ class DataSource(Document):
 				title=_("Data Source in Use"),
 			)
 
+	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
+		datasets.only_writers()
+		if merge:
+			frappe.throw(_("A Data Source cannot be merged into another"), title=_("Data Source"))
+
+	def after_rename(self, old: str, new: str, merge: bool = False) -> None:
+		"""The Datasets that read it now name it by its new name (the framework moved their link);
+		their cached copies still hold the old one."""
+		self.db_set("title", new, update_modified=False)
+		for name in frappe.get_all("Dataset", filters={"data_source": new}, pluck="name"):
+			frappe.clear_document_cache("Dataset", name)
+
 	@frappe.whitelist()
 	@rate_limit(limit=10, seconds=60, user_based=True)
 	def test_connection(self) -> dict:
@@ -122,39 +134,23 @@ class DataSource(Document):
 		account can write. Keeps the answer in `account_can_write`, `last_checked`, `last_error`."""
 		check_enabled()
 		datasets.only_writers()
-		began = time.monotonic()
-		can_write, error = None, None
-		try:
-			db = datasets.connect(datasets.source_settings(self.name))
-		except datasets.SourceError as e:
-			error = str(e)
-		else:
-			try:
-				with db.read_only(), db.execution_timeout(datasets.TIMEOUT):
-					db.sql("select 1")
-					can_write = account_can_write(db, self.database_name)
-			except Exception as e:
-				frappe.clear_last_message()
-				error = _("it connected, then refused a read (the database said: {0})").format(e)
-			finally:
-				db.close()
+		return self.run_test()
+
+	def run_test(self) -> dict:
+		"""`test_connection`, without the rate limit of a request: its answer is kept."""
+		datasets.only_writers()
+		out = test(datasets.source_settings(self.name))
 		frappe.db.set_value(
 			"Data Source",
 			self.name,
-			{"account_can_write": int(bool(can_write)), "last_checked": now_datetime(), "last_error": error},
+			{
+				"account_can_write": int(bool(out.get("can_write"))),
+				"last_checked": now_datetime(),
+				"last_error": out.get("error"),
+			},
 			update_modified=False,
 		)
-		if error:
-			return {"ok": False, "message": _("Data Source {0}: {1}").format(frappe.bold(self.name), error)}
-		seconds = round(time.monotonic() - began, 2)
-		message = _("Connected in {0} s.").format(seconds)
-		if can_write:
-			message += " " + _(
-				"Its account can change data: every read runs in a read-only transaction, but an account that can only read is safer."
-			)
-		elif can_write is None:
-			message += " " + _("Whether its account can change data is not known.")
-		return {"ok": True, "message": message, "can_write": can_write, "seconds": seconds}
+		return out
 
 	@frappe.whitelist()
 	def get_tables(self) -> list[str]:
@@ -162,6 +158,14 @@ class DataSource(Document):
 		check_enabled()
 		datasets.only_writers()
 		return [r[0] for r in self.read_schema("tables")]
+
+	@frappe.whitelist()
+	def get_tables_with_rows(self) -> list[dict]:
+		"""Its tables and views, each with about how many rows it has, as the database estimates
+		them (None when it has not counted yet): a table picker's list."""
+		check_enabled()
+		datasets.only_writers()
+		return [{"name": name, "rows": rows} for name, rows in self.read_schema("table_rows")]
 
 	@frappe.whitelist()
 	def get_columns(self, table: str) -> list[dict]:
@@ -183,6 +187,19 @@ class DataSource(Document):
 					return db.sql(
 						f"select table_name from information_schema.tables where table_schema = {current} order by table_name"
 					)
+				if what == "table_rows" and db.db_type == "mariadb":
+					return db.sql(
+						"""select table_name, table_rows from information_schema.tables
+						where table_schema = database() order by table_name"""
+					)
+				if what == "table_rows":
+					# reltuples is -1 on a table not yet analysed, and 0 on a view
+					return db.sql(
+						"""select t.table_name, case when c.reltuples < 0 then null else c.reltuples::bigint end
+						from information_schema.tables t
+						left join pg_class c on c.oid = (quote_ident(t.table_schema) || '.' || quote_ident(t.table_name))::regclass
+						where t.table_schema = current_schema() order by t.table_name"""
+					)
 				schema, name = table.split(".", 1) if "." in table else (None, table)
 				return db.sql(
 					f"""select column_name, data_type from information_schema.columns
@@ -192,6 +209,62 @@ class DataSource(Document):
 				)
 		finally:
 			db.close()
+
+
+def test(settings, password: str | None = None) -> dict:
+	"""A connection test of `settings`, saved or as typed: connect, run `select 1` in a read-only
+	transaction and ask whether the account can write. `{ok, title, detail, message, can_write,
+	seconds}`: `title` and `detail` are what a screen shows, `message` both in one sentence, and on
+	a failure `error` the reason a Data Source keeps as its last error."""
+	began = time.monotonic()
+	label = _("Data Source {0}").format(frappe.bold(settings.title or settings.name or _("New")))
+	try:
+		db = datasets.connect(settings, password)
+	except datasets.SourceError as e:
+		said = _("The database said: {0}").format(e.said) if e.said else ""
+		return {
+			"ok": False,
+			"title": e.reason[:1].upper() + e.reason[1:],
+			"detail": " ".join(w for w in (str(e.hint), said) if w),
+			"message": _("{0}: {1}").format(label, e),
+			"error": str(e),
+			"can_write": None,
+		}
+	try:
+		with db.read_only(), db.execution_timeout(datasets.TIMEOUT):
+			db.sql("select 1")
+			can_write = account_can_write(db, settings.database_name)
+	except Exception as e:
+		frappe.clear_last_message()
+		reason = _("it connected, then refused a read")
+		return {
+			"ok": False,
+			"title": reason[:1].upper() + reason[1:],
+			"detail": _("Check what its account may read. The database said: {0}").format(e),
+			"message": _("{0}: {1} (the database said: {2})").format(label, reason, e),
+			"error": _("{0} (the database said: {1})").format(reason, e),
+			"can_write": None,
+		}
+	finally:
+		db.close()
+	seconds = round(time.monotonic() - began, 2)
+	title = _("Connected in {0} s").format(seconds)
+	if can_write:
+		detail = _(
+			"Its account can change data. Every read runs in a read-only transaction, but an account that can only read is safer."
+		)
+	elif can_write is None:
+		detail = _("Whether its account can change data is not known: its rights come from a role.")
+	else:
+		detail = _("Its account can only read.")
+	return {
+		"ok": True,
+		"title": title,
+		"detail": detail,
+		"message": f"{title}. {detail}",
+		"can_write": can_write,
+		"seconds": seconds,
+	}
 
 
 def account_can_write(db, database: str) -> bool | None:

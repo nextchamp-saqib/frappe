@@ -110,7 +110,7 @@
   },
   {
    "default": "Off",
-   "description": "Required: the connection is encrypted; the server's certificate is not checked",
+   "description": "Off: the connection is not encrypted. Required: it is encrypted; the server's certificate is not checked.",
    "fieldname": "ssl_mode",
    "fieldtype": "Select",
    "label": "SSL Mode",
@@ -154,7 +154,7 @@
  ],
  "icon": "database",
  "links": [],
- "modified": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-05 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Data Source",

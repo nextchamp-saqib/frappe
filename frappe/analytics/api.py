@@ -78,6 +78,7 @@ from frappe.analytics.user_permissions import limited_by, restricting_doctype, s
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read, validate_desk_user
+from frappe.rate_limiter import rate_limit
 from frappe.utils import getdate, strip_html
 
 GROUPABLE_TYPES = {
@@ -1352,7 +1353,8 @@ def get_sources() -> dict:
 	"""What Explore can open: the DocTypes the user may read, the ones they visit most first, and
 	the certified Metrics they can compute, which its first landing offers beside them."""
 	check_enabled()
-	readable = set(get_doctypes_with_read())
+	# a Data Source is a connection, not data: its Datasets are what is read
+	readable = set(get_doctypes_with_read()) - {"Data Source"}
 	rows = frappe.get_all(
 		"DocType",
 		filters={"name": ["in", list(readable)], "istable": 0, "issingle": 0, "is_virtual": 0},
@@ -1621,6 +1623,130 @@ def dataset_used_in(name: str) -> dict:
 	metrics = [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)]
 	unread = len(users["charts"]) - len(charts) + len(users["metrics"]) - len(metrics)
 	return {"charts": charts, "metrics": metrics, "unread": unread}
+
+
+# its Data Sources: a System Manager's alone (`datasets.only_writers`), and never their secret
+
+SOURCE_FIELDS = (
+	"title",
+	"enabled",
+	"database_type",
+	"host",
+	"port",
+	"database_name",
+	"schema",
+	"username",
+	"ssl_mode",
+)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_data_sources() -> list[dict]:
+	"""Every Data Source, for its list: where it is, its last test, and how many Datasets read it."""
+	check_enabled()
+	datasets.only_writers()
+	used = {}
+	for name in frappe.get_all("Dataset", filters={"data_source": ["is", "set"]}, pluck="data_source"):
+		used[name] = used.get(name, 0) + 1
+	rows = frappe.get_all(
+		"Data Source",
+		fields=[
+			"name",
+			"enabled",
+			"database_type",
+			"host",
+			"database_name",
+			"last_checked",
+			"last_error",
+			"modified",
+		],
+		order_by="name",
+	)
+	return [{**r, "datasets": used.get(r.name, 0)} for r in rows]
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_data_source(name: str) -> dict:
+	"""A Data Source as its page shows it: its settings, whether a password is kept (never the
+	password), its last test, and the Datasets that read it."""
+	check_enabled()
+	datasets.only_writers()
+	from frappe.utils.password import Auth
+
+	doc = frappe.get_doc("Data Source", name)
+	kept = (
+		frappe.qb.from_(Auth)
+		.select(Auth.name)
+		.where((Auth.doctype == "Data Source") & (Auth.name == name) & (Auth.fieldname == "password"))
+		.limit(1)
+		.run()
+	)
+	return {
+		"name": doc.name,
+		**{f: doc.get(f) for f in SOURCE_FIELDS},
+		"password_kept": bool(kept),
+		"account_can_write": doc.account_can_write,
+		"last_checked": doc.last_checked,
+		"last_error": doc.last_error,
+		"modified": doc.modified,
+		"datasets": frappe.get_all("Dataset", filters={"data_source": name}, pluck="name", order_by="name"),
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def save_data_source(source: str | dict, password: str | None = None, name: str | None = None) -> dict:
+	"""Save a Data Source from its page: a new one when `name` is not given. Its password changes
+	only when one is given, so the page never holds the kept one."""
+	check_enabled()
+	datasets.only_writers()
+	if isinstance(source, str):
+		source = frappe.parse_json(source)
+	values = {f: source.get(f) for f in SOURCE_FIELDS if f in source}
+	if name:
+		doc = frappe.get_doc("Data Source", name)
+		doc.update({k: v for k, v in values.items() if k != "title"})
+		if source.get("modified"):
+			# a page that read it before someone else saved it is told so (`check_if_latest`)
+			doc.modified = source["modified"]
+	else:
+		doc = frappe.get_doc({"doctype": "Data Source", **values})
+	if password:
+		doc.password = password
+	else:
+		# the kept password stays as it is
+		doc.flags.ignore_save_passwords = ["password"]
+	doc.save() if name else doc.insert()
+	return get_data_source(doc.name)
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=10, seconds=60, user_based=True)
+def test_data_source(source: str | dict, password: str | None = None, name: str | None = None) -> dict:
+	"""A connection test of a Data Source as its page holds it, saved or not: with a typed password,
+	or else the kept one of `name`. When nothing differs from the saved one, its answer is kept as
+	the source's last test (`DataSource.test_connection`)."""
+	check_enabled()
+	datasets.only_writers()
+	from frappe.analytics.doctype.data_source.data_source import test
+
+	if isinstance(source, str):
+		source = frappe.parse_json(source)
+	settings = frappe._dict({f: source.get(f) for f in SOURCE_FIELDS})
+	settings.port = frappe.utils.cint(settings.port) or datasets.DEFAULT_PORTS.get(settings.database_type)
+	if settings.database_type not in datasets.DB_TYPES:
+		frappe.throw(_("Pick its database type"), title=_("Data Source"))
+	if name:
+		saved = datasets.source_settings(name)
+		if not saved:
+			frappe.throw(_("Data Source {0} not found").format(frappe.bold(name)), frappe.DoesNotExistError)
+		if not password and all(
+			(settings.get(f) or None) == (saved.get(f) or None) for f in SOURCE_FIELDS if f != "title"
+		):
+			return frappe.get_doc("Data Source", name).run_test()
+		settings.name = name
+	return test(settings, password)
 
 
 @frappe.whitelist(methods=["POST"])

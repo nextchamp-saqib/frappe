@@ -612,6 +612,7 @@ extend_bootinfo = [
 	"frappe.utils.telemetry.add_bootinfo",
 	"frappe.core.doctype.user_permission.user_permission.send_user_permissions",
 	"frappe.flow.boot.boot_session",
+	"frappe.analytics.hide_system_manager_rows",
 ]
 
 # Desk's search finds Insights' charts and metrics by their names

@@ -50,7 +50,42 @@ TABLE_NAME = re.compile(r"[^.`\"\x00]{1,64}(\.[^.`\"\x00]{1,64})?")
 
 
 class SourceError(frappe.ValidationError):
-	"""A Data Source that is off, cannot be reached, or refused its login."""
+	"""A Data Source that is off, cannot be reached, or refused its login. `reason` says why in plain
+	words, `said` is the database's own words, if any, and `hint` what a System Manager can do."""
+
+	hint = ""
+
+	def __init__(self, reason: str = "", said: str | None = None, hint: str | None = None):
+		self.reason, self.said = str(reason), said
+		if hint is not None:
+			self.hint = hint
+		super().__init__(_("{0} (the database said: {1})").format(self.reason, said) if said else self.reason)
+
+
+class DatasetTooSlow(frappe.ValidationError):
+	"""A Dataset's query ran past `TIMEOUT`: it may be read in time later, or made lighter."""
+
+
+class SourceUnreachable(SourceError):
+	"""Nothing answered at its host and port, or its host was not found."""
+
+	hint = _lt("Check the host and the port, and that this server may reach it through any firewall.")
+
+
+class SourceLoginRefused(SourceError):
+	hint = _lt("Check the user name and the password: the password may have changed on the database.")
+
+
+class SourceAddressRefused(SourceError):
+	"""Its host is at an address of a private network that the site's config does not list."""
+
+	hint = _lt(
+		"Only whoever runs this site's server can allow it: they add the host to {0} in the site's config."
+	)
+
+
+class SourceOff(SourceError):
+	hint = _lt("Turn it on to read it again.")
 
 
 # who reads one
@@ -180,6 +215,7 @@ def read_rows(
 		if isinstance(e, frappe.QueryTimeoutError) or db.is_statement_timeout(e) or stopped_sqlite(db, e):
 			frappe.throw(
 				_("{0} ran longer than {1} seconds: group or filter in its query").format(label, TIMEOUT),
+				DatasetTooSlow,
 				title=_("Dataset too slow"),
 			)
 		# the database's words quote the SQL: only for one who may read it; a reader is told who can help
@@ -306,12 +342,12 @@ def source_connection(name: str, label: str):
 	if not settings:
 		frappe.throw(_("Data Source {0} not found").format(frappe.bold(name)), frappe.DoesNotExistError)
 	if not settings.enabled:
-		say_source_failed(name, label, _("it is turned off"))
+		say_source_failed(name, label, SourceOff(_("it is turned off")))
 	try:
 		return connect(settings)
 	except SourceError as e:
-		down[name] = str(e)
-		say_source_failed(name, label, str(e))
+		down[name] = e
+		say_source_failed(name, label, e)
 
 
 def source_settings(name: str):
@@ -334,10 +370,11 @@ def source_settings(name: str):
 	)
 
 
-def connect(settings):
+def connect(settings, password: str | None = None):
 	"""An open connection to a Data Source's database, every setting its own: nothing is taken from
-	the site's config. Its secret is read here, given to the driver and dropped. Raises SourceError
-	in words a System Manager can act on."""
+	the site's config. Its secret is read here, given to the driver and dropped; `password`, one
+	typed and not saved yet, is used in its place. Raises SourceError in words a System Manager can
+	act on."""
 	from frappe.database import get_db
 
 	host = (settings.host or "").strip()
@@ -349,7 +386,7 @@ def connect(settings):
 		host=host,
 		port=port,
 		user=settings.username,
-		password=source_secret(settings.name),
+		password=password or (source_secret(settings.name) if settings.get("name") else None),
 		cur_db_name=settings.database_name,
 		db_type=DB_TYPES[settings.database_type],
 		ssl={"mode": "required" if settings.ssl_mode == "Required" else "disabled"},
@@ -368,7 +405,7 @@ def connect(settings):
 		raise
 	except Exception as e:
 		db.close()
-		raise SourceError(connect_failed(settings, host, port, e)) from None
+		raise connect_failed(settings, host, port, e) from None
 	return db
 
 
@@ -403,11 +440,11 @@ def allowed_hosts() -> set[str]:
 
 def resolve(host: str, port: int) -> list[str]:
 	if not host:
-		raise SourceError(_("it has no host"))
+		raise SourceUnreachable(_("it has no host"), hint=_("Give its host."))
 	try:
 		found = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
 	except (socket.gaierror, UnicodeError):
-		raise SourceError(_("its host {0} was not found").format(frappe.bold(host))) from None
+		raise SourceUnreachable(_("its host {0} was not found").format(frappe.bold(host))) from None
 	return list(dict.fromkeys(record[4][0] for record in found))
 
 
@@ -419,10 +456,11 @@ def check_address(host: str, address: str, allowed: set[str]):
 	try:
 		validate_request_address(address)
 	except BlockedRequest:
-		raise SourceError(
+		raise SourceAddressRefused(
 			_(
 				"its host {0} is at {1}, an address of a private network. The site's config allows one in {2}."
-			).format(frappe.bold(host), address, "<code>data_source_allowed_hosts</code>")
+			).format(frappe.bold(host), address, "<code>data_source_allowed_hosts</code>"),
+			hint=str(SourceAddressRefused.hint).format("<code>data_source_allowed_hosts</code>"),
 		) from None
 
 
@@ -435,22 +473,41 @@ def peer_address(db) -> str:
 
 # what a failed connect says, by what the driver's words hold
 CONNECT_FAILURES = (
-	(("password authentication failed", "access denied"), _lt("it refused the login of {user}")),
+	(
+		("password authentication failed", "access denied"),
+		SourceLoginRefused,
+		_lt("it refused the login of {user}"),
+		None,
+	),
 	(
 		("timeout expired", "timed out", "(110)", "handshake"),
+		SourceUnreachable,
 		_lt("{host} did not answer within {seconds} seconds"),
+		None,
 	),
 	(
 		("connection refused", "(111)", "can't connect", "could not connect"),
+		SourceUnreachable,
 		_lt("nothing answers at {host}, port {port}"),
+		None,
 	),
-	(("does not exist", "unknown database"), _lt("it has no database {database}")),
-	(("ssl", "tls"), _lt("its SSL connection failed")),
+	(
+		("does not exist", "unknown database"),
+		SourceError,
+		_lt("it has no database {database}"),
+		_lt("Check the database's name."),
+	),
+	(
+		("ssl", "tls"),
+		SourceError,
+		_lt("its SSL connection failed"),
+		_lt("Check its SSL setting: the server may not offer an encrypted connection."),
+	),
 )
 
 
-def connect_failed(settings, host: str, port: int, e: Exception) -> str:
-	"""Why a connect failed, in plain words, then the database's own."""
+def connect_failed(settings, host: str, port: int, e: Exception) -> SourceError:
+	"""Why a connect failed, in plain words, with the database's own, as the error of its kind."""
 	words = str(e)
 	low = words.lower()
 	values = {
@@ -460,24 +517,44 @@ def connect_failed(settings, host: str, port: int, e: Exception) -> str:
 		"seconds": CONNECT_TIMEOUT,
 		"database": frappe.bold(settings.database_name),
 	}
-	for marks, reason in CONNECT_FAILURES:
+	for marks, kind, reason, hint in CONNECT_FAILURES:
 		if any(m in low for m in marks):
-			return _("{0} (the database said: {1})").format(str(reason).format(**values), words)
-	return _("it could not be reached (the database said: {0})").format(words)
+			return kind(str(reason).format(**values), words, str(hint) if hint else None)
+	return SourceUnreachable(_("it could not be reached"), words)
 
 
-def say_source_failed(name: str, label: str, reason: str):
-	"""A System Manager is told which Data Source failed and why; anyone else, that a System Manager
-	can see why: never its host, account or the database's words."""
+def dataset_label(name: str) -> str:
+	"""A Dataset as its failures name it: for a System Manager, with a link to its page."""
+	if "System Manager" not in frappe.get_roles():
+		return _("Dataset {0}").format(frappe.bold(name))
+	from urllib.parse import quote
+
+	href = f"/desk/insights/datasets/{quote(name, safe='')}"
+	return _("Dataset {0}").format(f'<a href="{href}">{frappe.utils.escape_html(name)}</a>')
+
+
+def source_href(name: str) -> str:
+	"""Where a Data Source's page is."""
+	from urllib.parse import quote
+
+	return f"/desk/insights/data-sources/{quote(name, safe='')}"
+
+
+def say_source_failed(name: str, label: str, error: SourceError):
+	"""A System Manager is told which Data Source failed, with a link to it, and why; anyone else,
+	that a System Manager can see why: never its host, account or the database's words. Raised as
+	the error's own kind, so a screen can say it in a few words and offer Retry."""
+	kind = type(error) if isinstance(error, SourceError) else SourceError
 	if "System Manager" in frappe.get_roles():
+		link = f'<a href="{source_href(name)}">{frappe.utils.escape_html(name)}</a>'
 		frappe.throw(
-			_("{0}: Data Source {1} could not be read: {2}").format(label, frappe.bold(name), reason),
-			SourceError,
+			_("{0}: Data Source {1} could not be read: {2}").format(label, link, error),
+			kind,
 			title=_("Data Source"),
 		)
 	frappe.throw(
 		_("{0} could not be read just now. A System Manager can see why.").format(label),
-		SourceError,
+		kind,
 		title=_("Dataset query"),
 	)
 
@@ -617,15 +694,16 @@ class DatasetSource(StepSource):
 	def __init__(self, key: str, doc):
 		columns = doc.columns
 		began = time.monotonic()
-		names, rows = dataset_rows(doc, MAX_ROWS + 1, _("Dataset {0}").format(frappe.bold(doc.name)))
-		refuse_past_cap(rows, _("Dataset {0}").format(frappe.bold(doc.name)))
+		label = dataset_label(doc.name)
+		names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
+		refuse_past_cap(rows, label)
 		# what Explore's foot says: "read from its query now, in 0.21 s"
 		local_dict("analytics_dataset_reads")[doc.name] = {
 			"name": doc.name,
 			"rows": len(rows),
 			"seconds": round(time.monotonic() - began, 2),
 		}
-		check_columns(columns, names, _("Dataset {0}").format(frappe.bold(doc.name)))
+		check_columns(columns, names, label)
 		at = {n: i for i, n in enumerate(names)}
 		self.dataset = doc.name
 		self.declared = {c.fieldname: c for c in columns}
