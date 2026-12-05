@@ -72,7 +72,7 @@ import {
 	takes_show,
 } from "./state.js";
 import { use_explore } from "./use_explore.js";
-import { read_failure } from "../data_source/words.js";
+import { failure_actions, read_failure } from "../data_source/words.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -515,25 +515,14 @@ const source_failed = computed(() =>
 		: null
 );
 const failed_ways = computed(() =>
-	source_failed.value?.open
-		? [
-				{
-					key: "open",
-					label: source_failed.value.open.label,
-					icon: source_failed.value.open.icon,
-				},
-		  ]
-		: []
+	failure_actions(source_failed.value, __).filter((a) => a.key !== "retry")
 );
 const table_words = computed(() => {
 	if (source_failed.value)
 		return {
 			message: source_failed.value.message,
 			detail: source_failed.value.detail,
-			actions: [
-				{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
-				...failed_ways.value,
-			],
+			actions: failure_actions(source_failed.value, __),
 		};
 	// a failure: the one failed state's line over what failed (result_state.vue, critic 6 #28)
 	if (table_state.value === "failed")
@@ -1245,7 +1234,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:title="number_title"
 						:error="source_failed ? source_failed.detail : ex.error.value"
 						:error_message="source_failed?.message || ''"
-						:retry="Boolean(ex.error_retry.value)"
+						:retry="
+							source_failed
+								? failure_actions(source_failed, __).some((a) => a.key === 'retry')
+								: Boolean(ex.error_retry.value)
+						"
 						:error_actions="source_failed ? failed_ways : document_ways"
 						:locale="host.locale"
 						:formats="host.number_formats"

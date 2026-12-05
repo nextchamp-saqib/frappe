@@ -132,6 +132,20 @@ export function read_failure(e, label, __ = same) {
 	};
 }
 
+/** A failed read's buttons: Retry, unless a System Manager can see it is turned off (nothing to
+ * retry until it is on), and for a System Manager the way to what failed. */
+export function failure_actions(failed, __ = same) {
+	if (!failed) return [];
+	return [
+		...(failed.kind === "off" && failed.open
+			? []
+			: [{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" }]),
+		...(failed.open
+			? [{ key: "open", label: failed.open.label, icon: failed.open.icon }]
+			: []),
+	];
+}
+
 const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 function unescape_html(s) {

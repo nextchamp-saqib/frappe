@@ -1,3 +1,4 @@
+import { read_from_query } from "../explore/state.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -6,6 +7,7 @@ import {
   default_port,
   missing,
   outcome_theme,
+  failure_actions,
   read_failure,
   settings_of,
 } from "./words.js";
@@ -101,5 +103,29 @@ test("a slow Dataset offers its page to a System Manager; other failures are not
   assert.equal(
     read_failure({ exc_type: "ValidationError", messages: ["x"] }, "T"),
     null
+  );
+});
+
+test("a One table Dataset's rows are read from its table, an SQL one's from its query", () => {
+  assert.equal(
+    read_from_query([{ seconds: 0.4, table: true }]),
+    "read from its table now, in 0.4 s"
+  );
+  assert.equal(
+    read_from_query([{ seconds: 0.4 }]),
+    "read from its query now, in 0.4 s"
+  );
+});
+
+test("a source turned off offers no Retry to a System Manager, only the way to turn it on", () => {
+  const keys = (e) => failure_actions(read_failure(e, "T")).map((a) => a.key);
+  assert.deepEqual(keys(manager("SourceOff", "it is turned off")), ["open"]);
+  assert.deepEqual(keys(manager("SourceUnreachable", "nothing answers")), [
+    "retry",
+    "open",
+  ]);
+  assert.deepEqual(
+    keys({ exc_type: "SourceOff", messages: ["T could not be read"] }),
+    ["retry"]
   );
 });

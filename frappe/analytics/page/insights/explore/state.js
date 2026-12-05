@@ -920,7 +920,8 @@ export function rows_of_result(out) {
 	};
 }
 
-/** The foot's word on a Dataset's rows (choice 25 A): read from its query now, in so long. */
+/** The foot's word on a Dataset's rows (choice 25 A): read from its query (or table) now, in so
+ * long. */
 export function read_from_query(
 	reads,
 	__ = (t, a = []) => t.replace(/\{(\d+)\}/g, (_, i) => a[i])
@@ -928,9 +929,11 @@ export function read_from_query(
 	if (!reads?.length) return "";
 	const s = reads.reduce((n, r) => n + (r.seconds || 0), 0);
 	const said = s < 0.1 ? "0.1" : s < 10 ? s.toFixed(1) : String(Math.round(s));
-	return reads.length === 1
-		? __("read from its query now, in {0} s", [said])
-		: __("read from {0} queries now, in {1} s", [reads.length, said]);
+	if (reads.length > 1) return __("read from {0} queries now, in {1} s", [reads.length, said]);
+	// a One table Dataset has no query of its own (choice 28 A)
+	return reads[0].table
+		? __("read from its table now, in {0} s", [said])
+		: __("read from its query now, in {0} s", [said]);
 }
 
 /** A step's spec as the step after it reads it: never with the rest as "Other", which is no group

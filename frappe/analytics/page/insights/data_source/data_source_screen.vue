@@ -106,11 +106,7 @@ function payload() {
 	return Object.fromEntries(["title", ...FIELDS].map((f) => [f, src[f]]));
 }
 async function test() {
-	if (testing.value) return;
-	if (lacking.value) {
-		outcome.value = { ok: false, title: lacking.value, detail: "" };
-		return;
-	}
+	if (testing.value || lacking.value) return;
 	testing.value = true;
 	try {
 		outcome.value = await call("frappe.analytics.api.test_data_source", {
@@ -212,14 +208,16 @@ const holders = computed(() => ({
 	})),
 	unread: 0,
 }));
-const delete_words = {
+const delete_words = computed(() => ({
 	asking: "",
-	held: __(
-		"These Datasets read it. Move them to another source first, or turn it off to stop every read and keep them:"
-	),
+	held: src.enabled
+		? __(
+				"These Datasets read it. Move them to another source first, or turn it off to stop every read and keep them:"
+		  )
+		: __("These Datasets read it. Move them to another source first:"),
 	unread: () => "",
 	free: __("No Dataset reads it. This cannot be undone."),
-};
+}));
 async function remove() {
 	busy.value = true;
 	delete_error.value = "";
@@ -260,7 +258,9 @@ function report() {
 			label: __("Test Connection"),
 			icon: "plug-zap",
 			kind: "button",
-			disabled: testing.value,
+			// as Save: a field it needs is named, not tested and logged as a failure
+			disabled: testing.value || Boolean(lacking.value),
+			title: lacking.value || undefined,
 			onClick: test,
 		},
 		{

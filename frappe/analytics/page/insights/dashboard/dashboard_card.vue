@@ -50,7 +50,7 @@ import {
 	spec_as_run,
 } from "./use_dashboard.js";
 import { can_retry, stale_note } from "../errors.js";
-import { read_failure } from "../data_source/words.js";
+import { failure_actions, read_failure } from "../data_source/words.js";
 import { go } from "../explore_link.js";
 import { export_lines } from "../csv.js";
 
@@ -199,7 +199,13 @@ async function load() {
 		// Manager the way to it (choice 29 A)
 		const failed = read_failure(e, title.value, __);
 		error.value = failed
-			? { message: failed.message, detail: failed.detail, retry: true, open: failed.open }
+			? {
+					message: failed.message,
+					detail: failed.detail,
+					retry: true,
+					open: failed.open,
+					actions: failure_actions(failed, __),
+			  }
 			: {
 					message: error_text(e),
 					permission: is_permission_error(e),
@@ -717,14 +723,7 @@ function on_state_action(key) {
 	else if (key === "open" && error.value?.open) go(host, error.value.open.href);
 }
 // a failed card's buttons: Retry, and the way to what failed
-const failed_actions = computed(() =>
-	error.value?.open
-		? [
-				{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
-				{ key: "open", label: error.value.open.label, icon: error.value.open.icon },
-		  ]
-		: null
-);
+const failed_actions = computed(() => (error.value?.open ? error.value.actions : null));
 
 // a number in a row of numbers puts its figure on the row's line (grid_rows.js): measured again
 // whenever the card's size changes, as when its figures, subtitle or width do
@@ -785,9 +784,14 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 						state === 'failed' && error.detail != null ? error.message : ''
 					"
 					:error_actions="
-						state === 'failed' && error.open ? failed_actions.slice(1) : []
+						state === 'failed' && error.open
+							? failed_actions.filter((a) => a.key !== 'retry')
+							: []
 					"
-					:retry="error?.retry !== false"
+					:retry="
+						error?.retry !== false &&
+						!(error?.open && !failed_actions.some((a) => a.key === 'retry'))
+					"
 					:refused="state === 'refused' ? error.message : ''"
 					:locale="host.locale"
 					:formats="host.number_formats || null"

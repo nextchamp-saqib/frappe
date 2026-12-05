@@ -34,7 +34,7 @@ import DatasetPanel from "./dataset_panel.vue";
 import SqlBox from "./sql_box.vue";
 import { column_problem, merge_columns, stored_columns } from "./columns.js";
 import { refusal } from "./refusals.js";
-import { read_failure } from "../data_source/words.js";
+import { failure_actions, read_failure } from "../data_source/words.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -86,6 +86,8 @@ const rows = shallowRef(null);
 const rows_error = ref("");
 // a read of its source that failed: the card's words, and for a System Manager "Open <source>"
 const rows_failed = ref(null);
+// what each of One table and SQL held when it was left this visit, so going back gives it again
+let left_kinds = {};
 const more_loading = ref(false);
 
 let loading = 0;
@@ -141,6 +143,7 @@ async function load() {
 // what get_dataset gave, or a save answered: the page's copy and the snapshot it is compared with
 function took(d) {
 	full = d.doc || null;
+	left_kinds = {};
 	Object.assign(doc, {
 		dataset_name: d.name,
 		description: d.description || null,
@@ -203,12 +206,7 @@ function run_refusal(e, query) {
 			failed: true,
 			message: failed.message,
 			detail: failed.detail,
-			actions: [
-				{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
-				...(failed.open
-					? [{ key: "open", label: failed.open.label, icon: "lucide-database-zap" }]
-					: []),
-			],
+			actions: failure_actions(failed, __),
 			href: failed.open?.href,
 		};
 	const said = refusal(error_text(e, __), query, __);
@@ -227,11 +225,7 @@ function run_refusal(e, query) {
 function on_refusal(key) {
 	if (key === "retry") run_query();
 	if (key === "open" && run_error.value?.href) go(host, run_error.value.href);
-	if (key === "sql") {
-		const name = table.value;
-		set_kind("SQL");
-		if (name && !doc.query.trim()) doc.query = `select *\nfrom ${name}`;
-	}
+	if (key === "sql") set_kind("SQL");
 }
 
 // -- the top row (choice 28 A): what it reads, what it holds there, and which table
@@ -277,6 +271,7 @@ function set_source(name) {
 	if (name === source.value) return;
 	source.value = name;
 	table.value = null;
+	left_kinds = {};
 	if (!name) kind.value = "SQL";
 	forget_run();
 }
@@ -286,9 +281,23 @@ const KINDS = [
 ];
 function set_kind(k) {
 	if (k === kind.value) return;
+	left_kinds[kind.value] = {
+		table: table.value,
+		query: doc.query,
+		columns: doc.columns,
+		run: run.value,
+		ran: ran.value,
+		run_error: run_error.value,
+	};
+	const was = left_kinds[k];
+	const from_table = table.value;
 	kind.value = k;
-	table.value = null;
-	forget_run();
+	table.value = was?.table ?? null;
+	doc.query = was?.query || (k === "SQL" && from_table ? `select *\nfrom ${from_table}` : "");
+	run.value = was?.run ?? null;
+	ran.value = was?.ran ?? null;
+	run_error.value = was?.run_error ?? null;
+	doc.columns = was?.columns ?? [];
 }
 const picker = ref(null);
 function open_tables(e) {
@@ -339,6 +348,9 @@ function open_tables(e) {
 }
 function picked({ item }) {
 	if (!item?.table) return;
+	// SQL that only reads the table that was picked before reads the one picked now
+	const draft = left_kinds.SQL?.query;
+	if (draft && /^select \*\nfrom \S+$/.test(draft)) delete left_kinds.SQL;
 	table.value = item.table;
 	forget_run();
 	run_query();
@@ -420,12 +432,7 @@ const said = computed(() => {
 		? __("1 row · read in {0} s", [r.seconds])
 		: __("{0} rows · read in {1} s", [n, r.seconds]);
 });
-const rows_failed_actions = computed(() => [
-	{ key: "retry", label: __("Retry"), icon: "lucide-rotate-cw" },
-	...(rows_failed.value?.open
-		? [{ key: "open", label: rows_failed.value.open.label, icon: rows_failed.value.open.icon }]
-		: []),
-]);
+const rows_failed_actions = computed(() => failure_actions(rows_failed.value, __));
 const table_state = computed(() => {
 	if (can_write.value) return shown.value?.rows.length ? "rows" : "empty";
 	if (rows_error.value) return "failed";
@@ -633,7 +640,7 @@ const readonly_note = __("Read only. System Manager can change it.");
 const columns_empty = computed(() => {
 	if (kind.value === "Table")
 		return run_error.value
-			? __("Its columns show again when the table is read")
+			? __("Its columns show when a table is read")
 			: __("Pick a table to find its columns");
 	return run_error.value
 		? __("Its columns show again when the query runs")
@@ -849,6 +856,7 @@ const columns_empty = computed(() => {
 			:opener="picker.opener"
 			:width="300"
 			:root="picker.root"
+			:current="table ? [table] : []"
 			@pick="picked"
 			@close="picker = null"
 		/>

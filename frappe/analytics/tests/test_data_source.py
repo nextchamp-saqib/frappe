@@ -448,6 +448,7 @@ class SourceKind:
 	def test_the_connection_test_says_whether_its_account_can_write(self):
 		answer = frappe.get_doc("Data Source", self.source).test_connection()
 		self.assertTrue(answer["ok"], answer)
+		self.assertTrue(answer["title"].startswith("Connected"), answer)
 		self.assertIs(answer["can_write"], False)
 		self.assertEqual(frappe.db.get_value("Data Source", self.source, "account_can_write"), 0)
 		writer = make_source(self.name("Writer"), self.write)

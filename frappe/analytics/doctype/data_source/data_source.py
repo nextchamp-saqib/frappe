@@ -252,7 +252,8 @@ def test(settings, password: str | None = None) -> dict:
 	finally:
 		db.close()
 	seconds = round(time.monotonic() - began, 2)
-	title = _("Connected in {0} s").format(seconds)
+	# "Connected in 0.0 s" says nothing a plain "Connected" does not
+	title = _("Connected") if seconds < 0.1 else _("Connected in {0} s").format(round(seconds, 1))
 	if can_write:
 		detail = _(
 			"Its account can change data. Every read runs in a read-only transaction, but an account that can only read is safer."

@@ -709,6 +709,7 @@ class DatasetSource(StepSource):
 			"name": doc.name,
 			"rows": len(rows),
 			"seconds": round(time.monotonic() - began, 2),
+			"table": doc.kind == "Table",
 		}
 		check_columns(columns, names, label)
 		at = {n: i for i, n in enumerate(names)}
