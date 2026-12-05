@@ -247,7 +247,7 @@ def remove_orphan_doctypes():
 ORPHANABLE_ENTITIES = [
 	"Workspace",
 	"Dashboard",
-	# after the Dashboards that name them, each before what it names: a Metric in use stays
+	# after the Dashboards that name them, each before what it names: one still in use stays
 	"Chart",
 	"Metric",
 	"Dataset",
@@ -267,6 +267,8 @@ APP_LEVEL_ENTITIES = ["Desktop Icon"]
 
 
 def remove_orphan_entities(entity_types=None):
+	from frappe.analytics.standard import keep_if_used
+
 	entities = list(ORPHANABLE_ENTITIES)
 	entity_filter_map = {
 		# only a standard workspace is backed by a file in an app; a site's own public workspace
@@ -310,6 +312,8 @@ def remove_orphan_entities(entity_types=None):
 			try:
 				entity_file_map[entity][w.name]
 			except KeyError:
+				if entity in MODULE_ENTITIES and keep_if_used(entity, w.name):
+					continue
 				try:
 					print(f"Deleting entity {entity} {w.name}")
 					frappe.delete_doc(entity, w.name, force=True, ignore_missing=True)

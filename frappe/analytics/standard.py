@@ -40,10 +40,16 @@ def changes_allowed() -> bool:
 
 def is_locked(doc) -> bool:
 	"""Whether `doc` is, or was before this save, a standard document this request may not change."""
-	if changes_allowed():
+	if changes_allowed() or desk_draws(doc):
 		return False
 	before = None if doc.is_new() else doc.get_doc_before_save()
 	return bool(doc.get("is_standard") or (before and before.get("is_standard")))
+
+
+def desk_draws(doc) -> bool:
+	"""Whether `doc` is a Dashboard of Desk's own charts and cards, which Desk draws: an app's keeps
+	Desk's rule, which refuses only its save ("Cannot edit Standard Dashboards")."""
+	return doc.doctype == "Dashboard" and not doc.get("items") and bool(doc.get("charts") or doc.get("cards"))
 
 
 def check_change(doc) -> None:
@@ -92,6 +98,46 @@ def remove_file(doc) -> None:
 	):
 		module, doctype, name = doc.module, doc.doctype, doc.name
 		frappe.db.after_commit(lambda: delete_folder(module, doctype, name))
+
+
+def can_make_standard(doc) -> bool:
+	"""Whether the user may ship the site's own `doc` with an app from the page: a System Manager,
+	in developer mode, where its save writes its file."""
+	return bool(
+		frappe.conf.developer_mode
+		and not doc.get("is_standard")
+		and "System Manager" in frappe.get_roles()
+		and frappe.has_permission(doc.doctype, "write", doc)
+	)
+
+
+def keep_if_used(doctype: str, name: str) -> bool:
+	"""On the sweep of a Metric, Chart or Dataset whose app no longer ships it: one that a document
+	still names stays, as the site's own, which the site may then change. The sweep passes over the
+	site's own, so it says so once. True when it was kept."""
+	users = users_of(doctype, name)
+	if not users:
+		return False
+	frappe.db.set_value(doctype, name, {"is_standard": 0, "module": None}, update_modified=False)
+	print(
+		f"Kept {doctype} {name}, which its app no longer ships: {', '.join(users)} use it. It is now this site's own"
+	)
+	return True
+
+
+def users_of(doctype: str, name: str) -> list[str]:
+	"""What names the Metric, Chart or Dataset `name`, as "<DocType> <name>"."""
+	from frappe.analytics.usage import dataset_users, metric_users
+
+	if doctype == "Chart":
+		boards = frappe.get_all(
+			"Dashboard Item", filters={"parenttype": "Dashboard", "chart": name}, pluck="parent"
+		)
+		return [f"Dashboard {b}" for b in sorted(set(boards))]
+	users = metric_users(name) if doctype == "Metric" else dataset_users(name)
+	return [f"Metric {m}" for m in users["metrics"]] + [
+		f"Chart {c['title'] or c['name']}" for c in users["charts"]
+	]
 
 
 def has_permission(doc, ptype=None, user=None, debug=False) -> bool:

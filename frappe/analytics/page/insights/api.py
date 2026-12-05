@@ -174,6 +174,56 @@ def can_change(doc, ptype: str = "write") -> bool:
 	return frappe.has_permission(doc.doctype, ptype, doc) and not standard.is_locked(doc)
 
 
+@frappe.whitelist()
+@frappe.read_only()
+def get_permissions(doctype: str, name: str) -> dict:
+	"""What the user may do to a Metric, Chart, Dataset or Dashboard, for its menus: a standard one is
+	neither changed nor deleted outside developer mode, Administrator's included, as the server
+	refuses. `make_standard`: whether they may ship it with an app."""
+	check_enabled()
+	if doctype not in standard.LOCKED:
+		frappe.throw(_("Not a DocType of Insights: {0}").format(doctype), frappe.PermissionError)
+	doc = frappe.read_doc(doctype, name)
+	return {
+		"read": True,
+		"write": can_change(doc),
+		"delete": can_change(doc, "delete"),
+		"create": bool(frappe.has_permission(doctype, "create")),
+		"make_standard": standard.can_make_standard(doc),
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def make_standard(doctype: str, name: str, module: str) -> dict:
+	"""Ship the site's own Metric, Chart, Dataset or Dashboard with the app of `module`, in developer
+	mode: it becomes standard, and its save writes its file. A Chart first takes its title as its name,
+	as a standard Chart is named; the Dashboards that hold it follow. Returns its name."""
+	check_enabled()
+	if doctype not in standard.LOCKED:
+		frappe.throw(_("Not a DocType of Insights: {0}").format(doctype), frappe.PermissionError)
+	doc = frappe.get_doc(doctype, name)
+	if not standard.can_make_standard(doc):
+		frappe.throw(
+			_("In developer mode, a System Manager ships a {0} with an app").format(_(doctype)),
+			frappe.PermissionError,
+			title=_("Not Standard"),
+		)
+	if doctype == "Chart" and (doc.chart_name or "").strip() != doc.name:
+		title = doc.chart_name.strip()
+		if frappe.db.exists("Chart", title):
+			frappe.throw(
+				_("Another Chart is named {0}: give this one another title first").format(frappe.bold(title)),
+				frappe.DuplicateEntryError,
+				title=_("Title Taken"),
+			)
+		frappe.rename_doc("Chart", doc.name, title, force=True)
+		doc = frappe.get_doc("Chart", title)
+	doc.is_standard = 1
+	doc.module = module
+	doc.save()
+	return {"name": doc.name}
+
+
 @frappe.whitelist(methods=["POST"])
 def duplicate(doctype: str, name: str) -> dict:
 	"""A copy of a Metric, Chart, Dataset or Dashboard the user may read, as the site's own: what

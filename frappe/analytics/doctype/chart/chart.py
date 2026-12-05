@@ -9,16 +9,19 @@ from frappe.analytics import OFTEN_GROUPED, engine, standard
 from frappe.analytics.spec import (
 	Rows,
 	datasets_read,
+	dump_dashboard_filters,
 	dump_options,
 	dump_stored,
 	loads_options,
 	options_of_type,
+	parse_dashboard_filters,
 	parse_options,
 	parse_stored,
 	refuse_overlapping_ranges,
 	rename_metric,
 	saved_metrics,
 )
+from frappe.analytics.terms import like_text
 from frappe.model.document import Document
 
 
@@ -119,3 +122,21 @@ class Chart(Document):
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
 		standard.check_rename(self)
+
+	def after_rename(self, old: str, new: str, merge: bool = False) -> None:
+		"""A Dashboard's filter names the charts it reaches: by the new name. Its items follow as links."""
+		for d in frappe.get_all(
+			"Dashboard",
+			filters={"filters_json": ["like", f"%{like_text(old)}%"]},
+			fields=["name", "filters_json"],
+		):
+			filters = parse_dashboard_filters(d.filters_json)
+			for f in filters:
+				if isinstance(f.get("applies_to"), list):
+					f["applies_to"] = [new if c == old else c for c in f["applies_to"]]
+			frappe.db.set_value(
+				"Dashboard",
+				d.name,
+				"filters_json",
+				json.dumps(dump_dashboard_filters(filters), indent=1, ensure_ascii=False),
+			)

@@ -86,6 +86,26 @@ def migrate(root: str = SHIPPED) -> str:
 	return out.getvalue()
 
 
+def sweep(root: str, kinds: list[str] | None = None) -> str:
+	"""The orphan sweep of migrate over the test apps' files under `root`. Returns what it printed."""
+	kinds = kinds or ["Chart", "Metric", "Dataset"]
+	# the files of the test apps, found as the sweep finds an installed app's
+	with (
+		patch("frappe.get_installed_apps", return_value=["shipped_a"]),
+		patch("frappe.get_app_path", lambda app, *joins: os.path.join(root, *joins)),
+	):
+		files = sync.create_entity_file_map(kinds)
+	out = io.StringIO()
+	with (
+		patch.object(sync, "create_entity_file_map", return_value=files),
+		patch.object(frappe.db, "commit"),
+		patch.dict(frappe.flags, {"in_migrate": True}),
+		contextlib.redirect_stdout(out),
+	):
+		remove_orphan_entities(kinds)
+	return out.getvalue()
+
+
 def copy_of_shipped() -> str:
 	"""A copy of `shipped/` a test may change, removed after the test."""
 	root = tempfile.mkdtemp()
@@ -205,7 +225,7 @@ class TestTheMigratePass(StandardTestCase):
 		self.assertFalse(frappe.db.exists("Chart", "AST From The Future"))
 		self.assertIn("its spec is of version 3, and this Frappe reads up to 2", printed)
 
-	def test_a_file_an_app_dropped_is_removed_and_a_metric_in_use_stays(self):
+	def test_a_file_an_app_dropped_is_removed_and_one_in_use_is_kept_as_the_sites(self):
 		root = copy_of_shipped()
 		self.addCleanup(shutil.rmtree, root)
 		migrate(root)
@@ -220,24 +240,44 @@ class TestTheMigratePass(StandardTestCase):
 		# the app drops both its Metrics; a chart still reads one of them
 		shutil.rmtree(os.path.join(root, "shipped_a", "metric"))
 		shutil.rmtree(os.path.join(root, "shipped_b", "metric"))
-		kinds = ["Chart", "Metric", "Dataset"]
-		# the files of the test apps, found as the sweep finds an installed app's
-		with (
-			patch("frappe.get_installed_apps", return_value=["shipped_a"]),
-			patch("frappe.get_app_path", lambda app, *joins: os.path.join(root, *joins)),
-		):
-			files = sync.create_entity_file_map(kinds)
-		with (
-			patch.object(sync, "create_entity_file_map", return_value=files),
-			patch.object(frappe.db, "commit"),
-			patch.dict(frappe.flags, {"in_migrate": True}),
-			contextlib.redirect_stdout(io.StringIO()),
-		):
-			remove_orphan_entities(kinds)
+		printed = sweep(root)
 		self.assertFalse(frappe.db.exists("Metric", ROWS_METRIC))
-		self.assertTrue(frappe.db.exists("Metric", METRIC))
+		self.assertEqual(
+			frappe.db.get_value("Metric", METRIC, ["is_standard", "module"]), (0, None), "the site's now"
+		)
+		self.assertIn(f"Kept Metric {METRIC}, which its app no longer ships: Chart {CHART} use it", printed)
 		self.assertTrue(frappe.db.exists("Chart", CHART))
 		self.assertTrue(frappe.db.exists("Dataset", DATASET))
+		# said once: the next sweep passes over the site's own
+		self.assertNotIn("Kept", sweep(root))
+
+	def test_a_dropped_chart_on_a_sites_dashboard_is_kept_and_the_site_may_change_it(self):
+		root = copy_of_shipped()
+		self.addCleanup(shutil.rmtree, root)
+		migrate(root)
+		frappe.set_user(MANAGER)
+		frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": "AST Site Board",
+				"items": [{"item_type": "Chart", "chart": CHART, "width": "Half"}],
+			}
+		).insert()
+		frappe.set_user("Administrator")
+		# the app drops its Dashboard and its Chart. The sweep takes the Dashboard first (swept here
+		# by hand: the sweep of Dashboards reads every installed app's); the Chart a site's holds stays
+		with patch.dict(frappe.flags, {"in_migrate": True}):
+			frappe.delete_doc("Dashboard", BOARD, force=True)
+		shutil.rmtree(os.path.join(root, "shipped_a", "chart"))
+		printed = sweep(root)
+		self.assertIn(f"Kept Chart {CHART}, which its app no longer ships: Dashboard AST Site Board", printed)
+		frappe.set_user(MANAGER)
+		chart = frappe.get_doc("Chart", CHART)
+		chart.description = "AST the site's own"
+		chart.save()
+		self.assertTrue(page_api.get_chart(CHART)["can_write"])
+		# what it names stays as the app ships it
+		self.assertEqual(frappe.db.get_value("Metric", METRIC, "is_standard"), 1)
 
 	def test_a_second_app_does_not_take_a_name_one_app_ships(self):
 		# shipped_b ships its own "AST ToDos" (open ones): shipped_a's, loaded first, keeps the name
@@ -362,6 +402,66 @@ class TestTheLock(StandardTestCase):
 		self.assertFalse(page_api.get_chart(CHART)["can_write"])
 		self.assertFalse(page_api.get_dashboard(BOARD)["can_write"])
 
+	def test_its_menus_offer_no_change_and_offer_duplicate(self):
+		for user in (MANAGER, "Administrator"):
+			frappe.set_user(user)
+			for doctype, name in (*SHIPPED_DOCS, ("Dashboard", BOARD)):
+				may = page_api.get_permissions(doctype, name)
+				self.assertEqual(
+					(may["write"], may["delete"], may["create"]), (False, False, True), f"{user} {doctype}"
+				)
+		# the menus of the site's own are as before
+		frappe.set_user(MANAGER)
+		copy = page_api.duplicate("Chart", CHART)["name"]
+		may = page_api.get_permissions("Chart", copy)
+		self.assertEqual((may["write"], may["delete"]), (True, True))
+		with developer_mode():
+			may = page_api.get_permissions("Chart", CHART)
+			self.assertEqual((may["write"], may["delete"]), (True, True))
+
+	def test_a_dashboard_desk_draws_keeps_desks_own_rule(self):
+		card = frappe.get_doc(
+			{
+				"doctype": "Number Card",
+				"label": "AST Desk Card",
+				"type": "Document Type",
+				"document_type": "ToDo",
+				"function": "Count",
+			}
+		).insert()
+		# as an app ships one (ERPNext's Accounts): Desk's cards, no item
+		board = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"name": "AST Desk Board",
+				"dashboard_name": "AST Desk Board",
+				"is_standard": 1,
+				"module": "Shipped A",
+				"cards": [{"card": card.name}],
+			}
+		)
+		board.set_parent_in_children()
+		board.db_insert()
+		board.cards[0].db_insert()
+		frappe.set_user(MANAGER)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			client_save({**frappe.get_doc("Dashboard", board.name).as_dict(), "is_default": 1})
+		frappe.clear_last_message()
+		self.assertIn("Cannot edit Standard Dashboards", str(caught.exception))
+		# its rename and delete are Desk's as before: the next migrate loads its file again
+		frappe.rename_doc("Dashboard", board.name, "AST Desk Board Renamed")
+		client_delete("Dashboard", "AST Desk Board Renamed")
+		self.assertFalse(frappe.db.exists("Dashboard", "AST Desk Board Renamed"))
+
+	def test_a_system_manager_reads_a_standard_datasets_sql_and_columns(self):
+		frappe.set_user(MANAGER)
+		out = page_api.get_dataset(DATASET)
+		self.assertEqual((out["can_write"], out["standard"]), (False, "Shipped A"))
+		self.assertIn("tabToDo", out["doc"]["query"])
+		self.assertEqual(
+			[c["fieldname"] for c in out["doc"]["columns"]], [c["fieldname"] for c in out["columns"]]
+		)
+
 	def test_in_developer_mode_a_standard_one_changes(self):
 		root = tempfile.mkdtemp()
 		self.addCleanup(shutil.rmtree, root)
@@ -406,6 +506,107 @@ class TestTheLock(StandardTestCase):
 			self.assertTrue(os.path.isdir(path), "kept until the delete is committed")
 			after_commit.call_args.args[0]()
 		self.assertFalse(os.path.isdir(path))
+
+
+class TestShipFromThePage(StandardTestCase):
+	def site_chart(self, title: str = "AST Built On The Page") -> str:
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "Chart",
+					"chart_name": title,
+					"chart_type": "Number",
+					"spec": json.dumps({"version": 1, "metrics": [{"metric": METRIC}]}),
+				}
+			)
+			.insert()
+			.name
+		)
+
+	def test_a_chart_takes_its_title_as_its_name_its_dashboards_follow_and_its_file_is_written(self):
+		frappe.set_user(MANAGER)
+		chart = self.site_chart()
+		filters = {
+			"version": 1,
+			"filters": [{"label": "Status", "fieldname": "status", "applies_to": [chart]}],
+		}
+		board = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": "AST Site Board",
+				"items": [{"item_type": "Chart", "chart": chart, "width": "Half"}],
+				"filters_json": json.dumps(filters),
+			}
+		).insert()
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root)
+		with installed(root), developer_mode():
+			self.assertTrue(page_api.get_permissions("Chart", chart)["make_standard"])
+			name = page_api.make_standard("Chart", chart, "Shipped A")["name"]
+		self.assertEqual(name, "AST Built On The Page")
+		self.assertFalse(frappe.db.exists("Chart", chart))
+		doc = frappe.get_doc("Chart", name)
+		self.assertEqual((doc.is_standard, doc.module), (1, "Shipped A"))
+		board.reload()
+		self.assertEqual(board.items[0].chart, name)
+		self.assertEqual(json.loads(board.filters_json)["filters"][0]["applies_to"], [name])
+		path = os.path.join(root, "shipped_a", "chart", "ast_built_on_the_page", "ast_built_on_the_page.json")
+		with open(path) as f:
+			self.assertEqual(json.load(f)["name"], name)
+		# shipped, it is locked as any app's
+		self.assertFalse(page_api.get_permissions("Chart", name)["write"])
+
+	def test_a_title_another_chart_has_is_refused_and_nothing_changes(self):
+		frappe.set_user(MANAGER)
+		chart = self.site_chart(CHART)
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root)
+		with installed(root), developer_mode(), self.assertRaises(frappe.DuplicateEntryError) as caught:
+			page_api.make_standard("Chart", chart, "Shipped A")
+		frappe.clear_last_message()
+		self.assertIn(f"Another Chart is named <strong>{CHART}</strong>", str(caught.exception))
+		self.assertEqual(frappe.db.get_value("Chart", chart, "is_standard"), 0)
+		self.assertEqual(os.listdir(root), [])
+
+	def test_a_metric_a_dataset_and_a_dashboard_keep_their_name(self):
+		frappe.set_user(MANAGER)
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "AST Site Count",
+				"spec": json.dumps({"version": 1, "doctype": "ToDo", "aggregate": "count"}),
+			}
+		).insert()
+		board = frappe.get_doc({"doctype": "Dashboard", "dashboard_name": "AST Empty Board"}).insert()
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root)
+		with installed(root), developer_mode():
+			for doctype, name in (("Metric", metric.name), ("Dashboard", board.name)):
+				self.assertEqual(page_api.make_standard(doctype, name, "Shipped A")["name"], name)
+				self.assertEqual(frappe.db.get_value(doctype, name, "is_standard"), 1)
+		self.assertTrue(
+			os.path.isfile(os.path.join(root, "shipped_a", "metric", "ast_site_count", "ast_site_count.json"))
+		)
+
+	def test_it_is_offered_only_in_developer_mode_to_a_system_manager(self):
+		frappe.set_user(MANAGER)
+		chart = self.site_chart()
+		self.assertFalse(page_api.get_permissions("Chart", chart)["make_standard"])
+		with self.assertRaises(frappe.PermissionError):
+			page_api.make_standard("Chart", chart, "Shipped A")
+		frappe.clear_last_message()
+		frappe.set_user("Administrator")
+		frappe.share.add("Chart", chart, READER, write=1)
+		frappe.set_user(READER)
+		with developer_mode():
+			self.assertFalse(page_api.get_permissions("Chart", chart)["make_standard"])
+			with self.assertRaises(frappe.PermissionError):
+				page_api.make_standard("Chart", chart, "Shipped A")
+			frappe.clear_last_message()
+			# one that ships already is not shipped again
+			frappe.set_user(MANAGER)
+			self.assertFalse(page_api.get_permissions("Chart", CHART)["make_standard"])
+		self.assertEqual(frappe.db.get_value("Chart", chart, "is_standard"), 0)
 
 
 class TestDuplicate(StandardTestCase):
