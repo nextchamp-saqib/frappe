@@ -96,6 +96,25 @@ export function number_figures(columns = [], rows = [], opts = {}) {
 	};
 }
 
+/** Whether each of `currencies` is written with a sign no other of them has ("₹" and "$", not
+ * "$" and "$"). */
+function signs_differ(currencies, locale) {
+	const signs = currencies.map((code) => {
+		try {
+			return new Intl.NumberFormat(locale || "en-US", {
+				style: "currency",
+				currency: code,
+				currencyDisplay: "narrowSymbol",
+			})
+				.formatToParts(0)
+				.find((p) => p.type === "currency")?.value;
+		} catch {
+			return null;
+		}
+	});
+	return signs.every(Boolean) && new Set(signs).size === signs.length;
+}
+
 const adds_up = (metric) => ["count", "sum"].includes(String(metric.aggregate).toLowerCase());
 
 function figures_of(
@@ -164,18 +183,28 @@ function figures_of(
 				if (!without.size) by_key.get(key).value += v;
 			} else by_key.set(key, { value: v, currency: cur, label });
 		}
-		const out = [...by_key.values()].sort(
+		let out = [...by_key.values()].sort(
 			(x, y) =>
 				String(x.currency ?? "").localeCompare(String(y.currency ?? "")) ||
 				String(x.label ?? "").localeCompare(String(y.label ?? ""))
 		);
+		// kept apart by currency, a currency with nothing beside one with an amount is left out
+		// (S10: "₹ 3,78,01,108.00", not "INR ₹ 3,78,01,108.00 / USD $ 0.00")
+		if (c >= 0 && out.some((f) => f.value)) out = out.filter((f) => f.value);
+		// a figure in its currency's sign needs no code over it, unless two signs are alike
+		const coded =
+			c >= 0 &&
+			!signs_differ(
+				out.map((f) => f.currency),
+				locale
+			);
 		// one figure needs no label
 		return out.map((f) => ({
 			value: f.value,
 			currency: f.currency,
 			type: f.currency ? "currency" : kind,
 			...precision,
-			...(out.length > 1 && f.label ? { label: f.label } : {}),
+			...(out.length > 1 && f.label && (c < 0 || coded) ? { label: f.label } : {}),
 		}));
 	}
 

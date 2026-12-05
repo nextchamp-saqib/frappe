@@ -20,7 +20,7 @@ const amount = {
 const month = { name: "month", kind: "time", interval: "month" };
 const currency = { name: "currency", kind: "group", currency_group: true };
 
-test("two currencies are two figures, never one sum, each named by its currency, and have no change (critic 4 #14)", () => {
+test("two currencies are two figures, never one sum, each in its own sign, and have no change (critic 4 #14, S10)", () => {
   const out = number_figures(
     [month, currency, amount],
     [
@@ -30,11 +30,49 @@ test("two currencies are two figures, never one sum, each named by its currency,
     ]
   );
   assert.deepEqual(out.figures, [
-    { value: 300, currency: "INR", type: "currency", label: "INR" },
-    { value: 5, currency: "USD", type: "currency", label: "USD" },
+    { value: 300, currency: "INR", type: "currency" },
+    { value: 5, currency: "USD", type: "currency" },
   ]);
   assert.equal(out.delta, null);
   assert.equal(out.period, "Nov 2026");
+});
+
+test("kept apart by currency, an empty currency beside an amount is left out (S10)", () => {
+  const out = number_figures(
+    [currency, amount],
+    [
+      ["INR", 37801108],
+      ["USD", 0],
+    ]
+  );
+  assert.deepEqual(out.figures, [
+    { value: 37801108, currency: "INR", type: "currency" },
+  ]);
+  // nothing in any currency stays the card's one empty state
+  assert.deepEqual(
+    number_figures(
+      [currency, amount],
+      [
+        ["INR", 0],
+        ["USD", 0],
+      ]
+    ).figures,
+    []
+  );
+});
+
+test("two currencies written with one sign keep their codes (S10)", () => {
+  const out = number_figures(
+    [currency, amount],
+    [
+      ["AUD", 7],
+      ["USD", 5],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => f.label),
+    ["AUD", "USD"]
+  );
 });
 
 test("one figure over time reads its last period and its change against the one before", () => {
@@ -230,8 +268,8 @@ test("an amount in two currencies beside a count: each currency is a figure of i
   assert.deepEqual(
     out.figures.map((f) => [said(f), f.value, f.currency]),
     [
-      ["net · INR", 300, "INR"],
-      ["net · USD", 5, "USD"],
+      ["net", 300, "INR"],
+      ["net", 5, "USD"],
       ["Invoices", 7, null],
     ]
   );
@@ -451,8 +489,8 @@ test("a value beside amounts kept apart by currency is a figure in each, never t
   assert.deepEqual(
     out.figures.map((f) => [said(f), f.value, f.currency]),
     [
-      ["net · INR", 366818737.4, "INR"],
-      ["net · USD", 10835712.45, "USD"],
+      ["net", 366818737.4, "INR"],
+      ["net", 10835712.45, "USD"],
       ["half · INR", 183409368.7, null],
       ["half · USD", 5417856.23, null],
     ]
@@ -575,8 +613,8 @@ test("a value read without the groups that keep other values' currencies apart i
   assert.deepEqual(
     out.figures.map((f) => [f.group, f.label ?? null, f.value]),
     [
-      ["Net Sales", "INR", 366818737.4],
-      ["Net Sales", "USD", 10835712.45],
+      ["Net Sales", null, 366818737.4],
+      ["Net Sales", null, 10835712.45],
       ["Customers Billed", null, 83],
     ]
   );
