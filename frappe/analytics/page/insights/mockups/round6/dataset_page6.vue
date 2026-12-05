@@ -28,6 +28,7 @@ const props = defineProps({
 	// the SQL box, with its line under it; none: a Table Dataset
 	sql_box: { type: Boolean, default: false },
 	hint: { type: String, default: "" },
+	placeholder: { type: String, default: "" },
 	running: { type: Boolean, default: false },
 	said: { type: String, default: "" },
 	// [{fieldname, fieldtype, options, names_of}], changed in place by the type picker
@@ -44,7 +45,7 @@ const props = defineProps({
 	save_disabled: { type: String, default: "" },
 });
 const sql = defineModel("sql", { type: String, default: "" });
-const emit = defineEmits(["run", "action", "save", "back"]);
+const emit = defineEmits(["run", "action", "save"]);
 
 const label_of = (f) => f.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 const table_columns = computed(() =>
@@ -55,7 +56,15 @@ const table_columns = computed(() =>
 		figure:
 			["Int", "Float", "Currency", "Date", "Datetime"].includes(c.fieldtype) || undefined,
 		blank: __("empty"),
-		format: (v) => (v === null || v === undefined ? "" : String(v)),
+		format: (v) =>
+			v === null || v === undefined
+				? ""
+				: c.fieldtype === "Float"
+				? Number(v).toLocaleString("en-US", {
+						minimumFractionDigits: 2,
+						maximumFractionDigits: 2,
+				  })
+				: String(v),
 	}))
 );
 const table_rows = computed(() =>
@@ -82,13 +91,7 @@ function picked({ item }) {
 </script>
 
 <template>
-	<Page6
-		:title="title"
-		:parent="__('Datasets')"
-		:nav="nav"
-		:height="height"
-		@back="emit('back')"
-	>
+	<Page6 :title="title" :nav="nav" :height="height">
 		<template #actions>
 			<slot name="actions">
 				<template v-if="!reader">
@@ -116,6 +119,7 @@ function picked({ item }) {
 				v-model="sql"
 				:rows="6"
 				:hint="hint"
+				:placeholder="placeholder"
 				:running="running"
 				:said="said"
 				@run="emit('run')"

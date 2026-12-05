@@ -110,21 +110,20 @@ export function failure_words(
 			detail: __("A System Manager can see why."),
 			reason: null,
 		};
-	const why = {
-		down: __("{0} did not answer within {1} seconds", [host, 5]),
-		slow: __("its query ran past the 15 second limit"),
-		login: __("it refused the login of its account"),
+	const message = {
+		down: __("Data Source {0} did not answer", [source]),
+		slow: __("Data Source {0}: its query passed 15 seconds", [source]),
+		login: __("Data Source {0} refused its login", [source]),
 	}[reason];
-	const next = {
-		down: __("Test its connection when the database is back."),
+	const detail = {
+		down: __(
+			"Nothing answered at {0} within 5 seconds. Test its connection when the database is back.",
+			[host]
+		),
 		slow: __("Make the query lighter, or filter it, on its Dataset."),
-		login: __("Its password was changed on the database: enter the new one."),
+		login: __("Its password may have changed on the database: enter the new one."),
 	}[reason];
-	return {
-		message: __("Data Source {0}: {1}", [source, why]),
-		detail: next,
-		reason: why,
-	};
+	return { message, detail, reason };
 }
 
 /** A table's columns as a Table Dataset first gives them: the type the database's own type maps to. */

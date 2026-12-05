@@ -911,7 +911,7 @@ export const CHOICES = [
 			{
 				letter: "C",
 				name: "Met only when a Dataset needs it",
-				for: "The Dataset page's 'Reads' menu lists this site's database and the saved sources, then 'Connect another database…', which turns the page into the connection's step (Test Connection, then 'Connect and use it'). A saved source is changed from the same menu ('Helpdesk's connection…'). Nobody meets the word Data Source until they need one.",
+				for: "The Dataset page's 'Reads' menu lists this site's database and the saved sources, then 'Connect another database…', which turns the page into the connection's step (Test Connection, then 'Connect and use it'). A saved source is changed from the same menu ('Helpdesk's connection…'). A System Manager meets the connection's fields only when a Dataset needs another database.",
 				cost: "No list of sources anywhere: one with no Dataset yet is out of sight. Changing a connection starts from a Dataset that reads it. Deleting one is a step inside a Dataset's page.",
 			},
 		],
@@ -945,7 +945,7 @@ export const CHOICES = [
 			{
 				letter: "C",
 				name: "From the source's own page",
-				for: "The source's page (27 A) has a Tables tab: each table with its rows, its columns and 'Make a Dataset'; 'New SQL Dataset on Helpdesk' ends the list. A System Manager who just connected a database finds what to do next on the same page.",
+				for: "The source's page (27 A's, with a Tables tab added beside Connection) lists each table with its rows and columns, and 'Make a Dataset'; 'New SQL Dataset on Helpdesk' ends the list. A System Manager who just connected a database finds what to do next on the same page.",
 				cost: "Needs 27 A's page. A writer who starts from the Datasets list has no way to a source's table there. Two places make a Dataset.",
 			},
 		],
@@ -973,13 +973,13 @@ export const CHOICES = [
 			{
 				letter: "B",
 				name: "One note for the page",
-				for: "One Alert at the top of the dashboard, chart or Explore names what could not be read, with Retry (and for a System Manager the reason and the way to fix it); the cards that wait on the source say 'Waiting for Helpdesk' in grey. Said once however many cards read it.",
+				for: "One Alert at the top of the dashboard, chart or Explore names what could not be read, with Retry (and for a System Manager the reason and the way to fix it); the cards that read the source say only 'Could not be read just now', quietly. Said once however many cards read it.",
 				cost: "A new place for a failure, apart from the card it concerns. A note for one card on a long dashboard sits far from it. The page must gather its cards' failures by source.",
 			},
 			{
 				letter: "C",
 				name: "Quiet in place, why on asking",
-				for: "The card says 'Not available just now' in grey, nothing more; 'Why?' opens the reason (the neutral sentence for a reader, the cause and the way for a System Manager). Retry is the card's Refresh in its More menu and the page's own refresh at the top, which exist today.",
+				for: "The card says 'Not available just now', quietly, nothing more; 'Why?' opens the reason (the neutral sentence for a reader, the cause and the way for a System Manager). Retry is the card's Refresh in its More menu and the page's own refresh at the top, which exist today.",
 				cost: "A System Manager must ask to learn the cause. Retry is not where the failure is said. A reader may wait for a card that will not come back soon.",
 			},
 		],

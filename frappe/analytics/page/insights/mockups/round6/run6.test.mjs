@@ -61,13 +61,11 @@ test("a reader is told the same neutral sentence for every reason; a System Mana
     assert.equal(w.reason, null);
   }
   const down = failure_words("down", { ...at, viewer: "manager" });
-  assert.match(
-    down.message,
-    /^Data Source Helpdesk: db\.helpdesk\.example\.com did not answer/
-  );
+  assert.match(down.message, /^Data Source Helpdesk did not answer$/);
+  assert.match(down.detail, /db\.helpdesk\.example\.com/);
   assert.match(
     failure_words("slow", { ...at, viewer: "manager" }).message,
-    /15 second/
+    /15 seconds/
   );
   assert.match(
     failure_words("login", { ...at, viewer: "manager" }).detail,

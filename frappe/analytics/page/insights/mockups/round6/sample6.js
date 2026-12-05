@@ -32,7 +32,7 @@ export const SOURCES = {
 		host: "shop-db.example.net",
 		port: 5432,
 		database_name: "shop",
-		schema: "public",
+		schema: "",
 		username: "analytics",
 		ssl_mode: "Required",
 		enabled: true,
@@ -316,6 +316,6 @@ export const DATASETS = [
 		roles: ["Support Team"],
 	},
 	{ name: "First Replies", source: "Helpdesk", kind: "SQL", roles: ["Support Team"] },
-	{ name: "Orders", source: "Web Shop", kind: "Table", table: "orders", roles: ["Sales User"] },
-	{ name: "Open Assignments", source: "", kind: "SQL", roles: ["Projects User"] },
+	{ name: "Orders", source: "Web Shop", kind: "Table", table: "orders", roles: ["Shop Team"] },
+	{ name: "Open Assignments", source: "", kind: "SQL", roles: ["Desk User"] },
 ];

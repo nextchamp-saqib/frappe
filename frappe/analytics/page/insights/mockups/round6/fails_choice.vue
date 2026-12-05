@@ -5,9 +5,10 @@
 // told one neutral sentence; a System Manager the reason and one way to fix it. The ideas differ
 // in where that is said and where Retry is:
 //   A  in each card and result, as any failure is today: red, with Retry (and the way for a System
-//      Manager) in it
+//      Manager) in it. A third-wide card has room for the headline and its buttons only: the
+//      System Manager's detail would push them out of it
 //   B  one note at the top of the page for every card that waits on the source, with Retry there;
-//      the cards themselves wait quietly
+//      the cards themselves say only that they could not be read
 //   C  quiet in place, "Not available just now"; the reason opens from a "Why?" beside it, and
 //      Retry is the card's Refresh in its ⋯ and the page's own refresh
 import { computed, ref, watch } from "vue";
@@ -194,7 +195,7 @@ const fmt = (v) => Number(v).toLocaleString("en-US");
 								kind="failed"
 								:title="t"
 								:message="words(t).message"
-								:detail="words(t).detail"
+								:detail="manager ? '' : words(t).detail"
 								:actions="card_buttons"
 								data-card-failed
 								@action="act"
@@ -204,13 +205,13 @@ const fmt = (v) => Number(v).toLocaleString("en-US");
 								shape="card"
 								kind="empty"
 								:title="t"
-								:message="__('Waiting for {0}', [SOURCE])"
+								:message="__('Could not be read just now')"
 								:actions="[]"
 							/>
 							<ChartCard v-else class="h-full" data-card-quiet>
 								<ChartContainer :title="t" empty>
 									<template #actions>
-										<Dropdown :options="card_menu" placement="right">
+										<Dropdown :options="card_menu" align="end">
 											<Button
 												variant="ghost"
 												icon="lucide-ellipsis"
@@ -264,7 +265,7 @@ const fmt = (v) => Number(v).toLocaleString("en-US");
 								kind="empty"
 								:title="FAILING[1]"
 								:subtitle="__('This month')"
-								:message="__('Waiting for {0}', [SOURCE])"
+								:message="__('Could not be read just now')"
 								:actions="[]"
 							/>
 							<ChartCard v-else class="h-full" data-card-quiet>
@@ -274,7 +275,7 @@ const fmt = (v) => Number(v).toLocaleString("en-US");
 									empty
 								>
 									<template #actions>
-										<Dropdown :options="card_menu" placement="right">
+										<Dropdown :options="card_menu" align="end">
 											<Button
 												variant="ghost"
 												icon="lucide-ellipsis"
@@ -311,7 +312,7 @@ const fmt = (v) => Number(v).toLocaleString("en-US");
 							v-else-if="idea === 'B'"
 							kind="empty"
 							icon="lucide-database-zap"
-							:message="__('Waiting for {0}', [SOURCE])"
+							:message="__('Could not be read just now')"
 							:actions="[]"
 						/>
 						<div

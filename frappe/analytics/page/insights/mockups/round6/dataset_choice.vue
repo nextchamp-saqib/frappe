@@ -95,10 +95,17 @@ const sample_rows = (t) => {
 	if (t.sample) return t.sample;
 	const emails = ["ana.ruiz@example.com", "li.wei@example.com", "omar.haddad@example.com"];
 	return Array.from({ length: 6 }, (_, i) =>
-		t.columns.map((c) => {
+		t.columns.map((c, at) => {
 			if (c.names_of === "User") return emails[i % 3];
 			if (c.names_of === "Currency") return ["EUR", "USD", "EUR"][i % 3];
-			if (/int|numeric/.test(c.type)) return c.type === "tinyint(1)" ? i % 2 : 1000 + i * 7;
+			if (/int|numeric/.test(c.type))
+				return c.type === "tinyint(1)"
+					? Number(i % 3 === 0)
+					: at === 0
+					? 48210 - i
+					: c.name.endsWith("_id")
+					? 10481 - i * 2
+					: 1 + (i % 4);
 			if (/date|time/.test(c.type)) return `2026-12-0${5 - (i % 4)} 1${i}:2${i}`;
 			if (c.type === "boolean") return i % 2 ? "Yes" : "No";
 			return `${c.name.replace(/_/g, " ")} ${i + 1}`;
@@ -118,10 +125,10 @@ function read_table(name) {
 		ds.columns = [];
 		ds.rows = null;
 		refusal.value = {
-			message: __("{0} has {1} rows: a table is read whole, and at most 100,000", [
-				name,
-				fmt(t.rows),
-			]),
+			message: __(
+				"{0} has {1} rows. A table is read whole, so it may have at most 100,000.",
+				[name, fmt(t.rows)]
+			),
 			detail: __("Write SQL that groups or filters it, so it gives fewer rows."),
 			actions: [{ key: "sql", label: __("Write SQL instead"), icon: "lucide-square-pen" }],
 		};
@@ -345,13 +352,7 @@ open_case("table");
 		</div>
 
 		<!-- B: browse first -->
-		<Page6
-			v-if="screen === 'browse'"
-			:title="__('New Dataset')"
-			:parent="__('Datasets')"
-			nav="Datasets"
-			:height="560"
-		>
+		<Page6 v-if="screen === 'browse'" :title="__('New Dataset')" nav="Datasets" :height="560">
 			<div class="flex min-w-0 flex-1 flex-col">
 				<p class="border-b border-outline-gray-1 px-4 py-3 text-p-base text-ink-gray-6">
 					{{ __("Where are its rows? Pick a table to read it whole, or write SQL.") }}
@@ -381,7 +382,7 @@ open_case("table");
 								:class="n ? 'lucide-database-zap' : 'lucide-database'"
 								class="size-4 text-ink-gray-6"
 							/>
-							<span class="truncate">{{ n || __("This site") }}</span>
+							<span class="truncate">{{ n || __("This site's database") }}</span>
 						</button>
 					</div>
 					<div
@@ -404,9 +405,19 @@ open_case("table");
 							kind="failed"
 							class="!min-h-0 !px-2 !py-6"
 							:message="__('{0} did not answer', [browse.source])"
-							:detail="__('Its tables show when it answers.')"
+							:detail="
+								__(
+									'Nothing answered at {0} within 5 seconds. Its tables show when it answers.',
+									[SOURCES.Helpdesk.host]
+								)
+							"
 							:actions="[
 								{ key: 'retry', label: __('Retry'), icon: 'lucide-rotate-cw' },
+								{
+									key: 'open',
+									label: __('Open {0}', ['Helpdesk']),
+									icon: 'lucide-database-zap',
+								},
 							]"
 							data-refusal
 						/>
@@ -433,6 +444,7 @@ open_case("table");
 							</button>
 						</template>
 						<button
+							v-if="!(down && browse.source === 'Helpdesk')"
 							type="button"
 							class="mt-1 flex h-8 items-center gap-2 rounded-3 px-2 text-left text-base text-ink-gray-7 hover:bg-surface-gray-2"
 							data-write-sql
@@ -500,10 +512,9 @@ open_case("table");
 		<Page6
 			v-else-if="screen === 'source'"
 			title="Helpdesk"
-			:parent="__('Data Sources')"
 			nav="Data Sources"
 			sources_item
-			:height="560"
+			:height="source_tab === 'Connection' ? 700 : 560"
 		>
 			<template #actions>
 				<Button icon-left="lucide-plug-zap" :label="__('Test Connection')" />
@@ -596,6 +607,7 @@ open_case("table");
 			:reads_line="reads_line"
 			:sql_box="ds.kind === 'SQL'"
 			:hint="hint"
+			:placeholder="ds.source ? `select … from ${TABLES[ds.source][0].name}` : ''"
 			:running="running"
 			:said="ran !== null && ran !== sql ? __('Changed since the last run') : said"
 			:columns="ds.columns"
@@ -610,12 +622,11 @@ open_case("table");
 			:save_disabled="save_disabled"
 			@run="run"
 			@action="act"
-			@back="open_case(which)"
 		>
 			<template v-if="idea === 'A' && which !== 'reader'" #top>
 				<div class="flex flex-wrap items-center gap-2" data-top-row>
 					<span class="text-sm text-ink-gray-6">{{ __("Reads") }}</span>
-					<Dropdown :options="reads_menu" placement="left">
+					<Dropdown :options="reads_menu" align="start">
 						<Button
 							:icon-left="ds.source ? 'lucide-database-zap' : 'lucide-database'"
 							icon-right="lucide-chevron-down"

@@ -54,7 +54,7 @@ const postgres = computed(() => s.value.database_type === "Postgres");
 		<div v-if="ask_title" class="grid gap-x-6" :class="wide ? 'grid-cols-2' : 'grid-cols-1'">
 			<FormControl
 				v-model="s.title"
-				:label="__('Name')"
+				:label="__('Title')"
 				:placeholder="__('Helpdesk')"
 				:description="__('What Datasets and System Managers call it.')"
 				required
@@ -152,7 +152,7 @@ const postgres = computed(() => s.value.database_type === "Postgres");
 						:placeholder="saved ? __('The new password') : ''"
 						data-password
 					/>
-					<div class="flex items-center gap-2 text-p-xs text-ink-gray-5">
+					<div class="flex flex-wrap items-center gap-x-2 text-p-xs text-ink-gray-5">
 						<span>{{
 							saved
 								? __("It replaces the kept one when you save.")
@@ -161,7 +161,7 @@ const postgres = computed(() => s.value.database_type === "Postgres");
 						<button
 							v-if="saved"
 							type="button"
-							class="text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
+							class="whitespace-nowrap text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
 							data-keep
 							@click="keep"
 						>

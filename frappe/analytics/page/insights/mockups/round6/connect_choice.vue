@@ -20,8 +20,9 @@ import SqlBox from "./sql_box6.vue";
 import ConnectForm from "./connect_form.vue";
 import Page6 from "./page6.vue";
 import TestSaid from "./test_said.vue";
-import { test_outcome } from "./run6.js";
-import { DATASETS, SOURCES, source_copy } from "./sample6.js";
+import { DATASETS, SOURCES, TABLES, source_copy, table_of } from "./sample6.js";
+import { guess_columns, test_outcome } from "./run6.js";
+import DatasetPage from "./dataset_page6.vue";
 
 const props = defineProps({ idea: { type: String, required: true } });
 
@@ -80,6 +81,8 @@ function open_case(c) {
 	}
 }
 watch(which, (c, was) => c !== was && open_case(c));
+// a new answer of the far side starts from no answer
+watch(scenario, () => (outcome.value = save_error.value = null));
 open_case("none");
 
 function start_new() {
@@ -151,18 +154,19 @@ function save() {
 	if (missing.value) return;
 	save_error.value = null;
 	if (scenario.value === "private") {
-		save_error.value = test_outcome("private", { ...src.value }, __);
+		const o = test_outcome("private", { ...src.value }, __);
+		outcome.value = { ...o, title: __("Not saved: {0}", [o.title]) };
 		return;
 	}
 	if (is_saved.value || props.idea !== "A") return finish(src.value.title);
 	dialog.prompt({
 		title: __("Save Data Source"),
 		fields: [
-			{ name: "title", label: __("Name"), type: "text", defaultValue: "", required: true },
+			{ name: "title", label: __("Title"), type: "text", defaultValue: "", required: true },
 		],
 		confirmLabel: __("Save"),
 		onConfirm: ({ values, close, setError }) => {
-			if (!values.title?.trim()) return setError(__("A Data Source needs a name"));
+			if (!values.title?.trim()) return setError(__("A Data Source needs a title"));
 			close();
 			finish(values.title.trim());
 		},
@@ -170,7 +174,7 @@ function save() {
 }
 function finish(title) {
 	if (!title?.trim()) {
-		save_error.value = { title: __("A Data Source needs a name"), detail: "", theme: "red" };
+		save_error.value = { title: __("A Data Source needs a title"), detail: "", theme: "red" };
 		return;
 	}
 	src.value.title = title.trim();
@@ -241,14 +245,16 @@ const LIST_COLUMNS = [
 ];
 
 // -- B: the dialog over the Datasets list
-const DATASET_ROWS = DATASETS.map((d) => ({
-	name: d.name,
-	title: d.name,
-	reads: d.source ? __("Data Source {0}", [d.source]) : __("ToDo and Comment"),
-	readers: d.roles.join(", "),
-	description: "",
-	modified: "2026-12-04 10:00:00",
-}));
+const DATASET_ROWS = computed(() =>
+	DATASETS.filter((d) => !d.source || saved_names.value.includes(d.source)).map((d) => ({
+		name: d.name,
+		title: d.name,
+		reads: d.source || __("ToDo and Comment"),
+		readers: d.roles.join(", "),
+		description: "",
+		modified: "2026-12-04 10:00:00",
+	}))
+);
 const DATASET_COLUMNS = [
 	{ key: "title", label: __("Title"), sort: (r) => r.title.toLowerCase() },
 	{ key: "reads", label: __("Reads") },
@@ -278,6 +284,12 @@ const dialog_title = computed(() => {
 	if (!src.value) return __("Data Sources");
 	return is_saved.value ? src.value.title : __("New Data Source");
 });
+
+// -- what a reader of a Dataset on Helpdesk sees, in every idea
+const READER_COLUMNS_TYPED = guess_columns(table_of("Helpdesk", "tickets")).map((c) =>
+	c.names_of === "User" ? { ...c, fieldtype: "Link", options: "User" } : c
+);
+const READER_TICKETS = table_of("Helpdesk", "tickets").sample;
 
 // -- C: the Dataset page's "Reads" menu
 const reads_menu = computed(() => [
@@ -323,6 +335,9 @@ const reads_menu = computed(() => [
 ]);
 const sql = ref("");
 watch(reads, () => (sql.value = ""));
+const sql_placeholder = computed(() =>
+	reads.value ? `select … from ${(TABLES[reads.value] || [])[0]?.name || "…"}` : ""
+);
 const sql_hint = computed(() =>
 	reads.value
 		? __(
@@ -436,11 +451,10 @@ const sql_hint = computed(() =>
 			<Page6
 				v-else
 				:title="is_saved ? src.title : __('New Data Source')"
-				:parent="__('Data Sources')"
 				nav="Data Sources"
 				sources_item
 				:height="640"
-				@back="to_list"
+				@nav="(n) => n === 'Data Sources' && to_list()"
 			>
 				<template #badge>
 					<span
@@ -457,7 +471,7 @@ const sql_hint = computed(() =>
 						data-test-connection
 						@click="test"
 					/>
-					<Dropdown v-if="is_saved" :options="head_menu" placement="right">
+					<Dropdown v-if="is_saved" :options="head_menu" align="end">
 						<Button icon="lucide-ellipsis" :aria-label="__('More')" data-more />
 					</Dropdown>
 					<Button
@@ -522,7 +536,7 @@ const sql_hint = computed(() =>
 		<template v-else-if="idea === 'B'">
 			<Page6 :title="__('Datasets')" nav="Datasets" :height="440">
 				<template #actions>
-					<Dropdown v-if="which !== 'reader'" :options="datasets_menu" placement="right">
+					<Dropdown v-if="which !== 'reader'" :options="datasets_menu" align="end">
 						<Button icon="lucide-ellipsis" :aria-label="__('More')" data-more />
 					</Dropdown>
 					<Button
@@ -613,7 +627,9 @@ const sql_hint = computed(() =>
 						<span class="text-sm text-ink-gray-5">{{
 							__("Mockup: on a test, it")
 						}}</span>
-						<TabButtons v-model="scenario" :options="SCENARIOS" data-reasons />
+						<div class="max-w-full overflow-x-auto">
+							<TabButtons v-model="scenario" :options="SCENARIOS" data-reasons />
+						</div>
 					</div>
 					<Button
 						class="self-start"
@@ -683,40 +699,32 @@ const sql_hint = computed(() =>
 
 		<!-- ============ C: met only where it is needed, as a step of the Dataset page ============ -->
 		<template v-else>
-			<Page6
+			<DatasetPage
 				v-if="which === 'reader'"
 				title="Tickets"
-				:parent="__('Datasets')"
-				nav="Datasets"
-				:height="440"
-			>
-				<div class="flex min-w-0 flex-1 flex-col gap-3 p-4">
-					<p class="text-sm text-ink-gray-6">
-						{{ __("Reads Data Source {0}", ["Helpdesk"]) }}
-					</p>
-					<div
-						class="flex flex-1 items-center justify-center rounded-4 border border-outline-gray-2 text-p-sm text-ink-gray-5"
-					>
-						{{ __("Its rows, as today's Dataset page shows a reader") }}
-					</div>
-				</div>
-			</Page6>
+				:height="520"
+				:reads_line="__('Reads Data Source {0}', ['Helpdesk'])"
+				:columns="READER_COLUMNS_TYPED"
+				:rows="READER_TICKETS"
+				said="12,480 rows"
+				reader
+				:description="__('Every ticket of the help desk, read live.')"
+			/>
 			<Page6
 				v-else
 				:title="
 					step_open
 						? is_saved
-							? src.title
+							? __('{0}\'s connection', [src.title])
 							: __('Connect a database')
 						: __('New Dataset')
 				"
-				:parent="__('Datasets')"
 				nav="Datasets"
 				:height="step_open ? 700 : 480"
 			>
 				<template #actions>
 					<template v-if="step_open">
-						<Dropdown v-if="is_saved" :options="head_menu" placement="right">
+						<Dropdown v-if="is_saved" :options="head_menu" align="end">
 							<Button icon="lucide-ellipsis" :aria-label="__('More')" data-more />
 						</Dropdown>
 						<Button
@@ -794,7 +802,7 @@ const sql_hint = computed(() =>
 				<div v-else class="flex min-w-0 flex-1 flex-col gap-3 overflow-auto p-4">
 					<div class="flex items-center gap-2">
 						<span class="text-sm text-ink-gray-6">{{ __("Reads") }}</span>
-						<Dropdown :options="reads_menu" placement="left">
+						<Dropdown :options="reads_menu" align="start">
 							<Button
 								:icon-left="reads ? 'lucide-database-zap' : 'lucide-database'"
 								icon-right="lucide-chevron-down"
@@ -803,7 +811,12 @@ const sql_hint = computed(() =>
 							/>
 						</Dropdown>
 					</div>
-					<SqlBox v-model="sql" :rows="7" :hint="sql_hint" />
+					<SqlBox
+						v-model="sql"
+						:rows="7"
+						:hint="sql_hint"
+						:placeholder="sql_placeholder"
+					/>
 				</div>
 				<aside
 					v-if="!step_open"
@@ -846,7 +859,7 @@ const sql_hint = computed(() =>
 							<span class="text-p-sm text-ink-gray-5">{{ __("Dataset") }}</span>
 						</li>
 					</ul>
-					<p class="text-p-sm text-ink-gray-5">
+					<p v-if="idea !== 'B'" class="text-p-sm text-ink-gray-5">
 						{{ __("To stop every read now and keep them, turn it off instead.") }}
 					</p>
 				</template>
