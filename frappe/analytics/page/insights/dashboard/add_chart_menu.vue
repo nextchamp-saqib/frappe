@@ -51,14 +51,14 @@ const level = reactive({
 });
 Promise.all([
 	// the lists' call: each row names its maker (`owner_name`)
-	call("frappe.analytics.api.get_list", {
+	call("frappe.analytics.page.insights.api.get_list", {
 		doctype: "Chart",
 		fields: ["name", "chart_name", "chart_type", "owner"],
 		order_by: "modified desc",
 		limit_page_length: 500,
 	}).catch(() => []),
-	call("frappe.analytics.api.search_metrics", {}).catch(() => []),
-	call("frappe.analytics.api.get_sources").catch(() => ({ doctypes: [] })),
+	call("frappe.analytics.page.insights.api.search_metrics", {}).catch(() => []),
+	call("frappe.analytics.page.insights.api.get_sources").catch(() => ({ doctypes: [] })),
 ]).then(([all_charts, metrics, sources]) => {
 	const here = new Set(props.on_dashboard);
 	// a chart on a DocType the person cannot read would only refuse them (critic 6 #7)

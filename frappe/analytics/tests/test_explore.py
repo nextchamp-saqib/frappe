@@ -9,8 +9,8 @@ import json
 from collections import defaultdict
 
 import frappe
-from frappe.analytics import api
 from frappe.analytics.engine import RunOptions, run
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import dump, parse
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
@@ -158,7 +158,7 @@ class TestExplore(IntegrationTestCase):
 		self.assertIsNone(result["columns"][1]["aggregate"])
 
 		# the rows behind a part, as the rows panel asks for them
-		parts = api.get_point_rows(spec, point={"group": {"customer": "c1"}})
+		parts = page_api.get_point_rows(spec, point={"group": {"customer": "c1"}})
 		self.assertEqual({p["metric"]: p["value"] for p in parts["parts"]}, {"paid": 2, "all": 3})
 
 	def test_ratio_parts_are_checked(self):
@@ -200,7 +200,7 @@ class TestExplore(IntegrationTestCase):
 		self.assertAlmostEqual(average, sum(kept) / len(kept))
 
 		# the result's rows, as Explore shows them before grouping again
-		out = api.get_rows(
+		out = page_api.get_rows(
 			{
 				"version": 1,
 				"source": {"step": "EX by customer"},
@@ -222,7 +222,7 @@ class TestExplore(IntegrationTestCase):
 
 	def test_rows_with_linked_fields_and_related_values(self):
 		frappe.set_user(READER)
-		out = api.get_rows(
+		out = page_api.get_rows(
 			{
 				"version": 1,
 				"source": {"doctype": ORDER},
@@ -256,16 +256,16 @@ class TestExplore(IntegrationTestCase):
 				],
 			}
 
-		out = api.get_rows(companies("amount", "total"))
+		out = page_api.get_rows(companies("amount", "total"))
 		self.assertEqual(
 			{r["name"]: r["total"] for r in out["rows"]}, {"EX A": sum(o["amount"] for o in self.a_orders())}
 		)
 
 		# a field the user may not read, directly or inside a related value
 		rows = {"version": 1, "source": {"doctype": ORDER}}
-		self.assertRaises(frappe.PermissionError, api.get_rows, {**rows, "columns": ["cost"]})
-		self.assertRaises(frappe.PermissionError, api.get_rows, companies("cost", "c2"))
-		self.assertRaises(frappe.ValidationError, api.get_rows, {**rows, "columns": ["amount; drop"]})
+		self.assertRaises(frappe.PermissionError, page_api.get_rows, {**rows, "columns": ["cost"]})
+		self.assertRaises(frappe.PermissionError, page_api.get_rows, companies("cost", "c2"))
+		self.assertRaises(frappe.ValidationError, page_api.get_rows, {**rows, "columns": ["amount; drop"]})
 
 	def test_compare_with_the_period_before(self):
 		# on the 1st and the 15th, each with an order that day: the class's orders are days before the
@@ -320,7 +320,7 @@ class TestExplore(IntegrationTestCase):
 		# a Metric in use is not deleted: the chart goes first
 		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
 		self.assertEqual(
-			api.where_used(metric.name)["charts"],
+			page_api.where_used(metric.name)["charts"],
 			[
 				{
 					"name": chart.name,
@@ -355,7 +355,7 @@ class TestExplore(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Chart", chart.name, "chart_type"), "Row")
 
 		# Explore reads the step back, to show it as the first step
-		back = api.get_chart(chart.name)
+		back = page_api.get_chart(chart.name)
 		self.assertEqual(back["title"], "EX Customers by orders")
 		self.assertEqual(back["spec"]["steps"], dump(parse(spec))["steps"])
 		self.assertEqual(run(back["spec"])["rows"], run(spec)["rows"])

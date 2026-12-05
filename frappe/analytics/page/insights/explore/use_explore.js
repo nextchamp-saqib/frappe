@@ -312,7 +312,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		const earlier = steps_for(steps.value, i, ctx.value);
 		let out;
 		try {
-			out = await call("frappe.analytics.api.describe_source", {
+			out = await call("frappe.analytics.page.insights.api.describe_source", {
 				source: source_of(steps.value, i, ctx_for(i)),
 				steps: Object.keys(earlier).length ? earlier : undefined,
 			});
@@ -514,7 +514,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					ctx.value
 				);
 				const start = more ? rows.value?.rows.length || 0 : 0;
-				const out = await ask("frappe.analytics.api.get_rows", {
+				const out = await ask("frappe.analytics.page.insights.api.get_rows", {
 					rows: args,
 					start,
 					// the chart draws the rows a step's filter keeps: all of them, up to a server's page
@@ -972,7 +972,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		sources_failed.value = false;
 		try {
 			// with the often explored, home's Explore tiles, so the two lists agree
-			sources.value = await call("frappe.analytics.api.get_sources");
+			sources.value = await call("frappe.analytics.page.insights.api.get_sources");
 		} catch (e) {
 			sources_failed.value = true;
 			throw e;
@@ -1007,7 +1007,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		const moved = [{ ...steps.value[0], source }];
 		let out;
 		try {
-			out = await call("frappe.analytics.api.describe_source", {
+			out = await call("frappe.analytics.page.insights.api.describe_source", {
 				source: source_of(moved, 0),
 			});
 		} catch (e) {
@@ -1100,7 +1100,7 @@ export function use_explore(props, { embedded = false } = {}) {
 	// several) and its date field
 	async function metric_info(names) {
 		if (!names.length) return {};
-		const found = await call("frappe.analytics.api.search_metrics", { names });
+		const found = await call("frappe.analytics.page.insights.api.search_metrics", { names });
 		return Object.fromEntries((found || []).map((m) => [m.name, m]));
 	}
 	/** Keeps the units of saved Metrics as `search_metrics` gives them. */
@@ -1146,7 +1146,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		let next_at = 0;
 		try {
 			if (q.chart) {
-				const c = await call("frappe.analytics.api.get_chart", { name: q.chart });
+				const c = await call("frappe.analytics.page.insights.api.get_chart", {
+					name: q.chart,
+				});
 				if (c.locked) {
 					// the page keeps the chart's title over the refusal (critic 125 #29)
 					chart_ref.value = {
@@ -1308,7 +1310,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					!q.parent &&
 					(await load_meta(source.name))?.istable
 				) {
-					const out = await call("frappe.analytics.api.describe_source", {
+					const out = await call("frappe.analytics.page.insights.api.describe_source", {
 						source: { doctype: source.name },
 					});
 					const parent = out.source?.parent_doctype;

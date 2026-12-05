@@ -13,6 +13,7 @@ from urllib.parse import quote
 import frappe
 from frappe import _
 from frappe.analytics import api, check_enabled, engine, is_enabled
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import (
 	CURRENT_VERSION,
 	dump,
@@ -85,11 +86,11 @@ def insights_find(
 	words = (search or "").lower().split()
 	if words:
 		# a metric matches on its name or description as one phrase: look for each word
-		found = {m["name"]: m for word in words for m in api.search_metrics(text=word)}
+		found = {m["name"]: m for word in words for m in page_api.search_metrics(text=word)}
 		metrics = sorted(found.values(), key=lambda m: (not m["certified"], m["metric_name"]))
 	else:
-		metrics = [m for m in api.search_metrics() if m.certified]
-	sources = api.get_sources()
+		metrics = [m for m in page_api.search_metrics() if m.certified]
+	sources = page_api.get_sources()
 	doctypes, on_datasets = sources["doctypes"], sources["datasets"]
 	if words:
 		doctypes = [d for d in doctypes if any(w in d["label"].lower() for w in words)]
@@ -144,7 +145,7 @@ def _describe(doctype: str) -> dict:
 		"doctype": doctype,
 		"fields": fields,
 		"links": links,
-		"metrics": [_metric(m) for m in api.search_metrics(doctype=doctype)],
+		"metrics": [_metric(m) for m in page_api.search_metrics(doctype=doctype)],
 	}
 	if parent := described["source"].get("parent_doctype"):
 		out["parent_doctype"] = parent

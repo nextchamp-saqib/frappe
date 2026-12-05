@@ -9,6 +9,7 @@ from unittest.mock import patch
 import frappe
 from frappe.analytics import api, engine
 from frappe.analytics.links import Links
+from frappe.analytics.page.insights import api as page_api
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate
 
@@ -87,7 +88,7 @@ def run(spec):
 
 
 def get_rows(doctype, columns=(), **kw):
-	return api.get_rows(v1({"source": {"doctype": doctype}, "columns": list(columns), **kw}))
+	return page_api.get_rows(v1({"source": {"doctype": doctype}, "columns": list(columns), **kw}))
 
 
 def link(fieldname, options, label=None):
@@ -453,7 +454,7 @@ class TestLinks(IntegrationTestCase):
 			"group_by": ["invoices"],
 			"related": [self.related("invoices", doctype=INVOICE, link_field="customer")],
 		}
-		behind = api.get_point_rows(v1(spec), point={"group": {"invoices": 2}})
+		behind = page_api.get_point_rows(v1(spec), point={"group": {"invoices": 2}})
 		self.assertEqual({r["name"] for r in behind["rows"]}, {"c1", "c2", "c3"})
 
 	def test_related_with_the_users_permissions(self):
@@ -508,7 +509,7 @@ class TestLinks(IntegrationTestCase):
 	# 3. what can be reached
 
 	def test_describe_source_lists_related_records(self):
-		related = api.describe_source({"doctype": INVOICE})["related"]
+		related = page_api.describe_source({"doctype": INVOICE})["related"]
 		self.assertEqual(
 			related[0],
 			{
@@ -519,14 +520,15 @@ class TestLinks(IntegrationTestCase):
 				"kind": "child",
 			},
 		)
-		related = api.describe_source({"doctype": CUSTOMER})["related"]
+		related = page_api.describe_source({"doctype": CUSTOMER})["related"]
 		pairs = [(r["doctype"], r["link_field"], r["kind"]) for r in related]
 		self.assertIn((INVOICE, "customer", "link"), pairs)
 		self.assertIn((PAYMENT, "party", "dynamic"), pairs)
 		self.assertEqual(len(pairs), len(set((d, f) for d, f, _k in pairs)))
 		frappe.set_user(NARROW)
 		pairs = [
-			(r["doctype"], r["link_field"]) for r in api.describe_source({"doctype": CUSTOMER})["related"]
+			(r["doctype"], r["link_field"])
+			for r in page_api.describe_source({"doctype": CUSTOMER})["related"]
 		]
 		self.assertIn((INVOICE, "customer"), pairs)
 		self.assertNotIn((PAYMENT, "party"), pairs)
@@ -542,7 +544,7 @@ class TestLinks(IntegrationTestCase):
 		)
 		self.assertEqual(self.values(result), {(g, ig): float(v) for g, ig, v in expected})
 
-		described = api.describe_source({"doctype": ITEM})
+		described = page_api.describe_source({"doctype": ITEM})
 		self.assertEqual(described["source"]["parent_doctype"], INVOICE)
 		self.assertEqual(described["fields"][0]["fieldname"], "parent")
 		self.assertIn("parent.customer", {f["fieldname"] for f in described["fields"]})
@@ -584,7 +586,7 @@ class TestLinks(IntegrationTestCase):
 		frappe.set_user(OUTSIDER)
 		self.assertRaises(frappe.PermissionError, run, {"metrics": [lines]})
 		self.assertRaises(frappe.PermissionError, get_rows, ITEM, ["item_group"])
-		self.assertRaises(frappe.PermissionError, api.describe_source, {"doctype": ITEM})
+		self.assertRaises(frappe.PermissionError, page_api.describe_source, {"doctype": ITEM})
 
 	# 5. the same on a result
 

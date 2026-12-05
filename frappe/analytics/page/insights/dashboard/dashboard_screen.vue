@@ -144,7 +144,7 @@ async function ensure_sources() {
 			for (const part of [m, ...(m.parts || [])])
 				if (part.metric && !(part.metric in metric_doctypes)) named.add(part.metric);
 	if (named.size) {
-		const found = await call("frappe.analytics.api.search_metrics", {
+		const found = await call("frappe.analytics.page.insights.api.search_metrics", {
 			names: [...named],
 		}).catch(() => []);
 		for (const m of found || []) metric_doctypes[m.name] = m.doctypes || [];
@@ -352,7 +352,7 @@ async function add_chart(from) {
 	if (!from.chart) selected.value = item._key;
 	// its spec, as a saved dashboard's cards have it, so Where it applies knows its fields before Save
 	else
-		call("frappe.analytics.api.get_chart", { name: from.chart })
+		call("frappe.analytics.page.insights.api.get_chart", { name: from.chart })
 			.then((c) => {
 				const on = items.value.find((i) => i._key === item._key);
 				if (on) on.chart_doc = c;
@@ -396,7 +396,7 @@ function filter_root() {
 		groups: [],
 	});
 	Promise.all([
-		call("frappe.analytics.api.get_dashboard_filter_fields", {
+		call("frappe.analytics.page.insights.api.get_dashboard_filter_fields", {
 			charts: chart_cards.value.map((c) => c.chart),
 			specs: unsaved_specs.value,
 		}),
@@ -567,9 +567,9 @@ async function often_filtered() {
 			else if (m.metric) metrics.push(m.metric);
 		}
 	if (metrics.length) {
-		const found = await call("frappe.analytics.api.search_metrics", { names: metrics }).catch(
-			() => []
-		);
+		const found = await call("frappe.analytics.page.insights.api.search_metrics", {
+			names: metrics,
+		}).catch(() => []);
 		for (const m of found || []) if (m.doctype) doctypes.add(m.doctype);
 	}
 	const out = new Set();

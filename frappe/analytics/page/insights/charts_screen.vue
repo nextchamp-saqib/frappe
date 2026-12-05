@@ -44,7 +44,7 @@ async function load() {
 	error.value = "";
 	try {
 		const q = search.value.trim();
-		const rows = await call("frappe.analytics.api.get_list", {
+		const rows = await call("frappe.analytics.page.insights.api.get_list", {
 			doctype: "Chart",
 			// what would refuse the reader is not offered; the page is full without it (critic 7 #3)
 			leave_out_locked: 1,

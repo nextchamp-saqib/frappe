@@ -9,6 +9,7 @@ from collections import defaultdict
 import frappe
 from frappe.analytics import api, engine, links
 from frappe.analytics.engine import RunOptions, run
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import parse_filters
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
@@ -761,13 +762,13 @@ class TestQuery(IntegrationTestCase):
 			run({"version": 1, "metrics": [{"metric": "AQ Order Total"}]})
 		with self.assertRaises(frappe.PermissionError):
 			run({"version": 1, "metrics": [self.inline()]})
-		self.assertEqual([m.name for m in api.search_metrics("AQ")], [])
+		self.assertEqual([m.name for m in page_api.search_metrics("AQ")], [])
 
 	def test_explore_offers_the_certified_metrics_with_their_doctype(self):
 		"""Explore's first landing lists the certified Metrics (critic 4 F-38), each opened on its DocType."""
 		frappe.db.set_value("Metric", "AQ Orders", "certified", 1)
 		self.addCleanup(frappe.db.set_value, "Metric", "AQ Orders", "certified", 0)
-		offered = [m for m in api.get_sources()["metrics"] if m["name"].startswith("AQ ")]
+		offered = [m for m in page_api.get_sources()["metrics"] if m["name"].startswith("AQ ")]
 		self.assertEqual(
 			offered, [{"name": "AQ Orders", "label": "AQ Orders", "document_type": ORDER, "certified": 1}]
 		)
@@ -781,9 +782,9 @@ class TestQuery(IntegrationTestCase):
 			for i in range(100)
 		]
 		self.addCleanup(lambda: [frappe.delete_doc("Metric", m.name, force=True) for m in others])
-		found = [m.name for m in api.search_metrics(doctype=ORDER)]
+		found = [m.name for m in page_api.search_metrics(doctype=ORDER)]
 		self.assertEqual(sorted(found), ["AQ Average", "AQ Order Total", "AQ Orders"])
-		self.assertEqual(len(api.search_metrics(doctype=RETURN)), 100)
+		self.assertEqual(len(page_api.search_metrics(doctype=RETURN)), 100)
 
 	def test_search_reads_past_a_page_of_metrics_the_user_cannot_compute(self):
 		locked = [
@@ -795,7 +796,7 @@ class TestQuery(IntegrationTestCase):
 		self.addCleanup(lambda: [frappe.delete_doc("Metric", m.name, force=True) for m in locked])
 		frappe.set_user(READER)
 		self.assertFalse(links.can_read("Error Log"))
-		found = {m.name for m in api.search_metrics("AQ")}
+		found = {m.name for m in page_api.search_metrics("AQ")}
 		self.assertTrue({"AQ Average", "AQ Order Total", "AQ Orders"} <= found, found)
 
 	def test_user_permission_changes_numbers(self):
@@ -838,7 +839,7 @@ class TestQuery(IntegrationTestCase):
 			run({"version": 1, "metrics": [self.inline()], "group_by": ["cost"]})
 		with self.assertRaises(frappe.PermissionError):
 			run({"version": 1, "metrics": [self.inline()], "filters": [["cost", ">", 1]]})
-		fields = {f["fieldname"] for f in api.describe_source({"doctype": ORDER})["fields"]}
+		fields = {f["fieldname"] for f in page_api.describe_source({"doctype": ORDER})["fields"]}
 		self.assertIn("amount", fields)
 		self.assertNotIn("cost", fields)
 
@@ -880,9 +881,9 @@ class TestQuery(IntegrationTestCase):
 		self.assertEqual(data["chart"]["chart_type"], "Bar")
 		self.assertEqual(data["chart"]["title"], "AQ Chart")
 		self.assertEqual(data["result"]["rows"], [["AQ A", 162.5]])
-		board = api.get_dashboard(dashboard.name)
+		board = page_api.get_dashboard(dashboard.name)
 		self.assertEqual(board["items"][0]["chart_doc"]["name"], chart.name)
-		used = api.where_used("AQ Order Total")
+		used = page_api.where_used("AQ Order Total")
 		self.assertEqual(used["metrics"], ["AQ Average"])
 		# each chart with its owner and the dashboards it is on: the metric page's Used in asks no more
 		self.assertEqual(
@@ -899,8 +900,8 @@ class TestQuery(IntegrationTestCase):
 			],
 		)
 		self.assertEqual(used["dashboards"], [{"name": "AQ Dashboard"}])
-		self.assertIn("AQ Order Total", [m.name for m in api.search_metrics("AQ")])
-		source = {f["fieldname"]: f for f in api.describe_source({"doctype": ORDER})["fields"]}
+		self.assertIn("AQ Order Total", [m.name for m in page_api.search_metrics("AQ")])
+		source = {f["fieldname"]: f for f in page_api.describe_source({"doctype": ORDER})["fields"]}
 		self.assertTrue(source["amount"]["can_aggregate"])
 		self.assertFalse(source["docstatus"]["can_aggregate"])
 		self.assertTrue(source["posting_date"]["is_date"])

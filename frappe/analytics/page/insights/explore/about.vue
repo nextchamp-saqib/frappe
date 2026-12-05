@@ -29,7 +29,7 @@ onMounted(async () => {
 	try {
 		const [d, used] = await Promise.all([
 			// the lists' call: it names the maker as the lists do (`owner_name`), not by login
-			call("frappe.analytics.api.get_list", {
+			call("frappe.analytics.page.insights.api.get_list", {
 				doctype: "Chart",
 				fields: ["name", "owner", "creation"],
 				filters: [["name", "=", props.chart]],

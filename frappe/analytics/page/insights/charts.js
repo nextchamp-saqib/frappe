@@ -8,7 +8,12 @@ import { call } from "frappe-ui";
  * Resolves to the saved document, whose `modified` the next save sends.
  */
 export function save_as_read(doctype, name, values, modified) {
-	return call("frappe.analytics.api.save_as_read", { doctype, name, values, modified });
+	return call("frappe.analytics.page.insights.api.save_as_read", {
+		doctype,
+		name,
+		values,
+		modified,
+	});
 }
 
 /** A Chart, new or (with `chart`, `{name, modified}` as read) changed: `{name, modified}`. */

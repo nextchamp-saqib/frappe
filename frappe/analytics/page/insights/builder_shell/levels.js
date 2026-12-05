@@ -813,11 +813,11 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 						// only those the step's filters apply to: a value takes them too
 						const filters = JSON.stringify(step_filters(v));
 						const [mine, all] = await Promise.all([
-							call("frappe.analytics.api.search_metrics", {
+							call("frappe.analytics.page.insights.api.search_metrics", {
 								doctype: self,
 								filters,
 							}),
-							call("frappe.analytics.api.search_metrics", { filters }),
+							call("frappe.analytics.page.insights.api.search_metrics", { filters }),
 						]);
 						const item = (m, hint) => ({
 							key: `saved:${m.name}`,

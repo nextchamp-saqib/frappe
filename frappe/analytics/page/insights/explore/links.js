@@ -10,10 +10,12 @@ export function describe(doctype, parent_doctype = null) {
 	if (!cache.has(key)) {
 		const source = { doctype };
 		if (parent_doctype) source.parent_doctype = parent_doctype;
-		const p = call("frappe.analytics.api.describe_source", { source }).then((out) => ({
-			fields: out.fields || [],
-			related: out.related || [],
-		}));
+		const p = call("frappe.analytics.page.insights.api.describe_source", { source }).then(
+			(out) => ({
+				fields: out.fields || [],
+				related: out.related || [],
+			})
+		);
 		p.catch(() => cache.delete(key));
 		cache.set(key, p);
 	}
@@ -30,7 +32,7 @@ export function describe_link(doctype, path = null, parent_doctype = null) {
 		const args = { doctype };
 		if (path) args.path = path;
 		if (parent_doctype) args.parent_doctype = parent_doctype;
-		const p = call("frappe.analytics.api.describe_link", args).then((out) => ({
+		const p = call("frappe.analytics.page.insights.api.describe_link", args).then((out) => ({
 			fields: out.fields || [],
 		}));
 		p.catch(() => cache.delete(key));

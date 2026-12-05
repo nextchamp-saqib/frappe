@@ -56,7 +56,7 @@ async function load(start = 0) {
 		return;
 	}
 	try {
-		const r = await call("frappe.analytics.api.get_point_rows", {
+		const r = await call("frappe.analytics.page.insights.api.get_point_rows", {
 			spec: props.spec,
 			point: at.point ? { time: at.point.time, group: at.point.group || {} } : null,
 			metric: at.metric,

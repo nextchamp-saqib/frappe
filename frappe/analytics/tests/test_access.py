@@ -79,7 +79,7 @@ class TestMetricLock(IntegrationTestCase):
 		).insert()
 
 	def test_a_reader_who_cannot_read_its_doctype_is_told_why(self):
-		from frappe.analytics.api import get_metric_lock
+		from frappe.analytics.page.insights.api import get_metric_lock
 
 		self.assertIsNone(get_metric_lock(self.metric.name))
 		with self.set_user(READER):
@@ -87,7 +87,7 @@ class TestMetricLock(IntegrationTestCase):
 
 	def test_a_refused_reader_reads_its_filters_fields_by_label_and_type(self):
 		"""Critic 5 #20: Kaveri read "Published 1" where Administrator reads "Published is Yes"."""
-		from frappe.analytics.api import get_metric_named_fields
+		from frappe.analytics.page.insights.api import get_metric_named_fields
 
 		metric = frappe.get_doc(
 			metric_doc(

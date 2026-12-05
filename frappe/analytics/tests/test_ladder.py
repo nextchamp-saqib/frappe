@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.analytics import api, engine
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, get_last_day, getdate, today
@@ -327,7 +328,7 @@ class TestLadder(IntegrationTestCase):
 	# 3. a step over an earlier step's result
 
 	def test_step_columns(self):
-		fields = api.describe_source({"step": CUSTOMER_STEP}, steps=STEPS)["fields"]
+		fields = page_api.describe_source({"step": CUSTOMER_STEP}, steps=STEPS)["fields"]
 		self.assertEqual(
 			[(f["fieldname"], f["fieldtype"]) for f in fields],
 			[("customer", "Data"), ("al_orders", "Int"), ("al_order_total", "Currency")],
@@ -339,7 +340,7 @@ class TestLadder(IntegrationTestCase):
 				"time": {"interval": "month"},
 			}
 		}
-		fields = api.describe_source({"step": "AL By Company"}, steps=by_company)["fields"]
+		fields = page_api.describe_source({"step": "AL By Company"}, steps=by_company)["fields"]
 		columns = {f["fieldname"]: f for f in fields}
 		self.assertEqual((columns["company"]["fieldtype"], columns["company"]["options"]), ("Link", COMPANY))
 		self.assertEqual(columns["period"]["fieldtype"], "Date")
@@ -358,7 +359,7 @@ class TestLadder(IntegrationTestCase):
 				"time": {"interval": "hour"},
 			}
 		}
-		fields = api.describe_source({"step": "AL By Hour"}, steps=by_hour)["fields"]
+		fields = page_api.describe_source({"step": "AL By Hour"}, steps=by_hour)["fields"]
 		self.assertEqual({f["fieldname"]: f["fieldtype"] for f in fields}["period"], "Datetime")
 
 	def test_metric_group_in_ranges_and_chart_on_a_step(self):
@@ -530,7 +531,7 @@ class TestLadder(IntegrationTestCase):
 	def test_source_rows_pages_are_deterministic_and_counted_up_to_a_cap(self):
 		def page(start):
 			rows = v1({"source": {"doctype": ORDER}, "columns": ["name", "customer"]})
-			return api.get_rows(rows, start=start, limit=4)
+			return page_api.get_rows(rows, start=start, limit=4)
 
 		names = [r["name"] for start in range(0, len(ORDERS), 4) for r in page(start)["rows"]]
 		self.assertEqual(len(names), len(ORDERS))
@@ -589,7 +590,7 @@ class TestLadder(IntegrationTestCase):
 		for (month, group), value in self.values(result, "al_orders").items():
 			if not value:
 				continue
-			out = api.get_point_rows(spec, point={"time": month, "group": {"customer_group": group}})
+			out = page_api.get_point_rows(spec, point={"time": month, "group": {"customer_group": group}})
 			self.assertEqual(out["total"], value, (month, group))
 			self.assertEqual(len(out["rows"]), value)
 			# the list view of the same documents: the point's filters, and its own count of them
@@ -609,14 +610,14 @@ class TestLadder(IntegrationTestCase):
 
 	def test_rows_without_a_list_view(self):
 		# a filter through a Link
-		out = api.get_point_rows(
+		out = page_api.get_point_rows(
 			v1({"metrics": [ORDERS_METRIC], "filters": [["company.region", "=", "South"]]})
 		)
 		self.assertEqual(out["total"], sum(1 for o in ORDERS if o[0] == "AL B"))
 		self.assertIsNone(out["list_view"])
 		# two conditions on one field
 		spec = {"metrics": [self.count(filters=[["amount", ">", 40]])], "filters": [["amount", "<", 500]]}
-		out = api.get_point_rows(v1(spec))
+		out = page_api.get_point_rows(v1(spec))
 		self.assertEqual(out["total"], sum(1 for o in ORDERS if 40 < o[3] < 500))
 		self.assertEqual(out["total"], run(spec)["rows"][0][0])
 		self.assertIsNone(out["list_view"])
@@ -626,7 +627,7 @@ class TestLadder(IntegrationTestCase):
 			"ranges": [{"label": "small", "to": 79}, {"label": "large", "from": 80}],
 			"key": "size",
 		}
-		out = api.get_point_rows(
+		out = page_api.get_point_rows(
 			v1({"metrics": [ORDERS_METRIC], "group_by": [size]}), point={"group": {"size": "small"}}
 		)
 		self.assertEqual(out["total"], sum(1 for o in ORDERS if o[3] <= 79))
@@ -635,16 +636,16 @@ class TestLadder(IntegrationTestCase):
 	def test_rows_respect_permissions(self):
 		self.restrict_reader_to("AL A")
 		frappe.set_user(READER)
-		out = api.get_point_rows(v1({"metrics": [ORDERS_METRIC]}), limit=100)
+		out = page_api.get_point_rows(v1({"metrics": [ORDERS_METRIC]}), limit=100)
 		self.assertEqual(out["total"], sum(1 for o in ORDERS if o[0] == "AL A"))
 		frappe.set_user(OUTSIDER)
 		with self.assertRaises(frappe.PermissionError):
-			api.get_point_rows(v1({"metrics": [ORDERS_METRIC]}))
+			page_api.get_point_rows(v1({"metrics": [ORDERS_METRIC]}))
 
 	def test_rows_of_a_formula(self):
 		spec = v1({"metrics": [{"metric": "AL Average"}], "group_by": ["company"]})
 		point = {"group": {"company": "AL B"}}
-		out = api.get_point_rows(spec, point=point)
+		out = page_api.get_point_rows(spec, point=point)
 		b = [o[3] for o in ORDERS if o[0] == "AL B"]
 		self.assertEqual(out["kind"], "formula")
 		self.assertEqual(out["metric"], "al_average")
@@ -653,7 +654,7 @@ class TestLadder(IntegrationTestCase):
 		self.assertAlmostEqual(out["value"], sum(b) / len(b))
 		# a part, by the key the formula's answer gives it
 		orders = next(p["metric"] for p in out["parts"] if p["label"] == "AL Orders")
-		part = api.get_point_rows(spec, metric=orders, point=point)
+		part = page_api.get_point_rows(spec, metric=orders, point=point)
 		self.assertEqual(part["total"], len(b))
 
 	def test_rows_of_a_step_metric_drill_further(self):
@@ -670,12 +671,14 @@ class TestLadder(IntegrationTestCase):
 			}
 		)
 		value = self.values(run(spec), "customers")[("3+",)]
-		out = api.get_point_rows(spec, point={"group": {"bucket": "3+"}})
+		out = page_api.get_point_rows(spec, point={"group": {"bucket": "3+"}})
 		self.assertEqual(out["kind"], "step")
 		self.assertEqual(out["total"], value)
 		self.assertEqual(out["drill"]["metric"], "al_orders")
 		row = out["rows"][0]
 		self.assertEqual(row["_point"], {"time": None, "group": {"customer": row["customer"]}})
-		inner = api.get_point_rows(out["drill"]["spec"], metric=out["drill"]["metric"], point=row["_point"])
+		inner = page_api.get_point_rows(
+			out["drill"]["spec"], metric=out["drill"]["metric"], point=row["_point"]
+		)
 		self.assertEqual(inner["total"], row["al_orders"])
 		self.assertEqual({r["customer"] for r in inner["rows"]}, {row["customer"]})

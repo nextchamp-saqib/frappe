@@ -6,7 +6,7 @@ one for whom something on it opens (critic 5 #11)."""
 import json
 
 import frappe
-from frappe.analytics.api import get_dashboard, get_dashboards, get_home, get_list
+from frappe.analytics.page.insights.api import get_dashboard, get_dashboards, get_home, get_list
 from frappe.tests import IntegrationTestCase
 
 READER = "qzx-desk-reader@example.com"
@@ -106,7 +106,7 @@ class TestDeskDashboards(IntegrationTestCase):
 		"""Critic 7 #4: one item would have Insights draw Desk's dashboard for everyone, and Insights
 		cannot draw its charts. Kaveri, who may change any dashboard and read none of the Project
 		dashboard's, was offered Edit on its refusal, and Edit's Save (`save_as_read`) would add it."""
-		from frappe.analytics.api import save_as_read
+		from frappe.analytics.page.insights.api import save_as_read
 
 		chart = self.count_chart()
 		errors = self.boards[1]

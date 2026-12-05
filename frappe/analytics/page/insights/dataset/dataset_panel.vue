@@ -57,7 +57,8 @@ function listed(key, ask, make) {
 const doctypes = () =>
 	listed(
 		"doctypes",
-		() => call("frappe.analytics.api.get_sources").then((s) => s?.doctypes || []),
+		() =>
+			call("frappe.analytics.page.insights.api.get_sources").then((s) => s?.doctypes || []),
 		(rows) => doctype_level(rows, __)
 	);
 const currencies = (c) =>
@@ -115,7 +116,7 @@ function open_roles({ anchor, opener }) {
 		opener,
 		root: listed(
 			"roles",
-			() => call("frappe.analytics.api.get_reader_roles"),
+			() => call("frappe.analytics.page.insights.api.get_reader_roles"),
 			(rows) => role_level(rows, props.doc.roles, __)
 		),
 		current: [],
@@ -141,7 +142,7 @@ const told = computed(() =>
 );
 // a reader's people are asked once, so each role on the list says how many hold it
 if (props.can_write)
-	call("frappe.analytics.api.get_reader_roles")
+	call("frappe.analytics.page.insights.api.get_reader_roles")
 		.then((rows) => (lists.roles = rows || []))
 		.catch(() => null);
 </script>

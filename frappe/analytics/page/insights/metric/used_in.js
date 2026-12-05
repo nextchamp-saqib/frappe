@@ -1,4 +1,4 @@
-// What uses a metric, by kind, as About and the change warning show it (frappe.analytics.api
+// What uses a metric, by kind, as About and the change warning show it (frappe.analytics.page.insights.api
 // where_used, which gives each chart its owner and dashboards): each kind with its icon, its count
 // and where each of its rows opens.
 import { translate as __ } from "@framework/ui/utils";

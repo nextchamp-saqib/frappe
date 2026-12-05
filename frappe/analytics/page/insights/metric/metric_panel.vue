@@ -73,7 +73,7 @@ function source_root() {
 	const own = { title: __("Source"), placeholder: __("Count or add up the rows of…") };
 	const level = reactive({ ...source_level(sources, { datasets: true }), ...own });
 	if (!sources)
-		call("frappe.analytics.api.get_sources")
+		call("frappe.analytics.page.insights.api.get_sources")
 			.then((s) => {
 				sources = s || { doctypes: [] };
 				Object.assign(level, source_level(sources, { datasets: true }), own, {

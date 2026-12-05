@@ -353,7 +353,7 @@ class TestSaidCurrency(IntegrationTestCase):
 		self.assertEqual(self.by_group(apart, "store_ledger"), self.oracle("ledger"))
 
 	def test_describe_source_says_which_currency_fields_say_no_currency(self):
-		from frappe.analytics.api import describe_source
+		from frappe.analytics.page.insights.api import describe_source
 
 		fields = {f["fieldname"]: f for f in describe_source({"doctype": self.STOCK})["fields"]}
 		self.assertIs(fields["plain_value"]["says_currency"], False)
@@ -362,7 +362,7 @@ class TestSaidCurrency(IntegrationTestCase):
 		self.assertNotIn("says_currency", fields["stock_value"])
 
 	def test_the_rows_behind_a_value_print_in_the_currency_it_says(self):
-		from frappe.analytics.api import get_point_rows
+		from frappe.analytics.page.insights.api import get_point_rows
 
 		behind = get_point_rows(self.spec(), point={})
 		(column,) = [c for c in behind["columns"] if c["name"] == "stock_value"]

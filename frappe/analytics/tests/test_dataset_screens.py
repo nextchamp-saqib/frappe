@@ -8,6 +8,7 @@ import json
 
 import frappe
 from frappe.analytics import api, datasets
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import datasets_read, parse_stored, parse_stored_metric
 from frappe.analytics.tests.test_dataset import (
 	NAME,
@@ -79,7 +80,7 @@ class TestDatasetScreens(IntegrationTestCase):
 		frappe.get_doc(dataset_doc()).insert()
 
 	def test_a_run_gives_typed_columns_first_rows_count_time_and_the_doctypes_read(self):
-		out = api.run_dataset_query(
+		out = page_api.run_dataset_query(
 			f"select o.region, o.qty, o.user_id, o.currency, u.full_name from {TABLE} o"
 			" join `tabUser` u on u.name = o.user_id"
 		)
@@ -98,12 +99,12 @@ class TestDatasetScreens(IntegrationTestCase):
 	def test_a_run_refuses_what_a_read_refuses(self):
 		# the framework's check of a Query Report's SQL refuses as a PermissionError
 		with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
-			api.run_dataset_query(f"update {TABLE} set qty = 0")
+			page_api.run_dataset_query(f"update {TABLE} set qty = 0")
 		with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
-			api.run_dataset_query(f"with t as (select * from {TABLE}) select * from t")
+			page_api.run_dataset_query(f"with t as (select * from {TABLE}) select * from t")
 		with self.assertRaises(frappe.ValidationError) as caught:
 			with self.patch_cap(10):
-				api.run_dataset_query(f"select * from {TABLE}")
+				page_api.run_dataset_query(f"select * from {TABLE}")
 		self.assertIn("more than", str(caught.exception))
 
 	def patch_cap(self, n):
@@ -115,33 +116,33 @@ class TestDatasetScreens(IntegrationTestCase):
 		for user in (READER, OTHER):
 			self.as_user(user)
 			with self.assertRaises(frappe.PermissionError):
-				api.run_dataset_query(f"select * from {TABLE}")
+				page_api.run_dataset_query(f"select * from {TABLE}")
 			with self.assertRaises(frappe.PermissionError):
-				api.get_reader_roles()
+				page_api.get_reader_roles()
 			with self.assertRaises(frappe.PermissionError):
-				api.dataset_used_in(NAME)
+				page_api.dataset_used_in(NAME)
 		self.as_user(READER)
-		page = api.get_dataset(NAME)
+		page = page_api.get_dataset(NAME)
 		self.assertFalse(page["can_write"])
 		self.assertNotIn("doc", page)
 		self.assertNotIn("query", json.dumps(page, default=str))
 		self.assertEqual([c.fieldname for c in page["columns"]][:2], ["order_date", "region"])
-		listed = api.get_datasets()
+		listed = page_api.get_datasets()
 		self.assertEqual([d["name"] for d in listed], [NAME])
 		self.assertNotIn("roles", listed[0])
 		self.as_user(OTHER)
-		self.assertEqual(api.get_datasets(), [])
+		self.assertEqual(page_api.get_datasets(), [])
 		with self.assertRaises(frappe.PermissionError):
-			api.get_dataset(NAME)
+			page_api.get_dataset(NAME)
 		self.as_user("Administrator")
-		page = api.get_dataset(NAME)
+		page = page_api.get_dataset(NAME)
 		self.assertTrue(page["can_write"])
 		self.assertIn(TABLE, page["doc"]["query"])
 
 	def test_a_dataset_in_use_is_not_deleted_and_says_what_reads_it(self):
 		frappe.get_doc(metric_on()).insert()
 		chart = frappe.get_doc(chart_on()).insert()
-		used = api.dataset_used_in(NAME)
+		used = page_api.dataset_used_in(NAME)
 		self.assertEqual(used["metrics"], [METRIC])
 		self.assertEqual([c["name"] for c in used["charts"]], [chart.name])
 		with self.assertRaises(frappe.LinkExistsError) as caught:
@@ -180,5 +181,5 @@ class TestDatasetScreens(IntegrationTestCase):
 		frappe.local.analytics_dataset_sources = None
 		out = api.query({"version": 2, "metrics": [{"key": "n", "dataset": NAME, "aggregate": "count"}]})
 		self.assertEqual([(r["name"], r["rows"]) for r in out["dataset_reads"]], [(NAME, 40)])
-		rows = api.get_rows({"version": 2, "source": {"dataset": NAME}, "columns": ["region"]}, limit=5)
+		rows = page_api.get_rows({"version": 2, "source": {"dataset": NAME}, "columns": ["region"]}, limit=5)
 		self.assertEqual(rows["dataset_reads"][0]["name"], NAME)

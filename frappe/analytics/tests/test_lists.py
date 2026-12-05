@@ -8,7 +8,7 @@ import json
 from unittest.mock import patch
 
 import frappe
-from frappe.analytics.api import get_dashboards, get_list, where_used
+from frappe.analytics.page.insights.api import get_dashboards, get_list, where_used
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
@@ -147,7 +147,7 @@ class TestLists(IntegrationTestCase):
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Number Card", card.name, force=True)
 		self.addCleanup(frappe.delete_doc, "Dashboard", desk.name, force=True)
-		with self.set_user(READER), patch("frappe.analytics.api.LIST_READ", 2):
+		with self.set_user(READER), patch("frappe.analytics.page.insights.api.LIST_READ", 2):
 			self.assertEqual(
 				self.listed("Dashboard", leave_out_locked=1, limit_page_length=2),
 				[self.made["ToDo"]["Dashboard"]],

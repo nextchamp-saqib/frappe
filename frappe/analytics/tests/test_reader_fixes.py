@@ -10,6 +10,7 @@ from unittest.mock import patch
 import frappe
 from frappe.analytics import api, engine
 from frappe.analytics.engine import RecordFilter, RunOptions, run
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import parse, parse_rows
 from frappe.permissions import add_user_permission
 from frappe.share import add as share
@@ -556,11 +557,11 @@ class TestReaderFixes(IntegrationTestCase):
 		self.assertIn("Error Log", answer["locked"])
 		self.assertNotIn("result", answer)
 		# Explore opens the chart by the same rule, in plain words: no markup, the real reason
-		opened = api.get_chart(name)
+		opened = page_api.get_chart(name)
 		self.assertEqual(opened["locked"], answer["locked"])
 		self.assertEqual(opened["locked"], "You cannot read Error Log")
 		spec = parse(frappe.db.get_value("Chart", name, "spec"))
-		self.assertFalse(api._spec_checker()(spec))
+		self.assertFalse(page_api._spec_checker()(spec))
 
 	def test_a_step_by_month_filtered_on_its_values_is_still_by_month(self):
 		"""Ticket 166's finding 1: a filter on a step's values keeps its period a time axis, and the

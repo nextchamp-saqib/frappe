@@ -166,9 +166,9 @@ export function use_metric(props) {
 						docname: name.value,
 						perm_type: "write",
 					}).catch(() => null),
-					call("frappe.analytics.api.get_metric_lock", { name: name.value }).catch(
-						() => null
-					),
+					call("frappe.analytics.page.insights.api.get_metric_lock", {
+						name: name.value,
+					}).catch(() => null),
 				]);
 				lock.value = locked || null;
 				Object.assign(doc, pick(fields_of(d)));
@@ -262,7 +262,9 @@ export function use_metric(props) {
 		if (locked_now()) {
 			fields.value = named_fields();
 			// their labels and types, so a filter reads "Published is Yes", not its stored "1"
-			call("frappe.analytics.api.get_metric_named_fields", { name: name.value })
+			call("frappe.analytics.page.insights.api.get_metric_named_fields", {
+				name: name.value,
+			})
 				.then((found) => {
 					if (!locked_now() || source !== source_name() || !found?.length) return;
 					const known = new Map(found.map((f) => [f.fieldname, f]));
@@ -274,7 +276,9 @@ export function use_metric(props) {
 		fields_ready.value = false;
 		try {
 			const [out] = await Promise.all([
-				call("frappe.analytics.api.describe_source", { source: source_arg() }),
+				call("frappe.analytics.page.insights.api.describe_source", {
+					source: source_arg(),
+				}),
 				doc.dataset ? null : load_meta(source),
 			]);
 			if (source !== source_name()) return;
@@ -332,7 +336,9 @@ export function use_metric(props) {
 			const asked = names.filter((n) => !(n in known_parts));
 			if (!asked.length) return;
 			try {
-				const found = await call("frappe.analytics.api.search_metrics", { names: asked });
+				const found = await call("frappe.analytics.page.insights.api.search_metrics", {
+					names: asked,
+				});
 				const have = new Set((found || []).map((x) => x.name));
 				for (const n of asked) known_parts[n] = have.has(n);
 			} catch {
@@ -453,7 +459,7 @@ export function use_metric(props) {
 				}
 				const start = more ? rows.value?.rows.length || 0 : 0;
 				asks.push(
-					call("frappe.analytics.api.get_rows", {
+					call("frappe.analytics.page.insights.api.get_rows", {
 						rows: {
 							version: doc.dataset ? 2 : 1,
 							source: source_arg(),
@@ -566,7 +572,7 @@ export function use_metric(props) {
 		return { before, after };
 	}
 	function where_used() {
-		return call("frappe.analytics.api.where_used", { metric: name.value });
+		return call("frappe.analytics.page.insights.api.where_used", { metric: name.value });
 	}
 
 	let opened = null;

@@ -1491,7 +1491,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertIn(self.FORMULA, str(caught.exception))
 		self.assertIn("Spec test chart", str(caught.exception))
 		self.assertTrue(frappe.db.exists("Metric", self.OLD))
-		from frappe.analytics.api import where_used
+		from frappe.analytics.page.insights.api import where_used
 
 		used = where_used(self.OLD)
 		self.assertEqual(used["metrics"], [self.FORMULA])
@@ -1562,7 +1562,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertNotIn("locked", data)
 		self.assertEqual(data["result"]["rows"][0][0], 2)
 		self.assertEqual(json.loads(json.dumps(data["chart"]["spec"]))["metrics"][0]["metric"], self.NEW)
-		from frappe.analytics.api import where_used
+		from frappe.analytics.page.insights.api import where_used
 
 		self.assertEqual(where_used(self.OLD), {"metrics": [], "charts": [], "dashboards": []})
 		self.assertEqual(len(where_used(self.NEW)["charts"]), 1)
@@ -1576,7 +1576,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertEqual(_parts(self.FORMULA), [odd, "Spec Test All ToDos"])
 		spec = parse(frappe.db.get_value("Chart", self.chart.name, "spec"))
 		self.assertEqual(saved_metrics(spec), {odd, "Spec Test All ToDos"})
-		from frappe.analytics.api import where_used
+		from frappe.analytics.page.insights.api import where_used
 
 		used = where_used(odd)
 		self.assertEqual(used["metrics"], [self.FORMULA])
@@ -1627,7 +1627,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		# MariaDB finds a name in another case: the chart keeps the Metric's own
 		chart.save()
 		self.assertEqual(saved_metrics(parse(chart.spec)), {self.OLD})
-		from frappe.analytics.api import where_used
+		from frappe.analytics.page.insights.api import where_used
 
 		self.assertEqual(len(where_used(self.OLD)["charts"]), 1)
 
@@ -1651,7 +1651,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.dashboard.save()
 		frappe.db.set_value("Chart", other.name, "spec", json.dumps({"version": NEWER, "metrics": []}))
 		frappe.clear_document_cache("Chart", other.name)
-		from frappe.analytics.api import get_dashboard, get_dashboard_filter_fields
+		from frappe.analytics.page.insights.api import get_dashboard, get_dashboard_filter_fields
 
 		try:
 			board = get_dashboard(self.dashboard.name)
@@ -1913,13 +1913,8 @@ class TestChartDocument(IntegrationTestCase):
 		"""A chart a newer Frappe saved (here its spec or its options set to version 2 in the
 		database) is locked wherever it shows, with what this version cannot read, and opens again
 		once it reads it."""
-		from frappe.analytics.api import (
-			_chart_counts,
-			_spec_checker,
-			get_chart,
-			get_chart_data,
-			get_dashboard,
-		)
+		from frappe.analytics.api import get_chart_data
+		from frappe.analytics.page.insights.api import _chart_counts, _spec_checker, get_chart, get_dashboard
 
 		c = self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"color": "red"}))
 		board = frappe.get_doc(

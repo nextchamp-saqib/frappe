@@ -68,7 +68,9 @@ export function use_dashboard(name) {
 
 	async function load() {
 		try {
-			const answer = await call("frappe.analytics.api.get_dashboard", { name: name() });
+			const answer = await call("frappe.analytics.page.insights.api.get_dashboard", {
+				name: name(),
+			});
 			answer.items = answer.items.map(keyed);
 			dash.value = answer;
 			load_error.value = null;
@@ -419,7 +421,7 @@ export function use_dashboard(name) {
 		const [board, stored] = await Promise.all([
 			last_changed_board(),
 			charts.length
-				? call("frappe.analytics.api.get_list", {
+				? call("frappe.analytics.page.insights.api.get_list", {
 						doctype: "Chart",
 						filters: [["name", "in", charts.map((c) => c.name)]],
 						fields: ["name", "chart_name", "modified", "modified_by"],
@@ -455,7 +457,7 @@ export function use_dashboard(name) {
 			: null;
 	}
 	async function last_changed_board() {
-		const rows = await call("frappe.analytics.api.get_list", {
+		const rows = await call("frappe.analytics.page.insights.api.get_list", {
 			doctype: "Dashboard",
 			filters: [["name", "=", name()]],
 			fields: ["name", "modified", "modified_by"],

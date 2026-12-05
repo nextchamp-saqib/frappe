@@ -325,7 +325,7 @@ async function ask(column) {
 	const s = step.value;
 	const key = column.key || column_key(column.label, taken());
 	try {
-		const out = await call("frappe.analytics.api.preview_column", {
+		const out = await call("frappe.analytics.page.insights.api.preview_column", {
 			source: source_of(ex.steps.value, at.value, {}),
 			column: { ...column, key },
 			calculated: spec_columns({ calculated: earlier_columns(s, own_key) }),

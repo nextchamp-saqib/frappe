@@ -36,7 +36,7 @@ const error = ref("");
 
 onMounted(async () => {
 	try {
-		const out = await call("frappe.analytics.api.get_dashboards");
+		const out = await call("frappe.analytics.page.insights.api.get_dashboards");
 		dashboards.value = out?.dashboards || [];
 		can_create.value = Boolean(out?.can_create);
 	} catch (e) {

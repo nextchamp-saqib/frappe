@@ -9,7 +9,8 @@ import time
 from unittest.mock import patch
 
 import frappe
-from frappe.analytics import api, datasets
+from frappe.analytics import datasets
+from frappe.analytics.page.insights import api as page_api
 from frappe.flow import ToolContext
 from frappe.flow.tools import builtins
 from frappe.tests import IntegrationTestCase
@@ -193,7 +194,7 @@ class TestDatasetDocument(IntegrationTestCase):
 			self.change_settings("System Settings", enable_analytics=1),
 			self.assertRaisesRegex(frappe.ValidationError, "not saved from the Insights page"),
 		):
-			api.save_as_read("Dataset", NAME, {"query": "select 1 as a"}, doc.modified)
+			page_api.save_as_read("Dataset", NAME, {"query": "select 1 as a"}, doc.modified)
 		# Flow's document tools: refused, and nothing written
 		for label, tool, args in (
 			("create", builtins.create, {"doctype": "Dataset", "records": [dataset_doc(name="DS Mine")]}),

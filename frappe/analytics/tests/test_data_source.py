@@ -17,8 +17,9 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import frappe
-from frappe.analytics import api, datasets
+from frappe.analytics import datasets
 from frappe.analytics.engine import run
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.tests.test_dataset import OTHER, READER, ROLE, make_users
 from frappe.tests import IntegrationTestCase
 
@@ -299,28 +300,30 @@ class TestDataSourceScreens(DataSourceTestCase):
 	def test_the_page_never_gets_the_password_and_keeps_it_unless_replaced(self):
 		secret = FAKE["password"]
 		fields = {k: v for k, v in FAKE.items() if k != "password"}
-		out = api.save_data_source({"title": f"{PREFIX} Page", **fields}, password=secret)
+		out = page_api.save_data_source({"title": f"{PREFIX} Page", **fields}, password=secret)
 		self.assertTrue(out["password_kept"])
 		self.assertNotIn(secret, frappe.as_json(out))
 		self.assertNotIn("password", out)
 		# saved again without one: the kept one stays
-		out = api.save_data_source({**fields, "port": 2, "modified": out["modified"]}, name=out["name"])
+		out = page_api.save_data_source({**fields, "port": 2, "modified": out["modified"]}, name=out["name"])
 		self.assertEqual(out["port"], 2)
 		self.assertEqual(datasets.source_secret(out["name"]), secret)
-		api.save_data_source({**fields, "modified": out["modified"]}, password=secret + "2", name=out["name"])
+		page_api.save_data_source(
+			{**fields, "modified": out["modified"]}, password=secret + "2", name=out["name"]
+		)
 		self.assertEqual(datasets.source_secret(out["name"]), secret + "2")
 		# a page that read it before another save is told so
 		with self.refused(frappe.TimestampMismatchError):
-			api.save_data_source({**fields, "port": 3, "modified": out["modified"]}, name=out["name"])
+			page_api.save_data_source({**fields, "port": 3, "modified": out["modified"]}, name=out["name"])
 
 	def test_only_a_system_manager_uses_the_page_api(self):
 		make_source(f"{PREFIX} Theirs", FAKE)
 		self.as_user(READER)
 		for call in (
-			lambda: api.get_data_sources(),
-			lambda: api.get_data_source(f"{PREFIX} Theirs"),
-			lambda: api.save_data_source({"title": f"{PREFIX} Mine", **FAKE}),
-			lambda: api.test_data_source(FAKE, name=f"{PREFIX} Theirs"),
+			lambda: page_api.get_data_sources(),
+			lambda: page_api.get_data_source(f"{PREFIX} Theirs"),
+			lambda: page_api.save_data_source({"title": f"{PREFIX} Mine", **FAKE}),
+			lambda: page_api.test_data_source(FAKE, name=f"{PREFIX} Theirs"),
 		):
 			with self.refused(frappe.PermissionError):
 				call()
@@ -329,16 +332,16 @@ class TestDataSourceScreens(DataSourceTestCase):
 		saved = make_source(f"{PREFIX} Typed", {**FAKE, "port": free_port()})
 		fields = {k: v for k, v in FAKE.items() if k != "password"}
 		# as typed, unsaved: nothing answers at a closed port
-		answer = api.test_data_source({**fields, "port": free_port()}, password="typed")
+		answer = page_api.test_data_source({**fields, "port": free_port()}, password="typed")
 		self.assertFalse(answer["ok"])
 		self.assertTrue(answer["title"].startswith("Nothing answers at"), answer)
 		self.assertIn("firewall", answer["detail"])
 		self.assertIn("The database said", answer["detail"])
 		# a change on the page is tested, and not kept as the saved one's last test
-		api.test_data_source({**fields, "port": free_port()}, name=saved.name)
+		page_api.test_data_source({**fields, "port": free_port()}, name=saved.name)
 		self.assertIsNone(frappe.db.get_value("Data Source", saved.name, "last_checked"))
 		# its saved settings: kept
-		answer = api.test_data_source(
+		answer = page_api.test_data_source(
 			{**fields, "port": saved.port, "enabled": 1, "ssl_mode": "Off", "schema": None}, name=saved.name
 		)
 		self.assertFalse(answer["ok"])
@@ -346,13 +349,15 @@ class TestDataSourceScreens(DataSourceTestCase):
 		self.assertIn("nothing answers at", frappe.db.get_value("Data Source", saved.name, "last_error"))
 		# a private address names the site config's key
 		with patch.dict(frappe.local.conf, {"data_source_allowed_hosts": []}):
-			answer = api.test_data_source({**fields, "host": "10.1.2.3"}, password="typed")
+			answer = page_api.test_data_source({**fields, "host": "10.1.2.3"}, password="typed")
 		self.assertIn("private network", answer["title"])
 		self.assertNotIn("data_source_allowed_hosts", answer["title"])
 		self.assertIn("data_source_allowed_hosts", answer["detail"])
 		# saved from the page, whose port is text: refused for its address, not for the port
 		with patch.dict(frappe.local.conf, {"data_source_allowed_hosts": []}), self.refused() as caught:
-			api.save_data_source({"title": f"{PREFIX} Private", **fields, "host": "10.1.2.3", "port": "3306"})
+			page_api.save_data_source(
+				{"title": f"{PREFIX} Private", **fields, "host": "10.1.2.3", "port": "3306"}
+			)
 		self.assertIn("private network", str(caught.exception))
 
 	def test_a_failed_read_says_its_kind_and_links_the_source_for_a_system_manager_only(self):
@@ -396,7 +401,7 @@ class TestDataSourceScreens(DataSourceTestCase):
 		self.assertEqual(
 			frappe.db.get_value("Data Source", f"{PREFIX} New Name", "title"), f"{PREFIX} New Name"
 		)
-		self.assertEqual(api.get_data_source(f"{PREFIX} New Name")["datasets"], [f"{PREFIX} On It"])
+		self.assertEqual(page_api.get_data_source(f"{PREFIX} New Name")["datasets"], [f"{PREFIX} On It"])
 
 	def test_its_sidebar_row_and_its_doctype_are_for_a_system_manager_alone(self):
 		from frappe.analytics import hide_system_manager_rows
@@ -411,7 +416,7 @@ class TestDataSourceScreens(DataSourceTestCase):
 			return [i["url"] for i in boot.module_sidebars["Insights"]["items"]]
 
 		self.assertEqual(rows(), ["/desk/insights/data-sources", "/x"])
-		self.assertNotIn("Data Source", [d["name"] for d in api.get_sources()["doctypes"]])
+		self.assertNotIn("Data Source", [d["name"] for d in page_api.get_sources()["doctypes"]])
 		self.as_user(READER)
 		self.assertEqual(rows(), ["/x"])
 
@@ -600,7 +605,7 @@ class SourceKind:
 		)
 		dataset = make_dataset(self.name("Kinds SQL"), self.source, query=f"select {columns} from kinds")
 		types = {c.fieldname: c.fieldtype for c in dataset.columns}
-		rows = api.get_rows(
+		rows = page_api.get_rows(
 			{"version": 2, "source": {"dataset": dataset.name}, "columns": list(types)}, limit=5
 		)
 		row = (

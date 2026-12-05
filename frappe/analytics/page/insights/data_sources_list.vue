@@ -29,7 +29,7 @@ const search = ref("");
 async function load() {
 	error.value = "";
 	try {
-		const rows = await call("frappe.analytics.api.get_data_sources");
+		const rows = await call("frappe.analytics.page.insights.api.get_data_sources");
 		all.value = rows.map((r) => ({
 			name: r.name,
 			title: r.name,

@@ -79,7 +79,9 @@ async function load() {
 			if (mine !== loading) return;
 			refused.value = !r?.has_permission;
 		} else {
-			const d = await call("frappe.analytics.api.get_data_source", { name: name.value });
+			const d = await call("frappe.analytics.page.insights.api.get_data_source", {
+				name: name.value,
+			});
 			if (mine !== loading) return;
 			took(d);
 		}
@@ -109,7 +111,7 @@ async function test() {
 	if (testing.value || lacking.value) return;
 	testing.value = true;
 	try {
-		outcome.value = await call("frappe.analytics.api.test_data_source", {
+		outcome.value = await call("frappe.analytics.page.insights.api.test_data_source", {
 			source: payload(),
 			password: password.value || null,
 			name: is_new.value ? null : name.value,
@@ -123,15 +125,15 @@ async function test() {
 	}
 }
 async function refresh_last() {
-	const d = await call("frappe.analytics.api.get_data_source", { name: name.value }).catch(
-		() => null
-	);
+	const d = await call("frappe.analytics.page.insights.api.get_data_source", {
+		name: name.value,
+	}).catch(() => null);
 	if (d && saved.value) Object.assign(saved.value, d);
 }
 
 // -- Save: a new one asks its title; a refusal (a private address) is said above the fields
 async function save_as(title) {
-	const d = await call("frappe.analytics.api.save_data_source", {
+	const d = await call("frappe.analytics.page.insights.api.save_data_source", {
 		source: { ...payload(), title },
 		password: password.value || null,
 	});
@@ -151,7 +153,7 @@ async function save() {
 	}
 	saving.value = true;
 	try {
-		const d = await call("frappe.analytics.api.save_data_source", {
+		const d = await call("frappe.analytics.page.insights.api.save_data_source", {
 			source: { ...payload(), modified: saved.value.modified },
 			password: password.value || null,
 			name: name.value,
@@ -180,7 +182,7 @@ async function set_enabled(on) {
 		return;
 	}
 	try {
-		const d = await call("frappe.analytics.api.save_data_source", {
+		const d = await call("frappe.analytics.page.insights.api.save_data_source", {
 			source: { ...payload(), enabled: on ? 1 : 0, modified: saved.value.modified },
 			name: name.value,
 		});

@@ -72,7 +72,7 @@ export function dashboards_holding(chart) {
 
 /** A copy of a saved chart, as saved, named "<title> (copy)"; resolves to its name. */
 export async function duplicate_chart(name, __) {
-	const c = await call("frappe.analytics.api.get_chart", { name });
+	const c = await call("frappe.analytics.page.insights.api.get_chart", { name });
 	const doc = await call("frappe.client.insert", {
 		doc: {
 			doctype: "Chart",

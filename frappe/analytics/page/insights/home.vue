@@ -2,7 +2,7 @@
 // /desk/insights: where a user starts. Home asks "what do you want to look at?": one box that
 // finds a DocType, a dashboard or a chart; then the DocTypes the user works with,
 // each one click into Explore; their dashboards; recent charts; last the numbers the team tracks.
-// Every list comes from frappe.analytics.api.get_home, and a search's DocTypes from get_sources
+// Every list comes from frappe.analytics.page.insights.api.get_home, and a search's DocTypes from get_sources
 // (Explore's own list); both leave out what the user may not read.
 import { computed, onMounted, ref, watch } from "vue";
 import { Button, call, ItemListRow, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
@@ -54,7 +54,7 @@ onMounted(() => {
 // the DocTypes a search finds, as Explore's lists find them: asked once, on the first search
 let sources = null;
 function load_sources() {
-	sources ??= call("frappe.analytics.api.get_sources").catch((e) => {
+	sources ??= call("frappe.analytics.page.insights.api.get_sources").catch((e) => {
 		sources = null;
 		throw e;
 	});
@@ -64,7 +64,7 @@ function load_sources() {
 async function load(search = "") {
 	try {
 		const [answer, doctypes] = await Promise.all([
-			call("frappe.analytics.api.get_home", { text: search }),
+			call("frappe.analytics.page.insights.api.get_home", { text: search }),
 			search ? load_sources() : null,
 		]);
 		if (doctypes) answer.sources = doctypes;

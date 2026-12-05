@@ -24,6 +24,7 @@ from dateutil.relativedelta import relativedelta
 
 import frappe
 from frappe.analytics import api
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import dump, parse
 from frappe.analytics.terms import DESCENDANTS
 from frappe.permissions import add_user_permission, remove_user_permission
@@ -2302,12 +2303,12 @@ class TestCases(IntegrationTestCase):
 		self.assertIn(None, [r[0] for r in result["rows"]])
 		for member, n in result["rows"]:
 			point = {"metric": "n", "group": {"assigned_to": member}}
-			behind = api.get_point_rows(spec, "n", point, 0, 500)
+			behind = page_api.get_point_rows(spec, "n", point, 0, 500)
 			self.assertEqual(behind["total"], n, member)
 		# tags: a tag alone, first, between two commas, or last, and not a longer tag it starts
 		tags = fixture_spec({**spec, "group_by": [{"field": "_user_tags", "each": True, "key": "tags"}]})
 		for tag, n in api.query(tags)["rows"]:
-			behind = api.get_point_rows(tags, "n", {"metric": "n", "group": {"tags": tag}}, 0, 500)
+			behind = page_api.get_point_rows(tags, "n", {"metric": "n", "group": {"tags": tag}}, 0, 500)
 			self.assertEqual(behind["total"], n, tag)
 
 	def test_an_hour_is_read_from_a_datetime(self):
@@ -2328,7 +2329,9 @@ class TestCases(IntegrationTestCase):
 			i = hours.index(row[0])
 			self.assertEqual(row[1], plain[row[0]] - plain[hours[i - 1]] if i else None, row[0])
 		busiest = max(hours, key=lambda h: plain[h])
-		behind = api.get_point_rows(fixture_spec(entry["spec"]), "runs", {"metric": "runs", "time": busiest})
+		behind = page_api.get_point_rows(
+			fixture_spec(entry["spec"]), "runs", {"metric": "runs", "time": busiest}
+		)
 		self.assertEqual(behind["total"], plain[busiest])
 
 	def test_a_dashboards_company_filter_reads_that_companys_fiscal_year(self):
@@ -2385,7 +2388,7 @@ class TestCases(IntegrationTestCase):
 		groups = {r[0]: r[1] for r in api.query(spec)["rows"]}
 		self.assertEqual((groups[0], groups[None]), (same_day, undated))
 		for value in (0, None):
-			behind = api.get_point_rows(spec, "n", {"metric": "n", "group": {"days": value}}, 0, 500)
+			behind = page_api.get_point_rows(spec, "n", {"metric": "n", "group": {"days": value}}, 0, 500)
 			self.assertEqual(behind["total"], groups[value], value)
 
 	def test_a_filter_counts_the_same_inside_any(self):
@@ -2564,7 +2567,7 @@ class TestCases(IntegrationTestCase):
 					elif c["kind"] == "group":
 						point["group"][c["name"]] = row[i]
 				n = row[names.index(metric)]
-				behind = api.get_point_rows(spec, metric, point, 0, 500)
+				behind = page_api.get_point_rows(spec, metric, point, 0, 500)
 				self.assertEqual(behind["total"], n, (case_id, point))
 				# a condition on a new column, or an any, is not one Report View can show
 				self.assertIsNone(behind["list_view"], case_id)
@@ -2576,7 +2579,7 @@ class TestCases(IntegrationTestCase):
 
 	def test_describe_source_lists_the_fields_each_kind_reads(self):
 		frappe.set_user(USERS["kaveri"])
-		made = api.describe_source({"doctype": PREFIX + "Sales Invoice"})["calculated"]
+		made = page_api.describe_source({"doctype": PREFIX + "Sales Invoice"})["calculated"]
 		self.assertIn("posting_date", made["days_between"])
 		self.assertIn("customer.territory", made["text"])
 		self.assertIn("base_grand_total", made["arithmetic"])
@@ -2591,7 +2594,7 @@ class TestCases(IntegrationTestCase):
 		frappe.set_user(USERS["kaveri"])
 		source = {"doctype": PREFIX + "Sales Invoice"}
 		days = {"key": "late", "label": "Late", "days_between": ["posting_date", "due_date"]}
-		out = api.preview_column(source, days, filters=[["docstatus", "=", 1]], limit=3)
+		out = page_api.preview_column(source, days, filters=[["docstatus", "=", 1]], limit=3)
 		self.assertEqual([c["name"] for c in out["columns"]], ["name", "posting_date", "due_date", "late"])
 		self.assertEqual(len(out["rows"]), 3)
 		for r in out["rows"]:
@@ -2599,19 +2602,19 @@ class TestCases(IntegrationTestCase):
 			self.assertEqual(r["late"], want)
 		# over a column before it, and as JSON text, as a screen sends it
 		double = {"key": "twice", "label": "Twice", "arithmetic": "{late} * 2"}
-		out = api.preview_column(json.dumps(source), json.dumps(double), json.dumps([days]), limit=2)
+		out = page_api.preview_column(json.dumps(source), json.dumps(double), json.dumps([days]), limit=2)
 		self.assertEqual([c["name"] for c in out["columns"]], ["name", "late", "twice"])
 		self.assertTrue(
 			all(r["twice"] == (None if r["late"] is None else r["late"] * 2) for r in out["rows"])
 		)
 		# the user's own rows only
-		names = {r["name"] for r in api.preview_column(source, days, limit=20)["rows"]}
+		names = {r["name"] for r in page_api.preview_column(source, days, limit=20)["rows"]}
 		self.assertTrue(names <= {r["name"] for r in self.data.mine(self.data.si, "kaveri", submitted=False)})
 		self.assertFalse(frappe.db.exists("Chart", {"spec": ["like", "%late%"]}))
 		# a refusal is words, not an error
-		out = api.preview_column(source, {"key": "x", "label": "Word", "text": "posting_date"})
+		out = page_api.preview_column(source, {"key": "x", "label": "Word", "text": "posting_date"})
 		self.assertEqual(out, {"reason": "Word: posting_date is not text"})  # the fixture field has no label
-		out = api.preview_column(source, {"key": "x", "if": []})
+		out = page_api.preview_column(source, {"key": "x", "if": []})
 		self.assertIn("reason", out)
 
 	def test_an_amount_of_a_linked_record_is_not_added_through_another_column(self):
@@ -2622,10 +2625,10 @@ class TestCases(IntegrationTestCase):
 			({"key": "b", "label": "B", "arithmetic": "{customer.credit_limit} + {grand_total}"}, []),
 			({"key": "b", "label": "B", "arithmetic": "{a} + {grand_total}"}, [linked]),
 		):
-			out = api.preview_column(source, column, before)
+			out = page_api.preview_column(source, column, before)
 			self.assertIn("B adds amounts of two currencies", out.get("reason", ""), out)
 		# alone, it is a number with no currency to name
-		self.assertIn("rows", api.preview_column(source, linked))
+		self.assertIn("rows", page_api.preview_column(source, linked))
 
 	def test_the_rows_behind_a_point_name_the_column_the_number_reads(self):
 		frappe.set_user(USERS["kaveri"])
@@ -2651,7 +2654,7 @@ class TestCases(IntegrationTestCase):
 					"filters": [["docstatus", "=", 1]],
 				}
 			)
-			behind = api.get_point_rows(spec, metric["key"], {"metric": metric["key"]}, 0, 5)
+			behind = page_api.get_point_rows(spec, metric["key"], {"metric": metric["key"]}, 0, 5)
 			self.assertEqual(behind["value_field"], want)
 			if want:
 				self.assertIn(want, behind["rows"][0])
@@ -2666,8 +2669,8 @@ class TestCases(IntegrationTestCase):
 			(["posting_week", "=", None], ["posting_date", "=", None]),
 		):
 			with self.subTest(week):
-				got = api.get_rows({**rows, "filters": [["docstatus", "=", 1], week]}, 0, 500)["total"]
-				want = api.get_rows({**rows, "filters": [["docstatus", "=", 1], date]}, 0, 500)["total"]
+				got = page_api.get_rows({**rows, "filters": [["docstatus", "=", 1], week]}, 0, 500)["total"]
+				want = page_api.get_rows({**rows, "filters": [["docstatus", "=", 1], date]}, 0, 500)["total"]
 				self.assertEqual(got, want)
 
 	def test_a_metric_filter_inside_any_names_the_record_a_user_may_not_see(self):
@@ -2692,19 +2695,21 @@ class TestCases(IntegrationTestCase):
 		}
 		frappe.set_user(USERS["kaveri"])
 		with self.assertRaises(frappe.ValidationError) as caught:
-			api.get_rows(rows)
+			page_api.get_rows(rows)
 		frappe.clear_last_message()
 		self.assertIn("P: customer is not a date", frappe.utils.strip_html(str(caught.exception)))
 
 	def test_get_sources_says_whether_an_app_answers_the_fiscal_year(self):
-		self.assertEqual(api.get_sources()["fiscal_year"], bool(frappe.get_hooks("analytics_fiscal_year")))
+		self.assertEqual(
+			page_api.get_sources()["fiscal_year"], bool(frappe.get_hooks("analytics_fiscal_year"))
+		)
 		hooks = frappe.get_hooks
 
 		def answered(name=None, *args, **kwargs):
 			return ["app.fiscal_year"] if name == "analytics_fiscal_year" else hooks(name, *args, **kwargs)
 
 		with patch("frappe.get_hooks", side_effect=answered):
-			self.assertTrue(api.get_sources()["fiscal_year"])
+			self.assertTrue(page_api.get_sources()["fiscal_year"])
 
 	def test_a_period_filter_is_a_range_of_its_date(self):
 		rows = self.rows_of_every_date("RP-B2")
@@ -2719,12 +2724,12 @@ class TestCases(IntegrationTestCase):
 				week + datetime.timedelta(days=6),
 			),
 		):
-			got = api.get_rows({**base, "filters": [*base["filters"], f]}, 0, 500)
+			got = page_api.get_rows({**base, "filters": [*base["filters"], f]}, 0, 500)
 			want = [r for r in self.data.mine(self.data.si, "kaveri") if between(pd(r), lo, hi)]
 			self.assertEqual(got["total"], len(want), f)
 			self.assertTrue(want, f)
 		# another operator compares the period itself
-		later = api.get_rows(
+		later = page_api.get_rows(
 			{**base, "filters": [["docstatus", "=", 1], ["posting_week", ">", str(week)]]}, 0, 500
 		)
 		self.assertEqual(
@@ -2786,7 +2791,7 @@ class TestCases(IntegrationTestCase):
 				)
 		# the rows behind a week are that week's
 		week = next(r for r in weekly["rows"] if r[1])
-		behind = api.get_point_rows(
+		behind = page_api.get_point_rows(
 			trend, point={"metric": "billed", "time": week[0]}, interval="week", limit=500
 		)
 		lo = getdate(week[0])
@@ -2990,7 +2995,7 @@ class TestCases(IntegrationTestCase):
 		frappe.set_user(USERS["kaveri"])
 		card = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
 		self.assertEqual(card["run"]["record_filters"], [["customer", "=", JAIPUR]])
-		behind = api.get_point_rows(
+		behind = page_api.get_point_rows(
 			card["chart"]["spec"],
 			point={"metric": "received"},
 			filters=card["run"]["filters"],
@@ -3089,7 +3094,7 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual(held, {"customer": [["customer", "=", JAIPUR]]})
 		rows = card["chart"]["spec"]
 		rows["filters"] = [*rows.get("filters", []), *held["customer"]]
-		self.assertEqual(api.get_rows(rows)["total"], card["result"]["total"])
+		self.assertEqual(page_api.get_rows(rows)["total"], card["result"]["total"])
 		frappe.set_user("Administrator")
 		# a grouped card, drawn as a bar or a table, carries it the same way
 		grouped = fixture_spec(self.entry("UR40", "invoices")["spec"])
@@ -3129,7 +3134,7 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual(api.query(spec)["limited_by"], limited)
 		self.assertEqual(api.get_chart_data(rows)["result"]["limited_by"], limited)
 		# Explore's list reads its rows through get_rows: it says so too (critic 5 C-8)
-		self.assertEqual(api.get_rows(fixture_spec(self.cases["RV08"]["rows"]))["limited_by"], limited)
+		self.assertEqual(page_api.get_rows(fixture_spec(self.cases["RV08"]["rows"]))["limited_by"], limited)
 
 	def test_a_result_names_the_first_ten_records_it_is_limited_to_and_counts_them(self):
 		"""A reader allowed hundreds of customers is not sent every name with each result."""
@@ -3174,11 +3179,14 @@ class TestCases(IntegrationTestCase):
 		spec = fixture_spec(self.entry("UR40", "payments")["spec"])
 		saved = self.saved_chart("UR40 payments", "Number", spec)
 		self.assertEqual(
-			api.get_dashboard_filter_fields([], specs=[spec]), api.get_dashboard_filter_fields([saved])
+			page_api.get_dashboard_filter_fields([], specs=[spec]),
+			page_api.get_dashboard_filter_fields([saved]),
 		)
-		self.assertIn("company", {f["fieldname"] for f in api.get_dashboard_filter_fields([], specs=[spec])})
+		self.assertIn(
+			"company", {f["fieldname"] for f in page_api.get_dashboard_filter_fields([], specs=[spec])}
+		)
 		# a spec this version does not read offers nothing
-		self.assertEqual(api.get_dashboard_filter_fields([], specs=[{"metrics": "x"}]), [])
+		self.assertEqual(page_api.get_dashboard_filter_fields([], specs=[{"metrics": "x"}]), [])
 
 	def test_a_group_of_a_tree_holds_the_records_under_it(self):
 		entries = [{"fieldname": "territory", "fieldtype": "Link", "options": PREFIX + "Territory"}]
@@ -3209,7 +3217,8 @@ class TestCases(IntegrationTestCase):
 	def test_a_field_that_links_to_a_tree_of_groups_says_so(self):
 		# Explore offers a group "or under it" on such a field only
 		fields = {
-			f["fieldname"]: f for f in api.describe_source({"doctype": PREFIX + "Sales Invoice"})["fields"]
+			f["fieldname"]: f
+			for f in page_api.describe_source({"doctype": PREFIX + "Sales Invoice"})["fields"]
 		}
 		self.assertIs(fields["territory"].get("tree"), True)
 		self.assertNotIn("tree", fields["customer"])
@@ -3314,7 +3323,7 @@ class TestCases(IntegrationTestCase):
 				],
 				"filters": [["territory", tree, "India"]],
 			}
-			listed = api.get_point_rows(spec)["list_view"]
+			listed = page_api.get_point_rows(spec)["list_view"]
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(listed["filters"], [[PREFIX + "Sales Invoice", "territory", tree, "India"]])
@@ -3375,7 +3384,7 @@ class TestCases(IntegrationTestCase):
 				frappe.set_user(USERS[user])
 				try:
 					out = api.get_chart_data(chart, filters={"territory": "India"}, dashboard=doc.name)
-					point = api.get_point_rows(
+					point = page_api.get_point_rows(
 						dump(parse(spec)),
 						"net",
 						{"group": {"territory": "North India"}},
@@ -3453,7 +3462,7 @@ class TestCases(IntegrationTestCase):
 		options = self.cases[case_id].get("rows_options") or {}
 		frappe.set_user(USERS[user])
 		try:
-			result = api.get_rows(fixture_spec(self.cases[case_id]["rows"]), 0, 500, **options)
+			result = page_api.get_rows(fixture_spec(self.cases[case_id]["rows"]), 0, 500, **options)
 		finally:
 			frappe.set_user("Administrator")
 		columns = [c["name"] for c in result["columns"]]

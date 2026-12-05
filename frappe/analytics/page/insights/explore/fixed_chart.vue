@@ -31,7 +31,7 @@ import { empty_words } from "../empty_words.js";
 import { plural } from "./state.js";
 
 const props = defineProps({
-	// the chart as frappe.analytics.api.get_chart gives it
+	// the chart as frappe.analytics.page.insights.api.get_chart gives it
 	chart: { type: Object, required: true },
 	title: { type: String, default: "" },
 	panel_open: { type: Boolean, default: true },
@@ -61,7 +61,11 @@ async function read(start = 0, spec = props.chart.spec) {
 	// an unsaved list is read as Explore reads a list's rows
 	if (!props.chart.name) {
 		filter_fields.value = {};
-		return call("frappe.analytics.api.get_rows", { rows: spec, start, limit: PAGE });
+		return call("frappe.analytics.page.insights.api.get_rows", {
+			rows: spec,
+			start,
+			limit: PAGE,
+		});
 	}
 	const answer = await call("frappe.analytics.api.get_chart_data", {
 		chart: props.chart.name,

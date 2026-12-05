@@ -10,7 +10,9 @@ Each test compares with `frappe.get_list` as that user."""
 
 import frappe
 from frappe.analytics import api, links
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.rows import rows
+from frappe.analytics.spec import parse_rows
 from frappe.tests import IntegrationTestCase
 
 SOURCE, TARGET = "AP Source", "AP Target"
@@ -232,7 +234,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.refused(api.query, self.query([grade]))
 		self.refused(rows, self.query([grade]), {"group": {"x": "low"}})
 		x = self.related("x", "salary", via="target")
-		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "x"], related=[x]))
+		self.refused(page_api.get_rows, self.rows_of(SOURCE, ["name", "x"], related=[x]))
 		self.refused(api.query, self.query(["x"], related=[x]))
 		self.refused(rows, self.query(["x"], related=[x]), {"group": {"x": 30}})
 		# a Sum over a related value returns a value computed from the field
@@ -259,17 +261,17 @@ class TestValuesAsGetList(IntegrationTestCase):
 		count = self.query([], filters=filters)
 		self.refused(api.query, count)
 		self.refused(rows, count)
-		self.refused(api.get_rows, self.rows_of(SOURCE, ["name"], filters=filters))
-		self.refused(api.describe_source, {"doctype": SOURCE})
+		self.refused(page_api.get_rows, self.rows_of(SOURCE, ["name"], filters=filters))
+		self.refused(page_api.describe_source, {"doctype": SOURCE})
 		self.assertEqual(api.chart_access(api.parse(count)), [SOURCE])
-		self.assertEqual(api.chart_access(api.parse_rows(self.rows_of(SOURCE, ["name"]))), [SOURCE])
+		self.assertEqual(api.chart_access(parse_rows(self.rows_of(SOURCE, ["name"]))), [SOURCE])
 		from frappe.desk.search import search_link
 
 		self.assertEqual({r["value"] for r in search_link(SOURCE, "")}, {"s1", "s2", "s3"})
 		# the control: a reader filters as get_list filters
 		frappe.set_user(READER)
 		expected = frappe.get_list(SOURCE, filters={"secret": "s-alpha"}, pluck="name")
-		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
+		out = page_api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
 		self.assertEqual([r["name"] for r in out["rows"]], expected)
 		self.assertEqual(api.query(count)["rows"], [[1]])
 		self.assertEqual(api.chart_access(api.parse(count)), [])
@@ -277,11 +279,11 @@ class TestValuesAsGetList(IntegrationTestCase):
 	def test_a_related_value_of_a_reader_without_the_level(self):
 		frappe.set_user(READER)
 		self.refused(
-			api.get_rows,
+			page_api.get_rows,
 			self.rows_of(TARGET, ["name", "x"], related=[self.related("x", "salary", aggregate="sum")]),
 		)
 		frappe.set_user(LEVELED)
-		out = api.get_rows(
+		out = page_api.get_rows(
 			self.rows_of(TARGET, ["name", "x"], related=[self.related("x", "salary", aggregate="sum")])
 		)
 		expected = {t[0]: sum(s[4] for s in SOURCES if s[1] == t[0]) for t in TARGETS}
@@ -328,26 +330,27 @@ class TestValuesAsGetList(IntegrationTestCase):
 					summed = {"label": "S", "doctype": SOURCE, "aggregate": "max", "field": c["key"]}
 					self.refused(api.query, {**self.query([], metric=summed), "calculated": [c]})
 					self.refused(
-						api.get_rows, {**self.rows_of(SOURCE, ["name", c["key"]]), "calculated": [c]}
+						page_api.get_rows, {**self.rows_of(SOURCE, ["name", c["key"]]), "calculated": [c]}
 					)
-					out = api.preview_column({"doctype": SOURCE}, c)
+					out = page_api.preview_column({"doctype": SOURCE}, c)
 					self.assertIn("reason", out, out)
 					self.assertNotIn("rows", out)
 		# a sort, like a filter, needs only what the user may filter by (as get_list's order_by)
 		frappe.set_user(READER)
 		late = {"key": "s", "label": "S", "arithmetic": "{salary} * 2"}
 		self.refused(
-			api.get_rows, {**self.rows_of(SOURCE, ["name"], order_by=[{"by": "s"}]), "calculated": [late]}
+			page_api.get_rows,
+			{**self.rows_of(SOURCE, ["name"], order_by=[{"by": "s"}]), "calculated": [late]},
 		)
 		# READER may filter by `target.secret` (select on Target), not read it
 		word = {"key": "w", "label": "W", "text": "target.secret", "case": "upper"}
 		order_by = [{"by": "w", "order": "desc"}, {"by": "code", "order": "asc"}]
-		out = api.get_rows({**self.rows_of(SOURCE, ["name"], order_by=order_by), "calculated": [word]})
+		out = page_api.get_rows({**self.rows_of(SOURCE, ["name"], order_by=order_by), "calculated": [word]})
 		self.assertEqual([r["name"] for r in out["rows"]], ["s3", "s1", "s2"])
 		# a period of a date the user may filter by but not read
 		period = {"key": "p", "label": "P", "period": "posted", "interval": "month"}
 		frappe.set_user(SELECTOR)
-		self.refused(api.get_rows, {**self.rows_of(SOURCE, ["name", "p"]), "calculated": [period]})
+		self.refused(page_api.get_rows, {**self.rows_of(SOURCE, ["name", "p"]), "calculated": [period]})
 
 	def test_a_new_column_filters_by_what_the_user_may_filter_by(self):
 		"""Used only in a filter, a new column checks its fields as filters: one of a field the user
@@ -366,14 +369,15 @@ class TestValuesAsGetList(IntegrationTestCase):
 			(word, ["w", "=", "BETA-SECRET"], {"target.secret": "beta-secret"}),
 		):
 			want = frappe.get_list(SOURCE, filters=expected, pluck="name")
-			out = api.get_rows({**self.rows_of(SOURCE, ["name"], filters=[f]), "calculated": [c]})
+			out = page_api.get_rows({**self.rows_of(SOURCE, ["name"], filters=[f]), "calculated": [c]})
 			self.assertEqual([r["name"] for r in out["rows"]], want)
 			self.assertEqual(
 				api.query({**self.query([], filters=[f]), "calculated": [c]})["rows"], [[len(want)]]
 			)
 		late = {"key": "s", "label": "S", "arithmetic": "{salary} * 2"}
 		self.refused(
-			api.get_rows, {**self.rows_of(SOURCE, ["name"], filters=[["s", ">", 1]]), "calculated": [late]}
+			page_api.get_rows,
+			{**self.rows_of(SOURCE, ["name"], filters=[["s", ">", 1]]), "calculated": [late]},
 		)
 		self.refused(api.query, {**self.query([], filters=[["s", ">", 1]]), "calculated": [late]})
 
@@ -390,7 +394,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 				["code", "=", "A"], {"all": [["target.secret", "=", "beta-secret"], ["code", "is", "set"]]}
 			),
 		):
-			out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
+			out = page_api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
 			self.assertEqual(sorted(r["name"] for r in out["rows"]), sorted(want))
 			self.assertEqual(api.query(self.query([], filters=filters))["rows"], [[len(want)]])
 		self.assertEqual(len(want), 2)
@@ -401,7 +405,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 			any_of(["code", "=", "A"], {"all": [["code", "is", "set"], ["target.salary", ">", 1]]}),
 		):
 			with self.subTest(filters=filters):
-				self.refused(api.get_rows, self.rows_of(SOURCE, ["name"], filters=filters))
+				self.refused(page_api.get_rows, self.rows_of(SOURCE, ["name"], filters=filters))
 				self.refused(api.query, self.query([], filters=filters))
 				metric = {"label": "N", "doctype": SOURCE, "aggregate": "count", "filters": filters}
 				self.refused(api.query, self.query([], metric=metric))
@@ -410,7 +414,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 		want = frappe.get_list(
 			SOURCE, or_filters=[["code", "=", "C"], ["target.secret", "=", "alpha-secret"]], pluck="name"
 		)
-		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
+		out = page_api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
 		self.assertEqual(sorted(r["name"] for r in out["rows"]), sorted(want))
 		self.assertEqual(len(want), 3)
 
@@ -501,12 +505,12 @@ class TestValuesAsGetList(IntegrationTestCase):
 		frappe.set_user(SELECTOR)
 		self.no_secret_in_get_list(SOURCE, ["name", "backup"], ["t1", "t2"])
 		self.refused(api.query, self.query(["backup.name"]))
-		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "backup.label"]))
+		self.refused(page_api.get_rows, self.rows_of(SOURCE, ["name", "backup.label"]))
 		# READER selects Target, whose search field is `label`: its Link `lead` is not one they read,
 		# so neither is a field of the record it holds; LEVELED reads Target and follows it
 		frappe.set_user(READER)
 		self.refused(api.query, self.query(["target.lead.label"]))
-		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "target.lead.label"]))
+		self.refused(page_api.get_rows, self.rows_of(SOURCE, ["name", "target.lead.label"]))
 		frappe.set_user(LEVELED)
 		self.assertEqual(api.query(self.query(["target.lead.label"]))["rows"], [[None, 3]])
 		# through `target`, the search field of Target reads as get_list gives it
@@ -521,17 +525,18 @@ class TestValuesAsGetList(IntegrationTestCase):
 		frappe.set_user(READER)
 		self.refused(frappe.get_list, SOURCE, fields=["name"], order_by="salary asc")
 		self.refused(
-			api.get_rows, self.rows_of(SOURCE, ["name"], order_by=[{"by": "salary", "order": "asc"}])
+			page_api.get_rows, self.rows_of(SOURCE, ["name"], order_by=[{"by": "salary", "order": "asc"}])
 		)
 		self.refused(
-			api.get_rows, self.rows_of(SOURCE, ["name"], order_by=[{"by": "target.salary", "order": "asc"}])
+			page_api.get_rows,
+			self.rows_of(SOURCE, ["name"], order_by=[{"by": "target.salary", "order": "asc"}]),
 		)
 
 	def test_a_sort_by_a_field_the_user_may_filter_by(self):
 		# READER may filter by `target.grade` (select on Target), not read it
 		frappe.set_user(READER)
 		order_by = [{"by": "target.grade", "order": "desc"}, {"by": "code", "order": "asc"}]
-		out = api.get_rows(self.rows_of(SOURCE, ["name"], order_by=order_by))
+		out = page_api.get_rows(self.rows_of(SOURCE, ["name"], order_by=order_by))
 		self.assertEqual([r["name"] for r in out["rows"]], ["s3", "s1", "s2"])
 
 	def test_a_sort_by_a_linked_field_the_user_may_filter_by_and_by_a_related_value(self):
@@ -539,13 +544,13 @@ class TestValuesAsGetList(IntegrationTestCase):
 		frappe.set_user(READER)
 		self.no_secret_in_get_list(SOURCE, ["name", "target.secret"], [t[2] for t in TARGETS])
 		order_by = [{"by": "target.secret", "order": "desc"}, {"by": "code", "order": "asc"}]
-		out = api.get_rows(self.rows_of(SOURCE, ["name"], order_by=order_by))
+		out = page_api.get_rows(self.rows_of(SOURCE, ["name"], order_by=order_by))
 		self.assertEqual([r["name"] for r in out["rows"]], ["s3", "s1", "s2"])
 		# a related value, not a column: the latest of the Source rows of each Target, for a user
 		# who reads Target
 		frappe.set_user(RELATER)
 		latest = self.related("latest", "posted")
-		out = api.get_rows(
+		out = page_api.get_rows(
 			self.rows_of(
 				TARGET,
 				["name"],
@@ -564,7 +569,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 		expected = sorted(frappe.get_list(SOURCE, filters={"target.secret": "alpha-secret"}, pluck="name"))
 		self.assertEqual(expected, ["s1", "s2"])
 		filters = [["target.secret", "=", "alpha-secret"]]
-		out = api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
+		out = page_api.get_rows(self.rows_of(SOURCE, ["name"], filters=filters))
 		self.assertEqual(sorted(r["name"] for r in out["rows"]), expected)
 		self.assertEqual(out["total"], 2)
 		out = rows(self.query([], filters=filters))
@@ -594,24 +599,24 @@ class TestValuesAsGetList(IntegrationTestCase):
 		self.no_secret_in_get_list(SOURCE, ["name", "salary"], [s[4] for s in SOURCES])
 		for aggregate in ("min", "max"):
 			self.refused(
-				api.get_rows,
+				page_api.get_rows,
 				self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "salary", aggregate)]),
 			)
 		# a field they read
 		code = self.rows_of(TARGET, ["name", "r"], related=[self.related("r", "code", "min")])
-		out = api.get_rows(code)
+		out = page_api.get_rows(code)
 		self.assertEqual({r["name"]: r["r"] for r in out["rows"]}, {"t1": "A", "t2": "C", "t3": None})
 		self.assertIn(SOURCE, {r["doctype"] for r in links.related_doctypes(TARGET)})
 		# a value over the rows of a DocType the user only selects is refused, its search fields too,
 		# and not offered: ANCHOR reads Target and only selects Source
 		frappe.set_user(ANCHOR)
-		self.refused(api.get_rows, code)
-		self.assertEqual(api.chart_access(api.parse_rows(code)), [SOURCE])
+		self.refused(page_api.get_rows, code)
+		self.assertEqual(api.chart_access(parse_rows(code)), [SOURCE])
 		by_code = self.query(
 			[], metric={"label": "N", "doctype": TARGET, "aggregate": "count"}, related=[code["related"][0]]
 		)
 		self.assertEqual(api.chart_access(api.parse({**by_code, "group_by": ["r"]})), [SOURCE])
-		self.assertEqual(api.get_rows(self.rows_of(TARGET, ["name"]))["total"], 3)
+		self.assertEqual(page_api.get_rows(self.rows_of(TARGET, ["name"]))["total"], 3)
 		self.assertNotIn(SOURCE, {r["doctype"] for r in links.related_doctypes(TARGET)})
 
 	# P2-1: a group by a field the user may not read is refused, not one wrong row
@@ -620,7 +625,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 		frappe.set_user(SELECTOR)
 		self.no_secret_in_get_list(SOURCE, ["name", "secret"], [s[3] for s in SOURCES])
 		self.refused(api.query, self.query(["secret"]))
-		self.refused(api.get_rows, self.rows_of(SOURCE, ["name", "secret"]))
+		self.refused(page_api.get_rows, self.rows_of(SOURCE, ["name", "secret"]))
 		frappe.set_user(READER)
 		self.refused(api.query, self.query(["salary"]))
 		# a field they read groups as before
@@ -674,11 +679,11 @@ class TestValuesAsGetList(IntegrationTestCase):
 		reader may only select; User Type, of permission level 1). It is named by its label, and
 		says whether the reader may read it."""
 		frappe.set_user(READER)
-		listed = {f["fieldname"] for f in api.describe_source({"doctype": SOURCE})["fields"]}
+		listed = {f["fieldname"] for f in page_api.describe_source({"doctype": SOURCE})["fields"]}
 		self.assertFalse({"note", "salary"} & listed)
 		named = {
 			f["fieldname"]: f
-			for f in api.get_field_labels(
+			for f in page_api.get_field_labels(
 				SOURCE, ["note", "salary", "code", "creation", "target.label", "target.secret", "gone"]
 			)
 		}
@@ -695,10 +700,12 @@ class TestValuesAsGetList(IntegrationTestCase):
 		)
 		# a DocType the reader only selects is no source of theirs: none of its fields reads there
 		frappe.set_user(SELECTOR)
-		named = {f["fieldname"]: f["can_read"] for f in api.get_field_labels(SOURCE, '["amount", "code"]')}
+		named = {
+			f["fieldname"]: f["can_read"] for f in page_api.get_field_labels(SOURCE, '["amount", "code"]')
+		}
 		self.assertEqual(named, {"amount": False, "code": False})
 		frappe.set_user(LEVELED)
-		self.assertTrue(api.get_field_labels(SOURCE, ["salary"])[0]["can_read"])
+		self.assertTrue(page_api.get_field_labels(SOURCE, ["salary"])[0]["can_read"])
 
 	def test_the_pickers_offer_of_a_linked_doctype_what_the_engine_lets_the_user_use(self):
 		"""Critic 7 #2: Desk User reads Project's level 1 and only selects its level 0, so Sales
@@ -707,7 +714,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 		fields are read, the other level-0 fields only filter, level 1 is offered nowhere."""
 		for user in (READER, LEVEL_ONLY):
 			frappe.set_user(user)
-			fields = {f["fieldname"]: f for f in api.describe_source({"doctype": SOURCE})["fields"]}
+			fields = {f["fieldname"]: f for f in page_api.describe_source({"doctype": SOURCE})["fields"]}
 			linked = {k: bool(f.get("filter_only")) for k, f in fields.items() if f.get("via") == "target"}
 			self.assertEqual(
 				linked,
@@ -721,7 +728,7 @@ class TestValuesAsGetList(IntegrationTestCase):
 			self.refused(api.query, self.query(["target.salary"]))
 			named = {
 				f["fieldname"]: (f["can_read"], f["can_filter"])
-				for f in api.get_field_labels(SOURCE, ["target.label", "target.secret", "target.salary"])
+				for f in page_api.get_field_labels(SOURCE, ["target.label", "target.secret", "target.salary"])
 			}
 			self.assertEqual(
 				named,
@@ -735,12 +742,12 @@ class TestValuesAsGetList(IntegrationTestCase):
 			# the step into Target's own fields needs select, not read, and lists the same
 			step = {
 				f["fieldname"]: bool(f.get("filter_only"))
-				for f in api.describe_link(SOURCE, "target")["fields"]
+				for f in page_api.describe_link(SOURCE, "target")["fields"]
 			}
 			self.assertEqual({k: step[k] for k in ("label", "secret")}, {"label": False, "secret": True})
 			self.assertNotIn("salary", step)
 			# reached from a step's result, a linked field is read into its table: only those read
-			own = {f["fieldname"] for f in api.describe_link(TARGET)["fields"]}
+			own = {f["fieldname"] for f in page_api.describe_link(TARGET)["fields"]}
 			self.assertEqual(own, {"label"}, user)
 		# a refusal names the field by its label, not its fieldname
 		with self.assertRaisesRegex(frappe.PermissionError, "You cannot read Salary of AP Target"):
@@ -752,14 +759,16 @@ class TestValuesAsGetList(IntegrationTestCase):
 		frappe.clear_last_message()
 		# a source the user may not read has no step into its Links
 		frappe.set_user(SELECTOR)
-		self.refused(api.describe_link, SOURCE, "target")
+		self.refused(page_api.describe_link, SOURCE, "target")
 
 	def test_a_child_tables_fields_are_named_through_the_steps_own_parent(self):
 		"""Has Role read through User names its `parent` User, not its first parent by name."""
 		frappe.set_user("Administrator")
 		named = {
 			f["fieldname"]: f["label"]
-			for f in api.get_field_labels("Has Role", ["parent", "parent.full_name"], parent_doctype="User")
+			for f in page_api.get_field_labels(
+				"Has Role", ["parent", "parent.full_name"], parent_doctype="User"
+			)
 		}
 		self.assertEqual(named, {"parent": "User", "parent.full_name": "User: Full Name"})
 
@@ -774,5 +783,5 @@ class TestValuesAsGetList(IntegrationTestCase):
 		for user in (website, "Guest"):
 			frappe.set_user(user)
 			with self.assertRaises(frappe.PermissionError):
-				api.get_field_labels(SOURCE, ["code"])
+				page_api.get_field_labels(SOURCE, ["code"])
 		frappe.set_user("Administrator")

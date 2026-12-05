@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.analytics import api
+from frappe.analytics.page.insights import api as page_api
 from frappe.permissions import add_user_permission
 from frappe.tests import IntegrationTestCase
 
@@ -123,7 +124,7 @@ class TestDescribe(IntegrationTestCase):
 		frappe.set_user("Administrator")
 
 	def fields(self):
-		return {f["fieldname"]: f for f in api.describe_source({"doctype": ENTRY})["fields"]}
+		return {f["fieldname"]: f for f in page_api.describe_source({"doctype": ENTRY})["fields"]}
 
 	def test_a_metrics_condition_says_an_empty_value_in_words(self):
 		"""ERPNext's "to deliver" cards list an empty status: a metric's words never say None
@@ -208,11 +209,11 @@ class TestDescribe(IntegrationTestCase):
 		self.assertEqual(currencies(), ["INR"])
 
 	def test_the_fields_saved_charts_group_by_are_counted(self):
-		often = api.describe_source({"doctype": ENTRY})["often_grouped"]
+		often = page_api.describe_source({"doctype": ENTRY})["often_grouped"]
 		self.assertEqual(often, [{"fieldname": "status", "charts": 2}, {"fieldname": "company", "charts": 1}])
 
 	def test_the_fields_charts_group_by_are_read_once_until_a_chart_changes(self):
-		often = lambda: api.describe_source({"doctype": ENTRY})["often_grouped"]  # noqa: E731
+		often = lambda: page_api.describe_source({"doctype": ENTRY})["often_grouped"]  # noqa: E731
 		often()
 		with patch.object(api, "_parsed", wraps=api._parsed) as parsed:
 			often()
@@ -240,7 +241,7 @@ class TestDescribe(IntegrationTestCase):
 		)
 		self.addCleanup(visit.insert().delete)
 		# a test DocType is in the framework's own module, which home leaves out
-		with patch.object(api, "_explorable", lambda names: names):
-			home = [d["name"] for d in api.get_home()["doctypes"]]
+		with patch.object(page_api, "_explorable", lambda names: names):
+			home = [d["name"] for d in page_api.get_home()["doctypes"]]
 			self.assertIn(ENTRY, home)
-			self.assertEqual(api.get_sources()["often"], home)
+			self.assertEqual(page_api.get_sources()["often"], home)

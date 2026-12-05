@@ -4,7 +4,7 @@
 import json
 
 import frappe
-from frappe.analytics.api import get_home, get_list, get_sources, most_first
+from frappe.analytics.page.insights.api import get_home, get_list, get_sources, most_first
 from frappe.analytics.terms import singular, stem
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase

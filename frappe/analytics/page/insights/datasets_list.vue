@@ -28,7 +28,7 @@ const writer = ref(false);
 async function load() {
 	error.value = "";
 	try {
-		const rows = await call("frappe.analytics.api.get_datasets");
+		const rows = await call("frappe.analytics.page.insights.api.get_datasets");
 		writer.value = rows.some((r) => r.roles);
 		all.value = rows.map((r) => ({
 			name: r.name,

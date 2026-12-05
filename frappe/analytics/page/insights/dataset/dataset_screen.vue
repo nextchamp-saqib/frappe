@@ -123,7 +123,7 @@ async function load() {
 	}
 	let d;
 	try {
-		d = await call("frappe.analytics.api.get_dataset", { name: name.value });
+		d = await call("frappe.analytics.page.insights.api.get_dataset", { name: name.value });
 	} catch (e) {
 		if (mine !== loading) return;
 		// a reader without the role meets the lock a DocType's reader meets (choice 25 A)
@@ -176,7 +176,7 @@ async function run_query() {
 	}
 	running.value = true;
 	try {
-		const out = await call("frappe.analytics.api.run_dataset_query", {
+		const out = await call("frappe.analytics.page.insights.api.run_dataset_query", {
 			query,
 			data_source: source.value,
 			kind: kind.value,
@@ -232,7 +232,7 @@ function on_refusal(key) {
 const sources = ref(null); // the Data Sources, for the Reads menu: a System Manager's
 function load_sources() {
 	if (sources.value) return;
-	call("frappe.analytics.api.get_data_sources")
+	call("frappe.analytics.page.insights.api.get_data_sources")
 		.then((rows) => (sources.value = rows || []))
 		.catch(() => (sources.value = []));
 }
@@ -312,7 +312,7 @@ function open_tables(e) {
 	});
 	const ask = () => {
 		Object.assign(root, { loading: true, error: "" });
-		call("frappe.analytics.api.get_source_tables", { name: source.value })
+		call("frappe.analytics.page.insights.api.get_source_tables", { name: source.value })
 			.then((tables) => {
 				root.groups = [
 					{
@@ -368,7 +368,7 @@ async function read_rows({ more = false } = {}) {
 	const start = more ? rows.value?.rows.length || 0 : 0;
 	if (more) more_loading.value = true;
 	try {
-		const out = await call("frappe.analytics.api.get_rows", {
+		const out = await call("frappe.analytics.page.insights.api.get_rows", {
 			rows: {
 				version: 2,
 				source: { dataset: name.value },
@@ -524,7 +524,7 @@ function ask_delete() {
 	delete_error.value = "";
 	holders.value = null;
 	deleting.value = true;
-	call("frappe.analytics.api.dataset_used_in", { name: name.value })
+	call("frappe.analytics.page.insights.api.dataset_used_in", { name: name.value })
 		.then((used) => (holders.value = metric_holders(used || {})))
 		.catch((e) => {
 			holders.value = metric_holders({});

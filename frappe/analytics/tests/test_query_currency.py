@@ -681,7 +681,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(by["columns"][-1]["currency_by"]["field"], "ledger")
 
 	def test_rows_name_where_each_amount_says_its_currency(self):
-		from frappe.analytics.api import get_point_rows, get_rows
+		from frappe.analytics.page.insights.api import get_point_rows, get_rows
 
 		frappe.set_user(self.READER)
 		try:
@@ -708,7 +708,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("currency_field", columns["plain_amount"])
 
 	def test_rows_name_a_currency_field_of_the_row_to_a_reader_of_it(self):
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		rows = get_rows(
 			{"version": 1, "source": {"doctype": self.DOCTYPE}, "columns": ["name", "own_amount"]}
@@ -898,7 +898,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""A later step that only filters shows the earlier step's rows: each amount keeps the column
 		that says its currency, so it prints with its own sign and is drawn on its own axis
 		(critic 5 A-2)."""
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		for group, says in (("ledger.currency", "currency_field"), ("ledger", "currency_by")):
 			spec = self.two_steps({}, group_by=("name", group))
@@ -938,7 +938,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""Amount (its ledger's currency) less Own (the row's own currency): a value in that currency
 		on each row where both say the same one, and none where they differ, never ₹ less $
 		(critic 5 C-6). Naming a currency is not needed for it, and does not hide the rule."""
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		left = {"key": "left", "label": "Left", "arithmetic": "{amount} - {own_amount}", "format": "currency"}
 
@@ -998,7 +998,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""The first set of Amount (its ledger's currency) and Own (the row's own): an amount in that
 		currency on each row where both say one, and no value where they differ, as an arithmetic's
 		(critic 5 C-24, a preview on Stock Entry wrote amounts without their currency)."""
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		first = {"key": "first", "label": "First", "first_set": ["amount", "own_amount"]}
 
@@ -1053,7 +1053,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 	def test_a_new_column_over_two_currency_fields_takes_only_a_currency_of_its_amounts(self):
 		"""A currency named for it must be one of its amounts' (each value is in both), and a column
 		over a column that names a code compares that code (review of critic 5 C-6)."""
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		def rows(*calculated):
 			return get_rows(
@@ -1098,7 +1098,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""A filter or a grouping in ranges over an amount whose rows are in two currencies compares
 		each row in its own: the result says which, for every screen and Flow to say "in each
 		currency" (critic 5 A-2, the effort owner's pick (a))."""
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		count = {"key": "n", "label": "N", "doctype": self.DOCTYPE, "aggregate": "count"}
 		over = ["amount", ">", 0]
@@ -1153,7 +1153,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.refused(spec)
 
 	def test_a_later_step_is_offered_the_earlier_steps_currency_and_reads_it_apart(self):
-		from frappe.analytics.api import describe_source
+		from frappe.analytics.page.insights.api import describe_source
 
 		spec = self.two_steps({}, group_by=("name", "ledger.currency"))
 		fields = describe_source({"step": "first"}, spec["steps"])["fields"]
@@ -1170,7 +1170,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(one["rows"], [[10]])
 
 	def test_the_rows_behind_a_point_of_one_currency_are_that_currencys(self):
-		from frappe.analytics.api import get_point_rows
+		from frappe.analytics.page.insights.api import get_point_rows
 
 		for metric, path in (
 			(self.metric(), "ledger.currency"),
@@ -1200,7 +1200,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assert_names_no_currency(refused)
 
 	def test_a_list_names_the_currency_of_a_linked_records_amount(self):
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		rows = get_rows(
 			{"version": 1, "source": {"doctype": self.ENTRY}, "columns": ["name", "of_amount.amount"]}
@@ -1308,7 +1308,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(result["rows"], [[5]])
 
 	def test_the_rows_behind_a_point_keep_a_currency_the_spec_groups_by(self):
-		from frappe.analytics.api import get_point_rows
+		from frappe.analytics.page.insights.api import get_point_rows
 
 		spec = {"version": 1, "metrics": [self.metric()], "group_by": ["ledger.currency"]}
 		behind = get_point_rows(spec, point={"group": {"ledger.currency": self.currencies[0]}})
@@ -1316,7 +1316,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual({r["ledger.currency"] for r in behind["rows"]}, {self.currencies[0]})
 
 	def test_the_rows_behind_a_point_of_one_ledger_are_that_ledgers(self):
-		from frappe.analytics.api import get_point_rows
+		from frappe.analytics.page.insights.api import get_point_rows
 
 		spec = {
 			"version": 1,
@@ -1446,7 +1446,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""Amount less Own, where Own is 0 and says no currency: the amount, in its currency, as a sum's
 		zero adds no currency (critic 6 #2: Grand Total - Advance Paid of every Sales Order). Where
 		Own is not 0 and says none, the row has no value, and the number names Own's currency field."""
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		left = {"key": "left", "label": "Left", "arithmetic": "{amount} - {own_amount}", "format": "currency"}
 		spec = {
@@ -1528,7 +1528,8 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""A filter on a step's Count, then a value of two currencies in that step: its rows are the
 		refusal and its ways, never "nothing matches" (critic 6 #1). The query of the same step says
 		the same, and the filter's words stay while it is refused (critic 6 #5)."""
-		from frappe.analytics.api import get_rows, query
+		from frappe.analytics.api import query
+		from frappe.analytics.page.insights.api import get_rows
 
 		steps = {
 			"first": {
@@ -1635,7 +1636,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 	def test_a_preview_of_a_new_column_says_why_a_row_has_no_value(self):
 		"""The new column's first rows say why one is not set, in the words a number over it says
 		(ticket 149, critic 6 #2): Own is not 0 and says no currency."""
-		from frappe.analytics.api import preview_column
+		from frappe.analytics.page.insights.api import preview_column
 
 		left = {"key": "left", "label": "Left", "arithmetic": "{amount} - {own_amount}", "format": "currency"}
 		args = {
@@ -1658,7 +1659,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""Own less Amount is said in Own's currency, so Own must say one, zero or not; the number
 		names it. A ratio of two amounts is in no currency: where Own is 0 it is 1, whatever
 		currency Own says (ticket 154 review)."""
-		from frappe.analytics.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows
 
 		back = {"key": "back", "label": "Back", "arithmetic": "{own_amount} - {amount}", "format": "currency"}
 		ratio = {"key": "ratio", "label": "Ratio", "arithmetic": "({amount} - {own_amount}) / {amount}"}

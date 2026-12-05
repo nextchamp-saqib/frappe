@@ -28,7 +28,7 @@ const kind = ref(null); // the kind whose list is open
 const owner_name = ref("");
 onMounted(() => {
 	if (!props.info.name || !props.info.owner || props.info.owner === host.user) return;
-	call("frappe.analytics.api.get_list", {
+	call("frappe.analytics.page.insights.api.get_list", {
 		doctype: "Metric",
 		fields: ["name", "owner"],
 		filters: [["name", "=", props.info.name]],

@@ -62,11 +62,11 @@ def named(label: str, title: str, kind: str | None, doctype: str, titles: list[s
 def refused(doctype: str, name: str) -> str | None:
 	"""Why the page of this chart or metric would refuse the user, in its words; the same call the
 	page makes, so the search never offers what will not open (critic 5 #9)."""
-	from frappe.analytics import api
+	from frappe.analytics.page.insights import api as page_api
 
 	if doctype == "Chart":
-		return api.get_chart(name).get("locked")
-	return api.get_metric_lock(name)
+		return page_api.get_chart(name).get("locked")
+	return page_api.get_metric_lock(name)
 
 
 def rank(title: str, txt: str) -> int:

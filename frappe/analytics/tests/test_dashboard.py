@@ -7,6 +7,7 @@ import json
 
 import frappe
 from frappe.analytics import api
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.rows import rows
 from frappe.analytics.spec import CURRENT_VERSION, SpecError
 from frappe.tests import IntegrationTestCase
@@ -221,7 +222,9 @@ class TestDashboard(IntegrationTestCase):
 			self.assertEqual(
 				why(own, filters={"company": "C"}), {"doctype": ORDER, "cause": "none", "limited": False}
 			)
-			rows = api.get_rows(json.dumps({"version": 1, "source": {"doctype": ORDER}, "columns": ["name"]}))
+			rows = page_api.get_rows(
+				json.dumps({"version": 1, "source": {"doctype": ORDER}, "columns": ["name"]})
+			)
 			self.assertEqual(rows["empty"]["cause"], "none")
 		finally:
 			frappe.db.rollback()
@@ -388,25 +391,25 @@ class TestDashboard(IntegrationTestCase):
 		self.make_dashboard(applies_to=[])
 		self.assertEqual(self.number("ADB Total", DASHBOARD), 220)
 		self.assertEqual(self.number("ADB Count", DASHBOARD), 3)
-		self.assertEqual(api.get_dashboard(DASHBOARD)["filters"][0]["applies_to"], [])
+		self.assertEqual(page_api.get_dashboard(DASHBOARD)["filters"][0]["applies_to"], [])
 
 	def test_the_dashboard_reports_applies_to(self):
 		self.make_dashboard(applies_to=["ADB Count"])
-		board = api.get_dashboard(DASHBOARD)
+		board = page_api.get_dashboard(DASHBOARD)
 		self.assertEqual(board["filters"][0]["applies_to"], self.names(["ADB Count"]))
 
 	def test_the_dashboard_and_its_list_say_who_made_it(self):
 		"""One who may change or delete another's dashboard is told whose it is (critic 4 #4)."""
 		self.make_dashboard()
-		board = api.get_dashboard(DASHBOARD)
+		board = page_api.get_dashboard(DASHBOARD)
 		owner = frappe.db.get_value("Dashboard", DASHBOARD, "owner")
 		self.assertEqual((board["owner"], board["owner_name"]), (owner, frappe.utils.get_fullname(owner)))
-		[row] = api.get_list("Dashboard", fields=["name", "owner"], filters={"name": DASHBOARD})
+		[row] = page_api.get_list("Dashboard", fields=["name", "owner"], filters={"name": DASHBOARD})
 		self.assertEqual(row["owner_name"], frappe.utils.get_fullname(owner))
 
 	def test_the_dashboard_keeps_its_period_as_the_specs_range(self):
 		doc = self.make_dashboard()
-		self.assertIsNone(api.get_dashboard(DASHBOARD)["time_range"])
+		self.assertIsNone(page_api.get_dashboard(DASHBOARD)["time_range"])
 		for stored, read in (
 			({"calendar": "current", "unit": "quarter"}, {"calendar": "current", "unit": "quarter"}),
 			({"last": 30, "unit": "day"}, {"last": 30, "unit": "day"}),
@@ -414,7 +417,7 @@ class TestDashboard(IntegrationTestCase):
 		):
 			doc.time_range = json.dumps(stored)
 			doc.save()
-			self.assertEqual(api.get_dashboard(DASHBOARD)["time_range"], read)
+			self.assertEqual(page_api.get_dashboard(DASHBOARD)["time_range"], read)
 		# what the spec does not read is refused, as a chart's range is
 		for wrong in (
 			"this quarter",
@@ -437,7 +440,8 @@ class TestDashboard(IntegrationTestCase):
 		self.make_dashboard(applies_to=["ADB Total"], charts=("ADB Total",))
 		frappe.get_doc("Dashboard", DASHBOARD).add_chart(self.charts["ADB Count"])
 		self.assertEqual(
-			api.get_dashboard(DASHBOARD)["filters"][0]["applies_to"], self.names(["ADB Total", "ADB Count"])
+			page_api.get_dashboard(DASHBOARD)["filters"][0]["applies_to"],
+			self.names(["ADB Total", "ADB Count"]),
 		)
 		self.assertEqual(self.number("ADB Count", DASHBOARD), 2)
 
@@ -458,7 +462,7 @@ class TestDashboard(IntegrationTestCase):
 		):
 			frappe.db.set_value("Dashboard", DASHBOARD, "filters_json", json.dumps(value))
 			with self.subTest(value), self.assertRaises(SpecError) as caught:
-				api.get_dashboard(DASHBOARD)
+				page_api.get_dashboard(DASHBOARD)
 			frappe.clear_last_message()
 			self.assertIn(words, str(caught.exception))
 
@@ -531,7 +535,7 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(api.get_chart_data(mine.name)["result"]["rows"], [[3]])
 		# a chart of Administrator's: read, not written over or deleted
 		theirs = frappe.get_doc("Chart", self.charts["ADB Count"])
-		self.assertFalse(api.get_chart(theirs.name)["can_write"])
+		self.assertFalse(page_api.get_chart(theirs.name)["can_write"])
 		theirs.chart_type = "Bar"
 		self.assertRaises(frappe.PermissionError, theirs.save)
 		self.assertRaises(frappe.PermissionError, frappe.delete_doc, "Chart", theirs.name)
@@ -558,7 +562,7 @@ class TestDashboard(IntegrationTestCase):
 		frappe.set_user(SELECTOR)
 		self.assertTrue(frappe.has_permission(ORDER, "select"))
 		self.assertEqual(len(frappe.get_list(ORDER)), len(ORDERS))
-		board = api.get_dashboard(DASHBOARD)
+		board = page_api.get_dashboard(DASHBOARD)
 		locks = {i["chart_doc"]["title"]: i.get("locked") for i in board["items"]}
 		refusal = f"You cannot read {ORDER}"
 		self.assertEqual(locks, {"ADB Total": refusal, "ADB Count": refusal, "ADB Companies": None})
@@ -566,7 +570,7 @@ class TestDashboard(IntegrationTestCase):
 		for title in TITLES:
 			self.assertEqual(api.get_chart_data(self.charts[title], dashboard=DASHBOARD)["locked"], refusal)
 		# Add Chart's list leaves out what would refuse them
-		listed = api.get_list("Chart", fields=["name", "chart_name"], limit_page_length=50)
+		listed = page_api.get_list("Chart", fields=["name", "chart_name"], limit_page_length=50)
 		locked = {r["chart_name"]: r["locked"] for r in listed if r["chart_name"].startswith("ADB")}
 		self.assertEqual(locked, {"ADB Total": True, "ADB Count": True, "ADB Companies": False})
 		companies = api.get_chart_data(self.charts["ADB Companies"], dashboard=DASHBOARD)
@@ -577,8 +581,8 @@ class TestDashboard(IntegrationTestCase):
 		self.make_dashboard()
 		frappe.set_user(READER)
 		self.assertTrue(frappe.has_permission("Dashboard", "read", DASHBOARD))
-		self.assertEqual(api.get_dashboards(), {"dashboards": [], "can_create": False})
-		board = api.get_dashboard(DASHBOARD)
+		self.assertEqual(page_api.get_dashboards(), {"dashboards": [], "can_create": False})
+		board = page_api.get_dashboard(DASHBOARD)
 		self.assertEqual((board["can_write"], board["can_delete"]), (False, False))
 
 	def test_a_filters_default_is_one_the_user_may_use(self):
@@ -608,13 +612,13 @@ class TestDashboard(IntegrationTestCase):
 				).insert()
 			frappe.cache.hdel("user_permissions", READER)
 			frappe.set_user(READER)
-			[f] = api.get_dashboard(DASHBOARD)["filters"]
+			[f] = page_api.get_dashboard(DASHBOARD)["filters"]
 			return f.get("default"), f.get("note")
 
 		self.addCleanup(frappe.cache.hdel, "user_permissions", READER)
 		self.addCleanup(frappe.db.delete, "User Permission", {"user": READER})
 		frappe.set_user(READER)
-		self.assertEqual(api.get_dashboard(DASHBOARD)["filters"][0]["default"], "ADB X")
+		self.assertEqual(page_api.get_dashboard(DASHBOARD)["filters"][0]["default"], "ADB X")
 		# one company: it is the default, and there is nothing to pick
 		self.assertEqual(allow("ADB Y"), ("ADB Y", None))
 		# the default is one of theirs: it stays
@@ -643,11 +647,11 @@ class TestDashboard(IntegrationTestCase):
 	def test_keep_saves_the_way_over_the_chart_as_it_was_read(self):
 		frappe.set_user(READER)
 		chart = self.readers_chart()
-		read = api.get_chart(chart.name)
+		read = page_api.get_chart(chart.name)
 		self.assertIn("explore", read["options"])
 		way = {**read["spec"], "group_by": ["company"]}
-		saved = api.save_as_read("Chart", chart.name, {"spec": json.dumps(way)}, read["modified"])
-		kept = api.get_chart(chart.name)
+		saved = page_api.save_as_read("Chart", chart.name, {"spec": json.dumps(way)}, read["modified"])
+		kept = page_api.get_chart(chart.name)
 		self.assertEqual(kept["spec"]["group_by"], ["company"])
 		# Explore reopens the chart from its spec, not from the steps it saved before
 		self.assertNotIn("explore", kept["options"])
@@ -657,23 +661,23 @@ class TestDashboard(IntegrationTestCase):
 	def test_keep_does_not_overwrite_a_chart_changed_since_it_was_read(self):
 		frappe.set_user(READER)
 		chart = self.readers_chart()
-		read = api.get_chart(chart.name)
+		read = page_api.get_chart(chart.name)
 		# changed in another tab after this one read it
 		chart.reload()
 		chart.chart_name = "ADB Renamed"
 		chart.save()
 		way = {**read["spec"], "group_by": ["company"]}
 		with self.assertRaises(frappe.TimestampMismatchError):
-			api.save_as_read("Chart", chart.name, {"spec": json.dumps(way)}, read["modified"])
+			page_api.save_as_read("Chart", chart.name, {"spec": json.dumps(way)}, read["modified"])
 		frappe.clear_last_message()
-		stored = api.get_chart(chart.name)
+		stored = page_api.get_chart(chart.name)
 		self.assertEqual((stored["title"], stored["spec"].get("group_by")), ("ADB Renamed", None))
 
 	def test_keep_needs_write_on_the_chart(self):
 		frappe.set_user(READER)
-		read = api.get_chart(self.charts["ADB Count"])
+		read = page_api.get_chart(self.charts["ADB Count"])
 		with self.assertRaises(frappe.PermissionError):
-			api.save_as_read("Chart", read["name"], {"spec": json.dumps(read["spec"])}, read["modified"])
+			page_api.save_as_read("Chart", read["name"], {"spec": json.dumps(read["spec"])}, read["modified"])
 		frappe.clear_last_message()
 
 	def readers_chart(self):
@@ -729,14 +733,14 @@ class TestDashboard(IntegrationTestCase):
 		by_role = {**count, "group_by": ["role"]}
 
 		def setup(specs):
-			fields = api.get_dashboard_filter_fields([], specs=specs)
+			fields = page_api.get_dashboard_filter_fields([], specs=specs)
 			return {f["fieldname"]: f.get("setup", False) for f in fields if f["fieldtype"] == "Link"}
 
 		self.assertEqual((setup([count])["role"], setup([count])["allocated_to"]), (True, False))
 		self.assertFalse(setup([count, by_role])["role"])
 		self.assertFalse(setup([{**count, "filters": [["role", "=", "System Manager"]]}])["role"])
-		self.assertTrue(api.is_setup_record("Letter Head"))
-		self.assertFalse(api.is_setup_record("User"))
+		self.assertTrue(page_api.is_setup_record("Letter Head"))
+		self.assertFalse(page_api.is_setup_record("User"))
 
 	def test_a_select_desk_keeps_for_itself_is_marked(self):
 		# critic 6 #26: + Filter offers a Select in neither the list view nor the standard filters
@@ -744,7 +748,7 @@ class TestDashboard(IntegrationTestCase):
 		count = {"version": 1, "metrics": [{"key": "count", "doctype": "Event", "aggregate": "count"}]}
 
 		def setup(specs):
-			fields = api.get_dashboard_filter_fields([], specs=specs)
+			fields = page_api.get_dashboard_filter_fields([], specs=specs)
 			return {f["fieldname"]: f.get("setup", False) for f in fields if f["fieldtype"] == "Select"}
 
 		self.assertEqual(
@@ -752,4 +756,4 @@ class TestDashboard(IntegrationTestCase):
 			(True, True, False),
 		)
 		self.assertFalse(setup([{**count, "group_by": ["event_category"]}])["event_category"])
-		self.assertTrue(api._desk_own_option("Event", "naming_series", set()))
+		self.assertTrue(page_api._desk_own_option("Event", "naming_series", set()))

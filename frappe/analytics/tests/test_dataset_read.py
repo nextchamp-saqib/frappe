@@ -11,6 +11,7 @@ from unittest.mock import patch
 import frappe
 from frappe.analytics import api, datasets, engine
 from frappe.analytics.engine import RunOptions, run
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import parse, parse_rows
 from frappe.analytics.tests.test_dataset import (
 	NAME,
@@ -166,7 +167,7 @@ class TestDatasetRead(IntegrationTestCase):
 		north = [r for r in ROWS if r[1] == "North"]
 		self.assertEqual(got["total"], len(north))
 		self.assertEqual(sorted(r["amount"] for r in got["rows"]), sorted(r[3] for r in north))
-		described = api.describe_source({"dataset": NAME})
+		described = page_api.describe_source({"dataset": NAME})
 		names = [f["fieldname"] for f in described["fields"]]
 		self.assertIn("amount", names)
 		self.assertIn("user_id.full_name", names)
@@ -219,13 +220,13 @@ class TestDatasetRead(IntegrationTestCase):
 		frappe.get_doc({"doctype": "Metric", "metric_name": METRIC, "spec": json.dumps(stored)}).insert()
 		result = run(v2(metrics=[{"metric": METRIC}], group_by=["region"]))
 		self.assertAlmostEqual(sum(r[-1] for r in result["rows"]), sum(r[3] for r in ROWS), places=2)
-		found = {m["name"]: m for m in api.search_metrics("DS Order")}
+		found = {m["name"]: m for m in page_api.search_metrics("DS Order")}
 		self.assertEqual(found[METRIC]["dataset"], NAME)
 		self.assertEqual(found[METRIC]["doctypes"], [])
 		self.as_user(READER)
-		self.assertIn(METRIC, {m["name"] for m in api.search_metrics("DS Order")})
+		self.assertIn(METRIC, {m["name"] for m in page_api.search_metrics("DS Order")})
 		self.as_user(OTHER)
-		self.assertNotIn(METRIC, {m["name"] for m in api.search_metrics("DS Order")})
+		self.assertNotIn(METRIC, {m["name"] for m in page_api.search_metrics("DS Order")})
 		with self.assertRaises(frappe.PermissionError):
 			run(v2(metrics=[{"metric": METRIC}]))
 
@@ -235,7 +236,7 @@ class TestDatasetRead(IntegrationTestCase):
 		self.as_user(READER)
 		self.assertEqual(run(spec)["rows"], admin["rows"])
 		self.assertEqual(api.chart_access(parse(spec)), [])
-		self.assertIn(NAME, [d["name"] for d in api.get_sources()["datasets"]])
+		self.assertIn(NAME, [d["name"] for d in page_api.get_sources()["datasets"]])
 		self.as_user(OTHER)
 		with self.assertRaisesRegex(frappe.PermissionError, f"Insufficient Permission for .*Dataset {NAME}"):
 			run(spec)
@@ -246,9 +247,9 @@ class TestDatasetRead(IntegrationTestCase):
 			api.chart_access(parse(v2(metrics=[{"label": "N", "doctype": "Dataset", "aggregate": "count"}])))
 		)
 		self.assertEqual(doctype_lock, "You cannot read Dataset")
-		self.assertNotIn(NAME, [d["name"] for d in api.get_sources()["datasets"]])
+		self.assertNotIn(NAME, [d["name"] for d in page_api.get_sources()["datasets"]])
 		for door in (
-			lambda: api.describe_source({"dataset": NAME}),
+			lambda: page_api.describe_source({"dataset": NAME}),
 			lambda: api.list_rows(parse_rows(v2(source={"dataset": NAME})), RunOptions()),
 			lambda: datasets.declared(NAME),
 		):
@@ -262,7 +263,7 @@ class TestDatasetRead(IntegrationTestCase):
 		self.as_user(READER)
 		with self.assertRaises(frappe.PermissionError):
 			frappe.get_doc("Dataset", NAME).check_permission("read")
-		self.assertNotIn(TABLE, json.dumps(api.describe_source({"dataset": NAME})))
+		self.assertNotIn(TABLE, json.dumps(page_api.describe_source({"dataset": NAME})))
 
 	def test_a_reader_gets_no_sql_when_the_query_fails(self):
 		frappe.db.set_value("Dataset", NAME, "query", f"select order_date, nothing from {TABLE}")

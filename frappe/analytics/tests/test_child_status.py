@@ -6,6 +6,7 @@ differ from it."""
 
 import frappe
 from frappe.analytics import api, engine, flow_tools
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
 
@@ -104,7 +105,7 @@ class TestChildStatus(IntegrationTestCase):
 		super().tearDownClass()
 
 	def test_a_rows_status_is_its_documents(self):
-		described = api.describe_source({"doctype": LINE, "parent_doctype": ORDER})
+		described = page_api.describe_source({"doctype": LINE, "parent_doctype": ORDER})
 		fields = {f["fieldname"]: f for f in described["fields"]}
 		status = fields["parent.docstatus"]
 		self.assertEqual(status["label"], f"{ORDER} \u203a Document Status")
@@ -154,12 +155,12 @@ class TestChildStatus(IntegrationTestCase):
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
 		self.assertEqual((metric.type, metric.document_type), ("Aggregate", LINE))
 		self.assertEqual(api.query({"version": 1, "metrics": [{"metric": metric.name}]})["rows"], [[3]])
-		[found] = api.search_metrics(names=[metric.name])
+		[found] = page_api.search_metrics(names=[metric.name])
 		self.assertEqual(found["parent_doctype"], ORDER)
 		self.assertEqual(
 			found["words"], f"Count of {LINE} rows where {ORDER} \u203a Document Status is not Cancelled"
 		)
-		self.assertIsNone(api.get_metric_lock(metric.name))
+		self.assertIsNone(page_api.get_metric_lock(metric.name))
 		# one that names no document is refused in words when saved, as a chart's metric is
 		with self.assertRaises(frappe.ValidationError) as caught:
 			frappe.get_doc(metric_doc("CS Lines Alone", {"doctype": LINE, "aggregate": "count"})).insert()
@@ -170,12 +171,12 @@ class TestChildStatus(IntegrationTestCase):
 		"""Its first parent by name (CS Ledger) is one the reader may not read: the address with no
 		parent, the rows and the panel read it through CS Order, which she reads (critic 7 #3)."""
 		frappe.set_user(READER)
-		described = api.describe_source({"doctype": LINE})
+		described = page_api.describe_source({"doctype": LINE})
 		self.assertEqual(described["source"]["parent_doctype"], ORDER)
-		rows = api.get_rows({"version": 1, "source": {"doctype": LINE}, "columns": ["qty"]}, limit=50)
+		rows = page_api.get_rows({"version": 1, "source": {"doctype": LINE}, "columns": ["qty"]}, limit=50)
 		self.assertEqual(rows["total"], 5)
 		frappe.set_user("Administrator")
-		self.assertEqual(api.describe_source({"doctype": LINE})["source"]["parent_doctype"], LEDGER)
+		self.assertEqual(page_api.describe_source({"doctype": LINE})["source"]["parent_doctype"], LEDGER)
 
 	def test_a_value_search_offers_only_metrics_the_steps_filters_apply_to(self):
 		"""Explore of the rows, filtered by their document's status, offers no saved metric of a
@@ -189,15 +190,17 @@ class TestChildStatus(IntegrationTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 		frappe.set_user(READER)
 		names = [lines.name, orders.name]
-		self.assertEqual({m["name"] for m in api.search_metrics(names=names)}, set(names))
+		self.assertEqual({m["name"] for m in page_api.search_metrics(names=names)}, set(names))
 		status = [["parent.docstatus", "!=", 2]]
-		self.assertEqual([m["name"] for m in api.search_metrics(names=names, filters=status)], [lines.name])
+		self.assertEqual(
+			[m["name"] for m in page_api.search_metrics(names=names, filters=status)], [lines.name]
+		)
 		self.assertEqual(
 			api.query({"version": 1, "metrics": [{"metric": lines.name}], "filters": status})["rows"], [[3]]
 		)
 		# the parent's own status applies to its own metric
 		own = [["docstatus", "!=", 2]]
-		self.assertIn(orders.name, [m["name"] for m in api.search_metrics(names=names, filters=own)])
+		self.assertIn(orders.name, [m["name"] for m in page_api.search_metrics(names=names, filters=own)])
 		self.assertEqual(
 			api.query({"version": 1, "metrics": [{"metric": orders.name}], "filters": own})["rows"], [[2]]
 		)

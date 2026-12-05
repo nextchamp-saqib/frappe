@@ -177,9 +177,9 @@ const metric_doctypes = ref({});
 async function learn_metrics(names) {
 	const asked = names.filter((m) => !(m in metric_doctypes.value));
 	if (!asked.length) return;
-	const found = await call("frappe.analytics.api.search_metrics", { names: asked }).catch(
-		() => []
-	);
+	const found = await call("frappe.analytics.page.insights.api.search_metrics", {
+		names: asked,
+	}).catch(() => []);
 	const out = { ...metric_doctypes.value };
 	// a Metric on a Dataset is keyed apart: a DocType of the same name is another source
 	for (const m of found || []) out[m.name] = m.dataset ? `Dataset:${m.dataset}` : m.doctype;
@@ -216,7 +216,7 @@ watch(
 		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page
 		const [mine, all] = await Promise.all(
 			[{ doctype, filters }, { filters }].map((args) =>
-				call("frappe.analytics.api.search_metrics", args).catch(() => [])
+				call("frappe.analytics.page.insights.api.search_metrics", args).catch(() => [])
 			)
 		);
 		const seen = new Set((mine || []).map((m) => m.name));

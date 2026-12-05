@@ -47,7 +47,7 @@ function groups() {
 	}));
 }
 if (fiscal === null)
-	call("frappe.analytics.api.get_sources")
+	call("frappe.analytics.page.insights.api.get_sources")
 		.then((s) => {
 			fiscal = Boolean(s?.fiscal_year);
 			field.periods = groups();

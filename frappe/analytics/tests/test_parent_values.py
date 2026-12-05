@@ -8,9 +8,10 @@ and a parent's field still groups and filters the rows."""
 import json
 
 import frappe
-from frappe.analytics import api, engine
+from frappe.analytics import engine
 from frappe.analytics.engine import ParentValueError
 from frappe.analytics.flow_tools import insights_query
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.tests import metric_doc
 from frappe.flow import ToolContext
 from frappe.tests import IntegrationTestCase
@@ -181,10 +182,10 @@ class TestParentValues(IntegrationTestCase):
 		self.assertEqual(system, by_type.get("System User", 0))
 
 	def test_the_value_picker_gets_the_documents_numbers_with_the_engines_words(self):
-		described = api.describe_source({"doctype": "Has Role", "parent_doctype": "User"})
+		described = page_api.describe_source({"doctype": "Has Role", "parent_doctype": "User"})
 		parent = next(f for f in described["fields"] if f["fieldname"] == "parent")
 		self.assertEqual(parent["over_rows"]["words"], "{0} " + WORDS)
 		self.assertIn("parent.simultaneous_sessions", [f["fieldname"] for f in parent["over_rows"]["fields"]])
 		# a source that is no child table has none
-		described = api.describe_source({"doctype": "User"})
+		described = page_api.describe_source({"doctype": "User"})
 		self.assertFalse(any("over_rows" in f for f in described["fields"]))
