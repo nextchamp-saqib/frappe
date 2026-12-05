@@ -212,6 +212,11 @@ class TestTheMigratePass(StandardTestCase):
 		self.assertEqual(
 			set(frappe.get_all("Metric", {"is_standard": 1}, pluck="name")), {METRIC, ROWS_METRIC}
 		)
+		# a folder of another use named like one: its JSON is no Metric, and the sweep reads none of it
+		stray = os.path.join(root, "shipped_a", "ml", "metric")
+		os.makedirs(stray)
+		with open(os.path.join(stray, "scores.json"), "w") as f:
+			f.write("[1, 2, 3]")
 		# the app drops both its Metrics; a chart still reads one of them
 		shutil.rmtree(os.path.join(root, "shipped_a", "metric"))
 		shutil.rmtree(os.path.join(root, "shipped_b", "metric"))
@@ -320,6 +325,13 @@ class TestTheLock(StandardTestCase):
 			with self.subTest(doctype), self.assertRaises(frappe.PermissionError):
 				frappe.rename_doc(doctype, name, "AST Renamed")
 			frappe.clear_last_message()
+		# in developer mode too: its file is named by it
+		with developer_mode():
+			for doctype, name in (("Metric", METRIC), ("Dataset", DATASET), ("Chart", CHART)):
+				with self.subTest(doctype), self.assertRaises(frappe.ValidationError) as caught:
+					frappe.rename_doc(doctype, name, "AST Renamed")
+				frappe.clear_last_message()
+				self.assertIn("keeps its name", str(caught.exception))
 
 	def test_the_pages_methods_refuse_a_change_and_say_whose_it_is(self):
 		frappe.set_user(MANAGER)
@@ -337,7 +349,10 @@ class TestTheLock(StandardTestCase):
 		board = page_api.get_dashboard(BOARD)
 		self.assertEqual((board["can_write"], board["can_delete"]), (False, False))
 		self.assertNotIn(BOARD, page_api.get_dashboards()["dashboards"])
-		self.assertFalse(page_api.get_dataset(DATASET)["can_write"])
+		dataset = page_api.get_dataset(DATASET)
+		self.assertEqual(
+			(dataset["can_write"], dataset["standard"], dataset["can_duplicate"]), (False, "Shipped A", True)
+		)
 		# a reader knows the app by its title
 		with patch.dict(frappe.local.module_app, {"shipped_a": "frappe"}):
 			for doctype, name in (*SHIPPED_DOCS, ("Dashboard", BOARD)):
@@ -364,7 +379,7 @@ class TestTheLock(StandardTestCase):
 
 	def test_a_sites_document_does_not_become_standard_outside_developer_mode(self):
 		frappe.set_user(MANAGER)
-		with self.assertRaises(frappe.PermissionError):
+		with self.assertRaises(frappe.PermissionError) as caught:
 			frappe.get_doc(
 				{
 					"doctype": "Metric",
@@ -375,6 +390,22 @@ class TestTheLock(StandardTestCase):
 				}
 			).insert()
 		frappe.clear_last_message()
+		self.assertIn("Only developer mode makes a standard Metric", str(caught.exception))
+
+	def test_a_delete_in_developer_mode_takes_its_file_once_committed(self):
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root)
+		with installed(root), developer_mode():
+			doc = frappe.get_doc("Metric", ROWS_METRIC)
+			doc.description = "AST written"
+			doc.save()
+			path = os.path.join(root, "shipped_a", "metric", "ast_open_todo_rows")
+			self.assertTrue(os.path.isdir(path))
+			with patch.object(frappe.db, "after_commit") as after_commit:
+				frappe.delete_doc("Metric", ROWS_METRIC)
+			self.assertTrue(os.path.isdir(path), "kept until the delete is committed")
+			after_commit.call_args.args[0]()
+		self.assertFalse(os.path.isdir(path))
 
 
 class TestDuplicate(StandardTestCase):
@@ -462,6 +493,41 @@ class TestWhatAShippedOneMayName(StandardTestCase):
 					frappe.get_doc({**doc, "is_standard": 1, "module": "Shipped A"}).insert()
 				frappe.clear_last_message()
 				self.assertIn("is this site's own", str(caught.exception))
+
+	def test_a_standard_ones_name_holds_no_slash(self):
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root)
+		with installed(root), developer_mode(), self.assertRaises(frappe.ValidationError) as caught:
+			frappe.get_doc(
+				{
+					"doctype": "Chart",
+					"chart_name": "AST Sales / Purchases",
+					"chart_type": "Number",
+					"is_standard": 1,
+					"module": "Shipped A",
+					"spec": json.dumps({"version": 1, "metrics": [{"metric": METRIC}]}),
+				}
+			).insert()
+		frappe.clear_last_message()
+		self.assertIn("without a slash", str(caught.exception))
+		self.assertEqual(os.listdir(root), [])
+
+	def test_a_standard_one_belongs_to_an_apps_module(self):
+		frappe.get_doc({"doctype": "Module Def", "module_name": "AST Site Module", "custom": 1}).insert()
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root)
+		with installed(root), developer_mode(), self.assertRaises(frappe.ValidationError) as caught:
+			frappe.get_doc(
+				{
+					"doctype": "Metric",
+					"metric_name": "AST In A Site Module",
+					"is_standard": 1,
+					"module": "AST Site Module",
+					"spec": json.dumps({"version": 1, "doctype": "ToDo", "aggregate": "count"}),
+				}
+			).insert()
+		frappe.clear_last_message()
+		self.assertIn("is this site's own", str(caught.exception))
 
 	def test_a_standard_dataset_reads_the_sites_own_database_only(self):
 		root = tempfile.mkdtemp()
@@ -573,6 +639,19 @@ class TestThePublicFunctions(StandardTestCase):
 		self.assertEqual(
 			cell(frappe.analytics.run(spec, time_range={"from": "2000-01-01", "to": "2000-01-02"}), "n"), 0
 		)
+
+	def test_each_reads_the_primary_database_where_a_callers_writes_are(self):
+		frappe.set_user(MANAGER)
+		spec = {"version": 2, "metrics": [{"metric": METRIC}]}
+		with (
+			patch.dict(frappe.conf, {"read_from_replica": 1}),
+			patch("frappe.connect_replica") as replica,
+		):
+			before = cell(frappe.analytics.run(spec), "ast_todos")
+			frappe.get_doc({"doctype": "ToDo", "description": "AST unsaved"}).insert()
+			self.assertEqual(cell(frappe.analytics.run_metric(METRIC), "ast_todos"), before + 1)
+			frappe.analytics.run_chart(CHART)
+		replica.assert_not_called()
 
 	def test_run_chart_is_the_chart_the_page_draws(self):
 		frappe.set_user(MANAGER)

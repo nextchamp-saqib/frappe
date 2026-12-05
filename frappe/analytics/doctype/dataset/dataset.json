@@ -124,8 +124,9 @@
   }
  ],
  "icon": "table",
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-05 18:00:00.000000",
+ "modified": "2026-12-05 23:44:38.232312",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

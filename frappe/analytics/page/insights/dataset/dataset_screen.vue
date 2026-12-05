@@ -136,6 +136,7 @@ async function load() {
 	}
 	if (mine !== loading) return;
 	can_write.value = Boolean(d.can_write);
+	changers.value = d.standard ? { standard: d.standard, can_duplicate: d.can_duplicate } : null;
 	took(d);
 	ready.value = true;
 	if (can_write.value) run_query();
@@ -637,21 +638,8 @@ function unsaved() {
 }
 ask_before_leaving(host, unsaved, () => discard_question.ask());
 
-// a standard one says whose it is (`who_can_change`), any other who can change it
+// a standard one says whose it is (`get_dataset` answers `standard`), any other who can change it
 const changers = ref(null);
-watch(
-	() => (ready.value && !is_new.value && !can_write.value ? name.value : null),
-	async (n) => {
-		changers.value = null;
-		if (!n) return;
-		const who = await call("frappe.analytics.access.who_can_change", {
-			doctype: "Dataset",
-			name: n,
-		}).catch(() => null);
-		if (n === name.value) changers.value = who;
-	},
-	{ immediate: true }
-);
 const readonly_note = computed(
 	() => standard_note(changers.value, __) || __("Read only. System Manager can change it.")
 );

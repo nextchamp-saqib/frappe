@@ -116,10 +116,11 @@ class Dataset(Document):
 				frappe.LinkExistsError,
 				title=_("Dataset in Use"),
 			)
+		standard.remove_file(self)
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
 		datasets.only_writers()
-		standard.check_change(self)
+		standard.check_rename(self)
 		if merge:
 			frappe.throw(_("Two Datasets cannot be merged"), title=_("Cannot Merge"))
 

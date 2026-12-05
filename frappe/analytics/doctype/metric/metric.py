@@ -119,9 +119,10 @@ class Metric(Document):
 				frappe.LinkExistsError,
 				title=_("Metric in Use"),
 			)
+		standard.remove_file(self)
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
-		standard.check_change(self)
+		standard.check_rename(self)
 		if merge and old in engine.metric_parts(new):
 			frappe.throw(
 				_("Metric {0} names {1} in its formula: merged, it would name itself").format(

@@ -259,6 +259,8 @@ ORPHANABLE_ENTITIES = [
 	"List Filter",
 	"Kanban Board",
 ]
+# what an app keeps one folder deep in a module, as `frappe.analytics.standard` reads it
+MODULE_ENTITIES = ("Chart", "Metric", "Dataset")
 # Retiring with the icon-grid batch, together with the fixture import it mirrors; see
 # `frappe/desk/RETIRING.md`.
 APP_LEVEL_ENTITIES = ["Desktop Icon"]
@@ -365,7 +367,12 @@ def create_entity_file_map(entities):
 			entity_folder = frappe.scrub(entity)
 			if entity_folder == "dashboard":
 				entity_folder = f"*_{entity_folder}"
-			entity_files = list(glob.glob(f"{app_path}/**/{entity_folder}/**/*.json", recursive=True))
+			if entity in MODULE_ENTITIES:
+				# `<module>/<entity>/<name>/<name>.json` only, where `migrate` reads them: `chart`,
+				# `metric` and `dataset` are common folder names, and any other JSON in one is not one
+				entity_files = glob.glob(f"{app_path}/*/{entity_folder}/*/*.json")
+			else:
+				entity_files = list(glob.glob(f"{app_path}/**/{entity_folder}/**/*.json", recursive=True))
 			for file in entity_files:
 				entity_json = read_doc_from_file(file)
 				if isinstance(entity_json, dict):

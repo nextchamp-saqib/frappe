@@ -115,3 +115,7 @@ class Chart(Document):
 
 	def on_trash(self):
 		standard.check_change(self)
+		standard.remove_file(self)
+
+	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
+		standard.check_rename(self)

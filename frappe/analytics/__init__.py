@@ -1,3 +1,5 @@
+import inspect
+
 import frappe
 from frappe import _
 
@@ -21,7 +23,8 @@ def check_enabled() -> None:
 
 # the public Python API: what an app or a script calls. Each runs as the session user, with the
 # permissions the Insights page has: a source the user may not read is refused. In beta the names
-# and arguments are stable; the result's shape is not versioned yet, and may gain keys.
+# and arguments are stable; the result's shape is not versioned yet, and may gain keys. They read the
+# primary database, not a replica as the page's requests may: a caller's own unsaved writes count.
 
 
 def run(spec: dict | str, *, filters=None, time_range=None, interval=None) -> dict:
@@ -34,7 +37,7 @@ def run(spec: dict | str, *, filters=None, time_range=None, interval=None) -> di
 	`interval`: in place of the spec's, such as `"month"`."""
 	from frappe.analytics import api
 
-	return api.query(spec, filters=filters, time_range=time_range, interval=interval)
+	return inspect.unwrap(api.query)(spec, filters=filters, time_range=time_range, interval=interval)
 
 
 def run_metric(name: str, *, filters=None, time_range=None, group_by=None) -> dict:
@@ -50,7 +53,7 @@ def run_chart(name: str, *, filters=None, time_range=None) -> dict:
 	`chart`, `run`, and `result`, or `locked` with the reason when the user may not read a source."""
 	from frappe.analytics import api
 
-	return api.get_chart_data(name, filters=filters, time_range=time_range)
+	return inspect.unwrap(api.get_chart_data)(name, filters=filters, time_range=time_range)
 
 
 # sidebar rows of the Insights page that only a System Manager may follow: a URL row has no

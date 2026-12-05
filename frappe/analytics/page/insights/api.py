@@ -190,11 +190,13 @@ def duplicate(doctype: str, name: str) -> dict:
 	if doctype == "Dashboard":
 		copy.is_default = 0
 	title = doc.meta.title_field
-	wanted = _("{0} (copy)").format(doc.get(title))
+	# the title is cut so the mark fits the 140 characters of a name
+	original = (doc.get(title) or doc.name)[:120]
+	wanted = _("{0} (copy)").format(original)
 	# a Chart's name is a hash: only the others take their title as their name
 	n = 2
 	while doctype != "Chart" and frappe.db.exists(doctype, wanted):
-		wanted = _("{0} (copy {1})").format(doc.get(title), n)
+		wanted = _("{0} (copy {1})").format(original, n)
 		n += 1
 	copy.set(title, wanted)
 	copy.insert()
@@ -565,6 +567,10 @@ def get_dataset(name: str) -> dict:
 		"data_source": doc.data_source,
 		"can_write": "System Manager" in frappe.get_roles() and not standard.is_locked(doc),
 	}
+	if standard.is_locked(doc):
+		# whose it is, for its readers too: `who_can_change` reads the DocType, which they may not
+		out["standard"] = standard.app_title(doc.module)
+		out["can_duplicate"] = bool(frappe.has_permission("Dataset", "create"))
 	if "System Manager" in frappe.get_roles():
 		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
 		# another database's tables are no DocType's

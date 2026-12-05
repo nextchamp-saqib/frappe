@@ -13,7 +13,7 @@ import os
 
 import frappe
 from frappe import _
-from frappe.modules.export_file import export_to_files
+from frappe.modules.export_file import delete_folder, export_to_files
 from frappe.modules.import_file import import_file_by_path, read_doc_from_file
 
 # what the pass loads, each kind before the kinds that name it: a Metric reads a Dataset, a Chart
@@ -48,7 +48,17 @@ def is_locked(doc) -> bool:
 
 def check_change(doc) -> None:
 	"""Refuse a change to a standard document, its delete or rename, outside developer mode."""
-	if is_locked(doc):
+	if not is_locked(doc):
+		return
+	if doc.is_new():
+		frappe.throw(
+			_("Only developer mode makes a standard {0}: it is written to an app's files").format(
+				_(doc.doctype)
+			),
+			frappe.PermissionError,
+			title=_("Standard {0}").format(_(doc.doctype)),
+		)
+	else:
 		frappe.throw(
 			_("{0} {1} comes from {2}, and cannot be changed here: duplicate it to change it").format(
 				_(doc.doctype), frappe.bold(doc.name), app_title(doc.module)
@@ -58,9 +68,36 @@ def check_change(doc) -> None:
 		)
 
 
+def check_rename(doc) -> None:
+	"""A standard document keeps its name, in developer mode too: its file is named by it, and a
+	site that loaded the old file would keep that one as well."""
+	check_change(doc)
+	if doc.get("is_standard"):
+		frappe.throw(
+			_("A standard {0} keeps its name: duplicate it to have one of another name").format(
+				_(doc.doctype)
+			),
+			title=_("Standard {0}").format(_(doc.doctype)),
+		)
+
+
+def remove_file(doc) -> None:
+	"""On the delete of a standard document in developer mode, its file goes too, once the delete
+	is committed: left, the next migrate would load it again."""
+	if (
+		frappe.conf.developer_mode
+		and doc.get("is_standard")
+		and doc.module
+		and not (frappe.flags.in_migrate or frappe.flags.in_install or frappe.flags.in_uninstall)
+	):
+		module, doctype, name = doc.module, doc.doctype, doc.name
+		frappe.db.after_commit(lambda: delete_folder(module, doctype, name))
+
+
 def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
-	"""The permission hook of Metric, Chart, Dataset and Dashboard: a standard one is read-only."""
-	return ptype not in CHANGES or not is_locked(doc)
+	"""The permission hook of Metric, Chart, Dataset and Dashboard: a standard one is read-only. A
+	new one is left to its controller, whose `check_change` says why one cannot be made standard."""
+	return ptype not in CHANGES or doc.is_new() or not is_locked(doc)
 
 
 def app_title(module: str | None) -> str:
@@ -75,7 +112,24 @@ def validate(doc, named: dict[str, set[str]]) -> None:
 	if not doc.get("is_standard"):
 		return
 	if not doc.module:
-		frappe.throw(_("A standard {0} needs its module").format(_(doc.doctype)), frappe.MandatoryError)
+		frappe.throw(
+			_("A standard {0} needs its module").format(_(doc.doctype)),
+			frappe.MandatoryError,
+			title=_("Not Standard"),
+		)
+	if frappe.db.get_value("Module Def", doc.module, "custom"):
+		# its file would be written in the site's folder, which no migrate reads
+		frappe.throw(
+			_("A standard {0} belongs to an app's module, and {1} is this site's own").format(
+				_(doc.doctype), frappe.bold(doc.module)
+			),
+			title=_("Not Standard"),
+		)
+	if any(c in doc.name for c in "/\\"):
+		frappe.throw(
+			_("A standard {0} is named without a slash: its name is its file's").format(_(doc.doctype)),
+			title=_("Not Standard"),
+		)
 	for doctype, names in named.items():
 		if not names:
 			continue
