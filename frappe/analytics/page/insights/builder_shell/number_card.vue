@@ -362,22 +362,14 @@ const spoken = computed(
 							<slot name="title-suffix" />
 						</span>
 					</div>
-					<!-- one line, as a chart card's subtitle: the period leads, so a cut never cuts it.
-					Several values' changes are against one period, said once on a line under it: at the
-					head's right or the period line's end it was what a narrow card cut (choice 21 A,
-					ticket 174). Both lines are the one block a dashboard's row reserves room for. -->
+					<!-- one line, as a chart card's subtitle: the period leads, so a cut never cuts it -->
 					<div
-						v-if="(subtitle || compared) && !refused && !loading"
+						v-if="subtitle && !refused && !loading"
 						class="text-p-xs text-ink-gray-5"
 						data-number-subtitle
 					>
-						<Tooltip v-if="subtitle" :text="subtitle" :disabled="!cut.subtitle">
+						<Tooltip :text="subtitle" :disabled="!cut.subtitle">
 							<div class="truncate" data-cut="subtitle">{{ subtitle }}</div>
-						</Tooltip>
-						<Tooltip v-if="compared" :text="compared" :disabled="!cut.compared">
-							<div class="truncate" data-number-compared data-cut="compared">
-								{{ compared }}
-							</div>
 						</Tooltip>
 					</div>
 				</div>
@@ -558,6 +550,7 @@ const spoken = computed(
 									v-if="t.delta && change_text(t.delta)"
 									class="flex items-center gap-1 whitespace-nowrap text-sm-medium"
 									:class="tone_of(t.delta)"
+									:title="compared || undefined"
 									data-figure-change
 								>
 									<span
@@ -574,9 +567,14 @@ const spoken = computed(
 						</span>
 					</span>
 				</component>
+				<!-- the signed change only; what it is compared with is its title and its spoken name (S4) -->
 				<div
 					v-if="delta_text"
 					class="flex min-w-0 items-center gap-1 text-sm text-ink-gray-5"
+					:title="delta.caption || undefined"
+					:aria-label="delta.caption ? `${delta_text} ${delta.caption}` : undefined"
+					role="group"
+					data-number-change
 				>
 					<span
 						v-if="rounded !== 0"
@@ -590,9 +588,6 @@ const spoken = computed(
 						data-number-delta
 						>{{ delta_text }}</span
 					>
-					<span v-if="delta.caption" class="min-w-0 truncate" :title="delta.caption">{{
-						delta.caption
-					}}</span>
 				</div>
 			</template>
 		</div>
