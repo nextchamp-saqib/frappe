@@ -33,6 +33,7 @@ import {
 } from "./use_field_picker.js";
 import { followable } from "../explore/links.js";
 import { KINDS } from "../explore/new_columns.js";
+import { spec_filters } from "../explore/state.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
 import { doctype_words, often_doctypes, use_order } from "../doctype_groups.js";
 import { metric_icon, saved_metric_rows } from "./saved_metrics.js";
@@ -47,6 +48,11 @@ const holds_time = (f) =>
 function self_of(v) {
 	const s = v.step.value?.source;
 	return s?.type === "DocType" ? s.name : null;
+}
+/** The step's filters as a spec holds them. */
+export function step_filters(v) {
+	const s = v.step.value;
+	return s?.filters?.length ? spec_filters(s.filters, s.joins) : [];
 }
 function self_label(v) {
 	const s = v.step.value?.source;
@@ -804,9 +810,14 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 						// its own DocType's first; another's counts by its own date and filters
 						// (grammar U3, choice 6)
 						// two asks: the list of every DocType's stops at a page
+						// only those the step's filters apply to: a value takes them too
+						const filters = JSON.stringify(step_filters(v));
 						const [mine, all] = await Promise.all([
-							call("frappe.analytics.api.search_metrics", { doctype: self }),
-							call("frappe.analytics.api.search_metrics", {}),
+							call("frappe.analytics.api.search_metrics", {
+								doctype: self,
+								filters,
+							}),
+							call("frappe.analytics.api.search_metrics", { filters }),
 						]);
 						const item = (m, hint) => ({
 							key: `saved:${m.name}`,

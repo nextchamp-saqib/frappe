@@ -176,3 +176,28 @@ class TestChildStatus(IntegrationTestCase):
 		self.assertEqual(rows["total"], 5)
 		frappe.set_user("Administrator")
 		self.assertEqual(api.describe_source({"doctype": LINE})["source"]["parent_doctype"], LEDGER)
+
+	def test_a_value_search_offers_only_metrics_the_steps_filters_apply_to(self):
+		"""Explore of the rows, filtered by their document's status, offers no saved metric of a
+		DocType that has no such status; one it offers reads under the filter (ticket 184)."""
+		lines = frappe.get_doc(
+			metric_doc("CS Lines Any", {"doctype": LINE, "parent_doctype": ORDER, "aggregate": "count"})
+		).insert()
+		orders = frappe.get_doc(metric_doc("CS Orders", {"doctype": ORDER, "aggregate": "count"})).insert()
+		for m in (lines, orders):
+			self.addCleanup(frappe.delete_doc, "Metric", m.name, force=True)
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(READER)
+		names = [lines.name, orders.name]
+		self.assertEqual({m["name"] for m in api.search_metrics(names=names)}, set(names))
+		status = [["parent.docstatus", "!=", 2]]
+		self.assertEqual([m["name"] for m in api.search_metrics(names=names, filters=status)], [lines.name])
+		self.assertEqual(
+			api.query({"version": 1, "metrics": [{"metric": lines.name}], "filters": status})["rows"], [[3]]
+		)
+		# the parent's own status applies to its own metric
+		own = [["docstatus", "!=", 2]]
+		self.assertIn(orders.name, [m["name"] for m in api.search_metrics(names=names, filters=own)])
+		self.assertEqual(
+			api.query({"version": 1, "metrics": [{"metric": orders.name}], "filters": own})["rows"], [[2]]
+		)

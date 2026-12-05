@@ -22,6 +22,7 @@ import {
 	condition_level,
 	fields_level,
 	raw_value,
+	step_filters,
 	values_level,
 } from "../builder_shell/levels.js";
 import {
@@ -202,15 +203,19 @@ watch(
 );
 // the saved metrics, for the value picker's first group (the source's certified) and its search,
 // which finds one of any DocType as "A saved metric…" does (grammar P4, critic 5 #6)
+// Only those the step's filters apply to: a value takes them too.
 const own_metrics = ref([]);
 watch(
-	() => (step.value?.source.type === "DocType" ? step.value.source.name : null),
-	async (doctype) => {
+	() =>
+		step.value?.source.type === "DocType"
+			? [step.value.source.name, JSON.stringify(step_filters(ex))]
+			: [null, ""],
+	async ([doctype, filters]) => {
 		own_metrics.value = [];
 		if (!doctype) return;
 		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page
 		const [mine, all] = await Promise.all(
-			[{ doctype }, {}].map((args) =>
+			[{ doctype, filters }, { filters }].map((args) =>
 				call("frappe.analytics.api.search_metrics", args).catch(() => [])
 			)
 		);

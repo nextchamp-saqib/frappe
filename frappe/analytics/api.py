@@ -2312,21 +2312,36 @@ def _named_field(doctype: str, fieldname: str, parent_doctype: str | None = None
 @frappe.whitelist()
 @frappe.read_only()
 def search_metrics(
-	text: str | None = None, doctype: str | None = None, names: str | list | None = None
+	text: str | None = None,
+	doctype: str | None = None,
+	names: str | list | None = None,
+	filters: str | list | None = None,
 ) -> list[dict]:
 	"""The saved Metrics the user can compute, certified first. Each says the one DocType it reads
 	(`doctype`; none for a formula over several), all it reads (`doctypes`), its date field and,
 	in words, what it counts.
-	`doctype` keeps those that read only it; `names` those of these names. `text` is tried as
+	`doctype` keeps those that read only it; `names` those of these names; `filters` (a step's)
+	those every one of these filters applies to, as a value beside the step's. `text` is tried as
 	typed, then by its stem only when that finds none (terms.search_likes)."""
 	check_enabled()
+	under = parse_filters(loads(filters) or [], "filters")
 	for like in search_likes(text) if text else [None]:
-		if found := _search_metrics(like, doctype, names):
+		if found := _search_metrics(like, doctype, names, under):
 			return found
 	return []
 
 
-def _search_metrics(like: str | None, doctype: str | None, names) -> list[dict]:
+def _takes_filters(name: str, filters: list) -> bool:
+	"""Whether the saved Metric can be read under these filters: the engine's own check, no rows."""
+	try:
+		engine.check(Spec(metrics=(SavedMetric(name, "m"),), filters=tuple(filters)))
+	except frappe.ValidationError:
+		frappe.clear_last_message()
+		return False
+	return True
+
+
+def _search_metrics(like: str | None, doctype: str | None, names, under=()) -> list[dict]:
 	filters = []
 	if names := loads(names):
 		filters.append(["name", "in", list(names)])
@@ -2365,6 +2380,8 @@ def _search_metrics(like: str | None, doctype: str | None, names) -> list[dict]:
 				m["dataset"] = next(iter(on_datasets)) if len(on_datasets) == 1 and not doctypes else None
 				m["datasets"] = sorted(on_datasets)
 			if doctype and m["doctype"] != doctype:
+				continue
+			if under and not _takes_filters(m.name, under):
 				continue
 			# what the Metric stores, and what is read of it: its date and its words
 			m["spec"] = dump_stored_metric(metric)
