@@ -193,6 +193,18 @@ test("a column with its own width keeps it", () => {
   assert.equal(p.grow, 0);
 });
 
+test("with every text read whole, the first text grows, not a leading figure", () => {
+  const p = plan_columns(
+    [
+      { value: 30, head: 20, figure: true },
+      { value: 90, head: 60, figure: true, lead: true },
+      { value: 50, head: 40, figure: true },
+    ],
+    1000
+  );
+  assert.equal(p.grow, 1);
+});
+
 describe("a cut text", () => {
   const width = (t) => t.length * 8; // 8px a letter
   test("ends at a word, never inside one", () => {

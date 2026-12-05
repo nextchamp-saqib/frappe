@@ -24,7 +24,8 @@
 //   of its values never cut, head_word?: px of its head's words cut after the first, sort?: its
 //   head's sort mark, "shown" or "resting" (mark_of), code?: a column of codes read whole (its
 //   head gives way first), distinct?: px a text needs so that no two of its values read alike,
-//   name?: px of the first two words of the row's name (the first column of a list) }]
+//   name?: px of the first two words of the row's name (the first column of a list), lead?: a text
+//   read whole as a figure is, which grows when no other text does }]
 // room: the box's width; gap: between columns; pad: the row's padding, both sides; least: the
 // narrowest a text column gives way to; ease: what a text is raised to once the heads are whole,
 // before any text is made whole (`tight` says one is under it); cap: [least, most] px a text grows to in a table that
@@ -132,7 +133,10 @@ export function plan_columns(
 		free
 	);
 	const cut = texts.find((i) => width[i] < whole[i]);
-	const grow = cut ?? texts[0] ?? (n ? 0 : -1);
+	// with every text read whole, the first text (`lead`) takes what is left, so a leading figure
+	// ("Id") does not stand right of a blank
+	const lead = columns.findIndex((c) => c.lead);
+	const grow = cut ?? texts[0] ?? (lead >= 0 ? lead : n ? 0 : -1);
 	return { widths: width, grow, total: sum(), scroll: sum() > Math.floor(room), tight };
 }
 

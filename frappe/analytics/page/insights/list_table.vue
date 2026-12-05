@@ -279,6 +279,11 @@ const widest = computed(() => {
 		const whole = c.figure ? null : whole_kind(values);
 		// a name cut no further than its neighbours read alike ("Belgaum…" twice, critic 7 #13)
 		const font = !c.figure && whole !== "code" && !c.measure ? cell_font.value : null;
+		// whole as `cut` measures it too: the canvas can read a value a hair wider than the page
+		// draws it ("Data Source Warehouse"), and a column planned whole then cut it
+		const drawn = font
+			? values.reduce((w, v) => Math.max(w, measure(String(v), font)), value)
+			: value;
 		const distinct = font
 			? distinct_width(values, (x) => measure(x, font)) + (c.extra || 0) + 3
 			: 0;
@@ -301,7 +306,7 @@ const widest = computed(() => {
 		return {
 			distinct,
 			name,
-			value: value + (c.extra || 0) + 3,
+			value: drawn + (c.extra || 0) + 3,
 			head,
 			head_word,
 			sort: sort_mark(c),
@@ -330,6 +335,7 @@ function plan_for(shown, soft = false) {
 			: {
 					...w,
 					figure: !!c.figure || read_whole_in(w, soft),
+					lead: !c.figure,
 					code: !c.figure && w.whole === "code",
 			  }
 	);
