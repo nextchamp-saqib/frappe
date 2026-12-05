@@ -52,6 +52,10 @@ const load_error = ref("");
 const refused = ref("");
 const can_write = ref(false);
 const doc = reactive({ dataset_name: "", description: null, query: "", columns: [], roles: [] });
+// another database it reads, by its Data Source's title, and whether it reads one table there: their
+// screens come later, so this page runs and saves them as they are
+const source = ref(null);
+const table = ref(null);
 let full = null; // the document as last read or saved, for Save
 const snapshot = ref("");
 const reads = ref([]);
@@ -86,6 +90,8 @@ async function load() {
 	full = null;
 	reads.value = [];
 	Object.assign(doc, { dataset_name: "", description: null, query: "", columns: [], roles: [] });
+	source.value = null;
+	table.value = null;
 	if (is_new.value) {
 		const r = await call("frappe.client.has_permission", {
 			doctype: "Dataset",
@@ -132,6 +138,8 @@ function took(d) {
 		})),
 		roles: (full?.roles || []).map((r) => r.role),
 	});
+	source.value = d.data_source || full?.data_source || null;
+	table.value = full?.kind === "Table" ? full.table : null;
 	if (d.reads) reads.value = d.reads;
 	snapshot.value = state();
 }
@@ -140,7 +148,7 @@ watch(name, load, { immediate: true });
 async function run_query() {
 	if (!can_write.value || running.value) return;
 	const query = doc.query;
-	if (!query.trim()) {
+	if (!table.value && !query.trim()) {
 		run.value = null;
 		ran.value = query;
 		run_error.value = { kind: "empty", message: __("Write a SELECT first"), detail: "" };
@@ -148,7 +156,12 @@ async function run_query() {
 	}
 	running.value = true;
 	try {
-		const out = await call("frappe.analytics.api.run_dataset_query", { query });
+		const out = await call("frappe.analytics.api.run_dataset_query", {
+			query,
+			data_source: source.value,
+			kind: table.value ? "Table" : "SQL",
+			table: table.value,
+		});
 		run.value = out;
 		run_error.value = null;
 		// a run keeps what was said of a column it still gives, and types a new one as it guessed
@@ -238,7 +251,7 @@ const table_state = computed(() => {
 
 // -- Save
 const why_not_save = computed(() => {
-	if (!doc.query.trim()) return __("Write a query first");
+	if (!table.value && !doc.query.trim()) return __("Write a query first");
 	if (run_error.value && !stale.value)
 		return __("The query is refused: change it and run it again");
 	if (!run.value || stale.value)
@@ -501,8 +514,15 @@ const columns_empty = computed(() =>
 					:primary-action="{ label: __('Reload'), onClick: reload }"
 					data-dataset="stale"
 				/>
+				<p v-if="source" class="text-sm text-ink-gray-6" data-dataset="source">
+					{{
+						can_write && table
+							? __("Reads table {0} of Data Source {1}", [table, source])
+							: __("Reads Data Source {0}", [source])
+					}}
+				</p>
 				<SqlBox
-					v-if="can_write"
+					v-if="can_write && !table"
 					v-model="doc.query"
 					:rows="6"
 					:running="running"
