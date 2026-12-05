@@ -1,28 +1,29 @@
 // What a person may do to a saved chart, in one list for the chart page's ⋯ and the charts list's
-// row menu: Rename, Duplicate, Add to Dashboard, then the page's own (Export, Copy Link, Report
-// View), then Delete, in red. Each shows only to whoever may do it.
+// row menu: Rename, Duplicate, Add to Dashboard, Ship with an app (developer mode), then the page's
+// own (Export, Copy Link, Report View), then Delete, in red. Each shows only to whoever may do it.
 import { call } from "frappe-ui";
 
-/** `{read, write, delete, create}` of a chart for the session user. */
+/** `{read, write, delete, create, make_standard}` of a chart for the session user, as the server
+ * allows them: an app's chart is neither changed nor deleted outside developer mode. */
 export async function chart_permissions(name) {
-	const out = await call("frappe.client.get_doc_permissions", {
+	const p = await call("frappe.analytics.page.insights.api.get_permissions", {
 		doctype: "Chart",
-		docname: name,
+		name,
 	});
-	const p = out?.permissions || {};
 	return {
-		read: Boolean(p.read),
-		write: Boolean(p.write),
-		delete: Boolean(p.delete),
-		create: Boolean(p.create),
+		read: Boolean(p?.read),
+		write: Boolean(p?.write),
+		delete: Boolean(p?.delete),
+		create: Boolean(p?.create),
+		make_standard: Boolean(p?.make_standard),
 	};
 }
 
 /**
  * The menu's rows, as `{label, icon, group, theme?, onClick}`, in its order. `may` is
  * chart_permissions' answer (null while it is asked: the rows that need none show); `on` holds a
- * handler for each row a caller offers (rename, duplicate, add, export, copy_link, report_view,
- * remove); a row with no handler is not offered.
+ * handler for each row a caller offers (rename, duplicate, add, ship, export, copy_link,
+ * report_view, remove); a row with no handler is not offered.
  */
 export function chart_menu({ may = null, on = {} }, __) {
 	const chart = __("Chart");
@@ -31,6 +32,13 @@ export function chart_menu({ may = null, on = {} }, __) {
 		{ key: "rename", label: __("Rename"), icon: "pencil", group: chart, needs: "write" },
 		{ key: "duplicate", label: __("Duplicate"), icon: "copy", group: chart, needs: "create" },
 		{ key: "add", label: __("Add to Dashboard"), icon: "layout-dashboard", group: chart },
+		{
+			key: "ship",
+			label: __("Ship with an app"),
+			icon: "package",
+			group: chart,
+			needs: "make_standard",
+		},
 		{ key: "export", label: __("Export"), icon: "download", group: share },
 		{ key: "copy_link", label: __("Copy Link"), icon: "link", group: share },
 		{ key: "report_view", label: __("Open in Report View"), icon: "table", group: share },

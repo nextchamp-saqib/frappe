@@ -22,7 +22,9 @@ import { write_chart } from "../charts.js";
 import DeleteDialog from "../delete_dialog.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import { metric_holders } from "../in_use.js";
-import { copy_href, standard_note } from "../standard.js";
+import { copy_href, standard_menu, standard_note } from "../standard.js";
+import ShipDialog from "../ship_dialog.vue";
+import { use_ship } from "../use_ship.js";
 import NumberCard from "../builder_shell/number_card.vue";
 import { has_values, number_figures } from "../builder_shell/number_figures.js";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
@@ -219,6 +221,17 @@ async function duplicate() {
 	} catch (e) {
 		host.notify?.(error_text(e, __), "red");
 	}
+}
+
+// Ship with an app (developer mode): it keeps its name, and opens again as standard
+const ship = use_ship(host, "Metric", () =>
+	m.ready.value && !m.is_new.value ? m.name.value : null
+);
+const shipping = ref(false);
+async function shipped() {
+	host.notify?.(__("Shipped {0}", [m.name.value]), "green");
+	await m.reload();
+	ship.ask();
 }
 
 // -- Rename and Delete, a writer's, from the page's menu
@@ -449,6 +462,16 @@ function report() {
 				onClick: ask_delete,
 			});
 		}
+		actions.push(
+			...standard_menu(
+				{
+					changers: changers.value,
+					may: ship.may.value,
+					on: { duplicate, ship: () => (shipping.value = true) },
+				},
+				__
+			)
+		);
 		actions.push({ label: __("Copy Link"), onClick: copy_link });
 		actions.push({
 			label: __("Open as form"),
@@ -470,6 +493,8 @@ watch(
 		m.has_source.value,
 		m.is_formula.value,
 		m.refused.value,
+		changers.value,
+		ship.may.value,
 	],
 	report,
 	{ immediate: true }
@@ -700,6 +725,12 @@ ask_before_leaving(host, unsaved, async () => {
 			@discard="discard_question.answer(true)"
 		/>
 		<RenameDialog v-model:open="renaming" :name="m.name.value || ''" @renamed="renamed" />
+		<ShipDialog
+			v-model:open="shipping"
+			doctype="Metric"
+			:name="m.name.value || ''"
+			@shipped="shipped"
+		/>
 		<DeleteDialog
 			v-model:open="deleting"
 			:title="m.title.value"

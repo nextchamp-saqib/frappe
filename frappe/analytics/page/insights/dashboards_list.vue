@@ -111,12 +111,12 @@ const open = (d) => go(host, dashboard_door(d));
 const may = ref({}); // dashboard name -> may delete, asked when its menu opens
 function opened(d) {
 	if (d.name in may.value) return;
-	call("frappe.client.has_permission", {
+	// as the server allows it: an app's is not deleted outside developer mode
+	call("frappe.analytics.page.insights.api.get_permissions", {
 		doctype: "Dashboard",
-		docname: d.name,
-		perm_type: "delete",
+		name: d.name,
 	})
-		.then((r) => (may.value = { ...may.value, [d.name]: Boolean(r?.has_permission) }))
+		.then((r) => (may.value = { ...may.value, [d.name]: Boolean(r?.delete) }))
 		.catch(() => null);
 }
 function menu_for(d) {

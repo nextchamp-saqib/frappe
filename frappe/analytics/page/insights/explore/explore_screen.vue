@@ -39,6 +39,7 @@ import {
 import { chart_menu, chart_permissions, duplicate_chart } from "../chart_actions.js";
 import { standard_note } from "../standard.js";
 import ChartDialogs from "../chart_dialogs.vue";
+import ShipDialog from "../ship_dialog.vue";
 import {
 	card_period,
 	card_subtitle,
@@ -735,9 +736,7 @@ watch(
 		may.value = null;
 		if (!name) return;
 		const p = await chart_permissions(name).catch(() => null);
-		// an app's chart is not renamed or deleted here, whatever the role may do (`get_chart`)
-		if (name === chart_ref.value?.name)
-			may.value = p && chart_ref.value.standard ? { ...p, write: false, delete: false } : p;
+		if (name === chart_ref.value?.name) may.value = p;
 	},
 	{ immediate: true }
 );
@@ -748,6 +747,12 @@ async function duplicate() {
 	} catch (e) {
 		host.notify?.(error_text(e, __), "red");
 	}
+}
+// Ship with an app (developer mode): a standard Chart is named by its title, so it opens by that
+const shipping = ref(false);
+function shipped(name) {
+	host.notify?.(__("Shipped {0}", [chart_ref.value?.title || name]), "green");
+	go(host, chart_href(name), { replace: true });
 }
 function renamed({ title, modified }) {
 	Object.assign(chart_ref.value, { title, modified });
@@ -870,6 +875,7 @@ function menu_rows(page) {
 				...(c && {
 					rename: () => dialogs.value?.rename({ ...c }),
 					duplicate: duplicate,
+					ship: () => (shipping.value = true),
 					remove: () => dialogs.value?.remove({ ...c }),
 				}),
 				...page,
@@ -1338,6 +1344,14 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			@close="menu_closed('add')"
 		/>
 		<ChartDialogs ref="dialogs" @renamed="renamed" @deleted="deleted" />
+		<ShipDialog
+			v-if="chart_ref"
+			v-model:open="shipping"
+			doctype="Chart"
+			:name="chart_ref.name"
+			:title="chart_ref.title"
+			@shipped="shipped"
+		/>
 		<DiscardDialog
 			:open="discarding"
 			:description="

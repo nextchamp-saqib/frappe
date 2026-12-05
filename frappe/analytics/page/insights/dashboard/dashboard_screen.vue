@@ -26,7 +26,9 @@ import RowsDrawer from "../builder_shell/rows_drawer.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { relative_time } from "../dates.js";
 import { dashboard_href, desk_dashboard_href, explore_href } from "../explore_link.js";
-import { copy_href, standard_note } from "../standard.js";
+import { copy_href, standard_menu, standard_note } from "../standard.js";
+import ShipDialog from "../ship_dialog.vue";
+import { use_ship } from "../use_ship.js";
 import { describe } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import { pick_date_field } from "../explore/state.js";
@@ -809,6 +811,17 @@ async function duplicate() {
 	}
 }
 
+// Ship with an app (developer mode): it keeps its name, and opens again as standard
+const ship = use_ship(host, "Dashboard", () => dash.value?.name || null);
+const shipping = ref(false);
+async function shipped() {
+	host.notify?.(__("Shipped {0}", [dash.value.dashboard_name || dash.value.name]), "green");
+	await open();
+	ship.ask();
+}
+// what the menu offers comes after the page is drawn
+watch([changers, ship.may], () => dash.value && !editing.value && report());
+
 // -- the page head
 
 function report() {
@@ -837,6 +850,16 @@ function report() {
 				kind: "primary",
 				onClick: start_editing,
 			});
+		actions.push(
+			...standard_menu(
+				{
+					changers: changers.value,
+					may: ship.may.value,
+					on: { duplicate, ship: () => (shipping.value = true) },
+				},
+				__
+			)
+		);
 		actions.push({
 			label: __("Open as form"),
 			onClick: () =>
@@ -1277,6 +1300,13 @@ const SPAN = {
 				</div>
 			</template>
 		</Dialog>
+		<ShipDialog
+			v-if="dash"
+			v-model:open="shipping"
+			doctype="Dashboard"
+			:name="dash.name"
+			@shipped="shipped"
+		/>
 		<Dialog
 			size="md"
 			v-model:open="deleting"

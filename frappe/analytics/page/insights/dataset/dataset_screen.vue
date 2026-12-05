@@ -30,7 +30,9 @@ import {
 	refused_go,
 	refused_ways,
 } from "../explore_link.js";
-import { copy_href, standard_note } from "../standard.js";
+import { copy_href, standard_menu, standard_note } from "../standard.js";
+import ShipDialog from "../ship_dialog.vue";
+import { use_ship } from "../use_ship.js";
 import DatasetPanel from "./dataset_panel.vue";
 import SqlBox from "./sql_box.vue";
 import { column_problem, merge_columns, stored_columns } from "./columns.js";
@@ -54,6 +56,10 @@ const ready = ref(false);
 const load_error = ref("");
 const refused = ref("");
 const can_write = ref(false);
+// a standard one says whose it is (`get_dataset` answers `standard`), any other who can change it
+const changers = ref(null);
+// a System Manager reads a standard one's query, which no one changes here
+const shows_query = ref(false);
 const doc = reactive({ dataset_name: "", description: null, query: "", columns: [], roles: [] });
 // another database it reads, by its Data Source's title, and what it holds there: SQL in that
 // database's own dialect, or one table read whole (choice 28 A)
@@ -97,6 +103,7 @@ async function load() {
 	ready.value = false;
 	load_error.value = refused.value = "";
 	run.value = rows.value = run_error.value = ran.value = null;
+	shows_query.value = false;
 	rows_error.value = "";
 	rows_failed.value = null;
 	full = null;
@@ -162,6 +169,7 @@ function took(d) {
 	kind.value = full?.kind === "Table" ? "Table" : "SQL";
 	table.value = full?.kind === "Table" ? full.table : null;
 	if (d.reads) reads.value = d.reads;
+	shows_query.value = Boolean(full) && !can_write.value && kind.value === "SQL";
 	snapshot.value = state();
 }
 watch(name, load, { immediate: true });
@@ -569,6 +577,15 @@ async function copy_link() {
 	}
 }
 
+// Ship with an app (developer mode): it keeps its name, and opens again as standard
+const ship = use_ship(host, "Dataset", () => (ready.value && !is_new.value ? name.value : null));
+const shipping = ref(false);
+function shipped() {
+	host.notify?.(__("Shipped {0}", [name.value]), "green");
+	load();
+	ship.ask();
+}
+
 // -- the page head: Desk's, from what the page reports (decision 0010)
 const title = computed(() => (is_new.value ? __("New Dataset") : doc.dataset_name || name.value));
 function report() {
@@ -604,6 +621,16 @@ function report() {
 			actions.push({ label: __("Rename"), onClick: rename });
 			actions.push({ label: __("Delete"), onClick: ask_delete });
 		}
+		actions.push(
+			...standard_menu(
+				{
+					changers: changers.value,
+					may: ship.may.value,
+					on: { duplicate, ship: () => (shipping.value = true) },
+				},
+				__
+			)
+		);
 		actions.push({ label: __("Copy Link"), onClick: copy_link });
 		if (can_write.value)
 			actions.push({
@@ -624,6 +651,8 @@ watch(
 		why_not_save.value,
 		saving.value,
 		panel_open.value,
+		changers.value,
+		ship.may.value,
 	],
 	report,
 	{ immediate: true }
@@ -638,8 +667,6 @@ function unsaved() {
 }
 ask_before_leaving(host, unsaved, () => discard_question.ask());
 
-// a standard one says whose it is (`get_dataset` answers `standard`), any other who can change it
-const changers = ref(null);
 const readonly_note = computed(
 	() => standard_note(changers.value, __) || __("Read only. System Manager can change it.")
 );
@@ -775,6 +802,14 @@ const columns_empty = computed(() => {
 				<p v-else-if="source" class="text-sm text-ink-gray-6" data-dataset="source">
 					{{ __("Reads Data Source {0}", [source]) }}
 				</p>
+				<SqlBox
+					v-if="shows_query"
+					v-model="doc.query"
+					readonly
+					:rows="1"
+					:hint="__('The query it runs. It changes in a copy.')"
+					data-dataset="query-read"
+				/>
 				<SqlBox
 					v-if="can_write && kind === 'SQL'"
 					v-model="doc.query"

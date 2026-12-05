@@ -20,3 +20,18 @@ export function standard_note(changers, __) {
 
 /** Where a copy that `duplicate` made opens. */
 export const copy_href = (doctype, name) => HREF[doctype](name);
+
+/**
+ * A page menu's rows for an app's things, as `{label, onClick}`: Duplicate on a standard one the
+ * reader may copy, the way it is changed; Ship with an app where the server allows it (developer
+ * mode, a System Manager, one of the site's own; `get_permissions`' `make_standard`). `on` holds the
+ * handlers `duplicate` and `ship`.
+ */
+export function standard_menu({ changers = null, may = null, on = {} }, __) {
+	const rows = [];
+	if (changers?.standard && changers.can_duplicate && on.duplicate)
+		rows.push({ label: __("Duplicate"), onClick: on.duplicate });
+	if (may?.make_standard && on.ship)
+		rows.push({ label: __("Ship with an app"), onClick: on.ship });
+	return rows;
+}

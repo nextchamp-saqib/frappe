@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { copy_href, standard_note } from "./standard.js";
+import { copy_href, standard_menu, standard_note } from "./standard.js";
 
 const __ = (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i]);
 
@@ -52,6 +52,51 @@ describe("a standard thing says whose it is (apps-design: A site's change)", () 
     assert.equal(
       copy_href("Chart", "ab12cd34ef"),
       "/desk/insights/charts/ab12cd34ef"
+    );
+  });
+});
+
+describe("a page menu offers what the server allows (ticket 191)", () => {
+  const on = { duplicate: () => "dup", ship: () => "ship" };
+  const labels = (rows) => rows.map((r) => r.label);
+
+  test("a standard one offers Duplicate to whoever may make the copy", () => {
+    const changers = { standard: "ERPNext", can_duplicate: true };
+    assert.deepEqual(labels(standard_menu({ changers, on }, __)), [
+      "Duplicate",
+    ]);
+    assert.deepEqual(
+      labels(
+        standard_menu(
+          { changers: { ...changers, can_duplicate: false }, on },
+          __
+        )
+      ),
+      []
+    );
+  });
+
+  test("the site's own offers no Duplicate here, and Ship only when the server says so", () => {
+    assert.deepEqual(
+      labels(
+        standard_menu({ changers: { roles: ["System Manager"] }, on }, __)
+      ),
+      []
+    );
+    assert.deepEqual(
+      labels(standard_menu({ may: { make_standard: false }, on }, __)),
+      []
+    );
+    assert.deepEqual(
+      labels(standard_menu({ may: { make_standard: true }, on }, __)),
+      ["Ship with an app"]
+    );
+  });
+
+  test("a row whose handler the page does not give is not offered", () => {
+    assert.deepEqual(
+      standard_menu({ may: { make_standard: true }, on: {} }, __),
+      []
     );
   });
 });
