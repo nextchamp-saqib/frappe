@@ -1532,21 +1532,19 @@ export function use_explore(props, { embedded = false } = {}) {
 	// says "in each currency" instead
 	const hides_group = (i, field) =>
 		by_way.value.has(`${i}:${field}`) || apart_labels.value.has(group_key(field));
-	// the values kept apart by currency, by key: their items say "in each currency" (S2)
-	const in_each_currency_keys = computed(() =>
-		apart_labels.value.size
-			? new Set(
-					shown_columns.value
-						.filter(
-							(c) =>
-								c.kind === "metric" &&
-								c.currency_field &&
-								apart_labels.value.has(group_key(c.currency_field))
-						)
-						.map((c) => c.name)
-			  )
-			: new Set()
-	);
+	// the values kept apart by currency: their items say "in each currency" (S2), also by a shown
+	// per-company grouping
+	const in_each_currency_keys = computed(() => {
+		const by_record = [...apart_groups.value].some((k) => !apart_labels.value.has(k));
+		const keys = shown_columns.value.filter(
+			(c) =>
+				c.kind === "metric" &&
+				((c.currency_field && apart_labels.value.has(group_key(c.currency_field))) ||
+					(by_record &&
+						(c.currency_field || c.currency_by || c.fieldtype === "Currency")))
+		);
+		return new Set(keys.map((c) => c.name));
+	});
 	// a grouping as Group By, Order, Show and a step's header say it (critic 6 #15)
 	const group_label = (i, field) =>
 		apart_labels.value.get(group_key(field)) || label_of(i, field);

@@ -91,7 +91,7 @@ function refused_at(k) {
 	const keys = number_keys(step.value, label_of, __);
 	return refused_keys.value.has(keys[k]) ? mixed.value : "";
 }
-// a value read in each currency apart, by a grouping Group By does not show: said on it (S2)
+// a value read in each currency apart: said on it, as its grouping may not be shown (S2)
 function each_currency_at(k) {
 	const apart = ex.in_each_currency_keys?.value;
 	if (!apart?.size || !step.value) return false;
