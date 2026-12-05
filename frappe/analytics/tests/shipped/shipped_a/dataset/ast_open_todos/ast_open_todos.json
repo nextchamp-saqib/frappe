@@ -1,0 +1,41 @@
+{
+ "columns": [
+  {
+   "fieldname": "name",
+   "fieldtype": "Data",
+   "ignore_user_permissions": 0,
+   "label": "Name"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Data",
+   "ignore_user_permissions": 0,
+   "label": "Status"
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Data",
+   "ignore_user_permissions": 0,
+   "label": "Priority"
+  }
+ ],
+ "creation": "2026-12-05 12:00:00.000000",
+ "dataset_name": "AST Open ToDos",
+ "description": "The open ToDos, read by SQL",
+ "docstatus": 0,
+ "doctype": "Dataset",
+ "idx": 0,
+ "is_standard": 1,
+ "kind": "SQL",
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipped A",
+ "name": "AST Open ToDos",
+ "owner": "Administrator",
+ "query": "select name, status, priority from `tabToDo` where status = 'Open'",
+ "roles": [
+  {
+   "role": "System Manager"
+  }
+ ]
+}

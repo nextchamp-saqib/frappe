@@ -1,0 +1,18 @@
+{
+ "certified": 0,
+ "creation": "2026-12-05 12:00:00.000000",
+ "description": "Shipped B's own count of ToDos",
+ "docstatus": 0,
+ "doctype": "Metric",
+ "document_type": "ToDo",
+ "idx": 0,
+ "is_standard": 1,
+ "metric_name": "AST ToDos",
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipped B",
+ "name": "AST ToDos",
+ "owner": "Administrator",
+ "spec": "{\n \"aggregate\": \"count\",\n \"doctype\": \"ToDo\",\n \"filters\": [\n  [\n   \"status\",\n   \"=\",\n   \"Open\"\n  ]\n ],\n \"version\": 1\n}",
+ "type": "Aggregate"
+}

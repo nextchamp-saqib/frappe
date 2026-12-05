@@ -1,0 +1,16 @@
+{
+ "certified": 0,
+ "creation": "2026-12-05 12:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Metric",
+ "idx": 0,
+ "is_standard": 1,
+ "metric_name": "AST Open ToDo Rows",
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipped A",
+ "name": "AST Open ToDo Rows",
+ "owner": "Administrator",
+ "spec": "{\n \"aggregate\": \"count\",\n \"dataset\": \"AST Open ToDos\",\n \"version\": 2\n}",
+ "type": "Aggregate"
+}

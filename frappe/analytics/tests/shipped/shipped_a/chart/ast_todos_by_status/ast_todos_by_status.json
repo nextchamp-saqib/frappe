@@ -1,0 +1,15 @@
+{
+ "chart_name": "AST ToDos by Status",
+ "chart_type": "Bar",
+ "creation": "2026-12-05 12:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Chart",
+ "idx": 0,
+ "is_standard": 1,
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipped A",
+ "name": "AST ToDos by Status",
+ "owner": "Administrator",
+ "spec": "{\n \"group_by\": [\n  \"status\"\n ],\n \"metrics\": [\n  {\n   \"key\": \"ast_todos\",\n   \"metric\": \"AST ToDos\"\n  }\n ],\n \"version\": 1\n}"
+}

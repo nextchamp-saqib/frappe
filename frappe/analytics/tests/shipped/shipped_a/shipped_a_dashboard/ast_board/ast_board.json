@@ -1,0 +1,24 @@
+{
+ "cards": [],
+ "charts": [],
+ "creation": "2026-12-05 12:00:00.000000",
+ "dashboard_name": "AST Board",
+ "docstatus": 0,
+ "doctype": "Dashboard",
+ "idx": 0,
+ "is_default": 0,
+ "is_standard": 1,
+ "items": [
+  {
+   "chart": "AST ToDos by Status",
+   "item_type": "Chart",
+   "width": "Half"
+  }
+ ],
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipped A",
+ "name": "AST Board",
+ "owner": "Administrator",
+ "time_interval": ""
+}

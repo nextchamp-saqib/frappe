@@ -1,0 +1,18 @@
+{
+ "certified": 1,
+ "creation": "2026-12-05 12:00:00.000000",
+ "description": "Every ToDo",
+ "docstatus": 0,
+ "doctype": "Metric",
+ "document_type": "ToDo",
+ "idx": 0,
+ "is_standard": 1,
+ "metric_name": "AST ToDos",
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipped A",
+ "name": "AST ToDos",
+ "owner": "Administrator",
+ "spec": "{\n \"aggregate\": \"count\",\n \"doctype\": \"ToDo\",\n \"version\": 1\n}",
+ "type": "Aggregate"
+}
