@@ -238,8 +238,9 @@ function pick_field(field_level, current = null) {
 	const return_focus = body.value?.getRootNode?.().activeElement || null;
 	return new Promise((resolve) => push(field_level, null, { resolve, current, return_focus }));
 }
-// an editor or a condition step ends with its value; a condition an editor asked for answers it
-function done(value) {
+// an editor or a condition step ends with its value; a condition an editor asked for answers it.
+// `extra` goes with the pick: `or`, a condition's "Or…" (S3)
+function done(value, extra = {}) {
 	// a new column made from a field list: back to that list (past the kinds), picked there; an
 	// editor's question that came along goes back to the list too
 	const made = top.value.level.made;
@@ -269,6 +270,7 @@ function done(value) {
 		item: top.value.crumbs[top.value.crumbs.length - 1],
 		value,
 		path: top.value.crumbs,
+		...extra,
 	});
 }
 
@@ -352,6 +354,7 @@ defineExpose({ back, done, depth });
 			:or="!!level.or"
 			:back="depth > 0"
 			@done="done"
+			@or="(v) => done(v, { or: true })"
 			@back="back"
 		/>
 

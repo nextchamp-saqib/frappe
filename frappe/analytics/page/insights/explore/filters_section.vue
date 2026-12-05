@@ -1,15 +1,16 @@
 <script setup>
 // The panel's Filters (grammar S1 to S3, I1 to I4, A1 to A3, P1 to P6). The period comes first:
 // the date the numbers read and its period ("Any time" until one is picked; choice 9 keeps it the
-// first filter). Then each condition, one item each, joined to the one before by "and" or "or"
-// (choice 11, C), where the step can hold an "or". The section's + opens the step picker on the
-// fields, a pick goes on to its condition; a click on an item opens it on its condition now, with
-// Back to its field.
+// first filter). Then each condition, one item each, joined to the one before by "and", or by
+// "or" where the step can hold one: a condition's "Or…" applies it and opens the picker for the
+// condition it may meet instead (S3). The section's + opens the step picker on the fields, a pick
+// goes on to its condition; a click on an item opens it on its condition now, with Back to its
+// field.
 //
 // Mounted by Explore and by the metric screen. It reads inject("explore"): { step, fields,
 // label_of, at, take, date_field, related, sources? }, one step of one source.
 import { is_docstatus, value_words } from "../field_words.js";
-import { computed, inject, onBeforeUnmount, ref, watch, watchEffect } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -172,9 +173,7 @@ const root = computed(() => {
 					icon: "lucide-sigma",
 					result: field,
 					disabled: refused,
-					title: refused
-						? __("Adds amounts in several currencies: choose how to show them first")
-						: undefined,
+					title: refused ? __("Adds amounts in several currencies") : undefined,
 					next: refused
 						? undefined
 						: () => condition_level(field, { fiscal: fiscal.value }),
@@ -203,10 +202,16 @@ function with_period(level) {
 				});
 		const unit = compared_in(row.field.fieldname);
 		const next = row.next;
-		if (unit && next)
+		// a condition of a step that holds "or" offers "Or…" (S3); the period holds with every one
+		const or = props.joins && !props.readonly && row.key !== d;
+		if ((unit || or) && next)
 			row.next = () => {
 				const step = next();
-				return { ...step, field: { ...step.field, note: unit } };
+				return {
+					...step,
+					...(or && step.kind === "condition" ? { or: true } : {}),
+					...(unit ? { field: { ...step.field, note: unit } } : {}),
+				};
 			};
 	}
 	return level;
@@ -278,7 +283,7 @@ function edit_period(el) {
 	};
 }
 
-function picked({ value, path }) {
+function picked({ value, path, or = false }) {
 	if (path[0]?.result) {
 		const f = path[0].result;
 		const filter = filter_of(f.fieldname, condition_kind(f), value, raw_value(f));
@@ -305,9 +310,45 @@ function picked({ value, path }) {
 	if (!filter && open.value.value?.other && kind !== "date") return;
 	if (!filter) return at >= 0 && remove(at);
 	const filters = [...step.value.filters];
+	const joins = Array.from({ length: filters.length }, (_, i) =>
+		i && step.value.joins?.[i] === "or" ? "or" : "and"
+	);
+	// the condition a filter's "Or…" asked for: right after it, joined by "or" (S3)
+	const after = open.value.or_after;
+	let placed = at;
 	if (at >= 0) filters[at] = filter;
-	else filters.push(filter);
-	step.value.filters = filters;
+	else if (after !== undefined && after < filters.length) {
+		placed = after + 1;
+		filters.splice(placed, 0, filter);
+		joins.splice(placed, 0, "or");
+	} else {
+		placed = filters.length;
+		filters.push(filter);
+		joins.push("and");
+	}
+	Object.assign(step.value, props.joins ? { filters, joins } : { filters });
+	if (or) open_or(placed, name);
+}
+// "Or…": the filter is applied, and the picker opens again under it for what it may meet instead
+const section_el = ref(null);
+function open_or(index, name) {
+	// the nth item of its field, as two filters may name one field
+	const nth = step.value.filters.slice(0, index).filter((f) => f[0] === name).length;
+	nextTick(() => {
+		const el = section_el.value?.$el?.querySelectorAll(
+			`[data-focus-key="filter:${ex.at.value}:${name}"]`
+		)[nth];
+		if (!el) return;
+		open.value = {
+			anchor: el,
+			opener: el,
+			index: -1,
+			current: [],
+			depth: 0,
+			value: null,
+			or_after: index,
+		};
+	});
 }
 function set_period(range) {
 	if (date_index.value >= 0) remove(date_index.value);
@@ -321,8 +362,9 @@ function remove(index) {
 		keep_filters(step.value.filters, step.value.joins, (f, k) => (k === index ? null : f))
 	);
 }
+// a saved "or" turns back to "and"; "or" is made by a condition's "Or…" (S3)
 function toggle_join(k) {
-	if (props.readonly || !props.joins) return;
+	if (props.readonly || !props.joins || step.value.joins?.[k] !== "or") return;
 	const filters = [...step.value.filters];
 	const joins = Array.from({ length: filters.length }, (_, i) =>
 		i && step.value.joins?.[i] === "or" ? "or" : "and"
@@ -387,6 +429,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 
 <template>
 	<Section
+		ref="section_el"
 		:title="__('Filters')"
 		:add_label="__('Add a filter')"
 		:adding="open?.index === -1"
@@ -417,11 +460,9 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 		after "Any time" too, as the item is drawn as every filter is (critic 4 F-21) -->
 		<div v-if="date_field && items.length" class="-my-1 flex py-1" data-join-row>
 			<Tooltip :text="__('The period holds with every filter')">
-				<span
-					class="h-5 rounded-3 bg-surface-gray-2 px-1.5 text-xs leading-5 text-ink-gray-6"
-					data-join="and"
-					>{{ __("and") }}</span
-				>
+				<span class="h-5 px-1.5 text-xs leading-5 text-ink-gray-6" data-join="and">{{
+					__("and")
+				}}</span>
 			</Tooltip>
 		</div>
 		<JoinedRows
