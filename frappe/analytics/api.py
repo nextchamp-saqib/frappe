@@ -1532,11 +1532,14 @@ def get_dataset(name: str) -> dict:
 		"description": doc.description,
 		"columns": datasets.declared(name),
 		"modified": doc.modified,
+		# its source's title only: never its host, the table or the SQL
+		"data_source": doc.data_source,
 		"can_write": "System Manager" in frappe.get_roles(),
 	}
 	if out["can_write"]:
 		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
-		out["reads"] = datasets.doctypes_read(doc.query)
+		# another database's tables are no DocType's
+		out["reads"] = [] if doc.data_source else datasets.doctypes_read(doc.query)
 	return out
 
 
@@ -1552,7 +1555,7 @@ def get_datasets() -> list[dict]:
 	rows = frappe.get_all(
 		"Dataset",
 		filters={"name": ["in", names]},
-		fields=["name", "description", "query", "modified", "modified_by"],
+		fields=["name", "description", "query", "data_source", "modified", "modified_by"],
 	)
 	roles = {}
 	if writer:
@@ -1568,9 +1571,10 @@ def get_datasets() -> list[dict]:
 			"modified": r.modified,
 			"modified_by": r.modified_by,
 			"modified_by_name": frappe.utils.get_fullname(r.modified_by),
+			"data_source": r.data_source,
 		}
 		if writer:
-			d["reads"] = datasets.doctypes_read(r.query)
+			d["reads"] = [] if r.data_source else datasets.doctypes_read(r.query)
 			d["roles"] = sorted(roles.get(r.name, []))
 		out.append(d)
 	return out
@@ -1620,10 +1624,12 @@ def dataset_used_in(name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def run_dataset_query(query: str) -> dict:
-	"""What an unsaved Dataset's query gives, for its writer (`datasets.preview`)."""
+def run_dataset_query(
+	query: str | None = None, data_source: str | None = None, kind: str = "SQL", table: str | None = None
+) -> dict:
+	"""What an unsaved Dataset's query, or table, gives, for its writer (`datasets.preview`)."""
 	check_enabled()
-	return datasets.preview(query)
+	return datasets.preview(query or "", data_source or None, kind, table)
 
 
 def describe_dataset(name: str) -> dict:

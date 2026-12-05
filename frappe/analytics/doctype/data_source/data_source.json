@@ -1,0 +1,178 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "field:title",
+ "creation": "2026-12-05 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "database_type",
+  "enabled",
+  "column_break_main",
+  "host",
+  "port",
+  "database_name",
+  "schema",
+  "account_section",
+  "username",
+  "column_break_account",
+  "password",
+  "ssl_section",
+  "ssl_mode",
+  "ssl_ca",
+  "check_section",
+  "account_can_write",
+  "last_checked",
+  "column_break_check",
+  "last_error"
+ ],
+ "fields": [
+  {
+   "description": "The name people see, also on the Datasets that read it",
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Title",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "MariaDB",
+   "fieldname": "database_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Database Type",
+   "options": "MariaDB\nPostgres",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "column_break_main",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "host",
+   "fieldtype": "Data",
+   "label": "Host",
+   "reqd": 1
+  },
+  {
+   "description": "Empty: the database type's own (3306, 5432)",
+   "fieldname": "port",
+   "fieldtype": "Int",
+   "label": "Port"
+  },
+  {
+   "fieldname": "database_name",
+   "fieldtype": "Data",
+   "label": "Database Name",
+   "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.database_type == 'Postgres'",
+   "description": "Empty: public",
+   "fieldname": "schema",
+   "fieldtype": "Data",
+   "label": "Schema"
+  },
+  {
+   "fieldname": "account_section",
+   "fieldtype": "Section Break",
+   "label": "Account"
+  },
+  {
+   "fieldname": "username",
+   "fieldtype": "Data",
+   "label": "Username",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_account",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Kept encrypted and never shown again, to anyone. To change it, type a new one.",
+   "fieldname": "password",
+   "fieldtype": "Password",
+   "label": "Password"
+  },
+  {
+   "fieldname": "ssl_section",
+   "fieldtype": "Section Break",
+   "label": "SSL"
+  },
+  {
+   "default": "Off",
+   "description": "Required: the connection is encrypted; the server's certificate is not checked",
+   "fieldname": "ssl_mode",
+   "fieldtype": "Select",
+   "label": "SSL Mode",
+   "options": "Off\nRequired"
+  },
+  {
+   "depends_on": "eval:doc.ssl_mode == 'Verify'",
+   "fieldname": "ssl_ca",
+   "fieldtype": "Small Text",
+   "label": "SSL CA Certificate"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "check_section",
+   "fieldtype": "Section Break",
+   "label": "Last Check"
+  },
+  {
+   "description": "Its grants let it change data. Every read runs in a read-only transaction.",
+   "fieldname": "account_can_write",
+   "fieldtype": "Check",
+   "label": "Account Can Write",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_checked",
+   "fieldtype": "Datetime",
+   "label": "Last Checked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_check",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Error",
+   "read_only": 1
+  }
+ ],
+ "icon": "database",
+ "links": [],
+ "modified": "2026-12-05 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Analytics",
+ "name": "Data Source",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 1
+}

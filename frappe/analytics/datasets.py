@@ -14,18 +14,24 @@ The rules that make one safe live here, once:
 - how its SQL runs (`read_rows`): the framework's check of a Query Report's SQL, then on a
   connection of its own, in that connection's read-only transaction, under a statement timeout,
   stopped by the database at `MAX_ROWS` + 1 rows.
+- where it runs: the site's database, or another one a Data Source names (`source_connection`).
+  Only a System Manager reads or writes a Data Source; its secret is read here alone, to connect,
+  and its address must be global unless the site config's `data_source_allowed_hosts` lists it.
 """
 
 import datetime
+import json
+import os
 import re
+import socket
 import time
 from decimal import Decimal
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.analytics.steps import StepSource, convert
 from frappe.analytics.terms import MAX_ROWS, local_dict
-from frappe.utils.safe_exec import check_safe_sql_query
+from frappe.utils.safe_exec import BlockedRequest, check_safe_sql_query, validate_request_address
 
 # how long one read of a Dataset's SQL may run; a chart runs it on every view
 TIMEOUT = 15
@@ -35,6 +41,16 @@ SAMPLE = 100
 FIELDNAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 FIELDTYPES = ("Data", "Int", "Float", "Currency", "Date", "Datetime", "Check", "Link", "Select")
 CURRENCY_CODE = re.compile(r"[A-Z]{3}")
+# how long a Data Source may take to answer a connect, so a host that is down fails fast
+CONNECT_TIMEOUT = 5
+DB_TYPES = {"MariaDB": "mariadb", "Postgres": "postgres"}
+DEFAULT_PORTS = {"MariaDB": 3306, "Postgres": 5432}
+# a Table Dataset's table: `table` or `schema.table`
+TABLE_NAME = re.compile(r"[^.`\"\x00]{1,64}(\.[^.`\"\x00]{1,64})?")
+
+
+class SourceError(frappe.ValidationError):
+	"""A Data Source that is off, cannot be reached, or refused its login."""
 
 
 # who reads one
@@ -100,10 +116,43 @@ def only_writers():
 # how its SQL runs
 
 
-def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[str], list[tuple]]:
+def dataset_rows(doc, limit: int, label: str) -> tuple[list[str], list[tuple]]:
+	"""The rows of a Dataset document, saved or not: its SQL, or its table's declared columns (all of
+	them while none is declared), on its Data Source or the site's database."""
+	if doc.kind == "Table":
+		query = table_query(doc.data_source, doc.table, [c.fieldname for c in doc.columns], label)
+	else:
+		query = doc.query
+	return read_rows(query, limit, label, doc.data_source)
+
+
+def table_query(source: str | None, table: str | None, columns: list[str], label: str) -> str:
+	"""`select <columns> from <table>`, each name quoted for the database it runs on."""
+	table = (table or "").strip()
+	if not TABLE_NAME.fullmatch(table):
+		frappe.throw(
+			_("{0}: give one table name, such as {1} or {2}").format(
+				label, "<code>orders</code>", "<code>sales.orders</code>"
+			),
+			title=_("Dataset table"),
+		)
+	db_type = DB_TYPES[source_type(source)] if source else frappe.db.db_type
+	mark = '"' if db_type == "postgres" else "`"
+
+	def quote(name):
+		return mark + name.replace(mark, mark * 2) + mark
+
+	names = ", ".join(quote(c) for c in columns) if columns else "*"
+	return f"select {names} from {'.'.join(quote(p) for p in table.split('.'))}"
+
+
+def read_rows(
+	query: str, limit: int, label: str | None = None, source: str | None = None
+) -> tuple[list[str], list[tuple]]:
 	"""The column names and at most `limit` rows of a Dataset's SQL, read safely: only a SELECT, on a
 	connection of its own (the caller's transaction is not touched, and only committed rows are
-	read), in that connection's read-only transaction, for at most `TIMEOUT` seconds."""
+	read), in that connection's read-only transaction, for at most `TIMEOUT` seconds. With
+	`source`, on that Data Source's database."""
 	label = label or _("The Dataset")
 	check_safe_sql_query(query or "")
 	# one statement, stopped by the database at the limit; the newline ends a trailing comment
@@ -114,7 +163,7 @@ def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[st
 			_("{0}: its query has a comment that is not closed").format(label), title=_("Dataset query")
 		)
 	wrapped = f"select * from (\n{sql}\n) dataset_rows limit {int(limit)}"
-	db = own_connection()
+	db = source_connection(source, label) if source else own_connection()
 	try:
 		with db.read_only(), db.execution_timeout(TIMEOUT):
 			stop_sqlite_after(db, TIMEOUT)
@@ -144,7 +193,46 @@ def read_rows(query: str, limit: int, label: str | None = None) -> tuple[list[st
 		)
 	finally:
 		db.close()
-	return names, list(rows)
+	return names, plain_rows(names, list(rows), label)
+
+
+def plain_rows(names: list[str], rows: list, label: str) -> list:
+	"""The rows with each value a column type can hold: JSON, arrays, UUIDs, intervals and the like as
+	text, a time with a zone in the site's time zone without it. A binary value refuses its column:
+	the query casts it. A column's values share a type, so its first value decides."""
+	turn = {}
+	for i, name in enumerate(names):
+		value = next((r[i] for r in rows if r[i] is not None), None)
+		if isinstance(value, bytes | bytearray | memoryview):
+			frappe.throw(
+				_("{0}: column {1} holds binary values: cast it to text in the query").format(
+					label, frappe.bold(name)
+				),
+				title=_("Dataset column"),
+			)
+		if isinstance(value, datetime.datetime) and value.tzinfo:
+			turn[i] = in_site_time
+		elif isinstance(value, dict | list | tuple):
+			turn[i] = as_json
+		elif value is not None and not isinstance(
+			value, str | int | float | Decimal | datetime.date | datetime.datetime
+		):
+			turn[i] = str
+	if not turn:
+		return rows
+	return [tuple(turn[i](v) if i in turn and v is not None else v for i, v in enumerate(r)) for r in rows]
+
+
+def in_site_time(value: datetime.datetime) -> datetime.datetime:
+	from zoneinfo import ZoneInfo
+
+	from frappe.utils import get_system_timezone
+
+	return value.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
+
+
+def as_json(value) -> str:
+	return json.dumps(value, default=str, ensure_ascii=False)
 
 
 def refuse_past_cap(rows: list, label: str):
@@ -196,6 +284,204 @@ def own_connection():
 	return db
 
 
+# a Data Source's database
+
+
+def source_type(name: str) -> str:
+	"""The database type of the Data Source `name`: MariaDB or Postgres."""
+	database_type = frappe.db.get_value("Data Source", name, "database_type", cache=True)
+	if not database_type:
+		frappe.throw(_("Data Source {0} not found").format(frappe.bold(name)), frappe.DoesNotExistError)
+	return database_type
+
+
+def source_connection(name: str, label: str):
+	"""A new connection to the Data Source's database, for one read: checked against the address
+	guard before and after it connects. A source that could not be reached is not tried again in
+	the same request."""
+	down = local_dict("analytics_sources_down")
+	if name in down:
+		say_source_failed(name, label, down[name])
+	settings = source_settings(name)
+	if not settings:
+		frappe.throw(_("Data Source {0} not found").format(frappe.bold(name)), frappe.DoesNotExistError)
+	if not settings.enabled:
+		say_source_failed(name, label, _("it is turned off"))
+	try:
+		return connect(settings)
+	except SourceError as e:
+		down[name] = str(e)
+		say_source_failed(name, label, str(e))
+
+
+def source_settings(name: str):
+	"""A Data Source's settings, without its secret."""
+	return frappe.db.get_value(
+		"Data Source",
+		name,
+		[
+			"name",
+			"enabled",
+			"database_type",
+			"host",
+			"port",
+			"database_name",
+			"schema",
+			"username",
+			"ssl_mode",
+		],
+		as_dict=True,
+	)
+
+
+def connect(settings):
+	"""An open connection to a Data Source's database, every setting its own: nothing is taken from
+	the site's config. Its secret is read here, given to the driver and dropped. Raises SourceError
+	in words a System Manager can act on."""
+	from frappe.database import get_db
+
+	host = (settings.host or "").strip()
+	port = int(settings.port or DEFAULT_PORTS[settings.database_type])
+	allowed = allowed_hosts()
+	for address in resolve(host, port):
+		check_address(host, address, allowed)
+	db = get_db(
+		host=host,
+		port=port,
+		user=settings.username,
+		password=source_secret(settings.name),
+		cur_db_name=settings.database_name,
+		db_type=DB_TYPES[settings.database_type],
+		ssl={"mode": "required" if settings.ssl_mode == "Required" else "disabled"},
+		schema=(settings.schema or "public") if settings.database_type == "Postgres" else None,
+		connect_timeout=CONNECT_TIMEOUT,
+	)
+	try:
+		try:
+			db.connect()
+		finally:
+			db.password = None
+		# the address it reached, not the one checked: a name that resolves anew is checked again
+		check_address(host, peer_address(db), allowed)
+	except SourceError:
+		db.close()
+		raise
+	except Exception as e:
+		db.close()
+		raise SourceError(connect_failed(settings, host, port, e)) from None
+	return db
+
+
+def source_secret(name: str) -> str | None:
+	"""The Data Source's password, for its connect only."""
+	from frappe.utils.password import Auth, get_decrypted_password
+
+	try:
+		return get_decrypted_password("Data Source", name, "password")
+	except frappe.ValidationError:
+		frappe.clear_last_message()
+	kept = (
+		frappe.qb.from_(Auth)
+		.select(Auth.name)
+		.where((Auth.doctype == "Data Source") & (Auth.name == name) & (Auth.fieldname == "password"))
+		.limit(1)
+		.run()
+	)
+	if kept:
+		# a site restored without its encryption key
+		raise SourceError(_("its password cannot be read on this site: a System Manager must enter it again"))
+	return None
+
+
+def allowed_hosts() -> set[str]:
+	"""The hosts and addresses the site config lets a Data Source reach although not global."""
+	listed = frappe.conf.get("data_source_allowed_hosts") or []
+	if isinstance(listed, str):
+		listed = [listed]
+	return {str(h).strip().lower() for h in listed if str(h).strip()}
+
+
+def resolve(host: str, port: int) -> list[str]:
+	if not host:
+		raise SourceError(_("it has no host"))
+	try:
+		found = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+	except (socket.gaierror, UnicodeError):
+		raise SourceError(_("its host {0} was not found").format(frappe.bold(host))) from None
+	return list(dict.fromkeys(record[4][0] for record in found))
+
+
+def check_address(host: str, address: str, allowed: set[str]):
+	"""Refuse an address that is not global (loopback, private, link-local, reserved), as a Server
+	Script's request is refused, unless the site config lists the host or the address."""
+	if host.lower() in allowed or address.lower() in allowed:
+		return
+	try:
+		validate_request_address(address)
+	except BlockedRequest:
+		raise SourceError(
+			_(
+				"its host {0} is at {1}, an address of a private network. The site's config allows one in {2}."
+			).format(frappe.bold(host), address, "<code>data_source_allowed_hosts</code>")
+		) from None
+
+
+def peer_address(db) -> str:
+	"""The address the connection's socket reached."""
+	fd = db._conn.fileno() if db.db_type == "mariadb" else db._conn.pgconn.socket
+	with socket.socket(fileno=os.dup(fd)) as sock:
+		return sock.getpeername()[0]
+
+
+# what a failed connect says, by what the driver's words hold
+CONNECT_FAILURES = (
+	(("password authentication failed", "access denied"), _lt("it refused the login of {user}")),
+	(
+		("timeout expired", "timed out", "(110)", "handshake"),
+		_lt("{host} did not answer within {seconds} seconds"),
+	),
+	(
+		("connection refused", "(111)", "can't connect", "could not connect"),
+		_lt("nothing answers at {host}, port {port}"),
+	),
+	(("does not exist", "unknown database"), _lt("it has no database {database}")),
+	(("ssl", "tls"), _lt("its SSL connection failed")),
+)
+
+
+def connect_failed(settings, host: str, port: int, e: Exception) -> str:
+	"""Why a connect failed, in plain words, then the database's own."""
+	words = str(e)
+	low = words.lower()
+	values = {
+		"user": frappe.bold(settings.username),
+		"host": frappe.bold(host),
+		"port": port,
+		"seconds": CONNECT_TIMEOUT,
+		"database": frappe.bold(settings.database_name),
+	}
+	for marks, reason in CONNECT_FAILURES:
+		if any(m in low for m in marks):
+			return _("{0} (the database said: {1})").format(str(reason).format(**values), words)
+	return _("it could not be reached (the database said: {0})").format(words)
+
+
+def say_source_failed(name: str, label: str, reason: str):
+	"""A System Manager is told which Data Source failed and why; anyone else, that a System Manager
+	can see why: never its host, account or the database's words."""
+	if "System Manager" in frappe.get_roles():
+		frappe.throw(
+			_("{0}: Data Source {1} could not be read: {2}").format(label, frappe.bold(name), reason),
+			SourceError,
+			title=_("Data Source"),
+		)
+	frappe.throw(
+		_("{0} could not be read just now. A System Manager can see why.").format(label),
+		SourceError,
+		title=_("Dataset query"),
+	)
+
+
 def guess_columns(names: list[str], rows: list[tuple]) -> list[dict]:
 	"""Columns for what a query gives, typed by its first values, for the writer to confirm: the
 	drivers' type codes differ by database, a value's Python type does not."""
@@ -218,17 +504,21 @@ def guess_columns(names: list[str], rows: list[tuple]) -> list[dict]:
 	return out
 
 
-def preview(query: str) -> dict:
-	"""What a query gives, for its writer before it is saved: its columns typed as a save would type
-	them (a Data column whose first values are all names of one DocType says which), its first rows,
-	how many it gives and how long it took, and the DocTypes it reads. Every guard a read has."""
+def preview(query: str, data_source: str | None = None, kind: str = "SQL", table: str | None = None) -> dict:
+	"""What a query, or a table, gives, for its writer before it is saved: its columns typed as a save
+	would type them (a Data column whose first values are all names of one DocType says which), its
+	first rows, how many it gives and how long it took, and the DocTypes it reads. Every guard a
+	read has."""
 	only_writers()
-	label = _("The query")
+	label = _("The table") if kind == "Table" else _("The query")
+	if kind == "Table":
+		query = table_query(data_source, table, [], label)
 	began = time.monotonic()
-	names, rows = read_rows(query, MAX_ROWS + 1, label)
+	names, rows = read_rows(query, MAX_ROWS + 1, label, data_source)
 	seconds = round(time.monotonic() - began, 2)
 	refuse_past_cap(rows, label)
-	reads = doctypes_read(query)
+	# another database's tables are no DocType's
+	reads = [] if data_source else doctypes_read(query)
 	columns = guess_columns(names, rows)
 	for i, c in enumerate(columns):
 		if c["fieldtype"] == "Data":
@@ -327,7 +617,7 @@ class DatasetSource(StepSource):
 	def __init__(self, key: str, doc):
 		columns = doc.columns
 		began = time.monotonic()
-		names, rows = read_rows(doc.query, MAX_ROWS + 1, _("Dataset {0}").format(frappe.bold(doc.name)))
+		names, rows = dataset_rows(doc, MAX_ROWS + 1, _("Dataset {0}").format(frappe.bold(doc.name)))
 		refuse_past_cap(rows, _("Dataset {0}").format(frappe.bold(doc.name)))
 		# what Explore's foot says: "read from its query now, in 0.21 s"
 		local_dict("analytics_dataset_reads")[doc.name] = {

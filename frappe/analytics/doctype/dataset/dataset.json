@@ -8,10 +8,12 @@
  "field_order": [
   "dataset_name",
   "kind",
+  "data_source",
   "column_break_main",
   "description",
   "query_section",
   "query",
+  "table",
   "columns_section",
   "columns",
   "roles_section",
@@ -29,13 +31,21 @@
   },
   {
    "default": "SQL",
-   "description": "Where its rows come from",
+   "description": "Where its rows come from: a query, or one table",
    "fieldname": "kind",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Kind",
-   "options": "SQL",
+   "options": "SQL\nTable",
    "reqd": 1
+  },
+  {
+   "description": "Another database it reads. Empty: this site's database.",
+   "fieldname": "data_source",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Data Source",
+   "options": "Data Source"
   },
   {
    "fieldname": "column_break_main",
@@ -60,6 +70,14 @@
    "label": "Query",
    "mandatory_depends_on": "eval: doc.kind == 'SQL'",
    "options": "SQL"
+  },
+  {
+   "depends_on": "eval:doc.kind == 'Table'",
+   "description": "One table, such as orders or sales.orders: its declared columns are read",
+   "fieldname": "table",
+   "fieldtype": "Data",
+   "label": "Table",
+   "mandatory_depends_on": "eval:doc.kind == 'Table'"
   },
   {
    "fieldname": "columns_section",
@@ -88,7 +106,7 @@
  ],
  "icon": "table",
  "links": [],
- "modified": "2026-12-04 18:00:00.000000",
+ "modified": "2026-12-05 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

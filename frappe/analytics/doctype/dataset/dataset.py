@@ -29,24 +29,32 @@ class Dataset(Document):
 		from frappe.types import DF
 
 		columns: DF.Table[DatasetColumn]
+		data_source: DF.Link | None
 		dataset_name: DF.Data
 		description: DF.SmallText | None
-		kind: DF.Literal["SQL"]
+		kind: DF.Literal["SQL", "Table"]
 		query: DF.Code | None
 		roles: DF.Table[HasRole]
+		table: DF.Data | None
 	# end: auto-generated types
 
 	def validate(self):
-		"""Only a System Manager writes one. Its query is read-only and runs: run once here, with
-		every guard a read has, its columns are filled when none are declared, else checked against
-		what it gives."""
+		"""Only a System Manager writes one. Its query, or its table, is read-only and runs, on its Data
+		Source or the site's database: run once here, with every guard a read has, its columns are
+		filled when none are declared, else checked against what it gives."""
 		datasets.only_writers()
 		self.dataset_name = (self.dataset_name or "").strip()
+		if self.kind == "Table":
+			self.query = None
+		else:
+			self.table = None
 		label = _("Dataset {0}").format(frappe.bold(self.dataset_name))
-		names, rows = datasets.read_rows(self.query, datasets.SAMPLE, label)
+		names, rows = datasets.dataset_rows(self, datasets.SAMPLE, label)
 		if not self.columns:
 			for c in datasets.guess_columns(names, rows):
-				self.append("columns", c)
+				# a table's column a spec cannot name is left out: a SQL Dataset can rename it
+				if self.kind == "SQL" or datasets.FIELDNAME.fullmatch(c["fieldname"]):
+					self.append("columns", c)
 		datasets.check_columns(self.columns, names, label)
 		self.validate_options()
 		roles = [r.role for r in self.roles]
