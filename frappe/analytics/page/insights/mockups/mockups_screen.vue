@@ -49,6 +49,10 @@ const VIEWS = {
 	dataset_write: defineAsyncComponent(() => import("./round5/write_choice.vue")),
 	dataset_explore: defineAsyncComponent(() => import("./round5/explore_choice.vue")),
 	dataset_readers: defineAsyncComponent(() => import("./round5/readers_choice.vue")),
+	// the sixth round (ticket 185): the Data Source screens
+	source_connect: defineAsyncComponent(() => import("./round6/connect_choice.vue")),
+	source_dataset: defineAsyncComponent(() => import("./round6/dataset_choice.vue")),
+	source_fails: defineAsyncComponent(() => import("./round6/fails_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -86,6 +90,11 @@ const ROUNDS = [
 		title: __("Fifth round: the Dataset screens"),
 		choices: CHOICES.filter((c) => c.round === 5),
 	},
+	{
+		n: 6,
+		title: __("Sixth round: the Data Source screens"),
+		choices: CHOICES.filter((c) => c.round === 6),
+	},
 ];
 // a choice's number on the page: its place, or its own ("22a") where one choice has parts
 const number = (c) => c.number || String(CHOICES.indexOf(c) + 1);
@@ -94,11 +103,13 @@ const ROUND_NAMES = {
 	3: __("Third round"),
 	4: __("Fourth round"),
 	5: __("Fifth round"),
+	6: __("Sixth round"),
 };
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
 const first_of_round_4 = CHOICES.find((c) => c.round === 4)?.id;
 const first_of_round_5 = CHOICES.find((c) => c.round === 5)?.id;
+const first_of_round_6 = CHOICES.find((c) => c.round === 6)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -203,6 +214,22 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						{{
 							__(
 								"The Dataset screens (ticket 179). A Dataset's backend is built (ticket 178): a SQL query a System Manager writes, its typed columns and its readers. No screen knows one yet; the Desk form is the only way in. Three choices: where a Dataset is written, how a person meets one in Explore, and how its readers are told what they see. Each opens with what it is on any site; the samples are over framework DocTypes beside one over sales invoices."
+							)
+						}}
+					</p>
+				</div>
+				<div
+					v-if="!one && c.id === first_of_round_6"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="6"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Sixth round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"The Data Source screens (ticket 185). A Data Source is another database a site reads, such as a support system's MariaDB or a web shop's Postgres; its backend is built (ticket 184) and only the Desk form shows it. Three choices: where Data Sources live and how one is connected, how a Dataset reads one, and what a person sees where a number is read when the source fails. The samples are a help desk's and a web shop's databases; every host and account is invented."
 							)
 						}}
 					</p>

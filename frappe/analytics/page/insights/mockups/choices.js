@@ -887,4 +887,107 @@ export const CHOICES = [
 		touches:
 			"The Dataset page's Readers section (choice 24's panel): A adds a line from what the query reads (its tables, from Link columns and the FROM; a DocType with a permission query or User Permissions in use is named). B and C need a server method that counts, for a role's people, who has a permission query condition or User Permissions on those DocTypes (frappe.permissions; capped). C's list is a Dialog with the island's table; the reader's line goes in result_view.vue. No spec change; no stored key.",
 	},
+	// ---- the sixth round (ticket 185): the Data Source screens, before any is built
+	{
+		id: "source_connect",
+		number: "27",
+		round: 6,
+		wide: true,
+		title: "Where Data Sources live, and how one is connected",
+		ask: "A Data Source is another database this site reads: a support system's MariaDB, a web shop's Postgres. A System Manager gives its type, host, port, database, an account and its password, tests the connection and saves it; Datasets then read their rows from it. Nobody else sees it: a reader of a Dataset meets its name at most. The password is kept and never shown again, to anyone; it can only be replaced. The ideas differ in where this happens. Try each case: none yet, a new one (fill the fields, pick what the far side does on a test above the frame, then Test Connection), saved ones (reopen Helpdesk, or Web Shop whose last test failed; Delete is refused while Datasets read it), and what someone who is not a System Manager sees.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A page of its own, under Definitions",
+				for: "Definitions › Data Sources, beside Metrics and Datasets: a list like theirs, and a page laid out as a Dataset's, the fields at the left and a panel at the right with the last test (when, what failed, what the account may do) and the Datasets that read it, ending with 'New Dataset on it'. Test Connection is in the head, as on the Desk form. Familiar: it is the same family as the pages beside it.",
+				cost: "A sidebar item for a thing a site makes once or twice, shown to System Managers only. A new page and a list to build and keep polished.",
+			},
+			{
+				letter: "B",
+				name: "A dialog from the Datasets list",
+				for: "No place of its own: the Datasets list's More menu has 'Data Sources…', a dialog that lists them with 'New Data Source…' at the end; a source opens in the same dialog with its last test, its fields, Test Connection and Save. A rare thing is reached where it is used, and nothing is added to the sidebar.",
+				cost: "Found only through a More menu. A dialog holds the whole form, so it is tall. Which Datasets read a source is a sentence, not a list to open.",
+			},
+			{
+				letter: "C",
+				name: "Met only when a Dataset needs it",
+				for: "The Dataset page's 'Reads' menu lists this site's database and the saved sources, then 'Connect another database…', which turns the page into the connection's step (Test Connection, then 'Connect and use it'). A saved source is changed from the same menu ('Helpdesk's connection…'). Nobody meets the word Data Source until they need one.",
+				cost: "No list of sources anywhere: one with no Dataset yet is out of sight. Changing a connection starts from a Dataset that reads it. Deleting one is a step inside a Dataset's page.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "The same family as the Datasets and Metrics beside it: a list, a page laid out as a Dataset's, the last test and the Datasets on it in the panel, where a failed test is read again later and a delete is refused with its reasons. It is shown to System Managers only, so nobody else meets it. B hides a source behind a More menu and puts a tall form in a dialog; C leaves a source with no Dataset out of sight.",
+		},
+		touches:
+			"A: a page `page/insights/data_source/` (the form of frappe-ui FormControl and Password, the panel's Connection and Datasets sections of builder_shell's Section and Item), a list beside datasets_list.vue on record_list.vue, a sidebar item shown to System Managers, and the router. B: a dialog on datasets_list.vue. C: a Reads menu and a step on dataset_screen.vue. Server, every idea: the DocType and `test_connection` (ticket 184) as they are; a method that tells the page which Datasets read a source; a save that refuses a private address with the guard's words. Spec: none.",
+	},
+	{
+		id: "source_dataset",
+		number: "28",
+		round: 6,
+		wide: true,
+		title: "A Dataset on a Data Source",
+		ask: "A Dataset reads either this site's database or a Data Source, and holds either SQL in that database's own dialect (MariaDB's or Postgres's, run there as written) or one table, read whole. Its columns are found from what it reads and typed as guessed; the writer confirms them as on any Dataset page, and a Link column is where a join is defined, once (raised_by holds email addresses that are names of User on this site). A reader of the Dataset sees the source's name at most: never its host, its account, its table or its SQL. The ideas differ in how a writer gets to a Dataset on a source. Try a table (pick tickets, then fix raised_by from the hint at the top of its type list), SQL on a source ('Type the sample query', then Run), the source down while writing, and what a reader sees. In every idea, a table over 100,000 rows (sla_events) is refused with a way to SQL.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Reads and kind at the top of the Dataset page",
+				for: "The Dataset page as it is built, with one row at its top: Reads (this site's database or a source), the kind (One table or SQL), and for a table a picker of the source's tables with their row counts. Everything else is the page Saqib picked in 24 A: the rows, the Columns panel with its type picker, Readers.",
+				cost: "Three controls before the rows on a page that had one box. A table is picked by name, its columns seen only once it is read.",
+			},
+			{
+				letter: "B",
+				name: "Begin by browsing",
+				for: "New Dataset opens a browser: the databases, a database's tables with their row counts, a table's columns with the type each will be read as; 'Make a Dataset of tickets' opens the Dataset page on it. 'Write SQL instead…' ends the tables list. A writer sees what is there before choosing.",
+				cost: "A step before every new Dataset, also those on this site's database. The browser is a screen of its own to build. Changing a saved Dataset's table goes back to it.",
+			},
+			{
+				letter: "C",
+				name: "From the source's own page",
+				for: "The source's page (27 A) has a Tables tab: each table with its rows, its columns and 'Make a Dataset'; 'New SQL Dataset on Helpdesk' ends the list. A System Manager who just connected a database finds what to do next on the same page.",
+				cost: "Needs 27 A's page. A writer who starts from the Datasets list has no way to a source's table there. Two places make a Dataset.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "One Dataset page for every Dataset, the one picked in 24 A, with where its rows come from said at its top: a Dataset on another database is not a different thing to learn. B's best part, a table's row count before it is picked, is in A's table picker; C's Tables list can join 27 A's page later as 'New Dataset on it' does.",
+		},
+		touches:
+			"dataset/dataset_screen.vue: a top row (a Reads Dropdown of Data Sources for a System Manager, TabButtons for the kind, a table picker on builder_shell/picker_popover.vue fed by `get_tables` with row counts); the SQL box's line names the source and its dialect (sql_box.vue takes it as a prop). Server: `get_tables` gains each table's row count (information_schema's estimate); the rest is ticket 184's (`run_dataset_query` with `data_source`, `kind`, `table`). B: a browser screen; C: a Tables tab on 27 A's page. Spec: none.",
+	},
+	{
+		id: "source_fails",
+		number: "29",
+		round: 6,
+		wide: true,
+		title: "When a Data Source fails, where a number is read",
+		ask: "A Dataset on a Data Source is read live, so a card, a chart or Explore of it fails when the other database is down (nothing answers within 5 s), slow (its query passes the 15 s limit), or now refuses its login (its password was changed there). A reader is told one neutral sentence, the same for every reason: no host, no account, no database's words. A System Manager is told the reason and given one way to fix it: the source, or the Dataset whose query is slow. Cards on this site's own data are read as always. The ideas differ in where this is said and where Retry is. Try each place, each reason, and each viewer; Retry reads again (and fails again: the source is still down).",
+		ideas: [
+			{
+				letter: "A",
+				name: "In each card, as any failure is",
+				for: "The failed state every card, chart and result has today (frappe-ui's chart card error): the card's own sentence in red with Retry in it, and for a System Manager the reason and 'Open Helpdesk'. Nothing new: a source that fails is one more reason a card fails.",
+				cost: "A dashboard with five cards on one source says it five times, in red, to a reader who can do nothing about it.",
+			},
+			{
+				letter: "B",
+				name: "One note for the page",
+				for: "One Alert at the top of the dashboard, chart or Explore names what could not be read, with Retry (and for a System Manager the reason and the way to fix it); the cards that wait on the source say 'Waiting for Helpdesk' in grey. Said once however many cards read it.",
+				cost: "A new place for a failure, apart from the card it concerns. A note for one card on a long dashboard sits far from it. The page must gather its cards' failures by source.",
+			},
+			{
+				letter: "C",
+				name: "Quiet in place, why on asking",
+				for: "The card says 'Not available just now' in grey, nothing more; 'Why?' opens the reason (the neutral sentence for a reader, the cause and the way for a System Manager). Retry is the card's Refresh in its More menu and the page's own refresh at the top, which exist today.",
+				cost: "A System Manager must ask to learn the cause. Retry is not where the failure is said. A reader may wait for a card that will not come back soon.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "The familiar thing: a card that cannot be read already says so this way, with Retry where the failure is, so a Data Source adds a reason and not a new place. The backend remembers a failed source for the rest of the request, so the cards fail fast and say the same sentence. B's single note is the better answer for a dashboard of many cards on one source; it can be added later if such dashboards are common.",
+		},
+		touches:
+			"A: nothing new on the cards: builder_shell/result_state.vue and number_card.vue show the backend's sentence (ticket 184's `say_source_failed`), with a second button for a System Manager from a flag the error carries (the source's or the Dataset's name). B: an Alert on dashboard_screen.vue, chart and Explore pages, fed by the cards' failures grouped by source; the cards' waiting state. C: a 'Why?' Popover on the card and result, and Refresh in the card's menu. Server: the error says which source or Dataset failed, apart from its words, so the page can offer the way. Spec: none.",
+	},
 ];
