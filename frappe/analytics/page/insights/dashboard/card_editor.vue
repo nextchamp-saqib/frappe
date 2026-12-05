@@ -117,7 +117,6 @@ onMounted(() => emit("ready", markRaw({ ex, changed })));
 					:title_placeholder="ex.save_title.value"
 					:types="ex.current_mode.value === 'number' ? ['Number', 'Table'] : types"
 					:y_placeholder="ex.labels.value[0] || ''"
-					period
 					@update:chart_type="(v) => (ex.chart_type.value = v)"
 					@update:options="set_options"
 				/>

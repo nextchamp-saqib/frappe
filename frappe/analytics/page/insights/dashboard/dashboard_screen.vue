@@ -790,8 +790,8 @@ const access_text = computed(() => {
 	const who = [...(changers.value?.roles || [])];
 	if (changers.value?.owner) who.unshift(changers.value.owner);
 	return who.length
-		? __("You can read this dashboard; {0} can change it", [who.join(__(" or "))])
-		: __("You can read this dashboard");
+		? __("Read only. {0} can change it.", [who.join(__(" or "))])
+		: __("Read only.");
 });
 
 // -- the page head

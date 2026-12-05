@@ -3,12 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  empty_words,
-  many_of,
-  number_empty,
-  number_period_of_range,
-} from "./empty_words.js";
+import { empty_words, many_of, number_empty } from "./empty_words.js";
 
 const __ = (t, a = []) => t.replace(/\{(\d)\}/g, (_, i) => a[i]);
 const company = ["company", "Company", "Company Kaveri Traders"];
@@ -603,20 +598,5 @@ test("several DocTypes are named, never 'data' or 'rows' (ticket 162's #6)", () 
   assert.deepEqual(
     card.actions.map((a) => a.key),
     ["filter:territory"]
-  );
-});
-
-test("a Number's period beside its range says which of the range it is (ticket 162's #7)", () => {
-  assert.equal(
-    number_period_of_range("Dec 2026 (to date)", "Last 12 months", "month", __),
-    "Dec 2026 (to date), the last month of the last 12 months"
-  );
-  assert.equal(
-    number_period_of_range("Q4 2026 (to date)", "This year", "quarter", __),
-    "Q4 2026 (to date), the last quarter of this year"
-  );
-  assert.equal(
-    number_period_of_range("Dec 2026 (to date)", "", "month", __),
-    "Dec 2026 (to date)"
   );
 });

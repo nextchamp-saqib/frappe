@@ -292,12 +292,10 @@ export function card_period({ figure = "", range = "", of_last = false, read = t
 }
 
 /** A card's subtitle (grammar U4, choice 8): what the bar did not reach, then its description,
- * its period unless the person turned the period line off, what the bar reached and its own
- * filters. A filter is always said: a filtered card never reads as unfiltered. What the bar did not
+ * its period, what the bar reached and its own filters. A filter is always said: a filtered card never reads as unfiltered. What the bar did not
  * reach leads, so a long description cut short does not hide it (std 4). */
 export function card_subtitle({
 	description = "",
-	show_period = true,
 	period = "",
 	reached = [],
 	own = [],
@@ -307,7 +305,7 @@ export function card_subtitle({
 	any_time_beside_a_day = false,
 	__ = ID,
 }) {
-	const said_period = show_period && !any_time_beside_a_day ? period : "";
+	const said_period = any_time_beside_a_day ? "" : period;
 	const missed = notes
 		.filter((n) => !n.part)
 		.map((n) => n.short)

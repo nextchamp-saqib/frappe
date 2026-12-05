@@ -304,18 +304,14 @@ test("the period leads the subtitle after the description, then what the bar mis
     card_subtitle(parts),
     "Where our open orders stand · This year · not by week · Agra Builders · Territory is South India"
   );
-  // off: the period goes, a filter of the card's own and what the bar did still show
+  // a stored show_period of false is read as on (S7)
   assert.equal(
     card_subtitle({ ...parts, show_period: false }),
-    "Where our open orders stand · not by week · Agra Builders · Territory is South India"
+    "Where our open orders stand · This year · not by week · Agra Builders · Territory is South India"
   );
   assert.equal(
     card_subtitle({ ...parts, description: "" }),
     "This year · not by week · Agra Builders · Territory is South India"
-  );
-  assert.equal(
-    card_subtitle({ ...parts, description: "", show_period: false }),
-    "Not by week · Agra Builders · Territory is South India"
   );
   assert.equal(card_subtitle({ period: "Last 12 months" }), "Last 12 months");
   assert.equal(card_subtitle({ description: "  ", period: "" }), "");

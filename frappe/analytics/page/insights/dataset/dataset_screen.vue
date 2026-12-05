@@ -428,7 +428,7 @@ function unsaved() {
 }
 ask_before_leaving(host, unsaved, () => discard_question.ask());
 
-const readonly_note = __("You can read this Dataset; a System Manager can change it");
+const readonly_note = __("Read only. System Manager can change it.");
 const columns_empty = computed(() =>
 	run_error.value
 		? __("Its columns show again when the query runs")

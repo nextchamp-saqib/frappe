@@ -29,18 +29,6 @@ function in_period(words, __) {
 	if (COUNTED.test(words)) return __("in the {0}", [lower(words)]);
 	return __("in {0}", [words]);
 }
-/** A Number's period on a page that shows its range too: which of the range it is, so the line
- * and the panel's period item read together ("Dec 2026 (to date), the last month of the last 12
- * months"; grammar U10, ticket 162's #7). Without a range or a grain, the period alone. */
-export function number_period_of_range(figure, range, grain, __ = ID) {
-	if (!figure || !range || !grain) return figure || "";
-	const of = COUNTED.test(range)
-		? __("the {0}", [lower(range)])
-		: RELATIVE.test(range)
-		? lower(range)
-		: range;
-	return __("{0}, the last {1} of {2}", [figure, __(grain), of]);
-}
 const no = (noun, when, __) => (when ? __("No {0} {1}", [noun, when]) : __("No {0}", [noun]));
 
 /** The narrowest cause the server could tell (`why`, the result's `empty`: `api.why_empty`), with
