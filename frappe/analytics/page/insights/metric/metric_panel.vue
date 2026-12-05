@@ -4,7 +4,7 @@
 // (I1) that open the step picker on their current choice (A1), beside the panel (choice 2). The
 // Filters section is Explore's, given the metric as a step. One who may only read the metric
 // meets items that are text, not controls, and one line that says who may change it (I4).
-import { computed, provide, reactive, ref, watch } from "vue";
+import { computed, provide, reactive, ref } from "vue";
 import { call, Select, Switch, Textarea } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -200,16 +200,6 @@ const says_format = computed(() => {
 	const f = m.fields.value.find((x) => x.fieldname === doc.field);
 	return ["Currency", "Percent", "Int"].includes(f?.fieldtype);
 });
-// "Better when" is off unless the metric has one; once shown it stays while the page is open
-const had_direction = ref(false);
-watch(
-	() => [m.name.value, doc.good_direction],
-	([name, now], before) => {
-		if (before && name !== before[0]) had_direction.value = false;
-		if (now) had_direction.value = true;
-	},
-	{ immediate: true }
-);
 const bind = (field) => ({
 	modelValue: doc[field] ?? "",
 	"onUpdate:modelValue": (v) => (doc[field] = v || null),
@@ -403,15 +393,12 @@ const format_text = computed(() =>
 				</template>
 				<span>{{ __("Decimals") }}</span>
 				<Select :options="DECIMALS" v-bind="bind('decimals')" data-metric="decimals" />
-				<!-- only where it was set, so it can be changed or cleared (S14) -->
-				<template v-if="had_direction">
-					<span>{{ __("Better when") }}</span>
-					<Select
-						:options="DIRECTIONS"
-						v-bind="bind('good_direction')"
-						data-metric="good_direction"
-					/>
-				</template>
+				<span>{{ __("Better when") }}</span>
+				<Select
+					:options="DIRECTIONS"
+					v-bind="bind('good_direction')"
+					data-metric="good_direction"
+				/>
 				<span class="text-base text-ink-gray-8">{{ __("Certified") }}</span>
 				<div class="flex justify-end">
 					<Switch
