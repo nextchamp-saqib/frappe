@@ -23,6 +23,7 @@
   "ssl_ca",
   "check_section",
   "account_can_write",
+  "account_rights_known",
   "last_checked",
   "column_break_check",
   "last_error"
@@ -136,6 +137,15 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "description": "Its last test could tell whether its account can change data",
+   "fieldname": "account_rights_known",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Account Rights Known",
+   "read_only": 1
+  },
+  {
    "fieldname": "last_checked",
    "fieldtype": "Datetime",
    "label": "Last Checked",
@@ -154,7 +164,7 @@
  ],
  "icon": "database",
  "links": [],
- "modified": "2026-12-05 18:00:00.000000",
+ "modified": "2026-12-05 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Data Source",

@@ -9,7 +9,7 @@ from frappe import _
 from frappe.analytics import check_enabled, datasets
 from frappe.model.document import Document
 from frappe.rate_limiter import rate_limit
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
 
 # MariaDB privileges that change data or the schema (`SHOW GRANTS`)
 WRITES = frozenset(
@@ -56,6 +56,7 @@ class DataSource(Document):
 		from frappe.types import DF
 
 		account_can_write: DF.Check
+		account_rights_known: DF.Check
 		database_name: DF.Data
 		database_type: DF.Literal["MariaDB", "Postgres"]
 		enabled: DF.Check
@@ -77,7 +78,7 @@ class DataSource(Document):
 		datasets.only_writers()
 		self.title = (self.title or "").strip()
 		self.host = (self.host or "").strip()
-		self.port = self.port or datasets.DEFAULT_PORTS[self.database_type]
+		self.port = cint(self.port) or datasets.DEFAULT_PORTS[self.database_type]
 		if not 0 < self.port < 65536:
 			frappe.throw(_("Port is a number from 1 to 65535"), title=_("Data Source"))
 		if self.database_type == "Postgres":
@@ -145,6 +146,7 @@ class DataSource(Document):
 			self.name,
 			{
 				"account_can_write": int(bool(out.get("can_write"))),
+				"account_rights_known": int(out.get("can_write") is not None),
 				"last_checked": now_datetime(),
 				"last_error": out.get("error"),
 			},
@@ -222,9 +224,11 @@ def test(settings, password: str | None = None) -> dict:
 		db = datasets.connect(settings, password)
 	except datasets.SourceError as e:
 		said = _("The database said: {0}").format(e.said) if e.said else ""
+		# the reason's first sentence is the title; its hint says the rest
+		first = e.reason.split(". ", 1)[0]
 		return {
 			"ok": False,
-			"title": e.reason[:1].upper() + e.reason[1:],
+			"title": first[:1].upper() + first[1:],
 			"detail": " ".join(w for w in (str(e.hint), said) if w),
 			"message": _("{0}: {1}").format(label, e),
 			"error": str(e),

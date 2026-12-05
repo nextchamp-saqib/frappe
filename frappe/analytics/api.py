@@ -1687,7 +1687,8 @@ def get_data_source(name: str) -> dict:
 		"name": doc.name,
 		**{f: doc.get(f) for f in SOURCE_FIELDS},
 		"password_kept": bool(kept),
-		"account_can_write": doc.account_can_write,
+		# True, False, or None while its last test could not tell
+		"account_can_write": bool(doc.account_can_write) if doc.account_rights_known else None,
 		"last_checked": doc.last_checked,
 		"last_error": doc.last_error,
 		"modified": doc.modified,
@@ -1719,6 +1720,16 @@ def save_data_source(source: str | dict, password: str | None = None, name: str 
 		doc.flags.ignore_save_passwords = ["password"]
 	doc.save() if name else doc.insert()
 	return get_data_source(doc.name)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_source_tables(name: str) -> list[dict]:
+	"""A Data Source's tables, each with about how many rows it has, for the Dataset page's table
+	picker."""
+	check_enabled()
+	datasets.only_writers()
+	return frappe.get_doc("Data Source", name).get_tables_with_rows()
 
 
 @frappe.whitelist(methods=["POST"])

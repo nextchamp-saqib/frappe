@@ -348,7 +348,12 @@ class TestDataSourceScreens(DataSourceTestCase):
 		with patch.dict(frappe.local.conf, {"data_source_allowed_hosts": []}):
 			answer = api.test_data_source({**fields, "host": "10.1.2.3"}, password="typed")
 		self.assertIn("private network", answer["title"])
+		self.assertNotIn("data_source_allowed_hosts", answer["title"])
 		self.assertIn("data_source_allowed_hosts", answer["detail"])
+		# saved from the page, whose port is text: refused for its address, not for the port
+		with patch.dict(frappe.local.conf, {"data_source_allowed_hosts": []}), self.refused() as caught:
+			api.save_data_source({"title": f"{PREFIX} Private", **fields, "host": "10.1.2.3", "port": "3306"})
+		self.assertIn("private network", str(caught.exception))
 
 	def test_a_failed_read_says_its_kind_and_links_the_source_for_a_system_manager_only(self):
 		make_source(f"{PREFIX} Gone", {**FAKE, "port": free_port()})
@@ -572,7 +577,7 @@ class SourceKind:
 			frappe.db.set_value("Data Source", self.source, "host", "127.0.0.1")
 			with self.refused(datasets.SourceError) as caught:
 				datasets.read_rows("select 1 as one", 10, "Probe", self.source)
-		self.assertIn("is at 127.0.0.1", str(caught.exception))
+		self.assertIn("<strong>127.0.0.1</strong> is an address of a private network", str(caught.exception))
 
 	def test_its_tables_and_columns_are_listed_for_a_system_manager(self):
 		source = frappe.get_doc("Data Source", self.source)

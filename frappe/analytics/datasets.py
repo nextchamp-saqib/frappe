@@ -456,10 +456,17 @@ def check_address(host: str, address: str, allowed: set[str]):
 	try:
 		validate_request_address(address)
 	except BlockedRequest:
+		where = (
+			_("its host {0} is an address of a private network").format(frappe.bold(host))
+			if host == address
+			else _("its host {0} is at {1}, an address of a private network").format(
+				frappe.bold(host), address
+			)
+		)
 		raise SourceAddressRefused(
-			_(
-				"its host {0} is at {1}, an address of a private network. The site's config allows one in {2}."
-			).format(frappe.bold(host), address, "<code>data_source_allowed_hosts</code>"),
+			_("{0}. The site's config allows one in {1}.").format(
+				where, "<code>data_source_allowed_hosts</code>"
+			),
 			hint=str(SourceAddressRefused.hint).format("<code>data_source_allowed_hosts</code>"),
 		) from None
 
