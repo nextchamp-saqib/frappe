@@ -1362,6 +1362,50 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("group_by", saved)
 		self.assertEqual(saved["metrics"][0]["field"], "own_amount")
 
+	def test_a_screen_reads_two_currencies_apart_and_the_engine_still_refuses_them(self):
+		from frappe.analytics.api import get_chart_data, query
+
+		spec = {
+			"version": 1,
+			"metrics": [self.metric("own_amount")],
+			"filters": [["name", "in", self.amounts]],
+		}
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "AQC Apart",
+				"chart_type": "Number",
+				"spec": frappe.as_json(spec),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		# asked plainly, the sum is refused for every caller (S1)
+		self.assertIn("refused", query(spec))
+		self.assertIn("refused", get_chart_data(chart.name)["result"])
+		# a screen asks for it apart: one number per currency, the first way the engine offers
+		for result in (query(spec, apart=1), get_chart_data(chart.name, apart=1)["result"]):
+			self.assertEqual(result["way"], "per_currency")
+			self.assertNotIn("refused", result)
+			self.assertEqual(self.by_group(result, "currency"), dict.fromkeys(self.currencies, 5))
+		frappe.set_user(self.READER)
+		try:
+			# a reader who may not read the currencies reads each ledger's amounts in its own
+			mine = get_chart_data(chart.name, apart=1)["result"]
+			plain = query(spec)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.clear_last_message()
+		self.assertEqual(mine["way"], "per_company")
+		self.assertEqual(self.by_group(mine, "ledger"), dict.fromkeys(self.ledgers, 7))
+		self.assertIn("refused", plain)
+		# with no way to read it apart, the refusal stays
+		count = {"key": "ledgers", "label": "Ledgers", "doctype": self.LEDGER, "aggregate": "count"}
+		both = query({"version": 1, "metrics": [self.metric(), count]}, apart=1)
+		self.assertEqual(both["refused"]["ways"], [])
+		self.assertNotIn("way", both)
+		# nothing is saved
+		self.assertNotIn("group_by", frappe.parse_json(frappe.db.get_value("Chart", chart.name, "spec")))
+
 	def test_a_tables_way_for_the_visit_has_the_engines_totals(self):
 		from frappe.analytics.api import get_chart_data
 

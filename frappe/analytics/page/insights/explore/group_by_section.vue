@@ -63,8 +63,6 @@ const ranges_of = (name) =>
 	step.value?.calculated.find((c) => c.fieldname === name && c.ui?.ranges) || null;
 
 function value_of(g) {
-	// its name says which values it keeps apart; a record's name ("Company") says it here (critic 7 #7)
-	if (apart(g)) return ex.group_hint(g.field);
 	if (g.interval) return __(INTERVALS.find((i) => i.value === g.interval)?.label || "");
 	const c = ranges_of(g.field);
 	// a Check grouped as it is falls in Yes and No: the item says so, as its picker did (critic 7 #34)
@@ -93,13 +91,19 @@ function steps_of(level) {
 	return made?.kind === "steps" ? made : null;
 }
 function icon_of(g) {
-	if (apart(g)) return "lucide-coins";
 	if (ranges_of(g.field)) return "lucide-ruler";
 	const f = field_of(g.field);
 	return f ? field_icon(f) : "lucide-circle-alert";
 }
 // a group that keeps each currency's amounts apart is named by whose currency it is
 const apart = (g) => Boolean(ex.is_apart?.(g.field));
+// the groupings the product keeps amounts apart by are not items: the value says "in each
+// currency" (S2). Each keeps its place in the step, for the items around it.
+const shown_groups = computed(() =>
+	(step.value?.group || [])
+		.map((g, k) => ({ g, k }))
+		.filter(({ g }) => !ex.hides_group(ex.at.value, g.field))
+);
 function name_of(g) {
 	// what tells two such items apart, never cut: "Currency of Net Sales" (critic 7 #7)
 	if (apart(g)) return ex.group_label(ex.at.value, g.field);
@@ -349,13 +353,13 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 		:title="__('Group By')"
 		:add_label="__('Add a grouping')"
 		:adding="open?.index === -1"
-		:count="step?.group.length || 0"
+		:count="shown_groups.length"
 		:empty="empty_words"
 		data-section-group
 		@add="add"
 	>
 		<Item
-			v-for="(g, k) in step.group"
+			v-for="{ g, k } in shown_groups"
 			:key="k"
 			:icon="icon_of(g)"
 			:label="name_of(g)"

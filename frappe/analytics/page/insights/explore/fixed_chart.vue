@@ -5,8 +5,8 @@
 // choice). A person can still see it, add it to a dashboard, export it, and read About. A List
 // chart is its rows, a page at a time, as its dashboard card reads them; its editor waits on
 // choice 12, so the panel says where it can be changed meanwhile. Amounts of several currencies
-// are refused with the engine's ways: one is shown for the visit, and kept by one who may write.
-import { computed, onMounted, ref, shallowRef, watch } from "vue";
+// show one number per currency (S1).
+import { computed, onMounted, ref, shallowRef } from "vue";
 import { Alert, Button, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -20,8 +20,7 @@ import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
-import { save_as_read } from "../charts.js";
-import { can_retry, error_text, is_changed_since, stale_note } from "../errors.js";
+import { can_retry, error_text, stale_note } from "../errors.js";
 import { describe_filters } from "../dashboard/card_filters.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { range_label } from "../dashboard/periods.js";
@@ -37,7 +36,6 @@ const props = defineProps({
 	title: { type: String, default: "" },
 	panel_open: { type: Boolean, default: true },
 });
-const emit = defineEmits(["kept"]);
 const host = useHost();
 
 const result = shallowRef(null);
@@ -47,18 +45,8 @@ const loading = ref(false);
 const more_loading = ref(false);
 const is_list = computed(() => props.chart.chart_type === "List");
 const PAGE = 20;
-// amounts of several currencies: the engine's refusal, and the way shown for the visit
+// amounts of several currencies that no way reads apart: the engine's refusal
 const refusal = shallowRef(null);
-const way = ref("");
-const taking = ref("");
-const keeping = ref(false);
-// Keep refused: the chart changed since this page read it
-const keep_stale = ref(false);
-watch(
-	() => props.chart,
-	() => (keep_stale.value = false)
-);
-const asks_a_way = computed(() => Boolean(refusal.value) && !way.value);
 
 async function read(start = 0, spec = props.chart.spec) {
 	if (!is_list.value)
@@ -67,6 +55,8 @@ async function read(start = 0, spec = props.chart.spec) {
 			// a Number card compares its last period with the one before
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
 			number: props.chart.chart_type === "Number" ? 1 : 0,
+			// amounts of several currencies, one number per currency (S1)
+			apart: 1,
 		});
 	// an unsaved list is read as Explore reads a list's rows
 	if (!props.chart.name) {
@@ -85,33 +75,29 @@ async function read(start = 0, spec = props.chart.spec) {
 // the fields the chart's own filters name, so a Check reads Yes (critic 5 A-4)
 const filter_fields = shallowRef({});
 
-// a request's answer is shown only while it is the last one asked (a way, then Back)
+// a request's answer is shown only while it is the last one asked
 let request = 0;
 // a Refresh that failed over the result on screen keeps it, said to be old, with Retry (T5)
 const stale = ref(null);
 let shown_time = null;
 async function refresh() {
 	const mine = ++request;
-	// a way's result is not the chart's: a failure over it is not kept
-	const had_way = Boolean(way.value);
 	loading.value = true;
 	stale.value = null;
 	error.value = null;
 	retry.value = false;
 	refusal.value = null;
-	way.value = "";
 	try {
 		const answer = await read();
 		if (mine !== request) return;
 		result.value = answer;
 		shown_time = new Date();
-		// amounts of several currencies are not added: their ways, else the engine's words
-		if (answer?.refused?.ways?.length) refusal.value = answer.refused;
-		else if (answer?.refused) error.value = answer.refused.says;
+		// amounts of several currencies no way reads apart: the engine's words
+		if (answer?.refused) refusal.value = answer.refused;
 	} catch (e) {
 		if (mine !== request) return;
 		// the chart's own spec, asked again: what was on screen still answers it
-		if (can_retry(e) && result.value && !had_way)
+		if (can_retry(e) && result.value)
 			stale.value = {
 				...stale_note(e, shown_time, { __, host }),
 				retry: refresh,
@@ -125,45 +111,6 @@ async function refresh() {
 	}
 }
 onMounted(refresh);
-
-async function take(w) {
-	const mine = ++request;
-	taking.value = w.way;
-	try {
-		const answer = await read(0, w.spec);
-		if (mine !== request) return;
-		result.value = answer;
-		way.value = w.way;
-	} catch (e) {
-		if (mine !== request) return;
-		// the way failed: its error, with Retry reading the chart again
-		refusal.value = null;
-		error.value = error_text(e, __);
-		retry.value = true;
-	} finally {
-		if (mine === request) taking.value = "";
-	}
-}
-async function keep() {
-	const w = refusal.value?.ways.find((x) => x.way === way.value);
-	if (!w) return;
-	keeping.value = true;
-	try {
-		await save_as_read(
-			"Chart",
-			props.chart.name,
-			{ spec: JSON.stringify(w.spec) },
-			props.chart.modified
-		);
-		host.notify?.(__("Kept: {0} reads {1}", [props.title, w.label.toLowerCase()]), "green");
-		emit("kept");
-	} catch (e) {
-		if (is_changed_since(e)) keep_stale.value = true;
-		else host.notify?.(error_text(e, __), "red");
-	} finally {
-		keeping.value = false;
-	}
-}
 
 async function more() {
 	if (!result.value || more_loading.value) return;
@@ -359,31 +306,13 @@ defineExpose({ refresh, result, made_from });
 					/>
 				</template>
 			</Alert>
-			<CurrencyRefusal v-if="asks_a_way" :refused="refusal" :taking="taking" @take="take" />
-			<CurrencyRefusal
-				v-else-if="refusal"
-				class="shrink-0"
-				:refused="refusal"
-				:taken="way"
-				:taken_detail="
-					keep_stale
-						? __('This chart changed since you opened it. Reload to see it.')
-						: chart.can_write
-						? ''
-						: __('For this visit')
-				"
-				:can_keep="Boolean(chart.can_write) && !keep_stale"
-				:keep_detail="__('Save this way to the chart')"
-				:keeping="keeping"
-				@back="refresh()"
-				@keep="keep"
-			/>
-			<ChartNote v-if="limited && !asks_a_way" :note="limited" data-explore="limited" />
+			<CurrencyRefusal v-if="refusal" :refused="refusal" />
+			<ChartNote v-if="limited && !refusal" :note="limited" data-explore="limited" />
 			<!-- a Number is the one number card every screen draws (number_figures.js): a figure per
 			currency or company, never one sum of two; several figures take the result's width, so a
 			figure turns short only when the room the page has cannot hold it whole (critic 7 #14) -->
 			<div
-				v-if="show_chart && !asks_a_way && number_card"
+				v-if="show_chart && !refusal && number_card"
 				class="grid shrink-0 grid-cols-1 gap-3"
 				:class="[number_card.figures.length > 1 ? '' : 'sm:max-w-sm', dim]"
 				:aria-busy="(loading && Boolean(result)) || undefined"
@@ -402,7 +331,7 @@ defineExpose({ refresh, result, made_from });
 			</div>
 			<!-- below md the page scrolls: 58% of a long result would be screens tall -->
 			<div
-				v-else-if="show_chart && !asks_a_way"
+				v-else-if="show_chart && !refusal"
 				class="builder-chart min-h-[180px] shrink-0 basis-[58%] overflow-hidden"
 				:class="[
 					dim,
@@ -431,7 +360,7 @@ defineExpose({ refresh, result, made_from });
 				/>
 			</div>
 			<div
-				v-if="number_failed && !asks_a_way"
+				v-if="number_failed && !refusal"
 				class="grid shrink-0 grid-cols-1 gap-3 sm:max-w-sm"
 				data-explore="chart"
 			>
@@ -445,7 +374,7 @@ defineExpose({ refresh, result, made_from });
 				/>
 			</div>
 			<ResultView
-				v-else-if="!asks_a_way"
+				v-else-if="!refusal"
 				:class="dim"
 				:aria-busy="(loading && Boolean(result)) || undefined"
 				:columns="result?.columns || []"

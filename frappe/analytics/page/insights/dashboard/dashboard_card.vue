@@ -49,7 +49,6 @@ import {
 	is_permission_error,
 	spec_as_run,
 } from "./use_dashboard.js";
-import { way_of } from "../metric/metric_ways.js";
 import { can_retry, stale_note } from "../errors.js";
 import { export_lines } from "../csv.js";
 
@@ -88,11 +87,9 @@ const data = ref(null);
 const error = ref(null);
 const loading = ref(false);
 let request = 0;
-// a number that would add amounts of several currencies: the engine's refusal, with its ways, and
-// the way a reader took for this visit
+// a number that would add amounts of several currencies, which no way reads apart: the engine's
+// refusal (a card asks for the amounts apart, `apart`, S1)
 const refusal = ref(null);
-const way = ref("");
-const taking = ref("");
 
 const is_chart = computed(() => props.item.item_type === "Chart");
 const ex = computed(() => props.editor?.ex || null);
@@ -157,13 +154,6 @@ async function load() {
 		error.value = { message: props.item.locked, permission: true };
 		return;
 	}
-	if (props.editing && way.value && !from_metric.value) {
-		// Edit shows what Save keeps: a way pressed for this visit is not the chart's (a way pressed
-		// in Edit is the panel's, and saved); the way a reader keeps on the metric is theirs, said
-		// so, and stays (critic 8 O2)
-		way.value = "";
-		refusal_kept = null;
-	}
 	const id = ++request;
 	const asked = same_question();
 	loading.value = true;
@@ -188,29 +178,17 @@ async function load() {
 			return;
 		}
 		if (answer.result?.refused) {
-			// amounts of several currencies are not added: the engine says so, with its ways
+			// amounts of several currencies no way reads apart: the engine says so
 			data.value = null;
 			refusal.value = answer.result.refused;
-			if (!ex.value && !way.value) {
-				// a chart of one saved metric reads the way this person keeps on that metric, as
-				// its tile and its page do, never asks again (U1, critic 6 #4)
-				const kept =
-					!kept_declined && (await metric_way(answer.chart.spec, answer.result.refused));
-				if (kept && id === request) {
-					from_metric.value = true;
-					return take(kept);
-				}
-			}
 			return;
 		}
 		data.value = answer;
 		shown_question = asked;
 		shown_time = new Date();
-		// the way shown now, with the refusal it was taken from, for Back
-		if (answer.result?.way && answer.refused) refusal.value = answer.refused;
 	} catch (e) {
 		if (id !== request) return;
-		if (can_retry(e) && data.value && !way.value && asked === shown_question) {
+		if (can_retry(e) && data.value && asked === shown_question) {
 			stale.value = stale_note(e, shown_time, { __, host });
 			return;
 		}
@@ -221,9 +199,6 @@ async function load() {
 			// a refusal of what the card asks is said, with no Retry: a second try gives the same
 			retry: can_retry(e),
 		};
-		// a way that failed, or is no longer offered, is not asked again: Retry reads the refusal
-		way.value = "";
-		refusal_kept = null;
 	} finally {
 		if (id === request) loading.value = false;
 	}
@@ -252,19 +227,12 @@ function saved_args() {
 		// the saved dashboard's own rule for which filter reaches which chart; in Edit the draft's
 		dashboard: props.editing ? undefined : props.dashboard,
 		draft_filters: props.editing ? props.filters : undefined,
+		// amounts of several currencies, one number per currency in the one card (S1)
+		apart: 1,
 	};
 }
 
 async function run_saved() {
-	if (way.value) {
-		// a way taken for this visit: the refusal it came from is kept to go Back to
-		const refused = refusal_kept;
-		const answer = await call("frappe.analytics.api.get_chart_data", {
-			...saved_args(),
-			way: way.value,
-		});
-		return { ...(await with_spec(answer)), refused };
-	}
 	return with_spec(await call("frappe.analytics.api.get_chart_data", saved_args()));
 }
 
@@ -296,62 +264,11 @@ async function run_live() {
 		number: chart_type.value === "Number" ? 1 : 0,
 		// a card is made in Edit: the draft's filters reach it as they will once it is saved
 		draft_filters: props.filters,
+		apart: 1,
 	});
 	const spec = spec_as_run(live_spec.value, run, result.skipped_filters || []);
 	return { result, spec: as_covered(spec, result.covers) };
 }
-
-// -- a refusal's ways: a reader's press shows that way for the visit (get_chart_data's `way`), and
-// writes nothing (std 8: a saved chart changes only by its editor's Save; critic 7 #1). In Edit it
-// is the panel's change, as in Explore, saved with the dashboard's Save: the card opens in the
-// panel and takes it there.
-
-let refusal_kept = null;
-// a way pressed in Edit on a card not open in the panel, taken once the panel has the card
-let way_for_panel = null;
-watch(
-	() => Boolean(ex.value && !ex.value.opening.value),
-	(ready) => {
-		if (!ready || !way_for_panel) return;
-		const w = way_for_panel;
-		way_for_panel = null;
-		ex.value.take_way(w);
-	}
-);
-async function take(w) {
-	if (ex.value) return ex.value.take_way(w);
-	if (props.editing) {
-		way_for_panel = w;
-		emit("select");
-		return;
-	}
-	refusal_kept = refusal.value;
-	taking.value = w.way;
-	way.value = w.way;
-	try {
-		await load();
-	} finally {
-		taking.value = "";
-	}
-}
-// the way kept on the one saved metric a chart shows, if the refusal still offers it
-async function metric_way(spec, refused) {
-	const metrics = spec?.metrics || [];
-	if (metrics.length !== 1 || !metrics[0].metric) return null;
-	return way_of(metrics[0].metric, refused);
-}
-// Back from the kept way reads the refusal for this visit, not the kept way again
-let kept_declined = false;
-// the way shown is the one kept on the chart's metric, not one pressed on this card
-const from_metric = ref(false);
-function back() {
-	kept_declined = true;
-	from_metric.value = false;
-	way.value = "";
-	refusal_kept = null;
-	load();
-}
-const shown_way = computed(() => (data.value?.result?.way && refusal.value ? way.value : ""));
 
 // the rows behind a number read the buckets it was read in: a Number on the dashboard's quarter
 // reads the quarter, not its own months (frappe.analytics.engine.number_for_period)
@@ -562,7 +479,6 @@ function bar_words(key, value) {
 const subtitle = computed(() =>
 	card_subtitle({
 		description: own_options.value.description,
-		show_period: own_options.value.show_period !== false,
 		period: card_period({
 			figure: figure_period.value,
 			range: period_text.value,
@@ -823,7 +739,6 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 		:class="editing ? 'cursor-pointer' : ''"
 		:data-card="item.chart || item._key"
 		:data-card-state="is_chart ? state : 'text'"
-		:data-card-period-off="own_options.show_period === false || undefined"
 		@click="on_click"
 	>
 		<template v-if="is_chart">
@@ -876,7 +791,7 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					</template>
 				</NumberCard>
 
-				<!-- a number that would add two currencies: the compact refusal and its ways -->
+				<!-- a number that would add two currencies, which no way reads apart: the compact refusal -->
 				<ChartContainer
 					v-else-if="state === 'currencies'"
 					:title="title"
@@ -895,20 +810,13 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 						/>
 					</template>
 					<div class="flex h-full items-center">
-						<CurrencyRefusal
-							:refused="refusal"
-							shape="card"
-							:taking="taking"
-							@take="take"
-						/>
+						<CurrencyRefusal :refused="refusal" shape="card" />
 					</div>
 				</ChartContainer>
 
-				<!-- it gives a way's line under it its own row -->
 				<AnalyticsChart
 					v-else-if="state === 'chart'"
 					class="min-h-0 flex-1"
-					:fit="Boolean(shown_way)"
 					:chart_type="chart_type"
 					:columns="result.columns"
 					:rows="result.rows"
@@ -1018,19 +926,6 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 						/>
 					</template>
 				</ResultState>
-				<!-- a way shown for this visit, or the one kept on its metric: which, and Back (or Change) -->
-				<CurrencyRefusal
-					v-if="shown_way && !editing"
-					class="shrink-0 pt-2"
-					:class="on_number_card ? 'px-1' : ''"
-					:refused="refusal"
-					:taken="shown_way"
-					:taken_detail="
-						from_metric ? __('Kept for you on this metric') : __('For this visit')
-					"
-					:back_label="from_metric ? __('Change') : ''"
-					@back="back"
-				/>
 				<!-- a Refresh that failed: the card keeps what it showed and says when that was from -->
 				<div
 					v-if="stale"

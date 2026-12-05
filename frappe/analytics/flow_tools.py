@@ -196,7 +196,8 @@ def insights_query(
 	`compare_to_date` (with `time.interval` and no group) adds the same span of the period before:
 	this year to today against last year to the same day.
 	A refused spec comes back as `error`, with the engine's message; fix the spec and run it again.
-	A number that would add amounts of several currencies comes back as `refused`, with its ways.
+	A number that would add amounts of several currencies comes back as `refused`, with its ways:
+	run the first, one number per currency, as every screen shows it.
 	The answer has `explore`, the link that opens this spec in Explore.
 	"""
 	check_enabled()

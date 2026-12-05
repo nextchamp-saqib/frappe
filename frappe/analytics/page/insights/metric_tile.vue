@@ -3,20 +3,17 @@
 // change against last month, on the number card a dashboard draws (number_card.vue), one figure
 // per currency. It asks the query engine itself, as the session user, and tells the page when the
 // user may not compute it, so the page leaves it out. A metric whose amounts are in several
-// currencies shows the engine's ways on the tile; the one pressed is kept for that person
-// (metric_ways.js) and read on every later visit, here and on the metric's page.
+// currencies shows one figure per currency (S1).
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import CurrencyRefusal from "./builder_shell/currency_refusal.vue";
 import NumberCard from "./builder_shell/number_card.vue";
 import { has_values, number_figures } from "./builder_shell/number_figures.js";
 import { number_empty } from "./empty_words.js";
 import { metric_href } from "./explore_link.js";
 import { plural } from "./explore/state.js";
-import { keep_way, way_of } from "./metric/metric_ways.js";
 
 const props = defineProps({
 	metric: { type: Object, required: true },
@@ -26,10 +23,6 @@ const emit = defineEmits(["denied", "open"]);
 const host = useHost();
 const loading = ref(true);
 const result = shallowRef(null);
-// the engine's refusal of currencies, and the way shown in its place
-const refusal = shallowRef(null);
-const way = shallowRef(null);
-const taking = ref("");
 const number = computed(() =>
 	result.value
 		? number_figures(result.value.columns, result.value.rows, {
@@ -43,25 +36,18 @@ const number = computed(() =>
 
 onMounted(load);
 
-const ask = (spec) => call("frappe.analytics.api.query", { spec, compare_to_date: 1 });
-
 async function load() {
 	try {
-		const answer = await ask({
-			version: 1,
-			metrics: [{ metric: props.metric.name }],
-			time: { interval: "month", range: { last: 1, unit: "year" } },
+		result.value = await call("frappe.analytics.api.query", {
+			spec: {
+				version: 1,
+				metrics: [{ metric: props.metric.name }],
+				time: { interval: "month", range: { last: 1, unit: "year" } },
+			},
+			compare_to_date: 1,
+			// amounts of several currencies, one figure per currency (S1)
+			apart: 1,
 		});
-		if (answer.refused?.ways?.length) {
-			refusal.value = answer.refused;
-			const kept = await way_of(props.metric.name, answer.refused);
-			if (kept) {
-				result.value = await ask(kept.spec);
-				way.value = kept;
-				return;
-			}
-		}
-		result.value = answer;
 	} catch {
 		// a source the user may not read, or anything else the engine refuses: not shown
 		emit("denied", props.metric.name);
@@ -70,20 +56,6 @@ async function load() {
 	}
 }
 
-async function take(w) {
-	taking.value = w.way;
-	try {
-		result.value = await ask(w.spec);
-		way.value = w;
-		// shown either way; one that could not be kept is asked again on the next visit
-		keep_way(props.metric.name, w.way).catch(() => {});
-	} catch {
-		emit("denied", props.metric.name);
-	} finally {
-		taking.value = "";
-	}
-}
-const asks_a_way = computed(() => Boolean(refusal.value && !way.value));
 // nothing in the twelve months it reads, or nothing yet this month: one empty state, said as
 // that (T3, critic 5 #13), never "No data to show" beside "0 vs 1–1 Nov"
 const nothing_yet = computed(() => number.value?.nothing_yet || "");
@@ -108,9 +80,7 @@ const empty_message = computed(() => {
 		__
 	).message;
 });
-const subtitle = computed(() =>
-	[number.value?.period, way.value?.label].filter(Boolean).join(" · ")
-);
+const subtitle = computed(() => number.value?.period || "");
 
 // a real link, so Ctrl+click and middle-click open a new tab: the metric's page
 const href = metric_href(props.metric.name);
@@ -122,14 +92,12 @@ function on_click(event) {
 </script>
 
 <template>
-	<!-- a link, but not while its ways are buttons: those cannot sit in a link -->
-	<component
-		:is="asks_a_way ? 'div' : 'a'"
-		:href="asks_a_way ? undefined : href"
+	<a
+		:href="href"
 		class="block min-w-0 rounded-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-outline-gray-4 [&_[data-slot=chart-card]]:hover:border-outline-gray-3"
 		:title="metric.description || metric.metric_name || metric.name"
 		data-metric-tile
-		@click="!asks_a_way && on_click($event)"
+		@click="on_click"
 	>
 		<NumberCard
 			:title="__(metric.metric_name || metric.name)"
@@ -137,7 +105,7 @@ function on_click(event) {
 			:figures="number?.figures || []"
 			:delta="number?.delta || null"
 			:loading="loading"
-			:error="asks_a_way ? '' : result?.refused?.says || ''"
+			:error="result?.refused?.says || ''"
 			:retry="!result?.refused"
 			:empty="empty"
 			:empty_message="empty_message"
@@ -151,9 +119,6 @@ function on_click(event) {
 					:aria-label="__('Certified')"
 				/>
 			</template>
-			<template v-if="asks_a_way" #body>
-				<CurrencyRefusal :refused="refusal" shape="card" :taking="taking" @take="take" />
-			</template>
 		</NumberCard>
-	</component>
+	</a>
 </template>

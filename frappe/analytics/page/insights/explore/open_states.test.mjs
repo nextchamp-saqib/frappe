@@ -21,13 +21,9 @@ test("critic 6 #30: a saved chart still loading has nothing to save", () => {
     unsaved({ chart: { name: "Net Sales" }, saved, own: changed }),
     true
   );
-  // the same steps said two ways, or a way taken for this visit only
+  // the same steps said two ways
   assert.equal(
     unsaved({ chart: {}, saved, own: changed, same: () => true }),
-    false
-  );
-  assert.equal(
-    unsaved({ chart: {}, saved, own: changed, only_visit: true }),
     false
   );
   // no saved chart: Explore's own work is never "unsaved changes to a chart"

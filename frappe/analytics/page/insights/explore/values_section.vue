@@ -38,7 +38,6 @@ import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
 import { list_rows } from "./result_columns.js";
-import { keep_as_own } from "./way_groups.js";
 import {
 	INTERVALS,
 	number_keys,
@@ -92,6 +91,18 @@ function refused_at(k) {
 	const keys = number_keys(step.value, label_of, __);
 	return refused_keys.value.has(keys[k]) ? mixed.value : "";
 }
+// a value read in each currency apart, by a grouping Group By does not show: said on it (S2)
+function each_currency_at(k) {
+	const apart = ex.in_each_currency_keys?.value;
+	if (!apart?.size || !step.value) return false;
+	return apart.has(number_keys(step.value, label_of, __)[k]);
+}
+// in place of the item's other words: beside them it pushed the value's name out of a narrow panel
+function with_each_currency(value, k) {
+	if (!each_currency_at(k)) return value;
+	const each = __("in each currency");
+	return value && typeof value === "object" ? { ...value, text: each } : each;
+}
 const names = computed(() => ex.values?.value || ex.labels.value);
 const dated = computed(() => Boolean(step.value?.group.some((g) => g.interval)));
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
@@ -122,9 +133,9 @@ function item_label(n, k) {
 	if (!n.where?.length || n.show_as || own_name(n)) return label(n, k);
 	return product_name({ ...n, where: [] }).replace(COMPANY, "");
 }
+// the product's Count, until the person makes it theirs (grammar U8): greyed, with no word (S11)
+const default_count = computed(() => shows_default_count(step.value));
 function item_value(n) {
-	// the product's Count, until the person makes it theirs (grammar U8)
-	if (shows_default_count(step.value)) return __("default");
 	const was = value(n);
 	// an amount's currency has a short form, so the field's name keeps its room (critic 4 F-3)
 	const unit = currency_short(n, was);
@@ -588,8 +599,8 @@ function picked({ item, value, path }) {
 		// first, naming it, never silently (A4, N6, critic 5 C-10)
 		const later = ex.gone_with((s) => (s.numbers = numbers));
 		if (later.length) return (asking.value = { k, resting: [], later, change: numbers });
-		// a currency way taken for the value as it was is taken again for it (critic 7 #8)
-		ex.retake_way?.(ex.at.value, product_name(old));
+		// the groups a currency way added for the value as it was go (critic 7 #8, S1)
+		ex.drop_way_groups(ex.at.value);
 		return set_numbers(numbers);
 	}
 	set_numbers(
@@ -678,23 +689,13 @@ function remove(k) {
 	if (resting.length || later.length) return (asking.value = { k, resting, later });
 	set_numbers(shown.value.filter((_, i) => i !== k));
 	drop_month();
-	keep_way_group();
+	drop_way_group();
 }
-// a group a currency way added stays when the amounts it kept apart go: it is the person's now,
-// and the panel says so once (grammar N6)
-function keep_way_group() {
-	const i = ex.at.value;
-	const g = step.value.group.find((x) => ex.by_way?.value.has(`${i}:${x.field}`));
-	if (!g) return;
+// the groups a currency way added go with the last amount they kept apart (S2: Group By does not
+// show them, so none may stay unseen)
+function drop_way_group() {
 	const amount = (n) => n.kind === "field" && field_of(n.field)?.fieldtype === "Currency";
-	if (shown.value.some(amount)) return;
-	step.value.group = keep_as_own(step.value, g.field);
-	ex.note.value = {
-		text: __("{0} stays in Group By, as yours now", [ex.label_of(i, g.field)]),
-		description: __(
-			"It was added to keep each currency apart. Remove it from Group By if you do not need it."
-		),
-	};
+	if (!shown.value.some(amount)) ex.drop_way_groups(ex.at.value);
 }
 const asking = ref(null);
 function remove_with_formulas() {
@@ -702,12 +703,12 @@ function remove_with_formulas() {
 	asking.value = null;
 	if (later.length) ex.asked();
 	if (change) {
-		ex.retake_way?.(ex.at.value, product_name(shown.value[k]));
+		ex.drop_way_groups(ex.at.value);
 		return set_numbers(change);
 	}
 	set_numbers(shown.value.filter((x, i) => i !== k && !resting.includes(x)));
 	drop_month();
-	keep_way_group();
+	drop_way_group();
 }
 const asking_words = computed(() => {
 	if (!asking.value) return "";
@@ -911,8 +912,9 @@ function metric_doc(n) {
 			v-for="(n, k) in shown"
 			:key="k"
 			:icon="icon(n)"
-			:label="item_label(n, k)"
-			:value="refused_at(k) || item_value(n)"
+			:label="default_count ? '' : item_label(n, k)"
+			:placeholder="default_count ? item_label(n, k) : ''"
+			:value="default_count ? '' : refused_at(k) || with_each_currency(item_value(n), k)"
 			:removable="Boolean(step.numbers.length)"
 			:active="open?.index === k"
 			:focus_key="`value:${ex.at.value}:${k}`"

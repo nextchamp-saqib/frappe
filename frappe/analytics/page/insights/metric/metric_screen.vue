@@ -19,7 +19,6 @@ import { number_empty } from "../empty_words.js";
 import { plural } from "../explore/state.js";
 import ChartNote from "../chart/chart_note.vue";
 import { write_chart } from "../charts.js";
-import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import DeleteDialog from "../delete_dialog.vue";
 import DiscardDialog from "../discard_dialog.vue";
 import { metric_holders } from "../in_use.js";
@@ -69,15 +68,11 @@ const number = computed(() =>
 		? number_figures(m.number.value.columns, m.number.value.rows, { locale: host.locale, __ })
 		: null
 );
-// amounts of several currencies: their ways in place of the number until one is taken
-const asks_a_way = computed(
-	() => Boolean(m.refusal.value) && !m.refusal.value.ways.some((w) => w.way === m.way.value)
-);
 // no rows: a count of 0 or a sum of nothing is said once, in the number's place, with no empty
 // axis and no empty table beside it (T3, N7); in Desk's words for an empty list
 const empty = computed(() => {
 	const r = m.number.value;
-	if (!r || m.error.value || asks_a_way.value || r.refused) return false;
+	if (!r || m.error.value || r.refused) return false;
 	return !has_values(r.columns, r.rows);
 });
 // the one empty state's words and buttons, as every empty number says them (critic 6 #11): each
@@ -202,13 +197,13 @@ watch(
 );
 const readonly_note = computed(() => {
 	// a refused reader cannot read its numbers: the refusal says so, and nothing beside it says
-	// "You can read this metric" (critic 6 #9)
+	// "Read only" (critic 6 #9)
 	if (m.can_write.value || m.refused.value) return "";
 	const who = [...(changers.value?.roles || [])];
 	if (changers.value?.owner) who.unshift(changers.value.owner);
 	return who.length
-		? __("You can read this metric; {0} can change it", [who.join(__(" or "))])
-		: __("You can read this metric");
+		? __("Read only. {0} can change it.", [who.join(__(" or "))])
+		: __("Read only.");
 });
 
 // -- Rename and Delete, a writer's, from the page's menu
@@ -376,15 +371,8 @@ async function copy_link() {
 		host.notify?.(link, "blue");
 	}
 }
-// the way kept for this person over several currencies goes where the metric goes: Explore opens
-// with it applied, and Add to Dashboard's card reads by it (U1)
-const kept_way = computed(
-	() => m.refusal.value?.ways.find((w) => w.way === m.way.value && w.spec) || null
-);
 const explore_link = computed(() =>
-	kept_way.value
-		? explore_href({ doctype: m.doc.document_type || undefined, spec: kept_way.value.spec })
-		: m.doc.dataset
+	m.doc.dataset
 		? explore_href({ dataset: m.doc.dataset, metric: m.name.value })
 		: explore_href({ doctype: m.doc.document_type || undefined, metric: m.name.value })
 );
@@ -556,16 +544,6 @@ ask_before_leaving(host, unsaved, async () => {
 					dismissible
 					@dismiss="m.restored.value = false"
 				/>
-				<CurrencyRefusal
-					v-if="m.refusal.value && !asks_a_way"
-					class="shrink-0"
-					:refused="m.refusal.value"
-					:taken="m.way.value"
-					:taken_detail="__('Kept for you on this metric')"
-					:back_label="__('Change')"
-					data-metric="way"
-					@back="m.take_way(null)"
-				/>
 				<!-- a metric the person may not read says so once, in the page's own state below -->
 				<NumberCard
 					v-if="(m.is_formula.value || m.has_source.value) && !m.refused.value"
@@ -582,9 +560,7 @@ ask_before_leaving(host, unsaved, async () => {
 					"
 					:refused="m.refused.value ? m.error.value : ''"
 					:error="
-						m.refused.value || asks_a_way
-							? ''
-							: m.error.value || m.number.value?.refused?.says || ''
+						m.refused.value ? '' : m.error.value || m.number.value?.refused?.says || ''
 					"
 					:retry="!m.number.value?.refused && m.error_retry.value"
 					:empty="empty"
@@ -601,14 +577,6 @@ ask_before_leaving(host, unsaved, async () => {
 							theme="blue"
 							:label="__('Certified')"
 							data-metric="certified-badge"
-						/>
-					</template>
-					<template v-if="asks_a_way" #body>
-						<CurrencyRefusal
-							:refused="m.refusal.value"
-							shape="card"
-							:taking="m.loading.value ? m.way.value : ''"
-							@take="m.take_way"
 						/>
 					</template>
 				</NumberCard>

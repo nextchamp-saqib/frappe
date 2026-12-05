@@ -144,11 +144,13 @@ def query(
 	totals: bool | int = False,
 	draft_filters: str | list | None = None,
 	number: bool | int = False,
+	apart: bool | int = False,
 ) -> dict:
 	"""A spec's result, as the session user. `interval` replaces the spec's, where it has one.
 	`number`: drawn as a Number card, a value with no currency is one figure (`RunOptions.number`).
 	`totals`: with a Table's total row, the spec run without its groups (`engine.totals`).
-	`draft_filters`: a dashboard's filters as Edit holds them, for a card not saved yet."""
+	`draft_filters`: a dashboard's filters as Edit holds them, for a card not saved yet.
+	`apart`: a number refused for adding amounts of several currencies is read apart (`read_apart`)."""
 	check_enabled()
 	parsed = parse(spec)
 	record_filters = ()
@@ -158,7 +160,10 @@ def query(
 	options = run_options(
 		filters, time_range, compare_to_date, interval=interval, record_filters=record_filters, number=number
 	)
-	result = with_why_empty(engine.run(parsed, options), parsed, options)
+	result = engine.run(parsed, options)
+	if frappe.utils.cint(apart):
+		parsed, result = read_apart(parsed, result, options)
+	result = with_why_empty(result, parsed, options)
 	if frappe.utils.cint(totals):
 		# asked, always answered: an ungrouped result's one row is its own total
 		result["totals"] = (
@@ -262,6 +267,7 @@ def get_chart_data(
 	page_length: int = 20,
 	way: str | None = None,
 	draft_filters: str | list | None = None,
+	apart: bool | int = False,
 ) -> dict:
 	"""A saved Chart and its result. A dashboard's time range, when it has one, replaces the chart's
 	own, and `any` reads every date; its `interval` replaces the chart's, where the chart has one.
@@ -270,8 +276,9 @@ def get_chart_data(
 	last period with the same days of the one before. A List chart answers a page of its rows from
 	`start`. A user who cannot read a source gets the lock, which the dashboard shows in place of
 	the chart. A chart refused for adding amounts of several currencies answers, with `way`, that
-	way's result for this request only: as the user, with the chart's request, nothing saved.
-	`draft_filters`, a dashboard's filters as Edit holds them, are read in place of the saved ones."""
+	way's result for this request only: as the user, with the chart's request, nothing saved; with
+	`apart`, the first way it offers (`read_apart`). `draft_filters`, a dashboard's filters as Edit
+	holds them, are read in place of the saved ones."""
 	check_enabled()
 	filters = loads(filters)
 	record_filters = ()
@@ -313,6 +320,8 @@ def get_chart_data(
 			if way and (taken := way_of(result, way)):
 				spec = parse(taken["spec"])
 				result = {**engine.run(spec, options), "way": way}
+			elif frappe.utils.cint(apart):
+				spec, result = read_apart(spec, result, options)
 			if doc.chart_type == "Table" and (spec.group_by or spec.interval) and _shows_totals(doc):
 				result["totals"] = engine.totals(spec, options, result.get("columns", ()))
 	except frappe.PermissionError:
@@ -451,6 +460,18 @@ def way_of(result: dict, way: str) -> dict | None:
 	if result.get("refused"):
 		refuse(_("{0} is not a way this chart offers").format(way))
 	return None
+
+
+def read_apart(spec: Spec, result: dict, options: RunOptions) -> tuple[Spec, dict]:
+	"""A result refused for adding amounts of several currencies, read the first way the engine
+	offers instead: one number per currency, else each in its company's currency where the reader
+	may not read the currencies (S1). The result names the way it took (`way`). With no way, the
+	refusal stays. Nothing is saved: the spec itself is still refused unsplit."""
+	ways = (result.get("refused") or {}).get("ways") or ()
+	if not ways:
+		return spec, result
+	taken = parse(ways[0]["spec"])
+	return taken, {**engine.run(taken, options), "way": ways[0]["way"]}
 
 
 def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict:

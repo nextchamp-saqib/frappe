@@ -81,14 +81,9 @@ import {
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
-import {
-	apart_hint,
-	currency_group_labels,
-	group_key,
-	keeps_currencies_apart,
-} from "./result_columns.js";
+import { currency_group_labels, group_key, keeps_currencies_apart } from "./result_columns.js";
 import { as_field, kind_of, of_parent } from "./new_columns.js";
-import { mark_way_groups, way_group_keys, without_way_groups } from "./way_groups.js";
+import { way_group_keys, without_way_groups } from "./way_groups.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
 function browser_storage() {
@@ -141,20 +136,12 @@ export function use_explore(props, { embedded = false } = {}) {
 	const own_steps = computed(() =>
 		over.value ? without_over(steps.value, over.value.at, over.value.parts) : steps.value
 	);
-	// a refusal's way taken on a saved chart: shown for this visit, not a change to the chart, so
-	// picking one never marks another person's chart as changed (critic 125 #7). Back returns to
-	// the steps as they were; Keep, for one who may change the chart, makes it an edit to save.
-	// {way, refused, before, after}: the steps as JSON before and after the way
-	const visit = shallowRef(null);
-	const only_visit = () =>
-		Boolean(visit.value) && JSON.stringify(steps.value) === visit.value.after;
 	// a saved chart still loading has its steps as saved: nothing changed yet (critic 6 #30)
 	const dirty = computed(() =>
 		unsaved({
 			chart: chart_ref.value,
 			saved: saved_steps.value,
 			own: own_steps.value,
-			only_visit: only_visit(),
 			same: (a, b) => same_steps(a, b, ctx.value),
 		})
 	);
@@ -167,7 +154,6 @@ export function use_explore(props, { embedded = false } = {}) {
 		() =>
 			!embedded &&
 			baseline.value !== null &&
-			!only_visit() &&
 			steps.value.length > 0 &&
 			JSON.stringify(steps.value) !== baseline.value
 	);
@@ -183,9 +169,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	// the items of the panel the reader may not read, by section, each `{label, remove}`: a result
 	// refused for one offers to remove it (critic 8 #12)
 	const refused_parts = reactive({});
-	// the engine refused a number that would add amounts of several currencies, with its ways
+	// the engine refused a number that would add amounts of several currencies and offered no way
+	// to read them apart (each result is asked for apart, S1)
 	const refused = shallowRef(null);
-	const taking = ref("");
 	function load_failed(e) {
 		load_error.value = plain_error(e);
 		load_kind.value =
@@ -496,6 +482,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				// step's Order
 				const out = await ask("frappe.analytics.api.query", {
 					spec: to_spec(steps.value, i, ctx.value),
+					apart: 1,
 				});
 				if (mine !== request) return;
 				rows.value = rows_of_result(out);
@@ -544,6 +531,8 @@ export function use_explore(props, { embedded = false } = {}) {
 					number: type_at(i) === "Number" ? 1 : 0,
 					// a Table's total row: the spec run without its groups, right for an average too
 					totals: type_at(i) === "Table" ? 1 : 0,
+					// amounts of several currencies, one number per currency (S1)
+					apart: 1,
 				});
 				if (mine !== request) return;
 				result.value = out;
@@ -664,65 +653,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	);
 
 	// the groups a way of a refusal added, by step: "step:field", read from the marks the steps
-	// keep (way_groups.js), so a saved chart and a kept draft know them. Its value removed, the
-	// panel says the group stays as the person's (grammar N6)
+	// keep (way_groups.js), so a saved chart and a kept draft know them; Group By leaves them out
+	// (S2)
 	const by_way = computed(() => way_group_keys(steps.value));
-	// a way of a refusal is an edit like any other: its spec's steps in place of the ones it
-	// fixes, each keeping how it is drawn, unsaved until Save; undoing it is removing its group
-	async function take_way(way) {
-		// a way fixes the step that was refused: an earlier one when the rows shown read it, and the
-		// steps after it stay (critic 6 #1)
-		const named = refused.value?.step;
-		const at_step = named
-			? steps.value.findIndex((_s, k) => result_name(steps.value, k, ctx.value) === named)
-			: -1;
-		const i = at_step >= 0 ? at_step : shown.value;
-		const before = JSON.stringify(steps.value);
-		const was_saved = Boolean(chart_ref.value) && !embedded && !changed.value && !dirty.value;
-		const from = refused.value;
-		taking.value = way.way;
-		try {
-			const next = await steps_for_spec(way.spec, steps.value[i]?.chart_type || null);
-			if (!next) {
-				error.value = __("Explore cannot show this way. Open the chart's own page.");
-				return;
-			}
-			next.forEach((s, k) => {
-				const before = steps.value[k];
-				if (!before) return;
-				// a number stays a number: a figure per currency or company, not a bar each
-				s.chart_type = before.chart_type || (mode(before) === "number" ? "Number" : null);
-				if (before.options) s.options = before.options;
-			});
-			steps.value = [
-				...next.map((s, k) => mark_way_groups(s, steps.value[k], way.way)),
-				...steps.value.slice(i + 1),
-			];
-			at.value = Math.min(at.value, steps.value.length - 1);
-			if (was_saved)
-				visit.value = {
-					way: way.way,
-					refused: from,
-					before,
-					after: JSON.stringify(steps.value),
-				};
-		} finally {
-			taking.value = "";
-		}
-	}
-
-	function visit_back() {
-		const v = visit.value;
-		if (!v) return;
-		visit.value = null;
-		steps.value = JSON.parse(v.before);
-		at.value = Math.min(at.value, steps.value.length - 1);
-	}
-	// the way becomes the person's edit, which Save then keeps
-	function visit_keep() {
-		visit.value = null;
-	}
-
 	// a field of a linked record reads as its path in a heading: "Customer › Territory"
 	function heading(c) {
 		// an added column is headed by its kind, "% change", when there is one value it can
@@ -815,9 +748,10 @@ export function use_explore(props, { embedded = false } = {}) {
 			other: false,
 		});
 		copy[i].numbers = ["Min", "Max"].map((aggregate) => ({ kind: "field", aggregate, field }));
-		let out = await call("frappe.analytics.api.query", { spec: to_spec(copy, i, ctx.value) });
-		const way = out?.refused?.ways?.find((w) => w.way === "per_currency");
-		if (way) out = await call("frappe.analytics.api.query", { spec: way.spec });
+		const out = await call("frappe.analytics.api.query", {
+			spec: to_spec(copy, i, ctx.value),
+			apart: 1,
+		});
 		const rows = (out?.rows || []).filter((r) => r.length >= 2);
 		const ends = (k) => rows.map((r) => r[r.length - k]).filter((v) => typeof v === "number");
 		const lo = ends(2);
@@ -886,40 +820,18 @@ export function use_explore(props, { embedded = false } = {}) {
 		} else s.calculated.push(field);
 		return field.fieldname;
 	}
-	// A currency way's groups rest on the amounts of the values it was taken for: a value changed,
-	// or a column one reads, they go, and the way is taken again once the result asks for it, so
-	// no grouping stays that the person did not pick (critic 7 #8, A4, N6)
-	const retaking = ref(null); // {i, way, label}
+	// A currency way's groups, kept on a chart before the screens read amounts apart themselves
+	// (S1), rest on the amounts of the values it was taken for: a value changed, or a column one
+	// reads, they go; the result reads the amounts apart again where they need it
 	function way_rests_on(i, field) {
 		const reads = (n) => [n, ...(n.parts || [])].some((p) => p.field === field.fieldname);
-		if ((steps.value[i].numbers || []).some(reads))
-			retake_way(i, field.label || field.fieldname);
+		if ((steps.value[i].numbers || []).some(reads)) drop_way_groups(i);
 	}
-	/** Step i's groups a way added go, and the way is taken again if the result asks for it;
-	 * `label` names what changed. */
-	function retake_way(i, label) {
+	/** Step i's groups a way added go. */
+	function drop_way_groups(i) {
 		const s = steps.value[i];
-		const { group, way, count } = without_way_groups(s);
-		if (!count) return;
-		s.group = group;
-		retaking.value = { i, way, label };
+		if (s.group.some((g) => g.way)) s.group = without_way_groups(s).group;
 	}
-	watch(loading, (now) => {
-		const r = retaking.value;
-		if (now || !r || error.value) return;
-		retaking.value = null;
-		const way = refused.value?.ways?.find((w) => w.way === r.way);
-		if (way) {
-			take_way(way);
-			note.value = {
-				text: __("{0} changed: {1}, taken again for it", [r.label, way.label]),
-			};
-		} else
-			note.value = {
-				text: __("{0} changed: Group By no longer keeps each currency apart", [r.label]),
-				description: __("The way that grouped by currency was taken for it as it was."),
-			};
-	});
 
 	// -- saving
 
@@ -993,7 +905,6 @@ export function use_explore(props, { embedded = false } = {}) {
 		chart_ref.value = { name, title, can_write: true, modified };
 		saved_steps.value = JSON.stringify(own_steps.value);
 		baseline.value = JSON.stringify(steps.value);
-		visit.value = null;
 		clear_draft();
 		return { charts: [name] };
 	}
@@ -1212,7 +1123,6 @@ export function use_explore(props, { embedded = false } = {}) {
 		note.value = null;
 		draft_ready = false;
 		chart_ref.value = null;
-		visit.value = null;
 		fixed.value = null;
 		saved_steps.value = null;
 		take_saved = false;
@@ -1617,8 +1527,26 @@ export function use_explore(props, { embedded = false } = {}) {
 			)
 	);
 	const is_apart = (field) => apart_groups.value.has(group_key(field));
-	// what its item says after its name: nothing after "Currency of …" (critic 7 #7)
-	const group_hint = (field) => apart_hint(apart_labels.value.has(group_key(field)), __);
+	// a grouping the product keeps amounts apart by, which Group By does not show (S2): one a
+	// currency way added, or one by an amount's own currency ("Currency of Net Sales"); the value
+	// says "in each currency" instead
+	const hides_group = (i, field) =>
+		by_way.value.has(`${i}:${field}`) || apart_labels.value.has(group_key(field));
+	// the values kept apart by currency, by key: their items say "in each currency" (S2)
+	const in_each_currency_keys = computed(() =>
+		apart_labels.value.size
+			? new Set(
+					shown_columns.value
+						.filter(
+							(c) =>
+								c.kind === "metric" &&
+								c.currency_field &&
+								apart_labels.value.has(group_key(c.currency_field))
+						)
+						.map((c) => c.name)
+			  )
+			: new Set()
+	);
 	// a grouping as Group By, Order, Show and a step's header say it (critic 6 #15)
 	const group_label = (i, field) =>
 		apart_labels.value.get(group_key(field)) || label_of(i, field);
@@ -1629,7 +1557,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		ranks_each_currency,
 		apart_groups,
 		is_apart,
-		group_hint,
+		hides_group,
+		in_each_currency_keys,
 		group_label,
 		steps,
 		at,
@@ -1647,13 +1576,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		error_document,
 		refused_parts,
 		refused,
-		visit,
-		visit_back,
-		visit_keep,
-		taking,
-		take_way,
 		by_way,
-		retake_way,
+		drop_way_groups,
 		reopen: () => open().catch(load_failed),
 		opening,
 		page_size,

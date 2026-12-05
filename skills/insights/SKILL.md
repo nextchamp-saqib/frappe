@@ -89,7 +89,7 @@ There is no `timespan` key: a period is always `time.range`.
 ## Answer
 
 - Give the number or the few rows that answer the question, the metric and filters you used, and the period with its dates. If `limited_by` is in the result, say the user's permissions limit the numbers to the records it names, or, for an entry with `rule`, to the records of that DocType they can read (and `limited_by_note`, when it is there). If `empty_periods_not_filled` is in it, periods with no rows are left out: a missing period has no rows, so its count or sum is 0.
-- If the result has `refused` for several currencies, do not choose. Say that the amounts are in several currencies. Give each way's `label` and `leads_to`, and ask which way. Run the spec of the way the person takes, and save that spec. If the person's words already say ("per company", "in each currency"), take that way and say which you took. Never add currencies and never convert them.
+- If the result has `refused` for several currencies, run the spec of its first way, as every screen shows it: one number per currency (or each company's, where the person may not read the currencies). Give the numbers with their currencies, and say they are in several currencies. Take another way only when the person's words say it ("per company"). Save the spec the person asked for, not the way's: every screen reads it one number per currency. Never add currencies and never convert them.
 - Link what opens it: `explore` from `insights_query` for a spec not saved, `link` for what you saved. Explore opens every spec; one it cannot change yet it shows read only and says why. Write links as Markdown, such as `[Revenue by month](/desk/insights/charts/abc123)`.
 
 ## Keep it

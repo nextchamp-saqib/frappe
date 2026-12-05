@@ -44,12 +44,7 @@ import {
 	describe_filters,
 	has_day_filter,
 } from "../dashboard/card_filters.js";
-import {
-	empty_words,
-	many_of,
-	number_empty as empty_number,
-	number_period_of_range,
-} from "../empty_words.js";
+import { empty_words, many_of, number_empty as empty_number } from "../empty_words.js";
 import { filter_item_selector } from "./open_states.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { report_view_href, rows_counted } from "../report_view.js";
@@ -64,7 +59,6 @@ import StepSections from "./step_sections.vue";
 import { head_options } from "./head_menu.js";
 import { export_lines } from "../csv.js";
 import { orderable_groups, other_refusal, show_words } from "./order.js";
-import { hold_focus } from "../builder_shell/focus_back.js";
 import ShowEditor from "./show_editor.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import {
@@ -129,30 +123,6 @@ const made_from = computed(() =>
 	ex.fixed.value ? fixed_el.value?.made_from || [] : made_from_steps(ex.steps.value, __)
 );
 
-// Keep: the way shown for the visit becomes the chart's, saved at once
-const keeping_way = ref(false);
-// a way taken: the grouping it added takes the focus, where the change shows; with none, Group
-// By's + (critic 5 C-21: the button that had it is gone, and the focus fell to the page)
-async function take_way(way) {
-	const i = ex.at.value;
-	const had = new Set((ex.steps.value[i]?.group || []).map((g) => g.field));
-	await ex.take_way(way);
-	const k = (ex.steps.value[i]?.group || []).findIndex((g) => !had.has(g.field));
-	hold_focus(
-		() =>
-			root_el.value?.querySelector(`[data-focus-key="group:${i}:${k}"]`) ||
-			root_el.value?.querySelector("[data-section-group] [data-add]")
-	);
-}
-async function keep_way() {
-	keeping_way.value = true;
-	ex.visit_keep();
-	try {
-		await save_chart();
-	} finally {
-		keeping_way.value = false;
-	}
-}
 // what the chart drew: a chart that could not be drawn is a table, which the rows already are
 const drawn = ref(null);
 const drawn_as_table = computed(
@@ -345,23 +315,10 @@ const subtitle = computed(() => {
 	const range = ex.steps.value[0]?.range;
 	const line = card_subtitle({
 		description: o.description,
-		show_period: o.show_period !== false,
 		any_time_beside_a_day: !range && step_filters.value.some(has_day_filter),
 		period: card_period({
-			// beside the panel's period item, the Number's period says which of it it is (U10)
-			figure: number_period_of_range(
-				number_card.value?.period || "",
-				// a range of one such period (This month by Month) is that period: nothing to add
-				range && !(range.calendar && range.unit === result.value?.covers?.interval)
-					? period_words(range, {
-							__,
-							locale: host.locale,
-							day: value_formats(host).day,
-					  })
-					: "",
-				result.value?.covers?.interval || "",
-				__
-			),
+			// as a card says it, beside the panel's period item (S6)
+			figure: number_card.value?.period || "",
 			range: range
 				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
 				: __("Any time"),
@@ -802,16 +759,9 @@ const reader_note = computed(() => {
 	if (!c || c.can_write || !changers.value) return "";
 	const who = [...(changers.value.roles || [])];
 	if (changers.value.owner) who.unshift(changers.value.owner);
-	const can = who.length
-		? __("You can read this chart; {0} can change it.", [who.join(__(" or "))])
-		: __("You can read this chart.");
-	return [
-		can,
-		may.value?.create
-			? __("What you change here stays yours: Save as Chart keeps it as your own chart.")
-			: __("What you change here is not saved."),
-		__("It counts only the records you may read."),
-	].join(" ");
+	return who.length
+		? __("Read only. {0} can change it.", [who.join(__(" or "))])
+		: __("Read only.");
 });
 // a chart being opened, or that failed to open, is still the chart its address names (critic 5 B-6)
 const page_title = computed(
@@ -1020,7 +970,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			:chart="ex.fixed.value"
 			:title="chart_ref?.title || ''"
 			:panel_open="panel_open"
-			@kept="ex.reopen()"
 		/>
 		<!-- a chart or a question from the address, not read yet: the first landing's picker would
 		take the focus and leave the Tab order inside the panel once it goes -->
@@ -1102,7 +1051,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:y_placeholder="ex.labels.value[0] || ''"
 						:title_placeholder="offered_title"
 						:slices="slices"
-						period
 						@update:chart_type="(v) => (ex.chart_type.value = v)"
 						@update:options="(v) => (ex.chart_options.value = v)"
 					/>
@@ -1157,20 +1105,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						/>
 					</template>
 				</Alert>
-				<!-- a way taken on a saved chart, for this visit: which, Back, and Keep for its editor -->
-				<CurrencyRefusal
-					v-if="ex.visit.value && !ex.refused.value"
-					class="mb-3"
-					:refused="ex.visit.value.refused"
-					:taken="ex.visit.value.way"
-					:can_keep="Boolean(chart_ref?.can_write)"
-					:keep_detail="__('Save this way to {0}', [chart_ref?.title || ''])"
-					:taken_detail="__('For this visit; the chart is unchanged')"
-					:keeping="keeping_way"
-					data-explore="currency-visit"
-					@back="ex.visit_back"
-					@keep="keep_way"
-				/>
 				<!-- what the result is: its title where the page's head does not say it, and its period
 				and filters (U4), over whatever shows under it -->
 				<div
@@ -1195,15 +1129,13 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						data-explore="limited"
 					/>
 				</div>
-				<!-- a number that would add two currencies: the ways in place of the result, under its period
-					line as any result is (critic 5 A-7) -->
+				<!-- a number that would add two currencies, which no way reads apart: in place of the
+					result, under its period line as any result is (critic 5 A-7) -->
 				<CurrencyRefusal
 					v-if="ex.refused.value"
 					class="min-h-[240px] flex-1 rounded-5 border border-outline-gray-2"
 					:refused="ex.refused.value"
-					:taking="ex.taking.value"
 					data-explore="currency-refusal"
-					@take="take_way"
 				/>
 				<template v-if="show_chart && !ex.refused.value">
 					<div

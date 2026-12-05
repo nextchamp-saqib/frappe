@@ -2,10 +2,10 @@
 // #44, #11). use_explore.js and explore_screen.vue call them.
 
 /** Whether a chart's steps differ from it as saved. Nothing changed while the saved steps are not
- * known yet (a saved chart still loading: `saved` null), nor when the only change is a way taken
- * for this visit (`only_visit`). `same(a, b)` compares two step lists as the screen reads them. */
-export function unsaved({ chart, saved, own, only_visit = false, same = () => false }) {
-	if (!chart || saved === null || saved === undefined || only_visit) return false;
+ * known yet (a saved chart still loading: `saved` null). `same(a, b)` compares two step lists as
+ * the screen reads them. */
+export function unsaved({ chart, saved, own, same = () => false }) {
+	if (!chart || saved === null || saved === undefined) return false;
 	if (JSON.stringify(own) === saved) return false;
 	return !same(JSON.parse(saved || "[]"), own);
 }
