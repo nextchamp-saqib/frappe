@@ -69,15 +69,13 @@ function apply() {
 		<p v-if="draft.some && after" class="text-sm text-ink-gray-5" data-show-after>
 			{{ __("Taken from the groups the filter on the result keeps") }}
 		</p>
-		<div v-if="draft.some" class="flex flex-col gap-1">
-			<Switch
-				v-model="draft.other"
-				size="sm"
-				:label="__('The rest as one row, Other')"
-				:disabled="Boolean(other_why)"
-				data-show-other
-			/>
-			<p v-if="other_why" class="text-sm text-ink-gray-5">{{ other_why }}</p>
-		</div>
+		<!-- where the rest cannot be one row, no switch is shown (S9) -->
+		<Switch
+			v-if="draft.some && !other_why"
+			v-model="draft.other"
+			size="sm"
+			:label="__('The rest as one row, Other')"
+			data-show-other
+		/>
 	</EditorStep>
 </template>
