@@ -115,6 +115,9 @@ class Database:
 		password=None,
 		port=None,
 		cur_db_name=None,
+		ssl=None,
+		schema=None,
+		connect_timeout=None,
 	):
 		self.setup_type_map()
 		self.socket = socket
@@ -123,6 +126,10 @@ class Database:
 		self.user = user
 		self.password = password
 		self.cur_db_name = cur_db_name
+		# None: the site config's (`get_db`)
+		self.ssl = ssl
+		self.schema = schema
+		self.connect_timeout = connect_timeout
 		self._conn = None
 
 		self.transaction_writes = 0

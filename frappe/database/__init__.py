@@ -61,18 +61,37 @@ def drop_user_and_database(db_name, db_user):
 		return frappe.database.postgres.setup_db.drop_user_and_database(db_name, db_user)
 
 
-def get_db(socket=None, host=None, user=None, password=None, port=None, cur_db_name=None):
+def get_db(
+	socket=None,
+	host=None,
+	user=None,
+	password=None,
+	port=None,
+	cur_db_name=None,
+	db_type=None,
+	ssl=None,
+	schema=None,
+	connect_timeout=None,
+):
+	"""A connection to a database, not yet open. Every setting left out is the site's own
+	(`db_type`, and the SSL settings and Postgres schema of its config); one given is used as
+	given, so a connection to another database takes nothing from the site's config.
+
+	`ssl`: `{"mode": "disabled" | "required"}`; left out, MariaDB takes the site config's `db_ssl_*`.
+	`connect_timeout`: seconds."""
 	import frappe
 
 	conf = frappe.local.conf
+	db_type = db_type or conf.db_type
+	settings = {"ssl": ssl, "schema": schema, "connect_timeout": connect_timeout}
 
-	if conf.db_type == "postgres":
+	if db_type == "postgres":
 		import frappe.database.postgres.database
 
 		return frappe.database.postgres.database.PostgresDatabase(
-			socket, host, user, password, port, cur_db_name
+			socket, host, user, password, port, cur_db_name, **settings
 		)
-	elif conf.db_type == "sqlite":
+	elif db_type == "sqlite":
 		import frappe.database.sqlite.database
 
 		return frappe.database.sqlite.database.SQLiteDatabase(cur_db_name=cur_db_name)
@@ -80,7 +99,7 @@ def get_db(socket=None, host=None, user=None, password=None, port=None, cur_db_n
 		import frappe.database.mariadb.database
 
 		return frappe.database.mariadb.database.MariaDBDatabase(
-			socket, host, user, password, port, cur_db_name
+			socket, host, user, password, port, cur_db_name, **settings
 		)
 
 

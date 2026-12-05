@@ -3549,3 +3549,44 @@ class TestBacktickIdentifierConversion(UnitTestCase):
 				self.assertTrue(body.startswith('"') and body.endswith('"'), body)
 				for run in body[1:-1].split('""'):  # every quote char must be in an escaped pair
 					self.assertNotIn('"', run, f"identifier closed early: {body}")
+
+
+SITE_CONNECTION = {"db_ssl_ca": "/site/ca.pem", "db_ssl_check_hostname": True, "db_schema": "site_schema"}
+
+
+class TestConnectionToAnotherDatabase(UnitTestCase):
+	"""A connection given its settings takes none of the site config's (`get_db`)."""
+
+	def test_mariadb_takes_the_given_ssl_and_timeout(self):
+		from frappe.database.mariadb.database import MariaDBDatabase
+
+		with patch.dict(frappe.conf, SITE_CONNECTION):
+			site = MariaDBDatabase(host="db.example.com", user="u").get_connection_settings()
+			other = MariaDBDatabase(
+				host="db.example.com", user="u", ssl={"mode": "required"}, connect_timeout=5
+			).get_connection_settings()
+			plain = MariaDBDatabase(host="db.example.com", user="u", ssl={"mode": "disabled"})
+		self.assertEqual(site["ssl"], {"ca": "/site/ca.pem", "check_hostname": True})
+		self.assertNotIn("ssl", other)
+		self.assertEqual((other["ssl_mode"], other["connect_timeout"]), ("REQUIRED", 5))
+		self.assertEqual(plain.get_connection_settings()["ssl_mode"], "DISABLED")
+
+	def test_postgres_takes_the_given_schema_ssl_and_timeout(self):
+		from frappe.database.postgres.database import PostgresDatabase
+
+		class Stop(Exception):
+			pass
+
+		with (
+			patch.dict(frappe.conf, SITE_CONNECTION),
+			patch("frappe.database.postgres.database.psycopg.connect", side_effect=Stop) as connect,
+		):
+			other = PostgresDatabase(
+				host="db.example.com", user="u", schema="sales", ssl={"mode": "required"}, connect_timeout=5
+			)
+			self.assertEqual(other.db_schema, "sales")
+			self.assertEqual(PostgresDatabase(host="db.example.com").db_schema, "site_schema")
+			with self.assertRaises(Stop):
+				other.get_connection()
+		settings = connect.call_args.kwargs
+		self.assertEqual((settings["sslmode"], settings["connect_timeout"]), ("require", 5))

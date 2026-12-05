@@ -167,20 +167,33 @@ class MariaDBConnectionUtil:
 		if self.password:
 			conn_settings["password"] = self.password
 
-		# Configure SSL settings
-		if frappe.conf.db_ssl_ca:
-			ssl_config = {
-				"ca": frappe.conf.db_ssl_ca,
-				"check_hostname": frappe.conf.db_ssl_check_hostname,
-			}
+		if self.connect_timeout:
+			conn_settings["connect_timeout"] = int(self.connect_timeout)
+
+		ssl = self.ssl if self.ssl is not None else site_ssl()
+		if mode := ssl.get("mode"):
+			conn_settings["ssl_mode"] = {"disabled": "DISABLED", "required": "REQUIRED"}[mode]
+		elif ssl.get("ca"):
+			ssl_config = {"ca": ssl["ca"], "check_hostname": ssl.get("check_hostname")}
 
 			# Add client certificates for mutual SSL if available
-			if frappe.conf.db_ssl_cert and frappe.conf.db_ssl_key:
-				ssl_config.update({"cert": frappe.conf.db_ssl_cert, "key": frappe.conf.db_ssl_key})
+			if ssl.get("cert") and ssl.get("key"):
+				ssl_config.update({"cert": ssl["cert"], "key": ssl["key"]})
 
 			conn_settings["ssl"] = ssl_config
 
 		return conn_settings
+
+
+def site_ssl() -> dict:
+	"""The SSL settings of the site's config."""
+	conf = frappe.conf
+	return {
+		"ca": conf.db_ssl_ca,
+		"check_hostname": conf.db_ssl_check_hostname,
+		"cert": conf.db_ssl_cert,
+		"key": conf.db_ssl_key,
+	}
 
 
 ### Converters

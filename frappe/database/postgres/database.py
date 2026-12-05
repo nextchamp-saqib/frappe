@@ -342,7 +342,8 @@ class PostgresDatabase(PostgresExceptionUtil, Database):
 
 	@property
 	def db_schema(self):
-		return frappe.conf.get("db_schema", "public").replace("'", "").replace('"', "")
+		schema = self.schema or frappe.conf.get("db_schema", "public")
+		return schema.replace("'", "").replace('"', "")
 
 	def connect(self):
 		# psycopg's array dumpers form a reference cycle, so a replaced connection would stay open,
@@ -370,6 +371,10 @@ class PostgresDatabase(PostgresExceptionUtil, Database):
 			conn_settings["password"] = self.password
 		if not self.socket and self.port:
 			conn_settings["port"] = self.port
+		if self.connect_timeout:
+			conn_settings["connect_timeout"] = int(self.connect_timeout)
+		if mode := (self.ssl or {}).get("mode"):
+			conn_settings["sslmode"] = {"disabled": "disable", "required": "require"}[mode]
 
 		# frappe sends its own START TRANSACTION and COMMIT, so psycopg must not add a BEGIN of its
 		# own. Connections last one request or job, so prepare early to reuse within one.
