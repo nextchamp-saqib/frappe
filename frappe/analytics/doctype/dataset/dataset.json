@@ -11,6 +11,8 @@
   "data_source",
   "column_break_main",
   "description",
+  "is_standard",
+  "module",
   "query_section",
   "query",
   "table",
@@ -56,6 +58,23 @@
    "fieldname": "description",
    "fieldtype": "Small Text",
    "label": "Description"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_standard",
+   "fieldtype": "Check",
+   "label": "Is Standard",
+   "no_copy": 1,
+   "read_only_depends_on": "eval: !frappe.boot.developer_mode"
+  },
+  {
+   "depends_on": "eval: doc.is_standard",
+   "fieldname": "module",
+   "fieldtype": "Link",
+   "label": "Module",
+   "mandatory_depends_on": "eval: doc.is_standard",
+   "no_copy": 1,
+   "options": "Module Def"
   },
   {
    "fieldname": "query_section",
@@ -106,7 +125,7 @@
  ],
  "icon": "table",
  "links": [],
- "modified": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-05 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

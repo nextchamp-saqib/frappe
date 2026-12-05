@@ -5,10 +5,11 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics import engine
+from frappe.analytics import engine, standard
 from frappe.analytics.spec import (
 	FormulaMetric,
 	Spec,
+	datasets_read,
 	dump_stored,
 	dump_stored_metric,
 	parse_stored,
@@ -31,13 +32,16 @@ class Metric(Document):
 		certified: DF.Check
 		description: DF.SmallText | None
 		document_type: DF.Link | None
+		is_standard: DF.Check
 		metric_name: DF.Data
+		module: DF.Link | None
 		spec: DF.Code
 		type: DF.Literal["Aggregate", "Formula"]
 	# end: auto-generated types
 
 	def validate(self):
 		"""The spec is the metric; what lists filter by is set from it here, and only here."""
+		standard.check_change(self)
 		if not self.spec:
 			frappe.throw(_("A Metric needs a spec"), title=_("Invalid Metric"))
 		metric = parse_stored_metric(self.spec, self.name)
@@ -46,6 +50,13 @@ class Metric(Document):
 		# checked as a chart that held it would be: its DocType, its parent, its fields, its
 		# currency, and a formula's parts as Metrics the user may read
 		engine.check(Spec(metrics=(metric,)))
+		standard.validate(
+			self,
+			{
+				"Metric": {p.metric for p in metric.parts} if isinstance(metric, FormulaMetric) else set(),
+				"Dataset": datasets_read(metric),
+			},
+		)
 		self.type = "Formula" if isinstance(metric, FormulaMetric) else "Aggregate"
 		# a formula's DocTypes are its parts', which change when a part does: none is kept
 		self.document_type = None if isinstance(metric, FormulaMetric) else metric.doctype
@@ -91,8 +102,12 @@ class Metric(Document):
 					)
 				pending.append((inner, through))
 
+	def on_update(self):
+		standard.export(self)
+
 	def on_trash(self):
 		"""A Metric that a Chart or a formula reads stays: deleting it would break them."""
+		standard.check_change(self)
 		users = metric_users(self.name)
 		names = [_("formula {0}").format(m) for m in users["metrics"]]
 		names += [_("chart {0}").format(c["title"] or c["name"]) for c in users["charts"]]
@@ -106,6 +121,7 @@ class Metric(Document):
 			)
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
+		standard.check_change(self)
 		if merge and old in engine.metric_parts(new):
 			frappe.throw(
 				_("Metric {0} names {1} in its formula: merged, it would name itself").format(

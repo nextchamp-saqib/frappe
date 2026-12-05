@@ -16,6 +16,7 @@ import frappe
 import frappe.model.sync
 import frappe.modules.patch_handler
 import frappe.translate
+from frappe.analytics.standard import sync as sync_analytics
 from frappe.app_state import clear_cache_after_maintenance
 from frappe.core.doctype.language.language import sync_languages
 from frappe.core.doctype.navbar_settings.navbar_settings import sync_standard_items
@@ -177,6 +178,9 @@ class SiteMigration:
 		else:
 			print("Skipping fixtures...")
 		sync_standard_items()
+
+		print("Syncing analytics...")
+		sync_analytics()
 
 		print("Syncing dashboards...")
 		sync_dashboards()

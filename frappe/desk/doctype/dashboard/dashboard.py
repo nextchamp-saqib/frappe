@@ -5,7 +5,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics import check_enabled
+from frappe.analytics import check_enabled, standard
 from frappe.analytics import is_enabled as analytics_enabled
 from frappe.model.document import Document
 from frappe.modules.export_file import export_to_files
@@ -67,7 +67,14 @@ class Dashboard(Document):
 				record_list=[["Dashboard", self.name, f"{self.module} Dashboard"]], record_module=self.module
 			)
 
+	def on_trash(self):
+		standard.check_change(self)
+
+	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
+		standard.check_change(self)
+
 	def validate(self):
+		standard.check_change(self)
 		if not frappe.conf.developer_mode and self.is_standard:
 			frappe.throw(_("Cannot edit Standard Dashboards"))
 
@@ -80,6 +87,8 @@ class Dashboard(Document):
 			if non_standard_docs_map["Dashboard Chart"] or non_standard_docs_map["Number Card"]:
 				message = get_non_standard_warning_message(non_standard_docs_map)
 				frappe.throw(message, title=_("Standard Not Set"), is_minimizable=True)
+
+			standard.validate(self, {"Chart": {i.chart for i in self.get("items") or [] if i.chart}})
 
 		self.validate_custom_options()
 		self.validate_analytics_fields()

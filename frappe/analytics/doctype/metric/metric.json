@@ -12,6 +12,8 @@
   "column_break_main",
   "document_type",
   "description",
+  "is_standard",
+  "module",
   "spec_section",
   "spec"
  ],
@@ -63,6 +65,23 @@
    "label": "Description"
   },
   {
+   "default": "0",
+   "fieldname": "is_standard",
+   "fieldtype": "Check",
+   "label": "Is Standard",
+   "no_copy": 1,
+   "read_only_depends_on": "eval: !frappe.boot.developer_mode"
+  },
+  {
+   "depends_on": "eval: doc.is_standard",
+   "fieldname": "module",
+   "fieldtype": "Link",
+   "label": "Module",
+   "mandatory_depends_on": "eval: doc.is_standard",
+   "no_copy": 1,
+   "options": "Module Def"
+  },
+  {
    "fieldname": "spec_section",
    "fieldtype": "Section Break"
   },
@@ -78,7 +97,7 @@
  "icon": "hash",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-01 14:00:00.000000",
+ "modified": "2026-12-05 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Metric",

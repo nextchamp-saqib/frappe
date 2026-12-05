@@ -112,11 +112,12 @@ class TestSaveAsRead(IntegrationTestCase):
 		frappe.set_user(WRITER)
 		name = self.chart()
 		read = page_api.get_chart(name)
-		page_api.save_as_read("Chart", name, {"is_standard": 1, "module": "Core"}, read["modified"])
+		# only developer mode makes an app's chart (`standard.is_locked`)
+		with self.assertRaises(frappe.PermissionError):
+			page_api.save_as_read("Chart", name, {"is_standard": 1, "module": "Core"}, read["modified"])
+		frappe.clear_last_message()
 		frappe.set_user("Administrator")
-		# a site made before the fields left keeps their columns: read the document, not the column
-		self.assertFalse(frappe.get_meta("Chart").has_field("is_standard"))
-		self.assertFalse(frappe.get_doc("Chart", name).get("is_standard"))
+		self.assertFalse(frappe.db.get_value("Chart", name, "is_standard"))
 
 	def test_only_the_pages_own_documents_are_saved(self):
 		todo = frappe.get_doc({"doctype": "ToDo", "description": "ASR"}).insert()

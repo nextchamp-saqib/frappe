@@ -247,6 +247,10 @@ def remove_orphan_doctypes():
 ORPHANABLE_ENTITIES = [
 	"Workspace",
 	"Dashboard",
+	# after the Dashboards that name them, each before what it names: a Metric in use stays
+	"Chart",
+	"Metric",
+	"Dataset",
 	"Page",
 	"Report",
 	"Notification",
@@ -271,6 +275,9 @@ def remove_orphan_entities(entity_types=None):
 		"Page": {"standard": "Yes"},
 		"Report": {"is_standard": "Yes"},
 		"Dashboard": {"is_standard": True},
+		"Chart": {"is_standard": 1},
+		"Metric": {"is_standard": 1},
+		"Dataset": {"is_standard": 1},
 		"Desktop Icon": {"standard": True},
 		"Notification": {"is_standard": True},
 		# only a standard sidebar is backed by a file; everything else belongs to the site

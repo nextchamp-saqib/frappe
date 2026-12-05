@@ -6,6 +6,8 @@
  "engine": "InnoDB",
  "field_order": [
   "chart_name",
+  "is_standard",
+  "module",
   "definition_section",
   "description",
   "chart_type",
@@ -21,6 +23,23 @@
    "in_standard_filter": 1,
    "label": "Title",
    "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_standard",
+   "fieldtype": "Check",
+   "label": "Is Standard",
+   "no_copy": 1,
+   "read_only_depends_on": "eval: !frappe.boot.developer_mode"
+  },
+  {
+   "depends_on": "eval: doc.is_standard",
+   "fieldname": "module",
+   "fieldtype": "Link",
+   "label": "Module",
+   "mandatory_depends_on": "eval: doc.is_standard",
+   "no_copy": 1,
+   "options": "Module Def"
   },
   {
    "collapsible": 1,
@@ -61,7 +80,7 @@
  "icon": "chart-bar",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-30 21:00:00.000000",
+ "modified": "2026-12-05 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Chart",

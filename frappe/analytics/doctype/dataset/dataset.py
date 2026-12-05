@@ -5,7 +5,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics import datasets
+from frappe.analytics import datasets, standard
 from frappe.analytics.spec import (
 	dump_stored,
 	dump_stored_metric,
@@ -32,7 +32,9 @@ class Dataset(Document):
 		data_source: DF.Link | None
 		dataset_name: DF.Data
 		description: DF.SmallText | None
+		is_standard: DF.Check
 		kind: DF.Literal["SQL", "Table"]
+		module: DF.Link | None
 		query: DF.Code | None
 		roles: DF.Table[HasRole]
 		table: DF.Data | None
@@ -43,7 +45,14 @@ class Dataset(Document):
 		Source or the site's database: run once here, with every guard a read has, its columns are
 		filled when none are declared, else checked against what it gives."""
 		datasets.only_writers()
+		standard.check_change(self)
 		self.dataset_name = (self.dataset_name or "").strip()
+		if self.is_standard and self.data_source:
+			frappe.throw(
+				_("A standard Dataset reads the site's own database: a Data Source is one site's"),
+				title=_("Not Standard"),
+			)
+		standard.validate(self, {})
 		if self.kind == "Table":
 			self.query = None
 		else:
@@ -89,9 +98,13 @@ class Dataset(Document):
 			elif c.fieldtype != "Select":
 				c.options = None
 
+	def on_update(self):
+		standard.export(self)
+
 	def on_trash(self):
 		"""A Dataset that a Chart or a Metric reads stays: deleting it would break them."""
 		datasets.only_writers()
+		standard.check_change(self)
 		users = dataset_users(self.name)
 		names = [_("metric {0}").format(m) for m in users["metrics"]]
 		names += [_("chart {0}").format(c["title"] or c["name"]) for c in users["charts"]]
@@ -106,6 +119,7 @@ class Dataset(Document):
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
 		datasets.only_writers()
+		standard.check_change(self)
 		if merge:
 			frappe.throw(_("Two Datasets cannot be merged"), title=_("Cannot Merge"))
 

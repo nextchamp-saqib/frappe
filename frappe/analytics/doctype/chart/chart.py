@@ -5,9 +5,10 @@ import json
 
 import frappe
 from frappe import _
-from frappe.analytics import OFTEN_GROUPED, engine
+from frappe.analytics import OFTEN_GROUPED, engine, standard
 from frappe.analytics.spec import (
 	Rows,
+	datasets_read,
 	dump_options,
 	dump_stored,
 	loads_options,
@@ -33,9 +34,17 @@ class Chart(Document):
 		chart_name: DF.Data
 		chart_type: DF.Literal["Number", "Line", "Bar", "Row", "Donut", "Table", "List"]
 		description: DF.SmallText | None
+		is_standard: DF.Check
+		module: DF.Link | None
 		options: DF.Code | None
 		spec: DF.Code | None
 	# end: auto-generated types
+
+	def autoname(self):
+		# an app's Chart is named by its title: its file, Dashboards and other apps' specs hold the
+		# name. A site's keeps a hash
+		if self.is_standard:
+			self.name = (self.chart_name or "").strip()
 
 	def clear_cache(self):
 		super().clear_cache()
@@ -43,7 +52,16 @@ class Chart(Document):
 		frappe.cache.delete_value(OFTEN_GROUPED)
 
 	def validate(self):
+		standard.check_change(self)
 		self.chart_name = (self.chart_name or "").strip()
+		before = None if self.is_new() else self.get_doc_before_save()
+		if self.is_standard and before and not before.is_standard and self.name != self.chart_name:
+			frappe.throw(
+				_(
+					"A standard Chart is named by its title, and {0} has a name of its own: duplicate it, and make the copy standard"
+				).format(frappe.bold(self.chart_name)),
+				title=_("Not Standard"),
+			)
 		if not self.spec:
 			frappe.throw(_("A chart needs a spec"), title=_("Invalid Chart"))
 		# a List holds a list of rows, every other type a query
@@ -63,9 +81,12 @@ class Chart(Document):
 				engine.check(spec)
 				# a spec saved now has no two ranges that hold one value; one saved before still opens,
 				# and saves again unchanged (its stored form compared, not the text sent)
-				before = None if self.is_new() else self.get_doc_before_save()
 				if not before or json.loads(before.spec or "{}") != dump_stored(spec, self.chart_type):
 					refuse_overlapping_ranges(spec)
+		standard.validate(
+			self,
+			{"Metric": saved_metrics(spec), "Dataset": datasets_read(spec)},
+		)
 		# stored in one canonical form, so a change shows as a change in the chart's history
 		self.spec = frappe.as_json(dump_stored(spec, self.chart_type), indent=1)
 		if self.options:
@@ -88,3 +109,9 @@ class Chart(Document):
 			if not self.flags.renaming_metric:
 				options = dump_options(options, self.chart_type)
 			self.options = json.dumps(options) if options else None
+
+	def on_update(self):
+		standard.export(self)
+
+	def on_trash(self):
+		standard.check_change(self)

@@ -197,6 +197,10 @@ permission_query_conditions = {
 
 has_permission = {
 	"Report": "frappe.core.doctype.report.report.has_permission",
+	"Dashboard": "frappe.analytics.standard.has_permission",
+	"Metric": "frappe.analytics.standard.has_permission",
+	"Chart": "frappe.analytics.standard.has_permission",
+	"Dataset": "frappe.analytics.standard.has_permission",
 	"Event": "frappe.desk.doctype.event.event.has_permission",
 	"ToDo": "frappe.desk.doctype.todo.todo.has_permission",
 	"Note": "frappe.desk.doctype.note.note.has_permission",
