@@ -572,7 +572,15 @@ const spoken = computed(
 					v-if="delta_text"
 					class="flex min-w-0 items-center gap-1 text-sm text-ink-gray-5"
 					:title="delta.caption || undefined"
-					:aria-label="delta.caption ? `${delta_text} ${delta.caption}` : undefined"
+					:aria-label="
+						[
+							rounded > 0 ? __('Up') : rounded < 0 ? __('Down') : '',
+							delta_text,
+							delta.caption,
+						]
+							.filter(Boolean)
+							.join(' ')
+					"
 					role="group"
 					data-number-change
 				>
