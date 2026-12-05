@@ -78,8 +78,10 @@ const c = props.column || {};
 // -- the parts of each kind
 const tokens = ref(c.arithmetic ? arithmetic_tokens(c.arithmetic) : []);
 const typed = ref("");
-const chosen_unit = ref(c.format && c.format !== "number" ? c.format : "");
-const currency = ref(c.currency || "");
+// a unit and a currency stored on the column still read and win; a new one's follow the formula
+// (U5), with no control (S8)
+const chosen_unit = c.format && c.format !== "number" ? c.format : "";
+const currency = c.currency || "";
 const days = ref(
 	c.days_between
 		? c.days_between.map((d) => (d && typeof d === "object" ? { today: true } : d))
@@ -186,34 +188,7 @@ const format_of = (t) =>
 		? "percent"
 		: "number";
 const guessed = computed(() => unit_of(line.value, format_of));
-const UNITS = [
-	{ label: __("Amount"), value: "currency" },
-	{ label: __("Number"), value: "number" },
-	{ label: __("Percent"), value: "percent" },
-];
-const unit = computed({
-	get: () => chosen_unit.value || guessed.value,
-	set: (v) => (chosen_unit.value = v === guessed.value ? "" : v),
-});
-// an amount the person knows to be in another currency than its parts say (× an exchange rate)
-const is_currency = (f) =>
-	f.fieldtype === "Currency" && !f.fieldname.includes(".") && !f.calculated;
-const currencies = computed(() => ex.fields.value.filter(is_currency));
-// picked as a step of the same picker, from the one field list with its hints, as every field
-// inside an editor is (P8, critic 5 C-18)
-const AS_ITS = {
-	label: "",
-	items: [{ key: "__as_its", label: __("As its amounts"), icon: "lucide-coins", as_its: true }],
-};
-async function pick_currency() {
-	const row = await props.pick_field(
-		level_of(is_currency, __("Its currency"), __("Search the amounts"), AS_ITS)
-	);
-	if (!row) return;
-	if (row.as_its) return (currency.value = "");
-	const name = own([...(row.path || [])].reverse().find((p) => p.field) || row);
-	if (name) currency.value = name;
-}
+const unit = computed(() => chosen_unit || guessed.value);
 
 // days between: from and to, each a date field or today
 const TODAY_GROUP = {
@@ -303,7 +278,7 @@ const made = computed(() => {
 			out.arithmetic = arithmetic_text(line.value);
 			if (unit.value !== "number") out.format = unit.value;
 			out.precision = c.precision ?? 2;
-			if (unit.value === "currency" && currency.value) out.currency = currency.value;
+			if (unit.value === "currency" && currency) out.currency = currency;
 			break;
 		case "days_between":
 			out.days_between = days.value;
@@ -483,25 +458,6 @@ onMounted(() =>
 						/>
 					</template>
 				</FormulaBox>
-				<div class="flex flex-col gap-1.5">
-					<span class="text-xs text-ink-gray-5">{{
-						chosen_unit ? __("Show as") : __("Show as (follows the formula)")
-					}}</span>
-					<TabButtons v-model="unit" :options="UNITS" fluid data-column-unit />
-				</div>
-				<div v-if="unit === 'currency' && currencies.length" class="flex flex-col gap-1.5">
-					<span class="text-xs text-ink-gray-5">{{ __("Its currency") }}</span>
-					<Button
-						size="sm"
-						class="!justify-start"
-						icon-left="lucide-coins"
-						:label="
-							currency ? __('As {0}', [label_of(currency)]) : __('As its amounts')
-						"
-						data-column-currency
-						@click="pick_currency"
-					/>
-				</div>
 			</template>
 
 			<template v-else-if="kind === 'days_between'">
