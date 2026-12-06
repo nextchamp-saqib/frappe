@@ -40,3 +40,27 @@ test("the source's certified metrics come first; any other is found by name, wit
     [["Saved metrics", ["saved:Order Value"]]]
   );
 });
+
+test("a level's hint says how it reads, and a long name gives way to it (ticket 197)", () => {
+  const stock = {
+    name: "Stock",
+    metric_name: "Stock Quantity On Hand In Every Warehouse",
+    doctype: "Bin",
+    certified: 1,
+    over_time: "to_date",
+  };
+  const sales = {
+    name: "Sales",
+    metric_name: "Sales",
+    doctype: "Bin",
+    certified: 1,
+  };
+  const { certified } = saved_metric_rows([stock, sales], "Bin");
+  assert.deepEqual(
+    certified.map((r) => [r.hint, r.hint_whole]),
+    [
+      ["at month end", true],
+      ["", undefined],
+    ]
+  );
+});

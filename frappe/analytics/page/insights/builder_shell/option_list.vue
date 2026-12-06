@@ -195,6 +195,7 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							v-else-if="show_hint(r)"
 							:label="r.item.label"
 							:hint="r.item.hint"
+							:whole_hint="Boolean(r.item.hint_whole)"
 						/>
 						<RowLabel v-else :label="r.item.label" />
 						<template

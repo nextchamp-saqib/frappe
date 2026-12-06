@@ -36,7 +36,7 @@ import { KINDS } from "../explore/new_columns.js";
 import { spec_filters } from "../explore/state.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
 import { doctype_words, often_doctypes, use_order } from "../doctype_groups.js";
-import { level_hint, metric_icon, saved_metric_rows } from "./saved_metrics.js";
+import { level_hint, level_hint_whole, metric_icon, saved_metric_rows } from "./saved_metrics.js";
 import { DOCSTATUS, is_docstatus } from "../field_words.js";
 
 const is_date = (f) => f && (f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
@@ -823,6 +823,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 							key: `saved:${m.name}`,
 							label: m.metric_name || m.name,
 							hint: level_hint(m, hint, __),
+							hint_whole: level_hint_whole(m),
 							icon: metric_icon(m),
 							number: { kind: "saved", name: m.name },
 						});
