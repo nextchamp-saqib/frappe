@@ -230,7 +230,9 @@ export function skip_notes(
 		if (s.reason === "balance")
 			every(
 				k,
-				__("A balance reads every row up to each period's end: use the period instead")
+				__(
+					"A number read at each period's end counts every row up to it, so its date is not filtered: pick the period instead"
+				)
 			);
 		else if (s.reason === "record")
 			every(

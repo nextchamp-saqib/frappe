@@ -39,7 +39,11 @@ const show_hint = (r) => shows_hint(r, props.level, hinted.value);
 // a row that cannot be picked says why in the picker's foot (N3); a title alone is never seen by
 // keys or touch
 const why_not = (it) => (it.disabled && it.title) || "";
-const is_current = (it) => props.current != null && it.key === props.current;
+// several keys mark several rows: a period and what it compares with
+const is_current = (it) =>
+	Array.isArray(props.current)
+		? props.current.includes(it.key)
+		: props.current != null && it.key === props.current;
 const is_checked = (it) => !!props.checked?.has(it.key);
 
 const box = ref(null);

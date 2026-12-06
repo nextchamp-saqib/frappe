@@ -20,6 +20,12 @@ import {
 } from "./periods.js";
 
 const model = defineModel({ type: String, default: null });
+// what every number card's change is against (32 B): "year", "previous", or null for each card's own
+const compare = defineModel("compare", { type: String, default: null });
+const props = defineProps({
+	// the dashboard holds a number card: its period offers what their changes are against
+	numbers: { type: Boolean, default: false },
+});
 const host = useHost();
 
 const EACH = "__each";
@@ -27,7 +33,21 @@ const bar = ref(null);
 // an empty card's "Change the period" opens this picker
 defineExpose({ open: () => bar.value?.open() });
 const now = computed(() => period_key(model.value));
-const label = computed(() => period_label(now.value, { __, locale: host.locale }));
+// Any time has no period before it: the cards show no change, and the button says none
+const compares = computed(() => props.numbers && now.value !== "any");
+const label = computed(() => {
+	const period = period_label(now.value, { __, locale: host.locale });
+	if (!compares.value) return period;
+	if (compare.value === "year") return __("{0} · vs a year before", [period]);
+	if (compare.value === "previous") return __("{0} · vs the period before", [period]);
+	return period;
+});
+// each card's own first, as "Each card's period" and "Show by: each card's own" are
+const COMPARE_ROWS = [
+	{ key: "compare:own", label: "Each card's own", icon: "lucide-layers" },
+	{ key: "compare:previous", label: "The period before", icon: "lucide-arrow-left" },
+	{ key: "compare:year", label: "The same days a year before", icon: "lucide-calendar-sync" },
+];
 
 // whether the site has a fiscal year (an app answers the hook): asked once a page load, before
 // the picker opens, so its list does not change under the person
@@ -36,10 +56,36 @@ const field = reactive({
 	label: __("Period"),
 	fieldtype: "Date",
 	kind: "date",
-	periods: groups(),
+	get periods() {
+		return [...periods.value, ...compare_groups()];
+	},
+	get also_current() {
+		return props.numbers ? `compare:${compare.value || "own"}` : null;
+	},
 	// an own row says the period as the bar does: "1 Oct – 31 Oct 2026"
 	words: (v) => period_label(own_key(v), { __, locale: host.locale }),
 });
+const periods = ref(groups());
+function compare_groups() {
+	if (!props.numbers) return [];
+	return [
+		{
+			label: __("Each card's change is against"),
+			items: COMPARE_ROWS.map((r) => ({
+				key: r.key,
+				label: __(r.label),
+				icon: r.icon,
+				value: { compare: r.key === "compare:own" ? null : r.key.slice(8) },
+				// the list's rows are read when it opens, so the period it opens on decides
+				disabled: now.value === "any" && r.key !== "compare:own",
+				title:
+					now.value === "any" && r.key !== "compare:own"
+						? __("Pick a period first: Any time has nothing to compare")
+						: "",
+			})),
+		},
+	];
+}
 function groups() {
 	return picker_groups({ fiscal: Boolean(fiscal) }, __).map((g) => ({
 		...g,
@@ -50,7 +96,7 @@ if (fiscal === null)
 	call("frappe.analytics.page.insights.api.get_sources")
 		.then((s) => {
 			fiscal = Boolean(s?.fiscal_year);
-			field.periods = groups();
+			periods.value = groups();
 		})
 		.catch(() => (fiscal = false));
 
@@ -63,7 +109,8 @@ const value = computed(() => {
 const root = () => ({ kind: "condition", title: __("Period"), field, value: value.value });
 
 function pick({ value: v }) {
-	if (v === EACH) model.value = null;
+	if (v && typeof v === "object" && "compare" in v) compare.value = v.compare;
+	else if (v === EACH) model.value = null;
 	else if (v && typeof v === "object") model.value = own_key(v);
 	else if (v) model.value = period_key(v);
 }

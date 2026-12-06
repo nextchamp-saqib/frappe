@@ -42,6 +42,8 @@ const props = defineProps({
 	readonly_note: { type: String, default: "" },
 	// the filters may be joined by "or": a chart's are, a Metric's are not yet
 	joins: { type: Boolean, default: false },
+	// the period offers a year before to compare with: a chart's does (31 B)
+	compare: { type: Boolean, default: false },
 });
 const emit = defineEmits(["closed"]);
 const ex = inject("explore");
@@ -191,8 +193,23 @@ function with_period(level) {
 	const all = [...level.groups.flatMap((g) => g.items), ...(level.search_only || [])];
 	for (const row of all) {
 		if (!row.field) continue;
+		// a level counts every row up to each period's end by its date: that date is not filtered,
+		// the period is picked instead (30 C)
+		const level = row.key !== d && ex.level_dates?.value?.[row.key];
+		if (level) {
+			Object.assign(row, {
+				disabled: true,
+				next: undefined,
+				title: __(
+					"{0} is read at each month's end, so its dates are not filtered: pick the period instead.",
+					[level]
+				),
+			});
+			continue;
+		}
 		if (row.key === d)
-			row.next = () => condition_level(row.field, { fiscal: fiscal.value, period: true });
+			row.next = () =>
+				with_compare(condition_level(row.field, { fiscal: fiscal.value, period: true }));
 		else if (kind && row.key === current[0])
 			row.next = () =>
 				condition_level(row.field, {
@@ -216,6 +233,80 @@ function with_period(level) {
 	}
 	return level;
 }
+
+// -- a year before (choice 31 B): the period's list ends with what the chart compares with, and
+// the Filters show it as "Last year" under the period, removed by its ×. Over time only: a chart
+// with no date by a grain has no periods to match. A period that is not a date range has nothing
+// to compare.
+const compares = computed(
+	() => props.compare && Boolean(step.value?.group?.some((g) => g.interval))
+);
+const COMPARE_ROWS = [
+	{ key: "compare:none", mode: null, label: "Nothing", icon: "lucide-minus" },
+	{
+		key: "compare:beside",
+		mode: "beside",
+		label: "A year before, beside it",
+		icon: "lucide-calendar-sync",
+	},
+	{
+		key: "compare:change",
+		mode: "change",
+		label: "The change on a year before",
+		icon: "lucide-percent",
+	},
+];
+function compare_group() {
+	const why = !period_range.value
+		? __("Pick a period first: Any time has nothing to compare")
+		: "";
+	return {
+		label: __("Compare with"),
+		items: COMPARE_ROWS.map((r) => ({
+			key: r.key,
+			label: __(r.label),
+			icon: r.icon,
+			value: { compare: r.mode },
+			disabled: Boolean(why) && Boolean(r.mode),
+			title: r.mode ? why : "",
+		})),
+	};
+}
+const compare_now = computed(() => `compare:${step.value?.year_before || "none"}`);
+function with_compare(level) {
+	if (!compares.value) return level;
+	return {
+		...level,
+		field: {
+			...level.field,
+			periods: [...level.field.periods, compare_group()],
+			also_current: compare_now.value,
+		},
+	};
+}
+// "Last year" opens the comparison alone, on what it is now
+function edit_compare(el) {
+	if (props.readonly) return;
+	open.value = {
+		anchor: el,
+		opener: el,
+		index: "compare",
+		current: [compare_now.value],
+		depth: 0,
+		value: null,
+	};
+}
+const compare_root = computed(() => ({
+	title: __("Compare with"),
+	placeholder: __("Search"),
+	noun: __("comparison"),
+	groups: [{ label: "", items: compare_group().items }],
+}));
+function set_compare(mode) {
+	step.value.year_before = mode || null;
+}
+// a period that is no date range any more compares with nothing: state.js `reconcile` takes it
+// and the note says so
 
 // a filter on a field the list does not offer (named_fields.js) opens on its condition too: its
 // field is a row of the list's search, found as the item's own (A1)
@@ -283,7 +374,9 @@ function edit_period(el) {
 	};
 }
 
-function picked({ value, path, or = false }) {
+function picked({ value, item, path, or = false }) {
+	const compare = value?.compare !== undefined ? value : item?.value;
+	if (compare && compare.compare !== undefined) return set_compare(compare.compare);
 	if (path[0]?.result) {
 		const f = path[0].result;
 		const filter = filter_of(f.fieldname, condition_kind(f), value, raw_value(f));
@@ -456,6 +549,18 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 			data-row="date"
 			@open="edit_period"
 		/>
+		<Item
+			v-if="date_field && compares && step.year_before"
+			icon="lucide-calendar-sync"
+			:label="__('Last year')"
+			:value="step.year_before === 'beside' ? __('beside it') : __('the change')"
+			:readonly="readonly"
+			:active="open?.index === 'compare'"
+			:focus_key="`filter:compare:${ex.at.value}`"
+			data-row="year_before"
+			@open="edit_compare"
+			@remove="set_compare(null)"
+		/>
 		<!-- the period holds with every filter: "and", never turned to "or" (grammar F2, S6); said
 		after "Any time" too, as the item is drawn as every filter is (critic 4 F-21) -->
 		<div v-if="date_field && items.length" class="-my-1 flex py-1" data-join-row>
@@ -495,7 +600,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 		:anchor="open.anchor"
 		:opener="open.opener"
 		:width="open.width || 'anchor'"
-		:root="root"
+		:root="open.index === 'compare' ? compare_root : root"
 		:current="open.current"
 		:value="open.value"
 		:open_depth="open.depth"

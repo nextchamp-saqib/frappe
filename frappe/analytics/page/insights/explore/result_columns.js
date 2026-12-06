@@ -85,12 +85,33 @@ export function list_columns(columns, { __ = ID } = {}) {
 		}
 		// a metric's Decimals: "50.0%" at 1, not "50%" (critic 6 #22, result_format.js)
 		if (Number.isInteger(c.precision)) out.precision = c.precision;
+		// a value a year before says which period it is: "66 in Nov 2025" (31 B)
+		if (c.offset === "year" && columns.some(is_period)) out.suffix_key = `${c.name}\u0000when`;
+		// a change on a year before is green or red as the value says which way is better, as a
+		// number card's change is; neither when it does not say
+		if (c.compare && c.show_as && c.good_direction) out.good_direction = c.good_direction;
 		// an added change has nothing to compare with in its first period
 		if (c.show_as) out.blank = "—";
 		else if (c.kind === "group" || c.kind === "time")
 			out.blank = c.empty_label || __("Not Set");
 		return out;
 	});
+}
+
+/** The day that starts the same period a year before: a week's is 52 weeks before, so it starts
+ * on the same weekday, as the engine reads it. */
+export function year_before(value, grain) {
+	const d = new Date(`${String(value).slice(0, 10)}T00:00:00Z`);
+	if (Number.isNaN(d.getTime())) return value;
+	if (grain === "week") d.setUTCDate(d.getUTCDate() - 364);
+	else {
+		const day = d.getUTCDate();
+		d.setUTCDate(1);
+		d.setUTCFullYear(d.getUTCFullYear() - 1);
+		const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+		d.setUTCDate(Math.min(day, last));
+	}
+	return d.toISOString().slice(0, 10);
 }
 
 /** The list's rows: objects by column key, arrays (a grouped result) read in column order.
@@ -127,6 +148,40 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 				});
 				out[date_key_of(c)] = period_label(v, grains[c.name], { locale, __ });
 			} else if (["Date", "Datetime"].includes(c.fieldtype)) out[c.name] = day(v, c);
+		}
+		// the period a year before, beside a value of it
+		const time = columns.find((c) => c.kind === "time" && grains[c.name]);
+		const at = time && (Array.isArray(r) ? r[columns.indexOf(time)] : r[time.name]);
+		if (at) {
+			const grain = grains[time.name];
+			// a period cut short is compared with the same days a year before, and says so:
+			// "Dec 2026 (to date)" beside "in Dec 2025 (to 6 Dec)"
+			const back = (d) =>
+				d ? year_before(String(d).slice(0, 10), grain === "week" ? "week" : "day") : d;
+			const today = new Date();
+			const iso = (d) =>
+				`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+					d.getDate()
+				).padStart(2, "0")}`;
+			const year_partial = partial && {
+				first: partial.first && {
+					period: back(partial.first.period),
+					from: back(partial.first.from),
+				},
+				last: partial.last && {
+					period: back(partial.last.period),
+					to: back(partial.last.to || iso(today)),
+				},
+			};
+			for (const c of columns)
+				if (c.offset === "year" && out[c.name] != null)
+					out[`${c.name}\u0000when`] = __("in {0}", [
+						period_label(year_before(at, grain), grain, {
+							locale,
+							__,
+							partial: year_partial,
+						}),
+					]);
 		}
 		return out;
 	});

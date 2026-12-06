@@ -201,6 +201,37 @@ export function left_out_note(left_out, env = {}) {
 		.join(" · ");
 }
 
+const GRAIN_END = {
+	day: "at each day's end",
+	week: "at each week's end",
+	month: "at each month's end",
+	quarter: "at each quarter's end",
+	year: "at each year's end",
+};
+const GRAIN_PLURAL = {
+	day: "days",
+	week: "weeks",
+	month: "months",
+	quarter: "quarters",
+	year: "years",
+};
+/** How a chart's periods read, said after its period: "Last 12 months · at each month's end" for
+ * a level (30 C), ", beside the same months a year before" or ", against the same months a year
+ * before" for a year before on the period (31 B). Empty for a chart of neither. */
+export function reading_words(columns = [], env = {}) {
+	const grain = columns.find((c) => c.kind === "time")?.interval || null;
+	const metrics = columns.filter((c) => c.kind === "metric");
+	const parts = [];
+	const level = metrics.some((c) => c.over_time === "to_date");
+	if (level && GRAIN_END[grain]) parts.push(` · ${translate(env, GRAIN_END[grain])}`);
+	const plural = translate(env, GRAIN_PLURAL[grain] || "periods");
+	if (metrics.some((c) => c.offset === "year"))
+		parts.push(translate(env, ", beside the same {0} a year before", [plural]));
+	else if (metrics.some((c) => c.compare === "year" && c.show_as))
+		parts.push(translate(env, ", against the same {0} a year before", [plural]));
+	return parts.join("");
+}
+
 /** What a result says beside it: what a permission narrows, and the rows a number leaves out.
  * Rows left out that leave nothing to show are said once, by the empty result in their place
  * (`empty_words`, critic 7 #8). */
@@ -209,6 +240,10 @@ export function result_note(result, env = {}) {
 	return [
 		limited_note(result?.limited_by, env),
 		said_in_place ? "" : left_out_note(result?.left_out, env),
+		// too many periods and groups to fill: a group's months with no rows show no value
+		result?.empty_periods_not_filled
+			? translate(env, "Too many points to fill: a period with no rows shows no value.")
+			: "",
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -458,7 +493,21 @@ function currencies_in(metric, records) {
 // ---------------------------------------------------------------------------
 // Line, Bar, Row
 
+/** The values a chart over time draws of a year before on the period (31 B): beside it, each value
+ * and its value a year before, the change on it only in the table; as the change, the change
+ * alone. The others are read in the table under the chart. */
+export function year_before_drawn(metrics) {
+	const year = (m) => m.offset === "year";
+	const change = (m) => m.compare === "year" && Boolean(m.show_as);
+	if (metrics.some(year)) return metrics.filter((m) => !change(m));
+	if (metrics.some(change)) return metrics.filter((m) => change(m) || m.show_as || m.offset);
+	return metrics;
+}
+// last year's line is grey and dashed; as bars, grey
+const YEAR_BEFORE_GREY = "var(--ink-gray-4)";
+
 function axis_config(type, shape, options, fmt, env) {
+	shape = { ...shape, metrics: year_before_drawn(shape.metrics) };
 	const { time, groups, records } = shape;
 	// a split draws its first value only, and says so below; otherwise a value in a unit no axis
 	// holds is left out, and said to be
@@ -642,6 +691,8 @@ function axis_config(type, shape, options, fmt, env) {
 		const hue = (m) => {
 			const own = series_color(options.series?.[m.name]?.color);
 			if (own) return { color: own };
+			if (m.offset === "year")
+				return { color: YEAR_BEFORE_GREY, ...(type === "line" ? { dashed: true } : {}) };
 			return metrics.length > 1 && !options.palette
 				? { color: `var(--chart-categorical-${(shape.metrics.indexOf(m) % 10) + 1})` }
 				: {};

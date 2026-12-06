@@ -18,6 +18,15 @@ export function metric_fields(spec) {
 		decimals: s.precision === undefined || s.precision === null ? "" : String(s.precision),
 		good_direction: s.good_direction ? capital(s.good_direction) : null,
 	};
+	const span = open_span(s);
+	if (span) {
+		// open at each period's end: the page shows the first balance, ended by the second's date
+		const [start, end] = span;
+		return {
+			...metric_fields({ ...s, ...start, formula: undefined, parts: undefined }),
+			end_date_field: end.date_field || null,
+		};
+	}
 	if (s.formula !== undefined) {
 		const names = Object.fromEntries((s.parts || []).map((p) => [p.key, p.metric]));
 		return {
@@ -37,9 +46,20 @@ export function metric_fields(spec) {
 		date_field: s.date_field || null,
 		filters: (s.filters || []).map((f) => (Array.isArray(f) ? [...f] : f)),
 		currency: s.currency || null,
-		// a balance (`over_time: to_date`) is made by the API: the page keeps it, read only
+		// how each period reads: absent, what happened in it; `to_date`, everything up to its end
 		over_time: s.over_time || null,
+		end_date_field: null,
 	};
+}
+
+/** The two balances of a metric open at each period's end, `{started} - {ended}` of one source,
+ * or null: the server's `api.open_span`. */
+export function open_span(s) {
+	const parts = s?.parts;
+	if (s?.formula === undefined || !Array.isArray(parts) || parts.length !== 2) return null;
+	if (!parts.every((p) => p && p.metric === undefined && p.over_time === "to_date")) return null;
+	if (String(s.formula).replace(/ /g, "") !== `{${parts[0].key}}-{${parts[1].key}}`) return null;
+	return parts;
 }
 
 /** The spec a Metric stores of the page's fields. A formula's parts keep the keys they have in
@@ -47,7 +67,22 @@ export function metric_fields(spec) {
 export function metric_spec(d, before = null) {
 	// a Dataset's metric, or a balance, is a spec of the version that knows the key
 	const out = { version: d.type !== "Formula" && (d.dataset || d.over_time) ? 2 : 1 };
-	if (d.type === "Formula") {
+	if (d.type !== "Formula" && d.end_date_field) {
+		// open at each period's end: what started so far less what ended so far, each a balance of
+		// the same rows by its own date
+		const part = (key, date_field) => {
+			const p = metric_spec({
+				...d,
+				end_date_field: null,
+				date_field,
+				over_time: "to_date",
+			});
+			for (const k of ["version", "format", "precision", "good_direction"]) delete p[k];
+			return { key, label: key === "started" ? "Started" : "Ended", ...p };
+		};
+		out.formula = "{started} - {ended}";
+		out.parts = [part("started", d.date_field), part("ended", d.end_date_field)];
+	} else if (d.type === "Formula") {
 		const kept = Object.fromEntries((before?.parts || []).map((p) => [p.metric, p.key]));
 		const taken = new Set();
 		const keys = {};

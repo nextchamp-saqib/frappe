@@ -171,6 +171,35 @@ function day_span(from, to, locale) {
 	return `${short} – ${full(b)}`;
 }
 
+// -- What every number card's change is against (32 B): "year", the same days a year before;
+// "previous", the period before; none, each card's own. The dashboard keeps it in its filters; the
+// address's `compare` overrides it for one visit, as `timespan` does the period ("own" over a
+// saved one).
+
+const COMPARES = ["year", "previous"];
+const compare_key = (v) => (COMPARES.includes(v) ? v : null);
+
+/** What the cards compare with when the dashboard opens: the address's, else the saved one. */
+export function opening_compare(param, saved) {
+	return compare_key(param === null || param === undefined ? saved : param);
+}
+
+/** What a card asks for: the dashboard's, or "own" when every card keeps its own. */
+export const card_compare = (now) => compare_key(now) || "own";
+
+/** What the address says of it: nothing when it is the saved one. */
+export function address_compare(now, saved) {
+	now = compare_key(now);
+	saved = compare_key(saved);
+	if (now === saved) return null;
+	return now || "own";
+}
+
+/** What Save keeps: "year" or "previous", or nothing for each card's own. */
+export function stored_compare(now) {
+	return compare_key(now);
+}
+
 // -- "Show by": the interval every card over time reads in, or each card's own (no pick). The
 // dashboard's `time_interval` is what it opens on; the address's `interval` overrides it for one
 // visit, as `timespan` does the period.

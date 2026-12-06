@@ -599,7 +599,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:title="
 						m.is_new.value ? m.value_label.value || __('New metric') : m.title.value
 					"
-					:subtitle="__('Any time')"
+					:subtitle="m.doc.over_time === 'to_date' ? __('Today') : __('Any time')"
 					:figures="number?.figures || []"
 					:loading="
 						!number && !m.error.value && (m.is_formula.value || m.has_source.value)
@@ -640,11 +640,18 @@ ask_before_leaving(host, unsaved, async () => {
 				>
 					<AnalyticsChart
 						surface="base"
-						chart_type="Bar"
+						:chart_type="m.doc.over_time === 'to_date' ? 'Line' : 'Bar'"
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
 						:title="__('By month')"
+						:subtitle="
+							m.doc.end_date_field
+								? __('At each month\'s end: what has started and not yet ended')
+								: m.doc.over_time === 'to_date'
+								? __('At each month\'s end: everything up to that day')
+								: ''
+						"
 						:card="false"
 					/>
 				</div>

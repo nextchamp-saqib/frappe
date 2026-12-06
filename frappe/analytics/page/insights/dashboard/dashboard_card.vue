@@ -16,7 +16,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { result_note } from "../chart/chart_config.js";
+import { reading_words, result_note } from "../chart/chart_config.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
@@ -66,6 +66,8 @@ const props = defineProps({
 	// the dashboard's filters (the draft's in Edit)
 	filters: { type: Array, default: () => [] },
 	timespan: { type: String, default: null },
+	// the dashboard's comparison for a number card's change, in place of its own while set (32 B)
+	compare: { type: String, default: null },
 	// the dashboard's "Show by" (its `time_interval`): a chart over time reads in it
 	interval: { type: String, default: null },
 	refresh_key: { type: Number, default: 0 },
@@ -132,6 +134,7 @@ const request_key = computed(() =>
 		props.timespan,
 		props.interval,
 		props.refresh_key,
+		props.compare,
 		props.editing,
 	])
 );
@@ -245,6 +248,7 @@ function saved_args() {
 		draft_filters: props.editing ? props.filters : undefined,
 		// amounts of several currencies, one number per currency in the one card (S1)
 		apart: 1,
+		compare: props.compare || undefined,
 	};
 }
 
@@ -280,7 +284,11 @@ async function run_live() {
 		interval: run.interval || undefined,
 		compare_to_date: chart_type.value === "Number" ? 1 : 0,
 		number: chart_type.value === "Number" ? 1 : 0,
-		compare: (chart_type.value === "Number" && options.value?.compare) || undefined,
+		// "own": the card's own, over a dashboard's
+		compare:
+			(chart_type.value === "Number" &&
+				((props.compare !== "own" && props.compare) || options.value?.compare)) ||
+			undefined,
 		// a card is made in Edit: the draft's filters reach it as they will once it is saved
 		draft_filters: props.filters,
 		apart: 1,
@@ -411,6 +419,12 @@ const own_date_words = computed(() => {
 	return r.words ? __(r.words) : range_label(r, { __, locale: host.locale });
 });
 const period_text = computed(() => {
+	const text = period_only.value;
+	return text && !is_number.value
+		? text + reading_words(result.value?.columns || [], { __ })
+		: text;
+});
+const period_only = computed(() => {
 	if (rows_mode.value) return "";
 	if (own_date_words.value) return own_date_words.value;
 	const date_skipped = skipped.value.includes("(date)");

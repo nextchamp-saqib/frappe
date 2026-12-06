@@ -9,12 +9,19 @@ export function metric_icon(m) {
 	return m?.certified ? "lucide-badge-check" : "lucide-sigma";
 }
 
+/** A level (stock on hand, open tickets) says so where it is picked: "at month end" (choice 30 C). */
+export function level_hint(m, hint, __ = ID) {
+	// as the mockup says it: how it reads, not where it reads from (the name says that)
+	return m?.over_time === "to_date" ? __("at month end") : hint;
+}
+
 /** `saved`: search_metrics' answer for every DocType; `self`: the step's DocType. */
 export function saved_metric_rows(saved, self, __ = ID) {
 	const row = (m, hint) => ({
 		key: `saved:${m.name}`,
 		label: m.metric_name || m.name,
-		hint,
+		hint: level_hint(m, hint, __),
+		hint_always: m.over_time === "to_date" || undefined,
 		icon: metric_icon(m),
 		number: { kind: "saved", name: m.name },
 	});

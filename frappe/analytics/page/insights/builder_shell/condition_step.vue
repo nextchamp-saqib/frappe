@@ -324,7 +324,8 @@ const period_now = computed(() => {
 	return period_row(props.value);
 });
 function pick_period(it) {
-	if (!it) return;
+	// a greyed row says why in the foot; Enter on it picks nothing, as in every step's list
+	if (!it || it.disabled) return;
 	if (it.value) return emit("done", it.value);
 	if (it.key === IS_SET || it.key === NOT_SET) return emit("done", { set: it.key === IS_SET });
 	const step = own_step(it.key);
@@ -666,12 +667,22 @@ onMounted(() => {
 					v-model:highlight="period_hl"
 					:groups="periods_shown"
 					:level="{ hints: 'always' }"
-					:current="period_now"
+					:current="field.also_current ? [period_now, field.also_current] : period_now"
 					:max_height="320"
 					:empty_text="no_period"
 					@pick="pick_period"
 				/>
+				<!-- a row that cannot be picked says why here, as step_picker.vue's foot does (N3) -->
+				<p
+					v-if="period_flat[period_hl]?.disabled && period_flat[period_hl]?.title"
+					class="mt-auto shrink-0 border-t border-outline-gray-1 px-3 py-1.5 text-xs text-ink-gray-6"
+					role="status"
+					data-step-why
+				>
+					{{ period_flat[period_hl].title }}
+				</p>
 				<div
+					v-else
 					class="mt-auto flex h-7 shrink-0 items-center gap-3 overflow-hidden whitespace-nowrap border-t border-outline-gray-1 px-3 text-xs text-ink-gray-5"
 					data-step-keys
 				>

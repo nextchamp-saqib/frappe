@@ -45,8 +45,23 @@ const emit = defineEmits(["sort", "open", "action", "sideways"]);
 const table = ref(null);
 defineExpose({ slide: (way) => table.value?.slide(way) });
 
-const text = (r, c) =>
+// a cell may say more after its value: a value a year before, its period ("66 in Nov 2025")
+const value_text = (r, c) =>
 	c.format ? c.format(r[c.key], r) : cell_text(r[c.key], c, r, props.locale, props.formats);
+const text = (r, c) => {
+	const value = value_text(r, c);
+	return value !== null && c.suffix_key && r[c.suffix_key]
+		? `${value} ${r[c.suffix_key]}`
+		: value;
+};
+// the period a year before reads quieter than its value, and a change its tone (31 B)
+const drawn = computed(() => props.columns.filter((c) => c.suffix_key || c.good_direction));
+const by_key = computed(() => Object.fromEntries(props.columns.map((c) => [c.key, c])));
+function tone(r, c) {
+	const v = Number(r[c.key]);
+	if (!c.good_direction || !v) return "";
+	return (c.good_direction === "higher") === v > 0 ? "text-ink-green-7" : "text-ink-red-7";
+}
 // a number and a date are figures, never cut; a period's date neither, only its note; an ID or
 // a code is read whole by its values (list_table.vue fits the columns, totals included)
 const columns = computed(() =>
@@ -101,6 +116,19 @@ const columns = computed(() =>
 		@open="(row, key) => emit('open', row, key)"
 		@sideways="(s) => emit('sideways', s)"
 	>
+		<template v-for="d in drawn" :key="d.key" #[`cell-${d.key}`]="{ row }">
+			<span v-if="value_text(row, by_key[d.key]) === null" class="text-ink-gray-4">{{
+				d.blank || __("empty")
+			}}</span>
+			<span v-else class="truncate"
+				><span :class="tone(row, d)">{{ value_text(row, by_key[d.key]) }}</span
+				><span
+					v-if="d.suffix_key && row[d.suffix_key]"
+					class="ml-1 text-sm text-ink-gray-5"
+					>{{ row[d.suffix_key] }}</span
+				></span
+			>
+		</template>
 		<template #after>
 			<div v-if="state !== 'rows'" class="sticky left-0 max-w-full">
 				<ResultState

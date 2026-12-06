@@ -189,7 +189,7 @@ watch(
 		/>
 		<template v-else-if="step">
 			<ColumnsSection v-if="has_columns" />
-			<FiltersSection v-if="has_filters" joins @closed="closed('filters')" />
+			<FiltersSection v-if="has_filters" joins compare @closed="closed('filters')" />
 			<template v-if="has_group">
 				<GroupBySection @closed="closed('group')" />
 				<ValuesSection />

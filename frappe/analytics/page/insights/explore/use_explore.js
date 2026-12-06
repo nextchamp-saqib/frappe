@@ -276,6 +276,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	// each saved Metric's unit, by its name, as its Format says (`metric_unit`): a formula's
 	// unit follows its parts' (U5)
 	const metric_units = ref({});
+	// the date fields a level on the chart reads every row up to each period's end by, each with
+	// the level's name: a filter on one is not offered (30 C)
+	const level_dates = ref({});
 	const ctx = computed(() => ({
 		fields: steps.value.map((_, i) => fields_of(i)),
 		metric_units: metric_units.value,
@@ -297,7 +300,10 @@ export function use_explore(props, { embedded = false } = {}) {
 				values,
 			});
 	};
-	const type_at = (i) => chart_type_at(steps.value, i, unit_in);
+	// a saved Metric read at each month's end (values_section.vue learns which)
+	const is_level = (n) =>
+		n.kind === "saved" && Object.values(level_dates.value).includes(n.name);
+	const type_at = (i) => chart_type_at(steps.value, i, unit_in, is_level);
 	const related = computed(() =>
 		step.value?.source.type === "DocType"
 			? described_related[source_key(shown.value)] || []
@@ -1389,7 +1395,8 @@ export function use_explore(props, { embedded = false } = {}) {
 						: known?.doctype === source.name;
 				if (known?.date_field && of_source) {
 					next[0].group = [{ field: known.date_field, interval: "Monthly" }];
-					next[0].chart_type = "Bar";
+					// a level as a line, as its page draws it (30 C)
+					next[0].chart_type = known.over_time === "to_date" ? "Line" : "Bar";
 				}
 				draft_key = `${source.type}:${source.name}`;
 				const plain = !embedded && !filters && !q.metric;
@@ -1599,6 +1606,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		opening,
 		page_size,
 		metric_units,
+		level_dates,
 		fields,
 		related,
 		base_fields,

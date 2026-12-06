@@ -43,6 +43,7 @@ import FilterControl from "./filter_control.vue";
 import { record_groups, rows_only_words } from "./filter_pick.js";
 import IntervalPicker from "./interval_picker.vue";
 import PeriodPicker from "./period_picker.vue";
+import { card_compare } from "./periods.js";
 import {
 	candidates,
 	card_doctypes,
@@ -641,6 +642,7 @@ function has_changes() {
 		plain(draft.value?.filters) !== plain(dash.value?.filters) ||
 		d.period_changed.value ||
 		d.interval_changed.value ||
+		d.compare_changed.value ||
 		Object.keys(d.changed_values.value).length > 0 ||
 		Object.values(editors.value).some((e) => e?.changed?.())
 	);
@@ -1007,7 +1009,16 @@ onBeforeUnmount(() => {
 });
 
 watch(name, open, { immediate: true });
-watch([d.values, d.timespan, d.interval], () => d.write_url_state(), { deep: true });
+watch([d.values, d.timespan, d.interval, d.compare], () => d.write_url_state(), { deep: true });
+// a number card's change can be against a year before: the period offers it (32 B), where a card
+// shows a change at all (a Number read by a grain; one with none shows its value alone)
+const has_numbers = computed(() =>
+	d.items.value.some(
+		(i) =>
+			(i.chart_doc?.chart_type || i.from?.chart_type) === "Number" &&
+			Boolean((i.chart_doc?.spec || i.from?.spec)?.time?.interval)
+	)
+);
 
 // numbers in a row of numbers stand level, at each width the grid has (grid_rows.js)
 const level_rows = computed(() => {
@@ -1049,7 +1060,12 @@ const SPAN = {
 				/>
 				<div v-else-if="dash" class="flex flex-col gap-4 px-4 pb-8 pt-4">
 					<div class="flex flex-wrap items-center gap-2" data-filter-bar>
-						<PeriodPicker ref="period_picker" v-model="d.timespan.value" />
+						<PeriodPicker
+							ref="period_picker"
+							v-model="d.timespan.value"
+							v-model:compare="d.compare.value"
+							:numbers="has_numbers"
+						/>
 						<IntervalPicker v-if="shows_interval" v-model="d.interval.value" />
 						<FilterControl
 							v-for="f in filters"
@@ -1199,6 +1215,7 @@ const SPAN = {
 								:filters="d.filters_for(item)"
 								:timespan="d.timespan.value"
 								:interval="d.interval.value"
+								:compare="card_compare(d.compare.value)"
 								:refresh_key="d.refresh_key.value"
 								:editing="editing"
 								:selected="editing && selected === item._key"

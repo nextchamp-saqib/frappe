@@ -17,11 +17,14 @@ import {
 	set_address_values,
 } from "./filter_pick.js";
 import {
+	address_compare,
 	address_interval,
 	address_period,
 	key_of_range,
+	opening_compare,
 	opening_interval,
 	opening_period,
+	stored_compare,
 	stored_interval,
 	stored_range,
 } from "./periods.js";
@@ -58,6 +61,9 @@ export function use_dashboard(name) {
 	const timespan = ref(null);
 	// "Show by": the interval every card over time reads in; null is each card's own
 	const interval = ref(null);
+	// what every number card's change is against while it is set: "year", the same days a year
+	// before (32 B); "previous" only over a saved "year", for a visit; null is each card's own
+	const compare = ref(null);
 	const refresh_key = ref(0);
 
 	const editing = ref(false);
@@ -109,6 +115,7 @@ export function use_dashboard(name) {
 			key_of_range(dash.value.time_range)
 		);
 		interval.value = opening_interval(params.get("interval"), dash.value.time_interval);
+		compare.value = opening_compare(params.get("compare"), dash.value.compare);
 	}
 
 	function write_url_state() {
@@ -118,6 +125,8 @@ export function use_dashboard(name) {
 		if (period !== null) params.set("timespan", period);
 		const by = address_interval(interval.value, dash.value.time_interval);
 		if (by !== null) params.set("interval", by);
+		const against = address_compare(compare.value, dash.value.compare);
+		if (against !== null) params.set("compare", against);
 		set_address_values(params, filters.value, values.value);
 		const query = params.toString();
 		const url = window.location.pathname + (query ? `?${query}` : "");
@@ -185,6 +194,7 @@ export function use_dashboard(name) {
 		};
 		period_at_edit.value = timespan.value;
 		interval_at_edit.value = interval.value;
+		compare_at_edit.value = compare.value;
 		values_at_edit.value = { ...values.value };
 		editing.value = true;
 		note.value = null;
@@ -196,6 +206,7 @@ export function use_dashboard(name) {
 		note.value = null;
 		timespan.value = period_at_edit.value;
 		interval.value = interval_at_edit.value;
+		compare.value = compare_at_edit.value;
 		values.value = values_at_edit.value;
 	}
 
@@ -209,6 +220,11 @@ export function use_dashboard(name) {
 	const interval_at_edit = ref(null);
 	const interval_changed = computed(
 		() => editing.value && address_interval(interval.value, interval_at_edit.value) !== null
+	);
+	/** And what the number cards compare with: Save keeps it in the dashboard's filters. */
+	const compare_at_edit = ref(null);
+	const compare_changed = computed(
+		() => editing.value && address_compare(compare.value, compare_at_edit.value) !== null
 	);
 	/** And a filter's value: Save keeps it as the filter's default, the value it opens on. */
 	const values_at_edit = ref({});
@@ -305,7 +321,11 @@ export function use_dashboard(name) {
 		try {
 			// refused before any chart is written, which a refused dashboard would leave off it
 			await refuse_if_changed(as_read.filter((c) => c?.modified));
-			const doc = doc_of((await save_cards()) || {});
+			const doc = doc_of((await save_cards()) || {}, {
+				compare: compare_changed.value
+					? stored_compare(compare.value)
+					: dash.value.compare,
+			});
 			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
 			if (period_changed.value) doc.time_range = stored_range(timespan.value);
 			if (interval_changed.value) doc.time_interval = stored_interval(interval.value);
@@ -326,7 +346,10 @@ export function use_dashboard(name) {
 	async function save_as_copy(save_cards) {
 		saving.value = true;
 		try {
-			const doc = doc_of((await save_cards()) || {}, { copy: true });
+			const doc = doc_of((await save_cards()) || {}, {
+				copy: true,
+				compare: stored_compare(compare.value),
+			});
 			doc.time_range = stored_range(timespan.value);
 			doc.time_interval = stored_interval(interval.value);
 			const title = dash.value.dashboard_name || dash.value.name;
@@ -351,7 +374,7 @@ export function use_dashboard(name) {
 
 	// the dashboard as Save writes it, from the draft and the charts its cards became; a copy's rows
 	// are all new
-	function doc_of({ renamed = {}, added = {} }, { copy = false } = {}) {
+	function doc_of({ renamed = {}, added = {} }, { copy = false, compare = null } = {}) {
 		const items = [];
 		for (const i of draft.value.items) {
 			const charts = added[i._key] || [renamed[i.chart] || i.chart];
@@ -395,7 +418,9 @@ export function use_dashboard(name) {
 		// spec.parse_dashboard_filters: the server stores it with the lowest version that reads it
 		doc.filters_json = JSON.stringify(
 			{
-				version: 1,
+				// a comparison every card follows is a key of the version that reads it
+				version: compare ? 2 : 1,
+				...(compare ? { compare } : {}),
 				filters: draft.value.filters.map((f) => {
 					const out = clean_filter(f);
 					if (f.fieldname in defaults) {
@@ -490,6 +515,8 @@ export function use_dashboard(name) {
 		values,
 		timespan,
 		interval,
+		compare,
+		compare_changed,
 		refresh_key,
 		editing,
 		can_edit,

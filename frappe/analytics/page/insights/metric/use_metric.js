@@ -33,8 +33,9 @@ export const EDITED = [
 	"aggregate",
 	"field",
 	"date_field",
-	// a balance, made by the API: no control, kept through a save
+	// how each period reads (in it, at its end), and the end of what is open at its end
 	"over_time",
+	"end_date_field",
 	"filters",
 	"formula",
 	"format",

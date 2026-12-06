@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { result_note } from "../chart/chart_config.js";
+import { reading_words, result_note } from "../chart/chart_config.js";
 import ChartNote from "../chart/chart_note.vue";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -324,9 +324,14 @@ const subtitle = computed(() => {
 		period: card_period({
 			// as a card says it, beside the panel's period item (S6)
 			figure: number_card.value?.period || "",
-			range: range
-				? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
-				: __("Any time"),
+			range:
+				(range
+					? period_words(range, {
+							__,
+							locale: host.locale,
+							day: value_formats(host).day,
+					  })
+					: __("Any time")) + reading_words(result.value?.columns || [], { __ }),
 		}),
 		own: own_conditions.value,
 		__,
@@ -415,7 +420,10 @@ const table = computed(() => {
 					rows: r.rows,
 					total: r.total,
 					total_capped: !!r.total_capped,
-					read_from: rows_from(r.dataset_reads, __, { today: today(host.timezone), locale: host.locale }),
+					read_from: rows_from(r.dataset_reads, __, {
+						today: today(host.timezone),
+						locale: host.locale,
+					}),
 			  }
 			: null;
 	}
@@ -426,7 +434,10 @@ const table = computed(() => {
 				rows: r.rows,
 				total: r.rows.length,
 				partial: r.partial || null,
-				read_from: rows_from(r.dataset_reads, __, { today: today(host.timezone), locale: host.locale }),
+				read_from: rows_from(r.dataset_reads, __, {
+					today: today(host.timezone),
+					locale: host.locale,
+				}),
 		  }
 		: null;
 });

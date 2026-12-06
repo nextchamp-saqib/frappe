@@ -702,6 +702,6 @@ test("a date filter a balance does not take says why: it reads every row up to e
   assert.equal(notes.length, 1);
   assert.equal(
     notes[0].why,
-    "A balance reads every row up to each period's end: use the period instead"
+    "A number read at each period's end counts every row up to it, so its date is not filtered: pick the period instead"
   );
 });

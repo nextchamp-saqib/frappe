@@ -48,6 +48,16 @@ provide("explore", {
 	fields: m.fields,
 	related: computed(() => []),
 	date_field: computed(() => null),
+	// a level's own dates are not filtered: the period picks which months show (30 C)
+	level_dates: computed(() =>
+		doc.over_time === "to_date"
+			? Object.fromEntries(
+					[doc.date_field, doc.end_date_field]
+						.filter(Boolean)
+						.map((d) => [d, m.title.value || m.value_label.value])
+			  )
+			: {}
+	),
 	label_of: (_, f) => m.label_of(f),
 	take: (field) => field.fieldname,
 });
@@ -126,17 +136,74 @@ function with_fields_state(level) {
 	);
 }
 
-// -- Date: the field the number is read over time by
+// -- Date: the field the number is read over time by, and how each month reads (choice 30 C): what
+// happened in the month, the level at its end (stock on hand), or what is open at its end (tickets
+// opened and not closed yet: two dates)
 
+const READ_FLOW = "read:flow";
+const READ_LEVEL = "read:to_date";
+const READ_OPEN = "read:open";
+// a level adds up every row before: a count or a sum, not an average
+const adds_up = computed(() => ["Count", "Sum"].includes(doc.aggregate || "Count"));
+const reading = computed(() =>
+	doc.end_date_field ? READ_OPEN : doc.over_time === "to_date" ? READ_LEVEL : READ_FLOW
+);
+// what starts and ends is dated by the rows' own dates, not by when a row was made or changed
+const span_fields = computed(() =>
+	m.date_fields.value.filter((f) => !["creation", "modified"].includes(f.fieldname))
+);
+function open_level() {
+	const starts = [
+		...span_fields.value.filter((f) => f.fieldname === doc.date_field),
+		...span_fields.value.filter((f) => f.fieldname !== doc.date_field),
+	];
+	const items = [];
+	for (const a of starts)
+		for (const b of span_fields.value)
+			if (a.fieldname !== b.fieldname)
+				items.push({
+					key: `open:${a.fieldname}:${b.fieldname}`,
+					label: __("{0} to {1}", [__(a.label), __(b.label)]),
+					icon: "lucide-calendar-clock",
+					start: a.fieldname,
+					end: b.fieldname,
+				});
+	return {
+		title: __("Open at month end"),
+		placeholder: __("Search"),
+		noun: __("date"),
+		current: doc.end_date_field ? `open:${doc.date_field}:${doc.end_date_field}` : null,
+		groups: [{ label: __("Starts on, ends on"), items }],
+	};
+}
 function date_root() {
 	return with_fields_state({
 		title: __("Date"),
 		placeholder: __("Read it over time by…"),
 		noun: __("date"),
+		hints: "always",
+		// the reading is marked, as the period is in a period's list
+		// the date and how each month reads it are both marked, as a period and its comparison are
+		get current() {
+			return doc.date_field ? [doc.date_field, reading.value] : "";
+		},
 		get groups() {
+			const dated = Boolean(doc.date_field);
+			const level_why = !dated
+				? __("Pick a date first")
+				: !adds_up.value
+				? __("Only a count or a sum is read at month end")
+				: "";
+			const open_why =
+				level_why ||
+				(span_fields.value.length < 2
+					? __("{0} has one date of its own: nothing in it starts and ends", [
+							__(m.source.value?.name || ""),
+					  ])
+					: "");
 			return [
 				{
-					label: "",
+					label: __("Date"),
 					items: [
 						{ key: "", label: __("No date"), icon: "lucide-calendar-off" },
 						...m.date_fields.value.map((f) => ({
@@ -144,6 +211,35 @@ function date_root() {
 							label: __(f.label),
 							icon: "lucide-calendar",
 						})),
+					],
+				},
+				{
+					label: __("Each month shows"),
+					items: [
+						{
+							key: READ_FLOW,
+							label: __("In the month"),
+							hint: __("like sales"),
+							icon: "lucide-calendar-range",
+							disabled: !dated,
+							title: dated ? "" : __("Pick a date first"),
+						},
+						{
+							key: READ_LEVEL,
+							label: __("At month end"),
+							hint: __("like stock"),
+							icon: "lucide-layers",
+							disabled: Boolean(level_why),
+							title: level_why,
+						},
+						{
+							key: READ_OPEN,
+							label: __("Open at month end"),
+							icon: "lucide-calendar-clock",
+							disabled: Boolean(open_why),
+							title: open_why,
+							next: open_why ? undefined : open_level,
+						},
 					],
 				},
 			];
@@ -154,7 +250,7 @@ function date_root() {
 function pick({ item, path }) {
 	const what = open.value?.what;
 	if (what === "source") m.set_source(item.source);
-	else if (what === "date") doc.date_field = item.key || null;
+	else if (what === "date") pick_date(item);
 	else if (what === "value") {
 		const number = item.number || {};
 		const aggregate = number.aggregate || "Count";
@@ -166,6 +262,28 @@ function pick({ item, path }) {
 		if (aggregate === "Count" && doc.format === "Currency") doc.format = "Number";
 		const f = m.fields.value.find((x) => x.fieldname === doc.field);
 		if (f?.fieldtype === "Currency" && aggregate !== "Count Distinct") doc.format = "Currency";
+		// an average or a minimum is not read at month end: each month reads what happened in it
+		if (!["Count", "Sum"].includes(aggregate)) doc.over_time = doc.end_date_field = null;
+	}
+}
+
+function pick_date(item) {
+	if (item.start) {
+		doc.date_field = item.start;
+		doc.end_date_field = item.end;
+		doc.over_time = "to_date";
+	} else if (item.key === READ_FLOW) {
+		doc.end_date_field = null;
+		doc.over_time = null;
+	} else if (item.key === READ_LEVEL) {
+		doc.end_date_field = null;
+		doc.over_time = "to_date";
+	} else {
+		doc.date_field = item.key || null;
+		// no date reads no period: nothing is at a month's end
+		if (!doc.date_field) doc.over_time = doc.end_date_field = null;
+		// an end date the new start is: what is open needs two dates
+		if (doc.end_date_field === doc.date_field) doc.end_date_field = null;
 	}
 }
 
@@ -181,6 +299,13 @@ const value_name = computed(() =>
 		? m.value_label.value.replace(/ \(Company Currency\)$/, "")
 		: m.value_label.value
 );
+
+// the Date row says what is open by its two dates: "Opened On to Closed On"
+const date_label = computed(() => {
+	if (!doc.date_field || !m.fields_ready.value) return "";
+	const start = m.label_of(doc.date_field);
+	return doc.end_date_field ? __("{0} to {1}", [start, m.label_of(doc.end_date_field)]) : start;
+});
 
 // -- Format
 
@@ -356,9 +481,7 @@ const format_text = computed(() =>
 			>
 				<Item
 					icon="lucide-calendar"
-					:label="
-						doc.date_field && m.fields_ready.value ? m.label_of(doc.date_field) : ''
-					"
+					:label="date_label"
 					:placeholder="
 						m.fields_ready.value ? __('No date: no chart over time') : __('Loading…')
 					"
@@ -366,7 +489,7 @@ const format_text = computed(() =>
 						!doc.date_field || !m.fields_ready.value
 							? ''
 							: doc.over_time === 'to_date'
-							? __('a balance at each month\'s end')
+							? __('at month end')
 							: __('by month')
 					"
 					:active="open?.what === 'date'"
@@ -375,6 +498,7 @@ const format_text = computed(() =>
 					focus_key="date"
 					data-row="date_field"
 					@open="(el) => open_from('date', el, date_root(), [doc.date_field || ''])"
+					:data-reads="doc.date_field ? reading.replace('read:', '') : undefined"
 				/>
 			</Section>
 		</template>

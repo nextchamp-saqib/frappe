@@ -13,6 +13,7 @@
  * `steps_from_spec` reads it back. An earlier step's result is a step of the spec, named by its
  * trail. The screen keeps its own words (Count, Sum, Monthly); only these two speak the spec's.
  */
+import { with_year_before, year_before_of } from "./year_before.js";
 import { add_months } from "../dates.js";
 import { parse_text, resting_on, spec_text, unit_of } from "./formula.js";
 import { as_field, kind_of, spec_columns } from "./new_columns.js";
@@ -97,6 +98,8 @@ export function new_step(source) {
 		// `id` a formula names it by
 		numbers: [],
 		compare: null, // no group: an interval to compare the last period with the one before
+		// over time: "beside" each value its value a year before, or "change" on it (31 B)
+		year_before: null,
 		date_field: null, // the date a number or a comparison reads, when no group names one
 		// false for a spec whose numbers named no date: none is added for them
 		picks_date_field: true,
@@ -515,6 +518,8 @@ export function metric_unit(m) {
  * label; `ctx.metric_units[name]` a saved Metric's unit ("currency", "number", "percent"). */
 export function to_spec(steps, i, ctx = {}) {
 	const spec = { version: SPEC_VERSION, ...step_spec(steps, i, ctx) };
+	// a year before is a key of the version that reads it
+	if (spec.metrics.some((m) => m.offset || m.compare)) spec.version = 2;
 	const earlier = steps_for(steps, i, ctx);
 	if (Object.keys(earlier).length) spec.steps = earlier;
 	return spec;
@@ -622,6 +627,8 @@ function step_spec(steps, i, ctx) {
 	if (dated) time.interval = SPEC_UNITS[dated.interval];
 	else if (!step.group.length && step.compare && date_field)
 		time.interval = SPEC_UNITS[step.compare];
+	// a year before matches each period with the same one a year before: over time only
+	if (step.year_before && dated) spec.metrics = with_year_before(metrics, step.year_before, __);
 	if (step.range && date_field) time.range = { ...step.range };
 	if (Object.keys(time).length) spec.time = time;
 	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g));
@@ -1069,10 +1076,20 @@ function add_new_columns(step, columns = []) {
 /** The chart a result reads best as, when the user has not picked one. `unit_of(n)`, a value's unit
  * (`value_unit`): a Row has one axis, so one unit, and values of two units read as a Bar, each on
  * an axis of its own; a Row would draw the first and leave the other out (critic 8 O1). */
-export function auto_chart_type(step, unit_of = null) {
+export function auto_chart_type(step, unit_of = null, is_level = null) {
 	if (!step.group.length) return "Number";
-	// periods and ranges as Bar, names as Row (many read along its axis)
-	if (!by_category(step)) return "Bar";
+	// periods and ranges as Bar, names as Row (many read along its axis); levels by month as a
+	// Line, as their Metric page draws them (choice 30 C). `is_level(n)`: a value read at each
+	// period's end
+	if (!by_category(step)) {
+		const values = numbers_of(step);
+		const levels =
+			is_level &&
+			values.length &&
+			values.every(is_level) &&
+			step.group.some((g) => g.interval);
+		return levels ? "Line" : "Bar";
+	}
 	const units = new Set(numbers_of(step).map((n) => (unit_of ? unit_of(n) : "number")));
 	return units.size > 1 ? "Bar" : "Row";
 }
@@ -1089,18 +1106,18 @@ function by_category(step) {
 	);
 }
 
-export function chart_type_of(step, unit_of = null) {
-	return step.chart_type || auto_chart_type(step, unit_of);
+export function chart_type_of(step, unit_of = null, is_level = null) {
+	return step.chart_type || auto_chart_type(step, unit_of, is_level);
 }
 
 /** Step i's chart type. A step that only filters the result before it draws as that step does, its
  * groups along the axis, until the person picks one of its own: never a Number of a result over
  * time (ticket 166's finding 1). `unit_in(i)` gives step i's `unit_of`. */
-export function chart_type_at(steps, i, unit_in = () => null) {
+export function chart_type_at(steps, i, unit_in = () => null, is_level = null) {
 	const step = steps[i];
 	if (!step.chart_type && i > 0 && is_filter_step(step))
-		return chart_type_at(steps, i - 1, unit_in);
-	return chart_type_of(step, unit_in(i));
+		return chart_type_at(steps, i - 1, unit_in, is_level);
+	return chart_type_of(step, unit_in(i), is_level);
 }
 
 /** A field's kind of column for New column, from its fieldtype. */
@@ -1178,6 +1195,20 @@ function number_identity(n, of) {
  * the result before it follows the column when only its name changed, and goes when the column
  * went; a sort on a column the step no longer has goes; the steps after a step that gives no
  * result go. Returns the steps and, in words, what went with the change. */
+/** Whether a step's period can be compared with a year before: a date range, read by a grain. */
+export function compares_a_year(step) {
+	const by = (step.group || []).find((g) => g.interval);
+	if (!by) return false;
+	if (step.range) return true;
+	const fields = [by.field, step.date_field].filter(Boolean);
+	return (step.filters || []).some(
+		(f) =>
+			fields.includes(f[0]) &&
+			["timespan", "between"].includes(f[1]) &&
+			range_of_condition(f)
+	);
+}
+
 export function reconcile(before, after, ctx = {}) {
 	const __ = ctx.__ || ((t, a) => fill(t, a));
 	const steps = JSON.parse(JSON.stringify(after));
@@ -1217,6 +1248,11 @@ export function reconcile(before, after, ctx = {}) {
 			gone.push(...follow_columns(steps[j], follow, label, __));
 		}
 		gone.push(...drop_dangling_sort(steps[j], before?.[j], j, ctx, __));
+		// a year before needs a period by a grain: a change to Any time takes it, and says so (31 B)
+		if (steps[j].year_before && !compares_a_year(steps[j])) {
+			steps[j].year_before = null;
+			gone.push(__("A year before"));
+		}
 	}
 	return { steps, gone };
 }
@@ -1571,7 +1607,11 @@ export function reads_across_time(spec) {
 
 function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
-	// a balance and a value a year before are made by the API: Explore shows them, read only
+	// a year before on the period (31 B) opens as the period's; any other shape of it, and a balance
+	// held in the chart, have no control here: Explore shows them, read only
+	const year = year_before_of(spec.metrics);
+	if (!year) return null;
+	spec = { ...spec, metrics: year.metrics };
 	if (reads_across_time(spec)) return null;
 	// an "any of these" filter on a value opens only in the screens made for it
 	if (!plain_filters(spec)) return null;
@@ -1712,6 +1752,10 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	}
 	step.filters = shown.filters;
 	step.joins = shown.joins;
+	if (year.mode) {
+		if (!step.group.some((g) => g.interval)) return null;
+		step.year_before = year.mode;
+	}
 	if (spec.time?.range) step.range = { ...spec.time.range };
 	for (const r of spec.related || []) step.calculated.push(related_from_spec(r));
 	add_new_columns(step, spec.calculated);
