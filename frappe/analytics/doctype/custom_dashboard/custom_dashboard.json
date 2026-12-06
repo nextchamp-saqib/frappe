@@ -1,0 +1,100 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:dashboard",
+ "creation": "2026-12-06 12:00:00.000000",
+ "description": "A site's cards on a Dashboard an app ships: cards added, hidden, moved and resized, a filter's default and the default period. A keyed delta, as Customize Form's: each card is keyed by its Chart's name, so the app's later changes reach every card the site did not touch. Site-wide; there is no layer per user, as Custom Workspace. The shipped Dashboard is never written; `merged` draws it with this on top, and deleting this resets it to the app's.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "dashboard",
+  "items",
+  "filter_defaults",
+  "time_range",
+  "time_interval",
+  "compare"
+ ],
+ "fields": [
+  {
+   "fieldname": "dashboard",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Dashboard",
+   "options": "Dashboard",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "description": "Only the cards the site touched or added",
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Cards",
+   "options": "Custom Dashboard Item"
+  },
+  {
+   "description": "The site's default for a shipped filter, by its fieldname",
+   "fieldname": "filter_defaults",
+   "fieldtype": "JSON",
+   "label": "Filter Defaults"
+  },
+  {
+   "description": "The site's default period: a range, any, or own for each card's own. Empty: the app's",
+   "fieldname": "time_range",
+   "fieldtype": "Code",
+   "label": "Time Range",
+   "options": "JSON"
+  },
+  {
+   "description": "Own: each card's own. Empty: the app's",
+   "fieldname": "time_interval",
+   "fieldtype": "Select",
+   "label": "Time Interval",
+   "options": "\nHour\nDay\nWeek\nMonth\nQuarter\nYear\nOwn"
+  },
+  {
+   "description": "What every Number card compares with: year, the same days a year before; previous, the period before; own, each card's own. Empty: the app's",
+   "fieldname": "compare",
+   "fieldtype": "Select",
+   "label": "Compare",
+   "options": "\nyear\nprevious\nown"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-06 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Analytics",
+ "name": "Custom Dashboard",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Dashboard Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

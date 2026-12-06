@@ -133,6 +133,13 @@ def users_of(doctype: str, name: str) -> list[str]:
 		boards = frappe.get_all(
 			"Dashboard Item", filters={"parenttype": "Dashboard", "chart": name}, pluck="parent"
 		)
+		# a card a site added to a shipped dashboard
+		layers = frappe.get_all(
+			"Custom Dashboard Item",
+			filters={"parenttype": "Custom Dashboard", "chart": name, "added": 1},
+			pluck="parent",
+		)
+		boards += frappe.get_all("Custom Dashboard", {"name": ["in", layers or [""]]}, pluck="dashboard")
 		return [f"Dashboard {b}" for b in sorted(set(boards))]
 	users = metric_users(name) if doctype == "Metric" else dataset_users(name)
 	return [f"Metric {m}" for m in users["metrics"]] + [

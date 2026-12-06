@@ -18,6 +18,8 @@ from frappe import _
 from frappe.analytics import OFTEN_GROUPED, check_enabled, datasets, engine, links
 from frappe.analytics.calculated import kind_of
 from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
+from frappe.analytics.doctype.custom_dashboard.custom_dashboard import merged
+from frappe.analytics.doctype.custom_dashboard.custom_dashboard import read as read_dashboard
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count, spec_doctypes
 from frappe.analytics.links import Links
 from frappe.analytics.periods import period_last, range_bounds, range_filters
@@ -108,7 +110,10 @@ def dashboard_compare(dashboard: str | None) -> str | None:
 	if not dashboard:
 		return None
 	try:
-		return parse_dashboard_compare(frappe.db.get_value("Dashboard", dashboard, "filters_json"))
+		if not frappe.db.exists("Dashboard", dashboard):
+			return None
+		# with the site's comparison over a shipped one's
+		return parse_dashboard_compare(merged(frappe.get_doc("Dashboard", dashboard)).get("filters_json"))
 	except SpecError:
 		frappe.clear_last_message()
 		return None
@@ -956,7 +961,7 @@ def filters_for_chart(
 	filter whose `applies_to` does not name the chart is left out, and a filter on a record is read
 	with the dashboard's map of the field each DocType links it by. `filters` is
 	`{fieldname: value}` or a filter list."""
-	doc = frappe.read_doc("Dashboard", dashboard)
+	doc = read_dashboard(dashboard)
 	return split_filters(clean_filters(parse_dashboard_filters(doc.get("filters_json"))), chart, filters)
 
 

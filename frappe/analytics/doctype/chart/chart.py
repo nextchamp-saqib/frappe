@@ -125,7 +125,9 @@ class Chart(Document):
 		standard.check_rename(self)
 
 	def after_rename(self, old: str, new: str, merge: bool = False) -> None:
-		"""A Dashboard's filter names the charts it reaches: by the new name. Its items follow as links."""
+		"""A Dashboard's filter names the charts it reaches: by the new name. Its items follow as links,
+		and so does a site's layer, whose `insert_after` names a Chart too."""
+		frappe.db.set_value("Custom Dashboard Item", {"insert_after": old}, "insert_after", new)
 		for d in frappe.get_all(
 			"Dashboard",
 			filters={"filters_json": ["like", f"%{like_text(old)}%"]},

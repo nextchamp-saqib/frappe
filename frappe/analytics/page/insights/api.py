@@ -36,6 +36,7 @@ from frappe.analytics.api import (
 	with_dataset_reads,
 	with_why_empty,
 )
+from frappe.analytics.doctype.custom_dashboard import custom_dashboard
 from frappe.analytics.engine import COUNT_UPPER_BOUND, capped_count, spec_doctypes
 from frappe.analytics.links import Links
 from frappe.analytics.periods import range_bounds, range_filters
@@ -329,7 +330,9 @@ def duplicate(doctype: str, name: str) -> dict:
 @frappe.read_only()
 def get_dashboard(name: str) -> dict:
 	check_enabled()
-	doc = frappe.read_doc("Dashboard", name)
+	# with the site's layer over a shipped one: a reader sees the one dashboard, and nothing of it
+	doc = custom_dashboard.read(name)
+	customize = custom_dashboard.may_customize(doc)
 	items = []
 	denied_everywhere = []
 	charts = locked = refused = 0
@@ -342,11 +345,19 @@ def get_dashboard(name: str) -> dict:
 			"chart": item.chart,
 			"idx": item.idx,
 		}
+		if customize:
+			# the site's own card, and a shipped one it changed: Reset this card
+			row["added"] = item.flags.added or False
+			row["customized"] = item.flags.customized or False
+			row["fixed"] = not row["added"]
 		if item.item_type == "Chart" and item.chart:
 			charts += 1
 			if frappe.has_permission("Chart", "read", item.chart):
 				chart = frappe.get_cached_doc("Chart", item.chart)
 				row["chart_doc"] = chart_of(chart)
+				if customize:
+					# a card whose chart Customize may change: the site's own, on its own chart
+					row["fixed"] = not (row["added"] and can_change(chart))
 				spec, why = read_chart(chart)
 				denied = chart_access(spec) if spec else []
 			else:
@@ -379,6 +390,18 @@ def get_dashboard(name: str) -> dict:
 		"charts": charts,
 		"usable": charts - locked,
 	}
+	if customize:
+		# Edit reads Customize and saves to the site's layer (`save_customization`)
+		layer = doc.flags.layer
+		out["customize"] = {
+			"customized": bool(layer),
+			# what Save sends back, as `modified` is for the dashboard itself, and who changed it last
+			"modified": str(layer.modified) if layer else None,
+			"modified_by": layer.modified_by if layer else None,
+			"modified_by_name": frappe.utils.get_fullname(layer.modified_by) if layer else None,
+			# the app's cards, for Reset this card and a hidden card brought back
+			"shipped": doc.flags.shipped or [custom_dashboard._card(i) for i in doc.get("items") or []],
+		}
 	# the dashboard's own lock names what to ask for, which a chart this version cannot read is not
 	if charts and locked == charts and not refused:
 		out["locked"] = _locked_message(list(dict.fromkeys(denied_everywhere)))
@@ -389,6 +412,26 @@ def get_dashboard(name: str) -> dict:
 		if not desk[1]:
 			out["locked"] = _locked_message(_desk_denied(doc) or [_("anything on this dashboard")])
 	return out
+
+
+@frappe.whitelist(methods=["POST"])
+def save_customization(dashboard: str, values: str | dict, modified: str | None = None) -> dict:
+	"""Keep Customize's dashboard as the site's layer over the shipped `dashboard`: only what differs
+	from the app's (`custom_dashboard.save`). A layer changed since `modified` is not overwritten."""
+	check_enabled()
+	values = loads(values)
+	if not isinstance(values, dict):
+		frappe.throw(_("The values to save must be a JSON object"), title=_("Not saved"))
+	layer = custom_dashboard.save(dashboard, values, modified)
+	return {"customized": bool(layer)}
+
+
+@frappe.whitelist(methods=["POST"])
+def reset_customization(dashboard: str) -> None:
+	"""Delete the site's layer over the shipped `dashboard`: it is the app's again."""
+	check_enabled()
+	frappe.has_permission("Dashboard", "read", dashboard, throw=True)
+	custom_dashboard.reset(dashboard)
 
 
 def _desk_denied(doc) -> list[str]:
@@ -1451,11 +1494,14 @@ def where_used(metric: str) -> dict:
 	)
 	on = {}
 	if names:
-		items = frappe.get_all(
-			"Dashboard Item",
-			filters={"parenttype": "Dashboard", "chart": ["in", names]},
-			fields=["parent", "chart"],
-			distinct=True,
+		items = custom_dashboard.merged_rows(
+			frappe.get_all(
+				"Dashboard Item",
+				filters={"parenttype": "Dashboard", "chart": ["in", names]},
+				fields=["parent", "chart"],
+				distinct=True,
+			),
+			charts=names,
 		)
 		readable = {d for d in {i.parent for i in items} if frappe.has_permission("Dashboard", "read", d)}
 		for i in items:
@@ -1714,10 +1760,13 @@ def _chart_counts(dashboards: list[str], can_use_spec) -> dict:
 	if not dashboards:
 		return {}
 	counts = {}
-	items = frappe.get_all(
-		"Dashboard Item",
-		filters={"parent": ["in", dashboards], "parenttype": "Dashboard"},
-		fields=["parent", "item_type", "chart"],
+	items = custom_dashboard.merged_rows(
+		frappe.get_all(
+			"Dashboard Item",
+			filters={"parent": ["in", dashboards], "parenttype": "Dashboard"},
+			fields=["parent", "item_type", "chart"],
+		),
+		dashboards=dashboards,
 	)
 	names = {i.chart for i in items if i.item_type == "Chart" and i.chart}
 	specs = {
@@ -1816,11 +1865,17 @@ def most_first(scores: dict) -> list[str]:
 
 def _dashboard_doctypes(dashboard: str) -> set[str]:
 	"""The DocTypes a dashboard's charts count rows of."""
-	charts = frappe.get_all(
-		"Dashboard Item",
-		filters={"parent": dashboard, "parenttype": "Dashboard", "item_type": "Chart"},
-		pluck="chart",
-	)
+	charts = [
+		r.chart
+		for r in custom_dashboard.merged_rows(
+			frappe.get_all(
+				"Dashboard Item",
+				filters={"parent": dashboard, "parenttype": "Dashboard", "item_type": "Chart"},
+				fields=["parent", "chart"],
+			),
+			dashboards=[dashboard],
+		)
+	]
 	doctypes = set()
 	for c in frappe.get_all("Chart", filters={"name": ["in", charts or [""]]}, fields=["spec", "chart_type"]):
 		if spec := _parsed(c.spec, c.chart_type):

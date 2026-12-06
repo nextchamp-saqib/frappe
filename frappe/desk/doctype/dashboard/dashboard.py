@@ -69,6 +69,9 @@ class Dashboard(Document):
 
 	def on_trash(self):
 		standard.check_change(self)
+		# a site's layer over it goes with it
+		for layer in frappe.get_all("Custom Dashboard", {"dashboard": self.name}, pluck="name"):
+			frappe.delete_doc("Custom Dashboard", layer, ignore_permissions=True)
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
 		standard.check_change(self)
@@ -91,10 +94,27 @@ class Dashboard(Document):
 			standard.validate(self, {"Chart": {i.chart for i in self.get("items") or [] if i.chart}})
 
 		self.validate_custom_options()
+		self.validate_charts_once()
 		self.validate_analytics_fields()
 		self.validate_desk_view()
 		self.validate_filters()
 		self.validate_period()
+
+	def validate_charts_once(self):
+		"""A Chart is one card of a dashboard: its name keys the card, in a filter's `applies_to` and in
+		a site's layer over a shipped dashboard."""
+		seen = set()
+		for item in self.get("items") or []:
+			if item.item_type != "Chart" or not item.chart:
+				continue
+			if item.chart in seen:
+				frappe.throw(
+					_("{0} is on this dashboard twice: a Chart is one card of a dashboard").format(
+						frappe.bold(item.chart)
+					),
+					title=_("Chart Twice"),
+				)
+			seen.add(item.chart)
 
 	def validate_analytics_fields(self):
 		"""While Insights is off, the items and filters it draws stay as they are: a Desk dashboard
