@@ -238,7 +238,9 @@ async function run_query() {
 // a refusal of a run in the page's words; a Data Source that failed, with Retry and the way to it;
 // a table too big to read whole, with the way to SQL
 function run_refusal(e, query) {
-	const failed = read_failure(e, __("The table"), __);
+	// a query not yet saved that ran too long names no Dataset to open, so `read_failure` would say
+	// only "a System Manager can see why" to the System Manager: its own words say what to do
+	const failed = e?.exc_type === "DatasetTooSlow" ? null : read_failure(e, __("The table"), __);
 	if (failed)
 		return {
 			kind: "source",
