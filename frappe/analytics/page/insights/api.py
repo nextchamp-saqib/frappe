@@ -30,6 +30,7 @@ from frappe.analytics.api import (
 	filters_for_chart,
 	linked_fields,
 	query_result,
+	read_apart,
 	read_chart,
 	run_options,
 	step_rows,
@@ -171,14 +172,13 @@ def get_point_rows(
 	records = ()
 	if dashboard and chart and record_filters:
 		_plain, records = filters_for_chart(dashboard, chart, loads(record_filters))
-	return point_rows.rows(
-		parse(spec),
-		loads(point),
-		metric,
-		start=start,
-		limit=limit,
-		options=run_options(filters, time_range, interval=interval, record_filters=records),
-	)
+	spec, point = parse(spec), loads(point)
+	options = run_options(filters, time_range, interval=interval, record_filters=records)
+	if set((point or {}).get("group") or {}) - {g.key for g in spec.group_by}:
+		# a point of a group the spec has not: the card read the chart apart, one number per
+		# currency (`read_apart`), and its rows are those of the way it took
+		spec, _result = read_apart(spec, engine.run(spec, options), options)
+	return point_rows.rows(spec, point, metric, start=start, limit=limit, options=options)
 
 
 # charts

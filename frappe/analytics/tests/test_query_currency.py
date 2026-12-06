@@ -1360,6 +1360,22 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertIn("ledger.currency", [c["name"] for c in behind["columns"]])
 		self.assertEqual({r["ledger.currency"] for r in behind["rows"]}, {self.currencies[0]})
 
+	def test_the_rows_behind_one_currency_of_a_sum_read_apart_are_that_currencys(self):
+		"""A card reads an ungrouped sum of two currencies apart, one figure per currency; the rows
+		behind one figure are of its currency only (ticket 199)."""
+		from frappe.analytics.page.insights.api import get_point_rows, query
+
+		for field in ("own_amount", "amount"):
+			spec = {
+				"version": 1,
+				"metrics": [self.metric(field)],
+				"filters": [["name", "in", self.amounts]],
+			}
+			[key] = [c["name"] for c in query(spec, apart=1)["columns"] if c.get("currency_group")]
+			for currency, amount in zip(self.currencies, self.amounts, strict=True):
+				behind = get_point_rows(spec, point={"group": {key: currency}})
+				self.assertEqual({r["name"] for r in behind["rows"]}, {amount}, (field, key))
+
 	def test_the_rows_behind_a_point_of_one_ledger_are_that_ledgers(self):
 		from frappe.analytics.page.insights.api import get_point_rows
 
