@@ -199,3 +199,19 @@ class TestListRows(IntegrationTestCase):
 			self.assertIn(chart.name, self.ours()["get_list"])
 		metric = frappe.get_doc("Chart", self.charts["metric"])
 		self.assertEqual([(s.source_type, s.source) for s in metric.sources], [("Metric", self.metric.name)])
+
+	def test_the_pages_list_sends_no_value_of_a_locked_row_however_asked(self):
+		like = [["chart_name", "like", f"{PREFIX}%"]]
+		with self.set_user(NONE):
+			# without its name a row is still known locked, and stripped
+			rows = page_api.get_list("Chart", fields=["spec", "options"], filters=like)
+			self.assertEqual(len(rows), len(self.charts))
+			self.assertNotIn(SECRET, json.dumps(rows, default=str))
+			for asked in (
+				{"fields": ["name", "spec as s"]},
+				{"fields": ["name"], "filters": [*like, ["spec", "like", f"%{SECRET}%"]]},
+				{"fields": ["name"], "filters": {"spec": ["like", "%x%"]}},
+				{"fields": ["name"], "order_by": "`tabChart`.`spec` desc"},
+			):
+				with self.assertRaises(frappe.PermissionError, msg=asked):
+					page_api.get_list("Chart", **asked)

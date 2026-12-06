@@ -9,6 +9,7 @@ Each method checks that Insights is on first. Reads are `@frappe.read_only()`.
 
 import itertools
 import json
+import re
 from dataclasses import replace
 
 import frappe
@@ -1596,6 +1597,11 @@ def get_list(
 	check_enabled()
 	if doctype not in LISTED:
 		frappe.throw(_("Insights lists only Charts, Dashboards and Metrics"), frappe.PermissionError)
+	if doctype in ("Chart", "Metric"):
+		_check_values_unasked(fields, filters, order_by)
+		if fields and "name" not in fields:
+			# a row is known locked by its name
+			fields = ["name", *fields]
 	limit = frappe.utils.cint(limit_page_length)
 	if not frappe.utils.cint(leave_out_locked):
 		# one drawn by Desk's own view is listed only when something on it opens (critic 5 #11)
@@ -1611,6 +1617,28 @@ def get_list(
 		# the last page is the one the database gives short, whatever was left out of it
 		if not step or len(rows) < step or len(out) >= limit:
 			return out[:limit] if limit else out
+
+
+# what names the records of a chart's or a metric's sources: a locked row is sent without it
+VALUE_FIELDS = ("spec", "options", "sources")
+
+
+def _check_values_unasked(fields, filters, order_by) -> None:
+	"""The page's lists read every chart and metric the user may read, locked or not (`locked_listed`),
+	and send a locked one's values stripped: so a field is asked by its plain name, and none is
+	filtered or sorted by its values, which would tell them apart."""
+	for f in fields or []:
+		if not isinstance(f, str) or not re.fullmatch(r"[a-z_][a-z0-9_]*", f):
+			frappe.throw(_("A list asks a field by its name: {0}").format(f), frappe.PermissionError)
+	named = []
+	for f in filters.items() if isinstance(filters, dict) else filters or []:
+		if isinstance(f, (list, tuple)) and f:
+			named.append(f[1] if len(f) == 4 else f[0])
+	for part in (order_by or "").split(","):
+		named.append(part.strip().split(" ")[0])
+	for name in named:
+		if str(name).strip("`").rsplit(".", 1)[-1].strip("`") in VALUE_FIELDS:
+			frappe.throw(_("A list is not filtered or sorted by {0}").format(name), frappe.PermissionError)
 
 
 # rows read at a time for a list that leaves out what refuses the reader
