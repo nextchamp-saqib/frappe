@@ -37,7 +37,15 @@ const y = computed(() => s.value.yearly);
 // none, beside (two lines), change (the % change against a year before)
 const compare = ref("none");
 const tab = ref("Data");
-watch(sample, () => (compare.value = "none"));
+// the chart's type: the change draws as bars, the rest as a line, unless the person picks
+const picked_type = ref(null);
+const chart_type = computed(
+	() => picked_type.value || (compare.value === "change" ? "Bar" : "Line")
+);
+watch(sample, () => {
+	compare.value = "none";
+	picked_type.value = null;
+});
 
 const rows = computed(() => year_rows(MONTHS, y.value.now, y.value.before, y.value.better));
 const chart_rows = computed(() =>
@@ -49,6 +57,22 @@ const chart_rows = computed(() =>
 	}))
 );
 const fmt = (v) => Number(v).toLocaleString("en-US");
+const series = computed(() =>
+	compare.value === "change" ? "pct" : compare.value === "beside" ? ["now", "before"] : "now"
+);
+// last year's line is grey and dashed; as bars, grey
+const series_config = computed(() => ({
+	pct: { label: CHANGE, format: pct },
+	now: { label: __(y.value.name) },
+	before: {
+		label: BEFORE,
+		color: "var(--ink-gray-4, #a3a3a3)",
+		dashed: chart_type.value === "Line",
+	},
+}));
+const table_rows = computed(() =>
+	(chart_type.value === "Table" ? rows.value : rows.value.slice(-5)).slice().reverse()
+);
 const pct = (v) => `${v > 0 ? "+" : ""}${Number(v).toLocaleString("en-US")}%`;
 const BEFORE = __("A year before");
 const CHANGE = __("% change on a year before");
@@ -141,10 +165,16 @@ const PERIOD_LIST = () => ({
 		{
 			label: __("Period"),
 			items: [
-				{ key: "this_year", label: __("This year"), icon: "lucide-calendar" },
 				{ key: "last_12", label: __("Last 12 months"), icon: "lucide-calendar" },
-				{ key: "last_6", label: __("Last 6 months"), icon: "lucide-calendar" },
-				{ key: "custom", label: __("Between two dates…"), icon: "lucide-calendar-range" },
+				...[__("This year"), __("Last 6 months"), __("Between two dates…")].map(
+					(label) => ({
+						key: label,
+						label,
+						icon: "lucide-calendar",
+						disabled: true,
+						title: __("Only the last 12 months are drawn in this mockup."),
+					})
+				),
 			],
 		},
 		{
@@ -179,7 +209,7 @@ function picked({ item, path }) {
 		const into = path?.length > 1 ? path[0].key : null;
 		if (!into && item.key === "year") compare.value = "beside";
 		else if (into && item.key === "year") compare.value = "change";
-	} else if (what === "period" || what === "compare") {
+	} else if (what === "period" || what === "compare" || what === "compare_b") {
 		if (["none", "beside", "change"].includes(item.key)) compare.value = item.key;
 	}
 }
@@ -188,12 +218,17 @@ const period_value = computed(() =>
 		? { text: __("Last 12 months · vs last year"), short: __("vs last year"), more: 0 }
 		: __("Last 12 months")
 );
+function reset() {
+	compare.value = "none";
+	picked_type.value = null;
+	open.value = null;
+}
 const compare_value = computed(
 	() =>
 		({
 			none: __("Nothing"),
 			beside: __("A year before"),
-			change: __("The change"),
+			change: __("Change on it"),
 		}[compare.value])
 );
 </script>
@@ -211,7 +246,7 @@ const compare_value = computed(
 				icon-left="lucide-rotate-ccw"
 				:label="__('Start again')"
 				data-reset
-				@click="compare = 'none'"
+				@click="reset"
 			/>
 		</div>
 
@@ -229,29 +264,26 @@ const compare_value = computed(
 			</template>
 			<div class="flex min-w-0 flex-1 flex-col gap-3 overflow-auto p-4">
 				<p class="text-sm text-ink-gray-6">{{ subtitle }}</p>
-				<ChartCard class="h-[300px] shrink-0 analytics-mock-chart" data-chart>
+				<ChartCard
+					v-if="chart_type !== 'Table'"
+					class="h-[300px] shrink-0 analytics-mock-chart"
+					data-chart
+				>
 					<BarChart
-						v-if="compare === 'change'"
+						v-if="chart_type === 'Bar'"
 						:data="chart_rows"
 						x="month"
-						y="pct"
-						:series-config="{ pct: { label: CHANGE, format: pct } }"
-						:y-axis="{ format: pct }"
+						:y="series"
+						:series-config="series_config"
+						:y-axis="{ format: compare === 'change' ? pct : fmt }"
 					/>
 					<LineChart
 						v-else
 						:data="chart_rows"
 						x="month"
-						:y="compare === 'beside' ? ['now', 'before'] : 'now'"
-						:series-config="{
-							now: { label: __(y.name) },
-							before: {
-								label: BEFORE,
-								color: 'var(--ink-gray-4, #a3a3a3)',
-								dashed: true,
-							},
-						}"
-						:y-axis="{ format: fmt }"
+						:y="series"
+						:series-config="series_config"
+						:y-axis="{ format: compare === 'change' ? pct : fmt }"
 					/>
 				</ChartCard>
 				<div class="rounded-4 border border-outline-gray-2 px-3 py-1 text-base" data-table>
@@ -274,7 +306,7 @@ const compare_value = computed(
 						<span v-if="compare === 'change'" class="text-right">{{ CHANGE }}</span>
 					</div>
 					<div
-						v-for="r in rows.slice(-5).reverse()"
+						v-for="r in table_rows"
 						:key="r.label"
 						class="grid h-9 items-center border-t border-outline-gray-1 text-ink-gray-8"
 						:class="
@@ -315,7 +347,10 @@ const compare_value = computed(
 						<Section :title="__('Source')" :can_add="false" :count="1">
 							<Item :icon="s.source_icon" :label="__(s.source)" :removable="false" />
 						</Section>
-						<Section :title="__('Filters')" :count="1">
+						<Section
+							:title="__('Filters')"
+							:count="idea === 'B' && compare !== 'none' ? 2 : 1"
+						>
 							<Item
 								icon="lucide-calendar"
 								:label="__(s.date)"
@@ -327,6 +362,16 @@ const compare_value = computed(
 										idea === 'B' &&
 										open_on('period', el, PERIOD_LIST(), [compare], 0)
 								"
+							/>
+							<Item
+								v-if="idea === 'B' && compare !== 'none'"
+								icon="lucide-calendar-sync"
+								:label="__('Compare with')"
+								:value="compare_value"
+								:active="open?.what === 'compare_b'"
+								data-compare-b-item
+								@open="(el) => open_on('compare_b', el, COMPARE_LIST(), [compare])"
+								@remove="compare = 'none'"
 							/>
 						</Section>
 						<Section :title="__('Group By')" :count="1">
@@ -353,11 +398,7 @@ const compare_value = computed(
 										: 'lucide-percent'
 								"
 								:label="compare === 'beside' ? BEFORE : __('% change')"
-								:value="
-									compare === 'beside'
-										? __('same month')
-										: __('on a year before')
-								"
+								:value="compare === 'beside' ? '' : __('vs last year')"
 								data-year-item
 								@remove="compare = 'none'"
 							/>
@@ -368,13 +409,16 @@ const compare_value = computed(
 					<div class="flex flex-col px-4">
 						<Section :title="__('Type')" :can_add="false" :count="1">
 							<ChartTypes
-								:value="compare === 'change' ? 'Bar' : 'Line'"
-								:types="['Bar', 'Row', 'Line', 'Area', 'Number', 'Table']"
+								:value="chart_type"
+								:types="['Bar', 'Line', 'Table']"
+								:why_not="__('Not drawn in this mockup')"
+								data-chart-types
+								@pick="(t) => (picked_type = t)"
 							/>
 						</Section>
 						<Section
 							v-if="idea === 'C'"
-							:title="__('Compare with')"
+							:title="__('Last year')"
 							:can_add="false"
 							:count="1"
 						>

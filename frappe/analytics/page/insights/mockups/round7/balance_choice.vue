@@ -93,13 +93,13 @@ const READS = () => ({
 			items: [
 				{
 					key: "flow",
-					label: __("What happened in that month"),
+					label: __("In the month"),
 					hint: __("like sales"),
 					icon: "lucide-calendar-range",
 				},
 				{
 					key: "level",
-					label: __("Everything up to its end"),
+					label: __("At month end"),
 					hint: __("like stock"),
 					icon: "lucide-layers",
 				},
@@ -124,19 +124,19 @@ const DATE_LIST = () => ({
 			items: [
 				{
 					key: "flow",
-					label: __("What happened in that month"),
+					label: __("In the month"),
 					hint: __("like sales"),
 					icon: "lucide-calendar-range",
 				},
 				{
 					key: "level",
-					label: __("Everything up to its end"),
+					label: __("At month end"),
 					hint: __("like stock"),
 					icon: "lucide-layers",
 				},
 				{
 					key: "open",
-					label: __("Open at its end"),
+					label: __("Open at month end"),
 					hint: two_dates.value ? __("two dates") : __("needs two dates"),
 					icon: "lucide-calendar-clock",
 					disabled: !two_dates.value,
@@ -151,7 +151,7 @@ const DATE_LIST = () => ({
 });
 // C: open at its end asks when each thing starts and when it ends
 const SPAN_LIST = () => ({
-	title: __("Open at its end"),
+	title: __("Open at month end"),
 	hints: "always",
 	groups: [
 		{
@@ -177,7 +177,10 @@ function picked({ item }) {
 		if (["flow", "level", "open"].includes(item.key)) reads.value = item.key;
 		if (item.key === "open2") reads.value = "open";
 	}
-	if (what === "value" && item.metric) chosen.value = item.metric;
+	if (what === "value" && item.metric) {
+		chosen.value = item.metric;
+		chosen_flow.value = Boolean(item.flow);
+	}
 }
 
 // -- B: the kind of number, picked by its examples
@@ -209,7 +212,12 @@ function set_kind(k) {
 
 // -- Explore: the value as it is picked, and what a level refuses
 const chosen = ref("stock");
-watch(place, () => (chosen.value = sample.value));
+// the flow beside it ("Stock moved") was picked: read in each month
+const chosen_flow = ref(false);
+watch(place, () => {
+	chosen.value = sample.value;
+	chosen_flow.value = false;
+});
 const VALUES_LIST = () => ({
 	title: __("Values"),
 	placeholder: __("Search the values…"),
@@ -217,7 +225,7 @@ const VALUES_LIST = () => ({
 	groups: [
 		{
 			label: __("Metrics"),
-			items: Object.values(SAMPLES).flatMap((x) => [
+			items: [picked_s.value].flatMap((x) => [
 				{
 					key: x.key,
 					metric: x.key,
@@ -227,6 +235,8 @@ const VALUES_LIST = () => ({
 				},
 				{
 					key: x.key + ":flow",
+					metric: x.key,
+					flow: true,
 					label: __(x.flow),
 					hint: __("in each month"),
 					icon: "lucide-circle-check",
@@ -257,11 +267,13 @@ const OWN_LIST = () => ({
 					key: "run",
 					label: __("Running total"),
 					icon: "lucide-trending-up",
-					disabled: true,
-					hint: __("already runs"),
-					title: __("{0} already runs: each month shows everything up to its end.", [
-						picked_s.value.metric,
-					]),
+					disabled: !chosen_flow.value,
+					hint: chosen_flow.value ? "" : __("already runs"),
+					title: chosen_flow.value
+						? ""
+						: __("{0} is read at month end: it already counts everything before.", [
+								picked_s.value.metric,
+						  ]),
 				},
 			],
 		},
@@ -279,12 +291,14 @@ const FILTER_LIST = () => ({
 					key: "date",
 					label: __(picked_s.value.date),
 					icon: "lucide-calendar",
-					disabled: true,
-					hint: __("use the period"),
-					title: __(
-						"{0} counts every row up to each month's end, so its date is not filtered: pick the period above the chart instead.",
-						[picked_s.value.metric]
-					),
+					disabled: !chosen_flow.value,
+					hint: chosen_flow.value ? "" : __("use the period"),
+					title: chosen_flow.value
+						? ""
+						: __(
+								"{0} counts every row up to each month's end, so its date is not filtered: pick the period above the chart instead.",
+								[picked_s.value.metric]
+						  ),
 				},
 				...(picked_s.value.end_date
 					? [
@@ -292,12 +306,14 @@ const FILTER_LIST = () => ({
 								key: "end",
 								label: __(picked_s.value.end_date),
 								icon: "lucide-calendar",
-								disabled: true,
-								hint: __("use the period"),
-								title: __(
-									"{0} counts every row up to each month's end, so its date is not filtered: pick the period above the chart instead.",
-									[picked_s.value.metric]
-								),
+								disabled: !chosen_flow.value,
+								hint: chosen_flow.value ? "" : __("use the period"),
+								title: chosen_flow.value
+									? ""
+									: __(
+											"{0} counts every row up to each month's end, so its date is not filtered: pick the period above the chart instead.",
+											[picked_s.value.metric]
+									  ),
 							},
 					  ]
 					: []),
@@ -310,8 +326,11 @@ const FILTER_LIST = () => ({
 const picked_rows = computed(() =>
 	MONTHS.map((m, i) => ({
 		month: m.month ? month_label(m, { short: true }) : String(m.year),
-		value: picked_s.value.balance[i],
+		value: chosen_flow.value ? picked_s.value.moves[i] : picked_s.value.balance[i],
 	}))
+);
+const picked_name = computed(() =>
+	chosen_flow.value ? picked_s.value.flow : picked_s.value.metric
 );
 </script>
 
@@ -328,7 +347,7 @@ const picked_rows = computed(() =>
 		</div>
 
 		<!-- ======================= the Metric page ======================= -->
-		<Page6 v-if="place === 'define'" :title="__(name)" nav="Metrics" :height="700">
+		<Page6 v-if="place === 'define'" :title="__(name)" nav="Metrics" :height="740">
 			<template #actions>
 				<Button icon-left="lucide-compass" :label="__('Explore')" />
 				<Button icon-left="lucide-layout-grid" :label="__('Add to Dashboard')" />
@@ -350,7 +369,7 @@ const picked_rows = computed(() =>
 					<LineChart
 						v-if="level"
 						:title="__('By month')"
-						:subtitle="__('Everything up to each month\'s end')"
+						:subtitle="__('At each month\'s end: everything up to that day')"
 						:data="rows"
 						x="month"
 						y="value"
@@ -360,7 +379,7 @@ const picked_rows = computed(() =>
 					<BarChart
 						v-else
 						:title="__('By month')"
-						:subtitle="__('What happened in each month')"
+						:subtitle="__('In each month: what happened in it')"
 						:data="rows"
 						x="month"
 						y="value"
@@ -498,7 +517,7 @@ const picked_rows = computed(() =>
 							icon="lucide-calendar"
 							:label="
 								idea === 'C' && span
-									? __('{0} to {1}', [s.date, s.end_date])
+									? __('{0} to {1}', [s.started, s.ended])
 									: __(s.date)
 							"
 							:value="
@@ -507,8 +526,8 @@ const picked_rows = computed(() =>
 									: !level
 									? __('by month')
 									: span
-									? __('open at month end')
-									: __('up to month end')
+									? __('at month end')
+									: __('at month end')
 							"
 							:removable="false"
 							:active="open?.what === 'date'"
@@ -527,11 +546,7 @@ const picked_rows = computed(() =>
 					>
 						<Item
 							:icon="level ? 'lucide-layers' : 'lucide-calendar-range'"
-							:label="
-								level
-									? __('Everything up to its end')
-									: __('What happened in that month')
-							"
+							:label="level ? __('At month end') : __('In the month')"
 							:removable="false"
 							:active="open?.what === 'reads'"
 							data-reads-item
@@ -572,15 +587,17 @@ const picked_rows = computed(() =>
 						:data="picked_rows"
 						x="month"
 						y="value"
-						:series-config="{ value: { label: __(picked_s.metric) } }"
+						:series-config="{ value: { label: __(picked_name) } }"
 						:y-axis="{ format: fmt }"
 					/>
 				</ChartCard>
 				<p class="text-p-sm text-ink-gray-6">
 					{{
-						__("Each month shows {0} at its end: everything up to that day.", [
-							__(picked_s.metric).toLowerCase(),
-						])
+						chosen_flow
+							? __("Each month shows {0} in it.", [__(picked_name).toLowerCase()])
+							: __("Each month shows {0} at its end: everything up to that day.", [
+									__(picked_name).toLowerCase(),
+							  ])
 					}}
 				</p>
 			</div>
@@ -613,8 +630,8 @@ const picked_rows = computed(() =>
 				>
 					<Item
 						icon="lucide-circle-check"
-						:label="__(picked_s.metric)"
-						:value="AT_END"
+						:label="__(picked_name)"
+						:value="chosen_flow ? __('in each month') : AT_END"
 						:active="open?.what === 'own'"
 						data-value-item
 						@open="(el) => open_on('own', el, OWN_LIST())"

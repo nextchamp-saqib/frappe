@@ -313,7 +313,7 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						<span class="font-medium text-ink-gray-8">{{
 							__("Designer's pick: {0}.", [c.pick.letter])
 						}}</span>
-						<span class="text-ink-gray-7"> {{ c.pick.why }}</span>
+						<span class="text-ink-gray-7">{{ " " + c.pick.why }}</span>
 					</div>
 					<div v-if="c.touches" class="text-ink-gray-6">
 						{{ __("Building it touches:") }} {{ c.touches }}

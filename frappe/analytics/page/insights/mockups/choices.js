@@ -999,12 +999,12 @@ export const CHOICES = [
 		wide: true,
 		title: "Saying a number is a level, not a total",
 		ask: "Some numbers add up what happened in each month, like sales or sign-ups; others are a level that each month carries on from the last, like stock on hand, a bank balance or members today. Whoever defines such a number says once which kind it is, and everyone who picks it after gets the right line without knowing the difference.",
-		try: "Try each example above the frame (stock in a warehouse; a club's members, who join and leave; a help desk's tickets, opened and closed), switch the number between the two kinds, then see it picked in Explore, on a chart, and what it refuses (click the value, then the + of Filters).",
+		try: "Try each example above the frame (stock in a warehouse; a club's members, who join and leave; a help desk's tickets, opened and closed) and switch how each month reads. Then see it picked in Explore (the + of Values), on a chart, and what it refuses (click the value, then the + of Filters, and hover the grey rows).",
 		ideas: [
 			{
 				letter: "A",
 				name: "A row of its own, under Date",
-				for: "The page asks it in plain sight: 'Each month shows: what happened in that month, or everything up to its end'. Nobody defining a number can miss it.",
+				for: "The page asks it in plain sight: 'Each month shows: in the month, or at month end'. Nobody defining a number can miss it.",
 				cost: "One more row on every number's page, though most never need it. Members and open tickets need a formula of two parts ('joined so far − left so far'): the person must see that themselves.",
 			},
 			{
@@ -1016,13 +1016,13 @@ export const CHOICES = [
 			{
 				letter: "C",
 				name: "Inside the Date row",
-				for: "Nothing new on the page: the Date row's own list says how each month reads, with 'open at its end' for things that start and end. Once set, the row says it ('up to month end').",
+				for: "Nothing new on the page: the Date row's own list says how each month reads (in the month, at month end, or open at month end for things that start and end). Once set, the row says it ('Opened to Closed · at month end').",
 				cost: "A person must open the Date row to learn the choice exists. Two choices that are not dates live in a list of dates.",
 			},
 		],
 		pick: {
 			letter: "C",
-			why: "The common path gains nothing: a number of sales looks as it does today, and the few who define a level find it where they already say how the number reads over time. Open tickets and members come without a formula. Where it is picked, on a chart and what it refuses read the same in every idea: 'at month end' beside its name, and the two things it cannot do (a running total, a filter on its own date) greyed with the reason.",
+			why: "The common path gains nothing: a number of sales looks as it does today, and the few who define a level find it where they already say how the number reads over time. Open tickets and members come without a formula. Where it is picked, on a chart and what it refuses read the same in every idea: 'at month end' beside its name, and the two things it cannot do (a running total, a filter on its own date) greyed with the reason; the number beside it that adds up each month ('Stock moved') can do both.",
 		},
 	},
 	{
@@ -1032,7 +1032,7 @@ export const CHOICES = [
 		wide: true,
 		title: "A year before, on a chart",
 		ask: "A chart by month can show this year's months beside the same months last year, like this December's new members next to last December's. Or it can show only the difference: up 12% on last year.",
-		try: "Pick an example, then ask for last year where the idea puts it: the value's list (A: click the value in Values), the period (B: click the date in Filters), or the Chart tab (C). Pick both ways, beside it and the change; hover the chart.",
+		try: "Pick an example, then ask for last year where the idea puts it: the value's list (A: click the value in Values), the period (B: click the date in Filters), or the Chart tab (C). Pick both ways, beside it and the change; hover the chart; switch the type to Bar or Table on the Chart tab.",
 		ideas: [
 			{
 				letter: "A",
@@ -1043,7 +1043,7 @@ export const CHOICES = [
 			{
 				letter: "B",
 				name: "On the period",
-				for: "As a shop's or a web analytics' date picker does: the period's list ends with 'Compare with: a year before', beside it or as the change. One click, for every value on the chart.",
+				for: "As a shop's or a web analytics' date picker does: the period's list ends with 'Compare with: a year before', beside it or as the change. One click, for every value on the chart; Filters then shows 'Compare with' under the period, removed by its ×.",
 				cost: "Every value on the chart gets its year before, never only one. A period that is not a date range ('Any time') has nothing to compare.",
 			},
 			{
@@ -1065,7 +1065,7 @@ export const CHOICES = [
 		wide: true,
 		title: "A year before, on a number card",
 		ask: "A number card shows how it changed since the period before: this month's new members, up 12% on the same days last month. For things that come in seasons you want this month against the same days last year instead.",
-		try: "Switch to a year before where the idea puts it: from a card's More menu (A: Edit chart, then the Chart tab; C: Compare with), or the dashboard's period (B). Hover a change to see the days it is against.",
+		try: "Pick a site, then switch to a year before where the idea puts it: from a card's More menu (A: Edit chart, then the Chart tab; C: the two choices at its foot), or the dashboard's period (B). Hover a change to see the days it is against (the card's own tooltip, as today).",
 		ideas: [
 			{
 				letter: "A",
@@ -1082,7 +1082,7 @@ export const CHOICES = [
 			{
 				letter: "C",
 				name: "Per card, from its menu",
-				for: "Right on the dashboard: a card's More menu has 'Compare with', two choices, no page to open. The card's period line says it.",
+				for: "Right on the dashboard: a card's More menu says what its change is against, the period before or the same days a year before, the current one marked. No page to open; the card's period line says it.",
 				cost: "Each card still on its own. A choice that saves the card sits in a menu people use to open and explore.",
 			},
 		],

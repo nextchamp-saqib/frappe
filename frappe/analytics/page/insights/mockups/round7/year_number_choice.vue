@@ -9,8 +9,8 @@
 // In each, the card keeps its lines: the signed change only, the days compared in its tooltip
 // (S4). A card that compares with a year before says so at the end of its period line (A, C); in B
 // the bar says it for every card.
-import { computed, reactive, ref } from "vue";
-import { Button, Dropdown } from "frappe-ui";
+import { computed, reactive, ref, watch } from "vue";
+import { Button, Dropdown, TabButtons } from "frappe-ui";
 import { BarChart, ChartCard } from "frappe-ui/charts";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -27,29 +27,103 @@ import { MONTHS, SAMPLES } from "./sample7.js";
 
 const props = defineProps({ idea: { type: String, required: true } });
 
-// this month so far, the same days of the month before, and of the same month a year before
-const CARDS = [
-	{ key: "new", title: "New members", value: 19, month: 17, year: 14, better: "Higher" },
-	{
-		key: "members",
-		title: "Members",
-		value: 2463,
-		month: 2455,
-		year: 2180,
-		better: "Higher",
-		level: true,
+// three sites' dashboards: this month so far (or today, for a level), the same days of the month
+// before, and of the same month a year before
+const SITES = {
+	club: {
+		title: "Club",
+		source: ["Memberships", "lucide-id-card"],
+		filter: "Plan: Any",
+		chart: ["New members by Month", "New members", SAMPLES.members.moves],
+		cards: [
+			{ key: "new", title: "New members", value: 19, month: 17, year: 14, better: "Higher" },
+			{
+				key: "members",
+				title: "Members",
+				value: 2463,
+				month: 2455,
+				year: 2180,
+				better: "Higher",
+				level: true,
+			},
+			{
+				key: "left",
+				title: "Members who left",
+				value: 6,
+				month: 9,
+				year: 5,
+				better: "Lower",
+			},
+		],
 	},
-	{ key: "opened", title: "Tickets opened", value: 52, month: 49, year: 47, better: "" },
-	{
-		key: "open",
-		title: "Open tickets",
-		value: 39,
-		month: 44,
-		year: 31,
-		better: "Lower",
-		level: true,
+	desk: {
+		title: "Help Desk",
+		source: ["Tickets", "lucide-ticket"],
+		filter: "Team: Any",
+		chart: ["Tickets opened by Month", "Tickets opened", SAMPLES.tickets.moves],
+		cards: [
+			{ key: "opened", title: "Tickets opened", value: 52, month: 49, year: 47, better: "" },
+			{
+				key: "open",
+				title: "Open tickets",
+				value: 39,
+				month: 44,
+				year: 31,
+				better: "Lower",
+				level: true,
+			},
+			{
+				key: "closed",
+				title: "Tickets closed",
+				value: 55,
+				month: 50,
+				year: 49,
+				better: "Higher",
+			},
+		],
 	},
+	stock: {
+		title: "Warehouse",
+		source: ["Stock Moves", "lucide-arrow-left-right"],
+		filter: "Item: Any",
+		chart: ["Units shipped by Month", "Units shipped", SAMPLES.stock.yearly.now],
+		cards: [
+			{
+				key: "shipped",
+				title: "Units shipped",
+				value: 96,
+				month: 88,
+				year: 81,
+				better: "Higher",
+			},
+			{
+				key: "on_hand",
+				title: "Stock on hand",
+				value: 1080,
+				month: 1040,
+				year: 920,
+				better: "",
+				level: true,
+			},
+			{
+				key: "received",
+				title: "Units received",
+				value: 120,
+				month: 140,
+				year: 100,
+				better: "",
+			},
+		],
+	},
+};
+const SITE_TABS = [
+	{ value: "club", label: __("A club") },
+	{ value: "desk", label: __("A help desk") },
+	{ value: "stock", label: __("A warehouse") },
 ];
+const site = ref("club");
+const S = computed(() => SITES[site.value]);
+const CARDS = Object.values(SITES).flatMap((x) => x.cards);
 const MONTH_DAYS = __("1–6 Nov 2026");
 const YEAR_DAYS = __("1–6 Dec 2025");
 
@@ -86,28 +160,24 @@ const card_menu = (c) => [
 			...(props.idea === "A"
 				? [{ label: __("Edit chart"), icon: "lucide-pencil", onClick: () => edit(c) }]
 				: []),
-			...(props.idea === "C"
-				? [
-						{
-							label: __("Compare with"),
-							icon: "lucide-calendar-sync",
-							submenu: [
-								{
-									label: __("The period before"),
-									selected: against[c.key] === "month",
-									onClick: () => (against[c.key] = "month"),
-								},
-								{
-									label: __("The same days a year before"),
-									selected: against[c.key] === "year",
-									onClick: () => (against[c.key] = "year"),
-								},
-							],
-						},
-				  ]
-				: []),
 		],
 	},
+	// C: what its change is against, the current one ticked
+	...(props.idea === "C"
+		? [
+				{
+					group: __("Change against"),
+					options: [
+						["month", __("The period before")],
+						["year", __("The same days a year before")],
+					].map(([key, label]) => ({
+						label,
+						icon: against[c.key] === key ? "lucide-circle-dot" : "lucide-circle",
+						onClick: () => (against[c.key] = key),
+					})),
+				},
+		  ]
+		: []),
 	{
 		group: "",
 		options: [{ label: __("Remove from dashboard"), icon: "lucide-trash-2", theme: "red" }],
@@ -145,9 +215,16 @@ const PERIOD_ROOT = () => ({
 		{
 			label: __("Period"),
 			items: [
-				{ key: "each", label: __("Each card's period"), icon: "lucide-layers" },
 				{ key: "this_month", label: __("This month"), icon: "lucide-calendar" },
-				{ key: "this_year", label: __("This year"), icon: "lucide-calendar" },
+				...[__("Each card's period"), __("This year"), __("Last 12 months")].map(
+					(label) => ({
+						key: label,
+						label,
+						icon: "lucide-calendar",
+						disabled: true,
+						title: __("Only this month is drawn in this mockup."),
+					})
+				),
 			],
 		},
 		{
@@ -168,20 +245,25 @@ function reset() {
 	editing.value = null;
 	open.value = null;
 }
-const joined_rows = MONTHS.map((m, i) => ({
-	month: m.month ? month_label(m, { short: true }) : String(m.year),
-	value: SAMPLES.members.moves[i],
-}));
-const page_title = computed(() => (editing.value ? __(editing.value.title) : __("Club")));
+const chart_rows = computed(() =>
+	MONTHS.map((m, i) => ({
+		month: m.month ? month_label(m, { short: true }) : String(m.year),
+		value: S.value.chart[2][i],
+	}))
+);
+const page_title = computed(() => (editing.value ? __(editing.value.title) : __(S.value.title)));
+watch(site, () => (editing.value = null));
 </script>
 
 <template>
 	<div class="flex flex-col gap-2">
-		<div class="flex flex-wrap items-center gap-2">
+		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+			<div class="flex items-center gap-2">
+				<span class="text-sm text-ink-gray-5">{{ __("Example") }}</span>
+				<TabButtons v-model="site" :options="SITE_TABS" data-cases />
+			</div>
 			<span class="text-sm text-ink-gray-5">{{
-				__(
-					"The club's dashboard, 6 Dec 2026. Hover a change to see the days it is against."
-				)
+				__("6 Dec 2026. Hover a change to see the days it is against.")
 			}}</span>
 			<Button
 				variant="ghost"
@@ -194,7 +276,7 @@ const page_title = computed(() => (editing.value ? __(editing.value.title) : __(
 
 		<Page6
 			:title="page_title"
-			:parent="editing ? __('Club') : ''"
+			:parent="editing ? __(S.title) : ''"
 			:nav="editing ? 'Charts' : 'Dashboards'"
 			:height="560"
 			@back="editing = null"
@@ -235,12 +317,12 @@ const page_title = computed(() => (editing.value ? __(editing.value.title) : __(
 					<Button
 						icon-left="lucide-filter"
 						icon-right="lucide-chevron-down"
-						:label="__('Plan: Any')"
+						:label="__(S.filter)"
 					/>
 				</div>
-				<div class="grid grid-cols-4 gap-3">
+				<div class="grid grid-cols-3 gap-3">
 					<div
-						v-for="c in CARDS"
+						v-for="c in S.cards"
 						:key="c.key"
 						class="relative h-[136px]"
 						:data-card="c.key"
@@ -265,12 +347,12 @@ const page_title = computed(() => (editing.value ? __(editing.value.title) : __(
 				</div>
 				<ChartCard class="h-[250px] analytics-mock-chart">
 					<BarChart
-						:title="__('New members by Month')"
+						:title="__(S.chart[0])"
 						:subtitle="__('Last 12 months')"
-						:data="joined_rows"
+						:data="chart_rows"
 						x="month"
 						y="value"
-						:series-config="{ value: { label: __('New members') } }"
+						:series-config="{ value: { label: __(S.chart[1]) } }"
 						:y-axis="{ format: fmt }"
 					/>
 				</ChartCard>
@@ -294,16 +376,8 @@ const page_title = computed(() => (editing.value ? __(editing.value.title) : __(
 						<div class="flex flex-col px-4">
 							<Section :title="__('Source')" :can_add="false" :count="1">
 								<Item
-									:icon="
-										editing.key.startsWith('open')
-											? 'lucide-ticket'
-											: 'lucide-id-card'
-									"
-									:label="
-										editing.key.startsWith('open')
-											? __('Tickets')
-											: __('Memberships')
-									"
+									:icon="S.source[1]"
+									:label="__(S.source[0])"
 									:removable="false"
 								/>
 							</Section>
