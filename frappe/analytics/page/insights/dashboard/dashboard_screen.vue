@@ -106,7 +106,7 @@ const selected_item = computed(() => items.value.find((i) => i._key === selected
 const opens_panel = (i) =>
 	i?.item_type === "Chart" &&
 	i.chart_doc?.chart_type !== "List" &&
-	!(d.customizing.value && i.fixed && !d.is_fresh(i));
+	!(d.customizing.value && i.fixed);
 const panel_open = computed(
 	() => editing.value && opens_panel(selected_item.value) && !adding.value
 );

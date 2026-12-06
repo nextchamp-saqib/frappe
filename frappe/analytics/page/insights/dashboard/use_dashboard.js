@@ -9,6 +9,12 @@ import { error_text as plain_error_text } from "../errors.js";
 
 import { clean_filter, filters_after_removal } from "./card_filters.js";
 import {
+	app_place,
+	app_width,
+	is_reset_offered as app_cards_reset_offered,
+	reset_card as app_cards_reset,
+} from "./app_cards.js";
+import {
 	address_values,
 	applies_after_save,
 	filter_reaches,
@@ -540,47 +546,24 @@ export function use_dashboard(name) {
 			.map((c) => c.chart);
 	});
 
-	/** Where the app puts its card `chart` in the draft: after the nearest of the app's cards before
-	 * it that is on the draft, else first. */
-	function app_place(chart) {
-		const shipped = dash.value.customize.shipped;
-		const at = shipped.findIndex((c) => c.chart === chart);
-		for (let i = at - 1; i >= 0; i--) {
-			const before = draft.value.items.findIndex((x) =>
-				shipped[i].item_type === "Chart"
-					? x.chart === shipped[i].chart
-					: x.item_type === "Text" && x.text === shipped[i].text
-			);
-			if (before >= 0) return before + 1;
-		}
-		return 0;
-	}
+	const shipped = () => dash.value.customize.shipped;
 
 	/** A hidden card of the app's back, at its place and width: Save keeps no row for it. */
 	function restore_card(chart, item = {}) {
-		const app = dash.value.customize.shipped.find((c) => c.chart === chart);
-		return add_item({ ...item, chart, width: app?.width || "Half" }, app_place(chart));
+		return add_item(
+			{ ...item, chart, width: app_width(shipped(), chart) },
+			app_place(shipped(), draft.value.items, chart)
+		);
 	}
 
 	/** Whether a card of the app's is not as the app has it: moved or resized by the site. */
 	function is_reset_offered(item) {
-		if (!customizing.value || item.added || !item.chart) return false;
-		const app = dash.value.customize.shipped.find((c) => c.chart === item.chart);
-		return Boolean(app && (item.customized || (item.width || "Half") !== app.width));
+		return customizing.value && app_cards_reset_offered(shipped(), item);
 	}
 
 	/** Reset this card: back at the app's place and width; Save deletes its row. */
 	function reset_card(key) {
-		const list = draft.value.items;
-		const at = list.findIndex((i) => i._key === key);
-		if (at < 0) return;
-		const [item] = list.splice(at, 1);
-		const app = dash.value.customize.shipped.find((c) => c.chart === item.chart);
-		list.splice(app_place(item.chart), 0, {
-			...item,
-			width: app?.width || "Half",
-			customized: false,
-		});
+		draft.value.items = app_cards_reset(shipped(), draft.value.items, key);
 	}
 
 	/** Reset to the app's: the site's layer is deleted. */
