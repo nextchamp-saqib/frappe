@@ -11,6 +11,7 @@ checks them; `Dashboard.add_chart` adds a chart to a dashboard.
 """
 
 import re
+from contextlib import contextmanager
 from dataclasses import replace
 
 import frappe
@@ -861,48 +862,81 @@ def chart_access(spec: Spec | Rows) -> list[str]:
 		return []
 
 
-def _denied_sources(spec: Spec | Rows, within: tuple = ()) -> list[str]:
+def _denied_sources(spec: Spec | Rows, seen: tuple = ()) -> list[str]:
 	"""The DocTypes behind the spec's metrics, through formulas and earlier steps, or behind a rows
-	query's source, that the user cannot read. `within` holds the steps being visited."""
-	related = _denied_related(spec.related)
+	query's source, that the user cannot read. `seen` holds the saved Metrics being visited."""
+	denied = [d for kind, name, parent in spec_sources(spec) for d in source_denied(kind, name, parent, seen)]
+	return list(dict.fromkeys(d for d in denied if d))
+
+
+def source_denied(kind: str, name: str, parent: str | None = None, seen: tuple = ()) -> list[str]:
+	"""What the user lacks to read one of `spec_sources`: the DocType, the Dataset, or what a saved
+	Metric reads (or the Metric, when they may not read it). Empty when they may."""
+	if kind == "Dataset":
+		return [] if datasets.can_read(name) else [dataset_words(name)]
+	if kind == "DocType":
+		if parent is None and frappe.db.exists("DocType", name, cache=True) and frappe.get_meta(name).istable:
+			# a related value's child table: read through the parent the user reads it through
+			parent = links.parent_of(name)
+		return [] if links.can_read(name, parent) else [name]
+	if name in seen:
+		return []
+	try:
+		metric = engine.load_metric(name)
+	except frappe.PermissionError:
+		frappe.clear_last_message()
+		return [name]
+	return _denied_sources(Spec(metrics=(metric,)), (*seen, name))
+
+
+def spec_sources(spec: Spec | Rows) -> list[tuple[str, str, str | None]]:
+	"""What a spec reads, each as `source_denied` asks it: ("DocType", doctype, parent DocType),
+	("Dataset", name, None), or ("Metric", name, None) for a saved Metric, whose own sources are
+	read when it is asked. In order, once each. A Chart and a Metric keep them (`set_sources`)."""
+	return list(dict.fromkeys(_sources(spec)))
+
+
+def _sources(spec: Spec | Rows, within: tuple = ()):
+	"""`spec_sources`; `within` holds the steps being visited."""
 	if isinstance(spec, Rows):
 		if spec.source.dataset:
-			denied = [] if datasets.can_read(spec.source.dataset) else [dataset_words(spec.source.dataset)]
-			return list(dict.fromkeys(denied + related))
-		if spec.source.step:
+			yield ("Dataset", spec.source.dataset, None)
+		elif spec.source.step:
 			step = AggregateMetric("rows", "rows", "count", step=spec.source.step)
-			return list(dict.fromkeys(_denied_sources(Spec(metrics=(step,), steps=spec.steps)) + related))
-		if links.can_read(spec.source.doctype, spec.source.parent_doctype):
-			return related
-		return list(dict.fromkeys([spec.source.doctype, *related]))
-	denied = related
+			yield from _sources(Spec(metrics=(step,), steps=spec.steps))
+		else:
+			yield ("DocType", spec.source.doctype, spec.source.parent_doctype)
+		yield from _related_sources(spec.related)
+		return
+	yield from _related_sources(spec.related)
 
 	def visit(m, depth=0):
 		if depth > MAX_FORMULA_DEPTH:
 			return
 		if isinstance(m, SavedMetric):
-			try:
-				m = engine.load_metric(m.metric)
-			except frappe.PermissionError:
-				frappe.clear_last_message()
-				denied.append(m.metric)
-				return
-		if isinstance(m, FormulaMetric):
+			yield ("Metric", m.metric, None)
+		elif isinstance(m, FormulaMetric):
 			for p in m.parts:
-				visit(p, depth + 1)
+				yield from visit(p, depth + 1)
 		elif m.dataset:
-			if not datasets.can_read(m.dataset):
-				denied.append(dataset_words(m.dataset))
+			yield ("Dataset", m.dataset, None)
 		elif m.step:
 			if m.step not in within and m.step in spec.steps:
 				inner = Spec(**{**_fields(spec.steps[m.step]), "steps": spec.steps})
-				denied.extend(_denied_sources(inner, (*within, m.step)))
-		elif m.doctype and not links.can_read(m.doctype, m.parent_doctype):
-			denied.append(m.doctype)
+				yield from _sources(inner, (*within, m.step))
+		elif m.doctype:
+			yield ("DocType", m.doctype, m.parent_doctype)
 
 	for m in spec.metrics:
-		visit(m)
-	return list(dict.fromkeys(d for d in denied if d))
+		yield from visit(m)
+
+
+def _related_sources(related):
+	"""The DocTypes whose rows a spec's related values add up. A child table's rows of their own
+	parent (`link_field` "parent") are the source's, asked with it."""
+	for r in related:
+		if r.link_field != links.PARENT and frappe.db.exists("DocType", r.doctype, cache=True):
+			yield ("DocType", r.doctype, r.parent_doctype)
 
 
 def dataset_words(name: str) -> str:
@@ -910,17 +944,103 @@ def dataset_words(name: str) -> str:
 	return _("Dataset {0}").format(name)
 
 
-def _denied_related(related) -> list[str]:
-	"""The DocTypes whose rows a spec's related values add up that the user cannot read. A child
-	table's rows of their own parent (`link_field` "parent") are the source's, asked with it."""
-	denied = []
-	for r in related:
-		if r.link_field == links.PARENT or not frappe.db.exists("DocType", r.doctype, cache=True):
-			continue
-		parent = links.parent_of(r.doctype, r.parent_doctype) if frappe.get_meta(r.doctype).istable else None
-		if not links.can_read(r.doctype, parent):
-			denied.append(r.doctype)
-	return denied
+def set_sources(doc, spec: Spec | Rows | None) -> None:
+	"""Keep what a Chart or a Metric reads beside its spec, for `list_conditions`."""
+	doc.set(
+		"sources",
+		[
+			{"source_type": kind, "source": name, "parent_doctype": parent}
+			for kind, name, parent in (spec_sources(spec) if spec is not None else ())
+		],
+	)
+
+
+@contextmanager
+def locked_listed():
+	"""Lists of Charts and Metrics read in here keep the ones the user may not compute: for a caller
+	that marks each locked itself and shows none of its values (the page's lists)."""
+	before = frappe.local.flags.get("analytics_locked_listed")
+	frappe.local.flags.analytics_locked_listed = True
+	try:
+		yield
+	finally:
+		frappe.local.flags.analytics_locked_listed = before
+
+
+def list_conditions(user: str | None = None, doctype: str | None = None) -> str:
+	"""The `permission_query_conditions` of Chart and Metric: a Chart or Metric the user may not
+	compute is not a row of their lists (`frappe.get_list`, Desk's list and report, link search, the
+	REST API), as its stored values name records of sources they may not read. A single read opens
+	it locked instead (`Chart.apply_fieldlevel_read_permissions`)."""
+	user = user or frappe.session.user
+	if user == "Administrator" or frappe.local.flags.get("analytics_locked_listed"):
+		return ""
+	rows = frappe.get_all(
+		"Analytics Source",
+		filters={"parenttype": ("in", list({doctype, "Metric"})), "parentfield": "sources"},
+		fields=["parenttype", "parent", "source_type", "source", "parent_doctype"],
+	)
+	# a saved Metric is asked by what it keeps it reads, not by reading its spec again
+	of_metric = {}
+	for r in rows:
+		if r.parenttype == "Metric":
+			of_metric.setdefault(r.parent, []).append(r)
+	answers = {}
+
+	def is_denied(s, seen=()) -> bool:
+		key = (s.source_type, s.source, s.parent_doctype or "")
+		if key not in answers:
+			try:
+				if s.source_type != "Metric":
+					answers[key] = bool(source_denied(s.source_type, s.source, s.parent_doctype or None))
+				elif s.source in seen:
+					return False
+				else:
+					metric = frappe.get_cached_doc("Metric", s.source)
+					answers[key] = not frappe.has_permission("Metric", "read", metric) or any(
+						is_denied(p, (*seen, s.source)) for p in of_metric.get(metric.name, ())
+					)
+			except (frappe.DoesNotExistError, frappe.ValidationError):
+				# as `chart_access`: one that cannot be read is refused when it is computed
+				frappe.clear_last_message()
+				answers[key] = False
+		return answers[key]
+
+	with _as_user(user):
+		denied = list(
+			{
+				(r.source_type, r.source, r.parent_doctype or ""): r
+				for r in rows
+				if r.parenttype == doctype and is_denied(r)
+			}.values()
+		)
+	if not denied:
+		return ""
+	esc = frappe.db.escape
+	matches = " or ".join(
+		f"(s.source_type = {esc(s.source_type)} and s.source = {esc(s.source)}"
+		f" and coalesce(s.parent_doctype, '') = {esc(s.parent_doctype or '')})"
+		for s in denied
+	)
+	return (
+		f"not exists (select 1 from `tabAnalytics Source` s where s.parent = `tab{doctype}`.name"
+		f" and s.parenttype = {esc(doctype)} and s.parentfield = 'sources' and ({matches}))"
+	)
+
+
+@contextmanager
+def _as_user(user: str):
+	"""The checks above ask for the session user; a list read for another user asks for them."""
+	session = frappe.local.session
+	if session.user == user:
+		yield
+		return
+	before = session.user
+	session.user = user
+	try:
+		yield
+	finally:
+		session.user = before
 
 
 def _fields(spec: Spec) -> dict:
@@ -1311,9 +1431,11 @@ def often_grouped(doctype: str, fieldnames: set[str]) -> list[dict]:
 def charts_group_by() -> dict[str, dict[str, int]]:
 	"""For each DocType, how many of the user's last saved charts on it alone group by each field."""
 	counts = {}
-	for chart in frappe.get_list(
-		"Chart", fields=["spec", "chart_type"], order_by="modified desc", limit=CHARTS_READ
-	):
+	with locked_listed():
+		charts = frappe.get_list(
+			"Chart", fields=["spec", "chart_type"], order_by="modified desc", limit=CHARTS_READ
+		)
+	for chart in charts:
 		spec = _parsed(chart.spec, chart.chart_type)
 		if not isinstance(spec, Spec) or spec.steps or len(doctypes := spec_doctypes(spec)) != 1:
 			continue

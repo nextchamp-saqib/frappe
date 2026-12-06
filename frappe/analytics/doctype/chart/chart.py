@@ -34,6 +34,7 @@ class Chart(Document):
 	from typing import TYPE_CHECKING
 
 	if TYPE_CHECKING:
+		from frappe.analytics.doctype.analytics_source.analytics_source import AnalyticsSource
 		from frappe.types import DF
 
 		chart_name: DF.Data
@@ -42,6 +43,7 @@ class Chart(Document):
 		is_standard: DF.Check
 		module: DF.Link | None
 		options: DF.Code | None
+		sources: DF.Table[AnalyticsSource]
 		spec: DF.Code | None
 	# end: auto-generated types
 
@@ -55,6 +57,13 @@ class Chart(Document):
 		super().clear_cache()
 		# which fields charts group by, for Group By's "Often used"
 		frappe.cache.delete_value(OFTEN_GROUPED)
+
+	def before_validate(self):
+		"""What the chart reads, for its lists (`list_conditions`); here, as an app's file is imported
+		without `validate`."""
+		from frappe.analytics.api import read_chart, set_sources
+
+		set_sources(self, read_chart(self)[0] if self.spec else None)
 
 	def validate(self):
 		standard.check_change(self)
@@ -135,14 +144,8 @@ class Chart(Document):
 		from frappe.analytics.api import chart_access, read_chart
 
 		spec = read_chart(self)[0]
-		if spec is None or not chart_access(spec):
-			return
-		self.spec = frappe.as_json(without_values(json.loads(self.spec)), indent=1)
-		options = loads_options(self.options) if self.options else None
-		if isinstance(options, dict) and "explore" in options:
-			# Explore's steps hold the filters as they were picked
-			del options["explore"]
-			self.options = json.dumps(options) if options else None
+		if spec is not None and chart_access(spec):
+			hide_values(self)
 
 	def on_update(self):
 		standard.export(self)
@@ -177,3 +180,14 @@ class Chart(Document):
 					ensure_ascii=False,
 				),
 			)
+
+
+def hide_values(chart) -> None:
+	"""A locked chart, or its row in a list, without the values of its sources: its spec keeps no filter
+	value, and its options no Explore steps, which hold the filters as they were picked."""
+	if chart.get("spec"):
+		chart.spec = frappe.as_json(without_values(json.loads(chart.spec)), indent=1)
+	options = loads_options(chart.options) if chart.get("options") else None
+	if isinstance(options, dict) and "explore" in options:
+		del options["explore"]
+		chart.options = json.dumps(options) if options else None

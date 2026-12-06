@@ -12,7 +12,8 @@
   "description",
   "chart_type",
   "spec",
-  "options"
+  "options",
+  "sources"
  ],
  "fields": [
   {
@@ -75,12 +76,20 @@
    "fieldtype": "Code",
    "label": "Options",
    "options": "JSON"
+  },
+  {
+   "fieldname": "sources",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Sources",
+   "options": "Analytics Source",
+   "read_only": 1
   }
  ],
  "icon": "chart-bar",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-05 23:44:38.020193",
+ "modified": "2026-12-06 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Chart",

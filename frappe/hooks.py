@@ -193,6 +193,8 @@ permission_query_conditions = {
 	"Flow Agent": "frappe.flow.permissions.role_query_conditions",
 	"Flow Model": "frappe.flow.permissions.role_query_conditions",
 	"Flow Skill": "frappe.flow.permissions.skill_query_conditions",
+	"Chart": "frappe.analytics.api.list_conditions",
+	"Metric": "frappe.analytics.api.list_conditions",
 }
 
 has_permission = {

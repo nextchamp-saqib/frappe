@@ -15,7 +15,8 @@
   "is_standard",
   "module",
   "spec_section",
-  "spec"
+  "spec",
+  "sources"
  ],
  "fields": [
   {
@@ -92,12 +93,20 @@
    "label": "Spec",
    "options": "JSON",
    "reqd": 1
+  },
+  {
+   "fieldname": "sources",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Sources",
+   "options": "Analytics Source",
+   "read_only": 1
   }
  ],
  "icon": "hash",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-05 23:44:37.274140",
+ "modified": "2026-12-06 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Metric",

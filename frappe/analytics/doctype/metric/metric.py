@@ -28,6 +28,7 @@ class Metric(Document):
 	from typing import TYPE_CHECKING
 
 	if TYPE_CHECKING:
+		from frappe.analytics.doctype.analytics_source.analytics_source import AnalyticsSource
 		from frappe.types import DF
 
 		certified: DF.Check
@@ -36,9 +37,22 @@ class Metric(Document):
 		is_standard: DF.Check
 		metric_name: DF.Data
 		module: DF.Link | None
+		sources: DF.Table[AnalyticsSource]
 		spec: DF.Code
 		type: DF.Literal["Aggregate", "Formula"]
 	# end: auto-generated types
+
+	def before_validate(self):
+		"""What the metric reads, for its lists (`list_conditions`); here, as an app's file is imported
+		without `validate`."""
+		from frappe.analytics.api import set_sources
+
+		try:
+			metric = parse_stored_metric(self.spec, self.name) if self.spec else None
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+			metric = None
+		set_sources(self, Spec(metrics=(metric,)) if metric else None)
 
 	def validate(self):
 		"""The spec is the metric; what lists filter by is set from it here, and only here."""
@@ -138,6 +152,12 @@ class Metric(Document):
 			formula = parse_stored_metric(frappe.db.get_value("Metric", name, "spec"), name)
 			spec = frappe.as_json(dump_stored_metric(_renamed(formula, old, new)), indent=1)
 			frappe.db.set_value("Metric", name, "spec", spec)
+		frappe.db.set_value(
+			"Analytics Source",
+			{"parenttype": "Metric", "source_type": "Metric", "source": old},
+			"source",
+			new,
+		)
 		for c in charts_naming({old}):
 			chart = frappe.get_doc("Chart", c["name"])
 			renamed = rename_metric(parse_stored(chart.spec, chart.chart_type), old, new)

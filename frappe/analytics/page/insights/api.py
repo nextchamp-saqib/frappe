@@ -8,6 +8,7 @@ Each method checks that Insights is on first. Reads are `@frappe.read_only()`.
 """
 
 import itertools
+import json
 from dataclasses import replace
 
 import frappe
@@ -29,6 +30,7 @@ from frappe.analytics.api import (
 	doctype_rows,
 	filters_for_chart,
 	linked_fields,
+	locked_listed,
 	query_result,
 	read_apart,
 	read_chart,
@@ -37,6 +39,7 @@ from frappe.analytics.api import (
 	with_dataset_reads,
 	with_why_empty,
 )
+from frappe.analytics.doctype.chart.chart import hide_values
 from frappe.analytics.doctype.custom_dashboard import custom_dashboard
 from frappe.analytics.engine import COUNT_UPPER_BOUND, capped_count, spec_doctypes
 from frappe.analytics.links import Links
@@ -69,6 +72,7 @@ from frappe.analytics.spec import (
 	parse_source,
 	parse_steps,
 	refuse,
+	without_values,
 )
 from frappe.analytics.terms import (
 	search_likes,
@@ -1614,14 +1618,16 @@ LIST_READ = 100
 
 
 def _list_page(doctype, fields, filters, order_by, start: int, limit: int) -> list[dict]:
-	rows = frappe.get_list(
-		doctype,
-		fields=fields,
-		filters=filters,
-		order_by=order_by,
-		limit_start=start,
-		limit=limit,
-	)
+	# every row the user may read, each marked locked below and shown without its values
+	with locked_listed():
+		rows = frappe.get_list(
+			doctype,
+			fields=fields,
+			filters=filters,
+			order_by=order_by,
+			limit_start=start,
+			limit=limit,
+		)
 	names = [r.name for r in rows if r.get("name")]
 	if doctype == "Dashboard":
 		counts = _chart_counts(names, _spec_checker())
@@ -1644,11 +1650,15 @@ def _list_page(doctype, fields, filters, order_by, start: int, limit: int) -> li
 		for row in rows:
 			if c := stored.get(row.get("name")):
 				row["locked"] = not can_use_spec(_parsed(c.spec, c.chart_type))
+				if row["locked"]:
+					hide_values(row)
 	if doctype == "Metric":
 		# as its page's lock (`get_metric_lock`)
 		for row in rows:
 			if row.get("name"):
 				row["locked"] = bool(metric_access(row.name))
+				if row["locked"] and row.get("spec"):
+					row["spec"] = frappe.as_json(without_values(json.loads(row["spec"])), indent=1)
 	for row in rows:
 		if row.get("modified_by"):
 			row["modified_by_name"] = frappe.utils.get_fullname(row["modified_by"])
@@ -1697,15 +1707,18 @@ def get_home(text: str | None = None) -> dict:
 
 	charts = []
 	uses = {}
-	for chart in first_found(
-		lambda like: frappe.get_list(
-			"Chart",
-			filters={"chart_name": ["like", like]} if like else None,
-			fields=["name", "chart_name", "chart_type", "spec", "options", "modified_by", "modified"],
-			order_by="modified desc",
-			limit=CHARTS_READ,
+	# a chart the user may not compute is counted for the metrics it uses, and not listed (below)
+	with locked_listed():
+		read = first_found(
+			lambda like: frappe.get_list(
+				"Chart",
+				filters={"chart_name": ["like", like]} if like else None,
+				fields=["name", "chart_name", "chart_type", "spec", "options", "modified_by", "modified"],
+				order_by="modified desc",
+				limit=CHARTS_READ,
+			)
 		)
-	):
+	for chart in read:
 		spec = read_chart(chart)[0]
 		count_uses(uses, spec)
 		if len(charts) < 8 and can_use_spec(spec):
@@ -1762,9 +1775,11 @@ def often_explored() -> list[str]:
 def _uses() -> dict:
 	"""How many of the user's charts use each metric."""
 	uses = {}
-	for chart in frappe.get_list(
-		"Chart", fields=["spec", "options", "chart_type"], order_by="modified desc", limit=CHARTS_READ
-	):
+	with locked_listed():
+		charts = frappe.get_list(
+			"Chart", fields=["spec", "options", "chart_type"], order_by="modified desc", limit=CHARTS_READ
+		)
+	for chart in charts:
 		count_uses(uses, read_chart(chart)[0])
 	return uses
 

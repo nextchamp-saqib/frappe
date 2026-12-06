@@ -1,0 +1,201 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""A Chart or a Metric the user may not compute is not a row of their list queries: its stored values
+name records of sources they may not read (ticket 201). `frappe.client.get_list`, Desk's list and
+report, `get_value`, `get_count` and link search leave it out; a single read still opens it locked,
+and the page's own lists still show it, marked locked and without its values."""
+
+import json
+
+import frappe
+import frappe.client
+import frappe.desk.reportview
+import frappe.desk.search
+from frappe.analytics.page.insights import api as page_api
+from frappe.analytics.tests import metric_doc
+from frappe.tests import IntegrationTestCase
+
+PREFIX = "LR201"
+ROLE = "LR201 Reader"
+TABLE = "_test_lr201_rows"
+DATASET = "LR201 Rows"
+NONE = "lr201-none@example.com"  # Desk User: reads their own ToDos, no Error Log, no Dataset
+UP = "lr201-up@example.com"  # as NONE, with a User Permission on Role
+FULL = "lr201-full@example.com"  # System Manager: reads everything
+SECRET = f"{PREFIX} Secret Method"
+
+
+class TestListRows(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1))
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Role", ROLE):
+			frappe.get_doc({"doctype": "Role", "role_name": ROLE, "desk_access": 1}).insert()
+		for user, roles in (
+			(NONE, ["Desk User"]),
+			(UP, ["Desk User"]),
+			(FULL, ["Desk User", "System Manager"]),
+		):
+			if not frappe.db.exists("User", user):
+				frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": user,
+						"first_name": user.split("@")[0],
+						"send_welcome_email": 0,
+					}
+				).insert()
+			frappe.get_doc("User", user).add_roles(*roles)
+		if not frappe.db.exists("User Permission", {"user": UP, "allow": "Role"}):
+			frappe.get_doc(
+				{"doctype": "User Permission", "user": UP, "allow": "Role", "for_value": "Desk User"}
+			).insert()
+		frappe.db.sql_ddl(f"drop table if exists {TABLE}")
+		frappe.db.sql_ddl(f"create table {TABLE} (id int, amount decimal(18,2))")
+		frappe.db.sql(f"insert into {TABLE} values (1, 10), (2, 20)")
+		frappe.db.commit()
+		if not frappe.db.exists("Dataset", DATASET):
+			frappe.get_doc(
+				{
+					"doctype": "Dataset",
+					"dataset_name": DATASET,
+					"query": f"select id, amount from {TABLE}",
+					"columns": [
+						{"fieldname": "id", "label": "ID", "fieldtype": "Int"},
+						{"fieldname": "amount", "label": "Amount", "fieldtype": "Float"},
+					],
+					"roles": [{"role": ROLE}],
+				}
+			).insert()
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.delete_doc("Dataset", DATASET, force=True, ignore_missing=True)
+		frappe.db.delete("User Permission", {"user": UP})
+		frappe.db.sql_ddl(f"drop table if exists {TABLE}")
+		frappe.db.commit()
+		super().tearDownClass()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		errors = {"key": "n", "doctype": "Error Log", "aggregate": "count"}
+		todos = {"key": "t", "doctype": "ToDo", "aggregate": "count"}
+		self.metric = frappe.get_doc(
+			metric_doc(f"{PREFIX} Errors", {"doctype": "Error Log", "aggregate": "count"})
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Metric", self.metric.name, force=True)
+		self.charts = {
+			# a filter value names a record of a source the user may not read
+			"errors": self.chart({"metrics": [errors], "filters": [["method", "=", SECRET]]}),
+			# a source the user reads, filtered on a record their User Permissions hide
+			"todos": self.chart({"metrics": [todos], "filters": [["role", "=", "System Manager"]]}),
+			# two sources, one the user may not read
+			"both": self.chart({"metrics": [todos, errors], "filters": [["owner", "=", SECRET]]}, "Table"),
+			"metric": self.chart({"metrics": [{"key": "m", "metric": self.metric.name}]}),
+			"dataset": self.chart({"metrics": [{"key": "d", "dataset": DATASET, "aggregate": "count"}]}),
+		}
+
+	def chart(self, spec: dict, chart_type: str = "Number") -> str:
+		doc = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": f"{PREFIX} {frappe.generate_hash(length=6)}",
+				"chart_type": chart_type,
+				"spec": json.dumps({"version": 2, **spec}),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", doc.name, force=True)
+		return doc.name
+
+	def ours(self, doctype="Chart") -> dict[str, set[str]]:
+		"""What each list call gives the session user of this test's rows."""
+		title = {"Chart": "chart_name", "Metric": "metric_name"}[doctype]
+		like = [[title, "like", f"{PREFIX}%"]]
+		frappe.local.form_dict = frappe._dict(
+			doctype=doctype, fields=json.dumps(["name", "spec"]), filters=json.dumps(like), page_length=0
+		)
+		report = frappe.desk.reportview.get()
+		found = frappe.desk.search.search_link(doctype, PREFIX, page_length=100)
+		return {
+			"get_list": {
+				r.name for r in frappe.client.get_list(doctype, ["name", "spec"], like, limit_page_length=0)
+			},
+			"reportview": {r[0] for r in report["values"]} if report else set(),
+			"get_value": {
+				n
+				for n in self.all(doctype)
+				if frappe.client.get_value(doctype, ["name", "spec"], {"name": n})
+			},
+			"search_link": {r["value"] for r in found},
+		}
+
+	def all(self, doctype):
+		return set(self.charts.values()) if doctype == "Chart" else {self.metric.name}
+
+	def test_a_chart_the_user_may_not_compute_is_no_row_of_their_lists(self):
+		readable = {self.charts["todos"]}
+		for user, listed in (
+			(NONE, readable),
+			# User Permissions limit the rows a chart counts, not whether it opens: as the page
+			(UP, readable),
+			(FULL, self.all("Chart")),
+		):
+			with self.set_user(user):
+				for call, names in self.ours().items():
+					self.assertEqual(names, listed, (user, call))
+				like = [["chart_name", "like", f"{PREFIX}%"]]
+				self.assertEqual(frappe.client.get_count("Chart", like), len(listed), user)
+				if user != FULL:
+					# no row of a list names the secret
+					self.assertNotIn(
+						SECRET, json.dumps(frappe.get_list("Chart", fields=["spec"], filters=like))
+					)
+
+	def test_a_metric_the_user_may_not_compute_is_no_row_of_their_lists(self):
+		with self.set_user(NONE):
+			for call, names in self.ours("Metric").items():
+				self.assertEqual(names, set(), call)
+		with self.set_user(FULL):
+			for call, names in self.ours("Metric").items():
+				self.assertEqual(names, {self.metric.name}, call)
+
+	def test_a_single_read_and_the_pages_lists_still_show_it_locked(self):
+		errors = self.charts["errors"]
+		with self.set_user(NONE):
+			# the form and REST GET of one chart open it, without its values (ticket 200)
+			self.assertNotIn(SECRET, frappe.as_json(frappe.read_doc("Chart", errors)))
+			self.assertNotIn(SECRET, frappe.as_json(frappe.client.get("Chart", errors)))
+			rows = page_api.get_list(
+				"Chart", fields=["name", "spec", "options"], filters=[["chart_name", "like", f"{PREFIX}%"]]
+			)
+			self.assertEqual({r.name for r in rows}, self.all("Chart"))
+			self.assertEqual({r.name for r in rows if not r.locked}, {self.charts["todos"]})
+			self.assertNotIn(SECRET, json.dumps(rows, default=str))
+			self.assertEqual(
+				[
+					r.name
+					for r in page_api.get_list("Metric", fields=["name", "spec"])
+					if r.name == self.metric.name
+				],
+				[self.metric.name],
+			)
+
+	def test_a_chart_keeps_what_it_reads_on_every_save(self):
+		chart = frappe.get_doc("Chart", self.charts["both"])
+		self.assertEqual(
+			[(s.source_type, s.source) for s in chart.sources],
+			[("DocType", "ToDo"), ("DocType", "Error Log")],
+		)
+		chart.spec = json.dumps(
+			{"version": 2, "metrics": [{"key": "t", "doctype": "ToDo", "aggregate": "count"}]}
+		)
+		chart.save()
+		self.assertEqual([(s.source_type, s.source) for s in chart.reload().sources], [("DocType", "ToDo")])
+		with self.set_user(NONE):
+			self.assertIn(chart.name, self.ours()["get_list"])
+		metric = frappe.get_doc("Chart", self.charts["metric"])
+		self.assertEqual([(s.source_type, s.source) for s in metric.sources], [("Metric", self.metric.name)])

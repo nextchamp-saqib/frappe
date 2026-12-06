@@ -166,6 +166,12 @@ class Dataset(Document):
 			metric = parse_stored_metric(frappe.db.get_value("Metric", name, "spec"), name)
 			spec = frappe.as_json(dump_stored_metric(rename_dataset(metric, old, new)), indent=1)
 			frappe.db.set_value("Metric", name, "spec", spec)
+		frappe.db.set_value(
+			"Analytics Source",
+			{"parenttype": "Metric", "source_type": "Dataset", "source": old},
+			"source",
+			new,
+		)
 		for c in users["charts"]:
 			chart = frappe.get_doc("Chart", c["name"])
 			renamed = rename_dataset(parse_stored(chart.spec, chart.chart_type), old, new)
