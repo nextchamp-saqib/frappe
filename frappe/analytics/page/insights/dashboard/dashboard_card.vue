@@ -704,6 +704,13 @@ function on_point_click(point) {
 	});
 }
 
+// a Number's figure: its period's rows, and of a figure kept apart (a currency), its own group's
+function open_figure(group) {
+	const time = figures.value?.bucket;
+	if (time == null && !group) return on_point_click(null);
+	on_point_click({ ...(time != null && { time }), ...(group && { group }) });
+}
+
 function download() {
 	const r = result.value;
 	if (!r) return;
@@ -861,9 +868,7 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:empty_actions="state === 'empty' ? empty_actions : []"
 					data-card-number
 					@action="on_state_action"
-					@open="
-						on_point_click(figures?.bucket != null ? { time: figures.bucket } : null)
-					"
+					@open="open_figure"
 					@retry="on_state_action('retry')"
 				>
 					<template #actions>

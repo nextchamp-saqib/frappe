@@ -326,6 +326,12 @@ const compared = computed(() =>
 		? props.delta.caption || ""
 		: ""
 );
+// figures kept apart (a currency each) open their own rows: each figure is its own button
+const each_opens = computed(
+	() => props.opens && shown.value.length > 1 && shown.value.every((f) => f.point)
+);
+const spoken_of = (t) =>
+	[t.group, t.label, t.whole, t.delta && change_text(t.delta)].filter(Boolean).join(" ");
 const spoken = computed(
 	() =>
 		texts.value
@@ -469,24 +475,28 @@ const spoken = computed(
 
 			<template v-else>
 				<component
-					:is="opens ? 'button' : 'div'"
+					:is="opens && !each_opens ? 'button' : 'div'"
 					ref="figure"
-					:type="opens ? 'button' : undefined"
+					:type="opens && !each_opens ? 'button' : undefined"
 					class="flex min-w-0 items-baseline gap-x-3 gap-y-0.5 rounded-2 text-left tabular-nums text-ink-gray-9"
 					:class="[
 						size,
 						wrapped ? 'flex-wrap' : 'flex-nowrap',
-						opens
+						opens && !each_opens
 							? 'cursor-pointer outline-none hover:text-ink-gray-7 focus-visible:ring-2 focus-visible:ring-outline-gray-3'
 							: '',
 					]"
-					:aria-label="opens ? __('{0}: see the rows behind it', [spoken]) : spoken"
+					:aria-label="
+						opens && !each_opens ? __('{0}: see the rows behind it', [spoken]) : spoken
+					"
 					:title="
-						opens && !shortened ? __('See the rows behind this number') : undefined
+						opens && !each_opens && !shortened
+							? __('See the rows behind this number')
+							: undefined
 					"
 					data-number-open
 					:data-fit="shortened ? 'short' : size"
-					@click="opens && emit('open')"
+					@click="opens && !each_opens && emit('open')"
 				>
 					<span
 						v-for="(g, j) in groups"
@@ -517,11 +527,30 @@ const spoken = computed(
 							class="flex min-w-0 max-w-full items-baseline gap-x-3 gap-y-0.5"
 							:class="parted ? 'flex-wrap' : 'flex-nowrap'"
 						>
-							<span
+							<component
+								:is="each_opens ? 'button' : 'span'"
 								v-for="t in g.items"
 								:key="t.label || t.currency || t.k"
-								class="flex min-w-0 max-w-full flex-col"
+								:type="each_opens ? 'button' : undefined"
+								class="flex min-w-0 max-w-full flex-col text-left"
+								:class="
+									each_opens
+										? 'cursor-pointer rounded-2 outline-none hover:text-ink-gray-7 focus-visible:ring-2 focus-visible:ring-outline-gray-3'
+										: ''
+								"
+								:aria-label="
+									each_opens
+										? __('{0}: see the rows behind it', [spoken_of(t)])
+										: undefined
+								"
+								:title="
+									each_opens && !shortened
+										? __('See the rows behind this number')
+										: undefined
+								"
+								:data-figure-open="each_opens ? '' : undefined"
 								data-figure-item
+								@click="each_opens && emit('open', t.point)"
 								:style="
 									widths[t.k]
 										? { minWidth: `min(${widths[t.k]}px, 100%)` }
@@ -568,7 +597,7 @@ const spoken = computed(
 										change_text(t.delta)
 									}}</span>
 								</span>
-							</span>
+							</component>
 						</span>
 					</span>
 				</component>

@@ -166,6 +166,11 @@ function figures_of(
 	// the figures of one period (or of all rows when there is no time): one per row of the group
 	// that keeps currencies apart, each in its own currency and labelled by the record (a company)
 	// or the currency that keeps it apart; never added on the client, which would be wrong for an average
+	// the group columns that keep a figure apart: its point, so its rows are its own (a ₹ figure's
+	// rows are the ₹ ones, as a bar's are)
+	const parts = [...new Set([c, b, ...apart])].filter(
+		(k) => k >= 0 && columns[k].kind === "group"
+	);
 	function sums(when) {
 		const by_key = new Map();
 		for (const row of rows) {
@@ -181,7 +186,12 @@ function figures_of(
 				b >= 0 ? row[b] ?? null : c >= 0 ? row[c] ?? null : apart.length ? of_apart : null;
 			if (by_key.has(key)) {
 				if (!without.size) by_key.get(key).value += v;
-			} else by_key.set(key, { value: v, currency: cur, label });
+			} else {
+				const point = parts.length
+					? Object.fromEntries(parts.map((k) => [columns[k].name, row[k] ?? null]))
+					: null;
+				by_key.set(key, { value: v, currency: cur, label, point });
+			}
 		}
 		let out = [...by_key.values()].sort(
 			(x, y) =>
@@ -205,6 +215,7 @@ function figures_of(
 			type: f.currency ? "currency" : kind,
 			...precision,
 			...(out.length > 1 && f.label && (c < 0 || coded) ? { label: f.label } : {}),
+			...(out.length > 1 && f.point ? { point: f.point } : {}),
 		}));
 	}
 

@@ -29,12 +29,43 @@ test("two currencies are two figures, never one sum, each in its own sign, and h
       ["2026-11-01", "USD", 5],
     ]
   );
+  // each figure's point is the group that keeps it apart: its rows are its own (ticket 200)
   assert.deepEqual(out.figures, [
-    { value: 300, currency: "INR", type: "currency" },
-    { value: 5, currency: "USD", type: "currency" },
+    {
+      value: 300,
+      currency: "INR",
+      type: "currency",
+      point: { currency: "INR" },
+    },
+    { value: 5, currency: "USD", type: "currency", point: { currency: "USD" } },
   ]);
   assert.equal(out.delta, null);
   assert.equal(out.period, "Nov 2026");
+});
+
+test("a figure kept apart by its record opens that record's rows, one figure the whole card's (ticket 200)", () => {
+  const company = { name: "company", kind: "group", currency_group: true };
+  const by_company = {
+    ...amount,
+    currency_field: null,
+    currency_by: {
+      field: "company",
+      currencies: { "Kaveri Traders": "INR", "Harbor Supply": "USD" },
+    },
+  };
+  const out = number_figures(
+    [company, by_company],
+    [
+      ["Harbor Supply", 5],
+      ["Kaveri Traders", 300],
+    ]
+  );
+  assert.deepEqual(
+    out.figures.map((f) => f.point),
+    [{ company: "Kaveri Traders" }, { company: "Harbor Supply" }]
+  );
+  const one = number_figures([currency, amount], [["INR", 300]]);
+  assert.equal(one.figures[0].point, undefined);
 });
 
 test("kept apart by currency, an empty currency beside an amount is left out (S10)", () => {
