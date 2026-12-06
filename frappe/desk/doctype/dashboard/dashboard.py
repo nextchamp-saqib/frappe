@@ -159,6 +159,11 @@ class Dashboard(Document):
 			compare = parse_dashboard_compare(self.filters_json)
 		except ValueError as error:
 			frappe.throw(_("Invalid json added in the filters: {0}").format(str(error)), title=title)
+		before = self.get_doc_before_save()
+		if before and before.get("filters_json"):
+			from frappe.analytics.page.insights.api import keep_shown_defaults
+
+			filters = keep_shown_defaults(filters, parse_dashboard_filters(json.loads(before.filters_json)))
 		charts = {item.chart for item in self.get("items") or [] if item.item_type == "Chart" and item.chart}
 		for f in filters:
 			if f.get("applies_to") is None:

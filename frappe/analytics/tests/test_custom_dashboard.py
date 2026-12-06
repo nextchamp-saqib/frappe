@@ -490,6 +490,37 @@ class TestWhoMayCustomize(TestCustomDashboard):
 		frappe.set_user("Administrator")
 		self.assertEqual(json.loads(custom_dashboard.layer_of(BOARD).filter_defaults), {"owner": SYSTEM})
 
+	def test_a_default_a_manager_may_not_use_is_kept_when_they_save_a_sites_own_dashboard(self):
+		# the same as on a shipped one, through Edit's save of a site's own dashboard (ticket 200)
+		owner = {"label": "Owner", "fieldname": "owner", "fieldtype": "Link", "options": "User"}
+		filters = {"version": 1, "filters": [{**owner, "default": SYSTEM}]}
+		own = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": "ACD Own",
+				"items": [{"item_type": "Chart", "chart": ONE, "width": "Half"}],
+				"filters_json": json.dumps(filters),
+			}
+		).insert()
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": MANAGER, "allow": "User", "for_value": MANAGER}
+		).insert(ignore_permissions=True)
+		frappe.set_user(MANAGER)
+		opened = page_api.get_dashboard(own.name)
+		self.assertEqual(opened["filters"][0]["default"], MANAGER)
+		page_api.save_as_read(
+			"Dashboard",
+			own.name,
+			{
+				"time_interval": "Month",
+				"filters_json": json.dumps({"version": 1, "filters": opened["filters"]}),
+			},
+			opened["modified"],
+		)
+		frappe.set_user("Administrator")
+		stored = json.loads(frappe.db.get_value("Dashboard", own.name, "filters_json"))
+		self.assertEqual(stored["filters"][0]["default"], SYSTEM)
+
 	def test_a_reader_reads_the_merged_dashboard_and_writes_no_layer(self):
 		customize([FOUR, ONE, TWO, self.site_chart])
 		frappe.set_user(READER)

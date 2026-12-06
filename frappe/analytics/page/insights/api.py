@@ -530,6 +530,21 @@ def _defaults_for_user(filters: list[dict]) -> list[dict]:
 	return out
 
 
+def keep_shown_defaults(filters: list[dict], stored: list[dict]) -> list[dict]:
+	"""The filters a person saves, where a default left as `get_dashboard` showed it to them keeps the
+	stored one: one their User Permissions forbid was shown as one they may use, and is not theirs
+	to drop for everyone (`_defaults_for_user`)."""
+	shown = {f.get("fieldname"): f.get("default") for f in _defaults_for_user(clean_filters(stored))}
+	kept = {f.get("fieldname"): f.get("default") for f in stored}
+	plain = lambda v: frappe.as_json(None if v in (None, "", []) else v)  # noqa: E731
+	return [
+		{**f, "default": kept[f["fieldname"]]}
+		if f.get("fieldname") in kept and plain(f.get("default")) == plain(shown.get(f["fieldname"]))
+		else f
+		for f in filters
+	]
+
+
 @frappe.whitelist()
 @frappe.read_only()
 def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = None) -> list[dict]:
