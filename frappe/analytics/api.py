@@ -212,12 +212,18 @@ def query_result(
 		result["totals"] = (
 			engine.totals(parsed, options, result["columns"]) if parsed.group_by or parsed.interval else {}
 		)
-	return with_dataset_reads(result)
+	return with_dataset_reads(result, parsed)
 
 
-def with_dataset_reads(result: dict) -> dict:
-	"""A result read from a Dataset says so: its rows were read from its query now, in so long."""
-	if reads := datasets.reads_in_request():
+def with_dataset_reads(result: dict, spec: Spec | Rows | None = None) -> dict:
+	"""A result read from a Dataset says so: its rows were read from its query now, in so long, or
+	are its stored rows as of a time. With `spec`, only the Datasets it reads, of those this request
+	read."""
+	reads = datasets.reads_in_request()
+	if reads and spec is not None:
+		named = engine.spec_datasets(spec)
+		reads = [r for r in reads if r["name"] in named]
+	if reads:
 		result["dataset_reads"] = reads
 	return result
 
@@ -366,7 +372,7 @@ def chart_result(
 		out["run"]["record_as_filters"] = record_as_filters(
 			spec, record_filters, result.get("skipped_filters", ())
 		)
-	return {**out, "result": result}
+	return {**out, "result": with_dataset_reads(result, spec)}
 
 
 def filter_fields_of(spec: Spec | Rows) -> dict[str, dict]:

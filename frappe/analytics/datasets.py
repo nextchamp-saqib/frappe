@@ -21,15 +21,21 @@ The rules that make one safe live here, once:
 - where it runs: the site's database, or another one a Data Source names (`source_connection`).
   Only a System Manager reads or writes a Data Source; its secret is read here alone, to connect,
   and its address must be global unless the site config's `data_source_allowed_hosts` lists it.
+- when its rows are read (`refresh`): Live reads its query on every read; Stored reads a Parquet
+  file a background job writes on a schedule, one per Dataset and definition (`stored_path`), in a
+  folder no backup takes and no URL serves. The role gate and User Permissions apply at read, as
+  for live rows. With no file for its definition yet, it reads live.
 """
 
 import datetime
+import hashlib
 import json
 import os
 import re
 import socket
 import time
 from decimal import Decimal
+from urllib.parse import quote
 
 import frappe
 from frappe import _, _lt
@@ -54,6 +60,16 @@ DB_TYPES = {"MariaDB": "mariadb", "Postgres": "postgres"}
 DEFAULT_PORTS = {"MariaDB": 3306, "Postgres": 5432}
 # a Table Dataset's table: `table` or `schema.table`
 TABLE_NAME = re.compile(r"[^.`\"\x00]{1,64}(\.[^.`\"\x00]{1,64})?")
+# a Stored Dataset's rows: a refresh is a background job, so it reads more, for longer, than a view
+STORED_MAX_ROWS = 1_000_000
+REFRESH_TIMEOUT = 300
+REFRESH_EVERY = {
+	"Hourly": datetime.timedelta(hours=1),
+	"Daily": datetime.timedelta(days=1),
+	"Weekly": datetime.timedelta(days=7),
+}
+# the scheduler's hourly tick is not on the minute: a refresh this close to due is due
+DUE_SLACK = datetime.timedelta(minutes=10)
 
 
 class SourceError(frappe.ValidationError):
@@ -158,14 +174,14 @@ def only_writers():
 # how its SQL runs
 
 
-def dataset_rows(doc, limit: int, label: str) -> tuple[list[str], list[tuple]]:
+def dataset_rows(doc, limit: int, label: str, timeout: int | None = None) -> tuple[list[str], list[tuple]]:
 	"""The rows of a Dataset document, saved or not: its SQL, or its table's declared columns (all of
 	them while none is declared), on its Data Source or the site's database."""
 	if doc.kind == "Table":
 		query = table_query(doc.data_source, doc.table, [c.fieldname for c in doc.columns], label)
 	else:
 		query = doc.query
-	return read_rows(query, limit, label, doc.data_source)
+	return read_rows(query, limit, label, doc.data_source, timeout)
 
 
 def table_query(source: str | None, table: str | None, columns: list[str], label: str) -> str:
@@ -189,13 +205,14 @@ def table_query(source: str | None, table: str | None, columns: list[str], label
 
 
 def read_rows(
-	query: str, limit: int, label: str | None = None, source: str | None = None
+	query: str, limit: int, label: str | None = None, source: str | None = None, timeout: int | None = None
 ) -> tuple[list[str], list[tuple]]:
 	"""The column names and at most `limit` rows of a Dataset's SQL, read safely: only a SELECT, on a
 	connection of its own (the caller's transaction is not touched, and only committed rows are
-	read), in that connection's read-only transaction, for at most `TIMEOUT` seconds. With
+	read), in that connection's read-only transaction, for at most `timeout` seconds. With
 	`source`, on that Data Source's database."""
 	label = label or _("The Dataset")
+	timeout = timeout or TIMEOUT
 	check_safe_sql_query(query or "")
 	# one statement, stopped by the database at the limit; the newline ends a trailing comment
 	sql = re.sub(r"[\s;]+$", "", query)
@@ -207,8 +224,8 @@ def read_rows(
 	wrapped = f"select * from (\n{sql}\n) dataset_rows limit {int(limit)}"
 	db = source_connection(source, label) if source else own_connection()
 	try:
-		with db.read_only(), db.execution_timeout(TIMEOUT):
-			stop_sqlite_after(db, TIMEOUT)
+		with db.read_only(), db.execution_timeout(timeout):
+			stop_sqlite_after(db, timeout)
 			rows = db.sql(wrapped)
 			names = [d[0] for d in db.get_description() or ()]
 	except frappe.InReadOnlyMode:
@@ -221,7 +238,7 @@ def read_rows(
 	except Exception as e:
 		if isinstance(e, frappe.QueryTimeoutError) or db.is_statement_timeout(e) or stopped_sqlite(db, e):
 			frappe.throw(
-				_("{0} ran longer than {1} seconds: group or filter in its query").format(label, TIMEOUT),
+				_("{0} ran longer than {1} seconds: group or filter in its query").format(label, timeout),
 				DatasetTooSlow,
 				title=_("Dataset too slow"),
 			)
@@ -278,11 +295,12 @@ def as_json(value) -> str:
 	return json.dumps(value, default=str, ensure_ascii=False)
 
 
-def refuse_past_cap(rows: list, label: str):
-	if len(rows) > MAX_ROWS:
+def refuse_past_cap(rows: list, label: str, cap: int | None = None):
+	cap = cap or MAX_ROWS
+	if len(rows) > cap:
 		frappe.throw(
 			_("{0} gives more than {1} rows: group or filter in its query").format(
-				label, frappe.format(MAX_ROWS, "Int")
+				label, frappe.format(cap, "Int")
 			),
 			title=_("Too many rows"),
 		)
@@ -704,27 +722,36 @@ class DatasetSource(StepSource):
 	declared, in DuckDB's `ds`, less the rows the user's User Permissions leave out
 	(`allowed_values`). A column the query no longer gives is refused by name; one it gives that is
 	not declared is not read. A Currency column says its currency as a DocField does: a code in
-	`options`, or the column that holds each row's."""
+	`options`, or the column that holds each row's. A Stored Dataset's rows come from its file for
+	its definition when there is one, else live, and a refresh is asked for."""
 
 	def __init__(self, key: str, doc):
 		columns = doc.columns
 		began = time.monotonic()
 		label = dataset_label(doc.name)
-		names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
-		refuse_past_cap(rows, label)
-		check_columns(columns, names, label)
-		at = {n: i for i, n in enumerate(names)}
 		self.dataset = doc.name
 		self.declared = {c.fieldname: c for c in columns}
+		self.stored = stored_file(doc)
+		if not self.stored:
+			names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
+			refuse_past_cap(rows, label)
+			check_columns(columns, names, label)
+			self.typed = typed_table(doc, names, rows)
+		as_of = file_time(self.stored) if self.stored else frappe.utils.now_datetime()
 		result = {
-			"columns": [self.result_column(c) for c in columns],
-			"rows": [[r[at[c.fieldname]] for c in columns] for r in rows],
+			"columns": [result_column(c) for c in columns],
+			"rows": [],
 			"skipped_filters": [],
 		}
 		super().__init__(key, None, result)
 		self.label = doc.name
-		# the rows are in `ds` now, and only those the user may see are kept there
 		del self.result["rows"]
+		if doc.refresh == "Stored" and not self.stored and not doc.last_error:
+			try:
+				enqueue_refresh(doc.name)
+			except Exception:
+				# the rows are read live meanwhile: a read never fails for want of a refresh
+				frappe.logger().exception(f"Dataset {doc.name}: could not ask for a refresh")
 		allowed = allowed_values(columns)
 		for fieldname, names in allowed.items():
 			keep_allowed(self.con, fieldname, names)
@@ -733,30 +760,20 @@ class DatasetSource(StepSource):
 			if c.fieldtype == "Link":
 				self.columns[c.fieldname]["allowed"] = allowed.get(c.fieldname)
 		self.say_currencies()
-		# what Explore's foot says: "read from its query now, in 0.21 s"
-		local_dict("analytics_dataset_reads")[doc.name] = {
+		# what Explore's foot says: "read from its query now, in 0.21 s", or "rows as of 9:00"
+		read = {
 			"name": doc.name,
 			"rows": self.con.execute("SELECT count(*) FROM ds").fetchone()[0],
 			"seconds": round(time.monotonic() - began, 2),
 			"table": doc.kind == "Table",
+			"stored": bool(self.stored),
+			"as_of": as_of,
 		}
-
-	@staticmethod
-	def result_column(c) -> dict:
-		column = {
-			"name": c.fieldname,
-			"label": c.label or c.fieldname,
-			"kind": "column",
-			"fieldtype": c.fieldtype,
-			"options": c.options or None,
-			"ignore_user_permissions": c.ignore_user_permissions,
-		}
-		if c.fieldtype != "Currency":
-			return column
-		if CURRENCY_CODE.fullmatch(c.options or ""):
-			return {**column, "currency": c.options}
-		# each row says its own (`say_currencies`)
-		return {**column, "currency_field": c.options}
+		if doc.refresh == "Stored":
+			read["refresh_every"] = doc.refresh_every
+			if doc.last_error and "System Manager" in frappe.get_roles():
+				read["refresh_failed"] = doc.last_error
+		local_dict("analytics_dataset_reads")[doc.name] = read
 
 	def say_currencies(self):
 		"""Each amount column whose rows say their own currency lists the currencies of the rows the
@@ -772,31 +789,291 @@ class DatasetSource(StepSource):
 
 	def load(self, names, rows):
 		import duckdb
-		import pyarrow as pa
 
-		from frappe.analytics.steps import arrow_type
-
+		if self.stored:
+			con = duckdb.connect(":memory:")
+			# this one file, and then no file at all: neither setting can be turned back
+			con.execute(f"SET allowed_paths = [{sql_text(self.stored)}]")
+			con.execute("SET enable_external_access = false")
+			con.execute(f"CREATE TABLE ds AS SELECT * FROM read_parquet({sql_text(self.stored)})")
+			return con
 		con = duckdb.connect(":memory:", config={"enable_external_access": False})
-		arrays = []
-		for i, name in enumerate(names):
-			fieldtype = self.columns[name].fieldtype
-			values = []
-			for row in rows:
-				try:
-					values.append(convert(row[i], fieldtype))
-				except (TypeError, ValueError):
-					frappe.throw(
-						_("Dataset {0}: column {1} is declared {2}, but its query gives {3}").format(
-							frappe.bold(self.dataset), frappe.bold(name), _(fieldtype), repr(row[i])
-						),
-						title=_("Dataset column"),
-					)
-			arrays.append(pa.array(values, type=arrow_type(fieldtype)))
-		table = pa.Table.from_arrays(arrays, names=names) if names else pa.table({})
-		con.register("_result", table)
+		con.register("_result", self.typed)
 		con.execute("CREATE TABLE ds AS SELECT * FROM _result")
 		con.unregister("_result")
+		del self.typed
 		return con
+
+
+def result_column(c) -> dict:
+	"""A Dataset's declared column as a step's result column."""
+	column = {
+		"name": c.fieldname,
+		"label": c.label or c.fieldname,
+		"kind": "column",
+		"fieldtype": c.fieldtype,
+		"options": c.options or None,
+		"ignore_user_permissions": c.ignore_user_permissions,
+	}
+	if c.fieldtype != "Currency":
+		return column
+	if CURRENCY_CODE.fullmatch(c.options or ""):
+		return {**column, "currency": c.options}
+	# each row says its own (`say_currencies`)
+	return {**column, "currency_field": c.options}
+
+
+def typed_table(doc, names: list[str], rows: list):
+	"""A Dataset's rows as the Arrow table its `ds` is made of: its declared columns, in order, each
+	typed as a step's column of its type. A live read loads it, a refresh writes it."""
+	import pyarrow as pa
+
+	from frappe.analytics.steps import arrow_type
+
+	at = {n: i for i, n in enumerate(names)}
+	declared = steps.step_columns([result_column(c) for c in doc.columns])
+	arrays = []
+	for c, step_column in zip(doc.columns, declared, strict=True):
+		i, fieldtype = at[c.fieldname], step_column["fieldtype"]
+		values = []
+		for row in rows:
+			try:
+				values.append(convert(row[i], fieldtype))
+			except (TypeError, ValueError):
+				frappe.throw(
+					_("Dataset {0}: column {1} is declared {2}, but its query gives {3}").format(
+						frappe.bold(doc.name), frappe.bold(c.fieldname), _(fieldtype), repr(row[i])
+					),
+					title=_("Dataset column"),
+				)
+		arrays.append(pa.array(values, type=arrow_type(fieldtype)))
+	if not arrays:
+		return pa.table({})
+	return pa.Table.from_arrays(arrays, names=[c["column_name"] for c in declared])
+
+
+def sql_text(value: str) -> str:
+	"""A DuckDB string literal."""
+	return "'" + value.replace("'", "''") + "'"
+
+
+# a Stored Dataset's file
+
+
+def stored_folder() -> str:
+	"""Where the site's Stored Datasets keep their rows: under `private`, outside the two folders a
+	file backup takes (`public/files`, `private/files`) and outside what the site serves."""
+	return os.path.abspath(frappe.get_site_path("private", "analytics", "datasets"))
+
+
+def definition_hash(doc) -> str:
+	"""What a Dataset's rows depend on: where and what it reads, and its declared columns' names and
+	types. A file of another definition is never read."""
+	definition = {
+		"data_source": doc.data_source or None,
+		"kind": doc.kind,
+		"query": (doc.query or "").strip() if doc.kind != "Table" else None,
+		"table": (doc.table or "").strip() if doc.kind == "Table" else None,
+		"columns": [[c.fieldname, c.fieldtype] for c in doc.columns],
+	}
+	return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def file_stem(name: str) -> str:
+	return quote(name, safe="")
+
+
+def stored_path(doc) -> str:
+	"""`<folder>/<name>-<hash of its definition>.parquet`, the name quoted to stay one file name."""
+	return os.path.join(stored_folder(), f"{file_stem(doc.name)}-{definition_hash(doc)}.parquet")
+
+
+def stored_file(doc) -> str | None:
+	"""The file a Stored Dataset's rows are read from now: one written for its definition. None for a
+	Live Dataset, or before a refresh writes one."""
+	if doc.get("refresh") != "Stored":
+		return None
+	path = stored_path(doc)
+	return path if os.path.isfile(path) else None
+
+
+def stored_files(name: str) -> list[str]:
+	"""Every file of the Dataset `name`, of any definition."""
+	folder = stored_folder()
+	if not os.path.isdir(folder):
+		return []
+	own = re.compile(re.escape(file_stem(name)) + r"-[0-9a-f]{16}\.parquet")
+	return [os.path.join(folder, f) for f in os.listdir(folder) if own.fullmatch(f)]
+
+
+def remove_stored(name: str, keep: str | None = None):
+	"""Delete the Dataset's files, but `keep`. A reader that opened one reads on: the rows stay until
+	it closes."""
+	for path in stored_files(name):
+		if path != keep:
+			try:
+				os.remove(path)
+			except FileNotFoundError:
+				pass
+
+
+def move_stored(old: str, new: str):
+	"""A renamed Dataset's files are its new name's: its definition is the same."""
+	for path in stored_files(old):
+		folder, base = os.path.split(path)
+		os.replace(path, os.path.join(folder, file_stem(new) + base[len(file_stem(old)) :]))
+
+
+def file_time(path: str) -> datetime.datetime:
+	"""When a file was written, in the site's time zone."""
+	written = datetime.datetime.fromtimestamp(os.stat(path).st_mtime, tz=datetime.UTC)
+	return in_site_time(written)
+
+
+def stored_size(doc) -> int | None:
+	"""The bytes of the file in use, if any."""
+	path = stored_file(doc)
+	return os.path.getsize(path) if path else None
+
+
+# its refresh
+
+
+def refresh_job_id(name: str) -> str:
+	return f"analytics_dataset_refresh::{name}"
+
+
+def enqueue_refresh(name: str):
+	"""Ask for a refresh on the `long` queue: one waits per Dataset. One asked while a refresh runs
+	waits under its own id, as the running one may have read a definition changed since."""
+	from rq.job import JobStatus
+
+	from frappe.utils.background_jobs import get_job
+
+	job_id = refresh_job_id(name)
+	job = get_job(job_id)
+	if job and job.get_status(refresh=False) == JobStatus.STARTED:
+		job_id = f"{job_id}::after"
+	frappe.enqueue(
+		"frappe.analytics.datasets.refresh",
+		queue="long",
+		timeout=REFRESH_TIMEOUT + 300,
+		job_id=job_id,
+		deduplicate=True,
+		name=name,
+	)
+
+
+def enqueue_refresh_after_commit(name: str):
+	"""`enqueue_refresh` once a save is committed, so the job reads the saved definition."""
+	frappe.db.after_commit.add(lambda: enqueue_refresh(name))
+
+
+def refreshing(name: str) -> bool:
+	"""Whether a refresh of the Dataset is queued or running."""
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	job_id = refresh_job_id(name)
+	return is_job_enqueued(job_id) or is_job_enqueued(f"{job_id}::after")
+
+
+def refresh_due():
+	"""The scheduler's hourly tick: ask for a refresh of each Stored Dataset whose rows are older than
+	its interval, or that has no file for its definition."""
+	now = frappe.utils.now_datetime()
+	for d in frappe.get_all(
+		"Dataset", filters={"refresh": "Stored"}, fields=["name", "refresh_every", "last_refreshed"]
+	):
+		every = REFRESH_EVERY.get(d.refresh_every) or REFRESH_EVERY["Daily"]
+		doc = frappe.get_cached_doc("Dataset", d.name)
+		if not stored_file(doc) or not d.last_refreshed or now - d.last_refreshed >= every - DUE_SLACK:
+			enqueue_refresh(d.name)
+
+
+def refresh(name: str):
+	"""Write a Stored Dataset's rows to its file: read as a live read is (`read_rows`), up to
+	`STORED_MAX_ROWS` and for `REFRESH_TIMEOUT` seconds, written whole to a file beside it and moved
+	over the one in use, so a reader never sees half a file. A failed refresh keeps the rows before
+	it and says why in `last_error`. Runs as Administrator: the role gate and User Permissions apply
+	when the rows are read, never here."""
+	if not frappe.db.exists("Dataset", name):
+		return
+	doc = frappe.get_doc("Dataset", name)
+	if doc.refresh != "Stored":
+		return
+	user = frappe.session.user
+	frappe.set_user("Administrator")
+	began = time.monotonic()
+	label = _("Dataset {0}").format(name)
+	try:
+		names, rows = dataset_rows(doc, STORED_MAX_ROWS + 1, label, REFRESH_TIMEOUT)
+		refuse_past_cap(rows, label, STORED_MAX_ROWS)
+		check_columns(doc.columns, names, label)
+		table = typed_table(doc, names, rows)
+		if not still_defined(doc):
+			return
+		path = write_stored(doc, table)
+	except Exception as e:
+		if not isinstance(e, frappe.ValidationError):
+			frappe.log_error(title=_("Dataset {0} could not refresh").format(name))
+		frappe.clear_last_message()
+		if not still_defined(doc):
+			return
+		# said beside the Dataset's name, so without it in front
+		said = frappe.utils.strip_html(str(e)).removeprefix(f"{label}: ") or repr(e)
+		set_refreshed(name, {"last_error": said})
+		return
+	finally:
+		frappe.set_user(user)
+	remove_stored(name, keep=path)
+	set_refreshed(
+		name,
+		{
+			"last_refreshed": file_time(path),
+			"refreshed_rows": len(rows),
+			"refresh_seconds": round(time.monotonic() - began, 2),
+			"last_error": None,
+		},
+	)
+
+
+def still_defined(doc) -> bool:
+	"""Whether the Dataset is still Stored as `doc` read it, its row locked until the refresh commits:
+	a save, rename or delete meanwhile waits for it. A refresh that read a definition changed since
+	writes and says nothing; the change asked for its own (`enqueue_refresh`)."""
+	try:
+		if not frappe.db.get_value("Dataset", doc.name, "name", for_update=True):
+			return False
+		now = frappe.get_doc("Dataset", doc.name, for_update=True)
+	except Exception as e:
+		# the row changed after this transaction began (snapshot isolation)
+		if not frappe.db.is_deadlocked(e):
+			raise
+		frappe.db.rollback()
+		return False
+	return now.refresh == "Stored" and definition_hash(now) == definition_hash(doc)
+
+
+def write_stored(doc, table) -> str:
+	"""Write the table to a file beside the one in use and move it over that one."""
+	import pyarrow.parquet as pq
+
+	path = stored_path(doc)
+	os.makedirs(os.path.dirname(path), exist_ok=True)
+	partial = f"{path}.{os.getpid()}.partial"
+	try:
+		pq.write_table(table, partial)
+		os.replace(partial, path)
+	finally:
+		if os.path.exists(partial):
+			os.remove(partial)
+	return path
+
+
+def set_refreshed(name: str, values: dict):
+	"""What a refresh says of itself, on the Dataset, without a save: no one changed it."""
+	frappe.db.set_value("Dataset", name, values, update_modified=False)
+	frappe.clear_document_cache("Dataset", name)
 
 
 # which rows a reader sees

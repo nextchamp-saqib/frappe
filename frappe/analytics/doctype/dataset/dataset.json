@@ -19,7 +19,15 @@
   "columns_section",
   "columns",
   "roles_section",
-  "roles"
+  "roles",
+  "rows_section",
+  "refresh",
+  "refresh_every",
+  "column_break_rows",
+  "last_refreshed",
+  "refreshed_rows",
+  "refresh_seconds",
+  "last_error"
  ],
  "fields": [
   {
@@ -121,12 +129,67 @@
    "fieldtype": "Table",
    "label": "Roles",
    "options": "Has Role"
+  },
+  {
+   "fieldname": "rows_section",
+   "fieldtype": "Section Break",
+   "label": "Rows"
+  },
+  {
+   "default": "Live",
+   "description": "Live reads its query on every view. Stored keeps its rows in a file, refreshed in the background.",
+   "fieldname": "refresh",
+   "fieldtype": "Select",
+   "label": "Rows",
+   "options": "Live\nStored"
+  },
+  {
+   "default": "Daily",
+   "depends_on": "eval:doc.refresh == 'Stored'",
+   "fieldname": "refresh_every",
+   "fieldtype": "Select",
+   "label": "Refresh",
+   "options": "Hourly\nDaily\nWeekly"
+  },
+  {
+   "fieldname": "column_break_rows",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "When the stored rows in use were read.",
+   "fieldname": "last_refreshed",
+   "fieldtype": "Datetime",
+   "label": "Last Refreshed",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "refreshed_rows",
+   "fieldtype": "Int",
+   "label": "Rows Stored",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "refresh_seconds",
+   "fieldtype": "Float",
+   "label": "Refresh Took (Seconds)",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "description": "Why the last refresh failed. The stored rows before it stay in use.",
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Error",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "icon": "table",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-05 23:44:38.232312",
+ "modified": "2026-12-06 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

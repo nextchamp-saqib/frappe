@@ -681,7 +681,45 @@ def get_dataset(name: str) -> dict:
 		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
 		# another database's tables are no DocType's
 		out["reads"] = [] if doc.data_source else datasets.doctypes_read(doc.query)
+		out["stored"] = stored_state(name)
 	return out
+
+
+def stored_state(name: str) -> dict:
+	"""How a Dataset's rows are kept, for its page: Live or Stored, how often, and of its last
+	refresh when, how long, how many rows and the file's size, or why it failed; whether one is
+	queued or running now."""
+	doc = frappe.get_doc("Dataset", name)
+	return {
+		"refresh": doc.refresh,
+		"refresh_every": doc.refresh_every,
+		"last_refreshed": doc.last_refreshed,
+		"refreshed_rows": doc.refreshed_rows,
+		"refresh_seconds": doc.refresh_seconds,
+		"last_error": doc.last_error,
+		"size": datasets.stored_size(doc),
+		"refreshing": doc.refresh == "Stored" and datasets.refreshing(name),
+	}
+
+
+@frappe.whitelist()
+def refresh_dataset(name: str) -> dict:
+	"""Refresh now: a System Manager asks for a Stored Dataset's refresh, on the `long` queue."""
+	check_enabled()
+	datasets.only_writers()
+	if frappe.db.get_value("Dataset", name, "refresh") != "Stored":
+		frappe.throw(_("Dataset {0} reads live: it has no stored rows to refresh").format(frappe.bold(name)))
+	datasets.enqueue_refresh(name)
+	return stored_state(name)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_stored_state(name: str) -> dict:
+	"""`stored_state`, for a System Manager waiting on a refresh."""
+	check_enabled()
+	datasets.only_writers()
+	return stored_state(name)
 
 
 @frappe.whitelist()

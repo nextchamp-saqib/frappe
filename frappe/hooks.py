@@ -353,6 +353,7 @@ scheduler_events = {
 	],
 	"hourly": [
 		"frappe.automation_engine.scheduler.process_date_based",
+		"frappe.analytics.datasets.refresh_due",
 	],
 	# Maintenance queue happen roughly once an hour but don't align with wall-clock time of *:00
 	# Use these for when you don't care about when the job runs but just need some guarantee for

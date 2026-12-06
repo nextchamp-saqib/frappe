@@ -16,6 +16,9 @@ from frappe.analytics.spec import (
 from frappe.analytics.usage import dataset_users
 from frappe.model.document import Document
 
+# what a refresh says of itself (`datasets.refresh`)
+REFRESHED = ("last_refreshed", "refreshed_rows", "refresh_seconds", "last_error")
+
 
 class Dataset(Document):
 	# begin: auto-generated types
@@ -34,8 +37,14 @@ class Dataset(Document):
 		description: DF.SmallText | None
 		is_standard: DF.Check
 		kind: DF.Literal["SQL", "Table"]
+		last_error: DF.SmallText | None
+		last_refreshed: DF.Datetime | None
 		module: DF.Link | None
 		query: DF.Code | None
+		refresh: DF.Literal["Live", "Stored"]
+		refresh_every: DF.Literal["Hourly", "Daily", "Weekly"]
+		refresh_seconds: DF.Float
+		refreshed_rows: DF.Int
 		roles: DF.Table[HasRole]
 		table: DF.Data | None
 	# end: auto-generated types
@@ -69,6 +78,21 @@ class Dataset(Document):
 		roles = [r.role for r in self.roles]
 		if len(set(roles)) != len(roles):
 			frappe.throw(_("{0}: a role is listed twice").format(label))
+		self.validate_refresh()
+
+	def validate_refresh(self):
+		"""What a refresh said is of the file of its definition: a Live Dataset, or one whose
+		definition changed, has none yet. Only a refresh writes it: a save keeps what is stored."""
+		self.refresh_every = self.refresh_every or "Daily"
+		before = self.get_doc_before_save()
+		changed = not before or datasets.definition_hash(before) != datasets.definition_hash(self)
+		for fieldname in REFRESHED:
+			self.set(fieldname, None if self.refresh != "Stored" or changed else before.get(fieldname))
+
+	def before_export(self, doc_export):
+		"""A site's refresh is not the app's: the shipped file says only how it refreshes."""
+		for fieldname in REFRESHED:
+			doc_export.pop(fieldname, None)
 
 	def validate_options(self):
 		"""A Link column names a DocType; a Currency column says its currency, as a DocField does: a
@@ -103,6 +127,11 @@ class Dataset(Document):
 
 	def on_update(self):
 		standard.export(self)
+		if self.refresh != "Stored":
+			name = self.name
+			frappe.db.after_commit.add(lambda: datasets.remove_stored(name))
+		elif not datasets.stored_file(self):
+			datasets.enqueue_refresh_after_commit(self.name)
 
 	def on_trash(self):
 		"""A Dataset that a Chart or a Metric reads stays: deleting it would break them."""
@@ -120,6 +149,8 @@ class Dataset(Document):
 				title=_("Dataset in Use"),
 			)
 		standard.remove_file(self)
+		name = self.name
+		frappe.db.after_commit.add(lambda: datasets.remove_stored(name))
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
 		datasets.only_writers()
@@ -128,7 +159,9 @@ class Dataset(Document):
 			frappe.throw(_("Two Datasets cannot be merged"), title=_("Cannot Merge"))
 
 	def after_rename(self, old: str, new: str, merge: bool = False) -> None:
-		"""Every Metric and Chart that reads the Dataset reads it by its new name."""
+		"""Every Metric and Chart that reads the Dataset reads it by its new name, and its stored rows
+		are its new name's."""
+		frappe.db.after_commit.add(lambda: datasets.move_stored(old, new))
 		users = dataset_users(old)
 		for name in users["metrics"]:
 			metric = parse_stored_metric(frappe.db.get_value("Metric", name, "spec"), name)

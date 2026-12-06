@@ -29,6 +29,7 @@ RESULT_KEYS = {
 	"skipped_filters",
 	"in_each_currency",
 	"total",
+	"dataset_reads",
 	# ticket 193: a Number's change against a year before
 	"compare",
 }
@@ -123,7 +124,7 @@ class TestThePublicResult(IntegrationTestCase):
 
 	def test_version_1_lists_every_key_on_purpose(self):
 		self.assertEqual(VERSION, 1)
-		self.assertEqual({"version", "columns", "rows", "other", *NOTE_KEYS}, RESULT_KEYS)
+		self.assertEqual({"version", "columns", "rows", "other", "dataset_reads", *NOTE_KEYS}, RESULT_KEYS)
 		base = {"name", "label", "kind", "fieldtype", "options", "currency", "currency_column", "aggregate"}
 		self.assertEqual(base | set(COLUMN_KEYS), COLUMN_KEYS_V1)
 
@@ -148,11 +149,11 @@ class TestThePublicResult(IntegrationTestCase):
 		self.assertEqual(result["rows"], [[3]])
 		self.assertEqual(len(result["columns"]), 1)
 
-	def test_dataset_reads_stay_the_pages(self):
-		# per request, not per result: a later read would carry an earlier one's
-		self.assertNotIn(
-			"dataset_reads", public({"columns": [], "rows": [], "dataset_reads": [{"name": "X"}]})
-		)
+	def test_dataset_reads_say_only_when_the_rows_are_from(self):
+		# the page's timing stays the page's (test_dataset_stored: a read says only its own Datasets)
+		read = {"name": "X", "rows": 3, "seconds": 0.2, "table": False, "stored": True, "as_of": "t"}
+		out = public({"columns": [], "rows": [], "dataset_reads": [read]})
+		self.assertEqual(out["dataset_reads"], [{"dataset": "X", "stored": True, "as_of": "t"}])
 
 	def test_rows_as_dicts(self):
 		result = frappe.analytics.run(todos(group_by=["status"]), as_dict=True)

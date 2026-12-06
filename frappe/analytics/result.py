@@ -33,7 +33,9 @@ or dropped. A change of meaning is a new `version`, announced one Frappe major r
   why), `in_each_currency` (the filters and groups that compare each row's amount in its own
   currency), `total` (of a List: its rows in all, past the page), `compare` (a Number card's change
   against a year before: `{against, period, from, to, values}`, each value by its column's name,
-  None where a year before had no rows).
+  None where a year before had no rows), `dataset_reads` (each Dataset whose rows it read:
+  `{dataset, stored, as_of}`; `stored` rows are as of the refresh that wrote them, live rows as of
+  this read).
 
 A refused number raises, never returns empty rows: `frappe.PermissionError` when the reader may not
 read a source or a filter names a record their User Permissions leave out, `Refused` when a number
@@ -61,7 +63,6 @@ NOTE_KEYS = (
 	"total",
 	"compare",
 )
-# not yet public: `dataset_reads` (the page's, per request; its shape waits on stored rows)
 
 
 class Refused(frappe.ValidationError):
@@ -130,6 +131,10 @@ def public(result: dict, as_dict: bool = False) -> dict:
 		# asked, `totals` is said even when empty; a List always says its `total`
 		if result.get(key) or (key in ("totals", "total") and key in result):
 			out[key] = result[key]
+	if reads := result.get("dataset_reads"):
+		out["dataset_reads"] = [
+			{"dataset": r["name"], "stored": r["stored"], "as_of": r["as_of"]} for r in reads
+		]
 	if result.get("other"):
 		out["other"] = next((c["other"] for c in result["columns"] if c.get("other")), _("Other"))
 	return out
