@@ -230,6 +230,25 @@ class TestThePublicResult(IntegrationTestCase):
 			card["chart_doc"]["spec"]["calculated"][0]["if"][0]["when"], [["method", "is", "set"]]
 		)
 
+	def test_a_chart_the_user_may_not_compute_is_not_saved_by_them(self):
+		"""The owner who lost the source's read is shown the chart without its filters; their save
+		would write that back for everyone (ticket 200's review)."""
+		secret = f"{PREFIX} Secret Method"
+		spec = {
+			"version": 2,
+			"metrics": [{"key": "n", "doctype": "Error Log", "aggregate": "count"}],
+			"filters": [["method", "=", secret]],
+		}
+		chart = self.chart("Number", spec)
+		frappe.db.set_value("Chart", chart, "owner", READER)
+		frappe.set_user(READER)
+		shown = frappe.client.get("Chart", chart)
+		self.assertNotIn(secret, shown["spec"])
+		with self.assertRaisesRegex(frappe.PermissionError, "^You cannot read Error Log$"):
+			frappe.client.save({**shown, "description": "changed"})
+		frappe.set_user("Administrator")
+		self.assertIn(secret, frappe.db.get_value("Chart", chart, "spec"))
+
 	def test_a_chart_the_user_may_not_compute_is_not_duplicated(self):
 		locked = self.chart(
 			"Number", {"version": 2, "metrics": [{"key": "n", "doctype": "Error Log", "aggregate": "count"}]}

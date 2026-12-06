@@ -69,6 +69,8 @@ class Chart(Document):
 			)
 		if not self.spec:
 			frappe.throw(_("A chart needs a spec"), title=_("Invalid Chart"))
+		if before and not self.flags.ignore_permissions:
+			self.check_can_compute(before)
 		# a List holds a list of rows, every other type a query
 		spec = parse_stored(self.spec, self.chart_type)
 		if isinstance(spec, Rows):
@@ -114,6 +116,16 @@ class Chart(Document):
 			if not self.flags.renaming_metric:
 				options = dump_options(options, self.chart_type)
 			self.options = json.dumps(options) if options else None
+
+	def check_can_compute(self, before):
+		"""A user who may not compute the chart saves no change to it: they were shown it without the
+		values that name its sources' records (`apply_fieldlevel_read_permissions`), and a save would
+		write that back for everyone."""
+		from frappe.analytics.api import _locked_message, chart_access, read_chart
+
+		spec = read_chart(before)[0]
+		if spec is not None and (denied := chart_access(spec)):
+			frappe.throw(_locked_message(denied), frappe.PermissionError, title=_("Not Saved"))
 
 	def apply_fieldlevel_read_permissions(self):
 		"""A chart the user may not compute is shown to them locked, by every method that reads it
