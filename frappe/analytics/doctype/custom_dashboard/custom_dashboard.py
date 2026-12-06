@@ -349,6 +349,21 @@ def merge_filters(filters_json, layer, added: list[str]) -> str | None:
 	return json.dumps(dump_dashboard_filters(filters, compare), indent=1, ensure_ascii=False)
 
 
+def defaults_kept_and_shown(doc, layer) -> tuple[dict, dict]:
+	"""Each filter's default as kept now (the app's, or the site's over it), and as the person was
+	shown it (`get_dashboard`: one their User Permissions forbid becomes one they may use)."""
+	from frappe.analytics.api import clean_filters
+	from frappe.analytics.page.insights.api import _defaults_for_user
+	from frappe.analytics.spec import parse_dashboard_filters
+
+	filters = parse_dashboard_filters(
+		merge_filters(doc.get("filters_json"), layer, []) if layer else doc.get("filters_json")
+	)
+	kept = {f.get("fieldname"): f.get("default") for f in filters}
+	shown = {f.get("fieldname"): f.get("default") for f in _defaults_for_user(clean_filters(filters))}
+	return kept, shown
+
+
 def save(dashboard: str, values: dict, modified: str | None = None) -> CustomDashboard | None:
 	"""Keep the editor's dashboard (`values`: `items`, `filters_json`, and `time_range` and
 	`time_interval` when the person changed them) as the site's layer over the shipped `dashboard`:
@@ -393,9 +408,14 @@ def save(dashboard: str, values: dict, modified: str | None = None) -> CustomDas
 			_("A customization keeps the app's filters: duplicate the dashboard to add or remove one"),
 			title=_("Not Customized"),
 		)
+	kept, shown = defaults_kept_and_shown(doc, layer)
 	defaults = {}
 	for f in app_filters:
 		value = sent[f["fieldname"]].get("default")
+		# a default the person left as they were shown it keeps the stored one: one their User
+		# Permissions forbid was shown as one they may use, and is not theirs to drop (ticket 199)
+		if _plain(value) == _plain(shown.get(f["fieldname"])):
+			value = kept.get(f["fieldname"])
 		if _plain(value) != _plain(f.get("default")):
 			defaults[f["fieldname"]] = None if value in (None, "", []) else value
 	layer.filter_defaults = json.dumps(defaults, ensure_ascii=False) if defaults else None

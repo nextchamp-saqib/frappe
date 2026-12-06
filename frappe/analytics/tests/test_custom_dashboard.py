@@ -470,6 +470,26 @@ class TestWhoMayCustomize(TestCustomDashboard):
 			page_api.reset_customization(BOARD)
 			self.assertEqual(drawn(), [ONE, TWO, THREE, FOUR])
 
+	def test_a_default_a_manager_may_not_use_is_kept_when_they_save(self):
+		# the app opens on MANAGER, the site on SYSTEM; MANAGER may use only MANAGER, so is shown it
+		owner = {"label": "Owner", "fieldname": "owner", "fieldtype": "Link", "options": "User"}
+		app = {**owner, "default": MANAGER, "applies_to": [ONE, TWO]}
+		ship([ONE, TWO, THREE, FOUR], filters=[app])
+		customize(
+			[ONE, TWO, THREE, FOUR],
+			filters_json=json.dumps({"version": 1, "filters": [{**app, "default": SYSTEM}]}),
+		)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": MANAGER, "allow": "User", "for_value": MANAGER}
+		).insert(ignore_permissions=True)
+		frappe.set_user(MANAGER)
+		shown = page_api.get_dashboard(BOARD)["filters"]
+		self.assertEqual(shown[0]["default"], MANAGER)
+		# Save of a card moved, the filter left as shown (ticket 199: the site's SYSTEM was dropped)
+		customize([TWO, ONE, THREE, FOUR], filters_json=json.dumps({"version": 1, "filters": shown}))
+		frappe.set_user("Administrator")
+		self.assertEqual(json.loads(custom_dashboard.layer_of(BOARD).filter_defaults), {"owner": SYSTEM})
+
 	def test_a_reader_reads_the_merged_dashboard_and_writes_no_layer(self):
 		customize([FOUR, ONE, TWO, self.site_chart])
 		frappe.set_user(READER)
