@@ -213,11 +213,7 @@ function picked({ item, path }) {
 		if (["none", "beside", "change"].includes(item.key)) compare.value = item.key;
 	}
 }
-const period_value = computed(() =>
-	props.idea === "B" && compare.value !== "none"
-		? { text: __("Last 12 months · vs last year"), short: __("vs last year"), more: 0 }
-		: __("Last 12 months")
-);
+const period_value = __("Last 12 months");
 function reset() {
 	compare.value = "none";
 	picked_type.value = null;
@@ -366,8 +362,8 @@ const compare_value = computed(
 							<Item
 								v-if="idea === 'B' && compare !== 'none'"
 								icon="lucide-calendar-sync"
-								:label="__('Compare with')"
-								:value="compare_value"
+								:label="__('Last year')"
+								:value="compare === 'beside' ? __('beside it') : __('the change')"
 								:active="open?.what === 'compare_b'"
 								data-compare-b-item
 								@open="(el) => open_on('compare_b', el, COMPARE_LIST(), [compare])"

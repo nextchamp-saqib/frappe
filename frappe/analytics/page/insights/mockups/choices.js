@@ -1043,7 +1043,7 @@ export const CHOICES = [
 			{
 				letter: "B",
 				name: "On the period",
-				for: "As a shop's or a web analytics' date picker does: the period's list ends with 'Compare with: a year before', beside it or as the change. One click, for every value on the chart; Filters then shows 'Compare with' under the period, removed by its ×.",
+				for: "As a shop's or a web analytics' date picker does: the period's list ends with 'Compare with: a year before', beside it or as the change. One click, for every value on the chart; Filters then shows 'Last year' under the period, removed by its ×.",
 				cost: "Every value on the chart gets its year before, never only one. A period that is not a date range ('Any time') has nothing to compare.",
 			},
 			{
