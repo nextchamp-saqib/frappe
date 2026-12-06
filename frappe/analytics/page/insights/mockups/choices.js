@@ -990,4 +990,105 @@ export const CHOICES = [
 		touches:
 			"A: nothing new on the cards: builder_shell/result_state.vue and number_card.vue show the backend's sentence (ticket 184's `say_source_failed`), with a second button for a System Manager from a flag the error carries (the source's or the Dataset's name). B: an Alert on dashboard_screen.vue, chart and Explore pages, fed by the cards' failures grouped by source; the cards' waiting state. C: a 'Why?' Popover on the card and result, and Refresh in the card's menu. Server: the error says which source or Dataset failed, apart from its words, so the page can offer the way. Spec: none.",
 	},
+	// the seventh round (ticket 194): a number that is a level, and the same month a year before.
+	// Plain words only on the page: no spec key, option name or engine word.
+	{
+		id: "balance_said",
+		number: "30",
+		round: 7,
+		wide: true,
+		title: "Saying a number is a level, not a total",
+		ask: "Some numbers add up what happened in each month, like sales or sign-ups; others are a level that each month carries on from the last, like stock on hand, a bank balance or members today. Whoever defines such a number says once which kind it is, and everyone who picks it after gets the right line without knowing the difference.",
+		try: "Try each example above the frame (stock in a warehouse; a club's members, who join and leave; a help desk's tickets, opened and closed), switch the number between the two kinds, then see it picked in Explore, on a chart, and what it refuses (click the value, then the + of Filters).",
+		ideas: [
+			{
+				letter: "A",
+				name: "A row of its own, under Date",
+				for: "The page asks it in plain sight: 'Each month shows: what happened in that month, or everything up to its end'. Nobody defining a number can miss it.",
+				cost: "One more row on every number's page, though most never need it. Members and open tickets need a formula of two parts ('joined so far − left so far'): the person must see that themselves.",
+			},
+			{
+				letter: "B",
+				name: "Pick the kind first, by its examples",
+				for: "Three cards at the top, each with everyday examples: what happens in a month, a level, what is open at a month's end. Members and open tickets ask only when a thing starts and ends; no formula to think of.",
+				cost: "Every number's page starts with a question most people answer with the first card. Three kinds to read before the first click.",
+			},
+			{
+				letter: "C",
+				name: "Inside the Date row",
+				for: "Nothing new on the page: the Date row's own list says how each month reads, with 'open at its end' for things that start and end. Once set, the row says it ('up to month end').",
+				cost: "A person must open the Date row to learn the choice exists. Two choices that are not dates live in a list of dates.",
+			},
+		],
+		pick: {
+			letter: "C",
+			why: "The common path gains nothing: a number of sales looks as it does today, and the few who define a level find it where they already say how the number reads over time. Open tickets and members come without a formula. Where it is picked, on a chart and what it refuses read the same in every idea: 'at month end' beside its name, and the two things it cannot do (a running total, a filter on its own date) greyed with the reason.",
+		},
+	},
+	{
+		id: "year_chart",
+		number: "31",
+		round: 7,
+		wide: true,
+		title: "A year before, on a chart",
+		ask: "A chart by month can show this year's months beside the same months last year, like this December's new members next to last December's. Or it can show only the difference: up 12% on last year.",
+		try: "Pick an example, then ask for last year where the idea puts it: the value's list (A: click the value in Values), the period (B: click the date in Filters), or the Chart tab (C). Pick both ways, beside it and the change; hover the chart.",
+		ideas: [
+			{
+				letter: "A",
+				name: "On the value",
+				for: "Where 'Change' and '% change' already are: the value's list gains 'A year before', and Change asks 'against the month before, or the same month a year before'. Each value can have its own.",
+				cost: "Three clicks deep for the change on a year before. A chart of three values asked for last year three times.",
+			},
+			{
+				letter: "B",
+				name: "On the period",
+				for: "As a shop's or a web analytics' date picker does: the period's list ends with 'Compare with: a year before', beside it or as the change. One click, for every value on the chart.",
+				cost: "Every value on the chart gets its year before, never only one. A period that is not a date range ('Any time') has nothing to compare.",
+			},
+			{
+				letter: "C",
+				name: "A chart option",
+				for: "The Chart tab, where how a chart looks is set, gains 'Compare with'. The data stays as it was; only the drawing changes.",
+				cost: "A person looking for it among the data does not find it; one who switches the chart to a table may wonder where last year's column comes from.",
+			},
+		],
+		pick: {
+			letter: "B",
+			why: "The familiar thing: comparing with last year is a choice people make on a date picker in the tools they know, and it is one click. The chart then reads the same in each idea: two lines, this year's and a dashed grey 'A year before', or bars of the change; the table under it gains a column for each, with the month a year before named in it.",
+		},
+	},
+	{
+		id: "year_number",
+		number: "32",
+		round: 7,
+		wide: true,
+		title: "A year before, on a number card",
+		ask: "A number card shows how it changed since the period before: this month's new members, up 12% on the same days last month. For things that come in seasons you want this month against the same days last year instead.",
+		try: "Switch to a year before where the idea puts it: from a card's More menu (A: Edit chart, then the Chart tab; C: Compare with), or the dashboard's period (B). Hover a change to see the days it is against.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Per card, on its Chart tab",
+				for: "Each card chooses on its own page, where its other looks are set. The card's period line says 'vs a year before' when it does; nothing grows.",
+				cost: "Four clicks and a page away for each card. A dashboard of six cards that all want last year takes six edits.",
+			},
+			{
+				letter: "B",
+				name: "Once, on the dashboard's period",
+				for: "One choice beside the period every card already reads: 'This month · vs a year before'. Every card follows; the cards are unchanged, their tooltips name the days.",
+				cost: "All cards or none: one card cannot compare with last year while the rest compare with last month.",
+			},
+			{
+				letter: "C",
+				name: "Per card, from its menu",
+				for: "Right on the dashboard: a card's More menu has 'Compare with', two choices, no page to open. The card's period line says it.",
+				cost: "Each card still on its own. A choice that saves the card sits in a menu people use to open and explore.",
+			},
+		],
+		pick: {
+			letter: "B",
+			why: "Defined once and fewer clicks: a dashboard compares with last year as a whole, the way its period is set as a whole, and the bar says it once instead of every card. It matches the pick for a chart (31 B): last year is always asked for on the period. A card that alone wants another comparison can be added later from its menu (C).",
+		},
+	},
 ];

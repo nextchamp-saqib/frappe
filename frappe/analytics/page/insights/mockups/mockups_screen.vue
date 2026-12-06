@@ -53,6 +53,10 @@ const VIEWS = {
 	source_connect: defineAsyncComponent(() => import("./round6/connect_choice.vue")),
 	source_dataset: defineAsyncComponent(() => import("./round6/dataset_choice.vue")),
 	source_fails: defineAsyncComponent(() => import("./round6/fails_choice.vue")),
+	// the seventh round (ticket 194): a number that is a level, and a year before
+	balance_said: defineAsyncComponent(() => import("./round7/balance_choice.vue")),
+	year_chart: defineAsyncComponent(() => import("./round7/year_chart_choice.vue")),
+	year_number: defineAsyncComponent(() => import("./round7/year_number_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -95,6 +99,11 @@ const ROUNDS = [
 		title: __("Sixth round: the Data Source screens"),
 		choices: CHOICES.filter((c) => c.round === 6),
 	},
+	{
+		n: 7,
+		title: __("Seventh round: a number that is a level, and a year before"),
+		choices: CHOICES.filter((c) => c.round === 7),
+	},
 ];
 // a choice's number on the page: its place, or its own ("22a") where one choice has parts
 const number = (c) => c.number || String(CHOICES.indexOf(c) + 1);
@@ -104,12 +113,14 @@ const ROUND_NAMES = {
 	4: __("Fourth round"),
 	5: __("Fifth round"),
 	6: __("Sixth round"),
+	7: __("Seventh round"),
 };
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
 const first_of_round_4 = CHOICES.find((c) => c.round === 4)?.id;
 const first_of_round_5 = CHOICES.find((c) => c.round === 5)?.id;
 const first_of_round_6 = CHOICES.find((c) => c.round === 6)?.id;
+const first_of_round_7 = CHOICES.find((c) => c.round === 7)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -234,6 +245,22 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						}}
 					</p>
 				</div>
+				<div
+					v-if="!one && c.id === first_of_round_7"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="7"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Seventh round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"Two new ways to read a number over time. A level: stock on hand, members, open tickets, where each month carries on from the one before. And a year before: this month beside, or against, the same month last year. Three choices, each with three ideas; the examples come from a warehouse, a club and a help desk."
+							)
+						}}
+					</p>
+				</div>
 				<div class="flex max-w-4xl flex-col gap-1.5">
 					<span
 						v-if="one && c.round"
@@ -244,6 +271,7 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						{{ number(c) }}. {{ c.title }}
 					</h2>
 					<p class="text-p-base text-ink-gray-6">{{ c.ask }}</p>
+					<p v-if="c.try" class="text-p-sm text-ink-gray-5">{{ c.try }}</p>
 				</div>
 				<div
 					class="grid gap-5"
@@ -287,7 +315,7 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						}}</span>
 						<span class="text-ink-gray-7"> {{ c.pick.why }}</span>
 					</div>
-					<div class="text-ink-gray-6">
+					<div v-if="c.touches" class="text-ink-gray-6">
 						{{ __("Building it touches:") }} {{ c.touches }}
 					</div>
 				</div>
