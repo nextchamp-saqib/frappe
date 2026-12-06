@@ -29,6 +29,8 @@ RESULT_KEYS = {
 	"skipped_filters",
 	"in_each_currency",
 	"total",
+	# ticket 193: a Number's change against a year before
+	"compare",
 }
 COLUMN_KEYS_V1 = {
 	"name",
@@ -44,6 +46,10 @@ COLUMN_KEYS_V1 = {
 	"aggregate",
 	"metric",
 	"show_as",
+	# ticket 193, added: a balance, a value a period or a year before, a change against a year before
+	"over_time",
+	"offset",
+	"compare",
 }
 FIELDTYPES = {"Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Float", "Currency", "Percent"}
 

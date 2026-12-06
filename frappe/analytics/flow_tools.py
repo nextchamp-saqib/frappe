@@ -188,6 +188,7 @@ def insights_query(
 	spec: dict[str, Any],
 	chart_type: ChartType | None = None,
 	compare_to_date: bool = False,
+	compare: Literal["previous", "year"] | None = None,
 	*,
 	ctx: ToolContext,
 ) -> dict:
@@ -196,7 +197,9 @@ def insights_query(
 	`chart_type` is how the answer would be drawn; Explore's link opens it so.
 	`List` runs a list of records (a rows query) instead: its first rows and how many there are.
 	`compare_to_date` (with `time.interval` and no group) adds the same span of the period before:
-	this year to today against last year to the same day.
+	this year to today against last year to the same day. With `compare` "year" as well, the last
+	period against the same days a year before, in `compare` (this month to date against the same
+	days of this month last year).
 	A refused spec comes back as `error`, with the engine's message; fix the spec and run it again.
 	A number that would add amounts of several currencies comes back as `refused`, with its ways:
 	run the first, one number per currency, as every screen shows it.
@@ -210,7 +213,7 @@ def insights_query(
 		return _list_query(spec)
 	try:
 		parsed = parse(spec)
-		result = engine.run(parsed, api.run_options(compare_to_date=compare_to_date))
+		result = engine.run(parsed, api.run_options(compare_to_date=compare_to_date, compare=compare))
 		shown = public(result)
 	except Refused:
 		frappe.clear_last_message()
@@ -235,7 +238,7 @@ def insights_query(
 		for c in shown["columns"]
 	]
 	out = {"columns": columns, "rows": shown["rows"][:MAX_ROWS], "row_count": len(shown["rows"])}
-	for key in ("skipped_filters", "partial", "left_out"):
+	for key in ("skipped_filters", "partial", "left_out", "compare"):
 		if shown.get(key):
 			out[key] = shown[key]
 	if result.get("empty_periods_not_filled"):
@@ -351,7 +354,8 @@ def insights_save_chart(
 	"percent", Bar, Row and an area Line), `area` (Line), `reference_lines` (`[{"value", "label"}]`,
 	1 to 5, Bar, Row, Line), `shape` ("full" or "half", Donut), `totals` (false hides a Table's total
 	row), `color_scale` (a value's key to "sequential", Table), and `x_label`, `y_label`, `y_min`,
-	`show_values`. A key the type does not draw is refused.
+	`show_values`, and `compare` ("year": a Number's change against the same days a year before, not
+	the period before). A key the type does not draw is refused.
 
 	A refused spec or save comes back as `error`. Otherwise: the chart's name and its `link`, where
 	it opens in Explore (read only, saying why, when Explore cannot change it).
@@ -391,6 +395,8 @@ def _metric_words(args: dict) -> str:
 		lines.append(_("Where: {0}").format(json.dumps(metric["filters"], default=str)))
 	if metric.get("date_field"):
 		lines.append(_("Dated by: {0}").format(metric["date_field"]))
+	if metric.get("over_time") == "to_date":
+		lines.append(_("Read as a balance: every row up to each period's end"))
 	if metric.get("precision") is not None:
 		lines.append(_("Decimal places: {0}").format(metric["precision"]))
 	return "\n".join(lines)
@@ -408,7 +414,9 @@ def insights_save_metric(name: str, description: str, metric: dict, *, ctx: Tool
 	`metric` is a metric as a spec holds one, without `key`, `label` and `show_as` (its name is its
 	label; a chart that uses it says how it is shown): an aggregate (`doctype`, `parent_doctype` for
 	a child table's rows, `aggregate`, `field` unless it counts, `filters`, `date_field` for periods,
-	`format`, `currency`, `precision` for its decimal places), or a `formula` whose `parts` are saved
+	`format`, `currency`, `precision` for its decimal places, `over_time` "to_date" for a balance:
+	a sum or a count of every row up to each period's end, such as stock on hand from a ledger's
+	movements), or a `formula` whose `parts` are saved
 	Metrics, such as {"formula": "{net} / {invoices}", "parts": [{"metric": "Net Sales", "key":
 	"net"}, {"metric": "Sales Invoices", "key": "invoices"}]}. Either may say `good_direction`
 	("higher" or "lower"). A spec then names it as {"metric": name}.

@@ -37,11 +37,16 @@ from frappe.analytics.links import (
 	select_terms,
 )
 from frappe.analytics.periods import (
+	end_before,
 	fill_periods,
 	moment,
+	moment_before,
 	partial_periods,
+	period_after,
+	period_before,
 	period_bounds,
 	period_key,
+	period_last,
 	period_of,
 	period_start,
 	previous_period,
@@ -75,6 +80,8 @@ from frappe.analytics.spec import (
 	Spec,
 	Time,
 	TimeRange,
+	balance_date_filter_words,
+	balance_runs_words,
 	dump_filter,
 	dump_step,
 	filter_fields,
@@ -83,6 +90,7 @@ from frappe.analytics.spec import (
 	parse,
 	parse_formula,
 	parse_stored_metric,
+	previous_needs_time_words,
 )
 from frappe.analytics.spec import Order as SpecOrder
 from frappe.analytics.steps import StepQuery, StepSource
@@ -187,6 +195,8 @@ class RunOptions:
 	any_time: bool = False
 	# the Number card: the last period against the same days of the period before
 	compare_to_date: bool = False
+	# the Number card's change against a year before instead (`options.Number.compare`)
+	compare: str | None = None
 	# a dashboard's "Show by": the interval in place of the spec's, when it has one
 	interval: str | None = None
 	# a dashboard's filters on a record, each source by its own field
@@ -424,6 +434,10 @@ class Query:
 		self.group_orders = {}  # a group in ranges: its label -> its place among the ranges
 		self.drill = {}
 		self._bounds = None
+		# the query read again over the range a period or a year before, by kind (`before`), and
+		# each value's first row (`first_row`)
+		self._before = {}
+		self._first_before = {}
 		self.amounts = Amounts(
 			Context(
 				requested=self.requested,
@@ -489,7 +503,14 @@ class Query:
 			trail = (*trail, m.metric)
 			if m.show_as and not m.label:
 				self.shows_how.add(id)
-			resolved = replace(saved, key=id, label=m.label or saved.label, show_as=m.show_as)
+			resolved = replace(
+				saved,
+				key=id,
+				label=m.label or saved.label,
+				show_as=m.show_as,
+				offset=m.offset,
+				compare=m.compare,
+			)
 		else:
 			resolved = replace(m, key=id)
 		if isinstance(resolved, AggregateMetric) and resolved.dataset:
@@ -519,6 +540,10 @@ class Query:
 			frappe.throw(
 				_("{0} compares each period with the one before: pick a time interval").format(resolved.label)
 			)
+		if resolved.offset == "previous" and not self.interval:
+			frappe.throw(previous_needs_time_words(resolved.label))
+		if resolved.show_as == "running_total" and self.reads_balance(resolved):
+			frappe.throw(balance_runs_words(resolved.label))
 		return resolved
 
 	def as_amount(self, metric, steps: bool = False):
@@ -638,6 +663,8 @@ class Query:
 			result["left_out"] = left_out
 		if partial := self.partial_periods(keys or self.last_period_read()):
 			result["partial"] = partial
+		if compare := self.number_against_year_before(keys or self.last_period_read()):
+			result["compare"] = compare
 		if self.range:
 			# the days the numbers cover, for a card to say
 			start, end = self.date_bounds()
@@ -753,6 +780,48 @@ class Query:
 			}
 		return out
 
+	def number_against_year_before(self, keys) -> dict | None:
+		"""A Number card whose change is against a year before (`options.Number.compare`): its
+		period's values over the same days a year before. Its period is the last one it reads, or,
+		with no interval, its range up to today; one with no rows a year before has no value."""
+		if not (self.compare_to_date and self.options.compare == "year") or self.group_by:
+			return None
+		if self.interval == "hour":
+			return None
+		start, _end = self.date_bounds()
+		up_to = self.read_up_to()
+		if isinstance(up_to, datetime.datetime):
+			up_to = up_to.date()
+		period = None
+		if self.interval:
+			periods = [k[0] for k in keys if k and k[0]]
+			if not periods:
+				return None
+			period = max(periods)
+			first = getdate(period)
+			start = max(first, start) if start else first
+			up_to = min(up_to, period_last(self.interval, first))
+		start, up_to = moment_before("year", self.interval, start), end_before("year", self.interval, up_to)
+		result = self.sub_query(
+			replace(self.spec, time=None, group_by=()),
+			replace(self.options, time_range=DateRange(str(start) if start else None, str(up_to))),
+		)
+		if result.get("not_permitted") or result.get("refused"):
+			return None
+		read = {c["name"] for c in result["columns"] if c.get("read_rows")}
+		row = result["rows"][0] if result["rows"] else [None] * len(self.requested)
+		values = {}
+		for m, v in zip(self.requested, row, strict=False):
+			# nothing a year before is no value, not 0: the card says no change
+			values[m.key] = v if (v or m.key in read) else None
+		return {
+			"against": "year",
+			"period": period,
+			"from": str(start) if start else None,
+			"to": str(up_to),
+			"values": values,
+		}
+
 	# showing a number another way
 
 	def show_as(self, rows, columns, ordered: bool):
@@ -766,7 +835,9 @@ class Query:
 				continue
 			index = dims + j
 			values = [row[index] for row in rows]
-			if how in NEEDS_TIME:
+			if how in NEEDS_TIME and metric.compare == "year":
+				shown = self.changes_from_year_before(metric, rows, dims, values, how == "percent_change")
+			elif how in NEEDS_TIME:
 				shown = self.changes(rows, dims, values, percent=how == "percent_change")
 			elif how == "running_total":
 				shown = self.running_totals(rows, dims, values)
@@ -890,6 +961,20 @@ class Query:
 				out.append(value - previous)
 		return out
 
+	def changes_from_year_before(self, metric, rows, dims, values, percent: bool) -> list:
+		"""Each period against the same period a year before, for the same group, read over the range
+		a year before (`before`). No value a year before gives no change."""
+		out = []
+		for row, value in zip(rows, values, strict=True):
+			then = self.value_before(metric, "year", tuple(row[:dims]))
+			if value is None or then is None:
+				out.append(None)
+			elif percent:
+				out.append((value - then) * 100 / abs(then) if then else None)
+			else:
+				out.append(value - then)
+		return out
+
 	def running_totals(self, rows, dims, values) -> list:
 		"""Added up along the time axis for each group; with no time axis, along the rows' order."""
 		order = range(len(rows))
@@ -924,6 +1009,11 @@ class Query:
 
 	def compute(self, metric):
 		if metric.key in self.values:
+			return
+		if metric.offset:
+			# read over the range before, each period shown at its own: its keys only, its values
+			# read there (`value_of`)
+			self.values[metric.key] = self.keys_before(metric)
 			return
 		if isinstance(metric, FormulaMetric):
 			self.values[metric.key] = "formula"
@@ -983,6 +1073,8 @@ class Query:
 		if self.read_without(metric):
 			# its value is the same on every row of the groups it is not read by: it makes none
 			return set()
+		if metric.offset:
+			return set(self.values[metric.key])
 		if isinstance(metric, FormulaMetric):
 			keys = set()
 			for part in self.parts_of(metric):
@@ -991,6 +1083,8 @@ class Query:
 		return set(self.values[metric.key])
 
 	def value_of(self, metric, key):
+		if metric.offset:
+			return self.value_before(metric, metric.offset, key)
 		if isinstance(metric, FormulaMetric):
 			parts = {ref: self.value_of(self.metrics[i], key) for ref, i in self.refs[metric.key].items()}
 			return evaluate(self.trees[metric.key], parts)
@@ -1003,6 +1097,8 @@ class Query:
 		"""Whether the metric's value came from records. A sum of 0 over real rows is an answer, the
 		same 0 over no record is nothing (T3): a column whose every value is 0 says it read records,
 		as `read_rows`. A count of 0, or a value not set on any row, read none."""
+		if metric.offset:
+			return metric.key in self.values and any(v is not None for v in self.read_values(metric))
 		if isinstance(metric, FormulaMetric):
 			return any(self.read_rows(p) for p in self.parts_of(metric))
 		values = self.values.get(metric.key)
@@ -1051,7 +1147,22 @@ class Query:
 
 	def time_filter(self, metric, filters: list, has_field):
 		"""The time range on the metric's date field. A metric without one fails a stored range,
-		and skips a request's, saying so."""
+		and skips a request's, saying so. A balance reads every row up to the range's end, or
+		today's (`read_up_to`); over time, its periods' own rows and its opening apart
+		(`opening_at`)."""
+		if self.is_balance(metric):
+			if not has_field(metric.date_field):
+				frappe.throw(
+					_("{0} is a balance read by {1}, which its source does not have").format(
+						frappe.bold(metric.label), frappe.bold(metric.date_field)
+					)
+				)
+			end = self.read_up_to()
+			if isinstance(end, datetime.datetime):
+				filters.append(Filter(metric.date_field, "<=", str(end)))
+			else:
+				filters.extend(range_filters(metric.date_field, None, end))
+			return
 		if not self.range:
 			return
 		date_field = metric.date_field
@@ -1089,7 +1200,10 @@ class Query:
 		field (a DocField, or a step's column), so a filter on a record the user may not see is said.
 		A metric on a step takes the dashboard's filters on a record in the step (`records=False`)."""
 		applied = []
+		balance_date = metric.date_field if self.is_balance(metric) else None
 		for f in self.filters:
+			if balance_date in filter_fields(f):
+				frappe.throw(balance_date_filter_words(), title=_("A balance"))
 			for name in filter_fields(f):
 				if not has_field(name):
 					if whose := self.related_elsewhere(metric, name, source):
@@ -1105,6 +1219,12 @@ class Query:
 					)
 			applied.append(f)
 		for f in self.extra_filters:
+			if balance_date in filter_fields(f):
+				# a dashboard's filter on the date would cut the rows before it: its period says which show
+				self.skipped_filters.append(
+					{"metric": metric.key, "filter": dump_filter(f), "reason": "balance"}
+				)
+				continue
 			if all(has_field(name) for name in filter_fields(f)) and reads_tree(f, tree_of):
 				applied.append(f)
 			else:
@@ -1204,6 +1324,202 @@ class Query:
 				_("Metric {0} has no date field for the query's time range").format(frappe.bold(metric.label))
 			)
 		self.need_date_field(metric)
+
+	# balances and the period before (`mvp/growth-design.md` topic 1)
+
+	def is_balance(self, metric) -> bool:
+		return isinstance(metric, AggregateMetric) and metric.over_time == "to_date"
+
+	def reads_balance(self, metric) -> bool:
+		"""Whether a value is a balance, or a formula over one."""
+		if isinstance(metric, FormulaMetric):
+			return metric.key in self.refs and any(self.reads_balance(p) for p in self.parts_of(metric))
+		return self.is_balance(metric)
+
+	def read_up_to(self):
+		"""The last moment a balance reads: the range's end, or today when that is later or there is
+		none. A balance at a day still to come is not known."""
+		_start, end = self.date_bounds()
+		now = now_datetime() if isinstance(end, datetime.datetime) else getdate()
+		return min(end, now) if end else now
+
+	def opening_at(self, metric):
+		"""Where a balance over time starts reading its periods' own rows: the range's first day. Its
+		rows before it are read apart, once, as the opening. None when it reads from its first row."""
+		if not (self.is_balance(metric) and self.interval):
+			return None
+		start, _end = self.date_bounds()
+		return start
+
+	def balances(self, flows: dict, opening: dict) -> dict:
+		"""Each period's value as every row up to its end: the opening, then each period's own rows
+		added in turn. Every period of the range is read, and one with no rows carries the value
+		before it. A group with no rows before a period has no value there."""
+		if not self.interval:
+			return flows
+		keys = set(flows) | {(None, *group) for group in opening}
+		start, _end = self.date_bounds()
+		if not fill_periods(keys, self.interval, (start, self.read_up_to()), bool(self.group_by)):
+			self.empty_periods_not_filled = True
+		periods = {}
+		for key in keys:
+			if key[0] is not None:
+				periods.setdefault(key[1:], []).append(key[0])
+		# a count stays whole
+		whole = all(isinstance(v, int) for v in (*flows.values(), *opening.values()) if v is not None)
+		out = {}
+		for group, of_group in periods.items():
+			total = opening.get(group)
+			# added as decimals, so a sum of amounts equals the database's own
+			running = None if total is None else Decimal(str(total))
+			for period in sorted(of_group):
+				value = flows.get((period, *group))
+				if value is not None:
+					running = (running or 0) + Decimal(str(value))
+				out[(period, *group)] = None if running is None else (int if whole else float)(running)
+		return out
+
+	def before(self, kind: str) -> "Query":
+		"""The query read again over the range a period or a year before (`kind`), its values by the
+		same ids, for the values that read it: an `offset`, and a change against a year before. A
+		range's end past today reads up to the same day before, so a period still running is read
+		over the same days."""
+		if kind in self._before:
+			return self._before[kind]
+		start, _end = self.date_bounds()
+		end = self.read_up_to()
+		if isinstance(end, datetime.datetime) and not self.hourly():
+			end = end.date()
+		time_range = DateRange(
+			str(moment_before(kind, self.interval, start)) if start else None,
+			str(end_before(kind, self.interval, end)),
+		)
+
+		def needs(m) -> bool:
+			return (
+				m.offset == kind
+				or m.compare == kind
+				or any(p.offset == kind for p in getattr(m, "parts", ()))
+			)
+
+		# a formula reads the values it names: those are read before too
+		keys = {m.key for m in self.spec.metrics if needs(m)}
+		by_key = {m.key: m for m in self.spec.metrics}
+		todo = list(keys)
+		while todo:
+			for ref in FORMULA_REF.findall(getattr(by_key.get(todo.pop()), "formula", None) or ""):
+				if ref in by_key and ref not in keys:
+					keys.add(ref)
+					todo.append(ref)
+
+		def plain(m):
+			if isinstance(m, FormulaMetric):
+				return replace(m, show_as=None, compare=None, parts=tuple(plain(p) for p in m.parts))
+			return replace(m, show_as=None, compare=None, offset=None)
+
+		spec = replace(
+			self.spec,
+			metrics=tuple(plain(m) for m in self.spec.metrics if m.key in keys),
+			order_by=(),
+			limit=None,
+			other=False,
+		)
+		options = replace(
+			self.options,
+			time_range=time_range,
+			any_time=False,
+			compare_to_date=False,
+			compare=None,
+			interval=None,
+		)
+		query = Query(spec, steps=self.steps, options=options, is_sub_query=True)
+		result = query.run()
+		for entry in result.get("not_permitted") or ():
+			if entry not in self.not_permitted:
+				self.not_permitted.append(entry)
+		self._before[kind] = query
+		return query
+
+	def first_row(self, metric):
+		"""The day of the first row a value reads, its filters and the query's applied, at any time:
+		a period before it has no value, not 0. None when it reads no row at all."""
+		if metric.key in self._first_before:
+			return self._first_before[metric.key]
+		leaves, todo = [], [metric]
+		while todo:
+			m = todo.pop()
+			if isinstance(m, FormulaMetric):
+				todo += self.parts_of(m)
+			elif m.date_field:
+				leaves.append(m)
+		firsts = tuple(
+			AggregateMetric(
+				key=f"first_{i}",
+				label=m.label,
+				aggregate="min",
+				doctype=m.doctype,
+				step=None if m.dataset else m.step,
+				dataset=m.dataset,
+				parent_doctype=m.parent_doctype,
+				field=m.date_field,
+				filters=m.filters,
+			)
+			for i, m in enumerate(leaves)
+		)
+		found = None
+		if firsts:
+			spec = replace(
+				self.spec, metrics=firsts, group_by=(), time=None, order_by=(), limit=None, other=False
+			)
+			options = replace(
+				self.options,
+				time_range=None,
+				any_time=True,
+				compare_to_date=False,
+				compare=None,
+				interval=None,
+			)
+			result = Query(spec, steps=self.steps, options=options, is_sub_query=True).run()
+			days = [getdate(v) for row in result["rows"] for v in row if v]
+			found = min(days, default=None)
+		self._first_before[metric.key] = found
+		return found
+
+	def value_before(self, metric, kind: str, key):
+		"""The value of `metric` at the period `kind` before the one `key` names, read over the range
+		before (`before`). No value where that period has none (a year's 53rd week) or ends before
+		the value's first row."""
+		query = self.before(kind)
+		if metric.key not in query.metrics or metric.key not in query.values:
+			# refused there: the user may not read it, or amounts of several currencies
+			return None
+		m = query.metrics[metric.key]
+		first = self.first_row(metric)
+		if first is None:
+			return None
+		if not self.interval:
+			_start, end = query.date_bounds()
+			return None if end and getdate(end) < first else query.value_of(m, key)
+		period = period_before(kind, self.interval, key[0]) if key[0] else None
+		if period is None or getdate(period_last(self.interval, period_of(self.interval, period))) < first:
+			return None
+		return query.value_of(m, (period, *key[1:]))
+
+	def keys_before(self, metric) -> dict:
+		"""The keys a value read a period before gives this result: each of the range before's,
+		shown at the period after it."""
+		kind = metric.offset
+		query = self.before(kind)
+		if metric.key not in query.metrics or metric.key not in query.values:
+			return {}
+		keys = query.keys_of(query.metrics[metric.key])
+		if not self.interval:
+			return dict.fromkeys(keys)
+		out = {}
+		for key in keys:
+			if key[0] and (after := period_after(kind, self.interval, key[0])):
+				out[(after, *key[1:])] = None
+		return out
 
 	def need_date_field(self, metric):
 		"""A metric read by a time interval needs a date field to put its rows on."""
@@ -1345,14 +1661,15 @@ class Query:
 		self._doctype_reads[metric.key] = read
 		return read
 
-	def doctype_groups(self, metric, read, terms):
+	def doctype_groups(self, metric, read, terms, by_period: bool = True):
 		"""The period and the groups a DocType metric is read by: the terms to select, and the
-		fields and terms to group by, made by `terms` for the query they go in."""
+		fields and terms to group by, made by `terms` for the query they go in. Without `by_period`,
+		the groups alone (a balance's opening)."""
 		doctype, meta, links = read.doctype, read.meta, terms.links
 		fields = []
 		group_by = []
 		extra_groups = []
-		if self.interval:
+		if self.interval and by_period:
 			self.need_date_field(metric)
 			if is_term(metric.date_field, self.derived):
 				period = DateTrunc(self.interval, terms(metric.date_field))
@@ -1412,15 +1729,14 @@ class Query:
 
 		if metric.field:
 			self.keep_value_type(metric, links.fieldtype_of(metric.field, self.derived))
-		# an average is cast first (`aggregate_term`), which the framework's aggregate does not
-		if metric.field and (is_term(metric.field, self.derived) or metric.aggregate == "avg"):
-			fields.append(aggregate_term(metric.aggregate, terms(metric.field)).as_("_value"))
-		else:
-			fields.append({AGGREGATES[metric.aggregate]: metric.field or "*", "as": "_value"})
-
-		if from_rows := metric.key in self.amounts.from_rows:
-			fields.append(amounts_term(metric, read.doctype).as_("_amounts"))
-		q = read.query(fields, terms=terms, group_by=group_by, extra_groups=extra_groups)
+		fields += self.value_fields(metric, read, terms)
+		from_rows = metric.key in self.amounts.from_rows
+		opening_at = self.opening_at(metric)
+		filters = None
+		if opening_at:
+			# the periods' own rows; the rows before the first period are the opening, read below
+			filters = [*read.filters, Filter(metric.date_field, ">=", str(opening_at))]
+		q = read.query(fields, filters, terms=terms, group_by=group_by, extra_groups=extra_groups)
 		if (direction := self.sql_order(metric)) is not None:
 			# the database applies the spec's sort and limit: the groups beyond it are never read
 			q = q.orderby(Field("_value"), order=direction)
@@ -1429,6 +1745,24 @@ class Query:
 			q = q.limit(MAX_ROWS + 1)
 		rows = q.run(as_dict=True)
 		values = self.split_members(self.collect(rows), metric.aggregate)
+		if opening_at:
+			terms = read.new_terms()
+			fields, group_by, extra_groups = self.doctype_groups(metric, read, terms, by_period=False)
+			fields += self.value_fields(metric, read, terms)
+			q = read.query(
+				fields,
+				[*read.filters, Filter(metric.date_field, "<", str(opening_at))],
+				terms=terms,
+				group_by=group_by,
+				extra_groups=extra_groups,
+			)
+			opening_rows = q.limit(MAX_ROWS + 1).run(as_dict=True)
+			opening = self.split_members(self.collect(opening_rows, by_period=False), metric.aggregate)
+			# a group whose rows are all before the range still says its currency
+			rows = [*rows, *opening_rows]
+			values = self.balances(values, opening)
+		elif self.is_balance(metric):
+			values = self.balances(values, {})
 		if from_rows:
 			head = (
 				f"_g{self.group_keys.index(keeps_apart(self.amounts.from_rows[metric.key], self.group_keys))}"
@@ -1460,6 +1794,18 @@ class Query:
 				if is_condition(f, self.derived) or read.links.title_path(f)
 			]
 		return values
+
+	def value_fields(self, metric, read, terms) -> list:
+		"""What a DocType metric selects beside its groups: its value, and each row's currency when
+		it is read from the rows."""
+		# an average is cast first (`aggregate_term`), which the framework's aggregate does not
+		if metric.field and (is_term(metric.field, self.derived) or metric.aggregate == "avg"):
+			fields = [aggregate_term(metric.aggregate, terms(metric.field)).as_("_value")]
+		else:
+			fields = [{AGGREGATES[metric.aggregate]: metric.field or "*", "as": "_value"}]
+		if metric.key in self.amounts.from_rows:
+			fields.append(amounts_term(metric, read.doctype).as_("_amounts"))
+		return fields
 
 	def step_source(self, name: str, pushed: list):
 		"""The rows a metric on an earlier step reads, in DuckDB: the step with the filters pushed
@@ -1557,7 +1903,18 @@ class Query:
 			self.keep_value_type(metric, query.fieldtype_of(metric.field))
 		if self.interval:
 			self.need_date_field(metric)
-		values = self.collect(query.aggregate(on_result, self.interval, self.group_by))
+		if opening_at := self.opening_at(metric):
+			since = Filter(metric.date_field, ">=", str(opening_at))
+			values = self.collect(query.aggregate([*on_result, since], self.interval, self.group_by))
+			before = Filter(metric.date_field, "<", str(opening_at))
+			opening = self.collect(
+				query.aggregate([*on_result, before], None, self.group_by), by_period=False
+			)
+			values = self.balances(values, opening)
+		else:
+			values = self.collect(query.aggregate(on_result, self.interval, self.group_by))
+			if self.is_balance(metric):
+				values = self.balances(values, {})
 		for g in self.group_by:
 			self.columns_meta.setdefault(g.key, query.column_meta(g.key))
 			self.keep_range_order(g)
@@ -1577,6 +1934,8 @@ class Query:
 			bool(metric.filters)
 			and bool(self.interval or self.group_by)
 			and metric.aggregate in ZERO_WHEN_EMPTY
+			# a balance over time reads rows before its periods: their periods are not the result's
+			and not (self.is_balance(metric) and self.interval)
 		)
 
 	def keep_value_type(self, metric, fieldtype: str | None):
@@ -1722,7 +2081,7 @@ class Query:
 			return None
 		return Order.desc if order.order == "desc" else Order.asc
 
-	def collect(self, rows) -> dict:
+	def collect(self, rows, by_period: bool = True) -> dict:
 		if len(rows) > MAX_ROWS:
 			frappe.throw(
 				_("{0} gives more than {1} rows. Group by fewer fields or add filters.").format(
@@ -1733,7 +2092,7 @@ class Query:
 		result = {}
 		for r in rows:
 			key = []
-			if self.interval:
+			if self.interval and by_period:
 				key.append(period_key(r.get("_period"), self.interval))
 			for i in range(len(self.group_by)):
 				key.append(as_json_value(r.get(f"_g{i}")))
@@ -1906,6 +2265,15 @@ def metric_column(metric, query):
 	if metric.good_direction:
 		# which way a change reads as good; without it a change is only a change
 		column["good_direction"] = metric.good_direction
+	if query.is_balance(metric):
+		column["over_time"] = metric.over_time
+		if query.interval:
+			# a balance at each period's end does not add up across periods: its total is its last
+			column.update(aggregate=None, total="last")
+	if metric.offset:
+		column["offset"] = metric.offset
+	if metric.compare and metric.show_as:
+		column["compare"] = metric.compare
 	if isinstance(metric, FormulaMetric):
 		column["formula"] = metric.formula
 	if how := metric.show_as:

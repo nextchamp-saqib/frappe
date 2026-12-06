@@ -216,6 +216,30 @@ class TestFlowTools(IntegrationTestCase):
 		self.assertEqual(json.loads(unquote(spec_part)), dump(parse(s)))
 		self.assertEqual(chart_type, "Line")
 
+	def test_a_balance_and_a_year_before_reach_flow_in_their_words(self):
+		"""Ticket 193: a balance's column says it, a Number's change against a year before comes back,
+		and saving a balance Metric says what it reads."""
+		mine = [["description", "like", f"{PREFIX}%"]]
+		frappe.set_user(DESK_USER)
+		balance = todo_count(over_time="to_date", filters=mine)
+		months = {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-02-28"}}
+		out = insights_query(spec=spec(balance, time=months), chart_type="Line", ctx=ctx(DESK_USER))
+		self.assertEqual([r[1] for r in out["rows"]], [1, 3])
+		self.assertEqual(out["columns"][-1]["over_time"], "to_date")
+		last_year = todo_count(key="ly", label="A year before", offset="year", filters=mine)
+		out = insights_query(spec=spec(last_year, time=months), ctx=ctx(DESK_USER))
+		self.assertEqual(out["columns"][-1]["offset"], "year")
+		out = insights_query(
+			spec=spec(todo_count(filters=mine), time={"interval": "month"}),
+			chart_type="Number",
+			compare_to_date=True,
+			compare="year",
+			ctx=ctx(DESK_USER),
+		)
+		self.assertEqual(out["compare"]["against"], "year")
+		prompt = confirm_prompt(insights_save_metric, {"name": "x", "metric": balance})
+		self.assertIn("Read as a balance", prompt)
+
 	def test_query_runs_a_new_column_and_an_any_of(self):
 		mine = [["description", "like", f"{PREFIX}%"]]
 		s = spec(

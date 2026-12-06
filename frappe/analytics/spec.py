@@ -181,7 +181,25 @@ KEY_VERSIONS |= {
 	# a Dataset as a metric's and a list's source, beside a DocType (`frappe.analytics.datasets`)
 	"metric.dataset": 2,
 	"source.dataset": 2,
+	# how a metric reads over time: absent, it adds up each period; `to_date`, every row up to each
+	# period's end, a balance (`mvp/growth-design.md` topic 1)
+	"metric.over_time": 2,
+	"metric.over_time=to_date": 2,
+	# a value of the period that far before, shown at this period
+	**{
+		f"{shape}.offset{value}": 2
+		for shape in ("metric", "saved_metric")
+		for value in ("", "=previous", "=year")
+	},
+	# what a change is against: the period before, or the same period a year before
+	**{
+		f"{shape}.compare{value}": 2
+		for shape in ("metric", "saved_metric", "formula", "options.Number")
+		for value in ("", "=previous", "=year")
+	},
 }
+# the readings over time a later version adds; refused as not read yet, never as unknown words
+NOT_READ_YET = {"last": "over_time", "per": "per", "latest_by": "latest_by"}
 
 
 class Upgrade(NamedTuple):
@@ -432,6 +450,10 @@ class SavedMetric:
 	key: str
 	label: str | None = None
 	show_as: str | None = None
+	# the value of the period that far before, shown at this period: `previous` or `year`
+	offset: str | None = None
+	# what a change (`show_as`) is against: the period before (None) or a year before
+	compare: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,6 +481,10 @@ class AggregateMetric:
 	good_direction: str | None = None
 	# the Metric document this was read from
 	name: str | None = None
+	# `to_date`: each period's value is the aggregate of every row dated on or before its end
+	over_time: str | None = None
+	offset: str | None = None
+	compare: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -475,6 +501,9 @@ class FormulaMetric:
 	show_as: str | None = None
 	good_direction: str | None = None
 	name: str | None = None
+	compare: str | None = None
+	# a saved formula read a period before, as the chart that names it says (`SavedMetric.offset`)
+	offset: str | None = None
 
 
 Metric = SavedMetric | AggregateMetric | FormulaMetric
@@ -1065,6 +1094,11 @@ def dump_period(period: TimeRange | str | None) -> dict | str | None:
 	return dump_range(period) if period and period != ANY_TIME else period
 
 
+def parse_compare(value, where: str = "compare") -> str | None:
+	"""What a Number card's change is against, as a request says it (`options.Number.compare`)."""
+	return _choice(value or None, "options.Number.compare", where, required=False)
+
+
 def parse_interval(value, where: str = "interval") -> str | None:
 	"""An interval sent on its own, as a dashboard's "Show by" sends it; None for none."""
 	return _choice(value or None, "time.interval", where, required=False)
@@ -1174,9 +1208,18 @@ def _metric(value, where: str, part=False) -> Metric:
 	if not isinstance(value, dict):
 		refuse(_("{0} must be an object").format(where))
 	shape = "saved_metric" if "metric" in value else "formula" if "formula" in value else "metric"
+	_not_read_yet(value, where)
 	show_as = _choice(value.get("show_as"), f"{shape}.show_as", f"{where}.show_as", required=False)
 	if part and show_as:
 		refuse(_("{0}: a part of a formula has no show_as; give it to the formula").format(where))
+	compare = _choice(value.get("compare"), f"{shape}.compare", f"{where}.compare", required=False)
+	if compare and show_as not in NEEDS_TIME:
+		refuse(
+			_("{0}: compare says what a change is against; show it as a change or a % change").format(where)
+		)
+	offset = None
+	if shape != "formula" and value.get("offset") is not None:
+		offset = _choice(value["offset"], f"{shape}.offset", f"{where}.offset")
 	label = _text(value.get("label"), f"{where}.label", required=False)
 	if label and ("{" in label or "}" in label):
 		refuse(_("{0} cannot hold braces").format(f"{where}.label"))
@@ -1189,7 +1232,7 @@ def _metric(value, where: str, part=False) -> Metric:
 	if "metric" in value:
 		_Reader(value, where).object("saved_metric", "a saved metric")
 		name = _text(value.get("metric"), f"{where}.metric")
-		return SavedMetric(name, key(label or name), label, show_as)
+		return SavedMetric(name, key(label or name), label, show_as, offset, compare)
 
 	if "formula" in value:
 		if part:
@@ -1215,6 +1258,7 @@ def _metric(value, where: str, part=False) -> Metric:
 			good_direction=_choice(
 				r.get("good_direction"), "formula.good_direction", f"{where}.good_direction", required=False
 			),
+			compare=compare,
 		)
 
 	r = _Reader(value, where).object("metric", "a metric")
@@ -1225,6 +1269,11 @@ def _metric(value, where: str, part=False) -> Metric:
 	if not label and value.get("key") is None:
 		refuse(_("{0} needs a key or a label").format(where))
 	k = key(label)
+	filters = parse_filters(r.get("filters"), f"{where}.filters", any_of=True)
+	date_field = _path(r.get("date_field"), f"{where}.date_field", required=False)
+	over_time = _choice(r.get("over_time"), "metric.over_time", f"{where}.over_time", required=False)
+	if over_time:
+		_check_balance(label or k, aggregate, date_field, filters, show_as)
 	return AggregateMetric(
 		key=k,
 		label=label or k,
@@ -1234,8 +1283,8 @@ def _metric(value, where: str, part=False) -> Metric:
 		dataset=dataset,
 		parent_doctype=_text(r.get("parent_doctype"), f"{where}.parent_doctype", required=False),
 		field=_path(r.get("field"), f"{where}.field", required=aggregate != "count"),
-		filters=parse_filters(r.get("filters"), f"{where}.filters", any_of=True),
-		date_field=_path(r.get("date_field"), f"{where}.date_field", required=False),
+		filters=filters,
+		date_field=date_field,
 		**_amount(
 			_choice(r.get("format", "number"), "metric.format", f"{where}.format"),
 			_currency(r.get("currency"), f"{where}.currency"),
@@ -1248,7 +1297,57 @@ def _metric(value, where: str, part=False) -> Metric:
 		good_direction=_choice(
 			r.get("good_direction"), "metric.good_direction", f"{where}.good_direction", required=False
 		),
+		over_time=over_time,
+		offset=offset,
+		compare=compare,
 	)
+
+
+def _not_read_yet(value: dict, where: str):
+	"""A reading over time a later version adds (each record's last row) is refused as not read yet,
+	so a person or an agent who asks for it learns it is coming, not that the word is wrong."""
+	if value.get("over_time") == "last":
+		refuse(
+			_(
+				"{0}: each record's last row (over_time last) is not read yet; a balance reads every row up to each period's end, over_time to_date"
+			).format(where)
+		)
+	for key in ("per", "latest_by"):
+		if key in value:
+			refuse(
+				_(
+					"{0} is not read yet: it goes with each record's last row, which a later version reads"
+				).format(frappe.bold(f"{where}.{key}" if where else key))
+			)
+
+
+def _check_balance(label: str, aggregate: str, date_field: str | None, filters, show_as: str | None):
+	"""A balance (`over_time: to_date`) adds up every row up to each period's end: a sum or a count,
+	read by its date field, never cut by a filter on that date, and never run again as a total."""
+	if aggregate not in ("sum", "count"):
+		refuse(
+			_(
+				"{0} is a balance: it adds up every row up to each period's end, so it is a sum or a count"
+			).format(frappe.bold(label))
+		)
+	if not date_field:
+		refuse(
+			_("{0} is a balance: give it the date its rows are read up to, as date_field").format(
+				frappe.bold(label)
+			)
+		)
+	if any(date_field in filter_fields(f) for f in filters):
+		refuse(balance_date_filter_words())
+	if show_as == "running_total":
+		refuse(balance_runs_words(label))
+
+
+def balance_date_filter_words() -> str:
+	return _("A balance reads every row up to each period's end: use the period instead")
+
+
+def balance_runs_words(label: str) -> str:
+	return _("{0} is a balance: it already runs").format(frappe.bold(label))
 
 
 def _source(r: dict, where: str) -> tuple[str | None, str | None, str | None]:
@@ -1425,6 +1524,9 @@ def _check_names(spec: Spec, where: str):
 					)
 		if m.show_as in NEEDS_TIME and not spec.interval:
 			refuse(_("{0} compares each period with the one before: give time.interval").format(m.key))
+		for p in (m, *getattr(m, "parts", ())):
+			if getattr(p, "offset", None) == "previous" and not spec.interval:
+				refuse(previous_needs_time_words(p.key))
 	_check_formula_cycles(spec)
 	columns = metric_keys | groups | ({PERIOD} if spec.interval else set())
 	labels = {m.key: m.label for m in spec.metrics}
@@ -1449,6 +1551,10 @@ def _check_names(spec: Spec, where: str):
 			refuse(
 				_("{0} keeps the order of its ranges: arrange the ranges instead").format(frappe.bold(o.by))
 			)
+
+
+def previous_needs_time_words(key: str) -> str:
+	return _("{0} is the value of the period before: give time.interval").format(key)
 
 
 def _check_formula_cycles(spec: Spec):
@@ -1920,6 +2026,9 @@ def _options(value: dict, chart_type: str) -> dict:
 					_choice(v, f"{shape}.palette", at)
 			case "max_series":
 				_int(v, at, 1, 1000)
+			case "compare":
+				# what a Number card's change is against
+				_choice(v, f"{shape}.compare", at)
 			case _:
 				refuse(_("{0} has no reader").format(at))
 		out[k] = v
@@ -2020,7 +2129,16 @@ def _clean(d: dict) -> dict:
 
 def dump_metric(m: Metric) -> dict:
 	if isinstance(m, SavedMetric):
-		return _clean({"metric": m.metric, "key": m.key, "label": m.label, "show_as": m.show_as})
+		return _clean(
+			{
+				"metric": m.metric,
+				"key": m.key,
+				"label": m.label,
+				"show_as": m.show_as,
+				"offset": m.offset,
+				"compare": m.compare,
+			}
+		)
 	common = {"key": m.key, "label": m.label}
 	if isinstance(m, FormulaMetric):
 		return _clean(
@@ -2031,6 +2149,7 @@ def dump_metric(m: Metric) -> dict:
 				"format": m.format if m.format != "number" else None,
 				"precision": m.precision,
 				"show_as": m.show_as,
+				"compare": m.compare,
 				"good_direction": m.good_direction,
 			}
 		)
@@ -2049,7 +2168,10 @@ def dump_metric(m: Metric) -> dict:
 			"format": m.format if m.format != "number" else None,
 			"precision": m.precision,
 			"currency": m.currency,
+			"over_time": m.over_time,
 			"show_as": m.show_as,
+			"offset": m.offset,
+			"compare": m.compare,
 			"good_direction": m.good_direction,
 		}
 	)
@@ -2246,6 +2368,9 @@ def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
 			refuse(_("{0} holds no {1}: its name is its key and its label").format(where, key))
 	if "show_as" in value:
 		refuse(_("{0} holds no show_as: a chart that uses it says how it is shown").format(where))
+	for key in ("offset", "compare"):
+		if key in value:
+			refuse(_("{0} holds no {1}: a chart that uses it says which period it reads").format(where, key))
 	if "step" in value:
 		refuse(_("{0} reads a DocType or a Dataset: a step is a chart's own").format(where))
 	body = {k: v for k, v in value.items() if k != "version"}

@@ -39,6 +39,7 @@ from frappe.analytics.spec import (
 	loads,
 	loads_options,
 	parse,
+	parse_compare,
 	parse_dashboard_filters,
 	parse_filters,
 	parse_interval,
@@ -89,12 +90,31 @@ PARENT_STATUS = "parent.docstatus"
 MAX_PAGE = 500
 
 
+def chart_compare(doc) -> str | None:
+	"""What a saved Number card's change is against, as its options say (`options.Number.compare`);
+	None for the period before."""
+	if doc.chart_type != "Number":
+		return None
+	try:
+		return (parse_options(doc.options, doc.chart_type) or {}).get("compare")
+	except SpecError:
+		frappe.clear_last_message()
+		return None
+
+
 def run_options(
-	filters=None, time_range=None, compare_to_date=False, interval=None, record_filters=(), number=False
+	filters=None,
+	time_range=None,
+	compare_to_date=False,
+	interval=None,
+	record_filters=(),
+	number=False,
+	compare=None,
 ) -> RunOptions:
 	"""What a request adds to a spec: a dashboard's filter values (`{fieldname: value}` or a list
 	of `[field, operator, value]`), its time range (a range of the spec, or `"any"`), the Number
-	card's comparison, and the dashboard's interval."""
+	card's comparison (`compare`: `year` for a year before, as `options.Number.compare` says), and
+	the dashboard's interval."""
 	filters = loads(filters)
 	if isinstance(filters, dict):
 		filters = value_filters(filters)
@@ -107,6 +127,7 @@ def run_options(
 		interval=parse_interval(interval),
 		record_filters=tuple(record_filters),
 		number=bool(frappe.utils.cint(number)),
+		compare=parse_compare(compare),
 	)
 
 
@@ -126,17 +147,28 @@ def query(
 	number: bool | int = False,
 	apart: bool | int = False,
 	as_dict: bool | int = False,
+	compare: str | None = None,
 ) -> dict:
 	"""A spec's result, as the session user, in the public shape (`frappe.analytics.result`, version
 	1). `interval` replaces the spec's, where it has one. `number`: drawn as a Number card, a value
 	with no currency is one figure (`RunOptions.number`). `totals`: with a Table's total row, the spec
 	run without its groups (`engine.totals`). `draft_filters`: a dashboard's filters as Edit holds
 	them, for a card not saved yet. `apart`: a number refused for adding amounts of several
-	currencies is read apart (`read_apart`). `as_dict`: rows as dicts by column name. A refused
-	number raises (`frappe.analytics.Refused`, `frappe.PermissionError`)."""
+	currencies is read apart (`read_apart`). `as_dict`: rows as dicts by column name. `compare`:
+	`year`, a Number's change against a year before (`compare` in the result). A refused number
+	raises (`frappe.analytics.Refused`, `frappe.PermissionError`)."""
 	check_enabled()
 	result = query_result(
-		spec, filters, time_range, compare_to_date, interval, totals, draft_filters, number, apart
+		spec,
+		filters,
+		time_range,
+		compare_to_date,
+		interval,
+		totals,
+		draft_filters,
+		number,
+		apart,
+		compare=compare,
 	)
 	return public(result, as_dict=frappe.utils.cint(as_dict))
 
@@ -152,6 +184,7 @@ def query_result(
 	number=False,
 	apart=False,
 	why_empty=False,
+	compare=None,
 ) -> dict:
 	"""The engine's whole result of `query`, as the Insights page reads it, with why it is empty
 	(`why_empty`)."""
@@ -161,7 +194,13 @@ def query_result(
 		entries = draft_entries(draft_filters, doctypes=spec_doctypes(parsed))
 		filters, record_filters = split_filters(entries, None, loads(filters))
 	options = run_options(
-		filters, time_range, compare_to_date, interval=interval, record_filters=record_filters, number=number
+		filters,
+		time_range,
+		compare_to_date,
+		interval=interval,
+		record_filters=record_filters,
+		number=number,
+		compare=compare,
 	)
 	result = engine.run(parsed, options)
 	if frappe.utils.cint(apart):
@@ -283,6 +322,7 @@ def chart_result(
 		interval=interval,
 		record_filters=record_filters,
 		number=doc.chart_type == "Number",
+		compare=chart_compare(doc),
 	)
 	out = {
 		"chart": chart_of(doc),

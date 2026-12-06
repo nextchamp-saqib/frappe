@@ -16,7 +16,7 @@ from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.currency import currency_columns
 from frappe.analytics.links import Links, derived_group_column, fields_by_label, need_read
-from frappe.analytics.periods import period_last, period_span
+from frappe.analytics.periods import end_before, moment_before, period_last, period_span
 from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
 from frappe.analytics.steps import StepQuery
 from frappe.analytics.terms import as_json_value, column_of, like_text
@@ -158,10 +158,15 @@ class Behind:
 			if period:
 				period = (as_moment(period[0]), as_moment(period[1], end=True))
 		if period:
-			return max(period[0], start or period[0]), min(period[1], end or period[1])
-		if start and end:
-			return start, end
-		return None
+			out = max(period[0], start or period[0]), min(period[1], end or period[1])
+		elif start and end:
+			out = start, end
+		else:
+			return None
+		if kind := self.metric.offset:
+			# a value read a period or a year before: the rows of that period
+			out = moment_before(kind, q.interval, out[0]), end_before(kind, q.interval, out[1])
+		return out
 
 	def time_filters(self, has_field, datetime_field=False):
 		"""The conditions on the metric's date field, as one `between` where possible."""

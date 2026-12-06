@@ -93,13 +93,24 @@ def query(
 	draft_filters: str | list | None = None,
 	number: bool | int = False,
 	apart: bool | int = False,
+	compare: str | None = None,
 ) -> dict:
 	"""A spec's whole result, as the page draws it, with why it is empty: `frappe.analytics.api.query`'s
 	arguments, the engine's dict. A refused number is an answer here (`refused`, `not_permitted`), for
 	the page to say."""
 	check_enabled()
 	return query_result(
-		spec, filters, time_range, compare_to_date, interval, totals, draft_filters, number, apart, True
+		spec,
+		filters,
+		time_range,
+		compare_to_date,
+		interval,
+		totals,
+		draft_filters,
+		number,
+		apart,
+		True,
+		compare=compare,
 	)
 
 
@@ -1250,6 +1261,9 @@ def _search_metrics(like: str | None, doctype: str | None, names, under=()) -> l
 			m["field_label"] = _field_label(metric)
 			m["words"] = in_words(metric, m["field_label"])
 			m["key"] = key_of(m.name)
+			if isinstance(metric, AggregateMetric) and metric.over_time:
+				# a balance: every screen that names it says so
+				m["over_time"] = metric.over_time
 			out.append(m)
 			if len(out) == SEARCH_LIMIT:
 				return out
@@ -1296,6 +1310,8 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 	elif metric.filters:
 		said = [_condition_said(f, metric.doctype, metric.parent_doctype) for f in metric.filters]
 		text += " " + _("where {0}").format(_(" and ").join(said))
+	if metric.over_time == "to_date":
+		text += ", " + _("a balance: every row up to each period's end")
 	return text
 
 

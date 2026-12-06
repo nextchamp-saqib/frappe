@@ -16,9 +16,12 @@ or dropped. A change of meaning is a new `version`, announced one Frappe major r
   hour, `time_zone` (of a time column), `currency` (the one ISO code of every value) or
   `currency_column` (the column of the same row that holds each value's code), `precision`
   (decimals to show; values are not rounded), `aggregate` (of a metric: `sum`, `count`, `min`,
-  `max`, or None when its values do not add up), `metric` (the saved Metric's name), `show_as`. A
-  Currency column always has `currency` or `currency_column`; an amount whose currency is not known
-  is a Float. A Percent is 0 to 100.
+  `max`, or None when its values do not add up), `metric` (the saved Metric's name), `show_as`,
+  `over_time` (`to_date`: a balance, each value every row up to its period's end, or to the range's
+  end or today with no period), `offset` (`previous` or `year`: each value is of the period that far
+  before, shown at its own), `compare` (`year`: a change against the same period a year before,
+  not the period before). A Currency column always has `currency` or `currency_column`; an amount
+  whose currency is not known is a Float. A Percent is 0 to 100.
 - `rows`: lists in column order, or dicts by column name with `as_dict`. Over REST a date is an ISO
   string; in Python a `date` or a `datetime`.
 - When they apply: `totals` (when asked: `{column: value}`, or `{column: [{"currency", "value"}]}`
@@ -28,7 +31,9 @@ or dropped. A change of meaning is a new `version`, announced one Frappe major r
   `{doctype, rule: True}`, or `{dataset, column, doctype, values, count}`), `left_out` (rows read
   and not counted, with why), `skipped_filters` (filters given that did not apply to a source, with
   why), `in_each_currency` (the filters and groups that compare each row's amount in its own
-  currency), `total` (of a List: its rows in all, past the page).
+  currency), `total` (of a List: its rows in all, past the page), `compare` (a Number card's change
+  against a year before: `{against, period, from, to, values}`, each value by its column's name,
+  None where a year before had no rows).
 
 A refused number raises, never returns empty rows: `frappe.PermissionError` when the reader may not
 read a source or a filter names a record their User Permissions leave out, `Refused` when a number
@@ -43,7 +48,7 @@ from frappe.utils import get_datetime, getdate, strip_html
 VERSION = 1
 FIELDTYPES = ("Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Float", "Currency", "Percent")
 # what a column says beside its name, label, kind and fieldtype, when it applies
-COLUMN_KEYS = ("interval", "time_zone", "precision", "metric", "show_as")
+COLUMN_KEYS = ("interval", "time_zone", "precision", "metric", "show_as", "over_time", "offset", "compare")
 # what a result says beside its columns and rows, when it applies
 NOTE_KEYS = (
 	"totals",
@@ -54,6 +59,7 @@ NOTE_KEYS = (
 	"skipped_filters",
 	"in_each_currency",
 	"total",
+	"compare",
 )
 # not yet public: `dataset_reads` (the page's, per request; its shape waits on stored rows)
 

@@ -1031,7 +1031,27 @@ MORE_EXAMPLES = {
 		],
 		time={"interval": "year", "range": {"last": 2, "unit": "year"}},
 	),
+	# a balance, a year before and a change against it (ticket 193)
+	"balances": {
+		"version": 2,
+		"metrics": [
+			{**TODO, "aggregate": "sum", "field": "priority", "date_field": "date", "over_time": "to_date"},
+			{
+				**TODO,
+				"key": "before",
+				"date_field": "date",
+				"offset": "year",
+				"compare": "year",
+				"show_as": "change",
+			},
+			{"metric": "Net Sales", "offset": "previous", "compare": "previous", "show_as": "percent_change"},
+			{"key": "f", "label": "F", "formula": "{net_sales} * 2", "compare": "year", "show_as": "change"},
+		],
+		"time": {"interval": "month"},
+	},
 }
+# a Number card's change against a year before
+NUMBER_AGAINST_A_YEAR = {"version": 2, "compare": "year"}
 
 
 # what `Dashboard.filters_json` stores
@@ -1058,6 +1078,13 @@ STORED_METRICS = {
 		"parts": [{"metric": "Net Sales", "key": "a"}],
 		"good_direction": "lower",
 	},
+	"stored balance": {
+		"version": 2,
+		"doctype": "ToDo",
+		"aggregate": "count",
+		"date_field": "date",
+		"over_time": "to_date",
+	},
 	"stored on a dataset": {
 		"version": 2,
 		"dataset": "Online Orders",
@@ -1080,6 +1107,7 @@ def every_reader():
 	yield "stored list", lambda v: parse_stored(v, "List"), ROWS_EXAMPLES["doctype"]
 	yield "stored bar", lambda v: parse_stored(v, "Bar"), EXAMPLES["saved"]
 	yield "dashboard filters", parse_dashboard_filters, DASHBOARD_FILTERS
+	yield "number against a year", lambda v: parse_options(v, "Number"), NUMBER_AGAINST_A_YEAR
 	# what a Metric holds
 	for name, value in STORED_METRICS.items():
 		yield name, lambda v: parse_stored_metric(v, "N"), value

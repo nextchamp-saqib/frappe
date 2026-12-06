@@ -39,7 +39,7 @@ export const OPTION_KEYS = {
 		"axis_to_range_end",
 	],
 	Donut: ["palette", "max_series", "shape"],
-	Number: ["color", "sparkline"],
+	Number: ["color", "sparkline", "compare"],
 	Table: ["totals", "color_scale", "across", "total_column"],
 };
 // OPTION_KEYS:end
