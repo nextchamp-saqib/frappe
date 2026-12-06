@@ -18,6 +18,8 @@ const props = defineProps({
 	corner: { type: Object, default: null },
 	// the charts already on the dashboard, said beside their row
 	on_dashboard: { type: Array, default: () => [] },
+	// the app's cards a site hid on its dashboard, said beside their row: picked, one comes back
+	hidden_charts: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["pick", "close"]);
 const host = useHost();
@@ -75,7 +77,11 @@ Promise.all([
 			key: `chart:${c.name}`,
 			label: c.chart_name || c.name,
 			icon: ICONS[c.chart_type] || "lucide-chart-column",
-			hint: chart_hint(c, { here, twins, user: host.user }, __),
+			hint: chart_hint(
+				c,
+				{ here, hidden: new Set(props.hidden_charts), twins, user: host.user },
+				__
+			),
 			chart: c,
 		})),
 	};

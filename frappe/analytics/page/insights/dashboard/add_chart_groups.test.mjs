@@ -62,3 +62,24 @@ test("a saved chart another person made says whose it is", () => {
   assert.equal(chart_hint(mine, ctx), "Number · abc");
   assert.equal(chart_hint({ ...mine, chart_name: "Other" }, ctx), "Number");
 });
+
+test("an app's card the site hid says so: picked, it comes back", () => {
+  const ctx = {
+    here: new Set(["c1"]),
+    hidden: new Set(["Sales"]),
+    twins: new Set(),
+    user: "u",
+  };
+  assert.equal(
+    chart_hint({ name: "Sales", chart_type: "Bar" }, ctx),
+    "hidden here"
+  );
+  // without a layer, no chart is hidden
+  assert.equal(
+    chart_hint(
+      { name: "Sales", chart_type: "Bar" },
+      { ...ctx, hidden: undefined }
+    ),
+    "Bar"
+  );
+});

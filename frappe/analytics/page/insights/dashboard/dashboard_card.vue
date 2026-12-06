@@ -75,6 +75,10 @@ const props = defineProps({
 	selected: { type: Boolean, default: false },
 	// the card's panel state when it was opened in Edit: {ex, changed}
 	editor: { type: Object, default: null },
+	// an app's Text card in Customize: its text is the app's (its key)
+	fixed_text: { type: Boolean, default: false },
+	// an app's card the site moved or resized, in Customize: its ⋯ offers Reset this card
+	resettable: { type: Boolean, default: false },
 });
 const emit = defineEmits([
 	"select",
@@ -86,6 +90,7 @@ const emit = defineEmits([
 	"width",
 	"grip",
 	"open_filter",
+	"reset",
 ]);
 const host = useHost();
 
@@ -732,6 +737,15 @@ const menu = computed(() =>
 						onClick: () => emit("width", w),
 					})),
 				},
+				...(props.resettable
+					? [
+							{
+								label: __("Reset this card"),
+								icon: "lucide-rotate-ccw",
+								onClick: () => emit("reset"),
+							},
+					  ]
+					: []),
 		  ]
 		: full_menu.value
 );
@@ -1064,7 +1078,7 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 			class="flex h-full items-start gap-1 px-4 py-3"
 		>
 			<Textarea
-				v-if="selected"
+				v-if="selected && !fixed_text"
 				class="flex-1"
 				:model-value="item.text"
 				:rows="3"

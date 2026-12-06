@@ -101,8 +101,12 @@ const chart_cards = computed(() =>
 		.map((i) => ({ chart: i.chart, title: card_title(i) }))
 );
 const selected_item = computed(() => items.value.find((i) => i._key === selected.value) || null);
-// a list's editor waits on choice 12: its card moves, resizes and goes, and opens no panel
-const opens_panel = (i) => i?.item_type === "Chart" && i.chart_doc?.chart_type !== "List";
+// a list's editor waits on choice 12: its card moves, resizes and goes, and opens no panel; nor
+// does an app's card in Customize, whose chart is the app's (`fixed`)
+const opens_panel = (i) =>
+	i?.item_type === "Chart" &&
+	i.chart_doc?.chart_type !== "List" &&
+	!(d.customizing.value && i.fixed && !d.is_fresh(i));
 const panel_open = computed(
 	() => editing.value && opens_panel(selected_item.value) && !adding.value
 );
@@ -326,6 +330,15 @@ function open_add_chart() {
 }
 async function add_chart(from) {
 	adding.value = false;
+	// a card of the app's the site hid comes back where the app puts it, as the app has it
+	if (from.chart && d.hidden_charts.value.includes(from.chart)) {
+		const item = d.restore_card(from.chart, {
+			chart_doc: { title: from.title },
+			fixed: true,
+		});
+		load_chart_doc(item, from.chart);
+		return;
+	}
 	// a count reads the DocType's usual date, so the dashboard's period bar reaches it
 	const date_field = from.doctype
 		? await describe(from.doctype)
@@ -355,18 +368,20 @@ async function add_chart(from) {
 	// a saved chart is on as it is; a new one opens in the panel to be made
 	if (!from.chart) selected.value = item._key;
 	// its spec, as a saved dashboard's cards have it, so Where it applies knows its fields before Save
-	else
-		call("frappe.analytics.page.insights.api.get_chart", { name: from.chart })
-			.then((c) => {
-				const on = items.value.find((i) => i._key === item._key);
-				if (on) on.chart_doc = c;
-			})
-			.catch(() => {});
+	else load_chart_doc(item, from.chart);
 	setTimeout(() => {
 		root.value
 			?.querySelector(`[data-grid-item="${item._key}"]`)
 			?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 	}, 50);
+}
+function load_chart_doc(item, chart) {
+	call("frappe.analytics.page.insights.api.get_chart", { name: chart })
+		.then((c) => {
+			const on = items.value.find((i) => i._key === item._key);
+			if (on) on.chart_doc = c;
+		})
+		.catch(() => {});
 }
 
 const count_of = (doctype, date_field) => ({
@@ -784,6 +799,17 @@ const others = computed(() =>
 );
 const access_text = computed(() => {
 	if (!dash.value) return "";
+	// a shipped dashboard: what Customize keeps, and what it leaves to a copy, said once (Custom
+	// Workspace's words)
+	if (editing.value && d.customizing.value)
+		return __(
+			"Your changes are saved as a customization. To change a card's chart or the filters, duplicate the dashboard."
+		);
+	if (d.customizing.value) {
+		const from = changers.value?.standard;
+		if (!dash.value.customize.customized) return from ? __("From {0}.", [from]) : "";
+		return from ? __("From {0}, customized.", [from]) : __("Customized.");
+	}
 	if (editing.value)
 		return others.value
 			? __("{0} made this dashboard: what you save changes it for everyone who opens it", [
@@ -847,7 +873,7 @@ function report() {
 		});
 		if (d.can_edit.value)
 			actions.push({
-				label: __("Edit"),
+				label: d.customizing.value ? __("Customize") : __("Edit"),
 				icon: "pencil",
 				kind: "primary",
 				onClick: start_editing,
@@ -876,6 +902,17 @@ function report() {
 }
 
 const deleting = ref(false);
+const resetting = ref(false);
+async function reset_customization() {
+	try {
+		await d.reset_customization();
+		resetting.value = false;
+		host.notify?.(__("Reset to the app's"), "green");
+		report();
+	} catch (e) {
+		host.notify?.(error_text(e), "red");
+	}
+}
 const delete_words = computed(() =>
 	deleting_words(
 		dash.value && dash.value.owner !== host.user
@@ -1073,8 +1110,8 @@ const SPAN = {
 							:ref="(el) => (filter_controls[f.fieldname] = el)"
 							:filter="f"
 							:value="d.values.value[f.fieldname] || null"
-							:editing="editing"
-							:cards="editing ? cards_for(f) : []"
+							:editing="editing && !d.customizing.value"
+							:cards="editing && !d.customizing.value ? cards_for(f) : []"
 							@value="
 								(v) =>
 									(d.values.value = {
@@ -1087,7 +1124,7 @@ const SPAN = {
 							@field="(dt, field) => d.set_record_field(f.fieldname, dt, field)"
 							@swap="(item) => swap_filter(f.fieldname, item)"
 						/>
-						<template v-if="editing">
+						<template v-if="editing && !d.customizing.value">
 							<BarButton
 								v-if="!add_filter_reason"
 								action
@@ -1116,13 +1153,26 @@ const SPAN = {
 						<span class="text-sm text-ink-gray-5" data-dashboard-access
 							>{{ access_text }}
 							<button
-								v-if="!editing && changers?.standard && changers.can_duplicate"
+								v-if="
+									changers?.standard &&
+									changers.can_duplicate &&
+									(editing ? d.customizing.value : !d.customizing.value)
+								"
 								type="button"
 								class="ml-1 whitespace-nowrap text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
 								data-duplicate
 								@click="duplicate"
 							>
 								{{ __("Duplicate") }}
+							</button>
+							<button
+								v-if="!editing && dash.customize?.customized"
+								type="button"
+								class="ml-1 whitespace-nowrap text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
+								data-reset-customization
+								@click="resetting = true"
+							>
+								{{ __("Reset to the app's") }}
 							</button></span
 						>
 					</div>
@@ -1164,7 +1214,9 @@ const SPAN = {
 											'Add a saved chart, a metric or a DocType with Add Chart.'
 									  )
 									: d.can_edit.value
-									? __('Edit it to add charts.')
+									? d.customizing.value
+										? __('Customize it to add charts.')
+										: __('Edit it to add charts.')
 									: ''
 							"
 							:actions="
@@ -1178,7 +1230,15 @@ const SPAN = {
 											},
 									  ]
 									: d.can_edit.value
-									? [{ key: 'edit', label: __('Edit'), icon: 'lucide-pencil' }]
+									? [
+											{
+												key: 'edit',
+												label: d.customizing.value
+													? __('Customize')
+													: __('Edit'),
+												icon: 'lucide-pencil',
+											},
+									  ]
 									: null
 							"
 							@action="(k) => (k === 'add' ? open_add_chart() : start_editing())"
@@ -1220,6 +1280,9 @@ const SPAN = {
 								:editing="editing"
 								:selected="editing && selected === item._key"
 								:editor="editors[item._key] || null"
+								:fixed_text="d.customizing.value && Boolean(item.fixed)"
+								:resettable="editing && d.is_reset_offered(item)"
+								@reset="d.reset_card(item._key)"
 								@select="select(item)"
 								@text="(t) => (item.text = t)"
 								@remove="remove(item)"
@@ -1268,6 +1331,7 @@ const SPAN = {
 			:corner="root"
 			:opener="add_chart_opener"
 			:on_dashboard="chart_cards.map((c) => c.chart)"
+			:hidden_charts="d.hidden_charts.value"
 			@pick="add_chart"
 			@close="adding = false"
 		/>
@@ -1324,6 +1388,31 @@ const SPAN = {
 			:name="dash.name"
 			@shipped="shipped"
 		/>
+		<Dialog
+			size="md"
+			v-model:open="resetting"
+			:title="__('Reset {0} to the app\'s?', [dash?.dashboard_name || dash?.name || ''])"
+		>
+			<p class="text-p-base text-ink-gray-7">
+				{{
+					__(
+						"The cards added, hidden, moved or resized here, and the defaults set here, are removed for everyone. The dashboard is the app's again, and follows its updates."
+					)
+				}}
+			</p>
+			<template #actions>
+				<div class="flex justify-end gap-2">
+					<Button variant="outline" :label="__('Cancel')" @click="resetting = false" />
+					<Button
+						variant="solid"
+						theme="red"
+						:label="__('Reset')"
+						data-confirm-reset
+						@click="reset_customization"
+					/>
+				</div>
+			</template>
+		</Dialog>
 		<Dialog
 			size="md"
 			v-model:open="deleting"

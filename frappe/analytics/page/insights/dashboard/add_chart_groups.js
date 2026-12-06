@@ -20,9 +20,11 @@ export function add_chart_groups(saved, metrics, doctypes, often) {
 
 /** A saved chart's hint: on this dashboard; whose it is, when another person made it (std 8: who
  * can change a card's chart is said where it is picked); else its type, with its ID for a twin. */
-export function chart_hint(c, { here, twins, user }, __ = ID) {
+export function chart_hint(c, { here, hidden = new Set(), twins, user }, __ = ID) {
 	const type = __(c.chart_type || "Chart");
 	if (here.has(c.name)) return __("on this dashboard");
+	// an app's card the site hid: picked, it comes back where the app puts it
+	if (hidden.has(c.name)) return __("hidden here");
 	if (c.owner && c.owner !== user && c.owner_name) return `${type} · ${c.owner_name}`;
 	// two charts of one name and type: told apart by the ID, as Desk's Link search shows a title
 	// with its name (P3)

@@ -91,8 +91,15 @@ export function use_dashboard(name) {
 	// Edit is offered on what this page draws: a dashboard it refuses, or one Desk's own view draws,
 	// is no place to edit; one Save there would have Insights draw Desk's dashboard (critic 7 #4)
 	const can_edit = computed(() =>
-		Boolean(dash.value?.can_write && !dash.value.locked && !dash.value.desk_view)
+		Boolean(
+			(dash.value?.can_write || customizing.value) &&
+				!dash.value.locked &&
+				!dash.value.desk_view
+		)
 	);
+	// a dashboard an app ships: Edit is Customize, and Save keeps the site's layer over the app's
+	// (`save_customization`); what it cannot hold (a card's chart, the filters) is not offered
+	const customizing = computed(() => Boolean(dash.value?.customize));
 
 	function take_open_in_edit() {
 		try {
@@ -319,8 +326,12 @@ export function use_dashboard(name) {
 	async function save(save_cards, as_read = []) {
 		saving.value = true;
 		try {
-			// refused before any chart is written, which a refused dashboard would leave off it
-			await refuse_if_changed(as_read.filter((c) => c?.modified));
+			// refused before any chart is written, which a refused dashboard would leave off it; a
+			// customization's own layer is checked by the server
+			await refuse_if_changed(
+				as_read.filter((c) => c?.modified),
+				!customizing.value
+			);
 			const doc = doc_of((await save_cards()) || {}, {
 				compare: compare_changed.value
 					? stored_compare(compare.value)
@@ -329,7 +340,13 @@ export function use_dashboard(name) {
 			// the period on the bar is the dashboard's own from now on (std 8: the person set it)
 			if (period_changed.value) doc.time_range = stored_range(timespan.value);
 			if (interval_changed.value) doc.time_interval = stored_interval(interval.value);
-			await save_as_read("Dashboard", name(), doc, dash.value.modified);
+			if (customizing.value)
+				await call("frappe.analytics.page.insights.api.save_customization", {
+					dashboard: name(),
+					values: doc,
+					modified: dash.value.customize.modified,
+				});
+			else await save_as_read("Dashboard", name(), doc, dash.value.modified);
 			editing.value = false;
 			draft.value = null;
 			note.value = null;
@@ -441,10 +458,10 @@ export function use_dashboard(name) {
 		return doc;
 	}
 
-	async function refuse_if_changed(charts) {
+	async function refuse_if_changed(charts, board_too = true) {
 		// the lists' call, which names who changed it as the lists do (`modified_by_name`)
 		const [board, stored] = await Promise.all([
-			last_changed_board(),
+			board_too ? last_changed_board() : dash.value,
 			charts.length
 				? call("frappe.analytics.page.insights.api.get_list", {
 						doctype: "Chart",
@@ -474,8 +491,18 @@ export function use_dashboard(name) {
 			);
 	}
 
-	/** Who changed the dashboard last, and when, for a Save the server refused. */
+	/** Who changed the dashboard last, and when, for a Save the server refused: a customization's
+	 * layer, read again, when Customize saves it. */
 	async function last_change() {
+		if (customizing.value) {
+			const now = await call("frappe.analytics.page.insights.api.get_dashboard", {
+				name: name(),
+			}).catch(() => null);
+			const layer = now?.customize;
+			return layer?.modified
+				? { by: layer.modified_by, by_name: layer.modified_by_name, at: layer.modified }
+				: null;
+		}
 		const board = await last_changed_board().catch(() => null);
 		return board
 			? { by: board.modified_by, by_name: board.modified_by_name, at: board.modified }
@@ -502,6 +529,69 @@ export function use_dashboard(name) {
 		}
 	}
 
+	// -- a shipped dashboard's layer
+
+	/** The app's cards not on the draft: a hidden one is brought back with Add Chart. */
+	const hidden_charts = computed(() => {
+		if (!customizing.value || !editing.value) return [];
+		const on = new Set(draft.value.items.map((i) => i.chart).filter(Boolean));
+		return dash.value.customize.shipped
+			.filter((c) => c.item_type === "Chart" && !on.has(c.chart))
+			.map((c) => c.chart);
+	});
+
+	/** Where the app puts its card `chart` in the draft: after the nearest of the app's cards before
+	 * it that is on the draft, else first. */
+	function app_place(chart) {
+		const shipped = dash.value.customize.shipped;
+		const at = shipped.findIndex((c) => c.chart === chart);
+		for (let i = at - 1; i >= 0; i--) {
+			const before = draft.value.items.findIndex((x) =>
+				shipped[i].item_type === "Chart"
+					? x.chart === shipped[i].chart
+					: x.item_type === "Text" && x.text === shipped[i].text
+			);
+			if (before >= 0) return before + 1;
+		}
+		return 0;
+	}
+
+	/** A hidden card of the app's back, at its place and width: Save keeps no row for it. */
+	function restore_card(chart, item = {}) {
+		const app = dash.value.customize.shipped.find((c) => c.chart === chart);
+		return add_item({ ...item, chart, width: app?.width || "Half" }, app_place(chart));
+	}
+
+	/** Whether a card of the app's is not as the app has it: moved or resized by the site. */
+	function is_reset_offered(item) {
+		if (!customizing.value || item.added || !item.chart) return false;
+		const app = dash.value.customize.shipped.find((c) => c.chart === item.chart);
+		return Boolean(app && (item.customized || (item.width || "Half") !== app.width));
+	}
+
+	/** Reset this card: back at the app's place and width; Save deletes its row. */
+	function reset_card(key) {
+		const list = draft.value.items;
+		const at = list.findIndex((i) => i._key === key);
+		if (at < 0) return;
+		const [item] = list.splice(at, 1);
+		const app = dash.value.customize.shipped.find((c) => c.chart === item.chart);
+		list.splice(app_place(item.chart), 0, {
+			...item,
+			width: app?.width || "Half",
+			customized: false,
+		});
+	}
+
+	/** Reset to the app's: the site's layer is deleted. */
+	async function reset_customization() {
+		await call("frappe.analytics.page.insights.api.reset_customization", {
+			dashboard: name(),
+		});
+		await load();
+		refresh_key.value++;
+	}
+
 	async function delete_dashboard() {
 		await call("frappe.client.delete", { doctype: "Dashboard", name: name() });
 	}
@@ -520,6 +610,12 @@ export function use_dashboard(name) {
 		refresh_key,
 		editing,
 		can_edit,
+		customizing,
+		hidden_charts,
+		restore_card,
+		is_reset_offered,
+		reset_card,
+		reset_customization,
 		period_changed,
 		interval_changed,
 		changed_values,
