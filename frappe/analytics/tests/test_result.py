@@ -182,6 +182,54 @@ class TestThePublicResult(IntegrationTestCase):
 			frappe.analytics.run_chart(chart)
 		self.assertIn("locked", page_api.get_chart_data(chart))
 
+	def test_a_locked_chart_names_no_record_of_its_source(self):
+		"""Ticket 200: the lock without the numbers, and without the values that name the records."""
+		secret = f"{PREFIX} Secret Method"
+		spec = {
+			"version": 2,
+			"metrics": [{"key": "n", "doctype": "Error Log", "aggregate": "count"}],
+			"calculated": [
+				{"key": "mine", "label": "Mine", "if": [{"when": [["method", "=", secret]], "then": 1}]}
+			],
+			"group_by": ["method"],
+			"filters": [{"any": [["method", "=", secret], ["method", "in", [secret]]]}],
+			"order_by": [{"by": "method", "values": [secret]}],
+		}
+		chart = self.chart("Bar", spec)
+		frappe.db.set_value(
+			"Chart", chart, "options", json.dumps({"explore": {"steps": [{"filters": [secret]}]}})
+		)
+		dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"{PREFIX} Locked",
+				"items": [{"item_type": "Chart", "chart": chart, "width": "Half"}],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
+		self.assertIn(secret, json.dumps(page_api.get_chart(chart)))
+
+		frappe.set_user(READER)
+		opened = page_api.get_chart(chart)
+		answer = page_api.get_chart_data(chart)
+		card = page_api.get_dashboard(dashboard.name)["items"][0]
+		for read in (
+			opened,
+			answer,
+			card,
+			frappe.client.get("Chart", chart),
+			frappe.read_doc("Chart", chart),
+		):
+			self.assertNotIn(secret, frappe.as_json(read))
+		# the card and the page draw the lock as before, and the chart is still the same chart
+		self.assertEqual(opened["locked"], "You cannot read Error Log")
+		self.assertEqual(answer["locked"], "You cannot read Error Log")
+		self.assertEqual(card["locked"], "You cannot read Error Log")
+		self.assertEqual(card["chart_doc"]["spec"]["group_by"], ["method"])
+		self.assertEqual(
+			card["chart_doc"]["spec"]["calculated"][0]["if"][0]["when"], [["method", "is", "set"]]
+		)
+
 	def test_a_filter_on_a_record_the_user_may_not_see_raises_and_the_page_is_told(self):
 		frappe.get_doc(
 			{"doctype": "User Permission", "user": READER, "allow": "Role", "for_value": "Desk User"}

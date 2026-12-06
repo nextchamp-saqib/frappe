@@ -2212,6 +2212,37 @@ def dump_filter(f: FilterItem):
 	return list(f)
 
 
+def without_values(stored):
+	"""A stored spec, or a part of one, with no value it compares or lists, which can name a record:
+	no filters, no order of one's own, and a new column's branches tell only which fields they test.
+	What is left still reads as a spec of the same metrics and sources."""
+	if isinstance(stored, list):
+		return [without_values(x) for x in stored]
+	if not isinstance(stored, dict):
+		return stored
+	out = {}
+	for k, v in stored.items():
+		if k == "filters":
+			continue
+		if k == "values" and "by" in stored:
+			continue
+		if k == "when":
+			v = [[field, "is", "set"] for field in _filtered_fields(v)]
+		out[k] = without_values(v)
+	return out
+
+
+def _filtered_fields(filters) -> list[str]:
+	"""The fields a stored list of filters names, in order, once each."""
+	fields = []
+	for f in filters if isinstance(filters, list) else ():
+		if isinstance(f, dict):
+			fields += _filtered_fields(next(iter(f.values()), None))
+		elif isinstance(f, list) and f and isinstance(f[0], str):
+			fields.append(f[0])
+	return list(dict.fromkeys(fields))
+
+
 def dump_column(c: Calculated) -> dict:
 	out = {"key": c.key, "label": c.label}
 	match c:

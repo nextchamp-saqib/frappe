@@ -21,6 +21,7 @@ from frappe.analytics.spec import (
 	refuse_overlapping_ranges,
 	rename_metric,
 	saved_metrics,
+	without_values,
 )
 from frappe.analytics.terms import like_text
 from frappe.model.document import Document
@@ -112,6 +113,23 @@ class Chart(Document):
 				del options["explore"]
 			if not self.flags.renaming_metric:
 				options = dump_options(options, self.chart_type)
+			self.options = json.dumps(options) if options else None
+
+	def apply_fieldlevel_read_permissions(self):
+		"""A chart the user may not compute is shown to them locked, by every method that reads it
+		(`frappe.read_doc`, the REST API, the form): its spec and options keep no filter value and no
+		other value of its sources, which name records they may not read."""
+		super().apply_fieldlevel_read_permissions()
+		from frappe.analytics.api import chart_access, read_chart
+
+		spec = read_chart(self)[0]
+		if spec is None or not chart_access(spec):
+			return
+		self.spec = frappe.as_json(without_values(json.loads(self.spec)), indent=1)
+		options = loads_options(self.options) if self.options else None
+		if isinstance(options, dict) and "explore" in options:
+			# Explore's steps hold the filters as they were picked
+			del options["explore"]
 			self.options = json.dumps(options) if options else None
 
 	def on_update(self):

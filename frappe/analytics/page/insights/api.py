@@ -361,7 +361,8 @@ def get_dashboard(name: str) -> dict:
 					item.chart
 				)
 			elif frappe.has_permission("Chart", "read", item.chart):
-				chart = frappe.get_cached_doc("Chart", item.chart)
+				# as its reader sees it: a locked chart without its values (`Chart.apply_fieldlevel_read_permissions`)
+				chart = frappe.read_doc("Chart", item.chart)
 				row["chart_doc"] = chart_of(chart)
 				if customize:
 					# a card whose chart Customize may change: the site's own, on its own chart
