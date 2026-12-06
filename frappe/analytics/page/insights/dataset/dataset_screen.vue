@@ -5,7 +5,7 @@
 // else who may read it sees its name, description, columns and rows, never its SQL.
 //
 // Mounted by the Insights page for /desk/insights/datasets/<name> and /desk/insights/datasets/new.
-import { computed, reactive, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { Alert, Button, call, Dropdown, TabButtons } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -17,7 +17,9 @@ import PanelTabs from "../builder_shell/panel_tabs.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
-import { read_from_query } from "../explore/state.js";
+import { rows_from } from "./stored_words.js";
+import { wait_refresh } from "./refresh.js";
+import { today } from "../dates.js";
 import { limited_note } from "../chart/chart_config.js";
 import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
 import RenameDialog from "../metric/rename_dialog.vue";
@@ -61,7 +63,15 @@ const can_write = ref(false);
 const changers = ref(null);
 // a System Manager reads a standard one's query, which no one changes here
 const shows_query = ref(false);
-const doc = reactive({ dataset_name: "", description: null, query: "", columns: [], roles: [] });
+const doc = reactive({
+	dataset_name: "",
+	description: null,
+	query: "",
+	columns: [],
+	roles: [],
+	refresh: "Live",
+	refresh_every: "Daily",
+});
 // another database it reads, by its Data Source's title, and what it holds there: SQL in that
 // database's own dialect, or one table read whole (choice 28 A)
 const source = ref(null);
@@ -70,6 +80,10 @@ const table = ref(null);
 let full = null; // the document as last read or saved, for Save
 const snapshot = ref("");
 const reads = ref([]);
+// how its rows are kept, as saved (`stored_state`, a System Manager's), and a Refresh now asked
+const stored_state = ref(null);
+const refresh_asking = ref(false);
+let watching = 0;
 const state = () =>
 	JSON.stringify({
 		query: doc.query,
@@ -79,6 +93,8 @@ const state = () =>
 		source: source.value,
 		kind: kind.value,
 		table: table.value,
+		refresh: doc.refresh,
+		refresh_every: doc.refresh === "Stored" ? doc.refresh_every : null,
 	});
 const dirty = computed(() => ready.value && state() !== snapshot.value);
 
@@ -109,7 +125,16 @@ async function load() {
 	rows_failed.value = null;
 	full = null;
 	reads.value = [];
-	Object.assign(doc, { dataset_name: "", description: null, query: "", columns: [], roles: [] });
+	stored_state.value = null;
+	Object.assign(doc, {
+		dataset_name: "",
+		description: null,
+		query: "",
+		columns: [],
+		roles: [],
+		refresh: "Live",
+		refresh_every: "Daily",
+	});
 	source.value = null;
 	kind.value = "SQL";
 	table.value = null;
@@ -165,11 +190,14 @@ function took(d) {
 			options: c.options || null,
 		})),
 		roles: (full?.roles || []).map((r) => r.role),
+		refresh: full?.refresh || "Live",
+		refresh_every: full?.refresh_every || "Daily",
 	});
 	source.value = d.data_source || full?.data_source || null;
 	kind.value = full?.kind === "Table" ? "Table" : "SQL";
 	table.value = full?.kind === "Table" ? full.table : null;
 	if (d.reads) reads.value = d.reads;
+	if (d.stored) took_stored(d.stored);
 	shows_query.value = Boolean(full) && !can_write.value && kind.value === "SQL";
 	snapshot.value = state();
 }
@@ -411,7 +439,10 @@ const shown = computed(() => {
 					pages: true,
 					// a reader whose User Permissions narrow the rows is told, in a chart's words
 					read_from: [
-						read_from_query(r.dataset_reads, __),
+						rows_from(r.dataset_reads, __, {
+							today: today(host.timezone),
+							locale: host.locale,
+						}),
 						limited_note(r.limited_by, { __ }),
 					]
 						.filter(Boolean)
@@ -457,6 +488,51 @@ const table_state = computed(() => {
 	return rows.value.rows.length ? "rows" : "empty";
 });
 
+// -- how its rows are kept (ticket 196): a System Manager's Refresh now, and the wait for it
+const stored_changed = computed(
+	() => ready.value && (stored_state.value?.refresh || "Live") !== doc.refresh
+);
+onBeforeUnmount(() => watching++);
+function took_stored(state) {
+	stored_state.value = state;
+	if (state?.refreshing) watch_refresh(state);
+}
+async function read_stored() {
+	if (is_new.value || !stored_state.value) return;
+	try {
+		took_stored(
+			await call("frappe.analytics.page.insights.api.get_stored_state", { name: name.value })
+		);
+	} catch {
+		// the line keeps what it said; the next visit asks again
+	}
+}
+// a refresh is a background job: wait while it runs, then say how it ended
+async function watch_refresh(state) {
+	const mine = ++watching;
+	const at = name.value;
+	const ended = await wait_refresh(call, at, state, {
+		alive: () => mine === watching && at === name.value,
+	});
+	if (!ended) return;
+	stored_state.value = ended;
+	if (ended.refreshing) return;
+	if (ended.last_error) host.notify?.(__("The refresh failed"), "red");
+	else host.notify?.(__("Refreshed"), "green");
+}
+async function refresh_now() {
+	refresh_asking.value = true;
+	try {
+		took_stored(
+			await call("frappe.analytics.page.insights.api.refresh_dataset", { name: name.value })
+		);
+	} catch (e) {
+		host.notify?.(error_text(e, __), "red");
+	} finally {
+		refresh_asking.value = false;
+	}
+}
+
 // -- Save
 const why_not_save = computed(() => {
 	if (kind.value === "Table" && !table.value) return __("Pick a table first");
@@ -485,6 +561,8 @@ function payload() {
 		description: doc.description || null,
 		columns: stored_columns(doc.columns),
 		roles: doc.roles.map((role) => ({ role })),
+		refresh: doc.refresh,
+		refresh_every: doc.refresh_every,
 	};
 }
 async function save() {
@@ -504,6 +582,7 @@ async function save() {
 		});
 		changed_since.value = false;
 		host.notify?.(__("Saved"), "green");
+		read_stored();
 	} catch (e) {
 		if (is_changed_since(e)) changed_since.value = true;
 		else host.notify?.(error_text(e, __), "red");
@@ -751,6 +830,10 @@ const columns_empty = computed(() => {
 						:copy_action="
 							changers?.standard && changers.can_duplicate ? duplicate : null
 						"
+						:stored_state="stored_state"
+						:stored_changed="stored_changed"
+						:refresh_asking="refresh_asking"
+						@refresh="refresh_now"
 					/>
 				</template>
 			</PanelTabs>

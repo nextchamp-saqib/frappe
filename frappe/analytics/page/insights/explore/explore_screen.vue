@@ -68,13 +68,14 @@ import {
 	offers_next,
 	other_after,
 	plural,
-	read_from_query,
 	reads_groups,
 	spec_filters,
 	takes_show,
 } from "./state.js";
 import { use_explore } from "./use_explore.js";
 import { failure_actions, read_failure } from "../data_source/words.js";
+import { rows_from } from "../dataset/stored_words.js";
+import { today } from "../dates.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -414,7 +415,7 @@ const table = computed(() => {
 					rows: r.rows,
 					total: r.total,
 					total_capped: !!r.total_capped,
-					read_from: read_from_query(r.dataset_reads, __),
+					read_from: rows_from(r.dataset_reads, __, { today: today(host.timezone), locale: host.locale }),
 			  }
 			: null;
 	}
@@ -425,7 +426,7 @@ const table = computed(() => {
 				rows: r.rows,
 				total: r.rows.length,
 				partial: r.partial || null,
-				read_from: read_from_query(r.dataset_reads, __),
+				read_from: rows_from(r.dataset_reads, __, { today: today(host.timezone), locale: host.locale }),
 		  }
 		: null;
 });

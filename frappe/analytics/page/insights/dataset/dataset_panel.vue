@@ -1,5 +1,5 @@
 <script setup>
-// A Dataset's panel (choice 24 A): Columns, Readers and Description, as a Metric's panel draws its
+// A Dataset's panel (choice 24 A): Columns, Rows (live or stored, ticket 196), Readers and Description, as a Metric's panel draws its
 // sections (grammar S1). A column is an item whose type picker sets its label and its type: where
 // its first values are names of one DocType, "Link · <DocType>" is offered first; a Link goes on to
 // its DocType, a Currency to its currency; a Link has a checkbox under it to ignore User
@@ -14,6 +14,7 @@ import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import LabelStep from "./label_step.vue";
+import StoredRows from "./stored_rows.vue";
 import {
 	column_problem,
 	currency_level,
@@ -40,7 +41,12 @@ const props = defineProps({
 	readonly_note: { type: String, default: "" },
 	// a standard one's Duplicate, beside the note, when the reader may make the copy
 	copy_action: { type: Function, default: null },
+	// a System Manager's: how its rows are kept, as saved (`stored_state`), and Refresh now
+	stored_state: { type: Object, default: null },
+	stored_changed: { type: Boolean, default: false },
+	refresh_asking: { type: Boolean, default: false },
 });
+const emit = defineEmits(["refresh"]);
 
 // -- the lists the pickers offer, asked once
 const lists = reactive({ doctypes: null, currencies: null, roles: null });
@@ -213,6 +219,15 @@ if (props.can_write)
 				/>
 			</template>
 		</Section>
+		<StoredRows
+			v-if="can_write || stored_state"
+			:doc="doc"
+			:can_write="can_write"
+			:state="stored_state"
+			:changed="stored_changed"
+			:asking="refresh_asking"
+			@refresh="emit('refresh')"
+		/>
 		<Section
 			v-if="can_write"
 			:title="__('Readers')"

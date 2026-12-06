@@ -52,6 +52,8 @@ import {
 import { can_retry, stale_note } from "../errors.js";
 import { failure_actions, read_failure } from "../data_source/words.js";
 import { go } from "../explore_link.js";
+import { card_as_of, failed_refresh } from "../dataset/stored_words.js";
+import { refresh_and_wait } from "../dataset/refresh.js";
 import { export_lines } from "../csv.js";
 
 const props = defineProps({
@@ -496,14 +498,20 @@ function bar_words(key, value) {
 const subtitle = computed(() =>
 	card_subtitle({
 		description: own_options.value.description,
-		period: card_period({
-			figure: figure_period.value,
-			range: period_text.value,
-			of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
-			// an empty number was read too: it names the period that left it empty; one that failed
-			// says the period it asked for, as its neighbours do (ticket 162's #12)
-			read: state.value !== "loading",
-		}),
+		period: [
+			card_period({
+				figure: figure_period.value,
+				range: period_text.value,
+				of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
+				// an empty number was read too: it names the period that left it empty; one that failed
+				// says the period it asked for, as its neighbours do (ticket 162's #12)
+				read: state.value !== "loading",
+			}),
+			// a Stored Dataset's rows say when they are from, beside the period (ticket 196)
+			as_of.value,
+		]
+			.filter(Boolean)
+			.join(" · "),
 		reached: reached_text.value,
 		own: own_filters_text.value,
 		notes: notes.value,
@@ -516,6 +524,26 @@ const subtitle = computed(() =>
 	})
 );
 const humanize = (fieldname) => field_words(fieldname, __);
+const when_words = () => ({ today: today(host.timezone), locale: host.locale });
+const as_of = computed(() => card_as_of(result.value?.dataset_reads, __, when_words()));
+// a failed refresh, said to a System Manager alone (the server says why to no one else)
+const refresh_failed = computed(() =>
+	failed_refresh(result.value?.dataset_reads, __, when_words())
+);
+const refreshing = ref(false);
+let closed = false;
+onBeforeUnmount(() => (closed = true));
+async function refresh_now() {
+	refreshing.value = true;
+	try {
+		await refresh_and_wait(call, refresh_failed.value.dataset, { alive: () => !closed });
+		if (!closed) load();
+	} catch (e) {
+		host.notify?.(error_text(e), "red");
+	} finally {
+		refreshing.value = false;
+	}
+}
 
 const is_number = computed(() => chart_type.value === "Number");
 const is_list = computed(() => chart_type.value === "List");
@@ -963,6 +991,29 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 						/>
 					</template>
 				</ResultState>
+				<!-- a Stored Dataset's refresh that failed, for a System Manager: its rows are older -->
+				<div
+					v-if="refresh_failed && !stale"
+					class="flex shrink-0 items-center gap-2 pt-2 text-p-sm text-ink-gray-6"
+					:class="on_number_card ? 'px-1' : ''"
+					role="alert"
+					:title="refresh_failed.why"
+					data-card-refresh-failed
+				>
+					<span
+						class="lucide-triangle-alert size-4 shrink-0 text-ink-amber-6"
+						aria-hidden="true"
+					/>
+					<span class="min-w-0 flex-1 truncate">{{ refresh_failed.short }}</span>
+					<Button
+						size="sm"
+						variant="subtle"
+						icon-left="lucide-refresh-cw"
+						:label="refreshing ? __('Refreshing…') : __('Refresh now')"
+						:loading="refreshing"
+						@click="refresh_now"
+					/>
+				</div>
 				<!-- a Refresh that failed: the card keeps what it showed and says when that was from -->
 				<div
 					v-if="stale"
