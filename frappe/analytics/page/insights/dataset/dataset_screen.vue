@@ -18,6 +18,7 @@ import PickerPopover from "../builder_shell/picker_popover.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import { read_from_query } from "../explore/state.js";
+import { limited_note } from "../chart/chart_config.js";
 import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
 import RenameDialog from "../metric/rename_dialog.vue";
 import { metric_holders } from "../in_use.js";
@@ -408,7 +409,13 @@ const shown = computed(() => {
 					rows: r.rows,
 					total: r.total,
 					pages: true,
-					read_from: read_from_query(r.dataset_reads, __),
+					// a reader whose User Permissions narrow the rows is told, in a chart's words
+					read_from: [
+						read_from_query(r.dataset_reads, __),
+						limited_note(r.limited_by, { __ }),
+					]
+						.filter(Boolean)
+						.join(" · "),
 			  }
 			: null;
 	}

@@ -55,6 +55,9 @@ async function read(start = 0, spec = props.chart.spec) {
 			// a Number card compares its last period with the one before
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
 			number: props.chart.chart_type === "Number" ? 1 : 0,
+			// a Number's change against a year before, as its options say
+			compare:
+				(props.chart.chart_type === "Number" && props.chart.options?.compare) || undefined,
 			// amounts of several currencies, one number per currency (S1)
 			apart: 1,
 		});
@@ -174,6 +177,7 @@ const number_card = computed(() => {
 	return number_figures(r.columns, r.rows, {
 		partial: r.partial,
 		covers: r.covers,
+		compare: r.compare,
 		locale: host.locale,
 		__,
 	});
@@ -352,6 +356,7 @@ defineExpose({ refresh, result, made_from });
 					:columns="result.columns"
 					:rows="result.rows"
 					:partial="result.partial"
+					:compare="result.compare || null"
 					:totals="result.totals || null"
 					:order="chart.spec?.order_by || null"
 					:range_end="result.covers?.end || null"

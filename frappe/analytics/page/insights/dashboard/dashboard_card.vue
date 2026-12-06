@@ -278,6 +278,7 @@ async function run_live() {
 		interval: run.interval || undefined,
 		compare_to_date: chart_type.value === "Number" ? 1 : 0,
 		number: chart_type.value === "Number" ? 1 : 0,
+		compare: (chart_type.value === "Number" && options.value?.compare) || undefined,
 		// a card is made in Edit: the draft's filters reach it as they will once it is saved
 		draft_filters: props.filters,
 		apart: 1,
@@ -523,6 +524,7 @@ const figures = computed(() =>
 		? number_figures(result.value.columns, result.value.rows, {
 				partial: result.value.partial,
 				covers: result.value.covers,
+				compare: result.value.compare,
 				locale: host.locale,
 				__,
 		  })
@@ -851,6 +853,7 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:columns="result.columns"
 					:rows="result.rows"
 					:partial="result.partial || null"
+					:compare="result.compare || null"
 					:totals="result.totals || null"
 					:order="own_spec?.order_by || null"
 					:range_end="result.covers?.end || null"

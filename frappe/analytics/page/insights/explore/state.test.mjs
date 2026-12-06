@@ -2068,3 +2068,39 @@ test("a linked Link to a tree is a tree, as the field on the source is (ticket 1
     undefined
   );
 });
+
+test("a spec with a balance or a value a year before does not open as steps: it is shown read only", () => {
+  const sum = {
+    key: "qty",
+    aggregate: "sum",
+    field: "actual_qty",
+    doctype: "Stock Ledger Entry",
+    date_field: "posting_date",
+  };
+  const by_month = { time: { field: "posting_date", interval: "month" } };
+  assert.ok(steps_from_spec({ version: 1, metrics: [sum], ...by_month }));
+  assert.equal(
+    steps_from_spec({
+      version: 2,
+      metrics: [{ ...sum, over_time: "to_date" }],
+      ...by_month,
+    }),
+    null
+  );
+  assert.equal(
+    steps_from_spec({
+      version: 2,
+      metrics: [sum, { ...sum, key: "ly", offset: "year" }],
+      ...by_month,
+    }),
+    null
+  );
+  assert.equal(
+    steps_from_spec({
+      version: 2,
+      metrics: [{ ...sum, show_as: "change", compare: "year" }],
+      ...by_month,
+    }),
+    null
+  );
+});

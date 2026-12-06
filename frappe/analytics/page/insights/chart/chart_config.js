@@ -1232,6 +1232,7 @@ function number_config(columns, rows, env) {
 	const n = number_figures(columns, rows, {
 		partial: env.partial,
 		covers: env.covers,
+		compare: env.compare,
 		locale: env.locale,
 		__: (text, args) => translate(env, text, args),
 	});

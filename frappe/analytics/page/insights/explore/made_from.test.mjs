@@ -138,3 +138,40 @@ test("a chart on a Dataset says it reads the Dataset", () => {
     ["Dataset"]
   );
 });
+
+test("a balance, a value a year before and a change against one open read only, and say so", () => {
+  const stock = {
+    key: "stock",
+    label: "Stock Qty",
+    aggregate: "sum",
+    field: "actual_qty",
+    doctype: "Stock Ledger Entry",
+    date_field: "posting_date",
+  };
+  assert.equal(
+    why_fixed({ metrics: [{ ...stock, over_time: "to_date" }] }),
+    "Stock Qty is a balance, read up to each period's end"
+  );
+  assert.equal(
+    why_fixed({
+      metrics: [
+        stock,
+        { ...stock, key: "ly", label: "Last year", offset: "year" },
+      ],
+    }),
+    "Last year is read a year before"
+  );
+  assert.equal(
+    why_fixed({
+      metrics: [
+        {
+          key: "s",
+          metric: "Net Sales",
+          show_as: "percent_change",
+          compare: "year",
+        },
+      ],
+    }),
+    "Net Sales is a change against a year before"
+  );
+});

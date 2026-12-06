@@ -532,6 +532,9 @@ export function use_explore(props, { embedded = false } = {}) {
 					compare_to_date: compares(i) ? 1 : 0,
 					// a Number card reads a value with no currency once (critic 6 #15)
 					number: type_at(i) === "Number" ? 1 : 0,
+					// a Number's change against a year before, as its options say
+					compare:
+						(type_at(i) === "Number" && steps.value[i].options?.compare) || undefined,
 					// a Table's total row: the spec run without its groups, right for an average too
 					totals: type_at(i) === "Table" ? 1 : 0,
 					// amounts of several currencies, one number per currency (S1)
@@ -1173,7 +1176,12 @@ export function use_explore(props, { embedded = false } = {}) {
 				} else {
 					next = await steps_for_spec(c.spec, c.chart_type);
 					if (next) {
-						next[next.length - 1].chart_type = c.chart_type;
+						// a chart made by the API keeps its options (a Number's `compare`), as a saved one
+						const { explore, ...options } = c.options || {};
+						Object.assign(next[next.length - 1], {
+							chart_type: c.chart_type,
+							...(Object.keys(options).length ? { options } : {}),
+						});
 						next_at = next.length - 1;
 					}
 				}

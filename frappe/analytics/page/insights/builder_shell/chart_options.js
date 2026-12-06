@@ -145,6 +145,8 @@ export function option_words(key, value, __ = ID) {
 			return __("the colours");
 		case "sparkline":
 			return __("the line under the number");
+		case "compare":
+			return value === "year" ? __("the change against a year before") : "";
 		case "show_values":
 			return __("data labels");
 		case "x_label":

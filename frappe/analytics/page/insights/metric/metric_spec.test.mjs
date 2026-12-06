@@ -77,3 +77,17 @@ test("a Metric's decimals are its places, as the spec reads a saved one", () => 
   assert.equal(metric_inline(fields, "Conversion").key, "conversion");
   assert.equal(metric_inline(fields, "Conversion").version, undefined);
 });
+
+test("a balance made by the API keeps its over_time through the page, as a version 2 spec", () => {
+  const stored = {
+    version: 2,
+    doctype: "Stock Ledger Entry",
+    aggregate: "sum",
+    field: "actual_qty",
+    date_field: "posting_date",
+    over_time: "to_date",
+  };
+  const fields = metric_fields(stored);
+  assert.equal(fields.over_time, "to_date");
+  assert.deepEqual(metric_spec(fields), stored);
+});

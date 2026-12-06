@@ -33,6 +33,8 @@ export const EDITED = [
 	"aggregate",
 	"field",
 	"date_field",
+	// a balance, made by the API: no control, kept through a save
+	"over_time",
 	"filters",
 	"formula",
 	"format",

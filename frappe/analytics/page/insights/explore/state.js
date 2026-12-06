@@ -1561,8 +1561,18 @@ export function steps_from_spec(spec, metric_info = () => null, { chart_type = n
 	return from_spec(spec, spec?.steps || {}, metric_info, chart_type, 0);
 }
 
+/** Whether a spec reads a balance (`over_time`), a value of another period (`offset`) or a change
+ * against one (`compare`): keys Explore has no control for yet. */
+export function reads_across_time(spec) {
+	return (spec?.metrics || [])
+		.flatMap((m) => [m, ...(m.parts || [])])
+		.some((m) => m.over_time || m.offset || m.compare);
+}
+
 function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
+	// a balance and a value a year before are made by the API: Explore shows them, read only
+	if (reads_across_time(spec)) return null;
 	// an "any of these" filter on a value opens only in the screens made for it
 	if (!plain_filters(spec)) return null;
 	const shown = filters_from_spec(spec.filters);

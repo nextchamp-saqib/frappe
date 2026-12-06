@@ -37,14 +37,16 @@ export function metric_fields(spec) {
 		date_field: s.date_field || null,
 		filters: (s.filters || []).map((f) => (Array.isArray(f) ? [...f] : f)),
 		currency: s.currency || null,
+		// a balance (`over_time: to_date`) is made by the API: the page keeps it, read only
+		over_time: s.over_time || null,
 	};
 }
 
 /** The spec a Metric stores of the page's fields. A formula's parts keep the keys they have in
  * `before` (the spec as stored), so a part renamed since keeps the key its answers carry. */
 export function metric_spec(d, before = null) {
-	// a Dataset's metric is a spec of the version that knows the key
-	const out = { version: d.type !== "Formula" && d.dataset ? 2 : 1 };
+	// a Dataset's metric, or a balance, is a spec of the version that knows the key
+	const out = { version: d.type !== "Formula" && (d.dataset || d.over_time) ? 2 : 1 };
 	if (d.type === "Formula") {
 		const kept = Object.fromEntries((before?.parts || []).map((p) => [p.metric, p.key]));
 		const taken = new Set();
@@ -69,6 +71,7 @@ export function metric_spec(d, before = null) {
 		const filters = typeof d.filters === "string" ? JSON.parse(d.filters || "[]") : d.filters;
 		if (filters?.length) out.filters = filters.map((f) => (Array.isArray(f) ? [...f] : f));
 		if (d.date_field) out.date_field = d.date_field;
+		if (d.over_time) out.over_time = d.over_time;
 		if (d.currency) out.currency = d.currency;
 	}
 	const format = d.currency ? "currency" : String(d.format || "Number").toLowerCase();

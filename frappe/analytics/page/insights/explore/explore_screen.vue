@@ -229,6 +229,7 @@ const number_card = computed(() => {
 	const n = number_figures(r.columns, r.rows, {
 		partial: r.partial,
 		covers: r.covers,
+		compare: r.compare,
 		locale: host.locale,
 		__,
 	});
@@ -1228,6 +1229,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:columns="shown_result.columns"
 							:rows="result.rows"
 							:partial="result.partial"
+							:compare="result.compare || null"
 							:range_end="result.covers?.end || null"
 							:covers="result.covers || null"
 							:options="chart_options"

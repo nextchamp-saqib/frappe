@@ -889,3 +889,56 @@ test("a count of nothing yet beside other values is 0 with its change, not a das
   assert.deepEqual(none.figures, []);
   assert.equal(none.nothing_yet, "Dec 2026");
 });
+
+test("a card compared with a year before says the same days a year before, with their year", () => {
+  const sales = { name: "sales", kind: "metric", aggregate: "sum" };
+  const out = number_figures(
+    [month, sales],
+    [
+      ["2026-10-01", 80],
+      ["2026-11-01", 120],
+    ],
+    {
+      partial: {
+        last: {
+          period: "2026-11-01",
+          previous: {
+            from: "2026-10-01",
+            to: "2026-10-29",
+            values: { sales: 80 },
+          },
+        },
+      },
+      compare: {
+        against: "year",
+        period: "2025-11-01",
+        from: "2025-11-01",
+        to: "2025-11-29",
+        values: { sales: 100 },
+      },
+    }
+  );
+  assert.equal(out.delta.value, 20);
+  assert.equal(out.delta.caption, "vs 1–29 Nov 2025");
+});
+
+test("with nothing a year before, a card compared with a year before has no change, never the month before", () => {
+  const sales = { name: "sales", kind: "metric", aggregate: "sum" };
+  const out = number_figures(
+    [month, sales],
+    [
+      ["2026-10-01", 80],
+      ["2026-11-01", 120],
+    ],
+    {
+      compare: {
+        against: "year",
+        period: "2025-11-01",
+        from: "2025-11-01",
+        to: "2025-11-30",
+        values: { sales: null },
+      },
+    }
+  );
+  assert.equal(out.delta, null);
+});

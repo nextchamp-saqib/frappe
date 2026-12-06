@@ -22,6 +22,8 @@ const props = defineProps({
 	rows: { type: Array, default: () => [] },
 	// the result's partial buckets (frappe.analytics.engine), when it has them
 	partial: { type: Object, default: null },
+	// a Number's change against a year before (the result's `compare`)
+	compare: { type: Object, default: null },
 	// what the reader's User Permissions limit the numbers to (the result's `limited_by`): said
 	limited_by: { type: Array, default: null },
 	// the result's totals, the spec run without its groups, for a Table's total row
@@ -86,6 +88,7 @@ const parsed = computed(() => {
 			config: chart_config(props.chart_type, props.columns, props.rows, props.options, {
 				...env,
 				partial: props.partial,
+				compare: props.compare || undefined,
 				limited_by: props.limited_by || undefined,
 				totals: props.totals || undefined,
 				range_end: props.range_end || undefined,

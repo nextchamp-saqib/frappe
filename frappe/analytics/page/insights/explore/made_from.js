@@ -58,6 +58,19 @@ export function why_fixed(spec, __ = ID) {
 	const plain = (filters) => (filters || []).every(Array.isArray);
 	const parts = (sp) => (sp.metrics || []).flatMap((m) => [m, ...(m.parts || [])]);
 	if (specs.some((sp) => sp.calculated?.length)) return __("it has a new column");
+	const values = specs.flatMap((sp) => parts(sp));
+	const balance = values.find((m) => m.over_time);
+	if (balance) return __("{0} is a balance, read up to each period's end", [name(balance)]);
+	const before = values.find((m) => m.offset);
+	if (before)
+		return before.offset === "year"
+			? __("{0} is read a year before", [name(before)])
+			: __("{0} is read a period before", [name(before)]);
+	const against = values.find((m) => m.compare);
+	if (against)
+		return against.compare === "year"
+			? __("{0} is a change against a year before", [name(against)])
+			: __("{0} is a change against the period before", [name(against)]);
 	if (
 		specs.some(
 			(sp) => !filters_from_spec(sp.filters) || parts(sp).some((p) => !plain(p.filters))
@@ -93,6 +106,8 @@ export function why_fixed(spec, __ = ID) {
 	if (sources.size > 1) return __("it reads more than one DocType or Metric");
 	return __("it reads a Metric Explore cannot open");
 }
+
+const name = (m) => m.label || m.metric || m.key;
 
 // a formula as a person reads it: "{net_sales} / {customers}" becomes "Net Sales / Customers"
 function words(formula) {

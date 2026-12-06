@@ -121,7 +121,7 @@ function figures_of(
 	columns,
 	rows,
 	metric,
-	{ partial = null, covers = null, locale, __ = ID, among = false } = {}
+	{ partial = null, covers = null, compare = null, locale, __ = ID, among = false } = {}
 ) {
 	const at = (name) => columns.findIndex((c) => c.name === name);
 	const m = at(metric.name);
@@ -245,7 +245,13 @@ function figures_of(
 		const is_partial =
 			partial?.last &&
 			String(last).slice(0, 10) === String(partial.last.period).slice(0, 10);
-		if (is_partial) {
+		if (compare?.against === "year") {
+			// a card whose change is against a year before (`options.Number.compare`): the same days
+			// then, never the period before; nothing then is no change
+			const was = compare.values?.[metric.name];
+			then = was === null || was === undefined ? null : number(was);
+			caption = __("vs {0}", [day_range(compare, locale, true)]);
+		} else if (is_partial) {
 			const previous = partial.last.previous;
 			if (previous) {
 				then = number(previous.values?.[metric.name]);
@@ -400,10 +406,17 @@ function period_before(iso, grain) {
 	return d.toISOString().slice(0, 10);
 }
 
-function day_range(range, locale) {
+function day_range(range, locale, with_year = false) {
 	const d = (v) => (v ? new Date(`${String(v).slice(0, 10)}T00:00:00`) : null);
 	const from = d(range.from);
 	const to = d(range.to);
+	// a year before says its year: "1–29 Feb 2024" is not this February; with no first day, its last
+	if (with_year && to) {
+		const days = from
+			? day_range(range, locale)
+			: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(to);
+		return `${days} ${to.getFullYear()}`;
+	}
 	if (!from || !to) return "";
 	const month = new Intl.DateTimeFormat(locale, { month: "short" }).format(to);
 	// one day is said once: "1 Nov", never "1–1 Nov" (critic 8 FH4)

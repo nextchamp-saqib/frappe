@@ -362,7 +362,13 @@ const format_text = computed(() =>
 					:placeholder="
 						m.fields_ready.value ? __('No date: no chart over time') : __('Loading…')
 					"
-					:value="doc.date_field && m.fields_ready.value ? __('by month') : ''"
+					:value="
+						!doc.date_field || !m.fields_ready.value
+							? ''
+							: doc.over_time === 'to_date'
+							? __('a balance at each month\'s end')
+							: __('by month')
+					"
 					:active="open?.what === 'date'"
 					:removable="false"
 					:readonly="!edit"

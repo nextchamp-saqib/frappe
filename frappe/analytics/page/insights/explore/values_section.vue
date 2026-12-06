@@ -101,7 +101,8 @@ function each_currency_at(k) {
 // in place of the item's other words: beside them it pushed the value's name out of a narrow panel
 function with_each_currency(value, k) {
 	if (!each_currency_at(k)) return value;
-	const each = __("in each currency");
+	// a balance says so in each currency too
+	const each = value === __("balance") ? __("balance in each currency") : __("in each currency");
 	return value && typeof value === "object" ? { ...value, text: each } : each;
 }
 const names = computed(() => ex.values?.value || ex.labels.value);
@@ -161,7 +162,10 @@ function value(n) {
 		const was = n.kind === "saved" ? n.name : product_name(n);
 		return other ? __("{0} · {1}", [was, other]) : was;
 	}
-	if (other) return other;
+	// a saved balance says so: its value at a period is every row up to the period's end
+	const balance = n.kind === "saved" && metric_balances.value.has(n.name);
+	if (other) return balance ? __("{0} · balance", [other]) : other;
+	if (balance) return __("balance");
 	if (n.kind === "saved") return __("saved metric");
 	if (n.kind === "formula") return __("formula");
 	if (!n.field || n.aggregate === "Count") return "";
@@ -174,6 +178,7 @@ function value(n) {
 // -- a value of another DocType (grammar U3, choice 6): it says which, and counts by its own date
 // and filters. A saved metric's DocType is the site's to say.
 const metric_doctypes = ref({});
+const metric_balances = ref(new Set());
 async function learn_metrics(names) {
 	const asked = names.filter((m) => !(m in metric_doctypes.value));
 	if (!asked.length) return;
@@ -184,6 +189,9 @@ async function learn_metrics(names) {
 	// a Metric on a Dataset is keyed apart: a DocType of the same name is another source
 	for (const m of found || []) out[m.name] = m.dataset ? `Dataset:${m.dataset}` : m.doctype;
 	metric_doctypes.value = out;
+	const balances = new Set(metric_balances.value);
+	for (const m of found || []) if (m.over_time === "to_date") balances.add(m.name);
+	metric_balances.value = balances;
 	// and its unit, which a formula over it follows (U5)
 	ex.metric_units.value = {
 		...ex.metric_units.value,
