@@ -302,6 +302,9 @@ def duplicate(doctype: str, name: str) -> dict:
 	if doctype not in standard.LOCKED:
 		frappe.throw(_("Not a DocType of Insights: {0}").format(doctype), frappe.PermissionError)
 	doc = frappe.read_doc(doctype, name)
+	if doctype == "Chart" and (spec := read_chart(doc)[0]) and (denied := chart_access(spec)):
+		# a copy of a chart the user may not compute would be theirs, and locked to them all the same
+		frappe.throw(_locked_message(denied), frappe.PermissionError, title=_("Not Duplicated"))
 	copy = frappe.copy_doc(doc)
 	copy.is_standard = 0
 	copy.module = None

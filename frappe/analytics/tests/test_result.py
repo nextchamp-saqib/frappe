@@ -230,6 +230,19 @@ class TestThePublicResult(IntegrationTestCase):
 			card["chart_doc"]["spec"]["calculated"][0]["if"][0]["when"], [["method", "is", "set"]]
 		)
 
+	def test_a_chart_the_user_may_not_compute_is_not_duplicated(self):
+		locked = self.chart(
+			"Number", {"version": 2, "metrics": [{"key": "n", "doctype": "Error Log", "aggregate": "count"}]}
+		)
+		readable = self.chart("Number", todos())
+		frappe.set_user(READER)
+		charts = frappe.db.count("Chart")
+		with self.assertRaisesRegex(frappe.PermissionError, "^You cannot read Error Log$"):
+			page_api.duplicate("Chart", locked)
+		self.assertEqual(frappe.db.count("Chart"), charts)
+		copy = page_api.duplicate("Chart", readable)["name"]
+		self.assertEqual(frappe.db.get_value("Chart", copy, "owner"), READER)
+
 	def test_a_filter_on_a_record_the_user_may_not_see_raises_and_the_page_is_told(self):
 		frappe.get_doc(
 			{"doctype": "User Permission", "user": READER, "allow": "Role", "for_value": "Desk User"}
