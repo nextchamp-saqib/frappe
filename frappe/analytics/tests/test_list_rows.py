@@ -215,3 +215,23 @@ class TestListRows(IntegrationTestCase):
 			):
 				with self.assertRaises(frappe.PermissionError, msg=asked):
 					page_api.get_list("Chart", **asked)
+
+	def test_a_metric_the_user_may_not_compute_opens_without_its_values(self):
+		"""As a Chart (ticket 202): the lists leave it out, and its single read keeps no value that names
+		a record of its sources; its save would write that back for everyone."""
+		secret = frappe.get_doc(
+			metric_doc(
+				f"{PREFIX} Secret Errors",
+				{"doctype": "Error Log", "aggregate": "count", "filters": [["method", "=", SECRET]]},
+			)
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Metric", secret.name, force=True)
+		with self.set_user(NONE):
+			self.assertNotIn(SECRET, frappe.as_json(frappe.read_doc("Metric", secret.name)))
+			shown = frappe.client.get("Metric", secret.name)
+			self.assertNotIn(SECRET, frappe.as_json(shown))
+			self.assertEqual(json.loads(shown["spec"])["doctype"], "Error Log")
+			with self.assertRaisesRegex(frappe.PermissionError, "^You cannot read Error Log$"):
+				frappe.get_doc(shown).validate()
+		with self.set_user(FULL):
+			self.assertIn(SECRET, frappe.client.get("Metric", secret.name)["spec"])

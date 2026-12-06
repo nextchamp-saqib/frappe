@@ -59,6 +59,8 @@ class Metric(Document):
 		standard.check_change(self)
 		if not self.spec:
 			frappe.throw(_("A Metric needs a spec"), title=_("Invalid Metric"))
+		if not self.is_new() and not self.flags.ignore_permissions:
+			self.check_can_compute()
 		metric = parse_stored_metric(self.spec, self.name)
 		if isinstance(metric, FormulaMetric):
 			metric = self.validate_parts(metric)
@@ -77,6 +79,25 @@ class Metric(Document):
 		self.document_type = None if isinstance(metric, FormulaMetric) else metric.doctype
 		# stored in one canonical form, so a change shows as a change in the metric's history
 		self.spec = frappe.as_json(dump_stored_metric(metric), indent=1)
+
+	def check_can_compute(self):
+		"""As a Chart's (`Chart.check_can_compute`): a user who may not compute the metric was shown it
+		without its values (`apply_fieldlevel_read_permissions`), and saves no change to it."""
+		from frappe.analytics.api import _locked_message
+		from frappe.analytics.page.insights.api import metric_access
+
+		if denied := metric_access(self.name):
+			frappe.throw(_locked_message(denied), frappe.PermissionError, title=_("Not Saved"))
+
+	def apply_fieldlevel_read_permissions(self):
+		"""As a Chart's: a metric the user may not compute opens without the values of its sources
+		(`hide_values`), by every method that reads it (`frappe.read_doc`, the REST API, the form)."""
+		super().apply_fieldlevel_read_permissions()
+		from frappe.analytics.doctype.chart.chart import hide_values
+		from frappe.analytics.page.insights.api import metric_access
+
+		if not self.is_new() and metric_access(self.name):
+			hide_values(self)
 
 	def validate_parts(self, metric: FormulaMetric) -> FormulaMetric:
 		"""Each part is another Metric, named as it is stored, and none reaches this one again."""
