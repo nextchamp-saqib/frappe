@@ -864,8 +864,15 @@ def chart_access(spec: Spec | Rows) -> list[str]:
 
 def _denied_sources(spec: Spec | Rows, seen: tuple = ()) -> list[str]:
 	"""The DocTypes behind the spec's metrics, through formulas and earlier steps, or behind a rows
-	query's source, that the user cannot read. `seen` holds the saved Metrics being visited."""
-	denied = [d for kind, name, parent in spec_sources(spec) for d in source_denied(kind, name, parent, seen)]
+	query's source, that the user cannot read. `seen` holds the saved Metrics being visited. Each
+	source is asked apart, as `list_conditions` asks it: one that cannot be read (a DocType or a
+	Metric gone) is refused when the chart is computed, and does not hide one the user may not read."""
+	denied = []
+	for kind, name, parent in spec_sources(spec):
+		try:
+			denied += source_denied(kind, name, parent, seen)
+		except (frappe.DoesNotExistError, frappe.ValidationError):
+			frappe.clear_last_message()
 	return list(dict.fromkeys(d for d in denied if d))
 
 

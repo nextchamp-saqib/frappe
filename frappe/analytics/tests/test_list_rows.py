@@ -235,3 +235,38 @@ class TestListRows(IntegrationTestCase):
 				frappe.get_doc(shown).validate()
 		with self.set_user(FULL):
 			self.assertIn(SECRET, frappe.client.get("Metric", secret.name)["spec"])
+
+	def test_a_denied_source_locks_whatever_else_is_wrong(self):
+		"""A chart or a formula with a source gone and one the user may not read: left out of their
+		lists, and locked on a single read and on the page, as each source is asked apart (ticket 202)."""
+		gone = "LR202 Gone"
+		chart = self.charts["both"]
+		spec = json.loads(frappe.db.get_value("Chart", chart, "spec"))
+		spec["metrics"][0]["doctype"] = gone  # a DocType since deleted, read before the denied one
+		frappe.db.set_value("Chart", chart, "spec", json.dumps(spec))
+		part = frappe.get_doc(
+			metric_doc(f"{PREFIX} Gone Part", {"doctype": "ToDo", "aggregate": "count"})
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Metric", part.name, force=True, ignore_missing=True)
+		formula = frappe.get_doc(
+			metric_doc(
+				f"{PREFIX} Formula",
+				{
+					"formula": "{a} + {b}",
+					"parts": [
+						{"key": "a", "metric": part.name},
+						{"key": "b", "metric": self.metric.name},
+					],
+				},
+			)
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Metric", formula.name, force=True)
+		frappe.db.delete("Metric", part.name)  # gone, and still named by the formula
+		frappe.clear_cache(doctype="Metric")
+		with self.set_user(NONE):
+			self.assertNotIn(chart, self.ours()["get_list"])
+			self.assertNotIn(SECRET, frappe.as_json(frappe.client.get("Chart", chart)))
+			rows = page_api.get_list("Chart", fields=["name"], filters=[["name", "=", chart]])
+			self.assertTrue(rows[0].locked)
+			self.assertNotIn(formula.name, self.ours("Metric")["get_list"])
+			self.assertEqual(page_api.metric_access(formula.name), ["Error Log"])
