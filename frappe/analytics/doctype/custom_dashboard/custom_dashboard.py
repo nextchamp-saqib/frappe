@@ -112,6 +112,17 @@ def may_customize(doc) -> bool:
 	return not frappe.conf.developer_mode or bool(doc.flags.layer or layer_of(doc.name))
 
 
+def compare_of(dashboard: str, filters_json: str | None) -> str | None:
+	"""What `dashboard`'s Number cards compare with, as `merged` reads it, from its `filters_json` and
+	one query: the site's comparison over the app's. A layer is only ever over a shipped Dashboard."""
+	from frappe.analytics.spec import parse_dashboard_compare
+
+	site = frappe.db.get_value("Custom Dashboard", {"dashboard": dashboard}, "compare")
+	if site:
+		return None if site == OWN else site
+	return parse_dashboard_compare(filters_json)
+
+
 def merged(doc):
 	"""`doc`, a Dashboard as read, with its site's layer on top; `doc` itself when it has none. The
 	result is a new document, never saved: the app's cards in the app's order, the hidden ones out,
@@ -191,7 +202,8 @@ def merge_cards(shipped: list[dict], rows) -> list[dict]:
 				card["width"] = row.get("width")
 		cards.append(card)
 
-	added_keys = _keys(r for r in rows if r.get("added"))
+	# a Text card the site added is the site's even when the app ships one of the same text
+	added_keys = [("Added", *k) if k[0] == "Text" else k for k in _keys(r for r in rows if r.get("added"))]
 	added_rows = iter(zip(added_keys, (r for r in rows if r.get("added")), strict=True))
 	shipped_iter = iter(zip(_keys(shipped_rows), shipped_rows, strict=True))
 	last_after = {}
@@ -202,7 +214,7 @@ def merge_cards(shipped: list[dict], rows) -> list[dict]:
 		at = [c["_key"] for c in cards]
 		if row.get("added"):
 			if key in at:
-				# a card the app now ships too: the app's
+				# a Chart the app now ships too: the app's card
 				continue
 			card = {
 				"name": row.get("name"),

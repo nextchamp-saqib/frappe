@@ -18,7 +18,7 @@ from frappe import _
 from frappe.analytics import OFTEN_GROUPED, check_enabled, datasets, engine, links
 from frappe.analytics.calculated import kind_of
 from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
-from frappe.analytics.doctype.custom_dashboard.custom_dashboard import merged
+from frappe.analytics.doctype.custom_dashboard import custom_dashboard
 from frappe.analytics.doctype.custom_dashboard.custom_dashboard import read as read_dashboard
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count, spec_doctypes
 from frappe.analytics.links import Links
@@ -42,7 +42,6 @@ from frappe.analytics.spec import (
 	loads_options,
 	parse,
 	parse_compare,
-	parse_dashboard_compare,
 	parse_dashboard_filters,
 	parse_filters,
 	parse_interval,
@@ -110,10 +109,9 @@ def dashboard_compare(dashboard: str | None) -> str | None:
 	if not dashboard:
 		return None
 	try:
-		if not frappe.db.exists("Dashboard", dashboard):
-			return None
-		# with the site's comparison over a shipped one's
-		return parse_dashboard_compare(merged(frappe.get_doc("Dashboard", dashboard)).get("filters_json"))
+		return custom_dashboard.compare_of(
+			dashboard, frappe.db.get_value("Dashboard", dashboard, "filters_json")
+		)
 	except SpecError:
 		frappe.clear_last_message()
 		return None

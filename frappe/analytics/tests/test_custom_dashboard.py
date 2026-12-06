@@ -236,6 +236,29 @@ class TestTheMerge(TestCustomDashboard):
 		self.assertEqual(marks[ONE], (False, False))
 		self.assertEqual([c["chart"] for c in answer["customize"]["shipped"]], [ONE, TWO, THREE, FOUR])
 
+	def test_reset_this_card_leaves_no_row_for_it(self):
+		customize([(FOUR, "Full"), ONE, TWO, THREE, self.site_chart])
+		# the editor's Reset this card: the card back at the app's place and width, then Save
+		customize([ONE, TWO, THREE, FOUR, self.site_chart])
+		self.assertEqual(
+			layer_rows(),
+			[
+				{
+					"item_type": "Chart",
+					"chart": self.site_chart,
+					"added": 1,
+					"insert_after": FOUR,
+					"width": "Half",
+				}
+			],
+		)
+		self.assertFalse(page_api.get_dashboard(BOARD)["items"][3]["customized"])
+
+	def test_a_text_card_of_the_apps_text_added_by_the_site_is_kept(self):
+		ship([ONE, ("Text", "Notes"), TWO])
+		customize([ONE, ("Text", "Notes"), TWO, ("Text", "Notes")])
+		self.assertEqual(drawn(), [ONE, "Notes", TWO, "Notes"])
+
 	def test_an_added_card_joins_every_filter_that_names_its_cards(self):
 		customize([ONE, TWO, THREE, FOUR, self.site_chart])
 		answer = page_api.get_dashboard(BOARD)
@@ -252,6 +275,8 @@ class TestTheMerge(TestCustomDashboard):
 		app = [custom_dashboard._card(i) for i in frappe.get_doc("Dashboard", BOARD).items]
 		pool = [*app, {"item_type": "Chart", "chart": FIVE, "width": "Third"}]
 		pool.append({"item_type": "Text", "text": "Ours", "width": "Full"})
+		# the site's own card of the app's text
+		pool.append({"item_type": "Text", "text": "Notes", "width": "Full"})
 		rng = random.Random(197)
 		for _ in range(200):
 			cards = rng.sample(pool, rng.randint(0, len(pool)))
@@ -457,6 +482,12 @@ class TestWhoMayCustomize(TestCustomDashboard):
 		self.assertRaises(frappe.PermissionError, page_api.reset_customization, BOARD)
 		frappe.clear_last_message()
 		self.assertIsNotNone(custom_dashboard.layer_of(BOARD))
+		# nor learns from Reset whether there is one
+		frappe.set_user("Administrator")
+		page_api.reset_customization(BOARD)
+		frappe.set_user(READER)
+		self.assertRaises(frappe.PermissionError, page_api.reset_customization, BOARD)
+		frappe.clear_last_message()
 
 	def test_an_added_card_is_a_chart_that_exists(self):
 		frappe.set_user(MANAGER)

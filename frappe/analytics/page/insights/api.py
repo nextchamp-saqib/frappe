@@ -400,7 +400,9 @@ def get_dashboard(name: str) -> dict:
 			"modified_by": layer.modified_by if layer else None,
 			"modified_by_name": frappe.utils.get_fullname(layer.modified_by) if layer else None,
 			# the app's cards, for Reset this card and a hidden card brought back
-			"shipped": doc.flags.shipped or [custom_dashboard._card(i) for i in doc.get("items") or []],
+			"shipped": doc.flags.shipped
+			if layer
+			else [custom_dashboard._card(i) for i in doc.get("items") or []],
 		}
 	# the dashboard's own lock names what to ask for, which a chart this version cannot read is not
 	if charts and locked == charts and not refused:
@@ -430,6 +432,8 @@ def save_customization(dashboard: str, values: str | dict, modified: str | None 
 def reset_customization(dashboard: str) -> None:
 	"""Delete the site's layer over the shipped `dashboard`: it is the app's again."""
 	check_enabled()
+	# before anything is read, so a reader learns nothing of a layer
+	frappe.has_permission("Custom Dashboard", "delete", throw=True)
 	frappe.has_permission("Dashboard", "read", dashboard, throw=True)
 	custom_dashboard.reset(dashboard)
 
