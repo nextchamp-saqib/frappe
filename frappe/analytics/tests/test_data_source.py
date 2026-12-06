@@ -14,7 +14,7 @@ import os
 import socket
 import threading
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.analytics import datasets
@@ -315,6 +315,39 @@ class TestDataSourceScreens(DataSourceTestCase):
 		# a page that read it before another save is told so
 		with self.refused(frappe.TimestampMismatchError):
 			page_api.save_data_source({**fields, "port": 3, "modified": out["modified"]}, name=out["name"])
+
+	def test_a_kept_password_goes_only_to_the_host_it_was_kept_for(self):
+		saved = make_source(f"{PREFIX} Kept", {**FAKE, "port": free_port()})
+		fields = {k: v for k, v in FAKE.items() if k != "password"}
+		sent = []
+
+		def get_db(**kwargs):
+			sent.append(kwargs.get("password"))
+			db = MagicMock()
+			db.connect.side_effect = ConnectionRefusedError()
+			return db
+
+		with patch("frappe.database.get_db", side_effect=get_db):
+			# tested at another host with no password typed: the kept one is not sent there
+			answer = page_api.test_data_source({**fields, "host": "localhost"}, name=saved.name)
+			self.assertFalse(answer["ok"])
+			self.assertIn("type the password", answer["message"])
+			self.assertNotIn(FAKE["password"], sent)
+			# with one typed, that one goes
+			page_api.test_data_source({**fields, "host": "localhost"}, password="typed", name=saved.name)
+			self.assertEqual(sent, ["typed"])
+		# saved at another host with no password typed: refused, so no later read sends it there
+		modified = str(saved.modified)
+		with self.refused() as caught:
+			page_api.save_data_source({**fields, "host": "localhost", "modified": modified}, name=saved.name)
+		self.assertIn("type the password", str(caught.exception))
+		self.assertEqual(frappe.db.get_value("Data Source", saved.name, "host"), FAKE["host"])
+		# typed with it: saved
+		out = page_api.save_data_source(
+			{**fields, "host": "localhost", "modified": modified}, password="new one", name=saved.name
+		)
+		self.assertEqual(out["host"], "localhost")
+		self.assertEqual(datasets.source_secret(saved.name), "new one")
 
 	def test_only_a_system_manager_uses_the_page_api(self):
 		make_source(f"{PREFIX} Theirs", FAKE)

@@ -411,7 +411,7 @@ def connect(settings, password: str | None = None):
 		host=host,
 		port=port,
 		user=settings.username,
-		password=password or (source_secret(settings.name) if settings.get("name") else None),
+		password=password or (kept_secret_for(settings, host) if settings.get("name") else None),
 		cur_db_name=settings.database_name,
 		db_type=DB_TYPES[settings.database_type],
 		ssl={"mode": "required" if settings.ssl_mode == "Required" else "disabled"},
@@ -434,22 +434,41 @@ def connect(settings, password: str | None = None):
 	return db
 
 
-def source_secret(name: str) -> str | None:
-	"""The Data Source's password, for its connect only."""
-	from frappe.utils.password import Auth, get_decrypted_password
+def kept_secret_for(settings, host: str) -> str | None:
+	"""The kept password of the Data Source `settings.name`, for the host and the kind of database
+	it was kept for only: settings that point elsewhere, as a test of an unsaved change may, would
+	send it to a server its System Manager names, who may never read it."""
+	saved = source_settings(settings.name)
+	if saved and (host, settings.database_type) != ((saved.host or "").strip(), saved.database_type):
+		raise SourceError(
+			_("its kept password is for {0}: type the password to connect to {1}").format(
+				frappe.bold(saved.host), frappe.bold(host)
+			)
+		)
+	return source_secret(settings.name)
 
-	try:
-		return get_decrypted_password("Data Source", name, "password")
-	except frappe.ValidationError:
-		frappe.clear_last_message()
-	kept = (
+
+def has_kept_secret(name: str) -> bool:
+	from frappe.utils.password import Auth
+
+	return bool(
 		frappe.qb.from_(Auth)
 		.select(Auth.name)
 		.where((Auth.doctype == "Data Source") & (Auth.name == name) & (Auth.fieldname == "password"))
 		.limit(1)
 		.run()
 	)
-	if kept:
+
+
+def source_secret(name: str) -> str | None:
+	"""The Data Source's password, for its connect only."""
+	from frappe.utils.password import get_decrypted_password
+
+	try:
+		return get_decrypted_password("Data Source", name, "password")
+	except frappe.ValidationError:
+		frappe.clear_last_message()
+	if has_kept_secret(name):
 		# a site restored without its encryption key
 		raise SourceError(_("its password cannot be read on this site: a System Manager must enter it again"))
 	return None

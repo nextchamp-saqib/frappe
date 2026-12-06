@@ -85,6 +85,7 @@ class DataSource(Document):
 			self.schema = (self.schema or "").strip() or "public"
 		else:
 			self.schema = None
+		self.check_kept_password()
 		if self.enabled:
 			try:
 				allowed = datasets.allowed_hosts()
@@ -94,6 +95,28 @@ class DataSource(Document):
 				frappe.throw(
 					_("Data Source {0}: {1}").format(frappe.bold(self.title), e), title=_("Data Source")
 				)
+
+	def check_kept_password(self):
+		"""A kept password goes only to the host and the kind of database it was typed for: one
+		pointed elsewhere takes a password typed with it (`datasets.kept_secret_for`)."""
+		before = None if self.is_new() else self.get_doc_before_save()
+		if not before or (self.host, self.database_type) == (
+			(before.host or "").strip(),
+			before.database_type,
+		):
+			return
+		typed = (
+			self.password
+			and set(self.password) != {"*"}
+			and "password" not in (self.flags.ignore_save_passwords or ())
+		)
+		if not typed and datasets.has_kept_secret(self.name):
+			frappe.throw(
+				_(
+					"Data Source {0}: its kept password is for {1}: type the password to connect to {2}"
+				).format(frappe.bold(self.title), frappe.bold(before.host), frappe.bold(self.host)),
+				title=_("Data Source"),
+			)
 
 	def get_password(self, fieldname="password", raise_exception=True):
 		"""A Data Source's password is never read back, by anyone: only its connect uses it."""
