@@ -235,7 +235,7 @@ function with_period(level) {
 }
 
 // -- a year before (choice 31 B): the period's list ends with what the chart compares with, and
-// the Filters show it as "Last year" under the period, removed by its ×. Over time only: a chart
+// the Filters show it as "A year before" under the period, removed by its ×: the period list's name. Over time only: a chart
 // with no date by a grain has no periods to match. A period that is not a date range has nothing
 // to compare.
 const compares = computed(
@@ -284,7 +284,7 @@ function with_compare(level) {
 		},
 	};
 }
-// "Last year" opens the comparison alone, on what it is now
+// "A year before" opens the comparison alone, on what it is now
 function edit_compare(el) {
 	if (props.readonly) return;
 	open.value = {
@@ -552,7 +552,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 		<Item
 			v-if="date_field && compares && step.year_before"
 			icon="lucide-calendar-sync"
-			:label="__('Last year')"
+			:label="__('A year before')"
 			:value="step.year_before === 'beside' ? __('beside it') : __('the change')"
 			:readonly="readonly"
 			:active="open?.index === 'compare'"
