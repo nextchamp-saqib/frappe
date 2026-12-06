@@ -226,7 +226,13 @@ export function skip_notes(
 		const k = s.filter?.[0];
 		if (!k || !(k in values)) continue;
 		const f = by_field[k];
-		if (s.reason === "record")
+		// a balance reads every row up to each period's end: a filter on its date would cut that
+		if (s.reason === "balance")
+			every(
+				k,
+				__("A balance reads every row up to each period's end: use the period instead")
+			);
+		else if (s.reason === "record")
 			every(
 				k,
 				__(

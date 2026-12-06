@@ -1220,6 +1220,11 @@ def _metric(value, where: str, part=False) -> Metric:
 	offset = None
 	if shape != "formula" and value.get("offset") is not None:
 		offset = _choice(value["offset"], f"{shape}.offset", f"{where}.offset")
+	if offset and compare:
+		# the period a change compares is read once: a year before's change has no year before it here
+		refuse(
+			_("{0}: a value read a period before is not shown as a change; read it as it is").format(where)
+		)
 	label = _text(value.get("label"), f"{where}.label", required=False)
 	if label and ("{" in label or "}" in label):
 		refuse(_("{0} cannot hold braces").format(f"{where}.label"))

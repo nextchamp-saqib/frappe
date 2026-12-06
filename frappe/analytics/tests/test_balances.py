@@ -290,6 +290,21 @@ class TestBalances(IntegrationTestCase):
 		got = values(run(spec({**metric, "dataset": DATASET}, group_by=["item"])))
 		self.assertEqual(got, values(run(spec(stock(), group_by=["item"]))))
 
+	def test_too_many_periods_to_fill_still_give_each_groups_balance(self):
+		from unittest.mock import patch
+
+		# an item whose rows are all before the range still has its balance, at the last period read
+		with patch("frappe.analytics.periods.MAX_FILLED_ROWS", 1):
+			result = run(spec(stock(), group_by=["item"], range={"from": "2025-02-01", "to": "2025-02-28"}))
+		got = values(result)
+		self.assertEqual(got[("2025-02-01", "i1")], sql_balance("2025-02-28", "and item = %s", ("i1",)))
+		self.assertEqual(got[("2025-02-01", "i2")], sql_balance("2025-02-28", "and item = %s", ("i2",)))
+
+	def test_a_tables_total_leaves_out_a_value_of_the_period_before(self):
+		result = api.query(spec(flow(), flow(key="prev", label="Prev", offset="previous")), totals=1)
+		self.assertIn("qty", result["totals"])
+		self.assertNotIn("prev", result["totals"])
+
 	# what a balance refuses, in the page's words
 
 	def test_what_a_balance_refuses(self):
@@ -525,6 +540,22 @@ class TestAYearBefore(IntegrationTestCase):
 			RunOptions(compare_to_date=True, number=True, compare="year"),
 		)
 		self.assertEqual(result["compare"]["values"], {"qty": 14 + 4 + 6})
+
+	def test_a_number_card_against_a_year_before_says_a_real_0(self):
+		# April 2025 has no row, nor April 2024: rows came before it, so it is 0, not no value
+		options = RunOptions(
+			time_range=CalendarRange("previous", "month"), compare_to_date=True, number=True, compare="year"
+		)
+		with self.freeze_time("2025-05-10"):
+			result = run(
+				spec(flow(key="n", label="Entries", aggregate="count", field=None), range=None), options
+			)
+		self.assertEqual(result["compare"]["values"], {"n": 0})
+
+	def test_a_value_a_year_before_is_not_shown_as_a_change(self):
+		with self.assertRaises(SpecError):
+			parse(spec(flow(offset="year", show_as="change", compare="year")))
+		frappe.clear_last_message()
 
 	def test_a_formula_of_a_value_and_its_year_before(self):
 		growth = {

@@ -685,3 +685,23 @@ test("a filter that reached some of a card's values names the others, after the 
     [["every customer", false]]
   );
 });
+
+test("a date filter a balance does not take says why: it reads every row up to each period's end", () => {
+  const notes = skip_notes({
+    skipped: [
+      {
+        metric: "stock",
+        filter: ["posting_date", ">=", "2026-11-01"],
+        reason: "balance",
+      },
+    ],
+    values: { posting_date: "2026-11-01" },
+    filters: [{ label: "Posting Date", fieldname: "posting_date" }],
+    title: "Stock in hand",
+  });
+  assert.equal(notes.length, 1);
+  assert.equal(
+    notes[0].why,
+    "A balance reads every row up to each period's end: use the period instead"
+  );
+});

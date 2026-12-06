@@ -220,15 +220,20 @@ def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 	`columns` say which groups keep them apart) total once per currency, as
 	`[{"currency", "value"}]`, never into one figure; an average over two companies of one currency
 	has none. No total for a value shown as a change or a
-	share, or under an each group (a record in several groups), where one run is not the total, nor
+	share or of the period before, or under an each group (a record in several groups), where one run is not the total, nor
 	when the run gives no row, as when amounts in several currencies are refused. Nothing under a
 	limit: its total is the sum of the rows shown, which the table adds itself."""
 	if spec.each_groups() or spec.limit:
 		return {}
 	# a value shown as a change or a share goes, and so does a formula that names one gone
 	metrics, gone = list(spec.metrics), set()
+	# so does a value of the period before: a total has no period, so no period before it
 	while dropped := [
-		m for m in metrics if m.show_as or set(FORMULA_REF.findall(getattr(m, "formula", None) or "")) & gone
+		m
+		for m in metrics
+		if m.show_as
+		or getattr(m, "offset", None) == "previous"
+		or set(FORMULA_REF.findall(getattr(m, "formula", None) or "")) & gone
 	]:
 		gone |= {m.key for m in dropped}
 		metrics = [m for m in metrics if m not in dropped]
@@ -812,8 +817,15 @@ class Query:
 		row = result["rows"][0] if result["rows"] else [None] * len(self.requested)
 		values = {}
 		for m, v in zip(self.requested, row, strict=False):
-			# nothing a year before is no value, not 0: the card says no change
-			values[m.key] = v if (v or m.key in read) else None
+			# before the first row is no value, not 0: the card says no change; a 0 after it is a 0
+			first = None if (v or m.key in read) else self.first_row(m)
+			if v or m.key in read:
+				values[m.key] = v
+			elif first is not None and first <= up_to:
+				# rows came before it: a count or a sum of nothing then is 0
+				values[m.key] = 0 if v is None and self.zero_when_empty(m) else v
+			else:
+				values[m.key] = None
 		return {
 			"against": "year",
 			"period": period,
@@ -1361,6 +1373,13 @@ class Query:
 		start, _end = self.date_bounds()
 		if not fill_periods(keys, self.interval, (start, self.read_up_to()), bool(self.group_by)):
 			self.empty_periods_not_filled = True
+			# too many to fill: a group whose rows are all before the range still has its balance, at
+			# the last period read
+			read = [k[0] for k in keys if k[0] is not None]
+			if read:
+				last = max(read, key=lambda p: period_of(self.interval, p))
+				held = {k[1:] for k in keys if k[0] is not None}
+				keys |= {(last, *k[1:]) for k in keys if k[0] is None and k[1:] not in held}
 		periods = {}
 		for key in keys:
 			if key[0] is not None:
