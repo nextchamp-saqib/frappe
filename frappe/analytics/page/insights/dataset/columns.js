@@ -79,7 +79,23 @@ export function stored_columns(columns) {
 		label: c.label || c.fieldname,
 		fieldtype: c.fieldtype,
 		options: c.options || null,
+		ignore_user_permissions: c.fieldtype === "Link" && c.ignore_user_permissions ? 1 : 0,
 	}));
+}
+
+/** The DocTypes whose User Permissions limit a reader's rows: of each Link column that does not
+ * ignore them, once each, in the columns' order. */
+export function limiting_doctypes(columns) {
+	const out = [];
+	for (const c of columns || [])
+		if (
+			c.fieldtype === "Link" &&
+			c.options &&
+			!c.ignore_user_permissions &&
+			!out.includes(c.options)
+		)
+			out.push(c.options);
+	return out;
 }
 
 /** The DocTypes a Link may name, as a list level of the step picker. */
@@ -250,11 +266,28 @@ export function and_list(names, __ = ID) {
 }
 
 /**
- * The one line under the readers (choice 26 A), always: every reader sees every row, and the User
- * Permissions of the DocTypes the query reads do not limit them here. `total`: the rows of the last
- * run, if known.
+ * The one line under the readers (choice 26 A), always. Where a Link column limits them (`limits`,
+ * its DocTypes), a reader sees the rows their User Permissions on those allow; else every reader
+ * sees every row, and the User Permissions of the DocTypes the query reads do not limit them here.
+ * `total`: the rows of the last run, if known.
  */
-export function readers_line({ roles, reads, total = null }, __ = ID) {
+export function readers_line({ roles, reads, limits = [], total = null }, __ = ID) {
+	if (limits.length) {
+		const on = and_list(limits, __);
+		if (!roles.length)
+			return __(
+				"Only System Managers read it. A reader you add sees the rows their User Permissions on {0} allow.",
+				[on]
+			);
+		if (total === null)
+			return __("Each reader sees the rows their User Permissions on {0} allow.", [on]);
+		return total === 1
+			? __("Each reader sees its 1 row if their User Permissions on {0} allow it.", [on])
+			: __(
+					"Each reader sees those of its {0} rows that their User Permissions on {1} allow.",
+					[total.toLocaleString(), on]
+			  );
+	}
 	const where = reads.length ? and_list(reads, __) : "";
 	if (!roles.length)
 		return where

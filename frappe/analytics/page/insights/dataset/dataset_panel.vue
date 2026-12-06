@@ -2,11 +2,12 @@
 // A Dataset's panel (choice 24 A): Columns, Readers and Description, as a Metric's panel draws its
 // sections (grammar S1). A column is an item whose type picker sets its label and its type: where
 // its first values are names of one DocType, "Link · <DocType>" is offered first; a Link goes on to
-// its DocType, a Currency to its currency. Readers are roles, with one line under them, always
-// (choice 26 A): every reader sees every row, whatever limits them on the DocTypes it reads. A
-// reader of the Dataset meets its columns and description as text, and no Readers.
+// its DocType, a Currency to its currency; a Link has a checkbox under it to ignore User
+// Permissions, as a DocField has. Readers are roles, with one line under them, always (choice 26
+// A): a reader sees the rows their User Permissions on its Link columns allow. A reader of the
+// Dataset meets its columns and description as text, and no Readers.
 import { computed, reactive, ref } from "vue";
-import { call, Textarea } from "frappe-ui";
+import { call, Checkbox, Textarea } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import Item from "../builder_shell/item.vue";
@@ -17,6 +18,7 @@ import {
 	column_problem,
 	currency_level,
 	doctype_level,
+	limiting_doctypes,
 	readers_line,
 	role_level,
 	type_current,
@@ -140,7 +142,15 @@ const people = (r) => {
 };
 
 const told = computed(() =>
-	readers_line({ roles: props.doc.roles, reads: props.reads, total: props.total }, __)
+	readers_line(
+		{
+			roles: props.doc.roles,
+			reads: props.reads,
+			limits: limiting_doctypes(props.doc.columns),
+			total: props.total,
+		},
+		__
+	)
 );
 // a reader's people are asked once, so each role on the list says how many hold it
 if (props.can_write)
@@ -178,21 +188,30 @@ if (props.can_write)
 			:readonly="!can_write"
 			data-section="columns"
 		>
-			<Item
-				v-for="c in columns_ready ? doc.columns : []"
-				:key="c.fieldname"
-				:icon="type_icon(c.fieldtype)"
-				:label="c.label || c.fieldname"
-				:value="type_words(c)"
-				:broken="can_write ? column_problem(c, doc.columns, __) : ''"
-				:note="c.label && c.label !== made_label(c.fieldname) ? c.fieldname : ''"
-				:active="open?.col === c"
-				:removable="false"
-				:readonly="!can_write"
-				:focus_key="`col:${c.fieldname}`"
-				:data-row="`col:${c.fieldname}`"
-				@open="(el) => open_type(c, el)"
-			/>
+			<template v-for="c in columns_ready ? doc.columns : []" :key="c.fieldname">
+				<Item
+					:icon="type_icon(c.fieldtype)"
+					:label="c.label || c.fieldname"
+					:value="type_words(c)"
+					:broken="can_write ? column_problem(c, doc.columns, __) : ''"
+					:note="c.label && c.label !== made_label(c.fieldname) ? c.fieldname : ''"
+					:active="open?.col === c"
+					:removable="false"
+					:readonly="!can_write"
+					:focus_key="`col:${c.fieldname}`"
+					:data-row="`col:${c.fieldname}`"
+					@open="(el) => open_type(c, el)"
+				/>
+				<Checkbox
+					v-if="can_write && c.fieldtype === 'Link' && c.options"
+					class="mb-1 pl-2"
+					size="sm"
+					:label="__('Ignore User Permissions')"
+					:model-value="Boolean(c.ignore_user_permissions)"
+					:data-ignore="c.fieldname"
+					@update:model-value="(v) => (c.ignore_user_permissions = v ? 1 : 0)"
+				/>
+			</template>
 		</Section>
 		<Section
 			v-if="can_write"

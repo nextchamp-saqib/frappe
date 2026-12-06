@@ -97,6 +97,9 @@ class Dataset(Document):
 					)
 			elif c.fieldtype != "Select":
 				c.options = None
+			if c.fieldtype != "Link":
+				# only a Link's DocType has User Permissions to ignore
+				c.ignore_user_permissions = 0
 
 	def on_update(self):
 		standard.export(self)

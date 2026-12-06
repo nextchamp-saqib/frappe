@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   column_problem,
   merge_columns,
+  limiting_doctypes,
   readers_line,
   stored_columns,
   type_level,
@@ -91,6 +92,51 @@ test("the readers' line names the DocTypes whose User Permissions do not apply, 
   assert.match(
     readers_line({ roles: ["A"], reads: [] }),
     /User Permissions do not apply here/
+  );
+});
+
+test("the readers' line says the Link columns' User Permissions limit the rows", () => {
+  assert.equal(
+    readers_line({
+      roles: ["Sales User"],
+      reads: ["Sales Invoice"],
+      limits: ["Company"],
+      total: 8244,
+    }),
+    `Each reader sees those of its ${(8244).toLocaleString()} rows that their User Permissions on Company allow.`
+  );
+  assert.match(
+    readers_line({ roles: [], reads: [], limits: ["Company", "Customer"] }),
+    /^Only System Managers read it\..*on Company and Customer allow\.$/
+  );
+  assert.equal(
+    readers_line({ roles: ["A"], reads: [], limits: ["Company"] }),
+    "Each reader sees the rows their User Permissions on Company allow."
+  );
+});
+
+test("a Link column that ignores User Permissions limits no one, and is saved so", () => {
+  const columns = [
+    { fieldname: "company", fieldtype: "Link", options: "Company" },
+    {
+      fieldname: "customer",
+      fieldtype: "Link",
+      options: "Customer",
+      ignore_user_permissions: 1,
+    },
+    { fieldname: "note", fieldtype: "Data" },
+    { fieldname: "seller", fieldtype: "Link", options: "Company" },
+  ];
+  assert.deepEqual(limiting_doctypes(columns), ["Company"]);
+  assert.deepEqual(
+    stored_columns(columns).map((c) => c.ignore_user_permissions),
+    [0, 1, 0, 0]
+  );
+  // a column no longer a Link has no User Permissions to ignore
+  assert.equal(
+    stored_columns([{ ...columns[1], fieldtype: "Data" }])[0]
+      .ignore_user_permissions,
+    0
   );
 });
 

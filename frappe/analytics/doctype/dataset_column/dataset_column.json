@@ -44,7 +44,7 @@
   },
   {
    "default": "0",
-   "description": "Kept for when User Permissions apply to a Dataset's Link columns: not read yet",
+   "description": "A reader's User Permissions on the Link's DocType do not limit the rows by this column",
    "fieldname": "ignore_user_permissions",
    "fieldtype": "Check",
    "label": "Ignore User Permissions"
@@ -53,7 +53,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-06 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset Column",
