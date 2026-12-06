@@ -966,8 +966,12 @@ def refuse_share(title: str, docshare, denied) -> None:
 	"""`validate_share` of Chart and Metric. The framework lists a document shared with a person
 	whatever `list_conditions` says, with its values, so one is shared only with a person who may
 	compute it: `denied()`, asked as them, is empty. Everyone cannot be asked, so a share with
-	everyone is refused. A person who loses a read after the share keeps it."""
+	everyone is refused. A person who loses a read after the share keeps it, and a change of a share
+	that keeps its read (write taken away) is not asked again."""
 	if not docshare.read:
+		return
+	before = docshare.get_doc_before_save()
+	if before and before.read and (before.user, before.everyone) == (docshare.user, docshare.everyone):
 		return
 	if docshare.everyone:
 		frappe.throw(

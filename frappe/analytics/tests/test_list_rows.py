@@ -285,6 +285,20 @@ class TestListRows(IntegrationTestCase):
 				frappe.share.add_docshare(doctype, name, everyone=1, read=1)
 			frappe.share.add_docshare(doctype, name, FULL, read=1)
 		frappe.share.add_docshare("Chart", todos, NONE, read=1)
+		# one made before the guard, or before the user lost a read, still changes: write taken away
+		old = frappe.get_doc(
+			{
+				"doctype": "DocShare",
+				"share_doctype": "Chart",
+				"share_name": errors,
+				"user": UP,
+				"read": 1,
+				"write": 1,
+			}
+		)
+		old.db_insert()
+		frappe.share.set_docshare_permission("Chart", errors, UP, "write", 0)
+		self.assertEqual(frappe.db.get_value("DocShare", old.name, ["read", "write"]), (1, 0))
 		with self.set_user(NONE):
 			self.assertEqual(self.ours()["get_list"], {todos})
 			self.assertNotIn(SECRET, json.dumps(frappe.get_list("Chart", fields=["spec"])))
