@@ -547,7 +547,7 @@ def filters_json_for_user(filters_json: str | None) -> str | None:
 	except (ValueError, frappe.ValidationError):
 		frappe.clear_last_message()
 		return filters_json
-	shown = _defaults_for_user(filters)
+	shown = [_default_for_user(f) for f in filters]
 	if shown == filters:
 		return filters_json
 	return json.dumps(dump_dashboard_filters(shown, compare), indent=1, ensure_ascii=False)
@@ -557,8 +557,16 @@ def filter_defaults_for_user(defaults: dict, filters: list[dict]) -> dict:
 	"""A site's defaults over a shipped dashboard's `filters` (`Custom Dashboard.filter_defaults`, by
 	fieldname), each as the page shows it (`_defaults_for_user`)."""
 	of = {f.get("fieldname"): f for f in filters}
-	shown = _defaults_for_user([{**of[k], "default": v} for k, v in defaults.items() if k in of])
-	return {**defaults, **{f["fieldname"]: f.get("default") for f in shown}}
+	return {
+		k: _default_for_user({**of[k], "default": v}).get("default") if k in of else v
+		for k, v in defaults.items()
+	}
+
+
+def _default_for_user(f: dict) -> dict:
+	"""One stored filter by `_defaults_for_user`, which reads filters as `clean_filters` leaves them:
+	one with no default is left as it is."""
+	return _defaults_for_user([f])[0] if f.get("default") not in (None, "", []) else f
 
 
 def keep_shown_defaults(filters: list[dict], stored: list[dict]) -> list[dict]:

@@ -180,8 +180,14 @@ def merged(doc):
 
 
 def read(name: str):
-	"""The Dashboard `name` as the user reads it, with its site's layer (`merged`)."""
-	return merged(frappe.read_doc("Dashboard", name))
+	"""The Dashboard `name` as the user reads it, with its site's layer (`merged`); its filters as
+	stored, as the page applies the user's defaults to them itself (`_filters_for_user`), once."""
+	doc = frappe.get_doc("Dashboard", name)
+	doc.check_permission("read")
+	stored = doc.get("filters_json")
+	doc.apply_fieldlevel_read_permissions()
+	doc.filters_json = stored
+	return merged(doc)
 
 
 def _card(item) -> dict:
