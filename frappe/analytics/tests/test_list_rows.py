@@ -11,6 +11,7 @@ import frappe
 import frappe.client
 import frappe.desk.reportview
 import frappe.desk.search
+import frappe.share
 from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
@@ -270,3 +271,21 @@ class TestListRows(IntegrationTestCase):
 			self.assertTrue(rows[0].locked)
 			self.assertNotIn(formula.name, self.ours("Metric")["get_list"])
 			self.assertEqual(page_api.metric_access(formula.name), ["Error Log"])
+
+	def test_a_chart_or_metric_is_shared_only_with_who_may_compute_it(self):
+		"""The framework lists a shared document whatever the list condition says, with its values: a
+		share with a person who may not compute it is refused (ticket 202)."""
+		errors, todos = self.charts["errors"], self.charts["todos"]
+		for doctype, name in (("Chart", errors), ("Metric", self.metric.name)):
+			with self.assertRaisesRegex(
+				frappe.ValidationError, "cannot be shared with .*: they cannot read Error Log"
+			):
+				frappe.share.add_docshare(doctype, name, NONE, read=1)
+			with self.assertRaisesRegex(frappe.ValidationError, "cannot be shared with everyone"):
+				frappe.share.add_docshare(doctype, name, everyone=1, read=1)
+			frappe.share.add_docshare(doctype, name, FULL, read=1)
+		frappe.share.add_docshare("Chart", todos, NONE, read=1)
+		with self.set_user(NONE):
+			self.assertEqual(self.ours()["get_list"], {todos})
+			self.assertNotIn(SECRET, json.dumps(frappe.get_list("Chart", fields=["spec"])))
+			self.assertEqual(self.ours("Metric")["get_list"], set())

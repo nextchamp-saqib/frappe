@@ -962,6 +962,33 @@ def set_sources(doc, spec: Spec | Rows | None) -> None:
 	)
 
 
+def refuse_share(title: str, docshare, denied) -> None:
+	"""`validate_share` of Chart and Metric. The framework lists a document shared with a person
+	whatever `list_conditions` says, with its values, so one is shared only with a person who may
+	compute it: `denied()`, asked as them, is empty. Everyone cannot be asked, so a share with
+	everyone is refused. A person who loses a read after the share keeps it."""
+	if not docshare.read:
+		return
+	if docshare.everyone:
+		frappe.throw(
+			_(
+				"{0} cannot be shared with everyone: share it with each person who can read what it reads"
+			).format(frappe.bold(title)),
+			title=_("Not Shared"),
+		)
+	with _as_user(docshare.user):
+		missing = denied()
+	if missing:
+		frappe.throw(
+			_("{0} cannot be shared with {1}: they cannot read {2}").format(
+				frappe.bold(title),
+				frappe.bold(frappe.utils.get_fullname(docshare.user)),
+				", ".join(_(d) for d in missing),
+			),
+			title=_("Not Shared"),
+		)
+
+
 @contextmanager
 def locked_listed():
 	"""Lists of Charts and Metrics read in here keep the ones the user may not compute: for a caller

@@ -147,6 +147,13 @@ class Chart(Document):
 		if spec is not None and chart_access(spec):
 			hide_values(self)
 
+	def validate_share(self, docshare):
+		"""Shared only with a person who may compute it (`refuse_share`)."""
+		from frappe.analytics.api import chart_access, read_chart, refuse_share
+
+		spec = read_chart(self)[0]
+		refuse_share(self.chart_name, docshare, lambda: chart_access(spec) if spec is not None else [])
+
 	def on_update(self):
 		standard.export(self)
 

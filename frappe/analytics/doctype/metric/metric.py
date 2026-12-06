@@ -99,6 +99,13 @@ class Metric(Document):
 		if not self.is_new() and metric_access(self.name):
 			hide_values(self)
 
+	def validate_share(self, docshare):
+		"""Shared only with a person who may compute it (`refuse_share`)."""
+		from frappe.analytics.api import refuse_share
+		from frappe.analytics.page.insights.api import metric_access
+
+		refuse_share(self.metric_name, docshare, lambda: metric_access(self.name))
+
 	def validate_parts(self, metric: FormulaMetric) -> FormulaMetric:
 		"""Each part is another Metric, named as it is stored, and none reaches this one again."""
 		for name in {p.metric for p in saved_parts(metric)}:
