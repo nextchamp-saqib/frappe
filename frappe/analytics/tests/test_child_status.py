@@ -202,6 +202,9 @@ class TestChildStatus(IntegrationTestCase):
 		# the parent's own status applies to its own metric
 		own = [["docstatus", "!=", 2]]
 		self.assertIn(orders.name, [m["name"] for m in page_api.search_metrics(names=names, filters=own)])
+		# a step with an "Or…" filter offers its metrics too: an any is a step's filter (ticket 199)
+		either = [{"any": [["docstatus", "!=", 2], ["name", "like", "%"]]}]
+		self.assertIn(orders.name, [m["name"] for m in page_api.search_metrics(names=names, filters=either)])
 		self.assertEqual(
 			page_api.query({"version": 1, "metrics": [{"metric": orders.name}], "filters": own})["rows"],
 			[[2]],

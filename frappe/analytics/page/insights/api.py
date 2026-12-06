@@ -1294,7 +1294,7 @@ def search_metrics(
 	those every one of these filters applies to, as a value beside the step's. `text` is tried as
 	typed, then by its stem only when that finds none (terms.search_likes)."""
 	check_enabled()
-	under = parse_filters(loads(filters) or [], "filters")
+	under = parse_filters(loads(filters) or [], "filters", any_of=True)
 	for like in search_likes(text) if text else [None]:
 		if found := _search_metrics(like, doctype, names, under):
 			return found
