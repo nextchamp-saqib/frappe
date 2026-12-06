@@ -652,10 +652,12 @@ def preview(query: str, data_source: str | None = None, kind: str = "SQL", table
 		if c["fieldtype"] == "Data":
 			c["names_of"] = names_of(c["fieldname"], [r[i] for r in rows[:SAMPLE]], reads)
 	left_out = [] if kind == "SQL" else [c["fieldname"] for c in columns if not nameable(c["fieldname"])]
+	# each row keeps the values of the columns kept, in their places
+	kept = [i for i, c in enumerate(columns) if c["fieldname"] not in left_out]
 	return {
-		"columns": [c for c in columns if c["fieldname"] not in left_out],
+		"columns": [columns[i] for i in kept],
 		"left_out": left_out,
-		"rows": [list(r) for r in rows[:SAMPLE]],
+		"rows": [[r[i] for i in kept] for r in rows[:SAMPLE]],
 		"total": len(rows),
 		"seconds": seconds,
 		"reads": reads,

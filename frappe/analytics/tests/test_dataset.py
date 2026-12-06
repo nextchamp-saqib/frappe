@@ -168,6 +168,15 @@ class TestDatasetDocument(IntegrationTestCase):
 		).insert()
 		self.assertEqual([c.fieldname for c in doc.columns], names)
 
+	def test_a_tables_preview_keeps_each_value_under_its_own_column(self):
+		# a field added after `_user_tags` (ToDo's `character`, a later app's field) is drawn with its
+		# own values, not those of the column left out before it (ticket 200)
+		names = ["name", "_user_tags", "_seen", "character"]
+		with patch.object(datasets, "read_rows", return_value=(names, [("T1", None, "[]", "A")])):
+			found = datasets.preview("", kind="Table", table="tabToDo")
+		self.assertEqual([c["fieldname"] for c in found["columns"]], ["name", "character"])
+		self.assertEqual(found["rows"], [["T1", "A"]])
+
 	def test_a_link_names_a_doctype_and_an_amount_says_its_currency(self):
 		cases = [
 			({"fieldname": "region", "fieldtype": "Link", "options": "Not A DocType"}, "must name a DocType"),
