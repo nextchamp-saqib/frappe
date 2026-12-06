@@ -149,6 +149,25 @@ class TestDatasetDocument(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "not a column name"):
 			frappe.get_doc(dataset_doc(query=query, columns=())).insert()
 
+	def test_a_table_saves_with_the_columns_its_screen_was_offered(self):
+		# a DocType's table has `_user_tags`: the screen is offered only the columns a spec can name,
+		# and saves them (ticket 199: it was offered all, and the save refused `_user_tags`)
+		found = datasets.preview("", kind="Table", table="tabRole")
+		names = [c["fieldname"] for c in found["columns"]]
+		self.assertIn("role_name", names)
+		self.assertIn("_user_tags", found["left_out"])
+		self.assertNotIn("_user_tags", names)
+		doc = frappe.get_doc(
+			{
+				"doctype": "Dataset",
+				"dataset_name": "DS Roles",
+				"kind": "Table",
+				"table": "tabRole",
+				"columns": [{k: c[k] for k in ("fieldname", "label", "fieldtype")} for c in found["columns"]],
+			}
+		).insert()
+		self.assertEqual([c.fieldname for c in doc.columns], names)
+
 	def test_a_link_names_a_doctype_and_an_amount_says_its_currency(self):
 		cases = [
 			({"fieldname": "region", "fieldtype": "Link", "options": "Not A DocType"}, "must name a DocType"),

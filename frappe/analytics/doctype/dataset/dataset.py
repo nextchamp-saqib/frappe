@@ -70,8 +70,7 @@ class Dataset(Document):
 		names, rows = datasets.dataset_rows(self, datasets.SAMPLE, label)
 		if not self.columns:
 			for c in datasets.guess_columns(names, rows):
-				# a table's column a spec cannot name is left out: a SQL Dataset can rename it
-				if self.kind == "SQL" or datasets.FIELDNAME.fullmatch(c["fieldname"]):
+				if self.kind == "SQL" or datasets.nameable(c["fieldname"]):
 					self.append("columns", c)
 		datasets.check_columns(self.columns, names, label)
 		self.validate_options()

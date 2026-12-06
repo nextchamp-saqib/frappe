@@ -651,8 +651,10 @@ def preview(query: str, data_source: str | None = None, kind: str = "SQL", table
 	for i, c in enumerate(columns):
 		if c["fieldtype"] == "Data":
 			c["names_of"] = names_of(c["fieldname"], [r[i] for r in rows[:SAMPLE]], reads)
+	left_out = [] if kind == "SQL" else [c["fieldname"] for c in columns if not nameable(c["fieldname"])]
 	return {
-		"columns": columns,
+		"columns": [c for c in columns if c["fieldname"] not in left_out],
+		"left_out": left_out,
 		"rows": [list(r) for r in rows[:SAMPLE]],
 		"total": len(rows),
 		"seconds": seconds,
@@ -702,11 +704,17 @@ def names_of(fieldname: str, values: list, reads: list[str]) -> str | None:
 	return None
 
 
+def nameable(fieldname: str) -> bool:
+	"""A column a spec can name. A table's other columns (`_user_tags`, `CustomerID`) are left out of
+	a Table Dataset: a SQL Dataset can rename them."""
+	return bool(FIELDNAME.fullmatch(fieldname or ""))
+
+
 def check_columns(columns, names: list[str], label: str):
 	"""Each declared column is one the query gives, named as a spec can name it, once."""
 	seen = set()
 	for c in columns:
-		if not FIELDNAME.fullmatch(c.fieldname or ""):
+		if not nameable(c.fieldname):
 			frappe.throw(
 				_(
 					"{0}: {1} is not a column name: use lower-case letters, digits and _, starting with a letter (in the query: {2})"

@@ -476,10 +476,25 @@ const said = computed(() => {
 	const r = run.value;
 	if (!r) return "";
 	const n = r.total.toLocaleString(host.locale || undefined);
-	return r.total === 1
-		? __("1 row · read in {0} s", [r.seconds])
-		: __("{0} rows · read in {1} s", [n, r.seconds]);
+	const line =
+		r.total === 1
+			? __("1 row · read in {0} s", [r.seconds])
+			: __("{0} rows · read in {1} s", [n, r.seconds]);
+	const out = r.left_out?.length || 0;
+	if (!out) return line;
+	return out === 1
+		? __("{0} · 1 column left out", [line])
+		: __("{0} · {1} columns left out", [line, out]);
 });
+// a table's columns a chart cannot name, left out of a Table Dataset: which, and the way to them
+const left_out_why = computed(() =>
+	run.value?.left_out?.length
+		? __(
+				"Left out: {0}. A column's name must be lower-case letters, digits and _. Use SQL to rename one: {1}",
+				[run.value.left_out.join(", "), "select ... as total_amount"]
+		  )
+		: ""
+);
 const rows_failed_actions = computed(() => failure_actions(rows_failed.value, __));
 const table_state = computed(() => {
 	if (can_write.value) return shown.value?.rows.length ? "rows" : "empty";
@@ -885,6 +900,7 @@ const columns_empty = computed(() => {
 						v-if="kind === 'Table' && run && said"
 						class="ml-auto text-sm tabular-nums text-ink-gray-5"
 						data-dataset="table-said"
+						:title="left_out_why || undefined"
 					>
 						{{ said }}
 					</p>
