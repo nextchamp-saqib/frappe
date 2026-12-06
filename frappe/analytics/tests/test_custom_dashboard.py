@@ -490,6 +490,46 @@ class TestWhoMayCustomize(TestCustomDashboard):
 		frappe.set_user("Administrator")
 		self.assertEqual(json.loads(custom_dashboard.layer_of(BOARD).filter_defaults), {"owner": SYSTEM})
 
+	def test_a_single_read_names_no_default_the_user_may_not_read(self):
+		"""The form and the REST API read a dashboard's defaults as the page shows them (ticket 202):
+		one the user's User Permissions forbid is not named; a save of what was read keeps the stored
+		one. A list gives the default as stored."""
+		owner = {"label": "Owner", "fieldname": "owner", "fieldtype": "Link", "options": "User"}
+		app = {**owner, "default": READER, "applies_to": [ONE, TWO]}
+		ship([ONE, TWO, THREE, FOUR], filters=[app])
+		customize(
+			[ONE, TWO, THREE, FOUR],
+			filters_json=json.dumps({"version": 1, "filters": [{**app, "default": SYSTEM}]}),
+		)
+		own = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": "ACD Own Read",
+				"filters_json": json.dumps({"version": 1, "filters": [{**owner, "default": SYSTEM}]}),
+			}
+		).insert()
+		layer = custom_dashboard.layer_of(BOARD).name
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": MANAGER, "allow": "User", "for_value": MANAGER}
+		).insert(ignore_permissions=True)
+		frappe.set_user(MANAGER)
+		for read in (frappe.read_doc("Dashboard", BOARD), frappe.client.get("Dashboard", BOARD)):
+			self.assertNotIn(READER, frappe.as_json(read))
+			self.assertEqual(json.loads(read.get("filters_json"))["filters"][0]["default"], MANAGER)
+		read = frappe.client.get("Custom Dashboard", layer)
+		self.assertEqual(json.loads(read["filter_defaults"]), {"owner": MANAGER})
+		frappe.client.save({**read, "time_interval": "Week"})
+		read = frappe.client.get("Dashboard", own.name)
+		self.assertEqual(json.loads(read.get("filters_json"))["filters"][0]["default"], MANAGER)
+		frappe.client.save({**read, "time_interval": "Week"})
+		self.assertIn(
+			SYSTEM,
+			frappe.get_list("Dashboard", fields=["filters_json"], filters={"name": own.name})[0].filters_json,
+		)
+		frappe.set_user("Administrator")
+		self.assertEqual(json.loads(custom_dashboard.layer_of(BOARD).filter_defaults), {"owner": SYSTEM})
+		self.assertIn(SYSTEM, frappe.db.get_value("Dashboard", own.name, "filters_json"))
+
 	def test_a_default_a_manager_may_not_use_is_kept_when_they_save_a_sites_own_dashboard(self):
 		# the same as on a shipped one, through Edit's save of a site's own dashboard (ticket 200)
 		owner = {"label": "Owner", "fieldname": "owner", "fieldtype": "Link", "options": "User"}

@@ -48,6 +48,15 @@ class Dashboard(Document):
 		if analytics_enabled() and (self.get("items") or not (self.get("charts") or self.get("cards"))):
 			self.set_onload("route", ["insights", "dashboards", self.name])
 
+	def apply_fieldlevel_read_permissions(self):
+		"""The form and the REST API read each filter default as the page shows it: none the user's
+		User Permissions forbid (`filters_json_for_user`)."""
+		super().apply_fieldlevel_read_permissions()
+		if self.get("filters_json"):
+			from frappe.analytics.page.insights.api import filters_json_for_user
+
+			self.filters_json = filters_json_for_user(self.filters_json)
+
 	def clear_cache(self):
 		from frappe.desk.doctype.sidebar.sidebar import clear_computed_base_for
 

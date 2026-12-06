@@ -86,9 +86,36 @@ class CustomDashboard(Document):
 		defaults = _loads(self.filter_defaults)
 		if defaults is not None and not isinstance(defaults, dict):
 			frappe.throw(_("A filter's default is kept by its fieldname"), title=_("Not Customized"))
+		before = self.get_doc_before_save()
+		if defaults and before and (stored := _loads(before.filter_defaults)):
+			# one left as the person read it keeps the stored one (`apply_fieldlevel_read_permissions`)
+			shown = self.defaults_for_user(stored)
+			for k in defaults:
+				if k in stored and _plain(defaults[k]) == _plain(shown.get(k)):
+					defaults[k] = stored[k]
 		self.filter_defaults = json.dumps(defaults, ensure_ascii=False) if defaults else None
 		if self.time_range and self.time_range != OWN:
 			self.time_range = json.dumps(dump_period(parse_period(self.time_range)))
+
+	def apply_fieldlevel_read_permissions(self):
+		"""The form and the REST API read each default as the page shows it: none the user's User
+		Permissions forbid (`filter_defaults_for_user`)."""
+		super().apply_fieldlevel_read_permissions()
+		defaults = _loads(self.filter_defaults)
+		if isinstance(defaults, dict) and defaults:
+			self.filter_defaults = json.dumps(self.defaults_for_user(defaults), ensure_ascii=False)
+
+	def defaults_for_user(self, defaults: dict) -> dict:
+		from frappe.analytics.page.insights.api import filter_defaults_for_user
+		from frappe.analytics.spec import parse_dashboard_filters
+
+		filters_json = frappe.db.get_value("Dashboard", self.dashboard, "filters_json")
+		try:
+			filters = parse_dashboard_filters(filters_json)
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+			return defaults
+		return filter_defaults_for_user(defaults, filters)
 
 
 def is_shipped(doc) -> bool:

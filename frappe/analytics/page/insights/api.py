@@ -57,6 +57,7 @@ from frappe.analytics.spec import (
 	SavedMetric,
 	Spec,
 	dump,
+	dump_dashboard_filters,
 	dump_period,
 	dump_rows,
 	dump_stored_metric,
@@ -533,6 +534,31 @@ def _defaults_for_user(filters: list[dict]) -> list[dict]:
 			f["default"] = preferred[0] if preferred else allowed[0] if len(allowed) == 1 else ""
 		out.append(f)
 	return out
+
+
+def filters_json_for_user(filters_json: str | None) -> str | None:
+	"""`Dashboard.filters_json` as the user reads it in the form and the REST API: each default as the
+	page shows it (`_defaults_for_user`), so a single read names no record their User Permissions
+	forbid. A save of it keeps the stored one (`keep_shown_defaults`). Text this version cannot read,
+	such as Desk's own, is left as it is."""
+	try:
+		filters = parse_dashboard_filters(filters_json)
+		compare = parse_dashboard_compare(filters_json)
+	except (ValueError, frappe.ValidationError):
+		frappe.clear_last_message()
+		return filters_json
+	shown = _defaults_for_user(filters)
+	if shown == filters:
+		return filters_json
+	return json.dumps(dump_dashboard_filters(shown, compare), indent=1, ensure_ascii=False)
+
+
+def filter_defaults_for_user(defaults: dict, filters: list[dict]) -> dict:
+	"""A site's defaults over a shipped dashboard's `filters` (`Custom Dashboard.filter_defaults`, by
+	fieldname), each as the page shows it (`_defaults_for_user`)."""
+	of = {f.get("fieldname"): f for f in filters}
+	shown = _defaults_for_user([{**of[k], "default": v} for k, v in defaults.items() if k in of])
+	return {**defaults, **{f["fieldname"]: f.get("default") for f in shown}}
 
 
 def keep_shown_defaults(filters: list[dict], stored: list[dict]) -> list[dict]:
