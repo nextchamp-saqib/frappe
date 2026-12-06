@@ -35,6 +35,7 @@ from frappe.analytics.spec import (
 	dump_stored_metric,
 	key_of,
 	parse,
+	parse_dashboard_compare,
 	parse_dashboard_filters,
 	parse_options,
 	parse_rows,
@@ -1051,6 +1052,8 @@ NUMBER_AGAINST_A_YEAR = {"version": 2, "compare": "year"}
 
 # what `Dashboard.filters_json` stores
 DASHBOARD_FILTERS = {"version": 1, "filters": [{"label": "Company", "fieldname": "company"}]}
+# a dashboard whose Number cards all compare with a year before (32 B)
+DASHBOARD_COMPARE = {"version": 2, "filters": [], "compare": "year"}
 
 
 def places_read(read, value) -> set[str]:
@@ -1102,6 +1105,7 @@ def every_reader():
 	yield "stored list", lambda v: parse_stored(v, "List"), ROWS_EXAMPLES["doctype"]
 	yield "stored bar", lambda v: parse_stored(v, "Bar"), EXAMPLES["saved"]
 	yield "dashboard filters", parse_dashboard_filters, DASHBOARD_FILTERS
+	yield "dashboard compare", parse_dashboard_compare, DASHBOARD_COMPARE
 	yield "number against a year", lambda v: parse_options(v, "Number"), NUMBER_AGAINST_A_YEAR
 	# what a Metric holds
 	for name, value in STORED_METRICS.items():

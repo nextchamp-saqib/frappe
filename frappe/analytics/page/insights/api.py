@@ -58,6 +58,7 @@ from frappe.analytics.spec import (
 	leaves,
 	loads,
 	parse,
+	parse_dashboard_compare,
 	parse_dashboard_filters,
 	parse_filters,
 	parse_period,
@@ -127,12 +128,24 @@ def get_chart_data(
 	way: str | None = None,
 	draft_filters: str | list | None = None,
 	apart: bool | int = False,
+	compare: str | None = None,
 ) -> dict:
 	"""A saved Chart and its whole result, as a card draws it (`frappe.analytics.api.chart_result`):
 	`chart`, `run`, and `result`, or `locked` with the reason."""
 	check_enabled()
 	return chart_result(
-		chart, filters, time_range, dashboard, interval, start, page_length, way, draft_filters, apart, True
+		chart,
+		filters,
+		time_range,
+		dashboard,
+		interval,
+		start,
+		page_length,
+		way,
+		draft_filters,
+		apart,
+		True,
+		compare=compare,
 	)
 
 
@@ -349,6 +362,8 @@ def get_dashboard(name: str) -> dict:
 		"name": doc.name,
 		"dashboard_name": doc.dashboard_name,
 		"filters": _filters_for_user(parse_dashboard_filters(doc.get("filters_json"))),
+		# what every Number card compares with while it is set: "year"; none is each card's own
+		"compare": parse_dashboard_compare(doc.get("filters_json")),
 		# the interval the bar's "Show by" starts on; none shows no "Show by"
 		"time_interval": (doc.get("time_interval") or "").lower() or None,
 		# the period the bar opens on (a spec range, "any" or none); the address overrides it for one visit
@@ -1302,11 +1317,39 @@ def _search_metrics(like: str | None, doctype: str | None, names, under=()) -> l
 			if isinstance(metric, AggregateMetric) and metric.over_time:
 				# a balance: every screen that names it says so
 				m["over_time"] = metric.over_time
+			elif span := open_span(metric):
+				# open at each period's end, a level too, read by two dates
+				m["over_time"] = "to_date"
+				m["end_date_field"] = span[1].date_field
 			out.append(m)
 			if len(out) == SEARCH_LIMIT:
 				return out
 		if len(rows) < SEARCH_LIMIT:
 			return out
+
+
+def open_span(metric) -> tuple[AggregateMetric, AggregateMetric] | None:
+	"""The two balances of a Metric that is open at each period's end, `{opened} - {closed}`: what
+	started and what ended so far, of one source. None for any other metric."""
+	if not isinstance(metric, FormulaMetric) or len(metric.parts) != 2:
+		return None
+	start, end = metric.parts
+	if not all(isinstance(p, AggregateMetric) and p.over_time == "to_date" for p in metric.parts):
+		return None
+	if metric.formula.replace(" ", "") != f"{{{start.key}}}-{{{end.key}}}":
+		return None
+	return start, end
+
+
+def _field_date_label(metric: AggregateMetric) -> str:
+	if metric.dataset:
+		columns = {c.fieldname: c.label for c in datasets.declared(metric.dataset)}
+		return columns.get(metric.date_field, metric.date_field)
+	try:
+		return _(frappe.get_meta(metric.doctype).get_label(metric.date_field))
+	except frappe.DoesNotExistError:
+		frappe.clear_last_message()
+		return metric.date_field
 
 
 def _field_label(metric) -> str | None:
@@ -1334,8 +1377,11 @@ AGGREGATE_WORDS = {
 
 def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = None) -> str:
 	"""What a saved metric computes, as its description in a list says it."""
+	if span := open_span(metric):
+		start, end = (_field_date_label(p) for p in span)
+		return _("Open at each period's end: from {0} to {1}").format(start, end)
 	if isinstance(metric, FormulaMetric):
-		names = {p.key: p.metric for p in metric.parts}
+		names = {p.key: getattr(p, "metric", None) or p.label or p.key for p in metric.parts}
 		return _("Computed as {0}").format(readable_formula(metric.formula, names))
 	of = _("{0} rows").format(metric.dataset or _(metric.doctype))
 	if metric.aggregate == "count":

@@ -262,7 +262,9 @@ class TestBalances(IntegrationTestCase):
 		self.assertEqual(got, values(run(spec(stock()))))
 		with self.assertRaises(frappe.ValidationError) as caught:
 			run(spec({"metric": METRIC, "show_as": "running_total"}))
-		self.assertIn("is a balance: it already runs", str(caught.exception))
+		self.assertIn(
+			"is read at each period's end: it already counts everything before", str(caught.exception)
+		)
 		frappe.clear_last_message()
 
 	def test_a_balance_over_a_dataset_reads_as_over_a_doctype(self):
@@ -311,9 +313,12 @@ class TestBalances(IntegrationTestCase):
 		refused = {
 			"a filter on its own date": (
 				stock(filters=[["posting_date", ">=", "2024-01-01"]]),
-				"A balance reads every row up to each period's end: use the period instead",
+				"A number read at each period's end counts every row up to it, so its date is not filtered: pick the period instead",
 			),
-			"a running total": (stock(show_as="running_total"), "is a balance: it already runs"),
+			"a running total": (
+				stock(show_as="running_total"),
+				"is read at each period's end: it already counts everything before",
+			),
 			"an average": (stock(aggregate="avg"), "so it is a sum or a count"),
 			"no date": (stock(date_field=None), "give it the date its rows are read up to"),
 			"each record's last row": (stock(over_time="last"), "is not read yet"),
@@ -329,7 +334,7 @@ class TestBalances(IntegrationTestCase):
 	def test_the_querys_filter_on_its_date_is_refused_and_a_dashboards_is_skipped(self):
 		with self.assertRaises(frappe.ValidationError) as caught:
 			run(spec(stock(), filters=[["posting_date", ">=", "2024-01-01"]]))
-		self.assertIn("use the period instead", str(caught.exception))
+		self.assertIn("pick the period instead", str(caught.exception))
 		frappe.clear_last_message()
 		from frappe.analytics.spec import Filter
 

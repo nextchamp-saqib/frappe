@@ -30,7 +30,7 @@ def formulas_naming(metric: str) -> list[str]:
 			# a spec this version cannot read names nothing it can rewrite
 			frappe.clear_last_message()
 			continue
-		if any(p.metric == metric for p in parts):
+		if any(getattr(p, "metric", None) == metric for p in parts):
 			out.append(m.name)
 	return out
 

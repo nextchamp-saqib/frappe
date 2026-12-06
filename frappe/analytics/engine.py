@@ -16,6 +16,7 @@ import datetime
 import itertools
 import json
 import operator
+import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
@@ -91,6 +92,7 @@ from frappe.analytics.spec import (
 	parse_formula,
 	parse_stored_metric,
 	previous_needs_time_words,
+	saved_parts,
 )
 from frappe.analytics.spec import Order as SpecOrder
 from frappe.analytics.steps import StepQuery, StepSource
@@ -767,9 +769,17 @@ class Query:
 		"""`periods.partial_periods` of the result's keys. With `compare_to_date`, the last bucket's
 		metrics over the same days of the period before, for a like-for-like change."""
 		out = partial_periods(self.interval, self.date_bounds(), keys)
+		if out and self.requested and all(self.reads_balance(m) for m in self.requested):
+			# a level at a period's end counts every row up to it, so a range that starts inside
+			# its first period cuts nothing: only a last period not yet ended is said
+			out.pop("first", None)
+			out = out or None
 		last = (out or {}).get("last")
-		# an amount per currency has no one reading to compare; an hour is not compared to date
+		# an amount per currency has no one reading to compare; an hour is not compared to date; a
+		# value of another period is that period's, which no change of its own is told against
 		if not last or not self.compare_to_date or self.group_by or self.interval == "hour":
+			return out
+		if self.reads_offset():
 			return out
 		start, end = same_days_before(self.interval, last["period"], last["to"])
 		result = self.sub_query(
@@ -791,7 +801,7 @@ class Query:
 		with no interval, its range up to today; one with no rows a year before has no value."""
 		if not (self.compare_to_date and self.options.compare == "year") or self.group_by:
 			return None
-		if self.interval == "hour":
+		if self.interval == "hour" or self.reads_offset():
 			return None
 		start, _end = self.date_bounds()
 		up_to = self.read_up_to()
@@ -1397,6 +1407,13 @@ class Query:
 					running = (running or 0) + Decimal(str(value))
 				out[(period, *group)] = None if running is None else (int if whole else float)(running)
 		return out
+
+	def reads_offset(self) -> bool:
+		"""Whether a requested value is another period's (`offset`), itself or through its parts."""
+		return any(
+			getattr(m, "offset", None) or any(getattr(p, "offset", None) for p in getattr(m, "parts", ()))
+			for m in self.requested
+		)
 
 	def before(self, kind: str) -> "Query":
 		"""The query read again over the range a period or a year before (`kind`), its values by the
@@ -2247,7 +2264,28 @@ def read_metric(name: str) -> AggregateMetric | FormulaMetric | None:
 def metric_parts(name: str) -> list[str]:
 	"""The Metrics a formula Metric names; none for an aggregate."""
 	metric = read_metric(name)
-	return [p.metric for p in metric.parts] if isinstance(metric, FormulaMetric) else []
+	return [p.metric for p in saved_parts(metric)]
+
+
+def counts_less_counts(metric) -> bool:
+	"""A formula that adds and takes away counts it holds inline as balances (open at each period's
+	end) is a whole number. Any other formula stays as it reads."""
+	return (
+		inline_balances(metric)
+		and all(p.aggregate in ("count", "count_distinct") for p in metric.parts)
+		and not re.search(r"[*/]", re.sub(r"\{[^}]*\}", "", metric.formula))
+	)
+
+
+def inline_balances(metric) -> bool:
+	"""A formula of balances it holds inline (open at each period's end) is read at each period's
+	end too. One of saved Metrics stays as it reads."""
+	parts = getattr(metric, "parts", ())
+	return (
+		isinstance(metric, FormulaMetric)
+		and bool(parts)
+		and all(isinstance(p, AggregateMetric) and p.over_time == "to_date" for p in parts)
+	)
 
 
 def metric_column(metric, query):
@@ -2259,7 +2297,7 @@ def metric_column(metric, query):
 		fieldtype = own
 	elif fmt in ("Currency", "Percent"):
 		fieldtype = fmt
-	elif aggregate in ("count", "count_distinct"):
+	elif aggregate in ("count", "count_distinct") or counts_less_counts(metric):
 		fieldtype = "Int"
 	else:
 		fieldtype = "Float"
@@ -2284,8 +2322,9 @@ def metric_column(metric, query):
 	if metric.good_direction:
 		# which way a change reads as good; without it a change is only a change
 		column["good_direction"] = metric.good_direction
-	if query.is_balance(metric):
-		column["over_time"] = metric.over_time
+	open_span = inline_balances(metric)
+	if open_span or query.is_balance(metric):
+		column["over_time"] = "to_date" if open_span else metric.over_time
 		if query.interval:
 			# a balance at each period's end does not add up across periods: its total is its last
 			column.update(aggregate=None, total="last")
@@ -2749,7 +2788,8 @@ def metric_date_field(metric: AggregateMetric | FormulaMetric, depth=0) -> str |
 	if depth > MAX_FORMULA_DEPTH:
 		return None
 	for p in metric.parts:
-		if (part := read_metric(p.metric)) and (field := metric_date_field(part, depth + 1)):
+		part = read_metric(p.metric) if isinstance(p, SavedMetric) else p
+		if part and (field := metric_date_field(part, depth + 1)):
 			return field
 	return None
 
@@ -2758,7 +2798,8 @@ def metric_doctypes(m, depth=0) -> set[str]:
 	"""The DocTypes a Metric document reads, through formulas; a name that is no Metric reads none."""
 	metric = read_metric(m) if depth <= MAX_FORMULA_DEPTH else None
 	if isinstance(metric, FormulaMetric):
-		return set().union(*(metric_doctypes(p.metric, depth + 1) for p in metric.parts))
+		inline = {p.doctype for p in metric.parts if isinstance(p, AggregateMetric)}
+		return (inline - {None}).union(*(metric_doctypes(p.metric, depth + 1) for p in saved_parts(metric)))
 	return {metric.doctype} - {None} if metric else set()
 
 
@@ -2766,7 +2807,8 @@ def metric_datasets(m, depth=0) -> set[str]:
 	"""The Datasets a Metric document reads, through formulas."""
 	metric = read_metric(m) if depth <= MAX_FORMULA_DEPTH else None
 	if isinstance(metric, FormulaMetric):
-		return set().union(*(metric_datasets(p.metric, depth + 1) for p in metric.parts))
+		inline = {p.dataset for p in metric.parts if isinstance(p, AggregateMetric)}
+		return (inline - {None}).union(*(metric_datasets(p.metric, depth + 1) for p in saved_parts(metric)))
 	return {metric.dataset} - {None} if metric else set()
 
 

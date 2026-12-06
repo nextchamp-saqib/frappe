@@ -185,6 +185,10 @@ KEY_VERSIONS |= {
 	# period's end, a balance (`mvp/growth-design.md` topic 1)
 	"metric.over_time": 2,
 	"metric.over_time=to_date": 2,
+	# what every Number card on a dashboard compares with while it is set: a year before
+	"dashboard_filters.compare": 2,
+	"dashboard_filters.compare=year": 2,
+	"dashboard_filters.compare=previous": 2,
 	# a value of the period that far before, shown at this period
 	**{
 		f"{shape}.offset{value}": 2
@@ -1348,11 +1352,15 @@ def _check_balance(label: str, aggregate: str, date_field: str | None, filters, 
 
 
 def balance_date_filter_words() -> str:
-	return _("A balance reads every row up to each period's end: use the period instead")
+	return _(
+		"A number read at each period's end counts every row up to it, so its date is not filtered: pick the period instead"
+	)
 
 
 def balance_runs_words(label: str) -> str:
-	return _("{0} is a balance: it already runs").format(frappe.bold(label))
+	return _("{0} is read at each period's end: it already counts everything before").format(
+		frappe.bold(label)
+	)
 
 
 def _source(r: dict, where: str) -> tuple[str | None, str | None, str | None]:
@@ -1817,18 +1825,32 @@ def parse_dashboard_filters(value) -> list[dict]:
 	return _read(value, "dashboard_filters", _dashboard_filters)
 
 
-def _dashboard_filters(value: dict) -> list[dict]:
+def parse_dashboard_compare(value) -> str | None:
+	"""What every Number card on the dashboard compares with while it is set (`compare`: `year`, the
+	same days a year before), as `Dashboard.filters_json` stores it; None leaves each card its own."""
+	value = loads(value)
+	if value is None:
+		return None
+	return _read(value, "dashboard_filters", _dashboard_options)[1]
+
+
+def _dashboard_options(value: dict) -> tuple[list[dict], str | None]:
 	r = _Reader(value, "").object("dashboard_filters", "a dashboard's filters")
 	filters = _list(r.get("filters"), "filters")
 	for i, f in enumerate(filters):
 		if not isinstance(f, dict):
 			refuse(_("{0} must be an object").format(f"filters[{i}]"))
-	return filters
+	compare = _choice(r.get("compare"), "dashboard_filters.compare", "compare", required=False)
+	return filters, compare
 
 
-def dump_dashboard_filters(filters: list[dict]) -> dict:
+def _dashboard_filters(value: dict) -> list[dict]:
+	return _dashboard_options(value)[0]
+
+
+def dump_dashboard_filters(filters: list[dict], compare: str | None = None) -> dict:
 	"""What `Dashboard.filters_json` stores, with the lowest version that reads it."""
-	body = {"filters": filters}
+	body = {"filters": filters, **({"compare": compare} if compare else {})}
 	return {"version": _lowest_version(_dashboard_filters, body), **body}
 
 
@@ -2284,6 +2306,11 @@ def saved_metrics(spec: Spec | Rows) -> set[str]:
 	return names
 
 
+def saved_parts(metric) -> list[SavedMetric]:
+	"""The saved Metrics a formula names; a balance it holds inline names none."""
+	return [p for p in getattr(metric, "parts", ()) if isinstance(p, SavedMetric)]
+
+
 def rename_metric(spec: Spec | Rows, old: str, new: str) -> Spec | Rows:
 	"""The spec with every saved metric named `old` named `new`. Its key stays (`dump` writes it), so
 	the formulas, sorts and result columns that name it stay as they were."""
@@ -2383,7 +2410,11 @@ def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
 	if isinstance(m, FormulaMetric):
 		keys = [p.key for p in m.parts]
 		for i, p in enumerate(m.parts):
-			if not isinstance(p, SavedMetric):
+			# open at each period's end (opened so far less closed so far) is two balances of one
+			# source held inline: the Metric page names them by their dates, never as Metrics
+			if not isinstance(p, SavedMetric) and not (
+				isinstance(p, AggregateMetric) and p.over_time == "to_date"
+			):
 				refuse(
 					_("{0}: a Metric's formula names saved Metrics; save {1} as a Metric first").format(
 						where, f"parts[{i}]"

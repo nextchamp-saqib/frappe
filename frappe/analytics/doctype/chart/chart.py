@@ -14,6 +14,7 @@ from frappe.analytics.spec import (
 	dump_stored,
 	loads_options,
 	options_of_type,
+	parse_dashboard_compare,
 	parse_dashboard_filters,
 	parse_options,
 	parse_stored,
@@ -138,5 +139,9 @@ class Chart(Document):
 				"Dashboard",
 				d.name,
 				"filters_json",
-				json.dumps(dump_dashboard_filters(filters), indent=1, ensure_ascii=False),
+				json.dumps(
+					dump_dashboard_filters(filters, parse_dashboard_compare(d.filters_json)),
+					indent=1,
+					ensure_ascii=False,
+				),
 			)

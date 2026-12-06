@@ -127,11 +127,16 @@ class Dashboard(Document):
 		leaves it, so removing an item in the form keeps the dashboard saveable."""
 		if not self.get("filters_json"):
 			return
-		from frappe.analytics.spec import dump_dashboard_filters, parse_dashboard_filters
+		from frappe.analytics.spec import (
+			dump_dashboard_filters,
+			parse_dashboard_compare,
+			parse_dashboard_filters,
+		)
 
 		title = _("Invalid Filter")
 		try:
 			filters = parse_dashboard_filters(json.loads(self.filters_json))
+			compare = parse_dashboard_compare(self.filters_json)
 		except ValueError as error:
 			frappe.throw(_("Invalid json added in the filters: {0}").format(str(error)), title=title)
 		charts = {item.chart for item in self.get("items") or [] if item.item_type == "Chart" and item.chart}
@@ -150,7 +155,7 @@ class Dashboard(Document):
 			from frappe.analytics.api import resolve_record_filters
 
 			resolve_record_filters(filters, list(charts))
-		self.filters_json = json.dumps(dump_dashboard_filters(filters), indent=1, ensure_ascii=False)
+		self.filters_json = json.dumps(dump_dashboard_filters(filters, compare), indent=1, ensure_ascii=False)
 
 	def validate_period(self):
 		"""The period is the spec's time range, or "any" (`spec.parse_period`), stored as JSON."""
@@ -178,13 +183,20 @@ class Dashboard(Document):
 		self.append("items", {"item_type": "Chart", "chart": chart, "width": width or "Half"})
 		# it joins every filter, as a card added in Edit does: one that names its charts names it too
 		if self.get("filters_json"):
-			from frappe.analytics.spec import dump_dashboard_filters, parse_dashboard_filters
+			from frappe.analytics.spec import (
+				dump_dashboard_filters,
+				parse_dashboard_compare,
+				parse_dashboard_filters,
+			)
 
 			filters = parse_dashboard_filters(self.filters_json)
 			for f in filters:
 				if isinstance(f.get("applies_to"), list):
 					f["applies_to"].append(chart)
-			self.filters_json = json.dumps(dump_dashboard_filters(filters), indent=1, ensure_ascii=False)
+			compare = parse_dashboard_compare(self.filters_json)
+			self.filters_json = json.dumps(
+				dump_dashboard_filters(filters, compare), indent=1, ensure_ascii=False
+			)
 		self.save()
 		return {"added": True}
 

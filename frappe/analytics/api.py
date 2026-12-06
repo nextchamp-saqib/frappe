@@ -40,6 +40,7 @@ from frappe.analytics.spec import (
 	loads_options,
 	parse,
 	parse_compare,
+	parse_dashboard_compare,
 	parse_dashboard_filters,
 	parse_filters,
 	parse_interval,
@@ -100,6 +101,28 @@ def chart_compare(doc) -> str | None:
 	except SpecError:
 		frappe.clear_last_message()
 		return None
+
+
+def dashboard_compare(dashboard: str | None) -> str | None:
+	"""What a dashboard has every Number card compare with, while it is set."""
+	if not dashboard:
+		return None
+	try:
+		return parse_dashboard_compare(frappe.db.get_value("Dashboard", dashboard, "filters_json"))
+	except SpecError:
+		frappe.clear_last_message()
+		return None
+
+
+def number_compare(doc, compare=None, dashboard=None) -> str | None:
+	"""What a Number card's change is against: the request's, else its dashboard's while one is set,
+	else the card's own. `own` asks for the card's own over a dashboard's (a visit's "Each card's
+	own")."""
+	if doc.chart_type != "Number":
+		return None
+	if compare == "own":
+		return chart_compare(doc)
+	return parse_compare(compare) or dashboard_compare(dashboard) or chart_compare(doc)
 
 
 def run_options(
@@ -302,6 +325,7 @@ def chart_result(
 	draft_filters=None,
 	apart=False,
 	why_empty=False,
+	compare=None,
 ) -> dict:
 	"""A saved Chart and its result. A dashboard's time range, when it has one, replaces the chart's
 	own, and `any` reads every date; its `interval` replaces the chart's, where the chart has one.
@@ -313,7 +337,9 @@ def chart_result(
 	way's result for this request only: as the user, with the chart's request, nothing saved; with
 	`apart`, the first way it offers (`read_apart`). `draft_filters`, a dashboard's filters as Edit
 	holds them, are read in place of the saved ones. `why_empty`: with why it is empty, for the
-	Insights page, which reads this whole answer."""
+	Insights page, which reads this whole answer. `compare`, a dashboard's comparison (`year`,
+	`previous`, or `own` for each card's own), is every Number card's in place of its own; a
+	dashboard's saved one is read when none is sent (`number_compare`)."""
 	filters = loads(filters)
 	record_filters = ()
 	if draft_filters is not None:
@@ -328,7 +354,7 @@ def chart_result(
 		interval=interval,
 		record_filters=record_filters,
 		number=doc.chart_type == "Number",
-		compare=chart_compare(doc),
+		compare=number_compare(doc, compare, dashboard),
 	)
 	out = {
 		"chart": chart_of(doc),

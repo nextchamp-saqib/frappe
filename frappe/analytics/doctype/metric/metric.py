@@ -15,6 +15,7 @@ from frappe.analytics.spec import (
 	parse_stored,
 	parse_stored_metric,
 	rename_metric,
+	saved_parts,
 )
 from frappe.analytics.usage import charts_naming, formulas_naming, metric_users
 from frappe.model.document import Document
@@ -53,7 +54,7 @@ class Metric(Document):
 		standard.validate(
 			self,
 			{
-				"Metric": {p.metric for p in metric.parts} if isinstance(metric, FormulaMetric) else set(),
+				"Metric": {p.metric for p in saved_parts(metric)},
 				"Dataset": datasets_read(metric),
 			},
 		)
@@ -65,7 +66,7 @@ class Metric(Document):
 
 	def validate_parts(self, metric: FormulaMetric) -> FormulaMetric:
 		"""Each part is another Metric, named as it is stored, and none reaches this one again."""
-		for name in {p.metric for p in metric.parts}:
+		for name in {p.metric for p in saved_parts(metric)}:
 			# by the name as stored: MariaDB finds "net sales" as "Net Sales"
 			real = frappe.db.get_value("Metric", name, "name") or name
 			if real in (self.name, self.metric_name):
@@ -86,7 +87,7 @@ class Metric(Document):
 		"""A formula that reaches this metric again through the formulas it names would never resolve."""
 		own = {self.name, self.metric_name}
 		seen = set()
-		pending = [(p.metric, p.metric) for p in metric.parts]
+		pending = [(p.metric, p.metric) for p in saved_parts(metric)]
 		while pending:
 			ref, through = pending.pop()
 			if ref in seen:
