@@ -38,7 +38,7 @@ onMounted(load);
 
 async function load() {
 	try {
-		result.value = await call("frappe.analytics.api.query", {
+		result.value = await call("frappe.analytics.page.insights.api.query", {
 			spec: {
 				version: 1,
 				metrics: [{ metric: props.metric.name }],

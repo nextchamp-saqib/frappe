@@ -247,7 +247,9 @@ function saved_args() {
 }
 
 async function run_saved() {
-	return with_spec(await call("frappe.analytics.api.get_chart_data", saved_args()));
+	return with_spec(
+		await call("frappe.analytics.page.insights.api.get_chart_data", saved_args())
+	);
 }
 
 async function with_spec(answer) {
@@ -269,7 +271,7 @@ async function run_live() {
 		time_range: range_of(props.timespan),
 		interval: props.interval,
 	};
-	const result = await call("frappe.analytics.api.query", {
+	const result = await call("frappe.analytics.page.insights.api.query", {
 		spec: live_spec.value,
 		filters: run.filters,
 		time_range: run.time_range || undefined,
@@ -300,7 +302,7 @@ async function more_rows() {
 	const id = request;
 	more_loading.value = true;
 	try {
-		const answer = await call("frappe.analytics.api.get_chart_data", {
+		const answer = await call("frappe.analytics.page.insights.api.get_chart_data", {
 			...saved_args(),
 			start: data.value.result.rows.length,
 		});

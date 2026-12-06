@@ -101,7 +101,7 @@ from frappe.analytics.terms import (
 	outside_ranges,
 	source_has_field,
 )
-from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
+from frappe.analytics.user_permissions import limited_by, say_not_permitted, say_not_permitted_on
 from frappe.query_builder.custom import DateTrunc
 from frappe.utils import (
 	get_system_timezone,
@@ -630,7 +630,7 @@ class Query:
 			result["empty_periods_not_filled"] = True
 		if self.is_sub_query:
 			return result
-		if limits := limited_by(spec_doctypes(self.spec)):
+		if limits := limits_of(self.spec):
 			result["limited_by"] = limits
 		if apart := self.in_each_currency():
 			result["in_each_currency"] = apart
@@ -1129,7 +1129,7 @@ class Query:
 	def check_permitted(self, metric, f: Filter, df, source):
 		"""A filter that names a record of a Link the user's User Permissions restrict, and not one
 		of theirs: the answer would be an empty result that reads as zero."""
-		say_not_permitted(self.not_permitted, metric.key, f, restricting_doctype(df), source)
+		say_not_permitted_on(self.not_permitted, metric.key, f, df, source)
 
 	def parent_of(self, metric) -> str | None:
 		"""The parent a child-table metric is read through, which the spec must name."""
@@ -2397,6 +2397,29 @@ def spec_doctypes(spec: Spec | Rows) -> set[str]:
 				elif isinstance(part, AggregateMetric) and part.doctype:
 					out.add(part.doctype)
 	return out
+
+
+def spec_datasets(spec: Spec | Rows) -> set[str]:
+	"""The Datasets a spec's metrics, or a rows query, read, through saved metrics, formulas and
+	steps."""
+	out = {s.dataset for s in spec.steps.values() if isinstance(s, DatasetStep)}
+	if isinstance(spec, Rows) and spec.source.dataset:
+		out.add(spec.source.dataset)
+	steps = (s for s in spec.steps.values() if not isinstance(s, DatasetStep))
+	for s in (*(() if isinstance(spec, Rows) else (spec,)), *steps):
+		for m in s.metrics:
+			for part in (m, *getattr(m, "parts", ())):
+				if isinstance(part, SavedMetric):
+					out |= metric_datasets(part.metric)
+				elif isinstance(part, AggregateMetric) and part.dataset:
+					out.add(part.dataset)
+	return out
+
+
+def limits_of(spec: Spec | Rows) -> list[dict]:
+	"""What the user's permissions limit a spec's rows to: through its DocTypes
+	(`user_permissions.limited_by`) and its Datasets' Link columns (`datasets.limited_by`)."""
+	return limited_by(spec_doctypes(spec)) + datasets.limited_by(spec_datasets(spec))
 
 
 # the steps before a metric on a step

@@ -526,7 +526,7 @@ class TestReaderFixes(IntegrationTestCase):
 		share("Chart", name, USER)
 		frappe.set_user(USER)
 		self.assertEqual(api.chart_access(parse(spec)), [])
-		answer = api.get_chart_data(name)
+		answer = page_api.get_chart_data(name)
 		self.assertNotIn("locked", answer)
 		self.assertEqual(answer["result"]["rows"], [[2]])
 
@@ -553,7 +553,7 @@ class TestReaderFixes(IntegrationTestCase):
 		frappe.set_user(USER)
 		# a Desk User reads the chart, not the Error Log it counts
 		self.assertTrue(frappe.has_permission("Chart", "read", name))
-		answer = api.get_chart_data(name)
+		answer = page_api.get_chart_data(name)
 		self.assertIn("Error Log", answer["locked"])
 		self.assertNotIn("result", answer)
 		# Explore opens the chart by the same rule, in plain words: no markup, the real reason

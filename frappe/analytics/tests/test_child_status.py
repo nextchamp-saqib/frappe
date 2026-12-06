@@ -154,7 +154,7 @@ class TestChildStatus(IntegrationTestCase):
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Metric", metric.name, force=True)
 		self.assertEqual((metric.type, metric.document_type), ("Aggregate", LINE))
-		self.assertEqual(api.query({"version": 1, "metrics": [{"metric": metric.name}]})["rows"], [[3]])
+		self.assertEqual(page_api.query({"version": 1, "metrics": [{"metric": metric.name}]})["rows"], [[3]])
 		[found] = page_api.search_metrics(names=[metric.name])
 		self.assertEqual(found["parent_doctype"], ORDER)
 		self.assertEqual(
@@ -196,11 +196,13 @@ class TestChildStatus(IntegrationTestCase):
 			[m["name"] for m in page_api.search_metrics(names=names, filters=status)], [lines.name]
 		)
 		self.assertEqual(
-			api.query({"version": 1, "metrics": [{"metric": lines.name}], "filters": status})["rows"], [[3]]
+			page_api.query({"version": 1, "metrics": [{"metric": lines.name}], "filters": status})["rows"],
+			[[3]],
 		)
 		# the parent's own status applies to its own metric
 		own = [["docstatus", "!=", 2]]
 		self.assertIn(orders.name, [m["name"] for m in page_api.search_metrics(names=names, filters=own)])
 		self.assertEqual(
-			api.query({"version": 1, "metrics": [{"metric": orders.name}], "filters": own})["rows"], [[2]]
+			page_api.query({"version": 1, "metrics": [{"metric": orders.name}], "filters": own})["rows"],
+			[[2]],
 		)

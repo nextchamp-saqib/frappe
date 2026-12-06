@@ -21,6 +21,7 @@ from frappe.analytics.currency import currency_columns, currency_head, currency_
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count, spec_doctypes
 from frappe.analytics.links import Links
 from frappe.analytics.periods import period_last, range_bounds, range_filters
+from frappe.analytics.result import public
 from frappe.analytics.spec import (
 	ANY_TIME,
 	EACH_FIELDS,
@@ -57,7 +58,7 @@ from frappe.analytics.terms import (
 	currency_path,
 	holds_groups,
 )
-from frappe.analytics.user_permissions import limited_by, restricting_doctype, say_not_permitted
+from frappe.analytics.user_permissions import say_not_permitted_on
 from frappe.model import no_value_fields, table_fields
 from frappe.utils import getdate, strip_html
 
@@ -124,13 +125,36 @@ def query(
 	draft_filters: str | list | None = None,
 	number: bool | int = False,
 	apart: bool | int = False,
+	as_dict: bool | int = False,
 ) -> dict:
-	"""A spec's result, as the session user. `interval` replaces the spec's, where it has one.
-	`number`: drawn as a Number card, a value with no currency is one figure (`RunOptions.number`).
-	`totals`: with a Table's total row, the spec run without its groups (`engine.totals`).
-	`draft_filters`: a dashboard's filters as Edit holds them, for a card not saved yet.
-	`apart`: a number refused for adding amounts of several currencies is read apart (`read_apart`)."""
+	"""A spec's result, as the session user, in the public shape (`frappe.analytics.result`, version
+	1). `interval` replaces the spec's, where it has one. `number`: drawn as a Number card, a value
+	with no currency is one figure (`RunOptions.number`). `totals`: with a Table's total row, the spec
+	run without its groups (`engine.totals`). `draft_filters`: a dashboard's filters as Edit holds
+	them, for a card not saved yet. `apart`: a number refused for adding amounts of several
+	currencies is read apart (`read_apart`). `as_dict`: rows as dicts by column name. A refused
+	number raises (`frappe.analytics.Refused`, `frappe.PermissionError`)."""
 	check_enabled()
+	result = query_result(
+		spec, filters, time_range, compare_to_date, interval, totals, draft_filters, number, apart
+	)
+	return public(result, as_dict=frappe.utils.cint(as_dict))
+
+
+def query_result(
+	spec,
+	filters=None,
+	time_range=None,
+	compare_to_date=False,
+	interval=None,
+	totals=False,
+	draft_filters=None,
+	number=False,
+	apart=False,
+	why_empty=False,
+) -> dict:
+	"""The engine's whole result of `query`, as the Insights page reads it, with why it is empty
+	(`why_empty`)."""
 	parsed = parse(spec)
 	record_filters = ()
 	if draft_filters is not None:
@@ -142,7 +166,8 @@ def query(
 	result = engine.run(parsed, options)
 	if frappe.utils.cint(apart):
 		parsed, result = read_apart(parsed, result, options)
-	result = with_why_empty(result, parsed, options)
+	if why_empty:
+		result = with_why_empty(result, parsed, options)
 	if frappe.utils.cint(totals):
 		# asked, always answered: an ungrouped result's one row is its own total
 		result["totals"] = (
@@ -198,6 +223,40 @@ def get_chart_data(
 	way: str | None = None,
 	draft_filters: str | list | None = None,
 	apart: bool | int = False,
+	as_dict: bool | int = False,
+) -> dict:
+	"""A saved Chart's result in the public shape (`frappe.analytics.result`, version 1); a List
+	chart's is a page of its rows from `start`, with `total`. The arguments are `chart_result`'s;
+	`as_dict` gives rows as dicts by column name. A chart the user may not read a source of raises
+	`frappe.PermissionError`; one this version cannot read, `frappe.ValidationError`; a refused
+	number, `frappe.analytics.Refused`."""
+	check_enabled()
+	out = chart_result(
+		chart, filters, time_range, dashboard, interval, start, page_length, way, draft_filters, apart
+	)
+	if locked := out.get("locked"):
+		# locked for what the user may not read, or for a spec this version cannot read
+		unreadable = read_chart(frappe.get_cached_doc("Chart", chart))[1]
+		frappe.throw(
+			locked,
+			frappe.ValidationError if unreadable else frappe.PermissionError,
+			title=_("Chart {0}").format(out["chart"]["title"]),
+		)
+	return public(out["result"], as_dict=frappe.utils.cint(as_dict))
+
+
+def chart_result(
+	chart: str,
+	filters=None,
+	time_range=None,
+	dashboard=None,
+	interval=None,
+	start=0,
+	page_length=20,
+	way=None,
+	draft_filters=None,
+	apart=False,
+	why_empty=False,
 ) -> dict:
 	"""A saved Chart and its result. A dashboard's time range, when it has one, replaces the chart's
 	own, and `any` reads every date; its `interval` replaces the chart's, where the chart has one.
@@ -208,8 +267,8 @@ def get_chart_data(
 	the chart. A chart refused for adding amounts of several currencies answers, with `way`, that
 	way's result for this request only: as the user, with the chart's request, nothing saved; with
 	`apart`, the first way it offers (`read_apart`). `draft_filters`, a dashboard's filters as Edit
-	holds them, are read in place of the saved ones."""
-	check_enabled()
+	holds them, are read in place of the saved ones. `why_empty`: with why it is empty, for the
+	Insights page, which reads this whole answer."""
 	filters = loads(filters)
 	record_filters = ()
 	if draft_filters is not None:
@@ -260,7 +319,7 @@ def get_chart_data(
 			raise
 		frappe.clear_messages()
 		return {**out, "locked": _locked_message(denied)}
-	if not start:
+	if why_empty and not start:
 		with_why_empty(result, spec, options)
 	out["chart"]["filter_fields"] = filter_fields_of(spec)
 	if record_filters:
@@ -410,7 +469,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 			skipped.append({"filter": list(f)})
 	# inside an `any` too: a filter on a record the user may not see is said, not answered
 	for f in leaves(filters):
-		say_not_permitted(not_permitted, None, f, restricting_doctype(field_of(f[0])), source)
+		say_not_permitted_on(not_permitted, None, f, field_of(f[0]), source)
 	if source:
 		filters += engine.record_filters_for(
 			None, options.record_filters, source, has_field, field_of, skipped, not_permitted
@@ -446,7 +505,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	out["skipped_filters"] = skipped
 	if not_permitted:
 		out["not_permitted"] = not_permitted
-	elif limits := limited_by(spec_doctypes(query)):
+	elif limits := engine.limits_of(query):
 		out["limited_by"] = limits
 	return out
 

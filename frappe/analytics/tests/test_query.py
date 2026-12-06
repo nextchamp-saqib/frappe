@@ -352,7 +352,6 @@ class TestQuery(IntegrationTestCase):
 
 	def test_a_tables_totals_are_the_spec_without_its_groups(self):
 		"""UR11: the total of an average is the average of every row, not a sum of the groups'."""
-		from frappe.analytics import api
 		from frappe.analytics.engine import totals
 		from frappe.analytics.spec import parse
 
@@ -372,10 +371,10 @@ class TestQuery(IntegrationTestCase):
 		self.assertEqual(got["total"], sum(in_2026))
 		self.assertAlmostEqual(got["average"], sum(in_2026) / len(in_2026))
 		total, average = got["total"], got["average"]
-		self.assertEqual(api.query(spec, totals=1)["totals"], {"total": total, "average": average})
-		self.assertNotIn("totals", api.query(spec))
+		self.assertEqual(page_api.query(spec, totals=1)["totals"], {"total": total, "average": average})
+		self.assertNotIn("totals", page_api.query(spec))
 		self.assertEqual(
-			api.query({**spec, "metrics": spec["metrics"][:2], "group_by": [], "time": None}, totals=1)[
+			page_api.query({**spec, "metrics": spec["metrics"][:2], "group_by": [], "time": None}, totals=1)[
 				"totals"
 			],
 			{},
@@ -877,7 +876,7 @@ class TestQuery(IntegrationTestCase):
 				),
 			}
 		).insert()
-		data = api.get_chart_data(chart.name, filters=json.dumps({"company": "AQ A"}))
+		data = page_api.get_chart_data(chart.name, filters=json.dumps({"company": "AQ A"}))
 		self.assertEqual(data["chart"]["chart_type"], "Bar")
 		self.assertEqual(data["chart"]["title"], "AQ Chart")
 		self.assertEqual(data["result"]["rows"], [["AQ A", 162.5]])

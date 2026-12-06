@@ -168,7 +168,7 @@ class TestDatasetScreens(IntegrationTestCase):
 			step = json.loads(chart.options)["explore"]["steps"][0]
 			self.assertEqual(step["source"], {"type": "Dataset", "name": RENAMED})
 			# and both still run
-			self.assertTrue(api.query(json.loads(chart.spec))["rows"])
+			self.assertTrue(page_api.query(json.loads(chart.spec))["rows"])
 		finally:
 			frappe.delete_doc("Chart", chart.name, force=True)
 			frappe.delete_doc("Metric", METRIC, force=True)
@@ -179,7 +179,7 @@ class TestDatasetScreens(IntegrationTestCase):
 		# those before read is let go
 		frappe.local.analytics_dataset_reads = None
 		frappe.local.analytics_dataset_sources = None
-		out = api.query({"version": 2, "metrics": [{"key": "n", "dataset": NAME, "aggregate": "count"}]})
+		out = page_api.query({"version": 2, "metrics": [{"key": "n", "dataset": NAME, "aggregate": "count"}]})
 		self.assertEqual([(r["name"], r["rows"]) for r in out["dataset_reads"]], [(NAME, 40)])
 		rows = page_api.get_rows({"version": 2, "source": {"dataset": NAME}, "columns": ["region"]}, limit=5)
 		self.assertEqual(rows["dataset_reads"][0]["name"], NAME)

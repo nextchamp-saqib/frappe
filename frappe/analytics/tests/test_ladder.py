@@ -402,7 +402,7 @@ class TestLadder(IntegrationTestCase):
 				"spec": frappe.as_json(v1({"metrics": [avg], "steps": STEPS})),
 			}
 		).insert()
-		data = api.get_chart_data(chart.name, {"company": "AL B"})
+		data = page_api.get_chart_data(chart.name, {"company": "AL B"})
 		b = defaultdict(float)
 		for o in ORDERS:
 			if o[0] == "AL B":
@@ -421,7 +421,7 @@ class TestLadder(IntegrationTestCase):
 		# neither: a filter of the spec is refused, a dashboard's filter is skipped and said so
 		with self.assertRaisesRegex(frappe.ValidationError, "does not apply"):
 			run({"metrics": [total], "filters": [["return_date", "=", "2026-01-01"]], "steps": STEPS})
-		result = api.query(
+		result = page_api.query(
 			v1({"metrics": [total], "steps": STEPS}), filters=[["return_date", "=", "2026-01-01"]]
 		)
 		self.assertEqual(result["rows"], [[sum(o[3] for o in ORDERS)]])

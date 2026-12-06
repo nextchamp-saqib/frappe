@@ -411,7 +411,7 @@ export function use_metric(props) {
 	}
 
 	// the engine's answer for `spec`: amounts of several currencies, one number per currency (S1)
-	const ask = (spec) => call("frappe.analytics.api.query", { spec, apart: 1 });
+	const ask = (spec) => call("frappe.analytics.page.insights.api.query", { spec, apart: 1 });
 
 	let request = 0;
 	async function refresh({ more = false } = {}) {
@@ -571,8 +571,10 @@ export function use_metric(props) {
 	// before and after: the stored metric and the page's, at any time
 	async function before_after() {
 		const [before, after] = await Promise.all([
-			call("frappe.analytics.api.query", { spec: spec_of({ metric: name.value }) }),
-			call("frappe.analytics.api.query", { spec: spec_of(inline()) }),
+			call("frappe.analytics.page.insights.api.query", {
+				spec: spec_of({ metric: name.value }),
+			}),
+			call("frappe.analytics.page.insights.api.query", { spec: spec_of(inline()) }),
 		]);
 		return { before, after };
 	}

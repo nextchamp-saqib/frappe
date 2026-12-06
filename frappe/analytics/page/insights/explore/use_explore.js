@@ -483,7 +483,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				// the first N of the groups the filters keep, and the rest (critic 4 F-1), or an
 				// order a page of rows cannot take: the query the chart is saved as, in the grouped
 				// step's Order
-				const out = await ask("frappe.analytics.api.query", {
+				const out = await ask("frappe.analytics.page.insights.api.query", {
 					spec: to_spec(steps.value, i, ctx.value),
 					apart: 1,
 				});
@@ -527,7 +527,7 @@ export function use_explore(props, { embedded = false } = {}) {
 				// the rows of a step refused for adding two currencies: its refusal and ways (critic 6 #1)
 				refused.value = out.refused || null;
 			} else {
-				const out = await ask("frappe.analytics.api.query", {
+				const out = await ask("frappe.analytics.page.insights.api.query", {
 					spec: spec.value,
 					compare_to_date: compares(i) ? 1 : 0,
 					// a Number card reads a value with no currency once (critic 6 #15)
@@ -754,7 +754,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			other: false,
 		});
 		copy[i].numbers = ["Min", "Max"].map((aggregate) => ({ kind: "field", aggregate, field }));
-		const out = await call("frappe.analytics.api.query", {
+		const out = await call("frappe.analytics.page.insights.api.query", {
 			spec: to_spec(copy, i, ctx.value),
 			apart: 1,
 		});

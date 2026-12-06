@@ -19,12 +19,16 @@ def restricting_doctype(df) -> str | None:
 	return None
 
 
-def not_permitted_values(doctype: str, values: list, source: str | None = None, tree=False) -> list:
+def not_permitted_values(
+	doctype: str, values: list, source: str | None = None, tree=False, allowed=None
+) -> list:
 	"""The values among `values` that the user's User Permissions on `doctype` leave out (for a
-	source DocType, the ones that apply to it). Empty when the user is not restricted on it. With
-	`tree`, a value is a group of a tree, left out only when no record under it is one of theirs."""
-	entries = get_user_permissions(frappe.session.user).get(doctype) or []
-	allowed = set(get_allowed_docs_for_doctype(entries, source))
+	source DocType, the ones that apply to it), or that are not in `allowed` when given. Empty when
+	the user is not restricted on it. With `tree`, a value is a group of a tree, left out only when
+	no record under it is one of theirs."""
+	if allowed is None:
+		entries = get_user_permissions(frappe.session.user).get(doctype) or []
+		allowed = set(get_allowed_docs_for_doctype(entries, source))
 	if not allowed:
 		return []
 	out = [v for v in values if v not in (None, "") and v not in allowed]
@@ -88,14 +92,27 @@ def has_under(doctype: str, value, names) -> bool:
 	return bool(tree_names(doctype, value).where(tree.name.isin(list(names))).limit(1).run())
 
 
-def say_not_permitted(out: list, key: str | None, f: Filter, target: str | None, source: str | None):
+def say_not_permitted(
+	out: list, key: str | None, f: Filter, target: str | None, source: str | None, allowed=None
+):
 	"""Add to `out` each record a filter names (`=`, `in`) of a Link the user's User Permissions
-	restrict, and not one of theirs: the answer would be an empty result that reads as zero."""
+	restrict, and not one of theirs (or not in `allowed`): the answer would be an empty result that
+	reads as zero."""
 	field, op, value = f
 	if not target or op not in ("=", "in", DESCENDANTS):
 		return
 	values = as_list(value) if op == "in" or isinstance(value, list | tuple) else [value]
-	for v in not_permitted_values(target, values, source, tree=op == DESCENDANTS):
+	for v in not_permitted_values(target, values, source, tree=op == DESCENDANTS, allowed=allowed):
 		entry = {**({"metric": key} if key else {}), "field": field, "doctype": target, "value": v}
 		if not any(e["field"] == field and e["value"] == v for e in out):
 			out.append(entry)
+
+
+def say_not_permitted_on(out: list, key: str | None, f: Filter, df, source: str | None):
+	"""`say_not_permitted` for a filter on the field or step column `df`. A Dataset's Link column
+	says the names its rows were kept by for the user (`allowed`, None where it limits them not)."""
+	if isinstance(df, dict) and "allowed" in df:
+		if df["allowed"] is not None:
+			say_not_permitted(out, key, f, df.get("options"), source, allowed=df["allowed"])
+		return
+	say_not_permitted(out, key, f, restricting_doctype(df), source)

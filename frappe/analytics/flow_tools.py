@@ -14,6 +14,7 @@ import frappe
 from frappe import _
 from frappe.analytics import api, check_enabled, engine, is_enabled
 from frappe.analytics.page.insights import api as page_api
+from frappe.analytics.result import Refused, public
 from frappe.analytics.spec import (
 	CURRENT_VERSION,
 	dump,
@@ -199,6 +200,9 @@ def insights_query(
 	A refused spec comes back as `error`, with the engine's message; fix the spec and run it again.
 	A number that would add amounts of several currencies comes back as `refused`, with its ways:
 	run the first, one number per currency, as every screen shows it.
+	Data the user may not read, or a filter on a record they may not see, comes back as `error`
+	with `permission`.
+	Columns and rows are those `frappe.analytics.run` gives (version 1).
 	The answer has `explore`, the link that opens this spec in Explore.
 	"""
 	check_enabled()
@@ -207,49 +211,40 @@ def insights_query(
 	try:
 		parsed = parse(spec)
 		result = engine.run(parsed, api.run_options(compare_to_date=compare_to_date))
+		shown = public(result)
+	except Refused:
+		frappe.clear_last_message()
+		out = {"rows": [], "row_count": 0, "refused": result["refused"]}
+		_add_in_each_currency(out, result)
+		_add_explore(out, dump(parsed), chart_type)
+		return out
 	except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as e:
 		return _refused(e)
-	canonical = dump(parsed)
+	# the public result, and what a model needs besides: whether a group's rows add up to more than
+	# its records, and which group keeps the currencies apart
+	own = {c["name"]: c for c in result["columns"]}
 	columns = [
 		{
-			k: c[k]
-			for k in (
-				"name",
-				"label",
-				"fieldtype",
-				"currency",
-				"currency_field",
-				"currency_group",
-				"currency_by",
-				"currencies",
-				"show_as",
-				"time_zone",
-				"multiplies",
-			)
-			if c.get(k)
+			**c,
+			**{
+				k: own[c["name"]][k]
+				for k in ("multiplies", "currency_group")
+				if own.get(c["name"], {}).get(k)
+			},
 		}
-		for c in result["columns"]
+		for c in shown["columns"]
 	]
-	out = {
-		"columns": columns,
-		"rows": result["rows"][:MAX_ROWS],
-		"row_count": len(result["rows"]),
-	}
-	for key in (
-		"skipped_filters",
-		"partial",
-		"not_permitted",
-		"refused",
-		"empty_periods_not_filled",
-		"left_out",
-	):
-		if result.get(key):
-			out[key] = result[key]
-	_add_limited_by(out, result)
-	_add_in_each_currency(out, result)
-	if len(result["rows"]) > MAX_ROWS:
+	out = {"columns": columns, "rows": shown["rows"][:MAX_ROWS], "row_count": len(shown["rows"])}
+	for key in ("skipped_filters", "partial", "left_out"):
+		if shown.get(key):
+			out[key] = shown[key]
+	if result.get("empty_periods_not_filled"):
+		out["empty_periods_not_filled"] = True
+	_add_limited_by(out, shown)
+	_add_in_each_currency(out, shown)
+	if len(shown["rows"]) > MAX_ROWS:
 		out["note"] = _("Only the first {0} rows are shown here; a chart shows them all.").format(MAX_ROWS)
-	_add_explore(out, canonical, chart_type)
+	_add_explore(out, dump(parsed), chart_type)
 	return out
 
 
@@ -257,22 +252,14 @@ def _list_query(spec: dict) -> dict:
 	try:
 		parsed = parse_stored(spec, "List")
 		result = api.list_rows(parsed, api.run_options(), 0, MAX_ROWS)
+		shown = public(result, as_dict=True)
 	except (frappe.ValidationError, frappe.PermissionError, frappe.DoesNotExistError) as e:
 		return _refused(e)
-	out = {
-		"columns": [
-			{k: c[k] for k in ("name", "label", "fieldtype", "interval") if c.get(k)}
-			for c in result["columns"]
-		],
-		"rows": result["rows"],
-		"row_count": result["total"],
-	}
+	out = {"columns": shown["columns"], "rows": shown["rows"], "row_count": result["total"]}
 	if result.get("total_capped"):
 		out["note"] = _("There are more than {0} rows.").format(result["total"] - 1)
-	if result.get("not_permitted"):
-		out["not_permitted"] = result["not_permitted"]
-	_add_limited_by(out, result)
-	_add_in_each_currency(out, result)
+	_add_limited_by(out, shown)
+	_add_in_each_currency(out, shown)
 	_add_explore(out, dump_stored(parsed, "List"), "List")
 	return out
 

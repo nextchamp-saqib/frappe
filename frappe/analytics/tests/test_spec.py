@@ -1556,7 +1556,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertEqual(self.values(self.chart.name), before)
 		self.assertEqual(run(v1(metrics=[{"metric": self.FORMULA}]))["rows"], [[200 / 3]])
 		# the dashboard still shows the chart
-		from frappe.analytics.api import get_chart_data
+		from frappe.analytics.page.insights.api import get_chart_data
 
 		data = get_chart_data(self.chart.name, dashboard=self.dashboard.name)
 		self.assertNotIn("locked", data)
@@ -1913,8 +1913,13 @@ class TestChartDocument(IntegrationTestCase):
 		"""A chart a newer Frappe saved (here its spec or its options set to version 2 in the
 		database) is locked wherever it shows, with what this version cannot read, and opens again
 		once it reads it."""
-		from frappe.analytics.api import get_chart_data
-		from frappe.analytics.page.insights.api import _chart_counts, _spec_checker, get_chart, get_dashboard
+		from frappe.analytics.page.insights.api import (
+			_chart_counts,
+			_spec_checker,
+			get_chart,
+			get_chart_data,
+			get_dashboard,
+		)
 
 		c = self.chart(v1(metrics=[TODO]), chart_type="Bar", options=json.dumps({"color": "red"}))
 		board = frappe.get_doc(
@@ -1960,7 +1965,7 @@ class TestChartDocument(IntegrationTestCase):
 	def test_a_standard_chart_this_version_cannot_read_imports_and_is_locked(self):
 		"""`bench migrate` imports an app's standard Chart without `validate`: one of a newer version
 		is stored as it is, and locked when read."""
-		from frappe.analytics.api import get_chart_data
+		from frappe.analytics.page.insights.api import get_chart_data
 		from frappe.modules.import_file import import_doc
 
 		newer = {"version": NEWER, "metrics": [TODO], "pivot": []}
@@ -1979,7 +1984,7 @@ class TestChartDocument(IntegrationTestCase):
 	def test_a_standard_chart_of_a_type_this_version_does_not_draw_is_stored_and_locked(self):
 		"""The type a newer version adds does not stop `bench migrate` either: `import_doc` checks no
 		Select, and the chart is locked by its type when read."""
-		from frappe.analytics.api import get_chart_data
+		from frappe.analytics.page.insights.api import get_chart_data
 		from frappe.modules.import_file import import_doc
 
 		name = "spec-doc-test-standard-type"

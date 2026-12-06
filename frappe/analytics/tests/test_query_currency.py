@@ -675,10 +675,55 @@ class TestMixedCurrencies(IntegrationTestCase):
 		way = insights_query(spec=out["refused"]["ways"][0]["spec"], ctx=context)
 		currency, amount = way["columns"]
 		self.assertTrue(currency["currency_group"])
-		self.assertEqual(amount["currency_field"], "ledger.currency")
+		# each row's currency, in the public words (`frappe.analytics.result`)
+		self.assertEqual(amount["currency_column"], "ledger.currency")
 		self.assertEqual(sorted(map(tuple, way["rows"])), [(c, 10) for c in self.currencies])
 		by = insights_query(spec=out["refused"]["ways"][1]["spec"], ctx=context)
-		self.assertEqual(by["columns"][-1]["currency_by"]["field"], "ledger")
+		# each ledger's currency is a column of its own
+		_ledger, amount, codes = by["columns"]
+		self.assertEqual(amount["currency_column"], codes["name"])
+		self.assertEqual(sorted(r[2] for r in by["rows"]), self.currencies)
+
+	def test_the_public_result_raises_a_refused_number_with_ways_that_run(self):
+		spec = {"version": 1, "metrics": [{**self.metric(), "key": "amount"}]}
+		with self.assertRaises(frappe.analytics.Refused) as caught:
+			frappe.analytics.run(spec)
+		frappe.clear_last_message()
+		refused = caught.exception
+		self.assertIsInstance(refused, frappe.ValidationError)
+		self.assertIn("Amount", refused.reason)
+		self.assertEqual(
+			[w["label"] for w in refused.ways], ["One number per currency", "In each ledger's currency"]
+		)
+		self.assertIn(refused.ways[0]["label"], str(refused))
+		# each way runs as it is: one number per currency, each row saying its own
+		per_currency = frappe.analytics.run(refused.ways[0]["spec"])
+		_currency, amount = per_currency["columns"]
+		self.assertEqual((amount["fieldtype"], amount["currency_column"]), ("Currency", "ledger.currency"))
+		self.assertNotIn("currency", amount)
+		self.assertEqual(sorted(map(tuple, per_currency["rows"])), [(c, 10) for c in self.currencies])
+		# each ledger's own: a column of the code each row's ledger is in
+		per_ledger = frappe.analytics.run(refused.ways[1]["spec"], as_dict=True)
+		_ledger, amount, codes = per_ledger["columns"]
+		self.assertEqual(amount["currency_column"], codes["name"])
+		self.assertEqual((codes["fieldtype"], codes["options"]), ("Link", "Currency"))
+		self.assertEqual(
+			{r["ledger"]: r[codes["name"]] for r in per_ledger["rows"]},
+			dict(zip(self.ledgers, self.currencies, strict=True)),
+		)
+		# the page still gets the refusal as an answer, to show its ways
+		from frappe.analytics.page.insights import api as page_api
+
+		self.assertEqual(page_api.query(spec)["refused"]["reason"], "several_currencies")
+
+	def test_an_amount_in_one_currency_says_it(self):
+		spec = {
+			"version": 1,
+			"metrics": [{**self.metric(), "key": "amount"}],
+			"filters": [["name", "=", self.amounts[0]]],
+		}
+		(column,) = frappe.analytics.run(spec)["columns"]
+		self.assertEqual((column["fieldtype"], column["currency"]), ("Currency", self.currencies[0]))
 
 	def test_rows_name_where_each_amount_says_its_currency(self):
 		from frappe.analytics.page.insights.api import get_point_rows, get_rows
@@ -1328,7 +1373,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual({r["name"] for r in behind["rows"]}, {self.amounts[1]})
 
 	def test_a_reader_takes_a_way_of_a_saved_chart_for_the_visit_only(self):
-		from frappe.analytics.api import get_chart_data
+		from frappe.analytics.page.insights.api import get_chart_data
 
 		spec = {
 			"version": 1,
@@ -1363,7 +1408,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertEqual(saved["metrics"][0]["field"], "own_amount")
 
 	def test_a_screen_reads_two_currencies_apart_and_the_engine_still_refuses_them(self):
-		from frappe.analytics.api import get_chart_data, query
+		from frappe.analytics.page.insights.api import get_chart_data, query
 
 		spec = {
 			"version": 1,
@@ -1407,7 +1452,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("group_by", frappe.parse_json(frappe.db.get_value("Chart", chart.name, "spec")))
 
 	def test_a_tables_way_for_the_visit_has_the_engines_totals(self):
-		from frappe.analytics.api import get_chart_data
+		from frappe.analytics.page.insights.api import get_chart_data
 
 		spec = {"version": 1, "metrics": [{**self.metric(), "key": "amount", "aggregate": "avg"}]}
 		chart = frappe.get_doc(
@@ -1528,8 +1573,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 		"""A filter on a step's Count, then a value of two currencies in that step: its rows are the
 		refusal and its ways, never "nothing matches" (critic 6 #1). The query of the same step says
 		the same, and the filter's words stay while it is refused (critic 6 #5)."""
-		from frappe.analytics.api import query
-		from frappe.analytics.page.insights.api import get_rows
+		from frappe.analytics.page.insights.api import get_rows, query
 
 		steps = {
 			"first": {
@@ -1692,7 +1736,7 @@ class TestMixedCurrencies(IntegrationTestCase):
 				[{"field": "Own", "currency_field": "Currency", "first": True}],
 			)
 			# its every row left out, it is empty for that reason, not for a filter
-			from frappe.analytics.api import query
+			from frappe.analytics.page.insights.api import query
 
 			only = query(
 				{

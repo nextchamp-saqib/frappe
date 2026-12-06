@@ -189,7 +189,7 @@ class TestDashboard(IntegrationTestCase):
 		).insert()
 
 	def number(self, chart: str, dashboard: str | None = None) -> float:
-		data = api.get_chart_data(self.charts[chart], filters={"company": "A"}, dashboard=dashboard)
+		data = page_api.get_chart_data(self.charts[chart], filters={"company": "A"}, dashboard=dashboard)
 		return data["result"]["rows"][-1][-1]
 
 	# an empty result says why, as narrowly as it can (grammar T3, critic 5 #4)
@@ -203,7 +203,9 @@ class TestDashboard(IntegrationTestCase):
 				"aggregate": "count",
 				"date_field": "creation",
 			}
-			return api.query(json.dumps({"version": 1, "metrics": [metric], **spec}), **kwargs).get("empty")
+			return page_api.query(json.dumps({"version": 1, "metrics": [metric], **spec}), **kwargs).get(
+				"empty"
+			)
 
 		# rows: nothing to say
 		self.assertIsNone(why({}, filters={"company": "A"}))
@@ -243,7 +245,9 @@ class TestDashboard(IntegrationTestCase):
 			}
 			if where:
 				metric = {**metric, "filters": [list(f) for f in where]}
-			return api.query(json.dumps({"version": 1, "metrics": [metric], **spec}), **kwargs).get("empty")
+			return page_api.query(json.dumps({"version": 1, "metrics": [metric], **spec}), **kwargs).get(
+				"empty"
+			)
 
 		def by(*filters, **kwargs):
 			return why({"filters": [list(f) for f in filters]}, **kwargs)["by"]
@@ -294,7 +298,7 @@ class TestDashboard(IntegrationTestCase):
 				for k, d in enumerate((ORDER, COMPANY))
 			]
 			spec = {"version": 1, "metrics": metrics, "time": {"interval": "month"}, **spec}
-			return api.query(json.dumps(spec), **kwargs).get("empty")
+			return page_api.query(json.dumps(spec), **kwargs).get("empty")
 
 		past = {"from": "2000-01-01", "to": "2000-01-31"}
 		both = {"doctype": ORDER, "doctypes": [ORDER, COMPANY]}
@@ -345,7 +349,7 @@ class TestDashboard(IntegrationTestCase):
 				"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
 				"filters": [["name", "!=", "nothing"]],
 			}
-			return api.query(json.dumps(spec)).get("empty")
+			return page_api.query(json.dumps(spec)).get("empty")
 
 		frappe.db.delete(COMPANY)
 		try:
@@ -370,7 +374,7 @@ class TestDashboard(IntegrationTestCase):
 			"time": {"interval": "month", "range": {"last": 1, "unit": "year"}},
 			"filters": [["who", "=", "nobody"]],
 		}
-		empty = api.query(json.dumps(spec)).get("empty")
+		empty = page_api.query(json.dumps(spec)).get("empty")
 		self.assertEqual((empty["cause"], empty["by"]), ("own", ["who"]))
 
 	# applies_to
@@ -510,8 +514,8 @@ class TestDashboard(IntegrationTestCase):
 		spec = json.loads(chart.spec)
 		chart.spec = json.dumps({**spec, "time": {"range": {"calendar": "previous", "unit": "year"}}})
 		chart.save()
-		self.assertEqual(api.get_chart_data(chart.name)["result"]["rows"][-1][-1], 0)
-		data = api.get_chart_data(chart.name, time_range=api.ANY_TIME)
+		self.assertEqual(page_api.get_chart_data(chart.name)["result"]["rows"][-1][-1], 0)
+		data = page_api.get_chart_data(chart.name, time_range=api.ANY_TIME)
 		self.assertEqual(data["result"]["rows"][-1][-1], 3)
 		# the run says what it read in place of the chart's own range
 		self.assertEqual(data["run"]["time_range"], api.ANY_TIME)
@@ -532,7 +536,7 @@ class TestDashboard(IntegrationTestCase):
 		).insert()
 		mine.chart_type = "Bar"
 		mine.save()
-		self.assertEqual(api.get_chart_data(mine.name)["result"]["rows"], [[3]])
+		self.assertEqual(page_api.get_chart_data(mine.name)["result"]["rows"], [[3]])
 		# a chart of Administrator's: read, not written over or deleted
 		theirs = frappe.get_doc("Chart", self.charts["ADB Count"])
 		self.assertFalse(page_api.get_chart(theirs.name)["can_write"])
@@ -568,12 +572,14 @@ class TestDashboard(IntegrationTestCase):
 		self.assertEqual(locks, {"ADB Total": refusal, "ADB Count": refusal, "ADB Companies": None})
 		self.assertEqual((board["charts"], board["usable"], board.get("locked")), (3, 1, None))
 		for title in TITLES:
-			self.assertEqual(api.get_chart_data(self.charts[title], dashboard=DASHBOARD)["locked"], refusal)
+			self.assertEqual(
+				page_api.get_chart_data(self.charts[title], dashboard=DASHBOARD)["locked"], refusal
+			)
 		# Add Chart's list leaves out what would refuse them
 		listed = page_api.get_list("Chart", fields=["name", "chart_name"], limit_page_length=50)
 		locked = {r["chart_name"]: r["locked"] for r in listed if r["chart_name"].startswith("ADB")}
 		self.assertEqual(locked, {"ADB Total": True, "ADB Count": True, "ADB Companies": False})
-		companies = api.get_chart_data(self.charts["ADB Companies"], dashboard=DASHBOARD)
+		companies = page_api.get_chart_data(self.charts["ADB Companies"], dashboard=DASHBOARD)
 		self.assertNotIn("locked", companies)
 		self.assertEqual(companies["result"]["rows"], [[3]])
 

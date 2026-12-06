@@ -84,7 +84,7 @@ There is no `timespan` key: a period is always `time.range`.
 - "The orders to deliver", "list the invoices that ...": a list of records, chart type List.
 - "By region", "top 10 customers": `group_by`, `order_by` desc, `limit` (and `other` for "the rest as one"), chart type Bar (Row for long names, Donut for a few shares). Over one period, give `time.range` only: an `interval` adds a period column, splitting each group.
 - "Compared with last year": a Number (no `show_as`) with `time.interval` `year` and `compare_to_date` true on `insights_query` gives this year to today against last year to the same day (in `partial.last.previous`). Per period: `show_as` `percent_change` with `time.interval` `year` and `{"last": 2, "unit": "year"}`. Say which you used.
-- Amounts in different currencies never add up. A number over rows in more than one currency comes back with no rows and `refused`: what it `says`, and `ways`, each with a `label`, what it `leads_to` and a whole `spec`. In a way's answer the column with `currency_group` keeps the currencies apart, and the amount's column says each row's currency by `currency_field` (the column that holds it) or `currency_by` (the record whose currency it is).
+- Amounts in different currencies never add up. A number over rows in more than one currency comes back with no rows and `refused`: what it `says`, and `ways`, each with a `label`, what it `leads_to` and a whole `spec`. In a way's answer the column with `currency_group` keeps the currencies apart, and the amount's column says each row's currency by `currency_column`, the column of the row that holds its code.
 
 ## Answer
 

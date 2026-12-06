@@ -8,6 +8,7 @@ import json
 
 import frappe
 from frappe.analytics.engine import run
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import SpecError, dump, parse
 from frappe.analytics.tests import metric_doc
 from frappe.tests import IntegrationTestCase
@@ -330,9 +331,9 @@ class TestSaidCurrency(IntegrationTestCase):
 			}
 		).insert()
 		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
-		data = api.get_chart_data(chart.name, dashboard=dashboard.name)
+		data = page_api.get_chart_data(chart.name, dashboard=dashboard.name)
 		self.assertEqual(data["result"]["refused"]["currencies"], self.currencies)
-		taken = api.get_chart_data(chart.name, dashboard=dashboard.name, way="per_company")["result"]
+		taken = page_api.get_chart_data(chart.name, dashboard=dashboard.name, way="per_company")["result"]
 		self.assertEqual(self.by_group(taken, "store.ledger"), self.oracle("ledger"))
 		with self.assertRaisesRegex(frappe.ValidationError, "says its currency already"):
 			frappe.get_doc(metric_doc("AQS Own", {**json.loads(metric.spec), "field": "own_value"})).insert()

@@ -22,12 +22,14 @@ from frappe.analytics.api import (
 	_parsed,
 	chart_access,
 	chart_of,
+	chart_result,
 	clean_filters,
 	condition_in_words,
 	describe,
 	doctype_rows,
 	filters_for_chart,
 	linked_fields,
+	query_result,
 	read_chart,
 	run_options,
 	step_rows,
@@ -69,7 +71,6 @@ from frappe.analytics.terms import (
 	search_likes,
 )
 from frappe.analytics.usage import dataset_users, metric_users
-from frappe.analytics.user_permissions import limited_by
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.model import no_value_fields, table_fields
 from frappe.permissions import get_doctypes_with_read, validate_desk_user
@@ -78,6 +79,50 @@ from frappe.utils import strip_html
 
 # a search answers at most this many metrics
 SEARCH_LIMIT = 100
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def query(
+	spec: str | dict,
+	filters: str | dict | list | None = None,
+	time_range: str | dict | None = None,
+	compare_to_date: bool | int = False,
+	interval: str | None = None,
+	totals: bool | int = False,
+	draft_filters: str | list | None = None,
+	number: bool | int = False,
+	apart: bool | int = False,
+) -> dict:
+	"""A spec's whole result, as the page draws it, with why it is empty: `frappe.analytics.api.query`'s
+	arguments, the engine's dict. A refused number is an answer here (`refused`, `not_permitted`), for
+	the page to say."""
+	check_enabled()
+	return query_result(
+		spec, filters, time_range, compare_to_date, interval, totals, draft_filters, number, apart, True
+	)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_chart_data(
+	chart: str,
+	filters: str | dict | list | None = None,
+	time_range: str | dict | None = None,
+	dashboard: str | None = None,
+	interval: str | None = None,
+	start: int = 0,
+	page_length: int = 20,
+	way: str | None = None,
+	draft_filters: str | list | None = None,
+	apart: bool | int = False,
+) -> dict:
+	"""A saved Chart and its whole result, as a card draws it (`frappe.analytics.api.chart_result`):
+	`chart`, `run`, and `result`, or `locked` with the reason."""
+	check_enabled()
+	return chart_result(
+		chart, filters, time_range, dashboard, interval, start, page_length, way, draft_filters, apart, True
+	)
 
 
 @frappe.whitelist()
@@ -926,7 +971,7 @@ def get_rows(
 	limit = max(1, min(int(limit or 20), MAX_PAGE))
 	out = step_rows(query, start, limit) if query.source.step else doctype_rows(query, start, limit)
 	# a list a permission narrows says so, as a number or a chart of the same rows does (critic 5 C-8)
-	if not out.get("not_permitted") and (limits := limited_by(spec_doctypes(query))):
+	if not out.get("not_permitted") and (limits := engine.limits_of(query)):
 		out["limited_by"] = limits
 	return with_dataset_reads(with_why_empty(out, query) if not start and not query.source.step else out)
 

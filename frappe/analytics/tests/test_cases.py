@@ -2075,7 +2075,7 @@ class TestCases(IntegrationTestCase):
 		frappe.set_user(USERS[user])
 		options = entry.get("options") or {}
 		try:
-			return api.query(
+			return page_api.query(
 				fixture_spec(entry["spec"]),
 				filters=options.get("filters"),
 				time_range=options.get("time_range"),
@@ -2127,7 +2127,7 @@ class TestCases(IntegrationTestCase):
 		options = entry.get("options") or {}
 		frappe.set_user(USERS[user])
 		try:
-			out = api.get_chart_data(
+			out = page_api.get_chart_data(
 				charts[entry["name"]],
 				filters=options.get("filters"),
 				time_range=options.get("time_range"),
@@ -2252,7 +2252,7 @@ class TestCases(IntegrationTestCase):
 		low = {**net, "key": "low", "label": "Low", "aggregate": "min"}
 		high = {**net, "key": "high", "label": "High", "aggregate": "max"}
 		frappe.set_user(USERS["kaveri"])
-		result = api.query(self.by_each_spec([count_, net, low, high]))
+		result = page_api.query(self.by_each_spec([count_, net, low, high]))
 		rows = in_2026(self.data, "kaveri")
 		want = defaultdict(list)
 		for r in rows:
@@ -2268,7 +2268,9 @@ class TestCases(IntegrationTestCase):
 		self.assertIn("Administrator", got)
 
 		# the database cannot cut the groups before they are split: the top two members by count
-		top_two = api.query(self.by_each_spec([count_], order_by=[{"by": "n", "order": "desc"}], limit=2))
+		top_two = page_api.query(
+			self.by_each_spec([count_], order_by=[{"by": "n", "order": "desc"}], limit=2)
+		)
 		counts = sorted(((len(v), m) for m, v in want.items()), key=lambda x: -x[0])[:2]
 		self.assertEqual([r[1] for r in top_two["rows"]], [c for c, _m in counts])
 
@@ -2283,15 +2285,15 @@ class TestCases(IntegrationTestCase):
 		}
 		for aggregate in ("avg", "count_distinct"):
 			with self.assertRaises(frappe.ValidationError) as caught:
-				api.query(self.by_each_spec([{**base, "aggregate": aggregate}]))
+				page_api.query(self.by_each_spec([{**base, "aggregate": aggregate}]))
 			self.assertIn("cannot be read by each of Assigned To", str(caught.exception))
 		with self.assertRaises(frappe.ValidationError) as caught:
-			api.query(self.by_each_spec([{**base, "aggregate": "sum", "show_as": "share_of_total"}]))
+			page_api.query(self.by_each_spec([{**base, "aggregate": "sum", "show_as": "share_of_total"}]))
 		self.assertIn("share of the total", str(caught.exception))
 		# a child table is neither assigned nor tagged
 		line = {"key": "n", "label": "N", "doctype": "Sales Invoice Item", "aggregate": "count"}
 		with self.assertRaises(frappe.ValidationError) as caught:
-			api.query(self.by_each_spec([{**line, "parent_doctype": "Sales Invoice"}], time=None))
+			page_api.query(self.by_each_spec([{**line, "parent_doctype": "Sales Invoice"}], time=None))
 		self.assertIn("has no Assigned To", str(caught.exception))
 		frappe.clear_last_message()
 
@@ -2299,7 +2301,7 @@ class TestCases(IntegrationTestCase):
 		count_ = {"key": "n", "label": "N", "doctype": "Sales Invoice", "aggregate": "count"}
 		spec = self.by_each_spec([{**count_, "date_field": "posting_date"}])
 		frappe.set_user(USERS["kaveri"])
-		result = api.query(spec)
+		result = page_api.query(spec)
 		self.assertIn(None, [r[0] for r in result["rows"]])
 		for member, n in result["rows"]:
 			point = {"metric": "n", "group": {"assigned_to": member}}
@@ -2307,7 +2309,7 @@ class TestCases(IntegrationTestCase):
 			self.assertEqual(behind["total"], n, member)
 		# tags: a tag alone, first, between two commas, or last, and not a longer tag it starts
 		tags = fixture_spec({**spec, "group_by": [{"field": "_user_tags", "each": True, "key": "tags"}]})
-		for tag, n in api.query(tags)["rows"]:
+		for tag, n in page_api.query(tags)["rows"]:
 			behind = page_api.get_point_rows(tags, "n", {"metric": "n", "group": {"tags": tag}}, 0, 500)
 			self.assertEqual(behind["total"], n, tag)
 
@@ -2317,15 +2319,15 @@ class TestCases(IntegrationTestCase):
 		dated = json.loads(json.dumps(fixture_spec(self.entry("UR13", "30_days")["spec"])))
 		dated["time"] = {"interval": "hour", "range": {"last": 24, "unit": "hour"}}
 		with self.assertRaises(frappe.ValidationError) as caught:
-			api.query(dated)
+			page_api.query(dated)
 		self.assertIn("holds days", str(caught.exception))
 		frappe.clear_last_message()
 		# each hour against the hour before, and the rows behind an hour
 		changes = fixture_spec(entry["spec"])
 		changes["metrics"] = [{**changes["metrics"][0], "show_as": "change"}]
-		plain = {r[0]: r[1] for r in api.query(fixture_spec(entry["spec"]))["rows"]}
+		plain = {r[0]: r[1] for r in page_api.query(fixture_spec(entry["spec"]))["rows"]}
 		hours = sorted(plain)
-		for row in api.query(changes)["rows"]:
+		for row in page_api.query(changes)["rows"]:
 			i = hours.index(row[0])
 			self.assertEqual(row[1], plain[row[0]] - plain[hours[i - 1]] if i else None, row[0])
 		busiest = max(hours, key=lambda h: plain[h])
@@ -2337,15 +2339,15 @@ class TestCases(IntegrationTestCase):
 	def test_a_dashboards_company_filter_reads_that_companys_fiscal_year(self):
 		entry = self.entry("UR32", "main")
 		frappe.set_user(USERS["kaveri"])
-		calendar_year = api.query(fixture_spec(entry["spec"]))
+		calendar_year = page_api.query(fixture_spec(entry["spec"]))
 		self.assertEqual(calendar_year["covers"]["from"], str(start_of(self.data.today, "year")))
-		filtered = api.query(fixture_spec(entry["spec"]), filters=[["company", "=", KAVERI]])
+		filtered = page_api.query(fixture_spec(entry["spec"]), filters=[["company", "=", KAVERI]])
 		start, _end = fiscal_year_of(self.data.today, [["company", "=", KAVERI]])
 		self.assertEqual(filtered["covers"]["from"], str(start))
 		# a Company filter every number holds names the year too
 		held = fixture_spec(entry["spec"])
 		held["metrics"] = [{**m, "filters": [["company", "=", KAVERI]]} for m in held["metrics"]]
-		self.assertEqual(api.query(held)["covers"]["from"], str(start))
+		self.assertEqual(page_api.query(held)["covers"]["from"], str(start))
 
 	# new columns and any of these
 
@@ -2361,7 +2363,7 @@ class TestCases(IntegrationTestCase):
 		)
 		frappe.set_user(USERS[user])
 		try:
-			return api.query(spec)["rows"][0][0]
+			return page_api.query(spec)["rows"][0][0]
 		finally:
 			frappe.set_user("Administrator")
 
@@ -2385,7 +2387,7 @@ class TestCases(IntegrationTestCase):
 			}
 		)
 		frappe.set_user(USERS["kaveri"])
-		groups = {r[0]: r[1] for r in api.query(spec)["rows"]}
+		groups = {r[0]: r[1] for r in page_api.query(spec)["rows"]}
 		self.assertEqual((groups[0], groups[None]), (same_day, undated))
 		for value in (0, None):
 			behind = page_api.get_point_rows(spec, "n", {"metric": "n", "group": {"days": value}}, 0, 500)
@@ -2430,7 +2432,7 @@ class TestCases(IntegrationTestCase):
 			}
 		)
 		frappe.set_user(USERS["kaveri"])
-		result = api.query(spec)
+		result = page_api.query(spec)
 		self.assertEqual([(e["field"], e["value"]) for e in result["not_permitted"]], [("company", HARBOR)])
 
 	def test_first_set_passes_over_a_number_that_is_not_set(self):
@@ -2448,8 +2450,8 @@ class TestCases(IntegrationTestCase):
 			}
 		)
 		frappe.set_user(USERS["kaveri"])
-		self.assertEqual(api.query(spec)["refused"]["reason"], "several_currencies")
-		got = dict(api.query({**spec, "group_by": ["currency"]})["rows"])
+		self.assertEqual(page_api.query(spec)["refused"]["reason"], "several_currencies")
+		got = dict(page_api.query({**spec, "group_by": ["currency"]})["rows"])
 		rows = self.data.mine(self.data.si, "kaveri")
 		self.assertTrue(
 			any(not r["discount_amount"] for r in rows) and any(r["discount_amount"] for r in rows)
@@ -2472,11 +2474,11 @@ class TestCases(IntegrationTestCase):
 			column = {"key": "w", "label": "W", "text": "description", "take": "first_word", "case": case}
 			spec = {"version": 1, "calculated": [column], "metrics": [count_], "group_by": ["w"]}
 			self.assertEqual(
-				sorted(api.query(spec)["rows"], key=str), sorted([[word, 2], [None, 1]], key=str)
+				sorted(page_api.query(spec)["rows"], key=str), sorted([[word, 2], [None, 1]], key=str)
 			)
 		whole = {"version": 1, "calculated": [{"key": "w", "text": "description"}], "metrics": [count_]}
-		self.assertEqual(api.query({**whole, "filters": [["w", "=", "Acme Ltd"]]})["rows"], [[1]])
-		self.assertEqual(api.query({**whole, "filters": [["w", "is", "not set"]]})["rows"], [[1]])
+		self.assertEqual(page_api.query({**whole, "filters": [["w", "=", "Acme Ltd"]]})["rows"], [[1]])
+		self.assertEqual(page_api.query({**whole, "filters": [["w", "is", "not set"]]})["rows"], [[1]])
 
 	def test_arithmetic_is_exact_and_empty_when_divided_by_zero(self):
 		frappe.set_user(USERS["kaveri"])
@@ -2497,7 +2499,7 @@ class TestCases(IntegrationTestCase):
 				"metrics": [metric],
 				"filters": [["docstatus", "=", 1]],
 			}
-			return api.query(fixture_spec(spec))["rows"][0][0]
+			return page_api.query(fixture_spec(spec))["rows"][0][0]
 
 		# a whole number divided by another is not cut to a whole number on any database
 		self.assertTrue(_same(value("{docstatus} / 2", "sum"), len(rows) / 2))
@@ -2534,7 +2536,7 @@ class TestCases(IntegrationTestCase):
 					{"version": 1, "calculated": [column], "metrics": [count_], "group_by": [column["key"]]}
 				)
 				with self.assertRaises(frappe.ValidationError) as caught:
-					api.query(spec)
+					page_api.query(spec)
 				self.assertIn(words, frappe.utils.strip_html(str(caught.exception)).replace("CS ", ""))
 				frappe.clear_last_message()
 		# on a step's rows a new column is not made
@@ -2547,7 +2549,7 @@ class TestCases(IntegrationTestCase):
 			"steps": {"s": step},
 		}
 		with self.assertRaises(frappe.ValidationError) as caught:
-			api.query(fixture_spec(on_step))
+			page_api.query(fixture_spec(on_step))
 		self.assertIn("Make <strong>Word</strong> in the first step", str(caught.exception))
 		frappe.clear_last_message()
 
@@ -2556,7 +2558,7 @@ class TestCases(IntegrationTestCase):
 			entry = self.entry(case_id, "main")
 			spec = fixture_spec(entry["spec"])
 			frappe.set_user(USERS["kaveri"])
-			result = api.query(spec)
+			result = page_api.query(spec)
 			names = [c["name"] for c in result["columns"]]
 			metric = next(c["name"] for c in result["columns"] if c["kind"] == "metric")
 			for row in result["rows"][:12]:
@@ -2573,7 +2575,7 @@ class TestCases(IntegrationTestCase):
 				self.assertIsNone(behind["list_view"], case_id)
 			self.assertTrue(result["rows"], case_id)
 		frappe.set_user(USERS["kaveri"])
-		drill = api.query(fixture_spec(self.entry("RP-B4", "main")["spec"]))["drill"]["count"]
+		drill = page_api.query(fixture_spec(self.entry("RP-B4", "main")["spec"]))["drill"]["count"]
 		any_of = next(f for f in drill["derived_filters"] if isinstance(f, dict))
 		self.assertEqual([side[0] for side in any_of["any"]], ["customer_group", "territory"])
 
@@ -2682,7 +2684,7 @@ class TestCases(IntegrationTestCase):
 			"filters": [{"any": [["company", "=", HARBOR], ["status", "=", "Paid"]]}],
 		}
 		frappe.set_user(USERS["kaveri"])
-		result = api.query(fixture_spec({"version": 1, "metrics": [metric]}))
+		result = page_api.query(fixture_spec({"version": 1, "metrics": [metric]}))
 		self.assertEqual([(e["field"], e["value"]) for e in result["not_permitted"]], [("company", HARBOR)])
 
 	def test_a_period_filter_checks_its_column(self):
@@ -2745,11 +2747,11 @@ class TestCases(IntegrationTestCase):
 		spec = fixture_spec(self.entry("SQ01", "main")["spec"])
 		given = spec["order_by"][0]["values"]
 		frappe.set_user(USERS["kaveri"])
-		top = api.query({**spec, "limit": 2})
+		top = page_api.query({**spec, "limit": 2})
 		self.assertEqual([r[0] for r in top["rows"]], given[:2])
 		# the others after the values given, largest first when the order says so
 		desc = {**spec, "order_by": [{**spec["order_by"][0], "values": given[:1], "order": "desc"}]}
-		rows = api.query(desc)["rows"]
+		rows = page_api.query(desc)["rows"]
 		self.assertEqual(rows[0][0], given[0])
 		self.assertEqual([r[0] for r in rows[1:]], sorted((r[0] for r in rows[1:]), reverse=True))
 		# a step sorts and cuts its own groups the same way
@@ -2760,7 +2762,7 @@ class TestCases(IntegrationTestCase):
 			"group_by": ["status"],
 			"steps": {"by status": {**step, "limit": 3}},
 		}
-		self.assertEqual(sorted(r[0] for r in api.query(stepped)["rows"]), sorted(given[:3]))
+		self.assertEqual(sorted(r[0] for r in page_api.query(stepped)["rows"]), sorted(given[:3]))
 
 	# a dashboard's interval
 
@@ -2812,25 +2814,25 @@ class TestCases(IntegrationTestCase):
 		self.assertGreater(len(want), 4)
 		chart = self.saved_chart("RV08 top 4", "List", {**rows, "limit": 4})
 		frappe.set_user(USERS["kaveri"])
-		first = api.get_chart_data(chart, page_length=3)["result"]
+		first = page_api.get_chart_data(chart, page_length=3)["result"]
 		self.assertEqual((first["total"], first["total_capped"]), (4, False))
 		self.assertEqual(len(first["rows"]), 3)
-		self.assertEqual(len(api.get_chart_data(chart, start=3, page_length=3)["result"]["rows"]), 1)
-		self.assertEqual(api.get_chart_data(chart, start=4, page_length=3)["result"]["rows"], [])
+		self.assertEqual(len(page_api.get_chart_data(chart, start=3, page_length=3)["result"]["rows"]), 1)
+		self.assertEqual(page_api.get_chart_data(chart, start=4, page_length=3)["result"]["rows"], [])
 		# a row opens its document, a column or not
 		no_name = self.saved_chart("RV08 no name", "List", {**rows, "columns": ["customer"]})
-		page = api.get_chart_data(no_name, page_length=500)["result"]
+		page = page_api.get_chart_data(no_name, page_length=500)["result"]
 		self.assertEqual(page["doctype"], PREFIX + "Sales Order")
 		self.assertEqual(sorted(r["name"] for r in page["rows"]), sorted(want))
 		with patch.object(api, "COUNT_UPPER_BOUND", 3):
-			capped = api.get_chart_data(no_name, page_length=2)["result"]
+			capped = page_api.get_chart_data(no_name, page_length=2)["result"]
 		self.assertEqual((capped["total"], capped["total_capped"]), (3, True))
 
 	def test_a_list_chart_shows_only_the_rows_its_reader_may_read(self):
 		rows = fixture_spec(self.cases["RV08"]["rows"])
 		chart = self.saved_chart("RV08 as harbor", "List", rows)
 		frappe.set_user(USERS["harbor"])
-		got = api.get_chart_data(chart, page_length=500)["result"]
+		got = page_api.get_chart_data(chart, page_length=500)["result"]
 		want = [r for r in self.data.mine(self.data.so, "harbor") if r["status"] == "To Deliver and Bill"]
 		self.assertEqual(sorted(r["name"] for r in got["rows"]), sorted(r["name"] for r in want))
 		self.assertTrue(want)
@@ -2843,7 +2845,7 @@ class TestCases(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 		user.add_roles("Desk User")
 		frappe.set_user(email)
-		out = api.get_chart_data(chart)
+		out = page_api.get_chart_data(chart)
 		self.assertIn(PREFIX + "Sales Order", out["locked"])
 		self.assertNotIn("result", out)
 
@@ -2862,7 +2864,7 @@ class TestCases(IntegrationTestCase):
 		lo, hi = self.data.ago(40), self.data.today
 		filters = {"customer": JAIPUR, "payment_type": "Receive"}
 		frappe.set_user(USERS["kaveri"])
-		out = api.get_chart_data(
+		out = page_api.get_chart_data(
 			chart,
 			filters=filters,
 			time_range={"from": str(lo), "to": str(hi)},
@@ -2877,9 +2879,9 @@ class TestCases(IntegrationTestCase):
 			out["skipped_filters"],
 			[{"filter": ["payment_type", "=", "Receive"]}, {"interval": "week", "reason": "list"}],
 		)
-		out = api.get_chart_data(undated, time_range={"last": 1, "unit": "week"}, dashboard=dashboard.name)[
-			"result"
-		]
+		out = page_api.get_chart_data(
+			undated, time_range={"last": 1, "unit": "week"}, dashboard=dashboard.name
+		)["result"]
 		self.assertIn({"filter": ["(date)", "range"]}, out["skipped_filters"])
 
 	def test_a_list_on_a_step_takes_a_dashboards_filters_in_the_step(self):
@@ -2915,7 +2917,7 @@ class TestCases(IntegrationTestCase):
 			return dict(out)
 
 		frappe.set_user(USERS["admin"])
-		out = api.get_chart_data(
+		out = page_api.get_chart_data(
 			chart, filters={"company": KAVERI}, dashboard=dashboard.name, page_length=500
 		)
 		got = out["result"]
@@ -2923,13 +2925,13 @@ class TestCases(IntegrationTestCase):
 		self.assertEqual(got["skipped_filters"], [])
 		self.assertNotEqual(counts("admin", KAVERI), counts("admin"))
 		# a filter on a record reaches the step's DocType through the dashboard's map
-		got = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=dashboard.name)["result"]
+		got = page_api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=dashboard.name)["result"]
 		self.assertEqual(
 			{r["customer"]: r["invoices"] for r in got["rows"]}, counts("admin", customer=JAIPUR)
 		)
 		self.assertEqual(got["skipped_filters"], [])
 		# a field neither the result nor the step's source has is skipped, and said
-		got = api.get_chart_data(chart, filters={"no_such_field": 1}, dashboard=dashboard.name)["result"]
+		got = page_api.get_chart_data(chart, filters={"no_such_field": 1}, dashboard=dashboard.name)["result"]
 		self.assertEqual(got["skipped_filters"], [{"filter": ["no_such_field", "=", 1]}])
 
 	# a dashboard filter on a record
@@ -2970,7 +2972,7 @@ class TestCases(IntegrationTestCase):
 			{PREFIX + "Sales Invoice": "customer", PREFIX + "Sales Order": "customer"},
 		)
 		frappe.set_user(USERS["kaveri"])
-		out = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
+		out = page_api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
 		self.assertEqual(
 			out["skipped_filters"],
 			[
@@ -2982,7 +2984,7 @@ class TestCases(IntegrationTestCase):
 				}
 			],
 		)
-		listed = api.get_chart_data(orders, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
+		listed = page_api.get_chart_data(orders, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
 		self.assertEqual({r["customer"] for r in listed["rows"]}, {JAIPUR})
 		frappe.set_user("Administrator")
 		# a pick is kept; a field that does not link the record is refused
@@ -2993,7 +2995,7 @@ class TestCases(IntegrationTestCase):
 		)
 		# the rows behind the card's number are the record's too
 		frappe.set_user(USERS["kaveri"])
-		card = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
+		card = page_api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
 		self.assertEqual(card["run"]["record_filters"], [["customer", "=", JAIPUR]])
 		behind = page_api.get_point_rows(
 			card["chart"]["spec"],
@@ -3038,7 +3040,7 @@ class TestCases(IntegrationTestCase):
 		frappe.db.set_value(
 			"Dashboard", doc.name, "filters_json", json.dumps({"version": 1, "filters": broken})
 		)
-		out = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
+		out = page_api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)["result"]
 		self.assertEqual([e.get("reason") for e in out["skipped_filters"]], ["record"])
 		for wrong, words in (
 			({PREFIX + "Payment Entry": "company"}, "is not a Link to"),
@@ -3064,14 +3066,14 @@ class TestCases(IntegrationTestCase):
 		dynamic = {"field": "party", "type_field": "party_type"}
 		doc = self.record_dashboard([payments], {PREFIX + "Payment Entry": dynamic})
 		frappe.set_user(USERS["kaveri"])
-		card = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
+		card = page_api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
 		held = card["run"]["record_as_filters"]
 		self.assertEqual(
 			held, {"customer": [["party", "=", JAIPUR], ["party_type", "=", PREFIX + "Customer"]]}
 		)
 		spec = card["chart"]["spec"]
 		spec["filters"] = [*spec.get("filters", []), *held["customer"]]
-		self.assertEqual(api.query(spec, compare_to_date=1)["rows"], card["result"]["rows"])
+		self.assertEqual(page_api.query(spec, compare_to_date=1)["rows"], card["result"]["rows"])
 		frappe.set_user("Administrator")
 		# invoices by `customer` and payments by `party` in one chart: one spec filter cannot say both
 		both = fixture_spec(self.entry("UR40", "invoices")["spec"])
@@ -3079,7 +3081,7 @@ class TestCases(IntegrationTestCase):
 		chart = self.saved_chart("UR40 both", "Bar", both)
 		doc = self.record_dashboard([chart], {PREFIX + "Payment Entry": dynamic})
 		frappe.set_user(USERS["kaveri"])
-		card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+		card = page_api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
 		self.assertEqual(card["run"]["record_as_filters"], {"customer": None})
 
 	def test_a_list_cards_record_filter_opens_in_explore_as_the_filters_the_card_ran(self):
@@ -3089,7 +3091,7 @@ class TestCases(IntegrationTestCase):
 		orders = self.saved_chart("RV08 list", "List", fixture_spec(self.cases["RV08"]["rows"]))
 		doc = self.record_dashboard([orders])
 		frappe.set_user(USERS["kaveri"])
-		card = api.get_chart_data(orders, filters={"customer": JAIPUR}, dashboard=doc.name)
+		card = page_api.get_chart_data(orders, filters={"customer": JAIPUR}, dashboard=doc.name)
 		held = card["run"]["record_as_filters"]
 		self.assertEqual(held, {"customer": [["customer", "=", JAIPUR]]})
 		rows = card["chart"]["spec"]
@@ -3103,12 +3105,12 @@ class TestCases(IntegrationTestCase):
 			chart = self.saved_chart(f"UR40 by customer {kind}", kind, grouped)
 			doc = self.record_dashboard([chart])
 			frappe.set_user(USERS["kaveri"])
-			card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+			card = page_api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
 			held = card["run"]["record_as_filters"]["customer"]
 			self.assertEqual(held, [["customer", "=", JAIPUR]], kind)
 			spec = card["chart"]["spec"]
 			spec["filters"] = [*spec.get("filters", []), *held]
-			self.assertEqual(api.query(spec)["rows"], card["result"]["rows"], kind)
+			self.assertEqual(page_api.query(spec)["rows"], card["result"]["rows"], kind)
 			frappe.set_user("Administrator")
 
 	def test_a_cards_own_filter_that_keeps_only_the_records_filter_carries_it_once(self):
@@ -3120,7 +3122,7 @@ class TestCases(IntegrationTestCase):
 			spec = {**grouped, "filters": [*grouped.get("filters", []), ["customer", "in", [own]]]}
 			chart = self.saved_chart(f"UR40 own {own}", "Bar", spec)
 			doc = self.record_dashboard([chart])
-			card = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+			card = page_api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
 			self.assertEqual(card["run"]["record_as_filters"]["customer"], carried, own)
 
 	def test_a_result_names_what_user_permissions_limited(self):
@@ -3128,11 +3130,11 @@ class TestCases(IntegrationTestCase):
 		"Shows what you can read". One they do not limit says nothing."""
 		spec = fixture_spec(self.entry("UR40", "invoices")["spec"])
 		rows = self.saved_chart("RV08 limited", "List", fixture_spec(self.cases["RV08"]["rows"]))
-		self.assertNotIn("limited_by", api.query(spec))
+		self.assertNotIn("limited_by", page_api.query(spec))
 		frappe.set_user(USERS["kaveri"])
 		limited = [{"doctype": PREFIX + "Company", "values": [KAVERI], "count": 1}]
-		self.assertEqual(api.query(spec)["limited_by"], limited)
-		self.assertEqual(api.get_chart_data(rows)["result"]["limited_by"], limited)
+		self.assertEqual(page_api.query(spec)["limited_by"], limited)
+		self.assertEqual(page_api.get_chart_data(rows)["result"]["limited_by"], limited)
 		# Explore's list reads its rows through get_rows: it says so too (critic 5 C-8)
 		self.assertEqual(page_api.get_rows(fixture_spec(self.cases["RV08"]["rows"]))["limited_by"], limited)
 
@@ -3160,18 +3162,18 @@ class TestCases(IntegrationTestCase):
 		draft[0]["fields"] = {PREFIX + "Payment Entry": dynamic}
 		frappe.set_user(USERS["kaveri"])
 		for chart in (invoices, payments):
-			saved = api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
-			preview = api.get_chart_data(chart, filters={"customer": JAIPUR}, draft_filters=draft)
+			saved = page_api.get_chart_data(chart, filters={"customer": JAIPUR}, dashboard=doc.name)
+			preview = page_api.get_chart_data(chart, filters={"customer": JAIPUR}, draft_filters=draft)
 			self.assertEqual(preview["result"], saved["result"])
 			self.assertEqual(preview["result"]["skipped_filters"], [])
 		# a card not saved yet: its spec, by the same map
 		spec = frappe.db.get_value("Chart", payments, "spec")
-		saved = api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
-		live = api.query(spec, filters={"customer": JAIPUR}, compare_to_date=1, draft_filters=draft)
+		saved = page_api.get_chart_data(payments, filters={"customer": JAIPUR}, dashboard=doc.name)
+		live = page_api.query(spec, filters={"customer": JAIPUR}, compare_to_date=1, draft_filters=draft)
 		self.assertEqual(live["rows"], saved["result"]["rows"])
 		# not picked yet: the card says it is not reached
 		draft[0]["fields"] = {}
-		out = api.get_chart_data(payments, filters={"customer": JAIPUR}, draft_filters=draft)["result"]
+		out = page_api.get_chart_data(payments, filters={"customer": JAIPUR}, draft_filters=draft)["result"]
 		self.assertEqual([e.get("reason") for e in out["skipped_filters"]], ["record"])
 		frappe.set_user("Administrator")
 
@@ -3243,7 +3245,7 @@ class TestCases(IntegrationTestCase):
 			}
 			frappe.set_user(USERS[user])
 			try:
-				return api.query(spec)["rows"][0][0] or 0
+				return page_api.query(spec)["rows"][0][0] or 0
 			finally:
 				frappe.set_user("Administrator")
 
@@ -3311,7 +3313,7 @@ class TestCases(IntegrationTestCase):
 			},
 		}
 		self.assertTrue(
-			_same(api.query(on_step)["rows"][0][0], want(lambda r: r["territory"] in under_india))
+			_same(page_api.query(on_step)["rows"][0][0], want(lambda r: r["territory"] in under_india))
 		)
 		# Desk's list of the same rows takes the group by the same operator
 		frappe.set_user(USERS["admin"])
@@ -3383,7 +3385,7 @@ class TestCases(IntegrationTestCase):
 						want[r["territory"]] += r["base_net_total"]
 				frappe.set_user(USERS[user])
 				try:
-					out = api.get_chart_data(chart, filters={"territory": "India"}, dashboard=doc.name)
+					out = page_api.get_chart_data(chart, filters={"territory": "India"}, dashboard=doc.name)
 					point = page_api.get_point_rows(
 						dump(parse(spec)),
 						"net",
@@ -3408,7 +3410,7 @@ class TestCases(IntegrationTestCase):
 			# a dashboard's filter whose field links to no tree on a source is not filtered there, and
 			# the card says so
 			if match == "fieldname":
-				out = api.get_chart_data(
+				out = page_api.get_chart_data(
 					chart, filters=[["customer_group", DESCENDANTS, "India"]], dashboard=doc.name
 				)["result"]
 				self.assertEqual(
@@ -3417,7 +3419,7 @@ class TestCases(IntegrationTestCase):
 			# a group with nothing of theirs under it is said, not answered as zero
 			frappe.set_user(USERS["kaveri"])
 			try:
-				out = api.get_chart_data(chart, filters={"territory": "West India"}, dashboard=doc.name)
+				out = page_api.get_chart_data(chart, filters={"territory": "West India"}, dashboard=doc.name)
 			finally:
 				frappe.set_user("Administrator")
 			said = [(e["field"], e["value"]) for e in out["result"]["not_permitted"]]
@@ -3446,7 +3448,7 @@ class TestCases(IntegrationTestCase):
 		self.addCleanup(frappe.delete_doc, "Dashboard", doc.name, force=True)
 		frappe.set_user(USERS["kaveri"])
 		for chart in (invoices, orders):
-			out = api.get_chart_data(chart, filters={"company": HARBOR}, dashboard=doc.name)["result"]
+			out = page_api.get_chart_data(chart, filters={"company": HARBOR}, dashboard=doc.name)["result"]
 			self.assertEqual(out["rows"], [])
 			if chart == orders:
 				self.assertEqual(out["total"], 0)
@@ -3488,8 +3490,8 @@ class TestCases(IntegrationTestCase):
 		chart = self.saved_chart(case_id, "List", rows)
 		frappe.set_user(USERS[user])
 		try:
-			first = api.get_chart_data(chart, page_length=500)
-			second = api.get_chart_data(chart, start=2, page_length=3)
+			first = page_api.get_chart_data(chart, page_length=500)
+			second = page_api.get_chart_data(chart, start=2, page_length=3)
 		finally:
 			frappe.set_user("Administrator")
 		self.assertNotIn("locked", first)

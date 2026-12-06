@@ -14,6 +14,10 @@ The rules that make one safe live here, once:
 - how its SQL runs (`read_rows`): the framework's check of a Query Report's SQL, then on a
   connection of its own, in that connection's read-only transaction, under a statement timeout,
   stopped by the database at `MAX_ROWS` + 1 rows.
+- which of its rows a reader sees (`allowed_values`): each Link column keeps the rows whose value
+  the reader's User Permissions on its DocType allow, as `frappe.get_list` limits a DocType's rows
+  through its Link fields, unless the column ignores User Permissions. A System Manager sees every
+  row.
 - where it runs: the site's database, or another one a Data Source names (`source_connection`).
   Only a System Manager reads or writes a Data Source; its secret is read here alone, to connect,
   and its address must be global unless the site config's `data_source_allowed_hosts` lists it.
@@ -29,8 +33,11 @@ from decimal import Decimal
 
 import frappe
 from frappe import _, _lt
+from frappe.analytics import steps
 from frappe.analytics.steps import StepSource, convert
 from frappe.analytics.terms import MAX_ROWS, local_dict
+from frappe.analytics.user_permissions import MAX_LIMITED_BY, restricting_doctype
+from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.utils.safe_exec import BlockedRequest, check_safe_sql_query, validate_request_address
 
 # how long one read of a Dataset's SQL may run; a chart runs it on every view
@@ -694,9 +701,10 @@ def source(key: str, name: str) -> "DatasetSource":
 
 class DatasetSource(StepSource):
 	"""A Dataset's rows in the shape of an earlier step's result: its declared columns, typed as
-	declared, in DuckDB's `ds`. A column the query no longer gives is refused by name; one it gives
-	that is not declared is not read. A Currency column says its currency as a DocField does: a code
-	in `options`, or the column that holds each row's."""
+	declared, in DuckDB's `ds`, less the rows the user's User Permissions leave out
+	(`allowed_values`). A column the query no longer gives is refused by name; one it gives that is
+	not declared is not read. A Currency column says its currency as a DocField does: a code in
+	`options`, or the column that holds each row's."""
 
 	def __init__(self, key: str, doc):
 		columns = doc.columns
@@ -704,27 +712,37 @@ class DatasetSource(StepSource):
 		label = dataset_label(doc.name)
 		names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
 		refuse_past_cap(rows, label)
-		# what Explore's foot says: "read from its query now, in 0.21 s"
-		local_dict("analytics_dataset_reads")[doc.name] = {
-			"name": doc.name,
-			"rows": len(rows),
-			"seconds": round(time.monotonic() - began, 2),
-			"table": doc.kind == "Table",
-		}
 		check_columns(columns, names, label)
 		at = {n: i for i, n in enumerate(names)}
 		self.dataset = doc.name
 		self.declared = {c.fieldname: c for c in columns}
 		result = {
-			"columns": [self.result_column(c, rows, at) for c in columns],
+			"columns": [self.result_column(c) for c in columns],
 			"rows": [[r[at[c.fieldname]] for c in columns] for r in rows],
 			"skipped_filters": [],
 		}
 		super().__init__(key, None, result)
 		self.label = doc.name
+		# the rows are in `ds` now, and only those the user may see are kept there
+		del self.result["rows"]
+		allowed = allowed_values(columns)
+		for fieldname, names in allowed.items():
+			keep_allowed(self.con, fieldname, names)
+		# a filter on a record left out is said, not answered with no rows (`say_not_permitted_on`)
+		for c in columns:
+			if c.fieldtype == "Link":
+				self.columns[c.fieldname]["allowed"] = allowed.get(c.fieldname)
+		self.say_currencies()
+		# what Explore's foot says: "read from its query now, in 0.21 s"
+		local_dict("analytics_dataset_reads")[doc.name] = {
+			"name": doc.name,
+			"rows": self.con.execute("SELECT count(*) FROM ds").fetchone()[0],
+			"seconds": round(time.monotonic() - began, 2),
+			"table": doc.kind == "Table",
+		}
 
 	@staticmethod
-	def result_column(c, rows, at) -> dict:
+	def result_column(c) -> dict:
 		column = {
 			"name": c.fieldname,
 			"label": c.label or c.fieldname,
@@ -737,10 +755,20 @@ class DatasetSource(StepSource):
 			return column
 		if CURRENCY_CODE.fullmatch(c.options or ""):
 			return {**column, "currency": c.options}
-		# each row says its own: the currencies of the rows that hold an amount
-		own, holder = at[c.fieldname], at[c.options]
-		currencies = {r[holder] for r in rows if r[own] not in (None, 0) and r[holder]}
-		return {**column, "currency_field": c.options, "currencies": sorted(currencies)}
+		# each row says its own (`say_currencies`)
+		return {**column, "currency_field": c.options}
+
+	def say_currencies(self):
+		"""Each amount column whose rows say their own currency lists the currencies of the rows the
+		user sees that hold an amount."""
+		for name, c in self.result_columns.items():
+			if not (holder := c.get("currency_field")):
+				continue
+			own, of = steps.quoted(name), steps.quoted(holder)
+			found = self.con.execute(
+				f"SELECT DISTINCT {of} FROM ds WHERE {own} IS NOT NULL AND {own} <> 0 AND {of} IS NOT NULL"
+			).fetchall()
+			c["currencies"] = self.columns[name]["currencies"] = sorted(r[0] for r in found if r[0])
 
 	def load(self, names, rows):
 		import duckdb
@@ -769,3 +797,65 @@ class DatasetSource(StepSource):
 		con.execute("CREATE TABLE ds AS SELECT * FROM _result")
 		con.unregister("_result")
 		return con
+
+
+# which rows a reader sees
+
+
+def allowed_values(columns) -> dict[str, set[str]]:
+	"""For each of a Dataset's Link columns that limits the user, the names their User Permissions
+	allow in it: every User Permission on the column's DocType counts, whichever DocTypes it applies
+	to, as a Dataset's rows are no one DocType's. Empty for a System Manager, for a user with no
+	User Permissions, and for a column that ignores them. A tree's records under an allowed one are
+	allowed, as the framework expands them."""
+	if "System Manager" in frappe.get_roles():
+		return {}
+	permissions = get_user_permissions(frappe.session.user)
+	if not permissions:
+		return {}
+	out = {}
+	for c in columns:
+		target = restricting_doctype(c)
+		if target and (entries := permissions.get(target)):
+			out[c.fieldname] = {e.doc for e in entries}
+	return out
+
+
+def keep_allowed(con, column: str, allowed: set[str]):
+	"""Delete from DuckDB's `ds` each row whose `column` holds a value not in `allowed`: a value that
+	is no record's name too. A row with no value stays unless System Settings' strict User
+	Permissions are on, as in `frappe.get_list`."""
+	import pyarrow as pa
+
+	con.register("_allowed", pa.table({"name": pa.array(sorted(allowed), type=pa.string())}))
+	try:
+		name = steps.quoted(column)
+		# a row with no value is NULL here, and `NULL NOT IN (...)` keeps it
+		con.execute(f"DELETE FROM ds WHERE {name} NOT IN (SELECT name FROM _allowed)")
+		if frappe.get_system_settings("apply_strict_user_permissions"):
+			con.execute(f"DELETE FROM ds WHERE {name} IS NULL")
+	finally:
+		con.unregister("_allowed")
+
+
+def limited_by(names) -> list[dict]:
+	"""What the user's User Permissions limit the rows of the Datasets `names` to, as
+	`user_permissions.limited_by` says it of a DocType: for each Link column that limits them, its
+	Dataset, the column, its DocType, the first names allowed and their count."""
+	out = []
+	for name in sorted(names):
+		if not can_read(name):
+			continue
+		columns = frappe.get_cached_doc("Dataset", name).columns
+		for fieldname, allowed in allowed_values(columns).items():
+			column = next(c for c in columns if c.fieldname == fieldname)
+			out.append(
+				{
+					"dataset": name,
+					"column": fieldname,
+					"doctype": column.options,
+					"values": sorted(allowed)[:MAX_LIMITED_BY],
+					"count": len(allowed),
+				}
+			)
+	return out

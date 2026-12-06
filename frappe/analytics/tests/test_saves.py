@@ -217,7 +217,7 @@ class TestSaveAsRead(IntegrationTestCase):
 		metric = self.metric()
 		metric.spec = json.dumps({"version": 1, "doctype": "ToDo", "aggregate": "count", "precision": 1})
 		metric.save()
-		[column] = api.query({"version": 1, "metrics": [{"metric": metric.name}]})["columns"]
+		[column] = page_api.query({"version": 1, "metrics": [{"metric": metric.name}]})["columns"]
 		self.assertEqual(column["precision"], 1)
 
 	def test_a_metric_changed_since_it_was_read_is_not_overwritten(self):

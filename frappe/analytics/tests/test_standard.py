@@ -19,6 +19,7 @@ import frappe
 import frappe.analytics
 from frappe.analytics import access, api, standard
 from frappe.analytics.page.insights import api as page_api
+from frappe.analytics.result import public
 from frappe.client import delete as client_delete
 from frappe.client import save as client_save
 from frappe.installer import _delete_linked_documents, _get_module_linked_doctype_field_map
@@ -190,7 +191,7 @@ class TestTheMigratePass(StandardTestCase):
 			migrate()
 		self.assertEqual(loaded, ["Dataset", "Metric", "Metric", "Chart"])
 		# what each names was there when it loaded: the chart reads its metric, the metric its Dataset
-		self.assertEqual(frappe.analytics.run_chart(CHART)["result"]["columns"][-1]["name"], "ast_todos")
+		self.assertEqual(frappe.analytics.run_chart(CHART)["columns"][-1]["name"], "ast_todos")
 		self.assertIn("rows", frappe.analytics.run_metric(ROWS_METRIC))
 
 	def test_a_file_loads_again_only_when_it_changed(self):
@@ -808,8 +809,8 @@ class TestThePublicFunctions(StandardTestCase):
 	def test_run_is_the_query_the_page_runs(self):
 		spec = {"version": 2, "metrics": [{"metric": METRIC}], "group_by": ["status"]}
 		frappe.set_user(MANAGER)
-		self.assertEqual(frappe.analytics.run(spec), api.query(spec))
-		self.assertEqual(frappe.analytics.run(json.dumps(spec)), api.query(spec))
+		self.assertEqual(frappe.analytics.run(spec), public(page_api.query(spec)))
+		self.assertEqual(frappe.analytics.run(json.dumps(spec)), public(page_api.query(spec)))
 
 	def test_run_metric_reads_a_saved_metric_grouped_filtered_and_over_a_period(self):
 		frappe.set_user(MANAGER)
@@ -856,8 +857,7 @@ class TestThePublicFunctions(StandardTestCase):
 
 	def test_run_chart_is_the_chart_the_page_draws(self):
 		frappe.set_user(MANAGER)
-		self.assertEqual(frappe.analytics.run_chart(CHART), api.get_chart_data(CHART))
-		self.assertEqual(frappe.analytics.run_chart(CHART)["chart"]["title"], CHART)
+		self.assertEqual(frappe.analytics.run_chart(CHART), public(page_api.get_chart_data(CHART)["result"]))
 
 	def test_each_runs_as_the_user_and_refuses_what_the_page_refuses(self):
 		spec = {"version": 2, "metrics": [{"metric": METRIC}]}

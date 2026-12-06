@@ -50,7 +50,7 @@ const refusal = shallowRef(null);
 
 async function read(start = 0, spec = props.chart.spec) {
 	if (!is_list.value)
-		return call("frappe.analytics.api.query", {
+		return call("frappe.analytics.page.insights.api.query", {
 			spec,
 			// a Number card compares its last period with the one before
 			compare_to_date: props.chart.chart_type === "Number" ? 1 : 0,
@@ -67,7 +67,7 @@ async function read(start = 0, spec = props.chart.spec) {
 			limit: PAGE,
 		});
 	}
-	const answer = await call("frappe.analytics.api.get_chart_data", {
+	const answer = await call("frappe.analytics.page.insights.api.get_chart_data", {
 		chart: props.chart.name,
 		start,
 		page_length: PAGE,
