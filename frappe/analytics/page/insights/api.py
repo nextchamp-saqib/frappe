@@ -352,7 +352,15 @@ def get_dashboard(name: str) -> dict:
 			row["fixed"] = not row["added"]
 		if item.item_type == "Chart" and item.chart:
 			charts += 1
-			if frappe.has_permission("Chart", "read", item.chart):
+			if not frappe.db.exists("Chart", item.chart):
+				# a chart deleted under the dashboard (an app's update, a delete that skipped the
+				# check): its card says so, and Edit takes it off; the other cards still load
+				why, denied = None, []
+				locked, refused = locked + 1, refused + 1
+				row["locked"] = _("Its chart {0} was deleted. Remove this card from the dashboard.").format(
+					item.chart
+				)
+			elif frappe.has_permission("Chart", "read", item.chart):
 				chart = frappe.get_cached_doc("Chart", item.chart)
 				row["chart_doc"] = chart_of(chart)
 				if customize:

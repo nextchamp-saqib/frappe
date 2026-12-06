@@ -583,6 +583,17 @@ class TestDashboard(IntegrationTestCase):
 		self.assertNotIn("locked", companies)
 		self.assertEqual(companies["result"]["rows"], [[3]])
 
+	def test_a_card_whose_chart_was_deleted_says_so_and_the_rest_draw(self):
+		# ticket 199: the whole dashboard said "Not found" for one card's chart
+		self.make_dashboard()
+		gone = self.charts["ADB Count"]
+		frappe.db.delete("Chart", gone)
+		board = page_api.get_dashboard(DASHBOARD)
+		locks = {i["chart"]: i.get("locked") for i in board["items"]}
+		self.assertIsNone(locks[self.charts["ADB Total"]])
+		self.assertIn("was deleted", locks[gone])
+		self.assertEqual((board["charts"], board["usable"], board.get("locked")), (2, 1, None))
+
 	def test_a_desk_user_is_offered_only_the_dashboards_they_may_write(self):
 		self.make_dashboard()
 		frappe.set_user(READER)
