@@ -357,14 +357,17 @@ function load_rate_lists() {
 		call("frappe.client.get_list", {
 			doctype: "Currency",
 			filters: { enabled: 1 },
-			pluck: "name",
+			fields: ["name"],
 			limit_page_length: 0,
 			order_by: "name asc",
 		}),
 		call("frappe.analytics.page.insights.api.get_rate_datasets"),
 	])
 		.then(([currencies, rates]) => {
-			lists.currencies = (currencies || []).map((c) => ({ label: c, value: c }));
+			lists.currencies = (currencies || []).map(({ name }) => ({
+				label: name,
+				value: name,
+			}));
 			lists.rates = (rates || []).map((r) => ({ label: r, value: r }));
 			lists.loaded = true;
 			if (doc.convert_to && !doc.convert_rates)
