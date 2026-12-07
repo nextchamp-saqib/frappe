@@ -386,10 +386,11 @@ export function use_explore(props, { embedded = false } = {}) {
 
 	function default_columns(i) {
 		const s = steps.value[i];
-		// a Dataset's rows: its declared columns, as its writer ordered them
+		// a Dataset's rows: its declared columns, as its writer ordered them; a saved column is
+		// shown when picked, so a list kept as it was reads as it did
 		if (s.source.type === "Dataset")
 			return base_fields(i)
-				.filter((f) => !f.via)
+				.filter((f) => !f.via && !f.saved_column)
 				.map((f) => f.fieldname);
 		if (s.source.type !== "DocType") return [];
 		const have = new Set(base_fields(i).map((f) => f.fieldname));
