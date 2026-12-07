@@ -321,7 +321,7 @@ function blocked(n) {
 		return __("Save {0} as a Metric first: a formula Metric names saved Metrics", [
 			saved_formula(n).unsaved,
 		]);
-	if (n.kind === "formula" && share_base(n).kind !== "saved")
+	if (n.kind === "formula" && share_base(n) && share_base(n).kind !== "saved")
 		return __("Save {0} as a Metric first: a share names a saved Metric", [
 			product_name(share_base(n)),
 		]);

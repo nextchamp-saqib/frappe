@@ -2822,5 +2822,7 @@ describe("a value its own age rule cuts (ticket 220, N4)", () => {
     assert.equal(invoices.format(nov.Invoices, nov), "4 (to Nov 8)");
     assert.equal(invoices.format(oct.Invoices, oct), "3");
     assert.ok(!sales.format(nov["Net Sales"], nov).includes("to Nov"));
+    // a total row has no period: its figure reads as it is
+    assert.equal(invoices.format(7), "7");
   });
 });

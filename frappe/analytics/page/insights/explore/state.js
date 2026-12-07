@@ -193,9 +193,13 @@ export function number_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) 
 		if (n.label) return n.label;
 		// a saved Metric narrowed here says so: a number never wears a name it no longer is
 		// (`mvp/defined-once-design.md` decision 3 A)
-		const base = n.where?.length
-			? __("{0} · {1}", [n.name, where_said(n.where, label_of, __)])
+		// read as another value of its rows, it says which: "Recurring Revenue: Sum of Net Amount"
+		const name = n.aggregate
+			? value_label({ ...n, label: undefined, show_as: undefined }, label_of, __)
 			: n.name;
+		const base = n.where?.length
+			? __("{0} · {1}", [name, where_said(n.where, label_of, __)])
+			: name;
 		return n.show_as ? `${base}: ${show_as_short(n.show_as, __)}` : base;
 	}
 	if (n.label) return n.label;

@@ -1487,7 +1487,12 @@ function table_config(shape, options, fmt, env) {
 							value == null
 								? ""
 								: fmt.full(value, in_currency(column, currency_of(column, row))) +
-								  value_cut(column.name, time && row[time.name], env.partial, env)
+								  value_cut(
+										column.name,
+										time && row ? row[time.name] : null,
+										env.partial,
+										env
+								  )
 					: column.kind === "time"
 					? (value) =>
 							value == null

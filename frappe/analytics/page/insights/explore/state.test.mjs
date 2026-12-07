@@ -654,6 +654,7 @@ import {
   offers_next,
   is_empty_step,
   is_filter_step,
+  number_label,
   number_labels,
   later_gone,
   other_after,
@@ -2192,6 +2193,13 @@ test("a saved Metric's rows read as another value round-trip with its label (tic
   assert.equal(m.field, "net_amount");
   assert.equal(
     value_label(step.numbers[0], (f) =>
+      f === "net_amount" ? "Net Amount" : f
+    ),
+    "Recurring Revenue: Sum of Net Amount"
+  );
+  // the column it makes says so too, not the Metric's name alone
+  assert.equal(
+    number_label(step.numbers[0], (f) =>
       f === "net_amount" ? "Net Amount" : f
     ),
     "Recurring Revenue: Sum of Net Amount"

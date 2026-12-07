@@ -495,7 +495,13 @@ const format_text = computed(() =>
 				</p>
 			</Section>
 			<Section
-				:title="doc.type === 'Variant' ? __('Narrows') : __('Parts')"
+				:title="
+					doc.type !== 'Variant'
+						? __('Parts')
+						: doc.narrowed?.aggregate
+						? __('Reads the rows of')
+						: __('Narrows')
+				"
 				:can_add="false"
 				:count="m.parts.value.length"
 				:empty="__('No metric named yet')"

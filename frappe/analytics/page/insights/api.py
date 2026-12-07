@@ -1849,7 +1849,7 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 			value = (
 				_("Count")
 				if part.aggregate == "count"
-				else str(AGGREGATE_WORDS[part.aggregate]).format(part.field)
+				else str(AGGREGATE_WORDS[part.aggregate]).format(_field_label_on(base, part.field))
 			)
 			what = _("{0}, read as {1}").format(base, value)
 		if not metric.filters:
@@ -1955,6 +1955,23 @@ def _metric_source(name: str | None, depth: int = 0) -> AggregateMetric | None:
 			return _metric_source(first.metric, depth + 1)
 		return first
 	return metric
+
+
+def _field_label_on(metric: str, field: str) -> str:
+	"""A field's label on the source a saved Metric reads, a column saved there too; else the field."""
+	source = _metric_source(metric)
+	if source and source.doctype:
+		named = _named_path(source.doctype, field, source.parent_doctype)
+	elif source and source.dataset:
+		named = dataset_named_field(source.dataset, field)
+	else:
+		return field
+	if named and named.get("label"):
+		return named["label"]
+	saved = saved_columns.of_source(
+		"DocType" if source.doctype else "Dataset", source.doctype or source.dataset
+	).get(field)
+	return saved[1].label if saved and saved[1].label else field
 
 
 def _narrow_said(f, source: AggregateMetric | None) -> str:
