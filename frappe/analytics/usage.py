@@ -16,11 +16,12 @@ from frappe.analytics.terms import like_text
 
 
 def formulas_naming(metric: str) -> list[str]:
-	"""The formula Metrics one of whose parts is `metric`."""
+	"""The formula and variant Metrics one of whose parts is `metric`."""
 	out = []
 	for m in frappe.get_all(
 		"Metric",
-		filters={"type": "Formula"},
+		# a variant is the formula of its one part
+		filters={"type": ["in", ["Formula", "Variant"]]},
 		or_filters=[["spec", "like", f"%{like_text(s)}%"] for s in sorted(_spelt({metric}))],
 		fields=["name", "spec"],
 	):

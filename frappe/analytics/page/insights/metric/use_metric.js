@@ -46,6 +46,8 @@ export const EDITED = [
 	"good_direction",
 	"certified",
 	"description",
+	// a variant or a share of a Metric, kept as Explore made it (`metric_spec.js` narrows)
+	"narrowed",
 ];
 
 const FORMULA_REF = /\{([^{}]+)\}/g;
@@ -141,7 +143,23 @@ export function use_metric(props) {
 				(f) => pick(doc)[f]
 			)
 		);
-	const is_formula = computed(() => doc.type === "Formula");
+	const is_formula = computed(() => doc.type === "Formula" || doc.type === "Variant");
+	// a variant or a share of another Metric: said in words, changed in Explore
+	const is_narrowed = computed(() => Boolean(doc.narrowed));
+	const narrowed_words = ref("");
+	watch(
+		() => JSON.stringify(doc.narrowed || null),
+		async (text) => {
+			narrowed_words.value = "";
+			if (!doc.narrowed) return;
+			const spec = JSON.stringify(metric_spec(pick(doc)));
+			const words = await call("frappe.analytics.page.insights.api.metric_words", {
+				spec,
+				name: name.value || null,
+			}).catch(() => "");
+			if (text === JSON.stringify(doc.narrowed || null)) narrowed_words.value = words || "";
+		}
+	);
 	// a metric not read yet, or that failed to open, is still the one its address names (critic 5 B-6)
 	const title = computed(
 		() => info.value?.metric_name || info.value?.name || name.value || __("New Metric")
@@ -631,6 +649,8 @@ export function use_metric(props) {
 		ready,
 		is_new,
 		is_formula,
+		is_narrowed,
+		narrowed_words,
 		title,
 		dirty,
 		fields,

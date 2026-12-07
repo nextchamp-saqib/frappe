@@ -12,7 +12,7 @@ export const YEAR_BEFORE = ["beside", "change"];
 
 // a saved Metric named on a chart has no key of its own: the spec keys it by its name ("Net Sales"
 // is `net_sales`), and what is added after it is keyed after that
-const year_key = (key, back) =>
+export const year_key = (key, back) =>
 	back
 		? `${key_of(key).slice(0, 50)}_${back}_before`
 		: `${key_of(key).slice(0, 52)}_year_before`;
@@ -29,11 +29,24 @@ const BACK_WORDS = {
 	year: "{0} years before",
 };
 
+const ONE_BACK = {
+	hour: "1 hour before",
+	day: "1 day before",
+	week: "1 week before",
+	month: "1 month before",
+	quarter: "1 quarter before",
+	year: "1 year before",
+};
+
 /** "3 months before": N periods of `grain` back, or "A year before" with no N. */
 export function back_words(back, grain, __ = ID) {
 	if (!back) return __("A year before");
+	if (back === 1) return __(ONE_BACK[grain] || "1 period before");
 	return __(BACK_WORDS[grain] || "{0} periods before", [back]);
 }
+
+// a value of the period that far before, as a formula names it beside its value: its id and "@before"
+export const BEFORE = "@before";
 
 /** What `offset` and `compare` hold for a comparison: `year`, or `{ periods: N }`. */
 export const against_of = (back) => (back ? { periods: back } : "year");

@@ -27,6 +27,7 @@ from frappe.analytics.api import (
 	chart_result,
 	clean_filters,
 	condition_in_words,
+	condition_words,
 	dataset_named_field,
 	describe,
 	describe_dataset,
@@ -76,10 +77,16 @@ from frappe.analytics.spec import (
 	parse_rows,
 	parse_source,
 	parse_steps,
+	parse_stored_metric,
 	refuse,
+	saved_parts,
+	variant_of,
 	without_values,
 )
 from frappe.analytics.terms import (
+	DATE_TYPES,
+	MAX_FORMULA_DEPTH,
+	NUMERIC_TYPES,
 	search_likes,
 )
 from frappe.analytics.usage import dataset_users, metric_users
@@ -1572,7 +1579,7 @@ def _search_metrics(like: str | None, doctype: str | None, names, under=()) -> l
 		filters.append(["name", "in", list(names)])
 	if doctype:
 		# a formula reads the DocTypes of its parts, known only once it is read below
-		of_doctype = [["document_type", "=", doctype], "or", ["type", "=", "Formula"]]
+		of_doctype = [["document_type", "=", doctype], "or", ["type", "in", ["Formula", "Variant"]]]
 		filters = [of_doctype, "and", *filters] if filters else of_doctype
 	or_filters = None
 	if like:
@@ -1615,6 +1622,10 @@ def _search_metrics(like: str | None, doctype: str | None, names, under=()) -> l
 			m["date_field"] = engine.metric_date_field(metric)
 			m["field_label"] = _field_label(metric)
 			m["words"] = in_words(metric, m["field_label"])
+			# the filters it holds, each in words, as Explore shows them greyed under its value
+			m["filter_words"] = own_filter_words(metric)
+			if base := variant_of(metric):
+				m["variant_of"] = base
 			m["key"] = key_of(m.name)
 			if isinstance(metric, AggregateMetric) and metric.over_time:
 				# a balance: every screen that names it says so
@@ -1682,9 +1693,21 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 	if span := open_span(metric):
 		start, end = (_field_date_label(p) for p in span)
 		return _("Open at each period's end: from {0} to {1}").format(start, end)
+	if base := variant_of(metric):
+		return _("{0} where {1}").format(base, narrowed_words(metric.filters, base))
+	if share := share_of(metric):
+		base, where = share
+		text = _("Share of {0} where {1}").format(base, narrowed_words(where, base))
+		if metric.filters:
+			text += ", " + _("counting only those where {0}").format(narrowed_words(metric.filters, base))
+		return text
 	if isinstance(metric, FormulaMetric):
 		names = {p.key: getattr(p, "metric", None) or p.label or p.key for p in metric.parts}
-		return _("Computed as {0}").format(readable_formula(metric.formula, names))
+		text = _("Computed as {0}").format(readable_formula(metric.formula, names))
+		if metric.filters:
+			first = next((p.metric for p in saved_parts(metric)), None)
+			text += ", " + _("each part only where {0}").format(narrowed_words(metric.filters, first))
+		return text
 	of = _("{0} rows").format(metric.dataset or _(metric.doctype))
 	if metric.aggregate == "count":
 		text = _("Count of {0}").format(of)
@@ -1699,6 +1722,98 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 	if metric.over_time == "to_date":
 		text += ", " + _("a balance: every row up to each period's end")
 	return text
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def metric_words(spec: str | dict, name: str | None = None) -> str:
+	"""What a Metric's spec computes, in the words its page says it: a variant's base and filters, a
+	share's base, condition and "only where" (`in_words`)."""
+	check_enabled()
+	validate_desk_user()
+	return in_words(parse_stored_metric(spec, name or _("New Metric")))
+
+
+def own_filter_words(metric, depth: int = 0) -> list[str]:
+	"""The filters a saved Metric holds, each in words: an aggregate's, a variant's with its base's,
+	a formula's "only where"."""
+	if depth > MAX_FORMULA_DEPTH or metric is None:
+		return []
+	source = _metric_source(metric.name)
+	own = [_narrow_said(f, source) for f in metric.filters]
+	if base := variant_of(metric):
+		return [*own_filter_words(engine.read_metric(base), depth + 1), *own]
+	return own
+
+
+def share_of(metric) -> tuple[str, tuple] | None:
+	"""A share of a Metric, `{part} / {whole}` of one saved Metric whose part alone has filters: the
+	Metric and the part's filters. None for any other metric."""
+	if not isinstance(metric, FormulaMetric) or variant_of(metric) or len(metric.parts) != 2:
+		return None
+	part, whole = metric.parts
+	if not all(isinstance(p, SavedMetric) for p in (part, whole)) or part.metric != whole.metric:
+		return None
+	if whole.filters or not part.filters:
+		return None
+	if metric.formula.replace(" ", "") != f"{{{part.key}}}/{{{whole.key}}}":
+		return None
+	return part.metric, part.filters
+
+
+def narrowed_words(filters, metric: str | None) -> str:
+	"""Filters on a saved Metric's rows in words, each field by its label on the source the Metric
+	reads (through its variants and formulas), as a screen says a condition."""
+	source = _metric_source(metric)
+	return _(" and ").join(_narrow_said(f, source) for f in filters)
+
+
+def _metric_source(name: str | None, depth: int = 0) -> AggregateMetric | None:
+	"""The aggregate a saved Metric reads its rows by: its own, or its first part's."""
+	metric = engine.read_metric(name) if name and depth <= MAX_FORMULA_DEPTH else None
+	if isinstance(metric, FormulaMetric):
+		first = metric.parts[0] if metric.parts else None
+		if isinstance(first, SavedMetric):
+			return _metric_source(first.metric, depth + 1)
+		return first
+	return metric
+
+
+def _narrow_said(f, source: AggregateMetric | None) -> str:
+	if not isinstance(f, Filter):
+		joined = _(" or ") if isinstance(f, AnyOf) else _(" and ")
+		return "(" + joined.join(_narrow_said(x, source) for x in f.items) + ")"
+	if source and source.doctype:
+		named = _named_path(source.doctype, f.field, source.parent_doctype)
+	elif source and source.dataset:
+		named = dataset_named_field(source.dataset, f.field)
+	else:
+		named = None
+	if not named:
+		return condition_words(f.field, f)
+	fieldtype = named.get("fieldtype")
+	kind = (
+		"list"
+		if fieldtype in ("Select", "Check", "Link")
+		else "date"
+		if fieldtype in DATE_TYPES
+		else "number"
+		if fieldtype in NUMERIC_TYPES
+		else "text"
+	)
+	return condition_words(named["label"], f, kind, check=fieldtype == "Check")
+
+
+def _named_path(doctype: str, name: str, parent_doctype: str | None = None) -> dict | None:
+	"""A field or a one-step path of a DocType in words, as `get_field_labels` names it."""
+	head, _dot, tail = name.partition(".")
+	field = _named_field(doctype, head, parent_doctype) if frappe.db.exists("DocType", doctype) else None
+	if field and tail:
+		inner = None
+		if "." not in tail and field["fieldtype"] == "Link" and field["options"]:
+			inner = _named_field(field["options"], tail)
+		field = inner and {**inner, "label": f"{field['label']}: {inner['label']}"}
+	return field
 
 
 def dataset_condition(f) -> str:

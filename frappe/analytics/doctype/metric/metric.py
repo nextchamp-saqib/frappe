@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.analytics import engine, standard
 from frappe.analytics.spec import (
+	MAX_VARIANT_DEPTH,
 	FormulaMetric,
 	Spec,
 	datasets_read,
@@ -16,6 +17,7 @@ from frappe.analytics.spec import (
 	parse_stored_metric,
 	rename_metric,
 	saved_parts,
+	variant_of,
 )
 from frappe.analytics.usage import charts_naming, formulas_naming, metric_users
 from frappe.model.document import Document
@@ -39,7 +41,7 @@ class Metric(Document):
 		module: DF.Link | None
 		sources: DF.Table[AnalyticsSource]
 		spec: DF.Code
-		type: DF.Literal["Aggregate", "Formula"]
+		type: DF.Literal["Aggregate", "Formula", "Variant"]
 	# end: auto-generated types
 
 	def before_validate(self):
@@ -74,7 +76,13 @@ class Metric(Document):
 				"Dataset": datasets_read(metric),
 			},
 		)
-		self.type = "Formula" if isinstance(metric, FormulaMetric) else "Aggregate"
+		self.type = (
+			"Variant"
+			if variant_of(metric)
+			else "Formula"
+			if isinstance(metric, FormulaMetric)
+			else "Aggregate"
+		)
 		# a formula's DocTypes are its parts', which change when a part does: none is kept
 		self.document_type = None if isinstance(metric, FormulaMetric) else metric.doctype
 		# stored in one canonical form, so a change shows as a change in the metric's history
@@ -107,12 +115,18 @@ class Metric(Document):
 		refuse_share(self.metric_name, docshare, lambda: metric_access(self.name))
 
 	def validate_parts(self, metric: FormulaMetric) -> FormulaMetric:
-		"""Each part is another Metric, named as it is stored, and none reaches this one again."""
+		"""Each part is another Metric, named as it is stored, and none reaches this one again. A
+		variant narrows a Metric that narrows another at most `MAX_VARIANT_DEPTH` deep."""
 		for name in {p.metric for p in saved_parts(metric)}:
 			# by the name as stored: MariaDB finds "net sales" as "Net Sales"
 			real = frappe.db.get_value("Metric", name, "name") or name
 			if real in (self.name, self.metric_name):
-				frappe.throw(_("A formula cannot use its own metric"), title=_("Invalid Metric"))
+				frappe.throw(
+					_("A Metric cannot narrow itself")
+					if variant_of(metric)
+					else _("A formula cannot use its own metric"),
+					title=_("Invalid Metric"),
+				)
 			if not frappe.db.exists("Metric", real):
 				frappe.throw(
 					_("Metric {0} in the formula does not exist").format(frappe.bold(name)),
@@ -123,7 +137,22 @@ class Metric(Document):
 			if real != name:
 				metric = _renamed(metric, name, real)
 		self.validate_no_cycle(metric)
+		if base := variant_of(metric):
+			self.validate_variant_depth(base)
 		return metric
+
+	def validate_variant_depth(self, base: str):
+		"""This variant, and each variant it narrows, at most `MAX_VARIANT_DEPTH` (R259)."""
+		depth, name = 1, base
+		while name := variant_of(engine.read_metric(name)):
+			depth += 1
+			if depth > MAX_VARIANT_DEPTH:
+				frappe.throw(
+					_("A variant narrows at most {0} Metrics deep: {1} is already {2} deep").format(
+						MAX_VARIANT_DEPTH, frappe.bold(base), MAX_VARIANT_DEPTH
+					),
+					title=_("Invalid Metric"),
+				)
 
 	def validate_no_cycle(self, metric: FormulaMetric):
 		"""A formula that reaches this metric again through the formulas it names would never resolve."""

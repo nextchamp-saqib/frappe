@@ -18,6 +18,20 @@ export function metric_fields(spec) {
 		decimals: s.precision === undefined || s.precision === null ? "" : String(s.precision),
 		good_direction: s.good_direction ? capital(s.good_direction) : null,
 	};
+	if (narrows(s)) {
+		// a variant of a Metric, or a share of one: kept as it was made in Explore, said in words
+		// on the page (`metric_words`); its parts are the Metrics it names
+		const names = Object.fromEntries((s.parts || []).map((p) => [p.key, p.metric]));
+		return {
+			...out,
+			type: s.metric !== undefined ? "Variant" : "Formula",
+			narrowed: JSON.parse(JSON.stringify(s)),
+			formula:
+				s.metric !== undefined
+					? `{${s.metric}}`
+					: String(s.formula).replace(FORMULA_REF, (_, k) => `{${names[k] ?? k}}`),
+		};
+	}
 	const span = open_span(s);
 	if (span) {
 		// open at each period's end: the page shows the first balance, ended by the second's date
@@ -56,6 +70,17 @@ export function metric_fields(spec) {
 	};
 }
 
+/** Whether a stored spec narrows another Metric: a variant (`metric` and `filters`), or a formula
+ * with filters of its own or on a part (a share). */
+export function narrows(s) {
+	if (!s) return false;
+	if (s.metric !== undefined) return true;
+	return (
+		s.formula !== undefined &&
+		(Boolean(s.filters?.length) || (s.parts || []).some((p) => p.filters?.length))
+	);
+}
+
 /** The two balances of a metric open at each period's end, `{started} - {ended}` of one source,
  * or null: the server's `api.open_span`. */
 export function open_span(s) {
@@ -69,6 +94,18 @@ export function open_span(s) {
 /** The spec a Metric stores of the page's fields. A formula's parts keep the keys they have in
  * `before` (the spec as stored), so a part renamed since keeps the key its answers carry. */
 export function metric_spec(d, before = null) {
+	if (d.narrowed) {
+		const kept = JSON.parse(JSON.stringify(d.narrowed));
+		// a variant reads as its base does; a share says its own format
+		if (kept.metric !== undefined) return { ...kept, version: 3 };
+		for (const k of ["format", "precision", "good_direction"]) delete kept[k];
+		const format = String(d.format || "Number").toLowerCase();
+		if (format !== "number") kept.format = format;
+		if (d.decimals !== undefined && d.decimals !== null && d.decimals !== "")
+			kept.precision = Number(d.decimals);
+		if (d.good_direction) kept.good_direction = String(d.good_direction).toLowerCase();
+		return { ...kept, version: 3 };
+	}
 	// a Dataset's metric, or a balance, is a spec of the version that knows the key
 	const out = { version: d.type !== "Formula" && (d.dataset || d.over_time) ? 2 : 1 };
 	if (d.type !== "Formula" && d.end_date_field) {

@@ -429,7 +429,35 @@ const format_text = computed(() =>
 		</p>
 
 		<template v-if="m.is_formula.value">
-			<Section :title="__('Formula')" :can_add="false" :count="1" data-section="formula">
+			<Section
+				v-if="m.is_narrowed.value"
+				:title="doc.type === 'Variant' ? __('Variant') : __('Share')"
+				:can_add="false"
+				:count="1"
+				data-section="narrowed"
+			>
+				<p class="break-words text-base text-ink-gray-8" data-metric="narrowed">
+					{{ m.narrowed_words.value || __("Loading…") }}
+				</p>
+				<p class="text-sm text-ink-gray-5">
+					{{
+						doc.type === "Variant"
+							? __(
+									"It counts what its base counts, narrowed by these filters: a change to its base reaches it."
+							  )
+							: __(
+									"Both sides count the same rows of its base: a change to its base reaches it."
+							  )
+					}}
+				</p>
+			</Section>
+			<Section
+				v-else
+				:title="__('Formula')"
+				:can_add="false"
+				:count="1"
+				data-section="formula"
+			>
 				<Textarea
 					v-if="edit"
 					:model-value="doc.formula || ''"
@@ -454,7 +482,7 @@ const format_text = computed(() =>
 				</p>
 			</Section>
 			<Section
-				:title="__('Parts')"
+				:title="doc.type === 'Variant' ? __('Narrows') : __('Parts')"
 				:can_add="false"
 				:count="m.parts.value.length"
 				:empty="__('No metric named yet')"
@@ -586,7 +614,13 @@ const format_text = computed(() =>
 				{{ doc.description }}
 			</p>
 		</Section>
-		<Section :title="__('Format')" :can_add="false" :count="1" data-section="format">
+		<Section
+			v-if="doc.type !== 'Variant'"
+			:title="__('Format')"
+			:can_add="false"
+			:count="1"
+			data-section="format"
+		>
 			<div
 				v-if="edit"
 				class="grid grid-cols-[6rem_1fr] items-center gap-x-2 gap-y-2 text-sm text-ink-gray-5"

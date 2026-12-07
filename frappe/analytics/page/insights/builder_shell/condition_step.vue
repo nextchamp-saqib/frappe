@@ -274,7 +274,7 @@ const last_count = computed(() => {
 const back_row = ref(null);
 const back_count = computed(() => {
 	const t = String(last_n.value).trim();
-	return /^\d+$/.test(t) && +t >= 2 && +t <= 24 ? +t : null;
+	return /^\d+$/.test(t) && +t >= 1 && +t <= 24 ? +t : null;
 });
 const own_value = computed(() => {
 	if (own.value === "back") return { ...back_row.value.of, back: back_count.value };
@@ -385,7 +385,7 @@ const why_not = computed(() => {
 	if (kind.value === "date" && own.value) {
 		if (own.value === "back") {
 			if (!String(last_n.value).trim()) return __("Type how many");
-			return back_count.value ? "" : __("Type a whole number from 2 to 24");
+			return back_count.value ? "" : __("Type a whole number from 1 to 24");
 		}
 		if (own.value === "last" || own.value === "ago") {
 			if (!String(last_n.value).trim()) return __("Type how many");

@@ -60,6 +60,7 @@ from frappe.analytics.periods import now as now_in
 from frappe.analytics.spec import (
 	EACH_FIELDS,
 	FORMULA_REF,
+	MAX_VARIANT_DEPTH,
 	NEEDS_TIME,
 	PERIOD,
 	ZERO_WHEN_EMPTY,
@@ -98,6 +99,7 @@ from frappe.analytics.spec import (
 	periods_back,
 	previous_needs_time_words,
 	saved_parts,
+	variant_of,
 )
 from frappe.analytics.spec import Order as SpecOrder
 from frappe.analytics.steps import StepQuery, StepSource, quoted
@@ -427,6 +429,8 @@ class Query:
 		self.skips = {}  # a value's id -> the places of the groups it is not read by (`read_without`)
 		self.trees = {}  # a formula's id -> its parsed tree
 		self.shows_how = set()  # saved metrics shown another way: their column's label says how
+		# a value's id -> (what narrowed it: a formula's or a variant's label, the fields it named)
+		self.narrowed_by = {}
 		self.requested = [self.resolve(m, m.key) for m in spec.metrics]
 		self.given = {m.key: m for m in spec.metrics}
 		self.skipped_filters = []
@@ -513,12 +517,13 @@ class Query:
 		if isinstance(m, SavedMetric):
 			if m.metric in trail:
 				frappe.throw(_("Formula {0} uses itself").format(m.metric))
-			saved = load_metric(m.metric)
-			trail = (*trail, m.metric)
+			saved, trail, narrow = self.unvaried(load_metric(m.metric), (*trail, m.metric), id)
 			if m.show_as and not m.label:
 				self.shows_how.add(id)
+			if m.filters:
+				self.narrow_note(id, m.label or saved.label, m.filters)
 			resolved = replace(
-				saved,
+				narrowed(saved, (*narrow, *m.filters)),
 				key=id,
 				label=m.label or saved.label,
 				show_as=m.show_as,
@@ -548,7 +553,10 @@ class Query:
 			for ref in dict.fromkeys(FORMULA_REF.findall(resolved.formula)):
 				if ref in parts:
 					part_id = f"{id}/{ref}" if nested else ref
-					self.resolve(parts[ref], part_id, depth + 1, trail)
+					if resolved.filters:
+						# a share's two sides count the same rows: its filters narrow each part
+						self.narrow_note(part_id, resolved.label, resolved.filters)
+					self.resolve(narrowed(parts[ref], resolved.filters), part_id, depth + 1, trail)
 					refs[ref] = part_id
 				elif not nested and ref in {x.key for x in self.spec.metrics}:
 					refs[ref] = ref
@@ -566,6 +574,38 @@ class Query:
 		if resolved.show_as == "running_total" and self.reads_balance(resolved):
 			frappe.throw(balance_runs_words(resolved.label))
 		return resolved
+
+	def unvaried(self, saved, trail: tuple, id: str):
+		"""A saved Metric that is a variant (`variant_of`), read as its base with the variant's filters,
+		through a variant of a variant at most `MAX_VARIANT_DEPTH` deep: the base, the trail with each
+		Metric passed, and the filters to narrow it by. Its name and label stay the variant's."""
+		narrow, name, label = (), saved.name, saved.label
+		for _depth in range(MAX_VARIANT_DEPTH + 1):
+			base = variant_of(saved)
+			if not base:
+				return replace(saved, name=name, label=label), trail, narrow
+			if base in trail:
+				frappe.throw(_("Metric {0} narrows itself, through {1}").format(frappe.bold(name), base))
+			narrow = (*saved.filters, *narrow)
+			self.narrow_note(id, saved.label, saved.filters)
+			saved, trail = load_metric(base), (*trail, base)
+		frappe.throw(
+			_("Metric {0} narrows Metrics more than {1} deep").format(frappe.bold(name), MAX_VARIANT_DEPTH)
+		)
+
+	def narrow_note(self, id: str, label: str, filters):
+		"""What narrows a value, so a filter on a field its source lacks names both (`missing`)."""
+		self.narrowed_by.setdefault(id, []).append((label, {f[0] for f in leaves(filters)}))
+
+	def missing(self, metric, name: str, words: str) -> str:
+		"""The refusal of a field `name` the metric's source lacks: one a formula's or a variant's
+		filters put on it names that formula too (R258)."""
+		for label, fields in reversed(self.narrowed_by.get(metric.key, ())):
+			if name in fields and label != metric.label:
+				return _("{0} filters on {1}, which its part {2} does not have: {3}").format(
+					frappe.bold(label), frappe.bold(name), frappe.bold(metric.label), words
+				)
+		return words
 
 	def reads_rows(self, metric) -> bool:
 		"""Whether a DocType metric reads its rows as a step's (`DocTypeStep`): its amounts in one
@@ -1512,7 +1552,13 @@ class Query:
 						)
 					)
 				frappe.throw(
-					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
+					self.missing(
+						metric,
+						name,
+						_("{0} has no field {1} for {2}").format(
+							metric.doctype, frappe.bold(name), metric.label
+						),
+					)
 				)
 		self.check_relative_days(metric, [*metric.filters, *self.filters], links)
 		if metric.convert:
@@ -1543,8 +1589,12 @@ class Query:
 		for name in filter(None, named):
 			if not dataset_has(columns, name, self.derived):
 				frappe.throw(
-					_("Dataset {0} has no column {1} for {2}").format(
-						frappe.bold(metric.dataset), frappe.bold(name), metric.label
+					self.missing(
+						metric,
+						name,
+						_("Dataset {0} has no column {1} for {2}").format(
+							frappe.bold(metric.dataset), frappe.bold(name), metric.label
+						),
 					)
 				)
 		self.check_each(metric)
@@ -1882,7 +1932,11 @@ class Query:
 		for name in filter_fields_of(*metric.filters):
 			if not read.has_field(name):
 				frappe.throw(
-					_("{0} has no field {1} for {2}").format(doctype, frappe.bold(name), metric.label)
+					self.missing(
+						metric,
+						name,
+						_("{0} has no field {1} for {2}").format(doctype, frappe.bold(name), metric.label),
+					)
 				)
 		self.check_made(metric, links)
 		self.check_parent_value(metric, links)
@@ -2456,6 +2510,12 @@ def order_value(fieldtype: str | None):
 
 
 # metrics
+
+
+def narrowed(metric, filters):
+	"""A metric with `filters` holding as well as its own: an aggregate's rows, a saved Metric's (a
+	variant), or each part of a formula."""
+	return replace(metric, filters=(*metric.filters, *filters)) if filters else metric
 
 
 def load_metric(name: str) -> AggregateMetric | FormulaMetric:

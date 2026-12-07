@@ -29,7 +29,7 @@ import frappe
 from frappe import _, _lt
 from frappe.utils import add_days, add_to_date, getdate
 
-CURRENT_VERSION = 2
+CURRENT_VERSION = 3
 
 # A place is `<shape>.<key>`, a value of a fixed list `<shape>.<key>=<value>`. A shape is what the
 # readers read wherever it sits: a step and a formula's part are a query and a metric. A filter is a
@@ -226,6 +226,10 @@ KEY_VERSIONS |= {
 	"rates.dataset": 2,
 	# a DocType of rates in place of a Dataset: ERPNext's Currency Exchange
 	"rates.doctype": 2,
+	# a saved Metric narrowed by filters of its own (a variant), and a formula's filters, which
+	# narrow every part, so a share's two sides count the same rows (`mvp/defined-once-design.md`)
+	"saved_metric.filters": 3,
+	"formula.filters": 3,
 }
 # the readings over time a later version adds; refused as not read yet, never as unknown words
 NOT_READ_YET = {"last": "over_time", "per": "per", "latest_by": "latest_by"}
@@ -249,7 +253,11 @@ def as_it_is(value: dict) -> dict:
 
 # what is stored -> version n -> its upgrade to n + 1
 UPGRADES: dict[str, dict[int, Upgrade]] = {
-	kind: {1: Upgrade(as_it_is, before=example, after=example)}
+	kind: {
+		1: Upgrade(as_it_is, before=example, after=example),
+		# version 3 only adds places
+		2: Upgrade(as_it_is, before={**example, "version": 2}, after=example),
+	}
 	for kind, example in (
 		(
 			"query",
@@ -313,6 +321,8 @@ MAX_STEP_NAME = 140
 MAX_CALCULATED = 20
 # a new column may read an earlier one, which may read one before it
 MAX_CALCULATED_DEPTH = 3
+# a variant of a variant of a variant: no deeper, as a new column reads at most 3 others
+MAX_VARIANT_DEPTH = 3
 MAX_BRANCHES = 20
 MAX_FIRST_SET = 5
 MAX_ANY = 20
@@ -519,6 +529,8 @@ class SavedMetric:
 	offset: str | int | None = None
 	# what a change (`show_as`) is against: the period before (None), a year before, or N periods back
 	compare: str | int | None = None
+	# the Metric narrowed: only its rows these hold for, as well as its own (a variant)
+	filters: tuple[FilterItem, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -582,6 +594,11 @@ class FormulaMetric:
 	compare: str | int | None = None
 	# a saved formula read a period before, as the chart that names it says (`SavedMetric.offset`)
 	offset: str | int | None = None
+	# what narrows every part, so each counts the same rows: a share's "only where"
+	filters: tuple[FilterItem, ...] = ()
+	# a Metric stored as another narrowed, `{"metric": base, "filters": [...]}`: read as the formula
+	# `{base}` of its one part with the filters, so it follows its base and is locked as it is
+	variant: bool = False
 
 
 Metric = SavedMetric | AggregateMetric | FormulaMetric
@@ -1409,7 +1426,8 @@ def _metric(value, where: str, part=False) -> Metric:
 	if "metric" in value:
 		_Reader(value, where).object("saved_metric", "a saved metric")
 		name = _text(value.get("metric"), f"{where}.metric")
-		return SavedMetric(name, key(label or name), label, show_as, offset, compare)
+		filters = parse_filters(value.get("filters"), f"{where}.filters", any_of=True)
+		return SavedMetric(name, key(label or name), label, show_as, offset, compare, filters)
 
 	if "formula" in value:
 		if part:
@@ -1423,6 +1441,15 @@ def _metric(value, where: str, part=False) -> Metric:
 		)
 		if not label and value.get("key") is None:
 			refuse(_("{0} needs a key or a label").format(where))
+		filters = parse_filters(r.get("filters"), f"{where}.filters", any_of=True)
+		own = {p.key for p in parts}
+		if filters and (other := [ref for ref in FORMULA_REF.findall(formula) if ref not in own]):
+			# its filters narrow the values it holds; another value of the chart is that value's own
+			refuse(
+				_("{0}: a formula with filters narrows its own parts; {1} is no part of it").format(
+					where, frappe.bold(other[0])
+				)
+			)
 		k = key(label)
 		return FormulaMetric(
 			key=k,
@@ -1436,6 +1463,7 @@ def _metric(value, where: str, part=False) -> Metric:
 				r.get("good_direction"), "formula.good_direction", f"{where}.good_direction", required=False
 			),
 			compare=compare,
+			filters=filters,
 		)
 
 	r = _Reader(value, where).object("metric", "a metric")
@@ -2362,6 +2390,7 @@ def dump_metric(m: Metric) -> dict:
 				"show_as": m.show_as,
 				"offset": dump_period_kind(m.offset),
 				"compare": dump_period_kind(m.compare),
+				"filters": [dump_filter(f) for f in m.filters],
 			}
 		)
 	common = {"key": m.key, "label": m.label}
@@ -2376,6 +2405,7 @@ def dump_metric(m: Metric) -> dict:
 				"show_as": m.show_as,
 				"compare": dump_period_kind(m.compare),
 				"good_direction": m.good_direction,
+				"filters": [dump_filter(f) for f in m.filters],
 			}
 		)
 	return _clean(
@@ -2640,14 +2670,22 @@ def parse_stored_metric(value, name: str) -> AggregateMetric | FormulaMetric:
 def dump_stored_metric(m: AggregateMetric | FormulaMetric) -> dict:
 	"""What a Metric document stores of `m` (read by `parse_stored_metric`), with the lowest version
 	that reads it."""
-	body = {k: v for k, v in dump_metric(m).items() if k not in ("key", "label")}
+	if variant_of(m):
+		body = {"metric": m.parts[0].metric, "filters": [dump_filter(f) for f in m.filters]}
+	else:
+		body = {k: v for k, v in dump_metric(m).items() if k not in ("key", "label")}
 	return {"version": _lowest_version(lambda v: _stored_metric(v, m.label), body), **body}
+
+
+def variant_of(metric) -> str | None:
+	"""The Metric a variant narrows; None for any other metric."""
+	return metric.parts[0].metric if isinstance(metric, FormulaMetric) and metric.variant else None
 
 
 def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
 	where = _("Metric {0}").format(name)
 	if "metric" in value:
-		refuse(_("{0} is an aggregate or a formula, not another Metric's name").format(where))
+		return _stored_variant(value, name, where)
 	for key in ("key", "label"):
 		if key in value:
 			refuse(_("{0} holds no {1}: its name is its key and its label").format(where, key))
@@ -2679,6 +2717,35 @@ def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
 			if ref not in keys:
 				refuse(_("{0}: the formula names {1}, which no part has as its key").format(where, ref))
 	return replace(m, name=name)
+
+
+def _stored_variant(value: dict, name: str, where: str) -> FormulaMetric:
+	"""Another Metric narrowed by filters: `{"metric": "Trial Signups", "filters": [...]}`. It holds
+	nothing else: its format, date and how it reads are its base's, which it follows."""
+	others = sorted(set(value) - {"version", "metric", "filters"})
+	if others:
+		refuse(
+			_("{0} narrows Metric {1} by filters; it holds no {2}").format(
+				where, frappe.bold(str(value.get("metric"))), others[0]
+			)
+		)
+	part = _metric({k: v for k, v in value.items() if k != "version"}, where)
+	if not part.filters:
+		refuse(
+			_("{0} names Metric {1} with no filters: give it filters, or use {1} itself").format(
+				where, frappe.bold(part.metric)
+			)
+		)
+	base = replace(part, filters=(), key=key_of(part.metric), label=None)
+	return FormulaMetric(
+		key=key_of(name),
+		label=name,
+		formula=f"{{{base.key}}}",
+		parts=(base,),
+		filters=part.filters,
+		variant=True,
+		name=name,
+	)
 
 
 # formulas: numbers, {references} and + - * / ( )

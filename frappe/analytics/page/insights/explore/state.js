@@ -13,7 +13,7 @@
  * `steps_from_spec` reads it back. An earlier step's result is a step of the spec, named by its
  * trail. The screen keeps its own words (Count, Sum, Monthly); only these two speak the spec's.
  */
-import { with_year_before, year_before_of } from "./year_before.js";
+import { BEFORE, with_year_before, year_before_of, year_key } from "./year_before.js";
 import { add_months } from "../dates.js";
 import { parse_text, resting_on, spec_text, unit_of } from "./formula.js";
 import { as_field, kind_of, spec_columns } from "./new_columns.js";
@@ -49,7 +49,7 @@ export const SPEC_AGGREGATES = {
 	Min: "min",
 	Max: "max",
 };
-const SPEC_UNITS = {
+export const SPEC_UNITS = {
 	Hourly: "hour",
 	Daily: "day",
 	Weekly: "week",
@@ -181,8 +181,15 @@ export function aggregate_word(aggregate) {
 /** "Count", "Sum of Grand Total", "Count where Status is Paid", "Paid ÷ Count". The engine adds
  * what Show as does to the column's label; the screen says it in its own words (`shown_label`). */
 export function number_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
-	if (n.kind === "saved")
-		return n.label || (n.show_as ? `${n.name}: ${show_as_short(n.show_as, __)}` : n.name);
+	if (n.kind === "saved") {
+		if (n.label) return n.label;
+		// a saved Metric narrowed here says so: a number never wears a name it no longer is
+		// (`mvp/defined-once-design.md` decision 3 A)
+		const base = n.where?.length
+			? __("{0} · {1}", [n.name, where_said(n.where, label_of, __)])
+			: n.name;
+		return n.show_as ? `${base}: ${show_as_short(n.show_as, __)}` : base;
+	}
 	if (n.label) return n.label;
 	const base = value_label(n, label_of, __);
 	// an added column says what it shows: "Count: % change"
@@ -331,6 +338,28 @@ function plain_number_label(n, label_of, __) {
 			]);
 	}
 	return text;
+}
+
+/** Conditions joined by "and", each in the one way a condition is said. */
+export function where_said(where, label_of = (x) => x, __ = (t, a) => fill(t, a)) {
+	return where.map((f) => condition_words(f, label_of)).join(` ${__("and")} `);
+}
+
+/** The value a formula's token names: a value's id, or the id of the value it reads N periods
+ * before (`BEFORE`). */
+export function before_of(id) {
+	return String(id || "").endsWith(BEFORE) ? String(id).slice(0, -BEFORE.length) : id;
+}
+
+/** The lowest version that reads these metrics: filters on a saved Metric or on a formula are of
+ * version 3, a value of another period of version 2. */
+export function metrics_version(metrics, version = SPEC_VERSION) {
+	const narrows = (m) =>
+		(m.filters?.length && (m.metric || m.formula)) ||
+		(m.parts || []).some((p) => p.metric && p.filters?.length);
+	if (metrics.some(narrows)) return 3;
+	if (metrics.some((m) => m.offset || m.compare)) return Math.max(version, 2);
+	return version;
 }
 
 export function condition_words(f, label_of = (x) => x) {
@@ -494,7 +523,7 @@ export function value_unit(n, { field_type = () => null, metric_units = {}, valu
 			if (seen.has(x)) return "number";
 			const inner = new Set(seen).add(x);
 			const of = (t) =>
-				unit(t.v ? values.find((v) => v.id === t.v) : x.parts?.[t.part], inner);
+				unit(t.v ? values.find((v) => v.id === before_of(t.v)) : x.parts?.[t.part], inner);
 			const found = unit_of(x.tokens || [], of);
 			return ["currency", "percent"].includes(found) ? found : "number";
 		}
@@ -518,9 +547,11 @@ export function metric_unit(m) {
  * label; `ctx.metric_units[name]` a saved Metric's unit ("currency", "number", "percent"). */
 export function to_spec(steps, i, ctx = {}) {
 	const spec = { version: SPEC_VERSION, ...step_spec(steps, i, ctx) };
-	// a year before is a key of the version that reads it
-	if (spec.metrics.some((m) => m.offset || m.compare)) spec.version = 2;
+	// a year before, or a saved Metric narrowed, is a key of the version that reads it
+	spec.version = metrics_version(spec.metrics);
 	const earlier = steps_for(steps, i, ctx);
+	for (const s of Object.values(earlier))
+		spec.version = Math.max(spec.version, metrics_version(s.metrics || []));
 	if (Object.keys(earlier).length) spec.steps = earlier;
 	return spec;
 }
@@ -580,15 +611,26 @@ function step_spec(steps, i, ctx) {
 		const label = labels[k];
 		const parts = (n.parts || []).map((p, j) =>
 			p.kind === "saved"
-				? { metric: p.name, key: unique_key(`${key.slice(0, 56)}_${j + 1}`, taken) }
+				? {
+						metric: p.name,
+						key: unique_key(`${key.slice(0, 56)}_${j + 1}`, taken),
+						...(p.where?.length ? { filters: p.where.map((f) => [...f]) } : {}),
+				  }
 				: aggregate_def(
 						p,
 						`${label}: ${value_label(p, label_of, __)}`,
 						unique_key(`${key.slice(0, 56)}_${j + 1}`, taken)
 				  )
 		);
-		const at = (t) => shown.findIndex((x) => x.id === t.v);
-		const key_of_token = (t) => (t.v ? keys[at(t)] : parts[t.part]?.key);
+		const at = (t) => shown.findIndex((x) => x.id === before_of(t.v));
+		// a value N periods before, beside its value ("Months before, beside it"): keyed as the
+		// comparison keys it (`with_year_before`), so a formula reads it (compound growth)
+		const key_of_token = (t) =>
+			t.v
+				? t.v.endsWith(BEFORE)
+					? year_key(keys[at(t)], step.year_back || null)
+					: keys[at(t)]
+				: parts[t.part]?.key;
 		// each part in its unit by the one rule, a formula over a formula too (critic 6 #7)
 		const format_of = (t) =>
 			t.part !== undefined
@@ -603,6 +645,8 @@ function step_spec(steps, i, ctx) {
 			precision: n.precision ?? 2,
 		};
 		if (parts.length) out.parts = parts;
+		// "Only where…" on a share: it narrows every part, so both sides count the same rows
+		if (n.where?.length) out.filters = n.where.map((f) => [...f]);
 		return out;
 	};
 	shown.forEach((n, k) => {
@@ -611,6 +655,8 @@ function step_spec(steps, i, ctx) {
 			const out = { metric: n.name, ...show_as(n) };
 			// a column beside a saved metric says what it shows: "Sales Invoices: % change"
 			if (labels[k] !== n.name) out.label = labels[k];
+			// narrowed here: a variant of it, in this chart
+			if (n.where?.length) out.filters = n.where.map((f) => [...f]);
 			// the engine keys it by its label, else its name: a named one says its key
 			if (out.label || key !== key_of(n.name)) out.key = key;
 			metrics[k] = out;
@@ -1178,7 +1224,11 @@ function column_labels(steps, i, ctx) {
 }
 
 function number_identity(n, of) {
-	if (n.kind === "saved") return `metric:${n.name}:${n.show_as || ""}`;
+	const where_of = (x) => (x.where || []).map(([f, op, v]) => [of(f), op, v]);
+	if (n.kind === "saved")
+		return `metric:${n.name}:${n.show_as || ""}${
+			n.where?.length ? `:${JSON.stringify(where_of(n))}` : ""
+		}`;
 	const plain = (x) => ({
 		doctype: x.doctype || null,
 		aggregate: x.aggregate || "Count",
@@ -1188,8 +1238,11 @@ function number_identity(n, of) {
 	if (n.kind === "formula")
 		return JSON.stringify({
 			tokens: n.tokens,
-			parts: (n.parts || []).map((p) => (p.kind === "saved" ? p.name : plain(p))),
+			parts: (n.parts || []).map((p) =>
+				p.kind === "saved" ? (p.where?.length ? [p.name, where_of(p)] : p.name) : plain(p)
+			),
 			show_as: n.show_as || null,
+			...(n.where?.length ? { where: where_of(n) } : {}),
 		});
 	return JSON.stringify({ ...plain(n), show_as: n.show_as || null });
 }
@@ -1357,21 +1410,33 @@ function follow_columns(step, follow, label, __) {
 }
 
 function follow_number(n, follow) {
-	if (n.kind === "saved") return n;
-	const part = (x) => {
-		const field = x.field ? follow(x.field) : null;
-		if (x.field && !field) return null;
+	const where_of = (x) => {
 		const where = [];
 		for (const [f, op, v] of x.where || []) {
 			const name = follow(f);
 			if (!name) return null;
 			where.push([name, op, v]);
 		}
+		return where;
+	};
+	// a saved Metric narrowed here, or a formula's "only where", follows its fields too
+	const own = (x) => {
+		if (!x.where?.length) return x;
+		const where = where_of(x);
+		return where && { ...x, where };
+	};
+	const part = (x) => {
+		const field = x.field ? follow(x.field) : null;
+		if (x.field && !field) return null;
+		const where = where_of(x);
+		if (!where) return null;
 		return { ...x, field: x.field ? field : x.field, where };
 	};
+	if (n.kind === "saved") return own(n);
 	if (n.kind !== "formula") return part(n);
-	const parts = (n.parts || []).map((p) => (p.kind === "saved" ? p : part(p)));
-	return parts.every(Boolean) ? { ...n, parts } : null;
+	const parts = (n.parts || []).map((p) => (p.kind === "saved" ? own(p) : part(p)));
+	const self = own(n);
+	return self && parts.every(Boolean) ? { ...self, parts } : null;
 }
 
 /** A grouped step's sort names one of its columns: a value (by its label or its key), a group or
@@ -1634,6 +1699,12 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	const by_key = new Map(
 		spec.metrics.map((m, k) => [m.key || key_of(m.label || m.metric), ids[k]])
 	);
+	// a formula over a value N periods before, beside it (compound growth)
+	if (year.mode === "beside")
+		spec.metrics.forEach((m, k) => {
+			if (!m.show_as && m.formula === undefined)
+				by_key.set(year_key(m.key || m.metric, year.back || null), `${ids[k]}${BEFORE}`);
+		});
 	for (const [k, m] of spec.metrics.entries()) {
 		if (m.metric) {
 			const s = metric_info(m.metric);
@@ -1646,6 +1717,7 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			});
 			const saved = { kind: "saved", name: m.metric, id: ids[k] };
 			if (m.show_as) saved.show_as = m.show_as;
+			if (m.filters?.length) saved.where = m.filters.map((f) => [...f]);
 			if (m.label && m.label !== number_label(saved)) saved.label = m.label;
 			numbers.push(saved);
 			continue;
@@ -1660,7 +1732,7 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 		const n = numbers[k];
 		if (n.kind !== "formula") return;
 		const format_of = (t) => {
-			const from = t.v ? spec.metrics[ids.indexOf(t.v)] : m.parts[t.part];
+			const from = t.v ? spec.metrics[ids.indexOf(before_of(t.v))] : m.parts[t.part];
 			return from?.format || "number";
 		};
 		if ((n.format || "number") === unit_of(n.tokens, format_of)) delete n.format;
@@ -1962,7 +2034,15 @@ function number_from_metric(m, id_of = () => null) {
 			return id ? { v: id } : null;
 		});
 		if (!tokens) return null;
-		const shown = parts.map((p) => (p.metric ? { kind: "saved", name: p.metric } : plain(p)));
+		const shown = parts.map((p) =>
+			p.metric
+				? {
+						kind: "saved",
+						name: p.metric,
+						...(p.filters?.length ? { where: p.filters.map((f) => [...f]) } : {}),
+				  }
+				: plain(p)
+		);
 		return {
 			reads: parts.map(read),
 			number: {
@@ -1970,6 +2050,7 @@ function number_from_metric(m, id_of = () => null) {
 				tokens,
 				parts: shown,
 				label: m.label,
+				...(m.filters?.length ? { where: m.filters.map((f) => [...f]) } : {}),
 				...(m.format ? { format: m.format } : {}),
 				...(m.show_as ? { show_as: m.show_as } : {}),
 				...precision,

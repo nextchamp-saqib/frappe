@@ -38,6 +38,7 @@ import { cell_text, value_formats } from "../builder_shell/result_format.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
+import { back_words, BEFORE } from "./year_before.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { list_rows } from "./result_columns.js";
 import {
@@ -52,8 +53,10 @@ import {
 	renamed,
 	show_as_short,
 	reads_own_rows,
+	SPEC_UNITS,
 	value_label,
 	value_unit,
+	where_said,
 	with_id,
 } from "./state.js";
 
@@ -136,7 +139,10 @@ function label(n, k) {
 // the item names a value of its own filter by what it counts, its filter at the right: "Count ·
 // where Status is Paid"
 function item_label(n, k) {
-	if (!n.where?.length || n.show_as || own_name(n)) return label(n, k);
+	// a saved Metric narrowed here says so in its name: "Trial Signups · Country is India"
+	if (n.kind === "saved" && n.where?.length && !n.show_as && !own_name(n))
+		return __("{0} · {1}", [n.name, where_words(n.where)]);
+	if (n.kind !== "field" || !n.where?.length || n.show_as || own_name(n)) return label(n, k);
 	return product_name({ ...n, where: [] }).replace(COMPANY, "");
 }
 // the product's Count, until the person makes it theirs (grammar U8): greyed, with no word (S11)
@@ -145,7 +151,7 @@ function item_value(n) {
 	const was = value(n);
 	// an amount's currency has a short form, so the field's name keeps its room (critic 4 F-3)
 	const unit = currency_short(n, was);
-	if (!n.where?.length || n.show_as || own_name(n))
+	if (n.kind !== "field" || !n.where?.length || n.show_as || own_name(n))
 		return unit ? { text: was, short: unit, more: 0 } : was;
 	const where = __("where {0}", [where_words(n.where)]);
 	if (!was) return where;
@@ -170,8 +176,8 @@ function value(n) {
 	const balance = n.kind === "saved" && metric_balances.value.has(n.name);
 	if (other) return balance ? __("{0} · at month end", [other]) : other;
 	if (balance) return __("at month end");
-	if (n.kind === "saved") return __("saved metric");
-	if (n.kind === "formula") return __("formula");
+	if (n.kind === "saved") return n.where?.length ? __("narrowed") : __("saved metric");
+	if (n.kind === "formula") return share_base(n) ? __("share") : __("formula");
 	if (!n.field || n.aggregate === "Count") return "";
 	// the currency that tells an amount from its twin, by the one rule (amount_unit.js, critic 7
 	// #17); an amount with none says nothing here
@@ -183,6 +189,8 @@ function value(n) {
 // and filters. A saved metric's DocType is the site's to say.
 const metric_doctypes = ref({});
 const metric_balances = ref(new Set());
+// each saved Metric's own filters in words, shown greyed under its value (decision 3 A)
+const metric_filters = ref({});
 async function learn_metrics(names) {
 	const asked = names.filter((m) => !(m in metric_doctypes.value));
 	if (!asked.length) return;
@@ -193,6 +201,10 @@ async function learn_metrics(names) {
 	// a Metric on a Dataset is keyed apart: a DocType of the same name is another source
 	for (const m of found || []) out[m.name] = m.dataset ? `Dataset:${m.dataset}` : m.doctype;
 	metric_doctypes.value = out;
+	metric_filters.value = {
+		...metric_filters.value,
+		...Object.fromEntries((found || []).map((m) => [m.name, m.filter_words || []])),
+	};
 	const balances = new Set(metric_balances.value);
 	for (const m of found || []) if (m.over_time === "to_date") balances.add(m.name);
 	metric_balances.value = balances;
@@ -279,14 +291,25 @@ function blocked(n) {
 	if (can_save_metric.value === false) return __("You cannot create metrics");
 	if (!reads_own_rows(step.value?.source))
 		return __("Only a value of a DocType's or a Dataset's rows");
-	if (n.kind === "formula") return __("A formula is saved with the chart");
 	if (n.show_as) return __("An added column is saved with the chart");
+	// a share of a saved Metric is one Metric; any other formula is the chart's
+	if (n.kind === "formula" && !share_base(n)) return __("A formula is saved with the chart");
+	if (n.kind === "formula" && share_base(n).kind !== "saved")
+		return __("Save {0} as a Metric first: a share names a saved Metric", [
+			product_name(share_base(n)),
+		]);
+	if (n.kind === "saved" && !n.where?.length && !step.value.filters.length)
+		return __("It is saved: narrow it with Only where… to save a variant");
 	if (n.doctype) return "";
 	// a Metric stores the spec's metric, paths and a child table's parent with it; a column the
 	// step makes is no field it can name
 	const own = (name) => !field_of(name)?.calculated;
 	if (n.field && !own(n.field)) return __("A new column is saved with the chart");
-	const filters = [...step.value.filters, ...(n.where || [])];
+	const filters = [
+		...step.value.filters,
+		...(n.where || []),
+		...(n.parts || []).flatMap((p) => p.where || []),
+	];
 	if (filters.some((f) => !own(f[0])))
 		return __("A filter on a new column is saved with the chart");
 	// a Metric's filters all hold; its page has no "or" yet
@@ -313,7 +336,7 @@ function actions(n) {
 			icon: "lucide-pencil",
 			next: () => ({ kind: "editor", editor: "name", title: __("Rename"), full: 190 }),
 		});
-	if (n.kind !== "saved")
+	if (n.kind !== "saved" || n.where?.length || step.value.filters.length)
 		own.push(
 			{
 				key: "act:save_metric",
@@ -331,15 +354,30 @@ function actions(n) {
 				action: "duplicate",
 			}
 		);
-	// a filter of its own, on the step's fields: a value of another DocType or a saved metric has
-	// its own, a formula's are its parts'
-	if (n.kind === "field" && !n.doctype && !n.show_as)
+	// a filter of its own, on the step's fields: a value of another DocType has its own; a saved
+	// Metric narrowed is a variant of it; a share's narrows both its sides; another formula's are
+	// its parts'
+	const narrows =
+		!n.show_as && ((n.kind === "field" && !n.doctype) || n.kind === "saved" || share_base(n));
+	if (narrows)
 		own.splice(1, 0, {
 			key: "act:where",
 			label: __("Only where…"),
 			hint: n.where?.length ? where_words(n.where) : "",
 			icon: "lucide-filter",
 			next: () => where_level(n),
+		});
+	// a rate of it: the share of its rows where a condition holds (decision 2 A)
+	if (!n.show_as && (n.kind === "saved" || (n.kind === "field" && !n.doctype)))
+		own.splice(narrows ? 2 : 1, 0, {
+			key: "act:share",
+			label: __("Share where…"),
+			icon: "lucide-percent",
+			next: () => ({
+				...filter_fields(),
+				title: __("Share where…"),
+				placeholder: __("Share where…"),
+			}),
 		});
 	const groups = own.length ? [{ label: __("This value"), items: own }] : [];
 	// a column beside a value is one of each kind; a column's own list changes its kind
@@ -492,6 +530,43 @@ function where_level(n) {
 		],
 	};
 }
+// -- a share (decision 2 A): the value's rows where a condition holds, over all its rows, as one
+// formula whose two parts count the same rows. "Only where…" on it narrows both.
+function share_base(n) {
+	if (n?.kind !== "formula" || n.parts?.length !== 2) return null;
+	const t = n.tokens || [];
+	if (t.length !== 3 || t[0].part !== 0 || t[1].op !== "/" || t[2].part !== 1) return null;
+	const [{ where: some = [], ...part }, { where: all = [], ...whole }] = n.parts;
+	if (JSON.stringify(part) !== JSON.stringify(whole) || some.length <= all.length) return null;
+	if (JSON.stringify(some.slice(0, all.length)) !== JSON.stringify(all)) return null;
+	return n.parts[1];
+}
+function add_share(k, value, path) {
+	const n = shown.value[k];
+	const cond = condition_from(path, value);
+	if (!cond) return;
+	const { id, key, label: _named, show_as, ...base } = n;
+	const share = with_id({
+		kind: "formula",
+		tokens: [{ part: 0 }, { op: "/" }, { part: 1 }],
+		parts: [{ ...base, where: [...(base.where || []), cond] }, base],
+		label: __("Share of {0} where {1}", [label(n, k), where_words([cond])]),
+		format: "percent",
+	});
+	const numbers = [...shown.value];
+	let at = k + 1;
+	while (at < numbers.length && numbers[at].show_as) at++;
+	set_numbers(numbers.toSpliced(at, 0, share));
+}
+// what is said greyed under a value: a saved Metric's own filters, a share's "only where"
+function under(n) {
+	if (n.show_as) return "";
+	if (n.kind === "saved") return (metric_filters.value[n.name] || []).join(__(" and "));
+	if (share_base(n) && n.where?.length)
+		return __("counting only those where {0}", [where_words(n.where)]);
+	return "";
+}
+
 // the filter a condition step made: on the row's field, kept as it was matched when it was opened
 function condition_from(path, value, old = null) {
 	const row = [...path].reverse().find((p) => p.field);
@@ -614,6 +689,7 @@ function picked({ item, value, path }) {
 	const last = path[path.length - 1] || item;
 	if (is_related_pick(path)) return take_related(k, path, value);
 	if (path[0]?.key === "act:where") return set_where(k, value, path);
+	if (path[0]?.key === "act:share") return add_share(k, value, path);
 	if (path[0]?.count_result) return ex.count_result();
 	if (last?.action) return act(last.action, k);
 	if (value && "rename" in value) return rename(k, value.rename);
@@ -657,7 +733,7 @@ function take_related(k, path, value) {
 	const field = related_pick(path, value, step.value.calculated);
 	if (!field) return;
 	const name = ex.take(field);
-	if (path[0]?.key !== "act:where")
+	if (!["act:where", "act:share"].includes(path[0]?.key))
 		// the value is added at once as the sum of its column over the rows (a count of plan moves
 		// each, summed); its item changes the aggregate (ticket 215)
 		return picked({
@@ -667,7 +743,10 @@ function take_related(k, path, value) {
 		});
 	// a value's own filter: the condition on the column
 	const n = k >= 0 ? shown.value[k] : null;
-	const current = [...(n?.where?.length ? ["act:where", "where:add"] : ["act:where"]), name];
+	const current =
+		path[0]?.key === "act:share"
+			? ["act:share", name]
+			: [...(n?.where?.length ? ["act:where", "where:add"] : ["act:where"]), name];
 	const { anchor, opener } = open.value;
 	nextTick(() => {
 		open.value = { anchor, opener, index: k, current, depth: current.length };
@@ -796,10 +875,30 @@ const asking_words = computed(() => {
 // that rests on the one being edited is not offered: the two would name each other.
 const others = computed(() => {
 	const loops = editing.value?.id ? resting_on(shown.value, [editing.value.id]) : [];
-	return shown.value
+	const values = shown.value
 		.map((n, k) => ({ n, k }))
-		.filter(({ n }) => n !== editing.value && !loops.includes(n))
-		.map(({ n, k }) => ({ id: n.id, label: chip_label(n, k), format: format_of(n) }));
+		.filter(({ n }) => n !== editing.value && !loops.includes(n));
+	// a value N periods before, beside it ("Months before, beside it…"): a formula reads it too,
+	// as compound growth does
+	const s = step.value;
+	const grain = SPEC_UNITS[s?.group.find((g) => g.interval)?.interval];
+	const before =
+		s?.year_before === "beside" && grain
+			? values
+					.filter(({ n }) => n.kind !== "formula" && !n.show_as)
+					.map(({ n, k }) => ({
+						id: `${n.id}${BEFORE}`,
+						label: __("{0}, {1}", [
+							chip_label(n, k),
+							back_words(s.year_back || null, grain, __).toLowerCase(),
+						]),
+						format: format_of(n),
+					}))
+			: [];
+	return [
+		...values.map(({ n, k }) => ({ id: n.id, label: chip_label(n, k), format: format_of(n) })),
+		...before,
+	];
 });
 // a column beside a value says what it shows, so its chip is not its value's twin
 function chip_label(n, k) {
@@ -924,6 +1023,32 @@ function metric_doc(n) {
 		),
 		...(n.where || []),
 	];
+	// a saved Metric narrowed: a variant of it, which follows it (decision 3 A)
+	if (n.kind === "saved")
+		return {
+			name: own_name(n) || __("{0} · {1}", [n.name, where_words(filters)]),
+			spec: { version: 3, metric: n.name, filters: filters.map((f) => [...f]) },
+		};
+	// a share of a saved Metric: one Metric, its "only where" and the chart's filters on both sides
+	const base = share_base(n);
+	if (base) {
+		const only = [...filters, ...(base.where || [])];
+		const spec = {
+			version: 3,
+			formula: "{part} / {whole}",
+			parts: [
+				{
+					metric: base.name,
+					key: "part",
+					filters: n.parts[0].where.slice((base.where || []).length).map((f) => [...f]),
+				},
+				{ metric: base.name, key: "whole" },
+			],
+			format: "percent",
+		};
+		if (only.length) spec.filters = only.map((f) => [...f]);
+		return { name: n.label || product_name(n), spec };
+	}
 	const field = field_of(n.field);
 	const aggregate = SPEC_AGGREGATES[n.aggregate || "Count"] || "count";
 	const of_value = (spec) => {
@@ -974,21 +1099,29 @@ function metric_doc(n) {
 		data-section-values
 		@add="add"
 	>
-		<Item
-			v-for="(n, k) in shown"
-			:key="k"
-			:icon="icon(n)"
-			:label="default_count ? '' : item_label(n, k)"
-			:placeholder="default_count ? item_label(n, k) : ''"
-			:value="default_count ? '' : refused_at(k) || with_each_currency(item_value(n), k)"
-			:removable="Boolean(step.numbers.length)"
-			:active="open?.index === k"
-			:focus_key="`value:${ex.at.value}:${k}`"
-			:data-row="`value:${k}`"
-			@open="(el) => edit(el, k)"
-			@remove="remove(k)"
-			@move="(d) => move(k, d)"
-		/>
+		<template v-for="(n, k) in shown" :key="k">
+			<Item
+				:icon="icon(n)"
+				:label="default_count ? '' : item_label(n, k)"
+				:placeholder="default_count ? item_label(n, k) : ''"
+				:value="default_count ? '' : refused_at(k) || with_each_currency(item_value(n), k)"
+				:removable="Boolean(step.numbers.length)"
+				:active="open?.index === k"
+				:focus_key="`value:${ex.at.value}:${k}`"
+				:data-row="`value:${k}`"
+				@open="(el) => edit(el, k)"
+				@remove="remove(k)"
+				@move="(d) => move(k, d)"
+			/>
+			<p
+				v-if="under(n)"
+				class="-mt-0.5 truncate pl-7 text-sm text-ink-gray-4"
+				:title="under(n)"
+				data-value-under
+			>
+				{{ under(n) }}
+			</p>
+		</template>
 		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
 			{{
 				__(
