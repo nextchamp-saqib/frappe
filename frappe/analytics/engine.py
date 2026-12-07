@@ -609,8 +609,28 @@ class Query:
 			field=None if aggregate == "count" else field,
 			format="number",
 			precision=None,
-			convert=metric.convert if aggregate in ("sum", "avg", "min", "max") else None,
+			convert=metric.convert
+			if aggregate in ("sum", "avg", "min", "max") and self.is_amount(metric, field)
+			else None,
 		)
+
+	def is_amount(self, metric, field: str | None) -> bool:
+		"""Whether `field` of a Metric's rows is an amount, so the Metric's `convert` still holds for
+		it: Sum of Credits converts, Maximum of Period Month or Sum of a quantity does not (C4)."""
+		if not field:
+			return False
+		if metric.dataset:
+			columns = {c.fieldname: c for c in datasets.declared(metric.dataset)}
+			if field in columns:
+				return columns[field].fieldtype == "Currency"
+			try:
+				saved = datasets.saved_columns(metric.dataset)
+				return bool(datasets.amount_parts(columns, saved, field, metric.label))
+			except frappe.ValidationError:
+				# amounts in two currency columns: kept, so the conversion's refusal names them
+				frappe.clear_last_message()
+				return True
+		return self.field_type(replace(metric, aggregate="sum", field=field, step=None)) == "Currency"
 
 	def unvaried(self, saved, trail: tuple, id: str):
 		"""A saved Metric that is a variant (`variant_of`), read as its base with the variant's filters,

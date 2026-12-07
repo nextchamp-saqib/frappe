@@ -265,7 +265,7 @@ class TestMetricVariants(IntegrationTestCase):
 		)
 		self.assertEqual(value({"metric": "MV Priorities"}), [2])
 		self.assertEqual(
-			in_words(parse_stored_metric(v.spec, v.name)), f"{BASE}, read as Unique count of priority"
+			in_words(parse_stored_metric(v.spec, v.name)), f"{BASE}, read as Unique count of Priority"
 		)
 		# a field is read only with how
 		with self.assertRaises(SpecError):

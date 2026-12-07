@@ -440,3 +440,18 @@ class TestDatasetConvert(IntegrationTestCase):
 		self.assertTrue(result.get("convert"))
 		[group] = [c for c in result["columns"] if c["kind"] == "group"]
 		self.assertEqual(group["titles"], {"X": "Xavier Ltd", "Y": "Yara Inc"})
+
+	def test_another_value_of_a_converting_metric_converts_only_an_amount(self):
+		"""Ticket 220, C4: a saved Metric in one currency read as another value keeps its conversion
+		for an amount, and reads a date or a number as it is, not refused as no amount."""
+		make()
+		spec = {k: v for k, v in metric().items() if k != "key"}
+		frappe.get_doc(
+			{"doctype": "Metric", "metric_name": "DC Billed", "spec": json.dumps({"version": 2, **spec})}
+		).insert()
+		latest = engine_run({"key": "v", "metric": "DC Billed", "aggregate": "max", "field": "bill_date"})
+		self.assertNotIn("convert", latest)
+		self.assertEqual(str(latest["rows"][0][0]), "2026-02-20")
+		summed = engine_run({"key": "v", "metric": "DC Billed", "aggregate": "sum", "field": "amount"})
+		self.assertTrue(summed.get("convert"))
+		self.assertAlmostEqual(summed["rows"][0][0], sum(in_usd(b) for b in BILL_ROWS))
