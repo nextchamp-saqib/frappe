@@ -149,7 +149,9 @@ export function describe_filters(
 			continue;
 		}
 		if (!Array.isArray(f) || f.length < 3) continue;
-		out.push(filter_words(f, { label_of, field_of, fmt, day, __, apart }));
+		// a condition the chart holds twice is said once
+		const words = filter_words(f, { label_of, field_of, fmt, day, __, apart });
+		if (!out.includes(words)) out.push(words);
 	}
 	return out;
 }
@@ -157,7 +159,7 @@ export function describe_filters(
 /** The conditions of a line over a result, joined as the panel joins its rows: "and" (F2); an "any
  * of" says its own "or". "·" only parts one part of the line from the next (U4, critic 5 A-4). */
 export function joined_conditions(said, __ = ID) {
-	return said.filter(Boolean).join(` ${__("and")} `);
+	return [...new Set(said.filter(Boolean))].join(` ${__("and")} `);
 }
 
 const WHY_INTERVAL = {

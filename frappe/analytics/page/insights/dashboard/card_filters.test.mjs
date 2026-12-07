@@ -9,6 +9,7 @@ import {
   describe_filters,
   implied_by_own,
   has_day_filter,
+  joined_conditions,
   filters_after_removal,
   own_period_filter,
   period_note,
@@ -704,4 +705,13 @@ test("a date filter a balance does not take says why: it reads every row up to e
     notes[0].why,
     "A number read at each period's end counts every row up to it, so its date is not filtered: pick the period instead"
   );
+});
+
+test("a condition a chart holds twice is said once in its caption (ticket 219)", () => {
+  const thirty = ["signed_up", "<=", "30 days ago"];
+  const said = describe_filters([["is_trial", "=", 1], thirty, thirty], {
+    label_of: (f) => ({ signed_up: "Signed Up", is_trial: "Is Trial" }[f] || f),
+  });
+  assert.equal(said.length, 2);
+  assert.equal(joined_conditions([...said, said[1]]), said.join(" and "));
 });
