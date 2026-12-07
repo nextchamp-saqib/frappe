@@ -1432,6 +1432,17 @@ def search_dataset_keys(
 	return [{"value": r[0]} for r in rows]
 
 
+@frappe.whitelist()
+@frappe.read_only()
+def dataset_titles(dataset: str, keys: str | list) -> dict:
+	"""The titles of the rows of `dataset` with these keys, by key (`datasets.titles_of`): a
+	dashboard filter's chip on a Link to it says "Northwind", not "P01" (ticket 221, item 7). Empty
+	when it has no title column or the user may not read it."""
+	check_enabled()
+	keys = loads(keys) if isinstance(keys, str) else keys
+	return datasets.titles_of(dataset, [str(k) for k in (keys or [])][:500])
+
+
 # rows of a source
 
 

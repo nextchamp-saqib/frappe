@@ -662,6 +662,8 @@ class TestDatasetLinks(IntegrationTestCase):
 		self.assertEqual(
 			page_api.search_dataset_keys(PARTNERS, "silver"), [{"value": "P2", "label": "Silver"}]
 		)
+		# a dashboard filter's chip says the titles of the keys it holds (ticket 221, item 7)
+		self.assertEqual(page_api.dataset_titles(PARTNERS, json.dumps(["P2", "P9"])), {"P2": "Silver"})
 		# its key is no title: a Link shows the key then
 		doc.title_column = doc.key_column
 		doc.save()
