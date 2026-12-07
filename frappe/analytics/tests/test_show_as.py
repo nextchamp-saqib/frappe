@@ -204,3 +204,45 @@ class TestShowAs(IntegrationTestCase):
 		# a range that starts on the month's first day cuts nothing
 		spec["time"]["range"] = {"from": "2026-01-01", "to": "2026-04-30"}
 		self.assertAlmostEqual(self.values(run(spec))[("2026-02-01",)], (370 - 650) * 100 / 650)
+
+	def test_change_counts_a_group_absent_in_a_period_as_0(self):
+		"""Ticket 220 (N1): grouped by month and customer in an earlier step, which fills no empty
+		period, a customer new in a month changes by all it has and one gone by all it had, so the
+		changes of each month add up to the change of the month's total."""
+		cells = defaultdict(float)
+		for r in frappe.get_all(INVOICE, fields=["posting_date", "amount"]):
+			cells[str(get_first_day(r.posting_date))] += r.amount
+		months = sorted(cells)
+		sales = dict(self.spec()["metrics"][0], key="sales")
+		step = {
+			"metrics": [sales, dict(sales, key="sales_change", show_as="change")],
+			"group_by": ["customer"],
+			"time": {"interval": "month"},
+		}
+		result = run(
+			{
+				"version": 1,
+				"steps": {"by customer": step},
+				"metrics": [
+					{
+						"key": "moved",
+						"label": "Moved",
+						"aggregate": "sum",
+						"field": "sales_change",
+						"date_field": "period",
+						"step": "by customer",
+					}
+				],
+				"time": {"interval": "month"},
+			}
+		)
+		moved = self.values(result)
+		for before, month in pairwise(months):
+			self.assertAlmostEqual(moved[(month,)], cells[month] - cells[before])
+		# m1 has bills in Jan and Feb and none in Mar: its Mar row reads 0, changed by all of Feb's
+		rows = run({"version": 1, **step})
+		by = {(r[0], r[1]): (r[2], r[3]) for r in rows["rows"]}
+		self.assertEqual(by[("2026-03-01", "m1")], (0, -70.0))
+		# a new customer's first month changes by all it has; the first month of all has no change
+		self.assertEqual(by[("2026-02-01", "m2")], (300.0, 300.0))
+		self.assertIsNone(by[("2026-01-01", "m1")][1])

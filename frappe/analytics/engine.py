@@ -1019,6 +1019,8 @@ class Query:
 		axis adds up along the sort order, so it runs after the sort (`ordered`); the others do not
 		depend on the order and run before it, so a sort on them sorts what is shown."""
 		dims = len(columns) - len(self.requested)
+		if not ordered:
+			self.add_groups_gone(rows, dims)
 		for j, metric in enumerate(self.requested):
 			how = metric.show_as
 			if not how or (how == "running_total" and not self.interval) != ordered:
@@ -1028,7 +1030,7 @@ class Query:
 			if how in NEEDS_TIME and metric.compare not in (None, "previous"):
 				shown = self.changes_from_before(metric, rows, dims, values, how == "percent_change")
 			elif how in NEEDS_TIME:
-				shown = self.changes(rows, dims, values, percent=how == "percent_change")
+				shown = self.changes(rows, dims, values, percent=how == "percent_change", metric=metric)
 			elif how == "running_total":
 				shown = self.running_totals(rows, dims, values)
 			else:
@@ -1136,15 +1138,52 @@ class Query:
 			spec, steps=self.steps, options=replace(self.options, compare_to_date=False), is_sub_query=True
 		).run()
 
-	def changes(self, rows, dims, values, percent=False) -> list:
-		"""Each period against the one before, for the same group. No period before (the first, one
-		with no rows, or one the range cuts, which holds only some of its days) gives no value, not 0."""
+	def changes_by_group(self, dims) -> list:
+		"""The changes against the period before, of a count or a sum, with a group beside the time
+		axis: there a group with no row in a period of the result counts as 0 in it (R-N1)."""
+		if not self.interval or dims < 2:
+			return []
+		return [
+			m
+			for m in self.requested
+			if m.show_as in NEEDS_TIME and m.compare in (None, "previous") and self.zero_when_empty(m)
+		]
+
+	def add_groups_gone(self, rows, dims):
+		"""A row of 0 for a group that had a row in a period and none in the next period of the
+		result, so its change (all it had, gone) is shown, as a group new in a period shows all it
+		has (`changes`). An earlier step fills no empty period, so without it a group that stops
+		has no change at all. Values that are not a count or a sum read nothing there."""
+		if not self.changes_by_group(dims):
+			return
+		periods = {row[0] for row in rows if row[0]}
+		after = {previous_period(self.interval, p): p for p in periods}
+		have = {tuple(row[:dims]) for row in rows}
+		zero = [0 if self.zero_when_empty(m) else None for m in self.requested]
+		for row in list(rows):
+			following = after.get(row[0]) if row[0] else None
+			if not following or (following, *row[1:dims]) in have:
+				continue
+			if not any(row[dims + j] for j, z in enumerate(zero) if z == 0):
+				continue
+			have.add((following, *row[1:dims]))
+			rows.append([following, *row[1:dims], *zero])
+
+	def changes(self, rows, dims, values, percent=False, metric=None) -> list:
+		"""Each period against the one before, for the same group. No period before (the first, or
+		one the range cuts, which holds only some of its days) gives no value, not 0. A period of the
+		result in which a group has no row gives none either, except for a count or a sum beside a
+		group (`changes_by_group`): the group counts as 0 there."""
 		by_key = {tuple(row[:dims]): v for row, v in zip(rows, values, strict=True)}
 		cut = self.cut_first_period(rows)
+		periods = {row[0] for row in rows if row[0]}
+		absent_is_zero = metric is not None and metric in self.changes_by_group(dims)
 		out = []
 		for row, value in zip(rows, values, strict=True):
 			before = previous_period(self.interval, row[0]) if row[0] else None
 			previous = by_key.get((before, *row[1:dims])) if before and before != cut else None
+			if previous is None and absent_is_zero and before in periods and before != cut:
+				previous = 0
 			if value is None or previous is None:
 				out.append(None)
 			elif percent:
