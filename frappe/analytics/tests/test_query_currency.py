@@ -916,6 +916,34 @@ class TestMixedCurrencies(IntegrationTestCase):
 		self.assertNotIn("Other", self.by_group(by_currency, "currency"))
 		self.assertNotIn("other", by_currency)
 
+	def test_an_amount_a_period_before_says_each_rows_currency(self):
+		"""An amount read a period before, kept apart by its ledger, prints in each ledger's own
+		currency, as the amount beside it does (ticket 208's leftover: a $ row read 9,73,345.00)."""
+		creation = frappe.db.get_value(self.DOCTYPE, self.amounts[0], "creation")
+		before = add_to_date(get_first_day(getdate()), months=-1)
+		frappe.db.set_value(self.DOCTYPE, self.amounts[0], "creation", before, update_modified=False)
+		metric = {**self.metric(), "date_field": "creation"}
+		try:
+			result = run(
+				{
+					"version": 2,
+					"metrics": [{**metric, "key": "now"}, {**metric, "key": "then", "offset": "previous"}],
+					"group_by": ["ledger"],
+					"time": {"interval": "month"},
+				}
+			)
+		finally:
+			frappe.db.set_value(self.DOCTYPE, self.amounts[0], "creation", creation, update_modified=False)
+		columns = {c["name"]: c for c in result["columns"]}
+		by_ledger = dict(zip(self.ledgers, self.currencies, strict=True))
+		self.assertEqual(columns["now"]["currency_by"]["currencies"], by_ledger)
+		self.assertEqual(columns["then"]["fieldtype"], "Currency")
+		# only the first ledger has rows a month before
+		self.assertEqual(
+			columns["then"]["currency_by"],
+			{"field": "ledger", "currencies": {self.ledgers[0]: self.currencies[0]}},
+		)
+
 	def two_steps(self, outer: dict, filters=(), group_by=("name",)):
 		return {
 			"version": 1,

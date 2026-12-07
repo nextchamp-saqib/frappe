@@ -1048,6 +1048,11 @@ class Query:
 			# read over the range before, each period shown at its own: its keys only, its values
 			# read there (`value_of`)
 			self.values[metric.key] = self.keys_before(metric)
+			if metric.key in self.amounts.from_rows:
+				# its currencies are those of the rows read before, which name each record
+				before = self.before(metric.offset).amounts
+				self.amounts.currencies[metric.key] = set(before.currencies.get(metric.key) or ())
+				self.amounts.head_currencies[metric.key] = dict(before.head_currencies.get(metric.key) or {})
 			return
 		if isinstance(metric, FormulaMetric):
 			self.values[metric.key] = "formula"
