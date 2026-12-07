@@ -17,6 +17,7 @@
 // - a column marked `phone: false` leaves the table below `sm`, as the Responsive story hides one,
 //   and a fitted one also leaves before the table would scroll sideways;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
+// - `scroll` with more than 200 rows: only the rows near the box's view are mounted (`virtual`);
 // - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button, Dropdown, Skeleton } from "frappe-ui";
@@ -87,6 +88,12 @@ const emit = defineEmits(["sort", "open", "menu-open", "sideways"]);
 const key_of = (row, i) =>
 	typeof props.row_key === "function" ? props.row_key(row, i) : row[props.row_key] ?? i;
 const items = computed(() => props.rows.map((row, i) => ({ row, __k: key_of(row, i), __i: i })));
+// a long result mounts only the rows near its box's view (frappe-ui's virtual rows): 10,000 rows
+// mounted, each patched in one flush when the columns' widths came, froze the page for minutes
+// (Vue scans its whole queue for every component it patches). Only in its own box: a list in the
+// page's scroll would be windowed against the page, not against where it sits
+const WINDOWED_FROM = 200;
+const windowed = computed(() => props.scroll && props.rows.length > WINDOWED_FROM);
 
 const tracks = (cols) => [
 	...cols.map((c) => c.width || "minmax(0,1fr)"),
@@ -516,7 +523,13 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 					</ListRow>
 				</ListRows>
 
-				<ListRows v-else :items="items" row-key="__k" v-slot="{ item }">
+				<ListRows
+					v-else
+					:items="items"
+					row-key="__k"
+					:virtual="windowed"
+					v-slot="{ item }"
+				>
 					<ListRow
 						:data-row="item.__i"
 						v-bind="row_attrs?.(item.row)"

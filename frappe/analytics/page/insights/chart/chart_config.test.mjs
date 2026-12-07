@@ -9,11 +9,13 @@ import {
   day_ticks,
   limited_note,
   MAX_ACROSS_CELLS,
+  MAX_SERIES,
+  MAX_CATEGORIES,
   goes_across,
   result_note,
+  convert_note,
   DEFAULT_SLICES,
   format_period,
-  convert_note,
   point_for_event,
   range_axis,
   shade_of,
@@ -108,6 +110,94 @@ describe("axis charts", () => {
     );
     assert.equal(props.seriesConfig["Net Sales"].format(1234.5), "$1,234.50");
     assert.equal(props.seriesConfig["Invoices"].format(12), "12");
+  });
+
+  test("a split of more series than a chart tells apart draws the largest, the rest summed as Others (ticket 211)", () => {
+    const BILL = {
+      name: "bill",
+      label: "Bill",
+      kind: "group",
+      fieldtype: "Data",
+    };
+    const COUNT_ = { name: "n", label: "N", kind: "metric", fieldtype: "Int" };
+    // 60 accounts, one bill each, and a second bill of account 0 beside bill 1's account 1
+    const rows = Array.from({ length: 60 }, (_, i) => [
+      `B${i}`,
+      `A${i}`,
+      i + 1,
+    ]);
+    rows.push(["B1", "A0", 1]);
+    const config = chart_config(
+      "Bar",
+      [BILL, { ...GROUP, name: "account" }, COUNT_],
+      rows,
+      {},
+      ENV
+    );
+    const props = config.component_props;
+    const series = new Set(props.data.map((r) => r.__series));
+    assert.equal(series.size, MAX_SERIES + 1);
+    assert.ok(
+      series.has("__others__") && series.has("A59") && !series.has("A2")
+    );
+    // each bill's Others is the sum of the series cut there; none where none was
+    const others = Object.fromEntries(
+      props.data
+        .filter((r) => r.__series === "__others__")
+        .map((r) => [r.bill, r.n])
+    );
+    assert.deepEqual(others, {
+      B0: 1,
+      B1: 3,
+      ...Object.fromEntries(
+        [...Array(10).keys()].slice(2).map((i) => [`B${i}`, i + 1])
+      ),
+    });
+    assert.equal(Object.keys(config.meta.split_values).length, MAX_SERIES);
+    assert.match(
+      config.notes.join(" "),
+      /60 groups: the largest 50 are drawn, the rest as Others/
+    );
+    // a number the person set is theirs: frappe-ui caps it
+    const own = chart_config(
+      "Bar",
+      [BILL, { ...GROUP, name: "account" }, COUNT_],
+      rows,
+      { max_series: 5 },
+      ENV
+    );
+    assert.equal(
+      new Set(own.component_props.data.map((r) => r.__series)).size,
+      60
+    );
+    assert.equal(own.component_props.maxSeries, 6);
+  });
+
+  test("more categories than an axis shows are a table, and say so (ticket 211)", () => {
+    const BILL = {
+      name: "bill",
+      label: "Bill",
+      kind: "group",
+      fieldtype: "Data",
+    };
+    const COUNT_ = { name: "n", label: "N", kind: "metric", fieldtype: "Int" };
+    const rows = (n) => Array.from({ length: n }, (_, i) => [`B${i}`, 1]);
+    assert.notEqual(
+      chart_config("Bar", [BILL, COUNT_], rows(MAX_CATEGORIES), {}, ENV).type,
+      "table"
+    );
+    const many = chart_config(
+      "Bar",
+      [BILL, COUNT_],
+      rows(MAX_CATEGORIES + 1),
+      {},
+      ENV
+    );
+    assert.equal(many.type, "table");
+    assert.match(
+      many.notes[0],
+      /10,001 groups are too many for a chart: they show as a table/
+    );
   });
 
   test("time and a group: the group splits the one metric into series", () => {

@@ -295,6 +295,16 @@ function drawn_config(chart_type, columns, rows, options, env) {
 		const note = translate(env, why, [signs_of(apart, env)]);
 		return { ...config, type: "table", notes: [note, ...(config.notes || [])] };
 	}
+	// more categories than an axis can show: the table, which holds them all (ticket 211: 100,000
+	// bars took a minute to draw, and showed none)
+	const categories = axis_categories(type, shape);
+	if (categories > MAX_CATEGORIES) {
+		const config = table_config(read, options, fmt, env);
+		const note = translate(env, "{0} groups are too many for a chart: they show as a table.", [
+			categories.toLocaleString(env.locale || undefined),
+		]);
+		return { ...config, type: "table", notes: [note, ...(config.notes || [])] };
+	}
 	if (type === "number") return number_config(columns || [], rows || [], env);
 	const build = { table: table_config, donut: donut_config }[type];
 	const config = build
@@ -306,6 +316,17 @@ function drawn_config(chart_type, columns, rows, options, env) {
 		config.meta.groups = config.meta.groups.filter((g) => g !== ONE_CATEGORY);
 	}
 	return { type, notes: [], ...config };
+}
+
+// the categories a Line, a Bar or a Row draws at most; past it the result shows as a table
+export const MAX_CATEGORIES = 10000;
+
+/** The categories an axis chart would draw: its periods, else its first group's values. */
+function axis_categories(type, shape) {
+	if (!["line", "bar", "row"].includes(type)) return 0;
+	const x = shape.time || shape.groups[0];
+	if (!x || shape.records.length <= MAX_CATEGORIES) return 0;
+	return new Set(shape.records.map((r) => r[x.name])).size;
 }
 
 const ONE_CATEGORY = "__value";
@@ -605,7 +626,7 @@ function axis_config(type, shape, options, fmt, env) {
 	const x = x_column.name;
 	meta.x = x;
 
-	const data = records.map((record) => {
+	let data = records.map((record) => {
 		const row = { ...record };
 		const x_raw = record[x];
 		const x_key =
@@ -635,6 +656,15 @@ function axis_config(type, shape, options, fmt, env) {
 		const first = data.find((row) => row[SERIES_KEY] != null)?.[SERIES_KEY];
 		for (const row of data.slice(-padded)) row[SERIES_KEY] = first;
 	}
+
+	// a split of more series than a chart can tell apart draws the largest and sums the rest into
+	// Others, unless the person set how many: 10,000 series of 100,000 bars crashed the page
+	// (ticket 211). Not over amounts of several currencies, which never add up
+	const cut =
+		split_columns.length && !options.max_series && currencies.length < 2 && metric
+			? cut_series(data, x, metric.name, meta.split_values)
+			: null;
+	if (cut) data = cut.data;
 
 	// two currencies take an axis each, in its own currency (grammar U1); one axis under more reads
 	// plain numbers, and each mark says its own
@@ -758,6 +788,13 @@ function axis_config(type, shape, options, fmt, env) {
 			)
 		);
 	not_drawn_note(left_out, one_axis, notes, env);
+	if (cut)
+		notes.push(
+			translate(env, "{0} groups: the largest {1} are drawn, the rest as Others.", [
+				Number(cut.series).toLocaleString(env.locale || undefined),
+				MAX_SERIES,
+			])
+		);
 	if (several && options.stacked)
 		notes.push(
 			translate(env, "Not stacked: its amounts are in {0}, which do not add up.", [
@@ -767,6 +804,44 @@ function axis_config(type, shape, options, fmt, env) {
 	stack_notes(type, props, meta, metrics, options, notes, env);
 	reference_lines(props, options, axis_metric, fmt, notes, env);
 	return { component_props: props, meta, notes };
+}
+
+// the series a split draws before the rest are summed into Others, when the person set no number
+export const MAX_SERIES = 50;
+
+/** A split's long rows with its series past the largest MAX_SERIES (by the sum of their values'
+ * size) summed into one Others row per x, and those series' keys gone from `split_values`; null
+ * when it has no more. One pass over the rows: frappe-ui's own cap runs after its pivot, which
+ * holds a row per x and a key per series, and its series list is searched for every row. */
+export function cut_series(data, x, y, split_values) {
+	const weight = new Map();
+	for (const row of data) {
+		const key = row[SERIES_KEY];
+		weight.set(key, (weight.get(key) || 0) + Math.abs(Number(row[y]) || 0));
+	}
+	if (weight.size <= MAX_SERIES) return null;
+	const kept = new Set(
+		[...weight.keys()].sort((a, b) => weight.get(b) - weight.get(a)).slice(0, MAX_SERIES)
+	);
+	const out = [];
+	const others = new Map();
+	for (const row of data) {
+		if (kept.has(row[SERIES_KEY])) {
+			out.push(row);
+			continue;
+		}
+		const at = String(row[x]);
+		let o = others.get(at);
+		if (!o) {
+			o = { [x]: row[x], [SERIES_KEY]: OTHERS_KEY, [y]: null };
+			others.set(at, o);
+			out.push(o);
+		}
+		const v = row[y];
+		if (v !== null && v !== undefined && v !== "") o[y] = (o[y] ?? 0) + Number(v);
+	}
+	for (const key of weight.keys()) if (!kept.has(key)) delete split_values[key];
+	return { data: out, series: weight.size };
 }
 
 // a value is never drawn on an axis of another unit: one it has no axis for is named, and stays in
