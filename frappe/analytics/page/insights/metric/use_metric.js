@@ -366,8 +366,15 @@ export function use_metric(props) {
 		);
 	}
 	const date_fields = computed(() => fields.value.filter((f) => f.is_date));
+	// a formula is named by what it was made from (Explore's column), never by an aggregate it lacks
 	const value_label = computed(() =>
-		number_label({ kind: "field", aggregate: doc.aggregate, field: doc.field }, label_of, __)
+		is_formula.value
+			? given_name.value?.name || __("Formula")
+			: number_label(
+					{ kind: "field", aggregate: doc.aggregate, field: doc.field },
+					label_of,
+					__
+			  )
 	);
 	// a formula's parts: the metrics it names
 	const parts = computed(() =>
