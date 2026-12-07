@@ -589,7 +589,12 @@ function add_share(k, value, path) {
 // what is said greyed under a value: a saved Metric's own filters, a share's "only where"
 function under(n) {
 	if (n.show_as) return "";
-	if (n.kind === "saved") return (metric_filters.value[n.name] || []).join(__(" and "));
+	// its own filters, then what narrows it here: the item's name may be cut before them
+	if (n.kind === "saved")
+		return [
+			...(metric_filters.value[n.name] || []),
+			...(n.where?.length ? [where_words(n.where)] : []),
+		].join(__(" and "));
 	if (share_base(n) && n.where?.length)
 		return __("counting only those where {0}", [where_words(n.where)]);
 	return "";
