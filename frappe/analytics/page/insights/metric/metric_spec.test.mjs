@@ -7,7 +7,7 @@ import {
   metric_fields,
   metric_inline,
   metric_spec,
-  narrowed_query,
+  narrowed_link,
 } from "./metric_spec.js";
 
 const ROWS = {
@@ -141,9 +141,9 @@ test("a DocType's amount in one currency, its rates from Currency Exchange, read
 test("a variant or a share opens Explore on its base with its filters (ticket 219)", () => {
   const india = ["account.country", "=", "India"];
   const variant = { version: 3, metric: "Trial Signups", filters: [india] };
-  assert.deepEqual(narrowed_query(variant, "Trial Signups in India"), {
-    version: 3,
-    metrics: [{ metric: "Trial Signups", filters: [india] }],
+  assert.deepEqual(narrowed_link(variant), {
+    metric: "Trial Signups",
+    filters: [india],
   });
   const share = {
     version: 3,
@@ -160,10 +160,12 @@ test("a variant or a share opens Explore on its base with its filters (ticket 21
     format: "percent",
     good_direction: "up",
   };
-  const [base, m] = narrowed_query(share, "Paid in 30 Days %").metrics;
-  assert.deepEqual(base, { metric: "Trial Signups" });
-  assert.equal(m.label, "Paid in 30 Days %");
-  assert.deepEqual(m.parts, share.parts);
-  assert.deepEqual(m.filters, [india]);
-  assert.equal(m.good_direction, undefined);
+  assert.deepEqual(narrowed_link(share), {
+    metric: "Trial Signups",
+    filters: [india],
+  });
+  assert.deepEqual(narrowed_link({ ...share, filters: undefined }), {
+    metric: "Trial Signups",
+    filters: [],
+  });
 });

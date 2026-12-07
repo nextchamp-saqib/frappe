@@ -46,7 +46,7 @@ import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
 import RenameDialog from "./rename_dialog.vue";
 import { METRIC_CARD_WIDTH, metric_card } from "./metric_card.js";
-import { narrowed_query } from "./metric_spec.js";
+import { narrowed_link } from "./metric_spec.js";
 import { is_used } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
 
@@ -407,7 +407,7 @@ async function copy_link() {
 }
 const explore_link = computed(() =>
 	m.doc.narrowed
-		? explore_href({ spec: narrowed_query(m.doc.narrowed, m.name.value) })
+		? explore_href(narrowed_link(m.doc.narrowed) || {})
 		: m.doc.dataset
 		? explore_href({ dataset: m.doc.dataset, metric: m.name.value })
 		: explore_href({ doctype: m.doc.document_type || undefined, metric: m.name.value })

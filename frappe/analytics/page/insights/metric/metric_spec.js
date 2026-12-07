@@ -81,17 +81,13 @@ export function narrows(s) {
 	);
 }
 
-/** The query Explore opens a variant or a share on (`narrows`): its base Metric with its filters;
- * for a share, its base and the share beside it, named as the Metric is, as Explore made it. */
-export function narrowed_query(s, name) {
-	const { version: _v, good_direction: _g, ...m } = JSON.parse(JSON.stringify(s));
-	if (m.metric !== undefined)
-		return { version: 3, metrics: [{ metric: m.metric, filters: m.filters || [] }] };
-	const base = (m.parts || []).find((p) => !p.filters?.length) || m.parts?.[0];
-	return {
-		version: 3,
-		metrics: [...(base?.metric ? [{ metric: base.metric }] : []), { ...m, label: name }],
-	};
+/** What Explore opens a variant or a share on (`narrows`): its base Metric with the filters that
+ * narrow it, as `explore_href` takes them. A spec naming a saved Metric opens read only in Explore
+ * when the Metric reads a Dataset, and the base by its name opens as its own Explore button does. */
+export function narrowed_link(s) {
+	const base =
+		s.metric ?? ((s.parts || []).find((p) => !p.filters?.length) || s.parts?.[0])?.metric;
+	return base ? { metric: base, filters: s.filters || [] } : null;
 }
 
 /** The two balances of a metric open at each period's end, `{started} - {ended}` of one source,
