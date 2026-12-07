@@ -20,6 +20,7 @@ import frappe.analytics
 from frappe.analytics import access, api, standard
 from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.result import public
+from frappe.analytics.spec import CURRENT_VERSION
 from frappe.client import delete as client_delete
 from frappe.client import save as client_save
 from frappe.installer import _delete_linked_documents, _get_module_linked_doctype_field_map
@@ -219,12 +220,12 @@ class TestTheMigratePass(StandardTestCase):
 			"chart_type": "Number",
 			"is_standard": 1,
 			"module": "Shipped A",
-			"spec": json.dumps({"version": 3, "metrics": [{"metric": METRIC}]}),
+			"spec": json.dumps({"version": 99, "metrics": [{"metric": METRIC}]}),
 		}
 		write_file(root, "Shipped A", newer)
 		printed = migrate(root)
 		self.assertFalse(frappe.db.exists("Chart", "AST From The Future"))
-		self.assertIn("its spec is of version 3, and this Frappe reads up to 2", printed)
+		self.assertIn(f"its spec is of version 99, and this Frappe reads up to {CURRENT_VERSION}", printed)
 
 	def test_a_file_an_app_dropped_is_removed_and_one_in_use_is_kept_as_the_sites(self):
 		root = copy_of_shipped()
