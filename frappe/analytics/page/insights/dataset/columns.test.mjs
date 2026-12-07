@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 
 import {
   column_problem,
+  doctype_level,
   merge_columns,
   limiting_doctypes,
   readers_line,
   stored_columns,
   type_level,
+  type_words,
 } from "./columns.js";
 import { refusal } from "./refusals.js";
 
@@ -197,4 +199,63 @@ test("a column the tables do not have is named, on each database", () => {
     ).message,
     "No column a.b here, in WHERE"
   );
+});
+
+test("a Link to a Dataset says so, needs its Dataset, and limits no reader", () => {
+  const partner = {
+    fieldname: "partner",
+    fieldtype: "Link",
+    link_to: "Dataset",
+    options: "Partners",
+  };
+  assert.equal(type_words(partner), "Link · Dataset Partners");
+  assert.equal(
+    type_words({ fieldname: "name", fieldtype: "Data" }, "name"),
+    "Data · key"
+  );
+  assert.equal(
+    column_problem({ ...partner, options: null }, []),
+    "Pick the Dataset it links to"
+  );
+  assert.deepEqual(
+    limiting_doctypes([{ ...partner, ignore_user_permissions: 0 }]),
+    []
+  );
+  assert.deepEqual(
+    stored_columns([{ ...partner, ignore_user_permissions: 1 }])[0],
+    {
+      fieldname: "partner",
+      label: "partner",
+      fieldtype: "Link",
+      link_to: "Dataset",
+      options: "Partners",
+      ignore_user_permissions: 0,
+    }
+  );
+});
+
+test("Link to offers the Datasets with a key column first, then the DocTypes", () => {
+  const level = doctype_level([{ name: "User" }], undefined, [
+    { name: "Partners", key_column: "name" },
+  ]);
+  assert.deepEqual(
+    level.groups.map((g) => g.items.map((i) => i.set)),
+    [
+      [{ fieldtype: "Link", link_to: "Dataset", options: "Partners" }],
+      [{ fieldtype: "Link", link_to: "DocType", options: "User" }],
+    ]
+  );
+  // a site with no such Dataset shows only its DocTypes, as before
+  assert.equal(doctype_level([{ name: "User" }]).groups.length, 1);
+});
+
+test("the type picker makes a column the key, or no longer", () => {
+  const c = { fieldname: "name", fieldtype: "Data" };
+  const lists = { doctypes: [], currencies: [], label_editor: () => null };
+  const key = (k) =>
+    type_level(c, [c], { ...lists, key_column: k }).groups[0].items.find(
+      (i) => i.key === "Key"
+    );
+  assert.equal(key(null).key_column, "name");
+  assert.equal(key("name").key_column, null);
 });

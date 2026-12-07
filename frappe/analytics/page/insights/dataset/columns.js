@@ -14,7 +14,7 @@ export const TYPES = [
 	{ type: "Date", hint: "a day" },
 	{ type: "Datetime", hint: "a day and a time" },
 	{ type: "Check", hint: "yes or no" },
-	{ type: "Link", hint: "a record of a DocType" },
+	{ type: "Link", hint: "a record of a DocType, or a row of a Dataset" },
 	{ type: "Select", hint: "one of a few words" },
 ];
 const ICONS = {
@@ -31,8 +31,17 @@ const ICONS = {
 export const type_icon = (fieldtype) => ICONS[fieldtype] || "lucide-type";
 const is_code = (v) => /^[A-Z]{3}$/.test(v || "");
 
-/** What an item says a column is: "Link · User", "Currency · company_currency". */
-export function type_words(c) {
+const to_dataset = (c) => c.fieldtype === "Link" && c.link_to === "Dataset";
+
+/** What an item says a column is: "Link · User", "Link · Dataset Accounts", "Currency ·
+ * company_currency"; the key column says so. */
+export function type_words(c, key_column = null, __ = ID) {
+	const words = column_type_words(c, __);
+	return key_column && c.fieldname === key_column ? __("{0} · key", [words]) : words;
+}
+
+function column_type_words(c, __) {
+	if (to_dataset(c)) return c.options ? __("Link · Dataset {0}", [c.options]) : "Link";
 	if (c.fieldtype === "Link") return c.options ? `Link · ${c.options}` : "Link";
 	if (c.fieldtype === "Currency") return c.options ? `Currency · ${c.options}` : "Currency";
 	return c.fieldtype;
@@ -40,6 +49,7 @@ export function type_words(c) {
 
 /** Why a column cannot be saved as it is, else "": a Link names a DocType, a Currency its currency. */
 export function column_problem(c, columns, __ = ID) {
+	if (to_dataset(c) && !c.options) return __("Pick the Dataset it links to");
 	if (c.fieldtype === "Link" && !c.options) return __("Pick the DocType it links to");
 	if (c.fieldtype === "Currency") {
 		const holder = columns.some((x) => x.fieldname === c.options && x !== c);
@@ -78,8 +88,10 @@ export function stored_columns(columns) {
 		fieldname: c.fieldname,
 		label: c.label || c.fieldname,
 		fieldtype: c.fieldtype,
+		...(c.fieldtype === "Link" ? { link_to: to_dataset(c) ? "Dataset" : "DocType" } : {}),
 		options: c.options || null,
-		ignore_user_permissions: c.fieldtype === "Link" && c.ignore_user_permissions ? 1 : 0,
+		ignore_user_permissions:
+			c.fieldtype === "Link" && !to_dataset(c) && c.ignore_user_permissions ? 1 : 0,
 	}));
 }
 
@@ -90,6 +102,7 @@ export function limiting_doctypes(columns) {
 	for (const c of columns || [])
 		if (
 			c.fieldtype === "Link" &&
+			!to_dataset(c) &&
 			c.options &&
 			!c.ignore_user_permissions &&
 			!out.includes(c.options)
@@ -98,24 +111,36 @@ export function limiting_doctypes(columns) {
 	return out;
 }
 
-/** The DocTypes a Link may name, as a list level of the step picker. */
-export function doctype_level(doctypes, __ = ID) {
+/** What a Link may name, as a list level of the step picker: the Datasets with a key column
+ * first, each a row of another place, then the DocTypes of this site. `datasets` may be absent. */
+export function doctype_level(doctypes, __ = ID, datasets = []) {
+	const groups = [];
+	if (datasets.length)
+		groups.push({
+			label: __("Datasets"),
+			items: datasets.map((d) => ({
+				key: `Dataset:${d.name}`,
+				label: d.name,
+				hint: __("by {0}", [d.key_column]),
+				icon: "lucide-database",
+				set: { fieldtype: "Link", link_to: "Dataset", options: d.name },
+			})),
+		});
+	groups.push({
+		label: datasets.length ? __("DocTypes") : "",
+		items: doctypes.map((d) => ({
+			key: `DocType:${d.name}`,
+			label: d.label || d.name,
+			hint: d.module || "",
+			icon: "lucide-file-text",
+			set: { fieldtype: "Link", link_to: "DocType", options: d.name },
+		})),
+	});
 	return {
 		title: __("Link to"),
-		placeholder: __("Search DocTypes"),
-		noun: __("DocType"),
-		groups: [
-			{
-				label: "",
-				items: doctypes.map((d) => ({
-					key: `DocType:${d.name}`,
-					label: d.label || d.name,
-					hint: d.module || "",
-					icon: "lucide-file-text",
-					set: { fieldtype: "Link", options: d.name },
-				})),
-			},
-		],
+		placeholder: __("Search Datasets and DocTypes"),
+		noun: __("DocType or Dataset"),
+		groups,
 	};
 }
 
@@ -170,7 +195,13 @@ export function currency_level(c, columns, currencies, __ = ID) {
  * "Link · <DocType>" offered, then every type (a Link goes on to its DocType, a Currency to its
  * currency). `lists` holds the DocTypes and currencies, or a loader of them (`() => level`).
  */
-export function type_level(c, columns, { doctypes, currencies, label_editor }, __ = ID) {
+export function type_level(
+	c,
+	columns,
+	{ doctypes, currencies, label_editor, key_column = null },
+	__ = ID
+) {
+	const is_key = key_column === c.fieldname;
 	const groups = [
 		{
 			label: "",
@@ -181,6 +212,15 @@ export function type_level(c, columns, { doctypes, currencies, label_editor }, _
 					hint: c.label || c.fieldname,
 					icon: "lucide-pencil",
 					next: () => label_editor(c),
+				},
+				{
+					key: "Key",
+					label: is_key ? __("Not its key column") : __("Its key column"),
+					hint: is_key
+						? __("no Link can point at it then")
+						: __("names one row: Links of other Datasets point at it"),
+					icon: "lucide-key-round",
+					key_column: is_key ? null : c.fieldname,
 				},
 			],
 		},
@@ -194,7 +234,7 @@ export function type_level(c, columns, { doctypes, currencies, label_editor }, _
 					label: `Link · ${c.names_of}`,
 					hint: __("its first 100 values"),
 					icon: "lucide-sparkles",
-					set: { fieldtype: "Link", options: c.names_of },
+					set: { fieldtype: "Link", link_to: "DocType", options: c.names_of },
 				},
 			],
 		});
@@ -228,7 +268,8 @@ export function type_level(c, columns, { doctypes, currencies, label_editor }, _
 
 /** Where the type picker opens on: the column's type, and its DocType or currency. */
 export function type_current(c) {
-	if (c.fieldtype === "Link") return ["Link", `DocType:${c.options}`];
+	if (c.fieldtype === "Link")
+		return ["Link", `${to_dataset(c) ? "Dataset" : "DocType"}:${c.options}`];
 	if (c.fieldtype === "Currency")
 		return ["Currency", is_code(c.options) ? `Code:${c.options}` : `Column:${c.options}`];
 	return [c.fieldtype];

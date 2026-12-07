@@ -2,8 +2,9 @@
 // A Dataset's panel (choice 24 A): Columns, Rows (live or stored, ticket 196), Readers and Description, as a Metric's panel draws its
 // sections (grammar S1). A column is an item whose type picker sets its label and its type: where
 // its first values are names of one DocType, "Link · <DocType>" is offered first; a Link goes on to
-// its DocType, a Currency to its currency; a Link has a checkbox under it to ignore User
-// Permissions, as a DocField has. Readers are roles, with one line under them, always (choice 26
+// its DocType or a Dataset with a key column, a Currency to its currency; a Link to a DocType has a
+// checkbox under it to ignore User Permissions, as a DocField has. A column's picker also makes it
+// the key column, the one a Link of another Dataset matches. Readers are roles, with one line under them, always (choice 26
 // A): a reader sees the rows their User Permissions on its Link columns allow. A reader of the
 // Dataset meets its columns and description as text, and no Readers.
 import { computed, reactive, ref } from "vue";
@@ -49,7 +50,7 @@ const props = defineProps({
 const emit = defineEmits(["refresh"]);
 
 // -- the lists the pickers offer, asked once
-const lists = reactive({ doctypes: null, currencies: null, roles: null });
+const lists = reactive({ doctypes: null, currencies: null, roles: null, targets: null });
 function listed(key, ask, make) {
 	const level = reactive({ ...make([]), loading: !lists[key] });
 	if (lists[key]) Object.assign(level, make(lists[key]));
@@ -64,12 +65,24 @@ function listed(key, ask, make) {
 			);
 	return level;
 }
+// what a Link may point at: the Datasets with a key column, then the DocTypes
 const doctypes = () =>
 	listed(
-		"doctypes",
+		"targets",
 		() =>
-			call("frappe.analytics.page.insights.api.get_sources").then((s) => s?.doctypes || []),
-		(rows) => doctype_level(rows, __)
+			Promise.all([
+				call("frappe.analytics.page.insights.api.get_sources").then(
+					(s) => s?.doctypes || []
+				),
+				call("frappe.client.get_list", {
+					doctype: "Dataset",
+					filters: { key_column: ["is", "set"] },
+					fields: ["name", "key_column"],
+					order_by: "name asc",
+					limit_page_length: 0,
+				}),
+			]).then(([d, sets]) => ({ doctypes: d, datasets: sets || [] })),
+		(rows) => doctype_level(rows.doctypes || [], __, rows.datasets || [])
 	);
 const currencies = (c) =>
 	listed(
@@ -110,7 +123,12 @@ function open_type(c, el) {
 		root: type_level(
 			c,
 			props.doc.columns,
-			{ doctypes, currencies: () => currencies(c), label_editor },
+			{
+				doctypes,
+				currencies: () => currencies(c),
+				label_editor,
+				key_column: props.doc.key_column,
+			},
 			__
 		),
 		// it opens on its label and types, as every column's does, its type checked; a Link's
@@ -138,6 +156,7 @@ function pick({ item, value }) {
 	if (!o || !item) return;
 	if (o.kind === "type" && item.key === "Label" && typeof value === "string")
 		o.col.label = value;
+	else if (o.kind === "type" && item.key === "Key") props.doc.key_column = item.key_column;
 	else if (o.kind === "type" && item.set) Object.assign(o.col, item.set);
 	else if (o.kind === "role" && item.role) props.doc.roles.push(item.role);
 }
@@ -198,7 +217,7 @@ if (props.can_write)
 				<Item
 					:icon="type_icon(c.fieldtype)"
 					:label="c.label || c.fieldname"
-					:value="type_words(c)"
+					:value="type_words(c, doc.key_column, __)"
 					:broken="can_write ? column_problem(c, doc.columns, __) : ''"
 					:note="c.label && c.label !== made_label(c.fieldname) ? c.fieldname : ''"
 					:active="open?.col === c"
@@ -209,7 +228,9 @@ if (props.can_write)
 					@open="(el) => open_type(c, el)"
 				/>
 				<Checkbox
-					v-if="can_write && c.fieldtype === 'Link' && c.options"
+					v-if="
+						can_write && c.fieldtype === 'Link' && c.link_to !== 'Dataset' && c.options
+					"
 					class="mb-1 pl-2"
 					size="sm"
 					:label="__('Ignore User Permissions')"
