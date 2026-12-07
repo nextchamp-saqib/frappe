@@ -379,3 +379,22 @@ class TestDatasetConvert(IntegrationTestCase):
 		finally:
 			frappe.db.delete("Analytics Column", {"source": BILLS})
 			columns.forget()
+
+	def test_an_arithmetic_of_amounts_on_a_later_step_is_an_amount_in_their_currency(self):
+		"""Ticket 220 (N3): a new column over a step's amounts in USD, its format not said, is an
+		amount in USD, as a group and as a value."""
+		make()
+		spec = {
+			"version": 2,
+			"steps": {"by": {"metrics": [metric()], "group_by": ["currency"]}},
+			"calculated": [{"key": "twice", "arithmetic": "{billed} * 2"}],
+			"group_by": ["twice"],
+			"metrics": [
+				{"key": "n", "aggregate": "count", "step": "by"},
+				{"key": "s", "aggregate": "sum", "field": "twice", "step": "by"},
+			],
+		}
+		result = frappe.analytics.run(spec)
+		group, _n, total = result["columns"]
+		self.assertEqual((group["fieldtype"], group["currency"]), ("Currency", "USD"))
+		self.assertEqual((total["fieldtype"], total["currency"]), ("Currency", "USD"))

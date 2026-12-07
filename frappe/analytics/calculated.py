@@ -189,6 +189,9 @@ class Column:
 				kind = kind_of(next(iter(types)))
 				return {"number": "Float", "date": "Datetime", "time": "Time"}.get(kind, "Data")
 			case Arithmetic():
+				if c.format == "number" and self.adds_amounts():
+					# Amount - Credits is an amount, as its parts are, unless said otherwise (ticket 220, N3)
+					return "Currency"
 				return {"currency": "Currency", "percent": "Percent"}.get(c.format, "Float")
 			case PeriodColumn():
 				return "Datetime" if c.interval == "hour" else "Date"
@@ -515,6 +518,16 @@ class Column:
 			)
 		return said, pairs
 
+	def adds_amounts(self) -> bool:
+		"""Whether an arithmetic's value is an amount: it adds, subtracts or scales amounts, and
+		divides none by another (`amounts`). One the column refuses is no amount here: its own check
+		says why."""
+		try:
+			return self.amounts()[0] is not None
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+			return False
+
 	def column(self) -> dict:
 		"""The column a result shows for it."""
 		c = self.c
@@ -531,9 +544,12 @@ class Column:
 			if out["fieldtype"] in ("Link", "Select") and len(options) == 1:
 				out["options"] = options.pop()
 		if isinstance(c, Arithmetic):
-			out["format"] = c.format
+			out["format"] = "currency" if out["fieldtype"] == "Currency" else c.format
 			if c.precision is not None:
 				out["precision"] = c.precision
+			if out["fieldtype"] == "Currency" and is_currency_code(path := self.amounts_path() or ""):
+				# every amount it reads is in this one currency, as a step's converted rows are
+				out["currency"] = path
 		if isinstance(c, PeriodColumn):
 			out["interval"] = c.interval
 			if c.interval == "hour":
