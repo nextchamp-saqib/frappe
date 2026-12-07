@@ -725,6 +725,9 @@ def add_dataset_columns(spec, fields: dict) -> None:
 					entry["of_dataset"] = c.options
 			if own != entry["fieldname"]:
 				entry.setdefault("columns", {})[name] = own
+			# the Datasets it is a column of, which + Filter lists it under (216's ux 6)
+			if name not in entry.setdefault("datasets", []):
+				entry["datasets"].append(name)
 			if id(entry) not in seen:
 				seen.add(id(entry))
 				entry["charts"] += 1

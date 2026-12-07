@@ -295,7 +295,10 @@ test("critic 6 #26: + Filter's options Desk keeps for itself (Series, Is Opening
     1,
     (r) => r,
     fmt,
-    [{ fieldname: "first_paid", dataset: "Workspaces" }, ...options],
+    [
+      { fieldname: "first_paid", dataset: true, datasets: ["Workspaces"] },
+      ...options,
+    ],
     (f) => f.fieldname
   );
   assert.deepEqual(of_ws.groups, [

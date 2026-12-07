@@ -159,12 +159,13 @@ export function record_groups(records, total, row, __ = (s) => s, options = [], 
 			: [{ label: __("Records"), items: shown.map(row) }];
 	// a Dataset's columns under its name, as every picker lists them: "Columns of Workspaces"
 	const kept = options.filter((f) => !f.setup);
-	for (const dataset of [...new Set(kept.map((f) => f.dataset).filter(Boolean))])
+	const of = (f) => (f.datasets || []).map((d) => __(d)).join(", ");
+	for (const datasets of [...new Set(kept.map(of).filter(Boolean))])
 		groups.push({
-			label: __("Columns of {0}", [__(dataset)]),
-			items: kept.filter((f) => f.dataset === dataset).map(option_row),
+			label: __("Columns of {0}", [datasets]),
+			items: kept.filter((f) => of(f) === datasets).map(option_row),
 		});
-	groups.push({ label: __("Options"), items: kept.filter((f) => !f.dataset).map(option_row) });
+	groups.push({ label: __("Options"), items: kept.filter((f) => !of(f)).map(option_row) });
 	return {
 		groups: groups.filter((g) => g.items.length),
 		search_only: [
