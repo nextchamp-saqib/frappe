@@ -81,6 +81,19 @@ export function narrows(s) {
 	);
 }
 
+/** The query Explore opens a variant or a share on (`narrows`): its base Metric with its filters;
+ * for a share, its base and the share beside it, named as the Metric is, as Explore made it. */
+export function narrowed_query(s, name) {
+	const { version: _v, good_direction: _g, ...m } = JSON.parse(JSON.stringify(s));
+	if (m.metric !== undefined)
+		return { version: 3, metrics: [{ metric: m.metric, filters: m.filters || [] }] };
+	const base = (m.parts || []).find((p) => !p.filters?.length) || m.parts?.[0];
+	return {
+		version: 3,
+		metrics: [...(base?.metric ? [{ metric: base.metric }] : []), { ...m, label: name }],
+	};
+}
+
 /** The two balances of a metric open at each period's end, `{started} - {ended}` of one source,
  * or null: the server's `api.open_span`. */
 export function open_span(s) {

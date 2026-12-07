@@ -3,7 +3,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { metric_fields, metric_inline, metric_spec } from "./metric_spec.js";
+import {
+  metric_fields,
+  metric_inline,
+  metric_spec,
+  narrowed_query,
+} from "./metric_spec.js";
 
 const ROWS = {
   version: 1,
@@ -131,4 +136,34 @@ test("a DocType's amount in one currency, its rates from Currency Exchange, read
     metric_spec({ ...fields, convert_rates: "Exchange Rates" }).convert.rates,
     { dataset: "Exchange Rates" }
   );
+});
+
+test("a variant or a share opens Explore on its base with its filters (ticket 219)", () => {
+  const india = ["account.country", "=", "India"];
+  const variant = { version: 3, metric: "Trial Signups", filters: [india] };
+  assert.deepEqual(narrowed_query(variant, "Trial Signups in India"), {
+    version: 3,
+    metrics: [{ metric: "Trial Signups", filters: [india] }],
+  });
+  const share = {
+    version: 3,
+    formula: "{part} / {whole}",
+    parts: [
+      {
+        metric: "Trial Signups",
+        key: "part",
+        filters: [["days_to_first_paid", "<=", 30]],
+      },
+      { metric: "Trial Signups", key: "whole" },
+    ],
+    filters: [india],
+    format: "percent",
+    good_direction: "up",
+  };
+  const [base, m] = narrowed_query(share, "Paid in 30 Days %").metrics;
+  assert.deepEqual(base, { metric: "Trial Signups" });
+  assert.equal(m.label, "Paid in 30 Days %");
+  assert.deepEqual(m.parts, share.parts);
+  assert.deepEqual(m.filters, [india]);
+  assert.equal(m.good_direction, undefined);
 });
