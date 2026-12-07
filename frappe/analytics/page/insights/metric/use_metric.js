@@ -447,9 +447,14 @@ export function use_metric(props) {
 	const page_size = ref(20);
 	// a formula reads over time when its parts do; an aggregate when it has a date
 	const has_chart = computed(() => is_formula.value || Boolean(doc.date_field));
-	// a part read N periods before has no value at any time: the number is its last month's
+	// a part read N periods before has no value at any time: the number is its last month's (a
+	// year before has one, as the engine's total does)
 	const reads_before = computed(
-		() => is_formula.value && (metric_spec(pick(doc)).parts || []).some((p) => p.offset)
+		() =>
+			is_formula.value &&
+			(metric_spec(pick(doc)).parts || []).some(
+				(p) => p.offset === "previous" || Number.isInteger(p.offset?.periods)
+			)
 	);
 
 	function columns_of() {

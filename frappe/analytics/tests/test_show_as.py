@@ -246,6 +246,12 @@ class TestShowAs(IntegrationTestCase):
 		# a new customer's first month changes by all it has; the first month of all has no change
 		self.assertEqual(by[("2026-02-01", "m2")], (300.0, 300.0))
 		self.assertIsNone(by[("2026-01-01", "m1")][1])
+		# a ratio has no value for a group gone, not 0, so no change either (220's review)
+		ratio = {"key": "ratio", "formula": "{sales} / {sales}", "show_as": "change"}
+		rows = run({"version": 1, **step, "metrics": [*step["metrics"], ratio]})
+		by = {(r[0], r[1]): r[2:] for r in rows["rows"]}
+		self.assertEqual(by[("2026-03-01", "m1")][:2], [0, -70.0])
+		self.assertIsNone(by[("2026-03-01", "m1")][2])
 
 	def test_a_value_whose_own_age_rule_cuts_a_period_says_its_last_day(self):
 		"""Ticket 220 (N4): beside a value that counts every row, one that counts rows at least 40

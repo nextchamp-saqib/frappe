@@ -1209,8 +1209,17 @@ class Query:
 		return [
 			m
 			for m in self.requested
-			if m.show_as in NEEDS_TIME and m.compare in (None, "previous") and self.zero_when_empty(m)
+			if m.show_as in NEEDS_TIME and m.compare in (None, "previous") and self.adds_up(m)
 		]
+
+	def adds_up(self, metric) -> bool:
+		"""A count or a sum, or a formula that only adds and subtracts them: a group with no row
+		counts as 0 in it. A ratio of them (a share) has no value there, not 0."""
+		if isinstance(metric, FormulaMetric):
+			if re.sub(r"\{[^}]+\}|[\s()+-]", "", metric.formula or ""):
+				return False
+			return all(self.adds_up(p) for p in self.parts_of(metric))
+		return metric.aggregate in ZERO_WHEN_EMPTY
 
 	def add_groups_gone(self, rows, dims):
 		"""A row of 0 for a group that had a row in a period and none in the next period of the
@@ -1220,9 +1229,13 @@ class Query:
 		if not self.changes_by_group(dims):
 			return
 		periods = {row[0] for row in rows if row[0]}
-		after = {previous_period(self.interval, p): p for p in periods}
+		# a period still running (or cut by the range's end) is not a period a group left: it may
+		# have no row yet
+		last = (partial_periods(self.interval, self.date_bounds(), {(p,) for p in periods}) or {}).get("last")
+		running = last and last["period"]
+		after = {previous_period(self.interval, p): p for p in periods if p != running}
 		have = {tuple(row[:dims]) for row in rows}
-		zero = [0 if self.zero_when_empty(m) else None for m in self.requested]
+		zero = [0 if self.adds_up(m) else None for m in self.requested]
 		for row in list(rows):
 			following = after.get(row[0]) if row[0] else None
 			if not following or (following, *row[1:dims]) in have:

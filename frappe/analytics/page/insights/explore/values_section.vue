@@ -575,17 +575,24 @@ function saved_formula(n) {
 			return "x";
 		}
 		const filters = x.where?.length ? x.where.map((f) => [...f]) : null;
+		// read as another value of its rows (C4): "Recurring Revenue: Sum of Credits" is its own part
+		const other = x.aggregate
+			? { aggregate: x.aggregate, ...(x.field ? { field: x.field } : {}) }
+			: null;
 		const same = parts.find(
 			(p) =>
 				p.metric === x.name &&
 				JSON.stringify(p.filters || null) === JSON.stringify(filters) &&
-				JSON.stringify(p.offset || null) === JSON.stringify(offset || null)
+				JSON.stringify(p.offset || null) === JSON.stringify(offset || null) &&
+				(p.aggregate || null) === (other?.aggregate || null) &&
+				(p.field || null) === (other?.field || null)
 		);
 		if (same) return same.key;
 		const key = `p${parts.length + 1}`;
 		parts.push({
 			metric: x.name,
 			key,
+			...(other || {}),
 			...(filters ? { filters } : {}),
 			...(offset ? { offset } : {}),
 		});

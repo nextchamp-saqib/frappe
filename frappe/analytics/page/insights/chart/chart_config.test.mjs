@@ -121,6 +121,18 @@ describe("axis charts", () => {
       ENV
     );
     assert.equal(past.component_props.y2Axis.max, undefined);
+    // small shares keep an axis that shows them (220's review)
+    const small = chart_config(
+      "Bar",
+      [MONTH, COUNT, SHARE],
+      [
+        ["2026-01-01", 10, 2.5],
+        ["2026-02-01", 12, 4.1],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(small.component_props.y2Axis.max, undefined);
   });
 
   test("a time column is the x axis, read oldest first, and each metric is a series", () => {
