@@ -209,6 +209,8 @@ class TestDatasetLinks(IntegrationTestCase):
 	def clean(self):
 		for name in frappe.get_all("Chart", {"chart_name": ["like", f"{PREFIX}%"]}, pluck="name"):
 			frappe.delete_doc("Chart", name, force=True)
+		for name in frappe.get_all("Metric", {"metric_name": ["like", f"{PREFIX}%"]}, pluck="name"):
+			frappe.delete_doc("Metric", name, force=True)
 		# their links first: they link to each other
 		frappe.db.delete("Dataset Column", {"parent": ("like", f"{PREFIX}%"), "link_to": "Dataset"})
 		for name in (
@@ -539,6 +541,32 @@ class TestDatasetLinks(IntegrationTestCase):
 		a2 = [b for b in BILL_ROWS if b[1] == "A2"]
 		self.assertEqual({r[0]: r[-1] for r in billed["result"]["rows"]}, worked(a2, lambda b: b[3]))
 		self.assertEqual({r[0]: r[-1] for r in counted["result"]["rows"]}, {"South": 1})
+
+	def test_a_saved_metrics_path_into_a_dataset_is_read_too(self):
+		"""A chart of a saved Metric on Bills grouped by the partner's tier reads Partners: it is locked
+		for one who may not read it, as a chart on Bills itself is."""
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": f"{PREFIX}Billed",
+				"spec": json.dumps({"version": 2, "dataset": BILLS, "aggregate": "sum", "field": "amount"}),
+			}
+		).insert()
+		spec = parse(
+			{
+				"version": 2,
+				"metrics": [{"key": "b", "metric": metric.name}],
+				"group_by": ["account.partner.tier"],
+			}
+		)
+		self.assertIn(("Dataset", PARTNERS, None), api.spec_sources(spec))
+
+	def test_a_dataset_link_joins_a_doctype_cards_filter_only_to_the_same_doctype(self):
+		field = {"fieldname": "customer", "fieldtype": "Link", "options": "Customer"}
+		column = frappe._dict(fieldname="customer", fieldtype="Link", options="Customer", link_to="DocType")
+		self.assertTrue(page_api.joins(field, column))
+		self.assertFalse(page_api.joins(field, frappe._dict(column, link_to="Dataset", options="Clients")))
+		self.assertFalse(page_api.joins(field, frappe._dict(column, options="Supplier")))
 
 	# the Datasets themselves
 

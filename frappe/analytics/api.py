@@ -912,6 +912,12 @@ def spec_sources(spec: Spec | Rows) -> list[tuple[str, str, str | None]]:
 	is locked for one who may not read Accounts."""
 	sources = list(dict.fromkeys(_sources(spec)))
 	read = [name for kind, name, _parent in sources if kind == "Dataset"]
+	try:
+		# a saved Metric's Dataset too: its path is followed from there
+		read += sorted(engine.spec_datasets(spec) - set(read))
+	except frappe.PermissionError:
+		# a Metric the user may not read is locked as itself
+		frappe.clear_last_message()
 	sources += [("Dataset", name, None) for name in datasets.followed(read, spec_paths(spec))]
 	return list(dict.fromkeys(sources))
 
@@ -1210,8 +1216,10 @@ def split_filters(
 		entry = by_field.get(field, {})
 		target = entry.get("options")
 		if columns := entry.get("columns"):
-			# the first Dataset the chart reads that names its own column
-			field = next((columns[d] for d in sorted(datasets_read) if d in columns), field)
+			# the chart's Dataset that names its own column; two that name different ones, none
+			named = {columns[d] for d in datasets_read if d in columns}
+			if len(named) == 1:
+				field = named.pop()
 		if (
 			op in ("=", "in")
 			and entry.get("fieldtype") == "Link"

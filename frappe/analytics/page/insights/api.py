@@ -685,15 +685,19 @@ def add_dataset_columns(spec, fields: dict) -> None:
 				(
 					f
 					for f in fields.values()
-					if f.get("group") == group or (f["fieldname"] == c.fieldname and not f.get("group"))
+					if f.get("group") == group or (not f.get("group") and joins(f, c))
 				),
 				None,
 			)
 			if entry is None:
+				# a DocType card's field of that name is another filter: this one is named apart
+				fieldname = (
+					c.fieldname if c.fieldname not in fields else f"{frappe.scrub(name)}_{c.fieldname}"
+				)
 				entry = fields.setdefault(
-					c.fieldname,
+					fieldname,
 					{
-						"fieldname": c.fieldname,
+						"fieldname": fieldname,
 						"label": c.label,
 						"fieldtype": c.fieldtype,
 						"options": c.options,
@@ -709,6 +713,14 @@ def add_dataset_columns(spec, fields: dict) -> None:
 			if id(entry) not in seen:
 				seen.add(id(entry))
 				entry["charts"] += 1
+
+
+def joins(field: dict, c) -> bool:
+	"""Whether a Dataset's column is a DocType card's field as a filter: the same name and type, and
+	a Link to the same DocType."""
+	if field["fieldname"] != c.fieldname or field["fieldtype"] != c.fieldtype:
+		return False
+	return c.fieldtype != "Link" or (c.link_to != "Dataset" and field.get("options") == c.options)
 
 
 def is_setup_record(doctype: str | None) -> bool:
