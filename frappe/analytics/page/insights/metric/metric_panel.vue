@@ -497,7 +497,7 @@ const format_text = computed(() =>
 						m.missing_parts.value.includes(p)
 							? __('No such metric')
 							: m.locked_parts.value.includes(p)
-							? __('You cannot read what it reads')
+							? __('You cannot read it')
 							: ''
 					"
 					:removable="false"
