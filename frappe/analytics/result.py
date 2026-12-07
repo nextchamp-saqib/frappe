@@ -12,7 +12,8 @@ or dropped. A change of meaning is a new `version`, announced one Frappe major r
 - `columns`: one per value in a row, in order. Each has `name`, `label`, `kind` (`time`, `group`,
   `metric`, or `column`: a List's or a Dataset's own column, or the one that says each row's
   currency), `fieldtype` in DocField words (Date, Datetime, Data, Link, Select, Check, Int, Float,
-  Currency, Percent) and, where they apply: `options` (a Link's DocType), `interval` and, for an
+  Currency, Percent) and, where they apply: `options` (a Link's DocType), `titles` (of a Link to a
+  Dataset with a title column, each key's title), `interval` and, for an
   hour, `time_zone` (of a time column), `currency` (the one ISO code of every value) or
   `currency_column` (the column of the same row that holds each value's code), `precision`
   (decimals to show; values are not rounded), `aggregate` (of a metric: `sum`, `count`, `min`,
@@ -51,7 +52,10 @@ from frappe.utils import get_datetime, getdate, strip_html
 VERSION = 1
 FIELDTYPES = ("Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Float", "Currency", "Percent")
 # what a column says beside its name, label, kind and fieldtype, when it applies
-COLUMN_KEYS = ("interval", "time_zone", "precision", "metric", "show_as", "over_time", "offset", "compare")
+COLUMN_KEYS = (
+	*("interval", "time_zone", "precision", "metric", "show_as", "over_time", "offset", "compare"),
+	"titles",
+)
 # what a result says beside its columns and rows, when it applies
 NOTE_KEYS = (
 	"totals",

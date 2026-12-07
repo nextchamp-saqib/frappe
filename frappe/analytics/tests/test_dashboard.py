@@ -759,6 +759,17 @@ class TestDashboard(IntegrationTestCase):
 		self.assertTrue(page_api.is_setup_record("Letter Head"))
 		self.assertFalse(page_api.is_setup_record("User"))
 
+	def test_a_field_one_link_away_its_records_list_filters_by_is_offered(self):
+		# ticket 220, C3: a ToDo card is filtered by its user's User Type (User's standard filter,
+		# through ToDo's Allocated To), named by its path; not by every field of a User
+		count = {"version": 1, "metrics": [{"key": "count", "doctype": "ToDo", "aggregate": "count"}]}
+		paths = {
+			f["fieldname"]: f["label"]
+			for f in page_api.get_dashboard_filter_fields([], specs=[count])
+			if "." in f["fieldname"]
+		}
+		self.assertEqual(paths, {"allocated_to.user_type": "Allocated To \u203a User Type"})
+
 	def test_a_select_desk_keeps_for_itself_is_marked(self):
 		# critic 6 #26: + Filter offers a Select in neither the list view nor the standard filters
 		# (Event's Repeat On, Event Category) to a search only, unless a card groups or filters by it

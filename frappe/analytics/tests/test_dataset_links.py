@@ -565,8 +565,8 @@ class TestDatasetLinks(IntegrationTestCase):
 			(2, {BILLS: "account.region"}, ACCOUNTS, "region"),
 		)
 		# a Link one link away; the key of the Dataset linked to is the Link itself, no path
-		self.assertEqual(offered["account_partner"]["label"], "Account \u203a Partner")
-		self.assertEqual(offered["account_partner"]["columns"], {BILLS: "account.partner"})
+		# named by the column a card has (Accounts' own partner), the path beside it
+		self.assertEqual(offered["partner"]["columns"], {BILLS: "account.partner"})
 		self.assertNotIn("account_account", offered)
 		entry = {k: region[k] for k in api.FILTER_KEYS if k in region}
 		dashboard = frappe.get_doc(
@@ -611,7 +611,8 @@ class TestDatasetLinks(IntegrationTestCase):
 		self.assertEqual(
 			page_api.search_dataset_keys(PARTNERS, "silver"), [{"value": "P2", "label": "Silver"}]
 		)
-		doc.title_column = "partner"
+		# its key is no title: a Link shows the key then
+		doc.title_column = doc.key_column
 		doc.save()
 		self.assertIsNone(doc.title_column)
 

@@ -1089,12 +1089,24 @@ def titles_of(name: str, keys) -> dict:
 	return {k: t for k, t in rows if t not in (None, "")}
 
 
+def links_to_a_dataset(c: dict) -> bool:
+	"""Whether a result column is a Link to a Dataset's rows: said so, or a path into one
+	(`account.partner`), whose column names the Dataset alone."""
+	if c.get("fieldtype") != "Link" or not c.get("options"):
+		return False
+	if c.get("link_to"):
+		return c["link_to"] == "Dataset"
+	return not frappe.db.exists("DocType", c["options"], cache=True) and bool(
+		frappe.db.exists("Dataset", c["options"], cache=True)
+	)
+
+
 def titled_columns(columns: list[dict], rows: list) -> list[dict]:
 	"""A result's columns, each group on a Link to a Dataset with a `title_column` given the
 	`titles` of the keys its rows hold."""
 	out = []
 	for i, c in enumerate(columns):
-		if c.get("kind") == "group" and c.get("link_to") == "Dataset" and c.get("options"):
+		if c.get("kind") == "group" and links_to_a_dataset(c):
 			if titles := titles_of(c["options"], {r[i] for r in rows if r[i] not in (None, "")}):
 				c = {**c, "titles": titles}
 		out.append(c)

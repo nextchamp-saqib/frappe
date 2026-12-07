@@ -662,7 +662,13 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 						doctype, f["fieldname"], used
 					)
 				entry["charts"] += 1
-		add_dataset_columns(spec, fields)
+	# a card's own columns before any path, so a filter is named by a column a card has (`partner`),
+	# not by the path another card reaches it by (`account_partner`)
+	counted, reached = set(), set()
+	for paths in (False, True):
+		for i, spec in enumerate(parsed):
+			if spec:
+				add_dataset_columns(spec, fields, paths=paths, counted=counted, reached=reached, card=i)
 	# a Select without options has nothing to pick from
 	usable = [f for f in fields.values() if f["fieldtype"] != "Select" or f.get("options")]
 	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
@@ -707,14 +713,18 @@ def few_values(dataset: str, column: str) -> bool:
 	return answers[(dataset, column)]
 
 
-def add_dataset_columns(spec, fields: dict) -> None:
+def add_dataset_columns(
+	spec, fields: dict, paths: bool = False, counted=None, reached=None, card=None
+) -> None:
 	"""The Link, Select and Date columns of the Datasets a card reads, as a dashboard filter offers
 	them (owner's call, ticket 209): a column of the same label and type in another card's Dataset is
 	the same filter, and Links to one target are one filter, a Dataset's key column being a Link to
 	itself. Each such filter keeps the column of each Dataset whose column is not its `fieldname`
 	(`columns`), so it reaches every card that has one. A column whose fieldname a DocType card's
 	field already offers joins that one, as a filter reaches a card by its fieldname."""
-	seen, reached = set(), set()
+	counted = set() if counted is None else counted
+	reached = set() if reached is None else reached
+	card = id(spec) if card is None else card
 	for name in sorted(engine.spec_datasets(spec)):
 		if not datasets.can_read(name):
 			continue
@@ -722,7 +732,8 @@ def add_dataset_columns(spec, fields: dict) -> None:
 		# its saved columns too (Analytics Column), as its own: "First Paid" filters every card on it
 		saved = [frappe._dict(f, link_to=None) for f in saved_fields("Dataset", name)]
 		declared = datasets.declared(name)
-		for c, own in [*((c, c.fieldname) for c in [*declared, *saved]), *path_columns(declared)]:
+		columns = path_columns(declared) if paths else [(c, c.fieldname) for c in [*declared, *saved]]
+		for c, own in columns:
 			if c.fieldtype == "Data" and c.fieldname != doc.key_column:
 				# a text column of few values, as a Select: its filter lists the values its rows hold
 				# (`search_dataset_keys`), one filter with that column reached through a Link
@@ -790,8 +801,8 @@ def add_dataset_columns(spec, fields: dict) -> None:
 			# the Datasets it is a column of, which + Filter lists it under (216's ux 6)
 			if name not in entry.setdefault("datasets", []):
 				entry["datasets"].append(name)
-			if id(entry) not in seen:
-				seen.add(id(entry))
+			if (id(entry), card) not in counted:
+				counted.add((id(entry), card))
 				entry["charts"] += 1
 
 
