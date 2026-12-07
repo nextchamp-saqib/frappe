@@ -596,6 +596,54 @@ class TestDatasetLinks(IntegrationTestCase):
 			[{"value": v} for v in ("East", "North", "South")],
 		)
 
+	def test_a_select_by_a_path_and_a_cards_own_select_of_that_column_are_one_filter(self):
+		"""Ticket 221, item 6: Account > Kind on a card of Bills is the filter a card of Accounts has
+		as its own Kind; a Kind of another Dataset is a filter of its own, of another name."""
+		kinds, sold, other = f"{PREFIX}Kinds", f"{PREFIX}Sold", f"{PREFIX}Other Kinds"
+		for name in (sold, kinds, other):
+			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
+		select = {"options": "Gold\nSilver"}
+		dataset(
+			kinds,
+			["name", "kind"],
+			[("K1", "Gold"), ("K2", "Silver")],
+			[column("name"), column("kind", "Select", **select)],
+			key_column="name",
+		)
+		dataset(
+			sold,
+			["name", "account"],
+			[("S1", "K1")],
+			[column("name"), to_dataset("account", kinds)],
+			key_column="name",
+		)
+		dataset(
+			other,
+			["name", "kind"],
+			[("O1", "Gold")],
+			[column("name"), column("kind", "Select", **select)],
+			key_column="name",
+		)
+		self.addCleanup(
+			lambda: [
+				frappe.delete_doc("Dataset", n, force=True, ignore_missing=True) for n in (sold, kinds, other)
+			]
+		)
+		cards = [
+			self.chart({"metrics": [{"key": "n", "dataset": d, "aggregate": "count"}]}) for d in (kinds, sold)
+		]
+		offered = {f["label"]: f for f in page_api.get_dashboard_filter_fields(cards)}
+		self.assertNotIn("Account \u203a Kind", offered)
+		self.assertEqual((offered["Kind"]["charts"], offered["Kind"]["columns"]), (2, {sold: "account.kind"}))
+		self.assertNotIn("_columns_of", offered["Kind"])
+		# another Dataset's Kind is not that column: the path keeps a name of its own
+		cards = [
+			self.chart({"metrics": [{"key": "n", "dataset": d, "aggregate": "count"}]}) for d in (other, sold)
+		]
+		offered = {f["label"]: f for f in page_api.get_dashboard_filter_fields(cards)}
+		self.assertEqual(offered["Kind"]["charts"], 1)
+		self.assertEqual(offered["Account \u203a Kind"]["columns"], {sold: "account.kind"})
+
 	def test_a_link_to_a_dataset_with_a_title_column_shows_its_title(self):
 		"""Ticket 220, C3: Partners titled by their tier; a chart grouped by the partner says the
 		title beside each key, and a filter's list finds a partner by it."""

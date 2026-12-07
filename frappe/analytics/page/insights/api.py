@@ -669,6 +669,8 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 		for i, spec in enumerate(parsed):
 			if spec:
 				add_dataset_columns(spec, fields, paths=paths, counted=counted, reached=reached, card=i)
+	for f in fields.values():
+		f.pop("_columns_of", None)
 	# a Select without options has nothing to pick from
 	usable = [f for f in fields.values() if f["fieldtype"] != "Select" or f.get("options")]
 	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
@@ -761,11 +763,16 @@ def add_dataset_columns(
 				group = ("Link", c.link_to or "DocType", c.options)
 			else:
 				group = (c.fieldtype, c.label)
+			# the column of a Dataset this is: a Select reached by a path (Account > Kind) is the filter
+			# a card's own Select of that column already is, not a second one (ticket 221, item 6)
+			column_of = (c.get("of_dataset") or name, c.get("own_column") or c.fieldname)
 			entry = next(
 				(
 					f
 					for f in fields.values()
-					if f.get("group") == group or (not f.get("group") and joins(f, c))
+					if f.get("group") == group
+					or (c.fieldtype == "Select" and column_of in f.get("_columns_of", ()))
+					or (not f.get("group") and joins(f, c))
 				),
 				None,
 			)
@@ -796,6 +803,8 @@ def add_dataset_columns(
 				# not `workspace.account`)
 				continue
 			reached.add((id(entry), name, card))
+			if c.fieldtype == "Select" and column_of not in entry.setdefault("_columns_of", []):
+				entry["_columns_of"].append(column_of)
 			if own != entry["fieldname"]:
 				entry.setdefault("columns", {})[name] = own
 			# the Datasets it is a column of, which + Filter lists it under (216's ux 6)
