@@ -311,6 +311,33 @@ class TestValuesAsGetList(IntegrationTestCase):
 			{"key": "c_text", "label": "Text", "text": text, "take": "first_word"},
 		]
 
+	def test_a_saved_column_reads_its_fields_as_the_reader(self):
+		"""Ticket 216: a column saved on Source checks each field it reads as the one who reads it,
+		as a chart's own column does."""
+		from frappe.analytics import columns
+
+		frappe.get_doc(
+			{
+				"doctype": "Analytics Column",
+				"source_type": "DocType",
+				"source": SOURCE,
+				"label": "Double Salary",
+				"fieldname": "double_salary",
+				"column": frappe.as_json({"arithmetic": "{salary} * 2"}),
+			}
+		).insert()
+		try:
+			frappe.set_user(READER)
+			self.refused(page_api.query, self.query(["double_salary"]))
+			self.refused(page_api.get_rows, self.rows_of(SOURCE, ["name", "double_salary"]))
+			frappe.set_user(LEVELED)
+			got = page_api.query(self.query(["double_salary"]))["rows"]
+			self.assertEqual(sorted(r[0] for r in got), sorted(s[4] * 2 for s in SOURCES))
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.delete("Analytics Column", {"source": SOURCE})
+			columns.forget()
+
 	def test_no_new_column_returns_a_field_the_user_may_not_read(self):
 		cases = (
 			# may filter by these, not read them
