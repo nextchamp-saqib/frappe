@@ -946,7 +946,7 @@ const discarding = ref(false);
 const discard_question = pending_question(discarding);
 ask_before_leaving(
 	host,
-	() => ex.changed.value && !gone.value,
+	() => ex.changed.value && !gone.value && !ex.leaving_saved.value,
 	async () => {
 		if (!(await discard_question.ask())) return false;
 		ex.discard();

@@ -159,6 +159,17 @@ export function use_explore(props, { embedded = false } = {}) {
 			steps.value.length > 0 &&
 			JSON.stringify(steps.value) !== baseline.value
 	);
+	// a way out a save takes on purpose (Save as Metric): the work stays as a draft and comes
+	// back, so leaving asks nothing (216's ux 1)
+	const leaving_saved = ref(false);
+	function leave_kept(go_there) {
+		leaving_saved.value = true;
+		try {
+			go_there();
+		} finally {
+			setTimeout(() => (leaving_saved.value = false));
+		}
+	}
 	const note = ref(null); // {text, action?}
 	const load_error = ref(null);
 	// what load_error is: "refused" (the person may not read it), "failed" (a Retry may mend it)
@@ -848,6 +859,9 @@ export function use_explore(props, { embedded = false } = {}) {
 	 * the source for every chart, named by the same key, so the step drops its own. */
 	async function save_column(fieldname, i = shown.value, name = null, { update = false } = {}) {
 		const s = steps.value[i];
+		// a column moved onto its source is no work left unsaved: with nothing else changed, the
+		// way out asks nothing after it (216's ux 1)
+		const was_changed = changed.value;
 		// changing the saved column of that key (opened to change it): that one document
 		const changing = update ? saved_of(fieldname, i) : null;
 		// named on saving: keyed by its name, as every chart on the source will name it
@@ -904,6 +918,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		// its fields again: the saved ones are its fields now
 		delete described[source_key(i)];
 		await ensure_fields(i);
+		if (!was_changed && baseline.value !== null) baseline.value = JSON.stringify(steps.value);
 		return order.map((c) => c.label || c.fieldname);
 	}
 	/** Step s's own column `from` keyed `to`, wherever the step names it: a field, a path's head,
@@ -1709,6 +1724,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		fixed,
 		dirty,
 		changed,
+		leaving_saved,
+		leave_kept,
 		discard: clear_draft,
 		note,
 		load_error,

@@ -828,7 +828,7 @@ async function save_metric(n) {
 		saving_error.value = e?.messages?.[0] || e?.message || __("It could not be saved");
 		return;
 	}
-	go(host, new_metric_href(metric_doc(n)));
+	ex.leave_kept(() => go(host, new_metric_href(metric_doc(n))));
 }
 const saving_error = ref("");
 function act(action, k) {
