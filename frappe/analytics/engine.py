@@ -821,7 +821,7 @@ class Query:
 			result["in_each_currency"] = apart
 		if conversions := self.conversions():
 			result["convert"] = conversions
-			result["columns"] = self.said_in_each_currency(columns, conversions)
+			result["columns"] = self.said_in_each_currency(result["columns"], conversions)
 		if left_out := self.left_out():
 			result["left_out"] = left_out
 		if partial := self.partial_periods(keys or self.last_period_read()):

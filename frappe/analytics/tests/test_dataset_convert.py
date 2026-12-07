@@ -410,3 +410,33 @@ class TestDatasetConvert(IntegrationTestCase):
 		group, _n, total = result["columns"]
 		self.assertEqual((group["fieldtype"], group["currency"]), ("Currency", "USD"))
 		self.assertEqual((total["fieldtype"], total["currency"]), ("Currency", "USD"))
+
+	def test_a_converted_sum_by_a_titled_link_keeps_its_titles(self):
+		"""Ticket 220, C3: the titles of a Link to a Dataset stay on a result converted to one
+		currency, whose columns are said again for it (`said_in_each_currency`)."""
+		make()
+		dataset(
+			"DC Payers",
+			["name", "payer_name"],
+			[("X", "Xavier Ltd"), ("Y", "Yara Inc")],
+			[column("name"), column("payer_name")],
+			key_column="name",
+			title_column="payer_name",
+		)
+		dataset(
+			"DC Payer Bills",
+			["name", "amount", "currency", "bill_date", "payer"],
+			[("Q1", 100.0, "USD", "2026-01-05", "X"), ("Q2", 8300.0, "INR", "2026-01-10", "Y")],
+			[
+				column("name"),
+				column("amount", "Currency", options="currency"),
+				column("currency"),
+				column("bill_date", "Date"),
+				column("payer", "Link", link_to="Dataset", options="DC Payers"),
+			],
+			roles=(ROLE,),
+		)
+		result = run(metric(dataset="DC Payer Bills"), group_by=["payer"])
+		self.assertTrue(result.get("convert"))
+		[group] = [c for c in result["columns"] if c["kind"] == "group"]
+		self.assertEqual(group["titles"], {"X": "Xavier Ltd", "Y": "Yara Inc"})
