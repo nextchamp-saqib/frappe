@@ -188,3 +188,19 @@ class TestShowAs(IntegrationTestCase):
 		self.assertEqual(
 			running[("2026-04-01", "SA B")], sum(v for (m, c), v in cells.items() if c == "SA B")
 		)
+
+	def test_no_change_against_a_period_the_range_cuts(self):
+		"""Ticket 215: a range that starts inside its first month holds only some of that month's days,
+		so the month after has no change against it, rather than one against a few days."""
+		spec = self.spec("percent_change")
+		spec["time"]["range"] = {"from": "2026-01-05", "to": "2026-04-30"}
+		result = run(spec)
+		self.assertEqual(result["partial"]["first"], {"period": "2026-01-01", "from": "2026-01-05"})
+		percent = self.values(result)
+		self.assertIsNone(percent[("2026-01-01",)])
+		self.assertIsNone(percent[("2026-02-01",)])
+		# Feb 370 -> Mar 120: the months the range holds whole are compared as before
+		self.assertAlmostEqual(percent[("2026-03-01",)], (120 - 370) * 100 / 370)
+		# a range that starts on the month's first day cuts nothing
+		spec["time"]["range"] = {"from": "2026-01-01", "to": "2026-04-30"}
+		self.assertAlmostEqual(self.values(run(spec))[("2026-02-01",)], (370 - 650) * 100 / 650)

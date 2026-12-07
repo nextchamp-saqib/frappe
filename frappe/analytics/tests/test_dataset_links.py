@@ -410,8 +410,9 @@ class TestDatasetLinks(IntegrationTestCase):
 				}
 			)
 
-	def test_a_dataset_related_value_on_a_doctype_is_refused_for_now(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "use it on a Dataset whose rows they point at"):
+	def test_a_dataset_related_value_on_a_doctype_it_does_not_point_at_is_refused(self):
+		# a DocType's records take a Dataset's value since ticket 212 (L4), when its Link points at them
+		with self.assertRaisesRegex(frappe.ValidationError, "is not a Link to ToDo"):
 			by(
 				{
 					"metrics": [{"key": "t", "doctype": "ToDo", "aggregate": "count"}],

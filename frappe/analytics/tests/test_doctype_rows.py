@@ -289,8 +289,10 @@ class TestDocTypeRows(IntegrationTestCase):
 	def test_by_month_and_by_a_field_each_group_the_plain_sqls(self):
 		by_month = run(sale_metric(), time={"interval": "month"})
 		for period, value in by_month["rows"]:
-			month = str(period)[:7]
-			self.assertAlmostEqual(value, plain(f"and s.sale_date like '{month}%'"), places=6)
+			first = frappe.utils.getdate(period)
+			last = frappe.utils.get_last_day(first)
+			# a range of days: Postgres has no LIKE on a date
+			self.assertAlmostEqual(value, plain(f"and s.sale_date between '{first}' and '{last}'"), places=6)
 		by_region = run(sale_metric(), group_by=["region"])
 		for region, value in by_region["rows"]:
 			self.assertAlmostEqual(value, plain(f"and s.region = '{region}'"), places=6)
@@ -340,6 +342,12 @@ class TestDocTypeRows(IntegrationTestCase):
 				f"No rate from INR to USD on or before {frappe.utils.formatdate('2025-12-30')}",
 				entry["not_converted"],
 			)
+			# the Metric's own filter leaves that row out where the rows are read: it asks no rate
+			# (212's review)
+			self.fresh()
+			south = run(sale_metric(filters=[["region", "=", "South"]]))
+			self.assertNotIn("not_converted", south["convert"][0])
+			self.assertAlmostEqual(south["rows"][0][0], plain("and s.region = 'South'"), places=6)
 			self.fresh()
 			by_currency = run(sale_metric(), group_by=["currency"])
 			self.assertEqual({r[0]: r[1] for r in by_currency["rows"]}["INR"], 8300 + 8400 + 4200 + 900)
@@ -418,6 +426,27 @@ class TestDocTypeRows(IntegrationTestCase):
 			group_by=["party", "visits"],
 		)
 		self.assertEqual(result["rows"], [["P1", 2, 3]])
+
+	def test_the_in_list_offers_both_sides_of_the_rates(self):
+		"""212's review: rates from USD to INR also convert INR rows to USD (1 over the rate)."""
+		from frappe.analytics.page.insights.api import get_rate_sources
+
+		[mine] = [s for s in get_rate_sources() if s["name"] == DAY_RATES]
+		self.assertEqual(mine["to"], ["EUR", "INR", "USD"])
+
+	def test_a_dashboard_filter_on_a_record_the_reader_may_not_see_is_said_not_read_as_zero(self):
+		"""212's review: a converted value read as rows meets a dashboard's record filter as a plain one does."""
+		self.as_user(LIMITED)
+		on = lambda party: engine.RunOptions(  # noqa: E731
+			record_filters=(engine.RecordFilter("party", PARTY, "=", party, ((SALE, "party", None),)),)
+		)
+		hidden = engine.run({"version": 2, "metrics": [sale_metric()]}, on("P2"))
+		self.assertEqual([e["doctype"] for e in hidden["not_permitted"]], [PARTY])
+		self.assertEqual(hidden["rows"], [])
+		self.fresh()
+		seen = engine.run({"version": 2, "metrics": [sale_metric()]}, on("P1"))
+		self.assertNotIn("not_permitted", seen)
+		self.assertAlmostEqual(seen["rows"][0][0], plain("and s.party = 'P1'"), places=6)
 
 	def test_a_chart_on_a_doctype_that_reads_a_dataset_the_reader_may_not_read_is_locked(self):
 		secret = f"{PREFIX}Secret Visits"

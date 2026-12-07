@@ -1070,12 +1070,14 @@ class Query:
 		).run()
 
 	def changes(self, rows, dims, values, percent=False) -> list:
-		"""Each period against the one before, for the same group. No period before (the first, or
-		one with no rows) gives no value, not 0."""
+		"""Each period against the one before, for the same group. No period before (the first, one
+		with no rows, or one the range cuts, which holds only some of its days) gives no value, not 0."""
 		by_key = {tuple(row[:dims]): v for row, v in zip(rows, values, strict=True)}
+		cut = self.cut_first_period(rows)
 		out = []
 		for row, value in zip(rows, values, strict=True):
-			previous = by_key.get((previous_period(self.interval, row[0]), *row[1:dims])) if row[0] else None
+			before = previous_period(self.interval, row[0]) if row[0] else None
+			previous = by_key.get((before, *row[1:dims])) if before and before != cut else None
 			if value is None or previous is None:
 				out.append(None)
 			elif percent:
@@ -1083,6 +1085,16 @@ class Query:
 			else:
 				out.append(value - previous)
 		return out
+
+	def cut_first_period(self, rows) -> str | None:
+		"""The first period of the rows when the range starts inside it (`periods.partial_periods`):
+		a change against it would set a whole period against a few of its days."""
+		if not self.interval or not rows or all(self.reads_balance(m) for m in self.requested):
+			return None
+		first = (partial_periods(self.interval, self.date_bounds(), {(r[0],) for r in rows}) or {}).get(
+			"first"
+		)
+		return first and first["period"]
 
 	def changes_from_before(self, metric, rows, dims, values, percent: bool) -> list:
 		"""Each period against the same period a year before, or N periods before (`compare`), for
@@ -1324,9 +1336,9 @@ class Query:
 		if not isinstance(related, Related) or related.via or not isinstance(doctype, str):
 			return None
 		if related.dataset:
-			# L4, a DocType's rows with a Dataset's summary, is to come
+			# a Dataset's summary is read on the records it points at, a DocType's or a Dataset's (L4)
 			return related.label or name, _(
-				"it sums rows of Dataset {0}: use it on a Dataset whose rows they point at"
+				"it sums rows of Dataset {0}: use it on a DocType or Dataset whose records they point at"
 			).format(related.dataset)
 		owner = related_owner(related)
 		if not owner:
@@ -2052,10 +2064,11 @@ class Query:
 		else:
 			filters += time_filters(has_field)
 		on_result, pushed = [], []
-		# a DocType's rows read as a step's take every filter but the number's own where they are read
+		# a DocType's rows read as a step's take every filter they can, the number's own too, where
+		# they are read: a draft left out is neither counted to the cap nor asked for a rate (212's review)
 		rows_step = isinstance(self.steps.get(metric.step), DocTypeStep)
-		for i, f in enumerate(filters):
-			if rows_step and i >= len(metric.filters) and all(map(pushable, filter_fields(f))):
+		for f in filters:
+			if rows_step and all(map(pushable, filter_fields(f))):
 				pushed.append(f if isinstance(f, AnyOf | AllOf) else Filter(*f))
 				continue
 			where = {local(name) for name in filter_fields(f)}
@@ -2831,14 +2844,19 @@ def doctype_source(
 	columns = [{**links.column(f), "kind": "group"} for f in step.fields]
 	extra = currency_columns(links, columns, step.fields)
 	columns += [{**links.column(p), "kind": "group"} for p in extra]
-	filters, skipped = list(pushed), []
-	for r in record_filters:
-		if (on := r.filters_for(doctype)) is None:
-			skipped.append(
-				{"metric": doctype, "filter": r.as_list(), "doctype": r.doctype, "reason": "record"}
-			)
-		else:
-			filters += on
+	filters, skipped, not_permitted = list(pushed), [], []
+	# a dashboard's record filters, as on a DocType read: a record the user may not see is said
+	# (`not_permitted`), never read as zero (212's review)
+	meta = frappe.get_meta(doctype)
+	filters += record_filters_for(
+		None,
+		record_filters,
+		doctype,
+		lambda field: field == "name" or bool(meta.get_field(field)),
+		meta.get_field,
+		skipped,
+		not_permitted,
+	)
 	read = DocTypeRead(
 		doctype=doctype,
 		meta=frappe.get_meta(doctype),
@@ -2861,7 +2879,12 @@ def doctype_source(
 	source = StepSource(
 		name,
 		None,
-		{"columns": columns, "rows": [list(r) for r in rows], "skipped_filters": skipped},
+		{
+			"columns": columns,
+			"rows": [list(r) for r in rows],
+			"skipped_filters": skipped,
+			**({"not_permitted": not_permitted} if not_permitted else {}),
+		},
 		names=[c["name"] for c in columns],
 	)
 	source.label = _(doctype)

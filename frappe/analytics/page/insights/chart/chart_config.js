@@ -1324,7 +1324,7 @@ function donut_config(shape, options, fmt, env) {
 					record[c.name] == null
 						? not_set(c, shape)
 						: c.kind === "time"
-						? format_period(record[c.name], shape.grain, env)
+						? period_label(record[c.name], shape.grain, env)
 						: group_text(c, record[c.name], env)
 				)
 				.join(" · ");
@@ -1469,7 +1469,7 @@ function table_config(shape, options, fmt, env) {
 					? (value) =>
 							value == null
 								? not_set(column, shape)
-								: format_period(value, shape.grain, env)
+								: period_label(value, shape.grain, env)
 					: (value) =>
 							value == null
 								? not_set(column, shape)

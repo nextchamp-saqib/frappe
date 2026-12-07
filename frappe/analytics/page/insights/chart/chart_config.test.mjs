@@ -562,6 +562,28 @@ describe("Table", () => {
     assert.equal(each.table.totals, null);
   });
 
+  test("a period the range cuts says its days, as on a chart's axis (ticket 215)", () => {
+    const partial = {
+      last: { period: "2026-11-01", to: "2026-11-24" },
+      first: { period: "2026-08-01", from: "2026-08-26" },
+    };
+    const config = chart_config(
+      "Table",
+      [{ ...MONTH, interval: "month" }, SALES],
+      [
+        ["2026-08-01", 0],
+        ["2026-09-01", 2],
+        ["2026-11-01", 3],
+      ],
+      {},
+      { ...ENV, partial }
+    );
+    const time = config.table.columns.find((c) => c.kind === "time");
+    assert.match(time.format("2026-08-01"), /from Aug 26/);
+    assert.doesNotMatch(time.format("2026-09-01"), /\(/);
+    assert.match(time.format("2026-11-01"), /to date/);
+  });
+
   test("every column, metric totals, and sorting", () => {
     const config = chart_config(
       "Table",

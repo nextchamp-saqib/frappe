@@ -610,12 +610,13 @@ def is_parent_path(path: str) -> bool:
 
 def check_related(r: Related):
 	"""What the spec could not check without the database: the related DocType exists. A Dataset's
-	rows are related on a Dataset's or a step's rows, where DuckDB holds both (L4 is to come)."""
+	rows are related on a Dataset's or a step's rows, where DuckDB holds both; a DocType's records
+	are read into a step for it (L4)."""
 	if r.dataset:
 		refuse(
-			_("{0} sums rows of Dataset {1}: use it on a Dataset whose rows they point at").format(
-				r.label or r.key, r.dataset
-			)
+			_(
+				"{0} sums rows of Dataset {1}: use it on a DocType or Dataset whose records they point at"
+			).format(r.label or r.key, r.dataset)
 		)
 	if not frappe.db.exists("DocType", r.doctype, cache=True):
 		refuse(_("Related records need a DocType: {0} not found").format(r.doctype))

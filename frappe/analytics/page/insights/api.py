@@ -937,7 +937,8 @@ def get_stored_state(name: str) -> dict:
 def get_rate_sources() -> list[dict]:
 	"""Where a Metric's "in one currency" can read its rates, for this user: Currency Exchange where
 	the site has it, then the Datasets that hold rates (`datasets.RATE_COLUMNS`). Each with the
-	currencies its rates convert to (its `to_currency` values), which the "In" list offers."""
+	currencies its rates can convert to, which the "In" list offers: both sides of each rate, since
+	a row converts at 1 over the rate the other way (USD to INR also reads INR to USD)."""
 	check_enabled()
 	out = []
 	if frappe.db.exists("DocType", "Currency Exchange") and links.can_read("Currency Exchange"):
@@ -947,7 +948,7 @@ def get_rate_sources() -> list[dict]:
 				"kind": "DocType",
 				"name": "Currency Exchange",
 				"label": _("Currency Exchange"),
-				"to": sorted(set(datasets.rate_rows(convert).column("t").to_pylist())),
+				"to": rate_currencies(datasets.rate_rows(convert)),
 			}
 		)
 	having = {}
@@ -961,13 +962,18 @@ def get_rate_sources() -> list[dict]:
 		if len(having[name]) != len(datasets.RATE_COLUMNS) or not datasets.can_read(name):
 			continue
 		try:
-			to = sorted(set(datasets.rate_rows(Convert("", name)).column("t").to_pylist()))
+			to = rate_currencies(datasets.rate_rows(Convert("", name)))
 		except frappe.ValidationError:
 			# its rows cannot be read now: offered, with no currency to convert to
 			frappe.clear_last_message()
 			to = []
 		out.append({"kind": "Dataset", "name": name, "label": name, "to": to})
 	return out
+
+
+def rate_currencies(rates) -> list[str]:
+	"""The currencies on either side of `rates` (an Arrow table with `f` and `t`)."""
+	return sorted({c for c in (*rates.column("f").to_pylist(), *rates.column("t").to_pylist()) if c})
 
 
 @frappe.whitelist()

@@ -12,7 +12,7 @@ test("an input is named from its Dataset, as a query can read it", () => {
   assert.equal(input_alias("—"), "input");
 });
 
-test("its label says its name only when it is not its Dataset's own", () => {
+test("its label always says the name its SQL reads it by (ticket 212)", () => {
   assert.equal(
     input_label({ dataset: "Bills", alias: "bills" }),
     "Bills as bills"
