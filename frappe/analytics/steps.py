@@ -430,10 +430,14 @@ class StepSource:
 		filters. `first` and `last`: the field of the earliest or latest row by `r.order_by`; a row
 		with no date is never either, and on one date the smaller key (or value) is first and the
 		larger last."""
+		from frappe.analytics.links import related_saved
+
+		saved = related_saved(r, "Dataset", r.dataset)
 		for f in leaves(r.filters):
 			if "." in f[0]:
 				refuse(_("A filter of related records names one of their own fields: {0}").format(f[0]))
-		query = StepQuery(self, {})
+		# a filter on a column saved on the related Dataset is made on its rows here (R257: one level)
+		query = StepQuery(self, saved)
 		link = Field(r.link_field)
 		q = self.qb.from_(self.table).where(link.notnull())
 		for condition in query.conditions(r.filters):

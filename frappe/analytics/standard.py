@@ -16,10 +16,10 @@ from frappe import _
 from frappe.modules.export_file import delete_folder, export_to_files
 from frappe.modules.import_file import import_file_by_path, read_doc_from_file
 
-# what the pass loads, each kind before the kinds that name it: a Metric reads a Dataset, a Chart
-# a Metric or a Dataset. Dashboards, which name Charts, are Desk's and load after them, in
-# `sync_dashboards`
-KINDS = ("Dataset", "Metric", "Chart")
+# what the pass loads, each kind before the kinds that name it: a column is saved on a Dataset, a
+# Metric reads a Dataset and columns, a Chart a Metric, a Dataset or columns. Dashboards, which name
+# Charts, are Desk's and load after them, in `sync_dashboards`
+KINDS = ("Dataset", "Analytics Column", "Metric", "Chart")
 # what a site cannot change once an app ships it
 LOCKED = (*KINDS, "Dashboard")
 # the fields of each kind that hold a versioned JSON of `frappe.analytics.spec`
@@ -126,7 +126,7 @@ def keep_if_used(doctype: str, name: str) -> bool:
 
 
 def users_of(doctype: str, name: str) -> list[str]:
-	"""What names the Metric, Chart or Dataset `name`, as "<DocType> <name>"."""
+	"""What names the Metric, Chart, Dataset or Analytics Column `name`, as "<DocType> <name>"."""
 	from frappe.analytics.usage import dataset_users, metric_users
 
 	if doctype == "Chart":
@@ -141,6 +141,15 @@ def users_of(doctype: str, name: str) -> list[str]:
 		)
 		boards += frappe.get_all("Custom Dashboard", {"name": ["in", layers or [""]]}, pluck="dashboard")
 		return [f"Dashboard {b}" for b in sorted(set(boards))]
+	if doctype == "Analytics Column":
+		from frappe.analytics.doctype.analytics_column.analytics_column import users
+
+		used = users(name)
+		return (
+			[f"Metric {m}" for m in used["metrics"]]
+			+ [f"Chart {c['title']}" for c in used["charts"]]
+			+ [f"Analytics Column {c}" for c in used["columns"]]
+		)
 	users = metric_users(name) if doctype == "Metric" else dataset_users(name)
 	return [f"Metric {m}" for m in users["metrics"]] + [
 		f"Chart {c['title'] or c['name']}" for c in users["charts"]

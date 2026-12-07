@@ -9,8 +9,10 @@ import datetime
 from unittest.mock import patch
 
 import frappe
-from frappe.analytics import datasets
+from frappe.analytics import api, columns, datasets
+from frappe.analytics.doctype.analytics_column.analytics_column import column_users
 from frappe.analytics.page.insights import api as page_api
+from frappe.analytics.spec import parse_stored
 from frappe.analytics.tests import test_dataset_links as dl
 from frappe.analytics.tests.test_dataset import make_users
 from frappe.analytics.tests.test_dataset_links import (
@@ -208,3 +210,253 @@ class TestNewColumnsOnRows(DatasetLinksFixture):
 			sorted((r["amount"], r["net"]) for r in out["rows"]),
 			sorted((b[2], b[2] * 2) for b in BILL_ROWS),
 		)
+
+
+def save_column(source: str, fieldname: str, column: dict, source_type="Dataset", label=None) -> str:
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Analytics Column",
+				"source_type": source_type,
+				"source": source,
+				"label": label or fieldname.replace("_", " ").title(),
+				"fieldname": fieldname,
+				"column": frappe.as_json(column),
+			}
+		)
+		.insert()
+		.name
+	)
+
+
+class SavedColumnsFixture(DatasetLinksFixture):
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		self.clean_columns()
+		dl.TestDatasetLinks.tearDown(self)
+
+	def clean_columns(self):
+		for name in frappe.get_all("Chart", {"chart_name": ["like", "DL %"]}, pluck="name"):
+			frappe.delete_doc("Chart", name, force=True)
+		for name in frappe.get_all("Metric", {"metric_name": ["like", "DL %"]}, pluck="name"):
+			frappe.delete_doc("Metric", name, force=True)
+		frappe.db.delete("Analytics Column", {"source": ("in", [BILLS, ACCOUNTS, PARTNERS, "ToDo"])})
+		frappe.db.delete("Analytics Source", {"parenttype": "Analytics Column"})
+		columns.forget()
+
+	def net_sums(self, spec_extra=None) -> dict:
+		return by(
+			{
+				"metrics": [{"key": "total", "dataset": BILLS, "aggregate": "sum", "field": "net"}],
+				"group_by": ["status"],
+				**(spec_extra or {}),
+			}
+		)
+
+
+class TestSavedColumns(SavedColumnsFixture):
+	"""D3: a column saved on a Dataset or a DocType, a field of it for every chart, Metric and list."""
+
+	def test_a_saved_column_is_a_field_of_its_dataset(self):
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		want = worked(BILL_ROWS, lambda b: b[3])
+		self.assertEqual(
+			self.net_sums(), {k: v - 10 * sum(1 for b in BILL_ROWS if b[3] == k) for k, v in want.items()}
+		)
+		# a list's column, a filter and a group too
+		rows = bill_rows(["net"], [], [["net", ">", 50]])
+		self.assertEqual(sorted(rows), sorted(b[0] for b in BILL_ROWS if b[2] - 10 > 50))
+
+	def test_a_charts_own_column_of_the_same_key_keeps_its_meaning(self):
+		"""R255: an old chart's own column wins in that chart."""
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		own = self.net_sums({"calculated": [{"key": "net", "arithmetic": "{amount} * 2"}]})
+		self.assertEqual(own, {k: v * 2 for k, v in worked(BILL_ROWS, lambda b: b[3]).items()})
+
+	def test_a_saved_column_reads_another_and_a_circle_is_refused(self):
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		save_column(BILLS, "big", {"if": [{"when": [["net", ">=", 40]], "then": "Big"}], "else": "Small"})
+		got = by(
+			{
+				"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "count"}],
+				"group_by": ["big"],
+			}
+		)
+		self.assertEqual(got["Big"], sum(1 for b in BILL_ROWS if b[2] - 10 >= 40))
+		doc = frappe.get_doc("Analytics Column", f"{BILLS}: net")
+		doc.column = frappe.as_json({"if": [{"when": [["big", "=", "Big"]], "then": 1}], "else": 0})
+		with self.assertRaisesRegex(frappe.ValidationError, "reads itself"):
+			doc.save()
+
+	def test_a_name_the_source_has_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "already has a field .*amount"):
+			save_column(BILLS, "amount", {"arithmetic": "{amount} * 2"})
+
+	def test_a_metrics_filter_names_a_saved_column(self):
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "DL Big Net",
+				"spec": frappe.as_json(
+					{
+						"version": 2,
+						"dataset": BILLS,
+						"aggregate": "sum",
+						"field": "net",
+						"filters": [["net", ">", 50]],
+					}
+				),
+			}
+		).insert()
+		got = run({"metrics": [{"metric": metric.name}]})["rows"]
+		self.assertEqual(got, [[sum(b[2] - 10 for b in BILL_ROWS if b[2] - 10 > 50)]])
+		self.assertIn(
+			("Analytics Column", f"{BILLS}: net"), [(s.source_type, s.source) for s in metric.sources]
+		)
+
+	def test_a_column_in_use_is_not_deleted_and_says_what_uses_it(self):
+		"""R253, R254."""
+		name = save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		chart = self.chart(
+			{
+				"metrics": [{"key": "total", "dataset": BILLS, "aggregate": "sum", "field": "net"}],
+				"group_by": ["status"],
+			}
+		)
+		used = column_users(name)
+		self.assertEqual([c["name"] for c in used["charts"]], [chart])
+		with self.assertRaises(frappe.LinkExistsError):
+			frappe.delete_doc("Analytics Column", name)
+		frappe.delete_doc("Chart", chart)
+		frappe.delete_doc("Analytics Column", name)
+		self.assertFalse(frappe.db.exists("Analytics Column", name))
+
+	def test_an_edit_that_reads_a_new_source_locks_the_charts_that_use_it(self):
+		"""The lock: the column's sources are its own, read when a chart is asked, so the charts
+		that use it are locked without a save of theirs."""
+		name = save_column(BILLS, "where", {"first_set": ["account.region"]})
+		chart = self.chart(
+			{
+				"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "count"}],
+				"group_by": ["where"],
+			}
+		)
+		self.as_user(OUTSIDER)
+		self.assertEqual(
+			api.chart_access(parse_stored(frappe.db.get_value("Chart", chart, "spec"), "Table")), []
+		)
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("Analytics Column", name)
+		doc.column = frappe.as_json({"first_set": ["account.partner.tier"]})
+		doc.save()
+		self.as_user(OUTSIDER)
+		spec = parse_stored(frappe.db.get_value("Chart", chart, "spec"), "Table")
+		self.assertEqual(api.chart_access(spec), [api.dataset_words(PARTNERS)])
+		self.assertNotIn(chart, frappe.get_list("Chart", pluck="name"))
+
+	def test_a_saved_column_on_a_doctype(self):
+		save_column(
+			"ToDo",
+			"late",
+			{"if": [{"when": [["date", "<", "2026-01-01"]], "then": "Late"}], "else": "On time"},
+			source_type="DocType",
+		)
+		frappe.db.delete("ToDo", {"description": ("like", "DL %")})
+		for date in ("2025-06-01", "2025-07-01", "2026-03-01"):
+			frappe.get_doc({"doctype": "ToDo", "description": f"DL {date}", "date": date}).insert()
+		got = by(
+			{
+				"metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}],
+				"filters": [["description", "like", "DL %"]],
+				"group_by": ["late"],
+			}
+		)
+		self.assertEqual(got, {"Late": 2, "On time": 1})
+		frappe.db.delete("ToDo", {"description": ("like", "DL %")})
+
+
+class TestSavedColumnsInRelatedFilters(SavedColumnsFixture):
+	"""D5: a saved column that reads through a link, named by a related value's filter."""
+
+	def test_a_related_count_where_a_column_through_a_link_holds_on_datasets(self):
+		"""Day N's shape: on Bills, the days from its account's signing up; on Accounts, the count of
+		its Bills in the first 30 days."""
+		save_column(BILLS, "day_n", {"days_between": ["account.signed_up", "bill_date"]})
+		result = run(
+			{
+				"metrics": [{"key": "accounts", "dataset": ACCOUNTS, "aggregate": "count"}],
+				"related": [
+					{
+						"key": "early",
+						"dataset": BILLS,
+						"link_field": "account",
+						"aggregate": "count",
+						"filters": [["day_n", "between", [0, 30]]],
+					}
+				],
+				"group_by": ["name", "early"],
+			}
+		)
+		self.assertEqual(
+			{row[0]: row[1] for row in result["rows"]},
+			{
+				a[0]: sum(1 for b in BILL_ROWS if b[1] == a[0] and 0 <= days(a[3], b[4]) <= 30)
+				for a in ACCOUNT_ROWS
+			},
+		)
+
+	def test_a_related_value_on_a_column_that_reads_related_rows_is_refused(self):
+		"""R257: one level."""
+		save_column(
+			ACCOUNTS,
+			"bills",
+			{"related": {"dataset": BILLS, "link_field": "account", "aggregate": "count"}},
+		)
+		spec = {
+			"metrics": [{"key": "partners", "dataset": PARTNERS, "aggregate": "count"}],
+			"related": [
+				{
+					"key": "busy",
+					"dataset": ACCOUNTS,
+					"link_field": "partner",
+					"aggregate": "count",
+					"filters": [["bills", ">", 0]],
+				}
+			],
+			"group_by": ["busy"],
+		}
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot filter on .*reads related records"):
+			run(spec)
+
+	def test_a_related_count_where_a_column_through_a_link_holds_on_doctypes(self):
+		"""On a DocType, the column is joined inside the related subquery, as the user."""
+		save_column(
+			"ToDo",
+			"days_after",
+			{"days_between": ["allocated_to.creation", "date"]},
+			source_type="DocType",
+		)
+		frappe.db.delete("ToDo", {"description": ("like", "DL %")})
+		created = getdate(frappe.db.get_value("User", "Administrator", "creation"))
+		dates = [created - datetime.timedelta(days=5), created + datetime.timedelta(days=3)]
+		for date in dates:
+			frappe.get_doc(
+				{"doctype": "ToDo", "description": "DL todo", "date": date, "allocated_to": "Administrator"}
+			).insert()
+		spec = {
+			"metrics": [{"key": "users", "doctype": "User", "aggregate": "count"}],
+			"filters": [["name", "=", "Administrator"]],
+			"related": [
+				{
+					"key": "after",
+					"doctype": "ToDo",
+					"link_field": "allocated_to",
+					"aggregate": "count",
+					"filters": [["days_after", ">=", 0], ["description", "=", "DL todo"]],
+				}
+			],
+			"group_by": ["after"],
+		}
+		self.assertEqual(by(spec), {1: 1})
+		frappe.db.delete("ToDo", {"description": ("like", "DL %")})

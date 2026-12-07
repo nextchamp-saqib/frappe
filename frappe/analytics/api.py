@@ -18,7 +18,8 @@ from dataclasses import replace
 import frappe
 from frappe import _
 from frappe.analytics import OFTEN_GROUPED, check_enabled, datasets, engine, links
-from frappe.analytics.calculated import kind_of
+from frappe.analytics import columns as saved_columns
+from frappe.analytics.calculated import is_calculated, kind_of
 from frappe.analytics.currency import currency_columns, currency_head, currency_symbols, head_term
 from frappe.analytics.doctype.custom_dashboard import custom_dashboard
 from frappe.analytics.doctype.custom_dashboard.custom_dashboard import read as read_dashboard
@@ -541,7 +542,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	source, step = query.source.doctype, None
 	if source:
 		links_ = Links(source, query.source.parent_doctype)
-		derived = {**query.related_by_key(), **query.calculated_by_key()}
+		derived = saved_columns.rows_derived(query)
 
 		def has_field(name):
 			return links_.can_make(name, derived)
@@ -551,7 +552,7 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 	else:
 		name, steps = query.source.step, query.steps
 		columns = engine.load_step(name, steps, options.record_filters).columns
-		related = query.related_by_key()
+		related = saved_columns.rows_derived(query)
 		# only a dashboard's filter asks it, and it builds the step's query
 		in_step = options.filters and engine.inner_has_field(steps[name], steps, options.record_filters)
 
@@ -907,6 +908,18 @@ def source_denied(kind: str, name: str, parent: str | None = None, seen: tuple =
 	Metric reads (or the Metric, when they may not read it). Empty when they may."""
 	if kind == "Dataset":
 		return [] if datasets.can_read(name) else [dataset_words(name)]
+	if kind == "Analytics Column":
+		# what the column reads besides its source, as it is now: an edit re-locks every chart
+		if name in seen:
+			return []
+		rows = frappe.get_all(
+			"Analytics Source",
+			filters={"parenttype": "Analytics Column", "parent": name, "parentfield": "sources"},
+			fields=["source_type", "source", "parent_doctype"],
+		)
+		return [
+			d for r in rows for d in source_denied(r.source_type, r.source, r.parent_doctype, (*seen, name))
+		]
 	if kind == "DocType":
 		if parent is None and frappe.db.exists("DocType", name, cache=True) and frappe.get_meta(name).istable:
 			# a related value's child table: read through the parent the user reads it through
@@ -937,7 +950,28 @@ def spec_sources(spec: Spec | Rows) -> list[tuple[str, str, str | None]]:
 		# a Metric the user may not read is locked as itself
 		frappe.clear_last_message()
 	sources += [("Dataset", name, None) for name in datasets.followed(read, spec_paths(spec))]
+	sources += [("Analytics Column", name, None) for name in columns_used(spec)]
 	return list(dict.fromkeys(sources))
+
+
+def columns_used(spec: Spec | Rows) -> list[str]:
+	"""The Analytics Columns a spec names, on the sources its values or its list read and on those
+	of its related values (a related filter on a column of the related rows), each a source of its
+	own: an edit to one that reads a new source locks the charts that use it, unsaved."""
+	own = {*spec.related_by_key(), *spec.calculated_by_key()}
+	if isinstance(spec, Rows):
+		sources = saved_columns.rows_sources(spec)
+	else:
+		sources = saved_columns.spec_sources(spec)
+	try:
+		used = saved_columns.used(sources, spec, own)
+	except frappe.ValidationError:
+		frappe.clear_last_message()
+		used = []
+	for r in spec.related:
+		kind, name = ("Dataset", r.dataset) if r.dataset else ("DocType", r.doctype)
+		used += saved_columns.used([(kind, name)], r.filters)
+	return list(dict.fromkeys(used))
 
 
 def spec_paths(value, out: set | None = None) -> set[str]:
@@ -1823,14 +1857,14 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 	links_ = Links(doctype, query.source.parent_doctype)
 	parent_doctype = links_.parent_doctype
 	links.need_read(doctype, parent_doctype)
-	derived = {**query.related_by_key(), **query.calculated_by_key()}
+	derived = saved_columns.rows_derived(query)
 	terms = engine.doctype_terms(derived, links_)
 	columns = list(query.columns) or ["name"]
 
 	fields, out_columns = [], []
 	for i, c in enumerate(columns):
 		alias = f"_c{i}"
-		if c in query.calculated_by_key():
+		if is_calculated(derived.get(c)):
 			fields.append(terms(c).as_(alias))
 			column = links_.derived_column(derived[c], derived)
 			column.pop("kind", None)
@@ -1942,7 +1976,7 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = None) -> dict:
 	"""A page of a step's rows: of `source` when the request ran the step with its own filters."""
 	source = source or engine.load_step(query.source.step, query.steps)
-	derived = {**query.related_by_key(), **query.calculated_by_key()}
+	derived = saved_columns.rows_derived(query)
 	dq = StepQuery(source, derived)
 	columns = list(query.columns) or list(source.columns)
 	for name in engine.filter_fields_of(*query.filters):

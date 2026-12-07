@@ -1,0 +1,228 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+
+import json
+
+import frappe
+from frappe import _
+from frappe.analytics import check_enabled, columns, datasets, engine, standard
+from frappe.analytics.spec import MAX_CALCULATED_DEPTH, Related, Rows, Source, key_of
+from frappe.model.document import Document
+
+
+class AnalyticsColumn(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.analytics.doctype.analytics_source.analytics_source import AnalyticsSource
+		from frappe.types import DF
+
+		column: DF.Code
+		description: DF.SmallText | None
+		fieldname: DF.Data | None
+		is_standard: DF.Check
+		label: DF.Data
+		module: DF.Link | None
+		source: DF.DynamicLink
+		source_type: DF.Literal["DocType", "Dataset"]
+		sources: DF.Table[AnalyticsSource]
+	# end: auto-generated types
+
+	def autoname(self):
+		self.fieldname = self.fieldname or key_of(self.label or "")
+		self.name = f"{self.source}: {self.fieldname}"
+
+	def before_validate(self):
+		"""What the column reads besides its source, for the lock of every chart that uses it
+		(`api.source_denied`); here, as an app's file is imported without `validate`."""
+		try:
+			c = self.parsed()
+		except (frappe.ValidationError, ValueError):
+			frappe.clear_last_message()
+			return
+		self.set("sources", [])
+		for kind, name, parent in reads_besides(self, c):
+			self.append("sources", {"source_type": kind, "source": name, "parent_doctype": parent})
+
+	def validate(self):
+		standard.check_change(self)
+		self.fieldname = self.fieldname or key_of(self.label or "")
+		if not self.fieldname:
+			frappe.throw(_("Give the column a name"), title=_("Column"))
+		self.check_source()
+		c = self.parsed()
+		self.check_name(c)
+		self.check_depth(c)
+		# made as a list on the source makes it, as the user: each field it reads is one they may
+		engine.check_rows(self.rows(c))
+		standard.validate(
+			self,
+			{
+				"Analytics Column": set(
+					columns.used([(self.source_type, self.source)], c, own={self.fieldname})
+				),
+				"Dataset": {self.source} if self.source_type == "Dataset" else set(),
+			},
+		)
+		# stored in one form, so a change shows as a change in its history
+		self.column = frappe.as_json(columns.dump(c), indent=1)
+
+	def parsed(self):
+		try:
+			return columns.parse(self.fieldname, self.label, self.column)
+		except ValueError:
+			frappe.throw(_("The column is not JSON"), title=_("Column"))
+
+	def rows(self, c) -> Rows:
+		source = Source(doctype=self.source) if self.source_type == "DocType" else Source(dataset=self.source)
+		own = {"related": (c,)} if isinstance(c, Related) else {"calculated": (c,)}
+		return Rows(source=source, columns=(self.fieldname,), **own)
+
+	def check_source(self):
+		if self.source_type == "DocType":
+			if not frappe.db.exists("DocType", self.source, cache=True):
+				frappe.throw(_("DocType {0} not found").format(self.source), frappe.DoesNotExistError)
+			if frappe.get_meta(self.source).issingle:
+				frappe.throw(_("{0} has one record: it has no rows to make a column on").format(self.source))
+		elif not frappe.db.exists("Dataset", self.source):
+			frappe.throw(_("Dataset {0} not found").format(self.source), frappe.DoesNotExistError)
+
+	def check_name(self, c):
+		"""A field of the source keeps its name: the column takes another (R251)."""
+		if self.source_type == "DocType":
+			taken = self.fieldname in frappe.get_meta(self.source).get_valid_columns()
+		else:
+			taken = bool(datasets.column_of(self.source, self.fieldname))
+		if taken:
+			frappe.throw(
+				_("{0} already has a field {1}: name the column differently").format(
+					frappe.bold(_(self.source)), frappe.bold(self.fieldname)
+				),
+				title=_("Column"),
+			)
+
+	def check_depth(self, c):
+		"""A column reads others of its source at most `MAX_CALCULATED_DEPTH` deep, and never itself
+		(R256)."""
+		saved = {k: v for k, (_n, v) in columns.of_source(self.source_type, self.source).items()}
+		saved[self.fieldname] = c
+
+		def depth(fieldname, trail=()):
+			if fieldname in trail:
+				frappe.throw(
+					_("{0} reads itself, through {1}").format(
+						frappe.bold(self.label), ", ".join(frappe.bold(t) for t in trail[1:]) or self.label
+					),
+					title=_("Column"),
+				)
+			inner = [n for n in columns.reads(saved[fieldname]) if n in saved]
+			return 1 + max((depth(n, (*trail, fieldname)) for n in inner), default=0)
+
+		if depth(self.fieldname) > MAX_CALCULATED_DEPTH:
+			frappe.throw(
+				_("{0} reads new columns more than {1} deep").format(
+					frappe.bold(self.label), MAX_CALCULATED_DEPTH
+				),
+				title=_("Column"),
+			)
+
+	def on_update(self):
+		columns.forget()
+		standard.export(self)
+
+	def on_trash(self):
+		"""A column that a Chart, a Metric or another column uses stays: deleting it would break them
+		(R253)."""
+		standard.check_change(self)
+		if names := users_words(self.name):
+			frappe.throw(
+				_("{0} is used by {1}. Remove it from them first.").format(frappe.bold(self.label), names),
+				frappe.LinkExistsError,
+				title=_("Column in Use"),
+			)
+		columns.forget()
+		standard.remove_file(self)
+
+
+def reads_besides(doc, c) -> list[tuple[str, str, str | None]]:
+	"""What a column reads besides its own source (`api.spec_sources` of a list of it): a related
+	value's DocType or Dataset, a Dataset a path follows into, another saved column."""
+	from frappe.analytics.api import spec_sources
+
+	own = (doc.source_type, doc.source, None)
+	return [s for s in spec_sources(doc.rows(c)) if s != own]
+
+
+def users(name: str) -> dict:
+	"""The Charts, Metrics and other columns that use the column `name`, as their sources say."""
+	out = {"charts": [], "metrics": [], "columns": []}
+	for row in frappe.get_all(
+		"Analytics Source",
+		filters={"source_type": "Analytics Column", "source": name, "parentfield": "sources"},
+		fields=["parenttype", "parent"],
+	):
+		key = {"Chart": "charts", "Metric": "metrics", "Analytics Column": "columns"}.get(row.parenttype)
+		if key and row.parent not in out[key]:
+			out[key].append(row.parent)
+	if out["charts"]:
+		titles = dict(
+			frappe.get_all("Chart", {"name": ("in", out["charts"])}, ["name", "chart_name"], as_list=True)
+		)
+		out["charts"] = [{"name": n, "title": titles.get(n) or n} for n in out["charts"]]
+	return out
+
+
+def users_words(name: str) -> str:
+	used = users(name)
+	names = [_("Metric {0}").format(m) for m in used["metrics"]]
+	names += [_("chart {0}").format(c["title"]) for c in used["charts"]]
+	names += [_("column {0}").format(c) for c in used["columns"]]
+	return ", ".join(names)
+
+
+# the screens
+
+
+@frappe.whitelist()
+def save_column(
+	source_type: str,
+	source: str,
+	label: str,
+	column: str | dict,
+	fieldname: str | None = None,
+	description: str | None = None,
+) -> dict:
+	"""A new column of a chart, saved on its source ("Save on Workspaces"), or a saved column
+	changed: `fieldname` names the one to change. Gives its name and fieldname."""
+	check_enabled()
+	value = json.loads(column) if isinstance(column, str) else column
+	name = f"{source}: {fieldname}" if fieldname else None
+	if name and frappe.db.exists("Analytics Column", name):
+		doc = frappe.get_doc("Analytics Column", name)
+		doc.update({"label": label, "column": frappe.as_json(value), "description": description})
+		doc.save()
+	else:
+		doc = frappe.get_doc(
+			{
+				"doctype": "Analytics Column",
+				"source_type": source_type,
+				"source": source,
+				"label": label,
+				"fieldname": fieldname,
+				"column": frappe.as_json(value),
+				"description": description,
+			}
+		).insert()
+	return {"name": doc.name, "fieldname": doc.fieldname, "label": doc.label}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def column_users(name: str) -> dict:
+	"""What uses a saved column, for its edit to say so before the save (R254)."""
+	check_enabled()
+	frappe.has_permission("Analytics Column", "read", name, throw=True)
+	return users(name)

@@ -34,6 +34,7 @@ from frappe.analytics.spec import (
 	RangeGroup,
 	Related,
 	is_currency_code,
+	leaves,
 )
 from frappe.analytics.terms import (
 	AGGREGATES,
@@ -696,10 +697,14 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 	permissions> AND <filters> GROUP BY key`, built by the engine as the session user. The key is
 	the Link field that points at `anchor_doctype`; `reach`, a subquery of the names it may be."""
 	extra, parent = related_link(r, anchor_doctype)
-	filters = [list(f) for f in r.filters]
+	saved = related_saved(r, "DocType", r.doctype)
+	filters = [list(f) for f in r.filters if f[0] not in saved]
 	for f in filters:
 		if "." in f[0]:
 			refuse(_("A filter of related records names one of their own fields: {0}").format(f[0]))
+	# a filter on a column saved on the related DocType is made on its rows, joined inside the
+	# subquery as the user (`Links`), as a chart's own column is
+	on_saved = [f for f in r.filters if f[0] in saved]
 	if key_in is not None:
 		# only the keys a result holds (a summary on a result, read in chunks)
 		filters.append([r.link_field, "in", key_in])
@@ -713,7 +718,7 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 		if r.field:
 			engine.check_select_field_permission(r.doctype, r.field, parent)
 		if r.aggregate in ("first", "last"):
-			return first_or_last_query(r, filters + extra, parent, engine, reach)
+			return first_or_last_query(r, filters + extra, parent, engine, reach, on_saved, saved)
 		q = frappe.qb.get_query(
 			r.doctype,
 			fields=[
@@ -729,10 +734,37 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 		)
 	if reach is not None:
 		q = q.where(frappe.qb.DocType(r.doctype)[r.link_field].isin(reach))
-	return q
+	return on_saved_columns(q, r, parent, on_saved, saved)
 
 
-def first_or_last_query(r, filters: list, parent: str | None, engine, reach=None):
+def related_saved(r: Related, source_type: str, source: str) -> dict:
+	"""The columns saved on the rows a related value sums, that its filters name. One that reads
+	related records itself is refused: a related value reads one level (R257)."""
+	from frappe.analytics import columns
+
+	saved = columns.derived_of([(source_type, source)])
+	named = {f[0] for f in leaves(r.filters)} & set(saved)
+	for name in named:
+		if columns.reads_related(saved[name], saved):
+			refuse(
+				_("{0}: a related value cannot filter on {1}, a column that reads related records").format(
+					r.label or r.key, frappe.bold(saved[name].label or name)
+				)
+			)
+	return saved if named else {}
+
+
+def on_saved_columns(q, r, parent, on_saved: list, saved: dict):
+	"""`q`, on the related DocType, kept to the rows where each filter on a saved column holds."""
+	if not on_saved:
+		return q
+	rows = Links(r.doctype, parent)
+	for f in on_saved:
+		q = q.where(rows.condition(f, saved))
+	return rows.apply(q)
+
+
+def first_or_last_query(r, filters: list, parent: str | None, engine, reach=None, on_saved=(), saved=None):
 	"""`first` and `last`: the field of each key's earliest or latest related record by `order_by`,
 	under the filters and the user's permissions, numbered in a subquery and the first kept. On one
 	date the smaller name is first and the larger last, so the answer is stable; a record with no
@@ -753,6 +785,7 @@ def first_or_last_query(r, filters: list, parent: str | None, engine, reach=None
 	)
 	if reach is not None:
 		q = q.where(table[r.link_field].isin(reach))
+	q = on_saved_columns(q, r, parent, list(on_saved), saved or {})
 	direction = Order.asc if r.aggregate == "first" else Order.desc
 	number = RowNumber().over(table[r.link_field]).orderby(table[order_by], order=direction)
 	q = q.select(number.orderby(table.name, order=direction).as_("_n"))
