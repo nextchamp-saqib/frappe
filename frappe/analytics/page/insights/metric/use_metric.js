@@ -440,6 +440,10 @@ export function use_metric(props) {
 	const page_size = ref(20);
 	// a formula reads over time when its parts do; an aggregate when it has a date
 	const has_chart = computed(() => is_formula.value || Boolean(doc.date_field));
+	// a part read N periods before has no value at any time: the number is its last month's
+	const reads_before = computed(
+		() => is_formula.value && (metric_spec(pick(doc)).parts || []).some((p) => p.offset)
+	);
 
 	function columns_of() {
 		if (doc.dataset) {
@@ -495,14 +499,17 @@ export function use_metric(props) {
 			const metric = definition();
 			const asks = [];
 			if (!more) {
-				asks.push(
-					ask(spec_of(metric)).then((r) => mine === request && (number.value = r))
-				);
+				if (!reads_before.value)
+					asks.push(
+						ask(spec_of(metric)).then((r) => mine === request && (number.value = r))
+					);
 				asks.push(
 					has_chart.value
-						? ask(spec_of(metric, { time: { interval: "month" } })).then(
-								(r) => mine === request && (by_month.value = r)
-						  )
+						? ask(spec_of(metric, { time: { interval: "month" } })).then((r) => {
+								if (mine !== request) return;
+								by_month.value = r;
+								if (reads_before.value) number.value = r;
+						  })
 						: Promise.resolve((by_month.value = null))
 				);
 			}
@@ -698,6 +705,7 @@ export function use_metric(props) {
 		invalid,
 		number,
 		by_month,
+		reads_before,
 		rows,
 		error,
 		refused,

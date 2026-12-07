@@ -74,7 +74,11 @@ const limited = computed(() => {
 });
 const number = computed(() =>
 	m.number.value
-		? number_figures(m.number.value.columns, m.number.value.rows, { locale: host.locale, __ })
+		? number_figures(m.number.value.columns, m.number.value.rows, {
+				partial: m.number.value.partial,
+				locale: host.locale,
+				__,
+		  })
 		: null
 );
 // no rows: a count of 0 or a sum of nothing is said once, in the number's place, with no empty
@@ -613,7 +617,13 @@ ask_before_leaving(host, unsaved, async () => {
 					:title="
 						m.is_new.value ? m.value_label.value || __('New metric') : m.title.value
 					"
-					:subtitle="m.doc.over_time === 'to_date' ? __('Today') : __('Any time')"
+					:subtitle="
+						m.reads_before.value
+							? number?.period || ''
+							: m.doc.over_time === 'to_date'
+							? __('Today')
+							: __('Any time')
+					"
 					:figures="number?.figures || []"
 					:loading="
 						!number && !m.error.value && (m.is_formula.value || m.has_source.value)
