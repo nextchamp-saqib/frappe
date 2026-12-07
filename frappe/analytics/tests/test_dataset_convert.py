@@ -326,3 +326,56 @@ class TestDatasetConvert(IntegrationTestCase):
 		self.assertEqual(dump(parse(spec))["metrics"][0]["convert"], metric()["convert"])
 		old = {"version": 1, "metrics": [{"key": "n", "label": "N", "doctype": "ToDo", "aggregate": "count"}]}
 		self.assertEqual(dump(parse(old)), old)
+
+	def test_a_saved_arithmetic_of_amounts_in_one_currency_converts_as_its_amounts(self):
+		"""Ticket 220 (C1, N2): Amount - Credits, both said in `currency`, is an amount in it: it
+		converts at each row's rate, and without convert it is one figure per currency. A column
+		whose amounts say their currency in two columns is refused, naming them."""
+		from frappe.analytics import columns
+		from frappe.analytics.tests.test_saved_columns import save_column
+
+		dataset(
+			BILLS,
+			["name", "amount", "credits", "currency", "fee", "fee_currency", "bill_date"],
+			[(n, a, a / 10, c, 1.0, "USD", d) for n, a, c, d in BILL_ROWS],
+			[
+				column("name"),
+				column("amount", "Currency", options="currency"),
+				column("credits", "Currency", options="currency"),
+				column("currency"),
+				column("fee", "Currency", options="fee_currency"),
+				column("fee_currency"),
+				column("bill_date", "Date"),
+			],
+			roles=(ROLE,),
+		)
+		dataset(RATES, ["from_currency", "to_currency", "date", "exchange_rate"], RATE_ROWS, RATE_COLUMNS)
+		try:
+			save_column(BILLS, "net", {"arithmetic": "{amount} - {credits}", "format": "currency"})
+			save_column(BILLS, "mixed", {"arithmetic": "{amount} - {fee}", "format": "currency"})
+			columns.forget()
+			result = run(metric(field="net"))
+			self.assertAlmostEqual(result["rows"][0][0], sum(in_usd(b) * 0.9 for b in BILL_ROWS), places=6)
+			self.assertEqual(result["columns"][0]["currency"], "USD")
+			frappe.analytics.engine.check(parse({"version": 2, "metrics": [metric(field="net")]}))
+			# not converted: one figure per currency, never one sum of them all
+			self.fresh()
+			plain = {k: v for k, v in metric(field="net").items() if k != "convert"}
+			self.assertEqual(engine_run(plain)["refused"]["currencies"], ["EUR", "INR", "USD"])
+			self.fresh()
+			by = run(plain, group_by=["currency"])
+			self.assertAlmostEqual({r[0]: r[1] for r in by["rows"]}["INR"], (8300 + 8400) * 0.9, places=6)
+			# amounts said in two columns have no one rate
+			for check in (
+				lambda: frappe.analytics.engine.check(
+					parse({"version": 2, "metrics": [metric(field="mixed")]})
+				),
+				lambda: run(metric(field="mixed")),
+			):
+				self.fresh()
+				with self.assertRaisesRegex(frappe.ValidationError, "currency in one column.*fee_currency"):
+					check()
+				frappe.clear_last_message()
+		finally:
+			frappe.db.delete("Analytics Column", {"source": BILLS})
+			columns.forget()

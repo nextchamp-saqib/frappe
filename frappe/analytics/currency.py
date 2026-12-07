@@ -703,20 +703,35 @@ class Amounts:
 			return
 		if metric.step:
 			source, _on_result = self.c.step_plan(metric)
+			parts = [metric.field]
 			if metric.field not in source.result_columns:
-				return
-			inner = source.result_columns[metric.field]
+				from frappe.analytics.datasets import amount_parts
+
+				# a saved arithmetic of amounts is in their currency (ticket 220, C1)
+				parts = amount_parts(source.result_columns, self.c.derived, metric.field, metric.label)
+				if not parts:
+					return
+			inner = source.result_columns[parts[0]]
 			if inner.get("currency_unread"):
-				if metric.field in source.unread_mixed:
+				if parts[0] in source.unread_mixed:
 					# its rows are in several currencies no column says: a number of them adds them
 					self.refuse(metric, UNREAD)
 					return
 				# the step's amounts are in a currency the user may not read: none is said here either
 				self.currency_unread.add(metric.key)
 				return
-			self.currencies[metric.key] = set(
-				inner.get("currencies") or ([inner["currency"]] if inner.get("currency") else [])
-			)
+			self.currencies[metric.key] = {
+				c
+				for part in parts
+				for c in (
+					source.result_columns[part].get("currencies")
+					or (
+						[source.result_columns[part]["currency"]]
+						if source.result_columns[part].get("currency")
+						else []
+					)
+				)
+			}
 			by_name = {c["name"]: name for name, c in source.result_columns.items()}
 			if inner.get("currency_field"):
 				# the step's rows are each in one currency: the column that says which

@@ -684,7 +684,11 @@ class Query:
 		if metric.step:
 			if metric.step not in self.steps:
 				return None
-			column = self.load_step(metric.step).columns.get(metric.field)
+			source = self.load_step(metric.step)
+			column = source.columns.get(metric.field)
+			if column is None and is_calculated(self.derived.get(metric.field)):
+				# a new column made on the step's rows: Amount - Credits is an amount (ticket 220, C1)
+				return StepQuery(source, self.derived).fieldtype_of(metric.field)
 			return column.get("fieldtype") if column else None
 		if not frappe.db.exists("DocType", metric.doctype, cache=True):
 			return None

@@ -1329,7 +1329,9 @@ def check_convert(dataset: str, field: str, date_field: str, convert, label: str
 	"""What a save can check of a value in one currency without reading rows: its field is an amount
 	of the Dataset, its date a date column, and its rates a Dataset with the rates' columns."""
 	columns = {c.fieldname: c for c in declared(dataset)}
-	if columns.get(field) is None or columns[field].fieldtype != "Currency":
+	if (columns.get(field) is None or columns[field].fieldtype != "Currency") and not amount_parts(
+		columns, saved_columns(dataset), field, label
+	):
 		frappe.throw(
 			_("{0}: {1} is not an amount in a currency, so it is not read in one currency").format(
 				frappe.bold(label), frappe.bold(field)
@@ -1358,6 +1360,52 @@ def check_convert_fields(label: str, field: str, fieldtype: str, date_field: str
 				frappe.bold(label), frappe.bold(date_field or "")
 			)
 		)
+
+
+def currency_said(column) -> str | None:
+	"""Where an amount column says its currency: the column each row names it in, or a code."""
+	if (column or {}).get("fieldtype") != "Currency":
+		return None
+	return column.get("currency_field") or column.get("currency") or column.get("options") or None
+
+
+def amount_parts(columns: dict, derived: dict, field: str, label: str) -> list[str] | None:
+	"""The amounts a saved arithmetic column `field` adds or subtracts, when they all say their
+	currency in one column or code: each converted at its row's rate, the column's value is in the
+	currency they are converted to, as theirs is (ticket 220, C1). None when `field` is no such
+	column, or names no amount. Refused, naming them, when two of its amounts say their currency in
+	different columns: no one rate converts that row."""
+	from frappe.analytics.spec import Arithmetic
+
+	c = derived.get(field)
+	if not isinstance(c, Arithmetic):
+		return None
+	parts, said = [], {}
+	for name in c.names():
+		if name in derived:
+			inner = amount_parts(columns, derived, name, label)
+			for part in inner or ():
+				said.setdefault(currency_said(columns.get(part)), part)
+			parts += inner or ()
+		elif where := currency_said(columns.get(name)):
+			said.setdefault(where, name)
+			parts.append(name)
+	if len(said) > 1:
+		(a, x), (b, y) = list(said.items())[:2]
+		frappe.throw(
+			_(
+				"{0}: {1} is an amount only when its amounts say their currency in one column: {2} says it in {3}, {4} in {5}"
+			).format(
+				frappe.bold(label),
+				frappe.bold(field),
+				frappe.bold(x),
+				frappe.bold(a),
+				frappe.bold(y),
+				frappe.bold(b),
+			),
+			title=_("Column"),
+		)
+	return list(dict.fromkeys(parts)) or None
 
 
 def check_rates(convert, label: str):
@@ -1393,6 +1441,13 @@ def not_converted(key: str) -> str | None:
 	return local_dict("analytics_not_converted").get(key)
 
 
+def saved_columns(dataset: str) -> dict:
+	"""The saved columns of a Dataset, as a spec's `derived` holds them."""
+	from frappe.analytics.columns import of_source
+
+	return {name: c for name, (_doc, c) in of_source("Dataset", dataset).items()}
+
+
 def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 	"""The rows of `plain` with `step.field` converted (an Arrow table), or why not: the first row
 	with an amount and no rate, by date."""
@@ -1400,12 +1455,18 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 	# what the words name: the Dataset, or the DocType whose rows these are
 	name = getattr(plain, "dataset", None) or plain.label
 	column = plain.result_columns.get(field)
+	amounts = [field]
 	if not column or column.get("fieldtype") != "Currency":
-		frappe.throw(
-			_("{0} of {1} is not an amount in a currency: it is not converted").format(
-				frappe.bold(field), frappe.bold(name)
+		dataset = getattr(plain, "dataset", None)
+		parts = dataset and amount_parts(plain.result_columns, saved_columns(dataset), field, name)
+		if not parts:
+			frappe.throw(
+				_("{0} of {1} is not an amount in a currency: it is not converted").format(
+					frappe.bold(field), frappe.bold(name)
+				)
 			)
-		)
+		amounts, field = parts, parts[0]
+		column = plain.result_columns[field]
 	date = plain.columns.get(step.date_field)
 	if not date or date.fieldtype not in ("Date", "Datetime"):
 		frappe.throw(
@@ -1418,7 +1479,7 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 			frappe.bold(column.get("label") or field), to
 		), None
 	rates = rate_rows(step.convert)
-	amount = steps.quoted(field)
+	quoted = [steps.quoted(a) for a in amounts]
 	# the column each row's currency is in, as the rows name it
 	said = plain.columns[field]
 	of = steps.quoted(said["currency_field"]) if said.get("currency_field") else sql_text(said["currency"])
@@ -1442,7 +1503,11 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 		first, last = step.within or (None, None)
 		read = "".join(f" AND _day {op} CAST(? AS DATE)" for op, day in ((">=", first), ("<=", last)) if day)
 		# a row that holds an amount, or a day's sum of rows that held one
-		holds = f"{HELD} > 0" if HELD in plain.columns else f"{amount} IS NOT NULL AND {amount} <> 0"
+		holds = (
+			f"{HELD} > 0"
+			if HELD in plain.columns
+			else "(" + " OR ".join(f"({a} IS NOT NULL AND {a} <> 0)" for a in quoted) + ")"
+		)
 		gap = con.execute(
 			f"SELECT _cur, _day FROM _converted WHERE {holds} AND _rate IS NULL"
 			f"{read} ORDER BY _day NULLS FIRST, _cur NULLS FIRST LIMIT 1",
@@ -1451,11 +1516,12 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 		if gap:
 			return no_rate_words(name, _(rates_name), to, *gap), None
 		# the amount as it is stays beside the converted one, for the rows behind a point (M3)
+		replaced = ", ".join(
+			f"CASE WHEN {a} IS NULL OR {a} = 0 THEN {a} ELSE {a} * _rate END AS {a}" for a in quoted
+		)
+		kept = "".join(f", {q} AS {steps.quoted(as_it_is(a))}" for a, q in zip(amounts, quoted, strict=True))
 		table = con.execute(
-			f"SELECT * EXCLUDE (_cur, _day, _n, _rate) REPLACE"
-			f" (CASE WHEN {amount} IS NULL OR {amount} = 0 THEN {amount} ELSE {amount} * _rate END AS {amount}),"
-			f" {amount} AS {steps.quoted(as_it_is(field))}"
-			" FROM _converted ORDER BY _n"
+			f"SELECT * EXCLUDE (_cur, _day, _n, _rate) REPLACE ({replaced}){kept} FROM _converted ORDER BY _n"
 		).fetch_arrow_table()
 	finally:
 		con.execute("DROP TABLE IF EXISTS _converted")
@@ -1490,25 +1556,29 @@ def in_one_currency(key: str, plain: "DatasetSource", step, table) -> "DatasetSo
 
 	out = copy.copy(plain)
 	out.name = key
-	column = {
-		k: v for k, v in plain.result_columns[step.field].items() if k not in ("currency_field", "currencies")
-	}
-	column["currency"] = step.convert.to
-	out.result_columns = {**plain.result_columns, step.field: column}
-	out.result = {
-		**plain.result,
-		"columns": [column if c["name"] == step.field else c for c in plain.result["columns"]],
-	}
+	amounts = [step.field]
+	if step.field not in plain.result_columns:
+		# a saved arithmetic of amounts: each of them is converted (`convert_rows`)
+		amounts = amount_parts(plain.result_columns, saved_columns(plain.dataset), step.field, key)
+	out.result_columns = dict(plain.result_columns)
 	out.columns = {n: frappe._dict(c) for n, c in plain.columns.items()}
-	for k in ("currency_field", "currencies"):
-		out.columns[step.field].pop(k, None)
-	out.columns[step.field]["currency"] = step.convert.to
-	own = plain.columns[step.field]
-	# beside the amount as it is, which keeps the field's name: "In USD", whole in a narrow list
-	out.columns[step.field]["label"] = _("In {0}").format(step.convert.to)
-	out.columns[as_it_is(step.field)] = frappe._dict(
-		{**own, "column_name": as_it_is(step.field), "label": own.label or step.field, "as_it_is": True}
-	)
+	said = {}
+	for field in amounts:
+		column = {
+			k: v for k, v in plain.result_columns[field].items() if k not in ("currency_field", "currencies")
+		}
+		column["currency"] = step.convert.to
+		out.result_columns[field] = said[field] = column
+		for k in ("currency_field", "currencies"):
+			out.columns[field].pop(k, None)
+		out.columns[field]["currency"] = step.convert.to
+		own = plain.columns[field]
+		# beside the amount as it is, which keeps the field's name: "In USD", whole in a narrow list
+		out.columns[field]["label"] = _("In {0}").format(step.convert.to)
+		out.columns[as_it_is(field)] = frappe._dict(
+			{**own, "column_name": as_it_is(field), "label": own.label or field, "as_it_is": True}
+		)
+	out.result = {**plain.result, "columns": [said.get(c["name"], c) for c in plain.result["columns"]]}
 	out.related_made = {}
 	out.con = duckdb.connect(":memory:", config={"enable_external_access": False})
 	out.con.register("_result", table)
