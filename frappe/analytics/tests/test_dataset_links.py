@@ -596,6 +596,22 @@ class TestDatasetLinks(IntegrationTestCase):
 			[{"value": v} for v in ("East", "North", "South")],
 		)
 
+	def test_a_card_says_a_filter_on_its_own_column_by_its_label(self):
+		"""Ticket 221: a filter on a related value says its label, not its key title-cased."""
+		from frappe.analytics.api import filter_fields_of
+		from frappe.analytics.spec import parse
+
+		related = {
+			"key": "first_bill",
+			"label": "Bills: First Bill Date",
+			"aggregate": "first",
+			"field": "bill_date",
+			"order_by": "bill_date",
+		}
+		spec = {"version": 2, **accounts_spec(related), "filters": [["first_bill", "is", "set"]]}
+		said = filter_fields_of(parse(spec))
+		self.assertEqual(said["first_bill"]["label"], "Bills: First Bill Date")
+
 	def test_a_select_by_a_path_and_a_cards_own_select_of_that_column_are_one_filter(self):
 		"""Ticket 221, item 6: Account > Kind on a card of Bills is the filter a card of Accounts has
 		as its own Kind; a Kind of another Dataset is a filter of its own, of another name."""

@@ -465,6 +465,22 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertIn(name, listed)
 		self.assertNotIn(tier, listed)
 
+	def test_a_related_columns_words_name_a_saved_column_of_its_rows_by_its_label(self):
+		"""Ticket 221: "Bills: Count, Net at least 50", not "net at least 50"."""
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"}, label="Net")
+		related = {
+			"related": {
+				"aggregate": "count",
+				"dataset": BILLS,
+				"link_field": "account",
+				"filters": [["net", ">=", 50]],
+			}
+		}
+		name = save_column(ACCOUNTS, "big_bills", related, label="Big Bills")
+		[entry] = [c for c in columns_list() if c["name"] == name]
+		self.assertIn("Net", entry["words"])
+		self.assertNotIn("net ", entry["words"])
+
 	def test_a_saved_column_on_a_doctype(self):
 		save_column(
 			"ToDo",

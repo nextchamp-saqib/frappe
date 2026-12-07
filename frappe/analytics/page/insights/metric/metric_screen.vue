@@ -528,7 +528,7 @@ const discarding = ref(false);
 const discard_question = pending_question(discarding);
 function unsaved() {
 	if (!m.ready.value || !m.can_write.value || saved_as.value) return false;
-	if (m.is_new.value) return Boolean(m.has_source.value || m.doc.formula);
+	if (m.is_new.value) return Boolean((m.has_source.value || m.doc.formula) && m.touched.value);
 	return m.dirty.value;
 }
 ask_before_leaving(host, unsaved, async () => {

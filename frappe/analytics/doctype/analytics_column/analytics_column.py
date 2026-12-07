@@ -404,9 +404,19 @@ def related_words(c) -> str:
 	def field(name):
 		if c.dataset:
 			f = dataset_named_field(c.dataset, name) or {}
-			return f.get("label") or name, f.get("fieldtype")
-		df = frappe.get_meta(c.doctype).get_field(name)
-		return (_(df.label), df.fieldtype) if df else (name, None)
+			if f:
+				return f.get("label") or name, f.get("fieldtype")
+		else:
+			df = frappe.get_meta(c.doctype).get_field(name)
+			if df:
+				return _(df.label), df.fieldtype
+		# a column saved on the rows it reads, by its label: "Day N", not "day_n" (ticket 221)
+		saved = frappe.db.get_value(
+			DOCTYPE,
+			{"source_type": "Dataset" if c.dataset else "DocType", "source": source, "fieldname": name},
+			"label",
+		)
+		return saved or name, None
 
 	what = str(AGGREGATES.get(c.aggregate, c.aggregate))
 	if c.field and c.aggregate != "count":

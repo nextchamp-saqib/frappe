@@ -46,6 +46,7 @@ import {
 	before_of,
 	INTERVALS,
 	number_keys,
+	number_label,
 	numbers_with,
 	numbers_of,
 	metric_unit,
@@ -911,7 +912,14 @@ function act(action, k) {
 	const n = shown.value[k];
 	const numbers = [...shown.value];
 	const { id, key, ...copy } = n;
-	if (action === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, copy));
+	if (action === "duplicate") {
+		// a name of its own, "Trial Signups (2)": two columns of one name cannot be told apart
+		const base = number_label(n, label_of, __);
+		const taken = new Set(shown.value.map((x) => number_label(x, label_of, __)));
+		let i = 2;
+		while (taken.has(`${base} (${i})`)) i += 1;
+		return set_numbers(numbers.toSpliced(k + 1, 0, { ...copy, label: `${base} (${i})` }));
+	}
 	// the metric's page, new, with this value's fields: it is named and saved there
 	if (action === "save_metric") return save_metric(n);
 	if (action.startsWith("as:")) return show_as(k, action.slice("as:".length));

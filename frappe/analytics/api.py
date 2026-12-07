@@ -418,6 +418,16 @@ def filter_fields_of(spec: Spec | Rows) -> dict[str, dict]:
 	"""The label and type of each field the spec's own filters name, for a card to say them as the
 	panel does ("Is Return is Yes", critic 5 A-4). Only for a spec over one DocType, or one Dataset
 	(its declared columns, ticket 215)."""
+	# a column of the spec's own (a related value, a made column) by its label, never its key:
+	# "Plan Moves: First Moved On, To Paid is Yes is set" (ticket 221)
+	own, made = {}, {c.key: c for c in (*getattr(spec, "related", ()), *getattr(spec, "calculated", ()))}
+	for f in leaves(getattr(spec, "filters", ()) or ()):
+		if (c := made.get(f[0])) is not None and getattr(c, "label", None):
+			own[f[0]] = {"fieldname": f[0], "label": c.label, "fieldtype": None}
+	return {**_source_filter_fields(spec), **own}
+
+
+def _source_filter_fields(spec: Spec | Rows) -> dict[str, dict]:
 	doctypes = spec_doctypes(spec)
 	if not doctypes and not isinstance(spec, Rows):
 		try:
