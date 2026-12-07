@@ -264,7 +264,7 @@ class TestDocTypeRows(IntegrationTestCase):
 		self.assertEqual(result["convert"], [{"metric": "sold", "to": "USD", "rates": RATE}])
 
 	def test_a_saved_arithmetic_of_amounts_is_an_amount_in_their_currency(self):
-		"""Ticket 221 (C1 for a DocType): Amount × 2, saved on the DocType with no format, converts as
+		"""Ticket 221 (C1 for a DocType): Amount * 2, saved on the DocType with no format, converts as
 		Amount does, and without convert is one figure per currency, never their sum."""
 		from frappe.analytics.tests.test_saved_columns import save_column
 

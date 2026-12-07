@@ -725,7 +725,7 @@ class Query:
 		named += filter_fields_of(*metric.filters, *self.filters, *self.extra_filters)
 		named += [g.field for g in self.group_by if hasattr(g, "field")]
 		named += [d.via for d in self.derived.values() if isinstance(d, Related) and d.via]
-		# a column made of fields (Amount × 2, saved on the DocType) is made on the step's rows from
+		# a column made of fields (Amount * 2, saved on the DocType) is made on the step's rows from
 		# them: they are read (ticket 221, C1 for a DocType)
 		todo, seen = list(named), set()
 		while todo:
