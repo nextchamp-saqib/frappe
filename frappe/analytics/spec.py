@@ -190,6 +190,8 @@ KEY_VERSIONS |= {
 	"dashboard_filters.compare": 2,
 	"dashboard_filters.compare=year": 2,
 	"dashboard_filters.compare=previous": 2,
+	# N periods before: `{"periods": N}`
+	"dashboard_filters.compare=periods": 2,
 	# a value of the period that far before, shown at this period
 	**{
 		f"{shape}.offset{value}": 2
@@ -1966,7 +1968,7 @@ def _dashboard_options(value: dict) -> tuple[list[dict], str | None]:
 	for i, f in enumerate(filters):
 		if not isinstance(f, dict):
 			refuse(_("{0} must be an object").format(f"filters[{i}]"))
-	compare = _choice(r.get("compare"), "dashboard_filters.compare", "compare", required=False)
+	compare = _period_kind(r.get("compare"), "dashboard_filters.compare", "compare", required=False)
 	return filters, compare
 
 
@@ -1976,7 +1978,7 @@ def _dashboard_filters(value: dict) -> list[dict]:
 
 def dump_dashboard_filters(filters: list[dict], compare: str | None = None) -> dict:
 	"""What `Dashboard.filters_json` stores, with the lowest version that reads it."""
-	body = {"filters": filters, **({"compare": compare} if compare else {})}
+	body = {"filters": filters, **({"compare": dump_period_kind(compare)} if compare else {})}
 	return {"version": _lowest_version(_dashboard_filters, body), **body}
 
 

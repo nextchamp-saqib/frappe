@@ -172,20 +172,41 @@ function day_span(from, to, locale) {
 }
 
 // -- What every number card's change is against (32 B): "year", the same days a year before;
-// "previous", the period before; none, each card's own. The dashboard keeps it in its filters; the
+// "previous", the period before; "periods:N", N periods of each card's interval before (2 to 24);
+// none, each card's own. The dashboard keeps it in its filters (`{"periods": N}` for N); the
 // address's `compare` overrides it for one visit, as `timespan` does the period ("own" over a
 // saved one).
 
 const COMPARES = ["year", "previous"];
-const compare_key = (v) => (COMPARES.includes(v) ? v : null);
+export const MAX_PERIODS_BACK = 24;
+function compare_key(v) {
+	// as the server keeps it: N, or { periods: N }
+	if (typeof v === "number") v = `periods:${v}`;
+	else if (v && typeof v === "object") v = `periods:${v.periods}`;
+	if (COMPARES.includes(v)) return v;
+	const n = periods_back(v);
+	return n ? `periods:${n}` : null;
+}
+
+/** N of "periods:N", from 2 to 24; else null. */
+export function periods_back(v) {
+	const m = /^periods:(\d+)$/.exec(typeof v === "string" ? v : "");
+	const n = m ? Number(m[1]) : null;
+	return n >= 2 && n <= MAX_PERIODS_BACK ? n : null;
+}
 
 /** What the cards compare with when the dashboard opens: the address's, else the saved one. */
 export function opening_compare(param, saved) {
 	return compare_key(param === null || param === undefined ? saved : param);
 }
 
-/** What a card asks for: the dashboard's, or "own" when every card keeps its own. */
-export const card_compare = (now) => compare_key(now) || "own";
+/** What a card asks for: the dashboard's, or "own" when every card keeps its own. N periods before
+ * is asked as the server reads it, `{"periods": N}`. */
+export function card_compare(now) {
+	const key = compare_key(now);
+	const n = periods_back(key);
+	return n ? JSON.stringify({ periods: n }) : key || "own";
+}
 
 /** What the address says of it: nothing when it is the saved one. */
 export function address_compare(now, saved) {
@@ -195,9 +216,11 @@ export function address_compare(now, saved) {
 	return now || "own";
 }
 
-/** What Save keeps: "year" or "previous", or nothing for each card's own. */
+/** What Save keeps: "year", "previous" or `{ periods: N }`, or nothing for each card's own. */
 export function stored_compare(now) {
-	return compare_key(now);
+	const key = compare_key(now);
+	const n = periods_back(key);
+	return n ? { periods: n } : key;
 }
 
 // -- "Show by": the interval every card over time reads in, or each card's own (no pick). The

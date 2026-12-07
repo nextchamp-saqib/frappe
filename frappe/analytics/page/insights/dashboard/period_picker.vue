@@ -15,6 +15,7 @@ import {
 	own_value,
 	period_key,
 	period_label,
+	periods_back,
 	picker_groups,
 	preset_of,
 } from "./periods.js";
@@ -40,6 +41,8 @@ const label = computed(() => {
 	if (!compares.value) return period;
 	if (compare.value === "year") return __("{0} · vs a year before", [period]);
 	if (compare.value === "previous") return __("{0} · vs the period before", [period]);
+	const n = periods_back(compare.value);
+	if (n) return __("{0} · vs {1} periods before", [period, n]);
 	return period;
 });
 // each card's own first, as "Each card's period" and "Show by: each card's own" are
@@ -47,6 +50,8 @@ const COMPARE_ROWS = [
 	{ key: "compare:own", label: "Each card's own", icon: "lucide-layers" },
 	{ key: "compare:previous", label: "The period before", icon: "lucide-arrow-left" },
 	{ key: "compare:year", label: "The same days a year before", icon: "lucide-calendar-sync" },
+	// N periods of each card's interval before: N is the next step's (2 to 24)
+	{ key: "compare:periods", label: "Periods before…", icon: "lucide-history" },
 ];
 
 // whether the site has a fiscal year (an app answers the hook): asked once a page load, before
@@ -60,7 +65,10 @@ const field = reactive({
 		return [...periods.value, ...compare_groups()];
 	},
 	get also_current() {
-		return props.numbers ? `compare:${compare.value || "own"}` : null;
+		if (!props.numbers) return null;
+		return periods_back(compare.value)
+			? "compare:periods"
+			: `compare:${compare.value || "own"}`;
 	},
 	// an own row says the period as the bar does: "1 Oct – 31 Oct 2026"
 	words: (v) => period_label(own_key(v), { __, locale: host.locale }),
@@ -75,7 +83,19 @@ function compare_groups() {
 				key: r.key,
 				label: __(r.label),
 				icon: r.icon,
-				value: { compare: r.key === "compare:own" ? null : r.key.slice(8) },
+				...(r.key === "compare:periods"
+					? {
+							back: {
+								title: __("How many periods before"),
+								of: { compare_periods: true },
+								n: periods_back(compare.value),
+								words: (n) =>
+									n
+										? __("Each card's change against {0} periods before", [n])
+										: "",
+							},
+					  }
+					: { value: { compare: r.key === "compare:own" ? null : r.key.slice(8) } }),
 				// the list's rows are read when it opens, so the period it opens on decides
 				disabled: now.value === "any" && r.key !== "compare:own",
 				title:
@@ -109,7 +129,8 @@ const value = computed(() => {
 const root = () => ({ kind: "condition", title: __("Period"), field, value: value.value });
 
 function pick({ value: v }) {
-	if (v && typeof v === "object" && "compare" in v) compare.value = v.compare;
+	if (v && typeof v === "object" && v.compare_periods) compare.value = `periods:${v.back}`;
+	else if (v && typeof v === "object" && "compare" in v) compare.value = v.compare;
 	else if (v === EACH) model.value = null;
 	else if (v && typeof v === "object") model.value = own_key(v);
 	else if (v) model.value = period_key(v);

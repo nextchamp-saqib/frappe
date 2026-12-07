@@ -192,6 +192,20 @@ class TestPeriodsBack(IntegrationTestCase):
 		self.assertEqual(parse_options({"compare": {"periods": 1}}, "Number")["compare"], "previous")
 		self.assertEqual(dump_options({"compare": {"periods": 6}}, "Number")["version"], 2)
 
+	def test_a_dashboards_compare_takes_periods_back(self):
+		from frappe.analytics.spec import dump_dashboard_filters, parse_dashboard_compare
+
+		stored = dump_dashboard_filters([], 3)
+		self.assertEqual(stored, {"version": 2, "filters": [], "compare": {"periods": 3}})
+		self.assertEqual(parse_dashboard_compare(stored), 3)
+		# the dashboards saved before read and store as they did
+		self.assertEqual(dump_dashboard_filters([], "year"), {"version": 2, "filters": [], "compare": "year"})
+		self.assertEqual(
+			parse_dashboard_compare({"version": 2, "filters": [], "compare": "previous"}), "previous"
+		)
+		# one period back is the period before
+		self.assertEqual(parse_dashboard_compare({"version": 2, "compare": {"periods": 1}}), "previous")
+
 	def test_a_compound_rate_with_a_power(self):
 		growth = {
 			"key": "cmgr",

@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  card_compare,
+  opening_compare,
+  periods_back,
+  stored_compare,
   address_interval,
   address_period,
   interval_label,
@@ -183,4 +187,19 @@ test("the dashboard stores its period as the spec's range; the address keeps its
   assert.equal(key_of_range(null), null);
   // a range the list does not hold opens as each card's own
   assert.equal(key_of_range({ last: 2, unit: "fiscal_year" }), null);
+});
+
+test("a dashboard compares with N periods before, kept as the server reads it", () => {
+  assert.equal(periods_back("periods:3"), 3);
+  assert.equal(periods_back("periods:1"), null);
+  assert.equal(periods_back("periods:25"), null);
+  // saved as { periods: N }, asked as its JSON, opened from either
+  assert.deepEqual(stored_compare("periods:3"), { periods: 3 });
+  assert.equal(card_compare("periods:3"), '{"periods":3}');
+  assert.equal(opening_compare(null, { periods: 6 }), "periods:6");
+  assert.equal(opening_compare(null, 6), "periods:6");
+  // the year and the period before stay as they were
+  assert.equal(stored_compare("year"), "year");
+  assert.equal(card_compare(null), "own");
+  assert.equal(opening_compare("bogus", "year"), null);
 });
