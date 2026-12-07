@@ -1482,11 +1482,20 @@ def not_converted(key: str) -> str | None:
 	return local_dict("analytics_not_converted").get(key)
 
 
-def saved_columns(dataset: str) -> dict:
-	"""The saved columns of a Dataset, as a spec's `derived` holds them."""
+def saved_columns(dataset: str, source_type: str = "Dataset") -> dict:
+	"""The saved columns of a Dataset (or a DocType), as a spec's `derived` holds them."""
 	from frappe.analytics.columns import of_source
 
-	return {name: c for name, (_doc, c) in of_source("Dataset", dataset).items()}
+	return {name: c for name, (_doc, c) in of_source(source_type, dataset).items()}
+
+
+def saved_of(plain, step) -> dict:
+	"""The saved columns of the rows `plain` holds: its Dataset's, or the DocType's a step reads."""
+	if dataset := getattr(plain, "dataset", None):
+		return saved_columns(dataset)
+	if doctype := getattr(step, "doctype", None):
+		return saved_columns(doctype, "DocType")
+	return {}
 
 
 def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
@@ -1498,8 +1507,7 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 	column = plain.result_columns.get(field)
 	amounts = [field]
 	if not column or column.get("fieldtype") != "Currency":
-		dataset = getattr(plain, "dataset", None)
-		parts = dataset and amount_parts(plain.result_columns, saved_columns(dataset), field, name)
+		parts = amount_parts(plain.result_columns, saved_of(plain, step), field, name)
 		if not parts:
 			frappe.throw(
 				_("{0} of {1} is not an amount in a currency: it is not converted").format(
@@ -1600,7 +1608,7 @@ def in_one_currency(key: str, plain: "DatasetSource", step, table) -> "DatasetSo
 	amounts = [step.field]
 	if step.field not in plain.result_columns:
 		# a saved arithmetic of amounts: each of them is converted (`convert_rows`)
-		amounts = amount_parts(plain.result_columns, saved_columns(plain.dataset), step.field, key)
+		amounts = amount_parts(plain.result_columns, saved_of(plain, step), step.field, key)
 	out.result_columns = dict(plain.result_columns)
 	out.columns = {n: frappe._dict(c) for n, c in plain.columns.items()}
 	said = {}

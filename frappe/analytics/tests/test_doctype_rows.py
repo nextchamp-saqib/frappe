@@ -263,6 +263,25 @@ class TestDocTypeRows(IntegrationTestCase):
 		self.assertEqual(result["columns"][0]["currency"], "USD")
 		self.assertEqual(result["convert"], [{"metric": "sold", "to": "USD", "rates": RATE}])
 
+	def test_a_saved_arithmetic_of_amounts_is_an_amount_in_their_currency(self):
+		"""Ticket 221 (C1 for a DocType): Amount × 2, saved on the DocType with no format, converts as
+		Amount does, and without convert is one figure per currency, never their sum."""
+		from frappe.analytics.tests.test_saved_columns import save_column
+
+		frappe.db.delete("Analytics Column", {"source": SALE})
+		save_column(SALE, "doubled", {"arithmetic": "{amount} * 2"}, source_type="DocType")
+		try:
+			self.fresh()
+			result = run(sale_metric(field="doubled"))
+			self.assertAlmostEqual(result["rows"][0][0], 2 * plain(), places=6)
+			self.assertEqual(result["columns"][0]["currency"], "USD")
+			plain_sum = {k: v for k, v in sale_metric(field="doubled").items() if k != "convert"}
+			refused = engine_run(plain_sum)
+			self.assertEqual(refused["rows"], [])
+			self.assertEqual(refused["refused"]["reason"], "several_currencies")
+		finally:
+			frappe.db.delete("Analytics Column", {"source": SALE})
+
 	def test_the_rows_behind_a_converted_point_show_each_amount_as_it_is_and_in_one_currency(self):
 		from frappe.analytics import rows as point_rows
 

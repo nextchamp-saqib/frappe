@@ -189,9 +189,10 @@ class Column:
 				kind = kind_of(next(iter(types)))
 				return {"number": "Float", "date": "Datetime", "time": "Time"}.get(kind, "Data")
 			case Arithmetic():
-				if c.format == "number" and is_currency_code(self.amounts_in_one() or ""):
-					# Revenue - Change on a step's rows in USD is an amount in USD, as its parts are,
-					# unless said otherwise (ticket 220, N3)
+				if c.format in ("number", None) and self.amounts_in_one() not in (None, "?"):
+					# Amount - Credits is an amount, as its parts are, unless said otherwise: in the
+					# currency code they are in (a step's rows in USD, ticket 220, N3), or in the one
+					# each row's currency field names (ticket 221, C1 for a DocType)
 					return "Currency"
 				return {"currency": "Currency", "percent": "Percent"}.get(c.format, "Float")
 			case PeriodColumn():

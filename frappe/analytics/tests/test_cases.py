@@ -139,7 +139,13 @@ def periods(lo, hi, unit):
 # what a time range covers, read from the spec's words
 
 
-def rolling(today, last, unit):
+# the fewest days a period of each interval holds (`periods.SHORTEST_DAYS`)
+SHORTEST = {"day": 1, "week": 7, "month": 28, "quarter": 89, "year": 365}
+
+
+def rolling(today, last, unit, interval=None):
+	"""The days `last` units up to today cover; read by an `interval`, from the start of its first
+	period when the range is at least that period's shortest (ticket 221)."""
 	span = {
 		"day": relativedelta(days=last),
 		"week": relativedelta(weeks=last),
@@ -147,8 +153,10 @@ def rolling(today, last, unit):
 		"quarter": relativedelta(months=3 * last),
 		"year": relativedelta(years=last),
 	}[unit]
-	# the range alone says its days: an interval only makes buckets in them
-	return today - span, today
+	start = today - span
+	if interval and (today - start).days >= SHORTEST[interval]:
+		start = start_of(start, interval)
+	return start, today
 
 
 def calendar(today, which, unit):
@@ -886,7 +894,7 @@ def by(*fields):
 
 
 def last_year_monthly(d, user, metric):
-	lo, hi = rolling(d.today, 1, "year")
+	lo, hi = rolling(d.today, 1, "year", "month")
 	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
 	return series(rows, pd, "month", [metric], lo=lo, hi=hi)
 
@@ -903,14 +911,14 @@ def _(d, user):
 
 @oracle("DK03")
 def _(d, user):
-	lo, hi = rolling(d.today, 3, "month")
+	lo, hi = rolling(d.today, 3, "month", "week")
 	rows = [r for r in d.mine(d.so, user) if between(td(r), lo, hi)]
 	return main(series(rows, td, "week", [avg("base_grand_total")], fill=False))
 
 
 @oracle("DK04")
 def _(d, user):
-	lo, hi = rolling(d.today, 1, "quarter")
+	lo, hi = rolling(d.today, 1, "quarter", "week")
 	rows = [r for r in d.mine(d.so, user) if between(td(r), lo, hi)]
 	return main(series(rows, td, "week", [count], lo=lo, hi=hi))
 
@@ -940,7 +948,7 @@ def _(d, user):
 
 @oracle("DK08")
 def _(d, user):
-	lo, hi = rolling(d.today, 1, "year")
+	lo, hi = rolling(d.today, 1, "year", "month")
 	rows = [r for r in d.mine(d.si, user) if r["is_return"] == 1 and between(pd(r), lo, hi)]
 	return main(series(rows, pd, "month", [count], lo=lo, hi=hi))
 
@@ -1028,7 +1036,7 @@ def _(d, user):
 @oracle("DK18")
 def _(d, user):
 	# the reader's "Show by" week, in place of the chart's month
-	lo, hi = rolling(d.today, 1, "quarter")
+	lo, hi = rolling(d.today, 1, "quarter", "week")
 	rows = [r for r in d.mine(d.si, user) if r["territory"] == "North India" and between(pd(r), lo, hi)]
 	return main(series(rows, pd, "week", [total("base_net_total")], lo=lo, hi=hi))
 
@@ -1260,7 +1268,7 @@ def _(d, user):
 
 @oracle("RP-D1")
 def _(d, user):
-	lo, hi = rolling(d.today, 4, "week")
+	lo, hi = rolling(d.today, 4, "week", "week")
 	weeks = defaultdict(set)
 	for r in d.mine(d.si, user):
 		if between(pd(r), lo, hi):
@@ -1322,7 +1330,7 @@ def _(d, user):
 
 @oracle("RP-F1")
 def _(d, user):
-	lo, hi = rolling(d.today, 6, "month")
+	lo, hi = rolling(d.today, 6, "month", "week")
 	rows = [r for r in d.mine(d.si, user) if r["owner"] != "Administrator" and between(pd(r), lo, hi)]
 	return main(series(rows, pd, "week", [count], group=by("status"), lo=lo, hi=hi))
 
@@ -1462,7 +1470,7 @@ def _(d, user):
 
 @oracle("UR02")
 def _(d, user):
-	lo, hi = rolling(d.today, 8, "week")
+	lo, hi = rolling(d.today, 8, "week", "week")
 	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
 	return main(series(rows, pd, "week", [count], group=by("territory"), lo=lo, hi=hi))
 
@@ -1476,7 +1484,7 @@ def _(d, user):
 
 @oracle("UR04")
 def _(d, user):
-	lo, hi = rolling(d.today, 1, "year")
+	lo, hi = rolling(d.today, 1, "year", "month")
 	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
 	return main(series(rows, pd, "month", [count], group=by("status"), lo=lo, hi=hi))
 
@@ -1659,7 +1667,7 @@ def _(d, user):
 
 @oracle("RP-C2")
 def _(d, user):
-	lo, hi = rolling(d.today, 12, "month")
+	lo, hi = rolling(d.today, 12, "month", "month")
 	rows = [
 		r
 		for r in d.mine(d.si, user)
@@ -1688,7 +1696,7 @@ def _(d, user):
 
 @oracle("RP-B4")
 def _(d, user):
-	lo, hi = rolling(d.today, 100, "week")
+	lo, hi = rolling(d.today, 100, "week", "week")
 
 	def active_on(r):
 		return r["due_date"] or pd(r)
@@ -1864,7 +1872,7 @@ def _(d, user):
 
 @oracle("UR37")
 def _(d, user):
-	lo, hi = rolling(d.today, 12, "week")
+	lo, hi = rolling(d.today, 12, "week", "week")
 	rows = [r for r in d.mine(d.si, user) if between(pd(r), lo, hi)]
 	# the five customers of most invoices over the 12 weeks, a tie A to Z; the rest as one, "Other"
 	whole = grouped(rows, by("customer"), [count])
@@ -2507,8 +2515,13 @@ class TestCases(IntegrationTestCase):
 		self.assertTrue(
 			_same(value("{base_net_total} / {discount_amount}", "avg"), sum(discounted) / len(discounted))
 		)
+		# an amount less in the company's currency, one currency for the reader (an amount in each
+		# invoice's own is an amount in several: ticket 221, C1)
 		self.assertTrue(
-			_same(value("-{discount_amount} + 1", "sum"), sum(1 - r["discount_amount"] for r in rows))
+			_same(
+				value("-{base_discount_amount} + 1", "sum"),
+				sum(1 - r["base_discount_amount"] for r in rows),
+			)
 		)
 
 	def test_a_new_column_is_refused_in_words(self):
@@ -2801,7 +2814,7 @@ class TestCases(IntegrationTestCase):
 			r
 			for r in self.data.mine(self.data.si, "kaveri")
 			if between(pd(r), lo, lo + datetime.timedelta(days=6))
-			and between(pd(r), *rolling(self.data.today, 1, "year"))
+			and between(pd(r), *rolling(self.data.today, 1, "year", "week"))
 		]
 		self.assertEqual(behind["total"], len(want))
 		self.assertTrue(want)
