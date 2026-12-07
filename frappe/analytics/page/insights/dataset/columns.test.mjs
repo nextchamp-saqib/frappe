@@ -213,6 +213,16 @@ test("a Link to a Dataset says so, needs its Dataset, and limits no reader", () 
     type_words({ fieldname: "name", fieldtype: "Data" }, "name"),
     "Data · key"
   );
+  // the column a Link to a row shows in place of its key (ticket 220, C3)
+  assert.equal(
+    type_words(
+      { fieldname: "partner_name", fieldtype: "Data" },
+      "name",
+      undefined,
+      "partner_name"
+    ),
+    "Data · title"
+  );
   assert.equal(
     column_problem({ ...partner, options: null }, []),
     "Pick the Dataset it links to"

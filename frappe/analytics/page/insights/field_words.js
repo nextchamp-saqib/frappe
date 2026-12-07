@@ -51,6 +51,10 @@ export function stored_words(field) {
  * The one function every shape calls: the chart, its tooltip and legend, the Table chart type, the
  * result list, a filter's words (critic 6 #40, critic 7 #9). */
 export function value_words(field, value, __ = ID) {
+	// a Link to a Dataset row shows its title, where the Dataset has a title column (P01 reads
+	// "Northwind"); the key stays the value a filter or a drill holds
+	if (field?.titles && value != null && Object.hasOwn(field.titles, String(value)))
+		return field.titles[String(value)];
 	const words = stored_words(field);
 	if (!words || value === null || value === undefined || value === "") return null;
 	const n = typeof value === "boolean" ? Number(value) : Number(String(value).trim());

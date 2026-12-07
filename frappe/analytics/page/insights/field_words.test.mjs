@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { field_words } from "./field_words.js";
+import { field_words, value_words } from "./field_words.js";
 
 test("a field without its label reads as words, never as its fieldname", () => {
   assert.equal(field_words("transaction_date"), "Transaction Date");
@@ -33,4 +33,14 @@ test("one function says a status and a Check in words; any other value is the ca
   assert.equal(order_said(status, "desc"), "Cancelled first");
   assert.equal(order_said(check, "asc"), "No first");
   assert.equal(order_said({ name: "customer" }, "asc"), null);
+});
+
+test("a Link to a Dataset row reads as its title where its column gives titles", () => {
+  const partner = {
+    fieldtype: "Link",
+    link_to: "Dataset",
+    titles: { P01: "Northwind" },
+  };
+  assert.equal(value_words(partner, "P01"), "Northwind");
+  assert.equal(value_words(partner, "P02"), null);
 });

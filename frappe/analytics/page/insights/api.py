@@ -91,6 +91,7 @@ from frappe.analytics.terms import (
 	DATE_TYPES,
 	MAX_FORMULA_DEPTH,
 	NUMERIC_TYPES,
+	local_dict,
 	search_likes,
 )
 from frappe.analytics.usage import dataset_users, metric_users
@@ -632,16 +633,19 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 					frappe.clear_last_message()
 					described[doctype] = []
 			for f in described[doctype]:
-				if f.get("via") or f["fieldname"] in ("name", "owner"):
+				if f["fieldname"] in ("name", "owner"):
 					continue
 				if f["fieldtype"] not in ("Link", "Select", "Date") or f["fieldname"] in seen:
+					continue
+				if f.get("via") and not _path_filter(doctype, f, used):
 					continue
 				seen.add(f["fieldname"])
 				entry = fields.setdefault(
 					f["fieldname"],
 					{
 						"fieldname": f["fieldname"],
-						"label": f["label"],
+						# a field one link away by its path, "Customer > Territory"
+						"label": f["label"].replace(": ", " \u203a ", 1) if f.get("via") else f["label"],
 						"fieldtype": f["fieldtype"],
 						"options": f.get("options"),
 						"charts": 0,
@@ -664,6 +668,45 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
 
 
+def _path_filter(doctype: str, f: dict, used: set[str]) -> bool:
+	"""Whether a DocType card's field one link away (`customer.territory`) is a dashboard filter:
+	a Link or a Select its record's list filters by (in its standard filters), through a Link the
+	card's own list filters by or a card groups or filters by. Every field of every linked record
+	would bury the few a person filters by."""
+	hop, _dot, rest = f["fieldname"].partition(".")
+	if "." in rest:
+		return False
+	meta = frappe.get_meta(doctype)
+	link = meta.get_field(hop)
+	if not link or link.fieldtype != "Link" or not (hop in used or link.in_standard_filter):
+		return False
+	target = frappe.get_meta(link.options).get_field(rest) if link.options else None
+	return bool(target and target.in_standard_filter)
+
+
+# a text column is a filter's list when its rows hold this many values or fewer (Product, Kind,
+# Country), not when each row holds its own (a name, a note)
+FEW_VALUES = 30
+
+
+def few_values(dataset: str, column: str) -> bool:
+	"""Whether a Dataset's text column holds few values (`FEW_VALUES`), as a Select's options are
+	few: a dashboard filter lists them. Asked once per request."""
+	answers = local_dict("analytics_few_values")
+	if (dataset, column) not in answers:
+		try:
+			source = datasets.source(f"dataset:{dataset}", dataset)
+			n = source.con.execute(
+				f"SELECT count(DISTINCT {steps.quoted(column)}) FROM ds WHERE {steps.quoted(column)} IS NOT NULL"
+			).fetchone()[0]
+			answers[(dataset, column)] = 0 < n <= FEW_VALUES
+		except Exception:
+			# a Dataset that does not read now offers no list; its other filters stay
+			frappe.clear_last_message()
+			answers[(dataset, column)] = False
+	return answers[(dataset, column)]
+
+
 def add_dataset_columns(spec, fields: dict) -> None:
 	"""The Link, Select and Date columns of the Datasets a card reads, as a dashboard filter offers
 	them (owner's call, ticket 209): a column of the same label and type in another card's Dataset is
@@ -671,16 +714,25 @@ def add_dataset_columns(spec, fields: dict) -> None:
 	itself. Each such filter keeps the column of each Dataset whose column is not its `fieldname`
 	(`columns`), so it reaches every card that has one. A column whose fieldname a DocType card's
 	field already offers joins that one, as a filter reaches a card by its fieldname."""
-	seen = set()
+	seen, reached = set(), set()
 	for name in sorted(engine.spec_datasets(spec)):
 		if not datasets.can_read(name):
 			continue
 		doc = frappe.get_cached_doc("Dataset", name)
 		# its saved columns too (Analytics Column), as its own: "First Paid" filters every card on it
 		saved = [frappe._dict(f, link_to=None) for f in saved_fields("Dataset", name)]
-		for c in [*datasets.declared(name), *saved]:
-			own = c.fieldname
-			if c.fieldname == doc.key_column:
+		declared = datasets.declared(name)
+		for c, own in [*((c, c.fieldname) for c in [*declared, *saved]), *path_columns(declared)]:
+			if c.fieldtype == "Data" and c.fieldname != doc.key_column:
+				# a text column of few values, as a Select: its filter lists the values its rows hold
+				# (`search_dataset_keys`), one filter with that column reached through a Link
+				of = c.get("of_dataset") or name
+				if c.get("is_key") or not few_values(of, c.get("own_column") or c.fieldname):
+					continue
+				c = frappe._dict(c, values_of=of, values_column=c.get("own_column") or c.fieldname)
+			elif c.get("is_key"):
+				continue
+			if own == doc.key_column:
 				# keyed by its Dataset, never `name`, which every DocType card has; named by its own
 				# label ("Bill"), its Dataset said beside it (ticket 211)
 				c = frappe._dict(
@@ -690,9 +742,11 @@ def add_dataset_columns(spec, fields: dict) -> None:
 					options=name,
 					fieldname=frappe.scrub(name),
 				)
-			if c.fieldtype not in ("Link", "Select", "Date"):
+			if c.fieldtype not in ("Link", "Select", "Date") and not c.get("values_of"):
 				continue
-			if c.fieldtype == "Link":
+			if c.get("values_of"):
+				group = ("values", c.values_of, c.values_column)
+			elif c.fieldtype == "Link":
 				group = ("Link", c.link_to or "DocType", c.options)
 			else:
 				group = (c.fieldtype, c.label)
@@ -724,6 +778,13 @@ def add_dataset_columns(spec, fields: dict) -> None:
 				if c.link_to == "Dataset":
 					entry["link_to"] = "Dataset"
 					entry["of_dataset"] = c.options
+				if c.get("values_of"):
+					entry.update(values_of=c.values_of, values_column=c.values_column)
+			if (id(entry), name) in reached:
+				# a Dataset reaches a filter once: by its own column before a path (`account`, not
+				# `workspace.account`)
+				continue
+			reached.add((id(entry), name))
 			if own != entry["fieldname"]:
 				entry.setdefault("columns", {})[name] = own
 			# the Datasets it is a column of, which + Filter lists it under (216's ux 6)
@@ -732,6 +793,36 @@ def add_dataset_columns(spec, fields: dict) -> None:
 			if id(entry) not in seen:
 				seen.add(id(entry))
 				entry["charts"] += 1
+
+
+def path_columns(declared) -> list[tuple]:
+	"""The columns one Link away of a Dataset with these columns, as a dashboard filter offers them:
+	for a Link to a Dataset (Account), that Dataset's Links, Selects and text columns, named by the
+	path ("Account > Country", fieldname `account_country`), each with its path as the column a card
+	filters on (`account.country`). A Link's target's key column is the Link itself, so it is
+	none."""
+	out = []
+	for link in declared:
+		if (
+			link.fieldtype != "Link"
+			or link.get("link_to") != "Dataset"
+			or not datasets.can_read(link.options)
+		):
+			continue
+		key = frappe.get_cached_doc("Dataset", link.options).key_column
+		for t in datasets.declared(link.options):
+			if t.fieldtype not in ("Link", "Select", "Data"):
+				continue
+			c = frappe._dict(
+				t,
+				fieldname=frappe.scrub(f"{link.fieldname}_{t.fieldname}"),
+				label=f"{link.label or link.fieldname} \u203a {t.label or t.fieldname}",
+				of_dataset=link.options,
+				own_column=t.fieldname,
+				is_key=t.fieldname == key,
+			)
+			out.append((c, f"{link.fieldname}.{t.fieldname}"))
+	return out
 
 
 def joins(field: dict, c) -> bool:
@@ -1302,6 +1393,17 @@ def search_dataset_keys(
 	elif not source.key_column:
 		frappe.throw(datasets.no_key_words(dataset))
 	key = f"CAST({steps.quoted(column or source.key_column)} AS VARCHAR)"
+	title_column = None if column else frappe.get_cached_doc("Dataset", dataset).get("title_column")
+	if title_column:
+		# a row by its title, its key beside it: found by either (`title_column`)
+		title = f"CAST({steps.quoted(title_column)} AS VARCHAR)"
+		rows = source.con.execute(
+			f"SELECT DISTINCT {key} AS k, {title} AS t FROM ds WHERE {key} IS NOT NULL"
+			f" AND (contains(lower({key}), ?) OR contains(lower(coalesce({title}, '')), ?))"
+			" ORDER BY t, k LIMIT ?",
+			[(txt or "").lower(), (txt or "").lower(), min(int(limit), 500)],
+		).fetchall()
+		return [{"value": k, "label": t} if t else {"value": k} for k, t in rows]
 	rows = source.con.execute(
 		f"SELECT DISTINCT {key} AS k FROM ds WHERE {key} IS NOT NULL AND contains(lower({key}), ?)"
 		" ORDER BY k LIMIT ?",

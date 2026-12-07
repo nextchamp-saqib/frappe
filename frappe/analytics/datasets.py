@@ -1072,6 +1072,35 @@ def wider_readers(doc) -> list[dict]:
 # its rows as an earlier step's
 
 
+def titles_of(name: str, keys) -> dict:
+	"""The titles of the rows of Dataset `name` with these keys, by key as text: what a Link to it
+	shows in place of a key where the Dataset has a `title_column` (P01 reads "Northwind"). Empty
+	when it has none or the user may not read it: the key is shown, as before."""
+	doc = frappe.get_cached_doc("Dataset", name) if frappe.db.exists("Dataset", name, cache=True) else None
+	if not doc or not doc.get("title_column") or not doc.key_column or not keys or not can_read(name):
+		return {}
+	ds = source(f"dataset:{name}", name)
+	key = f"CAST({steps.quoted(doc.key_column)} AS VARCHAR)"
+	title = f"CAST({steps.quoted(doc.title_column)} AS VARCHAR)"
+	wanted = sorted({str(k) for k in keys})
+	rows = ds.con.execute(
+		f"SELECT {key}, {title} FROM ds WHERE {key} IN (SELECT unnest(?)) AND {title} IS NOT NULL", [wanted]
+	).fetchall()
+	return {k: t for k, t in rows if t not in (None, "")}
+
+
+def titled_columns(columns: list[dict], rows: list) -> list[dict]:
+	"""A result's columns, each group on a Link to a Dataset with a `title_column` given the
+	`titles` of the keys its rows hold."""
+	out = []
+	for i, c in enumerate(columns):
+		if c.get("kind") == "group" and c.get("link_to") == "Dataset" and c.get("options"):
+			if titles := titles_of(c["options"], {r[i] for r in rows if r[i] not in (None, "")}):
+				c = {**c, "titles": titles}
+		out.append(c)
+	return out
+
+
 def source(key: str, name: str) -> "DatasetSource":
 	"""The Dataset `name` as the rows of the internal step `key`, for a user who may read it: read
 	once per request and user."""

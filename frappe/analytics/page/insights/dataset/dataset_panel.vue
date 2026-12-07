@@ -132,6 +132,7 @@ function open_type(c, el) {
 				currencies: () => currencies(c),
 				label_editor,
 				key_column: props.doc.key_column,
+				title_column: props.doc.title_column,
 			},
 			__
 		),
@@ -161,6 +162,7 @@ function pick({ item, value }) {
 	if (o.kind === "type" && item.key === "Label" && typeof value === "string")
 		o.col.label = value;
 	else if (o.kind === "type" && item.key === "Key") props.doc.key_column = item.key_column;
+	else if (o.kind === "type" && item.key === "Title") props.doc.title_column = item.title_column;
 	else if (o.kind === "type" && item.set) Object.assign(o.col, item.set);
 	else if (o.kind === "role" && item.role) props.doc.roles.push(item.role);
 }
@@ -221,7 +223,7 @@ if (props.can_write)
 				<Item
 					:icon="type_icon(c.fieldtype)"
 					:label="c.label || c.fieldname"
-					:value="type_words(c, doc.key_column, __)"
+					:value="type_words(c, doc.key_column, __, doc.title_column)"
 					:broken="can_write ? column_problem(c, doc.columns, __) : ''"
 					:note="c.label && c.label !== made_label(c.fieldname) ? c.fieldname : ''"
 					:active="open?.col === c"

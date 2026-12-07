@@ -71,6 +71,8 @@ const doc = reactive({
 	columns: [],
 	// the column whose value names one row: what a Link of another Dataset matches
 	key_column: null,
+	// the column a Link to one of its rows shows in place of the key
+	title_column: null,
 	roles: [],
 	refresh: "Live",
 	refresh_every: "Daily",
@@ -98,6 +100,7 @@ const state = () =>
 		description: doc.description || null,
 		columns: stored_columns(doc.columns),
 		key_column: doc.key_column || null,
+		title_column: doc.title_column || null,
 		roles: doc.roles,
 		source: source.value,
 		kind: kind.value,
@@ -142,6 +145,7 @@ async function load() {
 		query: "",
 		columns: [],
 		key_column: null,
+		title_column: null,
 		roles: [],
 		refresh: "Live",
 		refresh_every: "Daily",
@@ -205,6 +209,7 @@ function took(d) {
 			ignore_user_permissions: c.ignore_user_permissions ? 1 : 0,
 		})),
 		key_column: full?.key_column || d.key_column || null,
+		title_column: full?.title_column || null,
 		roles: (full?.roles || []).map((r) => r.role),
 		refresh: full?.refresh || "Live",
 		refresh_every: full?.refresh_every || "Daily",
@@ -684,6 +689,10 @@ function payload() {
 		key_column: doc.columns.some((c) => c.fieldname === doc.key_column)
 			? doc.key_column
 			: null,
+		title_column:
+			doc.key_column && doc.columns.some((c) => c.fieldname === doc.title_column)
+				? doc.title_column
+				: null,
 		roles: doc.roles.map((role) => ({ role })),
 		// a Query Dataset's rows are always stored
 		refresh: kind.value === "Query" ? "Stored" : doc.refresh,

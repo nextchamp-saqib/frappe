@@ -292,6 +292,8 @@ export function use_dashboard(name) {
 				// a Dataset's column: its own name in each Dataset, and whose keys a Link's are
 				columns: field.columns || undefined,
 				link_to: field.link_to || undefined,
+				values_of: field.values_of || undefined,
+				values_column: field.values_column || undefined,
 			})
 		);
 	}

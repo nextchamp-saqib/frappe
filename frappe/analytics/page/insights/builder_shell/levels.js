@@ -209,7 +209,7 @@ export function condition_level(
 			const asking = field.values_of
 				? call("frappe.analytics.page.insights.api.search_dataset_keys", {
 						dataset: field.values_of,
-						column: field.fieldname,
+						column: field.values_column || field.fieldname,
 						txt,
 				  })
 				: field.link_to === "Dataset" || field.key_of
@@ -226,10 +226,11 @@ export function condition_level(
 				.then((out) => {
 					if (mine !== asked) return;
 					f.failed = f.loading = null;
+					// a Dataset row by its title, its key beside it (`title_column`)
 					f.choices = (out || []).map((r) => ({
 						key: r.value,
-						label: r.value,
-						hint: r.description || "",
+						label: r.label || r.value,
+						hint: r.label ? r.value : r.description || "",
 					}));
 				})
 				.catch(() => {

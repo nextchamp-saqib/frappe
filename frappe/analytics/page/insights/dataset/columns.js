@@ -35,9 +35,10 @@ const to_dataset = (c) => c.fieldtype === "Link" && c.link_to === "Dataset";
 
 /** What an item says a column is: "Link · User", "Link · Dataset Accounts", "Currency ·
  * company_currency"; the key column says so. */
-export function type_words(c, key_column = null, __ = ID) {
+export function type_words(c, key_column = null, __ = ID, title_column = null) {
 	const words = column_type_words(c, __);
-	return key_column && c.fieldname === key_column ? __("{0} · key", [words]) : words;
+	if (key_column && c.fieldname === key_column) return __("{0} · key", [words]);
+	return key_column && c.fieldname === title_column ? __("{0} · title", [words]) : words;
 }
 
 function column_type_words(c, __) {
@@ -198,10 +199,11 @@ export function currency_level(c, columns, currencies, __ = ID) {
 export function type_level(
 	c,
 	columns,
-	{ doctypes, currencies, label_editor, key_column = null },
+	{ doctypes, currencies, label_editor, key_column = null, title_column = null },
 	__ = ID
 ) {
 	const is_key = key_column === c.fieldname;
+	const is_title = title_column === c.fieldname;
 	const groups = [
 		{
 			label: "",
@@ -222,6 +224,22 @@ export function type_level(
 					icon: "lucide-key-round",
 					key_column: is_key ? null : c.fieldname,
 				},
+				// what a Link to one of its rows shows in place of the key: a name, not P01
+				...(key_column && !is_key
+					? [
+							{
+								key: "Title",
+								label: is_title
+									? __("Not its title column")
+									: __("Its title column"),
+								hint: is_title
+									? __("a Link to a row shows its key then")
+									: __("a Link to a row shows it in place of the key"),
+								icon: "lucide-type",
+								title_column: is_title ? null : c.fieldname,
+							},
+					  ]
+					: []),
 			],
 		},
 	];

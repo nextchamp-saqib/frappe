@@ -522,9 +522,12 @@ class TestDatasetLinks(IntegrationTestCase):
 			("account", "Link", "Dataset", 2),
 		)
 		self.assertEqual(account["columns"], {ACCOUNTS: "name"})
-		# a Date column reaches the cards that have one of its label; a Data column is no filter
+		# a Date column reaches the cards that have one of its label; a text column of few values is a
+		# filter on the values its rows hold (ticket 220, C3)
 		self.assertEqual(offered["bill_date"]["charts"], 1)
-		self.assertNotIn("status", offered)
+		self.assertEqual(
+			(offered["status"]["values_of"], offered["status"]["values_column"]), (BILLS, "status")
+		)
 		self.assertEqual(offered["partner"]["options"], PARTNERS)
 		entry = {k: account[k] for k in api.FILTER_KEYS if k in account}
 		dashboard = frappe.get_doc(
@@ -542,6 +545,75 @@ class TestDatasetLinks(IntegrationTestCase):
 		a2 = [b for b in BILL_ROWS if b[1] == "A2"]
 		self.assertEqual({r[0]: r[-1] for r in billed["result"]["rows"]}, worked(a2, lambda b: b[3]))
 		self.assertEqual({r[0]: r[-1] for r in counted["result"]["rows"]}, {"South": 1})
+
+	def test_a_dashboard_filter_one_link_away_reaches_every_card_with_the_column_or_path(self):
+		"""Ticket 220, C3: Account > Region is one filter for a card on Bills (through its account)
+		and a card on Accounts (its own region), and it filters each."""
+		bills = self.chart(
+			{
+				"metrics": [{"key": "billed", "dataset": BILLS, "aggregate": "sum", "field": "amount"}],
+				"group_by": ["status"],
+			}
+		)
+		accounts = self.chart(
+			{"metrics": [{"key": "n", "dataset": ACCOUNTS, "aggregate": "count"}], "group_by": ["region"]}
+		)
+		offered = {f["fieldname"]: f for f in page_api.get_dashboard_filter_fields([bills, accounts])}
+		region = offered["region"]
+		self.assertEqual(
+			(region["charts"], region["columns"], region["values_of"], region["values_column"]),
+			(2, {BILLS: "account.region"}, ACCOUNTS, "region"),
+		)
+		# a Link one link away; the key of the Dataset linked to is the Link itself, no path
+		self.assertEqual(offered["account_partner"]["label"], "Account \u203a Partner")
+		self.assertEqual(offered["account_partner"]["columns"], {BILLS: "account.partner"})
+		self.assertNotIn("account_account", offered)
+		entry = {k: region[k] for k in api.FILTER_KEYS if k in region}
+		dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"{PREFIX}{frappe.generate_hash(length=6)}",
+				"filters_json": json.dumps({"version": 1, "filters": [entry]}),
+				"items": [{"item_type": "Chart", "chart": c} for c in (bills, accounts)],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
+		values = {"region": ["North"]}
+		north = {a[0] for a in ACCOUNT_ROWS if a[1] == "North"}
+		billed = api.chart_result(bills, filters=values, dashboard=dashboard.name)
+		counted = api.chart_result(accounts, filters=values, dashboard=dashboard.name)
+		self.assertEqual(
+			{r[0]: r[-1] for r in billed["result"]["rows"]},
+			worked([b for b in BILL_ROWS if b[1] in north], lambda b: b[3]),
+		)
+		self.assertEqual({r[0]: r[-1] for r in counted["result"]["rows"]}, {"North": 2})
+		# its list is the values Accounts' rows hold
+		self.assertEqual(
+			page_api.search_dataset_keys(ACCOUNTS, column="region"),
+			[{"value": v} for v in ("East", "North", "South")],
+		)
+
+	def test_a_link_to_a_dataset_with_a_title_column_shows_its_title(self):
+		"""Ticket 220, C3: Partners titled by their tier; a chart grouped by the partner says the
+		title beside each key, and a filter's list finds a partner by it."""
+		doc = frappe.get_doc("Dataset", PARTNERS)
+		doc.title_column = "tier"
+		doc.save()
+		result = frappe.analytics.run(
+			{
+				"version": 2,
+				"metrics": [{"key": "billed", "dataset": BILLS, "aggregate": "sum", "field": "amount"}],
+				"group_by": ["account.partner"],
+			}
+		)
+		[group] = [c for c in result["columns"] if c["kind"] == "group"]
+		self.assertEqual(group["titles"], {"P1": "Gold", "P2": "Silver"})
+		self.assertEqual(
+			page_api.search_dataset_keys(PARTNERS, "silver"), [{"value": "P2", "label": "Silver"}]
+		)
+		doc.title_column = "partner"
+		doc.save()
+		self.assertIsNone(doc.title_column)
 
 	def test_a_key_column_offered_as_a_dashboard_filter_is_named_by_its_column(self):
 		"""Ticket 211: the key column of Accounts is offered by its own label, its Dataset beside it."""

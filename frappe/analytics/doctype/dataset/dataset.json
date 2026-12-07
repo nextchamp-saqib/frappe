@@ -20,6 +20,7 @@
   "columns_section",
   "columns",
   "key_column",
+  "title_column",
   "roles_section",
   "roles",
   "rows_section",
@@ -135,6 +136,12 @@
    "label": "Key Column"
   },
   {
+   "fieldname": "title_column",
+   "fieldtype": "Data",
+   "label": "Title Column",
+   "description": "The column whose value a linked row shows in place of its key, as a DocType's title field: a partner's name, not P01. Empty: the key."
+  },
+  {
    "fieldname": "roles_section",
    "fieldtype": "Section Break",
    "label": "Who May Read It"
@@ -205,7 +212,7 @@
  "icon": "table",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-07 18:00:00.000000",
+ "modified": "2026-12-07 21:22:44.420718",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

@@ -41,9 +41,9 @@ export function card_datasets(spec) {
 }
 
 /** Whether a dashboard filter reaches a Dataset with these columns: by its own column (`columns`
- * names it, server-side), or by its fieldname. */
+ * names it, server-side), a path through one of its Links (`account.country`), or its fieldname. */
 export function dataset_has(f, dataset, columns = []) {
-	const own = f.columns?.[dataset] || f.fieldname;
+	const own = (f.columns?.[dataset] || f.fieldname).split(".")[0];
 	return columns.some((c) => c.fieldname === own);
 }
 

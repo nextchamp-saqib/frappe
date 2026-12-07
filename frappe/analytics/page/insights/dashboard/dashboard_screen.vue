@@ -217,10 +217,11 @@ function cards_for(f) {
 							  }
 							: {
 									doctype,
+									// a field one link away (`customer.territory`) by its Link
 									has:
 										STANDARD.includes(f.fieldname) ||
 										(metas[doctype]?.fields || []).some(
-											(df) => df.fieldname === f.fieldname
+											(df) => df.fieldname === f.fieldname.split(".")[0]
 										),
 							  }
 					),

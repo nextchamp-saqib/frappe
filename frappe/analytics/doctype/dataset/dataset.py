@@ -50,6 +50,7 @@ class Dataset(Document):
 		refreshed_rows: DF.Int
 		roles: DF.Table[HasRole]
 		table: DF.Data | None
+		title_column: DF.Data | None
 	# end: auto-generated types
 
 	def validate(self):
@@ -87,6 +88,7 @@ class Dataset(Document):
 		datasets.check_columns(self.columns, names, label)
 		self.validate_options()
 		self.validate_key_column()
+		self.validate_title_column()
 		roles = [r.role for r in self.roles]
 		if len(set(roles)) != len(roles):
 			frappe.throw(_("{0}: a role is listed twice").format(label))
@@ -174,6 +176,20 @@ class Dataset(Document):
 				),
 				title=_("Key column"),
 			)
+
+	def validate_title_column(self):
+		"""The title names one of its columns, a row's other than its key, and a Dataset with a key:
+		what a Link to a row shows in place of the key."""
+		self.title_column = (self.title_column or "").strip() or None
+		if not self.title_column:
+			return
+		if self.title_column not in {c.fieldname for c in self.columns}:
+			frappe.throw(
+				_("Its title column {0} is none of its columns").format(frappe.bold(self.title_column)),
+				title=_("Title column"),
+			)
+		if not self.key_column or self.title_column == self.key_column:
+			self.title_column = None
 
 	def on_update(self):
 		standard.export(self)

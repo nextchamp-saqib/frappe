@@ -1187,10 +1187,11 @@ def _locked_message(denied: list[str]) -> str:
 # `match: "record"` filters each chart on the record its rows link to, by the field `fields` names
 # for its DocType (`Dashboard.validate` resolves them); without it, on the field named `fieldname`,
 # or in a chart on a Dataset, on the Dataset's column `columns` names for it. `link_to: "Dataset"`:
-# its values are the keys of the Dataset `options`.
+# its values are the keys of the Dataset `options`. `values_of` and `values_column`: a text column's
+# values are those of that Dataset's column, which its list offers.
 FILTER_KEYS = (
 	*("label", "fieldname", "fieldtype", "options", "default", "note", "applies_to"),
-	*("match", "fields", "columns", "link_to"),
+	*("match", "fields", "columns", "link_to", "values_of", "values_column"),
 )
 
 

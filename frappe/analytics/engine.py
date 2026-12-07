@@ -801,6 +801,7 @@ class Query:
 			result["empty_periods_not_filled"] = True
 		if self.is_sub_query:
 			return result
+		result["columns"] = datasets.titled_columns(result["columns"], rows)
 		if limits := limits_of(self.spec):
 			result["limited_by"] = limits
 		if apart := self.in_each_currency():

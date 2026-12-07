@@ -239,4 +239,23 @@ test("a dashboard filter reaches a Dataset card by its own column", () => {
   assert.equal(dataset_has(f, "Accounts", [{ fieldname: "name" }]), true);
   assert.equal(dataset_has(f, "Bills", [{ fieldname: "account" }]), true);
   assert.equal(dataset_has(f, "Partners", [{ fieldname: "tier" }]), false);
+  // one link away: a card reaches Account › Country through its account (ticket 220, C3)
+  const country = {
+    fieldname: "account_country",
+    columns: { Bills: "account.country" },
+  };
+  assert.equal(dataset_has(country, "Bills", [{ fieldname: "account" }]), true);
+  assert.equal(
+    dataset_has(country, "Partners", [{ fieldname: "tier" }]),
+    false
+  );
+  assert.deepEqual(
+    clean_filter({
+      ...country,
+      values_of: "Accounts",
+      values_column: "country",
+      x: 1,
+    }),
+    { ...country, values_of: "Accounts", values_column: "country" }
+  );
 });
