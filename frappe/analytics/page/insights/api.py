@@ -791,11 +791,11 @@ def add_dataset_columns(
 					entry["of_dataset"] = c.options
 				if c.get("values_of"):
 					entry.update(values_of=c.values_of, values_column=c.values_column)
-			if (id(entry), name) in reached:
-				# a Dataset reaches a filter once: by its own column before a path (`account`, not
-				# `workspace.account`)
+			if (id(entry), name, card) in reached:
+				# a card's Dataset reaches a filter once: by its own column before a path (`account`,
+				# not `workspace.account`)
 				continue
-			reached.add((id(entry), name))
+			reached.add((id(entry), name, card))
 			if own != entry["fieldname"]:
 				entry.setdefault("columns", {})[name] = own
 			# the Datasets it is a column of, which + Filter lists it under (216's ux 6)

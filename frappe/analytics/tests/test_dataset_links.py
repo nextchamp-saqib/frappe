@@ -568,6 +568,9 @@ class TestDatasetLinks(IntegrationTestCase):
 		# named by the column a card has (Accounts' own partner), the path beside it
 		self.assertEqual(offered["partner"]["columns"], {BILLS: "account.partner"})
 		self.assertNotIn("account_account", offered)
+		# two cards on one Dataset are two cards it reaches, by the path as by its own column
+		billed_twice = page_api.get_dashboard_filter_fields([bills, bills, accounts])
+		self.assertEqual({f["fieldname"]: f["charts"] for f in billed_twice}["region"], 3)
 		entry = {k: region[k] for k in api.FILTER_KEYS if k in region}
 		dashboard = frappe.get_doc(
 			{
