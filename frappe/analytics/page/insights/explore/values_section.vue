@@ -1251,6 +1251,7 @@ function metric_doc(n) {
 				:part_label="part_label"
 				:part_format="format_of"
 				:pick_part="() => pick_own_part(pick_field)"
+				:narrowed_by="editing?.where?.length ? where_words(editing.where) : ''"
 				:sample="sample"
 				:format_value="format_value"
 				:done="done"

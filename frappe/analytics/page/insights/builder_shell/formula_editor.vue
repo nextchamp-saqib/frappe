@@ -31,6 +31,8 @@ const props = defineProps({
 	part_format: { type: Function, default: () => "number" },
 	// picks a value of the step's source as a part of the formula's own; null when left
 	pick_part: { type: Function, required: true },
+	// what narrows the formula's own parts and not the step's values ("Only where…"), in words
+	narrowed_by: { type: String, default: "" },
 	// the result's last row: { label, value_of(token), currency? }, or one such per row of its
 	// last period where a group keeps currencies apart (one per currency); or null
 	sample: { type: [Object, Array], default: null },
@@ -59,16 +61,25 @@ const name = (t) =>
 const box = ref(null);
 // a number still being typed counts as typed
 const typed = ref("");
-// what a chip can name: the step's other values, then the formula's own parts
-const choices = computed(() => [
-	...props.values.map((v) => ({ key: `v:${v.id}`, label: v.label, token: { v: v.id } })),
-	...parts.value.map((p, k) => ({
-		key: `part:${k}`,
-		label: props.part_label(p),
-		hint: __("its own"),
-		token: { part: k },
-	})),
-]);
+// what a chip can name: the step's other values, then the formula's own parts. An own part that
+// reads what a value of the step reads is offered once, as that value; one the formula narrows
+// says by what, so two chips of one name never differ unsaid
+const choices = computed(() => {
+	const shown = new Set(props.values.map((v) => v.label));
+	return [
+		...props.values.map((v) => ({ key: `v:${v.id}`, label: v.label, token: { v: v.id } })),
+		...parts.value
+			.map((p, k) => ({
+				key: `part:${k}`,
+				label: props.part_label(p),
+				hint: props.narrowed_by
+					? __("only where {0}", [props.narrowed_by])
+					: __("its own"),
+				token: { part: k },
+			}))
+			.filter((c) => props.narrowed_by || !shown.has(c.label)),
+	];
+});
 const gone = (t) => (t.v ? !by_id.value.has(t.v) : !parts.value[t.part]);
 async function add_part() {
 	const n = await props.pick_part();
