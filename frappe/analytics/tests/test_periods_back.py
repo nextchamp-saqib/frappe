@@ -209,6 +209,15 @@ class TestPeriodsBack(IntegrationTestCase):
 		own = RunOptions(compare_to_date=True, number=True)
 		with self.freeze_time("2024-06-20"):
 			self.assertNotIn("compare", run(spec(flow(), range={"last": 60, "unit": "day"}), own))
+		# a calendar range or fixed dates: no span before (old cards draw no new change)
+		with self.freeze_time("2024-06-20"):
+			for calendar in (
+				{"calendar": "current", "unit": "year"},
+				{"from": "2024-03-01", "to": "2024-03-31"},
+				{"last": 2, "unit": "month", "periods": "to_date"},
+			):
+				options = RunOptions(compare_to_date=True, number=True)
+				self.assertNotIn("compare", run(spec(flow(), interval=None, range=calendar), options))
 		# no range: no span to move
 		with self.freeze_time("2024-06-20"):
 			self.assertNotIn(

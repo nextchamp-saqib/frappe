@@ -823,11 +823,15 @@ class Query:
 		(`options.Number.compare`): its period's values over the same days that far before. Its period is the last one it reads, or,
 		with no interval, its range up to today; one with no rows a year before has no value. With no
 		interval, its change against the period before is against the span of the same days just
-		before its range ("last 30 days" against the 30 days before them)."""
+		before its rolling range ("last 30 days" against the 30 days before them); a calendar or fixed
+		range has none."""
 		kind = self.options.compare
 		if not self.compare_to_date or self.group_by:
 			return None
-		span = not self.interval and kind in (None, "previous")
+		# only a rolling range ("last 30 days") has a span before of the same days: a calendar range
+		# ("this year") or fixed dates would be read against days that are no period of their own
+		rolling = isinstance(self.range, RollingRange) and not self.range.periods
+		span = not self.interval and kind in (None, "previous") and rolling
 		if kind in (None, "previous") and not span:
 			return None
 		if not span and kind != "year" and not self.interval:
