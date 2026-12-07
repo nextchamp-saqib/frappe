@@ -4,10 +4,11 @@
 import json
 
 import frappe
-from frappe import _
+from frappe import _, _lt
 from frappe.analytics import check_enabled, columns, datasets, engine, standard
 from frappe.analytics.spec import MAX_CALCULATED_DEPTH, Related, Rows, Source, key_of
 from frappe.model.document import Document
+from frappe.utils import strip_html
 
 
 class AnalyticsColumn(Document):
@@ -226,3 +227,106 @@ def column_users(name: str) -> dict:
 	check_enabled()
 	frappe.has_permission("Analytics Column", "read", name, throw=True)
 	return users(name)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def columns_list() -> list[dict]:
+	"""The list "Columns" under Definitions (decision 4 A): every saved column the user may read,
+	with what it does, what uses it, and why it no longer reads, if it does not (R251, R252)."""
+	check_enabled()
+	out = []
+	for row in frappe.get_list(
+		"Analytics Column",
+		fields=[
+			"name",
+			"label",
+			"fieldname",
+			"source_type",
+			"source",
+			"description",
+			"is_standard",
+			"modified",
+		],
+		order_by="modified desc",
+		limit_page_length=0,
+	):
+		doc = frappe.get_doc("Analytics Column", row.name)
+		used = users(row.name)
+		entry = {
+			**row,
+			"column": json.loads(doc.column or "{}"),
+			"labels": {},
+			"charts": used["charts"],
+			"metrics": used["metrics"],
+			"columns": used["columns"],
+			"problem": "",
+		}
+		try:
+			c = doc.parsed()
+			entry["labels"] = {n: label_of(doc, n) for n in [*columns.reads(c), *_paths(c)]}
+			if isinstance(c, Related):
+				entry["words"] = related_words(c)
+			doc.check_name(c)
+			engine.check_rows(doc.rows(c))
+		except (frappe.ValidationError, frappe.PermissionError) as e:
+			entry["problem"] = strip_html(str(e))
+			frappe.clear_last_message()
+		out.append(entry)
+	return out
+
+
+AGGREGATES = {
+	"count": _lt("Count"),
+	"sum": _lt("Sum"),
+	"avg": _lt("Average"),
+	"min": _lt("Minimum"),
+	"max": _lt("Maximum"),
+	"first": _lt("First"),
+	"last": _lt("Last"),
+}
+
+
+def related_words(c) -> str:
+	"""A related value in words: "Plan Moves: Minimum of Moved On, To Paid is Yes"."""
+	from frappe.analytics.api import condition_words, dataset_named_field
+
+	source = c.dataset or c.doctype
+
+	def field(name):
+		if c.dataset:
+			f = dataset_named_field(c.dataset, name) or {}
+			return f.get("label") or name, f.get("fieldtype")
+		df = frappe.get_meta(c.doctype).get_field(name)
+		return (_(df.label), df.fieldtype) if df else (name, None)
+
+	what = str(AGGREGATES.get(c.aggregate, c.aggregate))
+	if c.field and c.aggregate != "count":
+		what = _("{0} of {1}").format(what, field(c.field)[0])
+	conditions = []
+	for f in c.filters or ():
+		label, fieldtype = field(f[0])
+		check = fieldtype == "Check"
+		conditions.append(condition_words(label, f, kind="list" if check else None, check=check))
+	return ", ".join([f"{_(source)}: {what}", *conditions])
+
+
+def _paths(c) -> list[str]:
+	return [] if isinstance(c, Related) else c.names()
+
+
+def label_of(doc, name: str) -> str:
+	"""A name a column reads, in a person's words: "Workspace > Signed Up", joined by the path sign."""
+	from frappe.analytics.api import dataset_named_field
+
+	saved = columns.of_source(doc.source_type, doc.source)
+	if name in saved:
+		return saved[name][1].label or name
+	if doc.source_type == "Dataset":
+		return (dataset_named_field(doc.source, name) or {}).get("label") or name
+	labels, doctype = [], doc.source
+	for part in name.split("."):
+		df = frappe.get_meta(doctype).get_field(part) if doctype else None
+		labels.append(_(df.label) if df else _(frappe.unscrub(part)))
+		doctype = df.options if df and df.fieldtype == "Link" else None
+	return " \u203a ".join(labels)

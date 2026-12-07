@@ -37,6 +37,7 @@ import {
 } from "./new_columns.js";
 import { is_numeric, related_of, source_of, spec_filters, steps_for } from "./state.js";
 import { list_columns, list_rows } from "./result_columns.js";
+import { change_words } from "./saved_columns.js";
 import { cell_text, value_formats } from "../builder_shell/result_format.js";
 import { left_out_note } from "../chart/chart_config.js";
 
@@ -410,6 +411,16 @@ const save_label = computed(() =>
 		? __("Save on {0}", [__(step.value?.source?.label || step.value?.source?.name || "")])
 		: ""
 );
+// a saved column changed here: what uses it changes too, said before the save (R254)
+const saved_name = own_key && ex.saved_of ? ex.saved_of(own_key) : null;
+const users_words = ref("");
+if (saved_name)
+	change_words(
+		call,
+		saved_name,
+		__(step.value?.source?.label || step.value?.source?.name || ""),
+		__
+	).then((w) => (users_words.value = w));
 const saving = ref(false);
 async function save_on_source() {
 	if (why_not.value || saving.value) return;
@@ -633,6 +644,9 @@ onMounted(() =>
 					/>
 				</label>
 			</template>
+			<p v-if="users_words" class="text-p-sm text-ink-gray-6" data-column-users>
+				{{ users_words }}
+			</p>
 			<span class="sr-only">{{ kind_label }}</span>
 		</EditorStep>
 	</div>
