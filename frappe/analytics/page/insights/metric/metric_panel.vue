@@ -493,7 +493,13 @@ const format_text = computed(() =>
 					:key="p"
 					icon="lucide-sigma"
 					:label="p"
-					:broken="m.missing_parts.value.includes(p) ? __('No such metric') : ''"
+					:broken="
+						m.missing_parts.value.includes(p)
+							? __('No such metric')
+							: m.locked_parts.value.includes(p)
+							? __('You cannot read what it reads')
+							: ''
+					"
 					:removable="false"
 					:focus_key="`part:${p}`"
 					:data-row="`part:${p}`"

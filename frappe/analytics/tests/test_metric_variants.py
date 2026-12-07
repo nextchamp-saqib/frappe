@@ -8,7 +8,7 @@ import json
 import frappe
 from frappe.analytics import api
 from frappe.analytics.engine import run
-from frappe.analytics.page.insights.api import in_words, search_metrics
+from frappe.analytics.page.insights.api import in_words, locked_metrics, search_metrics
 from frappe.analytics.spec import (
 	CURRENT_VERSION,
 	SpecError,
@@ -219,6 +219,8 @@ class TestMetricVariants(IntegrationTestCase):
 			ratio.apply_fieldlevel_read_permissions()
 			self.assertEqual(json.loads(ratio.spec)["parts"][0]["filters"], [["seen", "is", "set"]])
 			parse_stored_metric(ratio.spec, ratio.name)
+			# its page names the base as locked, not as missing (R277)
+			self.assertEqual(locked_metrics([LOCKED, BASE, "MV No Such"]), [LOCKED])
 		for spec in specs:
 			self.assertEqual(api.chart_access(spec), [])
 

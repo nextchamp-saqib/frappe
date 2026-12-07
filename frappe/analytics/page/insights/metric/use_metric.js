@@ -376,8 +376,9 @@ export function use_metric(props) {
 			: []
 	);
 
-	// a part that is no Metric the user can read: refused where it is typed, as Save refuses it
-	const known_parts = reactive({}); // name -> whether it is one
+	// a part that is no Metric the user can read: refused where it is typed, as Save refuses it.
+	// One the user may see but not compute (it reads a source they cannot) says so (R277)
+	const known_parts = reactive({}); // name -> true, false (none), or "locked"
 	watch(
 		parts,
 		async (names) => {
@@ -388,7 +389,16 @@ export function use_metric(props) {
 					names: asked,
 				});
 				const have = new Set((found || []).map((x) => x.name));
-				for (const n of asked) known_parts[n] = have.has(n);
+				const other = asked.filter((n) => !have.has(n));
+				const locked = new Set(
+					other.length
+						? await call("frappe.analytics.page.insights.api.locked_metrics", {
+								names: other,
+						  })
+						: []
+				);
+				for (const n of asked)
+					known_parts[n] = have.has(n) ? true : locked.has(n) ? "locked" : false;
 			} catch {
 				// not known either way: the query says what it cannot read
 			}
@@ -396,6 +406,7 @@ export function use_metric(props) {
 		{ immediate: true }
 	);
 	const missing_parts = computed(() => parts.value.filter((n) => known_parts[n] === false));
+	const locked_parts = computed(() => parts.value.filter((n) => known_parts[n] === "locked"));
 	const invalid = computed(() =>
 		missing_parts.value.length
 			? __("No metric named {0}", [missing_parts.value.join(", ")])
@@ -683,6 +694,7 @@ export function use_metric(props) {
 		value_label,
 		parts,
 		missing_parts,
+		locked_parts,
 		invalid,
 		number,
 		by_month,

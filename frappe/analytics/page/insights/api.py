@@ -21,6 +21,7 @@ from frappe.analytics.api import (
 	CHARTS_READ,
 	MAX_PAGE,
 	STANDARD_FIELDS,
+	_denied_sources,
 	_locked_message,
 	_parsed,
 	chart_access,
@@ -1549,6 +1550,23 @@ def _named_field(doctype: str, fieldname: str, parent_doctype: str | None = None
 	else:
 		return None
 	return {"fieldname": fieldname, **field, **_field_rights(doctype, fieldname, parent)}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def locked_metrics(names: str | list) -> list[str]:
+	"""Of these names, the saved Metrics the user may open but not compute, as a formula's or a
+	variant's part: it reads a source they may not read, so it is locked, not missing (R277)."""
+	check_enabled()
+	out = []
+	for name in loads(names) or []:
+		if not isinstance(name, str) or not frappe.db.exists("Metric", name):
+			continue
+		if frappe.has_permission("Metric", "read", name) and _denied_sources(
+			Spec(metrics=(SavedMetric(name, "m"),))
+		):
+			out.append(name)
+	return out
 
 
 @frappe.whitelist()
