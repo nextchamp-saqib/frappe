@@ -15,6 +15,7 @@ import dataclasses
 import datetime
 import itertools
 import json
+import math
 import operator
 import re
 from dataclasses import dataclass, replace
@@ -74,6 +75,7 @@ from frappe.analytics.spec import (
 	FormulaMetric,
 	RangeGroup,
 	Related,
+	RelativeDate,
 	RollingRange,
 	Rows,
 	SavedMetric,
@@ -84,6 +86,7 @@ from frappe.analytics.spec import (
 	balance_date_filter_words,
 	balance_runs_words,
 	dump_filter,
+	dump_period_kind,
 	dump_step,
 	filter_fields,
 	is_currency_code,
@@ -91,6 +94,7 @@ from frappe.analytics.spec import (
 	parse,
 	parse_formula,
 	parse_stored_metric,
+	periods_back,
 	previous_needs_time_words,
 	saved_parts,
 )
@@ -234,7 +238,7 @@ def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 		m
 		for m in metrics
 		if m.show_as
-		or getattr(m, "offset", None) == "previous"
+		or periods_back(getattr(m, "offset", None))
 		or set(FORMULA_REF.findall(getattr(m, "formula", None) or "")) & gone
 	]:
 		gone |= {m.key for m in dropped}
@@ -547,7 +551,7 @@ class Query:
 			frappe.throw(
 				_("{0} compares each period with the one before: pick a time interval").format(resolved.label)
 			)
-		if resolved.offset == "previous" and not self.interval:
+		if periods_back(resolved.offset) and not self.interval:
 			frappe.throw(previous_needs_time_words(resolved.label))
 		if resolved.show_as == "running_total" and self.reads_balance(resolved):
 			frappe.throw(balance_runs_words(resolved.label))
@@ -670,7 +674,7 @@ class Query:
 			result["left_out"] = left_out
 		if partial := self.partial_periods(keys or self.last_period_read()):
 			result["partial"] = partial
-		if compare := self.number_against_year_before(keys or self.last_period_read()):
+		if compare := self.number_against_before(keys or self.last_period_read()):
 			result["compare"] = compare
 		if self.range:
 			# the days the numbers cover, for a card to say
@@ -795,12 +799,19 @@ class Query:
 			}
 		return out
 
-	def number_against_year_before(self, keys) -> dict | None:
-		"""A Number card whose change is against a year before (`options.Number.compare`): its
-		period's values over the same days a year before. Its period is the last one it reads, or,
+	def number_against_before(self, keys) -> dict | None:
+		"""A Number card whose change is against a year before or N periods before
+		(`options.Number.compare`): its period's values over the same days that far before. Its period is the last one it reads, or,
 		with no interval, its range up to today; one with no rows a year before has no value."""
-		if not (self.compare_to_date and self.options.compare == "year") or self.group_by:
+		kind = self.options.compare
+		if not self.compare_to_date or kind in (None, "previous") or self.group_by:
 			return None
+		if kind != "year" and not self.interval:
+			frappe.throw(
+				_(
+					"A change against {0} periods before needs an interval: add one, or compare with a year before"
+				).format(kind)
+			)
 		if self.interval == "hour" or self.reads_offset():
 			return None
 		start, _end = self.date_bounds()
@@ -816,7 +827,7 @@ class Query:
 			first = getdate(period)
 			start = max(first, start) if start else first
 			up_to = min(up_to, period_last(self.interval, first))
-		start, up_to = moment_before("year", self.interval, start), end_before("year", self.interval, up_to)
+		start, up_to = moment_before(kind, self.interval, start), end_before(kind, self.interval, up_to)
 		result = self.sub_query(
 			replace(self.spec, time=None, group_by=()),
 			replace(self.options, time_range=DateRange(str(start) if start else None, str(up_to))),
@@ -837,7 +848,7 @@ class Query:
 			else:
 				values[m.key] = None
 		return {
-			"against": "year",
+			"against": dump_period_kind(kind),
 			"period": period,
 			"from": str(start) if start else None,
 			"to": str(up_to),
@@ -857,8 +868,8 @@ class Query:
 				continue
 			index = dims + j
 			values = [row[index] for row in rows]
-			if how in NEEDS_TIME and metric.compare == "year":
-				shown = self.changes_from_year_before(metric, rows, dims, values, how == "percent_change")
+			if how in NEEDS_TIME and metric.compare not in (None, "previous"):
+				shown = self.changes_from_before(metric, rows, dims, values, how == "percent_change")
 			elif how in NEEDS_TIME:
 				shown = self.changes(rows, dims, values, percent=how == "percent_change")
 			elif how == "running_total":
@@ -983,12 +994,13 @@ class Query:
 				out.append(value - previous)
 		return out
 
-	def changes_from_year_before(self, metric, rows, dims, values, percent: bool) -> list:
-		"""Each period against the same period a year before, for the same group, read over the range
-		a year before (`before`). No value a year before gives no change."""
+	def changes_from_before(self, metric, rows, dims, values, percent: bool) -> list:
+		"""Each period against the same period a year before, or N periods before (`compare`), for
+		the same group, read over the range that far before (`before`). No value then gives no
+		change."""
 		out = []
 		for row, value in zip(rows, values, strict=True):
-			then = self.value_before(metric, "year", tuple(row[:dims]))
+			then = self.value_before(metric, metric.compare, tuple(row[:dims]))
 			if value is None or then is None:
 				out.append(None)
 			elif percent:
@@ -1268,6 +1280,20 @@ class Query:
 		)
 		return applied
 
+	def check_relative_days(self, metric, filters, links):
+		"""A day before today compares a date: a number or a text compared with one reads a wrong
+		count on MariaDB, not an error."""
+		for f in leaves(filters):
+			if isinstance(f[2], RelativeDate) and links.fieldtype_of(f[0], self.derived) not in (
+				"Date",
+				"Datetime",
+			):
+				frappe.throw(
+					_("{0}: a day before today compares a date, and {1} is not one").format(
+						metric.label, frappe.bold(f[0])
+					)
+				)
+
 	def check_permitted(self, metric, f: Filter, df, source):
 		"""A filter that names a record of a Link the user's User Permissions restrict, and not one
 		of theirs: the answer would be an empty result that reads as zero."""
@@ -1317,6 +1343,7 @@ class Query:
 				frappe.throw(
 					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
 				)
+		self.check_relative_days(metric, [*metric.filters, *self.filters], links)
 		if metric.currency:
 			links.amount_currency_path(metric.field, self.derived, metric.currency, strict=True)
 		self.check_each(metric)
@@ -1687,6 +1714,7 @@ class Query:
 			tree_of=lambda name: links.link_target_of(name, self.derived),
 		)
 		self.time_filter(metric, filters, read.has_field)
+		self.check_relative_days(metric, filters, links)
 		read.own, read.filters = len(metric.filters), filters
 		# what every query of the read takes, a number's own filters aside: a summary reads no more
 		links.reach = [
@@ -2329,9 +2357,9 @@ def metric_column(metric, query):
 			# a balance at each period's end does not add up across periods: its total is its last
 			column.update(aggregate=None, total="last")
 	if metric.offset:
-		column["offset"] = metric.offset
+		column["offset"] = dump_period_kind(metric.offset)
 	if metric.compare and metric.show_as:
-		column["compare"] = metric.compare
+		column["compare"] = dump_period_kind(metric.compare)
 	if isinstance(metric, FormulaMetric):
 		column["formula"] = metric.formula
 	if how := metric.show_as:
@@ -2448,6 +2476,7 @@ _ARITHMETIC = {
 	"Sub": operator.sub,
 	"Mult": operator.mul,
 	"Div": operator.truediv,
+	"Pow": operator.pow,
 }
 
 
@@ -2466,6 +2495,13 @@ def evaluate(node, values: dict):
 		return None
 	if op.__name__ == "Div" and not b:
 		return None
+	if op.__name__ == "Pow":
+		# a root of a negative number, 0 to a negative power and a power too large to hold are no value
+		try:
+			out = operator.pow(float(a), float(b))
+		except (ZeroDivisionError, OverflowError):
+			return None
+		return out if isinstance(out, float) and math.isfinite(out) else None
 	return _ARITHMETIC[op.__name__](a, b)
 
 

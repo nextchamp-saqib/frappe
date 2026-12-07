@@ -100,6 +100,7 @@ export function new_step(source) {
 		compare: null, // no group: an interval to compare the last period with the one before
 		// over time: "beside" each value its value a year before, or "change" on it (31 B)
 		year_before: null,
+		year_back: null,
 		date_field: null, // the date a number or a comparison reads, when no group names one
 		// false for a spec whose numbers named no date: none is added for them
 		picks_date_field: true,
@@ -628,7 +629,11 @@ function step_spec(steps, i, ctx) {
 	else if (!step.group.length && step.compare && date_field)
 		time.interval = SPEC_UNITS[step.compare];
 	// a year before matches each period with the same one a year before: over time only
-	if (step.year_before && dated) spec.metrics = with_year_before(metrics, step.year_before, __);
+	if (step.year_before && dated)
+		spec.metrics = with_year_before(metrics, step.year_before, __, {
+			back: step.year_back || null,
+			grain: SPEC_UNITS[dated.interval],
+		});
 	if (step.range && date_field) time.range = { ...step.range };
 	if (Object.keys(time).length) spec.time = time;
 	const groups = step.group.filter((g) => !g.interval).map((g) => group_of(step, g));
@@ -879,7 +884,7 @@ function group_of(step, g) {
 const has_number = (v) => v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v));
 
 /** The values of related records a step's new columns bring, as the spec's `related`. */
-function related_of(step) {
+export function related_of(step) {
 	return step.calculated
 		.filter((c) => c.related)
 		.map((c) => {
@@ -1251,7 +1256,12 @@ export function reconcile(before, after, ctx = {}) {
 		// a year before needs a period by a grain: a change to Any time takes it, and says so (31 B)
 		if (steps[j].year_before && !compares_a_year(steps[j])) {
 			steps[j].year_before = null;
-			gone.push(__("A year before"));
+			gone.push(
+				steps[j].year_back
+					? __("{0} periods before", [steps[j].year_back])
+					: __("A year before")
+			);
+			steps[j].year_back = null;
 		}
 	}
 	return { steps, gone };
@@ -1755,6 +1765,7 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (year.mode) {
 		if (!step.group.some((g) => g.interval)) return null;
 		step.year_before = year.mode;
+		step.year_back = year.back || null;
 	}
 	if (spec.time?.range) step.range = { ...spec.time.range };
 	for (const r of spec.related || []) step.calculated.push(related_from_spec(r));
@@ -1911,6 +1922,8 @@ function related_from_spec(r) {
 			avg: "Average",
 			min: "Smallest",
 			max: "Largest",
+			first: "First of",
+			last: "Last of",
 			count_distinct: "Count",
 		}[r.aggregate] || "Count";
 	return {
@@ -2082,13 +2095,29 @@ export const RELATED_AGGREGATES = [
 	{ value: "Largest", label: "Maximum", engine: "max", needs: "number" },
 	{ value: "First", label: "Minimum", engine: "min", needs: "date" },
 	{ value: "Latest", label: "Maximum", engine: "max", needs: "date" },
+	{ value: "First of", label: "First", engine: "first", needs: "any" },
+	{ value: "Last of", label: "Last", engine: "last", needs: "any" },
 ];
 
 /** "Payment Entry: Count", "Sales Invoice: Minimum of Posting Date", "Customer › Sales Invoice:
  * Sum of Grand Total", in the value picker's words. */
-export function related_label({ name, how, field_label, via_label, where = "" }) {
+export function related_label({
+	name,
+	how,
+	field_label,
+	via_label,
+	where = "",
+	order_label = "",
+}) {
 	const word = RELATED_AGGREGATES.find((a) => a.value === how) || RELATED_AGGREGATES[0];
-	const what = word.value === "Count" ? "Count" : `${word.label} of ${field_label}`;
+	const what =
+		word.value === "Count"
+			? "Count"
+			: word.needs === "any"
+			? `${word.label} ${field_label}${
+					order_label && order_label !== field_label ? ` by ${order_label}` : ""
+			  }`
+			: `${word.label} of ${field_label}`;
 	return path_label([via_label, `${name}: ${what}${where ? ` where ${where}` : ""}`]);
 }
 
@@ -2105,11 +2134,20 @@ export function related_column({
 	label = null,
 	fieldname = null,
 	where_words = "",
+	order_by = null, // first and last: the date field earliest means
+	order_label = null,
 }) {
 	const word = RELATED_AGGREGATES.find((a) => a.value === how) || RELATED_AGGREGATES[0];
 	const shown =
 		label ||
-		related_label({ name: entry.name, how, field_label, via_label, where: where_words });
+		related_label({
+			name: entry.name,
+			how,
+			field_label,
+			via_label,
+			where: where_words,
+			order_label: word.needs === "any" ? order_label : "",
+		});
 	const related = {
 		doctype: entry.doctype,
 		link_field: entry.link_field,
@@ -2117,9 +2155,11 @@ export function related_column({
 	};
 	if (via) related.via = via;
 	if (word.needs && field) related.field = field;
+	if (word.needs === "any" && order_by) related.order_by = order_by;
 	if (filters?.length) related.filters = filters.map((f) => [...f]);
 	let fieldtype = "Int";
 	if (word.value === "Average") fieldtype = field_type === "Currency" ? "Currency" : "Float";
+	else if (word.needs === "any") fieldtype = field_type || "Data";
 	else if (word.needs) fieldtype = field_type || (word.needs === "date" ? "Date" : "Float");
 	return {
 		fieldname: fieldname || scrub(shown),

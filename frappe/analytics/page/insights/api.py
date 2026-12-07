@@ -1161,10 +1161,11 @@ def preview_column(
 	calculated: str | list | None = None,
 	filters: str | list | None = None,
 	limit: int = 5,
+	related: str | list | None = None,
 ) -> dict:
 	"""A new column on a few rows of its source, before it is saved, as the session user: each row's
-	name, the fields the column reads and its value. `calculated` are the columns before it, which
-	it may read. A column this source cannot make comes back as `reason`, in words a person reads,
+	name, the fields the column reads and its value. `calculated` are the columns before it, and
+	`related` the values of related records the step brings, which it may read. A column this source cannot make comes back as `reason`, in words a person reads,
 	not as an error."""
 	check_enabled()
 	value = {
@@ -1172,6 +1173,7 @@ def preview_column(
 		"source": loads(source),
 		"calculated": [*(loads(calculated) or []), loads(column)],
 		"filters": loads(filters) or [],
+		**({"related": loads(related)} if related else {}),
 	}
 	try:
 		query = parse_rows(value)
@@ -1201,6 +1203,7 @@ def column_left_out(value: dict, doctype: str, key: str) -> list[dict]:
 			{"key": f"sum_of_{key}", "label": label, "doctype": doctype, "aggregate": "sum", "field": key}
 		],
 		"filters": value["filters"],
+		**({"related": value["related"]} if value.get("related") else {}),
 	}
 	return engine.run(parse(spec)).get("left_out") or []
 

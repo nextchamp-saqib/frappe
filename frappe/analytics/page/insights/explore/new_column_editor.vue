@@ -35,7 +35,7 @@ import {
 	typed_value,
 	why_not as column_why_not,
 } from "./new_columns.js";
-import { is_numeric, source_of, spec_filters } from "./state.js";
+import { is_numeric, related_of, source_of, spec_filters } from "./state.js";
 import { list_columns, list_rows } from "./result_columns.js";
 import { cell_text, value_formats } from "../builder_shell/result_format.js";
 import { left_out_note } from "../chart/chart_config.js";
@@ -103,8 +103,7 @@ function own(row) {
 	if (!row?.field) return null;
 	return ex.take(row.field);
 }
-const may_read = (f) =>
-	f && !f.each && f.fieldname !== own_key && !later.value.has(f.fieldname) && !f.related;
+const may_read = (f) => f && !f.each && f.fieldname !== own_key && !later.value.has(f.fieldname);
 function level_of(accept, title, placeholder, extra = null) {
 	const takes = (f) => may_read(f) && accept(f);
 	const level = fields_level(ex, {
@@ -330,6 +329,7 @@ async function ask(column) {
 			column: { ...column, key },
 			calculated: spec_columns({ calculated: earlier_columns(s, own_key) }),
 			filters: s.filters.length ? spec_filters(s.filters, s.joins) : undefined,
+			related: related_of(s).length ? related_of(s) : undefined,
 			limit: 3,
 		});
 		if (mine !== asked) return;

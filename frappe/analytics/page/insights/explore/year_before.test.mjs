@@ -291,3 +291,77 @@ test("a period of Any time takes a year before with it, and says so", () => {
   assert.equal(out.steps[0].year_before, null);
   assert.deepEqual(out.gone, ["A year before"]);
 });
+
+test("N periods before: the same two, named by the grain, and read back with N", () => {
+  const out = with_year_before([count], "beside", undefined, {
+    back: 3,
+    grain: "month",
+  });
+  assert.deepEqual(
+    out.map((m) => [m.key, m.label, m.offset || null, m.compare || null]),
+    [
+      ["members", "New members", null, null],
+      ["members_3_before", "3 months before", { periods: 3 }, null],
+      ["members_vs_3", "Change", null, { periods: 3 }],
+    ]
+  );
+  assert.deepEqual(year_before_of(out), {
+    metrics: [count],
+    mode: "beside",
+    back: 3,
+  });
+  const change = with_year_before([count], "change", undefined, {
+    back: 2,
+    grain: "quarter",
+  });
+  assert.equal(change[1].label, "% change on 2 quarters before");
+  assert.deepEqual(year_before_of(change), {
+    metrics: [count],
+    mode: "change",
+    back: 2,
+  });
+  // a year before and N periods before in one chart is no shape the period says
+  assert.equal(year_before_of([...out, { ...change[1], key: "x" }]), null);
+});
+
+test("a step against N periods before writes them, and opens on them", () => {
+  const step = new_step({ type: "DocType", name: "Member" });
+  step.date_field = "joined_on";
+  step.group = [{ field: "joined_on", interval: "Monthly" }];
+  step.numbers = [{ kind: "field", aggregate: "Count", id: "a" }];
+  step.year_before = "change";
+  step.year_back = 6;
+  const spec = to_spec([step], 0);
+  assert.deepEqual(spec.metrics[1].compare, { periods: 6 });
+  const [back] = steps_from_spec(spec);
+  assert.equal(back.year_before, "change");
+  assert.equal(back.year_back, 6);
+});
+
+test("N periods before is drawn and said as a year before is", () => {
+  const time = { name: "period", kind: "time", interval: "month" };
+  const value = { name: "n", kind: "metric" };
+  const back = { name: "n_3_before", kind: "metric", offset: { periods: 3 } };
+  const change = {
+    name: "n_vs_3",
+    kind: "metric",
+    show_as: "percent_change",
+    compare: { periods: 3 },
+  };
+  assert.deepEqual(
+    year_before_drawn([value, back, change]).map((m) => m.name),
+    ["n", "n_3_before"]
+  );
+  assert.deepEqual(
+    year_before_drawn([value, change]).map((m) => m.name),
+    ["n_vs_3"]
+  );
+  assert.equal(
+    reading_words([time, value, back, change]),
+    ", beside the same months 3 months before"
+  );
+  assert.equal(
+    reading_words([time, change]),
+    ", against the same months 3 months before"
+  );
+});

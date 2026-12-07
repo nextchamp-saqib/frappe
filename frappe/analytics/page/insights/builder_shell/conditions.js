@@ -9,9 +9,12 @@
 //   a date    a period's words | { between }      ↔  "timespan" (Desk's), "between"
 //             { before } | { after }              ↔  "<", ">" (the day itself is out, as Desk's
 //                                                   Before and After leave it out)
+//             { ago, unit }                       ↔  "<=" { ago, unit }: a day at least so long
+//                                                   before today, whichever day it is
 //   any kind  { set: true | false }               ↔  "is", "set" | "not set": what empty is, is
 //                                                   the engine's (IS_SET_EMPTY_VALUES)
 import { OPERATORS } from "./item_summary.js";
+import { ago_words } from "./periods.js";
 import { is_docstatus, value_words } from "../field_words.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
@@ -21,6 +24,10 @@ export const UNDER = "descendants of (inclusive)";
 // as the engine reads them (`terms.NUMERIC_TYPES`, less Check, which is listed as Yes or No)
 const NUMERIC = new Set(["Int", "Long Int", "Float", "Currency", "Percent", "Rating", "Duration"]);
 const LISTED = new Set(["Select", "Check"]);
+
+/** Whether a filter's value is a day before today, `{ ago, unit }`. */
+export const is_ago = (v) =>
+	Boolean(v) && typeof v === "object" && !Array.isArray(v) && "ago" in v;
 
 /** How a field is matched: "list", "number", "text" or "date". */
 export function condition_kind(field) {
@@ -99,6 +106,7 @@ export function condition_value(filter, kind) {
 		return { op, value: Number(value) };
 	}
 	if (kind === "date") {
+		if (is_ago(value)) return op === "<=" ? { ago: value.ago, unit: value.unit } : null;
 		if (op === "between" && Array.isArray(value)) return { between: [...value] };
 		if (op === "<") return { before: String(value) };
 		if (op === ">") return { after: String(value) };
@@ -137,6 +145,7 @@ export function filter_of(fieldname, kind, value, raw = (v) => v, { tree = false
 	if (kind === "date") {
 		if (value.between) return [fieldname, "between", [...value.between]];
 		if (value.before) return [fieldname, "<", value.before];
+		if (value.ago) return [fieldname, "<=", { ago: value.ago, unit: value.unit }];
 		if (value.after) return [fieldname, ">", value.after];
 		if (typeof value === "string" && DATE_FILTER_PERIODS.includes(value))
 			return [fieldname, "timespan", value.toLowerCase()];
@@ -176,6 +185,10 @@ function summary_of(
 			text: String(raw).toLowerCase() === "set" ? __("is set") : __("is not set"),
 			more: 0,
 		};
+	if (kind === "date" && is_ago(raw)) {
+		const words = ago_words(raw, __, op);
+		return { text: words.charAt(0).toLowerCase() + words.slice(1), more: 0 };
+	}
 	// a date compared with a day, or a Desk timespan the period list does not hold
 	if (kind === "date" && !["between", "timespan"].includes(op))
 		return { text: __(DATE_WORDS[op] || `${op} {0}`, [day(raw)]), more: 0 };
@@ -266,7 +279,8 @@ export function kind_of_filter(f, field = null) {
 	if (field || is_docstatus({ fieldname: name }))
 		return filter_kind(field || { fieldname: name, fieldtype: "Select" }, f);
 	const one = Array.isArray(value) ? value[0] : value;
-	if (op === "timespan" || (typeof one === "string" && ISO_DAY.test(one))) return "date";
+	if (op === "timespan" || is_ago(value) || (typeof one === "string" && ISO_DAY.test(one)))
+		return "date";
 	if (op === "like" || op === "not like") return "text";
 	if (op === "is") return "list";
 	if (typeof one === "number" || (COMPARED.has(op) && NUMBER.test(String(one))))

@@ -369,5 +369,70 @@
   "kind": "number",
   "each_currency": true,
   "says": "Grand Total more than 500 in each currency"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   "<=",
+   {
+    "ago": 30,
+    "unit": "day"
+   }
+  ],
+  "kind": "date",
+  "says": "Created On at least 30 days ago"
+ },
+ {
+  "label": "Signed Up",
+  "filter": [
+   "signed_up",
+   "<=",
+   {
+    "ago": 1,
+    "unit": "month"
+   }
+  ],
+  "kind": "date",
+  "says": "Signed Up at least 1 month ago"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   ">",
+   {
+    "ago": 30,
+    "unit": "day"
+   }
+  ],
+  "kind": "date",
+  "says": "Created On less than 30 days ago"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   "<",
+   {
+    "ago": 2,
+    "unit": "week"
+   }
+  ],
+  "kind": "date",
+  "says": "Created On more than 2 weeks ago"
+ },
+ {
+  "label": "Created On",
+  "filter": [
+   "creation",
+   ">=",
+   {
+    "ago": 1,
+    "unit": "year"
+   }
+  ],
+  "kind": "date",
+  "says": "Created On at most 1 year ago"
  }
 ]

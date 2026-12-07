@@ -23,7 +23,7 @@ import {
 	number_fields,
 	twin_aliases,
 } from "./field_groups.js";
-import { AFTER, BEFORE, BETWEEN, IS_SET, NOT_SET, period_groups } from "./periods.js";
+import { AFTER, AGO, BEFORE, BETWEEN, IS_SET, NOT_SET, period_groups } from "./periods.js";
 import {
 	field_icon,
 	linked_level,
@@ -93,7 +93,7 @@ function later(head, load) {
 // the rows a date filter keeps of the period list: Desk's timespans, one day or two, and whether
 // it is set. "Last…" is the period's own: a filter has no rolling span of its own (Desk's
 // timespans are the presets)
-const DATE_FILTER_OWN = [BEFORE, AFTER, BETWEEN, IS_SET, NOT_SET, "Any time"];
+const DATE_FILTER_OWN = [BEFORE, AFTER, BETWEEN, AGO, IS_SET, NOT_SET, "Any time"];
 
 /** The condition step of a filter on `field`. `period`: the step's own period, which takes the
  * whole list of periods; a date filter takes those Desk's lists read. `kind`: how the filter being
@@ -665,13 +665,59 @@ export function related_level(v, accept) {
 										disabled: !accept(field),
 									};
 								};
+								const fields_of = (title, how, by) => ({
+									title: `${r.label}: ${title}`,
+									placeholder: __("Which field of it?"),
+									noun: __("field"),
+									groups: [{ label: "", items: out.pick(how, by).map(as_row) }],
+								});
+								const record = (key, title, how) => ({
+									key,
+									label: title,
+									hint:
+										out.dates.length > 1 ? "" : __("by {0}", [out.date.label]),
+									icon:
+										key === "first"
+											? "lucide-arrow-up-to-line"
+											: "lucide-arrow-down-to-line",
+									next: () =>
+										out.dates.length > 1
+											? {
+													title: `${r.label}: ${title}`,
+													placeholder: __("By which date?"),
+													noun: __("date"),
+													groups: [
+														{
+															label: "",
+															items: out.dates.map((d) => ({
+																key: `${key}-by:${d.fieldname}`,
+																label: __("By {0}", [d.label]),
+																icon: "lucide-calendar",
+																next: () =>
+																	fields_of(title, how, d),
+															})),
+														},
+													],
+											  }
+											: fields_of(title, how, out.date),
+								});
+								const records = out.date
+									? [
+											record("first", __("First record's…"), "First of"),
+											record("last", __("Last record's…"), "Last of"),
+									  ]
+									: [];
 								return {
 									groups: [
 										{
 											label: "",
-											items: [...out.rows, ...out.sums, ...out.averages].map(
-												as_row
-											),
+											items: [
+												...out.rows.slice(0, 1).map(as_row),
+												...records,
+												...out.rows.slice(1).map(as_row),
+												...out.sums.map(as_row),
+												...out.averages.map(as_row),
+											],
 										},
 									],
 									search_only: out.search.map(as_row),

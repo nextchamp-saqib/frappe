@@ -44,6 +44,10 @@ export const LAST = "Last…";
 export const BEFORE = "Before…";
 export const AFTER = "After…";
 export const BETWEEN = "Between…";
+// a date filter's, not a period's: a day at least so long before today, `{ ago, unit }` (the spec's
+// `[field, "<=", { ago, unit }]`), so "only records at least 30 days old" holds on any day
+export const AGO = "At least … ago";
+export const AGO_UNITS = ["day", "week", "month", "year"];
 // a date filter's, not a period's: whether the field holds a date at all
 export const IS_SET = "Is set";
 export const NOT_SET = "Is not set";
@@ -58,7 +62,7 @@ export function period_groups({ fiscal = false, hours = false, set = false } = {
 	const keep = ([, , needs]) => !needs || (needs === "fiscal" ? fiscal : hours);
 	const items = (list) => list.filter(keep).map(([key]) => ({ key, label: __(key) }));
 	const own = OWN.map((key) => ({ key, label: __(key) }));
-	if (set) own.push(...[IS_SET, NOT_SET].map((key) => ({ key, label: __(key) })));
+	if (set) own.push(...[AGO, IS_SET, NOT_SET].map((key) => ({ key, label: __(key) })));
 	return [
 		{ label: "", items: [{ key: ANY_TIME, label: __(ANY_TIME) }] },
 		{ label: __("Years"), items: items(YEARS) },
@@ -91,6 +95,7 @@ export function next_day(iso, n) {
  * list does not hold (a rolling fiscal year). */
 export function period_key(range) {
 	if (!range) return ANY_TIME;
+	if (range.ago) return { ago: range.ago, unit: range.unit };
 	if (range.from && range.to) return { between: [range.from, range.to] };
 	if (range.from) return { after: next_day(range.from, -1) };
 	if (range.to) return { before: next_day(range.to, 1) };
@@ -109,6 +114,8 @@ export function range_of_period(value) {
 	// before and after a day leave the day out, as Desk's filters do (critic 5 C-14)
 	if (value.after) return { from: next_day(value.after, 1) };
 	if (value.before) return { to: next_day(value.before, -1) };
+	// not a range: a filter's day before today, said by `period_words` as it is
+	if (value.ago) return { ago: value.ago, unit: value.unit };
 	if (value.last) {
 		const r = { last: value.last, unit: value.unit };
 		// to date has no meaning for a day or an hour: the period is the day
@@ -133,7 +140,8 @@ export function typed_period(query, { hours = false } = {}) {
  * `{ between }`); Any time for none. */
 export function period_row(value) {
 	const step = own_step(value);
-	if (step) return { between: BETWEEN, before: BEFORE, after: AFTER, last: LAST }[step];
+	if (step)
+		return { between: BETWEEN, before: BEFORE, after: AFTER, last: LAST, ago: AGO }[step];
 	return value || ANY_TIME;
 }
 
@@ -155,6 +163,7 @@ export function own_step(value) {
 	if (value === BEFORE || value?.before) return "before";
 	if (value === AFTER || value?.after) return "after";
 	if (value === LAST || value?.last) return "last";
+	if (value === AGO || value?.ago) return "ago";
 	return null;
 }
 
@@ -196,6 +205,7 @@ export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
 			month_span(...key.between, locale) ||
 			__("{0} to {1}", [day(key.between[0]), day(key.between[1])])
 		);
+	if (range.ago) return ago_words(range, __);
 	// in the picker's words: the day after which, or before which, the range runs
 	if (range.from) return __("After {0}", [day(next_day(range.from, -1))]);
 	if (range.to) return __("Before {0}", [day(next_day(range.to, 1))]);
@@ -215,4 +225,22 @@ export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
 		return range.periods === "to_date" ? __("{0} to date", [words]) : words;
 	}
 	return __(ANY_TIME);
+}
+
+/** "At least 30 days ago": a filter's day before today (`{ ago, unit }`), in whole sentences so each
+ * is translated as one; `api.condition_words` says the same. */
+export function ago_words({ ago, unit }, __ = ID, op = "<=") {
+	const SPAN = {
+		day: ["1 day", "{0} days"],
+		week: ["1 week", "{0} weeks"],
+		month: ["1 month", "{0} months"],
+		year: ["1 year", "{0} years"],
+	}[unit] || ["{0}", "{0}"];
+	const span = __(ago === 1 ? SPAN[0] : SPAN[1], [ago]);
+	const SAID = {
+		"<": "More than {0} ago",
+		">": "Less than {0} ago",
+		">=": "At most {0} ago",
+	};
+	return __(SAID[op] || "At least {0} ago", [span]);
 }

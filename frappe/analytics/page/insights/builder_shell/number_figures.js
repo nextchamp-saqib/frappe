@@ -256,8 +256,8 @@ function figures_of(
 		const is_partial =
 			partial?.last &&
 			String(last).slice(0, 10) === String(partial.last.period).slice(0, 10);
-		if (compare?.against === "year") {
-			// a card whose change is against a year before (`options.Number.compare`): the same days
+		if (compare?.against === "year" || compare?.against?.periods) {
+			// a card whose change is against a year before or N periods before (`options.Number.compare`): the same days
 			// then, never the period before; nothing then is no change
 			const was = compare.values?.[metric.name];
 			then = was === null || was === undefined ? null : number(was);

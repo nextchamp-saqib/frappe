@@ -284,3 +284,16 @@ test("a condition reads one way: the cases a metric's description shares", async
     assert.ok(more || c.says.endsWith(text), `${c.says} / ${text}`);
   }
 });
+
+test("a day before today is a date filter's, kept as it is written", () => {
+  const filter = ["creation", "<=", { ago: 30, unit: "day" }];
+  const value = condition_value(filter, "date");
+  assert.deepEqual(value, { ago: 30, unit: "day" });
+  assert.deepEqual(filter_of("creation", "date", value), filter);
+  assert.equal(condition_summary(filter, "date").text, "at least 30 days ago");
+  // another comparison with it is said, never opened as this one
+  assert.equal(
+    condition_value(["creation", ">", { ago: 3, unit: "week" }], "date"),
+    null
+  );
+});

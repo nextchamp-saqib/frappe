@@ -32,6 +32,7 @@ from frappe.analytics.spec import (
 	DateRange,
 	Filter,
 	FormulaMetric,
+	RelativeDate,
 	Rows,
 	SavedMetric,
 	Source,
@@ -93,13 +94,13 @@ PARENT_STATUS = "parent.docstatus"
 MAX_PAGE = 500
 
 
-def chart_compare(doc) -> str | None:
+def chart_compare(doc) -> str | int | None:
 	"""What a saved Number card's change is against, as its options say (`options.Number.compare`);
 	None for the period before."""
 	if doc.chart_type != "Number":
 		return None
 	try:
-		return (parse_options(doc.options, doc.chart_type) or {}).get("compare")
+		return parse_compare((parse_options(doc.options, doc.chart_type) or {}).get("compare"))
 	except SpecError:
 		frappe.clear_last_message()
 		return None
@@ -118,7 +119,7 @@ def dashboard_compare(dashboard: str | None) -> str | None:
 		return None
 
 
-def number_compare(doc, compare=None, dashboard=None) -> str | None:
+def number_compare(doc, compare=None, dashboard=None) -> str | int | None:
 	"""What a Number card's change is against: the request's, else its dashboard's while one is set,
 	else the card's own. `own` asks for the card's own over a dashboard's (a visit's "Each card's
 	own")."""
@@ -1807,6 +1808,24 @@ def condition_in_words(f, doctype=None, parent_doctype: str | None = None) -> st
 	return condition_words(label, [field, op, value], kind, check)
 
 
+def ago_words(value: dict, op: str = "<=") -> str:
+	"""`periods.js` `ago_words`: "At least 30 days ago", or more than, less than or at most, as the
+	filter compares."""
+	n, unit = value.get("ago"), value.get("unit")
+	one, many = {
+		"day": (_("1 day"), _("{0} days")),
+		"week": (_("1 week"), _("{0} weeks")),
+		"month": (_("1 month"), _("{0} months")),
+		"year": (_("1 year"), _("{0} years")),
+	}.get(unit, ("{0}", "{0}"))
+	span = one.format(n) if n == 1 else many.format(n)
+	return {
+		"<": _("More than {0} ago"),
+		">": _("Less than {0} ago"),
+		">=": _("At most {0} ago"),
+	}.get(op, _("At least {0} ago")).format(span)
+
+
 def condition_words(
 	label: str, f, kind: str | None = None, check: bool = False, each_currency: bool = False
 ) -> str:
@@ -1819,7 +1838,12 @@ def condition_words(
 	if each_currency:
 		return _("{0} in each currency").format(condition_words(label, f, kind, check))
 	_field, op, value = f
+	if isinstance(value, RelativeDate):
+		op, value = value.op, value.said()
 	op = str(op).lower()
+	if isinstance(value, dict) and "ago" in value:
+		words = ago_words(value, op)
+		return f"{label} {words[:1].lower()}{words[1:]}"
 	one = value[0] if isinstance(value, list | tuple) and value else value
 	if kind is None:
 		if op == "timespan" or (isinstance(one, str) and re.match(r"\d{4}-\d{2}-\d{2}", one)):

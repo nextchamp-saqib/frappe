@@ -8,7 +8,7 @@ import datetime
 
 import frappe
 from frappe import _
-from frappe.analytics.spec import AllOf, AnyOf, DateRange, Filter, RollingRange, TimeRange
+from frappe.analytics.spec import AllOf, AnyOf, DateRange, Filter, RollingRange, TimeRange, periods_back
 from frappe.analytics.terms import DESK_INTERVALS, as_json_value
 from frappe.utils import add_days, add_to_date, get_datetime, get_last_day, getdate, now_datetime
 from frappe.utils.dateutils import get_period_beginning, get_period_ending, get_year_ending, get_year_start
@@ -154,13 +154,15 @@ def previous_period(interval: str, period: str) -> str:
 	return get_period_beginning(add_days(day, -1), DESK_INTERVALS[interval]).isoformat()
 
 
-def period_before(kind: str, interval: str, period: str) -> str | None:
-	"""The key of the period `kind` before the one `period` keys: the period before (`previous`), or
-	the same period a year before (`year`). A year before 29 Feb is 28 Feb; a week's is the week 52
-	weeks before, on the same weekday, and a year's 53rd week (one starting on its 365th day or
-	later) has none."""
-	if kind == "previous":
-		return previous_period(interval, period)
+def period_before(kind, interval: str, period: str) -> str | None:
+	"""The key of the period `kind` before the one `period` keys: the period before (`previous`), N
+	periods before (`{"periods": N}`, the number N), or the same period a year before (`year`). A
+	year before 29 Feb is 28 Feb; a week's is the week 52 weeks before, on the same weekday, and a
+	year's 53rd week (one starting on its 365th day or later) has none."""
+	if n := periods_back(kind):
+		for _i in range(n):
+			period = previous_period(interval, period)
+		return period
 	if interval == "hour":
 		return period_key(add_to_date(get_datetime(period), years=-1), "hour")
 	day = getdate(period)
@@ -174,11 +176,14 @@ def period_before(kind: str, interval: str, period: str) -> str | None:
 def period_after(kind: str, interval: str, period: str) -> str | None:
 	"""The key of the period whose `period_before` is `period`; None when no period's is (29 Feb
 	read a year on, a week read into a year's 53rd)."""
+	n = periods_back(kind)
 	if interval == "hour":
-		after = get_datetime(period) + HOUR if kind == "previous" else add_to_date(period, years=1)
+		after = get_datetime(period) + HOUR * n if n else add_to_date(period, years=1)
 		after = period_key(after, "hour")
-	elif kind == "previous":
-		after = add_days(period_last(interval, getdate(period)), 1).isoformat()
+	elif n:
+		after = period
+		for _i in range(n):
+			after = add_days(period_last(interval, getdate(after)), 1).isoformat()
 	elif interval == "week":
 		after = add_days(getdate(period), WEEKS_A_YEAR * 7).isoformat()
 	else:
@@ -186,25 +191,26 @@ def period_after(kind: str, interval: str, period: str) -> str | None:
 	return after if period_before(kind, interval, after) == period else None
 
 
-def moment_before(kind: str, interval: str | None, value):
+def moment_before(kind, interval: str | None, value):
 	"""A day, or a datetime, `kind` before: a year (52 weeks on a week's axis, so a week keeps its
-	weekday), or one period of the interval. None stays None."""
+	weekday), or one or N periods of the interval (`periods_back`). None stays None."""
 	if value is None:
 		return None
 	if kind == "year" and interval == "week":
 		return value - datetime.timedelta(weeks=WEEKS_A_YEAR)
+	n = periods_back(kind)
 	if kind == "year":
 		out = add_to_date(value, years=-1)
 	elif interval == "hour":
-		return value - HOUR
+		return value - HOUR * n
 	elif interval in ("day", "week"):
-		return value - datetime.timedelta(days=1 if interval == "day" else 7)
+		return value - datetime.timedelta(days=n * (1 if interval == "day" else 7))
 	else:
-		out = add_to_date(value, months=-MONTHS[interval])
+		out = add_to_date(value, months=-MONTHS[interval] * n)
 	return out if isinstance(value, datetime.datetime) else getdate(out)
 
 
-def end_before(kind: str, interval: str | None, end):
+def end_before(kind, interval: str | None, end):
 	"""The last day `kind` before a range's last day: `moment_before`, except that a month's last
 	day reads the last day of the month before it (29 Feb a year before 28 Feb 2025; 31 Mar a month
 	before 30 Apr), so a whole month is read against a whole month."""

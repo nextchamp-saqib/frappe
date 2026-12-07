@@ -27,6 +27,7 @@ from typing import Any, NamedTuple
 
 import frappe
 from frappe import _, _lt
+from frappe.utils import add_days, add_to_date, getdate
 
 CURRENT_VERSION = 2
 
@@ -201,6 +202,20 @@ KEY_VERSIONS |= {
 		for shape in ("metric", "saved_metric", "formula", "options.Number")
 		for value in ("", "=previous", "=year")
 	},
+	# N periods of the interval before, beside `previous` and `year` (`{"periods": N}`)
+	**{
+		f"{place}=periods": 2
+		for place in (
+			*(f"{shape}.offset" for shape in ("metric", "saved_metric")),
+			*(f"{shape}.compare" for shape in ("metric", "saved_metric", "formula", "options.Number")),
+		)
+	},
+	"periods_back.periods": 2,
+	# the field of the earliest or the latest related record, by `order_by` (a date)
+	**{f"related.{key}": 2 for key in ("aggregate=first", "aggregate=last", "order_by")},
+	# a filter's value as a day relative to today: `{"ago": 30, "unit": "day"}`
+	**{f"relative_date.{key}": 2 for key in ("ago", "unit")},
+	**{f"relative_date.unit={unit}": 2 for unit in ("day", "week", "month", "year")},
 }
 # the readings over time a later version adds; refused as not read yet, never as unknown words
 NOT_READ_YET = {"last": "over_time", "per": "per", "latest_by": "latest_by"}
@@ -313,7 +328,37 @@ class Filter(NamedTuple):
 	value: Any
 
 	def as_list(self) -> list:
+		if isinstance(self.value, RelativeDate):
+			return [self.field, self.value.op, self.value.said()]
 		return [self.field, self.operator, self.value]
+
+
+class RelativeDate(str):
+	"""A filter's day relative to today, `{"ago": 30, "unit": "day"}`: the day that far before today
+	in the site's time zone, as the spec is read, so every reader compares a plain day. A `<=` or a `>`
+	reads the next day with `<` or `>=`, so a Datetime field's whole last day is in: "at least 30 days
+	old" keeps a record made at any hour of the 30th day before today. `op` and `said` give back
+	what was written."""
+
+	def __new__(cls, ago: int, unit: str, op: str):
+		day = getdate(add_to_date(getdate(), **{f"{unit}s": -ago}))
+		if op in ("<=", ">"):
+			day = add_days(day, 1)
+		self = super().__new__(cls, day.isoformat())
+		self.ago, self.unit, self.op = ago, unit, op
+		return self
+
+	def __getnewargs__(self):
+		return (self.ago, self.unit, self.op)
+
+	def said(self) -> dict:
+		return {"ago": self.ago, "unit": self.unit}
+
+
+# a comparison with a day relative to today, as it is read: the day after for `<=` and `>`
+RELATIVE_OPERATORS = {"<": "<", "<=": "<", ">": ">=", ">=": ">="}
+# the most units back a relative day reads
+MAX_AGO = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,6 +479,8 @@ class Related:
 	filters: tuple[Filter, ...] = ()
 	via: str | None = None
 	parent_doctype: str | None = None
+	# with `first` or `last`: the date field earliest means; None is `creation`
+	order_by: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,10 +501,11 @@ class SavedMetric:
 	key: str
 	label: str | None = None
 	show_as: str | None = None
-	# the value of the period that far before, shown at this period: `previous` or `year`
-	offset: str | None = None
-	# what a change (`show_as`) is against: the period before (None) or a year before
-	compare: str | None = None
+	# the value of the period that far before, shown at this period: `previous`, `year`, or N
+	# periods back (`{"periods": N}`, read as the number N)
+	offset: str | int | None = None
+	# what a change (`show_as`) is against: the period before (None), a year before, or N periods back
+	compare: str | int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -487,8 +535,8 @@ class AggregateMetric:
 	name: str | None = None
 	# `to_date`: each period's value is the aggregate of every row dated on or before its end
 	over_time: str | None = None
-	offset: str | None = None
-	compare: str | None = None
+	offset: str | int | None = None
+	compare: str | int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -505,9 +553,9 @@ class FormulaMetric:
 	show_as: str | None = None
 	good_direction: str | None = None
 	name: str | None = None
-	compare: str | None = None
+	compare: str | int | None = None
 	# a saved formula read a period before, as the chart that names it says (`SavedMetric.offset`)
-	offset: str | None = None
+	offset: str | int | None = None
 
 
 Metric = SavedMetric | AggregateMetric | FormulaMetric
@@ -765,6 +813,49 @@ def _choice(value, place: str, where: str, required=True):
 	return value
 
 
+# the most periods `{"periods": N}` reads back: twice 12-month compounding
+MAX_PERIODS_BACK = 24
+
+
+def _period_kind(value, place: str, where: str, required=True) -> str | int | None:
+	"""Which period before a value reads or a change is against: `previous`, `year`, or
+	`{"periods": N}`, N periods of the interval before, read as the number N. One period back is
+	`previous`, and is written so."""
+	if value is None and not required:
+		return None
+	if isinstance(value, dict):
+		if "periods" not in values_at(place):
+			refuse(_("{0} does not take a number of periods back").format(where))
+		r = _Reader(value, where).object("periods_back", _("a number of periods back"))
+		n = _int(r.get("periods"), f"{where}.periods", 1, MAX_PERIODS_BACK)
+		if n == 1:
+			_use(f"{place}=previous")
+			return "previous"
+		_use(f"{place}=periods")
+		return n
+	if value == "periods" or not isinstance(value, str) or value not in values_at(place):
+		choices = [c for c in values_at(place) if c != "periods"]
+		refuse(
+			_("{0} is not a value of {1}. Use one of: {2}").format(
+				frappe.bold(repr(value)), where, ", ".join([*choices, '{"periods": N}'])
+			)
+		)
+	return _choice(value, place, where)
+
+
+def periods_back(kind) -> int | None:
+	"""How many periods of the interval `kind` reads back: 1 for `previous`, N for `{"periods": N}`;
+	None for a year before, which is not a count of periods."""
+	if kind == "previous":
+		return 1
+	return kind if isinstance(kind, int) and not isinstance(kind, bool) else None
+
+
+def dump_period_kind(kind):
+	"""`kind` as `_period_kind` reads it."""
+	return {"periods": kind} if periods_back(kind) and kind != "previous" else kind
+
+
 def _int(value, where: str, least: int, most: int, required=True) -> int | None:
 	if value is None and not required:
 		return None
@@ -841,6 +932,14 @@ def parse_filter(value, where: str) -> Filter:
 	op = value[1].lower() if isinstance(value[1], str) else value[1]
 	_choice(op, "filter.operator", f"{where}[1]")
 	v = value[2]
+	if isinstance(v, dict) and "ago" in v:
+		if op not in RELATIVE_OPERATORS:
+			refuse(_("{0}: a day before today is compared with <, <=, > or >=").format(f"{where}[2]"))
+		r = _Reader(v, f"{where}[2]").object("relative_date", _("a day before today"))
+		ago = _int(r.get("ago"), f"{where}[2].ago", 0, MAX_AGO)
+		unit = _choice(r.get("unit"), "relative_date.unit", f"{where}[2].unit")
+		v = RelativeDate(ago, unit, op)
+		return Filter(fieldname, RELATIVE_OPERATORS[op], v)
 	if op in ("in", "not in"):
 		v = [_scalar(x, f"{where}[2]") for x in _list(v, f"{where}[2]", least=1)]
 	elif op == "between":
@@ -993,6 +1092,9 @@ def _column(value, where: str, in_rows: bool) -> Calculated:
 		case "arithmetic":
 			formula = _text(r["arithmetic"], at, most=1000)
 			parse_formula(formula)
+			if "^" in formula:
+				# a power is a formula's, over the values of a period; a row's column is + - * /
+				refuse(_("{0}: a new column uses + - * /; a power is for a value's formula").format(name))
 			refs = FORMULA_REF.findall(formula)
 			if not refs:
 				refuse(_("{0} names no field: put one in braces, as {{grand_total}}").format(name))
@@ -1098,9 +1200,14 @@ def dump_period(period: TimeRange | str | None) -> dict | str | None:
 	return dump_range(period) if period and period != ANY_TIME else period
 
 
-def parse_compare(value, where: str = "compare") -> str | None:
-	"""What a Number card's change is against, as a request says it (`options.Number.compare`)."""
-	return _choice(value or None, "options.Number.compare", where, required=False)
+def parse_compare(value, where: str = "compare") -> str | int | None:
+	"""What a Number card's change is against, as a request says it (`options.Number.compare`): a
+	request's form sends `{"periods": N}` as its JSON text."""
+	if isinstance(value, str) and value.startswith("{"):
+		value = loads(value)
+	if isinstance(value, int) and not isinstance(value, bool):
+		value = {"periods": value}
+	return _period_kind(value or None, "options.Number.compare", where, required=False)
 
 
 def parse_interval(value, where: str = "interval") -> str | None:
@@ -1172,6 +1279,11 @@ def _related(value, where: str) -> Related:
 	link_field = _path(r.get("link_field"), f"{where}.link_field")
 	if "." in link_field:
 		refuse(_("{0} must be a field of the related DocType itself").format(f"{where}.link_field"))
+	order_by = _path(r.get("order_by"), f"{where}.order_by", required=False)
+	if order_by and aggregate not in ("first", "last"):
+		refuse(_("{0}: order_by says which record is first or last; use it with first or last").format(where))
+	if order_by and "." in order_by:
+		refuse(_("{0} must be a field of the related DocType itself").format(f"{where}.order_by"))
 	return Related(
 		key=_key(r.get("key"), f"{where}.key"),
 		doctype=_text(r.get("doctype"), f"{where}.doctype"),
@@ -1182,6 +1294,7 @@ def _related(value, where: str) -> Related:
 		filters=parse_filters(r.get("filters"), f"{where}.filters"),
 		via=_path(r.get("via"), f"{where}.via", required=False),
 		parent_doctype=_text(r.get("parent_doctype"), f"{where}.parent_doctype", required=False),
+		order_by=order_by,
 	)
 
 
@@ -1216,14 +1329,14 @@ def _metric(value, where: str, part=False) -> Metric:
 	show_as = _choice(value.get("show_as"), f"{shape}.show_as", f"{where}.show_as", required=False)
 	if part and show_as:
 		refuse(_("{0}: a part of a formula has no show_as; give it to the formula").format(where))
-	compare = _choice(value.get("compare"), f"{shape}.compare", f"{where}.compare", required=False)
+	compare = _period_kind(value.get("compare"), f"{shape}.compare", f"{where}.compare", required=False)
 	if compare and show_as not in NEEDS_TIME:
 		refuse(
 			_("{0}: compare says what a change is against; show it as a change or a % change").format(where)
 		)
 	offset = None
 	if shape != "formula" and value.get("offset") is not None:
-		offset = _choice(value["offset"], f"{shape}.offset", f"{where}.offset")
+		offset = _period_kind(value["offset"], f"{shape}.offset", f"{where}.offset")
 	if offset and compare:
 		# the period a change compares is read once: a year before's change has no year before it here
 		refuse(
@@ -1538,7 +1651,7 @@ def _check_names(spec: Spec, where: str):
 		if m.show_as in NEEDS_TIME and not spec.interval:
 			refuse(_("{0} compares each period with the one before: give time.interval").format(m.key))
 		for p in (m, *getattr(m, "parts", ())):
-			if getattr(p, "offset", None) == "previous" and not spec.interval:
+			if periods_back(getattr(p, "offset", None)) and not spec.interval:
 				refuse(previous_needs_time_words(p.key))
 	_check_formula_cycles(spec)
 	columns = metric_keys | groups | ({PERIOD} if spec.interval else set())
@@ -2055,7 +2168,7 @@ def _options(value: dict, chart_type: str) -> dict:
 				_int(v, at, 1, 1000)
 			case "compare":
 				# what a Number card's change is against
-				_choice(v, f"{shape}.compare", at)
+				v = dump_period_kind(_period_kind(v, f"{shape}.compare", at))
 			case _:
 				refuse(_("{0} has no reader").format(at))
 		out[k] = v
@@ -2162,8 +2275,8 @@ def dump_metric(m: Metric) -> dict:
 				"key": m.key,
 				"label": m.label,
 				"show_as": m.show_as,
-				"offset": m.offset,
-				"compare": m.compare,
+				"offset": dump_period_kind(m.offset),
+				"compare": dump_period_kind(m.compare),
 			}
 		)
 	common = {"key": m.key, "label": m.label}
@@ -2176,7 +2289,7 @@ def dump_metric(m: Metric) -> dict:
 				"format": m.format if m.format != "number" else None,
 				"precision": m.precision,
 				"show_as": m.show_as,
-				"compare": m.compare,
+				"compare": dump_period_kind(m.compare),
 				"good_direction": m.good_direction,
 			}
 		)
@@ -2197,8 +2310,8 @@ def dump_metric(m: Metric) -> dict:
 			"currency": m.currency,
 			"over_time": m.over_time,
 			"show_as": m.show_as,
-			"offset": m.offset,
-			"compare": m.compare,
+			"offset": dump_period_kind(m.offset),
+			"compare": dump_period_kind(m.compare),
 			"good_direction": m.good_direction,
 		}
 	)
@@ -2209,7 +2322,7 @@ def dump_filter(f: FilterItem):
 		return {"any": [dump_filter(x) for x in f.items]}
 	if isinstance(f, AllOf):
 		return {"all": [dump_filter(x) for x in f.items]}
-	return list(f)
+	return f.as_list()
 
 
 def without_values(stored):
@@ -2303,6 +2416,7 @@ def _dump_related(r: Related) -> dict:
 			"filters": [f.as_list() for f in r.filters],
 			"via": r.via,
 			"parent_doctype": r.parent_doctype,
+			"order_by": r.order_by,
 		}
 	)
 
@@ -2461,7 +2575,7 @@ def _stored_metric(value: dict, name: str) -> AggregateMetric | FormulaMetric:
 
 # formulas: numbers, {references} and + - * / ( )
 
-_OPERATORS = (ast.Add, ast.Sub, ast.Mult, ast.Div)
+_OPERATORS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)
 
 
 def parse_formula(formula: str):
@@ -2474,6 +2588,10 @@ def parse_formula(formula: str):
 		return f"_ref{len(refs) - 1}"
 
 	text = FORMULA_REF.sub(replace_ref, formula or "")
+	if "**" in text:
+		refuse(_("Invalid formula: {0}. A power is written ^").format(formula))
+	# a power: `^` binds tighter than * and /, as Python's `**` does
+	text = text.replace("^", "**")
 	try:
 		tree = ast.parse(text, mode="eval").body
 	except SyntaxError:
@@ -2492,6 +2610,6 @@ def parse_formula(formula: str):
 			return ("num", node.value)
 		if isinstance(node, ast.Name) and re.fullmatch(r"_ref\d+", node.id):
 			return ("ref", refs[int(node.id[4:])])
-		refuse(_("Invalid formula: {0}. Use numbers, {{name}} and + - * / ( ).").format(formula))
+		refuse(_("Invalid formula: {0}. Use numbers, {{name}} and + - * / ^ ( ).").format(formula))
 
 	return build(tree)

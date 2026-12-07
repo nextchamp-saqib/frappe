@@ -65,11 +65,18 @@ export function why_fixed(spec, __ = ID) {
 	if (before)
 		return before.offset === "year"
 			? __("{0} is read a year before", [name(before)])
+			: before.offset?.periods
+			? __("{0} is read {1} periods before", [name(before), before.offset.periods])
 			: __("{0} is read a period before", [name(before)]);
 	const against = values.find((m) => m.compare);
 	if (against)
 		return against.compare === "year"
 			? __("{0} is a change against a year before", [name(against)])
+			: against.compare?.periods
+			? __("{0} is a change against {1} periods before", [
+					name(against),
+					against.compare.periods,
+			  ])
 			: __("{0} is a change against the period before", [name(against)]);
 	if (
 		specs.some(

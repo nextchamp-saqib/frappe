@@ -146,6 +146,8 @@ export function option_words(key, value, __ = ID) {
 		case "sparkline":
 			return __("the line under the number");
 		case "compare":
+			if (value?.periods)
+				return __("the change against {0} periods before", [value.periods]);
 			return value === "year" ? __("the change against a year before") : "";
 		case "show_values":
 			return __("data labels");

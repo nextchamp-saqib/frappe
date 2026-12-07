@@ -35,6 +35,7 @@ import { field_state } from "../builder_shell/named_fields.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { keep_filters, range_of_condition } from "./state.js";
+import { back_words } from "./year_before.js";
 
 const props = defineProps({
 	// shown, not changed: a reader of a saved metric (I4)
@@ -241,38 +242,93 @@ function with_period(level) {
 const compares = computed(
 	() => props.compare && Boolean(step.value?.group?.some((g) => g.interval))
 );
-const COMPARE_ROWS = [
-	{ key: "compare:none", mode: null, label: "Nothing", icon: "lucide-minus" },
-	{
-		key: "compare:beside",
-		mode: "beside",
-		label: "A year before, beside it",
-		icon: "lucide-calendar-sync",
-	},
-	{
-		key: "compare:change",
-		mode: "change",
-		label: "The change on a year before",
-		icon: "lucide-percent",
-	},
-];
+const grain = computed(() => {
+	const g = step.value?.group?.find((x) => x.interval)?.interval;
+	return (
+		{
+			Hourly: "hour",
+			Daily: "day",
+			Weekly: "week",
+			Monthly: "month",
+			Quarterly: "quarter",
+			Yearly: "year",
+		}[g] || "month"
+	);
+});
+const BACK_ROWS = {
+	hour: ["Hours before, beside it…", "The change on hours before…", "How many hours before"],
+	day: ["Days before, beside it…", "The change on days before…", "How many days before"],
+	week: ["Weeks before, beside it…", "The change on weeks before…", "How many weeks before"],
+	month: ["Months before, beside it…", "The change on months before…", "How many months before"],
+	quarter: [
+		"Quarters before, beside it…",
+		"The change on quarters before…",
+		"How many quarters before",
+	],
+	year: ["Years before, beside it…", "The change on years before…", "How many years before"],
+};
+const COMPARE_ROWS = computed(() => {
+	const [beside, change] = BACK_ROWS[grain.value];
+	return [
+		{ key: "compare:none", mode: null, label: "Nothing", icon: "lucide-minus" },
+		{
+			key: "compare:beside",
+			mode: "beside",
+			label: "A year before, beside it",
+			icon: "lucide-calendar-sync",
+		},
+		{
+			key: "compare:change",
+			mode: "change",
+			label: "The change on a year before",
+			icon: "lucide-percent",
+		},
+		{
+			key: "compare:beside_back",
+			mode: "beside",
+			back: true,
+			label: beside,
+			icon: "lucide-history",
+		},
+		{
+			key: "compare:change_back",
+			mode: "change",
+			back: true,
+			label: change,
+			icon: "lucide-percent",
+		},
+	];
+});
 function compare_group() {
 	const why = !period_range.value
 		? __("Pick a period first: Any time has nothing to compare")
 		: "";
 	return {
 		label: __("Compare with"),
-		items: COMPARE_ROWS.map((r) => ({
+		items: COMPARE_ROWS.value.map((r) => ({
 			key: r.key,
 			label: __(r.label),
 			icon: r.icon,
-			value: { compare: r.mode },
+			...(r.back
+				? {
+						back: {
+							of: { compare: r.mode },
+							n: step.value?.year_back || null,
+							title: __(BACK_ROWS[grain.value][2]),
+							words: (n) => back_words(n, grain.value, __),
+						},
+				  }
+				: { value: { compare: r.mode } }),
 			disabled: Boolean(why) && Boolean(r.mode),
 			title: r.mode ? why : "",
 		})),
 	};
 }
-const compare_now = computed(() => `compare:${step.value?.year_before || "none"}`);
+const compare_now = computed(() =>
+	step.value?.year_before
+		? `compare:${step.value.year_before}${step.value.year_back ? "_back" : ""}`
+		: "compare:none"
+);
 function with_compare(level) {
 	if (!compares.value) return level;
 	return {
@@ -297,13 +353,21 @@ function edit_compare(el) {
 	};
 }
 const compare_root = computed(() => ({
+	kind: "condition",
 	title: __("Compare with"),
-	placeholder: __("Search"),
-	noun: __("comparison"),
-	groups: [{ label: "", items: compare_group().items }],
+	or: false,
+	value: null,
+	field: {
+		label: __("Compare with"),
+		fieldtype: "Date",
+		kind: "date",
+		periods: [{ ...compare_group(), label: "" }],
+		also_current: compare_now.value,
+	},
 }));
-function set_compare(mode) {
+function set_compare(mode, back = null) {
 	step.value.year_before = mode || null;
+	step.value.year_back = mode ? back || null : null;
 }
 // a period that is no date range any more compares with nothing: state.js `reconcile` takes it
 // and the note says so
@@ -376,7 +440,8 @@ function edit_period(el) {
 
 function picked({ value, item, path, or = false }) {
 	const compare = value?.compare !== undefined ? value : item?.value;
-	if (compare && compare.compare !== undefined) return set_compare(compare.compare);
+	if (compare && compare.compare !== undefined)
+		return set_compare(compare.compare, compare.back);
 	if (path[0]?.result) {
 		const f = path[0].result;
 		const filter = filter_of(f.fieldname, condition_kind(f), value, raw_value(f));
@@ -552,7 +617,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 		<Item
 			v-if="date_field && compares && step.year_before"
 			icon="lucide-calendar-sync"
-			:label="__('A year before')"
+			:label="back_words(step.year_back, grain, __)"
 			:value="step.year_before === 'beside' ? __('beside it') : __('the change')"
 			:readonly="readonly"
 			:active="open?.index === 'compare'"

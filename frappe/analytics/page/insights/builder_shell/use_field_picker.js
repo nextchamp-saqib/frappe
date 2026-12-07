@@ -73,7 +73,8 @@ export function related_rows(related = []) {
 const PREFERRED_DATES = ["posting_date", "transaction_date", "date", "creation"];
 
 /** What can be brought from a related list: Count; the first and latest of its date; Sum of…,
- * Average of…; every date's Minimum and Maximum and every number's Sum and Average by search. */
+ * Average of…; every date's Minimum and Maximum and every number's Sum and Average by search; and
+ * any field of its first or last record by one of its `dates` (`pick(how, date)`). */
 export async function related_values(entry, via = null, via_label = null) {
 	const out = await describe(entry.doctype);
 	const own = out.fields.filter((f) => !f.via);
@@ -148,7 +149,40 @@ export async function related_values(entry, via = null, via_label = null) {
 		row(`avg:${n.fieldname}`, __("Average of {0}", [n.label]), "lucide-hash", "Average", n)
 	);
 	search.push(...sums, ...averages);
-	return { rows, search, sums, averages };
+	const pick = (how, by = date) =>
+		by
+			? own
+					.filter((f) => !f.each && f.fieldtype !== "Table")
+					.map((f) => ({
+						key: `${how}:${by.fieldname}:${f.fieldname}`,
+						label: f.label,
+						icon: field_icon(f),
+						how,
+						f,
+						make: () =>
+							related_column({
+								entry,
+								via,
+								via_label,
+								how,
+								field: f.fieldname,
+								field_label: f.label,
+								field_type: f.fieldtype,
+								order_by: by.fieldname,
+								order_label: by.label,
+							}),
+					}))
+			: [];
+	return {
+		rows,
+		search,
+		sums,
+		averages,
+		date,
+		// the preferred date first: what "First record's…" orders by unless another is picked
+		dates: date ? [date, ...dates.filter((d) => d !== date)] : [],
+		pick,
+	};
 }
 
 /** A related value as a field the step can group by or count: the new column comes with it. */

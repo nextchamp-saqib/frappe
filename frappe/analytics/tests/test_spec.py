@@ -1006,6 +1006,26 @@ OPTIONS_EXAMPLES = {
 }
 # what reaches the places EXAMPLES do not
 MORE_EXAMPLES = {
+	"n periods back, the first related, a day before today": {
+		"version": 2,
+		"metrics": [
+			{**TODO, "date_field": "date", "offset": {"periods": 3}},
+			{**TODO, "key": "c", "date_field": "date", "show_as": "change", "compare": {"periods": 2}},
+		],
+		"time": {"interval": "month"},
+		"filters": [["date", "<=", {"ago": 30, "unit": "day"}]],
+		"related": [
+			{
+				"key": "first_note",
+				"label": "First Note",
+				"doctype": "Note",
+				"link_field": "title",
+				"aggregate": "first",
+				"field": "title",
+				"order_by": "notify_on_every_login",
+			}
+		],
+	},
 	"calendar": v1(
 		metrics=[
 			{**TODO, "date_field": "date", "precision": 1, "format": "percent", "show_as": "running_total"}

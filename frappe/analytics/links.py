@@ -16,7 +16,9 @@ the row stays. Inside a summary the related DocType is queried by the engine its
 import re
 from contextlib import contextmanager
 
+from pypika import Order
 from pypika import functions as fn
+from pypika.analytics import RowNumber
 from pypika.terms import Criterion, Field, Term
 
 import frappe
@@ -689,6 +691,8 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 			engine.check_select_field_permission(r.doctype, r.link_field, parent)
 		if r.field:
 			engine.check_select_field_permission(r.doctype, r.field, parent)
+		if r.aggregate in ("first", "last"):
+			return first_or_last_query(r, filters + extra, parent, engine, reach)
 		q = frappe.qb.get_query(
 			r.doctype,
 			fields=[
@@ -705,6 +709,34 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 	if reach is not None:
 		q = q.where(frappe.qb.DocType(r.doctype)[r.link_field].isin(reach))
 	return q
+
+
+def first_or_last_query(r, filters: list, parent: str | None, engine, reach=None):
+	"""`first` and `last`: the field of each key's earliest or latest related record by `order_by`,
+	under the filters and the user's permissions, numbered in a subquery and the first kept. Ties
+	go to the smaller name, so the answer is stable; a record with no date is never first or last."""
+	order_by = r.order_by or "creation"
+	df = frappe.get_meta(r.doctype).get_field(order_by)
+	fieldtype = df.fieldtype if df else {"creation": "Datetime", "modified": "Datetime"}.get(order_by)
+	if fieldtype not in ("Date", "Datetime"):
+		refuse(_("{0} orders the related records by a date: {1} is not one").format(r.key, order_by))
+	engine.check_select_field_permission(r.doctype, order_by, parent)
+	table = frappe.qb.DocType(r.doctype)
+	q = frappe.qb.get_query(
+		r.doctype,
+		fields=[f"{r.link_field} as _k", f"{r.field} as _v"],
+		filters=[*filters, [order_by, "is", "set"]],
+		ignore_permissions=False,
+		parent_doctype=parent,
+	)
+	if reach is not None:
+		q = q.where(table[r.link_field].isin(reach))
+	direction = Order.asc if r.aggregate == "first" else Order.desc
+	number = RowNumber().over(table[r.link_field]).orderby(table[order_by], order=direction)
+	q = q.select(number.orderby(table.name, order=Order.asc).as_("_n"))
+	return (
+		frappe.qb.from_(q).select(Field("_k", table=q), Field("_v", table=q)).where(Field("_n", table=q) == 1)
+	)
 
 
 def derived_fieldtype(d) -> str:

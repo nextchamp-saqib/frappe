@@ -86,7 +86,8 @@ export function list_columns(columns, { __ = ID } = {}) {
 		// a metric's Decimals: "50.0%" at 1, not "50%" (critic 6 #22, result_format.js)
 		if (Number.isInteger(c.precision)) out.precision = c.precision;
 		// a value a year before says which period it is: "66 in Nov 2025" (31 B)
-		if (c.offset === "year" && columns.some(is_period)) out.suffix_key = `${c.name}\u0000when`;
+		if ((c.offset === "year" || c.offset?.periods) && columns.some(is_period))
+			out.suffix_key = `${c.name}\u0000when`;
 		// a change on a year before is green or red as the value says which way is better, as a
 		// number card's change is; neither when it does not say
 		if (c.compare && c.show_as && c.good_direction) out.good_direction = c.good_direction;
@@ -111,6 +112,17 @@ export function year_before(value, grain) {
 		const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
 		d.setUTCDate(Math.min(day, last));
 	}
+	return d.toISOString().slice(0, 10);
+}
+
+/** The day that starts the period `n` periods of `grain` before the one `value` starts, as the
+ * engine reads `{"periods": n}`; an hour's key as it is. */
+export function periods_before(value, grain, n) {
+	const d = new Date(`${String(value).slice(0, 10)}T00:00:00Z`);
+	if (Number.isNaN(d.getTime()) || grain === "hour") return value;
+	if (grain === "day" || grain === "week")
+		d.setUTCDate(d.getUTCDate() - n * (grain === "week" ? 7 : 1));
+	else d.setUTCMonth(d.getUTCMonth() - n * { month: 1, quarter: 3, year: 12 }[grain]);
 	return d.toISOString().slice(0, 10);
 }
 
@@ -174,7 +186,14 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 				},
 			};
 			for (const c of columns)
-				if (c.offset === "year" && out[c.name] != null)
+				if (c.offset?.periods && out[c.name] != null && grain !== "hour")
+					out[`${c.name}\u0000when`] = __("in {0}", [
+						period_label(periods_before(at, grain, c.offset.periods), grain, {
+							locale,
+							__,
+						}),
+					]);
+				else if (c.offset === "year" && out[c.name] != null)
 					out[`${c.name}\u0000when`] = __("in {0}", [
 						period_label(year_before(at, grain), grain, {
 							locale,

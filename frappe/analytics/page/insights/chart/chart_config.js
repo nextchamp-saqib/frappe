@@ -225,10 +225,16 @@ export function reading_words(columns = [], env = {}) {
 	const level = metrics.some((c) => c.over_time === "to_date");
 	if (level && GRAIN_END[grain]) parts.push(` · ${translate(env, GRAIN_END[grain])}`);
 	const plural = translate(env, GRAIN_PLURAL[grain] || "periods");
+	const back = metrics.find((c) => c.offset?.periods)?.offset.periods;
+	const against = metrics.find((c) => c.compare?.periods && c.show_as)?.compare.periods;
 	if (metrics.some((c) => c.offset === "year"))
 		parts.push(translate(env, ", beside the same {0} a year before", [plural]));
 	else if (metrics.some((c) => c.compare === "year" && c.show_as))
 		parts.push(translate(env, ", against the same {0} a year before", [plural]));
+	else if (back)
+		parts.push(translate(env, ", beside the same {0} {1} {0} before", [plural, back]));
+	else if (against)
+		parts.push(translate(env, ", against the same {0} {1} {0} before", [plural, against]));
 	return parts.join("");
 }
 
@@ -497,8 +503,9 @@ function currencies_in(metric, records) {
  * and its value a year before, the change on it only in the table; as the change, the change
  * alone. The others are read in the table under the chart. */
 export function year_before_drawn(metrics) {
-	const year = (m) => m.offset === "year";
-	const change = (m) => m.compare === "year" && Boolean(m.show_as);
+	const year = (m) => m.offset === "year" || Boolean(m.offset?.periods);
+	const change = (m) =>
+		(m.compare === "year" || Boolean(m.compare?.periods)) && Boolean(m.show_as);
 	if (metrics.some(year)) return metrics.filter((m) => !change(m));
 	if (metrics.some(change)) return metrics.filter((m) => change(m) || m.show_as || m.offset);
 	return metrics;
@@ -691,7 +698,7 @@ function axis_config(type, shape, options, fmt, env) {
 		const hue = (m) => {
 			const own = series_color(options.series?.[m.name]?.color);
 			if (own) return { color: own };
-			if (m.offset === "year")
+			if (m.offset === "year" || m.offset?.periods)
 				return { color: YEAR_BEFORE_GREY, ...(type === "line" ? { dashed: true } : {}) };
 			return metrics.length > 1 && !options.palette
 				? { color: `var(--chart-categorical-${(shape.metrics.indexOf(m) % 10) + 1})` }

@@ -218,3 +218,16 @@ test("before and after a day leave the day out, as Desk's Before and After do, i
     from: "2024-02-29",
   });
 });
+
+test("a date filter offers a day at least so long before today; a period does not", () => {
+  assert.ok(keys(period_groups({ set: true })).includes("At least … ago"));
+  assert.ok(!keys(period_groups()).includes("At least … ago"));
+  const v = { ago: 30, unit: "day" };
+  assert.equal(own_step(v), "ago");
+  assert.equal(period_row(v), "At least … ago");
+  assert.equal(period_words(range_of_period(v)), "At least 30 days ago");
+  assert.equal(
+    period_words(range_of_period({ ago: 1, unit: "month" })),
+    "At least 1 month ago"
+  );
+});

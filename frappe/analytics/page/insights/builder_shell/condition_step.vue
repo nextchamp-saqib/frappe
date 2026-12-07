@@ -5,7 +5,8 @@
 //     not" a checklist with search, "n chosen", Clear and Apply; Enter or Space ticks the
 //     highlighted value, Ctrl or ⌘ Enter applies
 //   a date: a list of periods; a pick applies. The list's own rows ask in the same step: "Last…"
-//     a number and a unit, "Before…" and "After…" one day, "Between…" two. It opens on the list,
+//     a number and a unit, "Before…" and "After…" one day, "Between…" two, a date filter's "At
+//     least … ago" a number and a unit. It opens on the list,
 //     a value of an own row marked on that row with its words as the hint; the row opens its step
 //     with the value filled
 //   a number, a text: an operator in words and a value (two for "between"); typed or pasted with
@@ -29,6 +30,7 @@ import {
 } from "./option_list.js";
 import { OPERATORS, parse_number } from "./item_summary.js";
 import {
+	AGO_UNITS,
 	IS_SET,
 	NOT_SET,
 	UNITS,
@@ -48,7 +50,7 @@ const props = defineProps({
 	//   hours?: "Last…" takes hours, words?: (value) => what the item says of a period }
 	field: { type: Object, required: true },
 	// a list [..] or { not, values } or { op: "like", value }; a period's name or { between },
-	// { before }, { after }, { last, unit, to_date }; { op, value, to }; on any { set }
+	// { before }, { after }, { last, unit, to_date }, { ago, unit }; { op, value, to }; on any { set }
 	value: { default: null },
 	// "Or…" at the foot: apply, and add a condition this may meet instead (grammar F1)
 	or: { type: Boolean, default: false },
@@ -231,7 +233,7 @@ const list_value = () => {
 	return negate.value === "not" ? { not: true, values: [...picked.value] } : [...picked.value];
 };
 
-// ── a date: the list, or one of its own steps ("between", "before", "after", "last")
+// ── a date: the list, or one of its own steps ("between", "before", "after", "last", "ago")
 // a field's periods can come after it opens (whether the site has a fiscal year)
 const PERIODS = computed(() => props.field.periods || period_groups({}, __));
 const own = ref(null);
@@ -245,8 +247,9 @@ function fill_own(step) {
 	const v = own_step(props.value) === step ? props.value : {};
 	from.value = v.between?.[0] || v.after || "";
 	to.value = v.between?.[1] || v.before || "";
-	last_n.value = v.last ? String(v.last) : "";
-	last_unit.value = v.unit || "week";
+	const n = v.last || v.ago;
+	last_n.value = n ? String(n) : "";
+	last_unit.value = v.unit || (step === "ago" ? "day" : "week");
 	to_date.value = Boolean(v.to_date);
 }
 const UNIT_WORDS = {
@@ -261,16 +264,24 @@ const LAST_UNITS = [...(props.field.hours ? ["hour"] : []), ...UNITS].map((u) =>
 	label: UNIT_WORDS[u],
 	value: u,
 }));
+const AGO_UNIT_OPTIONS = AGO_UNITS.map((u) => ({ label: UNIT_WORDS[u], value: u }));
 // to date has no meaning for a day or an hour: the period is the day
 const can_to_date = computed(() => !["day", "hour"].includes(last_unit.value));
 const last_count = computed(() => {
 	const t = String(last_n.value).trim();
 	return /^\d+$/.test(t) && +t >= 1 && +t <= 1000 ? +t : null;
 });
+const back_row = ref(null);
+const back_count = computed(() => {
+	const t = String(last_n.value).trim();
+	return /^\d+$/.test(t) && +t >= 2 && +t <= 24 ? +t : null;
+});
 const own_value = computed(() => {
+	if (own.value === "back") return { ...back_row.value.of, back: back_count.value };
 	if (own.value === "between") return { between: [from.value, to.value] };
 	if (own.value === "before") return { before: to.value };
 	if (own.value === "after") return { after: from.value };
+	if (own.value === "ago") return { ago: last_count.value, unit: last_unit.value };
 	return {
 		last: last_count.value,
 		unit: last_unit.value,
@@ -285,10 +296,13 @@ const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
 const own_words = computed(() =>
 	why_not.value
 		? ""
+		: own.value === "back"
+		? back_row.value.words(back_count.value)
 		: period_words(range_of_period(own_value.value), { __, day, locale: host.locale })
 );
 const OWN_TITLE = {
 	last: __("Days, weeks, months or years"),
+	ago: __("At least how long ago"),
 	before: __("Before a day"),
 	after: __("After a day"),
 	between: __("Between two days"),
@@ -326,6 +340,12 @@ const period_now = computed(() => {
 function pick_period(it) {
 	// a greyed row says why in the foot; Enter on it picks nothing, as in every step's list
 	if (!it || it.disabled) return;
+	if (it.back) {
+		back_row.value = it.back;
+		last_n.value = it.back.n ? String(it.back.n) : "";
+		own.value = "back";
+		return nextTick(() => root.value?.querySelector("[data-own] input")?.focus());
+	}
 	if (it.value) return emit("done", it.value);
 	if (it.key === IS_SET || it.key === NOT_SET) return emit("done", { set: it.key === IS_SET });
 	const step = own_step(it.key);
@@ -363,7 +383,11 @@ const number_value = computed(() => ({
 }));
 const why_not = computed(() => {
 	if (kind.value === "date" && own.value) {
-		if (own.value === "last") {
+		if (own.value === "back") {
+			if (!String(last_n.value).trim()) return __("Type how many");
+			return back_count.value ? "" : __("Type a whole number from 2 to 24");
+		}
+		if (own.value === "last" || own.value === "ago") {
 			if (!String(last_n.value).trim()) return __("Type how many");
 			return last_count.value ? "" : __("Type a whole number from 1 to 1000");
 		}
@@ -699,8 +723,19 @@ onMounted(() => {
 				:data-own="own"
 				@keydown.enter.prevent="apply"
 			>
-				<p class="px-0.5 text-sm font-medium text-ink-gray-8">{{ OWN_TITLE[own] }}</p>
-				<template v-if="own === 'last'">
+				<p class="px-0.5 text-sm font-medium text-ink-gray-8">
+					{{ own === "back" ? back_row.title : OWN_TITLE[own] }}
+				</p>
+				<TextInput
+					v-if="own === 'back'"
+					v-model="last_n"
+					size="sm"
+					type="text"
+					inputmode="numeric"
+					class="w-16"
+					:aria-label="__('How many')"
+				/>
+				<template v-if="own === 'last' || own === 'ago'">
 					<div class="flex items-center gap-2">
 						<TextInput
 							v-model="last_n"
@@ -714,12 +749,15 @@ onMounted(() => {
 							v-model="last_unit"
 							size="sm"
 							class="min-w-0 flex-1"
-							:options="LAST_UNITS"
+							:options="own === 'ago' ? AGO_UNIT_OPTIONS : LAST_UNITS"
 							:aria-label="__('Unit')"
 						/>
+						<span v-if="own === 'ago'" class="shrink-0 text-sm text-ink-gray-6">{{
+							__("ago")
+						}}</span>
 					</div>
 					<Checkbox
-						v-if="can_to_date"
+						v-if="own === 'last' && can_to_date"
 						v-model="to_date"
 						size="sm"
 						:label="__('To date')"
