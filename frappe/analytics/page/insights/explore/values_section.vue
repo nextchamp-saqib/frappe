@@ -578,13 +578,36 @@ function add_share(k, value, path) {
 		kind: "formula",
 		tokens: [{ part: 0 }, { op: "/" }, { part: 1 }],
 		parts: [{ ...base, where: [...(base.where || []), cond] }, base],
-		label: __("Share of {0} where {1}", [label(n, k), where_words([cond])]),
 		format: "percent",
 	});
+	share.label = share_words(share, []);
 	const numbers = [...shown.value];
 	let at = k + 1;
 	while (at < numbers.length && numbers[at].show_as) at++;
 	set_numbers(numbers.toSpliced(at, 0, share));
+}
+// a share's name, which follows what narrows it: "Share of Trial Signups where Days to First Paid
+// at most 30 · Signed Up at least 30 days ago"
+function share_words(n, where) {
+	const base = share_base(n);
+	const cond = n.parts[0].where.slice((base.where || []).length);
+	const words = __("Share of {0} where {1}", [part_label(base), where_words(cond)]);
+	return where?.length ? __("{0} · {1}", [words, where_words(where)]) : words;
+}
+// the product's name of a saved Metric narrowed here or of a share, for `where`: a name the
+// person gave stays, one the product gave follows the filters, also when reopened from a spec
+function narrowed_label(n, where) {
+	if (n.show_as || !n.label) return n;
+	// a share named before its name followed "Only where…" says only its condition
+	if (share_base(n))
+		return [share_words(n, n.where), share_words(n, [])].includes(n.label)
+			? { ...n, label: share_words(n, where) }
+			: n;
+	if (n.kind !== "saved") return n;
+	const was = n.where?.length ? __("{0} · {1}", [n.name, where_words(n.where)]) : n.name;
+	if (n.label !== was) return n;
+	const { label: _was, ...rest } = n;
+	return rest;
 }
 // what is said greyed under a value: a saved Metric's own filters, a share's "only where"
 function under(n) {
@@ -628,7 +651,7 @@ function write_where(k, where) {
 	const n = shown.value[k];
 	// the columns beside it are copies of it, and count the same rows
 	const numbers = [...shown.value];
-	numbers[k] = { ...n, where };
+	numbers[k] = { ...narrowed_label(n, where), where };
 	for (let j = k + 1; j < numbers.length && numbers[j].show_as; j++) {
 		if (plain(numbers[j]) !== plain(n)) break;
 		numbers[j] = { ...numbers[j], where };
