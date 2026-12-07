@@ -446,7 +446,11 @@ const format_text = computed(() =>
 				</p>
 				<p class="text-sm text-ink-gray-5">
 					{{
-						doc.type === "Variant"
+						doc.type === "Variant" && doc.narrowed?.aggregate
+							? __(
+									"It reads its base's rows, filters, date and currency, another value: a change to its base reaches it."
+							  )
+							: doc.type === "Variant"
 							? __(
 									"It counts what its base counts, narrowed by these filters: a change to its base reaches it."
 							  )

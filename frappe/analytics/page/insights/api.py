@@ -1729,7 +1729,19 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 		start, end = (_field_date_label(p) for p in span)
 		return _("Open at each period's end: from {0} to {1}").format(start, end)
 	if base := variant_of(metric):
-		return _("{0} where {1}").format(base, narrowed_words(metric.filters, base))
+		part = metric.parts[0]
+		what = base
+		if part.aggregate:
+			# the same rows, another value (ticket 220, C4)
+			value = (
+				_("Count")
+				if part.aggregate == "count"
+				else str(AGGREGATE_WORDS[part.aggregate]).format(part.field)
+			)
+			what = _("{0}, read as {1}").format(base, value)
+		if not metric.filters:
+			return what
+		return _("{0} where {1}").format(what, narrowed_words(metric.filters, base))
 	if share := share_of(metric):
 		base, where = share
 		text = _("Share of {0} where {1}").format(base, narrowed_words(where, base))

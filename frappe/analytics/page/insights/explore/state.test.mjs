@@ -2172,3 +2172,27 @@ test("a spec with a balance or a value a year before does not open as steps: it 
     null
   );
 });
+
+test("a saved Metric's rows read as another value round-trip with its label (ticket 220, C4)", () => {
+  const step = new_step(SI);
+  step.numbers = [
+    {
+      kind: "saved",
+      name: "Recurring Revenue",
+      aggregate: "Sum",
+      field: "net_amount",
+      id: "a",
+    },
+  ];
+  const spec = to_spec([step], 0, ctx);
+  const [m] = spec.metrics;
+  assert.equal(m.metric, "Recurring Revenue");
+  assert.equal(m.aggregate, "sum");
+  assert.equal(m.field, "net_amount");
+  assert.equal(
+    value_label(step.numbers[0], (f) =>
+      f === "net_amount" ? "Net Amount" : f
+    ),
+    "Recurring Revenue: Sum of Net Amount"
+  );
+});

@@ -1097,6 +1097,8 @@ STORED_METRICS = {
 	"stored aggregate": {"version": 1, "doctype": "ToDo", "aggregate": "count", "good_direction": "higher"},
 	# another Metric narrowed (a variant), and a share of one, "only where" on both sides (ticket 217)
 	"stored variant": {"version": 3, "metric": "Net Sales", "filters": [["status", "=", "Paid"]]},
+	# the same rows, another value (ticket 220, C4)
+	"stored other value": {"version": 3, "metric": "Net Sales", "aggregate": "sum", "field": "grand_total"},
 	"stored share": {
 		"version": 3,
 		"formula": "{p} / {w}",

@@ -520,7 +520,7 @@ class Query:
 		if isinstance(m, SavedMetric):
 			if m.metric in trail:
 				frappe.throw(_("Formula {0} uses itself").format(m.metric))
-			saved, trail, narrow = self.unvaried(load_metric(m.metric), (*trail, m.metric), id)
+			saved, trail, narrow, other = self.unvaried(load_metric(m.metric), (*trail, m.metric), id)
 			if m.show_as and not m.label:
 				self.shows_how.add(id)
 			if m.filters:
@@ -533,6 +533,8 @@ class Query:
 				offset=m.offset,
 				compare=m.compare,
 			)
+			if m.aggregate or other:
+				resolved = self.another_value(resolved, *((m.aggregate, m.field) if m.aggregate else other))
 		else:
 			resolved = replace(m, key=id)
 		if isinstance(resolved, AggregateMetric) and resolved.dataset:
@@ -579,15 +581,36 @@ class Query:
 			frappe.throw(balance_runs_words(resolved.label))
 		return resolved
 
+	def another_value(self, metric, aggregate: str, field: str | None):
+		"""A saved Metric's rows, filters, date and currency, read as another value: the sum of
+		another field, a count (ticket 220, C4). Its format follows the new field (`as_amount`)."""
+		if not isinstance(metric, AggregateMetric):
+			frappe.throw(
+				_("{0} is a formula: it has no rows of its own to read another value of").format(
+					frappe.bold(metric.label)
+				)
+			)
+		return replace(
+			metric,
+			aggregate=aggregate,
+			field=None if aggregate == "count" else field,
+			format="number",
+			precision=None,
+			convert=metric.convert if aggregate in ("sum", "avg", "min", "max") else None,
+		)
+
 	def unvaried(self, saved, trail: tuple, id: str):
 		"""A saved Metric that is a variant (`variant_of`), read as its base with the variant's filters,
 		through a variant of a variant at most `MAX_VARIANT_DEPTH` deep: the base, the trail with each
 		Metric passed, and the filters to narrow it by. Its name and label stay the variant's."""
-		narrow, name, label = (), saved.name, saved.label
+		narrow, name, label, other = (), saved.name, saved.label, None
 		for _depth in range(MAX_VARIANT_DEPTH + 1):
 			base = variant_of(saved)
 			if not base:
-				return replace(saved, name=name, label=label), trail, narrow
+				return replace(saved, name=name, label=label), trail, narrow, other
+			if other is None and (part := saved.parts[0]).aggregate:
+				# the variant nearest the chart says what it reads (ticket 220, C4)
+				other = (part.aggregate, part.field)
 			if base in trail:
 				frappe.throw(_("Metric {0} narrows itself, through {1}").format(frappe.bold(name), base))
 			narrow = (*saved.filters, *narrow)

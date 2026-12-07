@@ -325,7 +325,7 @@ function blocked(n) {
 		return __("Save {0} as a Metric first: a share names a saved Metric", [
 			product_name(share_base(n)),
 		]);
-	if (n.kind === "saved" && !n.where?.length && !step.value.filters.length)
+	if (n.kind === "saved" && !n.aggregate && !n.where?.length && !step.value.filters.length)
 		return __("It is saved: narrow it with Only where… to save a variant");
 	if (n.doctype) return "";
 	// a Metric stores the spec's metric, paths and a child table's parent with it; a column the
@@ -358,7 +358,7 @@ function actions(n) {
 			icon: "lucide-pencil",
 			next: () => ({ kind: "editor", editor: "name", title: __("Rename"), full: 190 }),
 		});
-	if (n.kind !== "saved" || n.where?.length || step.value.filters.length)
+	if (n.kind !== "saved" || n.aggregate || n.where?.length || step.value.filters.length)
 		own.push(
 			{
 				key: "act:save_metric",
@@ -807,6 +807,18 @@ function picked({ item, value, path }) {
 		if (old.currency && n.field === old.field && !/^Count/.test(n.aggregate || "Count"))
 			n = { ...n, currency: old.currency };
 	}
+	// a saved Metric's value changed to another of its rows' fields: the same rows, its filters and
+	// currency, another value (ticket 220, C4). Another Metric, a formula or a count of another
+	// DocType is a value of its own
+	if (old?.kind === "saved" && n.kind === "field" && !n.doctype && !old.show_as) {
+		n = {
+			kind: "saved",
+			name: old.name,
+			aggregate: n.aggregate || "Count",
+			...(n.field && n.aggregate !== "Count" ? { field: n.field } : {}),
+			...(old.where?.length ? { where: old.where } : {}),
+		};
+	}
 	// an added column keeps what it shows when its value changes
 	if (old?.show_as) n = { ...n, show_as: old.show_as };
 	// a changed value is the same value: what names it follows the change, a name the person
@@ -1148,11 +1160,20 @@ function metric_doc(n) {
 		...(n.where || []),
 	];
 	// a saved Metric narrowed: a variant of it, which follows it (decision 3 A)
-	if (n.kind === "saved")
+	if (n.kind === "saved") {
+		const spec = { version: 3, metric: n.name };
+		if (filters.length) spec.filters = filters.map((f) => [...f]);
+		// the same rows, another value (ticket 220, C4)
+		if (n.aggregate) spec.aggregate = SPEC_AGGREGATES[n.aggregate] || "count";
+		if (n.aggregate && spec.aggregate !== "count" && n.field) spec.field = n.field;
+		const named = n.aggregate ? product_name(n) : n.name;
 		return {
-			name: own_name(n) || __("{0} · {1}", [n.name, where_words(filters)]),
-			spec: { version: 3, metric: n.name, filters: filters.map((f) => [...f]) },
+			name:
+				own_name(n) ||
+				(filters.length ? __("{0} · {1}", [named, where_words(filters)]) : named),
+			spec,
 		};
+	}
 	// a share of a saved Metric: one Metric, its "only where" and the chart's filters on both sides
 	const base = share_base(n);
 	if (base) {

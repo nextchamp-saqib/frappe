@@ -211,6 +211,13 @@ export function value_label(n, label_of = (f) => f, __ = (t, a) => fill(t, a)) {
 	// an added column beside a named value: "Average invoice: Running total" → "Average invoice"
 	const suffix = `: ${show_as_short(n.show_as, __)}`;
 	if (n.label && n.label.endsWith(suffix)) return n.label.slice(0, -suffix.length);
+	// the same rows of a saved Metric, another value: "Recurring Revenue: Sum of Net Amount"
+	if (n.kind === "saved" && n.aggregate)
+		return `${n.name}: ${plain_number_label(
+			{ aggregate: n.aggregate, field: n.field },
+			label_of,
+			__
+		)}`;
 	if (n.kind === "saved") return n.name;
 	return plain_number_label(n, label_of, __);
 }
@@ -695,6 +702,11 @@ function step_spec(steps, i, ctx) {
 		const key = keys[k];
 		if (n.kind === "saved") {
 			const out = { metric: n.name, ...show_as(n) };
+			// its rows and filters, another value (ticket 220, C4)
+			if (n.aggregate) {
+				out.aggregate = SPEC_AGGREGATES[n.aggregate] || "count";
+				if (out.aggregate !== "count" && n.field) out.field = n.field;
+			}
 			// a column beside a saved metric says what it shows: "Sales Invoices: % change"
 			if (labels[k] !== n.name) out.label = labels[k];
 			// narrowed here: a variant of it, in this chart
@@ -1766,6 +1778,12 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 				date_field: s.date_field || null,
 			});
 			const saved = { kind: "saved", name: m.metric, id: ids[k] };
+			if (m.aggregate) {
+				saved.aggregate =
+					Object.keys(SPEC_AGGREGATES).find((w) => SPEC_AGGREGATES[w] === m.aggregate) ||
+					"Count";
+				if (m.field) saved.field = m.field;
+			}
 			if (m.show_as) saved.show_as = m.show_as;
 			if (m.filters?.length) saved.where = m.filters.map((f) => [...f]);
 			if (m.label && m.label !== number_label(saved)) saved.label = m.label;

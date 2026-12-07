@@ -244,3 +244,29 @@ class TestMetricVariants(IntegrationTestCase):
 		self.assertEqual(dump_stored_metric(parse_stored_metric(stored, "X")), stored)
 		new = {"version": 3, "metrics": [{"metric": BASE, "key": "n", "filters": [["status", "=", "Open"]]}]}
 		self.assertEqual(dump(parse(new)), new)
+
+	def test_the_same_rows_another_value(self):
+		"""Ticket 220 (C4): a saved Metric's rows and filters, read as another value: in a chart and
+		saved as a Metric, which follows its base's filters."""
+		priorities = {
+			"metric": BASE,
+			"key": "n",
+			"label": "Open",
+			"aggregate": "count_distinct",
+			"field": "priority",
+		}
+		# 5 ToDos of the base, 2 priorities among them; narrowed to Open, still 2
+		self.assertEqual(value(priorities), [2])
+		self.assertEqual(value({**priorities, "filters": [["status", "=", "Closed"]]}), [2])
+		v = metric("MV Priorities", {"metric": BASE, "aggregate": "count_distinct", "field": "priority"})
+		self.assertEqual(
+			json.loads(v.spec),
+			{"version": 3, "metric": BASE, "aggregate": "count_distinct", "field": "priority"},
+		)
+		self.assertEqual(value({"metric": "MV Priorities"}), [2])
+		self.assertEqual(
+			in_words(parse_stored_metric(v.spec, v.name)), f"{BASE}, read as Unique count of priority"
+		)
+		# a field is read only with how
+		with self.assertRaises(SpecError):
+			parse({"version": 3, "metrics": [{"metric": BASE, "aggregate": "sum"}]})
