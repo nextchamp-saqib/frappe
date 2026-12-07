@@ -331,6 +331,73 @@ class TestTheMigratePass(StandardTestCase):
 			again = frappe.get_doc(doctype, name).as_dict(no_default_fields=True)
 			self.assertEqual(again, values, f"{doctype} {name}")
 
+	def test_an_apps_saved_column_reaches_the_site_on_migrate_and_is_not_changed_there(self):
+		"""An Analytics Column an app ships: written by a save in developer mode, loaded by the
+		migrate pass as a standard one of its module, and locked on the site as a Metric is."""
+		root = copy_of_shipped()
+		self.addCleanup(shutil.rmtree, root)
+		name = "ToDo: ast_late"
+		self.addCleanup(self.drop_column, name)
+		with installed(root), developer_mode():
+			frappe.get_doc(
+				{
+					"doctype": "Analytics Column",
+					"source_type": "DocType",
+					"source": "ToDo",
+					"label": "AST Late",
+					"fieldname": "ast_late",
+					"is_standard": 1,
+					"module": "Shipped A",
+					"column": frappe.as_json(
+						{"if": [{"when": [["date", "<", "2026-01-01"]], "then": "Late"}], "else": "On time"}
+					),
+				}
+			).insert()
+		[path] = [
+			os.path.join(d, f)
+			for d, _, files in os.walk(os.path.join(root, "shipped_a", "analytics_column"))
+			for f in files
+			if f.endswith(".json")
+		]
+		self.drop_column(name)
+		printed = migrate(root)
+		row = frappe.db.get_value("Analytics Column", name, ["is_standard", "module", "label"], as_dict=True)
+		self.assertEqual((row.is_standard, row.module, row.label), (1, "Shipped A", "AST Late"), printed)
+		self.assertTrue(os.path.isfile(path))
+		# read as any saved column of its source
+		self.assertIn(
+			"ast_late",
+			[
+				c["name"]
+				for c in frappe.analytics.run(
+					{
+						"version": 2,
+						"metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}],
+						"group_by": ["ast_late"],
+					}
+				)["columns"]
+			],
+		)
+		for user in (MANAGER, "Administrator"):
+			frappe.set_user(user)
+			doc = frappe.get_doc("Analytics Column", name).as_dict()
+			doc["label"] = "AST Changed"
+			with self.subTest(user=user), self.assertRaises(frappe.PermissionError):
+				client_save(doc)
+			frappe.clear_last_message()
+			with self.subTest(user=user), self.assertRaises(frappe.PermissionError):
+				client_delete("Analytics Column", name)
+			frappe.clear_last_message()
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Analytics Column", name, "label"), "AST Late")
+
+	def drop_column(self, name: str) -> None:
+		frappe.db.delete("Analytics Column", name)
+		frappe.db.delete("Analytics Source", {"parenttype": "Analytics Column", "parent": name})
+		from frappe.analytics import columns
+
+		columns.forget()
+
 	def test_a_data_source_is_never_exported(self):
 		self.assertFalse(frappe.get_meta("Data Source").has_field("is_standard"))
 
