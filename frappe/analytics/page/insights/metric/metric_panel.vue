@@ -16,6 +16,7 @@ import { source_level, values_level } from "../builder_shell/levels.js";
 import { amount_unit } from "../builder_shell/amount_unit.js";
 import FiltersSection from "../explore/filters_section.vue";
 import { go, metric_href } from "../explore_link.js";
+import { SPEC_AGGREGATES } from "../explore/state.js";
 
 const props = defineProps({
 	m: { type: Object, required: true }, // use_metric()
@@ -327,6 +328,52 @@ const says_format = computed(() => {
 	const f = m.fields.value.find((x) => x.fieldname === doc.field);
 	return ["Currency", "Percent", "Int"].includes(f?.fieldtype);
 });
+// -- a Dataset's amount in each currency (R1), or in one, each row at its own day's rate (ticket 210)
+const can_convert = computed(() => {
+	if (m.is_formula.value || !doc.dataset || !doc.date_field) return false;
+	if (!["sum", "avg", "min", "max"].includes(SPEC_AGGREGATES[doc.aggregate])) return false;
+	return m.fields.value.find((x) => x.fieldname === doc.field)?.fieldtype === "Currency";
+});
+const CURRENCY_WAYS = [
+	{ label: __("In each currency"), value: "each" },
+	{ label: __("In one currency"), value: "one" },
+];
+const lists = reactive({ currencies: [], rates: [], loaded: false });
+const currency_way = computed({
+	get: () => (doc.convert_to ? "one" : "each"),
+	set: (v) => {
+		if (v === "each") {
+			doc.convert_to = doc.convert_rates = null;
+			return;
+		}
+		load_rate_lists();
+		doc.convert_to = doc.convert_to || "USD";
+		doc.convert_rates = doc.convert_rates || lists.rates[0]?.value || null;
+	},
+});
+let rate_lists = null;
+function load_rate_lists() {
+	rate_lists ||= Promise.all([
+		call("frappe.client.get_list", {
+			doctype: "Currency",
+			filters: { enabled: 1 },
+			pluck: "name",
+			limit_page_length: 0,
+			order_by: "name asc",
+		}),
+		call("frappe.analytics.page.insights.api.get_rate_datasets"),
+	])
+		.then(([currencies, rates]) => {
+			lists.currencies = (currencies || []).map((c) => ({ label: c, value: c }));
+			lists.rates = (rates || []).map((r) => ({ label: r, value: r }));
+			lists.loaded = true;
+			if (doc.convert_to && !doc.convert_rates)
+				doc.convert_rates = lists.rates[0]?.value || null;
+		})
+		.catch(() => null);
+	return rate_lists;
+}
+if (edit.value && doc.convert_to) load_rate_lists();
 const bind = (field) => ({
 	modelValue: doc[field] ?? "",
 	"onUpdate:modelValue": (v) => (doc[field] = v || null),
@@ -336,6 +383,7 @@ const format_text = computed(() =>
 		__(doc.format || "Number"),
 		doc.decimals ? __("{0} decimals", [doc.decimals]) : "",
 		doc.good_direction ? __("{0} is better", [__(doc.good_direction)]) : "",
+		doc.convert_to ? __("in {0}", [doc.convert_to]) : "",
 		doc.certified ? __("Certified") : "",
 	]
 		.filter(Boolean)
@@ -531,6 +579,44 @@ const format_text = computed(() =>
 				<template v-if="!says_format">
 					<span>{{ __("Format") }}</span>
 					<Select :options="FORMATS" v-bind="bind('format')" data-metric="format" />
+				</template>
+				<template v-if="can_convert">
+					<span>{{ __("Currency") }}</span>
+					<Select
+						v-model="currency_way"
+						:options="CURRENCY_WAYS"
+						data-metric="currency_way"
+					/>
+					<template v-if="doc.convert_to">
+						<span>{{ __("In") }}</span>
+						<Select
+							:options="
+								lists.currencies.length
+									? lists.currencies
+									: [{ label: doc.convert_to, value: doc.convert_to }]
+							"
+							v-bind="bind('convert_to')"
+							data-metric="convert_to"
+						/>
+						<span>{{ __("Rates from") }}</span>
+						<Select
+							:options="lists.rates"
+							:placeholder="__('A Dataset of rates')"
+							v-bind="bind('convert_rates')"
+							data-metric="convert_rates"
+						/>
+						<p class="col-span-2 text-p-sm text-ink-gray-5" data-metric="convert-line">
+							{{
+								lists.rates.length || !lists.loaded
+									? __(
+											"Each row at the latest rate on or before its date. If a row has none, it shows in each currency and says why."
+									  )
+									: __(
+											"No Dataset holds rates yet: make one with the columns from_currency, to_currency, date and exchange_rate."
+									  )
+							}}
+						</p>
+					</template>
 				</template>
 				<span>{{ __("Decimals") }}</span>
 				<Select :options="DECIMALS" v-bind="bind('decimals')" data-metric="decimals" />

@@ -46,6 +46,9 @@ export function metric_fields(spec) {
 		date_field: s.date_field || null,
 		filters: (s.filters || []).map((f) => (Array.isArray(f) ? [...f] : f)),
 		currency: s.currency || null,
+		// in one currency (ticket 210): which, and the Dataset of rates each row's rate comes from
+		convert_to: s.convert?.to || null,
+		convert_rates: s.convert?.rates?.dataset || null,
 		// how each period reads: absent, what happened in it; `to_date`, everything up to its end
 		over_time: s.over_time || null,
 		end_date_field: null,
@@ -108,6 +111,8 @@ export function metric_spec(d, before = null) {
 		if (d.date_field) out.date_field = d.date_field;
 		if (d.over_time) out.over_time = d.over_time;
 		if (d.currency) out.currency = d.currency;
+		if (converts(d, aggregate))
+			out.convert = { to: d.convert_to, rates: { dataset: d.convert_rates } };
 	}
 	const format = d.currency ? "currency" : String(d.format || "Number").toLowerCase();
 	if (format !== "number") out.format = format;
@@ -115,6 +120,19 @@ export function metric_spec(d, before = null) {
 		out.precision = Number(d.decimals);
 	if (d.good_direction) out.good_direction = String(d.good_direction).toLowerCase();
 	return out;
+}
+
+/** Whether the page's fields read a Dataset's amount in one currency: a sum, an average, a lowest
+ * or a highest of a Dataset's value with a date, a currency and its rates named. */
+export function converts(d, aggregate = SPEC_AGGREGATES[d.aggregate || "Count"]) {
+	return Boolean(
+		d.dataset &&
+			d.field &&
+			d.date_field &&
+			d.convert_to &&
+			d.convert_rates &&
+			["sum", "avg", "min", "max"].includes(aggregate)
+	);
 }
 
 /** The page's fields as a metric a spec holds inline (what Save would store, named `label`): an

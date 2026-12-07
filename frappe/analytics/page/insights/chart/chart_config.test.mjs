@@ -13,6 +13,7 @@ import {
   result_note,
   DEFAULT_SLICES,
   format_period,
+  convert_note,
   point_for_event,
   range_axis,
   shade_of,
@@ -2539,4 +2540,31 @@ test("past the cap, a row's total still adds every value across, as its drill re
     total_column: true,
   });
   assert.equal(table.rows[0]["n@total"], 30);
+});
+
+test("a value in one currency says so, or why it shows in each currency (ticket 210)", () => {
+  assert.equal(
+    convert_note([{ metric: "mrr", to: "USD", rates: "Rates" }]),
+    "In USD, at each day's rate"
+  );
+  assert.equal(
+    convert_note([
+      {
+        metric: "mrr",
+        to: "USD",
+        rates: "Rates",
+        not_converted:
+          "No rate from INR to USD on or before 03-01-2025 in <strong>Rates</strong>",
+      },
+    ]),
+    "In each currency: No rate from INR to USD on or before 03-01-2025 in Rates"
+  );
+  assert.equal(convert_note(undefined), "");
+  assert.equal(
+    result_note({
+      convert: [{ to: "USD" }],
+      limited_by: [{ doctype: "Company", values: ["K"], count: 1 }],
+    }),
+    "In USD, at each day's rate · Shows only what you can read: K"
+  );
 });

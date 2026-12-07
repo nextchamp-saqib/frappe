@@ -91,3 +91,25 @@ test("a balance made by the API keeps its over_time through the page, as a versi
   assert.equal(fields.over_time, "to_date");
   assert.deepEqual(metric_spec(fields), stored);
 });
+
+test("a Dataset's amount in one currency reads back as stored, and only a sum, an average, a lowest or a highest converts", () => {
+  const stored = {
+    version: 2,
+    dataset: "Bills",
+    aggregate: "sum",
+    field: "amount",
+    date_field: "bill_date",
+    convert: { to: "USD", rates: { dataset: "Rates" } },
+    format: "currency",
+  };
+  const fields = metric_fields(stored);
+  assert.equal(fields.convert_to, "USD");
+  assert.equal(fields.convert_rates, "Rates");
+  assert.deepEqual(metric_spec(fields), stored);
+  assert.equal(
+    metric_spec({ ...fields, aggregate: "Count", field: null }).convert,
+    undefined
+  );
+  assert.equal(metric_spec({ ...fields, date_field: null }).convert, undefined);
+  assert.equal(metric_spec({ ...fields, convert_to: null }).convert, undefined);
+});

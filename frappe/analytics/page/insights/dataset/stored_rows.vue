@@ -20,6 +20,9 @@ const props = defineProps({
 	// the saved Dataset's refresh is not the one the page holds
 	changed: { type: Boolean, default: false },
 	asking: { type: Boolean, default: false },
+	// a Query Dataset (ticket 210): always stored, refreshed after its inputs too, its rows as of
+	// its oldest input's (`state.as_of`)
+	query_kind: { type: Boolean, default: false },
 });
 const emit = defineEmits(["refresh"]);
 const host = useHost();
@@ -37,6 +40,9 @@ const picked = computed({
 		if (v !== "Live") props.doc.refresh_every = v;
 	},
 });
+const options = computed(() =>
+	props.query_kind ? OPTIONS.filter((o) => o.value !== "Live") : OPTIONS
+);
 const shown = computed(() => OPTIONS.find((o) => o.value === picked.value)?.label || "");
 
 const number = (n) => Number(n || 0).toLocaleString(host.locale || undefined);
@@ -49,6 +55,8 @@ const stored = computed(() => props.state?.refresh === "Stored");
 const busy = computed(() => props.asking || Boolean(props.state?.refreshing));
 // what the saved Dataset does now, in one line
 const line = computed(() => {
+	if (props.changed && props.query_kind)
+		return __("Its rows are read from its Datasets until the first refresh after you save.");
 	if (props.changed)
 		return props.doc.refresh === "Stored"
 			? __("Its rows are read live until the first refresh after you save.")
@@ -57,15 +65,17 @@ const line = computed(() => {
 	const s = props.state;
 	if (busy.value && !s.last_refreshed) return __("Refreshing. Until it is done, it reads live.");
 	if (!s.last_refreshed) return __("Not refreshed yet: it reads live until then.");
-	const when = as_of_words(s.last_refreshed, {
-		today: today(host.timezone),
-		locale: host.locale,
-	});
+	const words = { today: today(host.timezone), locale: host.locale };
+	const when = as_of_words(s.last_refreshed, words);
 	const rows = s.refreshed_rows === 1 ? __("1 row") : __("{0} rows", [number(s.refreshed_rows)]);
 	return [
 		__("Refreshed {0}, in {1} s", [when, number(s.refresh_seconds)]),
 		rows,
 		size_words(s.size),
+		// a Query Dataset's rows are as fresh as its oldest input's
+		s.as_of && s.as_of !== s.last_refreshed
+			? __("rows as of {0}", [as_of_words(s.as_of, words)])
+			: "",
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -89,7 +99,7 @@ const line = computed(() => {
 		<Select
 			v-if="can_write"
 			v-model="picked"
-			:options="OPTIONS"
+			:options="options"
 			:aria-label="__('Rows')"
 			data-dataset="refresh"
 		/>

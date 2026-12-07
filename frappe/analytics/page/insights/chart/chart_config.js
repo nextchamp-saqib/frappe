@@ -238,12 +238,27 @@ export function reading_words(columns = [], env = {}) {
 	return parts.join("");
 }
 
+/** A value asked in one currency (the engine's `convert`, ticket 210): "In USD, at each day's
+ * rate", or why it is shown in each currency instead: a row with no rate, rates the reader may not
+ * read. */
+export function convert_note(convert, env = {}) {
+	const entries = convert || [];
+	const why = [...new Set(entries.map((c) => c.not_converted).filter(Boolean))];
+	if (why.length)
+		return translate(env, "In each currency: {0}", [
+			why.map((w) => String(w).replace(/<[^>]*>/g, "")).join("; "),
+		]);
+	const to = [...new Set(entries.map((c) => c.to))];
+	return to.length === 1 ? translate(env, "In {0}, at each day's rate", [to[0]]) : "";
+}
+
 /** What a result says beside it: what a permission narrows, and the rows a number leaves out.
  * Rows left out that leave nothing to show are said once, by the empty result in their place
  * (`empty_words`, critic 7 #8). */
 export function result_note(result, env = {}) {
 	const said_in_place = result?.empty?.cause === "left_out";
 	return [
+		convert_note(result?.convert, env),
 		limited_note(result?.limited_by, env),
 		said_in_place ? "" : left_out_note(result?.left_out, env),
 		// too many periods and groups to fill: a group's months with no rows show no value

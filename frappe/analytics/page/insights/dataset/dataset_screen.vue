@@ -41,6 +41,7 @@ import SqlBox from "./sql_box.vue";
 import { column_problem, merge_columns, stored_columns } from "./columns.js";
 import { refusal } from "./refusals.js";
 import { failure_actions, read_failure } from "../data_source/words.js";
+import { input_alias, input_label } from "./inputs.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -73,9 +74,12 @@ const doc = reactive({
 	roles: [],
 	refresh: "Live",
 	refresh_every: "Daily",
+	// a Query Dataset's: the Datasets its query reads, each by its name there ({dataset, alias})
+	inputs: [],
 });
 // another database it reads, by its Data Source's title, and what it holds there: SQL in that
-// database's own dialect, or one table read whole (choice 28 A)
+// database's own dialect, or one table read whole (choice 28 A); or, of kind Query, other Datasets
+// its SQL reads in DuckDB's dialect (ticket 210)
 const source = ref(null);
 const kind = ref("SQL");
 const table = ref(null);
@@ -85,6 +89,8 @@ const reads = ref([]);
 // how its rows are kept, as saved (`stored_state`, a System Manager's), and a Refresh now asked
 const stored_state = ref(null);
 const refresh_asking = ref(false);
+// a Query Dataset's roles that cannot read one of its inputs, as saved (R232)
+const wider = ref([]);
 let watching = 0;
 const state = () =>
 	JSON.stringify({
@@ -98,6 +104,7 @@ const state = () =>
 		table: table.value,
 		refresh: doc.refresh,
 		refresh_every: doc.refresh === "Stored" ? doc.refresh_every : null,
+		inputs: kind.value === "Query" ? doc.inputs : [],
 	});
 const dirty = computed(() => ready.value && state() !== snapshot.value);
 
@@ -138,7 +145,9 @@ async function load() {
 		roles: [],
 		refresh: "Live",
 		refresh_every: "Daily",
+		inputs: [],
 	});
+	wider.value = [];
 	source.value = null;
 	kind.value = "SQL";
 	table.value = null;
@@ -199,13 +208,15 @@ function took(d) {
 		roles: (full?.roles || []).map((r) => r.role),
 		refresh: full?.refresh || "Live",
 		refresh_every: full?.refresh_every || "Daily",
+		inputs: (full?.inputs || []).map((i) => ({ dataset: i.dataset, alias: i.alias })),
 	});
+	wider.value = d.wider_readers || [];
 	source.value = d.data_source || full?.data_source || null;
-	kind.value = full?.kind === "Table" ? "Table" : "SQL";
+	kind.value = ["Table", "Query"].includes(full?.kind) ? full.kind : "SQL";
 	table.value = full?.kind === "Table" ? full.table : null;
 	if (d.reads) reads.value = d.reads;
 	if (d.stored) took_stored(d.stored);
-	shows_query.value = Boolean(full) && !can_write.value && kind.value === "SQL";
+	shows_query.value = Boolean(full) && !can_write.value && kind.value !== "Table";
 	snapshot.value = state();
 }
 watch(name, load, { immediate: true });
@@ -214,7 +225,17 @@ async function run_query() {
 	if (!can_write.value || running.value) return;
 	const query = doc.query;
 	if (kind.value === "Table" && !table.value) return;
-	if (kind.value === "SQL" && !query.trim()) {
+	if (kind.value === "Query" && !doc.inputs.length) {
+		run.value = null;
+		ran.value = query;
+		run_error.value = {
+			kind: "empty",
+			message: __("Pick a Dataset it reads first"),
+			detail: __("Its query reads only the Datasets named above it, each by its name."),
+		};
+		return;
+	}
+	if (kind.value !== "Table" && !query.trim()) {
 		run.value = null;
 		ran.value = query;
 		run_error.value = { kind: "empty", message: __("Write a SELECT first"), detail: "" };
@@ -227,6 +248,7 @@ async function run_query() {
 			data_source: source.value,
 			kind: kind.value,
 			table: table.value,
+			inputs: kind.value === "Query" ? JSON.stringify(doc.inputs) : null,
 		});
 		run.value = out;
 		run_error.value = null;
@@ -304,6 +326,11 @@ const reads_menu = computed(() => [
 				onClick: () => set_source(s.name),
 			})),
 			{
+				label: __("Other Datasets"),
+				icon: kind.value === "Query" ? "lucide-check" : "lucide-layers",
+				onClick: () => set_kind("Query"),
+			},
+			{
 				label: __("Connect another database…"),
 				icon: "lucide-plus",
 				onClick: () => go(host, "/desk/insights/data-sources/new"),
@@ -316,7 +343,8 @@ function forget_run() {
 	doc.columns = [];
 }
 function set_source(name) {
-	if (name === source.value) return;
+	if (name === source.value && kind.value !== "Query") return;
+	if (kind.value === "Query") set_kind("SQL");
 	source.value = name;
 	table.value = null;
 	left_kinds = {};
@@ -339,6 +367,11 @@ function set_kind(k) {
 	};
 	const was = left_kinds[k];
 	const from_table = table.value;
+	// other Datasets are read on no database of their own, and its rows are always stored
+	if (k === "Query") {
+		source.value = null;
+		doc.refresh = "Stored";
+	}
 	kind.value = k;
 	table.value = was?.table ?? null;
 	doc.query = was?.query || (k === "SQL" && from_table ? `select *\nfrom ${from_table}` : "");
@@ -395,6 +428,11 @@ function open_tables(e) {
 	picker.value = { anchor: el, opener: el, root };
 }
 function picked({ item }) {
+	if (item?.dataset) {
+		picker.value = null;
+		add_input(item.dataset);
+		return;
+	}
 	if (!item?.table) return;
 	// SQL that only reads the table that was picked before reads the one picked now
 	const draft = left_kinds.SQL?.query;
@@ -403,8 +441,66 @@ function picked({ item }) {
 	forget_run();
 	run_query();
 }
+// -- a Query Dataset's inputs: each a Dataset the page names, picked from those the writer reads
+function open_inputs(e) {
+	const el = e.currentTarget;
+	const root = reactive({
+		title: __("Datasets it reads"),
+		placeholder: __("Search datasets"),
+		loading: true,
+		error: "",
+		groups: [],
+	});
+	call("frappe.analytics.page.insights.api.get_datasets")
+		.then((rows) => {
+			const taken = new Set(doc.inputs.map((i) => i.dataset));
+			root.groups = [
+				{
+					label: "",
+					items: (rows || [])
+						.filter((r) => r.name !== name.value && !taken.has(r.name))
+						.map((r) => ({
+							key: r.name,
+							label: r.name,
+							hint: r.description || "",
+							icon: "lucide-database",
+							dataset: r.name,
+						})),
+				},
+			];
+		})
+		.catch((err) => (root.error = error_text(err, __)))
+		.finally(() => (root.loading = false));
+	picker.value = { anchor: el, opener: el, root, inputs: true };
+}
+function add_input(dataset) {
+	const alias = input_alias(
+		dataset,
+		doc.inputs.map((i) => i.alias)
+	);
+	doc.inputs.push({ dataset, alias });
+	if (!doc.query.trim()) doc.query = `select *\nfrom ${alias}`;
+	run_query();
+}
+function remove_input(input) {
+	doc.inputs.splice(doc.inputs.indexOf(input), 1);
+	run.value = run_error.value = ran.value = null;
+}
+const input_menu = (input) => [
+	{
+		label: __("Open {0}", [input.dataset]),
+		icon: "lucide-arrow-up-right",
+		onClick: () => go(host, dataset_href(input.dataset)),
+	},
+	{ label: __("Remove"), icon: "lucide-x", onClick: () => remove_input(input) },
+];
+
 const sql_hint = computed(() =>
-	source.value
+	kind.value === "Query"
+		? __(
+				"A SELECT in DuckDB's SQL over the Datasets above, each by its name: read-only, for at most 15 seconds. Its rows are stored, and refreshed after theirs."
+		  )
+		: source.value
 		? __(
 				"A SELECT in {0}'s own SQL, run on {1}: read-only, for at most 15 seconds and 100,000 rows.",
 				[source_type.value || __("its database"), source.value]
@@ -560,7 +656,8 @@ async function refresh_now() {
 // -- Save
 const why_not_save = computed(() => {
 	if (kind.value === "Table" && !table.value) return __("Pick a table first");
-	if (kind.value === "SQL" && !doc.query.trim()) return __("Write a query first");
+	if (kind.value === "Query" && !doc.inputs.length) return __("Pick a Dataset it reads first");
+	if (kind.value !== "Table" && !doc.query.trim()) return __("Write a query first");
 	if (run_error.value && !stale.value)
 		return __("The query is refused: change it and run it again");
 	if (!run.value || stale.value)
@@ -588,8 +685,10 @@ function payload() {
 			? doc.key_column
 			: null,
 		roles: doc.roles.map((role) => ({ role })),
-		refresh: doc.refresh,
+		// a Query Dataset's rows are always stored
+		refresh: kind.value === "Query" ? "Stored" : doc.refresh,
 		refresh_every: doc.refresh_every,
+		inputs: kind.value === "Query" ? doc.inputs.map((i) => ({ ...i })) : [],
 	};
 }
 async function save() {
@@ -610,6 +709,10 @@ async function save() {
 		changed_since.value = false;
 		host.notify?.(__("Saved"), "green");
 		read_stored();
+		if (kind.value === "Query")
+			call("frappe.analytics.page.insights.api.get_dataset", { name: name.value })
+				.then((d) => (wider.value = d.wider_readers || []))
+				.catch(() => null);
 	} catch (e) {
 		if (is_changed_since(e)) changed_since.value = true;
 		else host.notify?.(error_text(e, __), "red");
@@ -860,6 +963,8 @@ const columns_empty = computed(() => {
 						:stored_state="stored_state"
 						:stored_changed="stored_changed"
 						:refresh_asking="refresh_asking"
+						:query_kind="kind === 'Query'"
+						:wider="wider"
 						@refresh="refresh_now"
 					/>
 				</template>
@@ -887,12 +992,43 @@ const columns_empty = computed(() => {
 					<span class="text-sm text-ink-gray-6">{{ __("Reads") }}</span>
 					<Dropdown :options="reads_menu" align="start">
 						<Button
-							:icon-left="source ? 'lucide-database-zap' : 'lucide-database'"
+							:icon-left="
+								kind === 'Query'
+									? 'lucide-layers'
+									: source
+									? 'lucide-database-zap'
+									: 'lucide-database'
+							"
 							icon-right="lucide-chevron-down"
-							:label="source || __('This site\'s database')"
+							:label="
+								kind === 'Query'
+									? __('Other Datasets')
+									: source || __('This site\'s database')
+							"
 							data-dataset="reads"
 						/>
 					</Dropdown>
+					<template v-if="kind === 'Query'">
+						<Dropdown
+							v-for="i in doc.inputs"
+							:key="i.alias"
+							:options="input_menu(i)"
+							align="start"
+						>
+							<Button
+								icon-left="lucide-database"
+								:label="input_label(i)"
+								:data-input="i.alias"
+							/>
+						</Dropdown>
+						<Button
+							variant="subtle"
+							icon-left="lucide-plus"
+							:label="doc.inputs.length ? __('Dataset') : __('Pick a Dataset')"
+							data-dataset="add-input"
+							@click="open_inputs"
+						/>
+					</template>
 					<TabButtons
 						v-if="source"
 						:model-value="kind"
@@ -929,13 +1065,19 @@ const columns_empty = computed(() => {
 					data-dataset="query-read"
 				/>
 				<SqlBox
-					v-if="can_write && kind === 'SQL'"
+					v-if="can_write && kind !== 'Table'"
 					v-model="doc.query"
 					:rows="6"
 					:running="running"
 					:said="said"
 					:hint="sql_hint"
-					:placeholder="source ? __('select … from orders') : ''"
+					:placeholder="
+						kind === 'Query'
+							? __('select … from bills join accounts on …')
+							: source
+							? __('select … from orders')
+							: ''
+					"
 					@run="run_query"
 				/>
 
@@ -1030,7 +1172,7 @@ const columns_empty = computed(() => {
 			:opener="picker.opener"
 			:width="300"
 			:root="picker.root"
-			:current="table ? [table] : []"
+			:current="picker.inputs ? [] : table ? [table] : []"
 			@pick="picked"
 			@close="picker = null"
 		/>

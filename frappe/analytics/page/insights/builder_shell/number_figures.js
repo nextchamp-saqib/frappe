@@ -249,19 +249,21 @@ function figures_of(
 
 	// a change only for one figure: two currencies have no one change (U1)
 	let delta = null;
-	if (figures.length === 1 && last !== null) {
+	// with no period, a card read over a range is compared with the span just before it (C2)
+	const span = t < 0 && compare?.against === "previous";
+	if (figures.length === 1 && (last !== null || span)) {
 		const now = figures[0].value;
 		let then = null;
 		let caption = "";
 		const is_partial =
 			partial?.last &&
 			String(last).slice(0, 10) === String(partial.last.period).slice(0, 10);
-		if (compare?.against === "year" || compare?.against?.periods) {
+		if (span || compare?.against === "year" || compare?.against?.periods) {
 			// a card whose change is against a year before or N periods before (`options.Number.compare`): the same days
 			// then, never the period before; nothing then is no change
 			const was = compare.values?.[metric.name];
 			then = was === null || was === undefined ? null : number(was);
-			caption = __("vs {0}", [day_range(compare, locale, true)]);
+			caption = __("vs {0}", [day_range(compare, locale, !span)]);
 		} else if (is_partial) {
 			const previous = partial.last.previous;
 			if (previous) {

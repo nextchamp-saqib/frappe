@@ -16,6 +16,7 @@ import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import LabelStep from "./label_step.vue";
 import StoredRows from "./stored_rows.vue";
+import { wider_words } from "./inputs.js";
 import {
 	column_problem,
 	currency_level,
@@ -46,6 +47,9 @@ const props = defineProps({
 	stored_state: { type: Object, default: null },
 	stored_changed: { type: Boolean, default: false },
 	refresh_asking: { type: Boolean, default: false },
+	// a Query Dataset (ticket 210): always stored; the roles on it that cannot read an input (R232)
+	query_kind: { type: Boolean, default: false },
+	wider: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["refresh"]);
 
@@ -247,6 +251,7 @@ if (props.can_write)
 			:state="stored_state"
 			:changed="stored_changed"
 			:asking="refresh_asking"
+			:query_kind="query_kind"
 			@refresh="emit('refresh')"
 		/>
 		<Section
@@ -271,6 +276,18 @@ if (props.can_write)
 				@remove="doc.roles.splice(doc.roles.indexOf(r), 1)"
 			/>
 			<p class="text-p-sm text-ink-gray-5" data-dataset="readers-line">{{ told }}</p>
+			<p
+				v-for="w in wider_words(wider, __)"
+				:key="w"
+				class="flex items-start gap-1.5 text-p-sm text-ink-gray-7"
+				data-dataset="wider-readers"
+			>
+				<span
+					class="lucide-triangle-alert mt-0.5 size-3.5 shrink-0 text-ink-amber-6"
+					aria-hidden="true"
+				/>
+				<span class="min-w-0 break-words">{{ w }}</span>
+			</p>
 		</Section>
 		<Section
 			v-if="can_write || doc.description"

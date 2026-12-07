@@ -973,3 +973,31 @@ test("with nothing a year before, a card compared with a year before has no chan
   );
   assert.equal(out.delta, null);
 });
+
+test("a card with no period, read over a range, has its change against the span just before (C2)", () => {
+  const sales = { name: "sales", kind: "metric", aggregate: "sum" };
+  const out = number_figures([sales], [[120]], {
+    compare: {
+      against: "previous",
+      period: null,
+      from: "2026-10-09",
+      to: "2026-11-07",
+      values: { sales: 100 },
+    },
+    locale: "en-GB",
+  });
+  assert.equal(out.delta.value, 20);
+  assert.equal(out.delta.caption, "vs 9 Oct – 7 Nov");
+  // nothing before its first row: no change
+  const none = number_figures([sales], [[120]], {
+    compare: {
+      against: "previous",
+      from: "2026-10-09",
+      to: "2026-11-07",
+      values: { sales: null },
+    },
+  });
+  assert.equal(none.delta, null);
+  // and no change at all without one
+  assert.equal(number_figures([sales], [[120]], {}).delta, null);
+});

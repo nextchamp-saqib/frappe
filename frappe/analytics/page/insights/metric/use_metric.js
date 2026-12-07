@@ -40,6 +40,8 @@ export const EDITED = [
 	"formula",
 	"format",
 	"currency",
+	"convert_to",
+	"convert_rates",
 	"decimals",
 	"good_direction",
 	"certified",
@@ -515,6 +517,7 @@ export function use_metric(props) {
 		doc.dataset = type === "Dataset" ? picked : null;
 		doc.parent_doctype = null;
 		doc.currency = null;
+		doc.convert_to = doc.convert_rates = null;
 		// a DocType that can be submitted starts without its cancelled documents, as Explore does (U1)
 		doc.filters = starting_filters(meta);
 		doc.field = null;
