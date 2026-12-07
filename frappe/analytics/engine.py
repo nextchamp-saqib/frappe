@@ -527,7 +527,8 @@ class Query:
 		if isinstance(resolved, AggregateMetric) and resolved.dataset:
 			# read as an earlier step's rows, so everything a step can do works on it; in one
 			# currency, as rows whose amount is converted (`datasets.converted`)
-			resolved = replace(resolved, step=dataset_step(self.steps, resolved.dataset, resolved))
+			within = self.convert_window() if resolved.convert else None
+			resolved = replace(resolved, step=dataset_step(self.steps, resolved.dataset, resolved, within))
 		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
 		if isinstance(resolved, FormulaMetric):
@@ -1195,6 +1196,17 @@ class Query:
 			held = tuple(f for f in first if all(f in other for other in rest))
 			self._bounds = range_bounds(self.range, (*self.filters, *self.extra_filters, *held))
 		return self._bounds
+
+	def convert_window(self) -> tuple[str | None, str | None] | None:
+		"""The days a value in one currency reads, for its check that each row has a rate: a row of
+		another year without one does not undo it. None, every row, for no range or a fiscal one,
+		whose days need the query's Company (`date_bounds` is read once, after every value)."""
+		r = self.range
+		if r is None or getattr(r, "unit", None) == "fiscal_year":
+			return None
+		start, end = range_bounds(r)
+		day = lambda d: str(d.date() if isinstance(d, datetime.datetime) else d) if d else None  # noqa: E731
+		return day(start), day(end)
 
 	def hourly(self) -> bool:
 		return self.interval == "hour" or (isinstance(self.range, RollingRange) and self.range.unit == "hour")
@@ -2679,13 +2691,15 @@ def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSourc
 	return cache[key]
 
 
-def dataset_step(steps: dict, dataset: str, metric: AggregateMetric | None = None) -> str:
+def dataset_step(
+	steps: dict, dataset: str, metric: AggregateMetric | None = None, within: tuple | None = None
+) -> str:
 	"""The name of the step that reads `dataset` in `steps`, added when it is not there: one no step
 	a person named has. A metric that converts its amounts reads a step of its own, its field in one
-	currency."""
+	currency, a rate looked for on each row in the days `within`."""
 	step = DatasetStep(dataset)
 	if metric is not None and metric.convert:
-		step = DatasetStep(dataset, metric.convert, metric.field, metric.date_field)
+		step = DatasetStep(dataset, metric.convert, metric.field, metric.date_field, within)
 	name = f"dataset:{dataset}"
 	while name in steps and steps[name] != step:
 		name += ":"

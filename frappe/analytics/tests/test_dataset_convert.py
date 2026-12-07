@@ -199,6 +199,25 @@ class TestDatasetConvert(IntegrationTestCase):
 		with self.assertRaisesRegex(Refused, "^No rate from INR to USD"):
 			run(metric())
 
+	def test_a_row_outside_the_values_range_with_no_rate_undoes_nothing(self):
+		"""Rates that start after the oldest row: a value over February converts; one over every row
+		does not, and names that row."""
+		make(bill_rows=[*BILL_ROWS, ("B0", 900.0, "INR", "2020-06-01")])
+		february = {"range": {"from": "2026-02-01", "to": "2026-02-28"}}
+		result = engine_run(metric(), time=february)
+		self.assertNotIn("refused", result)
+		self.assertNotIn("not_converted", result["convert"][0])
+		want = sum(in_usd(b) for b in BILL_ROWS if b[3].startswith("2026-02"))
+		self.assertAlmostEqual(result["rows"][0][0], want, places=6)
+		# a rolling range reads its own days too
+		with self.freeze_time("2026-02-28"):
+			self.fresh()
+			rolling = engine_run(metric(), time={"range": {"last": 30, "unit": "day"}})
+		self.assertNotIn("not_converted", rolling["convert"][0])
+		self.fresh()
+		[entry] = engine_run(metric())["convert"]
+		self.assertIn(frappe.utils.formatdate("2020-06-01"), entry["not_converted"])
+
 	def test_a_row_with_no_currency_has_no_rate(self):
 		"""R244."""
 		make(bill_rows=[*BILL_ROWS, ("B7", 5.0, None, "2026-02-10")])

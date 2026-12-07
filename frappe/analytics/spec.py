@@ -727,12 +727,14 @@ class Spec:
 class DatasetStep:
 	"""The rows of a Dataset as an earlier step's: a query's own step, made while it runs, never
 	parsed or stored (`dump` leaves it out). With `convert`, its column `field` in one currency, each
-	row at the rate on its `date_field` (`datasets.converted`)."""
+	row at the rate on its `date_field` (`datasets.converted`); a row with no rate undoes it only
+	when its date is in `within`, the days the value reads (first, last; None for every row)."""
 
 	dataset: str
 	convert: Convert | None = None
 	field: str | None = None
 	date_field: str | None = None
+	within: tuple | None = None
 
 
 @dataclass(frozen=True, slots=True)

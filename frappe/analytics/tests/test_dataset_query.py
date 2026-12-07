@@ -255,6 +255,18 @@ class TestQueryDataset(IntegrationTestCase):
 		self.refresh()
 		self.assertEqual(rows_of(), worked())
 
+	def test_a_query_that_closes_its_wrapper_to_run_more_is_refused(self):
+		"""DuckDB runs every statement of a string: one that closes the cap's bracket would run its
+		own after it, past the cap."""
+		inputs = '[{"dataset": "DQ Bills", "alias": "b"}]'
+		for query in (
+			"select 1 as a) x; create table z as select 42 as q; select * from (select q as a from z",
+			"select 1 as a) x; set threads=64; select * from (select 1 as a",
+		):
+			with self.subTest(query=query), self.assertRaisesRegex(frappe.ValidationError, "one SELECT"):
+				page_api.run_dataset_query(query, kind="Query", inputs=inputs)
+			frappe.clear_last_message()
+
 	def test_it_reads_no_file(self):
 		"""DuckDB runs with no file access: a file named in its SQL is not read."""
 		path = datasets.stored_file(frappe.get_doc("Dataset", BILLS))

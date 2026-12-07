@@ -882,6 +882,11 @@ def query_read(doc, limit: int, label: str, timeout: int | None = None):
 			con.register("_input", table)
 			con.execute(f"CREATE TABLE {steps.quoted(i.alias)} AS SELECT * FROM _input")
 			con.unregister("_input")
+		# DuckDB runs every statement of a string and answers the last: one closing the wrapper's
+		# bracket would run past its cap (MariaDB runs one, so a SQL Dataset's check stops there)
+		statements = con.extract_statements(wrapped)
+		if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+			frappe.throw(_("{0}: its query must be one SELECT").format(label), title=_("Dataset query"))
 		timer = threading.Timer(timeout, con.interrupt)
 		timer.start()
 		try:
@@ -1296,9 +1301,13 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 			ASOF LEFT JOIN (SELECT * FROM r WHERE f = {code}) back
 				ON back.t = src._cur AND src._day >= back.d"""
 		)
+		# only a row the value reads undoes it: one of another year with no rate is never summed
+		first, last = step.within or (None, None)
+		read = "".join(f" AND _day {op} CAST(? AS DATE)" for op, day in ((">=", first), ("<=", last)) if day)
 		gap = con.execute(
 			f"SELECT _cur, _day FROM _converted WHERE {amount} IS NOT NULL AND {amount} <> 0 AND _rate IS NULL"
-			" ORDER BY _day NULLS FIRST, _cur NULLS FIRST LIMIT 1"
+			f"{read} ORDER BY _day NULLS FIRST, _cur NULLS FIRST LIMIT 1",
+			[d for d in (first, last) if d],
 		).fetchone()
 		if gap:
 			return no_rate_words(plain.dataset, rates_name, to, *gap), None
