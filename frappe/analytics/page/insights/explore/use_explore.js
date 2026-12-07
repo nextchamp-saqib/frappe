@@ -1143,7 +1143,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		return { text: __("Now from {0}", [__(name)]), description: words.join(" ") };
 	}
 	function is_here(name, parent_doctype = null) {
-		const here = props.route?.[0] ? decodeURIComponent(props.route[0]) : null;
+		const here = props.route?.[0] || null;
 		return here === name && (props.query?.parent || null) === (parent_doctype || null);
 	}
 	// kept work, opened on its source; on the source on screen, in place (the address is the same),
@@ -1240,7 +1240,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		take_baseline = false;
 		draft_key = null;
 		const q = props.query || {};
-		const doctype = props.route[0] ? decodeURIComponent(props.route[0]) : null;
+		const doctype = props.route[0] || null;
 		// the pick that opened this, taken at once, so a mark never outlives its opening
 		const intent = embedded
 			? null

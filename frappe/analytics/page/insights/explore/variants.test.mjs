@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { saved_metric_rows } from "../builder_shell/saved_metrics.js";
 import { names_of } from "./formula.js";
 import {
   metrics_version,
@@ -131,4 +132,26 @@ test("a formula over a value 3 months before rests on that value", () => {
   const g = back.numbers.find((n) => n.kind === "formula");
   const r = back.numbers.find((n) => n.kind === "saved");
   assert.deepEqual(g.tokens[3], { v: `${r.id}@before` });
+});
+
+test("a Dataset's step offers the saved metrics that read it, certified ones first", () => {
+  const saved = [
+    { name: "Trial Signups", dataset: "Workspaces", certified: 1 },
+    { name: "Paid in 30 Days %", dataset: "Workspaces" },
+    { name: "Recurring Revenue", dataset: "Subscription Bills" },
+  ];
+  const { certified, search } = saved_metric_rows(saved, {
+    dataset: "Workspaces",
+  });
+  assert.deepEqual(
+    certified.map((r) => r.label),
+    ["Trial Signups"]
+  );
+  assert.deepEqual(
+    search.map((r) => [r.label, r.hint]),
+    [
+      ["Paid in 30 Days %", "saved metric"],
+      ["Recurring Revenue", "Dataset Subscription Bills"],
+    ]
+  );
 });

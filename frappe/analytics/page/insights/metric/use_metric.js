@@ -80,7 +80,7 @@ function fields_of(d) {
 export function use_metric(props) {
 	const host = useHost();
 	const name = computed(() => {
-		const n = props.route[0] ? decodeURIComponent(props.route[0]) : "new";
+		const n = props.route[0] || "new";
 		return n === "new" ? null : n;
 	});
 
@@ -152,6 +152,19 @@ export function use_metric(props) {
 		async (text) => {
 			narrowed_words.value = "";
 			if (!doc.narrowed) return;
+			// locked, it opens without its filters' values: their fields only (`without_values`)
+			if (lock.value && doc.narrowed.metric !== undefined) {
+				const path = (f) =>
+					String(f)
+						.split(".")
+						.map((x) => field_words(x, __))
+						.join(" › ");
+				const fields = (doc.narrowed.filters || []).map((f) => path(f[0]));
+				narrowed_words.value = fields.length
+					? __("{0}, narrowed by {1}", [doc.narrowed.metric, fields.join(", ")])
+					: doc.narrowed.metric;
+				return;
+			}
 			const spec = JSON.stringify(metric_spec(pick(doc)));
 			const words = await call("frappe.analytics.page.insights.api.metric_words", {
 				spec,
@@ -449,15 +462,16 @@ export function use_metric(props) {
 				number.value = by_month.value = rows.value = null;
 				return;
 			}
-			if (invalid.value) {
-				number.value = by_month.value = rows.value = null;
-				error.value = invalid.value;
-				return;
-			}
+			// the lock first: a part it may not read is also missing from the reader's Metrics
 			if (locked_now()) {
 				number.value = by_month.value = rows.value = null;
 				error.value = locked_now();
 				refused.value = true;
+				return;
+			}
+			if (invalid.value) {
+				number.value = by_month.value = rows.value = null;
+				error.value = invalid.value;
 				return;
 			}
 			const metric = definition();

@@ -71,7 +71,7 @@ const props = defineProps({
 const emit = defineEmits(["title", "actions"]);
 const host = useHost();
 
-const name = computed(() => decodeURIComponent(props.route[0] || ""));
+const name = computed(() => props.route[0] || "");
 const d = use_dashboard(() => name.value);
 const { dash, editing, draft, items, filters } = d;
 

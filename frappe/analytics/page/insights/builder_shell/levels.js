@@ -992,7 +992,10 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 					}
 				),
 		});
-	const { certified, search } = saved_metric_rows(self && metrics ? saved : [], self, __);
+	// a Dataset's step offers its saved metrics too, its own those that read the Dataset
+	const source = v.step.value?.source;
+	const own = self || (source?.type === "Dataset" ? { dataset: source.name } : null);
+	const { certified, search } = saved_metric_rows(own && metrics ? saved : [], own, __);
 	search_only.unshift(...search);
 	if (formula)
 		items.push({

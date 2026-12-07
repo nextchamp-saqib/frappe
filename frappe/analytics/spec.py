@@ -2454,6 +2454,9 @@ def without_values(stored):
 	out = {}
 	for k, v in stored.items():
 		if k == "filters":
+			# a stored variant is its filters: it keeps the fields they test, as a new column's branches
+			if "metric" in stored and "key" not in stored and (fields := _filtered_fields(v)):
+				out[k] = [[field, "is", "set"] for field in fields]
 			continue
 		if k == "values" and "by" in stored:
 			continue

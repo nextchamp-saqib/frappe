@@ -239,15 +239,17 @@ watch(
 const own_metrics = ref([]);
 watch(
 	() =>
-		step.value?.source.type === "DocType"
-			? [step.value.source.name, JSON.stringify(step_filters(ex))]
+		["DocType", "Dataset"].includes(step.value?.source.type)
+			? [step.value.source.name, JSON.stringify(step_filters(ex)), step.value.source.type]
 			: [null, ""],
-	async ([doctype, filters]) => {
+	async ([doctype, filters, type]) => {
 		own_metrics.value = [];
 		if (!doctype) return;
-		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page
-		const [mine, all] = await Promise.all(
-			[{ doctype, filters }, { filters }].map((args) =>
+		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page. A
+		// Dataset's own are found among them (`saved_metric_rows`)
+		const asks = type === "Dataset" ? [{ filters }] : [{ doctype, filters }, { filters }];
+		const [mine, all = []] = await Promise.all(
+			asks.map((args) =>
 				call("frappe.analytics.page.insights.api.search_metrics", args).catch(() => [])
 			)
 		);
@@ -912,7 +914,13 @@ function format_of(n) {
 		values: shown.value,
 	});
 }
-const part_label = (p) => (p ? value_label(p, label_of, __) : "");
+// a saved Metric narrowed in the formula says so, as its item does: the two sides of a share differ
+const part_label = (p) =>
+	!p
+		? ""
+		: p.kind === "saved" && p.where?.length && !p.show_as
+		? __("{0} · {1}", [p.name, where_words(p.where)])
+		: value_label(p, label_of, __);
 // a value of the formula's own, picked as a step of the same picker, named by what it is. "Only
 // where…" first gives it a filter of its own, as a value's own list does
 async function pick_own_part(pick_field) {

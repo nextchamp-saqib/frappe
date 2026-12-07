@@ -9,6 +9,7 @@ import { useHost } from "@framework/ui/island";
 import Home from "./home.vue";
 
 const props = defineProps({
+	// decoded, as `frappe.get_route` gives it: a screen reads "Paid in 30 Days %" as it is
 	route: { type: Array, default: () => [] },
 	query: { type: Object, default: () => ({}) },
 });

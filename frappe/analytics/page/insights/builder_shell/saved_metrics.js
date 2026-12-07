@@ -18,7 +18,8 @@ export function level_hint(m, hint, __ = ID) {
 /** A level's hint is how it reads, so a long name gives way to it (RowLabel's `whole_hint`). */
 export const level_hint_whole = (m) => m?.over_time === "to_date" || undefined;
 
-/** `saved`: search_metrics' answer for every DocType; `self`: the step's DocType. */
+/** `saved`: search_metrics' answer for every DocType; `self`: the step's DocType, or
+ * `{dataset}` for a Dataset's step. */
 export function saved_metric_rows(saved, self, __ = ID) {
 	const row = (m, hint) => ({
 		key: `saved:${m.name}`,
@@ -29,7 +30,8 @@ export function saved_metric_rows(saved, self, __ = ID) {
 		icon: metric_icon(m),
 		number: { kind: "saved", name: m.name },
 	});
-	const own = (m) => m.doctype === self;
+	const own = (m) =>
+		self?.dataset ? Boolean(m.dataset) && m.dataset === self.dataset : m.doctype === self;
 	const certified = saved.filter((m) => own(m) && m.certified).map((m) => row(m, ""));
 	const search = saved
 		.filter((m) => !(own(m) && m.certified))

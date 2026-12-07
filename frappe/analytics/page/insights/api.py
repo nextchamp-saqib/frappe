@@ -15,6 +15,7 @@ from dataclasses import replace
 import frappe
 from frappe import _, _lt
 from frappe.analytics import check_enabled, datasets, engine, links, standard, steps
+from frappe.analytics import columns as saved_columns
 from frappe.analytics import rows as point_rows
 from frappe.analytics.api import (
 	CHARTS_READ,
@@ -1798,6 +1799,13 @@ def _narrow_said(f, source: AggregateMetric | None) -> str:
 		named = dataset_named_field(source.dataset, f.field)
 	else:
 		named = None
+	if not named and source and (source.doctype or source.dataset):
+		# a column saved on the source (`columns.of_source`): named by its label
+		saved = saved_columns.of_source(
+			"DocType" if source.doctype else "Dataset", source.doctype or source.dataset
+		).get(f.field)
+		if saved and saved[1].label:
+			return condition_words(saved[1].label, f)
 	if not named:
 		return condition_words(f.field, f)
 	fieldtype = named.get("fieldtype")

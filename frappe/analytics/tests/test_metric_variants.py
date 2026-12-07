@@ -209,6 +209,11 @@ class TestMetricVariants(IntegrationTestCase):
 		with self.set_user(READER):
 			for spec in specs:
 				self.assertTrue(api.chart_access(spec), dump(spec))
+			# opened locked, a variant keeps no value of its filters and still reads as a variant
+			seen = frappe.get_doc("Metric", "MV Errors Seen")
+			seen.apply_fieldlevel_read_permissions()
+			self.assertEqual(json.loads(seen.spec)["filters"], [["seen", "is", "set"]])
+			parse_stored_metric(seen.spec, seen.name)
 		for spec in specs:
 			self.assertEqual(api.chart_access(spec), [])
 

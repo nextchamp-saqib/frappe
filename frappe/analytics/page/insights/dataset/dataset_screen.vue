@@ -51,7 +51,7 @@ const emit = defineEmits(["title", "actions"]);
 const host = useHost();
 const panel_open = ref(true);
 
-const name = computed(() => (props.route[0] ? decodeURIComponent(props.route[0]) : "new"));
+const name = computed(() => props.route[0] || "new");
 const is_new = computed(() => name.value === "new");
 
 // -- the Dataset as the page holds it
