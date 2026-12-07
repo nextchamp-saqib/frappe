@@ -300,6 +300,7 @@ import {
   related_label,
   related_names,
   related_where,
+  free_related_key,
   rows_of_related,
   short_label,
   source_of,
@@ -506,12 +507,32 @@ test("which of them: a related value's conditions are in its name after a comma,
     "Status is Unpaid"
   );
   assert.equal(changed.label, "Bills: Count, Status is Unpaid");
-  // one the person named keeps its name
+  // one the person named keeps its name, however often its conditions change
   const named = related_column({ entry, label: "Paid bills" });
+  const once = related_where(
+    named,
+    [["status", "=", "Paid"]],
+    "Status is Paid"
+  );
+  assert.equal(once.label, "Paid bills");
   assert.equal(
-    related_where(named, [["status", "=", "Paid"]], "Status is Paid").label,
+    related_where(once, [["status", "=", "Unpaid"]], "Status is Unpaid").label,
     "Paid bills"
   );
+  // a new pick of All of them beside the value made Paid takes a key of its own; the same pick
+  // again is that column
+  const made_paid = related_where(
+    related_column({ entry }),
+    [["status", "=", "Paid"]],
+    "Status is Paid"
+  );
+  const fresh = related_column({ entry });
+  assert.equal(fresh.fieldname, made_paid.fieldname);
+  assert.equal(
+    free_related_key(fresh, [made_paid]).fieldname,
+    `${fresh.fieldname}_2`
+  );
+  assert.equal(free_related_key(made_paid, [made_paid]), made_paid);
 });
 
 test("rows of related records: the filters move onto the record the rows belong to", () => {

@@ -1425,12 +1425,11 @@ def get_field_labels(
 	check_enabled()
 	validate_desk_user()
 	if isinstance(dataset, str) and dataset:
-		# a Dataset's column by its path (`dataset_named_field`)
-		if not frappe.db.exists("Dataset", dataset):
-			return []
+		# a Dataset's column by its path (`dataset_named_field`); one the user may not read is
+		# refused as `need_read` refuses it, whether it exists or not
 		datasets.need_read(dataset)
-		named = (dataset_named_field(dataset, n) for n in dict.fromkeys(loads(fieldnames) or []) if n)
-		return [f for f in named if f]
+		names = [n for n in dict.fromkeys(loads(fieldnames) or []) if isinstance(n, str) and n]
+		return [f for f in (dataset_named_field(dataset, n) for n in names) if f]
 	if not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
 		return []
 	out = []

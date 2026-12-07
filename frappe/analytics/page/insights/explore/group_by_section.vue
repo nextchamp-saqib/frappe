@@ -50,6 +50,7 @@ import {
 	one_per_row,
 	range_words,
 	ranges_column,
+	free_related_key,
 	related_where,
 } from "./state.js";
 import { order_words, orderable_groups, show_words } from "./order.js";
@@ -274,7 +275,14 @@ async function which_fields_of(entry) {
 	if (!fields_of.has(key))
 		fields_of.set(
 			key,
-			related_values(entry).then((out) => out.fields)
+			related_values(entry).then(
+				(out) => out.fields,
+				(e) => {
+					// asked again next time
+					fields_of.delete(key);
+					throw e;
+				}
+			)
 		);
 	return fields_of.get(key);
 }
@@ -437,7 +445,11 @@ function set_group(group) {
 function picked({ item, value, path }) {
 	if (path[0]?.again) return ex.add_after("group");
 	if (path.some((p) => p.key === "which")) return picked_which(path, value);
-	const which = path.some((p) => p.which_make) ? which_picked(path, value) : null;
+	const picked_field = path.some((p) => p.which_make) ? which_picked(path, value) : null;
+	// a new pick never takes the key of a value whose conditions changed since
+	const which =
+		picked_field &&
+		related_field(free_related_key(picked_field.new_column, step.value.calculated));
 	if (path.some((p) => p.which_make) && !which) return;
 	const row = which ? { field: which } : [...path].reverse().find((p) => p.field);
 	if (!row) return;

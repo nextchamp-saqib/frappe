@@ -2191,6 +2191,17 @@ export function related_column({
 	};
 }
 
+/** The column with a key no other column of `calculated` has, unless that one reads the same
+ * related records the same way (then it is that column): a value whose conditions changed keeps
+ * its first key, which a new pick of the same summary would make again. */
+export function free_related_key(column, calculated = []) {
+	const same = (c) => JSON.stringify(c.related) === JSON.stringify(column.related);
+	const taken = new Map(calculated.map((c) => [c.fieldname, c]));
+	let key = column.fieldname;
+	for (let n = 2; taken.has(key) && !same(taken.get(key)); n++) key = `${column.fieldname}_${n}`;
+	return key === column.fieldname ? column : { ...column, fieldname: key };
+}
+
 /** A related value with other conditions on the records it reads ("Which of them?"): its key
  * stays, so a group, an order or a later step on it stay; its name says the conditions, unless
  * the person named it. */
@@ -2209,7 +2220,7 @@ export function related_where(column, filters, where_words = "") {
 	// named by the person here (a saved chart's value says its name only, and is renamed)
 	const own = ui.named && ui.base === null;
 	const label = own ? column.label : where_words ? `${base}, ${where_words}` : base;
-	return { ...column, label, related, ui: { ...ui, base } };
+	return { ...column, label, related, ui: { ...ui, base: own ? null : base } };
 }
 
 /** A list view's filters as a step's: `[doctype, field, op, value]` on the list's own DocType

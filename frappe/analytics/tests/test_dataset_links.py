@@ -627,7 +627,11 @@ class TestDatasetLinks(IntegrationTestCase):
 				"filters_json": json.dumps(
 					{
 						"version": 1,
-						"filters": [{**account, "options": ACCOUNTS, "columns": {ACCOUNTS: "name"}}],
+						"filters": [
+							{**account, "options": ACCOUNTS, "columns": {ACCOUNTS: "name"}},
+							# on its key column, keyed by its name
+							{**account, "fieldname": frappe.scrub(ACCOUNTS), "options": ACCOUNTS},
+						],
 					}
 				),
 				"items": [{"item_type": "Chart", "chart": chart}],
@@ -636,9 +640,12 @@ class TestDatasetLinks(IntegrationTestCase):
 		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
 		frappe.rename_doc("Dataset", ACCOUNTS, f"{PREFIX}Renamed")
 		self.addCleanup(frappe.delete_doc, "Dataset", f"{PREFIX}Renamed", force=True, ignore_missing=True)
-		[kept] = json.loads(frappe.db.get_value("Dashboard", dashboard.name, "filters_json"))["filters"]
+		kept, key = json.loads(frappe.db.get_value("Dashboard", dashboard.name, "filters_json"))["filters"]
 		self.assertEqual(
 			kept, {**account, "options": f"{PREFIX}Renamed", "columns": {f"{PREFIX}Renamed": "name"}}
+		)
+		self.assertEqual(
+			key, {**account, "fieldname": frappe.scrub(f"{PREFIX}Renamed"), "options": f"{PREFIX}Renamed"}
 		)
 		column = next(c for c in frappe.get_doc("Dataset", BILLS).columns if c.fieldname == "account")
 		self.assertEqual(column.options, f"{PREFIX}Renamed")

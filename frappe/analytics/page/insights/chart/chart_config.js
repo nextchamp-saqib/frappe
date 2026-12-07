@@ -662,7 +662,7 @@ function axis_config(type, shape, options, fmt, env) {
 	// (ticket 211). Not over amounts of several currencies, which never add up
 	const cut =
 		split_columns.length && !options.max_series && currencies.length < 2 && metric
-			? cut_series(data, x, metric.name, meta.split_values)
+			? cut_series(data, x, metric.name, meta.split_values, adds_up(metric))
 			: null;
 	if (cut) data = cut.data;
 
@@ -790,10 +790,13 @@ function axis_config(type, shape, options, fmt, env) {
 	not_drawn_note(left_out, one_axis, notes, env);
 	if (cut)
 		notes.push(
-			translate(env, "{0} groups: the largest {1} are drawn, the rest as Others.", [
-				Number(cut.series).toLocaleString(env.locale || undefined),
-				MAX_SERIES,
-			])
+			translate(
+				env,
+				cut.summed
+					? "{0} groups: the largest {1} are drawn, the rest as Others."
+					: "{0} groups: the largest {1} are drawn. The rest are in the table.",
+				[Number(cut.series).toLocaleString(env.locale || undefined), MAX_SERIES]
+			)
 		);
 	if (several && options.stacked)
 		notes.push(
@@ -810,10 +813,12 @@ function axis_config(type, shape, options, fmt, env) {
 export const MAX_SERIES = 50;
 
 /** A split's long rows with its series past the largest MAX_SERIES (by the sum of their values'
- * size) summed into one Others row per x, and those series' keys gone from `split_values`; null
- * when it has no more. One pass over the rows: frappe-ui's own cap runs after its pivot, which
- * holds a row per x and a key per series, and its series list is searched for every row. */
-export function cut_series(data, x, y, split_values) {
+ * size) summed into one Others row per x, or left out when the value does not add up (`summed`: an
+ * average of the rest is no sum of their averages), and those series' keys gone from
+ * `split_values`; null when it has no more. One pass over the rows: frappe-ui's own cap runs after
+ * its pivot, which holds a row per x and a key per series, and its series list is searched for
+ * every row. */
+export function cut_series(data, x, y, split_values, summed = true) {
 	const weight = new Map();
 	for (const row of data) {
 		const key = row[SERIES_KEY];
@@ -830,6 +835,7 @@ export function cut_series(data, x, y, split_values) {
 			out.push(row);
 			continue;
 		}
+		if (!summed) continue;
 		const at = String(row[x]);
 		let o = others.get(at);
 		if (!o) {
@@ -841,7 +847,7 @@ export function cut_series(data, x, y, split_values) {
 		if (v !== null && v !== undefined && v !== "") o[y] = (o[y] ?? 0) + Number(v);
 	}
 	for (const key of weight.keys()) if (!kept.has(key)) delete split_values[key];
-	return { data: out, series: weight.size };
+	return { data: out, series: weight.size, summed };
 }
 
 // a value is never drawn on an axis of another unit: one it has no axis for is named, and stays in

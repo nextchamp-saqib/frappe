@@ -158,6 +158,28 @@ describe("axis charts", () => {
       config.notes.join(" "),
       /60 groups: the largest 50 are drawn, the rest as Others/
     );
+    // an average of the rest is no sum of their averages: the rest are left out, and said so
+    const AVG = {
+      name: "avg",
+      label: "Avg",
+      kind: "metric",
+      fieldtype: "Float",
+      aggregate: "avg",
+    };
+    const avg = chart_config(
+      "Bar",
+      [BILL, { ...GROUP, name: "account" }, AVG],
+      rows,
+      {},
+      ENV
+    );
+    assert.ok(
+      !avg.component_props.data.some((r) => r.__series === "__others__")
+    );
+    assert.match(
+      avg.notes.join(" "),
+      /the largest 50 are drawn. The rest are in the table/
+    );
     // a number the person set is theirs: frappe-ui caps it
     const own = chart_config(
       "Bar",

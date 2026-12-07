@@ -1144,7 +1144,8 @@ FILTER_KEYS = (
 
 def rename_dataset_in_dashboards(old: str, new: str) -> None:
 	"""R224 for dashboards (ticket 211): a filter on a Link to a renamed Dataset searches its keys by
-	its new name, and reaches its cards by the column `columns` names under the new name."""
+	its new name, one on its key column is keyed by the new name, and each reaches its cards by the
+	column `columns` names under the new name."""
 	for name, raw in frappe.get_all(
 		"Dashboard", filters={"filters_json": ["is", "set"]}, fields=["name", "filters_json"], as_list=True
 	):
@@ -1155,6 +1156,9 @@ def rename_dataset_in_dashboards(old: str, new: str) -> None:
 				continue
 			if f.get("link_to") == "Dataset" and f.get("options") == old:
 				f["options"] = new
+				# a filter on its key column is keyed by its name (`add_dataset_columns`)
+				if f.get("fieldname") == frappe.scrub(old):
+					f["fieldname"] = frappe.scrub(new)
 				changed = True
 			columns = f.get("columns")
 			if isinstance(columns, dict) and old in columns:
