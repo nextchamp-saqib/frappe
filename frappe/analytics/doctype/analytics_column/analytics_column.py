@@ -94,7 +94,7 @@ class AnalyticsColumn(Document):
 			frappe.throw(_("Dataset {0} not found").format(self.source), frappe.DoesNotExistError)
 
 	def check_name(self, c):
-		"""A field of the source keeps its name: the column takes another (R251)."""
+		"""A field of the source keeps its name: the column takes another (R268)."""
 		if self.source_type == "DocType":
 			taken = self.fieldname in frappe.get_meta(self.source).get_valid_columns()
 		else:
@@ -109,7 +109,7 @@ class AnalyticsColumn(Document):
 
 	def check_depth(self, c):
 		"""A column reads others of its source at most `MAX_CALCULATED_DEPTH` deep, and never itself
-		(R256)."""
+		(R273)."""
 		saved = {k: v for k, (_n, v) in columns.of_source(self.source_type, self.source).items()}
 		saved[self.fieldname] = c
 
@@ -138,7 +138,7 @@ class AnalyticsColumn(Document):
 
 	def on_trash(self):
 		"""A column that a Chart, a Metric or another column uses stays: deleting it would break them
-		(R253)."""
+		(R270)."""
 		standard.check_change(self)
 		if names := users_words(self.name):
 			frappe.throw(
@@ -229,7 +229,7 @@ def save_column(
 ) -> dict:
 	"""A new column of a chart, saved on its source ("Save on Workspaces"), or, with `name`, that
 	saved column changed. Without `name` a key the source already has a saved column of is refused,
-	never written over: every chart that uses that one would change unseen (R254, R255). Gives its
+	never written over: every chart that uses that one would change unseen (R271, R272). Gives its
 	name and fieldname."""
 	check_enabled()
 	value = json.loads(column) if isinstance(column, str) else column
@@ -266,7 +266,7 @@ def save_column(
 @frappe.whitelist()
 @frappe.read_only()
 def column_users(name: str) -> dict:
-	"""What uses a saved column, for its edit to say so before the save (R254)."""
+	"""What uses a saved column, for its edit to say so before the save (R271)."""
 	check_enabled()
 	frappe.has_permission("Analytics Column", "read", name, throw=True)
 	return users(name)
@@ -276,7 +276,7 @@ def column_users(name: str) -> dict:
 @frappe.read_only()
 def columns_list() -> list[dict]:
 	"""The list "Columns" under Definitions (decision 4 A): every saved column the user may compute,
-	with what it does, what uses it, and why it no longer reads, if it does not (R251, R252). One
+	with what it does, what uses it, and why it no longer reads, if it does not (R268, R269). One
 	that reads a DocType or a Dataset they may not read is left out, as the pickers leave it out."""
 	from frappe.analytics.api import source_denied
 

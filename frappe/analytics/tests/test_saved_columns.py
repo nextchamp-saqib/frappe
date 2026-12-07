@@ -144,7 +144,7 @@ class TestNewColumnsOnRows(DatasetLinksFixture):
 		self.assertEqual(filtered, worked([b for b in BILL_ROWS if b[2] >= 50], lambda b: b[3]))
 
 	def test_today_is_read_when_the_rows_are_read_on_a_stored_dataset(self):
-		"""R261: a column with today in it is computed at read, also on a Stored Dataset's file."""
+		"""R278: a column with today in it is computed at read, also on a Stored Dataset's file."""
 		self.assertTrue(datasets.stored_file(frappe.get_doc("Dataset", PARTNERS)))
 		rows = bill_rows(["age"], [{"key": "age", "days_between": ["bill_date", {"today": True}]}])
 		self.assertEqual(rows["B01"]["age"], days("2026-01-10", today()))
@@ -269,7 +269,7 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertEqual(sorted(rows), sorted(b[0] for b in BILL_ROWS if b[2] - 10 > 50))
 
 	def test_a_charts_own_column_of_the_same_key_keeps_its_meaning(self):
-		"""R255: an old chart's own column wins in that chart, also when two of its sources each
+		"""R272: an old chart's own column wins in that chart, also when two of its sources each
 		save a column of that key."""
 		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
 		own = self.net_sums({"calculated": [{"key": "net", "arithmetic": "{amount} * 2"}]})
@@ -329,7 +329,7 @@ class TestSavedColumns(SavedColumnsFixture):
 		)
 
 	def test_a_column_in_use_is_not_deleted_and_says_what_uses_it(self):
-		"""R253, R254."""
+		"""R270, R271."""
 		name = save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
 		chart = self.chart(
 			{
@@ -397,7 +397,7 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertEqual(got, [[sum(1 for b in BILL_ROWS if b[4] >= "2026-03-01")]])
 
 	def test_saving_a_key_the_source_has_is_refused_and_a_change_names_the_column(self):
-		"""R254, R255: "Save on Bills" never writes over a saved column; a change names it."""
+		"""R271, R272: "Save on Bills" never writes over a saved column; a change names it."""
 		name = save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
 		with self.assertRaisesRegex(frappe.DuplicateEntryError, "already has a column"):
 			save_column_api("Dataset", BILLS, "Net", frappe.as_json({"arithmetic": "{amount} * 2"}), "net")
@@ -408,7 +408,7 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertIn("* 2", frappe.db.get_value("Analytics Column", name, "column"))
 
 	def test_a_dashboard_filter_on_a_saved_column_is_a_use(self):
-		"""R253: a dashboard filtering on it keeps it from being deleted."""
+		"""R270: a dashboard filtering on it keeps it from being deleted."""
 		name = save_column(BILLS, "billed_on", {"first_set": ["bill_date"]})
 		chart = self.chart({"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "count"}]})
 		dashboard = frappe.get_doc(
@@ -427,7 +427,7 @@ class TestSavedColumns(SavedColumnsFixture):
 			frappe.delete_doc("Analytics Column", name)
 
 	def test_the_columns_list_says_what_uses_each_and_why_one_no_longer_reads(self):
-		"""Decision 4 A; R252: a column whose field is gone is kept and marked, in its words."""
+		"""Decision 4 A; R269: a column whose field is gone is kept and marked, in its words."""
 		name = save_column(BILLS, "net", {"arithmetic": "{amount} - 10"}, label="Net")
 		chart = self.chart({"metrics": [{"key": "t", "dataset": BILLS, "aggregate": "sum", "field": "net"}]})
 		[entry] = [c for c in columns_list() if c["name"] == name]
@@ -497,7 +497,7 @@ class TestSavedColumnsInRelatedFilters(SavedColumnsFixture):
 		)
 
 	def test_a_related_value_on_a_column_that_reads_related_rows_is_refused(self):
-		"""R257: one level."""
+		"""R274: one level."""
 		save_column(
 			ACCOUNTS,
 			"bills",

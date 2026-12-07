@@ -180,7 +180,7 @@ function edit(el, k) {
 			root: saved_level(it),
 		});
 	// a column saved on the source opens in its editor too: Apply changes it in this chart only,
-	// Save changes changes it for every chart (R254)
+	// Save changes changes it for every chart (R271)
 	const saved = !made_of(it.key) ? field_of(it.key) : null;
 	if (saved?.saved_column && saved.column && !saved.column.related && kind_of(saved.column)) {
 		const column = { ...saved.column, key: it.key, label: saved.label };

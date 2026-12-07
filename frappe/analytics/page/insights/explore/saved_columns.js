@@ -1,5 +1,5 @@
 // A saved column (Analytics Column) in a person's words: what uses it, said before a change to it
-// is saved (R254), and on the Columns list.
+// is saved (R271), and on the Columns list.
 
 const count = (n, one, many, __) => (n === 1 ? __(one) : n ? __(many, [n]) : "");
 

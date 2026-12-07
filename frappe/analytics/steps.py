@@ -436,7 +436,7 @@ class StepSource:
 		for f in leaves(r.filters):
 			if "." in f[0]:
 				refuse(_("A filter of related records names one of their own fields: {0}").format(f[0]))
-		# a filter on a column saved on the related Dataset is made on its rows here (R257: one level)
+		# a filter on a column saved on the related Dataset is made on its rows here (R274: one level)
 		query = StepQuery(self, saved)
 		link = Field(r.link_field)
 		q = self.qb.from_(self.table).where(link.notnull())

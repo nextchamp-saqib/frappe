@@ -398,7 +398,7 @@ class Query:
 		self.group_keys = [g.key for g in spec.group_by]
 		# values the spec makes of a row: related values, groups in ranges and new columns, by key
 		self.derived = {**spec.related_by_key(), **spec.range_groups(), **spec.calculated_by_key()}
-		# and the columns saved on the sources its values read, under its own (R255)
+		# and the columns saved on the sources its values read, under its own (R272)
 		self.derived = {**saved_columns.spec_derived(spec), **self.derived}
 		# groups by each member of a list column, by key
 		self.each = spec.each_groups()

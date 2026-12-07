@@ -3,7 +3,7 @@
 // Dataset (Analytics Column), in the Data Sources list's shape (record_list.vue): its source, what
 // it does, and what uses it. A row opens Explore on its source with the column as the list's own:
 // changed there and saved again ("Save on Workspaces"), every chart and Metric that uses it changes.
-// One that no longer reads says why in red (R251, R252). Delete is refused while it is used (R253).
+// One that no longer reads says why in red (R268, R269). Delete is refused while it is used (R270).
 import { computed, ref } from "vue";
 import { call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -112,7 +112,7 @@ function menu_for(r) {
 		},
 	];
 }
-// what uses it, each a way to it: Delete waits until none does (R253)
+// what uses it, each a way to it: Delete waits until none does (R270)
 function holders(r) {
 	return {
 		items: [

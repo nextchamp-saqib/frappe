@@ -739,7 +739,7 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 
 def related_saved(r: Related, source_type: str, source: str) -> dict:
 	"""The columns saved on the rows a related value sums, that its filters name. One that reads
-	related records itself is refused: a related value reads one level (R257)."""
+	related records itself is refused: a related value reads one level (R274)."""
 	from frappe.analytics import columns
 
 	saved = columns.derived_of([(source_type, source)])

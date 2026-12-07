@@ -5,7 +5,7 @@ column (`spec.Calculated`) or a related value (`spec.Related`) saved on a DocTyp
 holds no data: the engine makes it where a chart's own column is made, as a field of its source
 that every chart, Metric and list on the source names by its fieldname.
 
-A spec's own column of the same key wins in that spec, so an older chart keeps its meaning (R255).
+A spec's own column of the same key wins in that spec, so an older chart keeps its meaning (R272).
 """
 
 import json
@@ -119,7 +119,7 @@ def spec_sources(spec, depth: int = 0) -> list[tuple[str, str]]:
 
 def spec_derived(spec) -> dict:
 	"""The saved columns of the sources a spec's values read, as `derived` holds them: under the
-	spec's own of the same key (R255). A key it makes itself is never one of two sources' meanings."""
+	spec's own of the same key (R272). A key it makes itself is never one of two sources' meanings."""
 	own = {*spec.related_by_key(), *spec.calculated_by_key()}
 	return derived_of(spec_sources(spec), names_in(spec) - own)
 

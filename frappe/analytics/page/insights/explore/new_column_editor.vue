@@ -404,7 +404,7 @@ const kind_label = computed(() => __(KINDS.find((k) => k.value === props.kind)?.
 function taken() {
 	return new Set([...ex.fields.value.map((f) => f.fieldname), ...(ex.value_keys?.value || [])]);
 }
-// a saved column changed here: what uses it changes too, said before the save (R254)
+// a saved column changed here: what uses it changes too, said before the save (R271)
 const saved_name = own_key && ex.saved_of ? ex.saved_of(own_key) : null;
 const users_words = ref("");
 if (saved_name)

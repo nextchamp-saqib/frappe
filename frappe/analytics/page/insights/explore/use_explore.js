@@ -886,7 +886,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			}
 			const target = changing && c.fieldname === fieldname;
 			// one the source already has as it is: the chart uses that one. Another of the same
-			// key is refused by the server, never written over (R255)
+			// key is refused by the server, never written over (R272)
 			if (!target && same_as_saved(c.fieldname, column, i)) {
 				s.calculated = s.calculated.filter((x) => x !== c);
 				continue;

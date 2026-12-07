@@ -22,7 +22,7 @@ const step = computed(() => ex.step.value);
 const source = computed(() => __(step.value?.source?.label || step.value?.source?.name || ""));
 const name = ref(props.label);
 const why = ref("");
-// saved before, as a related value is changed where it is picked: what uses it changes too (R254)
+// saved before, as a related value is changed where it is picked: what uses it changes too (R271)
 const saved_name = ex.saved_of ? ex.saved_of(props.fieldname) : null;
 const users_words = ref("");
 if (saved_name)
