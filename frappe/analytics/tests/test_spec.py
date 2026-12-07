@@ -1026,6 +1026,11 @@ MORE_EXAMPLES = {
 			}
 		],
 	},
+	"a count of a dataset's rows that point here": {
+		"version": 2,
+		"metrics": [{"key": "n", "dataset": "Accounts", "aggregate": "count"}],
+		"related": [{"key": "bills", "dataset": "Bills", "link_field": "account", "aggregate": "count"}],
+	},
 	"calendar": v1(
 		metrics=[
 			{**TODO, "date_field": "date", "precision": 1, "format": "percent", "show_as": "running_total"}
