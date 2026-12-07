@@ -268,7 +268,11 @@ function card_level(card, said) {
 // other A to Z; a tree's list says so, a flat one needs no heading; a search keeps Desk's ranking
 // of what was typed
 function in_order(f) {
-	const doctype = props.filter.fieldtype === "Link" && props.filter.options;
+	// a Link to a Dataset: its keys, as its search gives them
+	const doctype =
+		props.filter.fieldtype === "Link" &&
+		props.filter.link_to !== "Dataset" &&
+		props.filter.options;
 	if (!doctype || !f.search) return;
 	const search = f.search;
 	const rows = records_in_order(doctype);
