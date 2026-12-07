@@ -516,8 +516,9 @@ function row_of(
 			(is_numeric(f.fieldtype) || f.fieldtype === "Check") &&
 			!is_docstatus(f) &&
 			// a new column of numbers is a number field: by each value, in steps or in ranges
-			// (critic 7 #33); a grouping in ranges or a related value is not
-			(!f.calculated || f.made)
+			// (critic 7 #33), and so is a related count or sum (ticket 209); a grouping in ranges
+			// is not
+			(!f.calculated || f.made || f.related)
 		)
 			row.next = () => grouping_level(f);
 	}

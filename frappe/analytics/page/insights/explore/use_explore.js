@@ -793,7 +793,7 @@ export function use_explore(props, { embedded = false } = {}) {
 					: "loading"
 			),
 			related: computed(() =>
-				s.value?.source.type === "DocType" ? described_related[source_key(i)] || [] : []
+				reads_own_rows(s.value?.source) ? described_related[source_key(i)] || [] : []
 			),
 			labels: computed(() =>
 				s.value ? number_labels(s.value, (f) => label_of(i, f), __) : []
