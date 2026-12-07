@@ -15,6 +15,7 @@ class TestNamesGuard(IntegrationTestCase):
 		self.assertEqual(
 			guard.analytics_doctypes(),
 			[
+				"Analytics Column",
 				"Analytics Source",
 				"Chart",
 				"Custom Dashboard",

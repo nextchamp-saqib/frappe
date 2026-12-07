@@ -2539,19 +2539,19 @@ class TestCases(IntegrationTestCase):
 					page_api.query(spec)
 				self.assertIn(words, frappe.utils.strip_html(str(caught.exception)).replace("CS ", ""))
 				frappe.clear_last_message()
-		# on a step's rows a new column is not made
+		# on a step's rows a new column is made too (ticket 216, D1): one row per customer, counted
+		# by its first word
 		step = {"metrics": [count_], "group_by": ["customer"]}
 		on_step = {
 			"version": 1,
-			"calculated": [{"key": "w", "label": "Word", "text": "customer"}],
+			"calculated": [{"key": "w", "label": "Word", "text": "customer", "take": "first_word"}],
 			"metrics": [{"key": "c", "label": "C", "step": "s", "aggregate": "count"}],
 			"group_by": ["w"],
 			"steps": {"s": step},
 		}
-		with self.assertRaises(frappe.ValidationError) as caught:
-			page_api.query(fixture_spec(on_step))
-		self.assertIn("Make <strong>Word</strong> in the first step", str(caught.exception))
-		frappe.clear_last_message()
+		result = page_api.query(fixture_spec(on_step))
+		customers = len(page_api.query(fixture_spec({"version": 1, **step}))["rows"])
+		self.assertEqual(sum(r[-1] for r in result["rows"]), customers)
 
 	def test_the_rows_behind_a_new_columns_group_and_an_any(self):
 		for case_id in ("UR18", "UR19", "UR25", "RP-B4"):
