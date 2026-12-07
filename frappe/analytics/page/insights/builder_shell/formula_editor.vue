@@ -11,7 +11,14 @@ import { translate as __ } from "@framework/ui/utils";
 
 import EditorStep from "./editor_step.vue";
 import FormulaBox from "./formula_box.vue";
-import { evaluate, problem, said_names, unit_of, unknown_name } from "../explore/formula.js";
+import {
+	evaluate,
+	problem,
+	said_names,
+	shown_times,
+	unit_of,
+	unknown_name,
+} from "../explore/formula.js";
 
 const props = defineProps({
 	// the formula it opens on, or null for a new one
@@ -117,7 +124,11 @@ const preview = computed(() => {
 		const text =
 			x === null
 				? __("cannot be worked out (÷ 0, or a value has no number)")
-				: props.format_value(x, unit.value, s.currency || null);
+				: props.format_value(
+						x * shown_times(line.value, unit.value, format_of),
+						unit.value,
+						s.currency || null
+				  );
 		// one per currency says whose it is when its text does not
 		return many && !(unit.value === "currency" && s.currency) ? `${s.label}: ${text}` : text;
 	});

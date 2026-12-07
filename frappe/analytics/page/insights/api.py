@@ -988,10 +988,19 @@ def get_datasets() -> list[dict]:
 	rows = frappe.get_all(
 		"Dataset",
 		filters={"name": ["in", names]},
-		fields=["name", "description", "query", "data_source", "modified", "modified_by"],
+		fields=["name", "description", "query", "data_source", "kind", "modified", "modified_by"],
 	)
 	roles = {}
+	inputs = {}
 	if writer:
+		# a Query Dataset reads its inputs, other Datasets, not DocTypes (ticket 215)
+		for r in frappe.get_all(
+			"Dataset Input",
+			filters={"parenttype": "Dataset", "parent": ["in", names]},
+			fields=["parent", "dataset"],
+			order_by="idx asc",
+		):
+			inputs.setdefault(r.parent, []).append(r.dataset)
 		for r in frappe.get_all(
 			"Has Role", filters={"parenttype": "Dataset", "parent": ["in", names]}, fields=["parent", "role"]
 		):
@@ -1007,7 +1016,10 @@ def get_datasets() -> list[dict]:
 			"data_source": r.data_source,
 		}
 		if writer:
-			d["reads"] = [] if r.data_source else datasets.doctypes_read(r.query)
+			if r.kind == "Query":
+				d["reads_datasets"] = inputs.get(r.name, [])
+			else:
+				d["reads"] = [] if r.data_source else datasets.doctypes_read(r.query)
 			d["roles"] = sorted(roles.get(r.name, []))
 		out.append(d)
 	return out
@@ -1259,14 +1271,21 @@ def describe_link(
 
 @frappe.whitelist()
 @frappe.read_only()
-def search_dataset_keys(dataset: str, txt: str = "", limit: int = 50) -> list[dict]:
+def search_dataset_keys(
+	dataset: str, txt: str = "", limit: int = 50, column: str | None = None
+) -> list[dict]:
 	"""The keys of the rows of `dataset` the user reads, that hold `txt`: the values a filter on a
-	Link to it picks from, as `search_link` gives a DocType's names."""
+	Link to it picks from, as `search_link` gives a DocType's names. With `column`, the values of
+	that text column instead, so its filter lists them as a Select's (ticket 215)."""
 	check_enabled()
 	source = datasets.source(f"dataset:{dataset}", dataset)
-	if not source.key_column:
+	if column:
+		declared = next((c for c in datasets.declared(dataset) if c.fieldname == column), None)
+		if not declared or declared.fieldtype not in ("Data", "Select"):
+			frappe.throw(_("{0} has no text column {1}").format(dataset, frappe.bold(column)))
+	elif not source.key_column:
 		frappe.throw(datasets.no_key_words(dataset))
-	key = f"CAST({steps.quoted(source.key_column)} AS VARCHAR)"
+	key = f"CAST({steps.quoted(column or source.key_column)} AS VARCHAR)"
 	rows = source.con.execute(
 		f"SELECT DISTINCT {key} AS k FROM ds WHERE {key} IS NOT NULL AND contains(lower({key}), ?)"
 		" ORDER BY k LIMIT ?",

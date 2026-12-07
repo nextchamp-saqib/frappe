@@ -36,6 +36,10 @@ async function load() {
 			// another database's, by its Data Source; else the DocTypes its query reads
 			reads: r.data_source
 				? __("Data Source {0}", [r.data_source])
+				: r.reads_datasets?.length
+				? r.reads_datasets.length === 1
+					? __("Dataset {0}", [r.reads_datasets[0]])
+					: __("Datasets {0}", [and_list(r.reads_datasets, __)])
 				: r.reads
 				? and_list(r.reads, __)
 				: "",

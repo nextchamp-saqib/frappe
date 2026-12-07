@@ -6,6 +6,7 @@ import {
   read_typed,
   spec_text,
   said_names,
+  shown_times,
   unit_of,
   unknown_name,
 } from "./formula.js";
@@ -32,12 +33,12 @@ test("a formula's unit follows what it divides and multiplies (U5)", () => {
   assert.equal(unit("{net} * 0.18"), "currency");
   assert.equal(unit("{net} / 12"), "currency");
   assert.equal(unit("2 * {net}"), "currency");
-  // an amount ÷ an amount is a number, and with × 100 a percent
+  // an amount ÷ an amount is a number, × 100 or not: Percent is the person's pick (ticket 215)
   assert.equal(unit("{tax} / {net}"), "number");
-  assert.equal(unit("({net} - {tax}) / {net} * 100"), "percent");
-  // a count ÷ a count is a number, and with × 100 a percent
+  assert.equal(unit("({net} - {tax}) / {net} * 100"), "number");
+  // a count ÷ a count is a number
   assert.equal(unit("{count} / {qty}"), "number");
-  assert.equal(unit("{count} * 100 / {qty}"), "percent");
+  assert.equal(unit("{count} * 100 / {qty}"), "number");
   // + and − keep the unit of their parts
   assert.equal(unit("{net} - {tax}"), "currency");
   assert.equal(unit("{net} + 100"), "currency");
@@ -177,4 +178,13 @@ test("a formula with ^ reads back from the spec, so its chart opens editable", (
   );
   const typed = read_typed("2^2", [], { final: true });
   assert.deepEqual(typed.tokens, [{ n: "2" }, { op: "^" }, { n: "2" }]);
+});
+
+test("a fraction shown as Percent reads as a percent; values in points keep them (ticket 215)", () => {
+  const of = (t) => FORMATS[t.v] || "number";
+  const tokens = (text) =>
+    parse_text(text, (key) => (FORMATS[key] ? { v: key } : null));
+  assert.equal(shown_times(tokens("{count} / {qty}"), "percent", of), 100);
+  assert.equal(shown_times(tokens("{count} / {qty}"), "number", of), 1);
+  assert.equal(shown_times(tokens("{rate} - 5"), "percent", of), 1);
 });

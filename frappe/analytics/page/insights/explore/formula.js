@@ -234,7 +234,7 @@ export function evaluate(tokens, value_of) {
 
 /** The unit a formula gives until the person picks one (U5), as the spec's format. An amount ÷ a
  * count, or × or ÷ a plain number, is an amount (an average, a share of it); an amount ÷ an amount,
- * or a count ÷ a count, is a number, and a percent when the formula has × 100; + and − keep the
+ * or a count ÷ a count, is a number (Percent is the person's pick); + and − keep the
  * unit of their parts. `format_of(token)` is a value's or part's own ("currency", "number", …). */
 export function unit_of(tokens, format_of) {
 	let k = 0;
@@ -290,8 +290,17 @@ export function unit_of(tokens, format_of) {
 		return x;
 	}
 	const u = expr();
-	if (u === "ratio") return tokens.some((t) => t.n === "100") ? "percent" : "number";
+	// a ratio is a number until the person picks Percent, which shows its fraction as a percent
 	return u === "currency" || u === "percent" ? u : "number";
+}
+
+/** What a formula's value is multiplied by to be shown in its unit: a fraction shown as Percent
+ * reads as a percent (0.2018 is 20.18%), as a spreadsheet and the engine show it; a formula of
+ * values already in percent points keeps its points. `format_of` as `unit_of`'s. */
+export function shown_times(tokens, unit, format_of) {
+	if (unit !== "percent") return 1;
+	const named = (tokens || []).filter((t) => t.v || t.part !== undefined);
+	return named.some((t) => format_of(t) === "percent") ? 1 : 100;
 }
 
 /** The ids of the values a formula names. */

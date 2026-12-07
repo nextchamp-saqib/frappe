@@ -1492,7 +1492,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		todos = {"doctype": "ToDo", "aggregate": "count", "date_field": "date"}
 		_metric(self.OLD, {**todos, "filters": [["status", "=", "Open"], ["description", "=", MARK]]})
 		_metric("Spec Test All ToDos", {**todos, "filters": [["description", "=", MARK]]})
-		_metric(self.FORMULA, _formula("{a} * 100 / {b}", self.OLD, "Spec Test All ToDos", format="percent"))
+		_metric(self.FORMULA, _formula("{a} / {b}", self.OLD, "Spec Test All ToDos", format="percent"))
 		# as an object with show_as, inside a formula's parts, and in a step
 		self.chart = frappe.get_doc(
 			{
@@ -1622,7 +1622,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		self.assertEqual([m.key for m in spec.metrics], ["open", "left", "most"])
 		self.assertEqual(spec.metrics[0].show_as, "running_total")
 		self.assertEqual(self.values(self.chart.name), before)
-		self.assertEqual(run(v1(metrics=[{"metric": self.FORMULA}]))["rows"], [[200 / 3]])
+		self.assertAlmostEqual(run(v1(metrics=[{"metric": self.FORMULA}]))["rows"][0][0], 200 / 3)
 		# the dashboard still shows the chart
 		from frappe.analytics.page.insights.api import get_chart_data
 
@@ -1803,7 +1803,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 			("spec_test_open_todos", self.OLD, "ToDo", "count", "date", self.OLD),
 		)
 		f = engine.load_metric(self.FORMULA)
-		self.assertEqual(f.formula, "{a} * 100 / {b}")
+		self.assertEqual(f.formula, "{a} / {b}")
 		self.assertEqual([p.metric for p in f.parts], [self.OLD, "Spec Test All ToDos"])
 		self.assertEqual(f.format, "percent")
 		# set from the spec on every save, whatever was sent

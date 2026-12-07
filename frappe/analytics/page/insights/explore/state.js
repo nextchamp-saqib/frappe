@@ -256,12 +256,11 @@ export function with_id(n) {
 }
 
 /** A value made by the builder before formulas were chips: two parts and an operator, `divide_by`
- * the second, `percent` × 100 of a ratio. Kept in a person's draft; read as a formula. */
+ * the second, `percent` a ratio shown as a percent. Kept in a person's draft; read as a formula. */
 export function as_formula(n) {
 	if (!n?.divide_by) return n;
 	const { divide_by, op, percent, format, ...top } = n;
 	const tokens = [{ part: 0 }, { op: op || "/" }, { part: 1 }];
-	if (percent) tokens.splice(1, 0, { op: "*" }, { n: "100" });
 	const part = ({ label, show_as, precision, id, ...p }) => ({ kind: "field", ...p });
 	return {
 		kind: "formula",
@@ -269,8 +268,8 @@ export function as_formula(n) {
 		tokens,
 		parts: [part(top), part(divide_by)],
 		...(n.label ? { label: n.label } : {}),
-		...(format && format !== (percent ? "Percent" : "Number")
-			? { format: String(format).toLowerCase() }
+		...((format || (percent ? "Percent" : "Number")) !== "Number"
+			? { format: String(format || "Percent").toLowerCase() }
 			: {}),
 		...(n.show_as ? { show_as: n.show_as } : {}),
 		...(n.precision !== undefined && n.precision !== null ? { precision: n.precision } : {}),

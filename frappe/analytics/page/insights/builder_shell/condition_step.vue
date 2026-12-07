@@ -534,6 +534,7 @@ onMounted(() => {
 					v-model="match"
 					size="sm"
 					:options="MATCH"
+					side="bottom"
 					:aria-label="__('How {0} is matched', [field.label])"
 					data-match
 				/>
@@ -807,6 +808,7 @@ onMounted(() => {
 					v-model="text_op"
 					size="sm"
 					:options="TEXT_OPS"
+					side="bottom"
 					:aria-label="__('How {0} is matched', [field.label])"
 				/>
 				<p v-if="is_set_op(text_op)" class="px-1 text-sm text-ink-gray-6">
@@ -856,6 +858,7 @@ onMounted(() => {
 					v-model="op"
 					size="sm"
 					:options="OPS"
+					side="bottom"
 					:aria-label="__('How {0} is matched', [field.label])"
 				/>
 				<p v-if="is_set_op(op)" class="px-1 text-sm text-ink-gray-6">

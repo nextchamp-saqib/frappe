@@ -109,8 +109,13 @@ function build_desk_context(el) {
 		// A value as desk prints a field of its type, as text. `doc` is what a fieldtype's
 		// `options` read, such as the field a Currency names for its currency.
 		format: (value, df, doc) =>
-			frappe.utils.html2text(frappe.format(value, df, { inline: true }, doc)),
-		format_axis_number,
+			readable_sign(
+				frappe.utils.html2text(frappe.format(value, df, { inline: true }, doc)),
+				df,
+				doc
+			),
+		format_axis_number: (value, df, doc) =>
+			readable_sign(format_axis_number(value, df, doc), df, doc),
 		currency: boot.sysdefaults?.currency || null,
 		// how desk groups and rounds a number, and each currency's own way when the site takes it
 		// from the currency. See decisions/0021-the-host-gives-its-number-formats.md.
@@ -139,6 +144,43 @@ function number_formats(boot) {
 		}
 	}
 	return { number_format: boot.sysdefaults?.number_format || "#,###.##", currencies };
+}
+
+/** An amount whose currency sign the page's fonts cannot draw says its code instead ("AED 1,200",
+ * not two empty boxes): a sign no font on the machine holds is drawn as the font's missing glyph. */
+function readable_sign(text, df, doc) {
+	if (df?.fieldtype !== "Currency" || !text) return text;
+	const currency = frappe.meta.get_field_currency(df, doc);
+	const sign = currency && window.get_currency_symbol(currency);
+	if (!sign || sign === currency || !text.includes(sign) || can_draw(sign)) return text;
+	return text.replace(sign, currency);
+}
+
+const drawn = new Map();
+function can_draw(text) {
+	if (!/[^\u0000-\u024f]/.test(text)) return true;
+	if (!drawn.has(text)) drawn.set(text, [...text].every(draws));
+	return drawn.get(text);
+}
+// a character is drawn when its pixels differ from those of a private-use character, which no
+// font holds: the browser draws that one as its missing glyph
+function draws(ch) {
+	if (ch.codePointAt(0) <= 0x024f) return true;
+	try {
+		const canvas = document.createElement("canvas");
+		canvas.width = canvas.height = 32;
+		const ctx = canvas.getContext("2d", { willReadFrequently: true });
+		ctx.font = `24px ${getComputedStyle(document.body).fontFamily}`;
+		ctx.textBaseline = "top";
+		const pixels = (c) => {
+			ctx.clearRect(0, 0, 32, 32);
+			ctx.fillText(c, 0, 0);
+			return ctx.getImageData(0, 0, 32, 32).data.join(",");
+		};
+		return pixels(ch) !== pixels("\ue000");
+	} catch {
+		return true;
+	}
 }
 
 /** An axis tick, shortened. A Currency axis keeps its symbol: "₹ 40 K". */

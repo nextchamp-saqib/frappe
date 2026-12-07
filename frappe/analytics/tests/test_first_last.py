@@ -332,6 +332,40 @@ class TestFirstLast(IntegrationTestCase):
 		with self.freeze_time(str(add_days(getdate(TODAY), 30))):
 			self.assertEqual(count([["signed_up", "<=", {"ago": 60, "unit": "day"}]]), 4)
 
+	def test_at_least_some_days_ago_on_the_date_ends_the_range_there(self):
+		spec = {
+			"version": 2,
+			"metrics": [
+				{
+					"key": "n",
+					"label": "N",
+					"doctype": CUSTOMER,
+					"aggregate": "count",
+					"date_field": "signed_up",
+				}
+			],
+			"filters": [["signed_up", "<=", {"ago": 45, "unit": "day"}]],
+			"time": {"range": {"last": 6, "unit": "month"}, "interval": "month"},
+		}
+		with self.freeze_time(TODAY):
+			result = engine.run(spec)
+		# ticket 215: March reads no customer 45 days old, so it is left out, not a 0, and February,
+		# cut at 14 Feb, says so
+		got = {str(r[0])[:7]: r[1] for r in result["rows"]}
+		self.assertNotIn("2026-03", got)
+		self.assertEqual((got["2025-12"], got["2026-01"], got["2026-02"]), (2, 1, 1))
+		self.assertEqual(result["partial"]["last"]["to"], "2026-02-14")
+		self.assertEqual(result["covers"]["to"], "2026-02-14")
+		# the same as a filter of the value's own, and over any time
+		own = {**spec, "filters": []}
+		own["metrics"] = [{**spec["metrics"][0], "filters": spec["filters"]}]
+		for each in (own, {**spec, "time": {"interval": "month"}}):
+			with self.freeze_time(TODAY):
+				result = engine.run(each)
+			got = {str(r[0])[:7]: r[1] for r in result["rows"]}
+			self.assertNotIn("2026-03", got, each)
+			self.assertEqual(result["partial"]["last"]["to"], "2026-02-14")
+
 	def test_a_day_before_today_is_refused_where_it_means_nothing(self):
 		for bad in (
 			["signed_up", "=", {"ago": 3, "unit": "day"}],

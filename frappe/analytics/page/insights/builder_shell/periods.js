@@ -57,12 +57,17 @@ export const OWN = [LAST, BEFORE, AFTER, BETWEEN];
 export const UNITS = ["day", "week", "month", "quarter", "year"];
 
 /** The list of periods as the condition step's groups: `fiscal` where the site has a fiscal
- * year, `hours` on a Datetime, `set` ("Is set", "Is not set") on a date filter. */
-export function period_groups({ fiscal = false, hours = false, set = false } = {}, __ = ID) {
+ * year, `hours` on a Datetime, `set` ("At least … ago", "Is set", "Is not set") on a date filter,
+ * `ago` ("At least … ago") on the step's own date, where it is a filter beside the period. */
+export function period_groups(
+	{ fiscal = false, hours = false, set = false, ago = false } = {},
+	__ = ID
+) {
 	const keep = ([, , needs]) => !needs || (needs === "fiscal" ? fiscal : hours);
 	const items = (list) => list.filter(keep).map(([key]) => ({ key, label: __(key) }));
 	const own = OWN.map((key) => ({ key, label: __(key) }));
 	if (set) own.push(...[AGO, IS_SET, NOT_SET].map((key) => ({ key, label: __(key) })));
+	else if (ago) own.push({ key: AGO, label: __(AGO) });
 	return [
 		{ label: "", items: [{ key: ANY_TIME, label: __(ANY_TIME) }] },
 		{ label: __("Years"), items: items(YEARS) },

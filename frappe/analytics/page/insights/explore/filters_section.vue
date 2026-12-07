@@ -35,6 +35,7 @@ import { field_state } from "../builder_shell/named_fields.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { keep_filters, range_of_condition } from "./state.js";
+import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { back_words } from "./year_before.js";
 
 const props = defineProps({
@@ -159,6 +160,10 @@ const root = computed(() => {
 			})
 		)
 	);
+	// a value of related records, filtered as it is: its new column comes with it, no grouping
+	// first (ticket 215)
+	const related = open.value.index === -1 && related_group(ex, (f) => !f.each);
+	if (related) level.groups.push(related);
 	// the way to a second step (grammar S5): a value of the grouped result, filtered in the
 	// step after it; only when adding, so a filter being changed stays this step's
 	if (ex.offers_next?.value && open.value.index === -1 && !level.loading)
@@ -447,6 +452,7 @@ function picked({ value, item, path, or = false }) {
 		const filter = filter_of(f.fieldname, condition_kind(f), value, raw_value(f));
 		return filter && ex.filter_result(filter);
 	}
+	if (is_related_pick(path)) return filter_related(path, value);
 	const row = [...path].reverse().find((p) => p.field);
 	if (!row) return;
 	const name = ex.take(row.field);
@@ -455,7 +461,8 @@ function picked({ value, item, path, or = false }) {
 	// the period item sets the period; a condition added on the period's date is a filter beside
 	// it, both kept ("Last 3 months" and "after 31-03-2026"), never the period replaced without a
 	// word (ticket 166's finding 3)
-	if (name === date_field.value && open.value.index === "period")
+	// "At least … ago" is no period: it is a filter on the date, beside the period (ticket 215)
+	if (name === date_field.value && open.value.index === "period" && !value?.ago)
 		return set_period(range_of_period(value));
 	const kind =
 		open.value.kind && name === open.value.current[0]
@@ -486,6 +493,16 @@ function picked({ value, item, path, or = false }) {
 	}
 	Object.assign(step.value, props.joins ? { filters, joins } : { filters });
 	if (or) open_or(placed, name);
+}
+// a related value picked: its column is made, and the picker opens again on its condition
+function filter_related(path, value) {
+	const field = related_pick(path, value, step.value.calculated);
+	if (!field) return;
+	const name = ex.take(field);
+	const { anchor, opener } = open.value;
+	nextTick(() => {
+		open.value = { anchor, opener, index: -1, current: [name], depth: 1, value: null };
+	});
 }
 // "Or…": the filter is applied, and the picker opens again under it for what it may meet instead
 const section_el = ref(null);

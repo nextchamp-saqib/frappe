@@ -674,9 +674,13 @@ ask_before_leaving(host, unsaved, async () => {
 					v-else-if="!m.is_formula.value && !m.has_source.value"
 					kind="first"
 					:message="__('What does this metric count?')"
-					:detail="__('The DocType whose rows the metric counts or adds up')"
+					:detail="__('The DocType or Dataset whose rows the metric counts or adds up')"
 					:actions="[
-						{ key: 'source', label: __('Pick a DocType'), icon: 'lucide-table' },
+						{
+							key: 'source',
+							label: __('Pick a DocType or a Dataset'),
+							icon: 'lucide-table',
+						},
 					]"
 					data-metric="first"
 					@action="pick_source"

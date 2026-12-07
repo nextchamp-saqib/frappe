@@ -102,8 +102,8 @@ test("only where, and a ratio as a formula with its own parts, by key", () => {
   ];
   const [ratio, sum] = to_spec([s], 0, ctx).metrics;
   assert.equal(ratio.type, undefined);
-  // × 100 of a ratio is a percent, until the person picks another unit
-  assert.equal(ratio.format, "percent");
+  // a ratio is a number until the person picks Percent, "× 100" or not (ticket 215)
+  assert.equal(ratio.format, "number");
   assert.deepEqual(
     ratio.parts.map((p) => p.key),
     ["paid_share_1", "paid_share_2"]
@@ -844,18 +844,13 @@ test("a custom expression of a kept draft reads as a formula of two parts", () =
   };
   const n = as_formula(old);
   assert.equal(n.kind, "formula");
-  assert.deepEqual(n.tokens, [
-    { part: 0 },
-    { op: "*" },
-    { n: "100" },
-    { op: "/" },
-    { part: 1 },
-  ]);
+  assert.deepEqual(n.tokens, [{ part: 0 }, { op: "/" }, { part: 1 }]);
   assert.deepEqual(n.parts, [
     { kind: "field", aggregate: "Sum", field: "grand_total" },
     { kind: "field", aggregate: "Count" },
   ]);
-  assert.equal(n.format, undefined);
+  // its "percent" is the unit now, which shows the fraction as a percent (ticket 215)
+  assert.equal(n.format, "percent");
   assert.equal(as_formula({ kind: "field", aggregate: "Count" }).kind, "field");
   // a formula over a part that is a step is not the builder's
   assert.equal(

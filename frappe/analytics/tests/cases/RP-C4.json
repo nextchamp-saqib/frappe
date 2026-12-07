@@ -26,7 +26,7 @@
      {
       "key": "paid_share",
       "label": "Paid share",
-      "formula": "{paid} * 100 / {all}",
+      "formula": "{paid} / {all}",
       "format": "percent",
       "parts": [
        {

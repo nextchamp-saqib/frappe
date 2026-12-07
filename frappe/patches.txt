@@ -346,3 +346,4 @@ frappe.patches.v17_0.add_core_pdf_generators_to_option_overrides
 frappe.patches.v17_0.migrate_s3_blob_keys
 frappe.patches.v17_0.fix_cny_and_iqd_currency_symbols
 frappe.patches.v17_0.set_analytics_sources
+frappe.patches.v17_0.analytics_percent_formulas_as_fractions

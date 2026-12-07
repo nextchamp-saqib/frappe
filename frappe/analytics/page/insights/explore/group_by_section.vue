@@ -28,7 +28,6 @@ import {
 	fields_level,
 	nouns,
 	raw_value,
-	related_level,
 	which_fields,
 } from "../builder_shell/levels.js";
 import {
@@ -39,7 +38,7 @@ import {
 	filter_words,
 	UNDER,
 } from "../builder_shell/conditions.js";
-import { field_icon, related_field, related_values } from "../builder_shell/use_field_picker.js";
+import { field_icon, related_values } from "../builder_shell/use_field_picker.js";
 import { field_state } from "../builder_shell/named_fields.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { hold_focus } from "../builder_shell/focus_back.js";
@@ -50,10 +49,10 @@ import {
 	one_per_row,
 	range_words,
 	ranges_column,
-	free_related_key,
 	related_where,
 } from "./state.js";
 import { order_words, orderable_groups, show_words } from "./order.js";
+import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { ranges_kind, site_number } from "./ranges.js";
 
 const emit = defineEmits(["closed"]);
@@ -162,19 +161,8 @@ const root = computed(() => {
 		// one date by its grain: another grouping holds it already
 		grains: !step.value.group.some((g, k) => g.interval && k !== open.value.index),
 	});
-	if (ex.related.value?.length)
-		level.groups.push({
-			label: __("Related records"),
-			items: [
-				{
-					key: "__related",
-					label: __("A value of related records…"),
-					icon: "lucide-git-branch",
-					hint: String(ex.related.value.length),
-					next: () => related_level(ex, groupable),
-				},
-			],
-		});
+	const related = related_group(ex, groupable);
+	if (related) level.groups.push(related);
 	with_which(level);
 	// a field grouped already is marked; picked again, it is that grouping, never a second (B-1)
 	if (open.value.index === -1) mark_grouped(level);
@@ -394,22 +382,6 @@ function picked_which(path, value) {
 	else return;
 	write_which(name, filters);
 }
-// a new related value: All of them, or the records that meet the condition picked
-function which_picked(path, value) {
-	const summary = path.find((p) => p.which_make);
-	const last = path[path.length - 1];
-	if (last?.key === "which:all") return last.field;
-	const filter = which_filter(path, value);
-	if (!filter) return null;
-	const field = [...path].reverse().find((p) => p.which_field).which_field;
-	const words = filter_words(filter, {
-		label_of: () => field.label,
-		field_of: () => field,
-		__,
-	});
-	return related_field(summary.which_make({ filters: [filter], where_words: words }));
-}
-
 function add({ anchor, opener }) {
 	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
 }
@@ -432,7 +404,15 @@ function edit(el, k) {
 	// a related value opens on its own level (each value, in steps or ranges, which of them), as
 	// Enter on it does: its field list is Back
 	const related = Boolean(related_of_field(c ? c.ui.of : g.field));
-	open.value = { anchor: el, opener: el, index: k, current, depth: related ? 1 : 0 };
+	// a date by its grain opens on its grains (Day, Week, Month…), as a related value does
+	// (ticket 215): its field list is Back
+	open.value = {
+		anchor: el,
+		opener: el,
+		index: k,
+		current,
+		depth: related || g.interval ? 1 : 0,
+	};
 }
 
 function set_group(group) {
@@ -445,12 +425,9 @@ function set_group(group) {
 function picked({ item, value, path }) {
 	if (path[0]?.again) return ex.add_after("group");
 	if (path.some((p) => p.key === "which")) return picked_which(path, value);
-	const picked_field = path.some((p) => p.which_make) ? which_picked(path, value) : null;
 	// a new pick never takes the key of a value whose conditions changed since
-	const which =
-		picked_field &&
-		related_field(free_related_key(picked_field.new_column, step.value.calculated));
-	if (path.some((p) => p.which_make) && !which) return;
+	const which = is_related_pick(path) ? related_pick(path, value, step.value.calculated) : null;
+	if (is_related_pick(path) && !which) return;
 	const row = which ? { field: which } : [...path].reverse().find((p) => p.field);
 	if (!row) return;
 	let name = ex.take(row.field);

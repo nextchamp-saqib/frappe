@@ -415,8 +415,26 @@ def chart_result(
 
 def filter_fields_of(spec: Spec | Rows) -> dict[str, dict]:
 	"""The label and type of each field the spec's own filters name, for a card to say them as the
-	panel does ("Is Return is Yes", critic 5 A-4). Only for a spec over one DocType."""
+	panel does ("Is Return is Yes", critic 5 A-4). Only for a spec over one DocType, or one Dataset
+	(its declared columns, ticket 215)."""
 	doctypes = spec_doctypes(spec)
+	if not doctypes and not isinstance(spec, Rows):
+		try:
+			read = engine.spec_datasets(spec)
+		except frappe.PermissionError:
+			frappe.clear_last_message()
+			read = set()
+		if len(read) == 1:
+			dataset = next(iter(read))
+			out = {}
+			for f in leaves(spec.filters):
+				if (column := dataset_named_field(dataset, f[0])) and column.get("can_read"):
+					out[f[0]] = {
+						"fieldname": f[0],
+						"label": column["label"],
+						"fieldtype": column["fieldtype"],
+					}
+			return out
 	if len(doctypes) != 1 or getattr(spec, "steps", None):
 		return {}
 	meta = frappe.get_meta(next(iter(doctypes)))
@@ -1469,6 +1487,9 @@ def describe_dataset(name: str) -> dict:
 		if key and c.fieldname == key:
 			# its filter searches the Dataset's keys, as a Link to the Dataset does (ticket 211)
 			fields[-1]["key_of"] = name
+		elif c.fieldtype == "Data":
+			# its filter lists the values its rows hold, as a Select's (ticket 215)
+			fields[-1]["values_of"] = name
 		if c.fieldtype != "Link" or not c.options:
 			continue
 		if c.link_to == "Dataset":

@@ -38,8 +38,9 @@ export function condition_kind(field) {
 	if (LISTED.has(field.fieldtype)) return "list";
 	// a Link lists its DocType's records; a Dynamic Link's DocType changes by row: typed
 	if (field.fieldtype === "Link" && field.options) return "list";
-	// a Dataset's key column lists its keys, as a Link to the Dataset does
-	if (field.key_of) return "list";
+	// a Dataset's key column lists its keys, as a Link to the Dataset does; its text column the
+	// values its rows hold (ticket 215)
+	if (field.key_of || field.values_of) return "list";
 	return "text";
 }
 
@@ -48,7 +49,9 @@ export function condition_kind(field) {
 export function has_contains(field) {
 	return (
 		!is_docstatus(field) &&
-		((field?.fieldtype === "Link" && !!field.options) || Boolean(field?.key_of))
+		((field?.fieldtype === "Link" && !!field.options) ||
+			Boolean(field?.key_of) ||
+			Boolean(field?.values_of))
 	);
 }
 

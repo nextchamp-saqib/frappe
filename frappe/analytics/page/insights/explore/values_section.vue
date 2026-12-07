@@ -8,7 +8,7 @@
 // as Metric, Duplicate, and the columns that go beside it; then the values it can change to, its
 // own marked. The Count a grouping shows is the product's: the first value takes its place.
 import { is_docstatus, value_words } from "../field_words.js";
-import { computed, inject, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import { Button, call, Dialog, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
@@ -34,10 +34,11 @@ import {
 	UNDER,
 } from "../builder_shell/conditions.js";
 import { amount_unit } from "../builder_shell/amount_unit.js";
-import { cell_text } from "../builder_shell/result_format.js";
+import { cell_text, value_formats } from "../builder_shell/result_format.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
+import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { list_rows } from "./result_columns.js";
 import {
 	INTERVALS,
@@ -422,21 +423,25 @@ function where_one(f) {
 		// a document's status and a Check in words (field_words.js, critic 7 #9)
 		return value_words(field || { fieldname: f[0] }, v, __) ?? __(String(v));
 	};
-	const day = (d) => (host.format ? host.format(d, { fieldtype: "Date" }) : d);
-	const fmt = (n) => cell_text(n, { type: "number" }, {}, host.locale, host.number_formats);
+	// a whole number reads "30", as the panel's filters say it (ticket 215)
+	const { fmt, day } = value_formats(host);
 	const each_currency = (ex.in_each_currency?.value?.filters || []).includes(f[0]);
 	return condition_said(cond_label(f[0]), f, kind, { label, fmt, day, __, each_currency });
 }
 function where_words(where) {
 	return where.map(where_one).join(__(" and "));
 }
-const filter_fields = () =>
-	fields_level(ex, {
+const filter_fields = () => {
+	const level = fields_level(ex, {
 		mode: "filter",
 		accept: (f) => !f.each,
 		title: __("Only where…"),
 		placeholder: __("Only where…"),
 	});
+	// a value of related records as the condition, its column made on the way (ticket 215)
+	const related = related_group(ex, (f) => !f.each);
+	return related ? { ...level, groups: [...level.groups, related] } : level;
+};
 function where_level(n) {
 	if (!n.where?.length) return filter_fields();
 	return {
@@ -531,6 +536,9 @@ const root = computed(() => {
 	// a value's actions: read when can_save_metric is known, so a refused Save says so
 	void can_save_metric.value;
 	const level = values_level(ex, { saved: own_metrics.value });
+	// a value of related records, summed or averaged as it is: no grouping first (ticket 215)
+	const related = !n && related_group(ex, (f) => f.can_aggregate);
+	if (related) level.groups.push(related);
 	// the way to a second step (grammar S5): the grouped result's rows counted, not grouped again
 	if (!n && ex.offers_next?.value)
 		level.groups.push({
@@ -604,6 +612,7 @@ function picked({ item, value, path }) {
 	const k = open.value.index;
 	const numbers = [...shown.value];
 	const last = path[path.length - 1] || item;
+	if (is_related_pick(path)) return take_related(k, path, value);
 	if (path[0]?.key === "act:where") return set_where(k, value, path);
 	if (path[0]?.count_result) return ex.count_result();
 	if (last?.action) return act(last.action, k);
@@ -640,6 +649,29 @@ function picked({ item, value, path }) {
 	set_numbers(
 		numbers_with(ex.steps.value, ex.at.value, with_id(n), { label_of: ex.label_of, __ })
 	);
+}
+
+// a related value picked: its column is made, and the picker opens again on it, as a condition of
+// the value's "Only where…" or as "Sum of" it
+function take_related(k, path, value) {
+	const field = related_pick(path, value, step.value.calculated);
+	if (!field) return;
+	const name = ex.take(field);
+	if (path[0]?.key !== "act:where")
+		// the value is added at once as the sum of its column over the rows (a count of plan moves
+		// each, summed); its item changes the aggregate (ticket 215)
+		return picked({
+			item: null,
+			value: { kind: "field", aggregate: "Sum", field: name },
+			path: [],
+		});
+	// a value's own filter: the condition on the column
+	const n = k >= 0 ? shown.value[k] : null;
+	const current = [...(n?.where?.length ? ["act:where", "where:add"] : ["act:where"]), name];
+	const { anchor, opener } = open.value;
+	nextTick(() => {
+		open.value = { anchor, opener, index: k, current, depth: current.length };
+	});
 }
 
 // -- a value's name (grammar I2, U5): the person's, or the product's ("Sum of Net Total") when

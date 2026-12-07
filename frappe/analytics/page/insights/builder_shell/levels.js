@@ -108,7 +108,8 @@ export function condition_level(
 	const head = { kind: "condition", title: field.label, or: false };
 	const hours = holds_time(field);
 	if (kind === "date") {
-		let periods = period_groups({ fiscal, hours, set: !period }, __);
+		// "At least … ago" on the step's own date too: a matured rule, a filter beside the period
+		let periods = period_groups({ fiscal, hours, set: !period, ago: period }, __);
 		if (!period)
 			periods = periods
 				.map((g) => ({
@@ -194,7 +195,7 @@ export function condition_level(
 				});
 		};
 		f.search("");
-	} else if ((field.fieldtype === "Link" && field.options) || field.key_of) {
+	} else if ((field.fieldtype === "Link" && field.options) || field.key_of || field.values_of) {
 		// the records a search names, asked of the server as it is typed: a DocType can hold more
 		// than any one list (critic: a customer past the first page could not be found); a
 		// Dataset's keys, of the rows the reader reads
@@ -202,17 +203,22 @@ export function condition_level(
 		f.search = (txt = "") => {
 			const mine = ++asked;
 			f.loading = txt;
-			const asking =
-				field.link_to === "Dataset" || field.key_of
-					? call("frappe.analytics.page.insights.api.search_dataset_keys", {
-							dataset: field.key_of || field.options,
-							txt,
-					  })
-					: call("frappe.desk.search.search_link", {
-							doctype: field.options,
-							txt,
-							page_length: 50,
-					  });
+			const asking = field.values_of
+				? call("frappe.analytics.page.insights.api.search_dataset_keys", {
+						dataset: field.values_of,
+						column: field.fieldname,
+						txt,
+				  })
+				: field.link_to === "Dataset" || field.key_of
+				? call("frappe.analytics.page.insights.api.search_dataset_keys", {
+						dataset: field.key_of || field.options,
+						txt,
+				  })
+				: call("frappe.desk.search.search_link", {
+						doctype: field.options,
+						txt,
+						page_length: 50,
+				  });
 			return asking
 				.then((out) => {
 					if (mine !== asked) return;

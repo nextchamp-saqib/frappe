@@ -12,7 +12,7 @@
      {
       "key": "collection_rate",
       "label": "Collection rate",
-      "formula": "({billed} - {owed}) / {billed} * 100",
+      "formula": "({billed} - {owed}) / {billed}",
       "format": "percent",
       "parts": [
        {

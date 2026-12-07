@@ -119,6 +119,7 @@ from frappe.analytics.terms import (
 from frappe.analytics.user_permissions import limited_by, say_not_permitted, say_not_permitted_on
 from frappe.query_builder.custom import DateTrunc
 from frappe.utils import (
+	add_days,
 	get_system_timezone,
 	getdate,
 	now_datetime,
@@ -446,6 +447,7 @@ class Query:
 		self.group_orders = {}  # a group in ranges: its label -> its place among the ranges
 		self.drill = {}
 		self._bounds = None
+		self._fraction_as_percent = {}  # a formula's id -> whether its fraction is shown as a percent
 		# the query read again over the range a period or a year before, by kind (`before`), and
 		# each value's first row (`first_row`)
 		self._before = {}
@@ -604,27 +606,32 @@ class Query:
 		default is "number") shows the field's currency. A percent is said on purpose and stays. An
 		earlier step's column is read only with `steps`, when the query runs: building a query, as
 		`check` does, runs no step."""
+		if metric.format in ("currency", "percent"):
+			return metric
+		fieldtype = self.field_type(metric, steps)
+		return replace(metric, format="currency") if fieldtype == "Currency" else metric
+
+	def field_type(self, metric, steps: bool = False) -> str | None:
+		"""The fieldtype of the field an aggregate adds up or compares, None when it reads none or
+		it cannot be known yet (an earlier step's column before the query runs)."""
 		if (
 			not isinstance(metric, AggregateMetric)
-			or metric.format in ("currency", "percent")
 			or metric.aggregate not in AMOUNT_AGGREGATES
 			or not metric.field
 			or bool(metric.step) != steps
 		):
-			return metric
+			return None
 		if metric.step:
 			if metric.step not in self.steps:
-				return metric
+				return None
 			column = self.load_step(metric.step).columns.get(metric.field)
-			fieldtype = column.get("fieldtype") if column else None
-		else:
-			if not frappe.db.exists("DocType", metric.doctype, cache=True):
-				return metric
-			links = Links(metric.doctype, self.parent_of(metric))
-			if not links.can_make(metric.field, self.derived):
-				return metric
-			fieldtype = links.fieldtype_of(metric.field, self.derived)
-		return replace(metric, format="currency") if fieldtype == "Currency" else metric
+			return column.get("fieldtype") if column else None
+		if not frappe.db.exists("DocType", metric.doctype, cache=True):
+			return None
+		links = Links(metric.doctype, self.parent_of(metric))
+		if not links.can_make(metric.field, self.derived):
+			return None
+		return links.fieldtype_of(metric.field, self.derived)
 
 	def part(self, formula, ref: str):
 		return self.metrics[self.refs[formula.key][ref]]
@@ -1228,11 +1235,28 @@ class Query:
 			return self.value_before(metric, metric.offset, key)
 		if isinstance(metric, FormulaMetric):
 			parts = {ref: self.value_of(self.metrics[i], key) for ref, i in self.refs[metric.key].items()}
-			return evaluate(self.trees[metric.key], parts)
+			value = evaluate(self.trees[metric.key], parts)
+			return value * 100 if value is not None and self.fraction_as_percent(metric) else value
 		value = self.values[metric.key].get(self.own_key(metric, key))
 		if value is None and metric.aggregate in ZERO_WHEN_EMPTY:
 			return 0
 		return value
+
+	def fraction_as_percent(self, metric) -> bool:
+		"""A formula shown as Percent gives a fraction, shown as a percent, as a spreadsheet does:
+		23 / 114 reads 20.18%. A formula of values already in percent points (an average of a Percent
+		field, another formula shown as Percent) keeps its points: their sum or difference is points."""
+		if metric.format != "percent":
+			return False
+		if metric.key not in self._fraction_as_percent:
+			self._fraction_as_percent[metric.key] = not any(self.in_points(p) for p in self.parts_of(metric))
+		return self._fraction_as_percent[metric.key]
+
+	def in_points(self, metric) -> bool:
+		"""A value already in percent points: shown as Percent, or read from a Percent field."""
+		if metric.format == "percent":
+			return True
+		return self.field_type(metric, steps=bool(getattr(metric, "step", None))) == "Percent"
 
 	def read_rows(self, metric) -> bool:
 		"""Whether the metric's value came from records. A sum of 0 over real rows is an answer, the
@@ -1260,8 +1284,32 @@ class Query:
 			# a Company filter every number holds names the fiscal year as one on the query does
 			first, *rest = [getattr(m, "filters", ()) for m in self.requested] or [()]
 			held = tuple(f for f in first if all(f in other for other in rest))
-			self._bounds = range_bounds(self.range, (*self.filters, *self.extra_filters, *held))
+			self._bounds = self.ended_by_age(
+				range_bounds(self.range, (*self.filters, *self.extra_filters, *held)), held
+			)
 		return self._bounds
+
+	def ended_by_age(self, bounds, held=()):
+		"""A filter "at least 30 days ago" on the date every number is dated by, the query's or one
+		every number holds, ends the range there (ticket 215), "Any time" too: a period after it reads
+		no row and is left out, not a false 0, and the period it cuts says so (`partial_periods`), not
+		a silent part."""
+		start, end = bounds
+		if isinstance(end, datetime.datetime) or self.hourly():
+			return bounds
+		dated = {
+			getattr(m, "date_field", None) for m in self.metrics.values() if not isinstance(m, FormulaMetric)
+		}
+		if len(dated) != 1:
+			return bounds
+		for f in (*self.filters, *self.extra_filters, *held):
+			if isinstance(f, AnyOf | AllOf) or f[0] not in dated or not isinstance(f[2], RelativeDate):
+				continue
+			if f[1] == "<":
+				last = add_days(getdate(f[2]), -1)
+				if (end is None or last < end) and (start is None or last >= start):
+					end = last
+		return start, end
 
 	def convert_window(self) -> tuple[str | None, str | None] | None:
 		"""The days a value in one currency reads, for its check that each row has a rate: a row of

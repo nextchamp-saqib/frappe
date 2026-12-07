@@ -132,7 +132,7 @@ class TestExplore(IntegrationTestCase):
 			"metrics": [
 				{
 					"label": "Paid share",
-					"formula": "{paid} * 100 / {all}",
+					"formula": "{paid} / {all}",
 					"format": "percent",
 					"parts": [
 						{
