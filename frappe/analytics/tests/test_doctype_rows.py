@@ -421,6 +421,23 @@ class TestDocTypeRows(IntegrationTestCase):
 			for name in ("S10", "S11"):
 				frappe.delete_doc(SALE, name, force=True)
 
+	def test_a_converted_sum_by_the_hour_or_grouped_by_its_datetime_reads_records(self):
+		"""R251: a day's sum would put a dashboard's hour, or a group of the date's own time, at
+		midnight: those read records, as an hourly spec does."""
+		metric = sale_metric(date_field="creation")
+		spec = {"version": 2, "metrics": [metric]}
+		self.fresh()
+		asked = engine.run({**spec, "time": {"interval": "day"}}, api.run_options(interval="hour"))
+		self.fresh()
+		hourly = engine.run({**spec, "time": {"interval": "hour"}})
+		self.assertEqual(asked["rows"], hourly["rows"])
+		self.fresh()
+		grouped = run(metric, group_by=["creation"])
+		self.fresh()
+		with patch.object(engine.Query, "summed", lambda self, m: None):
+			records = run(metric, group_by=["creation"])
+		self.assertEqual(grouped["rows"], records["rows"])
+
 	def test_a_converted_sum_over_more_rows_than_the_cap_is_the_plain_sqls(self):
 		"""R251: a value that only converts is not held by the cap of records (R227)."""
 		many = engine.MAX_ROWS + 5

@@ -633,10 +633,14 @@ class Query:
 		only converts, so its sum, lowest or highest crosses into DuckDB as those rows, not as
 		records, and no cap of records holds it (R251): each day's sum at that day's rate is each
 		row at its own date's rate. None when its rows are read as records: an average (its count
-		too), a value with a column made in the query, or one read by the hour."""
+		too), a value with a column made in the query, one read by the hour (a dashboard's hour is
+		set after the metrics are read: `request_interval`), or one grouped by its own date, which
+		a day's sum would cut to the day."""
 		if not metric.convert or metric.aggregate not in ("sum", "min", "max"):
 			return None
-		if self.derived or self.hourly():
+		if self.derived or self.hourly() or self.options.interval == "hour":
+			return None
+		if any(getattr(g, "field", None) == metric.date_field for g in self.group_by):
 			return None
 		return metric.aggregate
 
