@@ -599,3 +599,17 @@ describe("critic 7 #15, second round: a row's name keeps its first two words", (
     }
   });
 });
+
+test("the row's name is read whole before a cheaper text (Columns at 1024, ticket 219)", () => {
+  // Columns: "Active Days in First 14", its source, what it does, Used by (11rem)
+  const cols = [
+    { value: 170, head: 40, name: 100, extra: 24 },
+    { value: 100, head: 50 },
+    { value: 330, head: 90 },
+    { fixed: 176, value: 0 },
+  ];
+  const p = plan_columns(cols, 592);
+  assert.equal(p.scroll, false);
+  assert.equal(p.widths[0], 170);
+  assert.ok(p.widths[2] < 330);
+});
