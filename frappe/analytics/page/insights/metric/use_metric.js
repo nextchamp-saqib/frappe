@@ -412,6 +412,26 @@ export function use_metric(props) {
 		},
 		{ immediate: true }
 	);
+	// the one source a saved formula, variant or share reads, as Explore opens it by its name
+	// (`?metric=`): `{doctype}` or `{dataset}`; null for none or several (ticket 221)
+	const home = ref(null);
+	watch(
+		() => (is_formula.value && !is_new.value ? name.value : null),
+		async (n) => {
+			home.value = null;
+			if (!n) return;
+			try {
+				const [found] = await call("frappe.analytics.page.insights.api.search_metrics", {
+					names: [n],
+				});
+				if (found?.dataset) home.value = { dataset: found.dataset };
+				else if (found?.doctype) home.value = { doctype: found.doctype };
+			} catch {
+				// no Explore for it: the page still draws it
+			}
+		},
+		{ immediate: true }
+	);
 	const missing_parts = computed(() => parts.value.filter((n) => known_parts[n] === false));
 	const locked_parts = computed(() => parts.value.filter((n) => known_parts[n] === "locked"));
 	const invalid = computed(() =>
@@ -718,6 +738,7 @@ export function use_metric(props) {
 		number,
 		by_month,
 		reads_before,
+		home,
 		rows,
 		error,
 		refused,

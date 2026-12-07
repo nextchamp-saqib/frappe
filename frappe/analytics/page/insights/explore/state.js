@@ -1783,7 +1783,8 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			// a saved formula over several DocTypes reads by its parts' own dates
 			reads.push({
 				saved: true,
-				...(s.doctype ? { key: source_key(s) } : {}),
+				// one on a Dataset reads it as one on a DocType reads that (ticket 221)
+				...(s.doctype || s.dataset ? { key: source_key(s) } : {}),
 				date_field: s.date_field || null,
 			});
 			const saved = { kind: "saved", name: m.metric, id: ids[k] };

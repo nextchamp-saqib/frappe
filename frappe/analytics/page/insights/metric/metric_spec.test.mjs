@@ -8,7 +8,6 @@ import {
   metric_inline,
   metric_spec,
   narrowed_kind,
-  narrowed_link,
   narrows,
 } from "./metric_spec.js";
 
@@ -138,38 +137,6 @@ test("a DocType's amount in one currency, its rates from Currency Exchange, read
     metric_spec({ ...fields, convert_rates: "Exchange Rates" }).convert.rates,
     { dataset: "Exchange Rates" }
   );
-});
-
-test("a variant or a share opens Explore on its base with its filters (ticket 219)", () => {
-  const india = ["account.country", "=", "India"];
-  const variant = { version: 3, metric: "Trial Signups", filters: [india] };
-  assert.deepEqual(narrowed_link(variant), {
-    metric: "Trial Signups",
-    filters: [india],
-  });
-  const share = {
-    version: 3,
-    formula: "{part} / {whole}",
-    parts: [
-      {
-        metric: "Trial Signups",
-        key: "part",
-        filters: [["days_to_first_paid", "<=", 30]],
-      },
-      { metric: "Trial Signups", key: "whole" },
-    ],
-    filters: [india],
-    format: "percent",
-    good_direction: "up",
-  };
-  assert.deepEqual(narrowed_link(share), {
-    metric: "Trial Signups",
-    filters: [india],
-  });
-  assert.deepEqual(narrowed_link({ ...share, filters: undefined }), {
-    metric: "Trial Signups",
-    filters: [],
-  });
 });
 
 test("a formula that reads a part periods before is kept as made, a formula, not a share (ticket 220, C2)", () => {

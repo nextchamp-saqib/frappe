@@ -46,7 +46,7 @@ import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
 import RenameDialog from "./rename_dialog.vue";
 import { METRIC_CARD_WIDTH, metric_card } from "./metric_card.js";
-import { narrowed_kind, narrowed_link } from "./metric_spec.js";
+
 import { is_used } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
 
@@ -409,9 +409,12 @@ async function copy_link() {
 		host.notify?.(link, "blue");
 	}
 }
+// a formula, a variant or a share opens as itself, on the one source it reads (ticket 221)
 const explore_link = computed(() =>
-	m.doc.narrowed
-		? explore_href(narrowed_link(m.doc.narrowed) || {})
+	m.is_formula.value
+		? m.home.value
+			? explore_href({ ...m.home.value, metric: m.name.value })
+			: ""
 		: m.doc.dataset
 		? explore_href({ dataset: m.doc.dataset, metric: m.name.value })
 		: explore_href({ doctype: m.doc.document_type || undefined, metric: m.name.value })
@@ -431,14 +434,9 @@ function report() {
 			kind: "icon",
 			onClick: (el) => toggle_menu("about", el),
 		});
-	// Explore opens on one DocType's rows: a formula has none of its own; a variant or a share
-	// opens on its base, with its filters
-	// a formula of Metrics read in other periods has no one base to open (ticket 220, C2)
-	const explorable =
-		saved &&
-		(!m.is_formula.value ||
-			(m.is_narrowed.value && narrowed_kind(m.doc.narrowed) !== "formula")) &&
-		!m.refused.value;
+	// Explore opens on one source's rows: a formula, a variant or a share by its name when it reads
+	// one source (`home`), else none
+	const explorable = saved && Boolean(explore_link.value) && !m.refused.value;
 	if (explorable)
 		actions.push({
 			label: __("Explore"),
@@ -511,6 +509,7 @@ watch(
 		m.has_source.value,
 		m.is_formula.value,
 		m.refused.value,
+		m.home.value,
 		changers.value,
 		ship.may.value,
 	],

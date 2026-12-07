@@ -102,15 +102,6 @@ export function narrowed_kind(s) {
 	return share ? "share" : "formula";
 }
 
-/** What Explore opens a variant or a share on (`narrows`): its base Metric with the filters that
- * narrow it, as `explore_href` takes them. A spec naming a saved Metric opens read only in Explore
- * when the Metric reads a Dataset, and the base by its name opens as its own Explore button does. */
-export function narrowed_link(s) {
-	const base =
-		s.metric ?? ((s.parts || []).find((p) => !p.filters?.length) || s.parts?.[0])?.metric;
-	return base ? { metric: base, filters: s.filters || [] } : null;
-}
-
 /** The two balances of a metric open at each period's end, `{started} - {ended}` of one source,
  * or null: the server's `api.open_span`. */
 export function open_span(s) {

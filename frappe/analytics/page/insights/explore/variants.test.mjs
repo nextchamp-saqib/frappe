@@ -180,3 +180,22 @@ test("a Dataset's step offers the saved metrics that read it, certified ones fir
     ]
   );
 });
+
+test("a saved variant or share over a Dataset opens from a spec on that Dataset (ticket 221)", () => {
+  const info = (name) =>
+    name === "Paid in 30 Days"
+      ? { dataset: "Workspaces", date_field: "signed_up_on" }
+      : null;
+  const steps = steps_from_spec(
+    {
+      version: 3,
+      metrics: [{ metric: "Paid in 30 Days" }],
+      time: { interval: "month" },
+    },
+    info
+  );
+  assert.ok(steps, "opens editable");
+  assert.deepEqual(steps[0].source, { type: "Dataset", name: "Workspaces" });
+  assert.equal(steps[0].numbers[0].kind, "saved");
+  assert.equal(steps[0].numbers[0].name, "Paid in 30 Days");
+});
