@@ -7,7 +7,7 @@ the Charts and Metrics that read it working."""
 import json
 
 import frappe
-from frappe.analytics import api, datasets
+from frappe.analytics import datasets
 from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import datasets_read, parse_stored, parse_stored_metric
 from frappe.analytics.tests.test_dataset import (
@@ -100,11 +100,11 @@ class TestDatasetScreens(IntegrationTestCase):
 		# the framework's check of a Query Report's SQL refuses as a PermissionError
 		with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
 			page_api.run_dataset_query(f"update {TABLE} set qty = 0")
-		with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
-			page_api.run_dataset_query(f"with t as (select * from {TABLE}) select * from t")
-		with self.assertRaises(frappe.ValidationError) as caught:
-			with self.patch_cap(10):
-				page_api.run_dataset_query(f"select * from {TABLE}")
+		# a query that starts with its common table expressions runs as a select does
+		ran = page_api.run_dataset_query(f"with t as (select * from {TABLE}) select * from t")
+		self.assertEqual(ran["total"], 40)
+		with self.assertRaises(frappe.ValidationError) as caught, self.patch_cap(10):
+			page_api.run_dataset_query(f"select * from {TABLE}")
 		self.assertIn("more than", str(caught.exception))
 
 	def patch_cap(self, n):

@@ -213,7 +213,7 @@ def read_rows(
 	`source`, on that Data Source's database."""
 	label = label or _("The Dataset")
 	timeout = timeout or TIMEOUT
-	check_safe_sql_query(query or "")
+	check_read_query(query or "")
 	# one statement, stopped by the database at the limit; the newline ends a trailing comment
 	sql = re.sub(r"[\s;]+$", "", query)
 	if sql.count("/*") > sql.count("*/"):
@@ -254,6 +254,16 @@ def read_rows(
 	finally:
 		db.close()
 	return names, plain_rows(names, list(rows), label)
+
+
+def check_read_query(query: str):
+	"""The framework's check of a Query Report's SQL, which lets a query start only with `select` or
+	`explain`; here a query may also start with `with`, its common table expressions. It stays one
+	read: `read_rows` runs it inside `select * from (...)`, where only a select can stand, in a
+	read-only transaction."""
+	if re.match(r"\s*with\b", query, re.IGNORECASE):
+		query = f"select {query}"
+	check_safe_sql_query(query)
 
 
 def plain_rows(names: list[str], rows: list, label: str) -> list:

@@ -510,6 +510,19 @@ class SourceKind:
 			sum(got.values()), round(float(direct(self.read, "select sum(amount) from orders")[0][0]), 2)
 		)
 
+	def test_a_sql_dataset_that_starts_with_with_reads(self):
+		make_dataset(
+			self.name("With"),
+			self.source,
+			query="with o as (select id, customer, amount, posted, status from orders)\n"
+			"select id, customer, amount, posted, status from o",
+		)
+		want = {
+			s: round(float(a), 2)
+			for s, a in direct(self.read, "select status, sum(amount) from orders group by status")
+		}
+		self.assertEqual(self.sum_by_status(self.name("With")), want)
+
 	def test_a_table_dataset_reads_its_declared_columns(self):
 		dataset = make_dataset(self.name("Table"), self.source, kind="Table", table="orders")
 		self.assertEqual(
@@ -560,10 +573,20 @@ class SourceKind:
 			)
 			datasets.refuse_past_cap(rows, label)
 		self.assertRegex(str(caught.exception), r"more than 100\W?000 rows")
+		with self.refused() as caught:
+			_names, rows = datasets.read_rows(
+				"with p as (select id from orders where id <= 2)\nselect o.id from orders o cross join p",
+				100_001,
+				label,
+				self.source,
+			)
+			datasets.refuse_past_cap(rows, label)
+		self.assertRegex(str(caught.exception), r"more than 100\W?000 rows")
 		sleep = "select pg_sleep(3) as s" if self.KIND == "Postgres" else "select sleep(3) as s"
-		with patch.object(datasets, "TIMEOUT", 1), self.refused() as caught:
-			datasets.read_rows(sleep, 10, label, self.source)
-		self.assertIn("ran longer than 1 seconds", str(caught.exception))
+		for query in (sleep, f"with w as ({sleep}) select s from w"):
+			with patch.object(datasets, "TIMEOUT", 1), self.refused() as caught:
+				datasets.read_rows(query, 10, label, self.source)
+			self.assertIn("ran longer than 1 seconds", str(caught.exception))
 
 	def test_a_read_runs_in_a_read_only_transaction_even_for_an_account_that_can_write(self):
 		writer = make_source(self.name("RO Writer"), self.write)
@@ -576,6 +599,17 @@ class SourceKind:
 		finally:
 			db.close()
 		self.assertEqual(direct(self.read, "select count(*) from orders where id = 0")[0][0], 0)
+
+	def test_a_with_query_that_writes_is_refused_even_for_an_account_that_can_write(self):
+		writer = make_source(self.name("With Writer"), self.write)
+		for query in (
+			"with x as (select 1 as a) delete from orders where id = 1",
+			"with d as (delete from orders where id = 1 returning id) select id from d",
+			"with x as (select 1 as a) select a from x; delete from orders where id = 1",
+		):
+			with self.subTest(query), self.refused():
+				datasets.read_rows(query, 10, "Probe", writer.name)
+		self.assertEqual(direct(self.read, "select count(*) from orders where id = 1")[0][0], 1)
 
 	def test_a_login_refused_a_missing_database_and_ssl_say_so(self):
 		cases = [

@@ -12,21 +12,12 @@ const plain = (t) =>
 /** {kind, message, detail} for a refusal of `query`, from the server's `text`. */
 export function refusal(text, query, __ = ID) {
 	const said = plain(text);
-	const starts_with = /^\s*(?:--[^\n]*\n\s*)*with\b/i.test(query || "");
-	if (/Read-Only queries are allowed/i.test(said) && starts_with)
-		return {
-			kind: "with",
-			message: __("A query that starts with WITH is not run"),
-			detail: __(
-				"Only a query that starts with SELECT is. Write the part in WITH as a subquery: select … from (select …) as part."
-			),
-		};
 	if (/only reads|Read-Only queries are allowed/i.test(said))
 		return {
 			kind: "write",
 			message: __("This query writes, and a Dataset only reads"),
 			detail: __(
-				"Only a SELECT is run. Changing rows belongs in a script or a form, not here."
+				"Only a SELECT or WITH … SELECT is run. Changing rows belongs in a script or a form, not here."
 			),
 		};
 	if (/ran longer than (\d+) seconds/i.test(said)) {

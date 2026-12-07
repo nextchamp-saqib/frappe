@@ -145,9 +145,9 @@ test("each refusal is said in the page's words", () => {
   assert.equal(
     said(
       "Read-Only queries are allowed",
-      "with t as (select 1) select * from t"
+      "with t as (select 1) select * from t into outfile '/tmp/x'"
     ),
-    "with"
+    "write"
   );
   assert.equal(
     said("Read-Only queries are allowed", "update x set y = 1"),

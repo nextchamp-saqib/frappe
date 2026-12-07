@@ -310,9 +310,39 @@ class TestDatasetSQL(IntegrationTestCase):
 			f"select * from {TABLE} into outfile '/tmp/ds-test'",
 			"select password from `__Auth`",
 			f"explain analyze delete from {TABLE}",
-			"with x as (select 1 as a) select a from x",
+			"with x as (select 1 as a) select a from x into outfile '/tmp/ds-test'",
+			"with x as (select password from `__Auth`) select password from x",
 		):
 			with self.subTest(query), self.assertRaises(frappe.PermissionError):
+				self.rows(query)
+			frappe.clear_last_message()
+		self.assertEqual(self.count(), 40)
+
+	def test_a_with_query_reads(self):
+		names, rows = self.rows(
+			f"with big as (select region, qty from {TABLE} where qty > 1)\n"
+			"select region, count(*) as n from big group by region order by region"
+		)
+		want = frappe.db.sql(
+			f"select region, count(*) from {TABLE} where qty > 1 group by region order by region"
+		)
+		self.assertEqual(names, ["region", "n"])
+		self.assertEqual([tuple(r) for r in rows], [tuple(r) for r in want])
+		# any case, a recursive one too
+		names, rows = self.rows(
+			"WITH RECURSIVE n(i) AS (select 1 union all select i + 1 from n where i < 10) select i from n"
+		)
+		self.assertEqual(sorted(r[0] for r in rows), list(range(1, 11)))
+
+	def test_a_with_query_that_writes_is_refused(self):
+		for query in (
+			f"with x as (select 1 as a) delete from {TABLE}",
+			f"with x as (select 1 as a) update {TABLE} set qty = 0",
+			f"with x as (select 1 as a) insert into {TABLE} (qty) select a from x",
+			# Postgres's data-modifying common table expression
+			f"with d as (delete from {TABLE} returning qty) select qty from d",
+		):
+			with self.subTest(query), self.assertRaises(frappe.ValidationError):
 				self.rows(query)
 			frappe.clear_last_message()
 		self.assertEqual(self.count(), 40)
@@ -320,6 +350,9 @@ class TestDatasetSQL(IntegrationTestCase):
 	def test_one_statement_runs(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "the database refused its query"):
 			self.rows(f"select qty from {TABLE}; delete from {TABLE}")
+		self.assertEqual(self.count(), 40)
+		with self.assertRaisesRegex(frappe.ValidationError, "the database refused its query"):
+			self.rows(f"with x as (select qty from {TABLE}) select qty from x; delete from {TABLE}")
 		self.assertEqual(self.count(), 40)
 		# a trailing semicolon and a trailing comment are one statement
 		names, rows = self.rows(f"select qty from {TABLE} where qty = 1;\n")
@@ -344,10 +377,11 @@ class TestDatasetSQL(IntegrationTestCase):
 			if frappe.db.db_type == "postgres"
 			else f"select nextval({SEQUENCE}) as n"
 		)
-		with self.assertRaisesRegex(frappe.ValidationError, "only reads") as caught:
-			self.rows(bump)
-		self.assertNotIsInstance(caught.exception, frappe.InReadOnlyMode)
-		frappe.clear_last_message()
+		for query in (bump, f"with b as ({bump}) select n from b"):
+			with self.subTest(query), self.assertRaisesRegex(frappe.ValidationError, "only reads") as caught:
+				self.rows(query)
+			self.assertNotIsInstance(caught.exception, frappe.InReadOnlyMode)
+			frappe.clear_last_message()
 		# the sequence was not moved: its first value is still to come
 		self.assertEqual(frappe.db.sql(bump)[0][0], 1)
 
@@ -358,11 +392,14 @@ class TestDatasetSQL(IntegrationTestCase):
 			"postgres": "select pg_sleep(3) as s",
 			"sqlite": f"select count(*) as s from {pairs}",
 		}.get(frappe.db.db_type, "select sleep(3) as s")
-		with (
-			patch.object(datasets, "TIMEOUT", 1),
-			self.assertRaisesRegex(frappe.ValidationError, "longer than 1"),
-		):
-			self.rows(sleep)
+		for query in (sleep, f"with w as ({sleep}) select s from w"):
+			with (
+				self.subTest(query),
+				patch.object(datasets, "TIMEOUT", 1),
+				self.assertRaisesRegex(frappe.ValidationError, "longer than 1"),
+			):
+				self.rows(query)
+			frappe.clear_last_message()
 
 	def test_a_write_request_reads_without_waiting_for_its_own_lock(self):
 		"""On SQLite a POST request's transaction holds the writer lock: the Dataset's connection,
@@ -381,6 +418,8 @@ class TestDatasetSQL(IntegrationTestCase):
 
 	def test_the_database_stops_at_the_limit(self):
 		_names, rows = self.rows(f"select qty from {TABLE}", limit=7)
+		self.assertEqual(len(rows), 7)
+		_names, rows = self.rows(f"with x as (select qty from {TABLE}) select qty from x", limit=7)
 		self.assertEqual(len(rows), 7)
 
 	def test_the_callers_transaction_is_untouched(self):
