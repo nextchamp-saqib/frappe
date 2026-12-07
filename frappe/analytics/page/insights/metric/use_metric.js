@@ -153,16 +153,23 @@ export function use_metric(props) {
 			narrowed_words.value = "";
 			if (!doc.narrowed) return;
 			// locked, it opens without its filters' values: their fields only (`without_values`)
-			if (lock.value && doc.narrowed.metric !== undefined) {
+			if (lock.value) {
 				const path = (f) =>
 					String(f)
 						.split(".")
 						.map((x) => field_words(x, __))
 						.join(" › ");
-				const fields = (doc.narrowed.filters || []).map((f) => path(f[0]));
+				const s = doc.narrowed;
+				const filters = [
+					...(s.parts || []).flatMap((p) => p.filters || []),
+					...(s.filters || []),
+				];
+				const fields = [...new Set(filters.map((f) => path(f[0])))];
+				const base = s.metric ?? (s.parts || []).find((p) => p.metric)?.metric ?? "";
+				const what = s.metric !== undefined ? base : __("Share of {0}", [base]);
 				narrowed_words.value = fields.length
-					? __("{0}, narrowed by {1}", [doc.narrowed.metric, fields.join(", ")])
-					: doc.narrowed.metric;
+					? __("{0}, narrowed by {1}", [what, fields.join(", ")])
+					: what;
 				return;
 			}
 			const spec = JSON.stringify(metric_spec(pick(doc)));

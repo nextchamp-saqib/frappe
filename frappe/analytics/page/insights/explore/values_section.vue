@@ -246,11 +246,10 @@ watch(
 	async ([doctype, filters, type]) => {
 		own_metrics.value = [];
 		if (!doctype) return;
-		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page. A
-		// Dataset's own are found among them (`saved_metric_rows`)
-		const asks = type === "Dataset" ? [{ filters }] : [{ doctype, filters }, { filters }];
-		const [mine, all = []] = await Promise.all(
-			asks.map((args) =>
+		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page
+		const own = type === "Dataset" ? { dataset: doctype } : { doctype };
+		const [mine, all] = await Promise.all(
+			[{ ...own, filters }, { filters }].map((args) =>
 				call("frappe.analytics.page.insights.api.search_metrics", args).catch(() => [])
 			)
 		);

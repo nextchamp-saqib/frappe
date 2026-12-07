@@ -1558,17 +1558,18 @@ def search_metrics(
 	doctype: str | None = None,
 	names: str | list | None = None,
 	filters: str | list | None = None,
+	dataset: str | None = None,
 ) -> list[dict]:
 	"""The saved Metrics the user can compute, certified first. Each says the one DocType it reads
 	(`doctype`; none for a formula over several), all it reads (`doctypes`), its date field and,
 	in words, what it counts.
-	`doctype` keeps those that read only it; `names` those of these names; `filters` (a step's)
+	`doctype` keeps those that read only it, `dataset` those that read only that Dataset; `names` those of these names; `filters` (a step's)
 	those every one of these filters applies to, as a value beside the step's. `text` is tried as
 	typed, then by its stem only when that finds none (terms.search_likes)."""
 	check_enabled()
 	under = parse_filters(loads(filters) or [], "filters", any_of=True)
 	for like in search_likes(text) if text else [None]:
-		if found := _search_metrics(like, doctype, names, under):
+		if found := _search_metrics(like, doctype, names, under, dataset):
 			return found
 	return []
 
@@ -1583,7 +1584,7 @@ def _takes_filters(name: str, filters: list) -> bool:
 	return True
 
 
-def _search_metrics(like: str | None, doctype: str | None, names, under=()) -> list[dict]:
+def _search_metrics(like: str | None, doctype: str | None, names, under=(), dataset=None) -> list[dict]:
 	filters = []
 	if names := loads(names):
 		filters.append(["name", "in", list(names)])
@@ -1622,6 +1623,8 @@ def _search_metrics(like: str | None, doctype: str | None, names, under=()) -> l
 				m["dataset"] = next(iter(on_datasets)) if len(on_datasets) == 1 and not doctypes else None
 				m["datasets"] = sorted(on_datasets)
 			if doctype and m["doctype"] != doctype:
+				continue
+			if dataset and m.get("dataset") != dataset:
 				continue
 			if under and not _takes_filters(m.name, under):
 				continue
@@ -1741,7 +1744,11 @@ def metric_words(spec: str | dict, name: str | None = None) -> str:
 	share's base, condition and "only where" (`in_words`)."""
 	check_enabled()
 	validate_desk_user()
-	return in_words(parse_stored_metric(spec, name or _("New Metric")))
+	metric = parse_stored_metric(spec, name or _("New Metric"))
+	# it says the fields of the Metrics it names: only of those the user may read
+	for part in saved_parts(metric):
+		frappe.read_doc("Metric", part.metric)
+	return in_words(metric)
 
 
 def own_filter_words(metric, depth: int = 0) -> list[str]:

@@ -1095,6 +1095,18 @@ def places_read(read, value) -> set[str]:
 # what a Metric stores, of each shape
 STORED_METRICS = {
 	"stored aggregate": {"version": 1, "doctype": "ToDo", "aggregate": "count", "good_direction": "higher"},
+	# another Metric narrowed (a variant), and a share of one, "only where" on both sides (ticket 217)
+	"stored variant": {"version": 3, "metric": "Net Sales", "filters": [["status", "=", "Paid"]]},
+	"stored share": {
+		"version": 3,
+		"formula": "{p} / {w}",
+		"parts": [
+			{"metric": "Net Sales", "key": "p", "filters": [["status", "=", "Paid"]]},
+			{"metric": "Net Sales", "key": "w"},
+		],
+		"format": "percent",
+		"filters": [["is_return", "=", 0]],
+	},
 	"stored formula": {
 		"version": 1,
 		"formula": "{a} / 2",
@@ -1785,7 +1797,7 @@ class TestMetricIntegrity(IntegrationTestCase):
 		for value, words in (
 			({**count, "label": "x"}, "its name is its key and its label"),
 			({**count, "show_as": "change"}, "a chart that uses it says how it is shown"),
-			({"version": 1, "metric": "Open ToDos"}, "not another Metric's name"),
+			({"version": 3, "metric": "Open ToDos"}, "with no filters"),
 			({"version": 1, "formula": "{a}", "parts": [{**TODO, "key": "a"}]}, "names saved Metrics"),
 			({"version": 1, "formula": "{a} + {b}", "parts": [{"metric": "X", "key": "a"}]}, "no part has"),
 			({"doctype": "ToDo", "aggregate": "count"}, "needs its version"),

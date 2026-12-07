@@ -214,6 +214,11 @@ class TestMetricVariants(IntegrationTestCase):
 			seen.apply_fieldlevel_read_permissions()
 			self.assertEqual(json.loads(seen.spec)["filters"], [["seen", "is", "set"]])
 			parse_stored_metric(seen.spec, seen.name)
+			# a share too: its part keeps the field it narrows by, not the value
+			ratio = frappe.get_doc("Metric", "MV Errors Seen %")
+			ratio.apply_fieldlevel_read_permissions()
+			self.assertEqual(json.loads(ratio.spec)["parts"][0]["filters"], [["seen", "is", "set"]])
+			parse_stored_metric(ratio.spec, ratio.name)
 		for spec in specs:
 			self.assertEqual(api.chart_access(spec), [])
 
