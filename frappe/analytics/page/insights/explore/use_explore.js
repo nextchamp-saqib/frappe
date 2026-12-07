@@ -305,7 +305,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		n.kind === "saved" && Object.values(level_dates.value).includes(n.name);
 	const type_at = (i) => chart_type_at(steps.value, i, unit_in, is_level);
 	const related = computed(() =>
-		step.value?.source.type === "DocType"
+		["DocType", "Dataset"].includes(step.value?.source.type)
 			? described_related[source_key(shown.value)] || []
 			: []
 	);

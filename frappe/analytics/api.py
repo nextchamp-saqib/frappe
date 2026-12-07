@@ -221,7 +221,7 @@ def query_result(
 	record_filters = ()
 	if draft_filters is not None:
 		entries = draft_entries(draft_filters, doctypes=spec_doctypes(parsed))
-		filters, record_filters = split_filters(entries, None, loads(filters))
+		filters, record_filters = split_filters(entries, None, loads(filters), engine.spec_datasets(parsed))
 	options = run_options(
 		filters,
 		time_range,
@@ -349,7 +349,9 @@ def chart_result(
 	filters = loads(filters)
 	record_filters = ()
 	if draft_filters is not None:
-		filters, record_filters = split_filters(draft_entries(draft_filters, [chart]), chart, filters)
+		filters, record_filters = split_filters(
+			draft_entries(draft_filters, [chart]), chart, filters, chart_datasets(chart)
+		)
 	elif dashboard:
 		filters, record_filters = filters_for_chart(dashboard, chart, filters)
 	doc = frappe.read_doc("Chart", chart)
@@ -1121,10 +1123,12 @@ def _locked_message(denied: list[str]) -> str:
 # what a dashboard filter keeps; anything else is the editor's own state. `applies_to` names the
 # dashboard's charts the filter reaches; without it, it reaches every chart whose source has the field.
 # `match: "record"` filters each chart on the record its rows link to, by the field `fields` names
-# for its DocType (`Dashboard.validate` resolves them); without it, on the field named `fieldname`.
+# for its DocType (`Dashboard.validate` resolves them); without it, on the field named `fieldname`,
+# or in a chart on a Dataset, on the Dataset's column `columns` names for it. `link_to: "Dataset"`:
+# its values are the keys of the Dataset `options`.
 FILTER_KEYS = (
 	*("label", "fieldname", "fieldtype", "options", "default", "note", "applies_to"),
-	*("match", "fields"),
+	*("match", "fields", "columns", "link_to"),
 )
 
 
@@ -1146,7 +1150,19 @@ def filters_for_chart(
 	with the dashboard's map of the field each DocType links it by. `filters` is
 	`{fieldname: value}` or a filter list."""
 	doc = read_dashboard(dashboard)
-	return split_filters(clean_filters(parse_dashboard_filters(doc.get("filters_json"))), chart, filters)
+	return split_filters(
+		clean_filters(parse_dashboard_filters(doc.get("filters_json"))),
+		chart,
+		filters,
+		chart_datasets(chart),
+	)
+
+
+def chart_datasets(chart: str | None) -> set[str]:
+	"""The Datasets a saved chart reads, for a dashboard filter's `columns`."""
+	row = frappe.db.get_value("Chart", chart, ["spec", "chart_type"], as_dict=True) if chart else None
+	spec = _parsed(row.spec, row.chart_type) if row else None
+	return engine.spec_datasets(spec) if spec else set()
 
 
 def value_filters(values: dict) -> list[list]:
@@ -1165,10 +1181,11 @@ def draft_entries(draft: str | list, charts=(), doctypes: set[str] | None = None
 
 
 def split_filters(
-	entries: list[dict], chart: str | None, filters: dict | list | None
+	entries: list[dict], chart: str | None, filters: dict | list | None, datasets_read=()
 ) -> tuple[dict | list | None, tuple[engine.RecordFilter, ...]]:
 	"""`filters_for_chart` on a dashboard's filters `entries`. A card not saved yet (no `chart`)
-	takes every filter until Save."""
+	takes every filter until Save. A filter that names a column of a Dataset the chart reads
+	(`datasets_read`) by another name than its own filters on that column."""
 	left_out = {
 		f["fieldname"]
 		for f in entries
@@ -1186,8 +1203,17 @@ def split_filters(
 	for field, op, value in items:
 		if field in left_out:
 			continue
-		target = by_field.get(field, {}).get("options")
-		if op in ("=", "in") and by_field.get(field, {}).get("fieldtype") == "Link" and holds_groups(target):
+		entry = by_field.get(field, {})
+		target = entry.get("options")
+		if columns := entry.get("columns"):
+			# the first Dataset the chart reads that names its own column
+			field = next((columns[d] for d in sorted(datasets_read) if d in columns), field)
+		if (
+			op in ("=", "in")
+			and entry.get("fieldtype") == "Link"
+			and entry.get("link_to") != "Dataset"
+			and holds_groups(target)
+		):
 			# a group holds the records under it, matched in the query: no name is read or sent back;
 			# several groups, the records under any of them
 			op = DESCENDANTS
@@ -1320,6 +1346,7 @@ def describe(source, steps: dict) -> dict:
 					"label": c.label or c.column_name,
 					"fieldtype": c.fieldtype,
 					"options": c.options,
+					"link_to": c.get("link_to"),
 				}
 			)
 			for c in step.columns.values()
@@ -1390,14 +1417,23 @@ def describe(source, steps: dict) -> dict:
 
 def describe_dataset(name: str) -> dict:
 	"""A Dataset's declared columns, as a DocType's fields are described, and through each Link
-	column the fields of the DocType it reaches, one level, as `column.field`. Its rows are not read:
-	describing it runs no SQL."""
+	column the fields of the DocType or the Dataset it reaches, one level, as `column.field`. A
+	Dataset the user may not read is not followed. `related` lists the Datasets whose Link columns
+	point at this one, as a DocType's related lists. Its rows are not read: describing it runs no
+	SQL."""
 	fields = []
 	for c in datasets.declared(name):
 		fields.append(_describe(c))
 		if c.fieldtype != "Link" or not c.options:
 			continue
-		for d in linked_fields(Links(c.options), None, c.options):
+		if c.link_to == "Dataset":
+			if not datasets.can_read(c.options):
+				fields[-1]["locked"] = True
+				continue
+			reached = [_describe(t) for t in datasets.declared(c.options)]
+		else:
+			reached = linked_fields(Links(c.options), None, c.options)
+		for d in reached:
 			if not d["can_group"]:
 				continue
 			d["fieldname"] = f"{c.fieldname}.{d['fieldname']}"
@@ -1409,8 +1445,34 @@ def describe_dataset(name: str) -> dict:
 		"source": {"dataset": name},
 		"description": doc.description,
 		"fields": fields,
+		"related": related_datasets(doc),
 		"calculated": {},
 	}
+
+
+def related_datasets(doc) -> list[dict]:
+	"""The Datasets whose rows point at the Dataset `doc` through a Link column, that the user may
+	read, in the shape of `links.related_doctypes`: one entry per (Dataset, column). None when it
+	has no key column to point at."""
+	if not doc.key_column:
+		return []
+	rows = frappe.get_all(
+		"Dataset Column",
+		filters={"parenttype": "Dataset", "fieldtype": "Link", "link_to": "Dataset", "options": doc.name},
+		fields=["parent", "fieldname", "label"],
+		order_by="parent asc, idx asc",
+	)
+	return [
+		{
+			"dataset": r.parent,
+			"label": r.parent,
+			"link_field": r.fieldname,
+			"link_label": r.label or r.fieldname,
+			"kind": "link",
+		}
+		for r in rows
+		if datasets.can_read(r.parent)
+	]
 
 
 def over_rows(parent: str, doctype: str) -> dict:
@@ -1579,13 +1641,18 @@ def _describe(f: dict) -> dict:
 		"label": f.get("label") or f["fieldname"],
 		"fieldtype": fieldtype,
 		"options": f.get("options") if fieldtype in ("Link", "Select", "Dynamic Link") else None,
+		**({"link_to": "Dataset"} if fieldtype == "Link" and f.get("link_to") == "Dataset" else {}),
 		"can_group": fieldtype in GROUPABLE_TYPES,
 		"can_aggregate": fieldtype in NUMERIC_TYPES and f.get("can_aggregate", True),
 		"is_date": fieldtype in DATE_TYPES,
 		# what a new column reads it as (`calculated.kind_of`): number, text, date or time
 		"kind": kind_of(fieldtype),
 		# a Link to a tree of groups: a group holds the records under it
-		**({"tree": True} if fieldtype == "Link" and holds_groups(f.get("options")) else {}),
+		**(
+			{"tree": True}
+			if fieldtype == "Link" and f.get("link_to") != "Dataset" and holds_groups(f.get("options"))
+			else {}
+		),
 	}
 
 

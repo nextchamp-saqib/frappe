@@ -1931,7 +1931,7 @@ function related_from_spec(r) {
 		label: label || key,
 		fieldtype: r.aggregate === "count" ? "Int" : "Float",
 		related,
-		ui: { how, name: r.doctype, named: Boolean(label) },
+		ui: { how, name: r.doctype || r.dataset, named: Boolean(label) },
 	};
 }
 
@@ -2022,6 +2022,9 @@ export function linked_field(prefix, prefix_labels, f) {
 		// a Link to a tree of groups: "Customer › Territory is India" holds what is under India, as
 		// "Territory is India" does, one meaning for one sentence (ticket 166's finding 2)
 		...(f.tree ? { tree: true } : {}),
+		// a Link to a Dataset is followed into its columns; one the reader may not read is not
+		...(f.link_to ? { link_to: f.link_to } : {}),
+		...(f.locked ? { locked: true } : {}),
 	};
 }
 
@@ -2062,11 +2065,12 @@ export function plural(label) {
  * others by their DocType as a list, with the Link when two lists share a DocType. */
 export function related_names(related = []) {
 	const count = new Map();
-	for (const r of related) count.set(r.doctype, (count.get(r.doctype) || 0) + 1);
+	const of = (r) => r.doctype || r.dataset;
+	for (const r of related) count.set(of(r), (count.get(of(r)) || 0) + 1);
 	return related.map((r) => {
-		// a list is named by its DocType: "Sales Invoice"
-		const name = r.kind === "child" ? r.label || plural(r.doctype) : r.label || r.doctype;
-		const shared = count.get(r.doctype) > 1 && r.kind !== "child";
+		// a list is named by its DocType, or its Dataset: "Sales Invoice"
+		const name = r.kind === "child" ? r.label || plural(r.doctype) : r.label || of(r);
+		const shared = count.get(of(r)) > 1 && r.kind !== "child";
 		return { ...r, name: shared ? `${name} (${r.link_label || r.link_field})` : name };
 	});
 }
@@ -2078,8 +2082,8 @@ export function related_cut(related = []) {
 	while (
 		k > 1 &&
 		related[k - 2].kind !== "child" &&
-		String(related[k - 2].doctype).toLowerCase() <=
-			String(related[k - 1].doctype).toLowerCase()
+		String(related[k - 2].doctype || related[k - 2].dataset).toLowerCase() <=
+			String(related[k - 1].doctype || related[k - 1].dataset).toLowerCase()
 	)
 		k--;
 	// a tail of one or two is no "rest"
@@ -2148,11 +2152,10 @@ export function related_column({
 			where: where_words,
 			order_label: word.needs === "any" ? order_label : "",
 		});
-	const related = {
-		doctype: entry.doctype,
-		link_field: entry.link_field,
-		aggregate: word.engine,
-	};
+	// a Dataset's rows that point here, or a DocType's records
+	const related = entry.dataset
+		? { dataset: entry.dataset, link_field: entry.link_field, aggregate: word.engine }
+		: { doctype: entry.doctype, link_field: entry.link_field, aggregate: word.engine };
 	if (via) related.via = via;
 	if (word.needs && field) related.field = field;
 	if (word.needs === "any" && order_by) related.order_by = order_by;

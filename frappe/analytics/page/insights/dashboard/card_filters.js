@@ -43,7 +43,8 @@ export function not_held_filters(run) {
 }
 
 // a filter as a dashboard keeps it, as `frappe.analytics.api.FILTER_KEYS` does; anything else is
-// the editor's own state. `match` and `fields` make a filter on a record (spec-next part 9b).
+// the editor's own state. `match` and `fields` make a filter on a record (spec-next part 9b);
+// `columns` names a Dataset's own column, and `link_to` says a Link's values are a Dataset's keys.
 const FILTER_KEYS = [
 	"label",
 	"fieldname",
@@ -54,6 +55,8 @@ const FILTER_KEYS = [
 	"applies_to",
 	"match",
 	"fields",
+	"columns",
+	"link_to",
 ];
 export function clean_filter(f) {
 	return Object.fromEntries(

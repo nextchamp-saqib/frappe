@@ -1,6 +1,6 @@
 // What the builder's levels (levels.js) read of a source beyond its own fields: a field's icon, a
 // linked DocType's fields, the related records, and what can be brought from them.
-import { describe, describe_link } from "../explore/links.js";
+import { describe_link, describe_related } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import {
 	SEP,
@@ -33,11 +33,14 @@ export function source_icon(source) {
 
 /** A linked DocType's fields, as the step names them: "Customer › Territory", `customer.territory`.
  * `from`: the step's DocType source the Link `prefix` is followed from, whose `link.field` the
- * engine reads; none for a step's result. */
-export async function linked_level(doctype, prefix, prefix_labels, from = null) {
+ * engine reads; none for a step's result. A Link to a Dataset (`link_to`) gives its columns. */
+export async function linked_level(doctype, prefix, prefix_labels, from = null, link_to = null) {
+	const dataset = link_to === "Dataset";
 	// its meta, so its list view's fields come first
-	await load_meta(doctype);
-	const out = from
+	if (!dataset) await load_meta(doctype);
+	const out = dataset
+		? await describe_link(doctype, null, null, link_to)
+		: from
 		? await describe_link(from.doctype, prefix, from.parent_doctype)
 		: await describe_link(doctype);
 	const named = (f) =>
@@ -76,7 +79,7 @@ const PREFERRED_DATES = ["posting_date", "transaction_date", "date", "creation"]
  * Average of…; every date's Minimum and Maximum and every number's Sum and Average by search; and
  * any field of its first or last record by one of its `dates` (`pick(how, date)`). */
 export async function related_values(entry, via = null, via_label = null) {
-	const out = await describe(entry.doctype);
+	const out = await describe_related(entry);
 	const own = out.fields.filter((f) => !f.via);
 	const dates = own.filter((f) => f.is_date || ["Date", "Datetime"].includes(f.fieldtype));
 	const numbers = own.filter((f) => f.can_aggregate && is_numeric(f.fieldtype));

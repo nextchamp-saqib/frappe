@@ -289,6 +289,9 @@ export function use_dashboard(name) {
 				fieldname: field.fieldname,
 				fieldtype: field.fieldtype,
 				options: ["Link", "Select"].includes(field.fieldtype) ? field.options : undefined,
+				// a Dataset's column: its own name in each Dataset, and whose keys a Link's are
+				columns: field.columns || undefined,
+				link_to: field.link_to || undefined,
 			})
 		);
 	}

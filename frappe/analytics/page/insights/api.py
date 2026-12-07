@@ -14,7 +14,7 @@ from dataclasses import replace
 
 import frappe
 from frappe import _, _lt
-from frappe.analytics import check_enabled, datasets, engine, links, standard
+from frappe.analytics import check_enabled, datasets, engine, links, standard, steps
 from frappe.analytics import rows as point_rows
 from frappe.analytics.api import (
 	CHARTS_READ,
@@ -28,6 +28,7 @@ from frappe.analytics.api import (
 	clean_filters,
 	condition_in_words,
 	describe,
+	describe_dataset,
 	doctype_rows,
 	filters_for_chart,
 	linked_fields,
@@ -644,9 +645,70 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 						doctype, f["fieldname"], used
 					)
 				entry["charts"] += 1
+		add_dataset_columns(spec, fields)
 	# a Select without options has nothing to pick from
 	usable = [f for f in fields.values() if f["fieldtype"] != "Select" or f.get("options")]
 	return sorted(usable, key=lambda f: (-f["charts"], f["label"]))
+
+
+def add_dataset_columns(spec, fields: dict) -> None:
+	"""The Link, Select and Date columns of the Datasets a card reads, as a dashboard filter offers
+	them (owner's call, ticket 209): a column of the same label and type in another card's Dataset is
+	the same filter, and Links to one target are one filter, a Dataset's key column being a Link to
+	itself. Each such filter keeps the column of each Dataset whose column is not its `fieldname`
+	(`columns`), so it reaches every card that has one. A column whose fieldname a DocType card's
+	field already offers joins that one, as a filter reaches a card by its fieldname."""
+	seen = set()
+	for name in sorted(engine.spec_datasets(spec)):
+		if not datasets.can_read(name):
+			continue
+		doc = frappe.get_cached_doc("Dataset", name)
+		for c in datasets.declared(name):
+			own = c.fieldname
+			if c.fieldname == doc.key_column:
+				# named by its Dataset, never `name`, which every DocType card has
+				c = frappe._dict(
+					c,
+					fieldtype="Link",
+					link_to="Dataset",
+					options=name,
+					label=name,
+					fieldname=frappe.scrub(name),
+				)
+			if c.fieldtype not in ("Link", "Select", "Date"):
+				continue
+			if c.fieldtype == "Link":
+				group = ("Link", c.link_to or "DocType", c.options)
+			else:
+				group = (c.fieldtype, c.label)
+			entry = next(
+				(
+					f
+					for f in fields.values()
+					if f.get("group") == group or (f["fieldname"] == c.fieldname and not f.get("group"))
+				),
+				None,
+			)
+			if entry is None:
+				entry = fields.setdefault(
+					c.fieldname,
+					{
+						"fieldname": c.fieldname,
+						"label": c.label,
+						"fieldtype": c.fieldtype,
+						"options": c.options,
+						"dataset": True,
+						"group": group,
+						"charts": 0,
+					},
+				)
+				if c.link_to == "Dataset":
+					entry["link_to"] = "Dataset"
+			if own != entry["fieldname"]:
+				entry.setdefault("columns", {})[name] = own
+			if id(entry) not in seen:
+				seen.add(id(entry))
+				entry["charts"] += 1
 
 
 def is_setup_record(doctype: str | None) -> bool:
@@ -796,6 +858,7 @@ def get_dataset(name: str) -> dict:
 		"name": doc.name,
 		"description": doc.description,
 		"columns": datasets.declared(name),
+		"key_column": doc.key_column,
 		"modified": doc.modified,
 		# its source's title only: never its host, the table or the SQL
 		"data_source": doc.data_source,
@@ -1076,13 +1139,21 @@ def run_dataset_query(
 
 @frappe.whitelist()
 @frappe.read_only()
-def describe_link(doctype: str, path: str | None = None, parent_doctype: str | None = None) -> dict:
+def describe_link(
+	doctype: str | None = None,
+	path: str | None = None,
+	parent_doctype: str | None = None,
+	dataset: str | None = None,
+) -> dict:
 	"""The fields a picker offers of a linked record: of the DocType the Link `path` of `doctype`
 	leads to (at any depth, `project.customer`), or of `doctype` itself, followed from a step's
 	result, each as `linked_fields` says the user may use it, and its Links' fields one level more
 	(`via`), as `describe_source` gives a source's. It needs select on that DocType, not read: a
-	linked record's fields are what `frappe.get_list` gives as `link.field`."""
+	linked record's fields are what `frappe.get_list` gives as `link.field`. A Link to a Dataset
+	gives that Dataset's columns, as `describe_source` gives them, to a user who may read it."""
 	check_enabled()
+	if dataset:
+		return {"dataset": dataset, "fields": describe_dataset(dataset)["fields"]}
 	if not frappe.db.exists("DocType", doctype):
 		frappe.throw(_("DocType {0} not found").format(doctype), frappe.DoesNotExistError)
 	if path:
@@ -1117,6 +1188,24 @@ def describe_link(doctype: str, path: str | None = None, parent_doctype: str | N
 				if path or not d.get("filter_only"):
 					fields.append(d)
 	return {"doctype": target, "fields": fields}
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def search_dataset_keys(dataset: str, txt: str = "", limit: int = 50) -> list[dict]:
+	"""The keys of the rows of `dataset` the user reads, that hold `txt`: the values a filter on a
+	Link to it picks from, as `search_link` gives a DocType's names."""
+	check_enabled()
+	source = datasets.source(f"dataset:{dataset}", dataset)
+	if not source.key_column:
+		frappe.throw(datasets.no_key_words(dataset))
+	key = f"CAST({steps.quoted(source.key_column)} AS VARCHAR)"
+	rows = source.con.execute(
+		f"SELECT DISTINCT {key} AS k FROM ds WHERE {key} IS NOT NULL AND contains(lower({key}), ?)"
+		" ORDER BY k LIMIT ?",
+		[(txt or "").lower(), min(int(limit), 500)],
+	).fetchall()
+	return [{"value": r[0]} for r in rows]
 
 
 # rows of a source

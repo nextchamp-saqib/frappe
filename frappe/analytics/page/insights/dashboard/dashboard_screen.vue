@@ -29,7 +29,7 @@ import { dashboard_href, desk_dashboard_href, explore_href } from "../explore_li
 import { copy_href, standard_menu, standard_note } from "../standard.js";
 import ShipDialog from "../ship_dialog.vue";
 import { use_ship } from "../use_ship.js";
-import { describe } from "../explore/links.js";
+import { describe, describe_dataset } from "../explore/links.js";
 import { load_meta } from "../explore/meta.js";
 import { pick_date_field } from "../explore/state.js";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
@@ -47,7 +47,9 @@ import { card_compare } from "./periods.js";
 import {
 	candidates,
 	card_doctypes,
+	card_datasets,
 	card_specs,
+	dataset_has,
 	fields_to_store,
 	is_record,
 	resolve,
@@ -160,7 +162,18 @@ async function ensure_sources() {
 	}
 	const wanted = [...new Set(items.value.flatMap(item_doctypes))].filter((dt) => !(dt in metas));
 	await Promise.all(wanted.map(async (dt) => (metas[dt] = await load_meta(dt))));
+	const sets = [...new Set(items.value.flatMap((i) => card_datasets(spec_of(i))))].filter(
+		(name) => !(name in dataset_columns)
+	);
+	await Promise.all(
+		sets.map(async (name) => {
+			const out = await describe_dataset(name).catch(() => null);
+			dataset_columns[name] = (out?.fields || []).filter((f) => !f.via);
+		})
+	);
 }
+// each Dataset a card reads: its own columns, for Where it applies
+const dataset_columns = reactive({});
 watch(
 	() => editing.value && JSON.stringify(items.value.map(spec_of)),
 	(on) => on && ensure_sources(),
@@ -181,29 +194,37 @@ function cards_for(f) {
 				editors.value[item._key]?.ex?.chart_type?.value ||
 				item.chart_doc?.chart_type ||
 				"Bar",
-			sources: item_doctypes(item)
-				.filter((dt) => dt in metas)
-				.map((doctype) =>
-					is_record(f)
-						? {
-								doctype,
-								r: resolve(
+			sources: [
+				...card_datasets(spec_of(item))
+					.filter((name) => name in dataset_columns && !is_record(f))
+					.map((name) => ({
+						doctype: name,
+						has: dataset_has(f, name, dataset_columns[name]),
+					})),
+				...item_doctypes(item)
+					.filter((dt) => dt in metas)
+					.map((doctype) =>
+						is_record(f)
+							? {
 									doctype,
-									metas[doctype],
-									f.options,
-									f.fields?.[doctype],
-									__
-								),
-						  }
-						: {
-								doctype,
-								has:
-									STANDARD.includes(f.fieldname) ||
-									(metas[doctype]?.fields || []).some(
-										(df) => df.fieldname === f.fieldname
+									r: resolve(
+										doctype,
+										metas[doctype],
+										f.options,
+										f.fields?.[doctype],
+										__
 									),
-						  }
-				),
+							  }
+							: {
+									doctype,
+									has:
+										STANDARD.includes(f.fieldname) ||
+										(metas[doctype]?.fields || []).some(
+											(df) => df.fieldname === f.fieldname
+										),
+							  }
+					),
+			],
 		}));
 }
 // the cards a filter reaches, and the cards not saved yet that were on screen as they were named:
@@ -455,7 +476,9 @@ function filter_root() {
 			const options = [];
 			for (const f of fields || []) {
 				if (f.fieldname === "amended_from") continue;
-				if (f.fieldtype === "Link" && f.options && f.options !== "DocType") {
+				// a Dataset's column is a filter by its value, on each card's own column
+				if (f.dataset) options.push(f);
+				else if (f.fieldtype === "Link" && f.options && f.options !== "DocType") {
 					const r = records.get(f.options) || { doctype: f.options, setup: true };
 					r.often ||= often.has(f.fieldname);
 					// Desk's setup record (Letter Head) when no field to it is the cards' own

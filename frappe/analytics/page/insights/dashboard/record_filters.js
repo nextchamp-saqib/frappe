@@ -29,6 +29,24 @@ export function card_doctypes(spec, metric_doctypes = {}) {
 	return [...out];
 }
 
+/** The Datasets a chart's metrics, its steps' and a list's own source read (a saved Metric's are
+ * not known here). */
+export function card_datasets(spec) {
+	if (!spec) return [];
+	const out = new Set(spec.source?.dataset ? [spec.source.dataset] : []);
+	for (const s of card_specs(spec))
+		for (const m of s.metrics || [])
+			for (const part of [m, ...(m.parts || [])]) if (part.dataset) out.add(part.dataset);
+	return [...out];
+}
+
+/** Whether a dashboard filter reaches a Dataset with these columns: by its own column (`columns`
+ * names it, server-side), or by its fieldname. */
+export function dataset_has(f, dataset, columns = []) {
+	const own = f.columns?.[dataset] || f.fieldname;
+	return columns.some((c) => c.fieldname === own);
+}
+
 /** The fields of a DocType that can hold a record of `target`: itself (`name`), its Links to
  * `target`, and its Dynamic Links, each with what it is said as. */
 export function candidates(doctype, meta, target, __ = ID) {

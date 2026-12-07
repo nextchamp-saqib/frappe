@@ -196,16 +196,24 @@ export function condition_level(
 		f.search("");
 	} else if (field.fieldtype === "Link" && field.options) {
 		// the records a search names, asked of the server as it is typed: a DocType can hold more
-		// than any one list (critic: a customer past the first page could not be found)
+		// than any one list (critic: a customer past the first page could not be found); a
+		// Dataset's keys, of the rows the reader reads
 		let asked = 0;
 		f.search = (txt = "") => {
 			const mine = ++asked;
 			f.loading = txt;
-			return call("frappe.desk.search.search_link", {
-				doctype: field.options,
-				txt,
-				page_length: 50,
-			})
+			const asking =
+				field.link_to === "Dataset"
+					? call("frappe.analytics.page.insights.api.search_dataset_keys", {
+							dataset: field.options,
+							txt,
+					  })
+					: call("frappe.desk.search.search_link", {
+							doctype: field.options,
+							txt,
+							page_length: 50,
+					  });
+			return asking
 				.then((out) => {
 					if (mine !== asked) return;
 					f.failed = f.loading = null;
@@ -538,7 +546,13 @@ function link_level(link, { v, mode, fiscal, grains = true }) {
 			noun: __("field"),
 		},
 		async () => {
-			const out = await linked_level(link.options, link.fieldname, labels, from_of(v));
+			const out = await linked_level(
+				link.options,
+				link.fieldname,
+				labels,
+				from_of(v),
+				link.link_to
+			);
 			const accept = may_use(
 				mode,
 				mode === "group" ? (f) => f.can_group !== false || is_date(f) : (f) => !f.each

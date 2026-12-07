@@ -8,7 +8,9 @@ import { opening_interval, stored_interval } from "./periods.js";
 
 import {
   candidates,
+  card_datasets,
   card_doctypes,
+  dataset_has,
   field_said,
   fields_to_store,
   resolve,
@@ -222,4 +224,19 @@ test("DK18's dashboard opens on its interval, and a plain filter keeps its meani
   );
   assert.deepEqual(clean_filter(board.filters_json[0]), board.filters_json[0]);
   assert.equal(board.filters_json[0].match, undefined);
+});
+
+test("a dashboard filter reaches a Dataset card by its own column", () => {
+  const spec = {
+    metrics: [
+      { dataset: "Bills" },
+      { formula: "{a}", parts: [{ dataset: "Accounts" }] },
+    ],
+  };
+  assert.deepEqual(card_datasets(spec).sort(), ["Accounts", "Bills"]);
+  assert.deepEqual(card_datasets({ source: { dataset: "Bills" } }), ["Bills"]);
+  const f = { fieldname: "account", columns: { Accounts: "name" } };
+  assert.equal(dataset_has(f, "Accounts", [{ fieldname: "name" }]), true);
+  assert.equal(dataset_has(f, "Bills", [{ fieldname: "account" }]), true);
+  assert.equal(dataset_has(f, "Partners", [{ fieldname: "tier" }]), false);
 });

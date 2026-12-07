@@ -469,6 +469,69 @@ class TestDatasetLinks(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "cannot be shared with"):
 			frappe.share.add("Chart", tiers, OUTSIDER, read=1)
 
+	# the builder and a dashboard
+
+	def test_describing_a_dataset_follows_its_links_and_lists_what_points_at_it(self):
+		described = api.describe_dataset(ACCOUNTS)
+		fields = {f["fieldname"]: f for f in described["fields"]}
+		self.assertEqual(fields["partner"]["link_to"], "Dataset")
+		self.assertIn("partner.tier", fields)
+		self.assertEqual(
+			[(r["dataset"], r["link_field"]) for r in described["related"]], [(BILLS, "account")]
+		)
+		# the outsider may not read Partners: its link is not followed
+		self.as_user(OUTSIDER)
+		fields = {f["fieldname"]: f for f in api.describe_dataset(ACCOUNTS)["fields"]}
+		self.assertTrue(fields["partner"]["locked"])
+		self.assertNotIn("partner.tier", fields)
+
+	def test_a_filter_on_a_link_to_a_dataset_searches_its_keys(self):
+		self.assertEqual(page_api.search_dataset_keys(ACCOUNTS, "a"), [{"value": a[0]} for a in ACCOUNT_ROWS])
+		self.assertEqual(page_api.search_dataset_keys(PARTNERS, "2"), [{"value": "P2"}])
+		self.as_user(OUTSIDER)
+		with self.assertRaises(frappe.PermissionError):
+			page_api.search_dataset_keys(PARTNERS, "")
+
+	def test_a_dashboard_filter_reaches_every_dataset_card_with_the_column(self):
+		"""Bills and Accounts cards: + Filter offers the account once, a Link to Accounts that each card
+		names by its own column (the key column of Accounts), and the bill's date on Bills only."""
+		bills = self.chart(
+			{
+				"metrics": [{"key": "billed", "dataset": BILLS, "aggregate": "sum", "field": "amount"}],
+				"group_by": ["status"],
+			}
+		)
+		accounts = self.chart(
+			{"metrics": [{"key": "n", "dataset": ACCOUNTS, "aggregate": "count"}], "group_by": ["region"]}
+		)
+		offered = {f["fieldname"]: f for f in page_api.get_dashboard_filter_fields([bills, accounts])}
+		[account] = [f for f in offered.values() if f["options"] == ACCOUNTS]
+		self.assertEqual(
+			(account["fieldname"], account["fieldtype"], account["link_to"], account["charts"]),
+			("account", "Link", "Dataset", 2),
+		)
+		self.assertEqual(account["columns"], {ACCOUNTS: "name"})
+		# a Date column reaches the cards that have one of its label; a Data column is no filter
+		self.assertEqual(offered["bill_date"]["charts"], 1)
+		self.assertNotIn("status", offered)
+		self.assertEqual(offered["partner"]["options"], PARTNERS)
+		entry = {k: account[k] for k in api.FILTER_KEYS if k in account}
+		dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"{PREFIX}{frappe.generate_hash(length=6)}",
+				"filters_json": json.dumps({"version": 1, "filters": [entry]}),
+				"items": [{"item_type": "Chart", "chart": c} for c in (bills, accounts)],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
+		values = {entry["fieldname"]: "A2"}
+		billed = api.chart_result(bills, filters=values, dashboard=dashboard.name)
+		counted = api.chart_result(accounts, filters=values, dashboard=dashboard.name)
+		a2 = [b for b in BILL_ROWS if b[1] == "A2"]
+		self.assertEqual({r[0]: r[-1] for r in billed["result"]["rows"]}, worked(a2, lambda b: b[3]))
+		self.assertEqual({r[0]: r[-1] for r in counted["result"]["rows"]}, {"South": 1})
+
 	# the Datasets themselves
 
 	def test_a_link_to_a_dataset_without_a_key_column_is_refused(self):
