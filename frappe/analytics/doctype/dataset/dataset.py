@@ -80,7 +80,8 @@ class Dataset(Document):
 		label = _("Dataset {0}").format(frappe.bold(self.dataset_name))
 		names, rows = datasets.dataset_rows(self, datasets.SAMPLE, label)
 		if not self.columns:
-			for c in datasets.guess_columns(names, rows):
+			guessed = datasets.guess_columns(names, rows)
+			for c in datasets.carried_columns(self, guessed) if self.kind == "Query" else guessed:
 				if self.kind != "Table" or datasets.nameable(c["fieldname"]):
 					self.append("columns", c)
 		datasets.check_columns(self.columns, names, label)

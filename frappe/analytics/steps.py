@@ -75,11 +75,11 @@ CURRENCY_KEYS = (
 )
 
 
-def step_columns(result_columns: list[dict]) -> list[dict]:
+def step_columns(result_columns: list[dict], names: list[str] | None = None) -> list[dict]:
 	"""The columns of a step's result: a group keeps its fieldtype and options, so a Link stays a
 	Link."""
 	out = []
-	names = column_names(result_columns)
+	names = names or column_names(result_columns)
 	# a result's column says another by its name in the result; the step's rows name it as below
 	by_name = {c["name"]: n for n, c in zip(names, result_columns, strict=True)}
 	for name, c in zip(names, result_columns, strict=True):
@@ -160,7 +160,7 @@ class StepSource:
 
 	dialect = "duckdb"
 
-	def __init__(self, name: str, spec, result: dict, unread_mixed=(), ways=()):
+	def __init__(self, name: str, spec, result: dict, unread_mixed=(), ways=(), names=None):
 		self.name = name
 		self.label = name
 		self.spec = spec
@@ -170,7 +170,8 @@ class StepSource:
 			{**{k: v for k, v in s.items() if k != "metric"}, "via": f"{self.label}: {s['metric']}"}
 			for s in result["skipped_filters"]
 		]
-		names = column_names(result["columns"])
+		# a DocType's rows keep their fields' own names and paths (`engine.doctype_source`)
+		names = names or column_names(result["columns"])
 		self.names = names
 		self.result_columns = dict(zip(names, result["columns"], strict=True))
 		# when the step is refused for adding amounts of several currencies, its ways (`currency.Way`)
@@ -181,7 +182,7 @@ class StepSource:
 			for n, c in self.result_columns.items()
 			if c.get("kind") == "metric" and c["name"] in unread_mixed
 		}
-		self.columns = {c["column_name"]: frappe._dict(c) for c in step_columns(result["columns"])}
+		self.columns = {c["column_name"]: frappe._dict(c) for c in step_columns(result["columns"], names)}
 		self.qb = PlainQuery
 		self.table = Table("ds")
 		# a related value's column by its definition (`add_related`)
@@ -328,6 +329,15 @@ class StepSource:
 		if r.dataset:
 			return self.dataset_related_column(r)
 		check_related(r)
+		if not r.via and getattr(self, "anchor", None):
+			# a DocType's rows: the records that point at each row itself
+			anchor, anchor_doctype = self.anchor
+			mapping = {}
+			keys = self.keys_of(anchor)
+			for i in range(0, len(keys), 1000):
+				for row in related_query(r, anchor_doctype, key_in=keys[i : i + 1000]).run(as_dict=True):
+					mapping[str(row["_k"])] = row["_v"]
+			return self.add_related(r, anchor, mapping)
 		if not r.via:
 			frappe.throw(
 				_("A summary on {0} needs `via`: the Link column whose records the others point at").format(
@@ -370,6 +380,10 @@ class StepSource:
 			anchor = self.linked_column(r.via) if "." in r.via else r.via
 			c, anchor_target = self.link_column(anchor)
 			anchor_kind = c.get("link_to") or "DocType"
+		elif getattr(self, "anchor", None):
+			# a DocType's rows: the Dataset's rows that point at each record
+			anchor, anchor_target = self.anchor
+			anchor_kind = "DocType"
 		else:
 			anchor = getattr(self, "key_column", None)
 			if not anchor:

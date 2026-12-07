@@ -1447,7 +1447,7 @@ def describe(source, steps: dict) -> dict:
 		"source": {"doctype": doctype},
 		"fields": fields,
 		"often_grouped": [] if parent else often_grouped(doctype, {f["fieldname"] for f in fields}),
-		"related": [] if parent else links.related_doctypes(doctype),
+		"related": [] if parent else [*links.related_doctypes(doctype), *datasets_pointing_at(doctype)],
 		"calculated": calculated_inputs(fields),
 	}
 	if parent:
@@ -1536,6 +1536,29 @@ def dataset_named_field(dataset: str, name: str) -> dict | None:
 		inner = _named_field(column.options, rest[0])
 		return inner and {**inner, "fieldname": name, "label": " \u203a ".join([*labels, inner["label"]])}
 	return None
+
+
+def datasets_pointing_at(doctype: str) -> list[dict]:
+	"""The Datasets whose rows point at a record of `doctype` through a Link column, that the user
+	may read, after the DocTypes `links.related_doctypes` lists and in their shape: a value of their
+	rows on each record is read in DuckDB (L4)."""
+	rows = frappe.get_all(
+		"Dataset Column",
+		filters={"parenttype": "Dataset", "fieldtype": "Link", "options": doctype},
+		fields=["parent", "fieldname", "label", "link_to"],
+		order_by="parent asc, idx asc",
+	)
+	return [
+		{
+			"dataset": r.parent,
+			"label": r.parent,
+			"link_field": r.fieldname,
+			"link_label": r.label or r.fieldname,
+			"kind": "link",
+		}
+		for r in rows
+		if (r.link_to or "DocType") == "DocType" and datasets.can_read(r.parent)
+	]
 
 
 def related_datasets(doc) -> list[dict]:

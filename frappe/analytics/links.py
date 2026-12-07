@@ -624,9 +624,18 @@ def check_related(r: Related):
 
 
 def points_at(r: Related, doctype: str) -> bool:
-	"""Whether the related records point at `doctype`: what `related_link` would not refuse."""
+	"""Whether the related records point at `doctype`: what `related_link` would not refuse. A
+	Dataset's rows do through a Link column to it (L4)."""
 	if r.dataset:
-		return False
+		from frappe.analytics.datasets import column_of
+
+		c = column_of(r.dataset, r.link_field)
+		return (
+			bool(c)
+			and c.fieldtype == "Link"
+			and (c.link_to or "DocType") == "DocType"
+			and c.options == doctype
+		)
 	meta = frappe.get_meta(r.doctype)
 	if r.link_field == PARENT:
 		return bool(meta.istable) and doctype in parents_of(r.doctype)

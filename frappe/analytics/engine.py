@@ -29,7 +29,7 @@ import frappe
 from frappe import _, _lt
 from frappe.analytics import datasets
 from frappe.analytics.calculated import Column, is_calculated, kind_of
-from frappe.analytics.currency import Amounts, Context, keeps_apart
+from frappe.analytics.currency import Amounts, Context, currency_columns, keeps_apart
 from frappe.analytics.links import (
 	Links,
 	derived_group_column,
@@ -69,6 +69,7 @@ from frappe.analytics.spec import (
 	CalendarRange,
 	DatasetStep,
 	DateRange,
+	DocTypeStep,
 	EachGroup,
 	FieldGroup,
 	Filter,
@@ -99,7 +100,7 @@ from frappe.analytics.spec import (
 	saved_parts,
 )
 from frappe.analytics.spec import Order as SpecOrder
-from frappe.analytics.steps import StepQuery, StepSource
+from frappe.analytics.steps import StepQuery, StepSource, quoted
 from frappe.analytics.terms import (
 	AGGREGATES,
 	DESCENDANTS,
@@ -529,6 +530,11 @@ class Query:
 			# currency, as rows whose amount is converted (`datasets.converted`)
 			within = self.convert_window() if resolved.convert else None
 			resolved = replace(resolved, step=dataset_step(self.steps, resolved.dataset, resolved, within))
+		elif isinstance(resolved, AggregateMetric) and resolved.doctype and self.reads_rows(resolved):
+			# its rows read as a step's: what the site's database cannot do with them runs in DuckDB
+			within = self.convert_window() if resolved.convert else None
+			fields = self.rows_fields(resolved)
+			resolved = replace(resolved, step=doctype_step(self.steps, resolved, fields, within))
 		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
 		if isinstance(resolved, FormulaMetric):
@@ -558,6 +564,39 @@ class Query:
 		if resolved.show_as == "running_total" and self.reads_balance(resolved):
 			frappe.throw(balance_runs_words(resolved.label))
 		return resolved
+
+	def reads_rows(self, metric) -> bool:
+		"""Whether a DocType metric reads its rows as a step's (`DocTypeStep`): its amounts in one
+		currency, or a value of a Dataset's rows on each record (L4), which the site's database
+		cannot join."""
+		if not (metric.convert or any(isinstance(d, Related) and d.dataset for d in self.derived.values())):
+			return False
+		if metric.parent_doctype or (
+			frappe.db.exists("DocType", metric.doctype, cache=True)
+			and frappe.get_meta(metric.doctype).istable
+		):
+			frappe.throw(
+				_(
+					"{0} reads a child table's rows: in one currency, or with a Dataset's value, it reads a DocType's own"
+				).format(frappe.bold(metric.label))
+			)
+		return True
+
+	def rows_fields(self, metric) -> tuple[str, ...]:
+		"""The fields a DocType metric's rows are read with as a step's: `name`, and the field each
+		name the query reads on them starts with (`customer` of `customer.territory`), a request's
+		filters and a related value's `via` included."""
+		meta = frappe.get_meta(metric.doctype)
+		named = [metric.field, metric.date_field]
+		named += filter_fields_of(*metric.filters, *self.filters, *self.extra_filters)
+		named += [g.field for g in self.group_by if hasattr(g, "field")]
+		named += [d.via for d in self.derived.values() if isinstance(d, Related) and d.via]
+		out = ["name"]
+		for name in filter(None, named):
+			head = name.split(".", 1)[0]
+			if name not in self.derived and head not in out and source_has_field(meta, head):
+				out.append(head)
+		return tuple(out)
 
 	def as_amount(self, metric, steps: bool = False):
 		"""An aggregate of a Currency field reads amounts, whatever its `format` says: a sum, an
@@ -674,6 +713,7 @@ class Query:
 			result["in_each_currency"] = apart
 		if conversions := self.conversions():
 			result["convert"] = conversions
+			result["columns"] = self.said_in_each_currency(columns, conversions)
 		if left_out := self.left_out():
 			result["left_out"] = left_out
 		if partial := self.partial_periods(keys or self.last_period_read()):
@@ -755,6 +795,20 @@ class Query:
 			if why := datasets.not_converted(m.step):
 				entry["not_converted"] = why
 			out.append(entry)
+		return out
+
+	def said_in_each_currency(self, columns: list[dict], conversions: list[dict]) -> list[dict]:
+		"""A value asked in one currency that fell back to one figure per currency is headed by its
+		own amount's name ("Amount"), not by a name that may claim the one (210's review); a table says
+		each row's currency beside it."""
+		fell_back = {c["metric"] for c in conversions if c.get("not_converted")}
+		out = []
+		for column in columns:
+			if column["name"] in fell_back:
+				metric = self.metrics[column["name"]]
+				own = self.load_step(metric.step).columns.get(metric.field) or {}
+				column = {**column, "label": _(own.get("label") or metric.field)}
+			out.append(column)
 		return out
 
 	def group_columns(self):
@@ -1401,6 +1455,15 @@ class Query:
 					_("{0} has no field {1} for {2}").format(metric.doctype, frappe.bold(name), metric.label)
 				)
 		self.check_relative_days(metric, [*metric.filters, *self.filters], links)
+		if metric.convert:
+			datasets.check_convert_fields(
+				metric.label,
+				metric.field,
+				links.fieldtype_of(metric.field, self.derived),
+				metric.date_field,
+				links.fieldtype_of(metric.date_field, self.derived) if metric.date_field else None,
+			)
+			datasets.check_rates(metric.convert, metric.label)
 		if metric.currency:
 			links.amount_currency_path(metric.field, self.derived, metric.currency, strict=True)
 		self.check_each(metric)
@@ -1938,7 +2001,11 @@ class Query:
 		return load_step(name, self.steps, self.options.record_filters, pushed)
 
 	def load_step(self, name: str) -> StepSource:
-		"""An earlier step's result with the dashboard's filters on a record, once per request."""
+		"""An earlier step's result with the dashboard's filters on a record, once per request. A
+		DocType's rows are read with the filters pushed into them (`step_plan`): here, only their
+		columns."""
+		if isinstance(self.steps.get(name), DocTypeStep):
+			return doctype_source(name, self.steps[name], columns_only=True)
 		return load_step(name, self.steps, self.options.record_filters)
 
 	def step_plan(self, metric, time_filters=None):
@@ -1985,7 +2052,12 @@ class Query:
 		else:
 			filters += time_filters(has_field)
 		on_result, pushed = [], []
-		for f in filters:
+		# a DocType's rows read as a step's take every filter but the number's own where they are read
+		rows_step = isinstance(self.steps.get(metric.step), DocTypeStep)
+		for i, f in enumerate(filters):
+			if rows_step and i >= len(metric.filters) and all(map(pushable, filter_fields(f))):
+				pushed.append(f if isinstance(f, AnyOf | AllOf) else Filter(*f))
+				continue
 			where = {local(name) for name in filter_fields(f)}
 			if where == {True, False}:
 				frappe.throw(
@@ -2648,6 +2720,8 @@ def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=
 	spec = steps[name]
 	if isinstance(spec, DatasetStep):
 		return dataset_source(name, spec)
+	if isinstance(spec, DocTypeStep):
+		return doctype_source(name, spec, pushed or (), record_filters)
 	depth = getattr(frappe.local, "analytics_step_depth", 0)
 	if depth >= MAX_STEP_DEPTH:
 		frappe.throw(_("Steps nest too deep at {0}").format(name))
@@ -2675,6 +2749,8 @@ def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSourc
 	if isinstance(steps[name], DatasetStep):
 		# its rows are the Dataset's alone, whatever the other steps and filters
 		return dataset_source(name, steps[name])
+	if isinstance(steps[name], DocTypeStep):
+		return doctype_source(name, steps[name], pushed, record_filters)
 	cache = local_dict("analytics_step_sources")
 	everything = json.dumps(
 		[
@@ -2712,6 +2788,97 @@ def dataset_source(name: str, step: DatasetStep) -> StepSource:
 	if step.convert:
 		return datasets.converted(name, step)
 	return datasets.source(name, step.dataset)
+
+
+def doctype_step(steps: dict, metric: AggregateMetric, fields: tuple, within: tuple | None = None) -> str:
+	"""The name of the step that reads `metric`'s DocType's rows in `steps` (`DocTypeStep`), added
+	when it is not there."""
+	step = DocTypeStep(metric.doctype, fields)
+	if metric.convert:
+		step = DocTypeStep(metric.doctype, fields, metric.convert, metric.field, metric.date_field, within)
+	name = f"doctype:{metric.doctype}"
+	while name in steps and steps[name] != step:
+		name += ":"
+	steps[name] = step
+	return name
+
+
+def doctype_source(
+	name: str, step: DocTypeStep, pushed=(), record_filters=(), columns_only: bool = False
+) -> StepSource:
+	"""A DocType's rows as a step's (`DocTypeStep`): its `fields` and the field each Currency field's
+	currency is read from, read as the session user with `pushed` filters and a dashboard's filters
+	on a record, at most `MAX_ROWS` of them (R227). Read once per request and user; in one currency
+	when the step converts (`datasets.converted_rows`). With `columns_only`, no row is read: what a
+	query asks of its columns before it pushes its filters down."""
+	cache = local_dict("analytics_doctype_sources")
+	key = (
+		frappe.session.user,
+		name,
+		repr(step),
+		columns_only,
+		json.dumps(
+			[[dump_filter(f) for f in pushed], [(r.as_list(), r.doctype, r.fields) for r in record_filters]],
+			sort_keys=True,
+			default=str,
+		),
+	)
+	if key in cache:
+		return cache[key]
+	doctype = step.doctype
+	need_read(doctype)
+	links = Links(doctype)
+	columns = [{**links.column(f), "kind": "group"} for f in step.fields]
+	extra = currency_columns(links, columns, step.fields)
+	columns += [{**links.column(p), "kind": "group"} for p in extra]
+	filters, skipped = list(pushed), []
+	for r in record_filters:
+		if (on := r.filters_for(doctype)) is None:
+			skipped.append(
+				{"metric": doctype, "filter": r.as_list(), "doctype": r.doctype, "reason": "record"}
+			)
+		else:
+			filters += on
+	read = DocTypeRead(
+		doctype=doctype,
+		meta=frappe.get_meta(doctype),
+		parent_doctype=None,
+		links=links,
+		terms=doctype_terms({}, links),
+		derived={},
+		filters=filters,
+	)
+	terms = read.new_terms()
+	select = [terms(c["name"]).as_(f"_c{i}") for i, c in enumerate(columns)]
+	rows = read.query(select, terms=terms).limit(0 if columns_only else MAX_ROWS + 1).run()
+	if len(rows) > MAX_ROWS:
+		frappe.throw(
+			_("{0} has more than {1} rows here: narrow the range or the filters").format(
+				_(doctype), frappe.format(MAX_ROWS, "Int")
+			),
+			title=_("Too many rows"),
+		)
+	source = StepSource(
+		name,
+		None,
+		{"columns": columns, "rows": [list(r) for r in rows], "skipped_filters": skipped},
+		names=[c["name"] for c in columns],
+	)
+	source.label = _(doctype)
+	# what a related value's rows point at when it names no Link column: each record itself
+	source.anchor = ("name", doctype)
+	for column, c in source.result_columns.items():
+		# the currencies of the rows that hold an amount, as a step's own amount column lists them
+		if holder := source.columns[column].get("currency_field"):
+			own, of = quoted(column), quoted(holder)
+			found = source.con.execute(
+				f"SELECT DISTINCT {of} FROM ds WHERE {own} IS NOT NULL AND {own} <> 0 AND {of} IS NOT NULL"
+			).fetchall()
+			c["currencies"] = source.columns[column]["currencies"] = sorted(r[0] for r in found if r[0])
+	if step.convert and not columns_only:
+		source = datasets.converted_rows(name, source, step)
+	cache[key] = source
+	return source
 
 
 def as_steps(rows: Rows) -> Rows:
@@ -2933,7 +3100,7 @@ def spec_doctypes(spec: Spec | Rows) -> set[str]:
 	steps: the ones a dashboard's filter by fieldname or on a record reaches."""
 	out = {spec.source.doctype} - {None} if isinstance(spec, Rows) else set()
 	# a Dataset's step reads no DocType
-	steps = (s for s in spec.steps.values() if not isinstance(s, DatasetStep))
+	steps = (s for s in spec.steps.values() if not isinstance(s, DatasetStep | DocTypeStep))
 	for s in (*(() if isinstance(spec, Rows) else (spec,)), *steps):
 		for m in s.metrics:
 			for part in (m, *getattr(m, "parts", ())):
@@ -2950,7 +3117,7 @@ def spec_datasets(spec: Spec | Rows) -> set[str]:
 	out = {s.dataset for s in spec.steps.values() if isinstance(s, DatasetStep)}
 	if isinstance(spec, Rows) and spec.source.dataset:
 		out.add(spec.source.dataset)
-	steps = (s for s in spec.steps.values() if not isinstance(s, DatasetStep))
+	steps = (s for s in spec.steps.values() if not isinstance(s, DatasetStep | DocTypeStep))
 	for s in (*(() if isinstance(spec, Rows) else (spec,)), *steps):
 		for m in s.metrics:
 			for part in (m, *getattr(m, "parts", ())):
@@ -2976,6 +3143,10 @@ def inner_has_field(spec: Spec, steps: dict, record_filters=()):
 	dashboard's filters on a record. A Dataset has nothing below its rows."""
 	if isinstance(spec, DatasetStep):
 		return lambda fieldname: False
+	if isinstance(spec, DocTypeStep):
+		# a field of the DocType's own: read there, as the user
+		meta = frappe.get_meta(spec.doctype)
+		return lambda fieldname: "." not in fieldname and source_has_field(meta, fieldname)
 	q = Query(spec, steps=steps)
 	derived = set(q.derived)
 	sources = []

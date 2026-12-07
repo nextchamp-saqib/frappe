@@ -1123,6 +1123,14 @@ STORED_METRICS = {
 		"date_field": "order_date",
 		"convert": {"to": "USD", "rates": {"dataset": "Rates"}},
 	},
+	"stored in one currency from a DocType of rates": {
+		"version": 2,
+		"doctype": "Sales Invoice",
+		"aggregate": "sum",
+		"field": "base_net_total",
+		"date_field": "posting_date",
+		"convert": {"to": "USD", "rates": {"doctype": "Currency Exchange"}},
+	},
 }
 
 

@@ -387,6 +387,10 @@ class Behind:
 
 		dq = StepQuery(source, derived, metric)
 		names = list(source.columns)
+		for name in [n for n in names if source.columns[n].get("as_it_is")]:
+			# a converted amount as it is, right before the converted one
+			names.remove(name)
+			names.insert(names.index(metric.field) if metric.field in names else len(names), name)
 		for g in q.group_keys:
 			if g in derived and g not in names:
 				names.append(g)
@@ -405,6 +409,8 @@ class Behind:
 					"fieldtype": c.fieldtype,
 					"options": c.options,
 				}
+				# an amount prints in its row's currency, or in the one a value converted it to
+				column |= {k: c[k] for k in ("currency", "currency_field") if c.get(k)}
 			column.pop("kind", None)
 			out_columns.append(column)
 

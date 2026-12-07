@@ -46,6 +46,7 @@ from urllib.parse import quote
 import frappe
 from frappe import _, _lt
 from frappe.analytics import steps
+from frappe.analytics.spec import is_currency_code
 from frappe.analytics.steps import StepSource, convert
 from frappe.analytics.terms import MAX_ROWS, local_dict
 from frappe.analytics.user_permissions import MAX_LIMITED_BY, restricting_doctype
@@ -744,6 +745,39 @@ def guess_columns(names: list[str], rows: list[tuple]) -> list[dict]:
 	return out
 
 
+def carried_columns(doc, columns: list[dict]) -> list[dict]:
+	"""A Query Dataset's guessed columns, each that its SQL selects unchanged from an input
+	(`b.amount`, `b.amount as amount`) typed as the input declares it: a Link keeps its target, an
+	amount its currency when the column that says it comes along too. Any other stays guessed."""
+	aliases = {i.alias: i.dataset for i in doc.inputs or () if i.alias and i.dataset}
+	if not aliases:
+		return columns
+	names = {c["fieldname"] for c in columns}
+	select = re.split(r"\bfrom\b", doc.query or "", maxsplit=1, flags=re.IGNORECASE)[0]
+	out = []
+	for c in columns:
+		name = re.escape(c["fieldname"])
+		found = re.search(
+			rf"(?<![\w.])(\w+)\.{name}\s*(?:as\s+{name}\s*)?(?=,|$)", select, flags=re.IGNORECASE
+		)
+		own = found and column_of(aliases.get(found.group(1), ""), c["fieldname"])
+		if not own:
+			out.append(c)
+			continue
+		carried = {**c, "fieldtype": own.fieldtype, "label": own.label or c["label"]}
+		if own.fieldtype == "Link":
+			carried |= {"options": own.options, "link_to": own.link_to}
+		elif own.fieldtype == "Currency":
+			if own.options and (own.options in names or is_currency_code(own.options)):
+				carried["options"] = own.options
+			else:
+				carried["fieldtype"] = "Float"
+		elif own.options:
+			carried["options"] = own.options
+		out.append(carried)
+	return out
+
+
 def preview(
 	query: str,
 	data_source: str | None = None,
@@ -775,8 +809,10 @@ def preview(
 	# another database's tables are no DocType's, nor are a Query Dataset's inputs
 	reads = [] if data_source or kind == "Query" else doctypes_read(query)
 	columns = guess_columns(names, rows)
+	if kind == "Query":
+		columns = carried_columns(doc, columns)
 	for i, c in enumerate(columns):
-		if c["fieldtype"] == "Data":
+		if c["fieldtype"] == "Data" and not c.get("options"):
 			c["names_of"] = names_of(c["fieldname"], [r[i] for r in rows[:SAMPLE]], reads)
 	left_out = [] if kind != "Table" else [c["fieldname"] for c in columns if not nameable(c["fieldname"])]
 	# each row keeps the values of the columns kept, in their places
@@ -1001,6 +1037,21 @@ def check_inputs(doc):
 			title=_("Inputs"),
 		)
 
+	def above(name: str, trail: tuple) -> tuple[int, tuple]:
+		# the Query Datasets that stand on this one, the longest chain of them up to its top
+		chains = [above(d, (*trail, d)) for d in dependents(name) if d not in trail]
+		return max(((n + 1, t) for n, t in chains), default=(0, trail))
+
+	over, chain = above(own, (own,))
+	if deepest + over > MAX_QUERY_DEPTH:
+		# a lower one edited later deepens every chain that stands on it
+		frappe.throw(
+			_("{0} would stand on {1} Query Datasets, one over another: at most {2}").format(
+				frappe.bold(chain[-1]), deepest + over, MAX_QUERY_DEPTH
+			),
+			title=_("Inputs"),
+		)
+
 
 def wider_readers(doc) -> list[dict]:
 	"""R232: each role on a Query Dataset that cannot read one of its inputs. It is saved so: its
@@ -1191,27 +1242,83 @@ RATE_COLUMNS = ("from_currency", "to_currency", "date", "exchange_rate")
 
 
 def converted(key: str, step) -> StepSource:
-	"""The rows of the Dataset `step.dataset` the user reads, with its amount column `step.field` in
-	the currency `step.convert.to`: each row at the latest rate from its currency on or before its
-	`step.date_field`, else 1 over the latest rate the other way; a row already in it at 1. When a
-	row that holds an amount has no rate, or the user may not read the rates, no row is converted:
-	the rows as they are, one figure per currency (R1), and why, kept for the result to say
-	(`not_converted`). Read once per request and user."""
+	"""The rows of the Dataset `step.dataset` the user reads, in one currency (`converted_rows`).
+	Read once per request and user."""
 	cache = local_dict("analytics_converted_sources")
 	at = (frappe.session.user, key, step)
 	if at not in cache:
-		plain = source(f"dataset:{step.dataset}", step.dataset)
-		rates = step.convert.rates
-		if not can_read(rates):
-			why, table = _("You cannot read the rates in {0}").format(frappe.bold(rates)), None
-		else:
-			why, table = convert_rows(plain, step)
-		if why:
-			local_dict("analytics_not_converted")[key] = why
-			cache[at] = plain
-		else:
-			cache[at] = in_one_currency(key, plain, step, table)
+		cache[at] = converted_rows(key, source(f"dataset:{step.dataset}", step.dataset), step)
 	return cache[at]
+
+
+def converted_rows(key: str, plain: StepSource, step) -> StepSource:
+	"""`plain`, a Dataset's or a DocType's rows, with its amount column `step.field` in the currency
+	`step.convert.to`: each row at the latest rate from its currency on or before its
+	`step.date_field`, else 1 over the latest rate the other way; a row already in it at 1. When a
+	row that holds an amount has no rate, or the user may not read the rates, no row is converted:
+	the rows as they are, one figure per currency (R1), and why, kept for the result to say
+	(`not_converted`)."""
+	if not can_read_rates(step.convert):
+		why, table = _("You cannot read the rates in {0}").format(frappe.bold(_(step.convert.rates))), None
+	else:
+		why, table = convert_rows(plain, step)
+	if why:
+		local_dict("analytics_not_converted")[key] = why
+		return plain
+	return in_one_currency(key, plain, step, table)
+
+
+def can_read_rates(convert) -> bool:
+	"""Whether the user reads the rates a value converts with: the Dataset's roles, or the DocType's
+	read."""
+	if convert.rates_kind == "DocType":
+		from frappe.analytics.links import can_read as can_read_doctype
+
+		return frappe.db.exists("DocType", convert.rates, cache=True) and can_read_doctype(convert.rates)
+	return can_read(convert.rates)
+
+
+def rate_rows(convert):
+	"""The rates a value converts with, as an Arrow table of from (f), to (t), day (d), rate and
+	the order they were read in (n), read as the user. From a DocType, as Currency Exchange keeps
+	them: a rate for buying only is left out."""
+	if convert.rates_kind == "DocType":
+		import pyarrow as pa
+
+		meta = frappe.get_meta(convert.rates)
+		filters = [["exchange_rate", "!=", 0]]
+		rows = frappe.get_list(
+			convert.rates,
+			fields=[*RATE_COLUMNS, *(["for_buying", "for_selling"] if meta.has_field("for_selling") else [])],
+			filters=filters,
+			order_by="creation asc",
+			limit_page_length=0,
+		)
+		rows = [r for r in rows if not (r.get("for_buying") and not r.get("for_selling"))]
+		rows = [r for r in rows if r.from_currency and r.to_currency and r.date]
+		return pa.table(
+			{
+				"f": pa.array([r.from_currency for r in rows], pa.string()),
+				"t": pa.array([r.to_currency for r in rows], pa.string()),
+				"d": pa.array([frappe.utils.getdate(r.date) for r in rows], pa.date32()),
+				"rate": pa.array([float(r.exchange_rate) for r in rows], pa.float64()),
+				"n": pa.array(list(range(1, len(rows) + 1)), pa.int64()),
+			}
+		)
+	rates = source(f"dataset:{convert.rates}", convert.rates)
+	if missing := [c for c in RATE_COLUMNS if c not in rates.columns]:
+		frappe.throw(
+			_("Dataset {0} holds no rates: it needs the columns {1}; it lacks {2}").format(
+				frappe.bold(convert.rates), ", ".join(RATE_COLUMNS), ", ".join(missing)
+			)
+		)
+	# R241: two rates of one pair on one day, the last row read
+	return rates.con.execute(
+		"SELECT from_currency AS f, to_currency AS t, CAST(date AS DATE) AS d,"
+		" CAST(exchange_rate AS DOUBLE) AS rate, row_number() OVER () AS n FROM ds"
+		" WHERE from_currency IS NOT NULL AND to_currency IS NOT NULL AND date IS NOT NULL"
+		" AND exchange_rate IS NOT NULL AND exchange_rate <> 0"
+	).fetch_arrow_table()
 
 
 def check_convert(dataset: str, field: str, date_field: str, convert, label: str):
@@ -1230,17 +1337,49 @@ def check_convert(dataset: str, field: str, date_field: str, convert, label: str
 				frappe.bold(label), frappe.bold(date_field), frappe.bold(dataset)
 			)
 		)
-	if not frappe.db.exists("Dataset", convert.rates):
+	check_rates(convert, label)
+
+
+def check_convert_fields(label: str, field: str, fieldtype: str, date_field: str, date_type: str | None):
+	"""A DocType's value in one currency: its field is an amount, its date a date."""
+	if fieldtype != "Currency":
 		frappe.throw(
-			_("{0}: this site has no Dataset of rates {1}: name one").format(
-				frappe.bold(label), frappe.bold(convert.rates)
+			_("{0}: {1} is not an amount in a currency, so it is not read in one currency").format(
+				frappe.bold(label), frappe.bold(field)
 			)
 		)
-	have = {c.fieldname for c in frappe.get_cached_doc("Dataset", convert.rates).columns}
+	if date_type not in ("Date", "Datetime"):
+		frappe.throw(
+			_("{0}: each row converts at the rate on its own date: {1} is not a date").format(
+				frappe.bold(label), frappe.bold(date_field or "")
+			)
+		)
+
+
+def check_rates(convert, label: str):
+	"""The rates a value converts with exist and have the rates' fields: a Dataset's columns, or a
+	DocType's fields."""
+	if convert.rates_kind == "DocType":
+		if not frappe.db.exists("DocType", convert.rates, cache=True):
+			frappe.throw(
+				_("{0}: this site has no DocType of rates {1}: name a Dataset of rates").format(
+					frappe.bold(label), frappe.bold(convert.rates)
+				)
+			)
+		meta = frappe.get_meta(convert.rates)
+		have = {c for c in RATE_COLUMNS if meta.has_field(c)}
+	else:
+		if not frappe.db.exists("Dataset", convert.rates):
+			frappe.throw(
+				_("{0}: this site has no Dataset of rates {1}: name one").format(
+					frappe.bold(label), frappe.bold(convert.rates)
+				)
+			)
+		have = {c.fieldname for c in frappe.get_cached_doc("Dataset", convert.rates).columns}
 	if missing := [c for c in RATE_COLUMNS if c not in have]:
 		frappe.throw(
-			_("Dataset {0} holds no rates: it needs the columns {1}; it lacks {2}").format(
-				frappe.bold(convert.rates), ", ".join(RATE_COLUMNS), ", ".join(missing)
+			_("{0} {1} holds no rates: it needs the columns {2}; it lacks {3}").format(
+				_(convert.rates_kind), frappe.bold(convert.rates), ", ".join(RATE_COLUMNS), ", ".join(missing)
 			)
 		)
 
@@ -1254,43 +1393,34 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 	"""The rows of `plain` with `step.field` converted (an Arrow table), or why not: the first row
 	with an amount and no rate, by date."""
 	field, to, rates_name = step.field, step.convert.to, step.convert.rates
+	# what the words name: the Dataset, or the DocType whose rows these are
+	name = getattr(plain, "dataset", None) or plain.label
 	column = plain.result_columns.get(field)
 	if not column or column.get("fieldtype") != "Currency":
 		frappe.throw(
-			_("{0} of Dataset {1} is not an amount in a currency: it is not converted").format(
-				frappe.bold(field), frappe.bold(plain.dataset)
+			_("{0} of {1} is not an amount in a currency: it is not converted").format(
+				frappe.bold(field), frappe.bold(name)
 			)
 		)
 	date = plain.columns.get(step.date_field)
 	if not date or date.fieldtype not in ("Date", "Datetime"):
 		frappe.throw(
 			_("Each row of {0} converts at the rate on its own date: {1} is not a date column of it").format(
-				frappe.bold(plain.dataset), frappe.bold(step.date_field)
+				frappe.bold(name), frappe.bold(step.date_field)
 			)
 		)
-	rates = source(f"dataset:{rates_name}", rates_name)
-	if missing := [c for c in RATE_COLUMNS if c not in rates.columns]:
-		frappe.throw(
-			_("Dataset {0} holds no rates: it needs the columns {1}; it lacks {2}").format(
-				frappe.bold(rates_name), ", ".join(RATE_COLUMNS), ", ".join(missing)
-			)
-		)
-	# R241: two rates of one pair on one day, the last row read
-	rate_rows = rates.con.execute(
-		"SELECT from_currency AS f, to_currency AS t, CAST(date AS DATE) AS d,"
-		" CAST(exchange_rate AS DOUBLE) AS rate, row_number() OVER () AS n FROM ds"
-		" WHERE from_currency IS NOT NULL AND to_currency IS NOT NULL AND date IS NOT NULL"
-		" AND exchange_rate IS NOT NULL AND exchange_rate <> 0"
-	).fetch_arrow_table()
+	if not column.get("currency_field") and not column.get("currency"):
+		return _("You cannot read the currency of {0}, so it has no rate to {1}").format(
+			frappe.bold(column.get("label") or field), to
+		), None
+	rates = rate_rows(step.convert)
 	amount = steps.quoted(field)
-	of = (
-		steps.quoted(column["currency_field"])
-		if column.get("currency_field")
-		else sql_text(column["currency"])
-	)
+	# the column each row's currency is in, as the rows name it
+	said = plain.columns[field]
+	of = steps.quoted(said["currency_field"]) if said.get("currency_field") else sql_text(said["currency"])
 	code = sql_text(to)
 	con = plain.con
-	con.register("_rates", rate_rows)
+	con.register("_rates", rates)
 	try:
 		con.execute(
 			f"""CREATE TEMP TABLE _converted AS
@@ -1313,10 +1443,12 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 			[d for d in (first, last) if d],
 		).fetchone()
 		if gap:
-			return no_rate_words(plain.dataset, rates_name, to, *gap), None
+			return no_rate_words(name, _(rates_name), to, *gap), None
+		# the amount as it is stays beside the converted one, for the rows behind a point (M3)
 		table = con.execute(
 			f"SELECT * EXCLUDE (_cur, _day, _n, _rate) REPLACE"
-			f" (CASE WHEN {amount} IS NULL OR {amount} = 0 THEN {amount} ELSE {amount} * _rate END AS {amount})"
+			f" (CASE WHEN {amount} IS NULL OR {amount} = 0 THEN {amount} ELSE {amount} * _rate END AS {amount}),"
+			f" {amount} AS {steps.quoted(as_it_is(field))}"
 			" FROM _converted ORDER BY _n"
 		).fetch_arrow_table()
 	finally:
@@ -1336,6 +1468,11 @@ def no_rate_words(dataset: str, rates: str, to: str, currency: str | None, day) 
 	return _("No rate from {0} to {1} on or before {2} in {3}").format(
 		currency, to, frappe.utils.formatdate(day), frappe.bold(rates)
 	)
+
+
+def as_it_is(field: str) -> str:
+	"""The column of a converted source that keeps `field`'s amount in its own currency."""
+	return f"{field}__as_it_is"
 
 
 def in_one_currency(key: str, plain: "DatasetSource", step, table) -> "DatasetSource":
@@ -1360,6 +1497,12 @@ def in_one_currency(key: str, plain: "DatasetSource", step, table) -> "DatasetSo
 	for k in ("currency_field", "currencies"):
 		out.columns[step.field].pop(k, None)
 	out.columns[step.field]["currency"] = step.convert.to
+	own = plain.columns[step.field]
+	# beside the amount as it is, which keeps the field's name: "In USD", whole in a narrow list
+	out.columns[step.field]["label"] = _("In {0}").format(step.convert.to)
+	out.columns[as_it_is(step.field)] = frappe._dict(
+		{**own, "column_name": as_it_is(step.field), "label": own.label or step.field, "as_it_is": True}
+	)
 	out.related_made = {}
 	out.con = duckdb.connect(":memory:", config={"enable_external_access": False})
 	out.con.register("_result", table)

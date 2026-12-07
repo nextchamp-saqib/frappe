@@ -224,6 +224,8 @@ KEY_VERSIONS |= {
 	"metric.convert": 2,
 	**{f"convert.{key}": 2 for key in ("to", "rates")},
 	"rates.dataset": 2,
+	# a DocType of rates in place of a Dataset: ERPNext's Currency Exchange
+	"rates.doctype": 2,
 }
 # the readings over time a later version adds; refused as not read yet, never as unknown words
 NOT_READ_YET = {"last": "over_time", "per": "per", "latest_by": "latest_by"}
@@ -554,11 +556,13 @@ class AggregateMetric:
 
 @dataclass(frozen=True, slots=True)
 class Convert:
-	"""A Dataset value's amounts in the currency `to`: each row at the latest rate on or before its
-	date, from the Dataset `rates` (columns from_currency, to_currency, date, exchange_rate)."""
+	"""A value's amounts in the currency `to`: each row at the latest rate on or before its date,
+	from `rates`, a Dataset or a DocType (`rates_kind`) with the fields from_currency, to_currency,
+	date and exchange_rate, as Currency Exchange has them."""
 
 	to: str
 	rates: str
+	rates_kind: str = "Dataset"
 
 
 @dataclass(frozen=True, slots=True)
@@ -731,6 +735,21 @@ class DatasetStep:
 	when its date is in `within`, the days the value reads (first, last; None for every row)."""
 
 	dataset: str
+	convert: Convert | None = None
+	field: str | None = None
+	date_field: str | None = None
+	within: tuple | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DocTypeStep:
+	"""The rows of a DocType as an earlier step's, read as the session user: its `fields` (`name`
+	and the fields the query names), each Currency field with the field its currency is read from.
+	A query's own step, as `DatasetStep` is, for what the site's database cannot do with them: a
+	Dataset's value on each record, an amount in one currency (`convert`, as `DatasetStep`'s)."""
+
+	doctype: str
+	fields: tuple[str, ...]
 	convert: Convert | None = None
 	field: str | None = None
 	date_field: str | None = None
@@ -1432,7 +1451,7 @@ def _metric(value, where: str, part=False) -> Metric:
 	over_time = _choice(r.get("over_time"), "metric.over_time", f"{where}.over_time", required=False)
 	if over_time:
 		_check_balance(label or k, aggregate, date_field, filters, show_as)
-	convert = _convert(r.get("convert"), f"{where}.convert", aggregate, dataset, date_field)
+	convert = _convert(r.get("convert"), f"{where}.convert", aggregate, step, date_field)
 	return AggregateMetric(
 		key=k,
 		label=label or k,
@@ -1463,14 +1482,15 @@ def _metric(value, where: str, part=False) -> Metric:
 	)
 
 
-def _convert(value, where: str, aggregate: str, dataset: str | None, date_field: str | None):
-	"""`{"to": "USD", "rates": {"dataset": "Rates"}}`: a Dataset's sum, average, lowest or highest of
-	an amount, each row converted at the rate on its own date (`date_field`)."""
+def _convert(value, where: str, aggregate: str, step: str | None, date_field: str | None):
+	"""`{"to": "USD", "rates": {"dataset": "Rates"}}` or `{"doctype": "Currency Exchange"}`: a
+	DocType's or a Dataset's sum, average, lowest or highest of an amount, each row converted at the
+	rate on its own date (`date_field`). An earlier step's value says its own currency."""
 	if value is None:
 		return None
 	r = _Reader(value, where).object("convert", _("a conversion"))
-	if not dataset:
-		refuse(_("{0}: an amount is read in one currency on a Dataset's value").format(where))
+	if step:
+		refuse(_("{0}: an amount is read in one currency on a DocType's or a Dataset's value").format(where))
 	if aggregate not in ("sum", "avg", "min", "max"):
 		refuse(_("{0}: only a sum, an average, a lowest or a highest is read in one currency").format(where))
 	if not date_field:
@@ -1481,6 +1501,10 @@ def _convert(value, where: str, aggregate: str, dataset: str | None, date_field:
 	if not is_currency_code(to):
 		refuse(_("{0}.to must be a currency code, such as USD").format(where))
 	rates = _Reader(r.get("rates"), f"{where}.rates").object("rates", _("where the rates are read"))
+	if ("dataset" in rates) == ("doctype" in rates):
+		refuse(_("{0}.rates names one of a dataset and a doctype").format(where))
+	if "doctype" in rates:
+		return Convert(to, _text(rates.get("doctype"), f"{where}.rates.doctype"), "DocType")
 	return Convert(to, _text(rates.get("dataset"), f"{where}.rates.dataset"))
 
 
@@ -2281,11 +2305,13 @@ def query_steps(steps: dict) -> dict[str, Spec]:
 	return {name: s for name, s in steps.items() if isinstance(s, Spec)}
 
 
-def dump_step(spec: Spec | DatasetStep) -> dict:
+def dump_step(spec: Spec | DatasetStep | DocTypeStep) -> dict:
 	"""The canonical JSON of a step's query, as it sits in a spec's `steps`: no version of its own.
-	A Dataset's step, a query's own, is said by its Dataset."""
+	A Dataset's step, a query's own, is said by its Dataset; a DocType's rows by the DocType."""
 	if isinstance(spec, DatasetStep):
 		return {"dataset": spec.dataset}
+	if isinstance(spec, DocTypeStep):
+		return {"doctype": spec.doctype, "fields": list(spec.fields)}
 	return _dump_spec(spec)
 
 
@@ -2372,7 +2398,9 @@ def dump_metric(m: Metric) -> dict:
 			"offset": dump_period_kind(m.offset),
 			"compare": dump_period_kind(m.compare),
 			"good_direction": m.good_direction,
-			"convert": {"to": m.convert.to, "rates": {"dataset": m.convert.rates}} if m.convert else None,
+			"convert": {"to": m.convert.to, "rates": {m.convert.rates_kind.lower(): m.convert.rates}}
+			if m.convert
+			else None,
 		}
 	)
 
@@ -2544,7 +2572,7 @@ def datasets_read(spec: Spec | Rows | AggregateMetric | FormulaMetric) -> set[st
 	def visit(m):
 		if isinstance(m, AggregateMetric) and m.dataset:
 			names.add(m.dataset)
-		if isinstance(m, AggregateMetric) and m.convert:
+		if isinstance(m, AggregateMetric) and m.convert and m.convert.rates_kind == "Dataset":
 			names.add(m.convert.rates)
 		for p in getattr(m, "parts", ()):
 			visit(p)
@@ -2556,7 +2584,7 @@ def datasets_read(spec: Spec | Rows | AggregateMetric | FormulaMetric) -> set[st
 		names.add(spec.source.dataset)
 	names.update(r.dataset for r in spec.related if r.dataset)
 	for s in (*((spec,) if isinstance(spec, Spec) else ()), *spec.steps.values()):
-		if isinstance(s, DatasetStep):
+		if isinstance(s, DatasetStep | DocTypeStep):
 			continue
 		names.update(r.dataset for r in s.related if r.dataset)
 		for m in s.metrics:
@@ -2568,7 +2596,12 @@ def rename_dataset(spec: Spec | Rows | AggregateMetric | FormulaMetric, old: str
 	"""The spec, list or metric with every read of the Dataset `old` reading `new`."""
 
 	def renamed(m):
-		if isinstance(m, AggregateMetric) and m.convert and m.convert.rates == old:
+		if (
+			isinstance(m, AggregateMetric)
+			and m.convert
+			and m.convert.rates_kind == "Dataset"
+			and m.convert.rates == old
+		):
 			m = replace(m, convert=replace(m.convert, rates=new))
 		if isinstance(m, AggregateMetric) and m.dataset == old:
 			return replace(m, dataset=new)
@@ -2585,7 +2618,9 @@ def rename_dataset(spec: Spec | Rows | AggregateMetric | FormulaMetric, old: str
 	def in_spec(s: Spec) -> Spec:
 		return replace(s, metrics=tuple(renamed(m) for m in s.metrics), related=in_related(s.related))
 
-	steps = {name: s if isinstance(s, DatasetStep) else in_spec(s) for name, s in spec.steps.items()}
+	steps = {
+		name: s if isinstance(s, DatasetStep | DocTypeStep) else in_spec(s) for name, s in spec.steps.items()
+	}
 	if isinstance(spec, Rows):
 		source = replace(spec.source, dataset=new) if spec.source.dataset == old else spec.source
 		return replace(spec, source=source, steps=steps, related=in_related(spec.related))

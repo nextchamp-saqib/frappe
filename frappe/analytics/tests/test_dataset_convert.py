@@ -276,12 +276,18 @@ class TestDatasetConvert(IntegrationTestCase):
 
 	def test_what_a_spec_says_of_a_conversion_is_checked(self):
 		cases = (
-			({**metric(), "dataset": None, "doctype": "ToDo"}, "on a Dataset's value"),
+			({**metric(), "dataset": None, "step": "s"}, "on a DocType's or a Dataset's value"),
 			(metric("count", field=None), "only a sum"),
 			({**metric(), "date_field": None}, "give the value a date_field"),
 			({**metric(), "convert": {"to": "usd", "rates": {"dataset": RATES}}}, "a currency code"),
 			({**metric(), "convert": {"to": "USD"}}, "must be an object"),
-			({**metric(), "convert": {"to": "USD", "rates": {"doctype": "Currency Exchange"}}}, "not a key"),
+			(
+				{
+					**metric(),
+					"convert": {"to": "USD", "rates": {"doctype": "Currency Exchange", "dataset": RATES}},
+				},
+				"names one of a dataset and a doctype",
+			),
 		)
 		for m, said in cases:
 			m = {k: v for k, v in m.items() if v is not None}

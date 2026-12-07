@@ -355,6 +355,50 @@ class TestQueryDataset(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "stands on 4 Query Datasets"):
 			query_dataset(name=f"{PREFIX}Level 4", query="select x.name from x", inputs=(("x", below),))
 
+	def test_a_column_selected_unchanged_keeps_its_inputs_type(self):
+		priced = f"{PREFIX}Priced"
+		dataset(
+			priced,
+			["name", "account", "amount", "currency"],
+			[("P1", "A1", 10.0, "USD"), ("P2", "A2", 20.0, "INR")],
+			[
+				column("name"),
+				column("account", "Link", link_to="Dataset", options=ACCOUNTS),
+				column("amount", "Currency", options="currency"),
+				column("currency"),
+			],
+			roles=(INPUT_ROLE,),
+		)
+		doc = query_dataset(
+			name=f"{PREFIX}Carried",
+			query="select p.name, p.account, p.amount, p.currency, p.amount * 2 as doubled from p",
+			inputs=(("p", priced),),
+		)
+		got = {c.fieldname: (c.fieldtype, c.options, c.link_to or None) for c in doc.columns}
+		self.assertEqual(got["account"], ("Link", ACCOUNTS, "Dataset"))
+		self.assertEqual(got["amount"][:2], ("Currency", "currency"))
+		self.assertEqual(got["doubled"][0], "Float")
+		# without the column that says its currency, an amount is a number
+		alone = query_dataset(name=f"{PREFIX}Alone", query="select p.amount from p", inputs=(("p", priced),))
+		self.assertEqual(alone.columns[0].fieldtype, "Float")
+		shown = datasets.preview(doc.query, kind="Query", inputs=[{"alias": "p", "dataset": priced}])
+		self.assertEqual({c["fieldname"]: c["fieldtype"] for c in shown["columns"]}["amount"], "Currency")
+
+	def test_a_lower_one_edited_later_keeps_the_limit(self):
+		below = ACCOUNTS
+		for n in range(1, 4):
+			name = f"{PREFIX}Level {n}"
+			query_dataset(name=name, query="select x.name from x", inputs=(("x", below),))
+			below = name
+		side = query_dataset(name=f"{PREFIX}Side", query="select a.name from a", inputs=(("a", ACCOUNTS),))
+		lowest = frappe.get_doc("Dataset", f"{PREFIX}Level 1")
+		lowest.inputs = []
+		lowest.append("inputs", {"alias": "x", "dataset": side.name})
+		with self.assertRaisesRegex(
+			frappe.ValidationError, f"{PREFIX}Level 3.*would stand on 4 Query Datasets"
+		):
+			lowest.save()
+
 	def test_an_input_in_use_is_not_deleted(self):
 		"""R229."""
 		query_dataset()

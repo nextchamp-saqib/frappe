@@ -53,6 +53,7 @@ from frappe.analytics.spec import (
 	AllOf,
 	AnyOf,
 	Arithmetic,
+	Convert,
 	Filter,
 	FormulaMetric,
 	Rows,
@@ -933,10 +934,22 @@ def get_stored_state(name: str) -> dict:
 
 @frappe.whitelist()
 @frappe.read_only()
-def get_rate_datasets() -> list[str]:
-	"""The Datasets the user may read that hold rates (`datasets.RATE_COLUMNS`), for a Metric's "in
-	one currency"."""
+def get_rate_sources() -> list[dict]:
+	"""Where a Metric's "in one currency" can read its rates, for this user: Currency Exchange where
+	the site has it, then the Datasets that hold rates (`datasets.RATE_COLUMNS`). Each with the
+	currencies its rates convert to (its `to_currency` values), which the "In" list offers."""
 	check_enabled()
+	out = []
+	if frappe.db.exists("DocType", "Currency Exchange") and links.can_read("Currency Exchange"):
+		convert = Convert("", "Currency Exchange", "DocType")
+		out.append(
+			{
+				"kind": "DocType",
+				"name": "Currency Exchange",
+				"label": _("Currency Exchange"),
+				"to": sorted(set(datasets.rate_rows(convert).column("t").to_pylist())),
+			}
+		)
 	having = {}
 	for c in frappe.get_all(
 		"Dataset Column",
@@ -944,9 +957,17 @@ def get_rate_datasets() -> list[str]:
 		fields=["parent", "fieldname"],
 	):
 		having.setdefault(c.parent, set()).add(c.fieldname)
-	return sorted(
-		n for n, have in having.items() if len(have) == len(datasets.RATE_COLUMNS) and datasets.can_read(n)
-	)
+	for name in sorted(having):
+		if len(having[name]) != len(datasets.RATE_COLUMNS) or not datasets.can_read(name):
+			continue
+		try:
+			to = sorted(set(datasets.rate_rows(Convert("", name)).column("t").to_pylist()))
+		except frappe.ValidationError:
+			# its rows cannot be read now: offered, with no currency to convert to
+			frappe.clear_last_message()
+			to = []
+		out.append({"kind": "Dataset", "name": name, "label": name, "to": to})
+	return out
 
 
 @frappe.whitelist()
