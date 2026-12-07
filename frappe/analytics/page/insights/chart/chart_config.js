@@ -1197,6 +1197,20 @@ function week_label(value, env) {
  * A period on a time axis, with a note when its bucket holds fewer days than the period: the
  * current one "to date", a first one the timespan cut "from 26 Aug".
  */
+/** A value whose own "at least N days ago" ends inside its period, which the other values hold
+ * whole (the engine's `partial.values`): the last day it counts, " (to Nov 8)" after it; "" for
+ * every other cell (ticket 220, N4). */
+export function value_cut(name, period, partial, env) {
+	const cut = partial?.values?.[name];
+	if (!cut || period == null || String(period).slice(0, 10) !== cut.period) return "";
+	const to = to_date(cut.to);
+	const day = new Intl.DateTimeFormat(env.locale || undefined, {
+		day: "numeric",
+		month: "short",
+	});
+	return to ? ` (${translate(env, "to {0}", [day.format(to)])})` : "";
+}
+
 export function period_label(value, grain, env, name = null) {
 	// a time axis may hand its ticks over as epoch milliseconds
 	if (typeof value === "number") {
@@ -1464,7 +1478,8 @@ function table_config(shape, options, fmt, env) {
 					? (value, row) =>
 							value == null
 								? ""
-								: fmt.full(value, in_currency(column, currency_of(column, row)))
+								: fmt.full(value, in_currency(column, currency_of(column, row))) +
+								  value_cut(column.name, time && row[time.name], env.partial, env)
 					: column.kind === "time"
 					? (value) =>
 							value == null

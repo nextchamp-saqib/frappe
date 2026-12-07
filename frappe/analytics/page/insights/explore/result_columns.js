@@ -3,7 +3,7 @@
 // reads it ("Nov 2026", "29 Nov, 14:00"), an empty group as its column names it ("Not assigned"),
 // a document status and a Check in words. Amounts stay numbers: the list writes them in their
 // currency's own format.
-import { period_label } from "../chart/chart_config.js";
+import { period_label, value_cut } from "../chart/chart_config.js";
 import { is_docstatus, value_words } from "../field_words.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
@@ -67,7 +67,7 @@ export const keeps_currencies_apart = (c) => Boolean(c?.currency_group || c?.cur
 export const group_key = (name) => String(name).replace(/[^A-Za-z0-9]+/g, "_");
 
 /** The list's columns. */
-export function list_columns(columns, { __ = ID } = {}) {
+export function list_columns(columns, { __ = ID, partial = null } = {}) {
 	return columns.map((c) => {
 		const type = type_of(c);
 		const out = { key: c.name, label: c.label || c.name, type };
@@ -87,6 +87,9 @@ export function list_columns(columns, { __ = ID } = {}) {
 		if (Number.isInteger(c.precision)) out.precision = c.precision;
 		// a value a year before says which period it is: "66 in Nov 2025" (31 B)
 		if ((c.offset === "year" || c.offset?.periods) && columns.some(is_period))
+			out.suffix_key = `${c.name}\u0000when`;
+		// a value whose own age rule ends inside a period says the day, beside it (ticket 220, N4)
+		if (partial?.values?.[c.name] && columns.some(is_period))
 			out.suffix_key = `${c.name}\u0000when`;
 		// a change on a year before is green or red as the value says which way is better, as a
 		// number card's change is; neither when it does not say
@@ -186,7 +189,10 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 				},
 			};
 			for (const c of columns)
-				if (c.offset?.periods && out[c.name] != null && grain !== "hour")
+				if (partial?.values?.[c.name] && out[c.name] != null) {
+					const cut = value_cut(c.name, at, partial, { locale, __ });
+					if (cut) out[`${c.name}\u0000when`] = cut.trim();
+				} else if (c.offset?.periods && out[c.name] != null && grain !== "hour")
 					out[`${c.name}\u0000when`] = __("in {0}", [
 						period_label(periods_before(at, grain, c.offset.periods), grain, {
 							locale,

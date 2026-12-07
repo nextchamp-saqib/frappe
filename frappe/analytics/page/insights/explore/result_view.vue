@@ -58,7 +58,7 @@ const list = ref(null);
 const sideways = ref({ left: false, right: false });
 
 const columns = computed(() =>
-	props.listed ? props.columns : list_columns(props.columns, { __ })
+	props.listed ? props.columns : list_columns(props.columns, { __, partial: props.partial })
 );
 const rows = computed(() =>
 	props.listed

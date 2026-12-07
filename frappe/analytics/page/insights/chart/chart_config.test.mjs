@@ -2766,3 +2766,29 @@ test("a value in one currency says so in the card's words, and why it shows in e
     "Shows only what you can read: K"
   );
 });
+
+describe("a value its own age rule cuts (ticket 220, N4)", () => {
+  test("its cell in the cut period says the last day it counts; the others read as they are", () => {
+    const month = { ...MONTH, interval: "month" };
+    const rows = [
+      ["2026-10-01", 10, 3],
+      ["2026-11-01", 20, 4],
+    ];
+    const partial = {
+      values: { Invoices: { period: "2026-11-01", to: "2026-11-08" } },
+    };
+    const table = chart_config(
+      "Table",
+      [month, SALES, COUNT],
+      rows,
+      {},
+      { ...ENV, partial }
+    ).table;
+    const invoices = table.columns.find((c) => c.name === "Invoices");
+    const sales = table.columns.find((c) => c.name === "Net Sales");
+    const [oct, nov] = table.rows;
+    assert.equal(invoices.format(nov.Invoices, nov), "4 (to Nov 8)");
+    assert.equal(invoices.format(oct.Invoices, oct), "3");
+    assert.ok(!sales.format(nov["Net Sales"], nov).includes("to Nov"));
+  });
+});

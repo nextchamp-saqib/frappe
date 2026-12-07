@@ -789,6 +789,8 @@ class Query:
 			result["left_out"] = left_out
 		if partial := self.partial_periods(keys or self.last_period_read()):
 			result["partial"] = partial
+		if cut := self.cut_by_age(keys, partial):
+			result["partial"] = {**(partial or {}), "values": cut}
 		if compare := self.number_against_before(keys or self.last_period_read()):
 			result["compare"] = compare
 		if self.range:
@@ -1413,6 +1415,39 @@ class Query:
 				if (end is None or last < end) and (start is None or last >= start):
 					end = last
 		return start, end
+
+	def cut_by_age(self, keys, partial: dict | None) -> dict:
+		"""Each value whose own "at least N days ago" on its date ends inside a period of the result,
+		which the range holds whole: that period and its last day the value counts (ticket 220, N4).
+		Its other values count the whole period, so the period itself is not cut (`ended_by_age`): the
+		value's cell says so. By the value's key."""
+		if not self.interval or self.hourly():
+			return {}
+		periods = {k[0] for k in keys if k and k[0]}
+		ended = (partial or {}).get("last") or {}
+		out = {}
+		for m in self.requested:
+			parts = self.parts_of(m) if isinstance(m, FormulaMetric) and m.key in self.refs else [m]
+			dated = {getattr(p, "date_field", None) for p in parts}
+			if len(dated) != 1 or None in dated:
+				continue
+			last = None
+			for f in getattr(m, "filters", None) or ():
+				if isinstance(f, AnyOf | AllOf) or f[0] not in dated or f[1] != "<":
+					continue
+				if isinstance(f[2], RelativeDate):
+					day = add_days(getdate(f[2]), -1)
+					last = day if last is None else min(last, day)
+			if last is None:
+				continue
+			start = period_start(self.interval, last)
+			period = period_key(start, self.interval)
+			if period not in periods or last == getdate(period_last(self.interval, start)):
+				continue
+			if ended.get("period") == period and getdate(ended.get("to")) <= last:
+				continue
+			out[m.key] = {"period": period, "to": str(last)}
+		return out
 
 	def convert_window(self) -> tuple[str | None, str | None] | None:
 		"""The days a value in one currency reads, for its check that each row has a rate: a row of

@@ -246,3 +246,21 @@ class TestShowAs(IntegrationTestCase):
 		# a new customer's first month changes by all it has; the first month of all has no change
 		self.assertEqual(by[("2026-02-01", "m2")], (300.0, 300.0))
 		self.assertIsNone(by[("2026-01-01", "m1")][1])
+
+	def test_a_value_whose_own_age_rule_cuts_a_period_says_its_last_day(self):
+		"""Ticket 220 (N4): beside a value that counts every row, one that counts rows at least 40
+		days old counts March only to the 20th; the result says so for that value alone."""
+		older = dict(
+			self.spec()["metrics"][0],
+			key="older",
+			filters=[["posting_date", "<", {"ago": 40, "unit": "day"}]],
+		)
+		spec = self.spec()
+		spec["metrics"] = [dict(spec["metrics"][0], key="all"), older]
+		with self.freeze_time("2026-04-30"):
+			result = run(spec)
+		self.assertEqual(result["partial"]["values"], {"older": {"period": "2026-03-01", "to": "2026-03-20"}})
+		with self.freeze_time("2026-04-30"):
+			# a rule that ends on a period's last day cuts nothing
+			older["filters"] = [["posting_date", "<", "2026-04-01"]]
+			self.assertNotIn("values", run(spec).get("partial") or {})
