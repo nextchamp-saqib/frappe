@@ -36,6 +36,7 @@ class Dataset(Document):
 		dataset_name: DF.Data
 		description: DF.SmallText | None
 		is_standard: DF.Check
+		key_column: DF.Data | None
 		kind: DF.Literal["SQL", "Table"]
 		last_error: DF.SmallText | None
 		last_refreshed: DF.Datetime | None
@@ -74,6 +75,7 @@ class Dataset(Document):
 					self.append("columns", c)
 		datasets.check_columns(self.columns, names, label)
 		self.validate_options()
+		self.validate_key_column()
 		roles = [r.role for r in self.roles]
 		if len(set(roles)) != len(roles):
 			frappe.throw(_("{0}: a role is listed twice").format(label))
@@ -94,12 +96,16 @@ class Dataset(Document):
 			doc_export.pop(fieldname, None)
 
 	def validate_options(self):
-		"""A Link column names a DocType; a Currency column says its currency, as a DocField does: a
-		code, or a column of this Dataset whose values are codes."""
+		"""A Link column names a DocType, or a Dataset with a key column (`link_to`); a Currency
+		column says its currency, as a DocField does: a code, or a column of this Dataset whose values
+		are codes."""
 		names = {c.fieldname for c in self.columns}
 		for c in self.columns:
 			c.options = (c.options or "").strip() or None
-			if c.fieldtype == "Link":
+			c.link_to = "Dataset" if c.fieldtype == "Link" and c.link_to == "Dataset" else "DocType"
+			if c.link_to == "Dataset":
+				self.validate_dataset_link(c)
+			elif c.fieldtype == "Link":
 				if not c.options or not frappe.db.exists("DocType", c.options):
 					frappe.throw(
 						_("Column {0} is a Link: its options must name a DocType").format(
@@ -120,9 +126,43 @@ class Dataset(Document):
 					)
 			elif c.fieldtype != "Select":
 				c.options = None
-			if c.fieldtype != "Link":
+			if c.fieldtype != "Link" or c.link_to == "Dataset":
 				# only a Link's DocType has User Permissions to ignore
 				c.ignore_user_permissions = 0
+
+	def validate_dataset_link(self, c):
+		"""A Link to a Dataset names one that has a key column: this one's own, or another's."""
+		target = self if c.options in (self.name, self.dataset_name) else None
+		if not target and c.options and frappe.db.exists("Dataset", c.options):
+			target = frappe.get_cached_doc("Dataset", c.options)
+		if not target:
+			frappe.throw(
+				_("Column {0} is a Link to a Dataset: its options must name one").format(
+					frappe.bold(c.fieldname)
+				),
+				title=_("Dataset column"),
+			)
+		if not target.key_column:
+			frappe.throw(datasets.no_key_words(target.name or target.dataset_name), title=_("Dataset column"))
+
+	def validate_key_column(self):
+		"""The key names one of its columns. While other Datasets' columns link to it, it stays (R225)."""
+		self.key_column = (self.key_column or "").strip() or None
+		if self.key_column and self.key_column not in {c.fieldname for c in self.columns}:
+			frappe.throw(
+				_("Its key column {0} is none of its columns").format(frappe.bold(self.key_column)),
+				title=_("Key column"),
+			)
+		before = self.get_doc_before_save()
+		if not before or not before.key_column or before.key_column == self.key_column:
+			return
+		if linking := datasets.linking_columns(self.name):
+			frappe.throw(
+				_("Its key column {0} stays while {1} link to it").format(
+					frappe.bold(before.key_column), datasets.column_words(linking)
+				),
+				title=_("Key column"),
+			)
 
 	def on_update(self):
 		standard.export(self)
@@ -139,6 +179,9 @@ class Dataset(Document):
 		users = dataset_users(self.name)
 		names = [_("metric {0}").format(m) for m in users["metrics"]]
 		names += [_("chart {0}").format(c["title"] or c["name"]) for c in users["charts"]]
+		# R223: a Dataset's own Link to itself goes with it
+		if linking := datasets.linking_columns(self.name):
+			names.append(_("the Link columns {0}").format(datasets.column_words(linking)))
 		if names:
 			frappe.throw(
 				_("Dataset {0} is used by {1}. Remove it from them first.").format(
@@ -161,6 +204,15 @@ class Dataset(Document):
 		"""Every Metric and Chart that reads the Dataset reads it by its new name, and its stored rows
 		are its new name's."""
 		frappe.db.after_commit.add(lambda: datasets.move_stored(old, new))
+		# R224: a Link to it names it by its new name, as a DocType's rename updates Link options
+		linking = frappe.get_all(
+			"Dataset Column",
+			filters={"parenttype": "Dataset", "fieldtype": "Link", "link_to": "Dataset", "options": old},
+			fields=["name", "parent"],
+		)
+		for c in linking:
+			frappe.db.set_value("Dataset Column", c.name, "options", new)
+			frappe.clear_document_cache("Dataset", c.parent)
 		users = dataset_users(old)
 		for name in users["metrics"]:
 			metric = parse_stored_metric(frappe.db.get_value("Metric", name, "spec"), name)

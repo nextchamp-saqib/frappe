@@ -13,7 +13,10 @@ from frappe.permissions import get_allowed_docs_for_doctype
 
 def restricting_doctype(df) -> str | None:
 	"""The DocType whose User Permissions limit rows by a field, as `frappe.get_list` reads them: a
-	Link's target, unless the field ignores User Permissions."""
+	Link's target, unless the field ignores User Permissions. A Link to a Dataset has none: the
+	Dataset's own rows are limited when it is read."""
+	if df and df.get("link_to") == "Dataset":
+		return None
 	if df and df.get("fieldtype") == "Link" and not df.get("ignore_user_permissions"):
 		return df.get("options")
 	return None

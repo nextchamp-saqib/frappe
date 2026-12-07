@@ -31,7 +31,7 @@ INVOICES = [
 	("i02", "k1", "FL A", 50, 20, "Unpaid"),
 	("i03", "k1", "FL B", 99, 30, "Paid"),  # k1's earliest, of a company READER may not read
 	("i04", "k2", "FL A", 40, 40, "Paid"),
-	("i05", "k2", "FL A", 40, 50, "Paid"),  # a tie with i04: the smaller name wins
+	("i05", "k2", "FL A", 40, 50, "Paid"),  # a tie with i04: first is the smaller name, last the larger
 	("i06", "k2", "FL A", 10, 60, "Unpaid"),
 	("i07", "k3", "FL B", 44, 70, "Paid"),
 	("i08", "k4", "FL A", 5, 80, "Unpaid"),
@@ -66,13 +66,14 @@ def link(fieldname, options):
 
 
 def first_of(customer, field="posting_date", last=False, keep=lambda i: True):
-	"""The worked-out answer: the earliest (or latest) kept invoice by date, ties to the smaller name."""
+	"""The worked-out answer: the earliest (or latest) kept invoice by date; on one date the smaller
+	name is first and the larger last."""
 	rows = [i for i in INVOICES if i[1] == customer and keep(i)]
 	if not rows:
 		return None
 	# a date is days before today: the earliest has the most
-	rows.sort(key=lambda i: (i[3] if last else -i[3], i[0]))
-	pick = rows[0]
+	rows.sort(key=lambda i: (-i[3], i[0]))
+	pick = rows[-1] if last else rows[0]
 	return {"posting_date": getdate(day(pick[3])), "amount": pick[4], "name": pick[0]}[field]
 
 
@@ -207,9 +208,19 @@ class TestFirstLast(IntegrationTestCase):
 			for c, *_ in CUSTOMERS
 		}
 		self.assertEqual(got, expected)
-		# a tie on the date: the smaller name (R234); none: empty (R235)
+		# a tie on the date: the smaller name first (R234), the larger last; none: empty (R235)
 		self.assertEqual(got["k2"][1], 40)
 		self.assertEqual(got["k5"], (None, None, None, None))
+		last_paid = self.by_customer(
+			self.related(
+				"last_paid",
+				"last",
+				field="amount",
+				order_by="posting_date",
+				filters=[["status", "=", "Paid"]],
+			)
+		)
+		self.assertEqual(last_paid["k2"], (50,))
 
 	def test_order_by_is_creation_when_not_said(self):
 		# made in the order of INVOICES: k1's first made is i01, its last i03

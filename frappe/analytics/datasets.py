@@ -160,9 +160,90 @@ def declared(name: str) -> list[frappe._dict]:
 			fieldtype=c.fieldtype,
 			options=c.options or None,
 			ignore_user_permissions=c.ignore_user_permissions,
+			link_to=links_to_dataset(c),
 		)
 		for c in frappe.get_cached_doc("Dataset", name).columns
 	]
+
+
+def column_of(name: str, fieldname: str | None):
+	"""A declared column of the Dataset `name`, or None."""
+	if not fieldname or not frappe.db.exists("Dataset", name, cache=True):
+		return None
+	return next((c for c in frappe.get_cached_doc("Dataset", name).columns if c.fieldname == fieldname), None)
+
+
+def links_to_dataset(c) -> str | None:
+	""" "Dataset" for a Link column that points at a Dataset, else None: an empty `link_to`, as on
+	every column saved before it, is a DocType."""
+	return "Dataset" if c.get("fieldtype") == "Link" and c.get("link_to") == "Dataset" else None
+
+
+def no_key_words(name: str) -> str:
+	return _("Dataset {0} has no key column: a Link cannot point at it").format(frappe.bold(name))
+
+
+def two_rows_words(name: str, key) -> str:
+	"""R221: a link needs one row per key, and says the first key that has two."""
+	return _("{0} has two rows for {1}: a link needs one row per key").format(
+		frappe.bold(name), frappe.bold(str(key))
+	)
+
+
+def link_source(name: str) -> "DatasetSource":
+	"""The Dataset a Link column points at, as the rows a follow reads: for a user who may read it,
+	with a key column, one row per key among the rows they read. Asked once per request."""
+	target = source(f"dataset:{name}", name)
+	if not target.key_column:
+		frappe.throw(no_key_words(name), title=_("Link"))
+	if not target.key_checked:
+		key = steps.quoted(target.key_column)
+		two = target.con.execute(
+			f"SELECT {key} FROM ds WHERE {key} IS NOT NULL GROUP BY {key} HAVING count(*) > 1"
+			f" ORDER BY {key} LIMIT 1"
+		).fetchone()
+		if two:
+			frappe.throw(two_rows_words(name, two[0]), title=_("Link"))
+		target.key_checked = True
+	return target
+
+
+def linking_columns(name: str) -> list[frappe._dict]:
+	"""The columns of other Datasets that link to the Dataset `name` (`parent`, `fieldname`)."""
+	rows = frappe.get_all(
+		"Dataset Column",
+		filters={
+			"parenttype": "Dataset",
+			"fieldtype": "Link",
+			"link_to": "Dataset",
+			"options": name,
+			"parent": ("!=", name),
+		},
+		fields=["parent", "fieldname"],
+		order_by="parent asc, idx asc",
+	)
+	return rows
+
+
+def followed(names, paths) -> list[str]:
+	"""The Datasets that `paths` reach from the Datasets `names` through their Links to Datasets,
+	whoever asks: what a chart reads besides its own sources."""
+	out = []
+	for name in names:
+		for path in paths:
+			at = name
+			for segment in path.split(".")[:-1]:
+				c = column_of(at, segment)
+				if not c or not links_to_dataset(c):
+					break
+				at = c.options
+				out.append(at)
+	return list(dict.fromkeys(out))
+
+
+def column_words(columns) -> str:
+	""" "Bills.account, Payments.account"."""
+	return ", ".join(f"{c.parent}.{c.fieldname}" for c in columns)
 
 
 def only_writers():
@@ -770,6 +851,8 @@ class DatasetSource(StepSource):
 		label = dataset_label(doc.name)
 		self.dataset = doc.name
 		self.declared = {c.fieldname: c for c in columns}
+		self.key_column = doc.get("key_column") or None
+		self.key_checked = False
 		self.stored = stored_file(doc)
 		if not self.stored:
 			names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
@@ -854,6 +937,8 @@ def result_column(c) -> dict:
 		"options": c.options or None,
 		"ignore_user_permissions": c.ignore_user_permissions,
 	}
+	if links_to_dataset(c):
+		column["link_to"] = "Dataset"
 	if c.fieldtype != "Currency":
 		return column
 	if CURRENCY_CODE.fullmatch(c.options or ""):
@@ -1049,6 +1134,7 @@ def refresh(name: str):
 		refuse_past_cap(rows, label, STORED_MAX_ROWS)
 		check_columns(doc.columns, names, label)
 		table = typed_table(doc, names, rows)
+		check_key(doc, table)
 		if not still_defined(doc):
 			return
 		path = write_stored(doc, table)
@@ -1074,6 +1160,19 @@ def refresh(name: str):
 			"last_error": None,
 		},
 	)
+
+
+def check_key(doc, table):
+	"""A refresh of a Dataset that Links point at fails when its key names two rows (R221), so the
+	last good file stays."""
+	if not doc.get("key_column") or doc.key_column not in table.column_names:
+		return
+	import pyarrow.compute as pc
+
+	counts = pc.value_counts(table.column(doc.key_column).drop_null())
+	two = counts.filter(pc.greater(counts.field("counts"), 1))
+	if len(two):
+		frappe.throw(two_rows_words(doc.name, min(v.as_py() for v in two.field("values"))))
 
 
 def still_defined(doc) -> bool:

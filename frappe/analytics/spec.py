@@ -213,6 +213,8 @@ KEY_VERSIONS |= {
 	"periods_back.periods": 2,
 	# the field of the earliest or the latest related record, by `order_by` (a date)
 	**{f"related.{key}": 2 for key in ("aggregate=first", "aggregate=last", "order_by")},
+	# the rows of a Dataset that point at each row, in place of a DocType's records
+	"related.dataset": 2,
 	# a filter's value as a day relative to today: `{"ago": 30, "unit": "day"}`
 	**{f"relative_date.{key}": 2 for key in ("ago", "unit")},
 	**{f"relative_date.unit={unit}": 2 for unit in ("day", "week", "month", "year")},
@@ -468,10 +470,11 @@ class Time:
 
 @dataclass(frozen=True, slots=True)
 class Related:
-	"""A value of each row from the records of another DocType that point at it through a Link."""
+	"""A value of each row from the records of another DocType, or the rows of a Dataset
+	(`dataset`), that point at it through a Link."""
 
 	key: str
-	doctype: str
+	doctype: str | None
 	link_field: str
 	aggregate: str
 	label: str | None = None
@@ -481,6 +484,8 @@ class Related:
 	parent_doctype: str | None = None
 	# with `first` or `last`: the date field earliest means; None is `creation`
 	order_by: str | None = None
+	# the Dataset whose rows point here, in place of `doctype`
+	dataset: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1284,9 +1289,17 @@ def _related(value, where: str) -> Related:
 		refuse(_("{0}: order_by says which record is first or last; use it with first or last").format(where))
 	if order_by and "." in order_by:
 		refuse(_("{0} must be a field of the related DocType itself").format(f"{where}.order_by"))
+	dataset = _text(r.get("dataset"), f"{where}.dataset", required=False)
+	if dataset and r.get("doctype") is not None:
+		refuse(_("{0} names a DocType or a Dataset, not both").format(where))
+	if dataset and aggregate in ("first", "last") and not order_by:
+		refuse(_("{0}: a Dataset's rows have no creation date: say which date orders them").format(where))
+	if dataset and r.get("parent_doctype") is not None:
+		refuse(_("{0}: a Dataset's rows have no parent").format(where))
 	return Related(
 		key=_key(r.get("key"), f"{where}.key"),
-		doctype=_text(r.get("doctype"), f"{where}.doctype"),
+		doctype=None if dataset else _text(r.get("doctype"), f"{where}.doctype"),
+		dataset=dataset,
 		link_field=link_field,
 		aggregate=aggregate,
 		label=_text(r.get("label"), f"{where}.label", required=False),
@@ -2410,6 +2423,7 @@ def _dump_related(r: Related) -> dict:
 			"key": r.key,
 			"label": r.label,
 			"doctype": r.doctype,
+			"dataset": r.dataset,
 			"link_field": r.link_field,
 			"aggregate": r.aggregate,
 			"field": r.field,
@@ -2490,7 +2504,11 @@ def datasets_read(spec: Spec | Rows | AggregateMetric | FormulaMetric) -> set[st
 		return names
 	if isinstance(spec, Rows) and spec.source.dataset:
 		names.add(spec.source.dataset)
+	names.update(r.dataset for r in spec.related if r.dataset)
 	for s in (*((spec,) if isinstance(spec, Spec) else ()), *spec.steps.values()):
+		if isinstance(s, DatasetStep):
+			continue
+		names.update(r.dataset for r in s.related if r.dataset)
 		for m in s.metrics:
 			visit(m)
 	return names
@@ -2509,13 +2527,16 @@ def rename_dataset(spec: Spec | Rows | AggregateMetric | FormulaMetric, old: str
 	if isinstance(spec, AggregateMetric | FormulaMetric):
 		return renamed(spec)
 
-	def in_spec(s: Spec) -> Spec:
-		return replace(s, metrics=tuple(renamed(m) for m in s.metrics))
+	def in_related(related) -> tuple:
+		return tuple(replace(r, dataset=new) if r.dataset == old else r for r in related)
 
-	steps = {name: in_spec(s) for name, s in spec.steps.items()}
+	def in_spec(s: Spec) -> Spec:
+		return replace(s, metrics=tuple(renamed(m) for m in s.metrics), related=in_related(s.related))
+
+	steps = {name: s if isinstance(s, DatasetStep) else in_spec(s) for name, s in spec.steps.items()}
 	if isinstance(spec, Rows):
 		source = replace(spec.source, dataset=new) if spec.source.dataset == old else spec.source
-		return replace(spec, source=source, steps=steps)
+		return replace(spec, source=source, steps=steps, related=in_related(spec.related))
 	return replace(in_spec(spec), steps=steps)
 
 

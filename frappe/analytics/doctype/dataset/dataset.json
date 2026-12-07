@@ -18,6 +18,7 @@
   "table",
   "columns_section",
   "columns",
+  "key_column",
   "roles_section",
   "roles",
   "rows_section",
@@ -119,6 +120,12 @@
    "options": "Dataset Column"
   },
   {
+   "description": "The column whose value names one row, as a document's name names it. A Link column of another Dataset matches it. Left empty, no Link can point at this Dataset.",
+   "fieldname": "key_column",
+   "fieldtype": "Data",
+   "label": "Key Column"
+  },
+  {
    "fieldname": "roles_section",
    "fieldtype": "Section Break",
    "label": "Who May Read It"
@@ -189,7 +196,7 @@
  "icon": "table",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-06 12:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

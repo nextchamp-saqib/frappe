@@ -13,6 +13,7 @@ from decimal import Decimal
 from pypika import Order, Table
 from pypika import Query as PlainQuery
 from pypika import functions as fn
+from pypika.analytics import RowNumber
 from pypika.terms import Criterion, Field, Term
 from pypika.utils import format_alias_sql
 
@@ -29,7 +30,7 @@ from frappe.analytics.links import (
 	related_query,
 	select_terms,
 )
-from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, RangeGroup, Related
+from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, RangeGroup, Related, leaves, refuse
 from frappe.analytics.terms import aggregate_term, filter_criterion, range_case
 from frappe.utils import get_datetime, getdate
 from frappe.utils.data import get_first_day_of_the_week
@@ -98,6 +99,7 @@ def step_columns(result_columns: list[dict]) -> list[dict]:
 				"label": c.get("label") or name,
 				"fieldtype": fieldtype,
 				"options": c.get("options") if fieldtype == "Link" else None,
+				"link_to": c.get("link_to") if fieldtype == "Link" else None,
 				"ignore_user_permissions": c.get("ignore_user_permissions"),
 				# a period keeps its grain: grouped again, it is still a time axis
 				"interval": c.get("interval") if c.get("kind") == "time" else None,
@@ -182,6 +184,8 @@ class StepSource:
 		self.columns = {c["column_name"]: frappe._dict(c) for c in step_columns(result["columns"])}
 		self.qb = PlainQuery
 		self.table = Table("ds")
+		# a related value's column by its definition (`add_related`)
+		self.related_made = {}
 		self.con = self.load(names, result["rows"])
 
 	def load(self, names, rows):
@@ -242,7 +246,7 @@ class StepSource:
 			self.con.execute(f"UPDATE ds SET {name} = 0 WHERE {name} IS NULL")
 
 	def link_column(self, name: str):
-		"""The Link column a path starts from, and the DocType it links to."""
+		"""The Link column a path starts from, and the DocType or Dataset it links to."""
 		c = self.columns.get(name)
 		if not c or c.fieldtype != "Link" or not c.options:
 			frappe.throw(_("{0} is not a Link column of {1}").format(name, self.label))
@@ -255,7 +259,9 @@ class StepSource:
 			return path
 		check_path(path)
 		head, rest = path.split(".", 1)
-		_c, target = self.link_column(head)
+		c, target = self.link_column(head)
+		if c.get("link_to") == "Dataset":
+			return self.dataset_linked_column(path, c, target)
 		links = Links(target)
 		term = links.term(rest)
 		column = links.column(rest)
@@ -284,11 +290,43 @@ class StepSource:
 		)
 		return path
 
+	def dataset_linked_column(self, path: str, c, target: str) -> str:
+		"""`account.region` on rows whose Link column `account` points at the Dataset Accounts: the
+		region of each row's account, from the rows of Accounts the session user reads (an account
+		left out, or with no row, gives no value). Deeper paths are followed in Accounts' own rows,
+		so each Dataset is read once per request whatever the path."""
+		from frappe.analytics.datasets import link_source
+
+		head, rest = path.split(".", 1)
+		other = link_source(target)
+		inner = other.linked_column(rest) if "." in rest else rest
+		if inner not in other.columns:
+			frappe.throw(_("{0} has no column {1}").format(other.label, frappe.bold(inner)))
+		column = other.columns[inner]
+		key, value = quoted(other.key_column), quoted(inner)
+		rows = other.con.execute(
+			f"SELECT CAST({key} AS VARCHAR), {value} FROM ds WHERE {key} IS NOT NULL"
+		).fetchall()
+		self.add_column(path, column.fieldtype, head, dict(rows))
+		self.columns[path] = frappe._dict(
+			column_name=path,
+			label=column.label,
+			path_label=f"{c.label or head}: {column.get('path_label') or column.label}",
+			fieldtype=column.fieldtype,
+			options=column.options if column.fieldtype == "Link" else None,
+			link_to=column.get("link_to"),
+			currency=column.get("currency"),
+		)
+		return path
+
 	def related_column(self, r: Related) -> str:
 		"""A summary of related records for each row: of the records that point at the row's
 		linked record (`via`, a Link column or a path from one). Computed as the session user."""
-		if r.key in self.columns:
-			return r.key
+		made = self.related_made.get(repr(r))
+		if made:
+			return made
+		if r.dataset:
+			return self.dataset_related_column(r)
 		check_related(r)
 		if not r.via:
 			frappe.throw(
@@ -304,12 +342,93 @@ class StepSource:
 			inner = related_query(r, anchor_doctype, key_in=keys[i : i + 1000])
 			for row in inner.run(as_dict=True):
 				mapping[str(row["_k"])] = row["_v"]
+		return self.add_related(r, anchor, mapping)
+
+	def add_related(self, r: Related, anchor: str, mapping: dict) -> str:
+		"""The related value's column, by its key; a request's source is read once for every chart, so
+		another value of the same key (another chart's) gets a column of its own."""
+		name, n = r.key, 2
+		while name in self.columns:
+			name = f"{r.key}__{n}"
+			n += 1
 		fieldtype = related_column_type(r)
-		self.add_column(r.key, fieldtype, anchor, mapping, zero=r.aggregate in ZERO_WHEN_EMPTY)
-		self.columns[r.key] = frappe._dict(
-			column_name=r.key, label=r.label or r.key, fieldtype=fieldtype, options=None
+		self.add_column(name, fieldtype, anchor, mapping, zero=r.aggregate in ZERO_WHEN_EMPTY)
+		self.columns[name] = frappe._dict(
+			column_name=name, label=r.label or r.key, fieldtype=fieldtype, options=None
 		)
-		return r.key
+		self.related_made[repr(r)] = name
+		return name
+
+	def dataset_related_column(self, r: Related) -> str:
+		"""A summary of the rows of the Dataset `r.dataset` that point at each row: through `via`, a
+		Link column (or a path to one), or, on a Dataset's own rows, through its key column. Its
+		Link column `r.link_field` must point where the anchor is: the same Dataset or DocType. Over
+		the related rows the session user reads, so a count never counts a row they cannot."""
+		from frappe.analytics.datasets import link_source, source
+
+		if r.via:
+			anchor = self.linked_column(r.via) if "." in r.via else r.via
+			c, anchor_target = self.link_column(anchor)
+			anchor_kind = c.get("link_to") or "DocType"
+		else:
+			anchor = getattr(self, "key_column", None)
+			if not anchor:
+				frappe.throw(
+					_(
+						"A summary on {0} needs `via`, or {0} needs a key column: the rows of {1} point at it"
+					).format(self.label, r.dataset)
+				)
+			# the anchor's key must name one row, as a link into it asks
+			link_source(self.dataset)
+			anchor_target, anchor_kind = self.dataset, "Dataset"
+		related = source(f"dataset:{r.dataset}", r.dataset)
+		link = related.columns.get(r.link_field)
+		if (
+			not link
+			or link.fieldtype != "Link"
+			or (link.get("link_to") or "DocType") != anchor_kind
+			or link.options != anchor_target
+		):
+			frappe.throw(
+				_("{0}.{1} is not a Link to {2}").format(r.dataset, r.link_field, anchor_target),
+				title=_("Related rows"),
+			)
+		for f in (r.field, r.order_by):
+			if f and f not in related.columns:
+				frappe.throw(_("{0} has no column {1}").format(r.dataset, frappe.bold(f)))
+		if r.order_by and related.columns[r.order_by].fieldtype not in ("Date", "Datetime"):
+			frappe.throw(_("{0} orders the related rows by a date: {1} is not one").format(r.key, r.order_by))
+		return self.add_related(r, anchor, dict(related.summary_by(r)))
+
+	def summary_by(self, r: Related) -> list[tuple]:
+		"""(the Link's value as text, the summary) of these rows, by `r.link_field`, under the related
+		filters. `first` and `last`: the field of the earliest or latest row by `r.order_by`; a row
+		with no date is never either, and on one date the smaller key (or value) is first and the
+		larger last."""
+		for f in leaves(r.filters):
+			if "." in f[0]:
+				refuse(_("A filter of related records names one of their own fields: {0}").format(f[0]))
+		query = StepQuery(self, {})
+		link = Field(r.link_field)
+		q = self.qb.from_(self.table).where(link.notnull())
+		for condition in query.conditions(r.filters):
+			q = q.where(condition)
+		if r.aggregate in ("first", "last"):
+			direction = Order.asc if r.aggregate == "first" else Order.desc
+			tie = Field(getattr(self, "key_column", None) or r.field)
+			number = RowNumber().over(link).orderby(Field(r.order_by), order=direction)
+			inner = q.where(Field(r.order_by).notnull()).select(
+				fn.Cast(link, "VARCHAR").as_("_k"),
+				Field(r.field).as_("_v"),
+				number.orderby(tie, order=direction).as_("_n"),
+			)
+			q = PlainQuery.from_(inner).select(Field("_k"), Field("_v")).where(Field("_n") == 1)
+		else:
+			arg = Field(r.field) if r.field else None
+			q = q.select(
+				fn.Cast(link, "VARCHAR").as_("_k"), aggregate_term(r.aggregate, arg).as_("_v")
+			).groupby(link)
+		return [(row["_k"], row["_v"]) for row in self.run(q)]
 
 	def run(self, query) -> list[dict]:
 		sql = query.get_sql(quote_char='"')
@@ -384,6 +503,8 @@ class StepQuery:
 	def column_meta(self, name):
 		if name in self.derived:
 			return derived_group_column(self.derived[name])
+		if "." in name and name not in self.source.columns:
+			self.source.linked_column(name)
 		c = self.source.columns[name]
 		column = {
 			"name": name,

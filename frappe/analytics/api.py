@@ -10,6 +10,7 @@ Dashboards are written through the standard document API (`frappe.client`), whos
 checks them; `Dashboard.add_chart` adds a chart to a dashboard.
 """
 
+import dataclasses
 import re
 from contextlib import contextmanager
 from dataclasses import replace
@@ -900,8 +901,32 @@ def source_denied(kind: str, name: str, parent: str | None = None, seen: tuple =
 def spec_sources(spec: Spec | Rows) -> list[tuple[str, str, str | None]]:
 	"""What a spec reads, each as `source_denied` asks it: ("DocType", doctype, parent DocType),
 	("Dataset", name, None), or ("Metric", name, None) for a saved Metric, whose own sources are
-	read when it is asked. In order, once each. A Chart and a Metric keep them (`set_sources`)."""
-	return list(dict.fromkeys(_sources(spec)))
+	read when it is asked. In order, once each. A Chart and a Metric keep them (`set_sources`). A
+	Dataset a path follows a Link into is read too: a chart that groups Bills by the account's region
+	is locked for one who may not read Accounts."""
+	sources = list(dict.fromkeys(_sources(spec)))
+	read = [name for kind, name, _parent in sources if kind == "Dataset"]
+	sources += [("Dataset", name, None) for name in datasets.followed(read, spec_paths(spec))]
+	return list(dict.fromkeys(sources))
+
+
+def spec_paths(value, out: set | None = None) -> set[str]:
+	"""Every dotted name a spec holds (`account.partner.tier`), wherever it sits: a group, a filter,
+	a metric's field, a related value's `via`, a column of a list."""
+	out = set() if out is None else out
+	if isinstance(value, str):
+		if "." in value and links.PATH.fullmatch(value):
+			out.add(value)
+	elif dataclasses.is_dataclass(value):
+		for f in dataclasses.fields(value):
+			spec_paths(getattr(value, f.name), out)
+	elif isinstance(value, tuple | list):
+		for v in value:
+			spec_paths(v, out)
+	elif isinstance(value, dict):
+		for v in value.values():
+			spec_paths(v, out)
+	return out
 
 
 def _sources(spec: Spec | Rows, within: tuple = ()):
@@ -943,7 +968,9 @@ def _related_sources(related):
 	"""The DocTypes whose rows a spec's related values add up. A child table's rows of their own
 	parent (`link_field` "parent") are the source's, asked with it."""
 	for r in related:
-		if r.link_field != links.PARENT and frappe.db.exists("DocType", r.doctype, cache=True):
+		if r.dataset:
+			yield ("Dataset", r.dataset, None)
+		elif r.link_field != links.PARENT and frappe.db.exists("DocType", r.doctype, cache=True):
 			yield ("DocType", r.doctype, r.parent_doctype)
 
 

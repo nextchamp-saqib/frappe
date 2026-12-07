@@ -8,6 +8,7 @@
   "fieldname",
   "label",
   "fieldtype",
+  "link_to",
   "options",
   "ignore_user_permissions"
  ],
@@ -36,6 +37,15 @@
    "reqd": 1
   },
   {
+   "default": "DocType",
+   "depends_on": "eval:doc.fieldtype=='Link'",
+   "description": "What its options name: a DocType of this site, or a Dataset with a key column.",
+   "fieldname": "link_to",
+   "fieldtype": "Select",
+   "label": "Link To",
+   "options": "DocType\nDataset"
+  },
+  {
    "description": "Link: the DocType. Currency: a currency code, or the name of the column that holds each row's currency. Select: its values, one per line.",
    "fieldname": "options",
    "fieldtype": "Small Text",
@@ -53,7 +63,7 @@
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-06 12:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset Column",

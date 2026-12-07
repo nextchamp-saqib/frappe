@@ -1217,6 +1217,11 @@ class Query:
 		related = self.derived.get(name)
 		if not isinstance(related, Related) or related.via or not isinstance(doctype, str):
 			return None
+		if related.dataset:
+			# L4, a DocType's rows with a Dataset's summary, is to come
+			return related.label or name, _(
+				"it sums rows of Dataset {0}: use it on a Dataset whose rows they point at"
+			).format(related.dataset)
 		owner = related_owner(related)
 		if not owner:
 			return None
@@ -2656,7 +2661,13 @@ def dataset_has(columns: dict, name: str, derived: dict) -> bool:
 		return True
 	head, dot, rest = name.partition(".")
 	c = columns.get(head)
-	return bool(dot and c and c.fieldtype == "Link" and c.options and Links(c.options).has(rest))
+	if not (dot and c and c.fieldtype == "Link" and c.options):
+		return False
+	if c.get("link_to") == "Dataset":
+		# a Dataset it links to: its own columns, and on through its Links (`datasets.link_source`)
+		target = {t.fieldname: t for t in datasets.declared(c.options)}
+		return dataset_has(target, rest, {})
+	return Links(c.options).has(rest)
 
 
 def amounts_term(metric, doctype: str):

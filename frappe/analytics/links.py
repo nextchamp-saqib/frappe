@@ -609,7 +609,14 @@ def is_parent_path(path: str) -> bool:
 
 
 def check_related(r: Related):
-	"""What the spec could not check without the database: the related DocType exists."""
+	"""What the spec could not check without the database: the related DocType exists. A Dataset's
+	rows are related on a Dataset's or a step's rows, where DuckDB holds both (L4 is to come)."""
+	if r.dataset:
+		refuse(
+			_("{0} sums rows of Dataset {1}: use it on a Dataset whose rows they point at").format(
+				r.label or r.key, r.dataset
+			)
+		)
 	if not frappe.db.exists("DocType", r.doctype, cache=True):
 		refuse(_("Related records need a DocType: {0} not found").format(r.doctype))
 	if r.via:
@@ -618,6 +625,8 @@ def check_related(r: Related):
 
 def points_at(r: Related, doctype: str) -> bool:
 	"""Whether the related records point at `doctype`: what `related_link` would not refuse."""
+	if r.dataset:
+		return False
 	meta = frappe.get_meta(r.doctype)
 	if r.link_field == PARENT:
 		return bool(meta.istable) and doctype in parents_of(r.doctype)
@@ -631,6 +640,8 @@ def points_at(r: Related, doctype: str) -> bool:
 
 def related_owner(r: Related) -> str | None:
 	"""The DocType whose rows a summary is a value of, when its Link names one."""
+	if r.dataset:
+		return None
 	if r.link_field == PARENT:
 		return r.parent_doctype
 	df = frappe.get_meta(r.doctype).get_field(r.link_field)
@@ -713,8 +724,9 @@ def related_query(r, anchor_doctype: str, key_in: list | None = None, reach=None
 
 def first_or_last_query(r, filters: list, parent: str | None, engine, reach=None):
 	"""`first` and `last`: the field of each key's earliest or latest related record by `order_by`,
-	under the filters and the user's permissions, numbered in a subquery and the first kept. Ties
-	go to the smaller name, so the answer is stable; a record with no date is never first or last."""
+	under the filters and the user's permissions, numbered in a subquery and the first kept. On one
+	date the smaller name is first and the larger last, so the answer is stable; a record with no
+	date is never first or last."""
 	order_by = r.order_by or "creation"
 	df = frappe.get_meta(r.doctype).get_field(order_by)
 	fieldtype = df.fieldtype if df else {"creation": "Datetime", "modified": "Datetime"}.get(order_by)
@@ -733,7 +745,7 @@ def first_or_last_query(r, filters: list, parent: str | None, engine, reach=None
 		q = q.where(table[r.link_field].isin(reach))
 	direction = Order.asc if r.aggregate == "first" else Order.desc
 	number = RowNumber().over(table[r.link_field]).orderby(table[order_by], order=direction)
-	q = q.select(number.orderby(table.name, order=Order.asc).as_("_n"))
+	q = q.select(number.orderby(table.name, order=direction).as_("_n"))
 	return (
 		frappe.qb.from_(q).select(Field("_k", table=q), Field("_v", table=q)).where(Field("_n", table=q) == 1)
 	)
@@ -770,8 +782,16 @@ def derived_group_column(d, links: Links | None = None, derived: dict | None = N
 def related_fieldtype(r: Related) -> str:
 	if r.aggregate in ("count", "count_distinct"):
 		return "Int"
-	df = frappe.get_meta(r.doctype).get_field(r.field)
-	fieldtype = df.fieldtype if df else {"creation": "Datetime", "modified": "Datetime"}.get(r.field, "Float")
+	if r.dataset:
+		from frappe.analytics.datasets import column_of
+
+		c = column_of(r.dataset, r.field)
+		fieldtype = c.fieldtype if c else "Float"
+	else:
+		df = frappe.get_meta(r.doctype).get_field(r.field)
+		fieldtype = (
+			df.fieldtype if df else {"creation": "Datetime", "modified": "Datetime"}.get(r.field, "Float")
+		)
 	if r.aggregate == "avg":
 		return "Currency" if fieldtype == "Currency" else "Float"
 	if fieldtype in ("Date", "Datetime", "Currency", "Int", "Float"):
