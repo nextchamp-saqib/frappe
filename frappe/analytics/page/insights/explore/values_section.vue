@@ -587,12 +587,14 @@ function add_share(k, value, path) {
 	set_numbers(numbers.toSpliced(at, 0, share));
 }
 // a share's name, which follows what narrows it: "Share of Trial Signups where Days to First Paid
-// at most 30 · Signed Up at least 30 days ago"
+// at most 30, counting only those where Signed Up at least 30 days ago", as its Metric page says
 function share_words(n, where) {
 	const base = share_base(n);
 	const cond = n.parts[0].where.slice((base.where || []).length);
 	const words = __("Share of {0} where {1}", [part_label(base), where_words(cond)]);
-	return where?.length ? __("{0} · {1}", [words, where_words(where)]) : words;
+	return where?.length
+		? __("{0}, counting only those where {1}", [words, where_words(where)])
+		: words;
 }
 // the product's name of a saved Metric narrowed here or of a share, for `where`: a name the
 // person gave stays, one the product gave follows the filters, also when reopened from a spec
