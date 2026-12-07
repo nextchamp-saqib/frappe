@@ -1115,6 +1115,14 @@ STORED_METRICS = {
 		"field": "amount",
 		"date_field": "order_date",
 	},
+	"stored in one currency": {
+		"version": 2,
+		"dataset": "Online Orders",
+		"aggregate": "sum",
+		"field": "amount",
+		"date_field": "order_date",
+		"convert": {"to": "USD", "rates": {"dataset": "Rates"}},
+	},
 }
 
 

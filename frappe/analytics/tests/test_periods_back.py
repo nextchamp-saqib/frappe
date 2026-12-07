@@ -187,6 +187,35 @@ class TestPeriodsBack(IntegrationTestCase):
 			run(spec(flow(), interval=None, range=None), options)
 		frappe.clear_last_message()
 
+	def test_a_number_with_a_range_and_no_interval_compares_with_the_span_before(self):
+		"""C2: "last 60 days" against the 60 days before them, moved by days (R240)."""
+		from frappe.analytics.spec import RollingRange
+
+		options = RunOptions(time_range=RollingRange(60, "day"), compare_to_date=True, number=True)
+		with self.freeze_time("2024-06-20"):
+			result = run(spec(flow(), interval=None, range=None), options)
+		covers, compare = result["covers"], result["compare"]
+		start, end = getdate(covers["from"]), getdate(covers["to"])
+		days = (end - start).days + 1
+		before_from, before_to = getdate(compare["from"]), getdate(compare["to"])
+		self.assertEqual((compare["against"], (before_to - before_from).days + 1), ("previous", days))
+		self.assertEqual((start - before_to).days, 1)
+		month_of = {getdate(f"2024-{m:02}-10"): m for m in range(1, 13)}
+		self.assertEqual(result["rows"], [[sum(m for d, m in month_of.items() if start <= d <= end)]])
+		self.assertEqual(
+			compare["values"], {"qty": sum(m for d, m in month_of.items() if before_from <= d <= before_to)}
+		)
+		# a card read by an interval keeps the period before of its own, said in `partial`
+		own = RunOptions(compare_to_date=True, number=True)
+		with self.freeze_time("2024-06-20"):
+			self.assertNotIn("compare", run(spec(flow(), range={"last": 60, "unit": "day"}), own))
+		# no range: no span to move
+		with self.freeze_time("2024-06-20"):
+			self.assertNotIn(
+				"compare",
+				run(spec(flow(), interval=None, range=None), RunOptions(compare_to_date=True, number=True)),
+			)
+
 	def test_a_number_cards_options_take_periods_back(self):
 		self.assertEqual(parse_options({"compare": {"periods": 3}}, "Number")["compare"], {"periods": 3})
 		self.assertEqual(parse_options({"compare": {"periods": 1}}, "Number")["compare"], "previous")

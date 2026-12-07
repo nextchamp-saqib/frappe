@@ -16,6 +16,7 @@
   "query_section",
   "query",
   "table",
+  "inputs",
   "columns_section",
   "columns",
   "key_column",
@@ -42,12 +43,12 @@
   },
   {
    "default": "SQL",
-   "description": "Where its rows come from: a query, or one table",
+   "description": "Where its rows come from: a query, one table, or a query over other Datasets",
    "fieldname": "kind",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Kind",
-   "options": "SQL\nTable",
+   "options": "SQL\nTable\nQuery",
    "reqd": 1
   },
   {
@@ -91,12 +92,12 @@
    "label": "Query"
   },
   {
-   "depends_on": "eval: doc.kind == 'SQL'",
-   "description": "A SELECT on this site's database. Each read runs it read-only, for at most 15 seconds, and takes at most 100,000 rows. Name each column in lower case: <code>sum(amount) as total_amount</code>.",
+   "depends_on": "eval: doc.kind != 'Table'",
+   "description": "A SELECT on this site's database. Each read runs it read-only, for at most 15 seconds, and takes at most 100,000 rows. Name each column in lower case: <code>sum(amount) as total_amount</code>. Of kind Query: a SELECT in DuckDB's SQL over its inputs, each by its name.",
    "fieldname": "query",
    "fieldtype": "Code",
    "label": "Query",
-   "mandatory_depends_on": "eval: doc.kind == 'SQL'",
+   "mandatory_depends_on": "eval: doc.kind != 'Table'",
    "options": "SQL"
   },
   {
@@ -106,6 +107,14 @@
    "fieldtype": "Data",
    "label": "Table",
    "mandatory_depends_on": "eval:doc.kind == 'Table'"
+  },
+  {
+   "depends_on": "eval:doc.kind == 'Query'",
+   "description": "The Datasets its query reads, each by a name of its own. It reads no other.",
+   "fieldname": "inputs",
+   "fieldtype": "Table",
+   "label": "Inputs",
+   "options": "Dataset Input"
   },
   {
    "fieldname": "columns_section",
@@ -144,7 +153,7 @@
   },
   {
    "default": "Live",
-   "description": "Live reads its query on every view. Stored keeps its rows in a file, refreshed in the background.",
+   "description": "Live reads its query on every view. Stored keeps its rows in a file, refreshed in the background. A Query Dataset is always Stored, refreshed after its inputs.",
    "fieldname": "refresh",
    "fieldtype": "Select",
    "label": "Rows",
@@ -196,7 +205,7 @@
  "icon": "table",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-07 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

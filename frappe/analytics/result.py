@@ -35,7 +35,8 @@ or dropped. A change of meaning is a new `version`, announced one Frappe major r
   against a year before: `{against, period, from, to, values}`, each value by its column's name,
   None where a year before had no rows), `dataset_reads` (each Dataset whose rows it read:
   `{dataset, stored, as_of}`; `stored` rows are as of the refresh that wrote them, live rows as of
-  this read).
+  this read), `convert` (each value asked in one currency: `{metric, to, rates}`, and
+  `not_converted`, why it is not, when a row has no rate or the reader may not read the rates).
 
 A refused number raises, never returns empty rows: `frappe.PermissionError` when the reader may not
 read a source or a filter names a record their User Permissions leave out, `Refused` when a number
@@ -62,6 +63,7 @@ NOTE_KEYS = (
 	"in_each_currency",
 	"total",
 	"compare",
+	"convert",
 )
 
 
@@ -196,6 +198,10 @@ def refuse(result: dict):
 		)
 	if refused := result.get("refused"):
 		reason = strip_html(refused.get("says") or _("It adds amounts in more than one currency."))
+		# a value asked in one currency and not converted says why first
+		gaps = [c["not_converted"] for c in result.get("convert") or () if c.get("not_converted")]
+		if gaps:
+			reason = strip_html(" ".join(f"{g}." for g in dict.fromkeys(gaps))) + " " + reason
 		ways = [{"label": w["label"], "spec": w["spec"]} for w in refused.get("ways") or ()]
 		message = reason
 		if ways:

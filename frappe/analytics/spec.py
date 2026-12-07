@@ -220,6 +220,10 @@ KEY_VERSIONS |= {
 	# a filter's value as a day relative to today: `{"ago": 30, "unit": "day"}`
 	**{f"relative_date.{key}": 2 for key in ("ago", "unit")},
 	**{f"relative_date.unit={unit}": 2 for unit in ("day", "week", "month", "year")},
+	# a Dataset's amounts in one currency, each row at the rate on its own date, from a Dataset of rates
+	"metric.convert": 2,
+	**{f"convert.{key}": 2 for key in ("to", "rates")},
+	"rates.dataset": 2,
 }
 # the readings over time a later version adds; refused as not read yet, never as unknown words
 NOT_READ_YET = {"last": "over_time", "per": "per", "latest_by": "latest_by"}
@@ -544,6 +548,17 @@ class AggregateMetric:
 	over_time: str | None = None
 	offset: str | int | None = None
 	compare: str | int | None = None
+	# its amounts in one currency (`Convert`); absent, one figure per currency (R1)
+	convert: "Convert | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class Convert:
+	"""A Dataset value's amounts in the currency `to`: each row at the latest rate on or before its
+	date, from the Dataset `rates` (columns from_currency, to_currency, date, exchange_rate)."""
+
+	to: str
+	rates: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -711,9 +726,13 @@ class Spec:
 @dataclass(frozen=True, slots=True)
 class DatasetStep:
 	"""The rows of a Dataset as an earlier step's: a query's own step, made while it runs, never
-	parsed or stored (`dump` leaves it out)."""
+	parsed or stored (`dump` leaves it out). With `convert`, its column `field` in one currency, each
+	row at the rate on its `date_field` (`datasets.converted`)."""
 
 	dataset: str
+	convert: Convert | None = None
+	field: str | None = None
+	date_field: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1411,6 +1430,7 @@ def _metric(value, where: str, part=False) -> Metric:
 	over_time = _choice(r.get("over_time"), "metric.over_time", f"{where}.over_time", required=False)
 	if over_time:
 		_check_balance(label or k, aggregate, date_field, filters, show_as)
+	convert = _convert(r.get("convert"), f"{where}.convert", aggregate, dataset, date_field)
 	return AggregateMetric(
 		key=k,
 		label=label or k,
@@ -1437,7 +1457,29 @@ def _metric(value, where: str, part=False) -> Metric:
 		over_time=over_time,
 		offset=offset,
 		compare=compare,
+		convert=convert,
 	)
+
+
+def _convert(value, where: str, aggregate: str, dataset: str | None, date_field: str | None):
+	"""`{"to": "USD", "rates": {"dataset": "Rates"}}`: a Dataset's sum, average, lowest or highest of
+	an amount, each row converted at the rate on its own date (`date_field`)."""
+	if value is None:
+		return None
+	r = _Reader(value, where).object("convert", _("a conversion"))
+	if not dataset:
+		refuse(_("{0}: an amount is read in one currency on a Dataset's value").format(where))
+	if aggregate not in ("sum", "avg", "min", "max"):
+		refuse(_("{0}: only a sum, an average, a lowest or a highest is read in one currency").format(where))
+	if not date_field:
+		refuse(
+			_("{0}: each row converts at the rate on its own date: give the value a date_field").format(where)
+		)
+	to = r.get("to")
+	if not is_currency_code(to):
+		refuse(_("{0}.to must be a currency code, such as USD").format(where))
+	rates = _Reader(r.get("rates"), f"{where}.rates").object("rates", _("where the rates are read"))
+	return Convert(to, _text(rates.get("dataset"), f"{where}.rates.dataset"))
 
 
 def _not_read_yet(value: dict, where: str):
@@ -2328,6 +2370,7 @@ def dump_metric(m: Metric) -> dict:
 			"offset": dump_period_kind(m.offset),
 			"compare": dump_period_kind(m.compare),
 			"good_direction": m.good_direction,
+			"convert": {"to": m.convert.to, "rates": {"dataset": m.convert.rates}} if m.convert else None,
 		}
 	)
 
@@ -2492,12 +2535,15 @@ def rename_metric(spec: Spec | Rows, old: str, new: str) -> Spec | Rows:
 
 def datasets_read(spec: Spec | Rows | AggregateMetric | FormulaMetric) -> set[str]:
 	"""The names of the Datasets a spec, a list or a metric reads, its steps and formulas' parts
-	included. A saved Metric's own are its document's, not this spec's."""
+	included, and the Datasets of rates its amounts convert with. A saved Metric's own are its
+	document's, not this spec's."""
 	names = set()
 
 	def visit(m):
 		if isinstance(m, AggregateMetric) and m.dataset:
 			names.add(m.dataset)
+		if isinstance(m, AggregateMetric) and m.convert:
+			names.add(m.convert.rates)
 		for p in getattr(m, "parts", ()):
 			visit(p)
 
@@ -2520,6 +2566,8 @@ def rename_dataset(spec: Spec | Rows | AggregateMetric | FormulaMetric, old: str
 	"""The spec, list or metric with every read of the Dataset `old` reading `new`."""
 
 	def renamed(m):
+		if isinstance(m, AggregateMetric) and m.convert and m.convert.rates == old:
+			m = replace(m, convert=replace(m.convert, rates=new))
 		if isinstance(m, AggregateMetric) and m.dataset == old:
 			return replace(m, dataset=new)
 		if isinstance(m, FormulaMetric):

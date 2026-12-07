@@ -525,8 +525,9 @@ class Query:
 		else:
 			resolved = replace(m, key=id)
 		if isinstance(resolved, AggregateMetric) and resolved.dataset:
-			# read as an earlier step's rows, so everything a step can do works on it
-			resolved = replace(resolved, step=dataset_step(self.steps, resolved.dataset))
+			# read as an earlier step's rows, so everything a step can do works on it; in one
+			# currency, as rows whose amount is converted (`datasets.converted`)
+			resolved = replace(resolved, step=dataset_step(self.steps, resolved.dataset, resolved))
 		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
 		if isinstance(resolved, FormulaMetric):
@@ -670,6 +671,8 @@ class Query:
 			result["limited_by"] = limits
 		if apart := self.in_each_currency():
 			result["in_each_currency"] = apart
+		if conversions := self.conversions():
+			result["convert"] = conversions
 		if left_out := self.left_out():
 			result["left_out"] = left_out
 		if partial := self.partial_periods(keys or self.last_period_read()):
@@ -735,6 +738,22 @@ class Query:
 		# a condition says "in each currency" while the value is refused too (critic 6 #5)
 		if apart := self.in_each_currency():
 			out["in_each_currency"] = apart
+		if not self.is_sub_query and (conversions := self.conversions()):
+			out["convert"] = conversions
+		return out
+
+	def conversions(self) -> list[dict]:
+		"""Each value whose amounts are asked in one currency: in which, from which rates, and, when
+		they are not (a row with no rate, rates the user may not read), why: it then shows one figure
+		per currency (R1)."""
+		out = []
+		for key, m in self.metrics.items():
+			if not (isinstance(m, AggregateMetric) and m.convert and m.step):
+				continue
+			entry = {"metric": key, "to": m.convert.to, "rates": m.convert.rates}
+			if why := datasets.not_converted(m.step):
+				entry["not_converted"] = why
+			out.append(entry)
 		return out
 
 	def group_columns(self):
@@ -802,11 +821,16 @@ class Query:
 	def number_against_before(self, keys) -> dict | None:
 		"""A Number card whose change is against a year before or N periods before
 		(`options.Number.compare`): its period's values over the same days that far before. Its period is the last one it reads, or,
-		with no interval, its range up to today; one with no rows a year before has no value."""
+		with no interval, its range up to today; one with no rows a year before has no value. With no
+		interval, its change against the period before is against the span of the same days just
+		before its range ("last 30 days" against the 30 days before them)."""
 		kind = self.options.compare
-		if not self.compare_to_date or kind in (None, "previous") or self.group_by:
+		if not self.compare_to_date or self.group_by:
 			return None
-		if kind != "year" and not self.interval:
+		span = not self.interval and kind in (None, "previous")
+		if kind in (None, "previous") and not span:
+			return None
+		if not span and kind != "year" and not self.interval:
 			frappe.throw(
 				_(
 					"A change against {0} periods before needs an interval: add one, or compare with a year before"
@@ -819,7 +843,13 @@ class Query:
 		if isinstance(up_to, datetime.datetime):
 			up_to = up_to.date()
 		period = None
-		if self.interval:
+		if span:
+			# a range of hours, or one with no first day, has no span of days to move by (R240: by days)
+			if not start or isinstance(start, datetime.datetime) or up_to < start:
+				return None
+			days = datetime.timedelta(days=(up_to - start).days + 1)
+			start, up_to = start - days, start - datetime.timedelta(days=1)
+		elif self.interval:
 			periods = [k[0] for k in keys if k and k[0]]
 			if not periods:
 				return None
@@ -827,7 +857,8 @@ class Query:
 			first = getdate(period)
 			start = max(first, start) if start else first
 			up_to = min(up_to, period_last(self.interval, first))
-		start, up_to = moment_before(kind, self.interval, start), end_before(kind, self.interval, up_to)
+		if not span:
+			start, up_to = moment_before(kind, self.interval, start), end_before(kind, self.interval, up_to)
 		result = self.sub_query(
 			replace(self.spec, time=None, group_by=()),
 			replace(self.options, time_range=DateRange(str(start) if start else None, str(up_to))),
@@ -848,7 +879,7 @@ class Query:
 			else:
 				values[m.key] = None
 		return {
-			"against": dump_period_kind(kind),
+			"against": "previous" if span else dump_period_kind(kind),
 			"period": period,
 			"from": str(start) if start else None,
 			"to": str(up_to),
@@ -1378,6 +1409,10 @@ class Query:
 					)
 				)
 		self.check_each(metric)
+		if metric.convert:
+			datasets.check_convert(
+				metric.dataset, metric.field, metric.date_field, metric.convert, metric.label
+			)
 		if self.range and not metric.date_field:
 			frappe.throw(
 				_("Metric {0} has no date field for the query's time range").format(frappe.bold(metric.label))
@@ -2596,7 +2631,7 @@ def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=
 	apply."""
 	spec = steps[name]
 	if isinstance(spec, DatasetStep):
-		return datasets.source(name, spec.dataset)
+		return dataset_source(name, spec)
 	depth = getattr(frappe.local, "analytics_step_depth", 0)
 	if depth >= MAX_STEP_DEPTH:
 		frappe.throw(_("Steps nest too deep at {0}").format(name))
@@ -2623,7 +2658,7 @@ def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSourc
 		frappe.throw(_("{0} is not a step of this query").format(frappe.bold(name)))
 	if isinstance(steps[name], DatasetStep):
 		# its rows are the Dataset's alone, whatever the other steps and filters
-		return datasets.source(name, steps[name].dataset)
+		return dataset_source(name, steps[name])
 	cache = local_dict("analytics_step_sources")
 	everything = json.dumps(
 		[
@@ -2640,14 +2675,25 @@ def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSourc
 	return cache[key]
 
 
-def dataset_step(steps: dict, dataset: str) -> str:
+def dataset_step(steps: dict, dataset: str, metric: AggregateMetric | None = None) -> str:
 	"""The name of the step that reads `dataset` in `steps`, added when it is not there: one no step
-	a person named has."""
+	a person named has. A metric that converts its amounts reads a step of its own, its field in one
+	currency."""
+	step = DatasetStep(dataset)
+	if metric is not None and metric.convert:
+		step = DatasetStep(dataset, metric.convert, metric.field, metric.date_field)
 	name = f"dataset:{dataset}"
-	while name in steps and steps[name] != DatasetStep(dataset):
+	while name in steps and steps[name] != step:
 		name += ":"
-	steps[name] = DatasetStep(dataset)
+	steps[name] = step
 	return name
+
+
+def dataset_source(name: str, step: DatasetStep) -> StepSource:
+	"""A Dataset's step's rows: the Dataset's, or with its amounts in one currency."""
+	if step.convert:
+		return datasets.converted(name, step)
+	return datasets.source(name, step.dataset)
 
 
 def as_steps(rows: Rows) -> Rows:

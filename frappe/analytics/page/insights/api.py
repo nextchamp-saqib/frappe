@@ -883,17 +883,21 @@ def get_dataset(name: str) -> dict:
 	if "System Manager" in frappe.get_roles():
 		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
 		# another database's tables are no DocType's
-		out["reads"] = [] if doc.data_source else datasets.doctypes_read(doc.query)
+		out["reads"] = [] if doc.data_source or doc.kind == "Query" else datasets.doctypes_read(doc.query)
 		out["stored"] = stored_state(name)
+		if doc.kind == "Query":
+			out["wider_readers"] = datasets.wider_readers(doc)
 	return out
 
 
 def stored_state(name: str) -> dict:
 	"""How a Dataset's rows are kept, for its page: Live or Stored, how often, and of its last
 	refresh when, how long, how many rows and the file's size, or why it failed; whether one is
-	queued or running now."""
+	queued or running now. A Query Dataset's rows are as of its oldest input's (`as_of`)."""
 	doc = frappe.get_doc("Dataset", name)
+	path = datasets.stored_file(doc)
 	return {
+		"as_of": datasets.stored_as_of(path) if path and doc.kind == "Query" else None,
 		"refresh": doc.refresh,
 		"refresh_every": doc.refresh_every,
 		"last_refreshed": doc.last_refreshed,
@@ -923,6 +927,24 @@ def get_stored_state(name: str) -> dict:
 	check_enabled()
 	datasets.only_writers()
 	return stored_state(name)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_rate_datasets() -> list[str]:
+	"""The Datasets the user may read that hold rates (`datasets.RATE_COLUMNS`), for a Metric's "in
+	one currency"."""
+	check_enabled()
+	having = {}
+	for c in frappe.get_all(
+		"Dataset Column",
+		filters={"parenttype": "Dataset", "fieldname": ["in", datasets.RATE_COLUMNS]},
+		fields=["parent", "fieldname"],
+	):
+		having.setdefault(c.parent, set()).add(c.fieldname)
+	return sorted(
+		n for n, have in having.items() if len(have) == len(datasets.RATE_COLUMNS) and datasets.can_read(n)
+	)
 
 
 @frappe.whitelist()
@@ -1142,11 +1164,15 @@ def test_data_source(source: str | dict, password: str | None = None, name: str 
 
 @frappe.whitelist(methods=["POST"])
 def run_dataset_query(
-	query: str | None = None, data_source: str | None = None, kind: str = "SQL", table: str | None = None
+	query: str | None = None,
+	data_source: str | None = None,
+	kind: str = "SQL",
+	table: str | None = None,
+	inputs: str | list | None = None,
 ) -> dict:
 	"""What an unsaved Dataset's query, or table, gives, for its writer (`datasets.preview`)."""
 	check_enabled()
-	return datasets.preview(query or "", data_source or None, kind, table)
+	return datasets.preview(query or "", data_source or None, kind, table, frappe.parse_json(inputs or "[]"))
 
 
 @frappe.whitelist()

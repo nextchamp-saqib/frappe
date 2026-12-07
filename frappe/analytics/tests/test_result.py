@@ -32,6 +32,8 @@ RESULT_KEYS = {
 	"dataset_reads",
 	# ticket 193: a Number's change against a year before
 	"compare",
+	# ticket 210: a value in one currency, or why it is not
+	"convert",
 }
 COLUMN_KEYS_V1 = {
 	"name",

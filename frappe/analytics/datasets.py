@@ -25,6 +25,11 @@ The rules that make one safe live here, once:
   file a background job writes on a schedule, one per Dataset and definition (`stored_path`), in a
   folder no backup takes and no URL serves. The role gate and User Permissions apply at read, as
   for live rows. With no file for its definition yet, it reads live.
+- a Query Dataset (`kind` Query, `query_read`): SQL in DuckDB's dialect over other Datasets, its
+  `inputs`, each read whole as the system reads it, in a DuckDB of its own with no file access,
+  under the same check, timeout and row cap as a SQL Dataset. It is always Stored, refreshed after
+  its inputs (`dependents`); its rows are as of its oldest input's. Its own role list decides who
+  reads it, as a SQL Dataset over the site's tables.
 """
 
 import datetime
@@ -33,6 +38,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 from decimal import Decimal
 from urllib.parse import quote
@@ -70,6 +76,12 @@ REFRESH_EVERY = {
 }
 # the scheduler's hourly tick is not on the minute: a refresh this close to due is due
 DUE_SLACK = datetime.timedelta(minutes=10)
+# a Query Dataset's input, by the name its query reads it by
+ALIAS = re.compile(r"[a-z_][a-z0-9_]{0,63}")
+# Query Datasets over Query Datasets: at most this many, one over another
+MAX_QUERY_DEPTH = 3
+# the time a Query Dataset's rows are of, kept in its file
+AS_OF_KEY = b"frappe_analytics_as_of"
 
 
 class SourceError(frappe.ValidationError):
@@ -257,7 +269,11 @@ def only_writers():
 
 def dataset_rows(doc, limit: int, label: str, timeout: int | None = None) -> tuple[list[str], list[tuple]]:
 	"""The rows of a Dataset document, saved or not: its SQL, or its table's declared columns (all of
-	them while none is declared), on its Data Source or the site's database."""
+	them while none is declared), on its Data Source or the site's database; a Query Dataset's, over
+	its inputs (`query_read`)."""
+	if doc.kind == "Query":
+		names, rows, _as_of = query_read(doc, limit, label, timeout)
+		return names, rows
 	if doc.kind == "Table":
 		query = table_query(doc.data_source, doc.table, [c.fieldname for c in doc.columns], label)
 	else:
@@ -294,15 +310,7 @@ def read_rows(
 	`source`, on that Data Source's database."""
 	label = label or _("The Dataset")
 	timeout = timeout or TIMEOUT
-	check_read_query(query or "")
-	# one statement, stopped by the database at the limit; the newline ends a trailing comment
-	sql = re.sub(r"[\s;]+$", "", query)
-	if sql.count("/*") > sql.count("*/"):
-		# SQLite reads an unclosed comment to the end: it would hide the limit below
-		frappe.throw(
-			_("{0}: its query has a comment that is not closed").format(label), title=_("Dataset query")
-		)
-	wrapped = f"select * from (\n{sql}\n) dataset_rows limit {int(limit)}"
+	wrapped = limited_query(query, limit, label)
 	db = source_connection(source, label) if source else own_connection()
 	try:
 		with db.read_only(), db.execution_timeout(timeout):
@@ -335,6 +343,19 @@ def read_rows(
 	finally:
 		db.close()
 	return names, plain_rows(names, list(rows), label)
+
+
+def limited_query(query: str, limit: int, label: str) -> str:
+	"""The query as one read of at most `limit` rows: checked (`check_read_query`), then inside
+	`select * from (...)`, where only a select can stand. The newline ends a trailing comment."""
+	check_read_query(query or "")
+	sql = re.sub(r"[\s;]+$", "", query)
+	if sql.count("/*") > sql.count("*/"):
+		# SQLite reads an unclosed comment to the end: it would hide the limit below
+		frappe.throw(
+			_("{0}: its query has a comment that is not closed").format(label), title=_("Dataset query")
+		)
+	return f"select * from (\n{sql}\n) dataset_rows limit {int(limit)}"
 
 
 def check_read_query(query: str):
@@ -723,26 +744,41 @@ def guess_columns(names: list[str], rows: list[tuple]) -> list[dict]:
 	return out
 
 
-def preview(query: str, data_source: str | None = None, kind: str = "SQL", table: str | None = None) -> dict:
+def preview(
+	query: str,
+	data_source: str | None = None,
+	kind: str = "SQL",
+	table: str | None = None,
+	inputs: list | None = None,
+) -> dict:
 	"""What a query, or a table, gives, for its writer before it is saved: its columns typed as a save
 	would type them (a Data column whose first values are all names of one DocType says which), its
 	first rows, how many it gives and how long it took, and the DocTypes it reads. Every guard a
-	read has."""
+	read has. A Query Dataset's query reads `inputs` (`[{dataset, alias}]`), up to the stored cap."""
 	only_writers()
 	label = _("The table") if kind == "Table" else _("The query")
 	if kind == "Table":
 		query = table_query(data_source, table, [], label)
 	began = time.monotonic()
-	names, rows = read_rows(query, MAX_ROWS + 1, label, data_source)
+	if kind == "Query":
+		doc = frappe._dict(
+			query=query,
+			inputs=[frappe._dict(dataset=i.get("dataset"), alias=i.get("alias")) for i in inputs or ()],
+		)
+		check_inputs(doc)
+		names, rows, _as_of = query_read(doc, STORED_MAX_ROWS + 1, label)
+		refuse_past_cap(rows, label, STORED_MAX_ROWS)
+	else:
+		names, rows = read_rows(query, MAX_ROWS + 1, label, data_source)
+		refuse_past_cap(rows, label)
 	seconds = round(time.monotonic() - began, 2)
-	refuse_past_cap(rows, label)
-	# another database's tables are no DocType's
-	reads = [] if data_source else doctypes_read(query)
+	# another database's tables are no DocType's, nor are a Query Dataset's inputs
+	reads = [] if data_source or kind == "Query" else doctypes_read(query)
 	columns = guess_columns(names, rows)
 	for i, c in enumerate(columns):
 		if c["fieldtype"] == "Data":
 			c["names_of"] = names_of(c["fieldname"], [r[i] for r in rows[:SAMPLE]], reads)
-	left_out = [] if kind == "SQL" else [c["fieldname"] for c in columns if not nameable(c["fieldname"])]
+	left_out = [] if kind != "Table" else [c["fieldname"] for c in columns if not nameable(c["fieldname"])]
 	# each row keeps the values of the columns kept, in their places
 	kept = [i for i, c in enumerate(columns) if c["fieldname"] not in left_out]
 	return {
@@ -824,6 +860,156 @@ def check_columns(columns, names: list[str], label: str):
 			)
 
 
+# a Query Dataset: SQL in DuckDB's dialect over other Datasets
+
+
+def query_read(doc, limit: int, label: str, timeout: int | None = None):
+	"""A Query Dataset's column names, at most `limit` rows, and the time they are of: its SQL, checked
+	as a SQL Dataset's (`limited_query`), run in a DuckDB of its own with no file access that holds
+	only its inputs, each as a table by its alias, stopped after `timeout` seconds. Its rows are as
+	of its oldest input's."""
+	import duckdb
+
+	timeout = timeout or TIMEOUT
+	wrapped = limited_query(doc.query or "", limit, label)
+	aliases = [i.alias for i in doc.inputs]
+	con = duckdb.connect(":memory:", config={"enable_external_access": False})
+	times = []
+	try:
+		for i in doc.inputs:
+			table, as_of = input_table(i.dataset, label)
+			times.append(as_of)
+			con.register("_input", table)
+			con.execute(f"CREATE TABLE {steps.quoted(i.alias)} AS SELECT * FROM _input")
+			con.unregister("_input")
+		timer = threading.Timer(timeout, con.interrupt)
+		timer.start()
+		try:
+			cursor = con.execute(wrapped)
+			names = [d[0] for d in cursor.description or ()]
+			rows = cursor.fetchall()
+		finally:
+			timer.cancel()
+	except frappe.ValidationError:
+		raise
+	except duckdb.InterruptException:
+		frappe.throw(
+			_("{0} ran longer than {1} seconds: group or filter in its query").format(label, timeout),
+			DatasetTooSlow,
+			title=_("Dataset too slow"),
+		)
+	except duckdb.Error as e:
+		said = str(e).split("\n", 1)[0]
+		if missing := re.search(r"Table with name (.+?) does not exist", said):
+			frappe.throw(
+				_("{0}: its query reads {1}, which is none of its inputs: {2}").format(
+					label, frappe.bold(missing.group(1)), ", ".join(aliases) or _("it has none")
+				),
+				title=_("Dataset query"),
+			)
+		if "System Manager" in frappe.get_roles():
+			frappe.throw(
+				_("{0}: DuckDB refused its query: {1}").format(label, said), title=_("Dataset query")
+			)
+		frappe.throw(
+			_("{0} could not be read just now. A System Manager can see why.").format(label),
+			title=_("Dataset query"),
+		)
+	finally:
+		con.close()
+	return names, plain_rows(names, rows, label), min(times, default=frappe.utils.now_datetime())
+
+
+def input_table(name: str, label: str):
+	"""An input's rows as the system reads them, whatever the reader: every row (no User Permission
+	limits them), by its own path (its stored file, else its query), under its own cap; and the time
+	they are of. An input whose last refresh failed is read from its last good file."""
+	if not frappe.db.exists("Dataset", name):
+		frappe.throw(_("{0}: its input {1} is no Dataset").format(label, frappe.bold(name)))
+	source = DatasetSource(f"input:{name}", frappe.get_cached_doc("Dataset", name), system=True)
+	try:
+		return source.con.execute("SELECT * FROM ds").fetch_arrow_table(), source.as_of
+	finally:
+		source.con.close()
+
+
+def query_inputs(name: str) -> list[str]:
+	"""The Datasets a saved Query Dataset reads."""
+	return frappe.get_all(
+		"Dataset Input", filters={"parenttype": "Dataset", "parent": name}, pluck="dataset", order_by="idx"
+	)
+
+
+def dependents(name: str) -> list[str]:
+	"""The Query Datasets that read the Dataset `name`."""
+	rows = frappe.get_all(
+		"Dataset Input", filters={"parenttype": "Dataset", "dataset": name}, pluck="parent", order_by="parent"
+	)
+	return list(dict.fromkeys(rows))
+
+
+def check_inputs(doc):
+	"""A Query Dataset names each input once by a SQL name, reads Datasets that exist, reads none
+	that reads it back, and stands over at most `MAX_QUERY_DEPTH` Query Datasets, itself counted."""
+	if not doc.inputs:
+		frappe.throw(_("A Query Dataset reads other Datasets: name at least one"), title=_("Inputs"))
+	seen = set()
+	for i in doc.inputs:
+		i.alias = (i.alias or "").strip()
+		if not ALIAS.fullmatch(i.alias):
+			frappe.throw(
+				_(
+					"{0} is not a name a query can read an input by: use lower case letters, digits and _"
+				).format(frappe.bold(i.alias)),
+				title=_("Inputs"),
+			)
+		if i.alias in seen:
+			frappe.throw(_("Two inputs are named {0}").format(frappe.bold(i.alias)), title=_("Inputs"))
+		seen.add(i.alias)
+		if i.dataset in (doc.name, doc.dataset_name):
+			frappe.throw(_("A Query Dataset cannot read itself"), title=_("Inputs"))
+		if not frappe.db.exists("Dataset", i.dataset):
+			frappe.throw(_("Dataset {0} not found").format(frappe.bold(i.dataset)), title=_("Inputs"))
+	own = doc.name or doc.dataset_name
+
+	def depth(name: str, trail: tuple) -> int:
+		if name == own:
+			frappe.throw(
+				_("{0} reads itself through {1}: Query Datasets cannot read each other in a circle").format(
+					frappe.bold(own), " → ".join(trail)
+				),
+				title=_("Inputs"),
+			)
+		if frappe.db.get_value("Dataset", name, "kind") != "Query":
+			return 0
+		return 1 + max((depth(n, (*trail, n)) for n in query_inputs(name)), default=0)
+
+	deepest = 1 + max(depth(i.dataset, (own, i.dataset)) for i in doc.inputs)
+	if deepest > MAX_QUERY_DEPTH:
+		frappe.throw(
+			_("{0} stands on {1} Query Datasets, one over another: at most {2}").format(
+				frappe.bold(own), deepest, MAX_QUERY_DEPTH
+			),
+			title=_("Inputs"),
+		)
+
+
+def wider_readers(doc) -> list[dict]:
+	"""R232: each role on a Query Dataset that cannot read one of its inputs. It is saved so: its
+	readers see its rows, not the inputs'; the form says it."""
+	roles = {r.role for r in doc.roles} - {"System Manager"}
+	out = []
+	for i in doc.inputs:
+		if not frappe.db.exists("Dataset", i.dataset):
+			continue
+		allowed = set(
+			frappe.get_all("Has Role", filters={"parenttype": "Dataset", "parent": i.dataset}, pluck="role")
+		)
+		if missing := sorted(roles - allowed):
+			out.append({"dataset": i.dataset, "roles": missing})
+	return out
+
+
 # its rows as an earlier step's
 
 
@@ -843,9 +1029,10 @@ class DatasetSource(StepSource):
 	(`allowed_values`). A column the query no longer gives is refused by name; one it gives that is
 	not declared is not read. A Currency column says its currency as a DocField does: a code in
 	`options`, or the column that holds each row's. A Stored Dataset's rows come from its file for
-	its definition when there is one, else live, and a refresh is asked for."""
+	its definition when there is one, else live, and a refresh is asked for. Read for the `system` (a
+	Query Dataset's input), every row is kept and the read is not the request's to say."""
 
-	def __init__(self, key: str, doc):
+	def __init__(self, key: str, doc, system: bool = False):
 		columns = doc.columns
 		began = time.monotonic()
 		label = dataset_label(doc.name)
@@ -854,12 +1041,19 @@ class DatasetSource(StepSource):
 		self.key_column = doc.get("key_column") or None
 		self.key_checked = False
 		self.stored = stored_file(doc)
+		as_of = None
 		if not self.stored:
-			names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
+			if doc.kind == "Query":
+				names, rows, as_of = query_read(doc, MAX_ROWS + 1, label)
+			else:
+				names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
 			refuse_past_cap(rows, label)
 			check_columns(columns, names, label)
 			self.typed = typed_table(doc, names, rows)
-		as_of = file_time(self.stored) if self.stored else frappe.utils.now_datetime()
+		# a Query Dataset's rows are as of its oldest input's
+		as_of = self.as_of = as_of or (
+			stored_as_of(self.stored) if self.stored else frappe.utils.now_datetime()
+		)
 		result = {
 			"columns": [result_column(c) for c in columns],
 			"rows": [],
@@ -874,7 +1068,7 @@ class DatasetSource(StepSource):
 			except Exception:
 				# the rows are read live meanwhile: a read never fails for want of a refresh
 				frappe.logger().exception(f"Dataset {doc.name}: could not ask for a refresh")
-		allowed = allowed_values(columns)
+		allowed = {} if system else allowed_values(columns)
 		for fieldname, names in allowed.items():
 			keep_allowed(self.con, fieldname, names)
 		# a filter on a record left out is said, not answered with no rows (`say_not_permitted_on`)
@@ -895,7 +1089,8 @@ class DatasetSource(StepSource):
 			read["refresh_every"] = doc.refresh_every
 			if doc.last_error and "System Manager" in frappe.get_roles():
 				read["refresh_failed"] = doc.last_error
-		local_dict("analytics_dataset_reads")[doc.name] = read
+		if not system:
+			local_dict("analytics_dataset_reads")[doc.name] = read
 
 	def say_currencies(self):
 		"""Each amount column whose rows say their own currency lists the currencies of the rows the
@@ -981,6 +1176,186 @@ def sql_text(value: str) -> str:
 	return "'" + value.replace("'", "''") + "'"
 
 
+# a Dataset's amounts in one currency (`mvp/central-site-design.md` part 5)
+
+# the columns a Dataset of rates has, as ERPNext's Currency Exchange names them
+RATE_COLUMNS = ("from_currency", "to_currency", "date", "exchange_rate")
+
+
+def converted(key: str, step) -> StepSource:
+	"""The rows of the Dataset `step.dataset` the user reads, with its amount column `step.field` in
+	the currency `step.convert.to`: each row at the latest rate from its currency on or before its
+	`step.date_field`, else 1 over the latest rate the other way; a row already in it at 1. When a
+	row that holds an amount has no rate, or the user may not read the rates, no row is converted:
+	the rows as they are, one figure per currency (R1), and why, kept for the result to say
+	(`not_converted`). Read once per request and user."""
+	cache = local_dict("analytics_converted_sources")
+	at = (frappe.session.user, key, step)
+	if at not in cache:
+		plain = source(f"dataset:{step.dataset}", step.dataset)
+		rates = step.convert.rates
+		if not can_read(rates):
+			why, table = _("You cannot read the rates in {0}").format(frappe.bold(rates)), None
+		else:
+			why, table = convert_rows(plain, step)
+		if why:
+			local_dict("analytics_not_converted")[key] = why
+			cache[at] = plain
+		else:
+			cache[at] = in_one_currency(key, plain, step, table)
+	return cache[at]
+
+
+def check_convert(dataset: str, field: str, date_field: str, convert, label: str):
+	"""What a save can check of a value in one currency without reading rows: its field is an amount
+	of the Dataset, its date a date column, and its rates a Dataset with the rates' columns."""
+	columns = {c.fieldname: c for c in declared(dataset)}
+	if columns.get(field) is None or columns[field].fieldtype != "Currency":
+		frappe.throw(
+			_("{0}: {1} is not an amount in a currency, so it is not read in one currency").format(
+				frappe.bold(label), frappe.bold(field)
+			)
+		)
+	if columns.get(date_field) is None or columns[date_field].fieldtype not in ("Date", "Datetime"):
+		frappe.throw(
+			_("{0}: each row converts at the rate on its own date: {1} is not a date column of {2}").format(
+				frappe.bold(label), frappe.bold(date_field), frappe.bold(dataset)
+			)
+		)
+	if not frappe.db.exists("Dataset", convert.rates):
+		frappe.throw(
+			_("{0}: this site has no Dataset of rates {1}: name one").format(
+				frappe.bold(label), frappe.bold(convert.rates)
+			)
+		)
+	have = {c.fieldname for c in frappe.get_cached_doc("Dataset", convert.rates).columns}
+	if missing := [c for c in RATE_COLUMNS if c not in have]:
+		frappe.throw(
+			_("Dataset {0} holds no rates: it needs the columns {1}; it lacks {2}").format(
+				frappe.bold(convert.rates), ", ".join(RATE_COLUMNS), ", ".join(missing)
+			)
+		)
+
+
+def not_converted(key: str) -> str | None:
+	"""Why the rows of the step `key` were not converted in this request (`converted`)."""
+	return local_dict("analytics_not_converted").get(key)
+
+
+def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
+	"""The rows of `plain` with `step.field` converted (an Arrow table), or why not: the first row
+	with an amount and no rate, by date."""
+	field, to, rates_name = step.field, step.convert.to, step.convert.rates
+	column = plain.result_columns.get(field)
+	if not column or column.get("fieldtype") != "Currency":
+		frappe.throw(
+			_("{0} of Dataset {1} is not an amount in a currency: it is not converted").format(
+				frappe.bold(field), frappe.bold(plain.dataset)
+			)
+		)
+	date = plain.columns.get(step.date_field)
+	if not date or date.fieldtype not in ("Date", "Datetime"):
+		frappe.throw(
+			_("Each row of {0} converts at the rate on its own date: {1} is not a date column of it").format(
+				frappe.bold(plain.dataset), frappe.bold(step.date_field)
+			)
+		)
+	rates = source(f"dataset:{rates_name}", rates_name)
+	if missing := [c for c in RATE_COLUMNS if c not in rates.columns]:
+		frappe.throw(
+			_("Dataset {0} holds no rates: it needs the columns {1}; it lacks {2}").format(
+				frappe.bold(rates_name), ", ".join(RATE_COLUMNS), ", ".join(missing)
+			)
+		)
+	# R241: two rates of one pair on one day, the last row read
+	rate_rows = rates.con.execute(
+		"SELECT from_currency AS f, to_currency AS t, CAST(date AS DATE) AS d,"
+		" CAST(exchange_rate AS DOUBLE) AS rate, row_number() OVER () AS n FROM ds"
+		" WHERE from_currency IS NOT NULL AND to_currency IS NOT NULL AND date IS NOT NULL"
+		" AND exchange_rate IS NOT NULL AND exchange_rate <> 0"
+	).fetch_arrow_table()
+	amount = steps.quoted(field)
+	of = (
+		steps.quoted(column["currency_field"])
+		if column.get("currency_field")
+		else sql_text(column["currency"])
+	)
+	code = sql_text(to)
+	con = plain.con
+	con.register("_rates", rate_rows)
+	try:
+		con.execute(
+			f"""CREATE TEMP TABLE _converted AS
+			WITH r AS (SELECT f, t, d, arg_max(rate, n) AS rate FROM _rates GROUP BY f, t, d),
+			src AS (SELECT ds.*, {of} AS _cur, CAST({steps.quoted(step.date_field)} AS DATE) AS _day,
+				row_number() OVER () AS _n FROM ds)
+			SELECT src.*, CASE WHEN src._cur = {code} THEN 1.0 ELSE coalesce(direct.rate, 1 / back.rate) END AS _rate
+			FROM src
+			ASOF LEFT JOIN (SELECT * FROM r WHERE t = {code}) direct
+				ON direct.f = src._cur AND src._day >= direct.d
+			ASOF LEFT JOIN (SELECT * FROM r WHERE f = {code}) back
+				ON back.t = src._cur AND src._day >= back.d"""
+		)
+		gap = con.execute(
+			f"SELECT _cur, _day FROM _converted WHERE {amount} IS NOT NULL AND {amount} <> 0 AND _rate IS NULL"
+			" ORDER BY _day NULLS FIRST, _cur NULLS FIRST LIMIT 1"
+		).fetchone()
+		if gap:
+			return no_rate_words(plain.dataset, rates_name, to, *gap), None
+		table = con.execute(
+			f"SELECT * EXCLUDE (_cur, _day, _n, _rate) REPLACE"
+			f" (CASE WHEN {amount} IS NULL OR {amount} = 0 THEN {amount} ELSE {amount} * _rate END AS {amount})"
+			" FROM _converted ORDER BY _n"
+		).fetch_arrow_table()
+	finally:
+		con.execute("DROP TABLE IF EXISTS _converted")
+		con.unregister("_rates")
+	return None, table
+
+
+def no_rate_words(dataset: str, rates: str, to: str, currency: str | None, day) -> str:
+	"""Why an amount is not shown in one currency: the first row without a rate (R242, R244)."""
+	if not currency:
+		return _("A row of {0} says no currency, so it has no rate to {1}").format(frappe.bold(dataset), to)
+	if not day:
+		return _("A row of {0} in {1} has no date, so it has no rate to {2}").format(
+			frappe.bold(dataset), currency, to
+		)
+	return _("No rate from {0} to {1} on or before {2} in {3}").format(
+		currency, to, frappe.utils.formatdate(day), frappe.bold(rates)
+	)
+
+
+def in_one_currency(key: str, plain: "DatasetSource", step, table) -> "DatasetSource":
+	"""`plain` read from `table`, its rows converted: its amount column says `step.convert.to` as its
+	one currency, as a column with a currency code in its options does."""
+	import copy
+
+	import duckdb
+
+	out = copy.copy(plain)
+	out.name = key
+	column = {
+		k: v for k, v in plain.result_columns[step.field].items() if k not in ("currency_field", "currencies")
+	}
+	column["currency"] = step.convert.to
+	out.result_columns = {**plain.result_columns, step.field: column}
+	out.result = {
+		**plain.result,
+		"columns": [column if c["name"] == step.field else c for c in plain.result["columns"]],
+	}
+	out.columns = {n: frappe._dict(c) for n, c in plain.columns.items()}
+	for k in ("currency_field", "currencies"):
+		out.columns[step.field].pop(k, None)
+	out.columns[step.field]["currency"] = step.convert.to
+	out.related_made = {}
+	out.con = duckdb.connect(":memory:", config={"enable_external_access": False})
+	out.con.register("_result", table)
+	out.con.execute("CREATE TABLE ds AS SELECT * FROM _result")
+	out.con.unregister("_result")
+	return out
+
+
 # a Stored Dataset's file
 
 
@@ -1000,6 +1375,9 @@ def definition_hash(doc) -> str:
 		"table": (doc.table or "").strip() if doc.kind == "Table" else None,
 		"columns": [[c.fieldname, c.fieldtype] for c in doc.columns],
 	}
+	if doc.kind == "Query":
+		# only a Query Dataset's: every other Dataset's file keeps its name
+		definition["inputs"] = [[i.dataset, i.alias] for i in doc.inputs]
 	return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -1046,6 +1424,15 @@ def move_stored(old: str, new: str):
 	for path in stored_files(old):
 		folder, base = os.path.split(path)
 		os.replace(path, os.path.join(folder, file_stem(new) + base[len(file_stem(old)) :]))
+
+
+def stored_as_of(path: str) -> datetime.datetime:
+	"""The time a stored file's rows are of: a Query Dataset's oldest input's, kept in the file, else
+	when the file was written."""
+	import pyarrow.parquet as pq
+
+	said = (pq.read_schema(path).metadata or {}).get(AS_OF_KEY)
+	return frappe.utils.get_datetime(said.decode()) if said else file_time(path)
 
 
 def file_time(path: str) -> datetime.datetime:
@@ -1129,12 +1516,18 @@ def refresh(name: str):
 	frappe.set_user("Administrator")
 	began = time.monotonic()
 	label = _("Dataset {0}").format(name)
+	as_of = None
 	try:
-		names, rows = dataset_rows(doc, STORED_MAX_ROWS + 1, label, REFRESH_TIMEOUT)
+		if doc.kind == "Query":
+			names, rows, as_of = query_read(doc, STORED_MAX_ROWS + 1, label, REFRESH_TIMEOUT)
+		else:
+			names, rows = dataset_rows(doc, STORED_MAX_ROWS + 1, label, REFRESH_TIMEOUT)
 		refuse_past_cap(rows, label, STORED_MAX_ROWS)
 		check_columns(doc.columns, names, label)
 		table = typed_table(doc, names, rows)
 		check_key(doc, table)
+		if as_of:
+			table = table.replace_schema_metadata({AS_OF_KEY: str(as_of).encode()})
 		if not still_defined(doc):
 			return
 		path = write_stored(doc, table)
@@ -1160,6 +1553,9 @@ def refresh(name: str):
 			"last_error": None,
 		},
 	)
+	# Q2: the Query Datasets that read it read its new rows
+	for dependent in dependents(name):
+		enqueue_refresh_after_commit(dependent)
 
 
 def check_key(doc, table):

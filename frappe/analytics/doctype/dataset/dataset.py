@@ -28,6 +28,7 @@ class Dataset(Document):
 
 	if TYPE_CHECKING:
 		from frappe.analytics.doctype.dataset_column.dataset_column import DatasetColumn
+		from frappe.analytics.doctype.dataset_input.dataset_input import DatasetInput
 		from frappe.core.doctype.has_role.has_role import HasRole
 		from frappe.types import DF
 
@@ -35,9 +36,10 @@ class Dataset(Document):
 		data_source: DF.Link | None
 		dataset_name: DF.Data
 		description: DF.SmallText | None
+		inputs: DF.Table[DatasetInput]
 		is_standard: DF.Check
 		key_column: DF.Data | None
-		kind: DF.Literal["SQL", "Table"]
+		kind: DF.Literal["SQL", "Table", "Query"]
 		last_error: DF.SmallText | None
 		last_refreshed: DF.Datetime | None
 		module: DF.Link | None
@@ -67,11 +69,19 @@ class Dataset(Document):
 			self.query = None
 		else:
 			self.table = None
+		if self.kind == "Query":
+			# it reads other Datasets, never a database of its own; its rows are kept, as its inputs
+			# may be slow live reads and its rows are no reader's own
+			self.data_source = None
+			self.refresh = "Stored"
+			datasets.check_inputs(self)
+		else:
+			self.inputs = []
 		label = _("Dataset {0}").format(frappe.bold(self.dataset_name))
 		names, rows = datasets.dataset_rows(self, datasets.SAMPLE, label)
 		if not self.columns:
 			for c in datasets.guess_columns(names, rows):
-				if self.kind == "SQL" or datasets.nameable(c["fieldname"]):
+				if self.kind != "Table" or datasets.nameable(c["fieldname"]):
 					self.append("columns", c)
 		datasets.check_columns(self.columns, names, label)
 		self.validate_options()
@@ -178,6 +188,8 @@ class Dataset(Document):
 		standard.check_change(self)
 		users = dataset_users(self.name)
 		names = [_("metric {0}").format(m) for m in users["metrics"]]
+		# R229: a Query Dataset that reads it would fail its next refresh
+		names += [_("Query Dataset {0}").format(d) for d in datasets.dependents(self.name)]
 		names += [_("chart {0}").format(c["title"] or c["name"]) for c in users["charts"]]
 		# R223: a Dataset's own Link to itself goes with it
 		if linking := datasets.linking_columns(self.name):
@@ -224,6 +236,10 @@ class Dataset(Document):
 			"source",
 			new,
 		)
+		# and a dashboard's filters on it (ticket 211)
+		from frappe.analytics.api import rename_dataset_in_dashboards
+
+		rename_dataset_in_dashboards(old, new)
 		for c in users["charts"]:
 			chart = frappe.get_doc("Chart", c["name"])
 			renamed = rename_dataset(parse_stored(chart.spec, chart.chart_type), old, new)
