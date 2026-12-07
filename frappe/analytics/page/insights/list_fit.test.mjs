@@ -613,3 +613,15 @@ test("the row's name is read whole before a cheaper text (Columns at 1024, ticke
   assert.equal(p.widths[0], 170);
   assert.ok(p.widths[2] < 330);
 });
+
+test("the row's name takes what room there is before the other texts share it (ticket 219)", () => {
+  const cols = [
+    { value: 190, head: 40, name: 100, extra: 24 },
+    { value: 100, head: 50 },
+    { value: 330, head: 90 },
+    { fixed: 176, value: 0 },
+  ];
+  // room for the name whole, not for the name and the source
+  const p = plan_columns(cols, 592);
+  assert.equal(p.widths[0], 190);
+});

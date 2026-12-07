@@ -117,10 +117,16 @@ export function plan_columns(
 		free
 	);
 	const tight = texts.some((i) => width[i] < eased[i]);
-	// then as many texts whole as the room allows: the row's name first (`name`), which tells the
-	// rows apart, then the cheapest; the rest share what is left
-	const order = (i) => (columns[i].name ? -Infinity : whole[i] - width[i]);
-	for (const i of [...texts].sort((a, b) => order(a) - order(b))) {
+	// then the row's name (`name`) as whole as the room allows: it tells the rows apart, and is
+	// cut after the other texts (216's ux 3)
+	const named = texts.find((i) => columns[i].name);
+	if (named !== undefined) {
+		const take = Math.max(0, Math.min(whole[named] - width[named], free));
+		width[named] += take;
+		free -= take;
+	}
+	// then as many texts whole as the room allows, the cheapest first; the rest share what is left
+	for (const i of [...texts].sort((a, b) => whole[a] - width[a] - (whole[b] - width[b]))) {
 		const need = whole[i] - width[i];
 		if (need > free) break;
 		width[i] = whole[i];
