@@ -306,7 +306,9 @@ export function shown_times(tokens, unit, format_of) {
 /** The ids of the values a formula names. */
 export function names_of(n) {
 	// a value N periods before is its value's (`year_before.js` BEFORE)
-	return new Set((n?.tokens || []).filter((t) => t.v).map((t) => t.v.replace(/@before$/, "")));
+	return new Set(
+		(n?.tokens || []).filter((t) => t.v).map((t) => t.v.replace(/@before(:(\d+|year))?$/, ""))
+	);
 }
 
 /** The formulas among `numbers` that rest on a value of `ids`, by naming it or a formula that

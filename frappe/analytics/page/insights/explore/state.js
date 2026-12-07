@@ -13,7 +13,15 @@
  * `steps_from_spec` reads it back. An earlier step's result is a step of the spec, named by its
  * trail. The screen keeps its own words (Count, Sum, Monthly); only these two speak the spec's.
  */
-import { BEFORE, with_year_before, year_before_of, year_key } from "./year_before.js";
+import {
+	against_of,
+	back_words,
+	before_token,
+	token_before,
+	with_year_before,
+	year_before_of,
+	year_key,
+} from "./year_before.js";
 import { add_months } from "../dates.js";
 import { parse_text, resting_on, spec_text, unit_of } from "./formula.js";
 import { as_field, kind_of, spec_columns } from "./new_columns.js";
@@ -346,9 +354,9 @@ export function where_said(where, label_of = (x) => x, __ = (t, a) => fill(t, a)
 }
 
 /** The value a formula's token names: a value's id, or the id of the value it reads N periods
- * before (`BEFORE`). */
+ * before (`before_token`). */
 export function before_of(id) {
-	return String(id || "").endsWith(BEFORE) ? String(id).slice(0, -BEFORE.length) : id;
+	return token_before(id)?.id ?? id;
 }
 
 /** The lowest version that reads these metrics: filters on a saved Metric or on a formula are of
@@ -623,14 +631,48 @@ function step_spec(steps, i, ctx) {
 				  )
 		);
 		const at = (t) => shown.findIndex((x) => x.id === before_of(t.v));
-		// a value N periods before, beside its value ("Months before, beside it"): keyed as the
-		// comparison keys it (`with_year_before`), so a formula reads it (compound growth)
+		const own_before = new Map();
+		// a value N periods before (compound growth): the column beside its value when the step
+		// adds it at that N (`with_year_before`), else a part of the formula's own read that far
+		// before, so its N stays when the step's changes or "beside it" goes
+		const before_key = (t) => {
+			const { back: said } = token_before(t.v);
+			const back = said === undefined ? step.year_back || null : said;
+			const base = shown[at(t)];
+			if (
+				step.year_before === "beside" &&
+				(step.year_back || null) === back &&
+				base?.kind !== "formula" &&
+				!base?.show_as
+			)
+				return year_key(keys[at(t)], back);
+			if (!own_before.has(t.v) && base) {
+				const k = unique_key(`${key.slice(0, 48)}_${back || "year"}_before`, taken);
+				const def =
+					base.kind === "saved"
+						? {
+								metric: base.name,
+								key: k,
+								...(base.where?.length
+									? { filters: base.where.map((f) => [...f]) }
+									: {}),
+						  }
+						: aggregate_def(
+								base,
+								`${label}: ${value_label(base, label_of, __)}, ${back_words(
+									back,
+									SPEC_UNITS[step.group.find((g) => g.interval)?.interval],
+									__
+								).toLowerCase()}`,
+								k
+						  );
+				parts.push({ ...def, offset: against_of(back) });
+				own_before.set(t.v, k);
+			}
+			return own_before.get(t.v);
+		};
 		const key_of_token = (t) =>
-			t.v
-				? t.v.endsWith(BEFORE)
-					? year_key(keys[at(t)], step.year_back || null)
-					: keys[at(t)]
-				: parts[t.part]?.key;
+			t.v ? (token_before(t.v) ? before_key(t) : keys[at(t)]) : parts[t.part]?.key;
 		// each part in its unit by the one rule, a formula over a formula too (critic 6 #7)
 		const format_of = (t) =>
 			t.part !== undefined
@@ -1686,7 +1728,11 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	const year = year_before_of(spec.metrics);
 	if (!year) return null;
 	spec = { ...spec, metrics: year.metrics };
-	if (reads_across_time(spec)) return null;
+	// a formula's own part read some periods before one of its values is a token (`before_part_of`)
+	const is_token = before_part_of(spec.metrics, spec.metrics.map(String));
+	const plain_parts = (m) =>
+		m.parts ? { ...m, parts: m.parts.filter((p) => !(p.offset && is_token(p))) } : m;
+	if (reads_across_time({ metrics: spec.metrics.map(plain_parts) })) return null;
 	// an "any of these" filter on a value opens only in the screens made for it
 	if (!plain_filters(spec)) return null;
 	const shown = filters_from_spec(spec.filters);
@@ -1703,8 +1749,12 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (year.mode === "beside")
 		spec.metrics.forEach((m, k) => {
 			if (!m.show_as && m.formula === undefined)
-				by_key.set(year_key(m.key || m.metric, year.back || null), `${ids[k]}${BEFORE}`);
+				by_key.set(
+					year_key(m.key || m.metric, year.back || null),
+					before_token(ids[k], year.back || null)
+				);
 		});
+	const before_part = before_part_of(spec.metrics, ids);
 	for (const [k, m] of spec.metrics.entries()) {
 		if (m.metric) {
 			const s = metric_info(m.metric);
@@ -1722,7 +1772,11 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			numbers.push(saved);
 			continue;
 		}
-		const parsed = number_from_metric(m, (key) => (by_key.has(key) ? by_key.get(key) : null));
+		const parsed = number_from_metric(
+			m,
+			(key) => (by_key.has(key) ? by_key.get(key) : null),
+			before_part
+		);
 		if (!parsed) return null;
 		reads.push(...parsed.reads);
 		numbers.push({ ...parsed.number, id: ids[k] });
@@ -2006,7 +2060,39 @@ function related_from_spec(r) {
 	};
 }
 
-function number_from_metric(m, id_of = () => null) {
+/** The token of a formula's part read some periods before (`offset`) that reads what one of the
+ * spec's values reads (`before_token`), null when none does: the formula is then read only. */
+function before_part_of(metrics, ids) {
+	const what = (d) =>
+		JSON.stringify(
+			[
+				"metric",
+				"doctype",
+				"dataset",
+				"parent_doctype",
+				"step",
+				"aggregate",
+				"field",
+				"date_field",
+			]
+				.map((f) => d[f] ?? null)
+				.concat([d.filters || [], d.currency ?? null])
+		);
+	return (p) => {
+		const back = Number.isInteger(p.offset?.periods)
+			? p.offset.periods
+			: p.offset === "year"
+			? null
+			: 0;
+		if (back === 0) return null;
+		const k = metrics.findIndex(
+			(m) => !m.formula && !m.show_as && !m.offset && !m.compare && what(m) === what(p)
+		);
+		return k < 0 ? null : before_token(ids[k], back);
+	};
+}
+
+function number_from_metric(m, id_of = () => null, before_part = () => null) {
 	// its DocType and date stay on it until the step's source is known (`from_spec`)
 	const plain = (d) => ({
 		kind: "field",
@@ -2025,11 +2111,15 @@ function number_from_metric(m, id_of = () => null) {
 			: { key: source_key(d), date_field: d.date_field || null };
 	const precision = Number.isInteger(m.precision) ? { precision: m.precision } : {};
 	if (m.formula) {
-		const parts = m.parts || [];
-		if (parts.some((p) => p.formula || p.step)) return null;
+		const all = m.parts || [];
+		if (all.some((p) => p.formula || p.step)) return null;
+		// a part read some periods before is a token of the value it reads (`before_token`)
+		const before = all.map((p) => (p.offset ? before_part(p) : undefined));
+		if (before.includes(null)) return null;
+		const parts = all.filter((p, k) => !before[k]);
 		const tokens = parse_text(m.formula, (key) => {
-			const k = parts.findIndex((p) => p.key === key);
-			if (k >= 0) return { part: k };
+			const k = all.findIndex((p) => p.key === key);
+			if (k >= 0) return before[k] ? { v: before[k] } : { part: parts.indexOf(all[k]) };
 			const id = id_of(key);
 			return id ? { v: id } : null;
 		});
@@ -2379,7 +2469,12 @@ export function same_steps(a, b, ctx = null) {
 							? {
 									...n,
 									tokens: n.tokens.map((t) =>
-										t.v ? { v: place.get(t.v) ?? -1 } : t
+										t.v
+											? {
+													v: place.get(before_of(t.v)) ?? -1,
+													before: token_before(t.v)?.back,
+											  }
+											: t
 									),
 							  }
 							: n

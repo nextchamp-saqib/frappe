@@ -131,7 +131,32 @@ test("a formula over a value 3 months before rests on that value", () => {
   assert.equal(back.year_back, 3);
   const g = back.numbers.find((n) => n.kind === "formula");
   const r = back.numbers.find((n) => n.kind === "saved");
-  assert.deepEqual(g.tokens[3], { v: `${r.id}@before` });
+  assert.deepEqual(g.tokens[3], { v: `${r.id}@before:3` });
+
+  // 6 on the step, or "beside it" off: the formula keeps its own 3, read as a part of its own
+  for (const [mode, back] of [
+    ["beside", 6],
+    [null, null],
+  ]) {
+    const again = steps_from_spec(spec, info)[0];
+    again.year_before = mode;
+    again.year_back = back;
+    const out = to_spec([again], 0, ctx);
+    const f = out.metrics.find((m) => m.formula);
+    const own = f.parts.find((p) => p.offset);
+    assert.deepEqual(own.offset, { periods: 3 });
+    assert.equal(own.metric, "Recurring Revenue");
+    assert.equal(
+      f.formula,
+      `({recurring_revenue} / {${own.key}}) ^ (1 / 3) - 1`
+    );
+    // and it opens again as the same token
+    const reopened = steps_from_spec(out, info)[0];
+    const g2 = reopened.numbers.find((n) => n.kind === "formula");
+    const r2 = reopened.numbers.find((n) => n.kind === "saved");
+    assert.deepEqual(g2.tokens[3], { v: `${r2.id}@before:3` });
+    assert.equal(g2.parts.length, 0);
+  }
 });
 
 test("a Dataset's step offers the saved metrics that read it, certified ones first", () => {

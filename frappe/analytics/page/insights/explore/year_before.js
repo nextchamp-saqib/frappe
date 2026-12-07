@@ -45,8 +45,23 @@ export function back_words(back, grain, __ = ID) {
 	return __(BACK_WORDS[grain] || "{0} periods before", [back]);
 }
 
-// a value of the period that far before, as a formula names it beside its value: its id and "@before"
+// a value of the period that far before, as a formula names it: its id, "@before" and how far,
+// "r@before:3" or "r@before:year", so a formula keeps its own N when the step's changes or goes
 export const BEFORE = "@before";
+const BEFORE_TOKEN = /@before(?::(\d+|year))?$/;
+
+/** A formula's token for `id`'s value `back` periods before (a year with none). */
+export const before_token = (id, back) => `${id}${BEFORE}:${back || "year"}`;
+
+/** `{id, back}` of a token that names a value some periods before, `back` null for a year and
+ * undefined for an older token that says no N (the step's); null for any other token. */
+export function token_before(v) {
+	const m = String(v || "").match(BEFORE_TOKEN);
+	if (!m) return null;
+	const id = String(v).slice(0, m.index);
+	if (m[1] === undefined) return { id, back: undefined };
+	return { id, back: m[1] === "year" ? null : Number(m[1]) };
+}
 
 /** What `offset` and `compare` hold for a comparison: `year`, or `{ periods: N }`. */
 export const against_of = (back) => (back ? { periods: back } : "year");

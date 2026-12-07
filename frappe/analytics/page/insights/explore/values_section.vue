@@ -38,7 +38,7 @@ import { cell_text, value_formats } from "../builder_shell/result_format.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
-import { back_words, BEFORE } from "./year_before.js";
+import { back_words, before_token, token_before } from "./year_before.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { kind_of } from "./new_columns.js";
 import { list_rows } from "./result_columns.js";
@@ -926,19 +926,25 @@ const others = computed(() => {
 	// as compound growth does
 	const s = step.value;
 	const grain = SPEC_UNITS[s?.group.find((g) => g.interval)?.interval];
+	const before_value = (n, k, back) => ({
+		id: before_token(n.id, back),
+		label: __("{0}, {1}", [chip_label(n, k), back_words(back, grain, __).toLowerCase()]),
+		format: format_of(n),
+	});
 	const before =
 		s?.year_before === "beside" && grain
 			? values
 					.filter(({ n }) => n.kind !== "formula" && !n.show_as)
-					.map(({ n, k }) => ({
-						id: `${n.id}${BEFORE}`,
-						label: __("{0}, {1}", [
-							chip_label(n, k),
-							back_words(s.year_back || null, grain, __).toLowerCase(),
-						]),
-						format: format_of(n),
-					}))
+					.map(({ n, k }) => before_value(n, k, s.year_back || null))
 			: [];
+	// the values some periods before the formula already names keep their own N, whatever the
+	// step's "beside it" says now
+	for (const t of editing.value?.tokens || []) {
+		const b = token_before(t.v);
+		const at = b && values.find(({ n }) => n.id === b.id);
+		if (!at || before.some((x) => x.id === t.v)) continue;
+		before.push({ ...before_value(at.n, at.k, b.back ?? s?.year_back ?? null), id: t.v });
+	}
 	return [
 		...values.map(({ n, k }) => ({ id: n.id, label: chip_label(n, k), format: format_of(n) })),
 		...before,
