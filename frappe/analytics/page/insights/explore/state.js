@@ -1665,7 +1665,9 @@ export function is_empty_step(step) {
 export function after_close(steps, i, kind) {
 	const step = steps[i];
 	if (i < 1 || i !== steps.length - 1) return steps;
-	if (is_empty_step(step)) return steps.slice(0, i);
+	// a step made and closed before a pick stays, empty, with its line and its ×: Escape from a
+	// level of its first pick no longer takes the whole step (ticket 220, E3; it went before)
+	if (is_empty_step(step)) return steps;
 	if (kind === "group" && !step.group.length && !step.numbers.length && step.shows?.length > 1)
 		step.shows = step.shows.filter((k) => k !== "group");
 	return steps;
@@ -2556,6 +2558,18 @@ function swap_interval(step, from, to) {
 	else if (!dated && step.compare === from) step.compare = to;
 }
 
+/** Whether a step's filters hold `filter` already, joined by "and": adding it again would say
+ * the same twice ("Status is Paid and Status is Paid"; ticket 220, E4). */
+export function holds_filter(filters, joins, filter) {
+	const json = JSON.stringify(filter);
+	return filters.some(
+		(f, i) =>
+			JSON.stringify(f) === json &&
+			joins?.[i] !== "or" &&
+			!(i + 1 < filters.length && joins?.[i + 1] === "or")
+	);
+}
+
 /** The steps as the card showed them: the dashboard's parts over step `i` (`over_parts`). */
 export function with_over(steps, i, parts) {
 	const out = JSON.parse(JSON.stringify(steps));
@@ -2563,6 +2577,7 @@ export function with_over(steps, i, parts) {
 	if (!step || !parts) return out;
 	step.joins = step.filters.map((_, k) => (k && step.joins?.[k] === "or" ? "or" : "and"));
 	for (const f of parts.filters) {
+		if (holds_filter(step.filters, step.joins, f)) continue;
 		step.joins.push("and");
 		step.filters.push([...f]);
 	}

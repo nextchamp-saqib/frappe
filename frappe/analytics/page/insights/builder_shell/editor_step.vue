@@ -16,6 +16,9 @@ const props = defineProps({
 	preview_note: { type: String, default: "" },
 	// why it cannot be applied yet; empty when it can
 	why_not: { type: String, default: "" },
+	// why the last try failed (the site did not answer): said, while Apply and Save stay to try
+	// again (ticket 220, E2)
+	failed: { type: String, default: "" },
 	apply_label: { type: String, default: "" },
 	// a second action beside Apply, in its foot: a new column's "Save on Workspaces"
 	secondary_label: { type: String, default: "" },
@@ -71,8 +74,9 @@ function enter(e) {
 			<span
 				class="line-clamp-3 min-w-0 flex-1 px-1 text-sm text-ink-gray-5"
 				aria-live="polite"
-				:title="why_not"
-				>{{ why_not }}</span
+				:class="{ 'text-ink-red-4': !why_not && failed }"
+				:title="why_not || failed"
+				>{{ why_not || failed }}</span
 			>
 			<Button
 				v-if="secondary_label"

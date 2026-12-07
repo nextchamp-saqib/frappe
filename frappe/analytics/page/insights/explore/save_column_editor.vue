@@ -28,7 +28,8 @@ const users_words = ref("");
 if (saved_name)
 	change_words(call, saved_name, source.value, __).then((w) => (users_words.value = w));
 const saving = ref(false);
-const why_not = computed(() => (name.value.trim() ? why.value : __("Give the column a name")));
+// a failed save is said beside the button, which stays to try again (E2)
+const why_not = computed(() => (name.value.trim() ? "" : __("Give the column a name")));
 
 async function save() {
 	if (why_not.value || saving.value) return;
@@ -46,7 +47,12 @@ async function save() {
 </script>
 
 <template>
-	<EditorStep :why_not="why_not" :apply_label="__('Save on {0}', [source])" @apply="save">
+	<EditorStep
+		:why_not="why_not"
+		:failed="why"
+		:apply_label="__('Save on {0}', [source])"
+		@apply="save"
+	>
 		<label class="flex flex-col gap-1.5">
 			<span class="text-xs text-ink-gray-5">{{ __("Name") }}</span>
 			<TextInput

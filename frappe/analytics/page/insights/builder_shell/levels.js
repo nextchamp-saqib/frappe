@@ -278,6 +278,9 @@ export function fields_level(
 		fiscal = false,
 		grains = true,
 		new_column = true,
+		// a new column made here is picked here; else it is a column of the step alone (Group By:
+		// a column made from its list is a column, not a grouping; ticket 220, E3)
+		pick_made = true,
 	} = {}
 ) {
 	const self = self_of(v);
@@ -323,7 +326,9 @@ export function fields_level(
 		no_match: no_field_named(v),
 	};
 	if (new_column && makes_columns(v))
-		with_new_column(level, v, accept, (f) => row_of(f, { v, mode, fiscal, grains }));
+		with_new_column(level, v, accept, (f) =>
+			pick_made ? row_of(f, { v, mode, fiscal, grains }) : null
+		);
 	return level;
 }
 

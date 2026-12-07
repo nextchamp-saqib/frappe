@@ -157,6 +157,8 @@ const root = computed(() => {
 	const level = fields_level(ex, {
 		mode: "group",
 		accept: groupable,
+		// a column made from this list is a column of the step; grouped by it when picked (E3)
+		pick_made: false,
 		placeholder: __("Group by…"),
 		// one date by its grain: another grouping holds it already
 		grains: !step.value.group.some((g, k) => g.interval && k !== open.value.index),

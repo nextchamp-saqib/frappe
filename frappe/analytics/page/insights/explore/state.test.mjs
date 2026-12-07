@@ -646,6 +646,7 @@ test("related lists: the rest, in name order, waits behind All", () => {
 import {
   add_after,
   after_close,
+  holds_filter,
   count_result,
   filter_result,
   keep_for_source,
@@ -1008,12 +1009,12 @@ test("Group By again: a new step, counting the earlier step's field, unique", ()
   assert.equal(is_empty_step(new_step(SI)), false);
 });
 
-test("grammar A2: a step made after the values and closed before a pick leaves the chart as it was", () => {
+test("grammar A2, as ticket 220 E3 changed it: a step made after the values and closed before a pick stays, empty", () => {
   const first = new_step(SI);
   first.group = [{ field: "customer" }];
   for (const kind of ["group", "filters"]) {
     const { steps, at } = add_after([first], kind);
-    assert.deepEqual(after_close(steps, at, kind), [first]);
+    assert.equal(after_close(steps, at, kind).length, 2);
   }
   // a filtering step given Group By loses it again; its filter stays
   const filtered = add_after([first], "filters").steps;
@@ -2194,5 +2195,16 @@ test("a saved Metric's rows read as another value round-trip with its label (tic
       f === "net_amount" ? "Net Amount" : f
     ),
     "Recurring Revenue: Sum of Net Amount"
+  );
+});
+
+test("ticket 220 E4: a filter the step holds already, and with it, is not added twice", () => {
+  const paid = ["status", "=", "Paid"];
+  assert.equal(holds_filter([paid], ["and"], [...paid]), true);
+  assert.equal(holds_filter([paid], ["and"], ["status", "=", "Unpaid"]), false);
+  // one side of an "or" is not the step's own condition
+  assert.equal(
+    holds_filter([paid, ["x", "=", 1]], ["and", "or"], [...paid]),
+    false
   );
 });

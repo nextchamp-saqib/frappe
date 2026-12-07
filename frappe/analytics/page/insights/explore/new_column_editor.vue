@@ -426,16 +426,20 @@ const save_label = computed(() =>
 		: ""
 );
 const saving = ref(false);
+// a failed save is said beside the buttons, which stay to try again (E2)
+const save_failed = ref("");
+watch(made, () => (save_failed.value = ""), { deep: true });
 async function save_on_source() {
 	if (why_not.value || saving.value) return;
 	saving.value = true;
+	save_failed.value = "";
 	try {
 		box.value?.flush_number();
 		ex.make_column({ ...made.value, key: own_key });
 		await ex.save_column(own_key, made.value.label, { update: Boolean(saved_name) });
 		props.done(null);
 	} catch (e) {
-		server_why.value = e?.messages?.[0] || e?.message || __("It could not be saved");
+		save_failed.value = e?.messages?.[0] || e?.message || __("It could not be saved");
 	} finally {
 		saving.value = false;
 	}
@@ -461,6 +465,7 @@ onMounted(() =>
 			:preview_label="__('First rows')"
 			:preview_note="preview_note"
 			:why_not="why_not"
+			:failed="save_failed"
 			:apply_label="column ? __('Apply') : __('Add column')"
 			:secondary_label="save_label"
 			:secondary_busy="saving"

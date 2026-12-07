@@ -34,7 +34,7 @@ import { field_icon } from "../builder_shell/use_field_picker.js";
 import { field_state } from "../builder_shell/named_fields.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { value_formats } from "../builder_shell/result_format.js";
-import { keep_filters, range_of_condition } from "./state.js";
+import { holds_filter, keep_filters, range_of_condition } from "./state.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { back_words } from "./year_before.js";
 
@@ -480,6 +480,8 @@ function picked({ value, item, path, or = false }) {
 	);
 	// the condition a filter's "Or…" asked for: right after it, joined by "or" (S3)
 	const after = open.value.or_after;
+	// a filter the step holds already, and with it, is not added twice (ticket 220, E4)
+	if (at < 0 && after === undefined && holds_filter(filters, joins, filter)) return;
 	let placed = at;
 	if (at >= 0) filters[at] = filter;
 	else if (after !== undefined && after < filters.length) {
