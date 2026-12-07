@@ -615,10 +615,11 @@ test("the row's name is read whole before a cheaper text (Columns at 1024, ticke
 });
 
 test("the row's name takes what room there is before the other texts share it (ticket 219)", () => {
+  // the description's values read alike until late (`distinct`): it no longer takes the room first
   const cols = [
     { value: 190, head: 40, name: 100, extra: 24 },
     { value: 100, head: 50 },
-    { value: 330, head: 90 },
+    { value: 330, head: 90, distinct: 184 },
     { fixed: 176, value: 0 },
   ];
   // room for the name whole, not for the name and the source

@@ -99,6 +99,18 @@ export function plan_columns(
 	// ("Sacramento…"): a head is already at least its first word ("Outstanding…"), and every name
 	// of a table cut to its first word hides more than a head's last words (critic 7, dashboards
 	// #14 (d))
+	// the row's name (`name`) first, whole up to `most`: it tells the rows apart, and is cut after
+	// the other texts, a long description's too (216's ux 3)
+	const named = texts.find((i) => columns[i].name);
+	if (named !== undefined) {
+		const up_to = Math.min(
+			whole[named],
+			Math.max(width[named], most + (columns[named].extra || 0))
+		);
+		const take = Math.max(0, Math.min(up_to - width[named], free));
+		width[named] += take;
+		free -= take;
+	}
 	const apart = columns.map((c, i) => Math.min(whole[i], Math.max(width[i], c.distinct || 0)));
 	free = fill(width, apart, texts, free);
 	const eased = columns.map((c, i) =>
@@ -117,14 +129,6 @@ export function plan_columns(
 		free
 	);
 	const tight = texts.some((i) => width[i] < eased[i]);
-	// then the row's name (`name`) as whole as the room allows: it tells the rows apart, and is
-	// cut after the other texts (216's ux 3)
-	const named = texts.find((i) => columns[i].name);
-	if (named !== undefined) {
-		const take = Math.max(0, Math.min(whole[named] - width[named], free));
-		width[named] += take;
-		free -= take;
-	}
 	// then as many texts whole as the room allows, the cheapest first; the rest share what is left
 	for (const i of [...texts].sort((a, b) => whole[a] - width[a] - (whole[b] - width[b]))) {
 		const need = whole[i] - width[i];
