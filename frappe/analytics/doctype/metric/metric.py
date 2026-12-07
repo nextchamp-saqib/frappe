@@ -6,6 +6,7 @@ import json
 import frappe
 from frappe import _
 from frappe.analytics import engine, standard
+from frappe.analytics.api import columns_used
 from frappe.analytics.spec import (
 	MAX_VARIANT_DEPTH,
 	FormulaMetric,
@@ -74,6 +75,7 @@ class Metric(Document):
 			{
 				"Metric": {p.metric for p in saved_parts(metric)},
 				"Dataset": datasets_read(metric),
+				"Analytics Column": set(columns_used(Spec(metrics=(metric,)))),
 			},
 		)
 		self.type = (

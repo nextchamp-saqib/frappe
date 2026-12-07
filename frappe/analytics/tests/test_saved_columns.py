@@ -465,6 +465,55 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertEqual(got, {"Late": 2, "On time": 1})
 		frappe.db.delete("ToDo", {"description": ("like", "DL %")})
 
+	def test_a_standard_metric_or_chart_cannot_name_a_sites_column(self):
+		"""R279: an app's file cannot rely on a column one site made."""
+		save_column(
+			"ToDo",
+			"late",
+			{"if": [{"when": [["date", "<", "2026-01-01"]], "then": "Late"}]},
+			source_type="DocType",
+		)
+		spec = {"version": 2, "doctype": "ToDo", "aggregate": "count", "filters": [["late", "=", "Late"]]}
+		metric = frappe.get_doc(
+			{
+				"doctype": "Metric",
+				"metric_name": "DL Late",
+				"is_standard": 1,
+				"module": "Core",
+				"spec": frappe.as_json(spec),
+			}
+		)
+		# validate only: a save in developer mode would write the app's file
+		with (
+			patch.dict(frappe.conf, {"developer_mode": 1}),
+			self.assertRaisesRegex(frappe.ValidationError, "names only standard documents.*ToDo: late"),
+		):
+			metric.set_new_name()
+			metric.run_method("validate")
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "DL Late",
+				"chart_type": "Number",
+				"is_standard": 1,
+				"module": "Core",
+				"spec": frappe.as_json(
+					{
+						"version": 2,
+						"metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}],
+						"group_by": ["late"],
+					}
+				),
+			}
+		)
+		# validate only: a save in developer mode would write the app's file
+		with (
+			patch.dict(frappe.conf, {"developer_mode": 1}),
+			self.assertRaisesRegex(frappe.ValidationError, "names only standard documents.*ToDo: late"),
+		):
+			chart.set_new_name()
+			chart.run_method("validate")
+
 
 class TestSavedColumnsInRelatedFilters(SavedColumnsFixture):
 	"""D5: a saved column that reads through a link, named by a related value's filter."""

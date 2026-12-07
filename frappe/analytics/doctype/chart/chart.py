@@ -6,6 +6,7 @@ import json
 import frappe
 from frappe import _
 from frappe.analytics import OFTEN_GROUPED, engine, standard
+from frappe.analytics.api import columns_used
 from frappe.analytics.spec import (
 	Rows,
 	datasets_read,
@@ -101,7 +102,11 @@ class Chart(Document):
 					refuse_overlapping_ranges(spec)
 		standard.validate(
 			self,
-			{"Metric": saved_metrics(spec), "Dataset": datasets_read(spec)},
+			{
+				"Metric": saved_metrics(spec),
+				"Dataset": datasets_read(spec),
+				"Analytics Column": set(columns_used(spec)),
+			},
 		)
 		# stored in one canonical form, so a change shows as a change in the chart's history
 		self.spec = frappe.as_json(dump_stored(spec, self.chart_type), indent=1)
