@@ -2,12 +2,13 @@
 // values and its own parts, signs, brackets and numbers. A token is
 //   { v: id }       another value of the step, by its id: a rename follows it
 //   { part: k }     the formula's own k-th part, a value not shown on its own
-//   { op: "+" | "-" | "*" | "/" } | { p: "(" | ")" } | { n: "100" }
+//   { op: "+" | "-" | "*" | "/" | "^" } | { p: "(" | ")" } | { n: "100" }
+// `^` raises to a power as the engine reads it (Python's `**`): -a^2 is −(a²), 2^3^2 is 2^9.
 // The spec keeps it as text over keys, "({billed} - {owed}) / {billed} * 100" (spec part 10).
 
 import { with_mark } from "../builder_shell/field_groups.js";
 
-export const SIGN = { "+": "+", "-": "−", "*": "×", "/": "÷" };
+export const SIGN = { "+": "+", "-": "−", "*": "×", "/": "÷", "^": "^" };
 const ID = (s, a = []) => String(s).replace(/\{(\d+)\}/g, (_, k) => a[k] ?? "");
 
 /** The tokens as text: each value or part named by `name(token)`, signs as `sign` writes them. */
@@ -32,7 +33,7 @@ export function spec_text(tokens, key) {
  * key the formula cannot name. Null when the text is not one. */
 export function parse_text(text, ref) {
 	const tokens = [];
-	const re = /\s*(\{([^{}]+)\}|\d+(?:\.\d+)?|[-+*/()])/y;
+	const re = /\s*(\{([^{}]+)\}|\d+(?:\.\d+)?|[-+*/^()])/y;
 	let at = 0;
 	const s = String(text || "");
 	while (!/^\s*$/.test(s.slice(at))) {
@@ -77,14 +78,23 @@ export function problem(tokens, __ = ID) {
 	return "";
 }
 
-const SIGN_KEYS = { "+": "+", "-": "-", "*": "*", "/": "/", "×": "*", "÷": "/", "−": "-" };
-const BOUNDARY = /[\s+\-*/×÷−()]/;
+const SIGN_KEYS = {
+	"+": "+",
+	"-": "-",
+	"*": "*",
+	"/": "/",
+	"^": "^",
+	"×": "*",
+	"÷": "/",
+	"−": "-",
+};
+const BOUNDARY = /[\s+\-*/^×÷−()]/;
 
 /** The first word of typed text a box cannot read as it stands: up to its first sign or closing
  * bracket, as a name never holds one. */
 function first_word(text) {
 	return String(text || "")
-		.split(/[+*/×÷−)]|\s-|-\s/)[0]
+		.split(/[+*/^×÷−)]|\s-|-\s/)[0]
 		.trim();
 }
 
@@ -164,7 +174,22 @@ export function unknown_name(typed, labels, noun, __ = ID) {
 export function evaluate(tokens, value_of) {
 	let k = 0;
 	const peek = () => tokens[k];
+	// a sign before a value takes all of its power: -a^2 is −(a²)
 	function atom() {
+		if (peek()?.op === "-") {
+			k++;
+			return -atom();
+		}
+		return power();
+	}
+	// right to left, as 2^3^2 is 2^(3^2); the power may have its own sign
+	function power() {
+		const x = primary();
+		if (peek()?.op !== "^") return x;
+		k++;
+		return x ** atom();
+	}
+	function primary() {
 		const t = tokens[k++];
 		if (!t) throw new Error("end");
 		if (t.p === "(") {
@@ -172,7 +197,6 @@ export function evaluate(tokens, value_of) {
 			if (tokens[k++]?.p !== ")") throw new Error("bracket");
 			return x;
 		}
-		if (t.op === "-") return -atom();
 		if (t.v || t.part !== undefined) {
 			const x = value_of(t);
 			if (x === null || x === undefined || x === "") throw new Error("gap");
@@ -214,8 +238,18 @@ export function evaluate(tokens, value_of) {
  * unit of their parts. `format_of(token)` is a value's or part's own ("currency", "number", …). */
 export function unit_of(tokens, format_of) {
 	let k = 0;
-	// a typed number is "plain": it takes the unit of what it meets
+	// a typed number is "plain": it takes the unit of what it meets; a power of an amount is no
+	// amount, a power of a ratio is a ratio (growth over three years)
 	function atom() {
+		let x = primary();
+		while (tokens[k]?.op === "^") {
+			k++;
+			primary();
+			if (x !== "plain" && x !== "ratio") x = "number";
+		}
+		return x;
+	}
+	function primary() {
 		const t = tokens[k++];
 		if (!t) return "plain";
 		if (t.p === "(") {

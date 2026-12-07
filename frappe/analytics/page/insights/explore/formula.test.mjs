@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  evaluate,
   parse_text,
   read_typed,
+  spec_text,
   said_names,
   unit_of,
   unknown_name,
@@ -148,4 +150,31 @@ test("critic 6 #8: the word a box cannot read is named alone, not with the signs
     '"Grand Total" names more than one value: pick one from the list.'
   );
   assert.equal(unknown_name("Grand Total (inv", labels, "value"), "");
+});
+
+test("^ raises to a power as the engine reads it: -a^2 is −(a²), 2^3^2 is 2^9", () => {
+  const n = (x) => ({ n: String(x) });
+  const v = { v: "a" };
+  const of = () => 3;
+  assert.equal(evaluate([{ op: "-" }, v, { op: "^" }, n(2)], of), -9);
+  assert.equal(evaluate([n(2), { op: "^" }, n(3), { op: "^" }, n(2)], of), 512);
+  assert.equal(evaluate([n(2), { op: "^" }, { op: "-" }, n(1)], of), 0.5);
+  assert.equal(evaluate([v, { op: "*" }, n(2), { op: "^" }, n(2)], of), 12);
+});
+
+test("a formula with ^ reads back from the spec, so its chart opens editable", () => {
+  const tokens = parse_text("({now} / {then}) ^ (1 / 3) - 1", (k) => ({
+    v: k,
+  }));
+  assert.ok(tokens);
+  assert.equal(
+    spec_text(tokens, (t) => t.v),
+    "({now} / {then}) ^ (1 / 3) - 1"
+  );
+  assert.equal(
+    unit_of(tokens, () => "currency"),
+    "number"
+  );
+  const typed = read_typed("2^2", [], { final: true });
+  assert.deepEqual(typed.tokens, [{ n: "2" }, { op: "^" }, { n: "2" }]);
 });
