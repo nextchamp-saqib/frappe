@@ -4,6 +4,7 @@
 `mvp/central-site-design.md` part 4 reads them. The DocType holds one row on the 10th of each month
 of 2024 whose quantity is the month's number, so every value is worked out from the calendar."""
 
+import json
 import math
 
 import frappe
@@ -302,3 +303,40 @@ class TestPeriodsBack(IntegrationTestCase):
 				}
 			)
 		frappe.clear_last_message()
+
+	def test_a_saved_formula_of_saved_metrics_reads_a_part_periods_before(self):
+		"""Ticket 220 (C2): a formula of saved Metrics saved as a Metric, one part 3 months before,
+		reads as the same formula in a chart; the lock and the page name its parts."""
+		from frappe.analytics.engine import metric_parts
+
+		names = ("PB Qty", "PB Growth")
+		for name in names:
+			frappe.delete_doc("Metric", name, force=True, ignore_missing=True)
+		base = {k: v for k, v in flow().items() if k not in ("key", "label")}
+		frappe.get_doc(
+			{"doctype": "Metric", "metric_name": "PB Qty", "spec": json.dumps({"version": 2, **base})}
+		).insert()
+		formula = {
+			"version": 3,
+			"formula": "({p1} / {p2}) ^ (1 / 3) - 1",
+			"parts": [
+				{"metric": "PB Qty", "key": "p1"},
+				{"metric": "PB Qty", "key": "p2", "offset": {"periods": 3}},
+			],
+			"format": "percent",
+		}
+		try:
+			frappe.get_doc(
+				{"doctype": "Metric", "metric_name": "PB Growth", "spec": json.dumps(formula)}
+			).insert()
+			got = values(run(spec({"metric": "PB Growth", "key": "g"})))
+			# a percent reads its ratio as a percent, as a share does
+			self.assertAlmostEqual(got["2024-12-01"], ((12 / 9) ** (1 / 3) - 1) * 100)
+			self.assertIsNone(got["2024-02-01"])
+			self.assertEqual(metric_parts("PB Growth"), ["PB Qty", "PB Qty"])
+			from frappe.analytics.page.insights.api import metric_words
+
+			self.assertIn("PB Qty 3 periods before", metric_words(json.dumps(formula), "PB Growth"))
+		finally:
+			for name in reversed(names):
+				frappe.delete_doc("Metric", name, force=True, ignore_missing=True)

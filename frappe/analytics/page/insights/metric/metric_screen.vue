@@ -46,7 +46,7 @@ import MetricAbout from "./metric_about.vue";
 import MetricPanel from "./metric_panel.vue";
 import RenameDialog from "./rename_dialog.vue";
 import { METRIC_CARD_WIDTH, metric_card } from "./metric_card.js";
-import { narrowed_link } from "./metric_spec.js";
+import { narrowed_kind, narrowed_link } from "./metric_spec.js";
 import { is_used } from "./used_in.js";
 import { use_metric } from "./use_metric.js";
 
@@ -429,7 +429,12 @@ function report() {
 		});
 	// Explore opens on one DocType's rows: a formula has none of its own; a variant or a share
 	// opens on its base, with its filters
-	const explorable = saved && (!m.is_formula.value || m.is_narrowed.value) && !m.refused.value;
+	// a formula of Metrics read in other periods has no one base to open (ticket 220, C2)
+	const explorable =
+		saved &&
+		(!m.is_formula.value ||
+			(m.is_narrowed.value && narrowed_kind(m.doc.narrowed) !== "formula")) &&
+		!m.refused.value;
 	if (explorable)
 		actions.push({
 			label: __("Explore"),

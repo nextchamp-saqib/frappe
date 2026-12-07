@@ -11,11 +11,13 @@ from frappe.analytics.spec import (
 	MAX_VARIANT_DEPTH,
 	FormulaMetric,
 	Spec,
+	Time,
 	datasets_read,
 	dump_stored,
 	dump_stored_metric,
 	parse_stored,
 	parse_stored_metric,
+	periods_back,
 	rename_metric,
 	saved_parts,
 	variant_of,
@@ -68,8 +70,10 @@ class Metric(Document):
 		if isinstance(metric, FormulaMetric):
 			metric = self.validate_parts(metric)
 		# checked as a chart that held it would be: its DocType, its parent, its fields, its
-		# currency, and a formula's parts as Metrics the user may read
-		engine.check(Spec(metrics=(metric,)))
+		# currency, and a formula's parts as Metrics the user may read. A part read periods before
+		# is read over time: by month, as a chart of it is (ticket 220, C2)
+		over_time = any(periods_back(getattr(p, "offset", None)) for p in getattr(metric, "parts", ()))
+		engine.check(Spec(metrics=(metric,), time=Time(interval="month") if over_time else Time()))
 		standard.validate(
 			self,
 			{

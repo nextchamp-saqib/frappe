@@ -1797,9 +1797,17 @@ class Query:
 				or any(p.offset == kind for p in getattr(m, "parts", ()))
 			)
 
+		# a saved formula reads its parts before as an inline one does (ticket 220, C2): by its
+		# resolved formula, whose parts keep their ids
+		own = {
+			m.key: self.metrics[m.key]
+			if isinstance(m, SavedMetric) and isinstance(self.metrics.get(m.key), FormulaMetric)
+			else m
+			for m in self.spec.metrics
+		}
 		# a formula reads the values it names: those are read before too
-		keys = {m.key for m in self.spec.metrics if needs(m)}
-		by_key = {m.key: m for m in self.spec.metrics}
+		keys = {k for k, m in own.items() if needs(m)}
+		by_key = own
 		todo = list(keys)
 		while todo:
 			for ref in FORMULA_REF.findall(getattr(by_key.get(todo.pop()), "formula", None) or ""):
@@ -1814,7 +1822,7 @@ class Query:
 
 		spec = replace(
 			self.spec,
-			metrics=tuple(plain(m) for m in self.spec.metrics if m.key in keys),
+			metrics=tuple(plain(own[m.key]) for m in self.spec.metrics if m.key in keys),
 			order_by=(),
 			limit=None,
 			other=False,

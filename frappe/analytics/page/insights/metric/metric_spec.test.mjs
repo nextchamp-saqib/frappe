@@ -7,7 +7,9 @@ import {
   metric_fields,
   metric_inline,
   metric_spec,
+  narrowed_kind,
   narrowed_link,
+  narrows,
 } from "./metric_spec.js";
 
 const ROWS = {
@@ -168,4 +170,38 @@ test("a variant or a share opens Explore on its base with its filters (ticket 21
     metric: "Trial Signups",
     filters: [],
   });
+});
+
+test("a formula that reads a part periods before is kept as made, a formula, not a share (ticket 220, C2)", () => {
+  const growth = {
+    version: 3,
+    formula: "({p1} / {p2}) ^ (1 / 3) - 1",
+    parts: [
+      { metric: "Recurring Revenue", key: "p1" },
+      { metric: "Recurring Revenue", key: "p2", offset: { periods: 3 } },
+    ],
+    format: "percent",
+  };
+  assert.equal(narrows(growth), true);
+  assert.equal(narrowed_kind(growth), "formula");
+  const fields = metric_fields(growth);
+  assert.deepEqual(metric_spec(fields), growth);
+  const share = {
+    formula: "{part} / {whole}",
+    parts: [
+      { metric: "Trial Signups", key: "part", filters: [["paid", "=", 1]] },
+      { metric: "Trial Signups", key: "whole" },
+    ],
+  };
+  assert.equal(narrowed_kind(share), "share");
+  assert.equal(
+    narrows({
+      formula: "{a} - {b}",
+      parts: [
+        { metric: "A", key: "a" },
+        { metric: "B", key: "b" },
+      ],
+    }),
+    false
+  );
 });

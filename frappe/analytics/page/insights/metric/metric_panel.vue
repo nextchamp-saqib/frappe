@@ -17,6 +17,7 @@ import { amount_unit } from "../builder_shell/amount_unit.js";
 import FiltersSection from "../explore/filters_section.vue";
 import { go, metric_href } from "../explore_link.js";
 import { SPEC_AGGREGATES } from "../explore/state.js";
+import { narrowed_kind } from "./metric_spec.js";
 
 const props = defineProps({
 	m: { type: Object, required: true }, // use_metric()
@@ -431,7 +432,11 @@ const format_text = computed(() =>
 		<template v-if="m.is_formula.value">
 			<Section
 				v-if="m.is_narrowed.value"
-				:title="doc.type === 'Variant' ? __('Variant') : __('Share')"
+				:title="
+					{ variant: __('Variant'), share: __('Share'), formula: __('Formula') }[
+						narrowed_kind(doc.narrowed)
+					]
+				"
 				:can_add="false"
 				:count="1"
 				data-section="narrowed"
@@ -444,6 +449,10 @@ const format_text = computed(() =>
 						doc.type === "Variant"
 							? __(
 									"It counts what its base counts, narrowed by these filters: a change to its base reaches it."
+							  )
+							: narrowed_kind(doc.narrowed) === "formula"
+							? __(
+									"Each part is a saved Metric, read in the period it says: a change to them reaches it."
 							  )
 							: __(
 									"Both sides count the same rows of its base: a change to its base reaches it."

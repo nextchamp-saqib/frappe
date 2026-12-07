@@ -81,6 +81,7 @@ from frappe.analytics.spec import (
 	parse_source,
 	parse_steps,
 	parse_stored_metric,
+	periods_back,
 	refuse,
 	saved_parts,
 	variant_of,
@@ -1736,7 +1737,7 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 			text += ", " + _("counting only those where {0}").format(narrowed_words(metric.filters, base))
 		return text
 	if isinstance(metric, FormulaMetric):
-		names = {p.key: getattr(p, "metric", None) or p.label or p.key for p in metric.parts}
+		names = {p.key: part_words(p) for p in metric.parts}
 		text = _("Computed as {0}").format(readable_formula(metric.formula, names))
 		if metric.filters:
 			first = next((p.metric for p in saved_parts(metric)), None)
@@ -1756,6 +1757,20 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 	if metric.over_time == "to_date":
 		text += ", " + _("a balance: every row up to each period's end")
 	return text
+
+
+def part_words(part) -> str:
+	"""A formula's part by its Metric's name, and the period it reads when not its own: "Recurring
+	Revenue 3 periods before" (ticket 220, C2)."""
+	name = getattr(part, "metric", None) or part.label or part.key
+	offset = getattr(part, "offset", None)
+	if offset == "year":
+		return _("{0} a year before").format(name)
+	if n := periods_back(offset):
+		return (
+			_("{0} the period before").format(name) if n == 1 else _("{0} {1} periods before").format(name, n)
+		)
+	return name
 
 
 @frappe.whitelist()

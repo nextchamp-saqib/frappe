@@ -37,12 +37,13 @@ import { amount_unit } from "../builder_shell/amount_unit.js";
 import { cell_text, value_formats } from "../builder_shell/result_format.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { go, new_metric_href } from "../explore_link.js";
-import { resting_on } from "./formula.js";
-import { back_words, before_token, token_before } from "./year_before.js";
+import { resting_on, spec_text } from "./formula.js";
+import { against_of, back_words, before_token, token_before } from "./year_before.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { kind_of } from "./new_columns.js";
 import { list_rows } from "./result_columns.js";
 import {
+	before_of,
 	INTERVALS,
 	number_keys,
 	numbers_with,
@@ -314,8 +315,12 @@ function blocked(n) {
 	if (!reads_own_rows(step.value?.source))
 		return __("Only a value of a DocType's or a Dataset's rows");
 	if (n.show_as) return __("An added column is saved with the chart");
-	// a share of a saved Metric is one Metric; any other formula is the chart's
-	if (n.kind === "formula" && !share_base(n)) return __("A formula is saved with the chart");
+	// a share of a saved Metric is one Metric; any other formula is one when it names saved
+	// Metrics only (ticket 220, C2)
+	if (n.kind === "formula" && !share_base(n) && saved_formula(n).unsaved)
+		return __("Save {0} as a Metric first: a formula Metric names saved Metrics", [
+			saved_formula(n).unsaved,
+		]);
 	if (n.kind === "formula" && share_base(n).kind !== "saved")
 		return __("Save {0} as a Metric first: a share names a saved Metric", [
 			product_name(share_base(n)),
@@ -557,6 +562,44 @@ function where_level(n) {
 			},
 		],
 	};
+}
+// A formula's text and parts as a Metric holds them (ticket 220, C2): each value it names, its own
+// part or another value of the chart, is a saved Metric (narrowed or not), read in its own period
+// or N periods before. `unsaved` names the first that is not one, or is shown another way.
+function saved_formula(n) {
+	const parts = [];
+	let unsaved = "";
+	const part_of = (x, offset) => {
+		if (!x || x.kind !== "saved" || x.show_as) {
+			unsaved ||= x ? product_name(x) : __("a value");
+			return "x";
+		}
+		const filters = x.where?.length ? x.where.map((f) => [...f]) : null;
+		const same = parts.find(
+			(p) =>
+				p.metric === x.name &&
+				JSON.stringify(p.filters || null) === JSON.stringify(filters) &&
+				JSON.stringify(p.offset || null) === JSON.stringify(offset || null)
+		);
+		if (same) return same.key;
+		const key = `p${parts.length + 1}`;
+		parts.push({
+			metric: x.name,
+			key,
+			...(filters ? { filters } : {}),
+			...(offset ? { offset } : {}),
+		});
+		return key;
+	};
+	const formula = spec_text(n.tokens || [], (t) => {
+		if (t.part !== undefined) return part_of(n.parts?.[t.part]);
+		const x = shown.value.find((v) => v.id === before_of(t.v));
+		const before = token_before(t.v);
+		if (!before) return part_of(x);
+		const back = before.back === undefined ? step.value.year_back || null : before.back;
+		return part_of(x, against_of(back));
+	});
+	return { formula, parts, unsaved };
 }
 // -- a share (decision 2 A): the value's rows where a condition holds, over all its rows, as one
 // formula whose two parts count the same rows. "Only where…" on it narrows both.
@@ -1128,6 +1171,13 @@ function metric_doc(n) {
 			format: "percent",
 		};
 		if (only.length) spec.filters = only.map((f) => [...f]);
+		return { name: n.label || product_name(n), spec };
+	}
+	// a formula of saved Metrics: one Metric whose parts name them, each at its own period
+	if (n.kind === "formula") {
+		const { formula, parts } = saved_formula(n);
+		const spec = { version: 3, formula, parts, format: format_of(n) };
+		if (filters.length) spec.filters = filters.map((f) => [...f]);
 		return { name: n.label || product_name(n), spec };
 	}
 	const field = field_of(n.field);

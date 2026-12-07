@@ -70,15 +70,36 @@ export function metric_fields(spec) {
 	};
 }
 
-/** Whether a stored spec narrows another Metric: a variant (`metric` and `filters`), or a formula
- * with filters of its own or on a part (a share). */
+/** Whether a stored spec is kept as Explore made it and said in words: a variant (`metric` and
+ * `filters`), a formula with filters of its own or on a part (a share), or one that reads a part
+ * some periods before (ticket 220, C2), which the page's typed formula cannot say. */
 export function narrows(s) {
 	if (!s) return false;
 	if (s.metric !== undefined) return true;
 	return (
 		s.formula !== undefined &&
-		(Boolean(s.filters?.length) || (s.parts || []).some((p) => p.filters?.length))
+		(Boolean(s.filters?.length) || (s.parts || []).some((p) => p.filters?.length || p.offset))
 	);
+}
+
+/** What a kept spec (`narrows`) is: "variant", "share" (`{part} / {whole}` of one Metric whose part
+ * alone is narrowed, as `api.share_of` reads it) or "formula". */
+export function narrowed_kind(s) {
+	if (!s) return null;
+	if (s.metric !== undefined) return "variant";
+	const [part, whole, ...rest] = s.parts || [];
+	const share =
+		part &&
+		whole &&
+		!rest.length &&
+		part.metric &&
+		part.metric === whole.metric &&
+		part.filters?.length &&
+		!whole.filters?.length &&
+		!part.offset &&
+		!whole.offset &&
+		String(s.formula).replace(/ /g, "") === `{${part.key}}/{${whole.key}}`;
+	return share ? "share" : "formula";
 }
 
 /** What Explore opens a variant or a share on (`narrows`): its base Metric with the filters that
