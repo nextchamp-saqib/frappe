@@ -19,7 +19,7 @@ from pypika.utils import format_alias_sql
 
 import frappe
 from frappe import _
-from frappe.analytics.calculated import is_calculated
+from frappe.analytics.calculated import Column, is_calculated
 from frappe.analytics.links import (
 	Links,
 	check_path,
@@ -30,7 +30,16 @@ from frappe.analytics.links import (
 	related_query,
 	select_terms,
 )
-from frappe.analytics.spec import ZERO_WHEN_EMPTY, AllOf, AnyOf, RangeGroup, Related, leaves, refuse
+from frappe.analytics.spec import (
+	ZERO_WHEN_EMPTY,
+	AllOf,
+	AnyOf,
+	RangeGroup,
+	Related,
+	is_currency_code,
+	leaves,
+	refuse,
+)
 from frappe.analytics.terms import aggregate_term, filter_criterion, range_case
 from frappe.utils import get_datetime, getdate
 from frappe.utils.data import get_first_day_of_the_week
@@ -475,17 +484,21 @@ class StepQuery:
 		self.source = source
 		self.derived = derived
 		self.metric = metric
+		self.made = {}  # a new column's key -> its term
+
+	def new_column(self, d) -> Column:
+		return Column(d, StepFields(self), self.derived)
 
 	def term(self, name):
 		if name in self.derived:
 			d = self.derived[name]
 			if is_calculated(d):
-				frappe.throw(
-					_("Make {0} in the first step: a new column is made on a DocType's rows").format(
-						frappe.bold(d.label or d.key)
-					),
-					title=_("New column"),
-				)
+				# made in DuckDB on the rows, checked as on a DocType's (`calculated.Column`)
+				if d.key not in self.made:
+					column = self.new_column(d)
+					column.check()
+					self.made[d.key] = column.term(for_filtering=False)
+				return self.made[d.key]
 			if isinstance(d, Related):
 				return Field(self.source.related_column(d))
 			if d.field in self.derived and isinstance(self.derived[d.field], RangeGroup):
@@ -512,13 +525,20 @@ class StepQuery:
 
 	def fieldtype_of(self, name) -> str | None:
 		if name in self.derived:
-			return derived_fieldtype(self.derived[name])
+			d = self.derived[name]
+			return self.new_column(d).fieldtype_of_result() if is_calculated(d) else derived_fieldtype(d)
+		if "." in name and name not in self.source.columns:
+			self.source.linked_column(name)
 		column = self.source.columns.get(name)
 		return column.fieldtype if column else None
 
 	def column_meta(self, name):
 		if name in self.derived:
-			return derived_group_column(self.derived[name])
+			d = self.derived[name]
+			if is_calculated(d):
+				self.term(name)
+				return self.new_column(d).column()
+			return derived_group_column(d)
 		if "." in name and name not in self.source.columns:
 			self.source.linked_column(name)
 		c = self.source.columns[name]
@@ -580,6 +600,79 @@ class StepQuery:
 		q = q.limit(limit).offset(start)
 		total = self.source.run(count)[0]["_n"]
 		return self.source.run(q), total
+
+
+class StepFields:
+	"""What a new column (`calculated.Column`) asks of the rows it is made on, for a step's or a
+	Dataset's rows in DuckDB: a column, a path through a Link column, or another value the spec
+	makes, by the same names as on a DocType's rows."""
+
+	dialect = "duckdb"
+
+	def __init__(self, query: StepQuery):
+		self.query = query
+		self.source = query.source
+		self.doctype = query.source.label
+
+	def has(self, name: str) -> bool:
+		if name in self.source.columns:
+			return True
+		if "." not in name:
+			return False
+		try:
+			self.source.linked_column(name)
+			return True
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+			return False
+
+	def fieldtype_of(self, name: str, derived: dict) -> str:
+		fieldtype = self.query.fieldtype_of(name)
+		c = self.source.columns.get(name)
+		return "Check" if c and c.get("check") else fieldtype
+
+	def column(self, name: str) -> dict:
+		if name not in self.source.columns:
+			self.source.linked_column(name)
+		c = self.source.columns[name]
+		return {
+			"fieldtype": c.fieldtype,
+			"options": c.options,
+			"label": c.label or name,
+			"path_label": c.get("path_label") or c.label or name,
+		}
+
+	def field_term(self, name: str, derived: dict, *, for_filtering: bool = False):
+		return self.query.term(name)
+
+	def condition(self, item, derived: dict, *, for_filtering: bool = True):
+		return self.query.condition(item)
+
+	def currency_path_of(self, name: str | None, derived: dict) -> str | None:
+		"""The column a row's currency of an amount is read from, or its one code."""
+		if name in derived:
+			d = derived[name]
+			return self.query.new_column(d).currency_path() if is_calculated(d) else None
+		c = self.source.columns.get(name)
+		return (c.get("currency_field") or c.get("currency")) if c else None
+
+	def currency_said(self, said: str) -> str:
+		if is_currency_code(said):
+			return said
+		c = self.source.columns.get(said)
+		if c and c.fieldtype == "Link" and c.options == "Currency":
+			return said
+		if c and (path := self.currency_path_of(said, {})):
+			return path
+		frappe.throw(
+			_(
+				"{0} does not say a currency: name a currency, a Link to Currency, or an amount that says its own"
+			).format(frappe.bold(said)),
+			title=_("Currency"),
+		)
+
+	def period(self, unit: str, term):
+		return DuckDateTrunc(unit, term)
 
 
 def arrow_type(fieldtype):

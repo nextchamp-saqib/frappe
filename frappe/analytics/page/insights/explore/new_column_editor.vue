@@ -35,7 +35,7 @@ import {
 	typed_value,
 	why_not as column_why_not,
 } from "./new_columns.js";
-import { is_numeric, related_of, source_of, spec_filters } from "./state.js";
+import { is_numeric, related_of, source_of, spec_filters, steps_for } from "./state.js";
 import { list_columns, list_rows } from "./result_columns.js";
 import { cell_text, value_formats } from "../builder_shell/result_format.js";
 import { left_out_note } from "../chart/chart_config.js";
@@ -326,6 +326,8 @@ async function ask(column) {
 	try {
 		const out = await call("frappe.analytics.page.insights.api.preview_column", {
 			source: source_of(ex.steps.value, at.value, {}),
+			// a later step's rows are the steps before it, run
+			steps: at.value > 0 ? steps_for(ex.steps.value, at.value, {}) : undefined,
 			column: { ...column, key },
 			calculated: spec_columns({ calculated: earlier_columns(s, own_key) }),
 			filters: s.filters.length ? spec_filters(s.filters, s.joins) : undefined,

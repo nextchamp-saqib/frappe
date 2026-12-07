@@ -14,6 +14,7 @@ import re
 
 from pypika import functions as fn
 from pypika.terms import Case, Criterion, Term, ValueWrapper
+from pypika.utils import format_alias_sql
 
 import frappe
 from frappe import _, _lt
@@ -210,7 +211,7 @@ class Column:
 				start, end = (
 					self.ref(p, for_filtering) if p else ValueWrapper(today()) for p in (c.start, c.end)
 				)
-				return DateDiff(end, start)
+				return self.days_between(start, end)
 			case FirstSet():
 				terms = []
 				for p in c.paths:
@@ -233,7 +234,7 @@ class Column:
 			case TextColumn():
 				text = fn.Trim(self.ref(c.path, for_filtering))
 				if c.take == "first_word":
-					space = Locate(" ", text)
+					space = self.locate(" ", text)
 					text = Case().when(space > 0, fn.Substring(text, 1, space - 1)).else_(text)
 				if c.case == "lower":
 					text = fn.Lower(text)
@@ -241,7 +242,26 @@ class Column:
 					text = fn.Upper(text)
 				return fn.NullIf(text, ValueWrapper(""))
 			case PeriodColumn():
+				if self.on_rows:
+					return self.links.period(c.interval, self.ref(c.path, for_filtering))
 				return DateTrunc(c.interval, self.ref(c.path, for_filtering))
+
+	# a step's or a Dataset's rows are read in DuckDB (`steps.StepFields`), the rest in the site's
+	# database
+
+	@property
+	def on_rows(self) -> bool:
+		return getattr(self.links, "dialect", None) == "duckdb"
+
+	def days_between(self, start: Term, end: Term) -> Term:
+		if self.on_rows:
+			return DuckDaysBetween(start, end)
+		return DateDiff(end, start)
+
+	def locate(self, needle: str, text: Term) -> Term:
+		if self.on_rows:
+			return fn.Function("strpos", text, ValueWrapper(needle))
+		return Locate(needle, text)
 
 	def arithmetic(self, node, for_filtering: bool) -> Term:
 		kind = node[0]
@@ -519,6 +539,20 @@ class Column:
 			if c.interval == "hour":
 				out["time_zone"] = get_system_timezone()
 		return out
+
+
+class DuckDaysBetween(Term):
+	"""`end` - `start` in whole days in DuckDB, each read as a date, as MariaDB's DATEDIFF reads
+	them: a time of day does not count."""
+
+	def __init__(self, start: Term, end: Term, alias=None):
+		super().__init__(alias=alias)
+		self.start, self.end = start, end
+
+	def get_sql(self, with_alias=False, **kwargs):
+		start, end = (t.get_sql(with_alias=False, **kwargs) for t in (self.start, self.end))
+		sql = f"date_diff('day', CAST({start} AS DATE), CAST({end} AS DATE))"
+		return format_alias_sql(sql, self.alias, **kwargs) if with_alias and self.alias else sql
 
 
 def _is_time_text(value: str) -> bool:

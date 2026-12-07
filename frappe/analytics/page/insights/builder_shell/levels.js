@@ -49,6 +49,9 @@ function self_of(v) {
 	const s = v.step.value?.source;
 	return s?.type === "DocType" ? s.name : null;
 }
+// a new column is made on a DocType's rows in the site's database, on a Dataset's or a later step's
+// in DuckDB, with the same kinds (`steps.StepFields`)
+const makes_columns = (v) => Boolean(v.step.value?.source && v.make_column);
 /** The step's filters as a spec holds them. */
 export function step_filters(v) {
 	const s = v.step.value;
@@ -315,7 +318,7 @@ export function fields_level(
 			.map((f) => row_of({ ...f, label: f.label }, { v, mode, fiscal, grains })),
 		no_match: no_field_named(v),
 	};
-	if (new_column && self && v.make_column)
+	if (new_column && makes_columns(v))
 		with_new_column(level, v, accept, (f) => row_of(f, { v, mode, fiscal, grains }));
 	return level;
 }
@@ -849,7 +852,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 				{ label: "", items: list.filter((f) => !f.made).map(row) },
 			].filter((g) => g.items.length),
 		};
-		if (!self || !v.make_column) return level;
+		if (!makes_columns(v)) return level;
 		const fits = new Set(list.map((f) => f.fieldtype));
 		return with_new_column(
 			level,

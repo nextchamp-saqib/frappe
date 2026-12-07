@@ -1942,15 +1942,9 @@ def doctype_rows(query: Rows, start: int, limit: int, with_name: bool = False) -
 def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = None) -> dict:
 	"""A page of a step's rows: of `source` when the request ran the step with its own filters."""
 	source = source or engine.load_step(query.source.step, query.steps)
-	derived = query.related_by_key()
+	derived = {**query.related_by_key(), **query.calculated_by_key()}
 	dq = StepQuery(source, derived)
 	columns = list(query.columns) or list(source.columns)
-	if query.calculated:
-		refuse(
-			_("Make {0} in the first step: a new column is made on a DocType's rows").format(
-				query.calculated[0].label or query.calculated[0].key
-			)
-		)
 	for name in engine.filter_fields_of(*query.filters):
 		if name not in source.columns and name not in derived and "." not in name:
 			frappe.throw(_("{0} has no column {1}").format(source.label, frappe.bold(name)))
