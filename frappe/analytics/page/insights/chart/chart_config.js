@@ -238,18 +238,28 @@ export function reading_words(columns = [], env = {}) {
 	return parts.join("");
 }
 
-/** A value asked in one currency (the engine's `convert`, ticket 210): "In USD, at each day's
- * rate", or why it is shown in each currency instead: a row with no rate, rates the reader may not
- * read. */
+/** Why a value asked in one currency (the engine's `convert`, ticket 210) is shown in each
+ * currency instead: a row with no rate, rates the reader may not read. What it is in is said in
+ * the card's own words (`convert_words`). */
 export function convert_note(convert, env = {}) {
 	const entries = convert || [];
 	const why = [...new Set(entries.map((c) => c.not_converted).filter(Boolean))];
-	if (why.length)
-		return translate(env, "In each currency: {0}", [
-			why.map((w) => String(w).replace(/<[^>]*>/g, "")).join("; "),
-		]);
+	if (!why.length) return "";
+	return translate(env, "In each currency: {0}", [
+		why.map((w) => String(w).replace(/<[^>]*>/g, "")).join("; "),
+	]);
+}
+
+/** A converted value in the card's own words, after its period (M3): " · in USD, at each day's
+ * rate", or " · in each currency" when it could not be converted (R6's words). A page that says
+ * `convert_note` beside it (`why_said`) says only the first: the note begins "In each currency". */
+export function convert_words(convert, env = {}, { why_said = false } = {}) {
+	const entries = convert || [];
+	if (!entries.length) return "";
+	if (entries.some((c) => c.not_converted))
+		return why_said ? "" : ` · ${translate(env, "in each currency")}`;
 	const to = [...new Set(entries.map((c) => c.to))];
-	return to.length === 1 ? translate(env, "In {0}, at each day's rate", [to[0]]) : "";
+	return to.length === 1 ? ` · ${translate(env, "in {0}, at each day's rate", [to[0]])}` : "";
 }
 
 /** What a result says beside it: what a permission narrows, and the rows a number leaves out.
@@ -1430,6 +1440,17 @@ function table_config(shape, options, fmt, env) {
 	const told = (c) => (c.kind === "group" || c.kind === "time") && !printed.has(c.name);
 	if (records.length > 1 && !shape.columns.some(told))
 		for (const c of shape.columns) if (c.kind === "group") printed.delete(c.name);
+	// or when the rows the others leave read alike: a month per currency says its currency in a
+	// column, the fewest that tell the rows apart (210's review)
+	const alike = () => {
+		const shown = shape.columns.filter(told);
+		const keys = new Set(records.map((r) => JSON.stringify(shown.map((c) => r[c.name]))));
+		return shown.length && keys.size < records.length;
+	};
+	for (const c of shape.columns) {
+		if (records.length < 2 || !alike()) break;
+		if (c.kind === "group" && printed.has(c.name)) printed.delete(c.name);
+	}
 	const __ = (text, args) => translate(env, text, args);
 	const columns = shape.columns
 		.filter((column) => !printed.has(column.name))

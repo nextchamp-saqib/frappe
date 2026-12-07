@@ -16,7 +16,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { reading_words, result_note } from "../chart/chart_config.js";
+import { convert_words, reading_words, result_note } from "../chart/chart_config.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
@@ -425,9 +425,12 @@ const own_date_words = computed(() => {
 });
 const period_text = computed(() => {
 	const text = period_only.value;
-	return text && !is_number.value
-		? text + reading_words(result.value?.columns || [], { __ })
-		: text;
+	if (!text) return text;
+	// a value in one currency says so after its period, a Number too (M3)
+	const words = convert_words(result.value?.convert, { __ });
+	return is_number.value
+		? text + words
+		: text + reading_words(result.value?.columns || [], { __ }) + words;
 });
 const period_only = computed(() => {
 	if (rows_mode.value) return "";

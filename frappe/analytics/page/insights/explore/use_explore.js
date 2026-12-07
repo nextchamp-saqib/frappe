@@ -367,12 +367,14 @@ export function use_explore(props, { embedded = false } = {}) {
 	const current_mode = computed(() => (step.value ? mode(step.value) : "rows"));
 	// a number without a group, with an interval, and a Number grouped by its date: its last
 	// period against the one before, read whether or not it has rows, as a saved Number reads it
-	// (grammar U10, critic 7 #4); another grouping beside the date keeps its currencies apart
+	// (grammar U10, critic 7 #4); another grouping beside the date keeps its currencies apart. A
+	// Number with no group reads as a dashboard's card does: a rolling range against the span
+	// before (210's review)
 	const compares = (i) => {
 		const s = steps.value[i];
 		return (
 			Boolean(s?.compare && !s.group.length) ||
-			(type_at(i) === "Number" && s.group.some((g) => g.interval))
+			(type_at(i) === "Number" && s && (!s.group.length || s.group.some((g) => g.interval)))
 		);
 	};
 	const spec = computed(() =>

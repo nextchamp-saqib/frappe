@@ -14,6 +14,7 @@ import {
   goes_across,
   result_note,
   convert_note,
+  convert_words,
   DEFAULT_SLICES,
   format_period,
   point_for_event,
@@ -898,10 +899,17 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       {},
       ENV
     );
-    // each amount prints its own currency: the columns that only say it are not drawn
+    // each amount prints its own currency: of the columns that only say it, the one that tells
+    // Retail's two rows apart is drawn (210's review), the other not
     assert.deepEqual(
       config.table.columns.map((c) => c.name),
-      ["customer_group", "Net Sales", "Invoices", "Outstanding"]
+      [
+        "customer_group",
+        "company.default_currency",
+        "Net Sales",
+        "Invoices",
+        "Outstanding",
+      ]
     );
     // a reader of one currency (the engine sends the amounts in it, its groups kept apart): the
     // columns that only say it are not drawn either
@@ -1016,6 +1024,54 @@ describe("amounts of several currencies (ticket 80): one number each, never thei
       ENV
     ).component_props;
     assert.equal(new Set(twin.y).size, 2);
+  });
+
+  test("a month per currency in a table says each row's currency (210's review)", () => {
+    const AMOUNT = {
+      ...SALES,
+      label: "Amount",
+      currency_field: "currency",
+      currencies: ["EUR", "GBP", "INR"],
+    };
+    const CUR = {
+      name: "currency",
+      label: "Currency",
+      kind: "group",
+      fieldtype: "Data",
+      currency_group: true,
+      currency_apart: true,
+    };
+    const config = chart_config(
+      "Bar",
+      [MONTH, CUR, AMOUNT],
+      [
+        ["2026-01-01", "EUR", 10],
+        ["2026-01-01", "GBP", 20],
+        ["2026-01-01", "INR", 30],
+      ],
+      {},
+      ENV
+    );
+    assert.equal(config.type, "table");
+    assert.deepEqual(
+      config.table.columns.map((c) => c.name),
+      ["period", "currency", SALES.name]
+    );
+    // one row a month: the amounts print their currency, and no column repeats it
+    const one = chart_config(
+      "Table",
+      [MONTH, CUR, AMOUNT],
+      [
+        ["2026-01-01", "EUR", 10],
+        ["2026-02-01", "GBP", 20],
+      ],
+      {},
+      ENV
+    );
+    assert.deepEqual(
+      one.table.columns.map((c) => c.name),
+      ["period", SALES.name]
+    );
   });
 
   test("each company's amounts are in its own currency, on an axis of its own", () => {
@@ -2654,29 +2710,37 @@ test("past the cap, a row's total still adds every value across, as its drill re
   assert.equal(table.rows[0]["n@total"], 30);
 });
 
-test("a value in one currency says so, or why it shows in each currency (ticket 210)", () => {
+test("a value in one currency says so in the card's words, and why it shows in each currency in its note (tickets 210, 212)", () => {
+  const converted = [{ metric: "mrr", to: "USD", rates: "Rates" }];
+  const not_converted = [
+    {
+      metric: "mrr",
+      to: "USD",
+      rates: "Rates",
+      not_converted:
+        "No rate from INR to USD on or before 03-01-2025 in <strong>Rates</strong>",
+    },
+  ];
+  assert.equal(convert_words(converted), " · in USD, at each day's rate");
+  assert.equal(convert_words(not_converted), " · in each currency");
+  // a page whose note says it does not say it twice
+  assert.equal(convert_words(not_converted, {}, { why_said: true }), "");
   assert.equal(
-    convert_note([{ metric: "mrr", to: "USD", rates: "Rates" }]),
-    "In USD, at each day's rate"
+    convert_words(converted, {}, { why_said: true }),
+    " · in USD, at each day's rate"
   );
+  assert.equal(convert_words(undefined), "");
+  assert.equal(convert_note(converted), "");
   assert.equal(
-    convert_note([
-      {
-        metric: "mrr",
-        to: "USD",
-        rates: "Rates",
-        not_converted:
-          "No rate from INR to USD on or before 03-01-2025 in <strong>Rates</strong>",
-      },
-    ]),
+    convert_note(not_converted),
     "In each currency: No rate from INR to USD on or before 03-01-2025 in Rates"
   );
   assert.equal(convert_note(undefined), "");
   assert.equal(
     result_note({
-      convert: [{ to: "USD" }],
+      convert: converted,
       limited_by: [{ doctype: "Company", values: ["K"], count: 1 }],
     }),
-    "In USD, at each day's rate · Shows only what you can read: K"
+    "Shows only what you can read: K"
   );
 });

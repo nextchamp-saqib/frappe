@@ -113,3 +113,22 @@ test("a Dataset's amount in one currency reads back as stored, and only a sum, a
   assert.equal(metric_spec({ ...fields, date_field: null }).convert, undefined);
   assert.equal(metric_spec({ ...fields, convert_to: null }).convert, undefined);
 });
+
+test("a DocType's amount in one currency, its rates from Currency Exchange, reads back as stored (ticket 212)", () => {
+  const stored = {
+    version: 2,
+    doctype: "Sales Invoice",
+    aggregate: "sum",
+    field: "base_net_total",
+    date_field: "posting_date",
+    convert: { to: "USD", rates: { doctype: "Currency Exchange" } },
+    format: "currency",
+  };
+  const fields = { ...metric_fields(stored), document_type: "Sales Invoice" };
+  assert.equal(fields.convert_rates, "doctype:Currency Exchange");
+  assert.deepEqual(metric_spec(fields), stored);
+  assert.deepEqual(
+    metric_spec({ ...fields, convert_rates: "Exchange Rates" }).convert.rates,
+    { dataset: "Exchange Rates" }
+  );
+});

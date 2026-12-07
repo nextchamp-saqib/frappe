@@ -17,11 +17,9 @@ export function input_alias(name, taken = []) {
 	return out;
 }
 
-/** "Bills as bills", or "Bills" when its name is its Dataset's own, scrubbed. */
+/** "Bills as bills": the chip always names what the SQL reads it by (210's review). */
 export function input_label(input) {
-	return input.alias === input_alias(input.dataset)
-		? input.dataset
-		: `${input.dataset} as ${input.alias}`;
+	return `${input.dataset} as ${input.alias}`;
 }
 
 /** What the form says of the roles that read a Query Dataset but not one of its inputs (R232):

@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { reading_words, result_note } from "../chart/chart_config.js";
+import { convert_words, reading_words, result_note } from "../chart/chart_config.js";
 import ChartNote from "../chart/chart_note.vue";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -331,7 +331,9 @@ const subtitle = computed(() => {
 							locale: host.locale,
 							day: value_formats(host).day,
 					  })
-					: __("Any time")) + reading_words(result.value?.columns || [], { __ }),
+					: __("Any time")) +
+				reading_words(result.value?.columns || [], { __ }) +
+				convert_words(result.value?.convert, { __ }, { why_said: true }),
 		}),
 		own: own_conditions.value,
 		__,

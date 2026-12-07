@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { result_note } from "../chart/chart_config.js";
+import { convert_words, result_note } from "../chart/chart_config.js";
 import { describe_filters } from "../dashboard/card_filters.js";
 import { number_empty } from "../empty_words.js";
 import { plural } from "../explore/state.js";
@@ -63,9 +63,14 @@ const panel_open = ref(true);
 
 // what the reader's permissions let them read: said once, under the number, for the number, the
 // chart by month and the rows alike (critic 5 A-6)
-const limited = computed(() =>
-	result_note(m.number.value || m.by_month.value || m.rows.value, { __ })
-);
+const limited = computed(() => {
+	const r = m.number.value || m.by_month.value || m.rows.value;
+	// a value in one currency says so here, as a card says it after its period (M3)
+	const words = convert_words(r?.convert, { __ }, { why_said: true }).replace(/^ · /, "");
+	return [words && words[0].toUpperCase() + words.slice(1), result_note(r, { __ })]
+		.filter(Boolean)
+		.join(" · ");
+});
 const number = computed(() =>
 	m.number.value
 		? number_figures(m.number.value.columns, m.number.value.rows, { locale: host.locale, __ })

@@ -601,7 +601,7 @@ const spoken = computed(
 						</span>
 					</span>
 				</component>
-				<!-- the signed change only; what it is compared with is its title and its spoken name (S4) -->
+				<!-- the signed change, then what it is compared with, as text a pointer need not find (210's review; S4 had it in the title alone) -->
 				<div
 					v-if="delta_text"
 					class="flex min-w-0 items-center gap-1 text-sm text-ink-gray-5"
@@ -629,6 +629,13 @@ const spoken = computed(
 						:class="tone"
 						data-number-delta
 						>{{ delta_text }}</span
+					>
+					<span
+						v-if="delta.caption"
+						class="min-w-0 truncate"
+						aria-hidden="true"
+						data-number-caption
+						>{{ delta.caption }}</span
 					>
 				</div>
 			</template>

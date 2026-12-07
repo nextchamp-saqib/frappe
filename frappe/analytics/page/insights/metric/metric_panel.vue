@@ -328,9 +328,9 @@ const says_format = computed(() => {
 	const f = m.fields.value.find((x) => x.fieldname === doc.field);
 	return ["Currency", "Percent", "Int"].includes(f?.fieldtype);
 });
-// -- a Dataset's amount in each currency (R1), or in one, each row at its own day's rate (ticket 210)
+// -- an amount in each currency (R1), or in one, each row at its own day's rate (tickets 210, 212)
 const can_convert = computed(() => {
-	if (m.is_formula.value || !doc.dataset || !doc.date_field) return false;
+	if (m.is_formula.value || !(doc.dataset || doc.document_type) || !doc.date_field) return false;
 	if (!["sum", "avg", "min", "max"].includes(SPEC_AGGREGATES[doc.aggregate])) return false;
 	return m.fields.value.find((x) => x.fieldname === doc.field)?.fieldtype === "Currency";
 });
@@ -338,7 +338,26 @@ const CURRENCY_WAYS = [
 	{ label: __("In each currency"), value: "each" },
 	{ label: __("In one currency"), value: "one" },
 ];
-const lists = reactive({ currencies: [], rates: [], loaded: false });
+// where rates come from: Currency Exchange where the site has it, then the Datasets of rates,
+// each with the currencies its rates convert to
+const lists = reactive({ rates: [], loaded: false });
+const rate_source = computed(() => lists.rates.find((r) => r.value === doc.convert_rates));
+// the "In" list: the currencies the chosen rates convert to; one kept from before that they do
+// not stays, and the line under it says so
+const to_options = computed(() => {
+	const to = rate_source.value?.to || [];
+	const out = to.map((c) => ({ label: c, value: c }));
+	if (doc.convert_to && !to.includes(doc.convert_to))
+		out.unshift({ label: doc.convert_to, value: doc.convert_to });
+	return out;
+});
+const no_rates_to = computed(
+	() =>
+		lists.loaded &&
+		rate_source.value &&
+		doc.convert_to &&
+		!rate_source.value.to.includes(doc.convert_to)
+);
 const currency_way = computed({
 	get: () => (doc.convert_to ? "one" : "each"),
 	set: (v) => {
@@ -346,29 +365,22 @@ const currency_way = computed({
 			doc.convert_to = doc.convert_rates = null;
 			return;
 		}
-		load_rate_lists();
-		doc.convert_to = doc.convert_to || "USD";
-		doc.convert_rates = doc.convert_rates || lists.rates[0]?.value || null;
+		load_rate_lists().then(() => {
+			doc.convert_rates = doc.convert_rates || lists.rates[0]?.value || null;
+			const to = rate_source.value?.to || [];
+			doc.convert_to = doc.convert_to || (to.includes("USD") ? "USD" : to[0]) || "USD";
+		});
 	},
 });
 let rate_lists = null;
 function load_rate_lists() {
-	rate_lists ||= Promise.all([
-		call("frappe.client.get_list", {
-			doctype: "Currency",
-			filters: { enabled: 1 },
-			fields: ["name"],
-			limit_page_length: 0,
-			order_by: "name asc",
-		}),
-		call("frappe.analytics.page.insights.api.get_rate_datasets"),
-	])
-		.then(([currencies, rates]) => {
-			lists.currencies = (currencies || []).map(({ name }) => ({
-				label: name,
-				value: name,
+	rate_lists ||= call("frappe.analytics.page.insights.api.get_rate_sources")
+		.then((rates) => {
+			lists.rates = (rates || []).map((r) => ({
+				label: r.label,
+				value: r.kind === "DocType" ? `doctype:${r.name}` : r.name,
+				to: r.to || [],
 			}));
-			lists.rates = (rates || []).map((r) => ({ label: r, value: r }));
 			lists.loaded = true;
 			if (doc.convert_to && !doc.convert_rates)
 				doc.convert_rates = lists.rates[0]?.value || null;
@@ -594,8 +606,8 @@ const format_text = computed(() =>
 						<span>{{ __("In") }}</span>
 						<Select
 							:options="
-								lists.currencies.length
-									? lists.currencies
+								to_options.length
+									? to_options
 									: [{ label: doc.convert_to, value: doc.convert_to }]
 							"
 							v-bind="bind('convert_to')"
@@ -604,18 +616,23 @@ const format_text = computed(() =>
 						<span>{{ __("Rates from") }}</span>
 						<Select
 							:options="lists.rates"
-							:placeholder="__('A Dataset of rates')"
+							:placeholder="__('Where the rates are')"
 							v-bind="bind('convert_rates')"
 							data-metric="convert_rates"
 						/>
 						<p class="col-span-2 text-p-sm text-ink-gray-5" data-metric="convert-line">
 							{{
-								lists.rates.length || !lists.loaded
+								no_rates_to
+									? __(
+											"{0} has no rates to {1}: pick a currency its rates convert to.",
+											[rate_source.label, doc.convert_to]
+									  )
+									: lists.rates.length || !lists.loaded
 									? __(
 											"Each row at the latest rate on or before its date. If a row has none, it shows in each currency and says why."
 									  )
 									: __(
-											"No Dataset holds rates yet: make one with the columns from_currency, to_currency, date and exchange_rate."
+											"This site has no rates: make a Dataset with the columns from_currency, to_currency, date and exchange_rate."
 									  )
 							}}
 						</p>

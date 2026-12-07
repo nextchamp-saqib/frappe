@@ -46,9 +46,10 @@ export function metric_fields(spec) {
 		date_field: s.date_field || null,
 		filters: (s.filters || []).map((f) => (Array.isArray(f) ? [...f] : f)),
 		currency: s.currency || null,
-		// in one currency (ticket 210): which, and the Dataset of rates each row's rate comes from
+		// in one currency (tickets 210, 212): which, and where each row's rate comes from: a
+		// Dataset by its name, a DocType (Currency Exchange) as `rates_value` says it
 		convert_to: s.convert?.to || null,
-		convert_rates: s.convert?.rates?.dataset || null,
+		convert_rates: s.convert ? rates_value(s.convert.rates) : null,
 		// how each period reads: absent, what happened in it; `to_date`, everything up to its end
 		over_time: s.over_time || null,
 		end_date_field: null,
@@ -111,8 +112,11 @@ export function metric_spec(d, before = null) {
 		if (d.date_field) out.date_field = d.date_field;
 		if (d.over_time) out.over_time = d.over_time;
 		if (d.currency) out.currency = d.currency;
-		if (converts(d, aggregate))
-			out.convert = { to: d.convert_to, rates: { dataset: d.convert_rates } };
+		if (converts(d, aggregate)) {
+			out.convert = { to: d.convert_to, rates: rates_of(d.convert_rates) };
+			// a conversion is a key of version 2, on a DocType too (ticket 212)
+			out.version = 2;
+		}
 	}
 	const format = d.currency ? "currency" : String(d.format || "Number").toLowerCase();
 	if (format !== "number") out.format = format;
@@ -122,11 +126,24 @@ export function metric_spec(d, before = null) {
 	return out;
 }
 
-/** Whether the page's fields read a Dataset's amount in one currency: a sum, an average, a lowest
- * or a highest of a Dataset's value with a date, a currency and its rates named. */
+const DOCTYPE_RATES = "doctype:";
+/** Where rates come from, as the page's one field holds it: a Dataset's name, or `doctype:` and
+ * the DocType's (Currency Exchange). */
+export function rates_value(rates) {
+	if (!rates) return null;
+	return rates.doctype ? `${DOCTYPE_RATES}${rates.doctype}` : rates.dataset || null;
+}
+export function rates_of(value) {
+	return String(value).startsWith(DOCTYPE_RATES)
+		? { doctype: String(value).slice(DOCTYPE_RATES.length) }
+		: { dataset: value };
+}
+
+/** Whether the page's fields read an amount in one currency: a sum, an average, a lowest or a
+ * highest of a DocType's or a Dataset's value with a date, a currency and its rates named. */
 export function converts(d, aggregate = SPEC_AGGREGATES[d.aggregate || "Count"]) {
 	return Boolean(
-		d.dataset &&
+		(d.dataset || d.document_type) &&
 			d.field &&
 			d.date_field &&
 			d.convert_to &&
