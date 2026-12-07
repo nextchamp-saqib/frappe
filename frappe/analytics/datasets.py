@@ -871,11 +871,14 @@ def query_read(doc, limit: int, label: str, timeout: int | None = None):
 	import duckdb
 
 	timeout = timeout or TIMEOUT
-	wrapped = limited_query(doc.query or "", limit, label)
 	aliases = [i.alias for i in doc.inputs]
 	con = duckdb.connect(":memory:", config={"enable_external_access": False})
 	times = []
 	try:
+		# a typo is DuckDB's syntax error, said where the person typed it, before the check that
+		# would call any first word but SELECT a write
+		con.extract_statements(doc.query or "")
+		wrapped = limited_query(doc.query or "", limit, label)
 		for i in doc.inputs:
 			table, as_of = input_table(i.dataset, label)
 			times.append(as_of)

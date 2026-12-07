@@ -259,3 +259,27 @@ test("the type picker makes a column the key, or no longer", () => {
   assert.equal(key(null).key_column, "name");
   assert.equal(key("name").key_column, null);
 });
+
+test("a Query Dataset's refusals say what to do, never to ask for access (ticket 210)", () => {
+  const outside = refusal(
+    "The query: its query reads <strong>partners</strong>, which is none of its inputs: bills, accounts",
+    ""
+  );
+  assert.deepEqual(
+    [outside.kind, outside.message, outside.detail],
+    [
+      "input",
+      "partners is not one of its inputs",
+      "Add it with + Dataset, or read one of: bills, accounts",
+    ]
+  );
+  const duck = refusal(
+    'The query: DuckDB refused its query: Parser Error: syntax error at or near "selec"',
+    ""
+  );
+  assert.deepEqual(
+    [duck.kind, duck.message, duck.detail],
+    ["database", "DuckDB refused this query", 'syntax error at or near "selec"']
+  );
+  assert.ok(refusal("Something else went wrong", "").detail);
+});

@@ -498,7 +498,7 @@ const input_menu = (input) => [
 const sql_hint = computed(() =>
 	kind.value === "Query"
 		? __(
-				"A SELECT in DuckDB's SQL over the Datasets above, each by its name: read-only, for at most 15 seconds. Its rows are stored, and refreshed after theirs."
+				"A SELECT in DuckDB's SQL over the Datasets above, each by its name: read-only, for at most 15 seconds. Its rows are stored: refreshed as set under Rows, and after each of theirs."
 		  )
 		: source.value
 		? __(

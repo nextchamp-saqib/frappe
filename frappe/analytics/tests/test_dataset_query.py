@@ -263,9 +263,19 @@ class TestQueryDataset(IntegrationTestCase):
 			"select 1 as a) x; create table z as select 42 as q; select * from (select q as a from z",
 			"select 1 as a) x; set threads=64; select * from (select 1 as a",
 		):
-			with self.subTest(query=query), self.assertRaisesRegex(frappe.ValidationError, "one SELECT"):
+			# refused as it is typed (not one statement that parses), else as the wrapper holds it
+			with (
+				self.subTest(query=query),
+				self.assertRaisesRegex(frappe.ValidationError, "one SELECT|Parser Error"),
+			):
 				page_api.run_dataset_query(query, kind="Query", inputs=inputs)
 			frappe.clear_last_message()
+
+	def test_a_typo_is_duckdbs_syntax_error_not_a_write(self):
+		inputs = '[{"dataset": "DQ Bills", "alias": "b"}]'
+		with self.assertRaisesRegex(frappe.ValidationError, "DuckDB refused its query: Parser Error"):
+			page_api.run_dataset_query("selec bill from b", kind="Query", inputs=inputs)
+		frappe.clear_last_message()
 
 	def test_it_reads_no_file(self):
 		"""DuckDB runs with no file access: a file named in its SQL is not read."""

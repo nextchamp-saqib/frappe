@@ -20,6 +20,21 @@ export function refusal(text, query, __ = ID) {
 				"Only a SELECT or WITH … SELECT is run. Changing rows belongs in a script or a form, not here."
 			),
 		};
+	// a Query Dataset's (ticket 210): a name that is none of its inputs, and DuckDB's own words
+	const outside = said.match(/its query reads (\S+), which is none of its inputs: (.*)$/i);
+	if (outside)
+		return {
+			kind: "input",
+			message: __("{0} is not one of its inputs", [outside[1]]),
+			detail: __("Add it with + Dataset, or read one of: {0}", [outside[2]]),
+		};
+	const duck = said.match(/DuckDB refused its query:\s*([\s\S]*)$/i);
+	if (duck)
+		return {
+			kind: "database",
+			message: __("DuckDB refused this query"),
+			detail: duck[1].replace(/^Parser Error:\s*/i, ""),
+		};
 	if (/ran longer than (\d+) seconds/i.test(said)) {
 		const seconds = said.match(/ran longer than (\d+) seconds/i)[1];
 		return {
@@ -74,5 +89,10 @@ export function refusal(text, query, __ = ID) {
 			message: __("The database refused this query"),
 			detail: refused[1] || "",
 		};
-	return { kind: "other", message: said || __("The query could not run"), detail: "" };
+	// never empty: a page's refusal with no words of its own says to ask for access
+	return {
+		kind: "other",
+		message: said || __("The query could not run"),
+		detail: __("Change the query and run it again."),
+	};
 }
