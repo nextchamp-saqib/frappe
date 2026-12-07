@@ -395,6 +395,12 @@ class TestSavedColumns(SavedColumnsFixture):
 		columns.forget()
 		[entry] = [c for c in columns_list() if c["name"] == name]
 		self.assertIn("gone", entry["problem"])
+		# one that reads a Dataset the reader may not read is not shown them, as in the pickers
+		tier = save_column(BILLS, "tier", {"first_set": ["account.partner.tier"]})
+		self.as_user(OUTSIDER)
+		listed = [c["name"] for c in columns_list()]
+		self.assertIn(name, listed)
+		self.assertNotIn(tier, listed)
 
 	def test_a_saved_column_on_a_doctype(self):
 		save_column(

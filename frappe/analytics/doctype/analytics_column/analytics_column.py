@@ -10,6 +10,8 @@ from frappe.analytics.spec import MAX_CALCULATED_DEPTH, Related, Rows, Source, k
 from frappe.model.document import Document
 from frappe.utils import strip_html
 
+DOCTYPE = "Analytics Column"
+
 
 class AnalyticsColumn(Document):
 	# begin: auto-generated types
@@ -232,8 +234,11 @@ def column_users(name: str) -> dict:
 @frappe.whitelist()
 @frappe.read_only()
 def columns_list() -> list[dict]:
-	"""The list "Columns" under Definitions (decision 4 A): every saved column the user may read,
-	with what it does, what uses it, and why it no longer reads, if it does not (R251, R252)."""
+	"""The list "Columns" under Definitions (decision 4 A): every saved column the user may compute,
+	with what it does, what uses it, and why it no longer reads, if it does not (R251, R252). One
+	that reads a DocType or a Dataset they may not read is left out, as the pickers leave it out."""
+	from frappe.analytics.api import source_denied
+
 	check_enabled()
 	out = []
 	for row in frappe.get_list(
@@ -251,6 +256,8 @@ def columns_list() -> list[dict]:
 		order_by="modified desc",
 		limit_page_length=0,
 	):
+		if source_denied(row.source_type, row.source) or source_denied(DOCTYPE, row.name):
+			continue
 		doc = frappe.get_doc("Analytics Column", row.name)
 		used = users(row.name)
 		entry = {

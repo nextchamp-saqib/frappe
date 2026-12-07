@@ -136,7 +136,7 @@ const empty_words = computed(() =>
 		:message="__('No saved columns yet')"
 		:detail="
 			__(
-				'A new column made in Explore, such as Days to First Paid, is saved on its DocType or Dataset with Save on <source>. Every chart and Metric on it can then use it.'
+				'A new column made in Explore, such as Days to First Paid, is saved on its DocType or Dataset from the column: Save on Workspaces. Every chart and Metric on it can then use it.'
 			)
 		"
 		:actions="[{ key: 'explore', label: __('Open Explore'), icon: 'lucide-compass' }]"
