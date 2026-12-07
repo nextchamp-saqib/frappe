@@ -28,6 +28,7 @@ import {
 	without_column,
 } from "./new_columns.js";
 import { meta_now } from "./meta.js";
+import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { INTERVALS, mode } from "./state.js";
 
 const ex = inject("explore");
@@ -130,6 +131,18 @@ function open_item(key) {
 		if (el && k >= 0) edit(el, k);
 	});
 }
+// Make a new column offers a value of related records too, which arrives as a column of the
+// rows, not as a "Sum of" value (ticket 220, L3)
+function with_related(level) {
+	const related = related_group(ex, () => true);
+	if (related)
+		level.groups.push({
+			...related,
+			label: "",
+			items: related.items.map((it) => ({ ...it, label: __("From related records…") })),
+		});
+	return level;
+}
 function add({ anchor, opener }) {
 	if (!is_list.value)
 		return (open.value = {
@@ -137,36 +150,20 @@ function add({ anchor, opener }) {
 			opener,
 			index: -1,
 			current: [],
-			root: new_column_level(),
+			root: with_related(new_column_level()),
 		});
 	open.value = { anchor, opener, index: -1, current: [], root: list_root(-1) };
 }
 // a value of related records is made where it is picked (Filters, Values, Group By): here it is
-// named and saved on the source, for every chart
+// named and saved on the source, for every chart. Its row opens on that step, as a new column's
+// opens on its editor with its "Save on …" (one way to save a column; ticket 220, L2)
 function saved_level(it) {
 	const source = __(step.value?.source?.label || step.value?.source?.name || "");
 	return {
-		title: label_of(it.key),
-		groups: [
-			{
-				label: "",
-				items: [
-					{
-						key: "__save_on_source",
-						label: __("Save on {0}…", [source]),
-						hint: __("a column of {0} for every chart", [source]),
-						hint_always: true,
-						icon: "lucide-save",
-						next: () => ({
-							kind: "editor",
-							title: __("Save on {0}", [source]),
-							component: SaveColumnEditor,
-							props: { fieldname: it.key, label: label_of(it.key) },
-						}),
-					},
-				],
-			},
-		],
+		kind: "editor",
+		title: __("Save on {0}", [source]),
+		component: SaveColumnEditor,
+		props: { fieldname: it.key, label: label_of(it.key) },
 	};
 }
 function edit(el, k) {
@@ -245,6 +242,12 @@ function picked({ item, value, path }) {
 		const key = ex.make_column(value);
 		if (is_list.value && !o.edit && !shown.value.includes(key))
 			set_shown([...shown.value, key]);
+		return;
+	}
+	if (is_related_pick(path || [])) {
+		const field = related_pick(path, value, step.value.calculated);
+		const key = field && ex.take(field);
+		if (key && is_list.value && !shown.value.includes(key)) set_shown([...shown.value, key]);
 		return;
 	}
 	const row = [...(path || [])].reverse().find((p) => p.field);

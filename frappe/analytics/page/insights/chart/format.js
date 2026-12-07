@@ -37,9 +37,17 @@ export function format_value(value, column, host = {}, row = null) {
 		const currency = own || column?.currency;
 		if (own) df.options = "currency";
 		const doc = currency ? { currency } : undefined;
+		if (kind === "Percent") return percent_text(host, value, df.precision);
 		return String(host.format(value, df, doc));
 	}
 	return String(value);
+}
+
+/** A percent as Desk prints a number of its decimals, then "%": every cell of a column has the
+ * same decimals ("20.00%" beside "18.54%"); Desk's own Percent drops a value's trailing zeros
+ * (ticket 220, L5). */
+export function percent_text(host, value, precision = 2) {
+	return `${host.format(value, { fieldtype: "Float", precision: precision ?? 2 })}%`;
 }
 
 /** format_value bound to this island's host; call it in a component's setup. */

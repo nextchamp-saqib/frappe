@@ -91,6 +91,38 @@ describe("axis charts", () => {
     );
   });
 
+  test("ticket 220 L6: a percent beside counts ends its axis at 100% when its values fit", () => {
+    const SHARE = {
+      name: "share",
+      label: "Active %",
+      kind: "metric",
+      fieldtype: "Percent",
+      format: "Percent",
+      precision: 2,
+    };
+    const rows = [
+      ["2026-01-01", 102, 64.71],
+      ["2026-02-01", 180, 71.19],
+    ];
+    const props = chart_config(
+      "Bar",
+      [MONTH, COUNT, SHARE],
+      rows,
+      {},
+      ENV
+    ).component_props;
+    assert.deepEqual(props.y2, ["share"]);
+    assert.deepEqual([props.y2Axis.min, props.y2Axis.max], [0, 100]);
+    const past = chart_config(
+      "Bar",
+      [MONTH, COUNT, SHARE],
+      [["2026-01-01", 1, 140]],
+      {},
+      ENV
+    );
+    assert.equal(past.component_props.y2Axis.max, undefined);
+  });
+
   test("a time column is the x axis, read oldest first, and each metric is a series", () => {
     const config = chart_config(
       "Line",

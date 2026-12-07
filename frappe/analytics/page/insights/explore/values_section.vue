@@ -771,8 +771,14 @@ function edit(el, k) {
 		opener: el,
 		index: k,
 		current: current_of(shown.value[k]),
-		// a formula opens in its editor, its list a Back away
-		depth: shown.value[k].kind === "formula" && !shown.value[k].show_as ? 1 : 0,
+		// a formula opens in its editor, its list a Back away; a share opens on what can be done
+		// to it (Only where…, Save as Metric), its formula one step on (ticket 220, L1)
+		depth:
+			shown.value[k].kind === "formula" &&
+			!shown.value[k].show_as &&
+			!share_base(shown.value[k])
+				? 1
+				: 0,
 	};
 }
 const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));

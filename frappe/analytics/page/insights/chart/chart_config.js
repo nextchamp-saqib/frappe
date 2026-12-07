@@ -745,6 +745,14 @@ function axis_config(type, shape, options, fmt, env) {
 			props.y = first.map((m) => m.name);
 			props.y2 = second.map((m) => m.name);
 			props.y2Axis = { format: (value) => fmt.compact(value, second[0]) };
+			// a percent beside counts: its ticks follow the counts' axis, which can run it past 100%
+			// (ticket 220, L6); one whose values all lie between 0 and 100 ends at 100
+			const shares = second.flatMap((m) => shape.records.map((r) => to_number(r[m.name])));
+			if (
+				second.every((m) => metric_format(m) === "Percent") &&
+				shares.every((v) => v == null || (v >= 0 && v <= 100))
+			)
+				Object.assign(props.y2Axis, { min: 0, max: 100 });
 			props.yAxis.format = (value) => fmt.compact(value, first[0]);
 		} else {
 			props.y = metrics.map((m) => m.name);

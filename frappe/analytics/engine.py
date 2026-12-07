@@ -2700,8 +2700,20 @@ def inline_balances(metric) -> bool:
 	)
 
 
+def adds_amounts(metric, query) -> bool:
+	"""Whether a formula with no format of its own adds and subtracts amounts alone ({revenue} -
+	{credits}): it is an amount, in their currency, as an arithmetic column of amounts is (ticket
+	220, L4). A product or a ratio of amounts is a number."""
+	if not isinstance(metric, FormulaMetric) or metric.format != "number" or metric.show_as:
+		return False
+	if re.sub(r"\{[^}]+\}|[\s()+-]", "", metric.formula or ""):
+		return False
+	parts = query.parts_of(metric)
+	return bool(parts) and all(metric_column(p, query)["fieldtype"] == "Currency" for p in parts)
+
+
 def metric_column(metric, query):
-	fmt = FORMAT_FIELDTYPES[metric.format]
+	fmt = "Currency" if adds_amounts(metric, query) else FORMAT_FIELDTYPES[metric.format]
 	aggregate = metric.aggregate if isinstance(metric, AggregateMetric) else None
 	if (own := query.value_types.get(metric.key)) and (own != "Int" or fmt not in ("Currency", "Percent")):
 		# the first or last date of the rows is a date, whatever the number's format says; whole

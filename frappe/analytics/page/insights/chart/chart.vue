@@ -10,6 +10,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { chart_config, point_for_event } from "./chart_config.js";
 import { short_amount } from "./short_amount.js";
+import { percent_text } from "./format.js";
 import ChartNote from "./chart_note.vue";
 import RingReadout from "./ring_readout.vue";
 import ResultTable from "./result_table.vue";
@@ -63,7 +64,12 @@ const env = {
 	__,
 	// as desk prints a field of the column's type
 	format: host.format
-		? (value, column, currency) => host.format(value, desk_df(column), { currency })
+		? (value, column, currency) => {
+				const df = desk_df(column);
+				return df.fieldtype === "Percent"
+					? percent_text(host, value, df.precision)
+					: host.format(value, df, { currency });
+		  }
 		: undefined,
 	// Desk's short form ("₹ 4 Cr"), an amount in a currency written in other groups in its own
 	// ("$ 53.3 M"): the one short form of short_amount.js

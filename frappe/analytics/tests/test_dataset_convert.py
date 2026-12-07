@@ -380,6 +380,18 @@ class TestDatasetConvert(IntegrationTestCase):
 			frappe.db.delete("Analytics Column", {"source": BILLS})
 			columns.forget()
 
+	def test_a_formula_adding_and_subtracting_amounts_is_an_amount_in_their_currency(self):
+		"""Ticket 220 (L4): {a} - {b} of two amounts in USD, its format not said, is an amount in USD;
+		a ratio of them is a number."""
+		make()
+		a, b = metric(), {**metric(), "key": "again"}
+		for formula, fieldtype in (("{billed} - {again}", "Currency"), ("{billed} / {again}", "Float")):
+			result = frappe.analytics.run({"version": 2, "metrics": [a, b, {"key": "f", "formula": formula}]})
+			column = result["columns"][-1]
+			self.assertEqual(column["fieldtype"], fieldtype, formula)
+			if fieldtype == "Currency":
+				self.assertEqual(column["currency"], "USD")
+
 	def test_an_arithmetic_of_amounts_on_a_later_step_is_an_amount_in_their_currency(self):
 		"""Ticket 220 (N3): a new column over a step's amounts in USD, its format not said, is an
 		amount in USD, as a group and as a value."""
