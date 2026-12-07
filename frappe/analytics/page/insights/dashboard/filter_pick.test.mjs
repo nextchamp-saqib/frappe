@@ -288,6 +288,20 @@ test("critic 6 #26: + Filter's options Desk keeps for itself (Series, Is Opening
     { key: "naming_series", group: "Other fields" },
     { key: "is_opening", group: "Other fields" },
   ]);
+  // a Dataset's columns under its name (ticket 219)
+  const fmt = (t, a = []) => t.replace(/\{(\d)\}/g, (_, k) => a[k]);
+  const of_ws = record_groups(
+    [],
+    1,
+    (r) => r,
+    fmt,
+    [{ fieldname: "first_paid", dataset: "Workspaces" }, ...options],
+    (f) => f.fieldname
+  );
+  assert.deepEqual(of_ws.groups, [
+    { label: "Columns of Workspaces", items: ["first_paid"] },
+    { label: "Options", items: ["order_type"] },
+  ]);
   // none of the cards' own: no Options heading
   assert.deepEqual(record_groups(records, 2, (r) => r.doctype).groups, [
     { label: "Records", items: ["Territory"] },
