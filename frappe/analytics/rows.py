@@ -17,7 +17,7 @@ from frappe.analytics import engine
 from frappe.analytics.currency import currency_columns
 from frappe.analytics.links import Links, derived_group_column, fields_by_label, need_read
 from frappe.analytics.periods import end_before, moment_before, period_last, period_span
-from frappe.analytics.spec import FORMULA_REF, AggregateMetric, FormulaMetric, Spec, dump, parse
+from frappe.analytics.spec import FORMULA_REF, AggregateMetric, DocTypeStep, FormulaMetric, Spec, dump, parse
 from frappe.analytics.steps import StepQuery
 from frappe.analytics.terms import as_json_value, column_of, like_text
 from frappe.utils import getdate
@@ -45,6 +45,12 @@ def rows(spec: Spec, point=None, metric=None, start=0, limit=50, options=None) -
 
 	if isinstance(m, FormulaMetric):
 		return formula_parts(q, m, point)
+	step = q.steps.get(m.step)
+	if isinstance(step, DocTypeStep) and step.summed:
+		# a point's own records, each beside its amount in one currency, not the sums the value read
+		q.steps[m.step] = replace(
+			step, fields=("name", *(f for f in step.fields if f != "name")), summed=None
+		)
 	if m.step and point.get("time") is not None and not q.interval:
 		# a step's period grouped again is drawn as time (`StepQuery.column_meta`): its point is that group
 		step = q.load_step(m.step)

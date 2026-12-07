@@ -543,8 +543,9 @@ class Query:
 		elif isinstance(resolved, AggregateMetric) and resolved.doctype and self.reads_rows(resolved):
 			# its rows read as a step's: what the site's database cannot do with them runs in DuckDB
 			within = self.convert_window() if resolved.convert else None
-			fields = self.rows_fields(resolved)
-			resolved = replace(resolved, step=doctype_step(self.steps, resolved, fields, within))
+			summed = self.summed(resolved)
+			fields = self.rows_fields(resolved, records=not summed)
+			resolved = replace(resolved, step=doctype_step(self.steps, resolved, fields, within, summed))
 		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
 		if isinstance(resolved, FormulaMetric):
@@ -627,16 +628,28 @@ class Query:
 			)
 		return True
 
-	def rows_fields(self, metric) -> tuple[str, ...]:
-		"""The fields a DocType metric's rows are read with as a step's: `name`, and the field each
-		name the query reads on them starts with (`customer` of `customer.territory`), a request's
-		filters and a related value's `via` included."""
+	def summed(self, metric) -> str | None:
+		"""The aggregate the database applies per day, currency and group to a DocType metric that
+		only converts, so its sum, lowest or highest crosses into DuckDB as those rows, not as
+		records, and no cap of records holds it (R251): each day's sum at that day's rate is each
+		row at its own date's rate. None when its rows are read as records: an average (its count
+		too), a value with a column made in the query, or one read by the hour."""
+		if not metric.convert or metric.aggregate not in ("sum", "min", "max"):
+			return None
+		if self.derived or self.hourly():
+			return None
+		return metric.aggregate
+
+	def rows_fields(self, metric, records: bool = True) -> tuple[str, ...]:
+		"""The fields a DocType metric's rows are read with as a step's: `name` (with `records`),
+		and the field each name the query reads on them starts with (`customer` of
+		`customer.territory`), a request's filters and a related value's `via` included."""
 		meta = frappe.get_meta(metric.doctype)
 		named = [metric.field, metric.date_field]
 		named += filter_fields_of(*metric.filters, *self.filters, *self.extra_filters)
 		named += [g.field for g in self.group_by if hasattr(g, "field")]
 		named += [d.via for d in self.derived.values() if isinstance(d, Related) and d.via]
-		out = ["name"]
+		out = ["name"] if records else []
 		for name in filter(None, named):
 			head = name.split(".", 1)[0]
 			if name not in self.derived and head not in out and source_has_field(meta, head):
@@ -2907,17 +2920,48 @@ def dataset_source(name: str, step: DatasetStep) -> StepSource:
 	return datasets.source(name, step.dataset)
 
 
-def doctype_step(steps: dict, metric: AggregateMetric, fields: tuple, within: tuple | None = None) -> str:
+def doctype_step(
+	steps: dict,
+	metric: AggregateMetric,
+	fields: tuple,
+	within: tuple | None = None,
+	summed: str | None = None,
+) -> str:
 	"""The name of the step that reads `metric`'s DocType's rows in `steps` (`DocTypeStep`), added
-	when it is not there."""
+	when it is not there; summed per day, currency and group by the database with `summed`."""
 	step = DocTypeStep(metric.doctype, fields)
 	if metric.convert:
-		step = DocTypeStep(metric.doctype, fields, metric.convert, metric.field, metric.date_field, within)
+		step = DocTypeStep(
+			metric.doctype, fields, metric.convert, metric.field, metric.date_field, within, summed
+		)
 	name = f"doctype:{metric.doctype}"
 	while name in steps and steps[name] != step:
 		name += ":"
 	steps[name] = step
 	return name
+
+
+# a summed DocType step's column: how many of a group's rows hold an amount (not null, not 0)
+HELD = datasets.HELD
+
+
+def doctype_sums(step: DocTypeStep, columns: list, terms) -> tuple[list, list]:
+	"""What the database selects and groups by for a summed step (R251): `step.field` by
+	`step.summed`, the date as its day, every other column as it is, and how many rows of each group
+	hold an amount, so a day whose amounts add up to 0 still asks for its rate."""
+	select, groups = [], []
+	for i, c in enumerate(columns):
+		term = terms(c["name"])
+		if c["name"] == step.field:
+			select.append(aggregate_term(step.summed, term).as_(f"_c{i}"))
+			held = fn.Sum(Case().when(term.isnotnull() & (term != 0), 1).else_(0))
+			continue
+		if c["name"] == step.date_field:
+			term = DateTrunc("day", term)
+		select.append(term.as_(f"_c{i}"))
+		groups.append(term)
+	select.append(held.as_(f"_c{len(columns)}"))
+	return select, groups
 
 
 def doctype_source(
@@ -2971,8 +3015,13 @@ def doctype_source(
 		filters=filters,
 	)
 	terms = read.new_terms()
-	select = [terms(c["name"]).as_(f"_c{i}") for i, c in enumerate(columns)]
-	rows = read.query(select, terms=terms).limit(0 if columns_only else MAX_ROWS + 1).run()
+	if step.summed:
+		select, groups = doctype_sums(step, columns, terms)
+		columns.append({"name": HELD, "label": HELD, "fieldtype": "Int", "kind": "group"})
+		q = read.query(select, terms=terms, extra_groups=groups)
+	else:
+		q = read.query([terms(c["name"]).as_(f"_c{i}") for i, c in enumerate(columns)], terms=terms)
+	rows = q.limit(0 if columns_only else MAX_ROWS + 1).run()
 	if len(rows) > MAX_ROWS:
 		frappe.throw(
 			_("{0} has more than {1} rows here: narrow the range or the filters").format(
@@ -2998,8 +3047,12 @@ def doctype_source(
 		# the currencies of the rows that hold an amount, as a step's own amount column lists them
 		if holder := source.columns[column].get("currency_field"):
 			own, of = quoted(column), quoted(holder)
+			# a day's sum of rows that hold amounts may be 0: its rows held one
+			held = (
+				f"{HELD} > 0" if step.summed and column == step.field else f"{own} IS NOT NULL AND {own} <> 0"
+			)
 			found = source.con.execute(
-				f"SELECT DISTINCT {of} FROM ds WHERE {own} IS NOT NULL AND {own} <> 0 AND {of} IS NOT NULL"
+				f"SELECT DISTINCT {of} FROM ds WHERE {held} AND {of} IS NOT NULL"
 			).fetchall()
 			c["currencies"] = source.columns[column]["currencies"] = sorted(r[0] for r in found if r[0])
 	if step.convert and not columns_only:

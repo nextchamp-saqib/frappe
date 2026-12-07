@@ -359,6 +359,107 @@ class TestDocTypeRows(IntegrationTestCase):
 		finally:
 			frappe.delete_doc(SALE, "S00", force=True)
 
+	def test_a_converted_sum_reads_each_days_sum_per_currency_not_each_record(self):
+		"""R251: the database sums per day, currency and group; each day's sum at that day's rate."""
+		extra = [
+			("S08", "P1", "North", "INR", 1000.0, "2026-01-10"),
+			("S09", "P2", "North", "INR", 700.0, "2026-01-10"),
+		]
+		for name, party, region, currency, amount, day in extra:
+			frappe.get_doc(
+				{
+					"doctype": SALE,
+					"sale_name": name,
+					"party": party,
+					"region": region,
+					"currency": currency,
+					"amount": amount,
+					"sale_date": day,
+				}
+			).insert()
+		try:
+			for aggregate in ("sum", "min", "max"):
+				self.fresh()
+				by_region = run(sale_metric(aggregate), group_by=["region"])
+				for region, value in by_region["rows"]:
+					each = frappe.db.sql(
+						PLAIN_SQL.replace("select sum(", f"select {aggregate}(").format(
+							where=f"and s.region = '{region}'"
+						)
+					)[0][0]
+					self.assertAlmostEqual(value, each, places=6)
+				# S02, S08 and S09 are one row of North's INR on 10 Jan: 9 sales, 7 rows
+				rows = {
+					s.con.execute("select count(*) from ds").fetchone()[0]
+					for s in frappe.local.analytics_doctype_sources.values()
+				}
+				self.assertEqual(rows - {0}, {len(SALES) + len(extra) - 2})
+		finally:
+			for name, *_rest in extra:
+				frappe.delete_doc(SALE, name, force=True)
+
+	def test_a_days_amounts_that_add_up_to_zero_still_ask_for_their_rate(self):
+		for name, amount in (("S10", 500.0), ("S11", -500.0)):
+			frappe.get_doc(
+				{
+					"doctype": SALE,
+					"sale_name": name,
+					"party": "P1",
+					"region": "North",
+					"currency": "INR",
+					"amount": amount,
+					"sale_date": "2025-12-30",
+				}
+			).insert()
+		try:
+			result = engine_run(sale_metric())
+			self.assertIn(
+				f"No rate from INR to USD on or before {frappe.utils.formatdate('2025-12-30')}",
+				result["convert"][0]["not_converted"],
+			)
+		finally:
+			for name in ("S10", "S11"):
+				frappe.delete_doc(SALE, name, force=True)
+
+	def test_a_converted_sum_over_more_rows_than_the_cap_is_the_plain_sqls(self):
+		"""R251: a value that only converts is not held by the cap of records (R227)."""
+		many = engine.MAX_ROWS + 5
+		days = [frappe.utils.add_days("2026-01-01", i % 59) for i in range(many)]
+		currencies = ("USD", "INR", "EUR")
+		frappe.db.bulk_insert(
+			SALE,
+			["name", "sale_name", "party", "region", "currency", "amount", "sale_date", "docstatus"],
+			[
+				(
+					f"B{i}",
+					f"B{i}",
+					PARTIES[i % 3],
+					("North", "South")[i % 2],
+					currencies[i % 3],
+					10 + i % 97,
+					days[i],
+					0,
+				)
+				for i in range(many)
+			],
+		)
+		try:
+			for spec in ({}, {"time": {"interval": "month"}}):
+				self.fresh()
+				result = run(sale_metric(), **spec)
+				for row in result["rows"]:
+					where = ""
+					if spec:
+						first = frappe.utils.getdate(row[0])
+						where = f"and s.sale_date between '{first}' and '{frappe.utils.get_last_day(first)}'"
+					self.assertAlmostEqual(row[-1], plain(where), places=4)
+			# an average reads records as before, and the cap holds it
+			self.fresh()
+			with self.assertRaisesRegex(frappe.ValidationError, "has more than"):
+				run(sale_metric("avg"))
+		finally:
+			frappe.db.delete(SALE, {"name": ("like", "B%")})
+
 	def test_a_reader_who_may_not_read_the_rates_sees_each_currency(self):
 		self.as_user(READER)
 		with patch("frappe.analytics.links.can_read", lambda doctype, parent=None: doctype != RATE):

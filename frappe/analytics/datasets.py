@@ -1237,6 +1237,10 @@ def sql_text(value: str) -> str:
 
 # a Dataset's amounts in one currency (`mvp/central-site-design.md` part 5)
 
+# a DocType's rows summed per day before they convert (`engine.doctype_sums`): how many of a
+# group's rows hold an amount
+HELD = "_held"
+
 # the columns a Dataset of rates has, as ERPNext's Currency Exchange names them
 RATE_COLUMNS = ("from_currency", "to_currency", "date", "exchange_rate")
 
@@ -1437,8 +1441,10 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 		# only a row the value reads undoes it: one of another year with no rate is never summed
 		first, last = step.within or (None, None)
 		read = "".join(f" AND _day {op} CAST(? AS DATE)" for op, day in ((">=", first), ("<=", last)) if day)
+		# a row that holds an amount, or a day's sum of rows that held one
+		holds = f"{HELD} > 0" if HELD in plain.columns else f"{amount} IS NOT NULL AND {amount} <> 0"
 		gap = con.execute(
-			f"SELECT _cur, _day FROM _converted WHERE {amount} IS NOT NULL AND {amount} <> 0 AND _rate IS NULL"
+			f"SELECT _cur, _day FROM _converted WHERE {holds} AND _rate IS NULL"
 			f"{read} ORDER BY _day NULLS FIRST, _cur NULLS FIRST LIMIT 1",
 			[d for d in (first, last) if d],
 		).fetchone()

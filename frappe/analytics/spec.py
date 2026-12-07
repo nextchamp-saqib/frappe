@@ -763,7 +763,9 @@ class DocTypeStep:
 	"""The rows of a DocType as an earlier step's, read as the session user: its `fields` (`name`
 	and the fields the query names), each Currency field with the field its currency is read from.
 	A query's own step, as `DatasetStep` is, for what the site's database cannot do with them: a
-	Dataset's value on each record, an amount in one currency (`convert`, as `DatasetStep`'s)."""
+	Dataset's value on each record, an amount in one currency (`convert`, as `DatasetStep`'s). With
+	`summed`, a value that only converts, the database reads `field` by that aggregate per day, per
+	currency and per each other field, and those rows are converted (R251)."""
 
 	doctype: str
 	fields: tuple[str, ...]
@@ -771,6 +773,7 @@ class DocTypeStep:
 	field: str | None = None
 	date_field: str | None = None
 	within: tuple | None = None
+	summed: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
