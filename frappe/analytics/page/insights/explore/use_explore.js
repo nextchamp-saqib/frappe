@@ -85,6 +85,7 @@ import { currency_group_labels, group_key, keeps_currencies_apart } from "./resu
 import { as_field, column_key, kind_of, names_of, of_parent } from "./new_columns.js";
 import { way_group_keys, without_way_groups } from "./way_groups.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
+import { WORDS, canonical } from "./saved_columns.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
 function browser_storage() {
@@ -834,7 +835,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			// "Save on <source>": a column of this chart saved on its DocType or Dataset
 			saved_of: (key) => saved_of(key, i),
 			save_column: saves_columns(i)
-				? (fieldname, name) => save_column(fieldname, i, name)
+				? (fieldname, name, how) => save_column(fieldname, i, name, how)
 				: null,
 			// a field's lowest and highest values over this step's rows, for the ranges proposed
 			spread: (field) => spread(i, field),
@@ -844,8 +845,10 @@ export function use_explore(props, { embedded = false } = {}) {
 	/** "Save on Workspaces": step i's own column `fieldname` saved on its DocType or Dataset (an
 	 * Analytics Column), with the step's own columns it reads, those first; from then on a field of
 	 * the source for every chart, named by the same key, so the step drops its own. */
-	async function save_column(fieldname, i = shown.value, name = null) {
+	async function save_column(fieldname, i = shown.value, name = null, { update = false } = {}) {
 		const s = steps.value[i];
+		// changing the saved column of that key (opened to change it): that one document
+		const changing = update ? saved_of(fieldname, i) : null;
 		// named on saving: keyed by its name, as every chart on the source will name it
 		const before = s.calculated.find((c) => c.fieldname === fieldname);
 		// a saved column being changed keeps its key: every chart names it by that
@@ -880,12 +883,20 @@ export function use_explore(props, { embedded = false } = {}) {
 				const { key, label, ...rest } = c.column;
 				column = rest;
 			}
+			const target = changing && c.fieldname === fieldname;
+			// one the source already has as it is: the chart uses that one. Another of the same
+			// key is refused by the server, never written over (R255)
+			if (!target && same_as_saved(c.fieldname, column, i)) {
+				s.calculated = s.calculated.filter((x) => x !== c);
+				continue;
+			}
 			await call("frappe.analytics.doctype.analytics_column.analytics_column.save_column", {
 				source_type: s.source.type,
 				source: s.source.name,
 				label: c.label || c.fieldname,
 				fieldname: c.fieldname,
 				column,
+				...(target ? { name: changing } : {}),
 			});
 			s.calculated = s.calculated.filter((x) => x !== c);
 		}
@@ -897,12 +908,15 @@ export function use_explore(props, { embedded = false } = {}) {
 	/** Step s's own column `from` keyed `to`, wherever the step names it: a field, a path's head,
 	 * a name in a formula. */
 	function rekey(s, from, to) {
-		const word = new RegExp(`(^|[^A-Za-z0-9_])${from}(?![A-Za-z0-9_])`, "g");
+		// the step's own name, or a path's head: never a linked record's field of that name
+		const word = new RegExp(`(^|[^A-Za-z0-9_.])${from}(?![A-Za-z0-9_])`, "g");
 		const walk = (v) => {
 			if (typeof v === "string") return v.replace(word, (m, lead) => lead + to);
 			if (Array.isArray(v)) return v.map(walk);
 			if (v && typeof v === "object")
-				return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+				return Object.fromEntries(
+					Object.entries(v).map(([k, x]) => [k, WORDS.has(k) ? x : walk(x)])
+				);
 			return v;
 		};
 		for (const part of [
@@ -916,6 +930,11 @@ export function use_explore(props, { embedded = false } = {}) {
 		])
 			if (s[part]) s[part] = walk(s[part]);
 		// its labels are a person's words: kept as they were
+	}
+	/** Whether step i's source has a saved column `key` that does what `column` does. */
+	function same_as_saved(key, column, i) {
+		const f = base_fields(i).find((x) => x.saved_column && x.fieldname === key);
+		return Boolean(f) && canonical(f.column) === canonical(column);
 	}
 	/** The saved column (Analytics Column) of step i's source keyed `key`, by its document's name. */
 	const saved_of = (key, i = shown.value) =>

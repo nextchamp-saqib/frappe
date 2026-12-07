@@ -119,8 +119,9 @@ def spec_sources(spec, depth: int = 0) -> list[tuple[str, str]]:
 
 def spec_derived(spec) -> dict:
 	"""The saved columns of the sources a spec's values read, as `derived` holds them: under the
-	spec's own of the same key (R255)."""
-	return derived_of(spec_sources(spec), names_in(spec))
+	spec's own of the same key (R255). A key it makes itself is never one of two sources' meanings."""
+	own = {*spec.related_by_key(), *spec.calculated_by_key()}
+	return derived_of(spec_sources(spec), names_in(spec) - own)
 
 
 def rows_sources(rows) -> list[tuple[str, str]]:

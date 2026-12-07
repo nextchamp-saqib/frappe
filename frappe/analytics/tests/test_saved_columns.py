@@ -11,6 +11,7 @@ from unittest.mock import patch
 import frappe
 from frappe.analytics import api, columns, datasets
 from frappe.analytics.doctype.analytics_column.analytics_column import column_users, columns_list
+from frappe.analytics.doctype.analytics_column.analytics_column import save_column as save_column_api
 from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import parse_stored
 from frappe.analytics.tests import test_dataset_links as dl
@@ -268,10 +269,22 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertEqual(sorted(rows), sorted(b[0] for b in BILL_ROWS if b[2] - 10 > 50))
 
 	def test_a_charts_own_column_of_the_same_key_keeps_its_meaning(self):
-		"""R255: an old chart's own column wins in that chart."""
+		"""R255: an old chart's own column wins in that chart, also when two of its sources each
+		save a column of that key."""
 		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
 		own = self.net_sums({"calculated": [{"key": "net", "arithmetic": "{amount} * 2"}]})
 		self.assertEqual(own, {k: v * 2 for k, v in worked(BILL_ROWS, lambda b: b[3]).items()})
+		save_column(ACCOUNTS, "net", {"text": "region"})
+		got = run(
+			{
+				"metrics": [
+					{"key": "b", "dataset": BILLS, "aggregate": "sum", "field": "net"},
+					{"key": "a", "dataset": ACCOUNTS, "aggregate": "count"},
+				],
+				"calculated": [{"key": "net", "arithmetic": "{amount} * 2"}],
+			}
+		)["rows"]
+		self.assertEqual(got[0][0], sum(b[2] * 2 for b in BILL_ROWS))
 
 	def test_a_saved_column_reads_another_and_a_circle_is_refused(self):
 		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
@@ -382,6 +395,36 @@ class TestSavedColumns(SavedColumnsFixture):
 			}
 		)["rows"]
 		self.assertEqual(got, [[sum(1 for b in BILL_ROWS if b[4] >= "2026-03-01")]])
+
+	def test_saving_a_key_the_source_has_is_refused_and_a_change_names_the_column(self):
+		"""R254, R255: "Save on Bills" never writes over a saved column; a change names it."""
+		name = save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		with self.assertRaisesRegex(frappe.DuplicateEntryError, "already has a column"):
+			save_column_api("Dataset", BILLS, "Net", frappe.as_json({"arithmetic": "{amount} * 2"}), "net")
+		self.assertIn("- 10", frappe.db.get_value("Analytics Column", name, "column"))
+		save_column_api(
+			"Dataset", BILLS, "Net", frappe.as_json({"arithmetic": "{amount} * 2"}), "net", name=name
+		)
+		self.assertIn("* 2", frappe.db.get_value("Analytics Column", name, "column"))
+
+	def test_a_dashboard_filter_on_a_saved_column_is_a_use(self):
+		"""R253: a dashboard filtering on it keeps it from being deleted."""
+		name = save_column(BILLS, "billed_on", {"first_set": ["bill_date"]})
+		chart = self.chart({"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "count"}]})
+		dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"DL {frappe.generate_hash(length=6)}",
+				"filters_json": frappe.as_json(
+					{"version": 1, "filters": [{"fieldname": "billed_on", "fieldtype": "Date", "label": "B"}]}
+				),
+				"items": [{"item_type": "Chart", "chart": chart}],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
+		self.assertEqual(column_users(name)["dashboards"], [dashboard.name])
+		with self.assertRaisesRegex(frappe.LinkExistsError, "filter"):
+			frappe.delete_doc("Analytics Column", name)
 
 	def test_the_columns_list_says_what_uses_each_and_why_one_no_longer_reads(self):
 		"""Decision 4 A; R252: a column whose field is gone is kept and marked, in its words."""

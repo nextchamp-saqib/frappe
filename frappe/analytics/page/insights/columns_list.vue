@@ -10,7 +10,8 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "./errors.js";
 
-import { explore_href, go } from "./explore_link.js";
+import { chart_href, dashboard_href, explore_href, go, metric_href } from "./explore_link.js";
+import DeleteDialog from "./delete_dialog.vue";
 import { kind_of, summary } from "./explore/new_columns.js";
 import { users_words } from "./explore/saved_columns.js";
 import RecordList from "./record_list.vue";
@@ -38,7 +39,7 @@ async function load() {
 			title: r.label,
 			does: r.words || does(r),
 			used: users_words(r, __) || __("Not used"),
-			used_count: r.charts.length + r.metrics.length + r.columns.length,
+			used_count: holders(r).items.length,
 		}));
 	} catch (e) {
 		all.value = all.value || [];
@@ -69,19 +70,23 @@ const rows = computed(() => {
 });
 const COLUMNS = [
 	{ key: "title", label: __("Name"), sort: (r) => r.title.toLowerCase() },
-	{ key: "source", label: __("Of"), sort: (r) => r.source.toLowerCase() },
+	{ key: "source", label: __("Source"), sort: (r) => r.source.toLowerCase() },
 	{ key: "does", label: __("What it does") },
 	{ key: "used", label: __("Used by"), width: "11rem", sort: (r) => r.used_count },
 ];
 
-// opened: Explore on its source, the column the list's own and shown, to change and save again
+// opened: Explore on its source, the column the list's own and shown beside what it reads, to
+// change and save again
 function href(r) {
 	const source = r.source_type === "DocType" ? { doctype: r.source } : { dataset: r.source };
 	const own = { key: r.fieldname, label: r.label };
+	const reads = Object.keys(r.labels || {});
 	const spec = {
 		version: 1,
 		source,
-		columns: [r.fieldname],
+		columns: [
+			...new Set([...(r.source_type === "DocType" ? ["name"] : []), ...reads, r.fieldname]),
+		],
 		...(r.column.related
 			? { related: [{ ...r.column.related, ...own }] }
 			: { calculated: [{ ...r.column, ...own }] }),
@@ -107,16 +112,71 @@ function menu_for(r) {
 		},
 	];
 }
-async function remove(r) {
-	note.value = null;
+// what uses it, each a way to it: Delete waits until none does (R253)
+function holders(r) {
+	return {
+		items: [
+			...r.charts.map((c) => ({
+				key: `chart:${c.name}`,
+				name: c.title || c.name,
+				kind: "Chart",
+				icon: "lucide-chart-column",
+				href: chart_href(c.name),
+			})),
+			...r.metrics.map((m) => ({
+				key: `metric:${m}`,
+				name: m,
+				kind: "Metric",
+				icon: "lucide-sigma",
+				href: metric_href(m),
+			})),
+			...r.columns.map((c) => ({
+				key: `column:${c}`,
+				name: all.value?.find((x) => x.name === c)?.title || c,
+				kind: "Column",
+				icon: "lucide-square-function",
+				href: "/desk/insights/columns",
+			})),
+			...(r.dashboards || []).map((d) => ({
+				key: `dashboard:${d}`,
+				name: d,
+				kind: "Dashboard filter",
+				icon: "lucide-layout-dashboard",
+				href: dashboard_href(d),
+			})),
+		],
+		unread: 0,
+	};
+}
+const removing = ref(null);
+const busy = ref(false);
+const remove_error = ref("");
+function remove(r) {
+	removing.value = r;
+	remove_error.value = "";
+}
+async function do_remove() {
+	const r = removing.value;
+	if (!r || busy.value || holders(r).items.length) return;
+	busy.value = true;
 	try {
 		await call("frappe.client.delete", { doctype: "Analytics Column", name: r.name });
 		all.value = all.value.filter((x) => x.name !== r.name);
+		removing.value = null;
 		note.value = { text: __("{0} deleted", [r.title]) };
 	} catch (e) {
-		note.value = { text: error_text(e, __) };
+		remove_error.value = error_text(e, __);
+	} finally {
+		busy.value = false;
 	}
 }
+const delete_words = {
+	asking: "",
+	held: __(
+		"These use it. Take it out of them first, so none changes its numbers without a word:"
+	),
+	free: __("Nothing uses it. This cannot be undone."),
+};
 
 const count_words = computed(() => {
 	const n = rows.value?.length || 0;
@@ -177,10 +237,23 @@ const empty_words = computed(() =>
 			<span
 				class="truncate text-ink-gray-7"
 				:title="
-					[...row.charts.map((c) => c.title), ...row.metrics, ...row.columns].join(', ')
+					holders(row)
+						.items.map((h) => h.name)
+						.join(', ')
 				"
 				>{{ cut(row.used) }}</span
 			>
 		</template>
 	</RecordList>
+	<DeleteDialog
+		:open="Boolean(removing)"
+		:title="removing?.title || ''"
+		:holders="removing ? holders(removing) : null"
+		:words="delete_words"
+		:busy="busy"
+		:error="remove_error"
+		data-columns="delete"
+		@update:open="(v) => !v && (removing = null)"
+		@delete="do_remove"
+	/>
 </template>

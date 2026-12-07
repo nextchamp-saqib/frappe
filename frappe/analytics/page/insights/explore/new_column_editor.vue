@@ -404,13 +404,6 @@ const kind_label = computed(() => __(KINDS.find((k) => k.value === props.kind)?.
 function taken() {
 	return new Set([...ex.fields.value.map((f) => f.fieldname), ...(ex.value_keys?.value || [])]);
 }
-// "Save on Workspaces": a column of this chart, as it was applied, saved on its source for every
-// chart; one being changed is applied first
-const save_label = computed(() =>
-	own_key && ex.save_column && !props.accept
-		? __("Save on {0}", [__(step.value?.source?.label || step.value?.source?.name || "")])
-		: ""
-);
 // a saved column changed here: what uses it changes too, said before the save (R254)
 const saved_name = own_key && ex.saved_of ? ex.saved_of(own_key) : null;
 const users_words = ref("");
@@ -421,6 +414,15 @@ if (saved_name)
 		__(step.value?.source?.label || step.value?.source?.name || ""),
 		__
 	).then((w) => (users_words.value = w));
+// "Save on Workspaces": a column of this chart, as it was applied, saved on its source for every
+// chart; one being changed is applied first
+const save_label = computed(() =>
+	own_key && ex.save_column && !props.accept
+		? saved_name
+			? __("Save changes")
+			: __("Save on {0}", [__(step.value?.source?.label || step.value?.source?.name || "")])
+		: ""
+);
 const saving = ref(false);
 async function save_on_source() {
 	if (why_not.value || saving.value) return;
@@ -428,7 +430,7 @@ async function save_on_source() {
 	try {
 		box.value?.flush_number();
 		ex.make_column({ ...made.value, key: own_key });
-		await ex.save_column(own_key, made.value.label);
+		await ex.save_column(own_key, made.value.label, { update: Boolean(saved_name) });
 		props.done(null);
 	} catch (e) {
 		server_why.value = e?.messages?.[0] || e?.message || __("It could not be saved");

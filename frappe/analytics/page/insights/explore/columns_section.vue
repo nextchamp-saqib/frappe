@@ -179,6 +179,20 @@ function edit(el, k) {
 			current: [],
 			root: saved_level(it),
 		});
+	// a column saved on the source opens in its editor too: Apply changes it in this chart only,
+	// Save changes changes it for every chart (R254)
+	const saved = !made_of(it.key) ? field_of(it.key) : null;
+	if (saved?.saved_column && saved.column && !saved.column.related && kind_of(saved.column)) {
+		const column = { ...saved.column, key: it.key, label: saved.label };
+		return (open.value = {
+			anchor: el,
+			opener: el,
+			index: k,
+			current: [],
+			root: new_column_level({ column }).editor(kind_of(column)),
+			edit: column,
+		});
+	}
 	const col = made_of(it.key);
 	if (col && kind_of(col) !== "period") {
 		const level = new_column_level({ column: col }).editor(kind_of(col));

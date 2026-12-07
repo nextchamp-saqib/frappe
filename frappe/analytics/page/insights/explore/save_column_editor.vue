@@ -35,7 +35,7 @@ async function save() {
 	saving.value = true;
 	why.value = "";
 	try {
-		await ex.save_column(props.fieldname, name.value.trim());
+		await ex.save_column(props.fieldname, name.value.trim(), { update: Boolean(saved_name) });
 		props.done(null);
 	} catch (e) {
 		why.value = e?.messages?.[0] || e?.message || __("It could not be saved");

@@ -142,7 +142,7 @@ class AnalyticsColumn(Document):
 		standard.check_change(self)
 		if names := users_words(self.name):
 			frappe.throw(
-				_("{0} is used by {1}. Remove it from them first.").format(frappe.bold(self.label), names),
+				_("{0} is used by {1}. Remove it there first.").format(frappe.bold(self.label), names),
 				frappe.LinkExistsError,
 				title=_("Column in Use"),
 			)
@@ -160,7 +160,8 @@ def reads_besides(doc, c) -> list[tuple[str, str, str | None]]:
 
 
 def users(name: str) -> dict:
-	"""The Charts, Metrics and other columns that use the column `name`, as their sources say."""
+	"""The Charts, Metrics and other columns that use the column `name`, as their sources say, and
+	the Dashboards that filter on it."""
 	out = {"charts": [], "metrics": [], "columns": []}
 	for row in frappe.get_all(
 		"Analytics Source",
@@ -170,6 +171,7 @@ def users(name: str) -> dict:
 		key = {"Chart": "charts", "Metric": "metrics", "Analytics Column": "columns"}.get(row.parenttype)
 		if key and row.parent not in out[key]:
 			out[key].append(row.parent)
+	out["dashboards"] = dashboards_filtering(name)
 	if out["charts"]:
 		titles = dict(
 			frappe.get_all("Chart", {"name": ("in", out["charts"])}, ["name", "chart_name"], as_list=True)
@@ -178,11 +180,37 @@ def users(name: str) -> dict:
 	return out
 
 
+def dashboards_filtering(name: str) -> list[str]:
+	"""The Dashboards with a filter on the column: by its fieldname, or as the column a filter
+	reaches its Dataset's cards by (`columns`)."""
+	source, fieldname = frappe.db.get_value("Analytics Column", name, ["source", "fieldname"]) or (None, None)
+	if not fieldname:
+		return []
+	out = []
+	for row in frappe.get_all(
+		"Dashboard",
+		# a key holds letters, digits and _: a wider match, read exactly below
+		filters={"filters_json": ["like", f"%{fieldname}%"]},
+		fields=["name", "filters_json"],
+	):
+		try:
+			filters = json.loads(row.filters_json or "{}").get("filters") or []
+		except (ValueError, AttributeError):
+			continue
+		for f in filters:
+			by = (f.get("columns") or {}).get(source, f.get("fieldname"))
+			if by == fieldname:
+				out.append(row.name)
+				break
+	return out
+
+
 def users_words(name: str) -> str:
 	used = users(name)
 	names = [_("Metric {0}").format(m) for m in used["metrics"]]
 	names += [_("chart {0}").format(c["title"]) for c in used["charts"]]
 	names += [_("column {0}").format(c) for c in used["columns"]]
+	names += [_("dashboard {0}'s filter").format(d) for d in used["dashboards"]]
 	return ", ".join(names)
 
 
@@ -197,28 +225,41 @@ def save_column(
 	column: str | dict,
 	fieldname: str | None = None,
 	description: str | None = None,
+	name: str | None = None,
 ) -> dict:
-	"""A new column of a chart, saved on its source ("Save on Workspaces"), or a saved column
-	changed: `fieldname` names the one to change. Gives its name and fieldname."""
+	"""A new column of a chart, saved on its source ("Save on Workspaces"), or, with `name`, that
+	saved column changed. Without `name` a key the source already has a saved column of is refused,
+	never written over: every chart that uses that one would change unseen (R254, R255). Gives its
+	name and fieldname."""
 	check_enabled()
 	value = json.loads(column) if isinstance(column, str) else column
-	name = f"{source}: {fieldname}" if fieldname else None
-	if name and frappe.db.exists("Analytics Column", name):
+	if name:
 		doc = frappe.get_doc("Analytics Column", name)
+		if (doc.source_type, doc.source) != (source_type, source):
+			frappe.throw(_("{0} is a column of {1}").format(frappe.bold(doc.label), frappe.bold(doc.source)))
 		doc.update({"label": label, "column": frappe.as_json(value), "description": description})
 		doc.save()
-	else:
-		doc = frappe.get_doc(
-			{
-				"doctype": "Analytics Column",
-				"source_type": source_type,
-				"source": source,
-				"label": label,
-				"fieldname": fieldname,
-				"column": frappe.as_json(value),
-				"description": description,
-			}
-		).insert()
+		return {"name": doc.name, "fieldname": doc.fieldname, "label": doc.label}
+	key = fieldname or key_of(label or "")
+	if taken := frappe.db.get_value("Analytics Column", f"{source}: {key}", "label"):
+		frappe.throw(
+			_("{0} already has a column {1}: use it, or name yours differently").format(
+				frappe.bold(_(source)), frappe.bold(taken)
+			),
+			frappe.DuplicateEntryError,
+			title=_("Column"),
+		)
+	doc = frappe.get_doc(
+		{
+			"doctype": "Analytics Column",
+			"source_type": source_type,
+			"source": source,
+			"label": label,
+			"fieldname": key,
+			"column": frappe.as_json(value),
+			"description": description,
+		}
+	).insert()
 	return {"name": doc.name, "fieldname": doc.fieldname, "label": doc.label}
 
 
@@ -267,6 +308,7 @@ def columns_list() -> list[dict]:
 			"charts": used["charts"],
 			"metrics": used["metrics"],
 			"columns": used["columns"],
+			"dashboards": used["dashboards"],
 			"problem": "",
 		}
 		try:
