@@ -223,6 +223,12 @@ async function learn_metrics(names) {
 		...ex.metric_units.value,
 		...Object.fromEntries((found || []).map((m) => [m.name, metric_unit(m)])),
 	};
+	// a growth reads periods before already: "N before" adds nothing beside it
+	if (ex.metric_before)
+		ex.metric_before.value = {
+			...ex.metric_before.value,
+			...Object.fromEntries((found || []).map((m) => [m.name, Boolean(m.reads_before)])),
+		};
 }
 // a saved metric shown, or one a formula takes as its own part ("Net Sales ÷ 2")
 watch(

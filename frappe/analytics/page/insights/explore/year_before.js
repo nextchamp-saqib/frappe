@@ -69,11 +69,18 @@ const same_against = (v, back) =>
 	back ? v?.periods === back && Object.keys(v).length === 1 : v === "year";
 
 /** The step's values, each followed by what the comparison adds, as the spec holds them. A value
- * shown another way (a change, a running total) and a formula are not compared. */
-export function with_year_before(metrics, mode, __ = ID, { back = null, grain = "month" } = {}) {
+ * shown another way (a change, a running total) and a formula are not compared, nor a saved Metric
+ * that already reads periods before (`reads_before(name)`: a growth is a change already). */
+export function with_year_before(
+	metrics,
+	mode,
+	__ = ID,
+	{ back = null, grain = "month", reads_before = () => false } = {}
+) {
 	if (!YEAR_BEFORE.includes(mode)) return metrics;
 	const then = back_words(back, grain, __);
 	const against = against_of(back);
+	const is_base = (m) => compared(m, reads_before);
 	const bases = metrics.filter(is_base);
 	const one = bases.length === 1;
 	const out = [];
@@ -117,8 +124,9 @@ export function with_year_before(metrics, mode, __ = ID, { back = null, grain = 
 	return out;
 }
 
-function is_base(m) {
-	return !m.show_as && !m.offset && !m.compare && m.formula === undefined;
+function compared(m, reads_before) {
+	if (m.show_as || m.offset || m.compare || m.formula !== undefined) return false;
+	return !(m.metric && reads_before(m.metric));
 }
 
 // what a value reads, but for how it is named and shown
@@ -128,7 +136,7 @@ const plain = ({ key, label, offset, compare, show_as, ...rest }) => JSON.string
  * is, with `back` when it is against N periods before; `{metrics, mode: null}` for a spec with
  * none; null for one that reads another period in a shape the period cannot say (one value
  * compared and not another, a value of the period before). */
-export function year_before_of(metrics = []) {
+export function year_before_of(metrics = [], reads_before = () => false) {
 	const added = metrics.filter((m) => m.offset || m.compare);
 	if (!added.length) return { metrics, mode: null };
 	const first = added[0].offset || added[0].compare;
@@ -140,20 +148,20 @@ export function year_before_of(metrics = []) {
 	);
 	if (year.length + change.length !== added.length) return null;
 	const mode = year.length ? "beside" : "change";
-	const compared = bases.filter(is_base);
+	const compared_ = bases.filter((m) => compared(m, reads_before));
 	// a value's partner reads the same; of two values that read the same, the one keyed after it
 	const partner = (list, b, key) => {
 		const same = list.filter((m) => plain(m) === plain(b));
 		return same.length > 1 ? same.filter((m) => m.key === key(b.key || b.metric)) : same;
 	};
-	for (const b of compared) {
+	for (const b of compared_) {
 		if (partner(change, b, (k) => change_key(k, back)).length !== 1) return null;
 		if (mode === "beside" && partner(year, b, (k) => year_key(k, back)).length !== 1)
 			return null;
 	}
 	if (
-		change.length !== compared.length ||
-		year.length !== (mode === "beside" ? compared.length : 0)
+		change.length !== compared_.length ||
+		year.length !== (mode === "beside" ? compared_.length : 0)
 	)
 		return null;
 	return back ? { metrics: bases, mode, back } : { metrics: bases, mode };

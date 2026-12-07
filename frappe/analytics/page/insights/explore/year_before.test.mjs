@@ -365,3 +365,21 @@ test("N periods before is drawn and said as a year before is", () => {
     ", against the same months 3 months before"
   );
 });
+
+test("a saved growth gets no value before nor change beside it (ticket 221)", () => {
+  const growth = (name) => name === "Growth";
+  const metrics = [{ metric: "Revenue" }, { metric: "Growth" }];
+  const out = with_year_before(metrics, "beside", undefined, {
+    back: 3,
+    reads_before: growth,
+  });
+  assert.deepEqual(
+    out.map((m) => m.key || m.metric),
+    ["Revenue", "revenue_3_before", "revenue_vs_3", "Growth"]
+  );
+  // and the spec opens again as "beside it", 3 months before
+  const back = year_before_of(out, growth);
+  assert.equal(back.mode, "beside");
+  assert.equal(back.back, 3);
+  assert.deepEqual(back.metrics, metrics);
+});

@@ -1775,6 +1775,9 @@ def _search_metrics(like: str | None, doctype: str | None, names, under=(), data
 			if base := variant_of(metric):
 				m["variant_of"] = base
 			m["key"] = key_of(m.name)
+			if engine.reads_periods_back(metric):
+				# a growth: already a change against then, so no value before nor change beside it
+				m["reads_before"] = True
 			if isinstance(metric, AggregateMetric) and metric.over_time:
 				# a balance: every screen that names it says so
 				m["over_time"] = metric.over_time

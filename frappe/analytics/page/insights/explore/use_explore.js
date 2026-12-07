@@ -298,12 +298,15 @@ export function use_explore(props, { embedded = false } = {}) {
 	// each saved Metric's unit, by its name, as its Format says (`metric_unit`): a formula's
 	// unit follows its parts' (U5)
 	const metric_units = ref({});
+	// the saved Metrics that read periods before (a growth): no "N before" beside them
+	const metric_before = ref({});
 	// the date fields a level on the chart reads every row up to each period's end by, each with
 	// the level's name: a filter on one is not offered (30 C)
 	const level_dates = ref({});
 	const ctx = computed(() => ({
 		fields: steps.value.map((_, i) => fields_of(i)),
 		metric_units: metric_units.value,
+		metric_before: metric_before.value,
 		label_of,
 		label_of_step,
 		__,
@@ -1260,6 +1263,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		const out = { ...metric_units.value };
 		for (const m of found || []) out[m.name] = metric_unit(m);
 		metric_units.value = out;
+		const before = { ...metric_before.value };
+		for (const m of found || []) before[m.name] = Boolean(m.reads_before);
+		metric_before.value = before;
 	}
 	async function steps_for_spec(spec_value, chart_type = null) {
 		// a list's rows, as a flow's link gives them
@@ -1751,6 +1757,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		opening,
 		page_size,
 		metric_units,
+		metric_before,
 		level_dates,
 		fields,
 		related,

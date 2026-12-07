@@ -356,6 +356,12 @@ class TestPeriodsBack(IntegrationTestCase):
 			from frappe.analytics.page.insights.api import query
 
 			self.assertNotIn("g", query(spec=both, totals=1).get("totals") or {})
+			# Explore learns it is a change already: no "3 months before" beside it (ticket 221)
+			from frappe.analytics.page.insights.api import search_metrics
+
+			found = {m["name"]: m for m in search_metrics(names=json.dumps(list(names)))}
+			self.assertTrue(found["PB Growth"].get("reads_before"))
+			self.assertNotIn("reads_before", found["PB Qty"])
 		finally:
 			for name in reversed(names):
 				frappe.delete_doc("Metric", name, force=True, ignore_missing=True)

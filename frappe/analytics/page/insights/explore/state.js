@@ -563,7 +563,8 @@ export function metric_unit(m) {
 
 /** The spec for step i (grouped or number mode; a later step that only filters too). `ctx.fields[i]`
  * is what describe_source gave for that step's source; `ctx.label_of(i, fieldname)` a field's
- * label; `ctx.metric_units[name]` a saved Metric's unit ("currency", "number", "percent"). */
+ * label; `ctx.metric_units[name]` a saved Metric's unit ("currency", "number", "percent");
+ * `ctx.metric_before[name]` whether it reads periods before (a growth). */
 export function to_spec(steps, i, ctx = {}) {
 	const spec = { version: SPEC_VERSION, ...step_spec(steps, i, ctx) };
 	// a year before, or a saved Metric narrowed, is a key of the version that reads it
@@ -623,6 +624,7 @@ function step_spec(steps, i, ctx) {
 		value_unit(n, {
 			field_type: (f, x) => (x.doctype ? null : field_type(f)),
 			metric_units: ctx.metric_units || {},
+			metric_before: ctx.metric_before || {},
 			values: shown,
 		});
 	const formula_def = (n, k) => {
@@ -736,6 +738,7 @@ function step_spec(steps, i, ctx) {
 		spec.metrics = with_year_before(metrics, step.year_before, __, {
 			back: step.year_back || null,
 			grain: SPEC_UNITS[dated.interval],
+			reads_before: (name) => Boolean(ctx.metric_before?.[name]),
 		});
 	if (step.range && date_field) time.range = { ...step.range };
 	if (Object.keys(time).length) spec.time = time;
@@ -1743,7 +1746,7 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	if (!spec?.metrics?.length || depth > 3) return null;
 	// a year before on the period (31 B) opens as the period's; any other shape of it, and a balance
 	// held in the chart, have no control here: Explore shows them, read only
-	const year = year_before_of(spec.metrics);
+	const year = year_before_of(spec.metrics, (name) => Boolean(metric_info(name)?.reads_before));
 	if (!year) return null;
 	spec = { ...spec, metrics: year.metrics };
 	// a formula's own part read some periods before one of its values is a token (`before_part_of`)
