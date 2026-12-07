@@ -68,16 +68,37 @@ class TestPeriods(IntegrationTestCase):
 				for last in (1, 3):
 					for periods in (None, "to_date"):
 						period = {"last": last, "unit": unit, **({"periods": periods} if periods else {})}
-						[number] = run(self.spec({"range": period}))["rows"]
 						for interval in INTERVALS:
 							with self.subTest(period=period, interval=interval):
-								rows = run(self.spec({"range": period, "interval": interval}))["rows"]
+								result = run(self.spec({"range": period, "interval": interval}))
+								rows, covers = result["rows"], result["covers"]
+								# the buckets may start at their first period's start (ticket 221): a
+								# number over the days they say they cover is their sum
+								days = {"from": covers["from"], "to": covers["to"]}
+								[number] = run(self.spec({"range": days}))["rows"]
 								self.assertEqual([sum(r[1] for r in rows), sum(r[2] for r in rows)], number)
+
+	def test_a_rolling_range_by_period_reads_whole_periods(self):
+		"""Ticket 221: "last 3 months" by month reads three whole months and the running one; a
+		Number with no periods keeps the rolling days; a range shorter than one period keeps its
+		first day and says the period is cut."""
+		last_3 = {"last": 3, "unit": "month"}
+		with self.freeze_time(TODAY):
+			result = run(self.spec({"range": last_3, "interval": "month"}))
+			self.assertEqual(result["rows"][0][0], "2026-08-01")
+			self.assertEqual(result["covers"]["from"], "2026-08-01")
+			self.assertNotIn("first", result.get("partial") or {})
+			self.assertEqual(run(self.spec({"range": last_3}))["covers"]["from"], "2026-08-18")
+			by_week = run(self.spec({"range": last_3, "interval": "week"}))
+			self.assertEqual(by_week["covers"]["from"], by_week["rows"][0][0])
+			short = run(self.spec({"range": {"last": 7, "unit": "day"}, "interval": "month"}))
+			self.assertEqual(short["covers"]["from"], "2026-11-11")
+			self.assertEqual(short["partial"]["last"]["from"], "2026-11-11")
 
 	def test_a_bucket_the_period_cuts_is_partial(self):
 		with self.freeze_time(TODAY):
-			result = run(self.spec({"range": {"last": 30, "unit": "day"}, "interval": "month"}))
-		# 30 days back from 18 Nov is 19 Oct: October's bucket holds 19 to 31 Oct only
+			result = run(self.spec({"range": {"from": "2026-10-19", "to": TODAY}, "interval": "month"}))
+		# a range of days that starts on 19 Oct: October's bucket holds 19 to 31 Oct only
 		self.assertEqual(result["rows"][0][0], "2026-10-01")
 		self.assertEqual(result["partial"]["first"], {"period": "2026-10-01", "from": "2026-10-19"})
 		self.assertEqual(result["partial"]["last"]["period"], "2026-11-01")

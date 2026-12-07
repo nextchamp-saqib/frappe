@@ -21,7 +21,7 @@ import { source_level } from "../builder_shell/levels.js";
 import NumberCard from "../builder_shell/number_card.vue";
 import { has_values, number_figures } from "../builder_shell/number_figures.js";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
-import { period_words } from "../builder_shell/periods.js";
+import { from_words, period_words } from "../builder_shell/periods.js";
 import ResultState from "../builder_shell/result_state.vue";
 import StepPicker from "../builder_shell/step_picker.vue";
 import DiscardDialog from "../discard_dialog.vue";
@@ -259,7 +259,12 @@ const empty_cause = computed(() => {
 		// the value whose own conditions left nothing, by its name: never the page's "Explore"
 		title: current_mode.value === "rows" ? "" : ex.labels.value[0] || "",
 		own_period: range
-			? period_words(range, { __, locale: host.locale, day: value_formats(host).day })
+			? from_words(
+					period_words(range, { __, locale: host.locale, day: value_formats(host).day }),
+					range,
+					result.value?.covers,
+					{ __, day: value_formats(host).day }
+			  )
 			: "",
 		own: own_keyed.value,
 		// "<step>:<fieldname>", a filter's item in that step's Filters (table_action)
@@ -326,11 +331,16 @@ const subtitle = computed(() => {
 			figure: number_card.value?.period || "",
 			range:
 				(range
-					? period_words(range, {
-							__,
-							locale: host.locale,
-							day: value_formats(host).day,
-					  })
+					? from_words(
+							period_words(range, {
+								__,
+								locale: host.locale,
+								day: value_formats(host).day,
+							}),
+							range,
+							result.value?.covers,
+							{ __, day: value_formats(host).day }
+					  )
 					: __("Any time")) +
 				reading_words(result.value?.columns || [], { __ }) +
 				convert_words(result.value?.convert, { __ }, { why_said: true }),

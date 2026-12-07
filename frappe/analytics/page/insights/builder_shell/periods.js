@@ -232,6 +232,15 @@ export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
 	return __(ANY_TIME);
 }
 
+/** A rolling range's words with the first day its result reads when the result is read by periods
+ * ("Last 3 months, from 1 Sep 2026"): by month it starts at its first month's start (ticket 221),
+ * so the words say the days the numbers count. `covers` is the result's. */
+export function from_words(words, range, covers, { __ = ID, day = (d) => d } = {}) {
+	if (!range?.last || range.unit === "hour" || !covers?.from) return words;
+	if (!covers.interval || covers.interval === "hour") return words;
+	return __("{0}, from {1}", [words, day(String(covers.from).slice(0, 10))]);
+}
+
 /** "At least 30 days ago": a filter's day before today (`{ ago, unit }`), in whole sentences so each
  * is translated as one; `api.condition_words` says the same. */
 export function ago_words({ ago, unit }, __ = ID, op = "<=") {

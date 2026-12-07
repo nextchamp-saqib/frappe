@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   ANY_TIME,
+  from_words,
   mark_own,
   own_step,
   period_row,
@@ -229,5 +230,27 @@ test("a date filter offers a day at least so long before today; a period does no
   assert.equal(
     period_words(range_of_period({ ago: 1, unit: "month" })),
     "At least 1 month ago"
+  );
+});
+
+test("a rolling range read by periods says the first day it reads (ticket 221)", () => {
+  const range = { last: 3, unit: "month" };
+  const covers = { from: "2026-09-01", to: "2026-12-08", interval: "month" };
+  assert.equal(
+    from_words("Last 3 months", range, covers),
+    "Last 3 months, from 2026-09-01"
+  );
+  // a Number with no periods, a calendar range, hours: their words already say the days
+  assert.equal(
+    from_words("Last 3 months", range, { ...covers, interval: null }),
+    "Last 3 months"
+  );
+  assert.equal(
+    from_words("This year", { calendar: "current", unit: "year" }, covers),
+    "This year"
+  );
+  assert.equal(
+    from_words("Last 24 hours", { last: 24, unit: "hour" }, covers),
+    "Last 24 hours"
   );
 });

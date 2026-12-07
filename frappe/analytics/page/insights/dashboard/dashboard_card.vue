@@ -38,7 +38,7 @@ import {
 	skip_notes,
 } from "./card_filters.js";
 import { empty_words, many_of, number_empty } from "../empty_words.js";
-import { period_label, range_label, range_of } from "./periods.js";
+import { period_label, range_label, range_of, read_label } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
 import { field_words } from "../field_words.js";
 import { level_figures } from "./grid_rows.js";
@@ -436,9 +436,17 @@ const period_only = computed(() => {
 	if (rows_mode.value) return "";
 	if (own_date_words.value) return own_date_words.value;
 	const date_skipped = skipped.value.includes("(date)");
-	if (props.timespan && !date_skipped)
-		return period_label(props.timespan, { __, locale: host.locale });
-	const own = range_label(own_spec.value?.time?.range || null, { __, locale: host.locale });
+	const covers = result.value?.covers;
+	if (props.timespan && !date_skipped) {
+		const words = period_label(props.timespan, { __, locale: host.locale });
+		const bar = range_of(props.timespan);
+		// a rolling period read by months starts at its first month's start: the card says from when
+		return bar && bar.last ? read_label(bar, covers, { __, locale: host.locale }) : words;
+	}
+	const own = read_label(own_spec.value?.time?.range || null, covers, {
+		__,
+		locale: host.locale,
+	});
 	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
 });
 const filter_fields = computed(() => data.value?.chart?.filter_fields || {});
@@ -649,7 +657,10 @@ const empty = computed(() => {
 			: "",
 		period_reaches: period_reaches.value,
 		own_period: own_spec.value?.time?.range
-			? range_label(own_spec.value.time.range, { __, locale: host.locale })
+			? read_label(own_spec.value.time.range, result.value?.covers, {
+					__,
+					locale: host.locale,
+			  })
 			: own_date_words.value,
 		own: own_filters_keyed.value,
 		reached: reached_filters.value.map(([k, v]) => [

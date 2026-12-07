@@ -113,6 +113,18 @@ def ranges(today: datetime.date) -> dict:
 	}
 
 
+# the fewest days a period of each interval holds
+SHORTEST = {"day": 1, "week": 7, "month": 28, "quarter": 89, "year": 365}
+
+
+def whole_start(period: dict, interval: str, start: datetime.date, today: datetime.date) -> datetime.date:
+	"""A rolling range read by periods at least as long as its interval's shortest period starts at
+	its first period's start (ticket 221): no bucket holds only some of its days."""
+	if "last" not in period or (today - start).days < SHORTEST[interval]:
+		return start
+	return start_of(interval, start)
+
+
 def days(start, end) -> int:
 	return (end - start).days + 1
 
@@ -193,7 +205,10 @@ class TestPeriodEdges(IntegrationTestCase):
 				for interval in INTERVALS:
 					with self.subTest(today=str(today), range=name, interval=interval):
 						self.check_buckets(
-							self.run_on({"range": period, "interval": interval}), interval, start, last
+							self.run_on({"range": period, "interval": interval}),
+							interval,
+							whole_start(period, interval, start, today),
+							last,
 						)
 
 	def check_buckets(self, result, interval, start, last):

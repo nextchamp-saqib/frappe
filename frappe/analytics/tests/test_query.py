@@ -410,8 +410,8 @@ class TestQuery(IntegrationTestCase):
 		self.assertTrue(all(v is None for v in share.values()), share)
 
 	def test_a_tables_totals_cover_the_days_its_rows_cover(self):
-		"""The last 3 months by month, on 30 April, read from 30 January: the rows and the total alike,
-		in the spec and as a dashboard's period. January's bucket holds its last two days."""
+		"""The last 3 months by month, on 30 April, read from 1 January (ticket 221: whole months): the
+		rows and the total alike, in the spec and as a dashboard's period."""
 		from frappe.analytics.engine import totals
 		from frappe.analytics.spec import RollingRange, parse
 
@@ -423,7 +423,7 @@ class TestQuery(IntegrationTestCase):
 			"time": {"interval": "month", "range": last_3_months},
 		}
 		days = [
-			o[2] for o in ORDERS if getdate("2026-01-30") <= add_days(START, o[4]) <= getdate("2026-04-30")
+			o[2] for o in ORDERS if getdate("2026-01-01") <= add_days(START, o[4]) <= getdate("2026-04-30")
 		]
 		with self.freeze_time("2026-04-30"):
 			rows = run(spec)["rows"]

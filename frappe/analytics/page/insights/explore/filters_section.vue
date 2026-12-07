@@ -28,7 +28,12 @@ import {
 	UNDER,
 } from "../builder_shell/conditions.js";
 import { condition_level, fields_level, nouns, raw_value } from "../builder_shell/levels.js";
-import { period_key, period_words, range_of_period } from "../builder_shell/periods.js";
+import {
+	from_words,
+	period_key,
+	period_words,
+	range_of_period,
+} from "../builder_shell/periods.js";
 import { currency_noun, currency_twins } from "../builder_shell/field_groups.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
 import { field_state } from "../builder_shell/named_fields.js";
@@ -623,7 +628,12 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 			:label="label_of(date_field)"
 			:value="
 				has_period
-					? period_words(period_range, { day, __, locale: host.locale })
+					? from_words(
+							period_words(period_range, { day, __, locale: host.locale }),
+							period_range,
+							ex.result?.value?.covers,
+							{ __, day }
+					  )
 					: __('Any time')
 			"
 			:removable="false"

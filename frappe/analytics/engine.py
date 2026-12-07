@@ -292,14 +292,30 @@ def reads_periods_back(metric, depth: int = 0) -> bool:
 	return any(reads_periods_back(p, depth + 1) for p in getattr(metric, "parts", None) or ())
 
 
+def whole_periods_range(spec: Spec, options: RunOptions):
+	"""The spec's range and the options for a run without the spec's periods that reads the days its
+	periods read: a rolling range read by periods starts at its first period's start
+	(`periods.range_bounds`), so a total says those days as two fixed days."""
+	r = None if options.any_time else options.time_range or spec.range
+	interval = options.interval or spec.interval
+	if not isinstance(r, RollingRange) or r.unit == "hour" or not interval or interval == "hour":
+		return spec.range, options
+	start, end = range_bounds(r, interval=interval)
+	if start == range_bounds(r)[0]:
+		return spec.range, options
+	fixed = DateRange(str(start), str(end))
+	return fixed, replace(options, time_range=fixed) if options.time_range else options
+
+
 def _totals_of(spec: Spec, metrics: list, run_keys: set, keys: set, apart: set, options) -> dict:
 	"""The totals of the values `keys`, run with `run_keys` and grouped by the groups `apart` (one
 	total per currency of each), or by none (one total each)."""
+	time_range, options = whole_periods_range(spec, options)
 	whole = replace(
 		spec,
 		metrics=tuple(m for m in metrics if m.key in run_keys),
 		group_by=tuple(g for g in spec.group_by if g.key in apart),
-		time=Time(None, spec.range) if spec.range else None,
+		time=Time(None, time_range) if time_range else None,
 		order_by=(),
 		limit=None,
 	)
@@ -1460,7 +1476,7 @@ class Query:
 			first, *rest = [getattr(m, "filters", ()) for m in self.requested] or [()]
 			held = tuple(f for f in first if all(f in other for other in rest))
 			self._bounds = self.ended_by_age(
-				range_bounds(self.range, (*self.filters, *self.extra_filters, *held)), held
+				range_bounds(self.range, (*self.filters, *self.extra_filters, *held), self.interval), held
 			)
 		return self._bounds
 
@@ -1526,7 +1542,7 @@ class Query:
 		r = self.range
 		if r is None or getattr(r, "unit", None) == "fiscal_year":
 			return None
-		start, end = range_bounds(r)
+		start, end = range_bounds(r, interval=self.interval)
 		day = lambda d: str(d.date() if isinstance(d, datetime.datetime) else d) if d else None  # noqa: E731
 		return day(start), day(end)
 

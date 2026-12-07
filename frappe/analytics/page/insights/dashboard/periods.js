@@ -13,6 +13,7 @@ import {
 	LAST,
 	OWN,
 	UNITS,
+	from_words,
 	month_span,
 	period_groups,
 	period_key as list_key,
@@ -150,6 +151,14 @@ export function picker_groups({ fiscal = false } = {}, __ = ID) {
 	return [{ label: "", items: [{ key: null, label: __("Each card's period") }] }].concat(
 		period_groups({ fiscal }, __)
 	);
+}
+
+/** `range_label` with the first day a result read by periods reads (`from_words`). */
+export function read_label(range, covers, { __ = ID, locale } = {}) {
+	return from_words(range_label(range, { __, locale }), range, covers, {
+		__,
+		day: (d) => day_span(d, null, locale),
+	});
 }
 
 function day_span(from, to, locale) {

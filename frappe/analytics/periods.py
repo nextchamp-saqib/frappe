@@ -21,16 +21,25 @@ MAX_FILLED_ROWS = 5000
 # a year before on a week's axis: 52 weeks, so each week keeps its weekday
 WEEKS_A_YEAR = 52
 MONTHS = {"month": 1, "quarter": 3, "year": 12}
+# the fewest days a period of each interval holds: a rolling range this long or longer is read in
+# whole periods (`whole_periods`), the same on any day of the year
+SHORTEST_DAYS = {"day": 1, "week": 7, "month": 28, "quarter": 89, "year": 365}
 
 
-def range_bounds(r: TimeRange | None, filters=()):
+def range_bounds(r: TimeRange | None, filters=(), interval: str | None = None):
 	"""The first and last day a time range covers; an open end is None. The range alone says them:
 	a query's interval only makes buckets in them, and a bucket they cut is partial
 	(`partial_periods`). A range of hours covers datetimes: from the start of its first hour to now.
 	A rolling range runs from the day `last` units before today ("last 30 days": today and the 30
 	days before it, as Desk's timespan); with `periods: "to_date"`, from the start of the unit's
 	period `last` - 1 periods before this one ("last 3 months to date": from the first of the month
-	two months back). A fiscal year is the one `fiscal_year` reads for the `filters`."""
+	two months back). A fiscal year is the one `fiscal_year` reads for the `filters`.
+
+	Read by an `interval` of days or longer, a rolling range at least one such period long starts
+	at the start of the period its first day falls in (ticket 221): "last 3 months" by month on 8
+	Dec reads 1 Sep to today, three whole months and the running one, so no period on the axis
+	holds only some of its days. A shorter one ("last 7 days" by month) keeps its first day, and
+	its period says it is cut (`partial_periods`)."""
 	if r is None:
 		return None, None
 	today = getdate()
@@ -43,8 +52,10 @@ def range_bounds(r: TimeRange | None, filters=()):
 			return hour_of(now) - HOUR * (r.last - 1 if to_date else r.last), now
 		if to_date:
 			back = add_to_date(today, **span(r.unit, r.last - 1))
-			return getdate(get_period_beginning(back, DESK_INTERVALS[r.unit])), today
-		return getdate(add_to_date(today, **span(r.unit, r.last))), today
+			start = getdate(get_period_beginning(back, DESK_INTERVALS[r.unit]))
+		else:
+			start = getdate(add_to_date(today, **span(r.unit, r.last)))
+		return whole_periods(start, today, interval), today
 	if r.unit == "fiscal_year":
 		start, end = fiscal_year(today, filters)
 		if r.calendar == "previous":
@@ -53,6 +64,14 @@ def range_bounds(r: TimeRange | None, filters=()):
 	desk = DESK_INTERVALS[r.unit]
 	day = today if r.calendar == "current" else add_days(get_period_beginning(today, desk), -1)
 	return getdate(get_period_beginning(day, desk)), getdate(get_period_ending(day, desk))
+
+
+def whole_periods(start: datetime.date, today: datetime.date, interval: str | None) -> datetime.date:
+	"""A rolling range's first day read by `interval` (`range_bounds`): its period's start when the
+	range holds at least as many days as the interval's shortest period."""
+	if not interval or interval == "hour" or (today - start).days < SHORTEST_DAYS[interval]:
+		return start
+	return period_start(interval, start)
 
 
 def span(unit: str, n: int) -> dict:
