@@ -189,9 +189,9 @@ export function use_metric(props) {
 	);
 	// a new metric as it opened (blank, or as Save as Metric filled it): left untouched, leaving
 	// it loses nothing, so nothing is asked (ticket 221)
-	const opened = ref(null);
+	const opened_as = ref(null);
 	const touched = computed(
-		() => ready.value && is_new.value && JSON.stringify(pick(doc)) !== opened.value
+		() => ready.value && is_new.value && JSON.stringify(pick(doc)) !== opened_as.value
 	);
 
 	function pick(d) {
@@ -263,7 +263,7 @@ export function use_metric(props) {
 					? { name: props.query.name, what: counted() }
 					: null;
 				saved.value = null;
-				opened.value = JSON.stringify(pick(doc));
+				opened_as.value = JSON.stringify(pick(doc));
 				stored_spec = null;
 				const create = await call("frappe.client.has_permission", {
 					doctype: "Metric",
