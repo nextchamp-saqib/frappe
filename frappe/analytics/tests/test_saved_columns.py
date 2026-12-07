@@ -415,6 +415,18 @@ class TestSavedColumns(SavedColumnsFixture):
 		# another column, or a change of the one there, is not a copy
 		save_column_api("Dataset", BILLS, "Net Twice", frappe.as_json({"arithmetic": "{amount} - 20"}))
 
+	def test_a_label_another_column_holds_is_refused_naming_it(self):
+		"""R311, ticket 221: a second "Net", or a column named as a field of the source, is refused."""
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		with self.assertRaisesRegex(frappe.DuplicateEntryError, "already has a column .*Net.*name this one"):
+			save_column_api(
+				"Dataset", BILLS, "net ", frappe.as_json({"arithmetic": "{amount} - 30"}), "net_2"
+			)
+		with self.assertRaisesRegex(frappe.DuplicateEntryError, "already has a column .*Amount"):
+			save_column_api(
+				"Dataset", BILLS, "Amount", frappe.as_json({"arithmetic": "{amount} - 40"}), "amt"
+			)
+
 	def test_a_dashboard_filter_on_a_saved_column_is_a_use(self):
 		"""R270: a dashboard filtering on it keeps it from being deleted."""
 		name = save_column(BILLS, "billed_on", {"first_set": ["bill_date"]})

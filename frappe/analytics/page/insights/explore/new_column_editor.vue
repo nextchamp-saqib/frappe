@@ -372,9 +372,24 @@ const unfit = computed(() => {
 		__(GIVES_WORDS[fieldtype] || "words"),
 	]);
 });
+// a name another column here holds (a field, a saved column, this chart's own) is refused, naming
+// it: two "Set Up" in one list cannot be told apart (R311, ticket 221)
+const name_taken = computed(() => {
+	const said = made.value.label.toLowerCase();
+	if (!said) return "";
+	const other = ex.fields.value.find(
+		(f) => f.fieldname !== own_key && (f.label || "").trim().toLowerCase() === said
+	);
+	if (!other) return "";
+	const where = __(step.value?.source?.label || step.value?.source?.name || "");
+	return other.calculated && !other.saved_column
+		? __("This chart already has a column {0}: name this one differently.", [other.label])
+		: __("{0} already has a column {1}: name this one differently.", [where, other.label]);
+});
 // a function typed in the box is refused first, with what to do
 const why_not = computed(
 	() =>
+		name_taken.value ||
 		(props.kind === "arithmetic" &&
 			(inner_function(typed.value, __) ||
 				unknown_name(

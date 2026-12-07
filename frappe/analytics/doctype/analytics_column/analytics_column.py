@@ -58,6 +58,7 @@ class AnalyticsColumn(Document):
 		self.check_source()
 		c = self.parsed()
 		self.check_name(c)
+		self.check_label()
 		self.check_copy(c)
 		self.check_depth(c)
 		# made as a list on the source makes it, as the user: each field it reads is one they may
@@ -107,6 +108,41 @@ class AnalyticsColumn(Document):
 				),
 				title=_("Column"),
 			)
+
+	def check_label(self):
+		"""A label another column of the source holds, a field's or a saved column's, is refused,
+		naming it: two "Set Up" in one list cannot be told apart (R311, ticket 221)."""
+		said = (self.label or "").strip().lower()
+		if not said:
+			return
+		if self.source_type == "DocType":
+			meta = frappe.get_meta(self.source)
+			labels = [(f.label, f.fieldname) for f in meta.fields if f.fieldname != self.fieldname]
+			labels = [(_(label), name) for label, name in labels if label]
+		else:
+			labels = [(c.label, c.fieldname) for c in datasets.declared(self.source) if c.label]
+		labels += [
+			(c.label, c.fieldname)
+			for c in frappe.get_all(
+				"Analytics Column",
+				filters={
+					"source_type": self.source_type,
+					"source": self.source,
+					"name": ("!=", self.name or ""),
+				},
+				fields=["label", "fieldname"],
+			)
+			if c.label
+		]
+		for label, fieldname in labels:
+			if label.strip().lower() == said and fieldname != self.fieldname:
+				frappe.throw(
+					_("{0} already has a column {1}: name this one differently").format(
+						frappe.bold(_(self.source)), frappe.bold(label)
+					),
+					frappe.DuplicateEntryError,
+					title=_("Column"),
+				)
 
 	def check_copy(self, c):
 		"""One column saved twice on a source, under two names, is refused: the one it has is named,
