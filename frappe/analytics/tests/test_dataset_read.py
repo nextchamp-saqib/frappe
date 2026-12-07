@@ -247,6 +247,11 @@ class TestDatasetRead(IntegrationTestCase):
 			api.chart_access(parse(v2(metrics=[{"label": "N", "doctype": "Dataset", "aggregate": "count"}])))
 		)
 		self.assertEqual(doctype_lock, "You cannot read Dataset")
+		# several, in one sentence (ticket 221)
+		self.assertEqual(
+			api._locked_message(["Sales Invoice", api.dataset_words("A"), api.dataset_words("B")]),
+			"You cannot read Sales Invoice and the Datasets A and B",
+		)
 		self.assertNotIn(NAME, [d["name"] for d in page_api.get_sources()["datasets"]])
 		for door in (
 			lambda: page_api.describe_source({"dataset": NAME}),

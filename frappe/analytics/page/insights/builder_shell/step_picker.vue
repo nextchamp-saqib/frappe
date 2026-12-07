@@ -278,12 +278,17 @@ function done(value, extra = {}) {
 
 // while a step asks for a field for an editor, Escape goes back to the editor: what it holds
 // stays (the popover is not dismissed meanwhile)
+// a related value half made ("Which of them?" and on) is left by Escape a step at a time, back
+// to its list, never dropped at once without a word (ticket 221)
+const backs_on_escape = computed(
+	() => stack.value.length > 1 && stack.value.some((level) => level.escape_back)
+);
 watch(
-	() => Boolean(top.value?.resolve),
+	() => Boolean(top.value?.resolve) || backs_on_escape.value,
 	(v) => emit("asking", v)
 );
 function keys(e) {
-	if (e.key === "Escape" && top.value?.resolve) {
+	if (e.key === "Escape" && (top.value?.resolve || backs_on_escape.value)) {
 		e.preventDefault();
 		e.stopPropagation();
 		return back();

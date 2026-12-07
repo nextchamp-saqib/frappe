@@ -44,6 +44,10 @@ const props = defineProps({
 			(unit === "percent" ? "%" : ""),
 	},
 	done: { type: Function, required: true },
+	// a second button beside Apply ("Save as Metric"), given the formula as Apply gives it, so what
+	// can be done to it is not a Back away (ticket 221)
+	secondary_label: { type: String, default: "" },
+	secondary: { type: Function, default: null },
 });
 
 const label = ref(props.number?.label || "");
@@ -148,7 +152,7 @@ const preview_label = computed(() =>
 	samples.value.length === 1 ? samples.value[0].label || "" : ""
 );
 
-function apply() {
+function apply(then = props.done) {
 	if (why_not.value) return;
 	box.value?.flush_number();
 	// parts the line no longer names go, and the rest are named by their new place
@@ -165,7 +169,7 @@ function apply() {
 	if (chosen.value) out.format = chosen.value;
 	else delete out.format;
 	if (!out.parts.length) delete out.parts;
-	props.done(out);
+	then(out);
 }
 
 const root = ref(null);
@@ -185,7 +189,9 @@ onMounted(() =>
 			:preview_label="preview_label"
 			:why_not="why_not"
 			:apply_label="number ? __('Apply') : __('Add formula')"
-			@apply="apply"
+			:secondary_label="secondary ? secondary_label : ''"
+			@apply="apply()"
+			@secondary="apply(secondary)"
 		>
 			<label class="flex flex-col gap-1.5">
 				<span class="text-xs text-ink-gray-5">{{ __("Name") }}</span>

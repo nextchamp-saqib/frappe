@@ -697,7 +697,11 @@ export function related_level(v, accept) {
 					...r,
 					next: () =>
 						later(
-							{ title: r.label, placeholder: __("What of {0}?", [r.label]) },
+							{
+								title: r.label,
+								escape_back: true,
+								placeholder: __("What of {0}?", [r.label]),
+							},
 							async () => {
 								const out = await related_values(r.entry);
 								// a summary goes on to which of the records it reads (ticket 211)
@@ -790,6 +794,7 @@ export function related_level(v, accept) {
 export function which_level(title, field, fields, entry) {
 	return {
 		title,
+		escape_back: true,
 		placeholder: __("Which of them?"),
 		noun: __("field"),
 		groups: [

@@ -1188,8 +1188,26 @@ def _fields(spec: Spec) -> dict:
 
 
 def _locked_message(denied: list[str]) -> str:
-	"""What a chart, a metric or a dashboard is refused for: one sentence for each (critic 6 #9)."""
-	return _("You cannot read {0}").format(", ".join(_(d) for d in denied))
+	"""What a chart, a metric or a dashboard is refused for, in one sentence (critic 6 #9): "You
+	cannot read Sales Invoice and the Datasets Workspaces and Billing Accounts" (ticket 221)."""
+	prefix = _("Dataset {0}").format("")
+	sets = [d[len(prefix) :] for d in denied if prefix and d.startswith(prefix)]
+	others = [_(d) for d in denied if not (prefix and d.startswith(prefix))]
+	parts = []
+	if others:
+		parts.append(_and(others))
+	if len(sets) == 1:
+		parts.append(_("Dataset {0}").format(sets[0]))
+	elif sets:
+		parts.append(_("the Datasets {0}").format(_and(sets)))
+	return _("You cannot read {0}").format(_(" and ").join(parts))
+
+
+def _and(names: list[str]) -> str:
+	"""A, B and C."""
+	if len(names) < 2:
+		return "".join(names)
+	return _("{0} and {1}").format(", ".join(names[:-1]), names[-1])
 
 
 # what a dashboard filter keeps; anything else is the editor's own state. `applies_to` names the

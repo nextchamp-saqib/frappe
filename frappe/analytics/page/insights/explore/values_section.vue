@@ -796,6 +796,20 @@ function edit(el, k) {
 	};
 }
 const editing = computed(() => (open.value?.index >= 0 ? shown.value[open.value.index] : null));
+// a formula of the step saves as a Metric from its editor too: Save as Metric is not a Back away
+// behind the editor (ticket 221)
+const formula_saveable = computed(
+	() =>
+		editing.value?.kind === "formula" &&
+		!editing.value.show_as &&
+		can_save_metric.value === true &&
+		!blocked(editing.value)
+);
+function save_formula(done, out) {
+	const k = open.value.index;
+	done(out);
+	nextTick(() => act("save_metric", k));
+}
 // the name being written in the value's Name step: its own, or empty for the product's
 const naming = ref("");
 watch(editing, (n) => (naming.value = own_name(n)), { immediate: true });
@@ -1355,6 +1369,8 @@ function metric_doc(n) {
 				:sample="sample"
 				:format_value="format_value"
 				:done="done"
+				:secondary_label="__('Save as Metric')"
+				:secondary="formula_saveable ? (out) => save_formula(done, out) : null"
 			/>
 		</template>
 	</PickerPopover>
