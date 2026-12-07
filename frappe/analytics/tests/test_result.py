@@ -53,6 +53,8 @@ COLUMN_KEYS_V1 = {
 	"over_time",
 	"offset",
 	"compare",
+	# ticket 220, added: the titles of the keys of a Link to a Dataset with a title column
+	"titles",
 }
 FIELDTYPES = {"Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Float", "Currency", "Percent"}
 
