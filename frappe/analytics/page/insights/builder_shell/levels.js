@@ -194,7 +194,7 @@ export function condition_level(
 				});
 		};
 		f.search("");
-	} else if (field.fieldtype === "Link" && field.options) {
+	} else if ((field.fieldtype === "Link" && field.options) || field.key_of) {
 		// the records a search names, asked of the server as it is typed: a DocType can hold more
 		// than any one list (critic: a customer past the first page could not be found); a
 		// Dataset's keys, of the rows the reader reads
@@ -203,9 +203,9 @@ export function condition_level(
 			const mine = ++asked;
 			f.loading = txt;
 			const asking =
-				field.link_to === "Dataset"
+				field.link_to === "Dataset" || field.key_of
 					? call("frappe.analytics.page.insights.api.search_dataset_keys", {
-							dataset: field.options,
+							dataset: field.key_of || field.options,
 							txt,
 					  })
 					: call("frappe.desk.search.search_link", {
@@ -670,14 +670,22 @@ export function related_level(v, accept) {
 							{ title: r.label, placeholder: __("What of {0}?", [r.label]) },
 							async () => {
 								const out = await related_values(r.entry);
+								// a summary goes on to which of the records it reads (ticket 211)
 								const as_row = (x) => {
 									const field = related_field(x.make());
 									return {
 										key: x.key,
 										label: x.label,
 										icon: x.icon,
-										field,
 										disabled: !accept(field),
+										which_make: x.make,
+										next: () =>
+											which_level(
+												`${r.label}: ${x.label}`,
+												field,
+												out.fields,
+												r.entry
+											),
 									};
 								};
 								const fields_of = (title, how, by) => ({
@@ -744,6 +752,45 @@ export function related_level(v, accept) {
 			},
 		],
 	};
+}
+
+/** "Which of them?": after a related value's summary, All of them, or the records whose own field
+ * meets a condition (the Filters' condition step on the related record's fields). A pick of All
+ * of them is the value as it is (`field`); a condition's pick carries `which_field` on its row. */
+export function which_level(title, field, fields, entry) {
+	return {
+		title,
+		placeholder: __("Which of them?"),
+		noun: __("field"),
+		groups: [
+			{
+				label: "",
+				items: [
+					{
+						key: "which:all",
+						label: __("All of them"),
+						icon: "lucide-list",
+						field,
+					},
+				],
+			},
+			{
+				label: __("Only where…"),
+				items: which_fields(fields, entry),
+			},
+		],
+	};
+}
+
+/** The related record's own fields, each on to its condition. */
+export function which_fields(fields, entry) {
+	return fields.map((f) => ({
+		key: `which:${f.fieldname}`,
+		label: f.label,
+		icon: field_icon(f),
+		which_field: f,
+		next: () => condition_level(f, { doctype: entry?.doctype || null }),
+	}));
 }
 
 // -- Values

@@ -4,7 +4,16 @@
 // groups (each value, or in ranges); Related records at the foot bring a value of each record's
 // related list as a new column. A click on an item opens it on its choice now: a date on its
 // grain, with Back to its field.
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch, watchEffect } from "vue";
+import {
+	computed,
+	inject,
+	nextTick,
+	onBeforeUnmount,
+	reactive,
+	ref,
+	watch,
+	watchEffect,
+} from "vue";
 import { Button, Dialog } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { useHost } from "@framework/ui/island";
@@ -14,8 +23,23 @@ import PickerPopover from "../builder_shell/picker_popover.vue";
 import RangesEditor from "../builder_shell/ranges_editor.vue";
 import Section from "../builder_shell/section.vue";
 import StepsEditor from "../builder_shell/steps_editor.vue";
-import { fields_level, nouns, related_level } from "../builder_shell/levels.js";
-import { field_icon } from "../builder_shell/use_field_picker.js";
+import {
+	condition_level,
+	fields_level,
+	nouns,
+	raw_value,
+	related_level,
+	which_fields,
+} from "../builder_shell/levels.js";
+import {
+	condition_kind,
+	condition_value,
+	filter_kind,
+	filter_of,
+	filter_words,
+	UNDER,
+} from "../builder_shell/conditions.js";
+import { field_icon, related_field, related_values } from "../builder_shell/use_field_picker.js";
 import { field_state } from "../builder_shell/named_fields.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { hold_focus } from "../builder_shell/focus_back.js";
@@ -26,6 +50,7 @@ import {
 	one_per_row,
 	range_words,
 	ranges_column,
+	related_where,
 } from "./state.js";
 import { order_words, orderable_groups, show_words } from "./order.js";
 import { ranges_kind, site_number } from "./ranges.js";
@@ -149,6 +174,7 @@ const root = computed(() => {
 				},
 			],
 		});
+	with_which(level);
 	// a field grouped already is marked; picked again, it is that grouping, never a second (B-1)
 	if (open.value.index === -1) mark_grouped(level);
 	// the way to a second step (grammar S5): its own Group By opens under the line that names it
@@ -177,6 +203,205 @@ function mark_grouped(level) {
 				it.hint_always = true;
 			}
 }
+// -- which related records a related value reads (ticket 211): its own level ends with "Which of
+// them?", its conditions there, each changed or removed, and "And where…"
+const related_of_field = (name) =>
+	step.value?.calculated.find((c) => c.fieldname === name && c.related) || null;
+function with_which(level) {
+	for (const group of level.groups)
+		for (const it of group.items) {
+			const c = it.field && related_of_field(it.field.fieldname);
+			if (!c || c.related.via) continue;
+			// a value grouped as it is (a text, a record's field) has no level of its own: its
+			// one choice is each value
+			const own =
+				it.next ||
+				(() => ({
+					title: it.label,
+					groups: [
+						{
+							label: "",
+							items: [
+								{
+									key: "each",
+									label: __("Each value"),
+									icon: "lucide-list",
+									field: it.field,
+								},
+							],
+						},
+					],
+				}));
+			it.next = () => {
+				const out = own();
+				return {
+					...out,
+					groups: [
+						...out.groups,
+						{
+							label: "",
+							items: [
+								{
+									key: "which",
+									label: __("Which of them?"),
+									hint: said_which(c) || __("All of them"),
+									hint_always: true,
+									icon: "lucide-filter",
+									next: () => conditions_level(c.fieldname),
+								},
+							],
+						},
+					],
+				};
+			};
+		}
+}
+// the related list a related value reads, as describe_source names it
+function entry_of(c) {
+	const r = c.related;
+	return (
+		(ex.related.value || []).find(
+			(e) =>
+				(r.dataset ? e.dataset === r.dataset : e.doctype === r.doctype) &&
+				e.link_field === r.link_field
+		) || null
+	);
+}
+// the related record's fields, asked once a list
+const fields_of = new Map();
+async function which_fields_of(entry) {
+	const key = `${entry.dataset || entry.doctype}:${entry.link_field}`;
+	if (!fields_of.has(key))
+		fields_of.set(
+			key,
+			related_values(entry).then((out) => out.fields)
+		);
+	return fields_of.get(key);
+}
+function which_words(c, filters = c.related.filters || []) {
+	const fields = fields_of_now.get(c.fieldname) || [];
+	const field_of = (name) => fields.find((f) => f.fieldname === name) || null;
+	return filters
+		.map((f) =>
+			filter_words(f, {
+				label_of: (name) => field_of(name)?.label || name,
+				field_of,
+				__,
+			})
+		)
+		.join(__(" and "));
+}
+// what its name says of its conditions, after its first comma ("Bills: Count, Status is Paid"),
+// before their fields are asked for
+function said_which(c) {
+	if (!c.related.filters?.length) return "";
+	const base = c.ui?.base;
+	if (base && c.label.startsWith(`${base}, `)) return c.label.slice(base.length + 2);
+	if (!c.ui?.base && c.label.includes(", ")) return c.label.slice(c.label.indexOf(", ") + 2);
+	return which_words(c);
+}
+// the fields each related value's conditions are on, once known: what its conditions say
+const fields_of_now = new Map();
+function conditions_level(name) {
+	const c = related_of_field(name);
+	const entry = entry_of(c);
+	const filters = c.related.filters || [];
+	// filled once the related record's fields come: drawn again then
+	const level = reactive({
+		title: __("Which of them?"),
+		placeholder: __("Search the conditions"),
+		noun: __("condition"),
+		hints: "always",
+		loading: true,
+		groups: [],
+	});
+	const fill = (fields) => {
+		fields_of_now.set(name, fields);
+		const field_of = (n) =>
+			fields.find((f) => f.fieldname === n) || { fieldname: n, label: n, fieldtype: "Data" };
+		const rows = filters.map((f, i) => {
+			const field = field_of(f[0]);
+			const kind = filter_kind(field, f);
+			return {
+				key: `which:${i}`,
+				label: which_words(c, [f]),
+				icon: field_icon(field),
+				which_field: field,
+				remove: () => {
+					write_which(name, filters.toSpliced(i, 1));
+					return related_of_field(name).related.filters?.length
+						? conditions_level(name)
+						: null;
+				},
+				next: () => ({
+					...condition_level(field, { kind, doctype: entry?.doctype || null }),
+					value: condition_value(f, kind),
+				}),
+			};
+		});
+		const add = {
+			key: "which:add",
+			label: filters.length ? __("And where…") : __("Only where…"),
+			icon: "lucide-plus",
+			next: () => ({
+				title: filters.length ? __("And where…") : __("Only where…"),
+				placeholder: __("Search the fields of {0}", [c.ui?.name || ""]),
+				noun: __("field"),
+				groups: [{ label: "", items: which_fields(fields, entry) }],
+			}),
+		};
+		Object.assign(level, { loading: false, groups: [{ label: "", items: [...rows, add] }] });
+	};
+	if (!entry) fill([]);
+	else which_fields_of(entry).then(fill, () => fill([]));
+	return level;
+}
+// a condition's filter, from the field its row is on and the condition step's value
+function which_filter(path, value, old = null) {
+	const field = [...path].reverse().find((p) => p.which_field)?.which_field;
+	if (!field) return undefined;
+	const same = old && old[0] === field.fieldname;
+	const kind = same ? filter_kind(field, old) : condition_kind(field);
+	const tree = field.tree || (same && old[1] === UNDER);
+	return filter_of(field.fieldname, kind, value, raw_value(field), { tree });
+}
+function write_which(name, filters) {
+	const c = related_of_field(name);
+	const next = related_where(c, filters, which_words(c, filters));
+	step.value.calculated = step.value.calculated.map((x) => (x === c ? next : x));
+}
+// a condition picked on a related value's own level: changed, added or (empty) removed
+function picked_which(path, value) {
+	const name = path[0]?.field?.fieldname;
+	const c = name && related_of_field(name);
+	if (!c) return;
+	const filters = [...(c.related.filters || [])];
+	const at = path.find((p) => /^which:\d+$/.test(p.key));
+	const i = at ? Number(at.key.slice("which:".length)) : -1;
+	const filter = which_filter(path, value, i >= 0 ? filters[i] : null);
+	if (filter === undefined) return;
+	if (i >= 0 && filter) filters[i] = filter;
+	else if (i >= 0) filters.splice(i, 1);
+	else if (filter) filters.push(filter);
+	else return;
+	write_which(name, filters);
+}
+// a new related value: All of them, or the records that meet the condition picked
+function which_picked(path, value) {
+	const summary = path.find((p) => p.which_make);
+	const last = path[path.length - 1];
+	if (last?.key === "which:all") return last.field;
+	const filter = which_filter(path, value);
+	if (!filter) return null;
+	const field = [...path].reverse().find((p) => p.which_field).which_field;
+	const words = filter_words(filter, {
+		label_of: () => field.label,
+		field_of: () => field,
+		__,
+	});
+	return related_field(summary.which_make({ filters: [filter], where_words: words }));
+}
+
 function add({ anchor, opener }) {
 	open.value = { anchor, opener, index: -1, current: [], depth: 0 };
 }
@@ -196,7 +421,10 @@ function edit(el, k) {
 		: g.interval
 		? [g.field, g.interval]
 		: [g.field];
-	open.value = { anchor: el, opener: el, index: k, current, depth: 0 };
+	// a related value opens on its own level (each value, in steps or ranges, which of them), as
+	// Enter on it does: its field list is Back
+	const related = Boolean(related_of_field(c ? c.ui.of : g.field));
+	open.value = { anchor: el, opener: el, index: k, current, depth: related ? 1 : 0 };
 }
 
 function set_group(group) {
@@ -208,13 +436,16 @@ function set_group(group) {
 }
 function picked({ item, value, path }) {
 	if (path[0]?.again) return ex.add_after("group");
-	const row = [...path].reverse().find((p) => p.field);
+	if (path.some((p) => p.key === "which")) return picked_which(path, value);
+	const which = path.some((p) => p.which_make) ? which_picked(path, value) : null;
+	if (path.some((p) => p.which_make) && !which) return;
+	const row = which ? { field: which } : [...path].reverse().find((p) => p.field);
 	if (!row) return;
 	let name = ex.take(row.field);
 	const k = open.value.index >= 0 ? open.value.index : grouped_at(name);
 	const before = k >= 0 ? step.value.group[k] : null;
 	let g = { field: name };
-	const last = path[path.length - 1];
+	const last = which ? row : path[path.length - 1];
 	// a field grouped already, picked as it is from +, is that grouping: its own item opens on it,
 	// its grain or ranges its next level (A1, critic 6 #18)
 	if (open.value.index === -1 && k >= 0 && last === row && item?.key !== "ranges")

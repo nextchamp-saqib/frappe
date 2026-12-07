@@ -299,6 +299,7 @@ import {
   related_column,
   related_label,
   related_names,
+  related_where,
   rows_of_related,
   short_label,
   source_of,
@@ -460,6 +461,57 @@ test("a related value goes in the spec's related, without the screen's words", (
   });
   assert.deepEqual(back[0].calculated[0].related, s.calculated[0].related);
   assert.equal(back[0].calculated[0].fieldname, "payment_entries_count");
+});
+
+test("which of them: a related value's conditions are in its name after a comma, its key stays, and it reopens the same", () => {
+  const entry = { dataset: "Bills", link_field: "account", name: "Bills" };
+  const paid = related_column({
+    entry,
+    filters: [["status", "=", "Paid"]],
+    where_words: "Status is Paid",
+  });
+  assert.equal(paid.label, "Bills: Count, Status is Paid");
+  assert.deepEqual(paid.related, {
+    dataset: "Bills",
+    link_field: "account",
+    aggregate: "count",
+    filters: [["status", "=", "Paid"]],
+  });
+  // a second condition, then none: the key stays, the name follows
+  const two = related_where(
+    paid,
+    [...paid.related.filters, ["amount", ">", 100]],
+    "Status is Paid and Amount more than 100"
+  );
+  assert.equal(two.fieldname, paid.fieldname);
+  assert.equal(
+    two.label,
+    "Bills: Count, Status is Paid and Amount more than 100"
+  );
+  const all = related_where(two, [], "");
+  assert.equal(all.label, "Bills: Count");
+  assert.equal(all.related.filters, undefined);
+  // saved and opened again, it is the same column, and its conditions change its name still
+  const s = new_step({ type: "Dataset", name: "Accounts" });
+  s.calculated = [paid];
+  s.group = [{ field: paid.fieldname }];
+  const spec = to_spec([s], 0, { fields: [[]] });
+  assert.deepEqual(spec.related[0].filters, [["status", "=", "Paid"]]);
+  const back = steps_from_spec(spec);
+  assert.deepEqual(back[0].calculated[0].related, paid.related);
+  assert.equal(back[0].calculated[0].label, "Bills: Count, Status is Paid");
+  const changed = related_where(
+    back[0].calculated[0],
+    [["status", "=", "Unpaid"]],
+    "Status is Unpaid"
+  );
+  assert.equal(changed.label, "Bills: Count, Status is Unpaid");
+  // one the person named keeps its name
+  const named = related_column({ entry, label: "Paid bills" });
+  assert.equal(
+    related_where(named, [["status", "=", "Paid"]], "Status is Paid").label,
+    "Paid bills"
+  );
 });
 
 test("rows of related records: the filters move onto the record the rows belong to", () => {

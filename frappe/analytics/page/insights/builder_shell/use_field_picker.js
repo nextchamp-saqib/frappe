@@ -85,7 +85,8 @@ export async function related_values(entry, via = null, via_label = null) {
 	const numbers = own.filter((f) => f.can_aggregate && is_numeric(f.fieldtype));
 	const date =
 		PREFERRED_DATES.map((n) => dates.find((f) => f.fieldname === n)).find(Boolean) || dates[0];
-	const column = (how, f = null) =>
+	// `which`: the related records it reads, { filters, where_words } ("Which of them?")
+	const column = (how, f = null, which = {}) =>
 		related_column({
 			entry,
 			via,
@@ -94,6 +95,7 @@ export async function related_values(entry, via = null, via_label = null) {
 			field: f?.fieldname || null,
 			field_label: f?.label || null,
 			field_type: f?.fieldtype || null,
+			...which,
 		});
 	const row = (key, label, icon, how, f) => ({
 		key,
@@ -101,7 +103,7 @@ export async function related_values(entry, via = null, via_label = null) {
 		icon,
 		how,
 		f,
-		make: () => column(how, f),
+		make: (which) => column(how, f, which),
 	});
 	const rows = [row("count", __("Count"), "lucide-hash", "Count")];
 	if (date) {
@@ -162,7 +164,7 @@ export async function related_values(entry, via = null, via_label = null) {
 						icon: field_icon(f),
 						how,
 						f,
-						make: () =>
+						make: (which = {}) =>
 							related_column({
 								entry,
 								via,
@@ -173,6 +175,7 @@ export async function related_values(entry, via = null, via_label = null) {
 								field_type: f.fieldtype,
 								order_by: by.fieldname,
 								order_label: by.label,
+								...which,
 							}),
 					}))
 			: [];
@@ -185,6 +188,8 @@ export async function related_values(entry, via = null, via_label = null) {
 		// the preferred date first: what "First record's…" orders by unless another is picked
 		dates: date ? [date, ...dates.filter((d) => d !== date)] : [],
 		pick,
+		// the related record's own fields: "Which of them?" is a condition on one of them
+		fields: own.filter((f) => !f.each && f.fieldtype !== "Table"),
 	};
 }
 

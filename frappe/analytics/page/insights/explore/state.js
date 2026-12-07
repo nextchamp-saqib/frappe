@@ -2104,7 +2104,8 @@ export const RELATED_AGGREGATES = [
 ];
 
 /** "Payment Entry: Count", "Sales Invoice: Minimum of Posting Date", "Customer › Sales Invoice:
- * Sum of Grand Total", in the value picker's words. */
+ * Sum of Grand Total", in the value picker's words; of some of them, their conditions after a
+ * comma: "Bills: Count, Status is Paid". */
 export function related_label({
 	name,
 	how,
@@ -2122,7 +2123,7 @@ export function related_label({
 					order_label && order_label !== field_label ? ` by ${order_label}` : ""
 			  }`
 			: `${word.label} of ${field_label}`;
-	return path_label([via_label, `${name}: ${what}${where ? ` where ${where}` : ""}`]);
+	return path_label([via_label, `${name}: ${what}${where ? `, ${where}` : ""}`]);
 }
 
 /** A new column that brings one value from related records, as the engine's contract has it. */
@@ -2176,8 +2177,39 @@ export function related_column({
 			field_label,
 			via_label,
 			named: Boolean(label),
+			// its name before its conditions: a condition changed names it again
+			base: label
+				? null
+				: related_label({
+						name: entry.name,
+						how,
+						field_label,
+						via_label,
+						order_label: word.needs === "any" ? order_label : "",
+				  }),
 		},
 	};
+}
+
+/** A related value with other conditions on the records it reads ("Which of them?"): its key
+ * stays, so a group, an order or a later step on it stay; its name says the conditions, unless
+ * the person named it. */
+export function related_where(column, filters, where_words = "") {
+	const related = { ...column.related };
+	if (filters.length) related.filters = filters.map((f) => [...f]);
+	else delete related.filters;
+	const ui = column.ui || {};
+	// a value read from a saved chart knows its name only: its conditions follow its first comma
+	const old = column.related?.filters?.length;
+	const base =
+		ui.base ||
+		(old && column.label.includes(", ")
+			? column.label.slice(0, column.label.indexOf(", "))
+			: column.label);
+	// named by the person here (a saved chart's value says its name only, and is renamed)
+	const own = ui.named && ui.base === null;
+	const label = own ? column.label : where_words ? `${base}, ${where_words}` : base;
+	return { ...column, label, related, ui: { ...ui, base } };
 }
 
 /** A list view's filters as a step's: `[doctype, field, op, value]` on the list's own DocType
