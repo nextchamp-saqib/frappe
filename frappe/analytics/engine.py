@@ -243,7 +243,7 @@ def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 		m
 		for m in metrics
 		if m.show_as
-		or periods_back(getattr(m, "offset", None))
+		or reads_periods_back(m)
 		or set(FORMULA_REF.findall(getattr(m, "formula", None) or "")) & gone
 	]:
 		gone |= {m.key for m in dropped}
@@ -277,6 +277,19 @@ def totals(spec: Spec, options: RunOptions | None = None, columns=()) -> dict:
 	if kept and apart:
 		out.update(_totals_of(spec, metrics, with_parts(kept), kept, apart, options))
 	return out
+
+
+def reads_periods_back(metric, depth: int = 0) -> bool:
+	"""A value that reads N periods before, itself or in a part, also inside a saved formula (a
+	growth over 3 months): it has no total, which has no period."""
+	if periods_back(getattr(metric, "offset", None)):
+		return True
+	if depth > 8:
+		return False
+	if isinstance(metric, SavedMetric):
+		stored = read_metric(metric.metric)
+		return bool(stored) and reads_periods_back(stored, depth + 1)
+	return any(reads_periods_back(p, depth + 1) for p in getattr(metric, "parts", None) or ())
 
 
 def _totals_of(spec: Spec, metrics: list, run_keys: set, keys: set, apart: set, options) -> dict:
@@ -1288,7 +1301,7 @@ class Query:
 			self.values[metric.key] = self.keys_before(metric)
 			if metric.key in self.amounts.from_rows:
 				# its currencies are those of the rows read before, which name each record
-				before = self.before(metric.offset).amounts
+				before = self.before(metric.offset, metric).amounts
 				self.amounts.currencies[metric.key] = set(before.currencies.get(metric.key) or ())
 				self.amounts.head_currencies[metric.key] = dict(before.head_currencies.get(metric.key) or {})
 			return
@@ -1798,13 +1811,19 @@ class Query:
 			for m in self.requested
 		)
 
-	def before(self, kind: str) -> "Query":
+	def before(self, kind: str, metric=None) -> "Query":
 		"""The query read again over the range a period or a year before (`kind`), its values by the
 		same ids, for the values that read it: an `offset`, and a change against a year before. A
 		range's end past today reads up to the same day before, so a period still running is read
-		over the same days."""
-		if kind in self._before:
-			return self._before[kind]
+		over the same days.
+
+		A formula read before itself whose parts read periods before too (a saved growth over 3
+		months, read 3 months before) gets a query of its own (`metric`): there its parts keep their
+		offsets, which the shared one, read for those parts' own values, cannot."""
+		whole = self.formula_read_before(metric, kind)
+		cache = (kind, metric.key) if whole else kind
+		if cache in self._before:
+			return self._before[cache]
 		start, _end = self.date_bounds()
 		end = self.read_up_to()
 		if isinstance(end, datetime.datetime) and not self.hourly():
@@ -1841,12 +1860,18 @@ class Query:
 
 		def plain(m):
 			if isinstance(m, FormulaMetric):
-				return replace(m, show_as=None, compare=None, parts=tuple(plain(p) for p in m.parts))
+				parts = tuple(plain(p) for p in m.parts)
+				return replace(m, show_as=None, compare=None, offset=None, parts=parts)
 			return replace(m, show_as=None, compare=None, offset=None)
 
+		if whole:
+			# its parts keep their offsets: its range before reads them once more, plain, and ends
+			metrics = (replace(own[metric.key], show_as=None, compare=None, offset=None),)
+		else:
+			metrics = tuple(plain(own[m.key]) for m in self.spec.metrics if m.key in keys)
 		spec = replace(
 			self.spec,
-			metrics=tuple(plain(own[m.key]) for m in self.spec.metrics if m.key in keys),
+			metrics=metrics,
 			order_by=(),
 			limit=None,
 			other=False,
@@ -1864,8 +1889,16 @@ class Query:
 		for entry in result.get("not_permitted") or ():
 			if entry not in self.not_permitted:
 				self.not_permitted.append(entry)
-		self._before[kind] = query
+		self._before[cache] = query
 		return query
+
+	def formula_read_before(self, metric, kind) -> bool:
+		"""`metric` is a formula read `kind` before itself (an offset or a change against then) with
+		a part that reads periods before as well."""
+		if metric is None or not (metric.offset == kind or metric.compare == kind):
+			return False
+		resolved = self.metrics.get(metric.key, metric)
+		return isinstance(resolved, FormulaMetric) and any(periods_back(p.offset) for p in resolved.parts)
 
 	def first_row(self, metric):
 		"""The day of the first row a value reads, its filters and the query's applied, at any time:
@@ -1916,7 +1949,7 @@ class Query:
 		"""The value of `metric` at the period `kind` before the one `key` names, read over the range
 		before (`before`). No value where that period has none (a year's 53rd week) or ends before
 		the value's first row."""
-		query = self.before(kind)
+		query = self.before(kind, metric)
 		if metric.key not in query.metrics or metric.key not in query.values:
 			# refused there: the user may not read it, or amounts of several currencies
 			return None
@@ -1936,7 +1969,7 @@ class Query:
 		"""The keys a value read a period before gives this result: each of the range before's,
 		shown at the period after it."""
 		kind = metric.offset
-		query = self.before(kind)
+		query = self.before(kind, metric)
 		if metric.key not in query.metrics or metric.key not in query.values:
 			return {}
 		keys = query.keys_of(query.metrics[metric.key])

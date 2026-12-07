@@ -337,6 +337,25 @@ class TestPeriodsBack(IntegrationTestCase):
 			from frappe.analytics.page.insights.api import metric_words
 
 			self.assertIn("PB Qty 3 periods before", metric_words(json.dumps(formula), "PB Growth"))
+
+			# read 3 months before itself, and against then: its parts read 6 months before there
+			def growth(month):
+				return ((month / (month - 3)) ** (1 / 3) - 1) * 100
+
+			both = spec(
+				{"metric": "PB Growth", "key": "g"},
+				{"metric": "PB Growth", "key": "back", "offset": {"periods": 3}},
+				{"metric": "PB Growth", "key": "vs", "show_as": "change", "compare": {"periods": 3}},
+			)
+			result = run(both)
+			back, vs = values(result, -2), values(result, -1)
+			self.assertAlmostEqual(back["2024-12-01"], growth(9))
+			self.assertAlmostEqual(vs["2024-12-01"], growth(12) - growth(9))
+			self.assertIsNone(back["2024-06-01"])
+			# a total has no period, so none of a growth that reads one before
+			from frappe.analytics.page.insights.api import query
+
+			self.assertNotIn("g", query(spec=both, totals=1).get("totals") or {})
 		finally:
 			for name in reversed(names):
 				frappe.delete_doc("Metric", name, force=True, ignore_missing=True)
