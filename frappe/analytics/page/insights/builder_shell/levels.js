@@ -284,8 +284,10 @@ export function fields_level(
 	// a step just made: its fields are on their way (the picker is drawn again when they come)
 	if (!v.fields.value.length)
 		return { title, placeholder: placeholder || __("Loading…"), loading: true, groups: [] };
-	const own = v.fields.value.filter((f) => !f.via && !f.made);
+	const own = v.fields.value.filter((f) => !f.via && !f.made && !f.saved_column);
 	const made = v.fields.value.filter((f) => f.made && !f.list_only);
+	// the columns saved on the source (Analytics Column): fields of it for every chart
+	const saved = v.fields.value.filter((f) => f.saved_column);
 	const deeper = v.fields.value.filter((f) => f.via);
 	// a view with no date of its own (a metric's Filters: its date is a section of its own) still
 	// leads with the record's date, so "invoice date" finds Posting Date there too (critic 7 #11)
@@ -303,6 +305,7 @@ export function fields_level(
 		noun: noun || __("field"),
 		groups: [
 			made_group(made, { v, mode, fiscal, grains, accept }),
+			saved_group(saved, self_label(v), { v, mode, fiscal, grains, accept }),
 			...grouped(own, {
 				v,
 				self,
@@ -336,10 +339,20 @@ const follows = (f, self, mode) => followable({ ...f, via: undefined }, self) &&
 // the step's new columns, first: a field of the source from then on (grammar S7)
 function made_group(made, { v, mode, fiscal, grains, accept }) {
 	return {
-		label: __("New columns"),
+		label: __("New columns · only in this chart"),
 		items: made
 			.filter(accept)
 			.map((f) => row_of(f, { v, mode, fiscal, grains, hint: __("new column") })),
+	};
+}
+
+// the columns saved on the source, after the chart's own: "Columns of Workspaces"
+function saved_group(saved, source, { v, mode, fiscal, grains, accept }) {
+	return {
+		label: __("Columns of {0}", [source]),
+		items: saved
+			.filter(accept)
+			.map((f) => row_of(f, { v, mode, fiscal, grains, hint: __("saved column") })),
 	};
 }
 
@@ -348,6 +361,8 @@ function made_group(made, { v, mode, fiscal, grains, accept }) {
  * list's row as `row(field)` makes it: the person goes on where they were with it picked. */
 export function with_new_column(level, v, accept, row) {
 	const made = (column) => {
+		// saved on the source instead: nothing to pick
+		if (!column) return null;
 		const key = v.make_column(column);
 		const f = v.fields.value.find((x) => x.fieldname === key);
 		return f ? row(f) : null;
@@ -846,10 +861,14 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			noun: __("number field"),
 			groups: [
 				{
-					label: __("New columns"),
+					label: __("New columns · only in this chart"),
 					items: list.filter((f) => f.made).map(row),
 				},
-				{ label: "", items: list.filter((f) => !f.made).map(row) },
+				{
+					label: __("Columns of {0}", [self_label(v)]),
+					items: list.filter((f) => f.saved_column).map(row),
+				},
+				{ label: "", items: list.filter((f) => !f.made && !f.saved_column).map(row) },
 			].filter((g) => g.items.length),
 		};
 		if (!makes_columns(v)) return level;

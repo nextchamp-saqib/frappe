@@ -355,6 +355,20 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertEqual(api.chart_access(spec), [api.dataset_words(PARTNERS)])
 		self.assertNotIn(chart, frappe.get_list("Chart", pluck="name"))
 
+	def test_the_pickers_list_the_saved_columns_a_reader_may_compute(self):
+		"""Columns of Bills, in every picker; not one that reads a Dataset the reader may not read."""
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		save_column(BILLS, "tier", {"first_set": ["account.partner.tier"]})
+		fields = {f["fieldname"]: f for f in page_api.describe_source({"dataset": BILLS})["fields"]}
+		self.assertEqual(
+			(fields["net"]["saved_column"], fields["net"]["fieldtype"]), (f"{BILLS}: net", "Float")
+		)
+		self.assertEqual(fields["tier"]["fieldtype"], "Data")
+		self.as_user(OUTSIDER)
+		fields = {f["fieldname"] for f in page_api.describe_source({"dataset": BILLS})["fields"]}
+		self.assertIn("net", fields)
+		self.assertNotIn("tier", fields)
+
 	def test_a_saved_column_on_a_doctype(self):
 		save_column(
 			"ToDo",

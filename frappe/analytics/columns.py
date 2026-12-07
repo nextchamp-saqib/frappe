@@ -197,3 +197,36 @@ def reads_related(c, saved: dict, depth: int = 0) -> bool:
 	if isinstance(c, Related):
 		return True
 	return depth < 4 and any(n in saved and reads_related(saved[n], saved, depth + 1) for n in reads(c))
+
+
+class DatasetFields:
+	"""What a column's type asks of a Dataset's declared columns, without reading its rows: each
+	column's, a path's through its Link columns (`api.dataset_named_field`), another saved one's."""
+
+	dialect = "duckdb"
+
+	def __init__(self, dataset: str):
+		self.doctype = dataset
+		self.dataset = dataset
+
+	def named(self, name: str) -> dict | None:
+		from frappe.analytics.api import dataset_named_field
+
+		return dataset_named_field(self.dataset, name)
+
+	def has(self, name: str) -> bool:
+		return self.named(name) is not None
+
+	def fieldtype_of(self, name: str, derived: dict) -> str:
+		from frappe.analytics.calculated import Column, is_calculated
+		from frappe.analytics.links import related_fieldtype
+
+		if name in derived:
+			d = derived[name]
+			return (
+				Column(d, self, derived).fieldtype_of_result() if is_calculated(d) else related_fieldtype(d)
+			)
+		f = self.named(name)
+		if not f:
+			frappe.throw(_("{0} has no column {1}").format(self.dataset, frappe.bold(name)))
+		return f.get("fieldtype") or "Data"

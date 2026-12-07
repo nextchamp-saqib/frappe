@@ -11,6 +11,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
+import SaveColumnEditor from "./save_column_editor.vue";
 import Section from "../builder_shell/section.vue";
 import { fields_level, new_column_level } from "../builder_shell/levels.js";
 import { field_icon } from "../builder_shell/use_field_picker.js";
@@ -46,6 +47,9 @@ const shown = computed(() => {
 });
 const made = computed(() => new_columns(step.value));
 const made_of = (name) => made.value.find((c) => c.fieldname === name)?.column || null;
+// the step's values of related records: a column of this chart too, to save on its source
+const related_made = computed(() => (step.value?.calculated || []).filter((c) => c.related));
+const related_of = (name) => related_made.value.find((c) => c.fieldname === name) || null;
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
 // a column of a field the reader may not read is marked in red, to remove or change (I3; critic 7
 // #2): the list's own columns, as a saved filter's or group's field is asked by name
@@ -63,13 +67,16 @@ const label_of = (name) => {
 };
 const items = computed(() => {
 	if (!step.value) return [];
-	const mine = made.value.map((c) => c.fieldname);
+	const mine = [...made.value, ...(ex.save_column ? related_made.value : [])].map(
+		(c) => c.fieldname
+	);
 	if (!is_list.value) return mine.map((key) => ({ key, made: true }));
 	const listed = shown.value.map((key) => ({ key, made: mine.includes(key) }));
 	const rest = mine.filter((k) => !shown.value.includes(k));
 	return [...listed, ...rest.map((key) => ({ key, made: true, hidden: true }))];
 });
 function icon_of(it) {
+	if (related_of(it.key)) return "lucide-git-pull-request-arrow";
 	const col = made_of(it.key);
 	if (col && kind_of(col) === "period") return "lucide-calendar";
 	if (col) return "lucide-square-function";
@@ -77,6 +84,8 @@ function icon_of(it) {
 }
 function value_of(it) {
 	if (it.hidden) return __("not shown");
+	const r = related_of(it.key);
+	if (r) return __("of related records");
 	const col = made_of(it.key);
 	return col ? summary(col, (n) => label_of(n), __) : "";
 }
@@ -132,8 +141,44 @@ function add({ anchor, opener }) {
 		});
 	open.value = { anchor, opener, index: -1, current: [], root: list_root(-1) };
 }
+// a value of related records is made where it is picked (Filters, Values, Group By): here it is
+// named and saved on the source, for every chart
+function saved_level(it) {
+	const source = __(step.value?.source?.label || step.value?.source?.name || "");
+	return {
+		title: label_of(it.key),
+		groups: [
+			{
+				label: "",
+				items: [
+					{
+						key: "__save_on_source",
+						label: __("Save on {0}…", [source]),
+						hint: __("a column of {0} for every chart", [source]),
+						hint_always: true,
+						icon: "lucide-save",
+						next: () => ({
+							kind: "editor",
+							title: __("Save on {0}", [source]),
+							component: SaveColumnEditor,
+							props: { fieldname: it.key, label: label_of(it.key) },
+						}),
+					},
+				],
+			},
+		],
+	};
+}
 function edit(el, k) {
 	const it = items.value[k];
+	if (related_of(it.key))
+		return (open.value = {
+			anchor: el,
+			opener: el,
+			index: k,
+			current: [],
+			root: saved_level(it),
+		});
 	const col = made_of(it.key);
 	if (col && kind_of(col) !== "period") {
 		const level = new_column_level({ column: col }).editor(kind_of(col));
@@ -286,7 +331,7 @@ const asking_words = computed(() =>
 				v-if="it.hidden && !items[k - 1]?.hidden"
 				class="pt-1 text-xs text-ink-gray-5"
 				data-columns-sub
-				>{{ __("New columns") }}</span
+				>{{ __("New columns · only in this chart") }}</span
 			>
 			<Item
 				:icon="icon_of(it)"

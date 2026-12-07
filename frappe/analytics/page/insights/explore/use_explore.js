@@ -82,7 +82,7 @@ import {
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
 import { currency_group_labels, group_key, keeps_currencies_apart } from "./result_columns.js";
-import { as_field, kind_of, of_parent } from "./new_columns.js";
+import { as_field, column_key, kind_of, names_of, of_parent } from "./new_columns.js";
 import { way_group_keys, without_way_groups } from "./way_groups.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
 
@@ -831,10 +831,92 @@ export function use_explore(props, { embedded = false } = {}) {
 			asked: () => (asked = true),
 			// a new column made in its editor (choice 17 B): a field of the step from then on
 			make_column: (column) => make_column(column, i),
+			// "Save on <source>": a column of this chart saved on its DocType or Dataset
+			save_column: saves_columns(i)
+				? (fieldname, name) => save_column(fieldname, i, name)
+				: null,
 			// a field's lowest and highest values over this step's rows, for the ranges proposed
 			spread: (field) => spread(i, field),
 		};
 	}
+
+	/** "Save on Workspaces": step i's own column `fieldname` saved on its DocType or Dataset (an
+	 * Analytics Column), with the step's own columns it reads, those first; from then on a field of
+	 * the source for every chart, named by the same key, so the step drops its own. */
+	async function save_column(fieldname, i = shown.value, name = null) {
+		const s = steps.value[i];
+		// named on saving: keyed by its name, as every chart on the source will name it
+		const before = s.calculated.find((c) => c.fieldname === fieldname);
+		if (name && before) {
+			const taken = new Set([
+				...fields_of(i).map((f) => f.fieldname),
+				...s.calculated.map((c) => c.fieldname),
+			]);
+			taken.delete(fieldname);
+			const key = column_key(name, taken);
+			if (key !== fieldname) rekey(s, fieldname, key);
+			const named = s.calculated.find((c) => c.fieldname === key);
+			named.label = name;
+			if (named.related) named.ui = { ...named.ui, named: true };
+			if (named.column) named.column = { ...named.column, label: name };
+			fieldname = key;
+		}
+		const own = (name) =>
+			s.calculated.find((c) => c.fieldname === name && (c.column || c.related));
+		const order = [];
+		const visit = (name) => {
+			const c = own(name);
+			if (!c || order.includes(c)) return;
+			if (c.column) names_of(c.column).forEach((n) => visit(n.split(".")[0]));
+			order.push(c);
+		};
+		visit(fieldname);
+		for (const c of order) {
+			let column;
+			if (c.related) column = { related: { ...c.related } };
+			else {
+				const { key, label, ...rest } = c.column;
+				column = rest;
+			}
+			await call("frappe.analytics.doctype.analytics_column.analytics_column.save_column", {
+				source_type: s.source.type,
+				source: s.source.name,
+				label: c.label || c.fieldname,
+				fieldname: c.fieldname,
+				column,
+			});
+			s.calculated = s.calculated.filter((x) => x !== c);
+		}
+		// its fields again: the saved ones are its fields now
+		delete described[source_key(i)];
+		await ensure_fields(i);
+		return order.map((c) => c.label || c.fieldname);
+	}
+	/** Step s's own column `from` keyed `to`, wherever the step names it: a field, a path's head,
+	 * a name in a formula. */
+	function rekey(s, from, to) {
+		const word = new RegExp(`(^|[^A-Za-z0-9_])${from}(?![A-Za-z0-9_])`, "g");
+		const walk = (v) => {
+			if (typeof v === "string") return v.replace(word, (m, lead) => lead + to);
+			if (Array.isArray(v)) return v.map(walk);
+			if (v && typeof v === "object")
+				return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+			return v;
+		};
+		for (const part of [
+			"calculated",
+			"group",
+			"filters",
+			"numbers",
+			"columns",
+			"sort",
+			"date_field",
+		])
+			if (s[part]) s[part] = walk(s[part]);
+		// its labels are a person's words: kept as they were
+	}
+	/** Whether step i reads a DocType's or a Dataset's own rows, where a column can be saved. */
+	const saves_columns = (i) => ["DocType", "Dataset"].includes(steps.value[i]?.source?.type);
 
 	/** A new column of the engine's kinds into step i, or in place of the one of the same key. */
 	function make_column(column, i = shown.value) {

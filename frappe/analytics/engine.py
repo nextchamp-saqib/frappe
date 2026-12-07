@@ -27,6 +27,7 @@ from pypika.terms import Case, Field, NullValue
 
 import frappe
 from frappe import _, _lt
+from frappe.analytics import columns as saved_columns
 from frappe.analytics import datasets
 from frappe.analytics.calculated import Column, is_calculated, kind_of
 from frappe.analytics.currency import Amounts, Context, currency_columns, keeps_apart
@@ -397,6 +398,8 @@ class Query:
 		self.group_keys = [g.key for g in spec.group_by]
 		# values the spec makes of a row: related values, groups in ranges and new columns, by key
 		self.derived = {**spec.related_by_key(), **spec.range_groups(), **spec.calculated_by_key()}
+		# and the columns saved on the sources its values read, under its own (R255)
+		self.derived = {**saved_columns.spec_derived(spec), **self.derived}
 		# groups by each member of a list column, by key
 		self.each = spec.each_groups()
 		# the spec's own filters apply to every metric; a request's may be skipped
@@ -2678,25 +2681,18 @@ def check_rows(rows) -> None:
 	"""What a rows query's own shape cannot say: its DocType, and every field it names, exist, and its
 	date is a date. Reads no rows."""
 	if rows.source.dataset:
-		columns = {c.fieldname: c for c in datasets.declared(rows.source.dataset)}
-		derived = rows.related_by_key()
+		declared = {c.fieldname: c for c in datasets.declared(rows.source.dataset)}
+		derived = saved_columns.rows_derived(rows)
 		named = [*rows.columns, *filter_fields_of(*rows.filters), *(o.by for o in rows.order_by)]
+		named += [n for c in rows.calculated for n in c.names()]
 		for name in filter(None, (*named, rows.date_field)):
-			if not dataset_has(columns, name, derived):
+			if not dataset_has(declared, name, derived):
 				frappe.throw(
 					_("Dataset {0} has no column {1}").format(rows.source.dataset, frappe.bold(name)),
 					title=_("Invalid List"),
 				)
 		rows = as_steps(rows)
 	if rows.source.step:
-		if rows.calculated:
-			c = rows.calculated[0]
-			frappe.throw(
-				_("Make {0} in the first step: a new column is made on a DocType's rows").format(
-					c.label or c.key
-				),
-				title=_("Invalid List"),
-			)
 		step = rows.source.step
 		check(Spec(metrics=(AggregateMetric("rows", "rows", "count", step=step),), steps=rows.steps))
 		return
@@ -2706,7 +2702,7 @@ def check_rows(rows) -> None:
 			_("DocType {0} not found").format(doctype), frappe.DoesNotExistError, title=_("Invalid List")
 		)
 	links = Links(doctype, rows.source.parent_doctype)
-	derived = {**rows.related_by_key(), **rows.calculated_by_key()}
+	derived = saved_columns.rows_derived(rows)
 	named = [*rows.columns, *filter_fields_of(*rows.filters), *(o.by for o in rows.order_by)]
 	for name in filter(None, (*named, rows.date_field)):
 		if not links.can_make(name, derived):

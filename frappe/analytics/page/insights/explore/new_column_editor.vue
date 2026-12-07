@@ -403,6 +403,28 @@ const kind_label = computed(() => __(KINDS.find((k) => k.value === props.kind)?.
 function taken() {
 	return new Set([...ex.fields.value.map((f) => f.fieldname), ...(ex.value_keys?.value || [])]);
 }
+// "Save on Workspaces": a column of this chart, as it was applied, saved on its source for every
+// chart; one being changed is applied first
+const save_label = computed(() =>
+	own_key && ex.save_column && !props.accept
+		? __("Save on {0}", [__(step.value?.source?.label || step.value?.source?.name || "")])
+		: ""
+);
+const saving = ref(false);
+async function save_on_source() {
+	if (why_not.value || saving.value) return;
+	saving.value = true;
+	try {
+		box.value?.flush_number();
+		ex.make_column({ ...made.value, key: own_key });
+		await ex.save_column(own_key, made.value.label);
+		props.done(null);
+	} catch (e) {
+		server_why.value = e?.messages?.[0] || e?.message || __("It could not be saved");
+	} finally {
+		saving.value = false;
+	}
+}
 function apply() {
 	if (why_not.value) return;
 	box.value?.flush_number();
@@ -425,7 +447,10 @@ onMounted(() =>
 			:preview_note="preview_note"
 			:why_not="why_not"
 			:apply_label="column ? __('Apply') : __('Add column')"
+			:secondary_label="save_label"
+			:secondary_busy="saving"
 			@apply="apply"
+			@secondary="save_on_source"
 		>
 			<label class="flex flex-col gap-1.5">
 				<span class="text-xs text-ink-gray-5">{{ __("Name") }}</span>

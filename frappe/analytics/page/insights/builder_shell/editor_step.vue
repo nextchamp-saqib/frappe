@@ -17,8 +17,11 @@ const props = defineProps({
 	// why it cannot be applied yet; empty when it can
 	why_not: { type: String, default: "" },
 	apply_label: { type: String, default: "" },
+	// a second action beside Apply, in its foot: a new column's "Save on Workspaces"
+	secondary_label: { type: String, default: "" },
+	secondary_busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(["apply"]);
+const emit = defineEmits(["apply", "secondary"]);
 
 // opened under what opened it near the screen's foot, its parts scroll and its foot stays in view
 const body = ref(null);
@@ -71,6 +74,15 @@ function enter(e) {
 				:title="why_not"
 				>{{ why_not }}</span
 			>
+			<Button
+				v-if="secondary_label"
+				size="sm"
+				variant="subtle"
+				:label="secondary_label"
+				:loading="secondary_busy"
+				data-step-secondary
+				@click="emit('secondary')"
+			/>
 			<Button
 				size="sm"
 				variant="solid"

@@ -1494,6 +1494,7 @@ def describe(source, steps: dict) -> dict:
 			fields.append(d)
 	if not parent:
 		fields += list_columns(doctype)
+	fields += saved_fields("DocType", doctype, parent)
 	add_currencies(doctype, fields, parent)
 	out = {
 		"source": {"doctype": doctype},
@@ -1540,6 +1541,7 @@ def describe_dataset(name: str) -> dict:
 			d["label"] = f"{c.label}: {d['label']}"
 			d["via"] = c.fieldname
 			fields.append(d)
+	fields += saved_fields("Dataset", name)
 	doc = frappe.get_cached_doc("Dataset", name)
 	return {
 		"source": {"dataset": name},
@@ -1798,6 +1800,32 @@ def _value_fields(doctype) -> list[dict]:
 		and not df.report_hide
 		and df.fieldname not in TREE_FIELDS
 	]
+
+
+def saved_fields(source_type: str, source: str, parent: str | None = None) -> list[dict]:
+	"""The columns saved on a DocType or a Dataset (Analytics Column), as its fields are described,
+	with `saved_column`, the document, and `column`, what it does as a spec's own column holds it.
+	One the reader may not compute is not offered: it reads a field or a source they may not read."""
+	saved = saved_columns.of_source(source_type, source)
+	if not saved:
+		return []
+	derived = {k: c for k, (_n, c) in saved.items()}
+	reader = Links(source, parent) if source_type == "DocType" else saved_columns.DatasetFields(source)
+	out = []
+	for fieldname, (name, c) in saved.items():
+		try:
+			if source_denied("Analytics Column", name):
+				continue
+			if source_type == "DocType":
+				reader.field_term(fieldname, derived)
+			fieldtype = reader.fieldtype_of(fieldname, derived)
+		except (frappe.ValidationError, frappe.PermissionError):
+			frappe.clear_last_message()
+			continue
+		f = _describe({"fieldname": fieldname, "label": c.label or fieldname, "fieldtype": fieldtype})
+		f |= {"saved_column": name, "column": saved_columns.dump(c)}
+		out.append(f)
+	return out
 
 
 def _describe(f: dict) -> dict:

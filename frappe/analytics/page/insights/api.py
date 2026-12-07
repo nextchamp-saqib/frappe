@@ -39,6 +39,7 @@ from frappe.analytics.api import (
 	read_apart,
 	read_chart,
 	run_options,
+	saved_fields,
 	step_rows,
 	with_dataset_reads,
 	with_why_empty,
@@ -672,7 +673,9 @@ def add_dataset_columns(spec, fields: dict) -> None:
 		if not datasets.can_read(name):
 			continue
 		doc = frappe.get_cached_doc("Dataset", name)
-		for c in datasets.declared(name):
+		# its saved columns too (Analytics Column), as its own: "First Paid" filters every card on it
+		saved = [frappe._dict(f, link_to=None) for f in saved_fields("Dataset", name)]
+		for c in [*datasets.declared(name), *saved]:
 			own = c.fieldname
 			if c.fieldname == doc.key_column:
 				# keyed by its Dataset, never `name`, which every DocType card has; named by its own
@@ -1344,15 +1347,18 @@ def preview_column(
 	filters: str | list | None = None,
 	limit: int = 5,
 	related: str | list | None = None,
+	steps: str | dict | None = None,
 ) -> dict:
 	"""A new column on a few rows of its source, before it is saved, as the session user: each row's
 	name, the fields the column reads and its value. `calculated` are the columns before it, and
-	`related` the values of related records the step brings, which it may read. A column this source cannot make comes back as `reason`, in words a person reads,
-	not as an error."""
+	`related` the values of related records the step brings, which it may read; `steps`, the steps
+	a later step's rows are the result of. A column this source cannot make comes back as `reason`,
+	in words a person reads, not as an error."""
 	check_enabled()
 	value = {
 		"version": 1,
 		"source": loads(source),
+		**({"steps": loads(steps)} if steps else {}),
 		"calculated": [*(loads(calculated) or []), loads(column)],
 		"filters": loads(filters) or [],
 		**({"related": loads(related)} if related else {}),
@@ -1362,9 +1368,12 @@ def preview_column(
 		made = query.calculated[-1]
 		reads = [n for n in made.names() if n != "name"]
 		query = replace(query, columns=tuple(dict.fromkeys(("name", *reads, made.key))))
+		limit = max(1, min(int(limit or 5), 20))
 		if query.source.step or query.source.dataset:
-			refuse(_("Make {0} in the first step: a new column is made on a DocType's rows").format(made.key))
-		out = doctype_rows(query, 0, max(1, min(int(limit or 5), 20)))
+			# a step's or a Dataset's rows have no name of their own to show beside it
+			query = replace(query, columns=tuple(dict.fromkeys((*reads, made.key))))
+			return step_rows(engine.as_steps(query), 0, limit)
+		out = doctype_rows(query, 0, limit)
 		if isinstance(made, Arithmetic) and any(r.get(made.key) is None for r in out["rows"]):
 			# a row it gives no value says why, as a number over it does (ticket 149)
 			out["left_out"] = column_left_out(value, query.source.doctype, made.key)

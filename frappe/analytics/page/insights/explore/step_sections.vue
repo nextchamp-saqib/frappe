@@ -46,8 +46,12 @@ const has_group = computed(
 		step.value?.numbers.length
 );
 // the first step's Columns, after Source (grammar S7): a list's columns, or the new columns of a
-// grouped result; a new column is made on a DocType's rows
-const has_columns = computed(() => props.index === 0 && step.value?.source.type === "DocType");
+// grouped result; a new column is made on a DocType's or a Dataset's rows, and on a later step's
+const has_columns = computed(() =>
+	props.index === 0
+		? ["DocType", "Dataset"].includes(step.value?.source.type)
+		: Boolean(step.value?.group.length || step.value?.calculated.length)
+);
 const before = computed(() => {
 	if (props.index < 1) return "";
 	const prev = ex.steps.value[props.index - 1];

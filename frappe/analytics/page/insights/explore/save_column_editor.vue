@@ -1,0 +1,62 @@
+<script setup>
+// "Save on Workspaces" for a value of related records the chart made (decision 4 A): named first,
+// as every chart on the source will list it by that name; then an Analytics Column of the source.
+import { computed, inject, ref } from "vue";
+import { TextInput } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+
+import EditorStep from "../builder_shell/editor_step.vue";
+
+const props = defineProps({
+	// the step's own column to save, by its key
+	fieldname: { type: String, required: true },
+	// the name it has in this chart
+	label: { type: String, default: "" },
+	done: { type: Function, required: true },
+	pick_field: { type: Function, default: null },
+});
+
+const ex = inject("explore");
+const step = computed(() => ex.step.value);
+const source = computed(() => __(step.value?.source?.label || step.value?.source?.name || ""));
+const name = ref(props.label);
+const why = ref("");
+const saving = ref(false);
+const why_not = computed(() => (name.value.trim() ? why.value : __("Give the column a name")));
+
+async function save() {
+	if (why_not.value || saving.value) return;
+	saving.value = true;
+	why.value = "";
+	try {
+		await ex.save_column(props.fieldname, name.value.trim());
+		props.done(null);
+	} catch (e) {
+		why.value = e?.messages?.[0] || e?.message || __("It could not be saved");
+	} finally {
+		saving.value = false;
+	}
+}
+</script>
+
+<template>
+	<EditorStep :why_not="why_not" :apply_label="__('Save on {0}', [source])" @apply="save">
+		<label class="flex flex-col gap-1.5">
+			<span class="text-xs text-ink-gray-5">{{ __("Name") }}</span>
+			<TextInput
+				v-model="name"
+				size="sm"
+				data-step-focus
+				data-save-column-name
+				@input="why = ''"
+			/>
+		</label>
+		<p class="text-p-sm text-ink-gray-5">
+			{{
+				__("Every chart and Metric on {0} lists it under Columns of {0}, by this name.", [
+					source,
+				])
+			}}
+		</p>
+	</EditorStep>
+</template>
