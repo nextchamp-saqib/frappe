@@ -23,6 +23,7 @@ class TestNamesGuard(IntegrationTestCase):
 				"Data Source",
 				"Dataset",
 				"Dataset Column",
+				"Dataset Input",
 				"Metric",
 			],
 		)
