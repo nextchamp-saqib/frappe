@@ -832,6 +832,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			// a new column made in its editor (choice 17 B): a field of the step from then on
 			make_column: (column) => make_column(column, i),
 			// "Save on <source>": a column of this chart saved on its DocType or Dataset
+			saved_of: (key) => saved_of(key, i),
 			save_column: saves_columns(i)
 				? (fieldname, name) => save_column(fieldname, i, name)
 				: null,
@@ -847,7 +848,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		const s = steps.value[i];
 		// named on saving: keyed by its name, as every chart on the source will name it
 		const before = s.calculated.find((c) => c.fieldname === fieldname);
-		if (name && before) {
+		// a saved column being changed keeps its key: every chart names it by that
+		if (name && before && !saved_of(fieldname, i)) {
 			const taken = new Set([
 				...fields_of(i).map((f) => f.fieldname),
 				...s.calculated.map((c) => c.fieldname),
@@ -915,6 +917,9 @@ export function use_explore(props, { embedded = false } = {}) {
 			if (s[part]) s[part] = walk(s[part]);
 		// its labels are a person's words: kept as they were
 	}
+	/** The saved column (Analytics Column) of step i's source keyed `key`, by its document's name. */
+	const saved_of = (key, i = shown.value) =>
+		base_fields(i).find((f) => f.saved_column && f.fieldname === key)?.saved_column || null;
 	/** Whether step i reads a DocType's or a Dataset's own rows, where a column can be saved. */
 	const saves_columns = (i) => ["DocType", "Dataset"].includes(steps.value[i]?.source?.type);
 

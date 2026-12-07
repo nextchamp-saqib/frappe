@@ -34,6 +34,7 @@ const LISTS = {
 	metrics: defineAsyncComponent(() => import("./metrics_list.vue")),
 	datasets: defineAsyncComponent(() => import("./datasets_list.vue")),
 	"data-sources": defineAsyncComponent(() => import("./data_sources_list.vue")),
+	columns: defineAsyncComponent(() => import("./columns_list.vue")),
 };
 
 // frappe-ui's own components, the reference a critic compares a control with; its code loads only
@@ -65,6 +66,7 @@ const DOCTYPES = {
 	metrics: "Metric",
 	datasets: "Dataset",
 	"data-sources": "Data Source",
+	columns: "Analytics Column",
 };
 watch(
 	() => DOCTYPES[props.route[0]] || null,

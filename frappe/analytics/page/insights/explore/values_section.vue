@@ -40,6 +40,7 @@ import { go, new_metric_href } from "../explore_link.js";
 import { resting_on } from "./formula.js";
 import { back_words, BEFORE } from "./year_before.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
+import { kind_of } from "./new_columns.js";
 import { list_rows } from "./result_columns.js";
 import {
 	INTERVALS,
@@ -287,6 +288,26 @@ async function check_metric_permission() {
 		can_save_metric.value = false;
 	}
 }
+function value_filters(n) {
+	return [
+		...step.value.filters,
+		...(n.where || []),
+		...(n.parts || []).flatMap((p) => p.where || []),
+	];
+}
+// the chart's own columns a value names, by their label: "Save as Metric" saves them on the source
+// first, where every chart can use them (decision 1 A)
+function own_columns(n) {
+	const names = [n.field, ...value_filters(n).map((f) => f[0])].filter(Boolean);
+	return [...new Set(names.map((name) => String(name).split(".")[0]).filter(saveable))];
+}
+// a column of the engine's kinds or a value of related records, on a DocType's or a Dataset's rows:
+// one that can be saved on the source (a number in ranges or a date by its grain cannot)
+function saveable(name) {
+	const c = (step.value?.calculated || []).find((x) => x.fieldname === name);
+	if (!ex.save_column || !c) return false;
+	return Boolean(c.related || (c.column && kind_of(c.column) !== "period"));
+}
 function blocked(n) {
 	if (!n) return "";
 	// whose and for what, as every refusal for a role says it (critic 6 r2 #4)
@@ -304,15 +325,10 @@ function blocked(n) {
 		return __("It is saved: narrow it with Only where… to save a variant");
 	if (n.doctype) return "";
 	// a Metric stores the spec's metric, paths and a child table's parent with it; a column the
-	// step makes is no field it can name
-	const own = (name) => !field_of(name)?.calculated;
+	// step makes is no field it can name, unless it is saved on the source first (decision 1 A)
+	const own = (name) => !field_of(name)?.calculated || saveable(name);
 	if (n.field && !own(n.field)) return __("A new column is saved with the chart");
-	const filters = [
-		...step.value.filters,
-		...(n.where || []),
-		...(n.parts || []).flatMap((p) => p.where || []),
-	];
-	if (filters.some((f) => !own(f[0])))
+	if (value_filters(n).some((f) => !own(f[0])))
 		return __("A filter on a new column is saved with the chart");
 	// a Metric's filters all hold; its page has no "or" yet
 	if (step.value.joins?.some((j, k) => k && k < step.value.filters.length && j === "or"))
@@ -347,6 +363,17 @@ function actions(n) {
 				// not offered before the permission is known: taking it leaves Explore
 				disabled: can_save_metric.value !== true || Boolean(blocked(n)),
 				title: blocked(n),
+				...(own_columns(n).length && !blocked(n)
+					? {
+							hint: __("also saves {0} on {1}", [
+								own_columns(n)
+									.map((k) => label_of(k))
+									.join(", "),
+								__(step.value.source.label || step.value.source.name),
+							]),
+							hint_always: true,
+					  }
+					: {}),
 				action: "save_metric",
 			},
 			{
@@ -766,13 +793,24 @@ function own_name(n) {
 function rename(k, text) {
 	set_numbers(renamed(step.value, k, text, label_of, __));
 }
+// its own columns saved on the source first, under the same keys: the Metric names them as fields
+async function save_metric(n) {
+	try {
+		for (const key of own_columns(n)) await ex.save_column(key);
+	} catch (e) {
+		saving_error.value = e?.messages?.[0] || e?.message || __("It could not be saved");
+		return;
+	}
+	go(host, new_metric_href(metric_doc(n)));
+}
+const saving_error = ref("");
 function act(action, k) {
 	const n = shown.value[k];
 	const numbers = [...shown.value];
 	const { id, key, ...copy } = n;
 	if (action === "duplicate") return set_numbers(numbers.toSpliced(k + 1, 0, copy));
 	// the metric's page, new, with this value's fields: it is named and saved there
-	if (action === "save_metric") return go(host, new_metric_href(metric_doc(n)));
+	if (action === "save_metric") return save_metric(n);
 	if (action.startsWith("as:")) return show_as(k, action.slice("as:".length));
 	if (action.startsWith("act:")) action = action.slice("act:".length);
 	if (beside(n, action)) return;
@@ -1130,6 +1168,9 @@ function metric_doc(n) {
 				{{ under(n) }}
 			</p>
 		</template>
+		<p v-if="saving_error" class="text-p-sm text-ink-red-4" data-values-save-error>
+			{{ saving_error }}
+		</p>
 		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
 			{{
 				__(
