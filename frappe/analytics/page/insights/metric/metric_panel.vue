@@ -622,7 +622,12 @@ const format_text = computed(() =>
 						/>
 						<p class="col-span-2 text-p-sm text-ink-gray-5" data-metric="convert-line">
 							{{
-								no_rates_to
+								no_rates_to && !rate_source.to.length
+									? __(
+											"{0} has no rates yet: add some, or pick another source.",
+											[rate_source.label]
+									  )
+									: no_rates_to
 									? __(
 											"{0} has no rates to {1}: pick a currency its rates convert to.",
 											[rate_source.label, doc.convert_to]
