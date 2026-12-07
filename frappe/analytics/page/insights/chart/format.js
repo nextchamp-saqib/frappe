@@ -3,6 +3,7 @@
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
+import { cell_text } from "../builder_shell/result_format.js";
 import { value_words } from "../field_words.js";
 
 const FORMATTED = ["Currency", "Float", "Int", "Percent", "Date", "Datetime"];
@@ -43,11 +44,18 @@ export function format_value(value, column, host = {}, row = null) {
 	return String(value);
 }
 
-/** A percent as Desk prints a number of its decimals, then "%": every cell of a column has the
- * same decimals ("20.00%" beside "18.54%"); Desk's own Percent drops a value's trailing zeros
- * (ticket 220, L5). */
+/** A percent written with its column's decimals, then "%": every cell of a column has the same
+ * decimals ("20.00%" beside "18.54%"). Desk's Percent, and its Float for a whole number, drop
+ * a value's trailing zeros (ticket 220, L5): the site's number format writes them. */
 export function percent_text(host, value, precision = 2) {
-	return `${host.format(value, { fieldtype: "Float", precision: precision ?? 2 })}%`;
+	const digits = Number.isInteger(precision) ? precision : 2;
+	return `${cell_text(
+		value,
+		{ type: "number", precision: digits },
+		{},
+		host.locale,
+		host.number_formats
+	)}%`;
 }
 
 /** format_value bound to this island's host; call it in a component's setup. */

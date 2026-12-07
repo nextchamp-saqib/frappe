@@ -100,4 +100,9 @@ test("a cell keeps its value's own decimals, as its figure does (critic 6 #22)",
     cell_text(3.5, { type: "number", precision: 2 }, {}, "en-US", site),
     "3.50"
   );
+  // a whole number keeps its decimals too: a percent column's "20.00%" beside "18.54%" (220 L5)
+  assert.equal(
+    cell_text(20, { type: "number", precision: 2 }, {}, "en-US", site),
+    "20.00"
+  );
 });
