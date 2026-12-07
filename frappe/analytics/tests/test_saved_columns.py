@@ -407,6 +407,14 @@ class TestSavedColumns(SavedColumnsFixture):
 		)
 		self.assertIn("* 2", frappe.db.get_value("Analytics Column", name, "column"))
 
+	def test_an_exact_copy_of_a_saved_column_is_refused_naming_the_one_there(self):
+		"""216's ux 2: one column under two names on a source is refused."""
+		save_column(BILLS, "net", {"arithmetic": "{amount} - 10"})
+		with self.assertRaisesRegex(frappe.DuplicateEntryError, "already has this column as .*Net"):
+			save_column_api("Dataset", BILLS, "Net Again", frappe.as_json({"arithmetic": "{amount} - 10"}))
+		# another column, or a change of the one there, is not a copy
+		save_column_api("Dataset", BILLS, "Net Twice", frappe.as_json({"arithmetic": "{amount} - 20"}))
+
 	def test_a_dashboard_filter_on_a_saved_column_is_a_use(self):
 		"""R270: a dashboard filtering on it keeps it from being deleted."""
 		name = save_column(BILLS, "billed_on", {"first_set": ["bill_date"]})

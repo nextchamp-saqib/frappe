@@ -58,6 +58,7 @@ class AnalyticsColumn(Document):
 		self.check_source()
 		c = self.parsed()
 		self.check_name(c)
+		self.check_copy(c)
 		self.check_depth(c)
 		# made as a list on the source makes it, as the user: each field it reads is one they may
 		engine.check_rows(self.rows(c))
@@ -106,6 +107,28 @@ class AnalyticsColumn(Document):
 				),
 				title=_("Column"),
 			)
+
+	def check_copy(self, c):
+		"""One column saved twice on a source, under two names, is refused: the one it has is named,
+		to use instead (216's ux 2)."""
+		mine = json.dumps(columns.dump(c), sort_keys=True)
+		for other in frappe.get_all(
+			"Analytics Column",
+			filters={"source_type": self.source_type, "source": self.source, "name": ("!=", self.name or "")},
+			fields=["label", "column"],
+		):
+			try:
+				theirs = json.dumps(json.loads(other.column or "{}"), sort_keys=True)
+			except ValueError:
+				continue
+			if theirs == mine:
+				frappe.throw(
+					_("{0} already has this column as {1}: use it").format(
+						frappe.bold(_(self.source)), frappe.bold(other.label)
+					),
+					frappe.DuplicateEntryError,
+					title=_("Column"),
+				)
 
 	def check_depth(self, c):
 		"""A column reads others of its source at most `MAX_CALCULATED_DEPTH` deep, and never itself
