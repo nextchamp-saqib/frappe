@@ -8,7 +8,7 @@ const COUNT = { aggregate: "count", doctype: "Sales Invoice" };
 test("a chart Explore cannot change says why, in a person's words", () => {
   assert.equal(
     why_fixed({ metrics: [COUNT], calculated: [{ name: "x" }] }),
-    "it has a new column"
+    "it has a column of its own"
   );
   assert.equal(
     why_fixed({

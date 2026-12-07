@@ -92,7 +92,7 @@ function value_of(it) {
 // a list says "The ID only" when the person took every other column away, not while it loads
 const empty = computed(() =>
 	!is_list.value
-		? __("No new columns: Group By and Values pick what shows")
+		? __("No columns of this chart's own: Group By and Values pick what shows")
 		: step.value?.columns
 		? __("The ID only")
 		: ""
@@ -345,7 +345,7 @@ const asking_words = computed(() =>
 				v-if="it.hidden && !items[k - 1]?.hidden"
 				class="pt-1 text-xs text-ink-gray-5"
 				data-columns-sub
-				>{{ __("New columns · only in this chart") }}</span
+				>{{ __("This chart's columns") }}</span
 			>
 			<Item
 				:icon="icon_of(it)"

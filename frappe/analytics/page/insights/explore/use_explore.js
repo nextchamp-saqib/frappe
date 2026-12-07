@@ -231,13 +231,20 @@ export function use_explore(props, { embedded = false } = {}) {
 			base_fields(i).find((f) => f.fieldname === name) ||
 			s.calculated.find((c) => c.fieldname === name) ||
 			null;
+		// a saved column of the source this chart has one of its own of the same key, which wins
+		// in it (R272): its own says so, "Net (this chart's)"
+		const saved = new Set(
+			base_fields(i)
+				.filter((f) => f.saved_column)
+				.map((f) => f.fieldname)
+		);
 		const own = s.calculated.map((c) => {
 			// an If's words come as a Select's options: a filter on it lists them
 			const made = c.column ? as_field(c.column, of) : null;
 			const fieldtype = made ? made.fieldtype : c.fieldtype || "Data";
 			return {
 				fieldname: c.fieldname,
-				label: c.label,
+				label: saved.has(c.fieldname) ? __("{0} (this chart's)", [c.label]) : c.label,
 				fieldtype,
 				options: made?.options,
 				can_group: true,

@@ -339,10 +339,10 @@ const follows = (f, self, mode) => followable({ ...f, via: undefined }, self) &&
 // the step's new columns, first: a field of the source from then on (grammar S7)
 function made_group(made, { v, mode, fiscal, grains, accept }) {
 	return {
-		label: __("New columns · only in this chart"),
+		label: __("This chart's columns"),
 		items: made
 			.filter(accept)
-			.map((f) => row_of(f, { v, mode, fiscal, grains, hint: __("new column") })),
+			.map((f) => row_of(f, { v, mode, fiscal, grains, hint: __("this chart's column") })),
 	};
 }
 
@@ -514,7 +514,7 @@ function row_of(
 		self = null,
 	}
 ) {
-	if (f.made) hint = hint || __("new column");
+	if (f.made) hint = hint || __("this chart's column");
 	const row = {
 		key: f.fieldname,
 		label,
@@ -843,7 +843,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 	const value_row = (agg) => (f) => ({
 		key: `${agg}:${f.fieldname}`,
 		label: twins.get(f.fieldname)?.label || f.label,
-		hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
+		hint: f.made ? __("this chart's column") : twins.get(f.fieldname)?.hint || "",
 		...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
 		icon: field_icon(f),
 		field: f,
@@ -861,7 +861,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			noun: __("number field"),
 			groups: [
 				{
-					label: __("New columns · only in this chart"),
+					label: __("This chart's columns"),
 					items: list.filter((f) => f.made).map(row),
 				},
 				{
@@ -910,7 +910,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 		label: __(AGGREGATES.find((a) => a.value === agg).of, [
 			twins.get(f.fieldname)?.label || f.label,
 		]),
-		hint: f.made ? __("new column") : twins.get(f.fieldname)?.hint || "",
+		hint: f.made ? __("this chart's column") : twins.get(f.fieldname)?.hint || "",
 		...(aliases.has(f.fieldname) ? { aliases: aliases.get(f.fieldname) } : {}),
 		icon: AGG_ICONS[agg],
 		field: f,

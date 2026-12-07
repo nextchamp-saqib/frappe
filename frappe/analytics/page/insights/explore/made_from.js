@@ -57,7 +57,7 @@ export function why_fixed(spec, __ = ID) {
 	walk(spec);
 	const plain = (filters) => (filters || []).every(Array.isArray);
 	const parts = (sp) => (sp.metrics || []).flatMap((m) => [m, ...(m.parts || [])]);
-	if (specs.some((sp) => sp.calculated?.length)) return __("it has a new column");
+	if (specs.some((sp) => sp.calculated?.length)) return __("it has a column of its own");
 	const values = specs.flatMap((sp) => parts(sp));
 	const balance = values.find((m) => m.over_time);
 	if (balance) return __("{0} is a balance, read up to each period's end", [name(balance)]);

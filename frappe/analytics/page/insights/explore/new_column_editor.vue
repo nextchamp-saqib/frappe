@@ -151,7 +151,9 @@ const choices = computed(() => {
 		label: twins.value.get(name)?.label || label_of(name),
 		token: { v: name },
 		icon: "lucide-hash",
-		hint: earlier.value.has(name) ? __("new column") : twins.value.get(name)?.hint || "",
+		hint: earlier.value.has(name)
+			? __("this chart's column")
+			: twins.value.get(name)?.hint || "",
 	}));
 });
 // what typing a name finds: every number field it may read, as the value formula's box finds
@@ -167,7 +169,7 @@ const searchable = computed(() => {
 			label: twins.value.get(f.fieldname)?.label || f.label,
 			token: { v: f.fieldname },
 			icon: "lucide-hash",
-			hint: f.made ? __("new column") : twins.value.get(f.fieldname)?.hint || "",
+			hint: f.made ? __("this chart's column") : twins.value.get(f.fieldname)?.hint || "",
 		}));
 	return [...choices.value, ...rest];
 });

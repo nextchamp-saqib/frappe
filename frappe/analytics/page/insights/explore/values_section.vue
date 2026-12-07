@@ -326,9 +326,9 @@ function blocked(n) {
 	// a Metric stores the spec's metric, paths and a child table's parent with it; a column the
 	// step makes is no field it can name, unless it is saved on the source first (decision 1 A)
 	const own = (name) => !field_of(name)?.calculated || saveable(name);
-	if (n.field && !own(n.field)) return __("A new column is saved with the chart");
+	if (n.field && !own(n.field)) return __("This chart's column is saved with the chart");
 	if (value_filters(n).some((f) => !own(f[0])))
-		return __("A filter on a new column is saved with the chart");
+		return __("A filter on this chart's column is saved with the chart");
 	// a Metric's filters all hold; its page has no "or" yet
 	if (step.value.joins?.some((j, k) => k && k < step.value.filters.length && j === "or"))
 		return __("A filter joined by or is saved with the chart");
