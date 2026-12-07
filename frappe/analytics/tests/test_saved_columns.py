@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.analytics import api, columns, datasets
-from frappe.analytics.doctype.analytics_column.analytics_column import column_users
+from frappe.analytics.doctype.analytics_column.analytics_column import column_users, columns_list
 from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.spec import parse_stored
 from frappe.analytics.tests import test_dataset_links as dl
@@ -368,6 +368,33 @@ class TestSavedColumns(SavedColumnsFixture):
 		fields = {f["fieldname"] for f in page_api.describe_source({"dataset": BILLS})["fields"]}
 		self.assertIn("net", fields)
 		self.assertNotIn("tier", fields)
+
+	def test_a_dashboard_filter_offers_a_datasets_saved_date_column(self):
+		"""D4: + Filter lists a saved column of a card's Dataset, and the filter reaches the card."""
+		save_column(BILLS, "billed_on", {"first_set": ["bill_date"]})
+		chart = self.chart({"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "count"}]})
+		offered = {f["fieldname"]: f for f in page_api.get_dashboard_filter_fields([chart])}
+		self.assertEqual(offered["billed_on"]["fieldtype"], "Date")
+		got = run(
+			{
+				"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "count"}],
+				"filters": [["billed_on", ">=", "2026-03-01"]],
+			}
+		)["rows"]
+		self.assertEqual(got, [[sum(1 for b in BILL_ROWS if b[4] >= "2026-03-01")]])
+
+	def test_the_columns_list_says_what_uses_each_and_why_one_no_longer_reads(self):
+		"""Decision 4 A; R252: a column whose field is gone is kept and marked, in its words."""
+		name = save_column(BILLS, "net", {"arithmetic": "{amount} - 10"}, label="Net")
+		chart = self.chart({"metrics": [{"key": "t", "dataset": BILLS, "aggregate": "sum", "field": "net"}]})
+		[entry] = [c for c in columns_list() if c["name"] == name]
+		self.assertEqual(([c["name"] for c in entry["charts"]], entry["problem"]), ([chart], ""))
+		self.assertEqual(entry["labels"], {"amount": "amount"} | entry["labels"])
+		# its field gone (the Dataset changed under it): marked, not dropped
+		frappe.db.set_value("Analytics Column", name, "column", frappe.as_json({"arithmetic": "{gone} - 1"}))
+		columns.forget()
+		[entry] = [c for c in columns_list() if c["name"] == name]
+		self.assertIn("gone", entry["problem"])
 
 	def test_a_saved_column_on_a_doctype(self):
 		save_column(
