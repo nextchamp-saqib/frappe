@@ -1142,6 +1142,31 @@ FILTER_KEYS = (
 )
 
 
+def rename_dataset_in_dashboards(old: str, new: str) -> None:
+	"""R224 for dashboards (ticket 211): a filter on a Link to a renamed Dataset searches its keys by
+	its new name, and reaches its cards by the column `columns` names under the new name."""
+	for name, raw in frappe.get_all(
+		"Dashboard", filters={"filters_json": ["is", "set"]}, fields=["name", "filters_json"], as_list=True
+	):
+		value = loads(raw)
+		changed = False
+		for f in value.get("filters") or [] if isinstance(value, dict) else []:
+			if not isinstance(f, dict):
+				continue
+			if f.get("link_to") == "Dataset" and f.get("options") == old:
+				f["options"] = new
+				changed = True
+			columns = f.get("columns")
+			if isinstance(columns, dict) and old in columns:
+				f["columns"] = {(new if k == old else k): v for k, v in columns.items()}
+				changed = True
+		if changed:
+			frappe.db.set_value(
+				"Dashboard", name, "filters_json", frappe.as_json(value, indent=None), update_modified=False
+			)
+			frappe.clear_document_cache("Dashboard", name)
+
+
 def clean_filters(filters: list) -> list[dict]:
 	"""The filters with only their FILTER_KEYS, and no key that holds no value. An empty list of
 	values is no default, but an empty `applies_to` reaches no chart."""
@@ -1434,8 +1459,12 @@ def describe_dataset(name: str) -> dict:
 	point at this one, as a DocType's related lists. Its rows are not read: describing it runs no
 	SQL."""
 	fields = []
+	key = frappe.get_cached_doc("Dataset", name).key_column
 	for c in datasets.declared(name):
 		fields.append(_describe(c))
+		if key and c.fieldname == key:
+			# its filter searches the Dataset's keys, as a Link to the Dataset does (ticket 211)
+			fields[-1]["key_of"] = name
 		if c.fieldtype != "Link" or not c.options:
 			continue
 		if c.link_to == "Dataset":
@@ -1460,6 +1489,49 @@ def describe_dataset(name: str) -> dict:
 		"related": related_datasets(doc),
 		"calculated": {},
 	}
+
+
+def dataset_named_field(dataset: str, name: str) -> dict | None:
+	"""A column of `dataset` named by its path, `link.column` through Link columns to any depth, as
+	`describe_dataset` lists the first level: what a saved item names that the pickers do not list
+	(ticket 211: a chart by Account > Partner > Tier, opened again, said its grouping was gone). A
+	path into a DocType reads one field of it. None when the path names no column; `can_read` false
+	when it passes a Dataset the user may not read."""
+	parts = name.split(".")
+	labels = []
+	current = dataset
+	for i, part in enumerate(parts):
+		if not datasets.can_read(current):
+			return {
+				"fieldname": name,
+				"label": " \u203a ".join([*labels, part]),
+				"fieldtype": "Data",
+				"can_read": False,
+			}
+		column = next((c for c in datasets.declared(current) if c.fieldname == part), None)
+		if not column:
+			return None
+		labels.append(column.label)
+		rest = parts[i + 1 :]
+		if not rest:
+			return {
+				**_describe(column),
+				"fieldname": name,
+				"label": " \u203a ".join(labels),
+				"can_read": True,
+			}
+		if column.fieldtype != "Link" or not column.options:
+			return None
+		if column.link_to == "Dataset":
+			current = column.options
+			continue
+		if len(rest) > 1 or not frappe.db.exists("DocType", column.options):
+			return None
+		from frappe.analytics.page.insights.api import _named_field
+
+		inner = _named_field(column.options, rest[0])
+		return inner and {**inner, "fieldname": name, "label": " \u203a ".join([*labels, inner["label"]])}
+	return None
 
 
 def related_datasets(doc) -> list[dict]:

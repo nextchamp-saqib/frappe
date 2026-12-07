@@ -26,7 +26,7 @@ export function use_named_fields(source, names, fields) {
 			for (const n of ask) known.set(n, undefined);
 			try {
 				const found = await call("frappe.analytics.page.insights.api.get_field_labels", {
-					doctype: src.doctype,
+					...(src.dataset ? { dataset: src.dataset } : { doctype: src.doctype }),
 					fieldnames: ask,
 					...(src.parent_doctype ? { parent_doctype: src.parent_doctype } : {}),
 				});

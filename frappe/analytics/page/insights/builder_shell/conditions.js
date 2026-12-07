@@ -38,13 +38,18 @@ export function condition_kind(field) {
 	if (LISTED.has(field.fieldtype)) return "list";
 	// a Link lists its DocType's records; a Dynamic Link's DocType changes by row: typed
 	if (field.fieldtype === "Link" && field.options) return "list";
+	// a Dataset's key column lists its keys, as a Link to the Dataset does
+	if (field.key_of) return "list";
 	return "text";
 }
 
 /** Whether a list's step offers "contains": a Link's records are named by words; a Select's few
  * values are all in its checklist. */
 export function has_contains(field) {
-	return !is_docstatus(field) && field?.fieldtype === "Link" && !!field.options;
+	return (
+		!is_docstatus(field) &&
+		((field?.fieldtype === "Link" && !!field.options) || Boolean(field?.key_of))
+	);
 }
 
 /** Whether a field's step offers "is set": a Check is always set (0 is No), so is the status. */

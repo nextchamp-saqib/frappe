@@ -156,6 +156,10 @@ test("a contains on a Link is the Link's own step, and an any-of on a number com
     filter_kind({ fieldtype: "Select" }, ["status", "like", "%Paid%"]),
     "text"
   );
+  // a Dataset's key column lists its keys, and is searched by words, as a Link to it is
+  const key = { fieldname: "account", fieldtype: "Data", key_of: "Accounts" };
+  assert.equal(condition_kind(key), "list");
+  assert.ok(has_contains(key));
   assert.ok(!has_contains({ fieldtype: "Select" }));
   assert.ok(!has_contains(check));
   assert.ok(!has_contains({ fieldname: "docstatus", fieldtype: "Select" }));

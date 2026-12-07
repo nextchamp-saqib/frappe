@@ -84,6 +84,7 @@ import { column_words, missing_columns } from "./missing_columns.js";
 import { currency_group_labels, group_key, keeps_currencies_apart } from "./result_columns.js";
 import { as_field, kind_of, of_parent } from "./new_columns.js";
 import { way_group_keys, without_way_groups } from "./way_groups.js";
+import { use_named_fields } from "../builder_shell/use_named_fields.js";
 
 // the browser's storage for unsaved work, or null where it cannot be had
 function browser_storage() {
@@ -671,6 +672,13 @@ export function use_explore(props, { embedded = false } = {}) {
 	// keep (way_groups.js), so a saved chart and a kept draft know them; Group By leaves them out
 	// (S2)
 	const by_way = computed(() => way_group_keys(steps.value));
+	// a saved grouping's field the pickers do not list (two links deep), as Group By names it: the
+	// same answers, asked once for the page (use_named_fields.js)
+	const named_groups = use_named_fields(
+		() => step.value?.source,
+		() => (step.value?.group || []).map((g) => g.field),
+		() => fields.value
+	);
 	// a field of a linked record reads as its path in a heading: "Customer › Territory"
 	function heading(c) {
 		// an added column is headed by its kind, "% change", when there is one value it can
@@ -694,9 +702,11 @@ export function use_explore(props, { embedded = false } = {}) {
 			const grain = period_grain(steps.value, shown.value);
 			if (grain) c = { ...c, interval: grain };
 		}
-		const f = fields.value.find((x) => x.fieldname === c.name);
+		const f =
+			fields.value.find((x) => x.fieldname === c.name) || named_groups.value?.get(c.name);
 		if (!f) return c;
-		return { ...c, label: f.via ? short_label(f.label) : f.label };
+		// a linked field's head reads its whole path, as its item does: "Account › Partner › Tier"
+		return { ...c, label: f.label };
 	}
 	const shown_result = computed(() =>
 		result.value ? { ...result.value, columns: result.value.columns.map(heading) } : null

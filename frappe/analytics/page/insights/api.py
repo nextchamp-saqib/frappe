@@ -27,6 +27,7 @@ from frappe.analytics.api import (
 	chart_result,
 	clean_filters,
 	condition_in_words,
+	dataset_named_field,
 	describe,
 	describe_dataset,
 	doctype_rows,
@@ -666,13 +667,13 @@ def add_dataset_columns(spec, fields: dict) -> None:
 		for c in datasets.declared(name):
 			own = c.fieldname
 			if c.fieldname == doc.key_column:
-				# named by its Dataset, never `name`, which every DocType card has
+				# keyed by its Dataset, never `name`, which every DocType card has; named by its own
+				# label ("Bill"), its Dataset said beside it (ticket 211)
 				c = frappe._dict(
 					c,
 					fieldtype="Link",
 					link_to="Dataset",
 					options=name,
-					label=name,
 					fieldname=frappe.scrub(name),
 				)
 			if c.fieldtype not in ("Link", "Select", "Date"):
@@ -708,6 +709,7 @@ def add_dataset_columns(spec, fields: dict) -> None:
 				)
 				if c.link_to == "Dataset":
 					entry["link_to"] = "Dataset"
+					entry["of_dataset"] = c.options
 			if own != entry["fieldname"]:
 				entry.setdefault("columns", {})[name] = own
 			if id(entry) not in seen:
@@ -1406,7 +1408,12 @@ def dataset_named_fields(name: str, named: list) -> list[dict]:
 
 @frappe.whitelist()
 @frappe.read_only()
-def get_field_labels(doctype: str, fieldnames: str | list, parent_doctype: str | None = None) -> list[dict]:
+def get_field_labels(
+	doctype: str | None = None,
+	fieldnames: str | list | None = None,
+	parent_doctype: str | None = None,
+	dataset: str | None = None,
+) -> list[dict]:
 	"""Each named field of `doctype` by its label, type, a Select's or Link's options, and whether
 	the user may read it (`can_read`); a name that is no field of it is left out. What a saved
 	filter or grouping says of a field the pickers do not list, rather than calling it gone (critic
@@ -1417,6 +1424,13 @@ def get_field_labels(doctype: str, fieldnames: str | list, parent_doctype: str |
 	DocType is read through `parent_doctype`, as the step reads it (default: its first parent)."""
 	check_enabled()
 	validate_desk_user()
+	if isinstance(dataset, str) and dataset:
+		# a Dataset's column by its path (`dataset_named_field`)
+		if not frappe.db.exists("Dataset", dataset):
+			return []
+		datasets.need_read(dataset)
+		named = (dataset_named_field(dataset, n) for n in dict.fromkeys(loads(fieldnames) or []) if n)
+		return [f for f in named if f]
 	if not isinstance(doctype, str) or not frappe.db.exists("DocType", doctype):
 		return []
 	out = []

@@ -39,8 +39,11 @@ export function field_state(name, fields, named, { filter = false } = {}) {
 
 /** What a step's names are asked of and cached by: a DocType, and a child table's through its
  * step's own parent (Sales Taxes and Charges read through Sales Invoice names its `parent` Sales
- * Invoice, not the table's first parent). null for a source that is not a DocType. */
+ * Invoice, not the table's first parent); a Dataset by its name. null for any other source. */
 export function named_source(source) {
+	// a Dataset's columns by their path through its Link columns (ticket 211)
+	if (source?.type === "Dataset" && source.name)
+		return { dataset: source.name, key: `Dataset\u0000${source.name}` };
 	if (source?.type !== "DocType" || !source.name) return null;
 	const parent_doctype = source.parent_doctype || null;
 	return {

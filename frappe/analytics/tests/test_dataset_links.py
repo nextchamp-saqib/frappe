@@ -542,6 +542,28 @@ class TestDatasetLinks(IntegrationTestCase):
 		self.assertEqual({r[0]: r[-1] for r in billed["result"]["rows"]}, worked(a2, lambda b: b[3]))
 		self.assertEqual({r[0]: r[-1] for r in counted["result"]["rows"]}, {"South": 1})
 
+	def test_a_key_column_offered_as_a_dashboard_filter_is_named_by_its_column(self):
+		"""Ticket 211: the key column of Accounts is offered by its own label, its Dataset beside it."""
+		accounts = self.chart(
+			{"metrics": [{"key": "n", "dataset": ACCOUNTS, "aggregate": "count"}], "group_by": ["region"]}
+		)
+		[key] = [f for f in page_api.get_dashboard_filter_fields([accounts]) if f["options"] == ACCOUNTS]
+		self.assertEqual((key["label"], key["of_dataset"]), ("Name", ACCOUNTS))
+
+	def test_a_path_two_links_deep_is_named_by_its_labels(self):
+		"""Ticket 211: a saved grouping two Dataset links deep reads as the picker wrote it, and a
+		path that names no column is none."""
+		got = page_api.get_field_labels(
+			dataset=BILLS, fieldnames=["account.partner.tier", "account.nothing", "amount"]
+		)
+		self.assertEqual(
+			[(f["fieldname"], f["label"], f["can_read"]) for f in got],
+			[
+				("account.partner.tier", "Account \u203a Partner \u203a Tier", True),
+				("amount", "Amount", True),
+			],
+		)
+
 	def test_a_saved_metrics_path_into_a_dataset_is_read_too(self):
 		"""A chart of a saved Metric on Bills grouped by the partner's tier reads Partners: it is locked
 		for one who may not read it, as a chart on Bills itself is."""
@@ -596,8 +618,28 @@ class TestDatasetLinks(IntegrationTestCase):
 	def test_a_rename_follows_into_the_links_and_the_charts(self):
 		"""R224: a Link to the Dataset and a chart's related value name it by its new name."""
 		chart = self.chart(accounts_spec({"key": "n", "aggregate": "count"}, ["n"]))
+		# a dashboard's filter on a Link to it, which reaches its cards by its key column (ticket 211)
+		account = {"label": "Account", "fieldname": "account", "fieldtype": "Link", "link_to": "Dataset"}
+		dashboard = frappe.get_doc(
+			{
+				"doctype": "Dashboard",
+				"dashboard_name": f"{PREFIX}{frappe.generate_hash(length=6)}",
+				"filters_json": json.dumps(
+					{
+						"version": 1,
+						"filters": [{**account, "options": ACCOUNTS, "columns": {ACCOUNTS: "name"}}],
+					}
+				),
+				"items": [{"item_type": "Chart", "chart": chart}],
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Dashboard", dashboard.name, force=True)
 		frappe.rename_doc("Dataset", ACCOUNTS, f"{PREFIX}Renamed")
 		self.addCleanup(frappe.delete_doc, "Dataset", f"{PREFIX}Renamed", force=True, ignore_missing=True)
+		[kept] = json.loads(frappe.db.get_value("Dashboard", dashboard.name, "filters_json"))["filters"]
+		self.assertEqual(
+			kept, {**account, "options": f"{PREFIX}Renamed", "columns": {f"{PREFIX}Renamed": "name"}}
+		)
 		column = next(c for c in frappe.get_doc("Dataset", BILLS).columns if c.fieldname == "account")
 		self.assertEqual(column.options, f"{PREFIX}Renamed")
 		spec = json.loads(frappe.db.get_value("Chart", chart, "spec"))

@@ -452,16 +452,22 @@ function filter_root() {
 					.map((f) => f.options)
 			);
 			const total = chart_cards.value.length + unsaved_specs.value.length;
+			const reach = (f) =>
+				// one already on the bar stays findable, so a search for it does not say "no field"
+				taken.has(f.fieldname)
+					? __("on the bar")
+					: f.charts === total
+					? ""
+					: __("{0} of {1} cards", [f.charts, total]);
 			const row = (f) => ({
 				key: f.fieldname,
 				label: __(f.label),
 				icon: field_icon(f),
-				// one already on the bar stays findable, so a search for it does not say "no field"
-				hint: taken.has(f.fieldname)
-					? __("on the bar")
-					: f.charts === total
-					? ""
-					: __("{0} of {1} cards", [f.charts, total]),
+				// a Link to a Dataset says which Dataset's keys it holds: "Bill · Bills"
+				hint: f.of_dataset
+					? [__(f.of_dataset), reach(f)].filter(Boolean).join(" · ")
+					: reach(f),
+				hint_always: Boolean(f.of_dataset),
 				disabled: taken.has(f.fieldname),
 				field: f,
 			});

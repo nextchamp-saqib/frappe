@@ -102,6 +102,11 @@ describe("names are asked of the step's own source", () => {
   });
 
   test("a result has nothing to ask", () => {
+    // a Dataset's columns are asked by their path through its links (ticket 211)
+    assert.equal(
+      named_source({ type: "Dataset", name: "Bills" }).dataset,
+      "Bills"
+    );
     assert.equal(named_source({ type: "Result" }), null);
     assert.equal(named_source(null), null);
   });
