@@ -123,12 +123,16 @@ def dashboard_compare(dashboard: str | None) -> str | None:
 def number_compare(doc, compare=None, dashboard=None) -> str | int | None:
 	"""What a Number card's change is against: the request's, else its dashboard's while one is set,
 	else the card's own. `own` asks for the card's own over a dashboard's (a visit's "Each card's
-	own")."""
+	own"). N periods before is of the card's interval: a card with none keeps its own."""
 	if doc.chart_type != "Number":
 		return None
 	if compare == "own":
 		return chart_compare(doc)
-	return parse_compare(compare) or dashboard_compare(dashboard) or chart_compare(doc)
+	chosen = parse_compare(compare) or dashboard_compare(dashboard)
+	if isinstance(chosen, int) and not getattr(_parsed(doc.spec, doc.chart_type), "interval", None):
+		# N periods of an interval the card is not read by: it keeps its own
+		chosen = None
+	return chosen or chart_compare(doc)
 
 
 def run_options(

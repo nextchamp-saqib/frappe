@@ -206,6 +206,22 @@ class TestPeriodsBack(IntegrationTestCase):
 		# one period back is the period before
 		self.assertEqual(parse_dashboard_compare({"version": 2, "compare": {"periods": 1}}), "previous")
 
+	def test_a_dashboards_periods_before_reach_only_cards_read_by_an_interval(self):
+		"""A Number card with no interval keeps its own comparison: N periods of no interval is none."""
+		import json
+
+		def card(interval):
+			return frappe._dict(
+				chart_type="Number",
+				spec=json.dumps(spec(flow(), interval=interval, range=None)),
+				options=json.dumps({"compare": "year"}),
+			)
+
+		self.assertEqual(api.number_compare(card("month"), '{"periods": 3}'), 3)
+		self.assertEqual(api.number_compare(card(None), '{"periods": 3}'), "year")
+		# the period before and a year before reach it, as they did
+		self.assertEqual(api.number_compare(card(None), "previous"), "previous")
+
 	def test_a_compound_rate_with_a_power(self):
 		growth = {
 			"key": "cmgr",
