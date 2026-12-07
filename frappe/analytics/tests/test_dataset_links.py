@@ -211,7 +211,15 @@ class TestDatasetLinks(IntegrationTestCase):
 			frappe.delete_doc("Chart", name, force=True)
 		# their links first: they link to each other
 		frappe.db.delete("Dataset Column", {"parent": ("like", f"{PREFIX}%"), "link_to": "Dataset"})
-		for name in (BILLS, ACCOUNTS, PARTNERS, f"{PREFIX}Renamed", f"{PREFIX}Keyless"):
+		for name in (
+			f"{PREFIX}Uses",
+			f"{PREFIX}Codes",
+			BILLS,
+			ACCOUNTS,
+			PARTNERS,
+			f"{PREFIX}Renamed",
+			f"{PREFIX}Keyless",
+		):
 			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
 			datasets.remove_stored(name)
 		delete_datasets(PREFIX)
@@ -582,6 +590,30 @@ class TestDatasetLinks(IntegrationTestCase):
 		self.assertEqual(got, worked(BILL_ROWS, lambda b: "North" if tier(b) else None))
 		with self.assertRaisesRegex(frappe.ValidationError, "a path of Link fields"):
 			billed_by("account.partner.home.partner.home.partner.home.region")
+
+	def test_a_number_key_meets_a_text_link_as_text(self):
+		"""R226: the key and the link compared as text: "2" meets 2, "02" does not."""
+		dataset(
+			f"{PREFIX}Codes",
+			["code", "word"],
+			[(1, "One"), (2, "Two")],
+			[column("code", "Int"), column("word")],
+			key_column="code",
+		)
+		dataset(
+			f"{PREFIX}Uses",
+			["name", "code"],
+			[("u1", "1"), ("u2", "2"), ("u3", "02")],
+			[column("name"), to_dataset("code", f"{PREFIX}Codes")],
+			key_column="name",
+		)
+		got = by(
+			{
+				"metrics": [{"key": "n", "dataset": f"{PREFIX}Uses", "aggregate": "count"}],
+				"group_by": ["code.word"],
+			}
+		)
+		self.assertEqual(got, {"One": 1, "Two": 1, None: 1})
 
 	# the spec
 
