@@ -218,6 +218,14 @@ class TestDatasetConvert(IntegrationTestCase):
 		[entry] = engine_run(metric())["convert"]
 		self.assertIn(frappe.utils.formatdate("2020-06-01"), entry["not_converted"])
 
+	def test_a_range_that_converts_after_one_that_did_not_says_nothing_of_it(self):
+		"""Two reads in one request: the one over every row names the row with no rate; the next, over
+		February, converts and says no reason (ticket 221)."""
+		make(bill_rows=[*BILL_ROWS, ("B0", 900.0, "INR", "2020-06-01")])
+		self.assertIn("not_converted", engine_run(metric())["convert"][0])
+		february = {"range": {"from": "2026-02-01", "to": "2026-02-28"}}
+		self.assertNotIn("not_converted", engine_run(metric(), time=february)["convert"][0])
+
 	def test_a_row_with_no_currency_has_no_rate(self):
 		"""R244."""
 		make(bill_rows=[*BILL_ROWS, ("B7", 5.0, None, "2026-02-10")])

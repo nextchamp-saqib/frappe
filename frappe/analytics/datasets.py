@@ -1310,6 +1310,9 @@ def converted_rows(key: str, plain: StepSource, step) -> StepSource:
 	if why:
 		local_dict("analytics_not_converted")[key] = why
 		return plain
+	# a read of these rows over other days that did not convert, earlier in the request, is not this
+	# one's (ticket 221)
+	local_dict("analytics_not_converted").pop(key, None)
 	return in_one_currency(key, plain, step, table)
 
 
