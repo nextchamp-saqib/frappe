@@ -1749,6 +1749,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		group_label,
 		steps,
 		at,
+		shown,
 		step,
 		chart_ref,
 		fixed,
@@ -1809,6 +1810,8 @@ export function use_explore(props, { embedded = false } = {}) {
 		),
 		link,
 		result_name: (i) => result_name(steps.value, i, ctx.value),
+		// Save as Dataset: the chart's own steps up to step `i`, as a chart of that step holds them
+		step_spec: (i) => to_spec(own_steps.value, i, ctx.value),
 		rows_chart,
 		add_after,
 		opens,

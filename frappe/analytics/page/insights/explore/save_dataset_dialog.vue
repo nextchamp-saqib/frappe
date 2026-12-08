@@ -1,0 +1,197 @@
+<script setup>
+// Save as Dataset (`mvp/remaining-gaps-design.md` part 4, R3): a step's result saved as a Query
+// Dataset defined in its steps. The dialog names it, says what it has a row for each of, and lists
+// the columns it will have with their meanings (a Link's target, an amount's currency, the Metric
+// whose value it is). It offers a key only when the result is grouped by one field. Live, read as
+// each reader, for everyone; Stored, read as the system for the roles picked, only for a System
+// Manager.
+import { computed, ref, watch } from "vue";
+import { Button, call, Dialog, ErrorMessage, FormControl, MultiSelect } from "frappe-ui";
+import { translate as __ } from "@framework/ui/utils";
+import { error_text } from "../errors.js";
+import { column_meaning } from "./result_dataset.js";
+
+const props = defineProps({
+	open: { type: Boolean, default: false },
+	// the step's spec, as a chart of it would hold it
+	spec: { type: Object, default: null },
+	// a name to start from: what the result shows
+	title: { type: String, default: "" },
+});
+const emit = defineEmits(["update:open", "saved"]);
+
+const name = ref("");
+const described = ref(null);
+const describing = ref(false);
+const keyed = ref(false);
+const refresh = ref("Live");
+const roles = ref([]);
+const role_options = ref([]);
+const saving = ref(false);
+const error = ref("");
+
+watch(
+	() => props.open,
+	async (open) => {
+		if (!open) return;
+		name.value = props.title;
+		error.value = "";
+		described.value = null;
+		keyed.value = false;
+		refresh.value = "Live";
+		roles.value = [];
+		describing.value = true;
+		try {
+			described.value = await call("frappe.analytics.page.insights.api.describe_result", {
+				spec: JSON.stringify(props.spec),
+			});
+			if (described.value.can_store && !role_options.value.length) {
+				const rows = await call("frappe.analytics.page.insights.api.get_reader_roles");
+				role_options.value = (rows || []).map((r) => ({ label: r.name, value: r.name }));
+			}
+		} catch (e) {
+			error.value = error_text(e, __);
+		} finally {
+			describing.value = false;
+		}
+	}
+);
+
+const key_label = computed(() => {
+	const key = described.value?.key;
+	return described.value?.columns.find((c) => c.fieldname === key)?.label || key;
+});
+const read_options = computed(() => [
+	{ label: __("Live: read as each reader"), value: "Live" },
+	{ label: __("Stored: read as the system for the roles below"), value: "Stored" },
+]);
+const read_words = computed(() =>
+	refresh.value === "Live"
+		? __(
+				"Its steps run each time it is read, as the reader: each sees the rows they may read. One who may not read its sources finds it locked."
+		  )
+		: __(
+				"Its steps run as the system at each refresh and every row is kept: the roles below read all of them, also rows they could not read themselves."
+		  )
+);
+
+async function save() {
+	if (!name.value.trim() || saving.value || !described.value) return;
+	saving.value = true;
+	error.value = "";
+	try {
+		const out = await call("frappe.analytics.page.insights.api.save_as_dataset", {
+			name: name.value.trim(),
+			spec: JSON.stringify(props.spec),
+			refresh: refresh.value,
+			key_column: keyed.value ? described.value.key : null,
+			roles: refresh.value === "Stored" ? JSON.stringify(roles.value) : null,
+		});
+		emit("update:open", false);
+		emit("saved", out.name);
+	} catch (e) {
+		error.value = error_text(e, __);
+	} finally {
+		saving.value = false;
+	}
+}
+</script>
+
+<template>
+	<Dialog
+		size="lg"
+		:open="open"
+		:title="__('Save as Dataset')"
+		@update:open="(v) => emit('update:open', v)"
+	>
+		<form class="flex flex-col gap-4" data-save-dataset @submit.prevent="save">
+			<FormControl
+				v-model="name"
+				:label="__('Dataset Name')"
+				autofocus
+				data-save-dataset="name"
+			/>
+			<p v-if="describing" class="text-p-sm text-ink-gray-5">
+				{{ __("Reading its columns…") }}
+			</p>
+			<template v-else-if="described">
+				<div class="flex flex-col gap-1.5">
+					<p class="text-sm font-medium text-ink-gray-8">
+						{{ __("One row for each {0}", [described.rows_for]) }}
+					</p>
+					<ul
+						class="flex flex-col divide-y divide-outline-gray-1 rounded border border-outline-gray-2"
+						data-save-dataset="columns"
+					>
+						<li
+							v-for="c in described.columns"
+							:key="c.fieldname"
+							class="flex items-baseline gap-3 px-3 py-1.5 text-sm"
+							:data-column="c.fieldname"
+							:title="c.description || undefined"
+						>
+							<span class="w-1/3 shrink-0 truncate text-ink-gray-8">{{
+								c.label
+							}}</span>
+							<span class="min-w-0 flex-1 truncate text-ink-gray-5">
+								{{ column_meaning(c, __, described.columns) }}
+							</span>
+						</li>
+					</ul>
+				</div>
+				<FormControl
+					v-if="described.key"
+					v-model="keyed"
+					type="checkbox"
+					:label="__('{0} is its key: other Datasets can link to its rows', [key_label])"
+					data-save-dataset="key"
+				/>
+				<p v-else class="text-p-sm text-ink-gray-5" data-save-dataset="no-key">
+					{{
+						__(
+							"It has no key: a row is one of each {0}, so nothing links to it. It links out through its own Link columns.",
+							[described.rows_for]
+						)
+					}}
+				</p>
+				<FormControl
+					v-if="described.can_store"
+					v-model="refresh"
+					type="select"
+					:label="__('Rows')"
+					:options="read_options"
+					data-save-dataset="refresh"
+				/>
+				<MultiSelect
+					v-if="described.can_store && refresh === 'Stored'"
+					v-model="roles"
+					:label="__('Readers')"
+					:options="role_options"
+					:placeholder="__('Pick roles')"
+					data-save-dataset="roles"
+				/>
+				<p class="text-p-sm text-ink-gray-6" data-save-dataset="read-words">
+					{{ read_words }}
+				</p>
+			</template>
+			<ErrorMessage v-if="error" :message="error" />
+		</form>
+		<template #actions>
+			<div class="flex justify-end gap-2">
+				<Button
+					variant="outline"
+					:label="__('Cancel')"
+					@click="emit('update:open', false)"
+				/>
+				<Button
+					variant="solid"
+					:label="__('Save')"
+					:loading="saving"
+					:disabled="!name.trim() || !described"
+					data-save-dataset="save"
+					@click="save"
+				/>
+			</div>
+		</template>
+	</Dialog>
+</template>

@@ -17,7 +17,7 @@ import PanelTabs from "../builder_shell/panel_tabs.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
-import { rows_from } from "./stored_words.js";
+import { as_of_words, oldest_stored, rows_from } from "./stored_words.js";
 import { wait_refresh } from "./refresh.js";
 import { today } from "../dates.js";
 import { limited_note } from "../chart/chart_config.js";
@@ -60,6 +60,11 @@ const ready = ref(false);
 const load_error = ref("");
 const refused = ref("");
 const can_write = ref(false);
+// a Dataset made from a chart's steps (ticket 225): its steps, Live or Stored, and whether the user
+// may rename or delete it
+const steps_spec = ref(null);
+const steps_refresh = ref("Live");
+const may_change = ref(false);
 // a standard one says whose it is (`get_dataset` answers `standard`), any other who can change it
 const changers = ref(null);
 // a System Manager reads a standard one's query, which no one changes here
@@ -167,13 +172,11 @@ async function load() {
 			source.value = props.query.data_source;
 			kind.value = "Table";
 		}
-		const r = await call("frappe.client.has_permission", {
-			doctype: "Dataset",
-			docname: "",
-			perm_type: "create",
-		}).catch(() => null);
+		const may = await call("frappe.analytics.page.insights.api.can_make_dataset").catch(
+			() => false
+		);
 		if (mine !== loading) return;
-		can_write.value = Boolean(r?.has_permission);
+		can_write.value = Boolean(may);
 		snapshot.value = state();
 		ready.value = true;
 		return;
@@ -191,7 +194,11 @@ async function load() {
 		return;
 	}
 	if (mine !== loading) return;
-	can_write.value = Boolean(d.can_write);
+	// one made from a chart's steps is changed there: here it is read, and renamed or deleted
+	steps_spec.value = d.spec || null;
+	steps_refresh.value = d.refresh || "Live";
+	may_change.value = Boolean(d.can_write);
+	can_write.value = Boolean(d.can_write) && !d.spec;
 	changers.value = d.standard ? { standard: d.standard, can_duplicate: d.can_duplicate } : null;
 	took(d);
 	ready.value = true;
@@ -229,7 +236,10 @@ function took(d) {
 	if (d.reads) reads.value = d.reads;
 	if (d.stored) took_stored(d.stored);
 	shows_query.value =
-		Boolean(full) && !can_write.value && !["Table", "File"].includes(kind.value);
+		Boolean(full) &&
+		!can_write.value &&
+		!steps_spec.value &&
+		!["Table", "File"].includes(kind.value);
 	snapshot.value = state();
 }
 watch(name, load, { immediate: true });
@@ -295,6 +305,8 @@ function run_refusal(e, query) {
 			href: failed.open?.href,
 		};
 	const said = refusal(error_text(e, __), query, __);
+	// a file has no query to change
+	if (kind.value === "File") return { ...said, detail: __("Upload another file in its place.") };
 	if (said.kind === "row_cap" && kind.value === "Table")
 		return {
 			...said,
@@ -565,6 +577,15 @@ async function read_rows({ more = false } = {}) {
 	}
 }
 
+// a Live one made from steps keeps no rows: a time on its foot is its sources' stored rows'
+function steps_read_from(reads) {
+	const words = { today: today(host.timezone), locale: host.locale };
+	const stored = steps_spec.value && steps_refresh.value === "Live" && oldest_stored(reads);
+	return stored
+		? __("its sources' rows as of {0}", [as_of_words(stored.as_of, words)])
+		: rows_from(reads, __, words);
+}
+
 // -- the rows on screen: a run's first rows under the columns as they are typed now
 const shown = computed(() => {
 	if (!can_write.value) {
@@ -577,10 +598,7 @@ const shown = computed(() => {
 					pages: true,
 					// a reader whose User Permissions narrow the rows is told, in a chart's words
 					read_from: [
-						rows_from(r.dataset_reads, __, {
-							today: today(host.timezone),
-							locale: host.locale,
-						}),
+						steps_read_from(r.dataset_reads),
 						limited_note(r.limited_by, { __ }),
 					]
 						.filter(Boolean)
@@ -694,7 +712,9 @@ const why_not_save = computed(() => {
 	if (!["Table", "File"].includes(kind.value) && !doc.query.trim())
 		return __("Write a query first");
 	if (run_error.value && !stale.value)
-		return __("The query is refused: change it and run it again");
+		return kind.value === "File"
+			? __("The file is refused: upload another")
+			: __("The query is refused: change it and run it again");
 	if (!run.value || stale.value)
 		return ran.value === null ? __("Run the query first") : __("Run the changed query first");
 	for (const c of doc.columns) {
@@ -873,7 +893,12 @@ function report() {
 			onClick: save,
 		});
 	if (saved) {
-		if (can_write.value) {
+		if (steps_spec.value)
+			actions.push({
+				label: __("Open its steps in Explore"),
+				onClick: () => go(host, explore_href({ spec: steps_spec.value })),
+			});
+		if (can_write.value || may_change.value) {
 			actions.push({ label: __("Rename"), onClick: rename });
 			actions.push({ label: __("Delete"), onClick: ask_delete });
 		}
@@ -924,7 +949,11 @@ function unsaved() {
 ask_before_leaving(host, unsaved, () => discard_question.ask());
 
 const readonly_note = computed(
-	() => standard_note(changers.value, __) || __("Read only. System Manager can change it.")
+	() =>
+		standard_note(changers.value, __) ||
+		(steps_spec.value
+			? __("To change its steps, open them in Explore and save the result as a new Dataset.")
+			: __("Read only. System Manager can change it."))
 );
 // a standard one is changed as a copy, which opens in its place
 async function duplicate() {
@@ -939,6 +968,10 @@ async function duplicate() {
 	}
 }
 const columns_empty = computed(() => {
+	if (kind.value === "File")
+		return run_error.value
+			? __("Its columns show when a file is read")
+			: __("Upload a file to find its columns");
 	if (kind.value === "Table")
 		return run_error.value
 			? __("Its columns show when a table is read")
@@ -1004,6 +1037,7 @@ const columns_empty = computed(() => {
 						:stored_changed="stored_changed"
 						:refresh_asking="refresh_asking"
 						:query_kind="kind === 'Query'"
+						:steps_kind="Boolean(steps_spec)"
 						:file_kind="kind === 'File'"
 						:wider="wider"
 						@refresh="refresh_now"
@@ -1024,6 +1058,17 @@ const columns_empty = computed(() => {
 					:primary-action="{ label: __('Reload'), onClick: reload }"
 					data-dataset="stale"
 				/>
+				<p v-if="steps_spec" class="text-p-sm text-ink-gray-6" data-dataset="steps">
+					{{
+						steps_refresh === "Stored"
+							? __(
+									"Made from a chart's steps. Stored: its steps run as the system at each refresh, and its readers read every row."
+							  )
+							: __(
+									"Made from a chart's steps. Live: its steps run as each reader, who sees the rows they may read."
+							  )
+					}}
+				</p>
 				<!-- a writer's top row: what it reads, what it holds there, and which table (28 A) -->
 				<div
 					v-if="can_write"
@@ -1177,7 +1222,7 @@ const columns_empty = computed(() => {
 						kind="empty"
 						icon="lucide-upload"
 						class="min-h-[16rem]"
-						:message="__('Upload a Parquet or CSV file')"
+						:message="__('Its rows come from a file')"
 						:detail="
 							__(
 								'It is kept as a private file, and its rows are read from it, at most 1,000,000. Its columns are found from it, and you confirm their types.'

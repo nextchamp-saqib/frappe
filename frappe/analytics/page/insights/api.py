@@ -988,6 +988,75 @@ def describe_source(source: str | dict, steps: str | dict | None = None) -> dict
 	return describe(parse_source(loads(source)), parse_steps(steps) if steps else {})
 
 
+# a result saved as a Dataset (`mvp/remaining-gaps-design.md` part 4)
+
+
+def result_dataset(spec: str | dict, name: str = "", refresh: str = "Live"):
+	"""An unsaved Dataset defined in the steps `spec`, as "Save as Dataset" would save it."""
+	return frappe.get_doc(
+		{
+			"doctype": "Dataset",
+			"dataset_name": name or _("New Dataset"),
+			"kind": "Query",
+			"spec": spec if isinstance(spec, str) else json.dumps(spec),
+			"refresh": refresh,
+		}
+	)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def can_make_dataset() -> bool:
+	"""Whether the user may write a Dataset's SQL, table or file (a System Manager). One who may
+	save a Chart saves only a result as a Dataset, from Explore."""
+	check_enabled()
+	return "System Manager" in frappe.get_roles()
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def describe_result(spec: str | dict) -> dict:
+	"""What "Save as Dataset" would make of a step's result, for its dialog: its columns, each with
+	its meaning (a Link's target, an amount's currency, the Metric whose value it is), what it has a
+	row for each of, the key it may have (the one field it is grouped by), and whether the user may
+	store it for others."""
+	check_enabled()
+	frappe.has_permission("Dataset", "create", throw=True)
+	doc = result_dataset(spec)
+	parsed = datasets.parsed_spec(doc)
+	columns = datasets.spec_columns(doc)
+	for c in columns:
+		if c.get("metric"):
+			c["description"] = frappe.db.get_value("Metric", c["metric"], "description") or ""
+	return {
+		"columns": columns,
+		"rows_for": datasets.grouped_words(parsed),
+		"key": datasets.spec_key(parsed),
+		"can_store": "System Manager" in frappe.get_roles(),
+	}
+
+
+@frappe.whitelist()
+def save_as_dataset(
+	name: str,
+	spec: str | dict,
+	description: str | None = None,
+	refresh: str = "Live",
+	key_column: str | None = None,
+	roles: str | list | None = None,
+) -> dict:
+	"""A step's result saved as a Query Dataset defined in its steps: Live, read as each reader, or,
+	for one who may make Datasets, Stored and read as the system for the roles listed."""
+	check_enabled()
+	doc = result_dataset(spec, (name or "").strip(), refresh)
+	doc.description = description or None
+	doc.key_column = key_column or None
+	for role in loads(roles) if isinstance(roles, str) else roles or ():
+		doc.append("roles", {"role": role})
+	doc.insert()
+	return {"name": doc.name}
+
+
 @frappe.whitelist()
 @frappe.read_only()
 def get_dataset(name: str) -> dict:
@@ -1004,13 +1073,18 @@ def get_dataset(name: str) -> dict:
 		"modified": doc.modified,
 		# its source's title only: never its host, the table or the SQL
 		"data_source": doc.data_source,
-		"can_write": "System Manager" in frappe.get_roles() and not standard.is_locked(doc),
+		"can_write": datasets.may_write(doc) and not standard.is_locked(doc),
 	}
+	if doc.spec:
+		out["refresh"] = doc.refresh
+		# defined in a chart's steps, opened there: a Stored one's readers read its rows, not its steps
+		if out["can_write"] or datasets.is_live_spec(doc):
+			out["spec"] = json.loads(doc.spec)
 	if standard.is_locked(doc):
 		# whose it is, for its readers too: `who_can_change` reads the DocType, which they may not
 		out["standard"] = standard.app_title(doc.module)
 		out["can_duplicate"] = bool(frappe.has_permission("Dataset", "create"))
-	if "System Manager" in frappe.get_roles():
+	if out["can_write"] or "System Manager" in frappe.get_roles():
 		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
 		# another database's tables are no DocType's
 		out["reads"] = [] if doc.data_source or doc.kind == "Query" else datasets.doctypes_read(doc.query)
@@ -1187,7 +1261,9 @@ def dataset_used_in(name: str) -> dict:
 	"""The Charts and Metrics that read the Dataset, for its Delete confirm: those the writer may
 	read, and how many more they may not (`unread`)."""
 	check_enabled()
-	datasets.only_writers()
+	# a desk user who owns one read as each reader deletes it, so is asked too
+	if not datasets.may_write(frappe.get_doc("Dataset", name)):
+		frappe.only_for("System Manager")
 	users = dataset_users(name)
 	charts = [c for c in users["charts"] if frappe.has_permission("Chart", "read", c["name"])]
 	metrics = [m for m in users["metrics"] if frappe.has_permission("Metric", "read", m)]
@@ -1207,7 +1283,25 @@ SOURCE_FIELDS = (
 	"schema",
 	"username",
 	"ssl_mode",
+	"duckdb_file",
+	"file_name",
 )
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_source_kinds() -> list[dict]:
+	"""Every kind of Data Source (`sources.kinds`), with the settings it takes, its port, and what it
+	needs that this server lacks; and whether the site config names an analytics folder."""
+	check_enabled()
+	datasets.only_writers()
+	from frappe.analytics import sources
+
+	folder = bool(frappe.conf.get("analytics_duckdb_folder"))
+	return [
+		{**k.as_dict(), "folder": folder} if k.name == "DuckDB" else k.as_dict()
+		for k in sources.kinds().values()
+	]
 
 
 @frappe.whitelist()
@@ -1227,6 +1321,8 @@ def get_data_sources() -> list[dict]:
 			"database_type",
 			"host",
 			"database_name",
+			"duckdb_file",
+			"file_name",
 			"last_checked",
 			"last_error",
 			"modified",
@@ -1315,9 +1411,12 @@ def test_data_source(source: str | dict, password: str | None = None, name: str 
 	if isinstance(source, str):
 		source = frappe.parse_json(source)
 	settings = frappe._dict({f: source.get(f) for f in SOURCE_FIELDS})
-	settings.port = frappe.utils.cint(settings.port) or datasets.DEFAULT_PORTS.get(settings.database_type)
-	if settings.database_type not in datasets.DB_TYPES:
+	from frappe.analytics import sources
+
+	kind = sources.kinds().get(settings.database_type)
+	if not kind:
 		frappe.throw(_("Pick its database type"), title=_("Data Source"))
+	settings.port = frappe.utils.cint(settings.port) or kind.default_port
 	if name:
 		saved = datasets.source_settings(name)
 		if not saved:
@@ -1337,10 +1436,13 @@ def run_dataset_query(
 	kind: str = "SQL",
 	table: str | None = None,
 	inputs: str | list | None = None,
+	file: str | None = None,
 ) -> dict:
-	"""What an unsaved Dataset's query, or table, gives, for its writer (`datasets.preview`)."""
+	"""What an unsaved Dataset's query, table or file gives, for its writer (`datasets.preview`)."""
 	check_enabled()
-	return datasets.preview(query or "", data_source or None, kind, table, frappe.parse_json(inputs or "[]"))
+	return datasets.preview(
+		query or "", data_source or None, kind, table, frappe.parse_json(inputs or "[]"), file or None
+	)
 
 
 @frappe.whitelist()

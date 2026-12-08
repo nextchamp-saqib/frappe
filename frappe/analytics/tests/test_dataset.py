@@ -263,7 +263,8 @@ class TestDatasetDocument(IntegrationTestCase):
 			frappe.set_user(user)
 			with self.subTest(user):
 				self.assertRaises(frappe.PermissionError, frappe.client.get, "Dataset", NAME)
-				self.assertRaises(frappe.PermissionError, frappe.get_list, "Dataset")
+				# a desk user lists only the Datasets they saved from a chart's steps (ticket 225)
+				self.assertEqual(frappe.get_list("Dataset"), [])
 				frappe.clear_last_message()
 
 	def test_an_empty_role_list_is_system_manager_only(self):

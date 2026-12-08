@@ -26,6 +26,8 @@ const props = defineProps({
 const emit = defineEmits(["opened"]);
 
 const ex = inject("explore");
+// Save as Dataset on a step (R3): the result before this step, as a second chart would read it
+const save_dataset = inject("save_dataset", null);
 const view = ex.view(props.index);
 provide("explore", view);
 const step = computed(() => view.step.value);
@@ -136,6 +138,16 @@ watch(
 				aria-hidden="true"
 			/>
 			<h3 class="min-w-0 flex-1 text-sm font-semibold text-ink-gray-8">{{ line }}</h3>
+			<Button
+				v-if="save_dataset"
+				variant="ghost"
+				size="sm"
+				icon="lucide-database"
+				:aria-label="__('Save the result before as a Dataset')"
+				:tooltip="__('Save the result before as a Dataset')"
+				data-step-save-dataset
+				@click="save_dataset(index - 1)"
+			/>
 			<Button
 				variant="ghost"
 				size="sm"

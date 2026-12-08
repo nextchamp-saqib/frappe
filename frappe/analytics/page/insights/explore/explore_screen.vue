@@ -30,6 +30,7 @@ import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import {
 	chart_href,
 	dashboard_href,
+	dataset_href,
 	explore_href,
 	go,
 	metric_target,
@@ -58,6 +59,7 @@ import FixedChart from "./fixed_chart.vue";
 import { made_from_steps } from "./made_from.js";
 import ResultView from "./result_view.vue";
 import SaveDialog from "./save_dialog.vue";
+import SaveDatasetDialog from "./save_dataset_dialog.vue";
 import StepSections from "./step_sections.vue";
 import { head_options } from "./head_menu.js";
 import { export_lines } from "../csv.js";
@@ -580,6 +582,23 @@ const table_words = computed(() => {
 // each head of the result is a menu (choice 18 C): the panel's own steps, on the step shown
 const panel_ask = ref(null); // {kind: "filter", step, key, anchor}: a section opens its step
 provide("panel_ask", panel_ask);
+
+// -- Save as Dataset (R3): the result shown, from the ⋯ menu, or a step's from its line in the panel
+const dataset_at = ref(null);
+const dataset_spec = computed(() =>
+	dataset_at.value === null ? null : ex.step_spec(dataset_at.value)
+);
+const dataset_title = computed(() =>
+	dataset_at.value === ex.shown.value ? offered_title.value : ex.result_name(dataset_at.value)
+);
+provide("save_dataset", (i) => (dataset_at.value = i));
+function dataset_saved(name) {
+	ex.note.value = {
+		theme: "green",
+		text: __("{0} is saved as a Dataset", [name]),
+		action: { label: __("Open {0}", [name]), onClick: () => go(host, dataset_href(name)) },
+	};
+}
 // the step whose sort orders the table: after a filter on a grouped result, the grouped step's
 // Order, which the rows keep and its item says (critic 4 F-1, critic 5 C-13)
 const sorted_step = computed(() => {
@@ -881,6 +900,11 @@ function report() {
 		);
 		actions.push(
 			...menu_rows({
+				// a list of rows is no step's result: it is saved as a list
+				save_dataset:
+					current_mode.value === "rows"
+						? null
+						: () => (dataset_at.value = ex.shown.value),
 				export: export_csv,
 				copy_link,
 				report_view:
@@ -1348,6 +1372,13 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			</main>
 		</div>
 
+		<SaveDatasetDialog
+			:open="dataset_at !== null"
+			:spec="dataset_spec"
+			:title="dataset_title"
+			@update:open="(v) => v || (dataset_at = null)"
+			@saved="dataset_saved"
+		/>
 		<SaveDialog
 			v-model:open="save_open"
 			:heading="save_as"

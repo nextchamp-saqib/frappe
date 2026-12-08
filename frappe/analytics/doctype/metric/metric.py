@@ -22,7 +22,7 @@ from frappe.analytics.spec import (
 	saved_parts,
 	variant_of,
 )
-from frappe.analytics.usage import charts_naming, formulas_naming, metric_users
+from frappe.analytics.usage import charts_naming, datasets_reading, formulas_naming, metric_users
 from frappe.model.document import Document
 
 
@@ -189,6 +189,7 @@ class Metric(Document):
 		users = metric_users(self.name)
 		names = [_("formula {0}").format(m) for m in users["metrics"]]
 		names += [_("chart {0}").format(c["title"] or c["name"]) for c in users["charts"]]
+		names += [_("Dataset {0}").format(d) for d in users["datasets"]]
 		if names:
 			frappe.throw(
 				_("Metric {0} is used by {1}. Remove it from them first.").format(
@@ -215,12 +216,17 @@ class Metric(Document):
 			formula = parse_stored_metric(frappe.db.get_value("Metric", name, "spec"), name)
 			spec = frappe.as_json(dump_stored_metric(_renamed(formula, old, new)), indent=1)
 			frappe.db.set_value("Metric", name, "spec", spec)
-		frappe.db.set_value(
-			"Analytics Source",
-			{"parenttype": "Metric", "source_type": "Metric", "source": old},
-			"source",
-			new,
-		)
+		# a Dataset defined in steps that reads it, by its new name
+		from frappe.analytics.datasets import rename_in_steps
+
+		rename_in_steps(datasets_reading("Metric", old), lambda spec: rename_metric(spec, old, new))
+		for parenttype in ("Metric", "Dataset"):
+			frappe.db.set_value(
+				"Analytics Source",
+				{"parenttype": parenttype, "source_type": "Metric", "source": old},
+				"source",
+				new,
+			)
 		for c in charts_naming({old}):
 			chart = frappe.get_doc("Chart", c["name"])
 			renamed = rename_metric(parse_stored(chart.spec, chart.chart_type), old, new)

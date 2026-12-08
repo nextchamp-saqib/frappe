@@ -16,7 +16,9 @@
   "query_section",
   "query",
   "table",
+  "file",
   "inputs",
+  "spec",
   "columns_section",
   "columns",
   "key_column",
@@ -30,7 +32,8 @@
   "last_refreshed",
   "refreshed_rows",
   "refresh_seconds",
-  "last_error"
+  "last_error",
+  "sources"
  ],
  "fields": [
   {
@@ -44,12 +47,12 @@
   },
   {
    "default": "SQL",
-   "description": "Where its rows come from: a query, one table, or a query over other Datasets",
+   "description": "Where its rows come from: a query, one table, a query over other Datasets, or an uploaded Parquet or CSV file",
    "fieldname": "kind",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Kind",
-   "options": "SQL\nTable\nQuery",
+   "options": "SQL\nTable\nQuery\nFile",
    "reqd": 1
   },
   {
@@ -93,12 +96,12 @@
    "label": "Query"
   },
   {
-   "depends_on": "eval: doc.kind != 'Table'",
+   "depends_on": "eval:doc.kind != 'Table' && !doc.spec",
    "description": "A SELECT on this site's database. Each read runs it read-only, for at most 15 seconds, and takes at most 100,000 rows. Name each column in lower case: <code>sum(amount) as total_amount</code>. Of kind Query: a SELECT in DuckDB's SQL over its inputs, each by its name.",
    "fieldname": "query",
    "fieldtype": "Code",
    "label": "Query",
-   "mandatory_depends_on": "eval: doc.kind != 'Table'",
+   "mandatory_depends_on": "eval:!['Table', 'File'].includes(doc.kind)",
    "options": "SQL"
   },
   {
@@ -110,12 +113,29 @@
    "mandatory_depends_on": "eval:doc.kind == 'Table'"
   },
   {
+   "depends_on": "eval:doc.kind == 'File'",
+   "description": "A Parquet or CSV file, uploaded as a private file. Its rows are read from it, at most 1,000,000. A new upload replaces it.",
+   "fieldname": "file",
+   "fieldtype": "Attach",
+   "label": "File",
+   "mandatory_depends_on": "eval:doc.kind == 'File'"
+  },
+  {
    "depends_on": "eval:doc.kind == 'Query'",
-   "description": "The Datasets its query reads, each by a name of its own. It reads no other.",
+   "description": "The Datasets its query reads, each by a name of its own. It reads no other. Of a Dataset defined in steps, the Datasets its steps read, filled on save.",
    "fieldname": "inputs",
    "fieldtype": "Table",
    "label": "Inputs",
    "options": "Dataset Input"
+  },
+  {
+   "depends_on": "eval:doc.kind == 'Query' && doc.spec",
+   "description": "A chart's steps, made in Explore: its rows are the result of the last step. A Query Dataset holds this or a query.",
+   "fieldname": "spec",
+   "fieldtype": "Code",
+   "label": "Steps",
+   "options": "JSON",
+   "read_only": 1
   },
   {
    "fieldname": "columns_section",
@@ -136,10 +156,10 @@
    "label": "Key Column"
   },
   {
+   "description": "The column whose value a linked row shows in place of its key, as a DocType's title field: a partner's name, not P01. Empty: the key.",
    "fieldname": "title_column",
    "fieldtype": "Data",
-   "label": "Title Column",
-   "description": "The column whose value a linked row shows in place of its key, as a DocType's title field: a partner's name, not P01. Empty: the key."
+   "label": "Title Column"
   },
   {
    "fieldname": "roles_section",
@@ -207,12 +227,20 @@
    "label": "Last Error",
    "no_copy": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "sources",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Sources",
+   "options": "Analytics Source",
+   "read_only": 1
   }
  ],
  "icon": "table",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-07 21:22:44.420718",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",
@@ -226,6 +254,14 @@
    "read": 1,
    "report": 1,
    "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "if_owner": 1,
+   "read": 1,
+   "role": "Desk User",
    "write": 1
   }
  ],

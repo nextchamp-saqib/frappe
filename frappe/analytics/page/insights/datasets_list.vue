@@ -101,11 +101,12 @@ async function copy_link(d) {
 }
 
 emit("title", __("Datasets"));
-call("frappe.client.has_permission", { doctype: "Dataset", docname: "", perm_type: "create" })
-	.then((r) =>
+// a desk user saves a result as a Dataset from Explore; a new one here is SQL, a System Manager's
+call("frappe.analytics.page.insights.api.can_make_dataset")
+	.then((may) =>
 		emit(
 			"actions",
-			r?.has_permission
+			may
 				? [
 						{
 							label: __("New Dataset"),

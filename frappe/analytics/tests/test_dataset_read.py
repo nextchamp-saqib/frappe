@@ -244,9 +244,11 @@ class TestDatasetRead(IntegrationTestCase):
 		denied = api.chart_access(parse(spec))
 		self.assertEqual(api._locked_message(denied), f"You cannot read Dataset {NAME}")
 		doctype_lock = api._locked_message(
-			api.chart_access(parse(v2(metrics=[{"label": "N", "doctype": "Dataset", "aggregate": "count"}])))
+			api.chart_access(
+				parse(v2(metrics=[{"label": "N", "doctype": "Data Source", "aggregate": "count"}]))
+			)
 		)
-		self.assertEqual(doctype_lock, "You cannot read Dataset")
+		self.assertEqual(doctype_lock, "You cannot read Data Source")
 		# several, in one sentence (ticket 221)
 		self.assertEqual(
 			api._locked_message(["Sales Invoice", api.dataset_words("A"), api.dataset_words("B")]),

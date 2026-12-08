@@ -32,6 +32,7 @@ export function chart_menu({ may = null, on = {} }, __) {
 		{ key: "rename", label: __("Rename"), icon: "pencil", group: chart, needs: "write" },
 		{ key: "duplicate", label: __("Duplicate"), icon: "copy", group: chart, needs: "create" },
 		{ key: "add", label: __("Add to Dashboard"), icon: "layout-dashboard", group: chart },
+		{ key: "save_dataset", label: __("Save as Dataset"), icon: "database", group: chart },
 		{
 			key: "ship",
 			label: __("Ship with an app"),

@@ -32,6 +32,8 @@ The rules that make one safe live here, once:
   reads it, as a SQL Dataset over the site's tables.
 """
 
+import contextlib
+import dataclasses
 import datetime
 import hashlib
 import json
@@ -45,7 +47,7 @@ from urllib.parse import quote
 
 import frappe
 from frappe import _, _lt
-from frappe.analytics import steps
+from frappe.analytics import sources, steps
 from frappe.analytics.spec import is_currency_code
 from frappe.analytics.steps import StepSource, convert
 from frappe.analytics.terms import MAX_ROWS, local_dict
@@ -63,8 +65,8 @@ FIELDTYPES = ("Data", "Int", "Float", "Currency", "Date", "Datetime", "Check", "
 CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 # how long a Data Source may take to answer a connect, so a host that is down fails fast
 CONNECT_TIMEOUT = 5
-DB_TYPES = {"MariaDB": "mariadb", "Postgres": "postgres"}
-DEFAULT_PORTS = {"MariaDB": 3306, "Postgres": 5432}
+# a File Dataset's file
+FILE_SUFFIXES = (".parquet", ".csv")
 # a Table Dataset's table: `table` or `schema.table`
 TABLE_NAME = re.compile(r"[^.`\"\x00]{1,64}(\.[^.`\"\x00]{1,64})?")
 # a Stored Dataset's rows: a refresh is a background job, so it reads more, for longer, than a view
@@ -137,6 +139,9 @@ def can_read(name: str, user: str | None = None) -> bool:
 		roles = frappe.get_roles(user)
 		if "System Manager" in roles:
 			answers[key] = bool(frappe.db.exists("Dataset", name, cache=True))
+		elif live_spec(name):
+			# read as the reader: whoever may read what its steps read (R1)
+			answers[key] = not denied_by_steps(name)
 		else:
 			allowed = frappe.get_all(
 				"Has Role", filters={"parenttype": "Dataset", "parent": name}, pluck="role"
@@ -151,10 +156,38 @@ def need_read(name: str):
 	if not frappe.db.exists("Dataset", name, cache=True) and "System Manager" in frappe.get_roles():
 		frappe.throw(_("Dataset {0} not found").format(frappe.bold(name)), frappe.DoesNotExistError)
 	if not can_read(name):
+		# a Dataset read as each reader is locked as its sources are: their names say why
+		denied = denied_by_steps(name) if live_spec(name) else []
 		frappe.throw(
-			_("Insufficient Permission for {0}").format(frappe.bold(_("Dataset {0}").format(name))),
+			_("Insufficient Permission for {0}").format(
+				frappe.bold(", ".join(denied) or _("Dataset {0}").format(name))
+			),
 			frappe.PermissionError,
 		)
+
+
+def live_spec(name: str) -> bool:
+	"""Whether the Dataset `name` is defined in steps and read as each reader."""
+	if not frappe.db.exists("Dataset", name, cache=True):
+		return False
+	return is_live_spec(frappe.get_cached_doc("Dataset", name))
+
+
+def denied_by_steps(name: str) -> list[str]:
+	"""What the session user lacks to read a Live Dataset's steps, as a chart's lock names it: the
+	DocTypes, Datasets and Metrics they read. Asked once per request and user."""
+	from frappe.analytics.api import _denied_sources
+
+	answers = local_dict("analytics_dataset_steps_denied")
+	key = (frappe.session.user, name)
+	if key not in answers:
+		answers[key] = []
+		try:
+			answers[key] = _denied_sources(parsed_spec(frappe.get_cached_doc("Dataset", name)))
+		except frappe.ValidationError:
+			# steps this version cannot read are refused when they run, not hidden here
+			frappe.clear_last_message()
+	return answers[key]
 
 
 def readable() -> list[dict]:
@@ -259,27 +292,125 @@ def column_words(columns) -> str:
 	return ", ".join(f"{c.parent}.{c.fieldname}" for c in columns)
 
 
-def only_writers():
+def only_writers(doc=None):
 	"""A Dataset's SQL reads any table of the site, so only a System Manager writes one, whatever
-	door the write comes through (as `Report.validate` asks Script Manager of a Query Report)."""
+	door the write comes through (as `Report.validate` asks Script Manager of a Query Report). One
+	defined in steps and read as each reader is a chart's steps with a name: whoever may save a Chart
+	writes their own, as the DocType's permissions say."""
+	if doc is not None and doc.get("spec") and "System Manager" not in frappe.get_roles():
+		if doc.get("refresh") == "Stored":
+			frappe.throw(stored_by_makers_words(), frappe.PermissionError, title=_("Stored rows"))
+	if doc is not None and is_live_spec(doc):
+		before = None if doc.is_new() else doc.get_doc_before_save()
+		# a Dataset that held SQL, or stored rows, is changed by a writer only
+		if before is None or is_live_spec(before):
+			return
 	frappe.only_for("System Manager")
 
 
 # how its SQL runs
 
 
-def dataset_rows(doc, limit: int, label: str, timeout: int | None = None) -> tuple[list[str], list[tuple]]:
+def may_write(doc) -> bool:
+	"""Whether the session user may change the Dataset: a System Manager, or the owner of one read as
+	each reader (`only_writers`)."""
+	if "System Manager" in frappe.get_roles():
+		return True
+	return is_live_spec(doc) and bool(frappe.has_permission("Dataset", "write", doc))
+
+
+def stored_by_makers_words() -> str:
+	return _("Only a Dataset maker can store a result for others; this one is read as each reader")
+
+
+def dataset_rows(
+	doc, limit: int, label: str, timeout: int | None = None, system: bool = False
+) -> tuple[list[str], list[tuple]]:
 	"""The rows of a Dataset document, saved or not: its SQL, or its table's declared columns (all of
 	them while none is declared), on its Data Source or the site's database; a Query Dataset's, over
-	its inputs (`query_read`)."""
+	its inputs (`query_read`), or its steps' (`spec_rows`, as the reader unless `system`)."""
+	if doc.kind == "Query" and doc.get("spec"):
+		return spec_rows(doc, limit, label, system)
 	if doc.kind == "Query":
 		names, rows, _as_of = query_read(doc, limit, label, timeout)
 		return names, rows
+	if doc.kind == "File":
+		return file_read(doc.file, limit, label, timeout)
 	if doc.kind == "Table":
 		query = table_query(doc.data_source, doc.table, [c.fieldname for c in doc.columns], label)
 	else:
 		query = doc.query
 	return read_rows(query, limit, label, doc.data_source, timeout)
+
+
+def file_read(file_url: str | None, limit: int, label: str, timeout: int | None = None):
+	"""A File Dataset's column names and at most `limit` rows: its private Parquet or CSV file, read
+	by a DuckDB that may open that one file and then no file at all, stopped after `timeout`
+	seconds."""
+	import duckdb
+
+	path = file_path(file_url, label)
+	reader = "read_parquet" if path.lower().endswith(".parquet") else "read_csv"
+	con = duckdb.connect(":memory:")
+	try:
+		# neither setting can be turned back
+		con.execute(f"SET allowed_paths = [{sql_text(path)}]")
+		con.execute("SET enable_external_access = false")
+		names, rows = sources.DuckDBFile().read(
+			con, f"select * from {reader}({sql_text(path)}) limit {int(limit)}", timeout or TIMEOUT
+		)
+		return file_column_names(names), rows
+	except sources.ReadTooSlow:
+		frappe.throw(
+			_("{0} took longer than {1} seconds to read its file").format(label, timeout or TIMEOUT),
+			DatasetTooSlow,
+			title=_("Dataset too slow"),
+		)
+	except duckdb.Error:
+		# DuckDB's words name the file's path on the server
+		frappe.throw(
+			_("{0}: {1} could not be read as a {2} file: upload another").format(
+				label,
+				frappe.bold(file_url.rsplit("/", 1)[-1]),
+				"Parquet" if reader == "read_parquet" else "CSV",
+			),
+			title=_("Dataset file"),
+		)
+	finally:
+		con.close()
+
+
+def file_column_names(names: list[str]) -> list[str]:
+	"""A file's column names as a spec can name them: `Customer Name` is `customer_name`, a name
+	that starts with a digit gets `c_` before it, and a name met twice a number after it. A file has
+	no SQL to rename one in."""
+	out = []
+	for name in names:
+		plain = re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")[:60] or "column"
+		if not plain[0].isalpha():
+			plain = f"c_{plain}"
+		taken, n = plain, 2
+		while taken in out:
+			taken, n = f"{plain}_{n}", n + 1
+		out.append(taken)
+	return out
+
+
+def file_path(file_url: str | None, label: str) -> str:
+	"""Where a File Dataset's file is on the server: a private Parquet or CSV File."""
+	if not file_url:
+		frappe.throw(_("{0}: upload a Parquet or CSV file").format(label), title=_("Dataset file"))
+	if not file_url.lower().endswith(FILE_SUFFIXES):
+		frappe.throw(
+			_("{0}: {1} is not a Parquet or CSV file").format(
+				label, frappe.bold(file_url.rsplit("/", 1)[-1])
+			),
+			title=_("Dataset file"),
+		)
+	try:
+		return sources.private_file_path(file_url, SourceError)
+	except SourceError as e:
+		frappe.throw(_("{0}: {1}").format(label, e.reason), title=_("Dataset file"))
 
 
 def table_query(source: str | None, table: str | None, columns: list[str], label: str) -> str:
@@ -292,12 +423,7 @@ def table_query(source: str | None, table: str | None, columns: list[str], label
 			),
 			title=_("Dataset table"),
 		)
-	db_type = DB_TYPES[source_type(source)] if source else frappe.db.db_type
-	mark = '"' if db_type == "postgres" else "`"
-
-	def quote(name):
-		return mark + name.replace(mark, mark * 2) + mark
-
+	quote = (sources.kind(source_type(source)) if source else sources.site()).quote
 	names = ", ".join(quote(c) for c in columns) if columns else "*"
 	return f"select {names} from {'.'.join(quote(p) for p in table.split('.'))}"
 
@@ -312,21 +438,18 @@ def read_rows(
 	label = label or _("The Dataset")
 	timeout = timeout or TIMEOUT
 	wrapped = limited_query(query, limit, label)
+	kind = sources.kind(source_type(source)) if source else sources.site()
 	db = source_connection(source, label) if source else own_connection()
 	try:
-		with db.read_only(), db.execution_timeout(timeout):
-			stop_sqlite_after(db, timeout)
-			rows = db.sql(wrapped)
-			names = [d[0] for d in db.get_description() or ()]
-	except frappe.InReadOnlyMode:
-		frappe.clear_last_message()
+		names, rows = kind.read(db, wrapped, timeout)
+	except sources.ReadWrites:
 		frappe.throw(
 			_("{0}: its query writes, and a Dataset only reads").format(label), title=_("Dataset query")
 		)
 	except frappe.ValidationError:
 		raise
 	except Exception as e:
-		if isinstance(e, frappe.QueryTimeoutError) or db.is_statement_timeout(e) or stopped_sqlite(db, e):
+		if isinstance(e, sources.ReadTooSlow):
 			frappe.throw(
 				_("{0} ran longer than {1} seconds: group or filter in its query").format(label, timeout),
 				DatasetTooSlow,
@@ -342,8 +465,8 @@ def read_rows(
 			title=_("Dataset query"),
 		)
 	finally:
-		db.close()
-	return names, plain_rows(names, list(rows), label)
+		kind.close(db)
+	return names, plain_rows(names, rows, label)
 
 
 def limited_query(query: str, limit: int, label: str) -> str:
@@ -385,6 +508,11 @@ def plain_rows(names: list[str], rows: list, label: str) -> list:
 			)
 		if isinstance(value, datetime.datetime) and value.tzinfo:
 			turn[i] = in_site_time
+		elif isinstance(value, int) and any(
+			isinstance(r[i], int) and not -(2**63) <= r[i] < 2**63 for r in rows
+		):
+			# past a 64-bit integer (ClickHouse's UInt64, UInt128): as text, whole
+			turn[i] = str
 		elif isinstance(value, dict | list | tuple):
 			turn[i] = as_json
 		elif value is not None and not isinstance(
@@ -462,7 +590,7 @@ def own_connection():
 
 
 def source_type(name: str) -> str:
-	"""The database type of the Data Source `name`: MariaDB or Postgres."""
+	"""The kind of the Data Source `name` (`sources.kinds`): MariaDB, Postgres, DuckDB, ClickHouse."""
 	database_type = frappe.db.get_value("Data Source", name, "database_type", cache=True)
 	if not database_type:
 		frappe.throw(_("Data Source {0} not found").format(frappe.bold(name)), frappe.DoesNotExistError)
@@ -503,48 +631,26 @@ def source_settings(name: str):
 			"schema",
 			"username",
 			"ssl_mode",
+			"duckdb_file",
+			"file_name",
 		],
 		as_dict=True,
 	)
 
 
 def connect(settings, password: str | None = None):
-	"""An open connection to a Data Source's database, every setting its own: nothing is taken from
-	the site's config. Its secret is read here, given to the driver and dropped; `password`, one
+	"""An open connection to a Data Source, every setting its own: nothing is taken from the site's
+	config. Its secret is read here, given to its kind's connector and dropped; `password`, one
 	typed and not saved yet, is used in its place. Raises SourceError in words a System Manager can
 	act on."""
-	from frappe.database import get_db
-
-	host = (settings.host or "").strip()
-	port = int(settings.port or DEFAULT_PORTS[settings.database_type])
-	allowed = allowed_hosts()
-	for address in resolve(host, port):
-		check_address(host, address, allowed)
-	db = get_db(
-		host=host,
-		port=port,
-		user=settings.username,
-		password=password or (kept_secret_for(settings, host) if settings.get("name") else None),
-		cur_db_name=settings.database_name,
-		db_type=DB_TYPES[settings.database_type],
-		ssl={"mode": "required" if settings.ssl_mode == "Required" else "disabled"},
-		schema=(settings.schema or "public") if settings.database_type == "Postgres" else None,
-		connect_timeout=CONNECT_TIMEOUT,
-	)
-	try:
-		try:
-			db.connect()
-		finally:
-			db.password = None
-		# the address it reached, not the one checked: a name that resolves anew is checked again
-		check_address(host, peer_address(db), allowed)
-	except SourceError:
-		db.close()
-		raise
-	except Exception as e:
-		db.close()
-		raise connect_failed(settings, host, port, e) from None
-	return db
+	kind = sources.kind(settings.database_type)
+	if missing := kind.missing():
+		raise SourceError(missing)
+	secret = None
+	if kind.has_password:
+		host = (settings.host or "").strip()
+		secret = password or (kept_secret_for(settings, host) if settings.get("name") else None)
+	return kind.connect(settings, secret)
 
 
 def kept_secret_for(settings, host: str) -> str | None:
@@ -638,7 +744,8 @@ def peer_address(db) -> str:
 # what a failed connect says, by what the driver's words hold
 CONNECT_FAILURES = (
 	(
-		("password authentication failed", "access denied"),
+		# Postgres says "password authentication failed", ClickHouse "Authentication failed"
+		("authentication failed", "access denied"),
 		SourceLoginRefused,
 		_lt("it refused the login of {user}"),
 		None,
@@ -784,13 +891,14 @@ def preview(
 	kind: str = "SQL",
 	table: str | None = None,
 	inputs: list | None = None,
+	file: str | None = None,
 ) -> dict:
-	"""What a query, or a table, gives, for its writer before it is saved: its columns typed as a save
+	"""What a query, a table or a file gives, for its writer before it is saved: its columns typed as a save
 	would type them (a Data column whose first values are all names of one DocType says which), its
 	first rows, how many it gives and how long it took, and the DocTypes it reads. Every guard a
 	read has. A Query Dataset's query reads `inputs` (`[{dataset, alias}]`), up to the stored cap."""
 	only_writers()
-	label = _("The table") if kind == "Table" else _("The query")
+	label = {"Table": _("The table"), "File": _("The file")}.get(kind, _("The query"))
 	if kind == "Table":
 		query = table_query(data_source, table, [], label)
 	began = time.monotonic()
@@ -802,19 +910,26 @@ def preview(
 		check_inputs(doc)
 		names, rows, _as_of = query_read(doc, STORED_MAX_ROWS + 1, label)
 		refuse_past_cap(rows, label, STORED_MAX_ROWS)
+	elif kind == "File":
+		names, rows = file_read(file, STORED_MAX_ROWS + 1, label)
+		refuse_past_cap(rows, label, STORED_MAX_ROWS)
 	else:
 		names, rows = read_rows(query, MAX_ROWS + 1, label, data_source)
 		refuse_past_cap(rows, label)
 	seconds = round(time.monotonic() - began, 2)
 	# another database's tables are no DocType's, nor are a Query Dataset's inputs
-	reads = [] if data_source or kind == "Query" else doctypes_read(query)
+	reads = [] if data_source or kind in ("Query", "File") else doctypes_read(query)
 	columns = guess_columns(names, rows)
 	if kind == "Query":
 		columns = carried_columns(doc, columns)
 	for i, c in enumerate(columns):
 		if c["fieldtype"] == "Data" and not c.get("options"):
 			c["names_of"] = names_of(c["fieldname"], [r[i] for r in rows[:SAMPLE]], reads)
-	left_out = [] if kind != "Table" else [c["fieldname"] for c in columns if not nameable(c["fieldname"])]
+	left_out = (
+		[]
+		if kind not in ("Table", "File")
+		else [c["fieldname"] for c in columns if not nameable(c["fieldname"])]
+	)
 	# each row keeps the values of the columns kept, in their places
 	kept = [i for i, c in enumerate(columns) if c["fieldname"] not in left_out]
 	return {
@@ -964,6 +1079,151 @@ def query_read(doc, limit: int, label: str, timeout: int | None = None):
 	return names, plain_rows(names, rows, label), min(times, default=frappe.utils.now_datetime())
 
 
+# a Query Dataset defined in steps (`spec`): a chart's steps, its rows the result of the last
+
+
+def parsed_spec(doc):
+	"""A Dataset's steps as a query, as a Chart of type Table holds one."""
+	return parse_stored_spec(doc.spec)
+
+
+def is_live_spec(doc) -> bool:
+	"""A Dataset whose steps run as each reader, each time it is read: its lock is its sources'."""
+	return bool(doc.get("spec")) and doc.get("refresh") != "Stored"
+
+
+@contextlib.contextmanager
+def as_system():
+	"""The session user is Administrator inside: a Stored Dataset's steps read every row. The
+	request's own session, form and caches come back after, as they were."""
+	local = frappe.local
+	kept = (local.session, local.form_dict, local.cache, local.role_permissions, local.user_perms)
+	local.session = frappe._dict(local.session)
+	try:
+		frappe.set_user("Administrator")
+		yield
+	finally:
+		local.session, local.form_dict, local.cache, local.role_permissions, local.user_perms = kept
+
+
+def spec_step(doc, system: bool = False) -> StepSource:
+	"""A Dataset's steps run as an earlier step is, through the engine: as the session user, or, for
+	`system` (a Stored one, an input read for another), as Administrator."""
+	from frappe.analytics.engine import run_step
+
+	spec = parsed_spec(doc)
+	steps_of = dict(spec.steps)
+	name = doc.name or doc.dataset_name or "result"
+	while name in steps_of:
+		name += ":"
+	steps_of[name] = dataclasses.replace(spec, steps={})
+	if not system:
+		return run_step(name, steps_of)
+	with as_system():
+		return run_step(name, steps_of)
+
+
+def rename_in_steps(names: list[str], rename) -> None:
+	"""Each Dataset `names` defined in steps reads a renamed Metric or Dataset by its new name:
+	`rename` gives its spec renamed. A Stored one is refreshed for its new definition."""
+	from frappe.analytics.spec import dump_stored
+
+	for name in names:
+		saved = frappe.db.get_value("Dataset", name, ["spec", "refresh"], as_dict=True)
+		if not saved or not saved.spec:
+			continue
+		spec = rename(parse_stored_spec(saved.spec))
+		frappe.db.set_value(
+			"Dataset",
+			name,
+			"spec",
+			frappe.as_json(dump_stored(spec, "Table"), indent=1),
+			update_modified=False,
+		)
+		frappe.clear_document_cache("Dataset", name)
+		if saved.refresh == "Stored":
+			enqueue_refresh_after_commit(name)
+
+
+def parse_stored_spec(value):
+	from frappe.analytics.spec import parse_stored
+
+	return parse_stored(value, "Table")
+
+
+def spec_inputs(spec) -> list[str]:
+	"""The Datasets a Dataset's steps read, through saved Metrics and Links too: its inputs, so it
+	refreshes after them, never reads itself and stands no deeper than a Query Dataset may."""
+	from frappe.analytics.api import spec_sources
+	from frappe.analytics.engine import spec_datasets
+
+	named = [name for kind, name, _parent in spec_sources(spec) if kind == "Dataset"]
+	return list(dict.fromkeys([*sorted(spec_datasets(spec)), *named]))
+
+
+def spec_key(spec) -> str | None:
+	"""The column a Dataset's steps give one row for each value of, which may be its key: the one
+	field they are grouped by, with no period (R221). None when they give a row for each of two."""
+	from frappe.analytics.spec import FieldGroup
+
+	if spec.interval or len(spec.group_by) != 1 or not isinstance(spec.group_by[0], FieldGroup):
+		return None
+	return steps.column_name(spec.group_by[0].key)
+
+
+def grouped_words(spec) -> str:
+	""" "Account and Month": what a Dataset's steps give one row for each of."""
+	words = [frappe.unscrub(steps.column_name(g.key)) for g in spec.group_by]
+	if spec.interval:
+		words.append(_(frappe.unscrub(spec.interval)))
+	return _(" and ").join(words) or _("nothing: it has one row")
+
+
+def spec_rows(doc, limit: int, label: str, system: bool = False) -> tuple[list[str], list]:
+	"""The column names and at most `limit` rows of a Dataset's steps, each column named as a step's
+	result names it (`steps.column_names`)."""
+	step = spec_step(doc, system or doc.get("refresh") == "Stored")
+	try:
+		rows = step.con.execute(f"SELECT * FROM ds LIMIT {int(limit)}").fetchall()
+	finally:
+		step.con.close()
+	return list(step.names), [list(r) for r in rows]
+
+
+def spec_columns(doc) -> list[dict]:
+	"""A Dataset's columns as its steps give them, each with its meaning (`steps.step_columns`): a
+	Link keeps its DocType or Dataset, an amount its currency, a Check reads Yes or No, a Metric's
+	value names the Metric, a level by a period says which column is its period."""
+	step = spec_step(doc, doc.get("refresh") == "Stored")
+	step.con.close()
+	out = []
+	for name, c in step.columns.items():
+		own = step.result_columns[name]
+		column = {"fieldname": name, "label": c.label or name, "fieldtype": c.fieldtype}
+		if own.get("fieldtype") == "Check" or c.get("check"):
+			column["fieldtype"] = "Check"
+		if c.fieldtype == "Link":
+			column |= {"options": c.options, "link_to": c.link_to or "DocType"}
+		elif c.fieldtype == "Currency":
+			said = c.get("currency") or c.get("currency_field")
+			if said:
+				column["options"] = said
+			else:
+				# amounts with no one currency said: a number
+				column["fieldtype"] = "Float"
+		if (
+			own.get("kind") == "metric"
+			and own.get("metric")
+			and not own.get("show_as")
+			and not own.get("offset")
+		):
+			column["metric"] = own["metric"]
+			if c.get("level_date"):
+				column["level_date"] = c.level_date
+		out.append(column)
+	return out
+
+
 def input_table(name: str, label: str):
 	"""An input's rows as the system reads them, whatever the reader: every row (no User Permission
 	limits them), by its own path (its stored file, else its query), under its own cap; and the time
@@ -995,7 +1255,7 @@ def dependents(name: str) -> list[str]:
 def check_inputs(doc):
 	"""A Query Dataset names each input once by a SQL name, reads Datasets that exist, reads none
 	that reads it back, and stands over at most `MAX_QUERY_DEPTH` Query Datasets, itself counted."""
-	if not doc.inputs:
+	if not doc.inputs and not doc.get("spec"):
 		frappe.throw(_("A Query Dataset reads other Datasets: name at least one"), title=_("Inputs"))
 	seen = set()
 	for i in doc.inputs:
@@ -1143,11 +1403,15 @@ class DatasetSource(StepSource):
 		self.stored = stored_file(doc)
 		as_of = None
 		if not self.stored:
-			if doc.kind == "Query":
+			# a file's rows are on disk already: it reads as a Stored Dataset's file does
+			cap = STORED_MAX_ROWS if doc.kind == "File" else MAX_ROWS
+			if doc.kind == "Query" and not doc.get("spec"):
 				names, rows, as_of = query_read(doc, MAX_ROWS + 1, label)
 			else:
-				names, rows = dataset_rows(doc, MAX_ROWS + 1, label)
-			refuse_past_cap(rows, label)
+				names, rows = dataset_rows(doc, cap + 1, label, system=system)
+			if doc.kind == "File":
+				as_of = file_time(file_path(doc.file, label))
+			refuse_past_cap(rows, label, cap)
 			check_columns(columns, names, label)
 			self.typed = typed_table(doc, names, rows)
 		# a Query Dataset's rows are as of its oldest input's
@@ -1182,6 +1446,7 @@ class DatasetSource(StepSource):
 			"rows": self.con.execute("SELECT count(*) FROM ds").fetchone()[0],
 			"seconds": round(time.monotonic() - began, 2),
 			"table": doc.kind == "Table",
+			"file": doc.kind == "File",
 			"stored": bool(self.stored),
 			"as_of": as_of,
 		}
@@ -1234,12 +1499,32 @@ def result_column(c) -> dict:
 	}
 	if links_to_dataset(c):
 		column["link_to"] = "Dataset"
+	if c.get("level_date") and (grain := level_grain(c.get("metric"))):
+		# a level stated for each period of its grain stays one: summed by a longer period, it
+		# reads that period's last (`steps.level_kept`)
+		column |= {"over_time": "snapshot", "grain": grain, "level_date": c.level_date}
 	if c.fieldtype != "Currency":
 		return column
 	if CURRENCY_CODE.fullmatch(c.options or ""):
 		return {**column, "currency": c.options}
 	# each row says its own (`say_currencies`)
 	return {**column, "currency_field": c.options}
+
+
+def level_grain(metric: str | None) -> str | None:
+	"""The grain of a saved Metric read as a level (`over_time: snapshot`), as it is saved now; None
+	for any other. Read once per request."""
+	if not metric:
+		return None
+	answers = local_dict("analytics_level_grains")
+	if metric not in answers:
+		saved = frappe.db.get_value("Metric", metric, "spec")
+		try:
+			value = json.loads(saved) if saved else {}
+		except ValueError:
+			value = {}
+		answers[metric] = value.get("grain") if value.get("over_time") == "snapshot" else None
+	return answers[metric]
 
 
 def typed_table(doc, names: list[str], rows: list):
@@ -1658,9 +1943,14 @@ def definition_hash(doc) -> str:
 		"table": (doc.table or "").strip() if doc.kind == "Table" else None,
 		"columns": [[c.fieldname, c.fieldtype] for c in doc.columns],
 	}
+	if doc.kind == "File":
+		# only a File Dataset's: every other Dataset's file keeps its name
+		definition["file"] = doc.file
 	if doc.kind == "Query":
 		# only a Query Dataset's: every other Dataset's file keeps its name
 		definition["inputs"] = [[i.dataset, i.alias] for i in doc.inputs]
+		if doc.get("spec"):
+			definition["spec"] = json.loads(doc.spec)
 	return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -1801,7 +2091,7 @@ def refresh(name: str):
 	label = _("Dataset {0}").format(name)
 	as_of = None
 	try:
-		if doc.kind == "Query":
+		if doc.kind == "Query" and not doc.get("spec"):
 			names, rows, as_of = query_read(doc, STORED_MAX_ROWS + 1, label, REFRESH_TIMEOUT)
 		else:
 			names, rows = dataset_rows(doc, STORED_MAX_ROWS + 1, label, REFRESH_TIMEOUT)

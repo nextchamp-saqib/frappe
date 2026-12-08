@@ -49,6 +49,8 @@ const props = defineProps({
 	refresh_asking: { type: Boolean, default: false },
 	// a Query Dataset (ticket 210): always stored; the roles on it that cannot read an input (R232)
 	query_kind: { type: Boolean, default: false },
+	// a Query Dataset made from a chart's steps (`mvp/remaining-gaps-design.md` part 4)
+	steps_kind: { type: Boolean, default: false },
 	// a File Dataset: its rows are its file's, read on every view, nothing kept
 	file_kind: { type: Boolean, default: false },
 	wider: { type: Array, default: () => [] },
@@ -256,6 +258,7 @@ if (props.can_write)
 			:changed="stored_changed"
 			:asking="refresh_asking"
 			:query_kind="query_kind"
+			:steps_kind="steps_kind"
 			@refresh="emit('refresh')"
 		/>
 		<Section

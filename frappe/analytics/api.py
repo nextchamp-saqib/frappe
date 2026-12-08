@@ -917,7 +917,10 @@ def source_denied(kind: str, name: str, parent: str | None = None, seen: tuple =
 	"""What the user lacks to read one of `spec_sources`: the DocType, the Dataset, or what a saved
 	Metric reads (or the Metric, when they may not read it). Empty when they may."""
 	if kind == "Dataset":
-		return [] if datasets.can_read(name) else [dataset_words(name)]
+		if datasets.can_read(name):
+			return []
+		# a Dataset read as each reader is locked as a chart on its sources (R1)
+		return (datasets.live_spec(name) and datasets.denied_by_steps(name)) or [dataset_words(name)]
 	if kind == "Analytics Column":
 		# what the column reads besides its source, as it is now: an edit re-locks every chart
 		if name in seen:
