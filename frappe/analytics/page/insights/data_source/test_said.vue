@@ -31,7 +31,7 @@ const this_minute = () =>
 	new Intl.RelativeTimeFormat(host.locale || undefined, { numeric: "auto" }).format(0, "second");
 const when = computed(() => {
 	if (props.outcome) return __("Just now");
-	if (!last.value.last_checked) return __("Not tested yet");
+	if (!last.value.last_checked) return "—";
 	const ago = relative_time(last.value.last_checked, host.locale, host.timezone);
 	return ago === this_minute() ? __("Just now") : ago;
 });

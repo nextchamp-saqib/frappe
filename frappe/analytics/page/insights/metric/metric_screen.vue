@@ -64,13 +64,14 @@ const panel_open = ref(true);
 
 // what the reader's permissions let them read: said once, under the number, for the number, the
 // chart by month and the rows alike (critic 5 A-6)
-const limited = computed(() => {
+const limited = computed(() =>
+	result_note(m.number.value || m.by_month.value || m.rows.value, { __ })
+);
+// a value in one currency says so in About this metric, as a chart's About does (quiet screens)
+const converted = computed(() => {
 	const r = m.number.value || m.by_month.value || m.rows.value;
-	// a value in one currency says so here, as a card says it after its period (M3)
 	const words = convert_words(r?.convert, { __ }, { why_said: true }).replace(/^ · /, "");
-	return [words && words[0].toUpperCase() + words.slice(1), result_note(r, { __ })]
-		.filter(Boolean)
-		.join(" · ");
+	return words && words[0].toUpperCase() + words.slice(1);
 });
 // how the number reads over time, as the engine says it: a variant of a level is a level too (223)
 const level_column = computed(
@@ -748,6 +749,7 @@ ask_before_leaving(host, unsaved, async () => {
 			:anchor="about_at"
 			:info="m.info.value"
 			:where_used="m.where_used"
+			:shows="converted"
 			@close="menu_closed('about')"
 		/>
 		<AddToDashboard

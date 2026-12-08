@@ -1,5 +1,5 @@
 <script setup>
-// About this metric: who made it and when, and Used in: Charts,
+// About this metric: how its value reads (its currency and rate), who made it and when, and Used in: Charts,
 // Dashboards and Metrics, one row a kind with its count; a row opens its list in place.
 import { computed, onMounted, ref } from "vue";
 import { Button, ItemListRow, call } from "frappe-ui";
@@ -16,6 +16,8 @@ const props = defineProps({
 	anchor: { type: Object, default: null },
 	info: { type: Object, required: true }, // {owner, creation}
 	where_used: { type: Function, required: true },
+	// how its value reads, as a chart's About says it: "In USD, at each day's rate"
+	shows: { type: String, default: "" },
 });
 const emit = defineEmits(["close"]);
 
@@ -98,6 +100,9 @@ function follow(item) {
 			</template>
 			<template v-else>
 				<div class="font-semibold text-ink-gray-8">{{ __("About this metric") }}</div>
+				<p v-if="shows" class="text-p-sm text-ink-gray-7" data-metric="about-shows">
+					{{ shows }}
+				</p>
 				<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
 					<dt class="text-ink-gray-5">{{ __("Created By") }}</dt>
 					<dd class="truncate text-ink-gray-8">{{ created_by || "–" }}</dd>

@@ -19,6 +19,10 @@ const props = defineProps({
 	kinds: { type: Array, default: () => [] },
 });
 const password = defineModel("password", { type: String, default: "" });
+const no_folder = __(
+	"A file that a job on the server rewrites is read from the analytics folder: whoever runs the server names it in the site config, as {0}.",
+	["analytics_duckdb_folder"]
+);
 const account_about = __(
 	"Best one that can only read. Every read runs read-only, for at most 15 seconds and 100,000 rows."
 );
@@ -95,13 +99,24 @@ const postgres = computed(() => has("schema"));
 						v-model="s.schema"
 						:label="__('Schema')"
 						placeholder="public"
-						:description="__('Empty: public')"
 						data-field="schema"
 					/>
 				</div>
 				<div v-if="is_file" class="flex flex-col gap-4" data-duckdb-file>
 					<div class="flex flex-col gap-1.5">
-						<span class="text-xs text-ink-gray-5">{{ __("File") }}</span>
+						<div class="flex items-center gap-1">
+							<span class="text-xs text-ink-gray-5">{{ __("File") }}</span>
+							<!-- where a file a job rewrites goes, on demand (quiet-screens rule 2) -->
+							<Button
+								v-if="!kind?.folder && !s.file_name"
+								variant="ghost"
+								size="sm"
+								icon="lucide-info"
+								:tooltip="no_folder"
+								:aria-label="no_folder"
+								data-no-folder
+							/>
+						</div>
 						<FileUploader
 							:file-types="['.duckdb', '.db']"
 							:private="true"
@@ -151,14 +166,6 @@ const postgres = computed(() => has("schema"));
 						data-field="file_name"
 						@update:model-value="(v) => v && (s.duckdb_file = '')"
 					/>
-					<p v-else class="text-p-xs text-ink-gray-5" data-no-folder>
-						{{
-							__(
-								"A file that a job on the server rewrites is read from the analytics folder: whoever runs the server names it in the site config, as {0}.",
-								["analytics_duckdb_folder"]
-							)
-						}}
-					</p>
 				</div>
 				<div v-else class="flex flex-col gap-4">
 					<FormControl

@@ -379,10 +379,11 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 						<TestSaid :outcome="outcome" :source="saved" :testing="testing" />
 					</Section>
 					<Section
+						v-if="!is_new"
 						:title="__('Datasets on it')"
 						:can_add="false"
 						:count="datasets.length"
-						:empty="is_new ? __('Save it first') : __('None yet')"
+						:empty="__('None yet')"
 						data-data-source="datasets"
 					>
 						<Item

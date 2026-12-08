@@ -475,7 +475,6 @@ function move(k, d) {
 							<StepPicker
 								:root="source_level()"
 								inline
-								:hints="false"
 								@pick="first_pick = $event.item.label"
 							/>
 						</div>
@@ -870,12 +869,7 @@ function move(k, d) {
 							detail="Pick a DocType or a saved metric. Its rows show here, and you can filter, group and chart them."
 						>
 							<div class="rounded-4 border border-outline-gray-2">
-								<StepPicker
-									:root="source_level()"
-									inline
-									:hints="false"
-									:max_height="180"
-								/>
+								<StepPicker :root="source_level()" inline :max_height="180" />
 							</div>
 						</ResultState>
 					</div>

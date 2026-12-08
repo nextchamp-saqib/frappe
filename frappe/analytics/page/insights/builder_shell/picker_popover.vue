@@ -20,7 +20,6 @@ const props = defineProps({
 	current: { type: Array, default: () => [] },
 	value: { default: null },
 	open_depth: { type: Number, default: 0 },
-	hints: { type: Boolean, default: true },
 	// the height it needs: a short list or a one-field editor opens below when that much fits,
 	// without the room a searched list keeps. Unset: a list's own rows say it (`needs`)
 	full: { type: Number, default: null },
@@ -162,7 +161,6 @@ function pick(e) {
 				:current="current"
 				:value="value"
 				:open_depth="open_depth"
-				:hints="hints"
 				:max_height="list"
 				@pick="pick"
 				@step="on_step"

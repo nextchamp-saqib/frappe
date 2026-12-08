@@ -145,8 +145,13 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 				</template>
 				<template v-for="c in others" :key="c.key" #[c.slot]="{ row, cut }">
 					<slot :name="c.slot" :row="row" :cut="cut">
-						<span class="truncate" :title="String(row[c.key] ?? '')">{{
-							row[c.key] == null ? "–" : cut(String(row[c.key]))
+						<span
+							v-if="row[c.key] == null || row[c.key] === ''"
+							class="text-ink-gray-4"
+							>—</span
+						>
+						<span v-else class="truncate" :title="String(row[c.key])">{{
+							cut(String(row[c.key]))
 						}}</span>
 					</slot>
 				</template>

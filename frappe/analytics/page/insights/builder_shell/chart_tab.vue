@@ -422,7 +422,7 @@ const totals_words = computed(
 			across.value && o.value.total_column && __("Total column"),
 		]
 			.filter(Boolean)
-			.join(", ") || __("None")
+			.join(", ") || "—"
 );
 function open_across(el) {
 	choices(
@@ -531,7 +531,7 @@ const MARK_ICON = {
 			<Item
 				icon="lucide-text"
 				:label="__('Description')"
-				:value="o.description || __('None')"
+				:value="o.description || '—'"
 				:removable="!!o.description"
 				:active="is_open('description')"
 				focus_key="chart:description"
@@ -716,7 +716,7 @@ const MARK_ICON = {
 			<Item
 				icon="lucide-move-horizontal"
 				:label="__('X axis title')"
-				:value="o.x_label || __('None')"
+				:value="o.x_label || '—'"
 				:removable="!!o.x_label"
 				:active="is_open('x_label')"
 				focus_key="chart:x_label"
@@ -727,7 +727,7 @@ const MARK_ICON = {
 			<Item
 				icon="lucide-move-vertical"
 				:label="__('Y axis title')"
-				:value="o.y_label || __('None')"
+				:value="o.y_label || '—'"
 				:removable="!!o.y_label"
 				:active="is_open('y_label')"
 				focus_key="chart:y_label"
@@ -788,7 +788,6 @@ const MARK_ICON = {
 			:root="open.root"
 			:current="open.current"
 			:full="open.full"
-			:hints="!open.editor_props"
 			@pick="picked"
 			@close="open = null"
 		>

@@ -1,6 +1,6 @@
 <script setup>
-// The step picker (grammar P1, P5, P6, P8): one surface with steps inside. A search on top, the
-// list under it, and a foot of keys. The search says only "Search": what it searches is plain
+// The step picker (grammar P1, P5, P6, P8): one surface with steps inside. A search on top and the
+// list under it; no foot of keys (quiet screens, rule 2). The search says only "Search": what it searches is plain
 // from what opened it (quiet screens, rule 1); the level's `placeholder` names it for a screen
 // reader. A step that follows (a
 // filter's condition, "Sum of…" then its field, an editor's field) replaces the list in the
@@ -54,7 +54,6 @@ const props = defineProps({
 	// open this many steps deep along `current`: a filter opens on its condition, Back is its field
 	open_depth: { type: Number, default: 0 },
 	max_height: { type: Number, default: 320 },
-	hints: { type: Boolean, default: true },
 	// inline: Escape empties the search instead of closing
 	inline: { type: Boolean, default: false },
 });
@@ -451,35 +450,6 @@ defineExpose({ back, done, depth });
 			>
 				{{ flat[highlight].title }}
 			</p>
-			<div
-				v-else-if="hints"
-				class="mt-auto flex min-h-7 shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-outline-gray-1 px-3 py-1 text-xs text-ink-gray-5"
-				data-step-keys
-			>
-				<!-- a narrow foot wraps between hints, never inside one; with four, Esc goes: every
-				     popover closes by it (critic 7 #27) -->
-				<!-- no Enter when there is nothing to pick: an empty, loading or failed list -->
-				<span
-					v-if="flat.length && !level.loading && !level.error"
-					class="whitespace-nowrap"
-					><kbd class="font-sans">Enter</kbd>
-					{{ flat[highlight]?.next ? __("Next") : __("Pick") }}</span
-				>
-				<span v-if="flat.some((i) => i.into)" class="whitespace-nowrap"
-					><kbd class="font-sans">→</kbd> {{ __("Its fields") }}</span
-				>
-				<span v-if="depth && backs_on_escape" class="whitespace-nowrap"
-					><kbd class="font-sans">Esc</kbd> {{ __("Back") }}</span
-				>
-				<span v-else-if="depth" class="whitespace-nowrap"
-					><kbd class="font-sans">←</kbd> {{ __("Back") }}</span
-				>
-				<span
-					v-if="!inline && !backs_on_escape && !(depth && flat.some((i) => i.into))"
-					class="whitespace-nowrap"
-					><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span
-				>
-			</div>
 		</template>
 	</div>
 </template>

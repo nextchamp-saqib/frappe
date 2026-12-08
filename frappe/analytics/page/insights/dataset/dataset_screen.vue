@@ -963,9 +963,7 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 const readonly_note = computed(
 	() =>
 		standard_note(changers.value, __) ||
-		(steps_spec.value
-			? __("Read only. Open its steps in Explore to change them.")
-			: __("Read only. System Manager can change it."))
+		(steps_spec.value ? __("Read only") : __("Read only. System Manager can change it."))
 );
 // a standard one is changed as a copy, which opens in its place
 async function duplicate() {

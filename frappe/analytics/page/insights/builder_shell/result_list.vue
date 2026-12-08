@@ -64,15 +64,6 @@ function tone(r, c) {
 }
 // a number and a date are figures, never cut; a period's date neither, only its note; an ID or
 // a code is read whole by its values (list_table.vue fits the columns, totals included)
-// a head says its column's kind as the panel's items do: a date, a number, a link, a text
-const head_icon = (c) =>
-	c.type === "date" || ["Date", "Datetime"].includes(c.fieldtype)
-		? "lucide-calendar"
-		: is_numeric(c)
-		? "lucide-hash"
-		: c.fieldtype === "Link"
-		? "lucide-link"
-		: "lucide-type";
 // the row's number first, as a data table numbers its rows (quiet screens, rule 5)
 const NUMBER = {
 	key: "\u0000n",
@@ -98,7 +89,6 @@ const columns = computed(() => [
 		format: (_, row) => text(row, c),
 		// an absent value is a muted dash (quiet screens, rule 4)
 		blank: c.blank || "—",
-		head_icon: head_icon(c),
 	})),
 ]);
 </script>

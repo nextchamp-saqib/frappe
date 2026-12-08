@@ -21,7 +21,6 @@ const props = defineProps({
 	open_depth: { type: Number, default: 0 },
 	add_disabled: { type: String, default: "" },
 	add_label: { type: String, default: "" },
-	hints: { type: Boolean, default: true },
 	divider: { type: Boolean, default: false },
 });
 
@@ -116,7 +115,6 @@ function pick({ item, value, path }) {
 			:current="open.current"
 			:value="open.value"
 			:open_depth="open.depth"
-			:hints="hints"
 			@pick="pick"
 			@close="open = null"
 		>

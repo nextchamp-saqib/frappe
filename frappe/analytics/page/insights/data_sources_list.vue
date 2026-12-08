@@ -65,7 +65,7 @@ function status(s) {
 	if (!s.enabled) return __("Turned off");
 	if (s.last_error) return __("Failed: {0}", [s.last_error]);
 	if (s.last_checked) return __("Connected {0}", [when(s.last_checked)]);
-	return __("Not tested yet");
+	return "—";
 }
 const COLUMNS = [
 	{ key: "title", label: __("Title"), sort: (d) => d.title.toLowerCase() },

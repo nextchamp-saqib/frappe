@@ -16,7 +16,6 @@ const props = defineProps({
 	open_depth: { type: Number, default: 0 },
 	// unset, the one picker width (picker_popover.vue's); wider only for a step that names cards
 	width: { type: Number, default: undefined },
-	hints: { type: Boolean, default: true },
 	variant: { type: String, default: "subtle" },
 	icon: { type: String, default: null },
 	label: { type: String, default: "" },
@@ -115,7 +114,6 @@ defineExpose({
 		:value="value"
 		:open_depth="open_depth"
 		:width="width"
-		:hints="hints"
 		@pick="pick"
 		@close="close"
 	/>

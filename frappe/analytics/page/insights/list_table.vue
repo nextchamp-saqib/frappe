@@ -20,8 +20,8 @@
 // - `scroll` with more than 200 rows: only the rows near the box's view are mounted (`virtual`);
 // - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
 // - `grid`: a table of data (quiet screens, rule 5), the Insights app's data table look from these
-//   parts: 32px rows, a line between columns, each cell padded 8px, heads in dark medium text
-//   with the column's kind as an icon (`head_icon`), a muted row number (`muted`).
+//   parts: 32px rows, a line between columns, each cell padded 8px, heads in dark medium text,
+//   a muted row number (`muted`).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button, Dropdown, Skeleton } from "frappe-ui";
 import {
@@ -281,7 +281,7 @@ const widest = computed(() => {
 	return props.columns.map((c, i) => {
 		if (c.width) return null;
 		const values = props.rows.map((row) =>
-			c.measure ? c.measure(row) : text(row, c) ?? c.blank ?? "–"
+			c.measure ? c.measure(row) : text(row, c) ?? c.blank ?? "—"
 		);
 		const value = widest_of([...values, ...lines(c)], c.figure);
 		// a head's words; cut, it ends after its first word. Its sort mark's room is `mark`
@@ -345,8 +345,6 @@ const widest = computed(() => {
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 // the grid's cells hold their own padding (px-2, both sides): a track is its text and that
 const GRID_PAD = 16;
-// a head's kind icon and its gap: the head's words give it room, so a value is not cut for an icon
-const GRID_ICON = 18;
 const padded = (c) => {
 	const add = (x) => (x ? x + GRID_PAD : x);
 	if (c.fixed != null) return { ...c, fixed: c.fixed + GRID_PAD };
@@ -438,8 +436,7 @@ function head_text(c) {
 	const label = String(c.label || "");
 	const room = fit.value?.widths[c.key];
 	if (!room || !ruler.value) return label;
-	const icon = props.grid && c.head_icon ? GRID_ICON : 0;
-	return cut_at_word(label, room - mark(c) - icon, (x) => widest_of([x], false, true)) ?? label;
+	return cut_at_word(label, room - mark(c), (x) => widest_of([x], false, true)) ?? label;
 }
 // a fitted text as its cell shows it: cut at a word, or null when it is whole
 function cut(c, t) {
@@ -535,11 +532,6 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 										data-list-head-menu
 										:data-head="c.key"
 										:title="head_text(c) === c.label ? undefined : c.label"
-										><template v-if="grid && c.head_icon" #prefix
-											><span
-												:class="c.head_icon"
-												class="block size-3.5 text-ink-gray-5"
-												aria-hidden="true" /></template
 										>{{ head_text(c) }}</ListHeaderCellSort
 									>
 								</Dropdown>
@@ -551,22 +543,12 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 								:direction="dir(c)"
 								:title="head_text(c) === c.label ? undefined : c.label"
 								@click="toggle(c)"
-								><template v-if="grid && c.head_icon" #prefix
-									><span
-										:class="c.head_icon"
-										class="block size-3.5 text-ink-gray-5"
-										aria-hidden="true" /></template
 								>{{ head_text(c) }}</ListHeaderCellSort
 							>
 							<ListHeaderCell
 								v-else
 								:class="[hide(c), pin(i, true), end(c) && 'justify-end']"
 								:title="head_text(c) === c.label ? undefined : c.label"
-								><template v-if="grid && c.head_icon" #prefix
-									><span
-										:class="c.head_icon"
-										class="block size-3.5 text-ink-gray-5"
-										aria-hidden="true" /></template
 								>{{ head_text(c) }}</ListHeaderCell
 							>
 						</slot>
@@ -645,7 +627,7 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 								:cut="(t) => cut(c, t) ?? t"
 							>
 								<span v-if="text(item.row, c) === null" class="text-ink-gray-4">{{
-									c.blank ?? "–"
+									c.blank ?? "—"
 								}}</span>
 								<span
 									v-else
