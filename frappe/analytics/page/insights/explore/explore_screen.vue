@@ -10,11 +10,11 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { Alert, Button, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
-import { error_text, is_changed_since } from "../errors.js";
+import { clock_text, error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { convert_words, reading_words, result_note } from "../chart/chart_config.js";
-import ChartNote from "../chart/chart_note.vue";
+import { convert_words, reading_words } from "../chart/chart_config.js";
+import { currency_line, result_about, result_faults } from "../chart/about_lines.js";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import { types_of, why_not_of } from "../builder_shell/chart_options.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -42,12 +42,7 @@ import { chart_menu, chart_permissions, duplicate_chart } from "../chart_actions
 import { standard_note } from "../standard.js";
 import ChartDialogs from "../chart_dialogs.vue";
 import ShipDialog from "../ship_dialog.vue";
-import {
-	card_period,
-	card_subtitle,
-	describe_filters,
-	has_day_filter,
-} from "../dashboard/card_filters.js";
+import { card_period, describe_filters, has_day_filter } from "../dashboard/card_filters.js";
 import { empty_words, many_of, number_empty as empty_number } from "../empty_words.js";
 import { filter_item_selector } from "./open_states.js";
 import { value_formats } from "../builder_shell/result_format.js";
@@ -77,7 +72,7 @@ import {
 } from "./state.js";
 import { use_explore } from "./use_explore.js";
 import { failure_actions, read_failure } from "../data_source/words.js";
-import { rows_from } from "../dataset/stored_words.js";
+import { failed_refresh, rows_from } from "../dataset/stored_words.js";
 import { today } from "../dates.js";
 
 const props = defineProps({
@@ -219,9 +214,36 @@ const as_number = computed(
 		ex.chart_type.value === "Number"
 );
 const number_like = computed(() => ex.chart_type.value === "Number" && one_figure.value);
-// what the reader's permissions let them read, said once in the line over the result, whatever
-// shows under it: a number, a chart, a Table, a list or nothing (critic 5 A-6, C-8)
-const limited = computed(() => result_note(result.value || rows.value, { __ }));
+// what is wrong now with the result on screen, whatever shows under it (a number, a chart, a Table,
+// a list or nothing): the one thing said unasked, in one amber line over it, and the head's ⓘ
+// turns amber (choice 39 A). What the reader's permissions narrow is About's (quiet screens 2)
+const faults = computed(() => {
+	const r = result.value || rows.value;
+	const out = result_faults(r, { __, locale: host.locale });
+	const failed = failed_refresh(r?.dataset_reads, __, {
+		today: today(host.timezone),
+		locale: host.locale,
+	});
+	if (failed)
+		out.push({
+			key: "refresh",
+			label: __("Refresh"),
+			text: `${failed.short}. ${failed.why}`,
+			short: failed.short,
+		});
+	return out;
+});
+const wrong_now = computed(() =>
+	ex.fixed.value
+		? Boolean(fixed_el.value?.wrong_now)
+		: Boolean(ex.stale.value || faults.value.length || ex.refused.value)
+);
+// when the result on screen was read, for About's "Read" where no stored rows say it
+const read_at = ref(null);
+watch(
+	() => result.value || rows.value,
+	(r) => (read_at.value = r ? new Date() : null)
+);
 // a number's first load: NumberCard's own placeholder, not a table's (T4)
 const number_loading = computed(
 	() =>
@@ -285,7 +307,7 @@ const empty_cause = computed(() => {
 					ex.label_of(i, f),
 				])
 			),
-		limited: Boolean(limited.value),
+		limited: Boolean((result.value || rows.value)?.limited_by?.length),
 	};
 });
 // the result says its period and its own filters under its title, as a dashboard's card does
@@ -327,39 +349,49 @@ const own_keyed = computed(() =>
 );
 // the engine takes the first N of each currency the result keeps apart (critic 5 A-12)
 const each_currency = computed(() => ex.ranks_each_currency.value);
-const subtitle = computed(() => {
-	const o = ex.chart_options.value;
-	// a later step works on the first step's rows: the period is the first step's, and the
-	// filters are every step's, in their order
+// its description, behind the head's ⓘ (choice 39 A): the period and its dates, its own
+// filters, its currency and rate, the first N it shows, how fresh it is, what the reader's
+// permissions narrow, and what is wrong now first
+const about_parts = computed(() => {
 	const range = ex.steps.value[0]?.range;
-	const line = card_subtitle({
-		description: o.description,
-		any_time_beside_a_day: !range && step_filters.value.some(has_day_filter),
+	const r = result.value || rows.value;
+	const day = value_formats(host).day;
+	const period = range
+		? from_words(period_words(range, { __, locale: host.locale, day }), range, r?.covers, {
+				__,
+				day,
+		  })
+		: step_filters.value.some(has_day_filter)
+		? ""
+		: __("Any time");
+	const live = clock_text(read_at.value, {
+		time_zone: host.timezone,
+		format: host.format,
+	}).replace(/^(\d{1,2}:\d{2}):\d{2}/, "$1");
+	return {
+		// a Number's figure names its own period, as its card does (S6)
 		period: card_period({
-			// as a card says it, beside the panel's period item (S6)
 			figure: number_card.value?.period || "",
-			range:
-				(range
-					? from_words(
-							period_words(range, {
-								__,
-								locale: host.locale,
-								day: value_formats(host).day,
-							}),
-							range,
-							result.value?.covers,
-							{ __, day: value_formats(host).day }
-					  )
-					: __("Any time")) +
-				reading_words(result.value?.columns || [], { __ }) +
-				convert_words(result.value?.convert, { __ }, { why_said: true }),
+			range: period && period + reading_words(result.value?.columns || [], { __ }),
 		}),
-		own: own_conditions.value,
-		__,
-	});
-	// the first N after the filters they are taken from, as its own part
-	return [line, shown_after.value].filter(Boolean).join(" · ");
+		filters: own_conditions.value,
+		currency: currency_line(convert_words(result.value?.convert, { __ }, { why_said: true })),
+		shows: shown_after.value,
+		read: table.value?.read_from || (live ? __("Live, at {0}", [live]) : ""),
+		notes: [...result_about(r, { __ }), ...(number_card.value?.notes || [])],
+		faults: [
+			...(ex.stale.value
+				? [{ key: "stale", label: __("Refresh"), text: ex.stale.value.text }]
+				: []),
+			...faults.value,
+		],
+	};
 });
+const metric_names = computed(() =>
+	ex.steps.value.flatMap((s) =>
+		(s.numbers || []).filter((n) => n.kind === "saved").map((n) => n.name)
+	)
+);
 // the first N the result shows, in Show's words (`show_words`, ticket 151): a grouped step's own,
 // and a filter step's, taken from the groups its filter keeps and said after it (critic 5 A-1).
 // The line says them wherever Show does, a step whose filter went too (critic 6 #5)
@@ -847,11 +879,13 @@ function report() {
 	if (ex.load_error.value) return emit("actions", []);
 	const c = chart_ref.value;
 	const actions = [];
-	if (c)
+	// its description by its title, amber while something is wrong now (choice 39 A)
+	if (c || step.value)
 		actions.push({
 			label: __("About this chart"),
 			icon: "info",
-			kind: "icon",
+			kind: "title",
+			theme: wrong_now.value ? "amber" : null,
 			onClick: (el) => toggle_menu("about", el),
 		});
 	actions.push({
@@ -960,6 +994,7 @@ watch(
 		Boolean(ex.load_error.value),
 		current_mode.value === "rows",
 		save_blocked.value,
+		wrong_now.value,
 	],
 	report,
 	{ immediate: true }
@@ -1174,16 +1209,23 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					dismissible
 					@dismiss="ex.note.value = null"
 				/>
-				<!-- a Refresh that failed over the result on screen: the result stays, said to be old -->
+				<!-- what is wrong now, the one thing said unasked (choice 39 A): a Refresh that failed
+				over the result on screen (the result stays, said to be old, with the one Retry, critic
+				6 #28), an amount with no rate, rows left out for their currencies -->
 				<Alert
-					v-if="ex.stale.value"
+					v-if="ex.stale.value || faults.length"
 					theme="amber"
-					:title="ex.stale.value.text"
-					:description="ex.stale.value.description"
-					data-explore="stale"
+					:title="ex.stale.value?.text || faults.map((f) => f.text).join(' · ')"
+					:description="
+						ex.stale.value
+							? [ex.stale.value.description, ...faults.map((f) => f.text)]
+									.filter(Boolean)
+									.join(' · ')
+							: ''
+					"
+					:data-explore="ex.stale.value ? 'stale' : 'wrong'"
 				>
-					<!-- the one Retry (critic 6 #28) -->
-					<template #actions>
+					<template v-if="ex.stale.value" #actions>
 						<Button
 							size="sm"
 							variant="subtle"
@@ -1193,28 +1235,16 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						/>
 					</template>
 				</Alert>
-				<!-- what the result is: its title where the page's head does not say it, and a cut it
-				has now. Its period, filters and description are About's, behind the head's (i), and the
-				panel's (quiet screens, rule 2) -->
-				<div
-					v-if="step && (result_title || limited)"
-					class="min-w-0 shrink-0"
+				<!-- the result's title where the page's head does not say it. Its period, filters,
+				currency and freshness are About's, behind the ⓘ by the head's title (choice 39 A) -->
+				<h2
+					v-if="step && result_title"
+					class="min-w-0 shrink-0 truncate text-p-base text-ink-gray-8"
+					:title="result_title"
 					data-explore="result-head"
 				>
-					<h2
-						v-if="result_title"
-						class="truncate text-p-base text-ink-gray-8"
-						:title="result_title"
-					>
-						{{ result_title }}
-					</h2>
-					<ChartNote
-						v-if="limited"
-						class="mt-1"
-						:note="limited"
-						data-explore="limited"
-					/>
-				</div>
+					{{ result_title }}
+				</h2>
 				<!-- a number that would add two currencies, which no way reads apart: in place of the
 					result, under its period line as any result is (critic 5 A-7) -->
 				<CurrencyRefusal
@@ -1241,12 +1271,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:empty_message="number_empty.message"
 							:empty_actions="number_empty.actions"
 							@action="table_action"
-						/>
-						<!-- what the figure adds up over, the groups it does not show (critic 6 #10) -->
-						<ChartNote
-							v-if="number_card.notes?.length"
-							:note="number_card.notes[0]"
-							data-explore="number-note"
 						/>
 					</div>
 					<!-- a chart that cannot be drawn is hidden, still told what to draw; the note says why -->
@@ -1356,7 +1380,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:total="table ? table.total : null"
 					:total_capped="!!table?.total_capped"
 					:partial="table?.partial || null"
-					:read_from="table?.read_from || ''"
 					:sort="sorted_step?.sort"
 					sortable
 					:head_menu="head_menu"
@@ -1385,10 +1408,18 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			@saved="saved"
 		/>
 		<About
-			v-if="about_at && chart_ref"
+			v-if="about_at && (chart_ref || step)"
 			:anchor="about_at"
-			:chart="chart_ref.name"
-			:shows="subtitle"
+			:chart="chart_ref?.name || ''"
+			:description="
+				ex.fixed.value?.options?.description || ex.chart_options.value.description || ''
+			"
+			:parts="ex.fixed.value ? fixed_el?.about_parts || {} : about_parts"
+			:metric_names="
+				ex.fixed.value
+					? made_from.filter((m) => m.kind === __('Metric')).map((m) => m.label)
+					: metric_names
+			"
 			:made_from="made_from"
 			@close="menu_closed('about')"
 		/>
