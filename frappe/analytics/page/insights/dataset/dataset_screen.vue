@@ -42,6 +42,7 @@ import { column_problem, merge_columns, stored_columns } from "./columns.js";
 import { refusal } from "./refusals.js";
 import { failure_actions, read_failure } from "../data_source/words.js";
 import { input_alias, input_label } from "./inputs.js";
+import { uploads_folder } from "../uploads.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -370,6 +371,13 @@ const reads_menu = computed(() => [
 		],
 	},
 ]);
+// an upload goes to the analytics folder, where one never saved is removed after a day (R373)
+const uploads_to = ref(null);
+watch(
+	() => kind.value === "File",
+	(file) => file && !uploads_to.value && uploads_folder().then((f) => (uploads_to.value = f)),
+	{ immediate: true }
+);
 // an upload takes the file's place, and its rows are read at once
 function uploaded(f) {
 	file.value = f.file_url;
@@ -1123,6 +1131,7 @@ const columns_empty = computed(() => {
 						v-if="kind === 'File'"
 						:file-types="['.parquet', '.csv']"
 						:private="true"
+						:folder="uploads_to || undefined"
 						@success="uploaded"
 					>
 						<template #default="{ openFileSelector, uploading, progress, error }">

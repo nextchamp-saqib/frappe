@@ -7,6 +7,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { Button, ErrorMessage, FileUploader, FormControl, Password } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
+import { uploads_folder } from "../uploads.js";
 import { default_port, file_name_of, kind_options, takes, TYPES } from "./words.js";
 
 const props = defineProps({
@@ -46,6 +47,13 @@ const TYPE_OPTIONS = computed(() =>
 const kind = computed(() => props.kinds.find((k) => k.name === s.value.database_type));
 const has = (field) => takes(kind.value, field);
 const is_file = computed(() => s.value.database_type === "DuckDB");
+// an upload goes to the analytics folder, where one never saved is removed after a day (R373)
+const folder = ref(null);
+watch(
+	is_file,
+	(file) => file && !folder.value && uploads_folder().then((f) => (folder.value = f)),
+	{ immediate: true }
+);
 // an upload names the file; a name in the folder is the other way
 function uploaded(file) {
 	s.value.duckdb_file = file.file_url;
@@ -94,6 +102,7 @@ const postgres = computed(() => has("schema"));
 						<FileUploader
 							:file-types="['.duckdb', '.db']"
 							:private="true"
+							:folder="folder || undefined"
 							@success="uploaded"
 						>
 							<template #default="{ openFileSelector, uploading, progress, error }">

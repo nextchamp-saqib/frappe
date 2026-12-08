@@ -1288,6 +1288,15 @@ SOURCE_FIELDS = (
 )
 
 
+@frappe.whitelist(methods=["POST"])
+def get_uploads_folder() -> str:
+	"""The folder a Data Source's or a File Dataset's upload goes to: one never saved is removed
+	after a day."""
+	check_enabled()
+	datasets.only_writers()
+	return datasets.uploads_folder()
+
+
 @frappe.whitelist()
 @frappe.read_only()
 def get_source_kinds() -> list[dict]:

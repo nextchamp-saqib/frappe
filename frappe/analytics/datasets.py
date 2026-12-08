@@ -1517,6 +1517,41 @@ def result_column(c) -> dict:
 	return {**column, "currency_field": c.options}
 
 
+# where a Data Source's DuckDB file and a File Dataset's file are uploaded: one never saved is
+# removed after a day (`remove_unsaved_uploads`), and no other upload is touched
+UPLOADS_FOLDER = "Home/Analytics Uploads"
+
+
+def uploads_folder() -> str:
+	"""The folder analytics uploads go to, made the first time it is asked for."""
+	if not frappe.db.exists("File", UPLOADS_FOLDER):
+		frappe.get_doc(
+			{"doctype": "File", "is_folder": 1, "file_name": "Analytics Uploads", "folder": "Home"}
+		).insert(ignore_permissions=True, ignore_if_duplicate=True)
+	return UPLOADS_FOLDER
+
+
+def remove_unsaved_uploads():
+	"""Daily: an upload to the analytics folder that no saved Data Source or Dataset took within a
+	day is deleted (R373). One a saved document names is kept, attached to it or not."""
+	named = {
+		*frappe.get_all("Data Source", {"duckdb_file": ("is", "set")}, pluck="duckdb_file"),
+		*frappe.get_all("Dataset", {"file": ("is", "set")}, pluck="file"),
+	}
+	for f in frappe.get_all(
+		"File",
+		{
+			"folder": UPLOADS_FOLDER,
+			"is_folder": 0,
+			"attached_to_doctype": ("is", "not set"),
+			"creation": ("<", frappe.utils.add_days(frappe.utils.now_datetime(), -1)),
+		},
+		["name", "file_url"],
+	):
+		if f.file_url not in named:
+			frappe.delete_doc("File", f.name, ignore_permissions=True)
+
+
 def column_grain(dataset: str, fieldname: str | None) -> str | None:
 	"""The grain of a Dataset's date column saved from a step's period ("month"), else None."""
 	if not dataset or not fieldname or not frappe.db.exists("Dataset", dataset, cache=True):

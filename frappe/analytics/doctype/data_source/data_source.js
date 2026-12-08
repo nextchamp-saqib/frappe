@@ -2,6 +2,15 @@
 // License: MIT. See LICENSE
 
 frappe.ui.form.on("Data Source", {
+	async setup(frm) {
+		// the kinds are a registry an app can add to (hook `analytics_source_kinds`): the list says
+		// every kind this site knows, not only the built-in ones the DocType names
+		const { message } = await frappe.call(
+			"frappe.analytics.page.insights.api.get_source_kinds"
+		);
+		const names = (message || []).map((k) => k.name);
+		if (names.length) frm.set_df_property("database_type", "options", names);
+	},
 	refresh(frm) {
 		if (frm.doc.account_can_write) {
 			frm.set_intro(
