@@ -72,6 +72,18 @@ const limited = computed(() => {
 		.filter(Boolean)
 		.join(" · ");
 });
+// how the number reads over time, as the engine says it: a variant of a level is a level too (223)
+const level_column = computed(
+	() => (m.number.value?.columns || []).find((c) => c.kind === "metric" && c.over_time) || null
+);
+const level = computed(() => level_column.value?.over_time || null);
+const level_words = computed(() =>
+	level_column.value?.grain === "month"
+		? __("Each month's own level: a quarter reads its last month")
+		: __("Each month: the level of its last {0} with rows", [
+				__(level_column.value?.grain || "month"),
+		  ])
+);
 const number = computed(() =>
 	m.number.value
 		? number_figures(m.number.value.columns, m.number.value.rows, {
@@ -621,7 +633,7 @@ ask_before_leaving(host, unsaved, async () => {
 							? number?.period || ''
 							: m.doc.over_time === 'to_date'
 							? __('Today')
-							: m.doc.over_time === 'snapshot'
+							: level === 'snapshot'
 							? number?.period || __('Any time')
 							: __('Any time')
 					"
@@ -665,7 +677,7 @@ ask_before_leaving(host, unsaved, async () => {
 				>
 					<AnalyticsChart
 						surface="base"
-						:chart_type="m.doc.over_time ? 'Line' : 'Bar'"
+						:chart_type="m.doc.over_time || level ? 'Line' : 'Bar'"
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
@@ -675,10 +687,8 @@ ask_before_leaving(host, unsaved, async () => {
 								? __('At each month\'s end: what has started and not yet ended')
 								: m.doc.over_time === 'to_date'
 								? __('At each month\'s end: everything up to that day')
-								: m.doc.over_time === 'snapshot'
-								? __('Each month: the level of its last {0} with rows', [
-										__(m.doc.grain || 'month'),
-								  ])
+								: level === 'snapshot'
+								? level_words
 								: ''
 						"
 						:card="false"

@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { number_figures } from "../builder_shell/number_figures.js";
 import { level_hint } from "../builder_shell/saved_metrics.js";
-import { reading_words } from "../chart/chart_config.js";
+import { chart_config, reading_words } from "../chart/chart_config.js";
 import { metric_fields, metric_spec } from "./metric_spec.js";
 
 const stored = {
@@ -95,4 +95,30 @@ test("a value picker says a snapshot is a level by its grain", () => {
   );
   assert.equal(level_hint({ over_time: "to_date" }, ""), "at month end");
   assert.equal(level_hint({}, "Sales Invoice"), "Sales Invoice");
+});
+
+test("a table of a level by month says its Total is the range's last month", () => {
+  const columns = [
+    { name: "period", kind: "time", interval: "month", fieldtype: "Date" },
+    {
+      ...level,
+      at: { "2026-11-01": "2026-11-01", "2026-12-01": "2026-12-01" },
+      total: "last",
+    },
+  ];
+  const rows = [
+    ["2026-11-01", 77400.05],
+    ["2026-12-01", 88414.2],
+  ];
+  const config = chart_config("Table", columns, rows, { totals: true });
+  assert.equal(config.table.total_label, "Total, at Dec 2026");
+  // a value that adds up keeps its plain Total
+  const flow = [
+    columns[0],
+    { ...level, over_time: undefined, at: undefined, aggregate: "sum" },
+  ];
+  assert.equal(
+    chart_config("Table", flow, rows, { totals: true }).table.total_label,
+    "Total"
+  );
 });

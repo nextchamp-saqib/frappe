@@ -658,7 +658,7 @@ const format_text = computed(() =>
 							: doc.over_time === 'to_date'
 							? __('at month end')
 							: doc.over_time === 'snapshot'
-							? __('a level for each {0}', [__(doc.grain || 'month')])
+							? __('level by {0}', [__(doc.grain || 'month')])
 							: __('by month')
 					"
 					:active="open?.what === 'date'"

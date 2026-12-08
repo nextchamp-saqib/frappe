@@ -258,6 +258,16 @@ export function reading_words(columns = [], env = {}) {
 	return parts.join("");
 }
 
+/** A table of levels by period: its Total is the range's last month with rows, which it says,
+ * "Total, at Dec 2026" (223). Null when any value adds up. */
+function level_total_label(metrics, env) {
+	if (!metrics.length || !metrics.every((m) => m.over_time === "snapshot" && m.at)) return null;
+	const read = metrics.flatMap((m) => (typeof m.at === "string" ? [m.at] : Object.values(m.at)));
+	if (!read.length) return null;
+	const last = read.sort().at(-1);
+	return translate(env, "Total, at {0}", [format_period(last, metrics[0].grain, env)]);
+}
+
 /** Why a value asked in one currency (the engine's `convert`, ticket 210) is shown in each
  * currency instead: a row with no rate, rates the reader may not read. What it is in is said in
  * the card's own words (`convert_words`). */
@@ -1636,7 +1646,7 @@ function table_config(shape, options, fmt, env) {
 			rows: records,
 			totals: has_totals ? totals : null,
 			total_texts: has_totals ? total_texts : null,
-			total_label: translate(env, "Total"),
+			total_label: level_total_label(metrics, env) || translate(env, "Total"),
 			shade,
 		},
 		notes,
