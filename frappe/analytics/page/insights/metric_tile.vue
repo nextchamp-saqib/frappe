@@ -1,6 +1,6 @@
 <script setup>
-// One certified metric on the home page (Metrics): this month's value and its change against last
-// month, on frappe-ui's own NumberCard, as it looks everywhere (choice 35): only what it draws, so no
+// One certified metric on the home page (Metrics): this month's value, alone (no change: one number
+// a card), on frappe-ui's own NumberCard, as it looks everywhere (choice 35): only what it draws, so no
 // period line and one figure. It asks the query engine itself, as the session user, and tells the
 // page when the user may not compute it, so the page leaves it out. A Metric that converts its
 // amounts is one figure already; one in several currencies shows its first, the others on hover
@@ -115,11 +115,6 @@ function on_click(event) {
 				:title="__(metric.metric_name || metric.name)"
 				:value="card.value"
 				:format="card.format"
-				:delta="card.delta"
-				:delta-suffix="card.deltaSuffix"
-				:delta-format="card.deltaFormat"
-				:delta-caption="card.deltaCaption"
-				:negative-is-better="card.negativeIsBetter"
 				:loading="loading"
 				:error="result?.refused?.says || ''"
 			>

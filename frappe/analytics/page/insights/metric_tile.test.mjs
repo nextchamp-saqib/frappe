@@ -9,7 +9,7 @@ import { tile_card } from "./metric_tile.js";
 const opts = { locale: "en-US" };
 
 describe("a home Metric is frappe-ui's NumberCard, with only what it draws (choice 35)", () => {
-  test("one figure and its change: the value, a percent change and what it is against", () => {
+  test("one figure and no change: one number a card, never its change beside it", () => {
     const card = tile_card(
       {
         figures: [{ value: 1200, currency: "USD", type: "currency" }],
@@ -19,27 +19,11 @@ describe("a home Metric is frappe-ui's NumberCard, with only what it draws (choi
     );
     assert.equal(card.value, 1200);
     assert.match(card.format(1200), /1,200/);
-    assert.equal(card.delta, -12.34);
-    assert.equal(card.deltaSuffix, "%");
-    assert.equal(card.deltaFormat(12.34), "12.3");
-    assert.equal(card.deltaCaption, "vs 1–8 Nov");
-    // a fall that is bad is red: the card's own reading of a fall
-    assert.equal(card.negativeIsBetter, false);
+    assert.deepEqual(Object.keys(card).sort(), ["format", "tooltip", "value"]);
     assert.equal(card.tooltip, "");
   });
 
-  test("a fall that is good is green, a rise that is bad is red", () => {
-    const one = (value, tone) =>
-      tile_card(
-        { figures: [{ value: 5 }], delta: { value, unit: "%", tone } },
-        opts
-      );
-    assert.equal(one(-5, "good").negativeIsBetter, true);
-    assert.equal(one(5, "bad").negativeIsBetter, true);
-    assert.equal(one(5, "good").negativeIsBetter, false);
-  });
-
-  test("several currencies: the first figure, the others in the tooltip, no change", () => {
+  test("several currencies: the first figure, the others in the tooltip", () => {
     const card = tile_card(
       {
         figures: [
@@ -53,7 +37,6 @@ describe("a home Metric is frappe-ui's NumberCard, with only what it draws (choi
     assert.equal(card.value, 478376.5);
     assert.match(card.tooltip, /1,200/);
     assert.doesNotMatch(card.tooltip, /478/);
-    assert.equal(card.delta, undefined);
   });
 
   test("no value is NumberCard's dash, the reason on hover", () => {
@@ -65,24 +48,7 @@ describe("a home Metric is frappe-ui's NumberCard, with only what it draws (choi
     assert.equal(card.tooltip, "No Purchase Invoices this month");
   });
 
-  test("a change from nothing is in the value's own unit", () => {
-    const card = tile_card(
-      {
-        figures: [{ value: 300, currency: "USD", type: "currency" }],
-        delta: {
-          value: 300,
-          unit: "",
-          tone: "good",
-          figure: { currency: "USD", type: "currency" },
-        },
-      },
-      opts
-    );
-    assert.equal(card.deltaSuffix, "");
-    assert.match(card.deltaFormat(300), /300/);
-  });
-
-  test("the tile draws frappe-ui's NumberCard, not a card of our own", () => {
+  test("the tile draws frappe-ui's NumberCard, not a card of our own, and passes it no change", () => {
     const source = readFileSync(
       new URL("./metric_tile.vue", import.meta.url),
       "utf8"
@@ -90,5 +56,6 @@ describe("a home Metric is frappe-ui's NumberCard, with only what it draws (choi
     assert.match(source, /import \{ NumberCard \} from "frappe-ui\/charts"/);
     assert.doesNotMatch(source, /builder_shell\/number_card\.vue/);
     assert.doesNotMatch(source, /subtitle/);
+    assert.doesNotMatch(source, /:delta/);
   });
 });
