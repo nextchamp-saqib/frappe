@@ -47,7 +47,8 @@ const props = defineProps({
 	// { label, fieldtype, choices?: [value | { key, label }], periods?: period_groups(...),
 	//   kind?: "list" | "date" | "number" | "text", contains?: a list takes words, set?: "is set",
 	//   is_only?: a list is matched by "is" alone, and draws no row for how,
-	//   hours?: "Last…" takes hours, words?: (value) => what the item says of a period }
+	//   hours?: "Last…" takes hours, words?: (value) => what the item says of a period,
+	//   start?: { op, value } a new number condition opens on }
 	field: { type: Object, required: true },
 	// a list [..] or { not, values } or { op: "like", value }; a period's name or { between },
 	// { before }, { after }, { last, unit, to_date }, { ago, unit }; { op, value, to }; on any { set }
@@ -373,8 +374,9 @@ const OPS = [
 	...Object.entries(OPERATORS).map(([value, label]) => ({ label: __(label), value })),
 	...SET_OPS,
 ];
-const op = ref(set_now || props.value?.op || ">");
-const num = ref(props.value?.value ?? "");
+// a new condition opens on the field's own start (a funnel's stage: "at least 1"), else "more than"
+const op = ref(set_now || props.value?.op || props.field.start?.op || ">");
+const num = ref(props.value?.value ?? (props.value ? "" : props.field.start?.value ?? ""));
 const num2 = ref(props.value?.to ?? "");
 const number_value = computed(() => ({
 	op: op.value,

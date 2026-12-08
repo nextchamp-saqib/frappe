@@ -17,6 +17,7 @@ import EditorStep from "../builder_shell/editor_step.vue";
 import FormulaEditor from "../builder_shell/formula_editor.vue";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
+import { hold_focus } from "../builder_shell/focus_back.js";
 import Section from "../builder_shell/section.vue";
 import {
 	condition_level,
@@ -431,11 +432,12 @@ function actions(n) {
 			key: "act:then",
 			label: __("Then where…"),
 			icon: "lucide-funnel-plus",
-			next: () => ({
-				...filter_fields(),
-				title: __("Then where…"),
-				placeholder: __("Then where…"),
-			}),
+			next: () =>
+				stage_conditions({
+					...filter_fields(),
+					title: __("Then where…"),
+					placeholder: __("Then where…"),
+				}),
 		});
 	const groups = own.length ? [{ label: __("This value"), items: own }] : [];
 	// a column beside a value is one of each kind; a column's own list changes its kind
@@ -526,6 +528,26 @@ function where_one(f) {
 }
 function where_words(where) {
 	return where.map(where_one).join(__(" and "));
+}
+// a stage's condition on a number opens on "at least 1": a stage is those who did it once or more
+function stage_conditions(level) {
+	const start = (item) =>
+		item?.next
+			? {
+					...item,
+					next: (...a) => {
+						const l = item.next(...a);
+						return l?.kind === "condition" && l.field?.kind === "number"
+							? { ...l, field: { ...l.field, start: { op: ">=", value: 1 } } }
+							: l;
+					},
+			  }
+			: item;
+	return {
+		...level,
+		groups: level.groups.map((g) => ({ ...g, items: g.items.map(start) })),
+		search_only: (level.search_only || []).map(start),
+	};
 }
 const filter_fields = () => {
 	const level = fields_level(ex, {
@@ -676,8 +698,12 @@ function add_stage(k, value, path) {
 		const where = (x.where || []).toSpliced((n.where || []).length, 0, cond);
 		numbers[j] = { ...narrowed_label(x, where), where };
 	}
+	const page = open.value?.opener?.getRootNode?.();
 	set_numbers(numbers.toSpliced(at, 0, { ...base, where: [...(base.where || []), cond] }));
 	rename(at, where_one(cond));
+	// the focus goes to the new stage, so Then where… chains on from it
+	const new_stage = `value:${ex.at.value}:${at}`;
+	hold_focus(() => page?.querySelector?.(`[data-focus-key="${new_stage}"]`));
 }
 function add_share(k, value, path) {
 	const n = shown.value[k];
@@ -724,11 +750,12 @@ function narrowed_label(n, where) {
 // what is said greyed under a value: a saved Metric's own filters, a share's "only where"
 function under(n) {
 	if (n.show_as) return "";
-	// its own filters, then what narrows it here: the item's name may be cut before them
+	// what narrows it here, then its own filters: the line is cut at its end, and a funnel's
+	// stages differ by what was added here (224's review)
 	if (n.kind === "saved")
 		return [
-			...(metric_filters.value[n.name] || []),
 			...(n.where?.length ? [where_words(n.where)] : []),
+			...(metric_filters.value[n.name] || []),
 		].join(__(" and "));
 	if (share_base(n) && n.where?.length)
 		return __("counting only those where {0}", [where_words(n.where)]);

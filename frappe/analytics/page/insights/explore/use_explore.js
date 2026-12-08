@@ -1018,6 +1018,9 @@ export function use_explore(props, { embedded = false } = {}) {
 		const values = title_values(step.value, (f) => label_of(shown.value, f), __);
 		const count = values.length === 1 && values[0] === __("Count");
 		const and = (list) => list.reduce((a, b) => __("{0} and {1}", [a, b]));
+		// a funnel's values are its stages: named by the first, not every stage joined by "and"
+		if (chart_type.value === "Funnel" && values.length > 1 && !step.value.group.length)
+			return __("{0} funnel", [values[0]]).slice(0, 120);
 		const what = count || !values.length ? many : and(values);
 		const by = step.value.group
 			.filter((g) => !is_apart(g.field))
