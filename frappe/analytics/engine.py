@@ -487,6 +487,7 @@ class Query:
 		# the query read again over the range a period or a year before, by kind (`before`), and
 		# each value's first row (`first_row`)
 		self._before = {}
+		self._periods_with_values = {}  # a step sum's periods whose rows hold no value (`holds_no_value`)
 		self._first_before = {}
 		self.amounts = Amounts(
 			Context(
@@ -1438,10 +1439,35 @@ class Query:
 			parts = {ref: self.value_of(self.metrics[i], key) for ref, i in self.refs[metric.key].items()}
 			value = evaluate(self.trees[metric.key], parts)
 			return value * 100 if value is not None and self.fraction_as_percent(metric) else value
-		value = self.values[metric.key].get(self.own_key(metric, key))
-		if value is None and metric.aggregate in ZERO_WHEN_EMPTY:
+		values = self.values[metric.key]
+		own = self.own_key(metric, key)
+		value = values.get(own)
+		if value is None and metric.aggregate in ZERO_WHEN_EMPTY and not self.holds_no_value(metric, own):
 			return 0
 		return value
+
+	def holds_no_value(self, metric, own: tuple) -> bool:
+		"""Whether a step's sum is empty at `own`, not 0: its rows there hold no value, or the period
+		has rows and none of them holds one (a change in a step's first period, which has none before
+		it, ticket 221). A group with no row counts as 0 in any other period."""
+		if not metric.step:
+			return False
+		values = self.values[metric.key]
+		if own in values:
+			return True
+		if not self.interval or not own:
+			return False
+		empty = self._periods_with_values.get(metric.key)
+		if empty is None:
+			rows, held = set(), set()
+			for k, v in values.items():
+				if isinstance(k, tuple) and k:
+					rows.add(k[0])
+					if v is not None:
+						held.add(k[0])
+			# periods with rows, none of which holds a value; a period with no row counts 0
+			empty = self._periods_with_values[metric.key] = rows - held
+		return own[0] in empty
 
 	def fraction_as_percent(self, metric) -> bool:
 		"""A formula shown as Percent gives a fraction, shown as a percent, as a spreadsheet does:
@@ -2457,7 +2483,7 @@ class Query:
 			for key in self.collect(
 				query.aggregate(on_result[len(metric.filters) :], self.interval, self.group_by)
 			):
-				values.setdefault(key, None)
+				values.setdefault(key, 0)
 		return values
 
 	def keeps_empty_groups(self, metric) -> bool:

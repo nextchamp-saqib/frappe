@@ -239,6 +239,8 @@ class TestShowAs(IntegrationTestCase):
 		moved = self.values(result)
 		for before, month in pairwise(months):
 			self.assertAlmostEqual(moved[(month,)], cells[month] - cells[before])
+		# the first month has no month before it: its sum of no changes is empty, not 0 (ticket 221)
+		self.assertIsNone(moved[(months[0],)])
 		# m1 has bills in Jan and Feb and none in Mar: its Mar row reads 0, changed by all of Feb's
 		rows = run({"version": 1, **step})
 		by = {(r[0], r[1]): (r[2], r[3]) for r in rows["rows"]}
