@@ -6,7 +6,7 @@
 // each reader, for everyone; Stored, read as the system for the roles picked, only for a System
 // Manager.
 import { computed, ref, watch } from "vue";
-import { Button, call, Dialog, ErrorMessage, FormControl, MultiSelect } from "frappe-ui";
+import { Button, call, Dialog, ErrorMessage, FormControl, MultiSelect, Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
 import { column_meaning } from "./result_dataset.js";
@@ -72,24 +72,24 @@ const key_label = computed(() => {
 // how each way reads, in its option on demand (quiet screens, rule 2); Stored's warning stays
 // under it while picked: its readers read rows they could not read themselves
 const read_options = computed(() => [
+	{ label: __("Live"), value: "Live", description: __("Read as each reader, at each view") },
 	{
-		label: __("Live: read as each reader"),
-		value: "Live",
-		description: __("Each reader sees the rows they may read"),
+		label: __("Stored"),
+		value: "Stored",
+		description: __("Read as the system, for the readers you pick"),
 	},
-	{ label: __("Stored: read as the system for the readers you pick"), value: "Stored" },
 ]);
-// why other Datasets cannot link to it, behind the info button by its rows
-const no_key_words = computed(() => {
+// what one row is, and why other Datasets cannot link to it, behind the info button by Columns
+const rows_words = computed(() => {
 	const d = described.value;
-	if (!d || d.key) return "";
-	const why = __(
-		"Other Datasets cannot link to its rows: it has a row for each {0}, so no one column names a row.",
-		[d.rows_for]
-	);
-	return d.columns.some((c) => c.fieldtype === "Link")
-		? `${why} ${__("Its own Link columns still lead to other records.")}`
-		: why;
+	if (!d) return [];
+	const lines = [__("One row for each {0}.", [d.rows_for])];
+	if (!d.key) {
+		lines.push(__("Other Datasets cannot link to its rows: no one column names a row."));
+		if (d.columns.some((c) => c.fieldtype === "Link"))
+			lines.push(__("Its own Link columns still lead to other records."));
+	}
+	return lines;
 });
 
 async function save() {
@@ -135,18 +135,21 @@ async function save() {
 			<template v-else-if="described">
 				<div class="flex flex-col gap-1.5">
 					<div class="flex items-center gap-1">
-						<p class="text-sm font-medium text-ink-gray-8">
-							{{ __("One row for each {0}", [described.rows_for]) }}
-						</p>
-						<Button
-							v-if="no_key_words"
-							variant="ghost"
-							size="sm"
-							icon="lucide-info"
-							:tooltip="no_key_words"
-							:aria-label="no_key_words"
-							data-save-dataset="no-key"
-						/>
+						<p class="text-sm font-medium text-ink-gray-8">{{ __("Columns") }}</p>
+						<Tooltip>
+							<Button
+								variant="ghost"
+								size="sm"
+								icon="lucide-info"
+								:aria-label="rows_words.join(' ')"
+								data-save-dataset="rows-for"
+							/>
+							<template #content>
+								<div class="flex max-w-xs flex-col gap-1">
+									<p v-for="line in rows_words" :key="line">{{ line }}</p>
+								</div>
+							</template>
+						</Tooltip>
 					</div>
 					<ul
 						class="flex flex-col divide-y divide-outline-gray-1 rounded border border-outline-gray-2"
