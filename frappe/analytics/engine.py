@@ -184,8 +184,14 @@ class RecordFilter:
 	fields: tuple[tuple[str, str, str | None], ...] = ()
 
 	def filters_for(self, source: str | None) -> list[Filter] | None:
-		"""The filters on `source`, or None when the map has no entry for it."""
-		for doctype, fieldname, type_field in self.fields:
+		"""The filters on `source`, or None when it has no field for the record. The map's entry
+		first; a source it has none for, as a card added since it was saved, by the one rule the map
+		is resolved by (`linking_field`)."""
+		entries = self.fields
+		if source and not any(doctype == source for doctype, _f, _t in entries):
+			found = linking_field(source, self.doctype) if self.doctype else None
+			entries = ((source, found, None),) if found else ()
+		for doctype, fieldname, type_field in entries:
 			if doctype == source:
 				if type_field and self.operator == DESCENDANTS:
 					# a Dynamic Link names no tree to read the group in: the source says it is not filtered
@@ -198,6 +204,49 @@ class RecordFilter:
 
 	def as_list(self) -> list:
 		return [self.fieldname, self.operator, self.value]
+
+
+def linking_field(doctype: str, target: str) -> str | None:
+	"""The field of `doctype` a dashboard filter on a record of `target` reaches it by, with no
+	person's pick: `name` of `target` itself, its one Link to `target`, or of several the one named
+	as `target` is (Sales Invoice's Company, not Represents Company). None when it has none, or
+	several and none so named: a person picks (`record_filters.js` offers the same)."""
+	if doctype == target:
+		return "name"
+	if not frappe.db.exists("DocType", doctype, cache=True):
+		return None
+	found = [df.fieldname for df in frappe.get_meta(doctype).get_link_fields() if df.options == target]
+	if len(found) == 1:
+		return found[0]
+	return frappe.scrub(target) if frappe.scrub(target) in found else None
+
+
+def dataset_record_column(columns: dict, target: str) -> str | None:
+	"""The column of a Dataset's rows a filter on a record of `target` reaches them by, by the rule
+	of `linking_field`: its one Link column to `target`, or of several the one named as `target` is.
+	`columns` maps a column's fieldname to it."""
+	found = [
+		name
+		for name, c in columns.items()
+		if getattr(c, "fieldtype", None) == "Link" and getattr(c, "options", None) == target
+	]
+	if len(found) == 1:
+		return found[0]
+	return frappe.scrub(target) if frappe.scrub(target) in found else None
+
+
+def dataset_record_filters(record_filters, columns: dict, dataset: str, key=None):
+	"""A dashboard's filters on a record on a Dataset's rows: each by the column that holds the
+	record, and the skipped entries of those it has no such column for."""
+	applied, skipped = [], []
+	for r in record_filters:
+		column = dataset_record_column(columns, r.doctype) if r.doctype else None
+		if column and not (str(r.operator).lower() == DESCENDANTS and not is_tree(r.doctype)):
+			applied.append(Filter(column, r.operator, r.value))
+			continue
+		entry = {"filter": r.as_list(), "dataset": dataset, "reason": "record"}
+		skipped.append({"metric": key, **entry} if key else entry)
+	return applied, skipped
 
 
 @dataclass(frozen=True, slots=True)
@@ -2552,6 +2601,17 @@ class Query:
 			tree_of=lambda name: (link_of(name) or "") if local(name) else None,
 			records=False,
 		)
+		if metric.dataset:
+			# a Dataset's rows hold the record in their Link column to its DocType
+			held, missed = dataset_record_filters(
+				self.options.record_filters, columns, metric.dataset, metric.key
+			)
+			for f in held:
+				self.check_permitted(metric, f, columns.get(f.field), None)
+			filters += held
+			for entry in missed:
+				if entry not in self.skipped_filters:
+					self.skipped_filters.append(entry)
 		if time_filters is None:
 			self.time_filter(metric, filters, has_field)
 		else:
@@ -2577,17 +2637,6 @@ class Query:
 				pushed.append(f if isinstance(f, AnyOf | AllOf) else Filter(*f))
 
 		source = self.step_source(metric.step, pushed)
-		if metric.dataset:
-			# a dashboard's map names a field of each DocType it filters; a Dataset is none of them
-			for r in self.options.record_filters:
-				entry = {
-					"metric": metric.key,
-					"filter": r.as_list(),
-					"dataset": metric.dataset,
-					"reason": "record",
-				}
-				if entry not in self.skipped_filters:
-					self.skipped_filters.append(entry)
 		for skipped in source.skipped_filters:
 			entry = {"metric": metric.key, **skipped}
 			if entry not in self.skipped_filters:

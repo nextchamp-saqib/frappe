@@ -94,7 +94,8 @@ const scrub = (s) => String(s).toLowerCase().replace(/ /g, "_");
  * it or null. `how` is `stored` (the person's pick, kept while it still links), `own` (the DocType
  * itself), `one` (its only Link), `named` (of two Links, the one named as the DocType is, which
  * the editor stores so the person sees it), `pick` (only a Dynamic Link or none named so: the
- * person picks) or `none` (nothing links). The first three are the server's rule.
+ * person picks) or `none` (nothing links). All but `pick` and `none` are the server's rule too
+ * (`engine.linking_field`), so a card added without the editor is reached alike.
  */
 export function resolve(doctype, meta, target, stored, __ = ID) {
 	const all = candidates(doctype, meta, target, __);

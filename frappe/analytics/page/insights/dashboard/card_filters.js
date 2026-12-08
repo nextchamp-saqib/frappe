@@ -242,6 +242,15 @@ export function skip_notes(
 					"A number read at each period's end counts every row up to it, so its date is not filtered: pick the period instead"
 				)
 			);
+		else if (s.reason === "record" && s.dataset)
+			every(
+				k,
+				__("{0} has no column that links to a {1}, so the {2} filter does not reach it.", [
+					s.dataset,
+					__(f?.options || label_of(k)),
+					label_of(k),
+				])
+			);
 		else if (s.reason === "record")
 			every(
 				k,

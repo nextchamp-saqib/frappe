@@ -235,6 +235,29 @@ test("a card says what the bar did not reach, each with its reason", () => {
   );
 });
 
+test("a card on a Dataset with no column for the record says so, naming the Dataset", () => {
+  const notes = skip_notes({
+    skipped: [
+      {
+        metric: "billed",
+        filter: ["customer", "=", "Agra Builders"],
+        dataset: "Subscription Bills",
+        reason: "record",
+      },
+    ],
+    values: { customer: "Agra Builders" },
+    filters: [CUSTOMER],
+  });
+  assert.deepEqual(
+    notes.map((n) => n.short),
+    ["every customer"]
+  );
+  assert.equal(
+    notes[0].why,
+    "Subscription Bills has no column that links to a Customer, so the Customer filter does not reach it."
+  );
+});
+
 test("a number or a list does not say it is not by week", () => {
   const skipped = [{ interval: "week", reason: "number" }];
   assert.deepEqual(

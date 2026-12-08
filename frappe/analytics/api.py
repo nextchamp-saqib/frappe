@@ -31,6 +31,7 @@ from frappe.analytics.spec import (
 	ANY_TIME,
 	EACH_FIELDS,
 	AggregateMetric,
+	DatasetStep,
 	DateRange,
 	Filter,
 	FormulaMetric,
@@ -589,6 +590,13 @@ def list_rows(query: Rows, options: RunOptions, start=0, page_length=20) -> dict
 		)
 	else:
 		step = engine.load_step(name, steps, options.record_filters, pushed)
+		if isinstance(steps[name], DatasetStep):
+			# a Dataset's rows hold the record in their Link column to its DocType
+			held, missed = engine.dataset_record_filters(options.record_filters, columns, steps[name].dataset)
+			for f in held:
+				say_not_permitted_on(not_permitted, None, f, field_of(f[0]), None)
+			filters += held
+			skipped += missed
 		skipped += step.skipped_filters
 		not_permitted += step.result.get("not_permitted") or ()
 	time_range = None if options.any_time else options.time_range or query.range
@@ -1413,12 +1421,8 @@ def resolve_record_filters(filters: list, charts: list[str], doctypes: set[str] 
 	return filters
 
 
-def _linking_field(doctype: str, target: str) -> str | None:
-	"""The one field of `doctype` that holds a record of `target`, or None when it has none or two."""
-	if doctype == target:
-		return "name"
-	found = [df.fieldname for df in frappe.get_meta(doctype).get_link_fields() if df.options == target]
-	return found[0] if len(found) == 1 else None
+# the field a DocType holds a record by, with no pick: the same rule when saved and when read
+_linking_field = engine.linking_field
 
 
 def _record_field(doctype: str, target: str, value, label: str):
