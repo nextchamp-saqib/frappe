@@ -9,14 +9,16 @@ export function metric_icon(m) {
 	return m?.certified ? "lucide-badge-check" : "lucide-sigma";
 }
 
-/** A level (stock on hand, open tickets) says so where it is picked: "at month end" (choice 30 C). */
+/** A level (stock on hand, open tickets) says so where it is picked: "at month end" (choice 30 C);
+ * one stated for each month (recurring revenue) "level by month" (223). */
 export function level_hint(m, hint, __ = ID) {
 	// as the mockup says it: how it reads, not where it reads from (the name says that)
+	if (m?.over_time === "snapshot") return __("level by {0}", [__(m.grain || "month")]);
 	return m?.over_time === "to_date" ? __("at month end") : hint;
 }
 
 /** A level's hint is how it reads, so a long name gives way to it (RowLabel's `whole_hint`). */
-export const level_hint_whole = (m) => m?.over_time === "to_date" || undefined;
+export const level_hint_whole = (m) => ["to_date", "snapshot"].includes(m?.over_time) || undefined;
 
 /** `saved`: search_metrics' answer for every DocType; `self`: the step's DocType, or
  * `{dataset}` for a Dataset's step. */
@@ -25,7 +27,7 @@ export function saved_metric_rows(saved, self, __ = ID) {
 		key: `saved:${m.name}`,
 		label: m.metric_name || m.name,
 		hint: level_hint(m, hint, __),
-		hint_always: m.over_time === "to_date" || undefined,
+		hint_always: level_hint_whole(m),
 		hint_whole: level_hint_whole(m),
 		icon: metric_icon(m),
 		number: { kind: "saved", name: m.name },

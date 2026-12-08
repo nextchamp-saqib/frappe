@@ -115,6 +115,14 @@ function signs_differ(currencies, locale) {
 	return signs.every(Boolean) && new Set(signs).size === signs.length;
 }
 
+/** The grain a snapshot's column read for the period `last` (`at`, `{period: grain}`), or with no
+ * period the one grain it read. */
+function snapshot_at(metric, last) {
+	if (!metric.at) return null;
+	if (typeof metric.at === "string") return metric.at;
+	return last === null ? null : metric.at[String(last).slice(0, 10)] ?? null;
+}
+
 const adds_up = (metric) => ["count", "sum"].includes(String(metric.aggregate).toLowerCase());
 
 function figures_of(
@@ -242,6 +250,9 @@ function figures_of(
 			period = __("{0} (to date)", [period]);
 		}
 	}
+	// a level reads its period's last month with rows: the card says which, "at Dec 2026" (223)
+	const level_at = metric.over_time === "snapshot" ? snapshot_at(metric, last) : null;
+	if (level_at) period = __("at {0}", [format_period(level_at, metric.grain, { locale, __ })]);
 	// a count of nothing yet beside other values is its 0 and its change, as the engine read it;
 	// alone, it is the card's one empty state
 	if (nothing_yet && !(among && counted))

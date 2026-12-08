@@ -621,6 +621,8 @@ ask_before_leaving(host, unsaved, async () => {
 							? number?.period || ''
 							: m.doc.over_time === 'to_date'
 							? __('Today')
+							: m.doc.over_time === 'snapshot'
+							? number?.period || __('Any time')
 							: __('Any time')
 					"
 					:figures="number?.figures || []"
@@ -663,7 +665,7 @@ ask_before_leaving(host, unsaved, async () => {
 				>
 					<AnalyticsChart
 						surface="base"
-						:chart_type="m.doc.over_time === 'to_date' ? 'Line' : 'Bar'"
+						:chart_type="m.doc.over_time ? 'Line' : 'Bar'"
 						:columns="m.by_month.value.columns"
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
@@ -673,6 +675,10 @@ ask_before_leaving(host, unsaved, async () => {
 								? __('At each month\'s end: what has started and not yet ended')
 								: m.doc.over_time === 'to_date'
 								? __('At each month\'s end: everything up to that day')
+								: m.doc.over_time === 'snapshot'
+								? __('Each month: the level of its last {0} with rows', [
+										__(m.doc.grain || 'month'),
+								  ])
 								: ''
 						"
 						:card="false"

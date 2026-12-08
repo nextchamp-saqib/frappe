@@ -33,8 +33,10 @@ export const EDITED = [
 	"aggregate",
 	"field",
 	"date_field",
-	// how each period reads (in it, at its end), and the end of what is open at its end
+	// how each period reads (in it, at its end, its last month's level), and the end of what is
+	// open at its end
 	"over_time",
+	"grain",
 	"end_date_field",
 	"filters",
 	"formula",

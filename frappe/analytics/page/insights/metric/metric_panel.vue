@@ -145,11 +145,41 @@ function with_fields_state(level) {
 const READ_FLOW = "read:flow";
 const READ_LEVEL = "read:to_date";
 const READ_OPEN = "read:open";
+// a level each row states for its month (a bill for a month): a quarter reads its last month (223)
+const READ_SNAPSHOT = "read:snapshot";
+// the page's chart reads by month: a grain up to a month, so each month has its level
+const GRAINS = ["day", "week", "month"];
+const GRAIN_LABELS = { day: __("Day"), week: __("Week"), month: __("Month") };
 // a level adds up every row before: a count or a sum, not an average
 const adds_up = computed(() => ["Count", "Sum"].includes(doc.aggregate || "Count"));
 const reading = computed(() =>
-	doc.end_date_field ? READ_OPEN : doc.over_time === "to_date" ? READ_LEVEL : READ_FLOW
+	doc.end_date_field
+		? READ_OPEN
+		: doc.over_time === "to_date"
+		? READ_LEVEL
+		: doc.over_time === "snapshot"
+		? READ_SNAPSHOT
+		: READ_FLOW
 );
+function open_grain() {
+	return {
+		title: __("Each row is a level for one"),
+		placeholder: __("Search"),
+		noun: __("period"),
+		current: doc.over_time === "snapshot" ? `grain:${doc.grain || "month"}` : null,
+		groups: [
+			{
+				label: __("Period"),
+				items: GRAINS.map((g) => ({
+					key: `grain:${g}`,
+					label: GRAIN_LABELS[g],
+					icon: "lucide-calendar",
+					grain: g,
+				})),
+			},
+		],
+	};
+}
 // what starts and ends is dated by the rows' own dates, not by when a row was made or changed
 const span_fields = computed(() =>
 	m.date_fields.value.filter((f) => !["creation", "modified"].includes(f.fieldname))
@@ -235,6 +265,15 @@ function date_root() {
 							title: level_why,
 						},
 						{
+							key: READ_SNAPSHOT,
+							label: __("Level for the month"),
+							hint: __("like monthly revenue"),
+							icon: "lucide-calendar-check",
+							disabled: !dated,
+							title: dated ? "" : __("Pick a date first"),
+							next: dated ? open_grain : undefined,
+						},
+						{
 							key: READ_OPEN,
 							label: __("Open at month end"),
 							icon: "lucide-calendar-clock",
@@ -265,11 +304,19 @@ function pick({ item, path }) {
 		const f = m.fields.value.find((x) => x.fieldname === doc.field);
 		if (f?.fieldtype === "Currency" && aggregate !== "Count Distinct") doc.format = "Currency";
 		// an average or a minimum is not read at month end: each month reads what happened in it
-		if (!["Count", "Sum"].includes(aggregate)) doc.over_time = doc.end_date_field = null;
+		if (!["Count", "Sum"].includes(aggregate) && doc.over_time !== "snapshot")
+			doc.over_time = doc.end_date_field = null;
 	}
 }
 
 function pick_date(item) {
+	if (item.grain) {
+		doc.end_date_field = null;
+		doc.over_time = "snapshot";
+		doc.grain = item.grain;
+		return;
+	}
+	if (item.key !== READ_SNAPSHOT) doc.grain = null;
 	if (item.start) {
 		doc.date_field = item.start;
 		doc.end_date_field = item.end;
@@ -280,6 +327,10 @@ function pick_date(item) {
 	} else if (item.key === READ_LEVEL) {
 		doc.end_date_field = null;
 		doc.over_time = "to_date";
+	} else if (item.key === READ_SNAPSHOT) {
+		doc.end_date_field = null;
+		doc.over_time = "snapshot";
+		doc.grain = doc.grain || "month";
 	} else {
 		doc.date_field = item.key || null;
 		// no date reads no period: nothing is at a month's end
@@ -606,6 +657,8 @@ const format_text = computed(() =>
 							? ''
 							: doc.over_time === 'to_date'
 							? __('at month end')
+							: doc.over_time === 'snapshot'
+							? __('a level for each {0}', [__(doc.grain || 'month')])
 							: __('by month')
 					"
 					:active="open?.what === 'date'"

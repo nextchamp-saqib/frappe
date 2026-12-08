@@ -137,6 +137,9 @@ def level_kept(column: dict, time: dict | None, by_name: dict) -> dict:
 	period's last one (`level_date`, the rows' period column), not their sum."""
 	if column.get("kind") != "metric" or not column.get("over_time") or not time:
 		return {}
+	# a level's change from the period before is what moved in the period: it adds up
+	if column.get("show_as"):
+		return {}
 	if time.get("interval") not in GRAINS:
 		return {}
 	return {"over_time": "snapshot", "grain": time["interval"], "level_date": by_name[time["name"]]}

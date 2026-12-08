@@ -64,8 +64,10 @@ export function metric_fields(spec) {
 		// Dataset by its name, a DocType (Currency Exchange) as `rates_value` says it
 		convert_to: s.convert?.to || null,
 		convert_rates: s.convert ? rates_value(s.convert.rates) : null,
-		// how each period reads: absent, what happened in it; `to_date`, everything up to its end
+		// how each period reads: absent, what happened in it; `to_date`, everything up to its end;
+		// `snapshot`, the level of its last `grain` with rows (ticket 223)
 		over_time: s.over_time || null,
+		grain: s.grain || null,
 		end_date_field: null,
 	};
 }
@@ -169,6 +171,7 @@ export function metric_spec(d, before = null) {
 		if (filters?.length) out.filters = filters.map((f) => (Array.isArray(f) ? [...f] : f));
 		if (d.date_field) out.date_field = d.date_field;
 		if (d.over_time) out.over_time = d.over_time;
+		if (d.over_time === "snapshot") out.grain = d.grain || "month";
 		if (d.currency) out.currency = d.currency;
 		if (converts(d, aggregate)) {
 			out.convert = { to: d.convert_to, rates: rates_of(d.convert_rates) };
@@ -181,6 +184,8 @@ export function metric_spec(d, before = null) {
 	if (d.decimals !== undefined && d.decimals !== null && d.decimals !== "")
 		out.precision = Number(d.decimals);
 	if (d.good_direction) out.good_direction = String(d.good_direction).toLowerCase();
+	// a level by its grain is a key of version 4
+	if (out.over_time === "snapshot") out.version = 4;
 	return out;
 }
 

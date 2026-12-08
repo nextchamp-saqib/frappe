@@ -346,6 +346,13 @@ class TestSnapshots(IntegrationTestCase):
 			{("2024-01-01",): sql_month("2024-03-01"), ("2024-04-01",): sql_month("2024-06-01")},
 		)
 		self.assertEqual(result["columns"][-1]["over_time"], "snapshot")
+		# its change from the month before is what moved in the month: a quarter adds up its three
+		moved = {**step, "metrics": [revenue(show_as="change")]}
+		with self.freeze_time(TODAY):
+			result = run(
+				{"version": 4, "steps": {"s1": moved}, "metrics": [again], "time": {"interval": "quarter"}}
+			)
+		self.assertEqual(values(result)[("2024-04-01",)], sql_month("2024-06-01") - sql_month("2024-03-01"))
 
 	def test_a_snapshot_over_a_dataset_reads_as_over_a_doctype(self):
 		frappe.db.sql_ddl(f"drop table if exists {TABLE}")
