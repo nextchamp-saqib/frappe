@@ -157,6 +157,10 @@ test("a One table Dataset's rows are read from its table, an SQL one's from its 
     read_from_query([{ seconds: 0.4 }]),
     "read from its query now, in 0.4 s"
   );
+  assert.equal(
+    read_from_query([{ seconds: 0.4, file: true }]),
+    "read from its file now, in 0.4 s"
+  );
 });
 
 test("a source turned off offers no Retry to a System Manager, only the way to turn it on", () => {

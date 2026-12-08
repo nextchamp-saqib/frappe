@@ -1048,7 +1048,8 @@ export function read_from_query(
 	const s = reads.reduce((n, r) => n + (r.seconds || 0), 0);
 	const said = s < 0.1 ? "0.1" : s < 10 ? s.toFixed(1) : String(Math.round(s));
 	if (reads.length > 1) return __("read from {0} queries now, in {1} s", [reads.length, said]);
-	// a One table Dataset has no query of its own (choice 28 A)
+	// a One table Dataset has no query of its own (choice 28 A), nor has a File Dataset
+	if (reads[0].file) return __("read from its file now, in {0} s", [said]);
 	return reads[0].table
 		? __("read from its table now, in {0} s", [said])
 		: __("read from its query now, in {0} s", [said]);
