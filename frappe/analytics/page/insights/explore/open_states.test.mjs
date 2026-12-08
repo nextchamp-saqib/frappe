@@ -61,11 +61,13 @@ test("critic 6 #11: an empty result's button opens the row filters_section.vue d
   );
   assert.equal(
     filter_item_selector("1:status"),
-    '[data-step="1"] [data-section-filters] [data-row="filter:status"] [data-item-open]'
+    '[data-step="1"] [data-section-filters] [data-row="filter:status"] [data-item-open], ' +
+      '[data-keeps="1:status"] [data-item-open]'
   );
   // a linked field's name holds a dot and a colon is only the step's
   assert.equal(
     filter_item_selector("0:customer.territory"),
-    '[data-step="0"] [data-section-filters] [data-row="filter:customer.territory"] [data-item-open]'
+    '[data-step="0"] [data-section-filters] [data-row="filter:customer.territory"] [data-item-open], ' +
+      '[data-keeps="0:customer.territory"] [data-item-open]'
   );
 });

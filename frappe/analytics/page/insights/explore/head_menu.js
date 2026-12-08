@@ -1,7 +1,7 @@
 // What each head of the result's table offers (grammar S5, choice 18 C): sort by it, filter by it,
 // group these rows again. Each item does what the panel's own step does: a sort writes the step's
-// sort, which the Order item says; a filter opens the Filters section's step on that field, or on
-// "The result's values" for a value; "Group these rows again" adds the next step's grouping.
+// sort, which the Order item says; a filter opens the Filters section's step on that field, or a
+// value's own Keep only… (choice 41 B); "Group these rows again" adds the next step's grouping.
 // As frappe-ui Dropdown options.
 
 import { is_numeric } from "../builder_shell/result_format.js";

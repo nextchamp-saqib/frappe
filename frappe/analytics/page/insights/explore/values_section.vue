@@ -43,6 +43,15 @@ import { against_of, back_words, before_token, token_before } from "./year_befor
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { kind_of } from "./new_columns.js";
 import { list_rows } from "./result_columns.js";
+import KeepOnly from "./keep_only.vue";
+import { number_span, set_span, span_most, span_words, spans_of } from "./number_span.js";
+import {
+	amount_filter,
+	condition_sign,
+	keep_only,
+	plain_condition,
+	value_conditions,
+} from "./value_conditions.js";
 import {
 	before_of,
 	INTERVALS,
@@ -117,6 +126,153 @@ function with_each_currency(value, k) {
 	return value && typeof value === "object" ? { ...value, text: each } : each;
 }
 const names = computed(() => ex.values?.value || ex.labels.value);
+
+// -- a condition on a value (choice 41 B): "Keep only…" in its list, said on its row ("> 1,00,000").
+// Held as a filter on its column in the step after, which only filters the result (the spec's).
+const keys = computed(() => (step.value ? number_keys(step.value, label_of, __) : []));
+const conditions = computed(() =>
+	ex.steps ? value_conditions(ex.steps.value, ex.at.value, keys.value) : new Map()
+);
+const conditions_at = (k) => conditions.value.get(keys.value[k]) || [];
+// a new one is made only where a step after may filter this one's result
+const keeps = computed(() => Boolean(ex.offers_next?.value) && Boolean(ex.filter_result));
+function sign(f) {
+	const { fmt } = value_formats(host);
+	return condition_sign(f, { fmt, __ });
+}
+const said_at = (k) =>
+	conditions_at(k)
+		.map(({ f }) => sign(f))
+		.join(__(" and "));
+// the row says its condition alone, as the mockup draws it; what it said before is on hover
+function with_condition(value, k) {
+	return said_at(k) || value;
+}
+function about_at(n, k) {
+	const own = about(n);
+	if (!said_at(k)) return own;
+	const was = item_value(n);
+	const text = typeof was === "string" ? was : was?.text;
+	return [text, own].filter(Boolean).join(". ");
+}
+function keep_rows(n, k) {
+	const key = keys.value[k];
+	// a Number that needs a period is one figure: there are no groups to keep
+	if (!key || n.show_as || refused_at(k) || span.value) return [];
+	const field = { fieldname: key, label: label(n, k), fieldtype: "Float" };
+	const editor = (f) =>
+		!f || plain_condition(f)
+			? {
+					kind: "editor",
+					title: __("Keep only"),
+					full: 150,
+					component: KeepOnly,
+					props: {
+						value: f ? { op: f[1] === "<" ? "below" : "above", value: f[2] } : null,
+					},
+			  }
+			: // a saved condition the editor does not hold (at least, between) opens as Filters do
+			  {
+					...condition_level(field, { kind: "number" }),
+					value: condition_value(f, "number"),
+			  };
+	const held = conditions_at(k);
+	const rows = held.map(({ f }, j) => ({
+		key: `keep:${j}`,
+		label: __("Keep only {0}", [sign(f)]),
+		icon: "lucide-list-filter",
+		next: () => editor(f),
+	}));
+	if (!held.length && keeps.value)
+		rows.push({
+			key: "keep:new",
+			label: __("Keep only…"),
+			icon: "lucide-list-filter",
+			next: () => editor(null),
+		});
+	if (held.length) rows.push({ key: "keep:all", label: __("Keep all"), icon: "lucide-x" });
+	return rows;
+}
+// the condition picked, changed or taken away; the step that held only it goes with it
+function keep(k, j, value) {
+	const key = keys.value[k];
+	const filter =
+		value == null
+			? null
+			: value.op === "above" || value.op === "below"
+			? amount_filter(key, value)
+			: filter_of(key, "number", value);
+	if (j < 0) return filter && ex.filter_result(filter);
+	const at = conditions_at(k)[j]?.k;
+	if (at === undefined) return;
+	const out = keep_only(ex.steps.value, ex.at.value, at, filter);
+	if (out.steps.length < ex.steps.value.length) ex.remove_step(ex.at.value + 1);
+}
+function keep_all(k) {
+	const held = conditions_at(k);
+	for (let j = held.length - 1; j >= 0; j--) keep(k, j, null);
+}
+// a head of the result's table asks to filter by a value: its Keep only…, under the value's row.
+// The ask names this step (Filters passes it on), or the step after it that only filters its
+// result, which is not drawn when it holds only conditions on values
+const ask = inject("panel_ask", null);
+const section_el = ref(null);
+watch(
+	() => ask?.value,
+	(q) => {
+		if (!q || !keys.value.includes(q.key)) return;
+		const at = ex.at.value;
+		const mine =
+			(q.kind === "keep" && q.step === at) ||
+			(q.kind === "filter" && q.step === at + 1 && conditions.value.size > 0);
+		if (!mine) return;
+		ask.value = null;
+		const k = keys.value.indexOf(q.key);
+		// after the head's menu has closed and given the focus back, or the picker closes at once
+		setTimeout(() => {
+			// the page is an island in its own shadow root: found under the section
+			const el = section_el.value?.$el?.querySelector?.(
+				`[data-focus-key="value:${at}:${k}"]`
+			);
+			if (!el) return;
+			check_metric_permission();
+			const held = conditions_at(k);
+			open.value = {
+				anchor: el,
+				opener: el,
+				index: k,
+				current: [held.length ? "keep:0" : "keep:new"],
+				depth: 1,
+			};
+		}, 100);
+	}
+);
+
+// -- a Number that needs a period (choice 42 A): its formula says how far back it reads, "over 3
+// months", and its list changes it
+const span = computed(() =>
+	ex.steps?.value.length === 1 ? number_span(step.value, ex.chart_type?.value) : null
+);
+const spans = (n) => Boolean(span.value?.ids.includes(n.id)) && !n.show_as;
+function span_rows() {
+	const { grain } = span.value;
+	const most = span_most(step.value, grain);
+	return spans_of(span.value).map((x) => {
+		const words = span_words({ n: x, grain }, __).replace(/^over /, "");
+		return {
+			key: `span:${x}`,
+			label: words,
+			icon: "lucide-calendar-range",
+			// the period holds no value that far before its last: the figure would be a dash
+			...(most && x >= most
+				? {
+						disabled: true,
+						title: __("The period holds no value {0} before its last", [words]),
+				  }
+				: {}),
+		};
+	});
+}
 const dated = computed(() => Boolean(step.value?.group.some((g) => g.interval)));
 const field_of = (name) => ex.fields.value.find((f) => f.fieldname === name) || null;
 const label_of = (name) => ex.label_of(ex.at.value, name);
@@ -181,6 +337,7 @@ function value(n) {
 	if (other) return balance ? __("{0} · at month end", [other]) : other;
 	if (balance) return __("at month end");
 	if (n.kind === "saved") return n.where?.length ? __("narrowed") : __("metric");
+	if (spans(n)) return span_words(span.value, __);
 	if (n.kind === "formula") return share_base(n) ? __("share") : __("formula");
 	if (!n.field || n.aggregate === "Count") return "";
 	// the currency that tells an amount from its twin, by the one rule (amount_unit.js, critic 7
@@ -438,7 +595,9 @@ function actions(n) {
 					placeholder: __("Then where…"),
 				}),
 		});
+	own.push(...keep_rows(n, shown.value.indexOf(n)));
 	const groups = own.length ? [{ label: __("This value"), items: own }] : [];
+	if (spans(n)) groups.unshift({ label: __("Over"), items: span_rows() });
 	// a column beside a value is one of each kind; a column's own list changes its kind
 	const base = n.show_as ? base_of(n) : n;
 	const level = base?.kind === "saved" && metric_balances.value.has(base.name);
@@ -872,13 +1031,14 @@ function edit(el, k) {
 		anchor: el,
 		opener: el,
 		index: k,
-		current: current_of(shown.value[k]),
+		current: spans(shown.value[k]) ? [`span:${span.value.n}`] : current_of(shown.value[k]),
 		// a formula opens in its editor, its list a Back away; a share opens on what can be done
 		// to it (Only where…, Save as Metric), its formula one step on (ticket 220, L1)
 		depth:
 			shown.value[k].kind === "formula" &&
 			!shown.value[k].show_as &&
-			!share_base(shown.value[k])
+			!share_base(shown.value[k]) &&
+			!spans(shown.value[k])
 				? 1
 				: 0,
 	};
@@ -912,6 +1072,12 @@ function picked({ item, value, path }) {
 	const last = path[path.length - 1] || item;
 	if (is_related_pick(path)) return take_related(k, path, value);
 	if (path[0]?.key === "act:where") return set_where(k, value, path);
+	// a span or a condition of the value's own (choices 42 A, 41 B)
+	const own = String((path[0] || item)?.key || "");
+	if (own.startsWith("span:")) return set_span(step.value, Number(own.slice(5)));
+	if (own === "keep:all") return keep_all(k);
+	if (own.startsWith("keep:"))
+		return keep(k, own === "keep:new" ? -1 : Number(own.slice(5)), value);
 	if (path[0]?.key === "act:share") return add_share(k, value, path);
 	if (path[0]?.key === "act:then") return add_stage(k, value, path);
 	if (path[0]?.count_result) return ex.count_result();
@@ -1380,6 +1546,7 @@ function metric_doc(n) {
 
 <template>
 	<Section
+		ref="section_el"
 		:title="__('Values')"
 		:add_label="__('Add a value')"
 		:adding="open?.index === -1"
@@ -1392,14 +1559,19 @@ function metric_doc(n) {
 				:icon="icon(n)"
 				:label="default_count ? '' : item_label(n, k)"
 				:placeholder="default_count ? item_label(n, k) : ''"
-				:value="default_count ? '' : refused_at(k) || with_each_currency(item_value(n), k)"
+				:value="
+					default_count
+						? ''
+						: refused_at(k) || with_condition(with_each_currency(item_value(n), k), k)
+				"
 				:removable="Boolean(step.numbers.length)"
 				:active="open?.index === k"
 				:focus_key="`value:${ex.at.value}:${k}`"
 				:data-row="`value:${k}`"
+				:data-keeps="conditions_at(k).length ? `${ex.at.value + 1}:${keys[k]}` : null"
 				@open="(el) => edit(el, k)"
 				@remove="remove(k)"
-				:about="about(n)"
+				:about="about_at(n, k)"
 				@move="(d) => move(k, d)"
 			/>
 		</template>

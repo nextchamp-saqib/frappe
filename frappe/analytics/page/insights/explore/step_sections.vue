@@ -17,6 +17,7 @@ import ValuesSection from "./values_section.vue";
 import { INTERVALS, after_close, is_empty_step, steps_after_gone } from "./state.js";
 import { hold_focus } from "../builder_shell/focus_back.js";
 import ListState from "../builder_shell/list_state.vue";
+import { hidden_step } from "./value_conditions.js";
 
 const props = defineProps({
 	index: { type: Number, required: true },
@@ -35,6 +36,12 @@ const source_name = computed(() =>
 	step.value?.source.type === "DocType" || step.value?.source.type === "Dataset"
 		? __(step.value.source.label || step.value.source.name)
 		: __("the result before")
+);
+// a step that only keeps the groups of the step before by conditions on its values is drawn on
+// those values ("> 1,00,000"), not as a step of its own (choice 41 B)
+const before_view = props.index > 0 ? ex.view(props.index - 1) : null;
+const hidden = computed(() =>
+	before_view ? hidden_step(ex.steps.value, props.index, before_view.value_keys.value) : false
 );
 const shows = (kind) => (step.value?.shows || []).includes(kind);
 const has_filters = computed(
@@ -127,7 +134,7 @@ watch(
 </script>
 
 <template>
-	<div ref="root" :data-step="index">
+	<div v-if="!hidden" ref="root" :data-step="index">
 		<div
 			v-if="index > 0"
 			class="flex min-h-7 items-center gap-1 border-t border-outline-gray-2 pt-3"

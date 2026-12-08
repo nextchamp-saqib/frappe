@@ -54,6 +54,7 @@ import { order_words, orderable_groups, show_words } from "./order.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { ranges_kind, site_number } from "./ranges.js";
 import { grey_finer_grains } from "./level_grain.js";
+import { number_span } from "./number_span.js";
 
 const emit = defineEmits(["closed"]);
 const num = site_number(useHost());
@@ -122,12 +123,17 @@ function icon_of(g) {
 }
 // a group that keeps each currency's amounts apart is named by whose currency it is
 const apart = (g) => Boolean(ex.is_apart?.(g.field));
+// a Number that needs a period reads it by its date's grain: its value says the span, "over 3
+// months", and the grain is no item (choice 42 A)
+const span = computed(() =>
+	ex.steps?.value.length === 1 ? number_span(step.value, ex.chart_type?.value) : null
+);
 // the groupings the product keeps amounts apart by are not items: the value says "in each
 // currency" (S2). Each keeps its place in the step, for the items around it.
 const shown_groups = computed(() =>
 	(step.value?.group || [])
 		.map((g, k) => ({ g, k }))
-		.filter(({ g }) => !ex.hides_group(ex.at.value, g.field))
+		.filter(({ g }) => !ex.hides_group(ex.at.value, g.field) && !(span.value && g.interval))
 );
 function name_of(g) {
 	// what tells two such items apart, never cut: "Currency of Net Sales" (critic 7 #7)

@@ -18,9 +18,11 @@ export function not_on_site(e, source) {
 
 /** The item an empty result's button opens: "period" is the first step's period, "<step>:<field>"
  * a filter of that step. Its selector matches filters_section.vue's rows (`data-row="date"`,
- * `data-row="filter:<fieldname>"`) under step_sections.vue's `data-step`. */
+ * `data-row="filter:<fieldname>"`) under step_sections.vue's `data-step`, or the value that says
+ * the filter as its condition (values_section.vue's `data-keeps`, choice 41 B). */
 export function filter_item_selector(which, escape = (s) => s) {
 	const [step, field] = which === "period" ? ["0", null] : String(which).split(/:(.*)/s);
 	const row = field ? `[data-row="filter:${escape(field)}"]` : "[data-row=date]";
-	return `[data-step="${step}"] [data-section-filters] ${row} [data-item-open]`;
+	const own = `[data-step="${step}"] [data-section-filters] ${row} [data-item-open]`;
+	return field ? `${own}, [data-keeps="${step}:${escape(field)}"] [data-item-open]` : own;
 }

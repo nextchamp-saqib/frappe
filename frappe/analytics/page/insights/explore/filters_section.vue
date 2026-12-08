@@ -40,6 +40,8 @@ import { field_state } from "../builder_shell/named_fields.js";
 import { use_named_fields } from "../builder_shell/use_named_fields.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { holds_filter, keep_filters, range_of_condition } from "./state.js";
+import { number_span } from "./number_span.js";
+import { said_on_values } from "./value_conditions.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { back_words } from "./year_before.js";
 
@@ -118,8 +120,17 @@ const period_dates = computed(() => {
 	});
 	return said === period_name.value ? "" : said;
 });
+// the values of the step before, for a step that only filters its result: a condition on one of
+// them is said on the value, not here (choice 41 B)
+const before = ex.at.value > 0 && ex.view ? ex.view(ex.at.value - 1) : null;
+const keys_before = computed(() => before?.value_keys.value || []);
+const on_values = computed(() =>
+	ex.steps ? said_on_values(ex.steps.value, ex.at.value, keys_before.value) : new Set()
+);
 const items = computed(() =>
-	(step.value?.filters || []).map((f, k) => ({ f, k })).filter(({ k }) => k !== date_index.value)
+	(step.value?.filters || [])
+		.map((f, k) => ({ f, k }))
+		.filter(({ k }) => k !== date_index.value && !on_values.value.has(k))
 );
 
 // a whole number says no ".00" (I2: "more than 3,00,000"); a day as the site writes it
@@ -157,14 +168,6 @@ onBeforeUnmount(() => delete ex.refused_parts?.filters);
 // step says it and marks nothing, and only a pick changes it.
 const open = ref(null);
 watch(open, (now, before) => before && !now && emit("closed"));
-// the values of this step the engine refused to add up over currencies, by key
-const refused_values = computed(() => {
-	const r = ex.refused?.value;
-	if (!r?.metrics) return new Set();
-	// a refusal of an earlier step names it; one of its own does not
-	const here = r.step ? ex.result_name?.(ex.at.value) === r.step : true;
-	return new Set(here ? r.metrics : []);
-});
 const root = computed(() => {
 	if (!open.value) return null;
 	const level = with_period(
@@ -181,30 +184,6 @@ const root = computed(() => {
 	// first (ticket 215)
 	const related = open.value.index === -1 && related_group(ex, (f) => !f.each);
 	if (related) level.groups.push(related);
-	// the way to a second step (grammar S5): a value of the grouped result, filtered in the
-	// step after it; only when adding, so a filter being changed stays this step's
-	if (ex.offers_next?.value && open.value.index === -1 && !level.loading)
-		level.groups.push({
-			label: __("The result's values"),
-			items: ex.labels.value.map((label, k) => {
-				const field = { fieldname: ex.value_keys.value[k], label, fieldtype: "Float" };
-				// a value refused for adding currencies has no number to compare yet: it says so,
-				// and the values that are not refused are offered as ever (critic 6 r2 #1)
-				const refused = refused_values.value.has(field.fieldname);
-				return {
-					key: `result:${field.fieldname}`,
-					label,
-					hint: __("of the result"),
-					icon: "lucide-sigma",
-					result: field,
-					disabled: refused,
-					title: refused ? __("Adds amounts in several currencies") : undefined,
-					next: refused
-						? undefined
-						: () => condition_level(field, { fiscal: fiscal.value }),
-				};
-			}),
-		});
 	return level;
 });
 // the date the numbers read goes on to the whole list of periods: it sets the step's period. The
@@ -263,6 +242,10 @@ function with_period(level) {
 // to compare.
 const compares = computed(
 	() => props.compare && Boolean(step.value?.group?.some((g) => g.interval))
+);
+// a Number that needs a period says how far back it reads on its value (choice 42 A)
+const span = computed(() =>
+	ex.steps?.value.length === 1 ? number_span(step.value, ex.chart_type?.value) : null
 );
 const grain = computed(() => {
 	const g = step.value?.group?.find((x) => x.interval)?.interval;
@@ -464,11 +447,6 @@ function picked({ value, item, path, or = false }) {
 	const compare = value?.compare !== undefined ? value : item?.value;
 	if (compare && compare.compare !== undefined)
 		return set_compare(compare.compare, compare.back);
-	if (path[0]?.result) {
-		const f = path[0].result;
-		const filter = filter_of(f.fieldname, condition_kind(f), value, raw_value(f));
-		return filter && ex.filter_result(filter);
-	}
 	if (is_related_pick(path)) return filter_related(path, value);
 	const row = [...path].reverse().find((p) => p.field);
 	if (!row) return;
@@ -594,14 +572,20 @@ function filter_by(el, key) {
 		if (open.value) open.value.width = 272;
 		return;
 	}
-	const value = ex.value_keys.value.includes(key);
+	// a value is kept on the value itself (choice 41 B): its own Keep only…, this step's values' or,
+	// on a step that only filters the result before, those values'
+	if (ex.value_keys.value.includes(key) || keys_before.value.includes(key)) {
+		const own = ex.value_keys.value.includes(key);
+		if (ask) ask.value = { kind: "keep", step: own ? ex.at.value : ex.at.value - 1, key };
+		return;
+	}
 	// a group in ranges or steps is filtered by the number it groups
 	const ranges = step.value.calculated.find((c) => c.fieldname === key && c.ui?.ranges);
 	open.value = {
 		anchor: el,
 		opener: el,
 		index: -1,
-		current: [value ? `result:${key}` : ranges ? ranges.ui.of : key],
+		current: [ranges ? ranges.ui.of : key],
 		depth: 1,
 		value: null,
 		// a head is as wide as its column: the picker keeps its own width
@@ -646,7 +630,7 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 			@open="edit_period"
 		/>
 		<Item
-			v-if="date_field && compares && step.year_before"
+			v-if="date_field && compares && step.year_before && !span"
 			icon="lucide-calendar-sync"
 			:label="back_words(step.year_back, grain, __)"
 			:value="step.year_before === 'beside' ? __('beside it') : __('the change')"
