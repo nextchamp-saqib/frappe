@@ -2453,6 +2453,7 @@ def get_home(text: str | None = None) -> dict:
 		"metrics": metrics,
 		"can_create_dashboard": frappe.has_permission("Dashboard", "create"),
 		"can_create_chart": frappe.has_permission("Chart", "create"),
+		"can_create_metric": frappe.has_permission("Metric", "create"),
 	}
 	# a search's DocTypes are Explore's own list (get_sources), found as every picker finds them
 	if not text:

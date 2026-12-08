@@ -98,6 +98,12 @@ class TestInsightsHome(IntegrationTestCase):
 		for name in names + [d["name"] for d in get_home()["doctypes"]]:
 			self.assertTrue(frappe.has_permission(name, "read"), name)
 
+	def test_home_says_who_may_make_a_metric(self):
+		# its Metrics heading's + is shown only to one who may (choice 34 A)
+		self.assertTrue(get_home()["can_create_metric"])
+		frappe.set_user(USER)
+		self.assertFalse(get_home()["can_create_metric"])
+
 	def test_nothing_on_a_doctype_the_user_only_selects_is_offered(self):
 		"""Critic 6 #7: a chart or a certified metric on a DocType the user may select and not read
 		would open empty; home lists neither, nor the DocType, in its lists or its search."""

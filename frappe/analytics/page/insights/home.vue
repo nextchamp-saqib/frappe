@@ -5,7 +5,7 @@
 // Every list comes from frappe.analytics.page.insights.api.get_home, and a search's DocTypes from get_sources
 // (Explore's own list); both leave out what the user may not read.
 import { computed, onMounted, ref, watch } from "vue";
-import { Button, call, ItemListRow, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
+import { call, ItemListRow, LoadingIndicator, Skeleton, TextInput } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -25,6 +25,7 @@ import {
 	go,
 	metric_href,
 } from "./explore_link.js";
+import HomeSectionHead from "./home_section_head.vue";
 import MetricTile from "./metric_tile.vue";
 import NewDashboardDialog from "./new_dashboard_dialog.vue";
 
@@ -218,14 +219,14 @@ function pick(event, option) {
 }
 
 function report_actions() {
+	// New Dashboard is the + by the Dashboards heading (choice 34 A): not said twice
 	const actions = [];
-	if (home.value?.can_create_dashboard)
-		actions.push({ label: __("New Dashboard"), onClick: () => (creating.value = true) });
 	actions.push({ label: __("Explore a DocType"), onClick: () => open_explore({}) });
 	emit("actions", actions);
 }
 
-// home shows a few of each; "All …" opens the list of them all, with its search and order
+// home shows a few of each; a section's heading opens the list of them all, with its search and
+// order, and its + makes a new one (choice 34 A)
 const DASHBOARDS_SHOWN = 8;
 const shown_dashboards = computed(() => (home.value?.dashboards || []).slice(0, DASHBOARDS_SHOWN));
 
@@ -492,26 +493,14 @@ const CARD =
 				</section>
 
 				<section class="flex flex-col gap-3">
-					<div class="flex h-7 items-center justify-between gap-2">
-						<h2 class="text-lg font-semibold text-ink-gray-8">
-							{{ __("Dashboards") }}
-						</h2>
-						<div class="flex items-center gap-2">
-							<Button
-								variant="ghost"
-								:label="__('All dashboards')"
-								icon-right="lucide-arrow-right"
-								data-home="all-dashboards"
-								@click="go(host, DASHBOARDS_LIST)"
-							/>
-							<Button
-								v-if="home.can_create_dashboard"
-								icon-left="lucide-plus"
-								:label="__('New Dashboard')"
-								@click="creating = true"
-							/>
-						</div>
-					</div>
+					<HomeSectionHead
+						:title="__('Dashboards')"
+						:href="DASHBOARDS_LIST"
+						:new_label="home.can_create_dashboard ? __('New dashboard') : ''"
+						data-home="dashboards-head"
+						@all="go(host, DASHBOARDS_LIST)"
+						@new="creating = true"
+					/>
 					<div
 						v-if="home.dashboards.length"
 						class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4"
@@ -553,20 +542,16 @@ const CARD =
 				</section>
 
 				<section v-if="home.charts.length" class="flex flex-col gap-3">
-					<div class="flex h-7 items-center justify-between gap-2">
-						<h2 class="text-lg font-semibold text-ink-gray-8">
-							{{ __("Recent charts") }}
-						</h2>
-						<Button
-							variant="ghost"
-							:label="__('All charts')"
-							icon-right="lucide-arrow-right"
-							data-home="all-charts"
-							@click="go(host, CHARTS_LIST)"
-						/>
-					</div>
+					<HomeSectionHead
+						:title="__('Recent charts')"
+						:href="CHARTS_LIST"
+						:new_label="home.can_create_chart ? __('New chart') : ''"
+						data-home="charts-head"
+						@all="go(host, CHARTS_LIST)"
+						@new="open_explore({})"
+					/>
 					<!-- its text starts on the heading's left edge and ends 12px in from the right, under
-					     All charts' arrow: the row's hover surface reaches into the left gutter, as a Desk
+					     the + of its heading: the row's hover surface reaches into the left gutter, as a Desk
 					     list's does (quiet screens, rule 6) -->
 					<ListTable
 						class="-ml-3 w-[calc(100%+0.75rem)]"
@@ -596,18 +581,14 @@ const CARD =
 				</section>
 
 				<section v-if="metrics.length" class="flex flex-col gap-3">
-					<div class="flex h-7 items-center justify-between gap-2">
-						<h2 class="text-lg font-semibold text-ink-gray-8">
-							{{ __("Metrics") }}
-						</h2>
-						<Button
-							variant="ghost"
-							:label="__('All metrics')"
-							icon-right="lucide-arrow-right"
-							data-home="all-metrics"
-							@click="go(host, METRICS_LIST)"
-						/>
-					</div>
+					<HomeSectionHead
+						:title="__('Metrics')"
+						:href="METRICS_LIST"
+						:new_label="home.can_create_metric ? __('New metric') : ''"
+						data-home="metrics-head"
+						@all="go(host, METRICS_LIST)"
+						@new="go(host, `${METRICS_LIST}/new`)"
+					/>
 					<div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
 						<MetricTile
 							v-for="metric in shown_metrics"
