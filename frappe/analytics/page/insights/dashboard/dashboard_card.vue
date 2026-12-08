@@ -17,7 +17,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { convert_words, reading_words } from "../chart/chart_config.js";
-import { currency_line, result_about, result_faults } from "../chart/about_lines.js";
+import { currency_line, period_dates, result_about, result_faults } from "../chart/about_lines.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
@@ -28,10 +28,8 @@ import CardActions from "./card_actions.vue";
 import { has_values, number_figures, period_of_spec } from "../builder_shell/number_figures.js";
 import { today } from "../dates.js";
 import {
-	card_period,
 	card_subtitle,
 	describe_filters,
-	has_day_filter,
 	implied_by_own,
 	not_held_filters,
 	own_period_filter,
@@ -155,6 +153,7 @@ const REFRESH_AT = 6; // props.refresh_key's place in request_key
 let shown_question = null;
 let shown_time = null;
 const read_at = ref(null);
+const drawn_notes = ref([]);
 const stale = ref(null);
 
 async function load() {
@@ -424,13 +423,13 @@ const about_parts = computed(() => {
 		time_zone: host.timezone,
 		format: host.format,
 	}).replace(/^(\d{1,2}:\d{2}):\d{2}/, "$1");
-	// the days a named period covers, where its name does not say them ("Last fiscal year")
-	const covers = result.value?.covers;
-	const day = value_formats(host).day;
-	const period =
-		period_only.value && covers?.from && covers?.end && !/\d/.test(period_only.value)
-			? __("{0}: {1} to {2}", [period_only.value, day(covers.from), day(covers.end)])
-			: period_only.value;
+	// a Number's figure names its own period first ("Nov 2026"), then the days its period covers
+	const period = [
+		figure_period.value,
+		period_dates(period_only.value, result.value?.covers, value_formats(host).day, __),
+	]
+		.filter(Boolean)
+		.join(" · ");
 	return {
 		period:
 			period &&
@@ -438,7 +437,8 @@ const about_parts = computed(() => {
 		filters: own_filters_text.value,
 		currency: currency_line(convert_words(result.value?.convert, { __ }, { why_said: true })),
 		read: as_of.value || (live && result.value ? __("Live, at {0}", [live]) : ""),
-		notes: result_about(result.value, { __ }),
+		// what it cannot draw as set, or shows as a table, and why: no fault
+		notes: [...drawn_notes.value, ...result_about(result.value, { __ })],
 		faults: [
 			...(stale.value
 				? [{ key: "stale", label: __("Refresh"), text: stale.value.text }]
@@ -467,10 +467,9 @@ const own_description = computed(
 		own_options.value.description ||
 		""
 );
+const made_from = computed(() => made_from_spec(own_spec.value, __));
 const metric_names = computed(() =>
-	made_from_spec(own_spec.value, __)
-		.filter((m) => m.icon === "lucide-hash")
-		.map((m) => m.label)
+	made_from.value.filter((m) => m.icon === "lucide-hash").map((m) => m.label)
 );
 const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
@@ -503,15 +502,6 @@ const period_only = computed(() => {
 		__,
 		locale: host.locale,
 	});
-	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
-});
-// the same period by its name alone ("Last 12 months", not "…, from Dec 1, 2025"): the subtitle's
-const period_name = computed(() => {
-	if (rows_mode.value) return "";
-	if (own_date_words.value) return own_date_words.value;
-	if (props.timespan && !skipped.value.includes("(date)"))
-		return period_label(props.timespan, { __, locale: host.locale });
-	const own = range_label(own_spec.value?.time?.range || null, { __, locale: host.locale });
 	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
 });
 const filter_fields = computed(() => data.value?.chart?.filter_fields || {});
@@ -582,25 +572,9 @@ function bar_words(key, value) {
 }
 // the card's period and what the bar did not reach, nothing else: the bar says its own values, and
 // the description, the days, the currency and the card's own filters are behind the info mark
-const subtitle = computed(() =>
-	card_subtitle({
-		period: card_period({
-			figure: figure_period.value,
-			range: period_name.value,
-			of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
-			// an empty number was read too: it names the period that left it empty; one that failed
-			// says the period it asked for, as its neighbours do (ticket 162's #12)
-			read: state.value !== "loading",
-		}),
-		notes: notes.value,
-		__,
-		any_time_beside_a_day:
-			!props.timespan &&
-			!own_spec.value?.time?.range &&
-			!own_date.value &&
-			has_day_filter(own_spec.value?.filters),
-	})
-);
+// what the bar did not reach, nothing else unasked: the card's period, like its description,
+// days, currency and own filters, is its ⓘ's (choice 39 A draws a card at rest with none)
+const subtitle = computed(() => card_subtitle({ notes: notes.value, __ }));
 const humanize = (fieldname) => field_words(fieldname, __);
 const when_words = () => ({ today: today(host.timezone), locale: host.locale });
 const as_of = computed(() => card_as_of(result.value?.dataset_reads, __, when_words()));
@@ -936,6 +910,8 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					<template #title-suffix>
 						<CardAbout
 							:title="title"
+							:chart="item.chart || ''"
+							:made_from="made_from"
 							:description="own_description"
 							:parts="about_parts"
 							:metric_names="metric_names"
@@ -965,6 +941,8 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					<template #title-suffix>
 						<CardAbout
 							:title="title"
+							:chart="item.chart || ''"
+							:made_from="made_from"
 							:description="own_description"
 							:parts="about_parts"
 							:metric_names="metric_names"
@@ -1004,11 +982,15 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:title="title"
 					:subtitle="subtitle"
 					:card="false"
+					:say_notes="false"
 					:on-point-click="editing ? null : on_point_click"
+					@drawn="(d) => (drawn_notes = d.notes || [])"
 				>
 					<template #title_suffix>
 						<CardAbout
 							:title="title"
+							:chart="item.chart || ''"
+							:made_from="made_from"
 							:description="own_description"
 							:parts="about_parts"
 							:metric_names="metric_names"
@@ -1037,6 +1019,8 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					<template #title-suffix>
 						<CardAbout
 							:title="title"
+							:chart="item.chart || ''"
+							:made_from="made_from"
 							:description="own_description"
 							:parts="about_parts"
 							:metric_names="metric_names"
@@ -1113,6 +1097,8 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					<template #title-suffix>
 						<CardAbout
 							:title="title"
+							:chart="item.chart || ''"
+							:made_from="made_from"
 							:description="own_description"
 							:parts="about_parts"
 							:metric_names="metric_names"

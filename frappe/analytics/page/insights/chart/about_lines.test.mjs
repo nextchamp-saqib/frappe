@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   about_lines,
+  period_dates,
   currency_line,
   result_about,
   result_faults,
@@ -91,4 +92,19 @@ test("a chart's description: what is wrong leads, then its period, filters, Metr
   );
   // nothing to say is no line
   assert.deepEqual(about_lines({}), []);
+});
+
+test("a period its name does not date says the days it covers (choice 39 A, ux-review)", () => {
+  const covers = { from: "2026-01-01", end: "2026-12-31" };
+  assert.equal(
+    period_dates("This year", covers),
+    "This year: 2026-01-01 to 2026-12-31"
+  );
+  // a name that says its days already, or no days known: as it is
+  assert.equal(
+    period_dates("Last 12 months, from 01-12-2025", covers),
+    "Last 12 months, from 01-12-2025"
+  );
+  assert.equal(period_dates("This year", null), "This year");
+  assert.equal(period_dates("", covers), "");
 });

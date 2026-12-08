@@ -2121,6 +2121,9 @@ def _narrow_said(f, source: AggregateMetric | None) -> str:
 	if not isinstance(f, Filter):
 		joined = _(" or ") if isinstance(f, AnyOf) else _(" and ")
 		return "(" + joined.join(_narrow_said(x, source) for x in f.items) + ")"
+	# a document's status in its words ("Document Status is Submitted"), as Explore's filter says it
+	if source and source.doctype and f.field in ("docstatus", "parent.docstatus"):
+		return condition_in_words(f, source.doctype, source.parent_doctype)
 	if source and source.doctype:
 		named = _named_path(source.doctype, f.field, source.parent_doctype)
 	elif source and source.dataset:

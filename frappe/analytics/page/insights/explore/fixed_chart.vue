@@ -13,7 +13,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { convert_words, reading_words } from "../chart/chart_config.js";
-import { currency_line, result_about, result_faults } from "../chart/about_lines.js";
+import { currency_line, period_dates, result_about, result_faults } from "../chart/about_lines.js";
 import NumberCard from "../builder_shell/number_card.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -231,6 +231,8 @@ const faults = computed(() => {
 });
 const wrong_now = computed(() => Boolean(stale.value || faults.value.length || refusal.value));
 const shown_at = ref(null);
+// what the chart cannot draw as set, said in About: no fault (choice 39 A)
+const drawn_notes = ref([]);
 const read_at = computed(() => (result.value ? shown_at.value : null));
 const about_parts = computed(() => {
 	const spec = props.chart.spec || {};
@@ -244,8 +246,12 @@ const about_parts = computed(() => {
 		// a list says its period among its filters
 		period:
 			!is_list.value && spec.time?.range
-				? range_label(spec.time.range, { __, locale: host.locale }) +
-				  reading_words(r?.columns || [], { __ })
+				? period_dates(
+						range_label(spec.time.range, { __, locale: host.locale }),
+						r?.covers,
+						value_formats(host).day,
+						__
+				  ) + reading_words(r?.columns || [], { __ })
 				: "",
 		filters: is_list.value
 			? list_filters.value
@@ -262,7 +268,11 @@ const about_parts = computed(() => {
 			: live
 			? __("Live, at {0}", [live])
 			: "",
-		notes: [...result_about(r, { __ }), ...(number_card.value?.notes || [])],
+		notes: [
+			...drawn_notes.value,
+			...result_about(r, { __ }),
+			...(number_card.value?.notes || []),
+		],
 		faults: [
 			...(stale.value
 				? [{ key: "stale", label: __("Refresh"), text: stale.value.text }]
@@ -414,6 +424,8 @@ defineExpose({ refresh, result, made_from, about_parts, wrong_now });
 			>
 				<AnalyticsChart
 					surface="base"
+					:say_notes="false"
+					@drawn="(d) => (drawn_notes = d.notes || [])"
 					:chart_type="chart.chart_type"
 					:columns="result.columns"
 					:rows="result.rows"

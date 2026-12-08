@@ -152,6 +152,10 @@ class TestMetricVariants(IntegrationTestCase):
 		self.assertEqual(found["filter_words"], ["counting only those where Priority is High"])
 		[found] = search_metrics(names=["MV Open %"])
 		self.assertEqual(found["filter_words"], [])
+		# a document's status in its words, as Explore's filter says it, never its number
+		variant("MV Submitted", BASE, [["docstatus", "=", 1]])
+		[found] = search_metrics(names=["MV Submitted"])
+		self.assertEqual(found["filter_words"][-1], "Document Status is Submitted")
 		# a share inline in a chart, as Explore writes it, with its own filters
 		inline = {
 			"key": "s",

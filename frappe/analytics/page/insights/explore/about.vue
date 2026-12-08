@@ -22,6 +22,8 @@ const props = defineProps({
 	// about_lines' parts (chart/about_lines.js)
 	parts: { type: Object, default: () => ({}) },
 	metric_names: { type: Array, default: () => [] },
+	// lines of the caller's own after the description's (a card's: what the bar did not reach)
+	more: { type: Array, default: () => [] },
 	// [{label, kind, icon}]: the DocTypes and Metrics it reads
 	made_from: { type: Array, default: () => [] },
 });
@@ -93,7 +95,7 @@ function open_dashboard(d) {
 				:description="doc?.description || description"
 				:parts="parts"
 				:metric_names="metric_names"
-				:more="made"
+				:more="[...more, ...made]"
 				data-explore="about-shows"
 			/>
 			<p v-if="error" class="text-sm text-ink-red-4">{{ error }}</p>
