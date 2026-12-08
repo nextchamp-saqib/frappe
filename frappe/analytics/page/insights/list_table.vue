@@ -130,10 +130,11 @@ const GRID = [
 	"[--list-gap:0px] [--list-row-padding-x:0px]",
 	"[&_[data-slot=list-cell]]:self-stretch [&_[data-slot=list-cell]]:px-2",
 	"[&_[data-slot=list-cell]]:border-r [&_[data-slot=list-cell]]:border-outline-gray-1",
-	"[&_[data-slot=list-header-cell]]:self-stretch [&_[data-slot=list-header-cell]]:px-2",
-	"[&_[data-slot=list-header-cell]]:border-r [&_[data-slot=list-header-cell]]:border-outline-gray-1",
-	"[&_[data-slot=list-header-cell]_button]:text-ink-gray-8 [&_[data-slot=list-header-cell]]:text-ink-gray-8",
-	"[&_[data-slot=list-header-cell]]:font-medium",
+	// a head with a menu is its Dropdown's trigger, not a list-header-cell: each head by its place
+	"[&_[data-slot=list-header]>*:not([data-slot=list-header-border])]:self-stretch [&_[data-slot=list-header]>*:not([data-slot=list-header-border])]:px-2",
+	"[&_[data-slot=list-header]>*:not([data-slot=list-header-border])]:border-r [&_[data-slot=list-header]>*:not([data-slot=list-header-border])]:border-outline-gray-1",
+	"[&_[data-slot=list-header]>*:not([data-slot=list-header-border])]:text-ink-gray-8 [&_[data-slot=list-header]_button]:text-ink-gray-8",
+	"[&_[data-slot=list-header]>*:not([data-slot=list-header-border])]:font-medium",
 ].join(" ");
 const hide = (c) =>
 	fit.value

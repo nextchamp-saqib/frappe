@@ -148,7 +148,9 @@ export function plan_columns(
 	// with every text read whole, the first text (`lead`) takes what is left, so a leading figure
 	// ("Id") does not stand right of a blank
 	const lead = columns.findIndex((c) => c.lead);
-	const grow = cut ?? texts[0] ?? (lead >= 0 ? lead : n ? 0 : -1);
+	// else the first without a width of its own: a row number keeps its width
+	const loose = columns.findIndex((c) => c.fixed == null);
+	const grow = cut ?? texts[0] ?? (lead >= 0 ? lead : loose >= 0 ? loose : n ? 0 : -1);
 	return { widths: width, grow, total: sum(), scroll: sum() > Math.floor(room), tight };
 }
 
