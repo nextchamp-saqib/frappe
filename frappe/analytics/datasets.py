@@ -48,7 +48,7 @@ from urllib.parse import quote
 import frappe
 from frappe import _, _lt
 from frappe.analytics import sources, steps
-from frappe.analytics.spec import is_currency_code
+from frappe.analytics.spec import GRAINS, is_currency_code
 from frappe.analytics.steps import StepSource, convert
 from frappe.analytics.terms import MAX_ROWS, local_dict
 from frappe.analytics.user_permissions import MAX_LIMITED_BY, restricting_doctype
@@ -1202,6 +1202,9 @@ def spec_columns(doc) -> list[dict]:
 		column = {"fieldname": name, "label": c.label or name, "fieldtype": c.fieldtype}
 		if own.get("fieldtype") == "Check" or c.get("check"):
 			column["fieldtype"] = "Check"
+		if c.get("interval") in GRAINS and c.fieldtype == "Date":
+			# a period keeps its grain: a month's rows read "Sep 2026", and a range takes whole months
+			column["grain"] = c.interval
 		if c.fieldtype == "Link":
 			column |= {"options": c.options, "link_to": c.link_to or "DocType"}
 		elif c.fieldtype == "Currency":
@@ -1499,6 +1502,9 @@ def result_column(c) -> dict:
 	}
 	if links_to_dataset(c):
 		column["link_to"] = "Dataset"
+	if c.get("grain"):
+		# a period of a step's result, saved: still a time axis of its grain (`steps.step_columns`)
+		column["interval"] = c.grain
 	if c.get("level_date") and (grain := level_grain(c.get("metric"))):
 		# a level stated for each period of its grain stays one: summed by a longer period, it
 		# reads that period's last (`steps.level_kept`)
@@ -1509,6 +1515,16 @@ def result_column(c) -> dict:
 		return {**column, "currency": c.options}
 	# each row says its own (`say_currencies`)
 	return {**column, "currency_field": c.options}
+
+
+def column_grain(dataset: str, fieldname: str | None) -> str | None:
+	"""The grain of a Dataset's date column saved from a step's period ("month"), else None."""
+	if not dataset or not fieldname or not frappe.db.exists("Dataset", dataset, cache=True):
+		return None
+	for c in frappe.get_cached_doc("Dataset", dataset).columns:
+		if c.fieldname == fieldname:
+			return c.get("grain") or None
+	return None
 
 
 def level_grain(metric: str | None) -> str | None:

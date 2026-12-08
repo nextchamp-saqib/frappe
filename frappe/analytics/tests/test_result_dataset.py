@@ -43,6 +43,23 @@ SPEC = {
 }
 
 
+# billed by month and region, Jan to Mar: South has no bill in January
+BY_MONTH = {
+	"version": 2,
+	"metrics": [
+		{
+			"key": "billed",
+			"dataset": BILLS,
+			"aggregate": "sum",
+			"field": "amount",
+			"date_field": "billed_on",
+		}
+	],
+	"group_by": ["region"],
+	"time": {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-03-31"}},
+}
+
+
 def worked(rows=BILL_ROWS, taken_by=None) -> dict:
 	"""(region, taken by) -> (billed, bills), as plain Python adds them."""
 	out = {}
@@ -376,3 +393,69 @@ class TestResultDataset(IntegrationTestCase):
 		)
 		# March's 100, not January's 100 + February's 120 + March's 100
 		self.assertEqual([r[-1] for r in result["rows"]], [100.0])
+
+	# its period (ticket 227)
+
+	def on_month_result(self, **time) -> list:
+		"""The result's billed by month and region, as a chart on it reads it."""
+		spec = {
+			"version": 2,
+			"metrics": [
+				{
+					"key": "billed",
+					"dataset": BY_REGION,
+					"aggregate": "sum",
+					"field": "billed",
+					"date_field": "period",
+				}
+			],
+			"group_by": ["region"],
+		}
+		if time:
+			spec["time"] = time
+		return [
+			[str(r[0]), *r[1:]] if time.get("interval") else list(r)
+			for r in frappe.analytics.run(spec)["rows"]
+		]
+
+	def test_its_period_keeps_its_grain(self):
+		self.save(spec=BY_MONTH)
+		period = frappe.get_doc("Dataset", BY_REGION).columns[0]
+		self.assertEqual((period.fieldname, period.fieldtype, period.grain), ("period", "Date", "month"))
+		# a list of its rows says each date by its month
+		listed = page_api.get_rows(
+			json.dumps({"version": 1, "source": {"dataset": BY_REGION}, "columns": ["period"]})
+		)
+		self.assertEqual(listed["columns"][0].get("interval"), "month")
+
+	def test_a_rolling_range_on_its_period_reads_whole_months(self):
+		self.save(spec=BY_MONTH)
+		with self.freeze_time("2026-03-20"):
+			# "last 2 months" from 20 Jan: January's row is dated 1 Jan and holds the whole month
+			self.fresh()
+			got = self.on_month_result(range={"last": 2, "unit": "month"})
+			listed = page_api.get_rows(
+				json.dumps(
+					{
+						"version": 1,
+						"source": {"dataset": BY_REGION},
+						"columns": ["period", "region", "billed"],
+					}
+				),
+				time_range=json.dumps({"last": 2, "unit": "month"}),
+				date_field="period",
+			)
+		self.assertEqual(sorted(got), [["North", 190.0], ["South", 130.0]])
+		self.assertEqual(len(listed["rows"]), 5)
+
+	def test_a_period_the_chart_fills_is_no_row_and_a_chart_on_it_fills_it_the_same(self):
+		"""South has no bill in January: the chart reads it 0, filled for display. The saved
+		result's rows are the steps' (no January South), and a chart on it fills it the same way."""
+		chart = frappe.analytics.run(BY_MONTH)["rows"]
+		self.assertIn(["2026-01-01", "South", 0], [[str(r[0]), r[1], r[2]] for r in chart])
+		self.save(spec=BY_MONTH)
+		_names, rows = datasets.spec_rows(frappe.get_doc("Dataset", BY_REGION), 100, "x")
+		self.assertEqual(len(rows), len(chart) - 1)
+		self.assertNotIn(("2026-01-01", "South"), {(str(r[0]), r[1]) for r in rows})
+		on = self.on_month_result(interval="month", range={"from": "2026-01-01", "to": "2026-03-31"})
+		self.assertEqual(on, [[str(r[0]), *r[1:]] for r in chart])

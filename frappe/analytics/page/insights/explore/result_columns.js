@@ -14,12 +14,14 @@ const currency_key_of = (c) => `${c.name}:currency`;
 // the key a period's own date is put under, the part of its label never cut ("Nov 2026" of
 // "Nov 2026 (to date)")
 const date_key_of = (c) => `${c.name}:date`;
-const is_period = (c) => c.kind === "time" || (c.name === PERIOD && c.kind !== "metric");
+// a saved result's period column says its grain whatever its name (`Dataset Column` grain)
+const is_period = (c) =>
+	c.kind === "time" || (c.kind !== "metric" && (c.name === PERIOD || Boolean(c.interval)));
 
 function type_of(c) {
 	if (is_docstatus(c)) return "text";
 	if (c.kind === "time" || c.kind === "group") return "text";
-	if (c.name === PERIOD && c.kind !== "metric") return "text";
+	if (is_period(c)) return "text";
 	// the earliest or latest of a date is a day, not a number
 	if (["Date", "Datetime"].includes(c.fieldtype)) return "date";
 	// a metric says its format ("Number", "Currency", "Percent") beside its fieldtype

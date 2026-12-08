@@ -62,6 +62,7 @@ from frappe.analytics.spec import (
 	EACH_FIELDS,
 	FORMULA_REF,
 	GRAIN_ORDER,
+	GRAINS,
 	MAX_VARIANT_DEPTH,
 	NEEDS_TIME,
 	PERIOD,
@@ -1543,9 +1544,36 @@ class Query:
 			first, *rest = [getattr(m, "filters", ()) for m in self.requested] or [()]
 			held = tuple(f for f in first if all(f in other for other in rest))
 			self._bounds = self.ended_by_age(
-				range_bounds(self.range, (*self.filters, *self.extra_filters, *held), self.interval), held
+				range_bounds(self.range, (*self.filters, *self.extra_filters, *held), self.range_interval()),
+				held,
 			)
 		return self._bounds
+
+	def range_interval(self) -> str | None:
+		"""The period a rolling range is read by: the query's, or the grain of the period column every
+		dated value reads when longer. A month's rows are dated its first day, so "last 3 months" on
+		them starts on a 1st (`periods.range_bounds`), as it does read by month."""
+		grains = set()
+		for m in self.metrics.values():
+			if isinstance(m, FormulaMetric) or not getattr(m, "date_field", None):
+				continue
+			grains.add(self.column_grain(m))
+		if len(grains) != 1 or None in grains:
+			return self.interval
+		(grain,) = grains
+		if not self.interval or GRAIN_ORDER.index(grain) > GRAIN_ORDER.index(self.interval):
+			return grain
+		return self.interval
+
+	def column_grain(self, metric) -> str | None:
+		"""The grain of the period column a value is dated by: a saved result's (`Dataset Column`
+		`grain`), or an earlier step's own period (its interval). None for a date of days."""
+		step = self.steps.get(getattr(metric, "step", None))
+		if isinstance(step, DatasetStep):
+			return datasets.column_grain(step.dataset, metric.date_field)
+		if isinstance(step, Spec) and metric.date_field == PERIOD and step.interval in GRAINS:
+			return step.interval
+		return None
 
 	def ended_by_age(self, bounds, held=()):
 		"""A filter "at least 30 days ago" on the date every number is dated by, the query's or one
@@ -1609,7 +1637,7 @@ class Query:
 		r = self.range
 		if r is None or getattr(r, "unit", None) == "fiscal_year":
 			return None
-		start, end = range_bounds(r, interval=self.interval)
+		start, end = range_bounds(r, interval=self.range_interval())
 		day = lambda d: str(d.date() if isinstance(d, datetime.datetime) else d) if d else None  # noqa: E731
 		return day(start), day(end)
 

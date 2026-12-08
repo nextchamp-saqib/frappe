@@ -121,7 +121,7 @@ def step_columns(result_columns: list[dict], names: list[str] | None = None) -> 
 				else None,
 				"ignore_user_permissions": c.get("ignore_user_permissions"),
 				# a period keeps its grain: grouped again, it is still a time axis
-				"interval": c.get("interval") if c.get("kind") == "time" else None,
+				"interval": c.get("interval") if c.get("kind") in ("time", "column") else None,
 				# a Check is read as a whole number, and said Yes or No wherever it is shown
 				"check": True if c.get("fieldtype") == "Check" else None,
 				**amount_currency(c, by_name),

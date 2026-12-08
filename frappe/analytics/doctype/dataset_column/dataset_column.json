@@ -12,7 +12,8 @@
   "options",
   "ignore_user_permissions",
   "metric",
-  "level_date"
+  "level_date",
+  "grain"
  ],
  "fields": [
   {
@@ -76,12 +77,21 @@
    "fieldtype": "Data",
    "label": "Level Date",
    "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.grain",
+   "description": "The period each date of the column stands for, in a Dataset defined in steps: a month's rows are dated its first day and read as \"Sep 2026\", and a range takes whole periods of it.",
+   "fieldname": "grain",
+   "fieldtype": "Select",
+   "label": "Grain",
+   "options": "\nday\nweek\nmonth\nquarter\nyear",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-08 12:00:00.000000",
+ "modified": "2026-12-08 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset Column",

@@ -109,6 +109,12 @@ class Dataset(Document):
 			if not self.columns:
 				for c in given:
 					self.append("columns", c)
+			# what a column holds is its steps' to say, saved again with them
+			meanings = {c["fieldname"]: c for c in given}
+			for c in self.columns:
+				if own := meanings.get(c.fieldname):
+					for key in ("metric", "level_date", "grain"):
+						c.set(key, own.get(key))
 		else:
 			names, rows = datasets.dataset_rows(self, datasets.SAMPLE, label)
 			if not self.columns:

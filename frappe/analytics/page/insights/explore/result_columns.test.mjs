@@ -348,3 +348,20 @@ test("a grouping by the company that says a currency keeps its name; a later ste
     ["Currency of Net Sales", "Currency of Outstanding Amount"]
   );
 });
+
+test("a saved result's month column reads as its month, whatever its name (ticket 227)", () => {
+  const columns = [{ name: "month", fieldtype: "Date", interval: "month" }];
+  const [row] = list_rows(columns, [{ month: "2026-11-01" }], {
+    locale: "en-GB",
+  });
+  assert.equal(row.month, "Nov 2026");
+  // a plain date stays a day
+  const [plain] = list_rows(
+    [{ name: "billed_on", fieldtype: "Date" }],
+    [{ billed_on: "2026-09-01" }],
+    {
+      day: (v) => `day ${v}`,
+    }
+  );
+  assert.equal(plain.billed_on, "day 2026-09-01");
+});

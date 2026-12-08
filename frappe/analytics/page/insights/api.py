@@ -1562,11 +1562,15 @@ def get_rows(
 	sort, a page, and a count of the matching rows. `time_range` on `date_field` is a period only
 	the server can bound (a fiscal year, the last hours), as a request adds it to a query."""
 	check_enabled()
-	query = engine.as_steps(parse_rows(rows))
+	parsed = parse_rows(rows)
+	query = engine.as_steps(parsed)
 	time_range = parse_range(loads(time_range), "time_range") if time_range else query.range
 	date_field = date_field or query.date_field
 	if time_range and date_field:
-		bounds = range_bounds(time_range, query.filters)
+		# a saved result's month column is read by whole months, as a chart on it reads it
+		bounds = range_bounds(
+			time_range, query.filters, datasets.column_grain(parsed.source.dataset, date_field)
+		)
 		# the period is a filter of the rows' own, checked as each of them is
 		period = range_filters(date_field, *bounds)
 		query = replace(query, filters=(*query.filters, *period))
