@@ -147,6 +147,11 @@ class TestMetricVariants(IntegrationTestCase):
 			in_words(parse_stored_metric(only.spec, only.name)),
 			f"Share of {BASE} where Status is Open, counting only those where Priority is High",
 		)
+		# Explore says the same greyed under the saved share's value
+		[found] = search_metrics(names=[only.name])
+		self.assertEqual(found["filter_words"], ["counting only those where Priority is High"])
+		[found] = search_metrics(names=["MV Open %"])
+		self.assertEqual(found["filter_words"], [])
 		# a share inline in a chart, as Explore writes it, with its own filters
 		inline = {
 			"key": "s",

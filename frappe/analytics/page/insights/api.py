@@ -1944,6 +1944,9 @@ def own_filter_words(metric, depth: int = 0) -> list[str]:
 	own = [_narrow_said(f, source) for f in metric.filters]
 	if base := variant_of(metric):
 		return [*own_filter_words(engine.read_metric(base), depth + 1), *own]
+	# a share's filters narrow both its sides: said as its page says them, not as a condition on it
+	if own and share_of(metric):
+		return [_("counting only those where {0}").format(_(" and ").join(own))]
 	return own
 
 
