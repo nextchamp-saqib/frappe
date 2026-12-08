@@ -127,11 +127,7 @@ const count_words = computed(() => {
 const empty_words = computed(() =>
 	search.value.trim()
 		? __('No dataset named "{0}"', [search.value.trim()])
-		: writer.value
-		? __(
-				"No datasets yet. A Dataset is a SELECT on this site's database, read like a DocType."
-		  )
-		: __("No dataset is shared with you yet.")
+		: __("No datasets yet")
 );
 </script>
 

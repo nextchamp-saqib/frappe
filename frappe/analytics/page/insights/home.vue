@@ -565,10 +565,11 @@ const CARD =
 							@click="go(host, CHARTS_LIST)"
 						/>
 					</div>
-					<!-- its text starts on the heading's left edge: the row's hover surface reaches into the
-					     gutter, as a Desk list's does (quiet screens, rule 6) -->
+					<!-- its text starts on the heading's left edge and ends 12px in from the right, under
+					     All charts' arrow: the row's hover surface reaches into the left gutter, as a Desk
+					     list's does (quiet screens, rule 6) -->
 					<ListTable
-						class="-mx-3"
+						class="-ml-3 w-[calc(100%+0.75rem)]"
 						:columns="CHART_COLUMNS"
 						:rows="home.charts"
 						:href="(c) => chart_href(c.name)"

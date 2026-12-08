@@ -83,12 +83,14 @@ function add(e) {
 		<div v-if="count" class="flex flex-col gap-1.5">
 			<slot />
 		</div>
+		<!-- an empty section is one muted line, whole on hover (quiet screens, rule 6) -->
 		<p
 			v-else-if="empty"
-			class="flex h-7 items-center text-base text-ink-gray-5"
+			class="flex h-7 min-w-0 items-center text-sm text-ink-gray-4"
+			:title="empty"
 			data-section-empty
 		>
-			{{ empty }}
+			<span class="truncate">{{ empty }}</span>
 		</p>
 	</section>
 </template>

@@ -188,17 +188,12 @@ const empty_words = computed(() =>
 </script>
 
 <template>
-	<!-- none yet: what a saved column is, and where one is made -->
+	<!-- none yet: one line and the way to make one, as a Desk list's empty state (quiet screens, rule 6) -->
 	<ResultState
 		v-if="all && !all.length && !error"
 		kind="empty"
 		icon="lucide-square-function"
 		:message="__('No saved columns yet')"
-		:detail="
-			__(
-				'A new column made in Explore, such as Days to First Paid, is saved on its DocType or Dataset from the column: Save on Workspaces. Every chart and Metric on it can then use it.'
-			)
-		"
 		:actions="[{ key: 'explore', label: __('Open Explore'), icon: 'lucide-compass' }]"
 		data-columns="none"
 		@action="go(host, explore_href())"

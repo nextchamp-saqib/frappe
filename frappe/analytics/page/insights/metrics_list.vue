@@ -154,9 +154,7 @@ const count_words = computed(() => {
 	return n === 1 ? __("1 metric") : __("{0} metrics", [n]);
 });
 const empty_words = computed(() =>
-	search.value.trim()
-		? __('No metric named "{0}"', [search.value.trim()])
-		: __("No metrics yet. In Explore, a value's ⋯ saves it as a metric.")
+	search.value.trim() ? __('No metric named "{0}"', [search.value.trim()]) : __("No metrics yet")
 );
 const when = (value) => relative_time(value, host.locale, host.timezone);
 const changed = (m) => `${m.modified_by} · ${when(m.modified)}`;

@@ -1,7 +1,9 @@
 <script setup>
 // One list of the product's records (charts, dashboards, metrics) on the island's table
-// (list_table.vue, grammar N2): a search, a count, a column head that sorts, a row that opens, and
-// a row's ⋯. The screen that uses it reads the rows and says the words; a cell is the row's value
+// (list_table.vue, grammar N2), in a Desk list view's look (quiet screens, rule 5): a search, a
+// count, a head on a grey band that sorts, a row that opens, and a row's ⋯. Its heads sort, not
+// @framework/ui's SortBy: the columns are worked out ("Reads", "Used by"), not the DocType's fields
+// SortBy offers. The screen that uses it reads the rows and says the words; a cell is the row's value
 // unless the screen fills its `cell-<key>` slot. On a phone the title and its ⋯ stay.
 import { computed, ref } from "vue";
 import { Alert, TextInput } from "frappe-ui";
@@ -67,11 +69,13 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 		<!-- home's column: every list screen starts at the page title, as home does (critic 6 #36) -->
 		<div class="mx-auto flex max-w-6xl flex-col gap-4 px-4 pb-12 pt-4">
 			<div class="flex flex-wrap items-center justify-between gap-3">
+				<!-- as a Desk list view's standard filter: the box says Search, what it searches is the
+				     page's (quiet screens, rule 1) -->
 				<TextInput
 					v-model="search"
-					class="w-full sm:w-72"
+					class="w-full sm:w-60"
 					type="text"
-					:placeholder="search_label"
+					:placeholder="__('Search')"
 					:aria-label="search_label"
 					v-bind="data('search')"
 				>
@@ -105,7 +109,7 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 			/>
 			<p
 				v-else-if="rows && !rows.length"
-				class="text-p-base text-ink-gray-5"
+				class="text-p-sm text-ink-gray-4"
 				v-bind="data('empty')"
 			>
 				{{ empty_words }}
@@ -119,6 +123,7 @@ defineExpose({ anchor: (row) => table.value?.anchor(row) || null });
 				:loading="!rows"
 				:sort="{ key: sort.by, direction: sort.order }"
 				sortable
+				band
 				:href="href"
 				:menu="menu"
 				:row_attrs="(r) => ({ [`data-${name}-row`]: r.name })"

@@ -19,6 +19,9 @@
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
 // - `scroll` with more than 200 rows: only the rows near the box's view are mounted (`virtual`);
 // - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
+// - `grid`: a table of data (quiet screens, rule 5), the Insights app's data table look from these
+//   parts: 32px rows, a line between columns, each cell padded 8px, heads in dark medium text
+//   with the column's kind as an icon (`head_icon`), a muted row number (`muted`).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button, Dropdown, Skeleton } from "frappe-ui";
 import {
@@ -82,6 +85,10 @@ const props = defineProps({
 	// false: the caller draws the ‹ › (it hears `sideways` and calls `slide`), as a result puts
 	// them in its foot beside its count; true: under the table
 	own_buttons: { type: Boolean, default: true },
+	// the data table's look (above): every result's table, never a list of records
+	grid: { type: Boolean, default: false },
+	// a list of records: its head on a grey band, as a Desk list view's (quiet screens, rule 5)
+	band: { type: Boolean, default: false },
 });
 const emit = defineEmits(["sort", "open", "menu-open", "sideways"]);
 
@@ -116,6 +123,18 @@ const DIVIDERS = {
 	base: "",
 	card: "dark:[&_[data-slot=list-divider]]:border-outline-gray-2 dark:[&_[data-slot=list-header-border]]:border-outline-gray-2",
 };
+// a Desk list view's head: a rounded grey band with no line under it
+const BAND = "rounded-[10px] bg-surface-gray-2 [&_[data-slot=list-header-border]]:hidden mb-1";
+// the grid's lines and padding, on frappe-ui's own cells (frappe-ui's List draws no column lines)
+const GRID = [
+	"[--list-gap:0px] [--list-row-padding-x:0px]",
+	"[&_[data-slot=list-cell]]:self-stretch [&_[data-slot=list-cell]]:px-2",
+	"[&_[data-slot=list-cell]]:border-r [&_[data-slot=list-cell]]:border-outline-gray-1",
+	"[&_[data-slot=list-header-cell]]:self-stretch [&_[data-slot=list-header-cell]]:px-2",
+	"[&_[data-slot=list-header-cell]]:border-r [&_[data-slot=list-header-cell]]:border-outline-gray-1",
+	"[&_[data-slot=list-header-cell]_button]:text-ink-gray-8 [&_[data-slot=list-header-cell]]:text-ink-gray-8",
+	"[&_[data-slot=list-header-cell]]:font-medium",
+].join(" ");
 const hide = (c) =>
 	fit.value
 		? fit.value.dropped.has(c.key)
@@ -324,6 +343,24 @@ const widest = computed(() => {
 	});
 });
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+// the grid's cells hold their own padding (px-2, both sides): a track is its text and that
+const GRID_PAD = 16;
+const GRID_ICON = 18; // a head's kind icon and its gap
+const padded = (c) => {
+	const add = (x) => (x ? x + GRID_PAD : x);
+	if (c.fixed != null) return { ...c, fixed: c.fixed + GRID_PAD };
+	const head = c.head ? c.head + GRID_PAD + GRID_ICON : c.head;
+	const head_word = c.head_word ? c.head_word + GRID_PAD + GRID_ICON : c.head_word;
+	return {
+		...c,
+		value: add(c.value),
+		head,
+		head_word,
+		keep: add(c.keep),
+		name: add(c.name),
+		distinct: add(c.distinct),
+	};
+};
 const px = (w) => {
 	const m = /^(\d+(?:\.\d+)?)(px|rem)$/.exec(w || "");
 	return m ? Number(m[1]) * (m[2] === "rem" ? rem() : 1) : null;
@@ -347,6 +384,15 @@ function plan_for(shown, soft = false) {
 			  }
 	);
 	if (props.menu) cols.push({ fixed: 2 * rem(), value: 0 });
+	if (props.grid)
+		return plan_columns(cols.map(padded), edges.width.value, {
+			gap: 0,
+			pad: 0,
+			least: 4 * rem() + GRID_PAD,
+			ease: 6 * rem() + GRID_PAD,
+			cap: [8 * rem() + GRID_PAD, 16 * rem() + GRID_PAD],
+			shade: props.scroll ? 2.5 * rem() : 0,
+		});
 	return plan_columns(cols, edges.width.value, {
 		least: 4 * rem(),
 		ease: 6 * rem(),
@@ -376,8 +422,9 @@ const fit = computed(() => {
 	for (const { c } of shown) dropped.delete(c.key);
 	// each column's width as drawn: the one that grows takes what is left
 	const left = plan.scroll ? 0 : Math.floor(edges.width.value) - plan.total;
+	const inner = props.grid ? GRID_PAD : 0;
 	const widths = Object.fromEntries(
-		shown.map(({ c }, i) => [c.key, plan.widths[i] + (i === plan.grow ? left : 0)])
+		shown.map(({ c }, i) => [c.key, plan.widths[i] + (i === plan.grow ? left : 0) - inner])
 	);
 	return {
 		tracks: plan_tracks(plan),
@@ -392,7 +439,8 @@ function head_text(c) {
 	const label = String(c.label || "");
 	const room = fit.value?.widths[c.key];
 	if (!room || !ruler.value) return label;
-	return cut_at_word(label, room - mark(c), (x) => widest_of([x], false, true)) ?? label;
+	const icon = props.grid && c.head_icon ? GRID_ICON : 0;
+	return cut_at_word(label, room - mark(c) - icon, (x) => widest_of([x], false, true)) ?? label;
 }
 // a fitted text as its cell shows it: cut at a word, or null when it is whole
 function cut(c, t) {
@@ -454,13 +502,17 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 			@scroll.passive="scroll && edges.update()"
 		>
 			<List
-				class="w-full list-gap-4 list-row-px-3"
+				class="w-full"
+				:class="grid ? GRID : 'list-gap-4 list-row-px-3'"
 				:style="{ minWidth: min_width ?? fit?.min_width }"
 				:columns="template"
-				:row-height="44"
+				:row-height="grid ? 32 : 44"
 				:aria-busy="loading || undefined"
 			>
-				<ListHeader v-if="header" :class="scroll ? ['sticky top-0 z-10', bg] : ''">
+				<ListHeader
+					v-if="header"
+					:class="[scroll ? ['sticky top-0 z-10', band ? '' : bg] : '', band && BAND]"
+				>
 					<template v-for="(c, i) in columns" :key="c.key">
 						<slot
 							name="head"
@@ -484,23 +536,38 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 										data-list-head-menu
 										:data-head="c.key"
 										:title="head_text(c) === c.label ? undefined : c.label"
+										><template v-if="grid && c.head_icon" #prefix
+											><span
+												:class="c.head_icon"
+												class="block size-3.5 text-ink-gray-5"
+												aria-hidden="true" /></template
 										>{{ head_text(c) }}</ListHeaderCellSort
 									>
 								</Dropdown>
 							</TooltipProvider>
 							<ListHeaderCellSort
-								v-else-if="sortable && !loading"
+								v-else-if="sortable && !loading && c.sortable !== false"
 								:class="[hide(c), pin(i, true), resting(c) && RESTING]"
 								:align="c.align"
 								:direction="dir(c)"
 								:title="head_text(c) === c.label ? undefined : c.label"
 								@click="toggle(c)"
+								><template v-if="grid && c.head_icon" #prefix
+									><span
+										:class="c.head_icon"
+										class="block size-3.5 text-ink-gray-5"
+										aria-hidden="true" /></template
 								>{{ head_text(c) }}</ListHeaderCellSort
 							>
 							<ListHeaderCell
 								v-else
 								:class="[hide(c), pin(i, true), end(c) && 'justify-end']"
 								:title="head_text(c) === c.label ? undefined : c.label"
+								><template v-if="grid && c.head_icon" #prefix
+									><span
+										:class="c.head_icon"
+										class="block size-3.5 text-ink-gray-5"
+										aria-hidden="true" /></template
 								>{{ head_text(c) }}</ListHeaderCell
 							>
 						</slot>
@@ -555,8 +622,12 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 								hide(c),
 								pin(i),
 								end(c) && 'justify-end tabular-nums',
-								i === 0 ? 'gap-2 text-ink-gray-8' : 'text-ink-gray-7',
-								'text-base',
+								c.muted
+									? 'text-sm text-ink-gray-5'
+									: [
+											i === 0 ? 'gap-2 text-ink-gray-8' : 'text-ink-gray-7',
+											'text-base',
+									  ],
 							]"
 							:style="cell_style?.(item.row, c)"
 							@click="clicked = c.key"

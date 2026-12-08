@@ -209,9 +209,7 @@ const count_words = computed(() => {
 	return n === 1 ? __("1 chart") : __("{0} charts", [n]);
 });
 const empty_words = computed(() =>
-	search.value.trim()
-		? __('No chart named "{0}"', [search.value.trim()])
-		: __("No charts yet. Explore a DocType and save what you build as a chart.")
+	search.value.trim() ? __('No chart named "{0}"', [search.value.trim()]) : __("No charts yet")
 );
 const used_words = (c) =>
 	c.dashboards.length === 0

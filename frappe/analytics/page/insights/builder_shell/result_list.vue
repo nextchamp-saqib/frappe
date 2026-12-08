@@ -64,8 +64,31 @@ function tone(r, c) {
 }
 // a number and a date are figures, never cut; a period's date neither, only its note; an ID or
 // a code is read whole by its values (list_table.vue fits the columns, totals included)
-const columns = computed(() =>
-	props.columns.map((c) => ({
+// a head says its column's kind as the panel's items do: a date, a number, a link, a text
+const head_icon = (c) =>
+	c.type === "date" || ["Date", "Datetime"].includes(c.fieldtype)
+		? "lucide-calendar"
+		: is_numeric(c)
+		? "lucide-hash"
+		: c.fieldtype === "Link"
+		? "lucide-link"
+		: "lucide-type";
+// the row's number first, as a data table numbers its rows (quiet screens, rule 5)
+const NUMBER = {
+	key: "\u0000n",
+	label: "",
+	width: "3rem",
+	align: "end",
+	muted: true,
+	sortable: false,
+	format: (_, row) => String(row["\u0000n"]),
+};
+const numbered = computed(() =>
+	props.state === "rows" ? props.rows.map((r, i) => ({ ...r, "\u0000n": i + 1 })) : []
+);
+const columns = computed(() => [
+	NUMBER,
+	...props.columns.map((c) => ({
 		key: c.key,
 		label: c.label,
 		width: c.width,
@@ -73,9 +96,11 @@ const columns = computed(() =>
 		keep: c.keep_key ? (row) => row[c.keep_key] : undefined,
 		align: is_numeric(c) ? "end" : undefined,
 		format: (_, row) => text(row, c),
-		blank: c.blank || __("empty"),
-	}))
-);
+		// an absent value is a muted dash (quiet screens, rule 4)
+		blank: c.blank || "—",
+		head_icon: head_icon(c),
+	})),
+]);
 </script>
 
 <template>
@@ -97,13 +122,17 @@ const columns = computed(() =>
 		scroll
 		:own_buttons="own_buttons"
 		:columns="columns"
-		:rows="state === 'rows' ? rows : []"
+		grid
+		:rows="numbered"
 		:row_key="(r, i) => r[row_key] ?? i"
 		:sort="sort"
 		:sortable="sortable && state === 'rows'"
 		:head_menu="
 			head_menu && state === 'rows'
-				? (c) => head_menu(props.columns.find((f) => f.key === c.key))
+				? (c) => {
+						const column = props.columns.find((f) => f.key === c.key);
+						return column ? head_menu(column) : null;
+				  }
 				: null
 		"
 		:clickable="open_rows"
@@ -118,7 +147,7 @@ const columns = computed(() =>
 	>
 		<template v-for="d in drawn" :key="d.key" #[`cell-${d.key}`]="{ row }">
 			<span v-if="value_text(row, by_key[d.key]) === null" class="text-ink-gray-4">{{
-				d.blank || __("empty")
+				d.blank || "—"
 			}}</span>
 			<span v-else class="truncate"
 				><span :class="tone(row, d)">{{ value_text(row, by_key[d.key]) }}</span

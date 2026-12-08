@@ -208,7 +208,7 @@ const count_words = computed(() => {
 const empty_words = computed(() =>
 	search.value.trim()
 		? __('No dashboard named "{0}"', [search.value.trim()])
-		: __("No dashboards yet. Make a chart in Explore and add it to a dashboard.")
+		: __("No dashboards yet")
 );
 const when = (value) => relative_time(value, host.locale, host.timezone);
 const changed = (r) => `${r.modified_by} · ${when(r.modified)}`;

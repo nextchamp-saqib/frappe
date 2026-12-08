@@ -131,16 +131,11 @@ const empty_words = computed(() =>
 		v-if="refused"
 		kind="refused"
 		:message="__('You cannot open Data Sources')"
-		:detail="
-			__(
-				'A Data Source holds another database\'s address and login, so only a System Manager sees one.'
-			)
-		"
 		:actions="refused_ways(__)"
 		data-data-sources="refused"
 		@action="(k) => refused_go(host, k)"
 	/>
-	<!-- none yet: what a Data Source is, and the way to make one -->
+	<!-- none yet: one line and the way to make one, as a Desk list's empty state (quiet screens, rule 6) -->
 	<ResultState
 		v-else-if="all && !all.length && !error"
 		kind="empty"
