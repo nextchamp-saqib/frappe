@@ -14,7 +14,7 @@ import { clock_text, error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { convert_words, reading_words } from "../chart/chart_config.js";
-import { currency_line, result_about, result_faults } from "../chart/about_lines.js";
+import { currency_line, period_dates, result_about, result_faults } from "../chart/about_lines.js";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import { types_of, why_not_of } from "../builder_shell/chart_options.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -380,13 +380,21 @@ const about_parts = computed(() => {
 		// a Number's figure names its own period, as its card does (S6)
 		period: card_period({
 			figure: number_card.value?.period || "",
-			range: period && period + reading_words(result.value?.columns || [], { __ }),
+			range:
+				period &&
+				period_dates(period, r?.covers, day, __) +
+					reading_words(result.value?.columns || [], { __ }),
 		}),
 		filters: own_conditions.value,
 		currency: currency_line(convert_words(result.value?.convert, { __ }, { why_said: true })),
 		shows: shown_after.value,
 		read: table.value?.read_from || (live ? __("Live, at {0}", [live]) : ""),
-		notes: [...result_about(r, { __ }), ...(number_card.value?.notes || [])],
+		// what it cannot draw as set, or shows as a table, and why: no fault (choice 39 A)
+		notes: [
+			...(drawn.value?.notes || []),
+			...result_about(r, { __ }),
+			...(number_card.value?.notes || []),
+		],
 		faults: [
 			...(ex.stale.value
 				? [{ key: "stale", label: __("Refresh"), text: ex.stale.value.text }]
@@ -1309,6 +1317,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:rows="rows_chart.rows"
 							:options="chart_options"
 							:card="false"
+							:say_notes="false"
 							@drawn="(d) => (drawn = d)"
 						/>
 						<AnalyticsChart
@@ -1323,17 +1332,10 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 							:covers="result.covers || null"
 							:options="chart_options"
 							:card="false"
+							:say_notes="false"
 							@drawn="(d) => (drawn = d)"
 						/>
 					</div>
-					<p
-						v-if="drawn_as_table && drawn.notes.length"
-						class="flex items-start gap-2 text-sm text-ink-gray-6"
-						data-explore="chart-note"
-					>
-						<span class="lucide-info mt-0.5 size-4 shrink-0" aria-hidden="true" />
-						{{ drawn.notes[0] }}
-					</p>
 				</template>
 				<div
 					v-if="number_failed"

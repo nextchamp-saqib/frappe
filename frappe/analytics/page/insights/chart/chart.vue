@@ -33,6 +33,8 @@ const props = defineProps({
 	order: { type: Array, default: null },
 	// what the chart sits on: a table's sticky parts take its colour
 	surface: { type: String, default: "card" },
+	// false where the page says its notes in a chart's description (choice 39 A): they are no fault
+	say_notes: { type: Boolean, default: true },
 	// the last day of the result's range, for `options.axis_to_range_end`
 	range_end: { type: String, default: null },
 	// the days the result read (its `covers`): a Number's change is only against a period read
@@ -266,7 +268,9 @@ function on_number_open() {
 				</template>
 			</component>
 		</ChartCard>
-		<ChartNote v-for="note in notes" :key="note" :note="note" />
+		<template v-if="say_notes"
+			><ChartNote v-for="note in notes" :key="note" :note="note"
+		/></template>
 	</div>
 </template>
 
