@@ -27,6 +27,7 @@ import {
 	type_current,
 	type_icon,
 	type_level,
+	type_tag,
 	type_words,
 } from "./columns.js";
 
@@ -37,7 +38,7 @@ const props = defineProps({
 	// the columns are those of the query as it stands: else they wait for a run
 	columns_ready: { type: Boolean, default: true },
 	columns_empty: { type: String, default: "" },
-	// the DocTypes its query reads, and how many rows its last run gave
+	// the DocTypes its query reads, and how many rows the table counts
 	reads: { type: Array, default: () => [] },
 	total: { type: Number, default: null },
 	readonly_note: { type: String, default: "" },
@@ -181,7 +182,6 @@ const told = computed(() =>
 			roles: props.doc.roles,
 			reads: props.reads,
 			limits: limiting_doctypes(props.doc.columns),
-			total: props.total,
 		},
 		__
 	)
@@ -226,7 +226,8 @@ if (props.can_write)
 				<Item
 					:icon="type_icon(c.fieldtype)"
 					:label="c.label || c.fieldname"
-					:value="type_words(c, doc.key_column, __, doc.title_column, doc.columns)"
+					:value="type_tag(c, doc.key_column, __, doc.title_column)"
+					:about="type_words(c, doc.key_column, __, doc.title_column, doc.columns)"
 					:broken="can_write ? column_problem(c, doc.columns, __) : ''"
 					:active="open?.col === c"
 					:removable="false"
@@ -256,6 +257,7 @@ if (props.can_write)
 			:changed="stored_changed"
 			:asking="refresh_asking"
 			:query_kind="query_kind"
+			:shown_total="total"
 			@refresh="emit('refresh')"
 		/>
 		<Section

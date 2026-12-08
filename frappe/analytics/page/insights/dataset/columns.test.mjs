@@ -9,6 +9,7 @@ import {
   readers_line,
   stored_columns,
   type_level,
+  type_tag,
   type_words,
 } from "./columns.js";
 import { refusal } from "./refusals.js";
@@ -83,9 +84,8 @@ test("the readers' line names the DocTypes whose User Permissions do not apply, 
     readers_line({
       roles: ["Sales User"],
       reads: ["Version", "User"],
-      total: 8244,
     }),
-    `Each reader sees all ${(8244).toLocaleString()} rows: User Permissions on Version and User do not apply here.`
+    "Each reader sees every row: User Permissions on Version and User do not apply here."
   );
   assert.match(
     readers_line({ roles: [], reads: ["ToDo"] }),
@@ -103,9 +103,8 @@ test("the readers' line says the Link columns' User Permissions limit the rows",
       roles: ["Sales User"],
       reads: ["Sales Invoice"],
       limits: ["Company"],
-      total: 8244,
     }),
-    `Each reader sees those of its ${(8244).toLocaleString()} rows that their User Permissions on Company allow.`
+    "Each reader sees the rows their User Permissions on Company allow."
   );
   assert.match(
     readers_line({ roles: [], reads: [], limits: ["Company", "Customer"] }),
@@ -319,4 +318,38 @@ test("the Dataset page says a column as the Save as Dataset dialog does (ticket 
     "Amount in USD · Metric Net Revenue, a level for each Month"
   );
   assert.equal(type_words(columns[2]), "Text");
+});
+
+test("a column's item says its kind short, and what it is in full on hover (ticket 231)", () => {
+  const columns = [
+    { fieldname: "name", fieldtype: "Data" },
+    {
+      fieldname: "account",
+      fieldtype: "Link",
+      link_to: "Dataset",
+      options: "Billing Accounts",
+    },
+    { fieldname: "amount", fieldtype: "Currency", options: "currency" },
+    { fieldname: "currency", fieldtype: "Data", label: "Currency" },
+    { fieldname: "month", fieldtype: "Date", grain: "month" },
+    {
+      fieldname: "mrr",
+      fieldtype: "Currency",
+      options: "USD",
+      metric: "Recurring Revenue",
+    },
+  ];
+  assert.deepEqual(
+    columns.map((c) => type_tag(c, "name")),
+    ["Text · key", "Link", "Amount", "Text", "Date", "Amount"]
+  );
+  assert.equal(type_words(columns[1]), "Link to Dataset Billing Accounts");
+  assert.equal(
+    type_words(columns[2], null, undefined, null, columns),
+    "Amount, in each row's Currency"
+  );
+  assert.equal(
+    type_words(columns[5]),
+    "Amount in USD · Metric Recurring Revenue"
+  );
 });

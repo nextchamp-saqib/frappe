@@ -643,11 +643,8 @@ const said = computed(() => {
 	if (stale.value) return __("Changed since the last run");
 	const r = run.value;
 	if (!r) return "";
-	const n = r.total.toLocaleString(host.locale || undefined);
-	const line =
-		r.total === 1
-			? __("1 row · read in {0} s", [r.seconds])
-			: __("{0} rows · read in {1} s", [n, r.seconds]);
+	// how many rows: the table's footer says it
+	const line = __("Read in {0} s", [r.seconds]);
 	const out = r.left_out?.length || 0;
 	if (!out) return line;
 	return out === 1
@@ -1038,7 +1035,7 @@ const columns_empty = computed(() => {
 						:columns_ready="!can_write || !run_error || stale"
 						:columns_empty="columns_empty"
 						:reads="reads"
-						:total="run && !stale ? run.total : null"
+						:total="shown ? shown.total : null"
 						:readonly_note="readonly_note"
 						:copy_action="
 							changers?.standard && changers.can_duplicate ? duplicate : null

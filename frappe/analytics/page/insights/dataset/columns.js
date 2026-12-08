@@ -88,6 +88,16 @@ export function type_words(c, key_column = null, __ = ID, title_column = null, c
 	return key_column && c.fieldname === title_column ? __("{0} · title", [words]) : words;
 }
 
+/** The column's tag on its item: its kind alone ("Link", "Amount", "Date"), and whether it is the
+ * key or the title; what it links to, its currency or its Metric are `type_words`, on hover. */
+export function type_tag(c, key_column = null, __ = ID, title_column = null) {
+	const kind = __(
+		c.fieldtype === "Date" && GRAIN_WORDS[c.grain] ? "Date" : WORDS[c.fieldtype] || "Text"
+	);
+	if (key_column && c.fieldname === key_column) return __("{0} · key", [kind]);
+	return key_column && c.fieldname === title_column ? __("{0} · title", [kind]) : kind;
+}
+
 /** Why a column cannot be saved as it is, else "": a Link names a DocType, a Currency its currency. */
 export function column_problem(c, columns, __ = ID) {
 	if (to_dataset(c) && !c.options) return __("Pick the Dataset it links to");
@@ -368,9 +378,9 @@ export function and_list(names, __ = ID) {
  * The one line under the readers (choice 26 A), always. Where a Link column limits them (`limits`,
  * its DocTypes), a reader sees the rows their User Permissions on those allow; else every reader
  * sees every row, and the User Permissions of the DocTypes the query reads do not limit them here.
- * `total`: the rows of the last run, if known.
+ * How many rows there are is the table's footer's to say.
  */
-export function readers_line({ roles, reads, limits = [], total = null }, __ = ID) {
+export function readers_line({ roles, reads, limits = [] }, __ = ID) {
 	if (limits.length) {
 		const on = and_list(limits, __);
 		if (!roles.length)
@@ -378,14 +388,7 @@ export function readers_line({ roles, reads, limits = [], total = null }, __ = I
 				"Only System Managers read it. A reader you add sees the rows their User Permissions on {0} allow.",
 				[on]
 			);
-		if (total === null)
-			return __("Each reader sees the rows their User Permissions on {0} allow.", [on]);
-		return total === 1
-			? __("Each reader sees its 1 row if their User Permissions on {0} allow it.", [on])
-			: __(
-					"Each reader sees those of its {0} rows that their User Permissions on {1} allow.",
-					[total.toLocaleString(), on]
-			  );
+		return __("Each reader sees the rows their User Permissions on {0} allow.", [on]);
 	}
 	const where = reads.length ? and_list(reads, __) : "";
 	if (!roles.length)
@@ -397,13 +400,7 @@ export function readers_line({ roles, reads, limits = [], total = null }, __ = I
 			: __(
 					"Only System Managers read it. A reader you add sees every row it gives: User Permissions do not apply here."
 			  );
-	const rows =
-		total === null
-			? __("Each reader sees every row it gives")
-			: total === 1
-			? __("Each reader sees its 1 row")
-			: __("Each reader sees all {0} rows", [total.toLocaleString()]);
 	return where
-		? __("{0}: User Permissions on {1} do not apply here.", [rows, where])
-		: __("{0}: User Permissions do not apply here.", [rows]);
+		? __("Each reader sees every row: User Permissions on {0} do not apply here.", [where])
+		: __("Each reader sees every row: User Permissions do not apply here.");
 }

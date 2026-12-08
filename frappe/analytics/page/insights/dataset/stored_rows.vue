@@ -1,7 +1,7 @@
 <script setup>
 // The panel's Rows section (ticket 196): read live, or stored and refreshed hourly, daily or
 // weekly, as a select a System Manager sets and saves with the Dataset. Under it the last refresh:
-// when, how long, how many rows and the file's size, or why it failed, and Refresh now.
+// when, how long, the file's size and, when the table counts another number, the rows stored, or why it failed, and Refresh now.
 import { computed } from "vue";
 import { Button, Select } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -23,6 +23,8 @@ const props = defineProps({
 	// a Query Dataset (ticket 210): always stored, refreshed after its inputs too, its rows as of
 	// its oldest input's (`state.as_of`)
 	query_kind: { type: Boolean, default: false },
+	// the rows the table's footer counts: the refresh says its own count only when it differs
+	shown_total: { type: Number, default: null },
 });
 const emit = defineEmits(["refresh"]);
 const host = useHost();
@@ -68,7 +70,12 @@ const line = computed(() => {
 	if (!s.last_refreshed) return __("Not refreshed yet: it reads live until then.");
 	const words = { today: today(host.timezone), locale: host.locale };
 	const when = as_of_words(s.last_refreshed, words);
-	const rows = s.refreshed_rows === 1 ? __("1 row") : __("{0} rows", [number(s.refreshed_rows)]);
+	const rows =
+		props.shown_total === s.refreshed_rows
+			? ""
+			: s.refreshed_rows === 1
+			? __("1 row stored")
+			: __("{0} rows stored", [number(s.refreshed_rows)]);
 	return [
 		__("Refreshed {0}, in {1} s", [when, number(s.refresh_seconds)]),
 		rows,
