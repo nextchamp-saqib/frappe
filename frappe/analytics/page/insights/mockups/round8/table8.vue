@@ -25,15 +25,17 @@ const cell = (c, r) =>
 						class="h-9 px-3 text-sm font-normal text-ink-gray-5"
 						:class="c.kind === 'number' ? 'text-right' : 'text-left'"
 					>
-						<span class="inline-flex items-center gap-1">
-							{{ c.label }}
-							<span
-								v-if="marks[c.key]"
-								:class="marks[c.key]"
-								class="size-3.5 text-ink-gray-5"
-								aria-hidden="true"
-							/>
-						</span>
+						<slot name="head" :column="c">
+							<span class="inline-flex items-center gap-1">
+								{{ c.label }}
+								<span
+									v-if="marks[c.key]"
+									:class="marks[c.key]"
+									class="size-3.5 text-ink-gray-5"
+									aria-hidden="true"
+								/>
+							</span>
+						</slot>
 					</th>
 				</tr>
 			</thead>
@@ -48,7 +50,7 @@ const cell = (c, r) =>
 					<td
 						v-for="c in columns"
 						:key="c.key"
-						class="h-9 px-3 tabular-nums"
+						class="h-9 whitespace-nowrap px-3 tabular-nums"
 						:class="c.kind === 'number' ? 'text-right' : 'text-left'"
 					>
 						{{ cell(c, r) }}

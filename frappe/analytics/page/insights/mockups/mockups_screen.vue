@@ -61,6 +61,13 @@ const VIEWS = {
 	explore_cards: defineAsyncComponent(() => import("./round8/explore_cards_choice.vue")),
 	see_all: defineAsyncComponent(() => import("./round8/see_all_choice.vue")),
 	metric_card: defineAsyncComponent(() => import("./round8/metric_card_choice.vue")),
+	reads: defineAsyncComponent(() => import("./round8/reads_choice.vue")),
+	order_by: defineAsyncComponent(() => import("./round8/order_choice.vue")),
+	show_rows: defineAsyncComponent(() => import("./round8/show_choice.vue")),
+	chart_about: defineAsyncComponent(() => import("./round8/about_choice.vue")),
+	section_empty: defineAsyncComponent(() => import("./round8/empty_choice.vue")),
+	value_condition: defineAsyncComponent(() => import("./round8/condition_choice.vue")),
+	number_period: defineAsyncComponent(() => import("./round8/number_period_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
