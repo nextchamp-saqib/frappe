@@ -20,15 +20,19 @@ const props = defineProps({
 	permission: { type: Boolean, default: false },
 	loading: { type: Boolean, default: false },
 	error: { type: String, default: null },
-	// the spec's `order_by`: the rows come in it, and its column's head shows the arrow until a click
+	// the spec's `order_by`: the rows come in it, and each ordered column's head shows its arrow
+	// until a click
 	order: { type: Array, default: null },
+	// the page owns the order (Explore): a head's click is emitted as `sort` and the rows stay as
+	// the result gives them, in `order`; no sort of the table's own (ticket 230)
+	sorts_order: { type: Boolean, default: false },
 	// what it sits on, for its sticky head, foot and first column: "card" (a dashboard's) or "base"
 	surface: { type: String, default: "card" },
 	// not in a card (Explore, a saved chart): the table is framed as every other result is, its
 	// count under the frame, its rows as far in as theirs (critic 6 #35)
 	framed: { type: Boolean, default: false },
 });
-const emit = defineEmits(["row-click"]);
+const emit = defineEmits(["row-click", "sort"]);
 
 const sort = ref({ by: null, order: "asc" });
 
@@ -95,13 +99,17 @@ function tint(item, column) {
 	};
 }
 
-// a group's own order (`values`) is no column's direction: no arrow
-const saved = computed(() => {
-	const o = props.order?.[0];
-	if (!o || o.values || !columns.value.some((c) => c.name === o.by)) return null;
-	return { by: o.by, order: o.order || "asc" };
-});
-const sort_of = computed(() => (sort.value.by ? sort.value : saved.value));
+// each order's column shows its arrow; a group's own order (`values`) is no direction: none
+const saved = computed(() =>
+	(props.order || [])
+		.filter((o) => o?.by && !o.values && columns.value.some((c) => c.name === o.by))
+		.map((o) => ({ by: o.by, order: o.order || "asc" }))
+);
+const sort_of = computed(() => (sort.value.by && !props.sorts_order ? sort.value : saved.value));
+function sorted(s) {
+	if (props.sorts_order) emit("sort", s);
+	else sort.value = s;
+}
 </script>
 
 <template>
@@ -135,7 +143,7 @@ const sort_of = computed(() => (sort.value.by ? sort.value : saved.value));
 			:cell_style="tint"
 			:surface="surface"
 			data-result-table
-			@sort="(s) => (sort = s)"
+			@sort="sorted"
 			@open="on_row"
 		/>
 	</ChartContainer>

@@ -31,6 +31,8 @@ const props = defineProps({
 	totals: { type: Object, default: null },
 	// the spec's `order_by`, which a Table's head shows
 	order: { type: Array, default: null },
+	// the page owns the order: a Table's head click is emitted as `sort` (result_table.vue)
+	sorts_order: { type: Boolean, default: false },
 	// what the chart sits on: a table's sticky parts take its colour
 	surface: { type: String, default: "card" },
 	// false where the page says its notes in a chart's description (choice 39 A): they are no fault
@@ -112,7 +114,7 @@ const parsed = computed(() => {
 const config = computed(() => parsed.value.config);
 // what was drawn, for a page that shows the rows too: a chart that could not be drawn is a table,
 // with the notes that say why
-const emit = defineEmits(["drawn"]);
+const emit = defineEmits(["drawn", "sort"]);
 watch(
 	() => [config.value?.type || null, (config.value?.notes || []).join("\n")],
 	([type]) => emit("drawn", { type, notes: config.value?.notes || [] }),
@@ -227,9 +229,11 @@ function on_number_open() {
 				:permission="is_permission || is_hint"
 				v-bind="shared"
 				:order="order"
+				:sorts_order="sorts_order"
 				:surface="surface"
 				:framed="!card"
 				@row-click="on_select"
+				@sort="(s) => emit('sort', s)"
 			>
 				<template v-if="$slots.title_suffix" #title-suffix
 					><slot name="title_suffix"

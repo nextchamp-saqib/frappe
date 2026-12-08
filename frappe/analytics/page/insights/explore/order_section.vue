@@ -9,7 +9,7 @@
 // A list (rows, not grouped) has its Order too, by its fields; a grouped step whose only grouping
 // is a date by its grain keeps time's order, and has none.
 // Show (a grouped step): a list of the usual ones, All, Top 5, 10 and 20, Bottom 5 and 10, the
-// one the chart holds when it is another number, and "Rest as Others" at its foot.
+// one the chart holds when it is another number, and "Rest as Other" at its foot.
 // An empty Order is its heading and its + (pick 40 B).
 import { computed, inject, nextTick, ref } from "vue";
 import { Tree } from "frappe-ui";
@@ -20,7 +20,7 @@ import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
 import { field_icon } from "../builder_shell/use_field_picker.js";
-import { MAX_ORDERS, mode, orders_of, other_after, reads_groups } from "./state.js";
+import { MAX_ORDERS, mode, other_after, other_fits, reads_groups } from "./state.js";
 import {
 	dir_words,
 	flipped,
@@ -33,7 +33,8 @@ import {
 	show_change,
 	show_key,
 	show_level,
-	show_words,
+	show_about,
+	show_label,
 	unused_columns,
 	values_to_order,
 	with_column,
@@ -54,8 +55,12 @@ const labels = computed(() => ex.labels.value);
 // a sort names a value by its label (the panel) or its key (a column head)
 const names = computed(() => labels.value.map((l, k) => [l, ex.value_keys.value[k]]));
 // the groupings a currency way added ("In each company"), which Show's reason names
+// and the ones the product keeps amounts apart by, which no item shows
+const hidden = (c) => Boolean(ex.hides_group?.(ex.at.value, c));
 const added = computed(() =>
-	groups.value.map((g) => g.column).filter((c) => ex.by_way?.value.has(`${ex.at.value}:${c}`))
+	groups.value
+		.map((g) => g.column)
+		.filter((c) => ex.by_way?.value.has(`${ex.at.value}:${c}`) || hidden(c))
 );
 const parts = computed(() => ({
 	groups: groups.value,
@@ -73,7 +78,7 @@ const columns = computed(() =>
 	is_list.value
 		? list_order_columns(ex.fields.value)
 		: grouped.value
-		? order_columns(parts.value)
+		? order_columns({ ...parts.value, groups: groups.value.filter((g) => !hidden(g.column)) })
 		: []
 );
 const shows_order = computed(() => is_list.value || grouped.value);
@@ -230,14 +235,26 @@ const after = computed(
 		Boolean(ex.steps.value[ex.at.value + 1]?.filters.length) &&
 		!step.value?.group.some((g) => g.interval)
 );
+const no_other = computed(
+	() =>
+		other_refused.value ||
+		other_after(ex.steps.value, ex.at.value, labels.value, __) ||
+		(other_fits(step.value) ? "" : other_refusal(step.value, parts.value, __))
+);
+// the row says what shows; how the first N are taken is on its hover (ticket 230 review)
 const show_value = computed(() =>
-	show_words(step.value, parts.value, __, {
-		no_other: Boolean(
-			other_refused.value || other_after(ex.steps.value, ex.at.value, labels.value, __)
-		),
-		after: after.value,
-		each_currency: ex.ranks_each_currency.value,
-	})
+	show_label(step.value, parts.value, { no_other: Boolean(no_other.value) }, __)
+);
+const show_hover = computed(() =>
+	show_about(
+		step.value,
+		{
+			after: after.value,
+			each_currency: ex.ranks_each_currency.value,
+			no_other: no_other.value,
+		},
+		__
+	)
 );
 const other_why = computed(() =>
 	step.value
@@ -408,6 +425,7 @@ function closed() {
 		<Item
 			icon="lucide-list-filter"
 			:label="show_value"
+			:about="show_hover"
 			:removable="false"
 			:active="open?.what === 'show'"
 			:focus_key="`show:${ex.at.value}`"

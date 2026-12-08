@@ -133,11 +133,36 @@ export function show_words(
 	if (after) first = __("{0} after the filter", [first]);
 	if (!step.other) return first;
 	return other_fits(step) && !no_other
-		? __("{0} + Others", [first])
-		: __("{0}, no Others", [first]);
+		? __("{0} + Other", [first])
+		: __("{0}, no Other", [first]);
 }
 
 // -- Show as a list of the usual ones (pick 38 A, ticket 230)
+
+/** The Show row's words: "All", "Top 10", "Top 10 + Other"; nothing of how the first N are taken
+ * (`show_about` says that on hover). An Other the step cannot hold now is not said. */
+export function show_label(step, parts, { no_other = false } = {}, __ = fill) {
+	const first = show_name(show_key(step, parts), __);
+	return step.limit && step.other && other_fits(step) && !no_other
+		? __("{0} + Other", [first])
+		: first;
+}
+
+/** How the first N are taken, for the Show row's hover: in each currency, after the condition
+ * on the result, and why there is no Other the person asked for. Empty when there is nothing. */
+export function show_about(
+	step,
+	{ after = false, each_currency = false, no_other = "" } = {},
+	__ = fill
+) {
+	if (!step.limit) return "";
+	const n = Number(step.limit).toLocaleString();
+	const out = [];
+	if (each_currency) out.push(__("The first {0} of each currency.", [n]));
+	if (after) out.push(__("Taken from the rows the condition keeps.", [n]));
+	if (step.other && no_other) out.push(__("No Other: {0}.", [no_other]));
+	return out.join(" ");
+}
 
 /** The usual ones, as Show lists them: All, Top 5, 10 and 20, Bottom 5 and 10. */
 export const SHOW_KEYS = ["all", "top:5", "top:10", "top:20", "bottom:5", "bottom:10"];
@@ -168,7 +193,7 @@ export function show_name(key, __ = fill) {
 }
 
 /** The Show list's rows: the usual ones, and the one the step holds when it is another (Top 7),
- * where it would fall among them; then "Rest as Others", which a step that shows all, or whose
+ * where it would fall among them; then "Rest as Other", which a step that shows all, or whose
  * rest cannot be one row (`other_why`), cannot take. */
 export function show_level(step, parts, { other_why = "" } = {}, __ = fill) {
 	const now = show_key(step, parts);
@@ -200,7 +225,7 @@ export function show_level(step, parts, { other_why = "" } = {}, __ = fill) {
 				items: [
 					{
 						key: "others",
-						label: __("Rest as Others"),
+						label: __("Rest as Other"),
 						icon: others ? "lucide-square-check" : "lucide-square",
 						disabled: !step.limit || Boolean(other_why),
 						title: !step.limit ? __("All rows show: there is no rest") : other_why,
@@ -370,15 +395,10 @@ export function other_refusal(step, { groups, labels, added = [] }, __ = fill) {
 	if (groups.length !== 1) {
 		// the groupings named, so the person sees which one is too many (critic 4 F-16); one a
 		// currency way added says so
-		const kept = groups.filter((g) => added.includes(g.column)).map((g) => g.label);
-		if (kept.length)
-			return __(
-				"The rest as Other takes one grouping besides a date: {0} was added to keep each currency apart",
-				[kept.join(", ")]
-			);
-		return __("The rest as Other takes one grouping besides a date: this step groups by {0}", [
-			groups.map((g) => g.label).join(", "),
-		]);
+		// one short plain reason, no grouping the product added named (ticket 230 review)
+		if (groups.some((g) => added.includes(g.column)))
+			return __("Not with amounts in several currencies");
+		return __("Only with one grouping besides a date");
 	}
 	if (groups[0].ranges) return __("{0} is in ranges: each range shows", [groups[0].label]);
 	if (groups[0].each)

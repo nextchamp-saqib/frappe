@@ -11,7 +11,9 @@ import {
   moved_order,
   order_columns,
   order_rows,
+  show_about,
   show_change,
+  show_label,
   show_key,
   show_level,
   unused_columns,
@@ -53,7 +55,7 @@ test("at rest the items say what holds: A to Z and All; a limit ranks by the fir
   assert.equal(order_words(s, parts(s)), "High to low");
   assert.equal(show_words(s, parts(s)), "Top 15");
   s.other = true;
-  assert.equal(show_words(s, parts(s)), "Top 15 + Others");
+  assert.equal(show_words(s, parts(s)), "Top 15 + Other");
   // the engine takes the first N of each currency the groups keep apart (critic 5 A-12)
   s.other = false;
   assert.equal(
@@ -108,11 +110,11 @@ test("the rest as Other is refused, with the reason, where it cannot be one righ
   // the groupings are named, and one a currency way added says why it is there (critic 4 F-16)
   assert.match(
     other_refusal(s, parts(s)),
-    /one grouping besides a date: this step groups by Customer, Territory/
+    /Only with one grouping besides a date/
   );
   assert.match(
     other_refusal(s, { ...parts(s), added: ["territory"] }),
-    /Territory was added to keep each currency apart/
+    /Not with amounts in several currencies/
   );
   s.group = [{ field: "customer" }];
   s.numbers = [
@@ -178,15 +180,15 @@ test("critic 5 A-1, C-11: Show says an Other the step cannot hold, and first N t
   s.other = true;
   assert.equal(
     show_words(s, parts(s), undefined, { no_other: true }),
-    "Top 10, no Others"
+    "Top 10, no Other"
   );
   assert.equal(
     show_words(s, parts(s), undefined, { after: true }),
-    "Top 10 after the filter + Others"
+    "Top 10 after the filter + Other"
   );
   // a second grouping takes Other away: said, not dropped
   s.group.push({ field: "territory" });
-  assert.equal(show_words(s, parts(s)), "Top 10, no Others");
+  assert.equal(show_words(s, parts(s)), "Top 10, no Other");
   s.other = false;
   assert.equal(show_words(s, parts(s)), "Top 10");
 });
@@ -410,4 +412,23 @@ test("Top and Bottom rank by a value; the rest as Others turns on and off", () =
     other: false,
     sort: s.sort,
   });
+});
+
+test("the Show row says only what shows; how the first N are taken is its hover (ticket 230 review)", () => {
+  const s = new_step(SI);
+  s.group = [{ field: "customer" }];
+  s.limit = 10;
+  assert.equal(show_label(s, parts(s)), "Top 10");
+  s.other = true;
+  assert.equal(show_label(s, parts(s)), "Top 10 + Other");
+  assert.equal(show_label(s, parts(s), { no_other: true }), "Top 10");
+  assert.equal(
+    show_about(s, {
+      each_currency: true,
+      after: true,
+      no_other: "Not with amounts in several currencies",
+    }),
+    "The first 10 of each currency. Taken from the rows the condition keeps. No Other: Not with amounts in several currencies."
+  );
+  assert.equal(show_about({ ...s, limit: null }, { each_currency: true }), "");
 });
