@@ -2001,7 +2001,8 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 		return text
 	if isinstance(metric, FormulaMetric):
 		names = {p.key: part_words(p) for p in metric.parts}
-		text = _("Computed as {0}").format(readable_formula(metric.formula, names))
+		# its heading or its name says it is a formula: the words are the formula itself
+		text = readable_formula(metric.formula, names)
 		if metric.filters:
 			first = next((p.metric for p in saved_parts(metric)), None)
 			text += ", " + _("each part only where {0}").format(narrowed_words(metric.filters, first))

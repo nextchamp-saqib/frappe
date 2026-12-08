@@ -327,11 +327,11 @@ function item_value(n) {
 	const text = __("{0} · {1}", [where, was]);
 	return unit ? { text, short: __("{0} · {1}", [where, unit]), more: 0 } : text;
 }
-// "Company Currency" → "company", "Invoice Currency" → "invoice": the word that tells the two apart
+// "Company Currency" → "Company", "Invoice Currency" → "Invoice": the word that tells the two apart
 function currency_short(n, was) {
 	if (!was || n.show_as || own_name(n) || other_doctype(n) || n.kind !== "field") return "";
 	const word = __("Currency");
-	return was.endsWith(` ${word}`) ? was.slice(0, -word.length - 1).toLowerCase() : "";
+	return was.endsWith(` ${word}`) ? was.slice(0, -word.length - 1) : "";
 }
 function value(n) {
 	if (n.show_as) return show_as_short(n.show_as, __);

@@ -380,7 +380,7 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 					</Section>
 					<Section
 						v-if="!is_new"
-						:title="__('Datasets on it')"
+						:title="__('Datasets')"
 						:can_add="false"
 						:count="datasets.length"
 						:empty="__('None yet')"

@@ -70,7 +70,7 @@ function status(s) {
 const COLUMNS = [
 	{ key: "title", label: __("Title"), sort: (d) => d.title.toLowerCase() },
 	{ key: "type", label: __("Type") },
-	{ key: "where", label: __("Where it is"), sort: (d) => d.where.toLowerCase() },
+	{ key: "where", label: __("Location"), sort: (d) => d.where.toLowerCase() },
 	{ key: "datasets", label: __("Datasets"), figure: true, sort: (d) => d.datasets },
 	// "Connected 3 hours ago" whole: the host and database give way first
 	{ key: "status", label: __("Last test"), width: "13rem", sort: (d) => d.status },

@@ -27,8 +27,8 @@ const F = [
 
 // critic 7 #17: "Sum of Grand Total · amount" for the company-currency field
 test("an amount with a twin says its currency, as the value picker says it", () => {
-  const company = { text: "Company Currency", short: "company", more: 0 };
-  const invoice = { text: "Invoice Currency", short: "invoice", more: 0 };
+  const company = { text: "Company Currency", short: "Company", more: 0 };
+  const invoice = { text: "Invoice Currency", short: "Invoice", more: 0 };
   assert.deepEqual(
     amount_unit(F, "Sales Invoice", "base_grand_total"),
     company

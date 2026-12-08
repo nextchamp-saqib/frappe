@@ -109,9 +109,12 @@ export function currency_line(words) {
 }
 
 /** A period with the days it covers, where its name does not say them: "This year: 01-01-2026 to
- * 31-12-2026". `covers` is the result's `{from, end}`; `day` writes a day in the site's format. */
+ * 31-12-2026". `covers` is the result's `{from, to, end}`: its own last day, else (a rolling range
+ * has none) the last it reads; `day` writes a day in the site's format. */
 export function period_dates(words, covers, day = String, __ = ID) {
 	const text = String(words || "");
-	if (!text || /\d/.test(text) || !covers?.from || !covers?.end) return text;
-	return said(__)("{0}: {1} to {2}", [text, day(covers.from), day(covers.end)]);
+	const end = covers?.end || covers?.to;
+	// a name that says a day or a year already ("Dec 2026", "from 01-12-2025"); "Last 12 months" does not
+	if (!text || /\d{4}|\d[-/.]\d/.test(text) || !covers?.from || !end) return text;
+	return said(__)("{0}: {1} to {2}", [text, day(covers.from), day(end)]);
 }

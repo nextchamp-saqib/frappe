@@ -108,3 +108,14 @@ test("a period its name does not date says the days it covers (choice 39 A, ux-r
   assert.equal(period_dates("This year", null), "This year");
   assert.equal(period_dates("", covers), "");
 });
+
+test("a rolling period says its days as a card's About does, to the last it reads (ticket 231)", () => {
+  assert.equal(
+    period_dates("Last 12 months", {
+      from: "2025-12-01",
+      to: "2026-12-08",
+      end: null,
+    }),
+    "Last 12 months: 2025-12-01 to 2026-12-08"
+  );
+});

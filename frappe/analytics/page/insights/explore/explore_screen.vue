@@ -364,11 +364,9 @@ const about_parts = computed(() => {
 	const range = ex.steps.value[0]?.range;
 	const r = result.value || rows.value;
 	const day = value_formats(host).day;
+	// its words alone: `period_dates` adds the days it covers, as a card's About says them
 	const period = range
-		? from_words(period_words(range, { __, locale: host.locale, day }), range, r?.covers, {
-				__,
-				day,
-		  })
+		? period_words(range, { __, locale: host.locale, day })
 		: step_filters.value.some(has_day_filter)
 		? ""
 		: __("Any time");

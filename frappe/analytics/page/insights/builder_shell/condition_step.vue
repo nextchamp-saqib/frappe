@@ -638,7 +638,7 @@ onMounted(() => {
 					size="sm"
 					variant="ghost"
 					icon-left="lucide-split"
-					:label="__('Or…')"
+					:label="__('Or')"
 					:tooltip="__('Apply, and add a condition this may meet instead')"
 					:disabled="!!why_not"
 					@click="emit('or', list_value())"
@@ -917,7 +917,7 @@ onMounted(() => {
 					size="sm"
 					variant="ghost"
 					icon-left="lucide-split"
-					:label="__('Or…')"
+					:label="__('Or')"
 					:disabled="!!why_not"
 					@click="emit('or', number_value)"
 				/>

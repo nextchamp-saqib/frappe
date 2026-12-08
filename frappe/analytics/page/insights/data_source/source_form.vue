@@ -84,7 +84,7 @@ const postgres = computed(() => has("schema"));
 <template>
 	<div ref="box" class="flex max-w-3xl flex-col gap-6" data-source-form>
 		<section class="flex flex-col gap-3">
-			<h4 class="text-base font-semibold text-ink-gray-8">{{ __("Where it is") }}</h4>
+			<h4 class="text-base font-semibold text-ink-gray-8">{{ __("Location") }}</h4>
 			<div class="grid grid-cols-2 gap-x-6 gap-y-4">
 				<div class="flex flex-col gap-4">
 					<FormControl

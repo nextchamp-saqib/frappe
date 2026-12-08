@@ -71,7 +71,7 @@ const rows = computed(() => {
 const COLUMNS = [
 	{ key: "title", label: __("Name"), sort: (r) => r.title.toLowerCase() },
 	{ key: "source", label: __("Source"), sort: (r) => r.source.toLowerCase() },
-	{ key: "does", label: __("What it does") },
+	{ key: "does", label: __("Definition") },
 	{ key: "used", label: __("Used by"), width: "11rem", sort: (r) => r.used_count },
 ];
 
