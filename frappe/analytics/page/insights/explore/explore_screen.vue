@@ -1383,6 +1383,8 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:order="ex.spec.value?.order_by || null"
 						:options="chart_options"
 						:card="false"
+						sorts_order
+						@sort="(s) => sort_by_head(s.by, s.order)"
 					/>
 				</div>
 				<ResultView
