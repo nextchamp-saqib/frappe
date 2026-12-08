@@ -1101,7 +1101,7 @@ export const CHOICES = [
 		wide: true,
 		title: "Home: the Explore cards",
 		ask: "The home page starts with the things a person can open and look into, like Sales Invoice or Ticket. Today every card repeats the same icon and a grey line such as '1,000+ rows', so the eye reads the same thing twenty times before it finds a name.",
-		try: "Switch the example site above each frame; click a name or All; in A, hover a name.",
+		try: "Switch the example site above each frame; click a name or the Explore heading; in A, hover a name. The way to all follows 34's pick.",
 		ideas: [
 			{
 				letter: "A",
@@ -1167,7 +1167,7 @@ export const CHOICES = [
 		wide: true,
 		title: "Home: a Metric card",
 		ask: "A Metric card shows one number a team tracks, such as this month's sales or the tickets open now. Today one card can carry two numbers (one per currency), a grey 'Dec 2026 (to date)' and a whole sentence when there is nothing yet.",
-		try: "Switch the example site and hover each card. In every idea: the section says 'This month' once, sales in two currencies show as one figure in the site's currency with the two on hover, and nothing yet is a dash.",
+		try: "Switch the example site and hover each card. In every idea the section says 'This month' once, two currencies show as one figure, and nothing yet is a dash.",
 		ideas: [
 			{
 				letter: "A",
@@ -1223,7 +1223,7 @@ export const CHOICES = [
 		],
 		pick: {
 			letter: "A",
-			why: "The familiar thing: a form whose labels are one word each, and the choice in plain sight under the date, which is what Saqib could not find words for. B is the most fun to use but saves a definition from a view; C hides it.",
+			why: "The familiar thing: a form whose labels are one word each, and the choice in plain sight under the date. B is the most fun to use but saves a definition from a view; C hides it. The three ideas also try three sets of words: pick the words apart from the layout if another set reads better.",
 		},
 	},
 	{
@@ -1256,7 +1256,7 @@ export const CHOICES = [
 		],
 		pick: {
 			letter: "A",
-			why: "Fewer clicks for the common change: the column once, and its direction is a toggle on the row, as Saqib asked. A second column is just + again. C is the familiar spreadsheet pattern if two-column orders turn out to be common.",
+			why: "Fewer clicks for the common change: the column once, and its direction is a toggle on the row. A second column is just + again. C is the familiar spreadsheet pattern if two-column orders turn out to be common.",
 		},
 	},
 	{
@@ -1304,7 +1304,7 @@ export const CHOICES = [
 			{
 				letter: "A",
 				name: "An info button",
-				for: "An ⓘ by the page's title and by each card's title opens the fine print. The same button everywhere; it turns amber when something is wrong.",
+				for: "An ⓘ by the page's title (moved there from the chart page's toolbar) and by each card's title opens the fine print. The same button everywhere; it turns amber when something is wrong.",
 				cost: "One more button by every card's title. The period itself is not seen until it is opened.",
 			},
 			{
@@ -1355,7 +1355,7 @@ export const CHOICES = [
 		],
 		pick: {
 			letter: "B",
-			why: "Quiet until needed: the heading already names the section and the + is the way in, so an empty one needs nothing more. A person who wants to know what an empty Order means can learn it from the chart's description (39).",
+			why: "Quiet until needed: the heading already names the section and the + is the way in, so an empty one needs nothing more. What an empty Order or Filters means can live in the chart's description.",
 		},
 	},
 	{
@@ -1365,7 +1365,7 @@ export const CHOICES = [
 		wide: true,
 		title: "A condition on a value",
 		ask: "Sometimes a person wants only the groups whose total passes a line, such as customers with revenue above 1,00,000 this year. Today it is added from Filters, in the same list as filters on rows such as 'Status is Paid', and people do not expect it there.",
-		try: "Pick an example and keep only the totals above a line where the idea puts it: Filters' + (A), the value in Values (B), or the column's head in the table (C). Then take it off.",
+		try: "Pick an example and keep only the totals above a line where the idea puts it: Filters' + (A), the value in Values (B), or the column's head in the table (C). Type any amount. Then take it off.",
 		ideas: [
 			{
 				letter: "A",
@@ -1376,13 +1376,13 @@ export const CHOICES = [
 			{
 				letter: "B",
 				name: "On the value",
-				for: "The value's list ends with 'Keep only: Above, Below'; the value's row then says '> 1,00,000'. It sits where people think of it: on revenue.",
+				for: "The value's list ends with 'Keep only…': above or below, and an amount. The value's row then says '> 1,00,000'. It sits where people think of it: on revenue.",
 				cost: "A person who looks for it in Filters does not find it. Two values each with their own condition are read on two rows.",
 			},
 			{
 				letter: "C",
 				name: "On the result's column",
-				for: "The value's column head in the table opens 'Keep above / below', as a spreadsheet's column filter; a chip over the result says it and takes it off.",
+				for: "The value's column head in the table opens 'Keep only…', as a spreadsheet's column filter does; a chip over the result says it and takes it off.",
 				cost: "Found by those who click a column head. A chart (not a table) needs its own way in.",
 			},
 		],
@@ -1410,7 +1410,7 @@ export const CHOICES = [
 				letter: "B",
 				name: "The months kept, locked",
 				for: "Group By stays with its month, quiet and locked, and says why on hover. Nothing is hidden; what works it out is in sight.",
-				cost: "A row that cannot be changed, on a chart that does not show months. The question Saqib asked stays half-answered.",
+				cost: "A row that cannot be changed, on a chart that does not show months: the surprise is explained, not removed.",
 			},
 			{
 				letter: "C",

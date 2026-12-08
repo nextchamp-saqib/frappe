@@ -1,7 +1,7 @@
 <script setup>
 // Choice 33 (ticket 229): the home page's Explore cards. Today each card repeats a table icon and
 // a grey line ("1,000+ rows", "Dataset") and the list runs to every Dataset. In every idea the
-// section shows the eight the person opens most, and "All" by its heading opens the rest.
+// section shows the eight the person opens most, and its heading opens the rest (as 34 A draws it).
 //   A  names only: one quiet tile per name; a Dataset's own icon after its name, the one kind that
 //      differs; how many rows on hover
 //   B  a list as Desk draws one: name, kind, rows, in columns, said once in the head
@@ -37,18 +37,25 @@ const kinds = computed(() => [
 			</div>
 			<span class="text-sm text-ink-gray-5" data-said>{{ opened }}</span>
 		</div>
-		<Home8 :height="420">
+		<Home8 :height="idea === 'B' ? 560 : 420">
 			<section class="flex flex-col gap-3" data-explore>
+				<!-- the way to all of them as 34 A draws it: the heading is the link -->
 				<div class="flex h-7 items-center gap-2">
-					<h2 class="text-lg font-semibold text-ink-gray-8">{{ __("Explore") }}</h2>
-					<span class="flex-1" />
-					<Button
-						variant="ghost"
-						:label="__('All')"
-						icon-right="lucide-chevron-right"
+					<button
+						type="button"
+						class="group flex items-center gap-1 rounded-3 text-lg font-semibold text-ink-gray-8 hover:text-ink-gray-9"
 						data-all
 						@click="all"
-					/>
+					>
+						<span
+							class="group-hover:underline group-hover:decoration-outline-gray-3 group-hover:underline-offset-4"
+							>{{ __("Explore") }}</span
+						>
+						<span
+							class="lucide-chevron-right size-4 text-ink-gray-5"
+							aria-hidden="true"
+						/>
+					</button>
 				</div>
 
 				<!-- A: names only -->

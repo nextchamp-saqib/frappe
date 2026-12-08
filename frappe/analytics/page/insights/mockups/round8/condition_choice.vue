@@ -15,7 +15,9 @@ import { translate as __ } from "@framework/ui/utils";
 import Item from "../../builder_shell/item.vue";
 import PickerPopover from "../../builder_shell/picker_popover.vue";
 import Section from "../../builder_shell/section.vue";
+import Amount8 from "./amount8.vue";
 import Builder8 from "./builder8.vue";
+import Panel8 from "./panel8.vue";
 import Table8 from "./table8.vue";
 import { fmt, keep_rows, order_rows } from "./run8.js";
 import { GROUPED, GROUPED_TABS } from "./sample8.js";
@@ -26,7 +28,6 @@ const site = ref("shop");
 const G = computed(() => GROUPED[site.value]);
 const col = (key) => G.value.columns.find((c) => c.key === key);
 const value = computed(() => col(G.value.value));
-const STEPS = { shop: [50000, 100000, 250000], desk: [50, 100, 150] };
 const cond = ref(null);
 const start = () => (cond.value = null);
 watch(site, start);
@@ -38,37 +39,19 @@ const rows = computed(() =>
 const money = computed(() => (value.value.money ? value.value.money + " " : ""));
 const said = (c) =>
 	c ? `${c.op === "above" ? ">" : "<"} ${money.value}${fmt(c.value, "en-IN")}` : "";
-const OPS = [
-	["above", __("Above"), "lucide-chevron-right"],
-	["below", __("Below"), "lucide-chevron-left"],
-];
-// a condition's steps: above or below, then the number
-const op_items = () =>
-	OPS.map(([op, label, icon]) => ({
-		key: `op:${op}`,
-		label,
-		icon,
-		next: () => ({
-			title: label,
-			groups: [
-				{
-					label: "",
-					items: STEPS[site.value].map((n) => ({
-						key: `cond:${op}:${n}`,
-						label: `${money.value}${fmt(n, "en-IN")}`,
-						icon: "lucide-hash",
-						cond: { key: G.value.value, op, value: n },
-					})),
-				},
-			],
-		}),
-	}));
-
+// a condition: above or below, and the amount typed (amount8.vue), one step of the picker
+const editor = () => ({
+	kind: "editor",
+	title: __("Keep only"),
+	full: 150,
+	component: Amount8,
+	props: { money: money.value, value: cond.value },
+});
 const open = ref(null);
 function open_at(what, el, root, current = []) {
 	open.value = {
 		what,
-		anchor: el?.closest?.("section")?.querySelector("[data-section-head]") || el,
+		anchor: el?.closest?.("[data-item]") || el?.closest?.("[data-section-head]") || el,
 		opener: el,
 		root,
 		current,
@@ -100,10 +83,7 @@ const open_filters = (el) =>
 						key: "total",
 						label: value_label.value,
 						icon: "lucide-sigma",
-						next: () => ({
-							title: value_label.value,
-							groups: [{ label: "", items: op_items() }],
-						}),
+						next: editor,
 					},
 				],
 			},
@@ -131,9 +111,16 @@ const open_value = (el) =>
 					],
 				},
 				{
-					label: __("Keep only"),
+					label: "",
 					items: [
-						...op_items(),
+						{
+							key: "keep",
+							label: cond.value
+								? __("Keep only {0}", [said(cond.value)])
+								: __("Keep only…"),
+							icon: "lucide-list-filter",
+							next: editor,
+						},
 						...(cond.value
 							? [{ key: "all", label: __("Keep all"), icon: "lucide-x" }]
 							: []),
@@ -143,28 +130,31 @@ const open_value = (el) =>
 		},
 		["sum"]
 	);
-function picked({ item }) {
-	if (item.cond) cond.value = item.cond;
-	else if (item.key === "all") cond.value = null;
+function picked({ item, value: v }) {
+	if (v?.op) cond.value = { key: G.value.value, op: v.op, value: v.value };
+	else if (item?.key === "all") cond.value = null;
 }
-// C: the column head's menu
+// C: the column head's menu, and "Keep only…" opens the same editor under the head
+const head = ref(null);
 const head_menu = computed(() => [
 	{
 		group: "",
 		options: [
 			{ label: __("High to low"), icon: "lucide-arrow-down-wide-narrow" },
 			{ label: __("Low to high"), icon: "lucide-arrow-up-narrow-wide" },
+			{
+				label: __("Keep only…"),
+				icon: "lucide-list-filter",
+				onClick: () => (head.value = head_el.value),
+			},
 		],
 	},
-	...OPS.map(([op, label]) => ({
-		group: __("Keep {0}", [label.toLowerCase()]),
-		options: STEPS[site.value].map((n) => ({
-			label: `${money.value}${fmt(n, "en-IN")}`,
-			icon: cond.value?.op === op && cond.value.value === n ? "lucide-check" : "",
-			onClick: () => (cond.value = { key: G.value.value, op, value: n }),
-		})),
-	})),
 ]);
+const head_el = ref(null);
+const head_done = (v) => {
+	cond.value = { key: G.value.value, op: v.op, value: v.value };
+	head.value = null;
+};
 </script>
 
 <template>
@@ -209,6 +199,7 @@ const head_menu = computed(() => [
 							align="end"
 						>
 							<button
+								ref="head_el"
 								type="button"
 								class="inline-flex items-center gap-1 rounded-3 px-1 hover:bg-surface-gray-2 hover:text-ink-gray-8"
 								data-value-head
@@ -262,6 +253,9 @@ const head_menu = computed(() => [
 				/>
 			</Section>
 		</Builder8>
+		<Panel8 v-if="head" :anchor="head" :width="300" @close="head = null">
+			<Amount8 :done="head_done" :money="money" :value="cond" />
+		</Panel8>
 		<PickerPopover
 			v-if="open"
 			:anchor="open.anchor"

@@ -31,12 +31,12 @@ const tone = (m) =>
 	m.change == null || !m.better
 		? "text-ink-gray-5"
 		: m.change > 0 === (m.better === "Higher")
-		? "text-ink-green-3"
-		: "text-ink-red-4";
+		? "text-ink-green-7"
+		: "text-ink-red-7";
 // what hover says: the parts of a number in two currencies, the change and its days
 function hover(m) {
 	const lines = [];
-	if (m.parts) lines.push(m.parts.map(([v, c]) => `${c} ${v}`).join(" · "));
+	if (m.parts) lines.push(m.parts.map(([v, c]) => `${c}: ${v}`).join(" · "));
 	if (m.value == null) lines.push(__("Nothing yet this month"));
 	else if (m.change != null && props.idea !== "B")
 		lines.push(__("{0} on {1}", [change_text(m), m.level ? __("8 Nov") : __("1–8 Nov")]));
@@ -53,7 +53,12 @@ function spark(m) {
 			v == null ? null : [(i / 11) * 100, 26 - ((v - lo) / (hi - lo || 1)) * 22]
 		)
 		.filter(Boolean);
-	return { line: pts.map((p) => p.join(",")).join(" ") };
+	// the month still running is a light dashed end, never a point that looks final (rule 4);
+	// with nothing in it yet, the line stops at the last whole month
+	const run = m.spark[11] != null;
+	const done = run ? pts.slice(0, -1) : pts;
+	const line = (ps) => ps.map((p) => p.join(",")).join(" ");
+	return { line: line(done), running: run ? line(pts.slice(-2)) : "" };
 }
 </script>
 
@@ -112,6 +117,16 @@ function spark(m) {
 									fill="none"
 									stroke="currentColor"
 									stroke-width="1.5"
+									vector-effect="non-scaling-stroke"
+								/>
+								<polyline
+									v-if="spark(m).running"
+									:points="spark(m).running"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="1.5"
+									stroke-dasharray="2 3"
+									opacity="0.6"
 									vector-effect="non-scaling-stroke"
 								/>
 							</svg>

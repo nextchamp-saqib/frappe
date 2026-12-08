@@ -61,7 +61,10 @@ function open_columns(el, at = null) {
 	const list = at === null ? unused.value : [col(orders.value[at].key), ...unused.value];
 	open.value = {
 		at,
-		anchor: el?.closest?.("section")?.querySelector("[data-section-head]") || el,
+		anchor:
+			el?.closest?.("[data-item],[data-order-item]") ||
+			el?.closest?.("[data-section-head]") ||
+			el,
 		opener: el,
 		root: {
 			title: at === null && orders.value.length ? __("Then by") : __("Order by"),
@@ -111,12 +114,9 @@ const dir_menu = (i) =>
 		icon: dir_icon(desc),
 		onClick: () => (orders.value[i].desc = desc),
 	}));
+// one order says its direction; two say only their columns, in the row's name
 const summary = computed(() =>
-	orders.value.length === 1
-		? dir_word(orders.value[0].key, orders.value[0].desc)
-		: orders.value.length
-		? __("{0} columns", [orders.value.length])
-		: ""
+	orders.value.length === 1 ? dir_word(orders.value[0].key, orders.value[0].desc) : ""
 );
 </script>
 
@@ -300,6 +300,7 @@ const summary = computed(() =>
 							</Dropdown>
 							<Dropdown :options="dir_menu(i)">
 								<Button
+									class="w-32 justify-between"
 									icon-right="lucide-chevron-down"
 									:label="dir_word(o.key, o.desc)"
 									data-order-dir

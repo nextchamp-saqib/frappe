@@ -63,7 +63,10 @@ const PRESETS = [
 const key_of = (n, from) => (n ? `${from}:${n}` : "all");
 function open_list(el) {
 	open.value = {
-		anchor: el?.closest?.("section")?.querySelector("[data-section-head]") || el,
+		anchor:
+			el?.closest?.("[data-item],[data-order-item]") ||
+			el?.closest?.("[data-section-head]") ||
+			el,
 		opener: el,
 		root: {
 			title: __("Show"),
@@ -168,9 +171,6 @@ const order_said = computed(() => {
 				</ChartCard>
 			</template>
 
-			<Section :title="__('Source')" :can_add="false" :count="1">
-				<Item :icon="G.source[1]" :label="G.source[0]" :removable="false" />
-			</Section>
 			<Section :title="__('Group By')" :count="1">
 				<Item icon="lucide-type" :label="col(G.label_key).label" />
 			</Section>

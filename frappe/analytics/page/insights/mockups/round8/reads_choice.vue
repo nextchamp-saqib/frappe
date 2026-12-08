@@ -109,7 +109,10 @@ const open = ref(null);
 function open_list(what, el, title, items, current) {
 	open.value = {
 		what,
-		anchor: el?.closest?.("section")?.querySelector("[data-section-head]") || el,
+		anchor:
+			el?.closest?.("[data-item],[data-order-item]") ||
+			el?.closest?.("[data-section-head]") ||
+			el,
 		opener: el,
 		root: { title, placeholder: __("Search"), groups: items },
 		current,

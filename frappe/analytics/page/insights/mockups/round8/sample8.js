@@ -38,8 +38,8 @@ export const HOMES = {
 				value: 7334104,
 				currency: "₹",
 				parts: [
-					["₹ 4,78,376.50", "Kaveri"],
-					["$ 30,547.75", "Harbor"],
+					["₹ 4,78,376.50", "India"],
+					["$ 30,547.75", "US"],
 				],
 				change: 8.4,
 				better: "Higher",

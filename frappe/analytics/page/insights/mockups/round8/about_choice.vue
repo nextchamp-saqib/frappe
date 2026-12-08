@@ -40,18 +40,18 @@ const ABOUT = {
 	sales: {
 		title: __("Net sales by month"),
 		lines: [
-			[__("Period"), __("Last 12 months: 1 Dec 2025 – 30 Nov 2026")],
+			[__("Period"), __("Last 12 months: 1 Jan – 8 Dec 2026")],
 			[__("Metric"), __("Net Sales: paid and unpaid invoices, returns taken off")],
 			[__("Currency"), __("In USD, at each day's rate")],
 			[__("Read"), __("2 minutes ago")],
 		],
 		wrong: __("3 days have no USD rate: their sales are left out."),
-		wrong_short: __("3 days left out"),
+		wrong_short: __("3 days without a USD rate"),
 	},
 	tickets: {
 		title: __("Tickets opened by month"),
 		lines: [
-			[__("Period"), __("Last 12 months: 1 Dec 2025 – 30 Nov 2026")],
+			[__("Period"), __("Last 12 months: 1 Jan – 8 Dec 2026")],
 			[__("Metric"), __("Tickets Opened: not spam")],
 			[__("Read"), __("2 minutes ago")],
 		],

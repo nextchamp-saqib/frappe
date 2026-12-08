@@ -18,7 +18,22 @@ import { compounded } from "./run8.js";
 
 const props = defineProps({ idea: { type: String, required: true } });
 
-const M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// each month's level from Dec 2025 to Dec 2026: a growth over 12 months starts at Dec 2025
+const M = [
+	"Dec 2025",
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec",
+];
 const EXAMPLES = {
 	revenue: {
 		label: __("A club's dues"),
@@ -26,7 +41,7 @@ const EXAMPLES = {
 		source: ["Monthly Bills", "lucide-receipt"],
 		date: __("Bill Month"),
 		value: __("Monthly Dues"),
-		levels: [36.0, 36.8, 37.5, 38.1, 38.9, 39.3, 39.8, 40.4, 40.9, 41.3, 41.9, 42.4],
+		levels: [35.4, 36.0, 36.8, 37.5, 38.1, 38.9, 39.3, 39.8, 40.4, 40.9, 41.3, 41.9, 42.4],
 	},
 	members: {
 		label: __("A help desk's customers"),
@@ -34,7 +49,7 @@ const EXAMPLES = {
 		source: ["Customers", "lucide-users"],
 		date: __("Plan Start"),
 		value: __("Customers with a Plan"),
-		levels: [301, 305, 312, 318, 322, 331, 336, 344, 349, 351, 360, 372],
+		levels: [296, 301, 305, 312, 318, 322, 331, 336, 344, 349, 351, 360, 372],
 	},
 };
 const EXAMPLE_TABS = Object.entries(EXAMPLES).map(([value, e]) => ({ value, label: e.label }));
@@ -44,11 +59,13 @@ const span = ref(3);
 const start = () => (span.value = 3);
 watch(ex, start);
 
-const growth = computed(() => compounded(E.value.levels.slice(11 - span.value)));
+const growth = computed(() => compounded(E.value.levels.slice(12 - span.value)));
 const figure = computed(() =>
 	growth.value == null ? "—" : `${growth.value > 0 ? "+" : ""}${growth.value}%`
 );
-const months = computed(() => __("{0} → {1} 2026", [M[11 - span.value], M[11]]));
+const months = computed(() =>
+	span.value === 12 ? __("Dec 2025 → Dec 2026") : __("{0} → Dec 2026", [M[12 - span.value]])
+);
 const SPANS = [3, 6, 12];
 const span_label = (n) => (n === 12 ? __("Last 12 months") : __("Last {0} months", [n]));
 
@@ -56,7 +73,10 @@ const open = ref(null);
 function open_spans(what, el) {
 	open.value = {
 		what,
-		anchor: el?.closest?.("section")?.querySelector("[data-section-head]") || el,
+		anchor:
+			el?.closest?.("[data-item],[data-order-item]") ||
+			el?.closest?.("[data-section-head]") ||
+			el,
 		opener: el,
 		root: {
 			title: what === "value" ? __("Over") : __("Period"),

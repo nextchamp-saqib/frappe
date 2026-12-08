@@ -59,6 +59,55 @@ const start = () => SECTIONS.forEach((s) => (has[s.key] = false));
 start();
 watch(site, start);
 const item = (s) => s.item[site.value];
+// a new chart shows the source's own rows; the sample filter (Status) keeps its rows
+const RAW = {
+	desk: {
+		columns: [
+			{ key: "id", label: "Ticket", kind: "text" },
+			{ key: "subject", label: "Subject", kind: "text" },
+			{ key: "status", label: "Status", kind: "text" },
+			{ key: "team", label: "Team", kind: "text" },
+		],
+		keep: "Open",
+		rows: [
+			["#4120", "Invoice shows the wrong tax", "Open", "Billing"],
+			["#4119", "Cannot add a second user", "Closed", "Onboarding"],
+			["#4118", "Export to CSV is empty", "Open", "Product"],
+			["#4117", "Card was charged twice", "Closed", "Billing"],
+			["#4116", "Reset link expired", "Closed", "Onboarding"],
+			["#4115", "Report loads slowly", "Open", "Product"],
+			["#4114", "Change plan to yearly", "Closed", "Billing"],
+			["#4113", "Import stops at row 500", "Open", "Product"],
+			["#4112", "Wrong time zone on emails", "Closed", "Product"],
+			["#4111", "Add a team member", "Open", "Onboarding"],
+		].map(([id, subject, status, team]) => ({ id, subject, status, team })),
+	},
+	shop: {
+		columns: [
+			{ key: "id", label: "Invoice", kind: "text" },
+			{ key: "customer", label: "Customer", kind: "text" },
+			{ key: "status", label: "Status", kind: "text" },
+			{ key: "amount", label: "Amount", kind: "number", money: "₹" },
+		],
+		keep: "Paid",
+		rows: [
+			["SINV-0931", "Asha Textiles", "Paid", 48200],
+			["SINV-0930", "Bluebell Foods", "Unpaid", 12900],
+			["SINV-0929", "Coastline Traders", "Paid", 36100],
+			["SINV-0928", "Deccan Hardware", "Overdue", 8800],
+			["SINV-0927", "Evergreen Stores", "Paid", 25400],
+			["SINV-0926", "Fernhill Cafe", "Unpaid", 4300],
+			["SINV-0925", "Granite & Co", "Paid", 17600],
+			["SINV-0924", "Harbor Mills", "Paid", 15500],
+			["SINV-0923", "Indigo Prints", "Overdue", 12100],
+			["SINV-0922", "Juniper Labs", "Paid", 9800],
+		].map(([id, customer, status, amount]) => ({ id, customer, status, amount })),
+	},
+};
+const R = computed(() => RAW[site.value]);
+const raw_rows = computed(() =>
+	has.Filters ? R.value.rows.filter((r) => r.status === R.value.keep) : R.value.rows
+);
 </script>
 
 <template>
@@ -76,9 +125,9 @@ const item = (s) => s.item[site.value];
 				@click="start"
 			/>
 		</div>
-		<Builder8 :title="__('New chart')" :height="540">
+		<Builder8 :title="__('New chart')" :height="660">
 			<template #result>
-				<Table8 :columns="G.columns" :rows="G.rows" :max_rows="10" />
+				<Table8 :columns="R.columns" :rows="raw_rows" />
 			</template>
 			<Section :title="__('Source')" :can_add="false" :count="1">
 				<Item :icon="G.source[1]" :label="G.source[0]" :removable="false" />
