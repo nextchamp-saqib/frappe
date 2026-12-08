@@ -69,19 +69,28 @@ const key_label = computed(() => {
 	const key = described.value?.key;
 	return described.value?.columns.find((c) => c.fieldname === key)?.label || key;
 });
+// how each way reads, in its option on demand (quiet screens, rule 2); Stored's warning stays
+// under it while picked: its readers read rows they could not read themselves
 const read_options = computed(() => [
-	{ label: __("Live: read as each reader"), value: "Live" },
+	{
+		label: __("Live: read as each reader"),
+		value: "Live",
+		description: __("Each reader sees the rows they may read"),
+	},
 	{ label: __("Stored: read as the system for the readers you pick"), value: "Stored" },
 ]);
-const read_words = computed(() =>
-	refresh.value === "Live"
-		? __(
-				"Its steps run each time it is read, as the reader: each sees the rows they may read. One who may not read its sources finds it locked."
-		  )
-		: __(
-				"Its steps run as the system at each refresh and every row is kept: the roles under Readers read all of them, also rows they could not read themselves."
-		  )
-);
+// why other Datasets cannot link to it, behind the info button by its rows
+const no_key_words = computed(() => {
+	const d = described.value;
+	if (!d || d.key) return "";
+	const why = __(
+		"Other Datasets cannot link to its rows: it has a row for each {0}, so no one column names a row.",
+		[d.rows_for]
+	);
+	return d.columns.some((c) => c.fieldtype === "Link")
+		? `${why} ${__("Its own Link columns still lead to other records.")}`
+		: why;
+});
 
 async function save() {
 	if (!name.value.trim() || saving.value || !described.value) return;
@@ -125,9 +134,20 @@ async function save() {
 			</p>
 			<template v-else-if="described">
 				<div class="flex flex-col gap-1.5">
-					<p class="text-sm font-medium text-ink-gray-8">
-						{{ __("One row for each {0}", [described.rows_for]) }}
-					</p>
+					<div class="flex items-center gap-1">
+						<p class="text-sm font-medium text-ink-gray-8">
+							{{ __("One row for each {0}", [described.rows_for]) }}
+						</p>
+						<Button
+							v-if="no_key_words"
+							variant="ghost"
+							size="sm"
+							icon="lucide-info"
+							:tooltip="no_key_words"
+							:aria-label="no_key_words"
+							data-save-dataset="no-key"
+						/>
+					</div>
 					<ul
 						class="flex flex-col divide-y divide-outline-gray-1 rounded border border-outline-gray-2"
 						data-save-dataset="columns"
@@ -155,17 +175,6 @@ async function save() {
 					:label="__('{0} is its key: other Datasets can link to its rows', [key_label])"
 					data-save-dataset="key"
 				/>
-				<p v-else class="text-p-sm text-ink-gray-5" data-save-dataset="no-key">
-					{{
-						__(
-							"Other Datasets cannot link to its rows: it has a row for each {0}, so no one column names a row.",
-							[described.rows_for]
-						)
-					}}
-					<template v-if="described.columns.some((c) => c.fieldtype === 'Link')">
-						{{ __("Its own Link columns still lead to other records.") }}
-					</template>
-				</p>
 				<FormControl
 					v-if="described.can_store"
 					v-model="refresh"
@@ -184,8 +193,16 @@ async function save() {
 					:placeholder="__('Pick roles')"
 					data-save-dataset="roles"
 				/>
-				<p class="text-p-sm text-ink-gray-6" data-save-dataset="read-words">
-					{{ read_words }}
+				<p
+					v-if="refresh === 'Stored'"
+					class="text-p-sm text-ink-gray-6"
+					data-save-dataset="read-words"
+				>
+					{{
+						__(
+							"Its steps run as the system at each refresh and every row is kept: the roles under Readers read all of them, also rows they could not read themselves."
+						)
+					}}
 				</p>
 			</template>
 			<ErrorMessage v-if="error" :message="error" />
