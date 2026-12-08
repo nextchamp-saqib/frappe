@@ -231,7 +231,9 @@ frappe.views.Page = class Page {
 	 *
 	 * `kind` places it: `"menu"` (the default) is a row of the page menu,
 	 * `"primary"` the page's primary button, `"icon"` an icon button beside the
-	 * menu, named by its label in a tooltip, `"button"` a plain button with its
+	 * menu, named by its label in a tooltip, `"title"` an icon button beside the
+	 * title (what the page is about, on every screen width; `theme: "amber"`
+	 * marks that something there is wrong now), `"button"` a plain button with its
 	 * label. Only the first primary action is drawn as one; a later one is a
 	 * menu row. `disabled` greys a button out. A menu row shows its `icon`, sits
 	 * under its `group` (rows of one group together, a group's heading its
@@ -253,6 +255,7 @@ frappe.views.Page = class Page {
 		page.clear_primary_action();
 		page.clear_icons();
 		page.clear_custom_actions();
+		page.$title_area.find(".page-title-action").remove();
 		let has_primary = false;
 		let rows = 0;
 		let buttons = 0;
@@ -283,6 +286,19 @@ frappe.views.Page = class Page {
 				row.parent().addClass("hidden-lg");
 				row.toggleClass("disabled", Boolean(action.disabled));
 				icons++;
+			} else if (action.kind === "title" && action.icon) {
+				button = $(
+					frappe.ui.button.html({
+						icon: action.icon,
+						variant: "ghost",
+						css_class: "page-title-action icon-btn",
+						attrs: action.theme === "amber" ? { "data-warn": "" } : {},
+					})
+				)
+					.attr("aria-label", action.label)
+					.insertAfter(page.$title_area.find(".navbar-breadcrumbs"))
+					.on("click", click);
+				frappe.ui.tooltip(button, { text: action.label });
 			} else if (action.kind === "button") {
 				button = page.add_button(action.label, click, { icon: action.icon });
 				buttons++;
@@ -301,7 +317,7 @@ frappe.views.Page = class Page {
 			button?.prop("disabled", Boolean(action.disabled));
 			// why it cannot be pressed now, on hover; gone with the reason (the button is reused).
 			// An icon says it in its own Espresso tooltip, never a second, native one
-			const tip = action.kind === "icon" && button?.data("es-tooltip");
+			const tip = ["icon", "title"].includes(action.kind) && button?.data("es-tooltip");
 			if (tip) tip.set_text(action.title || action.label);
 			else button?.attr("title", action.title || null);
 		});

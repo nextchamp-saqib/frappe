@@ -13,6 +13,16 @@
 			flex-shrink: 0;
 		}
 
+		// an island's "title" action: what the page is about, amber while something is wrong now
+		.page-title-action {
+			margin-left: var(--margin-xs);
+			flex-shrink: 0;
+
+			&[data-warn] {
+				--bt-fg: var(--ink-amber-6);
+			}
+		}
+
 		.page-indicator-pill {
 			margin-left: var(--margin-sm);
 
