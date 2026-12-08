@@ -3,8 +3,19 @@
 """A reader is told who may change what they read."""
 
 import frappe
+import frappe.share
 from frappe.analytics.access import who_can_change
+from frappe.analytics.page.insights import api as page_api
 from frappe.analytics.tests import metric_doc
+from frappe.analytics.tests.test_dataset import (
+	OTHER,
+	ROLE,
+	dataset_doc,
+	delete_datasets,
+	drop_orders_table,
+	make_orders_table,
+	make_users,
+)
 from frappe.tests import IntegrationTestCase
 
 READER = "acc-reader@example.com"
@@ -100,3 +111,106 @@ class TestMetricLock(IntegrationTestCase):
 			(seen,) = get_metric_named_fields(metric.name)
 		self.assertEqual((seen["fieldname"], seen["fieldtype"]), ("seen", "Check"))
 		self.assertEqual(seen["label"], frappe.get_meta("Error Log").get_label("seen"))
+
+
+SHARED = "acc-shared@example.com"  # a desk user with no role on the Dataset's list
+READ_ONLY = {"read": True, "write": False, "delete": False, "make_standard": False}
+
+
+class TestReadersRights(IntegrationTestCase):
+	"""A page's menu asks for its reader's rights (`get_permissions`): a reader gets the read-only
+	rights, by role or through a share, a Dataset's reader by its role list too; one who may not
+	read it gets the refusal."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		make_orders_table()
+		make_users()
+		cls.enterClassContext(cls.change_settings("System Settings", enable_analytics=1))
+		if not frappe.db.exists("User", SHARED):
+			frappe.get_doc(
+				{"doctype": "User", "email": SHARED, "first_name": "Acc", "send_welcome_email": 0}
+			).insert()
+		if not frappe.db.exists("Role", "ACC Nothing"):
+			frappe.get_doc({"doctype": "Role", "role_name": "ACC Nothing", "desk_access": 1}).insert()
+		frappe.get_doc("User", SHARED).add_roles("ACC Nothing")
+		delete_datasets("ACC ")
+		cls.docs = {
+			"Dataset": frappe.get_doc(dataset_doc("ACC Orders")).insert().name,
+			"Metric": frappe.get_doc(metric_doc("ACC ToDos", {"doctype": "ToDo", "aggregate": "count"}))
+			.insert()
+			.name,
+			"Chart": frappe.get_doc(
+				{
+					"doctype": "Chart",
+					"chart_name": "ACC Rights",
+					"chart_type": "Number",
+					"spec": '{"version": 1, "metrics": [{"key": "n", "doctype": "ToDo", "aggregate": "count"}]}',
+				}
+			)
+			.insert()
+			.name,
+			"Dashboard": frappe.get_doc({"doctype": "Dashboard", "dashboard_name": "ACC Rights"})
+			.insert()
+			.name,
+		}
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		for doctype in ("Dashboard", "Chart", "Metric"):
+			frappe.delete_doc(doctype, cls.docs[doctype], force=True)
+		delete_datasets("ACC ")
+		drop_orders_table()
+		super().tearDownClass()
+
+	def rights(self, user, doctype):
+		frappe.local.analytics_dataset_read = None
+		with self.set_user(user):
+			may = page_api.get_permissions(doctype, self.docs[doctype])
+		return {k: may[k] for k in READ_ONLY}
+
+	def test_a_reader_by_role_gets_the_read_only_rights(self):
+		# OTHER is a Desk User: Metric, Chart and Dashboard by that role, the Dataset by none
+		for doctype in ("Metric", "Chart", "Dashboard"):
+			self.assertEqual(self.rights(OTHER, doctype), READ_ONLY, doctype)
+		frappe.get_doc("User", OTHER).add_roles(ROLE)
+		try:
+			# not the Dataset's document, its list of roles
+			self.assertFalse(frappe.has_permission("Dataset", "read", self.docs["Dataset"], user=OTHER))
+			self.assertEqual(self.rights(OTHER, "Dataset"), READ_ONLY)
+		finally:
+			frappe.get_doc("User", OTHER).remove_roles(ROLE)
+
+	def test_one_who_may_not_read_it_is_refused(self):
+		# every desk user reads Metrics, Charts and Dashboards (Desk User); a Dataset only by its list
+		for user in (OTHER, SHARED):
+			with self.subTest(user), self.assertRaises(frappe.PermissionError):
+				self.rights(user, "Dataset")
+			frappe.clear_last_message()
+
+	def test_a_reader_through_a_share_gets_the_read_only_rights(self):
+		frappe.share.add_docshare(
+			"Dataset", self.docs["Dataset"], SHARED, read=1, flags={"ignore_share_permission": True}
+		)
+		try:
+			for doctype in self.docs:
+				self.assertEqual(self.rights(SHARED, doctype), READ_ONLY, doctype)
+		finally:
+			frappe.db.delete("DocShare", {"user": SHARED})
+
+	def test_a_reader_by_role_of_a_standard_dataset_is_not_offered_its_copy(self):
+		# a copy holds the query, which the reader by role does not read
+		frappe.db.set_value("Dataset", self.docs["Dataset"], {"is_standard": 1, "module": "Core"})
+		frappe.get_doc("User", OTHER).add_roles(ROLE)
+		frappe.local.analytics_dataset_read = None
+		try:
+			with self.set_user(OTHER):
+				self.assertFalse(page_api.get_dataset(self.docs["Dataset"])["can_duplicate"])
+				with self.assertRaises(frappe.PermissionError):
+					page_api.duplicate("Dataset", self.docs["Dataset"])
+			frappe.clear_last_message()
+		finally:
+			frappe.get_doc("User", OTHER).remove_roles(ROLE)
+			frappe.db.set_value("Dataset", self.docs["Dataset"], {"is_standard": 0, "module": None})

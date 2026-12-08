@@ -265,6 +265,16 @@ def can_change(doc, ptype: str = "write") -> bool:
 	return frappe.has_permission(doc.doctype, ptype, doc) and not standard.is_locked(doc)
 
 
+def readable_doc(doctype: str, name: str):
+	"""`name`, for one who may read it as its page does, else the refusal. A Dataset has a gate of its
+	own beside its DocType's (`datasets.need_read`: its role list, or its steps): its readers by role
+	read it on its page, not as a document."""
+	if doctype == "Dataset" and not frappe.has_permission(doctype, "read", name):
+		datasets.need_read(name)
+		return frappe.get_doc(doctype, name)
+	return frappe.read_doc(doctype, name)
+
+
 @frappe.whitelist()
 @frappe.read_only()
 def get_permissions(doctype: str, name: str) -> dict:
@@ -274,7 +284,7 @@ def get_permissions(doctype: str, name: str) -> dict:
 	check_enabled()
 	if doctype not in standard.LOCKED:
 		frappe.throw(_("Not a DocType of Insights: {0}").format(doctype), frappe.PermissionError)
-	doc = frappe.read_doc(doctype, name)
+	doc = readable_doc(doctype, name)
 	return {
 		"read": True,
 		"write": can_change(doc),
@@ -1083,7 +1093,10 @@ def get_dataset(name: str) -> dict:
 	if standard.is_locked(doc):
 		# whose it is, for its readers too: `who_can_change` reads the DocType, which they may not
 		out["standard"] = standard.app_title(doc.module)
-		out["can_duplicate"] = bool(frappe.has_permission("Dataset", "create"))
+		# a copy holds its query: only for one who may read the document
+		out["can_duplicate"] = bool(
+			frappe.has_permission("Dataset", "create") and frappe.has_permission("Dataset", "read", doc)
+		)
 	if out["can_write"] or "System Manager" in frappe.get_roles():
 		out["doc"] = frappe.get_doc("Dataset", name).as_dict()
 		# another database's tables are no DocType's
