@@ -987,6 +987,8 @@ OPTIONS_EXAMPLES = {
 		"axis_to_range_end": False,
 	},
 	"Donut": {"version": 1, **CHART_TAB, "palette": "sequential", "max_series": 4, "shape": "half"},
+	# a funnel draws what every type draws, nothing of its own (ticket 224)
+	"Funnel": {"version": 4, **CHART_TAB},
 	"Number": {"version": 1, **CHART_TAB, "color": "green", "sparkline": False},
 	"Table": {
 		"version": 1,
@@ -1348,7 +1350,7 @@ class TestTheVersionOnSave(IntegrationTestCase):
 				re.sub(r'([{,]\s*)([A-Za-z*]+|"\*"):', lambda m: f'{m[1]}"{m[2].strip(chr(34))}":', block),
 			)
 		)
-		for chart_type in ("Number", "Line", "Bar", "Row", "Donut", "Table"):
+		for chart_type in ("Number", "Line", "Bar", "Row", "Donut", "Funnel", "Table"):
 			with self.subTest(chart_type):
 				self.assertEqual(
 					set(tab["*"]) | set(tab[chart_type]), set(spec_module.keys_at(f"options.{chart_type}"))

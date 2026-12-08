@@ -244,6 +244,17 @@ KEY_VERSIONS |= {
 	"metric.grain": 4,
 	**{f"metric.grain={g}": 4 for g in GRAINS},
 }
+KEY_VERSIONS |= {
+	# the values in order, each a stage: a funnel (`mvp/remaining-gaps-design.md` part 3)
+	"chart.chart_type=Funnel": 4,
+	**{
+		f"options.Funnel.{key}": 4
+		for key in (
+			*("version", "explore", "title", "description", "x_label", "y_label", "y_min"),
+			*("show_values", "show_legend", "show_period"),
+		)
+	},
+}
 # the readings over time a later version adds; refused as not read yet, never as unknown words
 NOT_READ_YET = {"last": "over_time", "per": "per", "latest_by": "latest_by"}
 
