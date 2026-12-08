@@ -1,7 +1,7 @@
 <script setup>
 // A Dataset's panel (choice 24 A): Columns, Rows (live or stored, ticket 196), Readers and Description, as a Metric's panel draws its
 // sections (grammar S1). A column is an item whose type picker sets its label and its type: where
-// its first values are names of one DocType, "Link · <DocType>" is offered first; a Link goes on to
+// its first values are names of one DocType, "Link to <DocType>" is offered first; a Link goes on to
 // its DocType or a Dataset with a key column, a Currency to its currency; a Link to a DocType has a
 // checkbox under it to ignore User Permissions, as a DocField has. A column's picker also makes it
 // the key column, the one a Link of another Dataset matches. Readers are roles, with one line under them, always (choice 26
@@ -227,9 +227,8 @@ if (props.can_write)
 				<Item
 					:icon="type_icon(c.fieldtype)"
 					:label="c.label || c.fieldname"
-					:value="type_words(c, doc.key_column, __, doc.title_column)"
+					:value="type_words(c, doc.key_column, __, doc.title_column, doc.columns)"
 					:broken="can_write ? column_problem(c, doc.columns, __) : ''"
-					:note="c.label && c.label !== made_label(c.fieldname) ? c.fieldname : ''"
 					:active="open?.col === c"
 					:removable="false"
 					:readonly="!can_write"

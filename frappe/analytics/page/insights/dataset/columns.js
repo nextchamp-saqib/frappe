@@ -33,19 +33,59 @@ const is_code = (v) => /^[A-Z]{3}$/.test(v || "");
 
 const to_dataset = (c) => c.fieldtype === "Link" && c.link_to === "Dataset";
 
-/** What an item says a column is: "Link · User", "Link · Dataset Accounts", "Currency ·
- * company_currency"; the key column says so. */
-export function type_words(c, key_column = null, __ = ID, title_column = null) {
-	const words = column_type_words(c, __);
-	if (key_column && c.fieldname === key_column) return __("{0} · key", [words]);
-	return key_column && c.fieldname === title_column ? __("{0} · title", [words]) : words;
+// each type in a person's words, the same on the Dataset page, its type picker and the Save as
+// Dataset dialog
+const WORDS = {
+	Data: "Text",
+	Int: "Whole number",
+	Float: "Number",
+	Currency: "Amount",
+	Date: "Date",
+	Datetime: "Date and time",
+	Check: "Yes or No",
+	Link: "Link",
+	Select: "One of a list",
+};
+const GRAIN_WORDS = {
+	day: "Date, by day",
+	week: "Date, by week",
+	month: "Date, by month",
+	quarter: "Date, by quarter",
+	year: "Date, by year",
+};
+export const fieldtype_words = (fieldtype, __ = ID) => __(WORDS[fieldtype] || "Text");
+
+/** What a column is: "Link to User", "Link to Dataset Accounts", "Amount in USD", "Amount, in
+ * each row's Currency", "Date, by month"; a Metric's value names it, and a level its period.
+ * `columns` the others, for the label of the one an amount's currency is in. */
+export function column_meaning(c, __ = ID, columns = []) {
+	const label_of = (f) => columns.find((x) => x.fieldname === f)?.label || f;
+	let said;
+	if (c.fieldtype === "Link")
+		said = !c.options
+			? __("Link")
+			: to_dataset(c)
+			? __("Link to Dataset {0}", [c.options])
+			: __("Link to {0}", [c.options]);
+	else if (c.fieldtype === "Currency")
+		said = !c.options
+			? __("Amount")
+			: is_code(c.options)
+			? __("Amount in {0}", [c.options])
+			: __("Amount, in each row's {0}", [label_of(c.options)]);
+	else if (c.fieldtype === "Date" && GRAIN_WORDS[c.grain]) said = __(GRAIN_WORDS[c.grain]);
+	else said = fieldtype_words(c.fieldtype, __);
+	if (!c.metric) return said;
+	return c.level_date
+		? __("{0} · Metric {1}, a level for each {2}", [said, c.metric, label_of(c.level_date)])
+		: __("{0} · Metric {1}", [said, c.metric]);
 }
 
-function column_type_words(c, __) {
-	if (to_dataset(c)) return c.options ? __("Link · Dataset {0}", [c.options]) : "Link";
-	if (c.fieldtype === "Link") return c.options ? `Link · ${c.options}` : "Link";
-	if (c.fieldtype === "Currency") return c.options ? `Currency · ${c.options}` : "Currency";
-	return c.fieldtype;
+/** What an item says a column is (`column_meaning`); the key column says so. */
+export function type_words(c, key_column = null, __ = ID, title_column = null, columns = []) {
+	const words = column_meaning(c, __, columns);
+	if (key_column && c.fieldname === key_column) return __("{0} · key", [words]);
+	return key_column && c.fieldname === title_column ? __("{0} · title", [words]) : words;
 }
 
 /** Why a column cannot be saved as it is, else "": a Link names a DocType, a Currency its currency. */
@@ -193,7 +233,7 @@ export function currency_level(c, columns, currencies, __ = ID) {
 
 /**
  * The picker of column `c`: its label first, then where its first values are names of a DocType,
- * "Link · <DocType>" offered, then every type (a Link goes on to its DocType, a Currency to its
+ * "Link to <DocType>" offered, then every type (a Link goes on to its DocType, a Currency to its
  * currency). `lists` holds the DocTypes and currencies, or a loader of them (`() => level`).
  */
 export function type_level(
@@ -249,7 +289,7 @@ export function type_level(
 			items: [
 				{
 					key: `Suggest:${c.names_of}`,
-					label: `Link · ${c.names_of}`,
+					label: __("Link to {0}", [c.names_of]),
 					hint: __("its first 100 values"),
 					icon: "lucide-sparkles",
 					set: { fieldtype: "Link", link_to: "DocType", options: c.names_of },
@@ -260,7 +300,7 @@ export function type_level(
 		label: __("Type"),
 		items: TYPES.map((t) => ({
 			key: t.type,
-			label: t.type,
+			label: fieldtype_words(t.type, __),
 			hint: __(t.hint),
 			icon: type_icon(t.type),
 			set: ["Link", "Currency"].includes(t.type)

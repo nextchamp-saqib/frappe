@@ -91,6 +91,7 @@ async function rename() {
 			<FormControl
 				v-model="new_name"
 				:label="words.field"
+				autofocus
 				data-metric="new-name"
 				@keydown.enter="rename"
 			/>

@@ -29,6 +29,14 @@ const roles = ref([]);
 const role_options = ref([]);
 const saving = ref(false);
 const error = ref("");
+// Escape in the Readers picker closes the picker only: the dialog stays until the key is done
+const roles_open = ref(false);
+const picker_closing = ref(false);
+watch(roles_open, (open) => {
+	if (open) return;
+	picker_closing.value = true;
+	setTimeout(() => (picker_closing.value = false));
+});
 
 watch(
 	() => props.open,
@@ -63,7 +71,7 @@ const key_label = computed(() => {
 });
 const read_options = computed(() => [
 	{ label: __("Live: read as each reader"), value: "Live" },
-	{ label: __("Stored: read as the system for the roles below"), value: "Stored" },
+	{ label: __("Stored: read as the system for the readers you pick"), value: "Stored" },
 ]);
 const read_words = computed(() =>
 	refresh.value === "Live"
@@ -71,7 +79,7 @@ const read_words = computed(() =>
 				"Its steps run each time it is read, as the reader: each sees the rows they may read. One who may not read its sources finds it locked."
 		  )
 		: __(
-				"Its steps run as the system at each refresh and every row is kept: the roles below read all of them, also rows they could not read themselves."
+				"Its steps run as the system at each refresh and every row is kept: the roles under Readers read all of them, also rows they could not read themselves."
 		  )
 );
 
@@ -102,6 +110,7 @@ async function save() {
 		size="lg"
 		:open="open"
 		:title="__('Save as Dataset')"
+		:dismissible="!roles_open && !picker_closing"
 		@update:open="(v) => emit('update:open', v)"
 	>
 		<form class="flex flex-col gap-4" data-save-dataset @submit.prevent="save">
@@ -149,7 +158,7 @@ async function save() {
 				<p v-else class="text-p-sm text-ink-gray-5" data-save-dataset="no-key">
 					{{
 						__(
-							"It has no key: a row is one of each {0}, so nothing links to it. It links out through its own Link columns.",
+							"Other Datasets cannot link to its rows: it has a row for each {0}, so no one column names a row. Its own Link columns still lead to other records.",
 							[described.rows_for]
 						)
 					}}
@@ -165,6 +174,7 @@ async function save() {
 				<MultiSelect
 					v-if="described.can_store && refresh === 'Stored'"
 					v-model="roles"
+					v-model:open="roles_open"
 					:label="__('Readers')"
 					:options="role_options"
 					:placeholder="__('Pick roles')"

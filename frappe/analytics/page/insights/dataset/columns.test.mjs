@@ -53,7 +53,7 @@ test("the type picker offers the guessed Link first, and only where the type dif
     names_of: "User",
   };
   const groups = type_level(c, [c], lists).groups;
-  assert.equal(groups[1].items[0].label, "Link · User");
+  assert.equal(groups[1].items[0].label, "Link to User");
   const linked = { ...c, fieldtype: "Link", options: "User" };
   assert.equal(
     type_level(linked, [linked], lists).groups.some((g) =>
@@ -208,10 +208,10 @@ test("a Link to a Dataset says so, needs its Dataset, and limits no reader", () 
     link_to: "Dataset",
     options: "Partners",
   };
-  assert.equal(type_words(partner), "Link · Dataset Partners");
+  assert.equal(type_words(partner), "Link to Dataset Partners");
   assert.equal(
     type_words({ fieldname: "name", fieldtype: "Data" }, "name"),
-    "Data · key"
+    "Text · key"
   );
   // the column a Link to a row shows in place of its key (ticket 220, C3)
   assert.equal(
@@ -221,7 +221,7 @@ test("a Link to a Dataset says so, needs its Dataset, and limits no reader", () 
       undefined,
       "partner_name"
     ),
-    "Data · title"
+    "Text · title"
   );
   assert.equal(
     column_problem({ ...partner, options: null }, []),
@@ -292,4 +292,31 @@ test("a Query Dataset's refusals say what to do, never to ask for access (ticket
     ["database", "DuckDB refused this query", 'syntax error at or near "selec"']
   );
   assert.ok(refusal("Something else went wrong", "").detail);
+});
+
+test("the Dataset page says a column as the Save as Dataset dialog does (ticket 227)", async () => {
+  const { column_meaning } = await import("../explore/result_dataset.js");
+  const columns = [
+    { fieldname: "period", label: "Month", fieldtype: "Date", grain: "month" },
+    {
+      fieldname: "net",
+      label: "Net",
+      fieldtype: "Currency",
+      options: "USD",
+      metric: "Net Revenue",
+      level_date: "period",
+    },
+    { fieldname: "status", fieldtype: "Data" },
+  ];
+  for (const c of columns)
+    assert.equal(
+      type_words(c, null, undefined, null, columns),
+      column_meaning(c, undefined, columns)
+    );
+  assert.equal(type_words(columns[0]), "Date, by month");
+  assert.equal(
+    type_words(columns[1], null, undefined, null, columns),
+    "Amount in USD · Metric Net Revenue, a level for each Month"
+  );
+  assert.equal(type_words(columns[2]), "Text");
 });
