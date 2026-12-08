@@ -26,7 +26,6 @@ import StepsEditor from "../builder_shell/steps_editor.vue";
 import {
 	condition_level,
 	fields_level,
-	nouns,
 	raw_value,
 	which_fields,
 } from "../builder_shell/levels.js";
@@ -558,16 +557,6 @@ function move(k, delta) {
 	[group[k], group[to]] = [group[to], group[k]];
 	set_group(group);
 }
-// with values and no group the result is one row of those values, not a row per record
-const empty_words = computed(() => {
-	if (step.value?.source?.type === "Result")
-		return step.value.numbers.length
-			? __("Not grouped again: each value over the whole result")
-			: __("Not grouped again: the result's rows as they are");
-	return step.value?.numbers.length
-		? __("Not grouped: each value over all {0}", [nouns(step.value.source).many])
-		: __("Not grouped: one row per {0}", [nouns(step.value?.source).one]);
-});
 defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 </script>
 
@@ -578,7 +567,6 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 		:add_label="__('Add a grouping')"
 		:adding="open?.index === -1"
 		:count="shown_groups.length"
-		:empty="empty_words"
 		data-section-group
 		@add="add"
 	>

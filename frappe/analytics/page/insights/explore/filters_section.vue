@@ -585,7 +585,6 @@ function move(index, delta) {
 	step.value.filters = filters;
 }
 
-const empty_words = computed(() => __("All {0}", [nouns(step.value?.source).many]));
 // a head of the result's table asks to filter by its column (choice 18 C): the same step as +
 // opens, on that field's condition, or on "The result's values" for a value, under the head
 function filter_by(el, key) {
@@ -628,7 +627,6 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 		:add_label="__('Add a filter')"
 		:adding="open?.index === -1"
 		:count="(date_field ? 1 : 0) + items.length"
-		:empty="empty_words"
 		:readonly="readonly"
 		:readonly_note="readonly_note"
 		data-section-filters

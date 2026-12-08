@@ -90,10 +90,6 @@ function value_of(it) {
 	const col = made_of(it.key);
 	return col ? summary(col, (n) => label_of(n), __) : "";
 }
-// a list says "The ID only" when the person took every other column away, not while it loads
-const empty = computed(() =>
-	!is_list.value ? __("From Group By and Values") : step.value?.columns ? __("The ID only") : ""
-);
 
 // -- the picker: { anchor, opener, index (-1 adds), current, root, edit? }
 const open = ref(null);
@@ -335,7 +331,6 @@ const asking_words = computed(() =>
 		:add_label="is_list ? __('Add a column') : __('Make a new column')"
 		:adding="open?.index === -1"
 		:count="items.length"
-		:empty="empty"
 		data-section-columns
 		@add="add"
 	>
