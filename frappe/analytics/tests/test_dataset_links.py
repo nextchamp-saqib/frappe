@@ -398,6 +398,25 @@ class TestDatasetLinks(IntegrationTestCase):
 		self.assertEqual(got["B08"], paid["A9"])  # no account row: the key still matches
 		self.assertEqual(got["B09"], 0)
 
+	def test_a_path_through_a_steps_group_on_a_link_to_a_dataset(self):
+		"""A step grouped by Bills' `account` keeps it a Link to Accounts: `account.partner` on the
+		step's rows reads Accounts' rows, not a DocType named Accounts (ticket 221)."""
+		got = by(
+			{
+				"metrics": [{"key": "paid", "step": "by account", "aggregate": "sum", "field": "total"}],
+				"filters": [["account.partner", "in", ["P2"]]],
+				"steps": {
+					"by account": {
+						"group_by": ["account"],
+						"metrics": [
+							{"key": "total", "dataset": BILLS, "aggregate": "sum", "field": "amount"}
+						],
+					}
+				},
+			}
+		)
+		self.assertEqual(list(got.values()), [145 + 100])  # A2 and A3, the accounts of P2
+
 	def test_a_related_link_that_points_elsewhere_is_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "is not a Link to"):
 			by(

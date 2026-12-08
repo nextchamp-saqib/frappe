@@ -87,6 +87,8 @@ CURRENCY_KEYS = (
 def step_columns(result_columns: list[dict], names: list[str] | None = None) -> list[dict]:
 	"""The columns of a step's result: a group keeps its fieldtype and options, so a Link stays a
 	Link."""
+	from frappe.analytics.datasets import links_to_a_dataset
+
 	out = []
 	names = names or column_names(result_columns)
 	# a result's column says another by its name in the result; the step's rows name it as below
@@ -108,7 +110,13 @@ def step_columns(result_columns: list[dict], names: list[str] | None = None) -> 
 				"label": c.get("label") or name,
 				"fieldtype": fieldtype,
 				"options": c.get("options") if fieldtype == "Link" else None,
-				"link_to": c.get("link_to") if fieldtype == "Link" else None,
+				# a group on a Dataset's Link column may not say so: a path through it reads that
+				# Dataset's rows, never a DocType of its name
+				"link_to": "Dataset"
+				if links_to_a_dataset(c)
+				else c.get("link_to")
+				if fieldtype == "Link"
+				else None,
 				"ignore_user_permissions": c.get("ignore_user_permissions"),
 				# a period keeps its grain: grouped again, it is still a time axis
 				"interval": c.get("interval") if c.get("kind") == "time" else None,
