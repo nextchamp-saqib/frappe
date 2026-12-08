@@ -16,6 +16,7 @@ import AnalyticsChart from "../chart/chart.vue";
 import { convert_words, reading_words, result_note } from "../chart/chart_config.js";
 import ChartNote from "../chart/chart_note.vue";
 import ChartTab from "../builder_shell/chart_tab.vue";
+import { types_of, why_not_of } from "../builder_shell/chart_options.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import { source_level } from "../builder_shell/levels.js";
 import NumberCard from "../builder_shell/number_card.vue";
@@ -209,6 +210,12 @@ const show_chart = computed(
 // grouped by its date, and over any other grouping what every group adds up to, said under it, or
 // refused in words where the value does not add up (`number_figures`)
 const one_figure = computed(() => current_mode.value !== "rows");
+// a result that shows as a number's card while it loads or fails: a Funnel is a chart of its values
+const as_number = computed(
+	() =>
+		(current_mode.value === "number" && ex.chart_type.value !== "Funnel") ||
+		ex.chart_type.value === "Number"
+);
 const number_like = computed(() => ex.chart_type.value === "Number" && one_figure.value);
 // what the reader's permissions let them read, said once in the line over the result, whatever
 // shows under it: a number, a chart, a Table, a list or nothing (critic 5 A-6, C-8)
@@ -221,7 +228,7 @@ const number_loading = computed(
 		!ex.error.value &&
 		!chart_hidden.value &&
 		current_mode.value !== "rows" &&
-		(current_mode.value === "number" || ex.chart_type.value === "Number")
+		as_number.value
 );
 const number_card = computed(() => {
 	if (number_loading.value) return { figures: [], delta: null, loading: true };
@@ -403,18 +410,8 @@ const chart_options = computed(() => {
 });
 // a list of rows is a table (L1): no chart type is offered, nor marked
 const as_list = computed(() => current_mode.value === "rows" && !rows_chart.value);
-const types = computed(() =>
-	as_list.value
-		? ["Table"]
-		: current_mode.value === "number"
-		? ["Number", "Table"]
-		: ["Bar", "Row", "Line", "Donut", "Number", "Table"]
-);
-const types_why_not = computed(() =>
-	as_list.value
-		? __("A list of rows is a table: add a value or a group to draw a chart")
-		: __("A single number draws as a Number or a Table")
-);
+const types = computed(() => types_of(as_list.value ? "rows" : current_mode.value));
+const types_why_not = computed(() => why_not_of(as_list.value ? "rows" : current_mode.value, __));
 // a second grouping splits the series: bars can stack
 const split = computed(
 	() =>
@@ -480,7 +477,7 @@ const number_failed = computed(
 		!result.value &&
 		!chart_hidden.value &&
 		current_mode.value !== "rows" &&
-		(current_mode.value === "number" || ex.chart_type.value === "Number")
+		as_number.value
 );
 // a result being replaced is dimmed while its change loads, never the old answer with no sign
 // (T4, critic 6 #12); the dimming waits a moment, so a quick answer does not flicker. Load More

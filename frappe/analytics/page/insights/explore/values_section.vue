@@ -192,6 +192,8 @@ function value(n) {
 // and filters. A saved metric's DocType is the site's to say.
 const metric_doctypes = ref({});
 const metric_balances = ref(new Set());
+// the saved Metrics that count rows: a stage of a funnel can be one of them, narrowed ("Then where…")
+const metric_counts = ref(new Set());
 // each saved Metric's own filters in words, shown greyed under its value (decision 3 A)
 const metric_filters = ref({});
 async function learn_metrics(names) {
@@ -211,6 +213,10 @@ async function learn_metrics(names) {
 	const balances = new Set(metric_balances.value);
 	for (const m of found || []) if (m.over_time === "to_date") balances.add(m.name);
 	metric_balances.value = balances;
+	const counts = new Set(metric_counts.value);
+	for (const m of found || [])
+		if (["count", "count_distinct"].includes(m.spec?.aggregate)) counts.add(m.name);
+	metric_counts.value = counts;
 	if (ex.level_dates) {
 		const dates = { ...ex.level_dates.value };
 		for (const m of found || [])
@@ -417,6 +423,18 @@ function actions(n) {
 				...filter_fields(),
 				title: __("Share where…"),
 				placeholder: __("Share where…"),
+			}),
+		});
+	// the next stage of a funnel: the same count with one more condition, below it (ticket 224)
+	if (counts_rows(n))
+		own.splice(own.findIndex((x) => x.key === "act:share") + 1, 0, {
+			key: "act:then",
+			label: __("Then where…"),
+			icon: "lucide-funnel-plus",
+			next: () => ({
+				...filter_fields(),
+				title: __("Then where…"),
+				placeholder: __("Then where…"),
 			}),
 		});
 	const groups = own.length ? [{ label: __("This value"), items: own }] : [];
@@ -626,6 +644,26 @@ function share_base(n) {
 	if (JSON.stringify(some.slice(0, all.length)) !== JSON.stringify(all)) return null;
 	return n.parts[1];
 }
+// a count of the step's rows, or a saved Metric that counts them, as it is: a funnel's stage
+function counts_rows(n) {
+	if (!n || n.show_as) return false;
+	if (n.kind === "field")
+		return !n.doctype && ["Count", "Count Distinct"].includes(n.aggregate || "Count");
+	return n.kind === "saved" && !n.aggregate && metric_counts.value.has(n.name);
+}
+// the next stage: the value with one more condition, below it and the columns beside it, named by
+// its condition ("Set Up at least 1"), so a Funnel reads each stage within the one before
+function add_stage(k, value, path) {
+	const n = shown.value[k];
+	const cond = condition_from(path, value);
+	if (!cond) return;
+	const { id, key, label: _named, show_as, ...base } = n;
+	const numbers = [...shown.value];
+	let at = k + 1;
+	while (at < numbers.length && numbers[at].show_as) at++;
+	set_numbers(numbers.toSpliced(at, 0, { ...base, where: [...(base.where || []), cond] }));
+	rename(at, where_one(cond));
+}
 function add_share(k, value, path) {
 	const n = shown.value[k];
 	const cond = condition_from(path, value);
@@ -825,6 +863,7 @@ function picked({ item, value, path }) {
 	if (is_related_pick(path)) return take_related(k, path, value);
 	if (path[0]?.key === "act:where") return set_where(k, value, path);
 	if (path[0]?.key === "act:share") return add_share(k, value, path);
+	if (path[0]?.key === "act:then") return add_stage(k, value, path);
 	if (path[0]?.count_result) return ex.count_result();
 	if (last?.action) return act(last.action, k);
 	if (value && "rename" in value) return rename(k, value.rename);
@@ -880,7 +919,7 @@ function take_related(k, path, value) {
 	const field = related_pick(path, value, step.value.calculated);
 	if (!field) return;
 	const name = ex.take(field);
-	if (!["act:where", "act:share"].includes(path[0]?.key))
+	if (!["act:where", "act:share", "act:then"].includes(path[0]?.key))
 		// the value is added at once as the sum of its column over the rows (a count of plan moves
 		// each, summed); its item changes the aggregate (ticket 215)
 		return picked({
@@ -890,10 +929,9 @@ function take_related(k, path, value) {
 		});
 	// a value's own filter: the condition on the column
 	const n = k >= 0 ? shown.value[k] : null;
-	const current =
-		path[0]?.key === "act:share"
-			? ["act:share", name]
-			: [...(n?.where?.length ? ["act:where", "where:add"] : ["act:where"]), name];
+	const current = ["act:share", "act:then"].includes(path[0]?.key)
+		? [path[0].key, name]
+		: [...(n?.where?.length ? ["act:where", "where:add"] : ["act:where"]), name];
 	const { anchor, opener } = open.value;
 	nextTick(() => {
 		open.value = { anchor, opener, index: k, current, depth: current.length };

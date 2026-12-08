@@ -14,7 +14,9 @@ import {
   set_series,
   stack_why_not,
   tab_type,
+  types_of,
   values_of,
+  why_not_of,
 } from "./chart_options.js";
 
 const NET = { key: "net", label: "Net Sales" };
@@ -395,5 +397,33 @@ describe("the colour a series takes by its place (ticket 114's review)", () => {
       "var(--chart-categorical-2)"
     );
     assert.equal(place_color({ palette: "warm" }, [NET, COUNT], NET), null);
+  });
+});
+
+describe("the types a result can draw (ticket 224)", () => {
+  test("values without a group are a Number, a Funnel or a Table; grouped, any but a Funnel", () => {
+    assert.deepEqual(types_of("number"), ["Number", "Funnel", "Table"]);
+    assert.ok(!types_of("grouped").includes("Funnel"));
+    assert.deepEqual(types_of("rows"), ["Table"]);
+    assert.match(why_not_of("grouped").Funnel, /without a group/);
+    assert.equal(typeof why_not_of("number"), "string");
+  });
+  test("a Funnel keeps only the options every type keeps", () => {
+    const { options, dropped } = retype(
+      "Bar",
+      { stacked: true, title: "T" },
+      "Funnel"
+    );
+    assert.deepEqual(options, { title: "T" });
+    assert.deepEqual(dropped, ["the stack"]);
+    assert.deepEqual(sections_of("Funnel"), {
+      series: false,
+      stack: false,
+      reference_lines: false,
+      axes: false,
+      slices: false,
+      table: false,
+      labels: false,
+    });
   });
 });

@@ -60,7 +60,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Chart Type",
-   "options": "Number\nLine\nBar\nRow\nDonut\nTable\nList",
+   "options": "Number\nLine\nBar\nRow\nDonut\nFunnel\nTable\nList",
    "reqd": 1
   },
   {
@@ -89,7 +89,7 @@
  "icon": "chart-bar",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-06 18:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Chart",

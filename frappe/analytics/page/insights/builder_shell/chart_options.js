@@ -39,6 +39,7 @@ export const OPTION_KEYS = {
 		"axis_to_range_end",
 	],
 	Donut: ["palette", "max_series", "shape"],
+	Funnel: [],
 	Number: ["color", "sparkline", "compare"],
 	Table: ["totals", "color_scale", "across", "total_column"],
 };
@@ -52,7 +53,7 @@ export function keys_of(chart_type) {
 }
 
 // the types the tab offers: an Area is a Line whose series are areas (`options.area`)
-export const TYPES = ["Bar", "Row", "Line", "Area", "Donut", "Number", "Table"];
+export const TYPES = ["Bar", "Row", "Line", "Area", "Donut", "Number", "Table", "Funnel"];
 // a chart type's icon, wherever a chart is named by its type
 export const TYPE_ICONS = {
 	Bar: "lucide-chart-column",
@@ -60,10 +61,29 @@ export const TYPE_ICONS = {
 	Line: "lucide-chart-line",
 	Area: "lucide-chart-area",
 	Donut: "lucide-chart-pie",
+	Funnel: "lucide-funnel",
 	Number: "lucide-hash",
 	Table: "lucide-table-2",
 	List: "lucide-list",
 };
+
+/** The types a result of this mode can draw (`mode` of explore/state.js): a list of rows is a
+ * table; values without a group are a Number, a Funnel (each value a stage) or a Table; grouped
+ * values draw as any type but a Funnel. */
+export function types_of(mode) {
+	if (mode === "rows") return ["Table"];
+	if (mode === "number") return ["Number", "Funnel", "Table"];
+	return ["Bar", "Row", "Line", "Donut", "Number", "Table"];
+}
+
+/** Why a type the mode cannot draw is not offered, said on it: one sentence, or one a type. */
+export function why_not_of(mode, __ = ID) {
+	if (mode === "rows")
+		return __("A list of rows is a table: add a value or a group to draw a chart");
+	if (mode === "number")
+		return __("Values without a group draw as a Number, a Funnel or a Table");
+	return { Funnel: __("A funnel draws values without a group: take out the Group By") };
+}
 
 /** The tab's type of a chart: its chart type, or Area for a Line drawn as areas. */
 export function tab_type(chart_type, options = {}) {

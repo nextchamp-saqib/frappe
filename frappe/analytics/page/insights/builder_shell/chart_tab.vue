@@ -38,6 +38,7 @@ import {
 	stack_words,
 	STACKS,
 	tab_type,
+	types_of,
 	values_of,
 	with_key,
 } from "./chart_options.js";
@@ -52,9 +53,9 @@ const props = defineProps({
 	// the title's placeholder: the chart's own name, which it shows when no title is given
 	title_placeholder: { type: String, default: "" },
 	// types this result can draw
-	types: { type: Array, default: () => ["Bar", "Row", "Line", "Donut", "Number", "Table"] },
-	// why a type is not in `types`, said on it
-	why_not: { type: String, default: "" },
+	types: { type: Array, default: () => types_of("grouped") },
+	// why a type is not in `types`, said on it: one sentence, or one a type
+	why_not: { type: [String, Object], default: "" },
 	// the result splits its series (a second grouping)
 	split: { type: Boolean, default: false },
 });

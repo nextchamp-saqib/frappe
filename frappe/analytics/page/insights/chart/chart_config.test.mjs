@@ -2838,3 +2838,89 @@ describe("a value its own age rule cuts (ticket 220, N4)", () => {
     assert.equal(invoices.format(7), "7");
   });
 });
+
+describe("a funnel: the values in order, each a stage (ticket 224)", () => {
+  const stage = (name) => ({
+    name,
+    label: name,
+    kind: "metric",
+    fieldtype: "Int",
+    format: "Number",
+    precision: 0,
+  });
+  const STAGES = ["Signed up", "Set up", "Active on day 7", "Paid"].map(stage);
+
+  test("each value is a stage, in the result's order, with its label and number", () => {
+    const config = chart_config(
+      "Funnel",
+      STAGES,
+      [[2996, 1384, 446, 156]],
+      {},
+      ENV
+    );
+    assert.equal(config.type, "funnel");
+    assert.equal(config.refused, undefined);
+    assert.deepEqual(config.component_props.data, [
+      { category: "Signed up", value: 2996 },
+      { category: "Set up", value: 1384 },
+      { category: "Active on day 7", value: 446 },
+      { category: "Paid", value: 156 },
+    ]);
+    assert.equal(config.component_props.format(2996), "2,996");
+    assert.deepEqual(config.notes, []);
+  });
+
+  test("a stage that counts more than the one before is drawn, and said", () => {
+    const config = chart_config(
+      "Funnel",
+      STAGES,
+      [[2996, 1384, 446, 710]],
+      {},
+      ENV
+    );
+    assert.equal(config.component_props.data.length, 4);
+    assert.deepEqual(config.notes, [
+      "Paid counts more than Active on day 7: its condition is not within the stage before.",
+    ]);
+  });
+
+  test("a click on a stage reads its value", () => {
+    const config = chart_config(
+      "Funnel",
+      STAGES,
+      [[2996, 1384, 446, 156]],
+      {},
+      ENV
+    );
+    const point = point_for_event(config, { name: "Set up", value: 1384 });
+    assert.equal(point.metric, "Set up");
+    assert.equal(point.value, 1384);
+  });
+
+  test("it refuses a group, one value, and values of two units", () => {
+    const grouped = chart_config(
+      "Funnel",
+      [GROUP, COUNT, COUNT],
+      [["A", 1, 1]],
+      {},
+      ENV
+    );
+    assert.match(grouped.refused, /take out the Group By/);
+    assert.deepEqual(grouped.component_props.data, []);
+    const over_time = chart_config(
+      "Funnel",
+      [MONTH, COUNT],
+      [["2026-01-01", 1]],
+      {},
+      ENV
+    );
+    assert.match(over_time.refused, /take out the Group By/);
+    const one = chart_config("Funnel", [COUNT], [[3]], {}, ENV);
+    assert.match(one.refused, /two values or more/);
+    const mixed = chart_config("Funnel", [COUNT, SALES], [[3, 100]], {}, ENV);
+    assert.equal(
+      mixed.refused,
+      "A funnel's stages are of one unit: Net Sales is not in the unit of Invoices."
+    );
+  });
+});

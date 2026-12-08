@@ -13,8 +13,8 @@ const props = defineProps({
 	value: { type: String, default: "Bar" },
 	// the types this result can draw
 	types: { type: Array, default: () => TYPES },
-	// why a type is not in `types`
-	why_not: { type: String, default: "" },
+	// why a type is not in `types`: one sentence for all, or one a type (`why_not_of`)
+	why_not: { type: [String, Object], default: "" },
 });
 // the type shown is picked too: a Number the person pressed stays a Number when a group comes,
 // as one picked after the group does (critic 6 #10); a type not pressed follows the result
@@ -26,6 +26,7 @@ const ICONS = {
 	Line: "lucide-chart-line",
 	Area: "lucide-chart-area",
 	Donut: "lucide-chart-pie",
+	Funnel: "lucide-funnel",
 	Number: "lucide-hash",
 	Table: "lucide-table-2",
 };
@@ -35,11 +36,13 @@ const LABELS = {
 	Line: __("Line"),
 	Area: __("Area"),
 	Donut: __("Pie"),
+	Funnel: __("Funnel"),
 	Number: __("Number"),
 	Table: __("Table"),
 };
 // an Area is a Line drawn as areas: where a Line is drawn, so is an Area
 const can = (t) => props.types.includes(t === "Area" ? "Line" : t);
+const why = (t) => (typeof props.why_not === "string" ? props.why_not : props.why_not?.[t] || "");
 
 function keys(e) {
 	const step = { ArrowRight: 1, ArrowDown: 4, ArrowLeft: -1, ArrowUp: -4 }[e.key];
@@ -59,7 +62,7 @@ function keys(e) {
 		data-chart-types
 		@keydown="keys"
 	>
-		<Tooltip v-for="t in TYPES" :key="t" :text="can(t) ? '' : why_not" :disabled="can(t)">
+		<Tooltip v-for="t in TYPES" :key="t" :text="can(t) ? '' : why(t)" :disabled="can(t)">
 			<button
 				type="button"
 				class="flex h-12 flex-col items-center justify-center gap-1 rounded border text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-outline-gray-3"
@@ -73,7 +76,7 @@ function keys(e) {
 				:tabindex="value === t ? 0 : -1"
 				:aria-disabled="!can(t) || undefined"
 				:aria-pressed="value === t"
-				:aria-label="can(t) ? LABELS[t] : `${LABELS[t]}: ${why_not}`"
+				:aria-label="can(t) ? LABELS[t] : `${LABELS[t]}: ${why(t)}`"
 				:data-chart-type="t"
 				@click="!can(t) || emit('pick', t)"
 			>

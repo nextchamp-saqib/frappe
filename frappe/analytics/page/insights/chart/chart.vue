@@ -4,7 +4,7 @@
 // to the chart is chart_config.js, which the Flow chat shares.
 import { computed, watch } from "vue";
 import { Button } from "frappe-ui";
-import { BarChart, ChartCard, DonutChart, LineChart } from "frappe-ui/charts";
+import { BarChart, ChartCard, DonutChart, FunnelChart, LineChart } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -148,6 +148,7 @@ const COMPONENTS = {
 	bar: BarChart,
 	row: BarChart,
 	donut: DonutChart,
+	funnel: FunnelChart,
 };
 const component = computed(() => COMPONENTS[config.value?.type] || BarChart);
 

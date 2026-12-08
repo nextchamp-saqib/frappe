@@ -9,6 +9,7 @@ import { TabList, TabPanel, TabTrigger, Tabs } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
 import ChartTab from "../builder_shell/chart_tab.vue";
+import { types_of, why_not_of } from "../builder_shell/chart_options.js";
 import ResultState from "../builder_shell/result_state.vue";
 import FiltersSection from "../explore/filters_section.vue";
 import GroupBySection from "../explore/group_by_section.vue";
@@ -64,7 +65,6 @@ function changed() {
 	);
 }
 
-const types = ["Bar", "Row", "Line", "Donut", "Number", "Table"];
 function set_options(options) {
 	const { title, ...rest } = options;
 	if (title !== undefined && title !== props.item.title) emit("title", title);
@@ -115,7 +115,17 @@ onMounted(() => emit("ready", markRaw({ ex, changed })));
 					:chart_type="ex.current_mode.value === 'rows' ? 'Table' : ex.chart_type.value"
 					:options="{ ...ex.chart_options.value, title: card_title(item) }"
 					:title_placeholder="ex.save_title.value"
-					:types="ex.current_mode.value === 'number' ? ['Number', 'Table'] : types"
+					:types="
+						types_of(
+							ex.current_mode.value === 'rows' ? 'grouped' : ex.current_mode.value
+						)
+					"
+					:why_not="
+						why_not_of(
+							ex.current_mode.value === 'rows' ? 'grouped' : ex.current_mode.value,
+							__
+						)
+					"
 					:y_placeholder="ex.labels.value[0] || ''"
 					@update:chart_type="(v) => (ex.chart_type.value = v)"
 					@update:options="set_options"

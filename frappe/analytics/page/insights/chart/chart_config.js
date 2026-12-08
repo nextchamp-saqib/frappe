@@ -62,8 +62,12 @@
  * What a type cannot draw as set is said, not dropped in silence: `notes` lists it in words, for a
  * line under the chart (grammar H1, N3).
  *
+ * A Funnel draws the values in order, each a stage (`mvp/remaining-gaps-design.md` part 3): no
+ * group, two values or more, all of one unit. What it cannot draw it refuses in words
+ * (`refused`), and a stage that counts more than the one before is drawn and said.
+ *
  * The returned config is `{type, component_props, table, meta, notes}`. `type` is one of
- * number | line | bar | row | donut | table; `component_props` are the frappe-ui chart's
+ * number | line | bar | row | donut | funnel | table; `component_props` are the frappe-ui chart's
  * props; `table` is set for Table; `meta` is what `point_for_event` reads to tell a click.
  */
 
@@ -72,7 +76,7 @@ import { short_amount } from "./short_amount.js";
 import { value_words } from "../field_words.js";
 import { currency_group_label } from "../explore/result_columns.js";
 
-export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Table"];
+export const CHART_TYPES = ["Number", "Line", "Bar", "Row", "Donut", "Funnel", "Table"];
 
 // frappe-ui's key for the bucket `maxSlices` and `maxSeries` sum the tail into (its
 // `OTHERS_KEY`, written out so this file imports nothing)
@@ -106,7 +110,7 @@ export function series_color(name) {
 }
 
 /**
- * @param {string} chart_type  Number | Line | Bar | Row | Donut | Table (any case)
+ * @param {string} chart_type  Number | Line | Bar | Row | Donut | Funnel | Table (any case)
  * @param {Array<Object>} columns
  * @param {Array<Array>} rows
  * @param {Object} [options]
@@ -316,7 +320,7 @@ function drawn_config(chart_type, columns, rows, options, env) {
 		return { ...config, type: "table", notes: [note, ...(config.notes || [])] };
 	}
 	if (type === "number") return number_config(columns || [], rows || [], env);
-	const build = { table: table_config, donut: donut_config }[type];
+	const build = { table: table_config, donut: donut_config, funnel: funnel_config }[type];
 	const config = build
 		? build(shape, options, fmt, env)
 		: axis_config(type, shape, options, fmt, env);
@@ -388,6 +392,8 @@ export function point_for_event(config, event) {
 		point.value = point.metric in row ? row[point.metric] : null;
 		return point;
 	}
+	if (config.type === "funnel")
+		return { ...point, metric: meta.stage_metrics[event.name] || null };
 	if (config.type === "donut") {
 		if (event.name === OTHERS_KEY) return { ...point, others: true };
 		Object.assign(point, meta.category_values[event.name] || {});
@@ -1073,7 +1079,7 @@ function signs_of(codes, env) {
 /** The currencies a Line, Bar, Row or Donut of this result would draw on one scale, which it
  * never does; none when each currency has its own axis or there is one. */
 function one_scale_currencies(type, shape) {
-	if (!["line", "bar", "row", "donut"].includes(type)) return [];
+	if (!["line", "bar", "row", "donut", "funnel"].includes(type)) return [];
 	if (currency_axes(type, shape).two) return [];
 	const all = new Set(shape.metrics.flatMap((m) => currencies_in(m, shape.records)));
 	return all.size > 1 ? [...all].sort() : [];
@@ -1409,6 +1415,72 @@ function donut_config(shape, options, fmt, env) {
 		  }
 		: null;
 	return { component_props: props, meta, notes, center };
+}
+
+// ---------------------------------------------------------------------------
+// Funnel
+
+/** The values in order, each a stage, drawn by frappe-ui's FunnelChart, which says each stage's rate
+ * against the first and the one before. A stage is its value's label and number. */
+function funnel_config(shape, _options, fmt, env) {
+	const { metrics, records } = shape;
+	const label = (m) => m.label || m.name;
+	const meta = {
+		metric: metrics[0]?.name || null,
+		metrics: metrics.map((m) => m.name),
+		time: null,
+		groups: [],
+		stage_metrics: Object.fromEntries(metrics.map((m) => [label(m), m.name])),
+	};
+	const refused = funnel_refusal(shape, env);
+	const data = refused
+		? []
+		: metrics.map((m) => ({ category: label(m), value: to_number(records[0]?.[m.name]) }));
+	const props = {
+		data,
+		category: "category",
+		value: "value",
+		format: metrics[0] ? (value) => fmt.full(value, metrics[0]) : undefined,
+	};
+	// a stage that counts more than the one before is not within it: drawn, and said (decision 2)
+	const notes = [];
+	for (let i = 1; i < data.length; i++) {
+		const [before, stage] = [data[i - 1].value, data[i].value];
+		if (before != null && stage != null && stage > before)
+			notes.push(
+				translate(
+					env,
+					"{0} counts more than {1}: its condition is not within the stage before.",
+					[data[i].category, data[i - 1].category]
+				)
+			);
+	}
+	return { component_props: props, meta, notes, ...(refused ? { refused } : {}) };
+}
+
+/** Why these values are no funnel, in words, or "": a group, fewer than two values, or values of
+ * more than one unit (an amount among counts). */
+function funnel_refusal({ time, groups, metrics }, env) {
+	if (groups.some((g) => g.currency_group))
+		return translate(env, "These amounts are in more than one currency: a funnel draws one.");
+	if (time || groups.length)
+		return translate(
+			env,
+			"A funnel draws its values in order, one stage each: take out the Group By, or pick another type."
+		);
+	if (metrics.length < 2)
+		return translate(
+			env,
+			"A funnel needs two values or more, one stage each: add a value, or use Then where… on this one."
+		);
+	const other = metrics.find((m) => unit_of(m) !== unit_of(metrics[0]));
+	if (other)
+		return translate(
+			env,
+			"A funnel's stages are of one unit: {0} is not in the unit of {1}.",
+			[other.label || other.name, metrics[0].label || metrics[0].name]
+		);
+	return "";
 }
 
 // ---------------------------------------------------------------------------

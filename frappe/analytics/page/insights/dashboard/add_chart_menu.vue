@@ -32,6 +32,7 @@ const ICONS = {
 	Bar: "lucide-chart-column",
 	Row: "lucide-chart-bar",
 	Donut: "lucide-chart-pie",
+	Funnel: "lucide-funnel",
 	Table: "lucide-table",
 };
 const anchor = {

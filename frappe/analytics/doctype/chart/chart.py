@@ -39,7 +39,7 @@ class Chart(Document):
 		from frappe.types import DF
 
 		chart_name: DF.Data
-		chart_type: DF.Literal["Number", "Line", "Bar", "Row", "Donut", "Table", "List"]
+		chart_type: DF.Literal["Number", "Line", "Bar", "Row", "Donut", "Funnel", "Table", "List"]
 		description: DF.SmallText | None
 		is_standard: DF.Check
 		module: DF.Link | None
