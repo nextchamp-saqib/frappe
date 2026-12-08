@@ -410,8 +410,12 @@ const chart_options = computed(() => {
 });
 // a list of rows is a table (L1): no chart type is offered, nor marked
 const as_list = computed(() => current_mode.value === "rows" && !rows_chart.value);
-const types = computed(() => types_of(as_list.value ? "rows" : current_mode.value));
-const types_why_not = computed(() => why_not_of(as_list.value ? "rows" : current_mode.value, __));
+// a later step that only filters draws the rows before it as their chart (`rows_chart`): any type
+const type_mode = computed(() =>
+	as_list.value ? "rows" : current_mode.value === "rows" ? "grouped" : current_mode.value
+);
+const types = computed(() => types_of(type_mode.value));
+const types_why_not = computed(() => why_not_of(type_mode.value, __));
 // a second grouping splits the series: bars can stack
 const split = computed(
 	() =>
