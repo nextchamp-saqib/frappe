@@ -3035,3 +3035,34 @@ test("a quarter of a monthly level: the Total says the month it read", () => {
   );
   assert.equal(table.rows[0]["rr@total"], 15);
 });
+
+test("a table of levels by month: its Total row is the last month's, every value of it (ticket 227)", () => {
+  const at = { "2026-11-01": "2026-11-01", "2026-12-01": "2026-12-01" };
+  const level = { ...LEVEL_RR, total: "last", aggregate: null, at };
+  const before = {
+    ...level,
+    name: "rr3",
+    label: "3 months before",
+    offset: { periods: 3 },
+  };
+  const change = {
+    ...level,
+    name: "ch",
+    label: "Change",
+    show_as: "percent_change",
+    fieldtype: "Percent",
+    format: "Percent",
+  };
+  const { table } = chart_config(
+    "Table",
+    [LEVEL_MONTH, level, before, change],
+    [
+      ["2026-11-01", 78271.56, 49840.05, 57.0],
+      ["2026-12-01", 89508.7, 62261.87, 43.8],
+    ],
+    {},
+    { locale: "en-US" }
+  );
+  assert.equal(table.total_label, "Total, at Dec 2026");
+  assert.deepEqual(table.totals, { rr: 89508.7, rr3: 62261.87, ch: 43.8 });
+});

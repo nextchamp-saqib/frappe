@@ -79,7 +79,7 @@ const level_column = computed(
 const level = computed(() => level_column.value?.over_time || null);
 const level_words = computed(() =>
 	level_column.value?.grain === "month"
-		? __("Each month's own level: a quarter reads its last month")
+		? __("Each month's own level")
 		: __("Each month: the level of its last {0} with rows", [
 				__(level_column.value?.grain || "month"),
 		  ])

@@ -1656,6 +1656,16 @@ function table_config(shape, options, fmt, env) {
 				continue;
 			if (Math.abs(sum_of(m, records) - 100) < 1e-6) totals[m.name] = 100;
 		}
+	// a table of levels by period says its Total is the last period read ("Total, at Dec 2026"):
+	// a value with no total of its own (its change, the level 3 months before) reads that row too
+	const level_label = level_total_label(metrics, env);
+	if (level_label && time && !groups.length && records.length > 1 && options.totals !== false)
+		for (const m of metrics) {
+			if (m.name in totals || m.name in total_texts) continue;
+			const last = level_last(m);
+			const row = last && records.find((r) => day_of(r[time.name]) === last.period);
+			if (row && to_number(row[m.name]) != null) totals[m.name] = row[m.name];
+		}
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
 	const notes = [];
@@ -1668,7 +1678,7 @@ function table_config(shape, options, fmt, env) {
 			rows: records,
 			totals: has_totals ? totals : null,
 			total_texts: has_totals ? total_texts : null,
-			total_label: level_total_label(metrics, env) || translate(env, "Total"),
+			total_label: level_label || translate(env, "Total"),
 			shade,
 		},
 		notes,

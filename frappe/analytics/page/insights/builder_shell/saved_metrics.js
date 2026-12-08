@@ -17,8 +17,10 @@ export function level_hint(m, hint, __ = ID) {
 	return m?.over_time === "to_date" ? __("at month end") : hint;
 }
 
-/** A level's hint is how it reads, so a long name gives way to it (RowLabel's `whole_hint`). */
-export const level_hint_whole = (m) => ["to_date", "snapshot"].includes(m?.over_time) || undefined;
+/** A balance's hint is how it reads, so a long name gives way to it (RowLabel's `whole_hint`). A
+ * level by month's "level by month" is longer: the name stays whole and the hint is cut (223's
+ * review: "Net Recurring Re…" told no two Metrics apart). */
+export const level_hint_whole = (m) => m?.over_time === "to_date" || undefined;
 
 /** `saved`: search_metrics' answer for every DocType; `self`: the step's DocType, or
  * `{dataset}` for a Dataset's step. */

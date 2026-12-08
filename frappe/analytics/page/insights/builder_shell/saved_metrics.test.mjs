@@ -64,3 +64,16 @@ test("a level's hint says how it reads, and a long name gives way to it (ticket 
     ]
   );
 });
+
+test("a level by month keeps its name whole: its hint gives way (ticket 227)", () => {
+  const nrr = {
+    name: "Net Recurring Revenue",
+    metric_name: "Net Recurring Revenue",
+    doctype: "Bin",
+    certified: 1,
+    over_time: "snapshot",
+    grain: "month",
+  };
+  const [row] = saved_metric_rows([nrr], "Bin").certified;
+  assert.deepEqual([row.hint, row.hint_whole], ["level by month", undefined]);
+});
