@@ -1091,4 +1091,106 @@ export const CHOICES = [
 			why: "Defined once and fewer clicks: a dashboard compares with last year as a whole, the way its period is set as a whole, and the bar says it once instead of every card. It matches the pick for a chart (31 B): last year is always asked for on the period. A card that alone wants another comparison can be added later from its menu (C).",
 		},
 	},
+	// the eighth round (ticket 229): what the six quiet-screen rules leave open. Plain words only;
+	// every idea obeys the rules itself: short labels, explanation behind a click, nothing twice, a
+	// dash for nothing.
+	{
+		id: "explore_cards",
+		number: "33",
+		round: 8,
+		wide: true,
+		title: "Home: the Explore cards",
+		ask: "The home page starts with the things a person can open and look into, like Sales Invoice or Ticket. Today every card repeats the same icon and a grey line such as '1,000+ rows', so the eye reads the same thing twenty times before it finds a name.",
+		try: "Switch the example site above each frame; click a name or All; in A, hover a name.",
+		ideas: [
+			{
+				letter: "A",
+				name: "Names only",
+				for: "Eight quiet tiles, each just a name, like bookmarks in a browser bar. Only a Dataset carries a small mark, as the one kind that differs. How many rows: on hover.",
+				cost: "A person who wants to know which is the big one must hover. Two tiles with the same name are told apart only by the mark.",
+			},
+			{
+				letter: "B",
+				name: "A list, as Desk draws one",
+				for: "Name, kind and rows in columns, said once in the head, the way every other list in Desk looks.",
+				cost: "Taller than tiles for eight names, and the kind and rows columns are read by few. The top of home looks like a report, not a start.",
+			},
+			{
+				letter: "C",
+				name: "Grouped by kind",
+				for: "'DocTypes' and 'Datasets' said once as small headings, the names under each as buttons. Like the folders of a file picker.",
+				cost: "Two short groups where one list would do; a site with one Dataset gets a heading for one button. The buttons wrap to uneven rows.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "The familiar thing (bookmarks, a recent-files row): the names are what a person looks for, and nothing else is said for every card. The row count is wanted rarely, so it waits for a hover. In every idea home shows the eight opened most, and the rest are one click away by the heading.",
+		},
+	},
+	{
+		id: "see_all",
+		number: "34",
+		round: 8,
+		wide: true,
+		title: "Home: the way to all of them, and New",
+		ask: "Each home section shows a few dashboards, charts or metrics, and a person sometimes wants all of them or a new one. Today the Dashboards heading has two buttons that look different, 'All dashboards' and 'New Dashboard'; this is one pattern for every section.",
+		try: "Switch the example site; click the way to all and the way to a new one in each section.",
+		ideas: [
+			{
+				letter: "A",
+				name: "The heading is the link",
+				for: "'Dashboards ›': the heading itself opens all of them, as section titles do in app stores and on phones. A quiet + at the row's right makes a new one.",
+				cost: "A heading that is a link is found by those who try it; the › is the only hint. The + says what it makes only on hover.",
+			},
+			{
+				letter: "B",
+				name: "'All 11' beside the heading, New as the last tile",
+				for: "The count says there are more and is itself the link. A new one is made from the end of the list, where it would appear, like 'Another DocType' today.",
+				cost: "A dashed tile in every section, even for people who never make one. No count shows where all of them already show.",
+			},
+			{
+				letter: "C",
+				name: "The sidebar is the way",
+				for: "Nothing to click by the heading: '4 of 11' says there are more, and the sidebar's Dashboards, Charts and Metrics already open them all. New is the page's one button, top right.",
+				cost: "A person must know the sidebar holds the list. Only one kind of New has a button; a new chart or metric starts elsewhere.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "Quiet and familiar: one link and one small + per section, the same in every section, and nothing new to read. B's count is worth keeping as the link's hover.",
+		},
+	},
+	{
+		id: "metric_card",
+		number: "35",
+		round: 8,
+		wide: true,
+		title: "Home: a Metric card",
+		ask: "A Metric card shows one number a team tracks, such as this month's sales or the tickets open now. Today one card can carry two numbers (one per currency), a grey 'Dec 2026 (to date)' and a whole sentence when there is nothing yet.",
+		try: "Switch the example site and hover each card. In every idea: the section says 'This month' once, sales in two currencies show as one figure in the site's currency with the two on hover, and nothing yet is a dash.",
+		ideas: [
+			{
+				letter: "A",
+				name: "The number alone",
+				for: "Just the name and the figure: the calmest card. Whether it went up or down: on hover.",
+				cost: "A drop of a third is not seen until someone hovers; the card says nothing about its direction.",
+			},
+			{
+				letter: "B",
+				name: "The number and its change",
+				for: "The figure and '+8.4%' beside it, green when better, red when worse, as stock and bank apps show it. The days compared: on hover.",
+				cost: "Still two numbers in a card, though one is small and coloured. A change on a few days early in the month swings wildly.",
+			},
+			{
+				letter: "C",
+				name: "The number and its line",
+				for: "The figure and a small line of its twelve months under it: the direction is seen, not read. The exact change: on hover.",
+				cost: "A line without numbers can mislead (it starts at the lowest month, not at zero). The cards grow a little taller.",
+			},
+		],
+		pick: {
+			letter: "C",
+			why: "One number to read, and the direction seen at a glance without a second number, as Stripe's and many bank apps' home cards do. A keeps it quieter but hides a drop; B is the familiar choice if the line feels like too much.",
+		},
+	},
 ];

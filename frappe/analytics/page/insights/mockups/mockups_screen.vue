@@ -57,6 +57,10 @@ const VIEWS = {
 	balance_said: defineAsyncComponent(() => import("./round7/balance_choice.vue")),
 	year_chart: defineAsyncComponent(() => import("./round7/year_chart_choice.vue")),
 	year_number: defineAsyncComponent(() => import("./round7/year_number_choice.vue")),
+	// the eighth round (ticket 229): what the quiet-screen rules leave open
+	explore_cards: defineAsyncComponent(() => import("./round8/explore_cards_choice.vue")),
+	see_all: defineAsyncComponent(() => import("./round8/see_all_choice.vue")),
+	metric_card: defineAsyncComponent(() => import("./round8/metric_card_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -104,6 +108,11 @@ const ROUNDS = [
 		title: __("Seventh round: a number that is a level, and a year before"),
 		choices: CHOICES.filter((c) => c.round === 7),
 	},
+	{
+		n: 8,
+		title: __("Eighth round: quiet screens, what the rules leave open"),
+		choices: CHOICES.filter((c) => c.round === 8),
+	},
 ];
 // a choice's number on the page: its place, or its own ("22a") where one choice has parts
 const number = (c) => c.number || String(CHOICES.indexOf(c) + 1);
@@ -114,6 +123,7 @@ const ROUND_NAMES = {
 	5: __("Fifth round"),
 	6: __("Sixth round"),
 	7: __("Seventh round"),
+	8: __("Eighth round"),
 };
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
@@ -121,6 +131,7 @@ const first_of_round_4 = CHOICES.find((c) => c.round === 4)?.id;
 const first_of_round_5 = CHOICES.find((c) => c.round === 5)?.id;
 const first_of_round_6 = CHOICES.find((c) => c.round === 6)?.id;
 const first_of_round_7 = CHOICES.find((c) => c.round === 7)?.id;
+const first_of_round_8 = CHOICES.find((c) => c.round === 8)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -257,6 +268,22 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						{{
 							__(
 								"Two new ways to read a number over time. A level: stock on hand, members, open tickets, where each month carries on from the one before. And a year before: this month beside, or against, the same month last year. Three choices, each with three ideas; the examples come from a warehouse, a club and a help desk."
+							)
+						}}
+					</p>
+				</div>
+				<div
+					v-if="!one && c.id === first_of_round_8"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="8"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Eighth round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"Every screen now follows six rules: short labels, explanation behind a click, nothing said twice, a dash for nothing, one look for each kind of thing, quiet until needed. Ten things the rules do not settle on their own, each drawn two or three ways. The examples come from a shop, a help desk and a club."
 							)
 						}}
 					</p>
