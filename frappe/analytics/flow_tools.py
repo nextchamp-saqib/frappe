@@ -27,7 +27,7 @@ from frappe.analytics.spec import (
 from frappe.flow.lib.tool import ToolContext, tool
 from frappe.utils import strip_html
 
-ChartType = Literal["Number", "Line", "Bar", "Row", "Donut", "Table", "List"]
+ChartType = Literal["Number", "Line", "Bar", "Row", "Donut", "Funnel", "Table", "List"]
 Width = Literal["Full", "Half", "Third", "Quarter"]
 Interval = Literal["Hour", "Day", "Week", "Month", "Quarter", "Year"]
 
@@ -357,6 +357,10 @@ def insights_save_chart(
 	`show_values`, and `compare` ("year": a Number's change against the same days a year before, not
 	the period before). A key the type does not draw is refused.
 
+	A Funnel draws the spec's values in order, each a stage, with no group or time interval: two
+	values or more, of one unit. Each stage is the one before narrowed by one more condition, so
+	write each in full: the same Metric, with the earlier stages' filters and its own.
+
 	A refused spec or save comes back as `error`. Otherwise: the chart's name and its `link`, where
 	it opens in Explore (read only, saying why, when Explore cannot change it).
 	"""
@@ -397,6 +401,10 @@ def _metric_words(args: dict) -> str:
 		lines.append(_("Dated by: {0}").format(metric["date_field"]))
 	if metric.get("over_time") == "to_date":
 		lines.append(_("Read as a balance: every row up to each period's end"))
+	elif metric.get("over_time") == "snapshot":
+		lines.append(
+			_("Read as a level: each period reads its last {0} with rows").format(metric.get("grain"))
+		)
 	if metric.get("precision") is not None:
 		lines.append(_("Decimal places: {0}").format(metric["precision"]))
 	return "\n".join(lines)
@@ -416,7 +424,9 @@ def insights_save_metric(name: str, description: str, metric: dict, *, ctx: Tool
 	a child table's rows, `aggregate`, `field` unless it counts, `filters`, `date_field` for periods,
 	`format`, `currency`, `precision` for its decimal places, `over_time` "to_date" for a balance:
 	a sum or a count of every row up to each period's end, such as stock on hand from a ledger's
-	movements), or a `formula` whose `parts` are saved
+	movements; `over_time` "snapshot" with a `grain` ("month") for a level each row states for its
+	period, such as a bill for a month: a quarter reads its last month with rows, not their sum),
+	or a `formula` whose `parts` are saved
 	Metrics, such as {"formula": "{net} / {invoices}", "parts": [{"metric": "Net Sales", "key":
 	"net"}, {"metric": "Sales Invoices", "key": "invoices"}]}. Either may say `good_direction`
 	("higher" or "lower"). A spec then names it as {"metric": name}.
