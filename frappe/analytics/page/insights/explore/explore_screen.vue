@@ -58,12 +58,20 @@ import SaveDatasetDialog from "./save_dataset_dialog.vue";
 import StepSections from "./step_sections.vue";
 import { head_options } from "./head_menu.js";
 import { export_lines } from "../csv.js";
-import { orderable_groups, other_refusal, show_words } from "./order.js";
-import ShowEditor from "./show_editor.vue";
+import {
+	head_sorted,
+	orderable_groups,
+	other_refusal,
+	show_change,
+	show_key,
+	show_level,
+	show_words,
+} from "./order.js";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import {
 	cannot_save,
 	offers_next,
+	orders_of,
 	other_after,
 	plural,
 	reads_groups,
@@ -637,6 +645,14 @@ const sorted_step = computed(() => {
 	const i = ex.steps.value.indexOf(step.value);
 	return reads_groups(ex.steps.value, i) ? ex.steps.value[i - 1] : step.value;
 });
+// a column head's sort puts its column first, the orders there were after it (ticket 230): the
+// Order section shows them all, as the heads' arrows do
+function sort_by_head(by, order) {
+	const sorted = sorted_step.value;
+	const v = ex.view(ex.steps.value.indexOf(sorted));
+	const k = v.value_keys.value.indexOf(by);
+	sorted.sort = head_sorted(sorted, by, order, k >= 0 ? [by, v.labels.value[k]] : [by]);
+}
 function head_menu(c) {
 	const s = step.value;
 	if (!s || !c) return null;
@@ -655,7 +671,7 @@ function head_menu(c) {
 		field ? { ...c, field } : c,
 		at,
 		{
-			sort: (by, order) => (sorted.sort = { by, order }),
+			sort: sort_by_head,
 			filter: (key) => {
 				tab.value = "Data";
 				panel_open.value = true;
@@ -1182,15 +1198,17 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						:anchor="slices_open.anchor"
 						:opener="slices_open.anchor"
 						width="anchor"
-						:root="{ kind: 'editor', editor: 'show', title: __('Slices') }"
-						:current="[]"
-						@pick="({ value }) => Object.assign(step, value)"
+						:root="{
+							...show_level(step, slices_parts, { other_why: slices_why }, __),
+							title: __('Slices'),
+						}"
+						:current="[show_key(step, slices_parts)]"
+						@pick="
+							({ item }) =>
+								Object.assign(step, show_change(step, item.key, slices_parts))
+						"
 						@close="slices_open = null"
-					>
-						<template #editor="{ done }">
-							<ShowEditor :step="step" :other_why="slices_why" :done="done" />
-						</template>
-					</PickerPopover>
+					/>
 				</template>
 			</PanelTabs>
 
@@ -1380,13 +1398,13 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					:total="table ? table.total : null"
 					:total_capped="!!table?.total_capped"
 					:partial="table?.partial || null"
-					:sort="sorted_step?.sort"
+					:sort="orders_of(sorted_step?.sort)"
 					sortable
 					:head_menu="head_menu"
 					:doctype="records_of"
 					:pages="current_mode === 'rows'"
 					:more_loading="loading_more"
-					@sort="(v) => (sorted_step.sort = v)"
+					@sort="(v) => sort_by_head(v.by, v.order)"
 					@more="load_more"
 					@action="table_action"
 				/>
