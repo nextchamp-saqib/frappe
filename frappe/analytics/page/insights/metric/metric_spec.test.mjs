@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  list_words,
   metric_fields,
   metric_inline,
   metric_spec,
@@ -170,5 +171,56 @@ test("a formula that reads a part periods before is kept as made, a formula, not
       ],
     }),
     false
+  );
+});
+
+test("each Metric's row says how it counts and what it reads, whatever its kind (ticket 231)", () => {
+  const ways = { Sum: "Sum", Count: "Count" };
+  assert.deepEqual(list_words(ROWS, "Sales Invoice Item", ways), {
+    how: "Sum",
+    reads: "Sales Invoice Item",
+  });
+  assert.deepEqual(
+    list_words(
+      { version: 3, dataset: "Bills", aggregate: "count" },
+      null,
+      ways
+    ),
+    { how: "Count", reads: "Dataset Bills" }
+  );
+  assert.deepEqual(
+    list_words(
+      { version: 3, metric: "Trial Signups", filters: [["x", "=", 1]] },
+      null,
+      ways
+    ),
+    { how: "Variant", reads: "Metric Trial Signups" }
+  );
+  const share = {
+    version: 3,
+    formula: "{part} / {whole}",
+    parts: [
+      { key: "part", metric: "Trial Signups", filters: [["set_up", ">=", 1]] },
+      { key: "whole", metric: "Trial Signups" },
+    ],
+  };
+  assert.deepEqual(list_words(share, null, ways), {
+    how: "Share",
+    reads: "Metric Trial Signups",
+  });
+  assert.deepEqual(
+    list_words(
+      {
+        version: 3,
+        formula: "{a} / {b}",
+        parts: [
+          { key: "a", metric: "Sales Orders" },
+          { key: "b", metric: "Quotations" },
+        ],
+      },
+      null,
+      ways
+    ),
+    { how: "Formula", reads: "Metrics Sales Orders, Quotations" }
   );
 });

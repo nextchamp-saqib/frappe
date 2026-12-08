@@ -12,7 +12,7 @@ import { relative_time } from "./dates.js";
 import { go, metric_href } from "./explore_link.js";
 import RecordList from "./record_list.vue";
 import { AGGREGATES } from "./explore/state.js";
-import { metric_fields } from "./metric/metric_spec.js";
+import { list_words } from "./metric/metric_spec.js";
 
 defineProps({
 	route: { type: Array, default: () => [] },
@@ -23,10 +23,9 @@ const host = useHost();
 
 // Explore's words for each way ("Unique Count", not the engine's "Count Distinct"; critic 5 #21)
 const HOW = Object.fromEntries(AGGREGATES.map((a) => [a.value, __(a.label)]));
-// an aggregate's way, in those words, as its spec says it
-function fields_of(row) {
+function spec_of(row) {
 	try {
-		return metric_fields(JSON.parse(row.spec || "{}"));
+		return JSON.parse(row.spec || "{}");
 	} catch {
 		return {};
 	}
@@ -64,19 +63,14 @@ async function load() {
 		if (mine !== asked) return;
 		more.value = rows.length > PAGE;
 		metrics.value = rows.slice(0, PAGE).map((r) => {
-			const formula = r.type === "Formula";
-			const f = fields_of(r);
-			// a Metric on a Dataset has no document_type: its spec names the Dataset
-			const reads = r.document_type
-				? __(r.document_type)
-				: f.dataset
-				? __("Dataset {0}", [f.dataset])
-				: "";
+			// a Metric on a Dataset has no document_type: its spec names the Dataset; a formula,
+			// a share and a variant read the Metrics they name
+			const { how, reads } = list_words(spec_of(r), r.document_type, HOW, __);
 			return {
 				name: r.name,
 				title: r.metric_name || r.name,
-				how: formula ? __("Formula") : HOW[f.aggregate] || "",
-				reads: formula ? __("Other metrics") : reads,
+				how,
+				reads,
 				certified: Boolean(r.certified),
 				modified: r.modified,
 				modified_by: r.modified_by_name || r.modified_by,
