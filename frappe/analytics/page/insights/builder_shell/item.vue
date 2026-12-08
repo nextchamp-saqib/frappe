@@ -8,6 +8,8 @@
 //   `readonly`: not a control at all: no hover, no ×, no focus (I4)
 //   `note`: why a read-only item is not a control, on hover and spoken ("You cannot read this
 //   field"), with a lock in place of its icon
+//   `about`: what it holds beyond its name (a saved Metric's own filters), on hover and spoken,
+//   never a line under it (quiet screens, rule 2)
 // Where the name and the value do not both fit, a value that has a short form takes it first
 // ("> 3,00,000" for "more than 3,00,000"); then the name gives way, down to its first word and an
 // ellipsis, keeping as much as fits (a word cut keeps three letters or goes whole); then the value
@@ -30,6 +32,7 @@ const props = defineProps({
 	readonly: { type: Boolean, default: false },
 	broken: { type: String, default: "" },
 	note: { type: String, default: "" },
+	about: { type: String, default: "" },
 	// finds the item again when a change redraws it, so a closing picker gives it the focus back
 	focus_key: { type: String, default: "" },
 });
@@ -210,63 +213,68 @@ defineExpose({ focus: () => button.value?.focus() });
 		data-item
 		:data-broken="broken ? '' : undefined"
 	>
-		<button
-			ref="button"
-			type="button"
-			class="flex min-w-0 flex-1 items-center gap-2 pl-2 pr-1.5 text-left outline-none transition-colors hover:bg-surface-gray-3 focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:bg-surface-gray-4"
-			:class="removable ? 'rounded-l-4' : 'rounded-4'"
-			:aria-label="name"
-			:aria-expanded="active"
-			aria-haspopup="dialog"
-			:aria-keyshortcuts="
-				removable ? 'Delete Alt+ArrowUp Alt+ArrowDown' : 'Alt+ArrowUp Alt+ArrowDown'
-			"
-			:data-focus-key="focus_key || undefined"
-			data-item-open
-			@click="emit('open', $event.currentTarget)"
-			@keydown="keys"
-		>
-			<span
-				v-if="icon"
-				:class="icon"
-				class="size-4 shrink-0 text-ink-gray-5"
-				aria-hidden="true"
-			/>
-			<span
-				v-if="shown.text"
-				class="grid min-w-0 flex-1 items-center"
-				:class="[
-					rest ? LINE.rest : LINE.one,
-					label ? 'text-ink-gray-8' : 'text-ink-gray-4',
-				]"
+		<Tooltip :text="about" :disabled="!about">
+			<button
+				ref="button"
+				type="button"
+				class="flex min-w-0 flex-1 items-center gap-2 pl-2 pr-1.5 text-left outline-none transition-colors hover:bg-surface-gray-3 focus-visible:ring-2 focus-visible:ring-outline-gray-3 active:bg-surface-gray-4"
+				:class="removable ? 'rounded-l-4' : 'rounded-4'"
+				:aria-label="name"
+				:aria-description="about || undefined"
+				:aria-expanded="active"
+				aria-haspopup="dialog"
+				:aria-keyshortcuts="
+					removable ? 'Delete Alt+ArrowUp Alt+ArrowDown' : 'Alt+ArrowUp Alt+ArrowDown'
+				"
+				:data-focus-key="focus_key || undefined"
+				data-item-open
+				@click="emit('open', $event.currentTarget)"
+				@keydown="keys"
 			>
-				<span class="truncate" :title="label">{{ head }}</span>
-				<span ref="rest_el" class="truncate whitespace-pre" :title="label">{{
-					rest_shown
-				}}</span>
 				<span
-					class="ml-2 flex min-w-0 justify-end gap-1 text-sm"
-					:class="broken ? 'text-ink-red-7' : 'text-ink-gray-5'"
+					v-if="icon"
+					:class="icon"
+					class="size-4 shrink-0 text-ink-gray-5"
+					aria-hidden="true"
+				/>
+				<span
+					v-if="shown.text"
+					class="grid min-w-0 flex-1 items-center"
+					:class="[
+						rest ? LINE.rest : LINE.one,
+						label ? 'text-ink-gray-8' : 'text-ink-gray-4',
+					]"
 				>
-					<span
-						v-if="broken"
-						class="lucide-circle-alert size-3.5 shrink-0 self-center"
-						aria-hidden="true"
-					/>
-					<span ref="value_el" class="truncate" :title="shown.text">{{
-						value_text
+					<span class="truncate" :title="label">{{ head }}</span>
+					<span ref="rest_el" class="truncate whitespace-pre" :title="label">{{
+						rest_shown
 					}}</span>
-					<span v-if="shown.more" class="shrink-0 tabular-nums">+{{ shown.more }}</span>
+					<span
+						class="ml-2 flex min-w-0 justify-end gap-1 text-sm"
+						:class="broken ? 'text-ink-red-7' : 'text-ink-gray-5'"
+					>
+						<span
+							v-if="broken"
+							class="lucide-circle-alert size-3.5 shrink-0 self-center"
+							aria-hidden="true"
+						/>
+						<span ref="value_el" class="truncate" :title="shown.text">{{
+							value_text
+						}}</span>
+						<span v-if="shown.more" class="shrink-0 tabular-nums"
+							>+{{ shown.more }}</span
+						>
+					</span>
 				</span>
-			</span>
-			<span
-				v-else
-				class="min-w-0 flex-1 truncate"
-				:class="label ? 'text-ink-gray-8' : 'text-ink-gray-4'"
-				:title="label"
-				>{{ label || placeholder }}</span
-			>
-		</button>
+				<span
+					v-else
+					class="min-w-0 flex-1 truncate"
+					:class="label ? 'text-ink-gray-8' : 'text-ink-gray-4'"
+					:title="label"
+					>{{ label || placeholder }}</span
+				>
+			</button>
+		</Tooltip>
 		<Tooltip v-if="removable" :text="__('Remove {0}', [label])">
 			<button
 				type="button"

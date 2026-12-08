@@ -23,7 +23,7 @@ test("the source's certified metrics come first; any other is found by name, wit
     search.map((r) => [r.key, r.hint]),
     [
       ["saved:Order Value", "Sales Order"],
-      ["saved:Sales Returns", "saved metric"],
+      ["saved:Sales Returns", "metric"],
       ["saved:Margin", "several DocTypes"],
     ]
   );
@@ -37,7 +37,7 @@ test("the source's certified metrics come first; any other is found by name, wit
       g.label,
       g.items.map((i) => i.key),
     ]),
-    [["Saved metrics", ["saved:Order Value"]]]
+    [["Metrics", ["saved:Order Value"]]]
   );
 });
 

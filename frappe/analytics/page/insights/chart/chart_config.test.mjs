@@ -1359,7 +1359,8 @@ describe("numbers a reader must not misread", () => {
     );
     assert.equal(config.delta.value, 100);
     assert.equal(config.delta.caption, "vs 1–24 Oct");
-    assert.match(config.period, /to date/);
+    // the period alone: no "(to date)" words in a card (quiet screens, rule 4)
+    assert.equal(config.period, "Nov 2026");
     // no direction on the metric: the change is not coloured
     assert.equal(config.delta.tone, "neutral");
     const lower = chart_config(

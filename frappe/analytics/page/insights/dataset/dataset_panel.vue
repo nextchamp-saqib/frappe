@@ -126,7 +126,8 @@ function open_type(c, el) {
 	open.value = {
 		kind: "type",
 		col: c,
-		anchor: el.closest("section")?.querySelector("[data-section-head]") || el,
+		// under the item that opened it, never over it (quiet screens, rule 5)
+		anchor: el,
 		opener: el,
 		root: type_level(
 			c,

@@ -1,7 +1,7 @@
 <script setup>
 // The step picker in frappe-ui's Popover. It opens under what opened it, start-aligned, 4px down,
-// as Combobox and Dropdown open, and flips above when there is no room below (grammar P2, choice
-// 2 pick B). `anchor` is what it is placed against (a section's heading, so it sits on the items' left edge
+// as Combobox and Dropdown open, and flips above only when a few rows do not fit below (grammar
+// P2, choice 2 pick B; quiet screens rule 5). `anchor` is what it is placed against (a section's heading, so it sits on the items' left edge
 // as wide as the items); `opener` is what takes the focus back when it closes (A3).
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Popover } from "frappe-ui";
@@ -69,14 +69,18 @@ function needs(level) {
 	const heads = level.groups.filter((g) => g.label).length;
 	return Math.min(FULL, 96 + (items.length + heads) * ROW);
 }
+// Every picker opens below its trigger (quiet screens, rule 5): a long list there is as tall as
+// the room, and scrolls. Only where even a few rows do not fit below, and above has more room,
+// does it open above.
+const ROOM = 240;
 function choose_side(full = props.full ?? needs(props.root)) {
 	const r = props.anchor?.getBoundingClientRect?.();
 	if (!r) return { side: "bottom", list: LIST };
 	const below = window.innerHeight - bar - r.bottom - 14;
-	if (full < FULL)
-		return { side: below >= full || below >= r.top ? "bottom" : "top", list: LIST };
+	const down = below >= Math.min(full, ROOM) || below >= r.top;
+	if (full < FULL) return { side: down ? "bottom" : "top", list: LIST };
 	const fit = (room) => Math.max(120, Math.min(LIST, room - (FULL - LIST)));
-	if (below >= FULL || below >= r.top) return { side: "bottom", list: fit(below) };
+	if (down) return { side: "bottom", list: fit(below) };
 	return { side: "top", list: fit(Math.min(FULL, r.top - 14)) };
 }
 const opened = choose_side();

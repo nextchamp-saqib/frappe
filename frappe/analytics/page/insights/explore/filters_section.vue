@@ -106,6 +106,18 @@ const period_range = computed(() => {
 	return step.value?.range || null;
 });
 const has_period = computed(() => Boolean(period_range.value || date_index.value >= 0));
+// the item names the period ("Last 12 months"); the day it starts from is on hover (quiet
+// screens, rule 2): "Last 12 months, from 01-12-2025" cut the field's name to "Posting…"
+const period_name = computed(() =>
+	period_words(period_range.value, { day, __, locale: host.locale })
+);
+const period_dates = computed(() => {
+	const said = from_words(period_name.value, period_range.value, ex.result?.value?.covers, {
+		__,
+		day,
+	});
+	return said === period_name.value ? "" : said;
+});
 const items = computed(() =>
 	(step.value?.filters || []).map((f, k) => ({ f, k })).filter(({ k }) => k !== date_index.value)
 );
@@ -626,16 +638,8 @@ defineExpose({ add_filter: (el) => add({ anchor: el, opener: el }), edit, filter
 			v-if="date_field"
 			:icon="'lucide-calendar'"
 			:label="label_of(date_field)"
-			:value="
-				has_period
-					? from_words(
-							period_words(period_range, { day, __, locale: host.locale }),
-							period_range,
-							ex.result?.value?.covers,
-							{ __, day }
-					  )
-					: __('Any time')
-			"
+			:value="has_period ? period_name : __('Any time')"
+			:about="period_dates"
 			:removable="false"
 			:readonly="readonly"
 			:active="open?.index === 'period'"

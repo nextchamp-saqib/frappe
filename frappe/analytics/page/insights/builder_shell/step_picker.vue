@@ -1,6 +1,8 @@
 <script setup>
-// The step picker (grammar P1, P5, P6, P8): one surface with steps inside. A search on top whose
-// placeholder names the step, the list under it, and a foot of keys. A step that follows (a
+// The step picker (grammar P1, P5, P6, P8): one surface with steps inside. A search on top, the
+// list under it, and a foot of keys. The search says only "Search": what it searches is plain
+// from what opened it (quiet screens, rule 1); the level's `placeholder` names it for a screen
+// reader. A step that follows (a
 // filter's condition, "Sum of…" then its field, an editor's field) replaces the list in the
 // same surface, under a header with Back and the step's name.
 //
@@ -408,7 +410,7 @@ defineExpose({ back, done, depth });
 					:aria-controls="uid"
 					:aria-activedescendant="flat.length ? `${uid}-${highlight}` : undefined"
 					class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
-					:placeholder="level.placeholder || __('Search')"
+					:placeholder="__('Search')"
 					:aria-label="level.placeholder || __('Search')"
 					autocomplete="off"
 					spellcheck="false"

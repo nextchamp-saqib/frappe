@@ -1,16 +1,16 @@
 <script setup>
-// One certified metric on the home page ("Numbers your team tracks"): this month's value and its
-// change against last month, on the number card a dashboard draws (number_card.vue), one figure
-// per currency. It asks the query engine itself, as the session user, and tells the page when the
-// user may not compute it, so the page leaves it out. A metric whose amounts are in several
-// currencies shows one figure per currency (S1).
+// One certified metric on the home page (Metrics): this month's value and its change against last
+// month, on the number card a dashboard draws (number_card.vue). It asks the query engine itself,
+// as the session user, and tells the page when the user may not compute it, so the page leaves it
+// out. One figure a tile (quiet screens, rule 3): a metric whose amounts are in several currencies
+// shows its first, and "+1" beside its name says the others, whole on hover; its page shows all.
 import { computed, onMounted, ref, shallowRef } from "vue";
-import { call } from "frappe-ui";
+import { call, Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import NumberCard from "./builder_shell/number_card.vue";
-import { has_values, number_figures } from "./builder_shell/number_figures.js";
+import { figure_text, has_values, number_figures } from "./builder_shell/number_figures.js";
 import { number_empty } from "./empty_words.js";
 import { metric_href } from "./explore_link.js";
 import { plural } from "./explore/state.js";
@@ -81,6 +81,13 @@ const empty_message = computed(() => {
 	).message;
 });
 const subtitle = computed(() => number.value?.period || "");
+const figures = computed(() => number.value?.figures || []);
+const others = computed(() =>
+	figures.value
+		.slice(1)
+		.map((f) => figure_text(f, { locale: host.locale, formats: host.number_formats }))
+		.join(" · ")
+);
 
 // a real link, so Ctrl+click and middle-click open a new tab: the metric's page
 const href = metric_href(props.metric.name);
@@ -102,7 +109,7 @@ function on_click(event) {
 		<NumberCard
 			:title="__(metric.metric_name || metric.name)"
 			:subtitle="subtitle"
-			:figures="number?.figures || []"
+			:figures="figures.slice(0, 1)"
 			:delta="number?.delta || null"
 			:loading="loading"
 			:error="result?.refused?.says || ''"
@@ -112,12 +119,18 @@ function on_click(event) {
 			:locale="host.locale"
 			:formats="host.number_formats"
 		>
-			<template v-if="metric.certified" #title-suffix>
+			<template v-if="metric.certified || others" #title-suffix>
 				<span
+					v-if="metric.certified"
 					class="lucide-badge-check size-3.5 text-ink-gray-4"
 					role="img"
 					:aria-label="__('Certified')"
 				/>
+				<Tooltip v-if="others" :text="others">
+					<span class="text-sm tabular-nums text-ink-gray-5" data-tile-more
+						>+{{ figures.length - 1 }}</span
+					>
+				</Tooltip>
 			</template>
 		</NumberCard>
 	</a>

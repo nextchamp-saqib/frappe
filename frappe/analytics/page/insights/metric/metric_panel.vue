@@ -71,7 +71,8 @@ function open_from(what, el, root, current, depth = 0) {
 	if (!edit.value) return;
 	open.value = {
 		what,
-		anchor: el.closest("section")?.querySelector("[data-section-head]") || el,
+		// under the item that opened it, never over it (quiet screens, rule 5)
+		anchor: el,
 		opener: el,
 		root,
 		current,

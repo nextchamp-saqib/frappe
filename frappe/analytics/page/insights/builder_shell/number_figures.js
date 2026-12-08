@@ -246,8 +246,9 @@ function figures_of(
 		const iso = String(last).slice(0, 10);
 		if (partial?.last && iso === String(partial.last.period).slice(0, 10)) {
 			// rows of nothing yet; no row at all is the empty state's own cause, not "yet"
+			// the period's name alone: that it still runs is no words in a card (quiet screens,
+			// rule 4); the change says what it is compared with ("vs 1–8 Nov")
 			if (rows.length && all.every((f) => !f.value)) nothing_yet = period;
-			period = __("{0} (to date)", [period]);
 		}
 	}
 	// a level reads its period's last month with rows: the card says which, "at Dec 2026" (223)
@@ -364,7 +365,7 @@ export function figure_text(f, { locale, formats = null } = {}) {
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 /** The period a Number over time reads, from its spec's `time` alone (grammar U10), in the words
- * its figure's period says when it has a result ("Dec 2026 (to date)"): for a card whose result
+ * its figure's period says when it has a result ("Dec 2026"): for a card whose result
  * failed or has not come. The last period its range reaches, up to today; with no range, today's.
  * "" when the spec alone cannot tell (no interval, an hour, a fiscal year, a range not begun).
  * `first_day` is the site's first day of the week (System Settings), Sunday when unset. */
@@ -389,16 +390,6 @@ export function period_of_spec(
 		else if (unit === "year") x.setUTCMonth(0, 1);
 		return x;
 	};
-	const end_of = (start, unit) => {
-		const x = new Date(start);
-		if (unit === "day") return x;
-		if (unit === "week") x.setUTCDate(x.getUTCDate() + 6);
-		else {
-			x.setUTCMonth(x.getUTCMonth() + { month: 1, quarter: 3, year: 12 }[unit], 1);
-			x.setUTCDate(0);
-		}
-		return x;
-	};
 	const r = time.range || null;
 	let end = now;
 	if (r?.calendar === "previous") {
@@ -415,7 +406,7 @@ export function period_of_spec(
 	}
 	const start = start_of(end, grain);
 	const period = format_period(start.toISOString().slice(0, 10), grain, { locale, __ });
-	return end < end_of(start, grain) ? __("{0} (to date)", [period]) : period;
+	return period;
 }
 
 /** The first day of the period before the one that starts on `iso`, as the result writes it. */

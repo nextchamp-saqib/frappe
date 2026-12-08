@@ -130,7 +130,8 @@ const words = ref(["like", "not like"].includes(props.value?.op) ? props.value.v
 watch(match, () => nextTick(() => root.value?.querySelector("[data-match-body] input")?.focus()));
 const search = ref("");
 // opened on a choice, the chosen values come first, all of them in view, and the rest after
-// (A1); the split is the one at open, so a tick does not move a row under the pointer
+// (A1), with no heading over either (quiet screens, rule 5: a ticked box says it); the split is
+// the one at open, so a tick does not move a row under the pointer
 const chosen_at_open = new Set(picked.value);
 // a tree's rows keep their depth, and a group's hint ("and all under it") always shows
 const choice_rows = () =>
@@ -156,8 +157,7 @@ const values_level = computed(() => {
 	);
 	return {
 		groups: [
-			{ label: __("Chosen"), items: chosen },
-			{ label: __("The rest"), items: all.filter((o) => !chosen_at_open.has(o.key)) },
+			{ label: "", items: [...chosen, ...all.filter((o) => !chosen_at_open.has(o.key))] },
 		],
 	};
 });
@@ -176,7 +176,7 @@ const values_shown = computed(() => {
 		const chosen = [...picked.value].map(
 			(k) => all.find((o) => o.key === k) || { key: k, label: String(k) }
 		);
-		return chosen.length ? [{ label: __("Chosen"), items: chosen }] : [];
+		return chosen.length ? [{ label: "", items: chosen }] : [];
 	}
 	if (!q) return values_level.value.groups.filter((g) => g.items.length);
 	const found = { groups: [{ label: "", items: choice_rows() }] };
@@ -559,7 +559,7 @@ onMounted(() => {
 						:aria-controls="uid"
 						:aria-activedescendant="values_flat.length ? `${uid}-${hl}` : undefined"
 						class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
-						:placeholder="__('Search {0}', [field.label])"
+						:placeholder="__('Search')"
 						:aria-label="__('Search {0}', [field.label])"
 						autocomplete="off"
 						data-step-focus
@@ -681,7 +681,7 @@ onMounted(() => {
 							period_flat.length ? `${uid}-${period_hl}` : undefined
 						"
 						class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-base text-ink-gray-8 outline-none placeholder:text-ink-gray-4 focus:ring-0"
-						:placeholder="__('Search the periods')"
+						:placeholder="__('Search')"
 						:aria-label="__('Search the periods')"
 						autocomplete="off"
 						data-step-focus

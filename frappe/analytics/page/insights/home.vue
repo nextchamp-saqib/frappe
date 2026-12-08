@@ -290,8 +290,6 @@ function chart_count({ charts, usable, desk_view }) {
 	return desk_view ? __("{0}, in Desk", [count]) : count;
 }
 
-const first_time = computed(() => home.value && !home.value.dashboards.length);
-
 // the recent charts: the charts list's own table, its head and its columns' words, fitted to their
 // values as that list's are (critic 5 #26: one look for every list)
 const CHART_COLUMNS = [
@@ -412,19 +410,9 @@ const CARD =
 
 			<template v-else-if="home">
 				<section class="flex flex-col gap-3">
-					<div class="flex flex-col gap-1">
+					<!-- a heading alone: what a card does is plain from the card (quiet screens, rule 2) -->
+					<div class="flex h-7 items-center">
 						<h2 class="text-lg font-semibold text-ink-gray-8">{{ __("Explore") }}</h2>
-						<p class="text-p-base text-ink-gray-6">
-							{{
-								first_time
-									? __(
-											"Start here: open something you work with, see its rows, group them and save a chart."
-									  )
-									: __(
-											"Open a DocType to see its rows, group them and make a chart."
-									  )
-							}}
-						</p>
 					</div>
 					<div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
 						<a
@@ -558,15 +546,9 @@ const CARD =
 							</span>
 						</a>
 					</div>
-					<!-- S3: an empty section says what that means, in one grey line -->
-					<p v-else class="text-p-base text-ink-gray-5" data-home="no-dashboards">
-						{{
-							home.can_create_dashboard
-								? __(
-										"No dashboards yet. Make a chart in Explore and add it to a dashboard, or start one with New Dashboard."
-								  )
-								: __("No dashboards you can read yet.")
-						}}
+					<!-- S3, quiet screens rule 6: an empty section is one muted line; New Dashboard is the way on -->
+					<p v-else class="text-p-sm text-ink-gray-4" data-home="no-dashboards">
+						{{ __("No dashboards yet") }}
 					</p>
 				</section>
 
@@ -583,7 +565,10 @@ const CARD =
 							@click="go(host, CHARTS_LIST)"
 						/>
 					</div>
+					<!-- its text starts on the heading's left edge: the row's hover surface reaches into the
+					     gutter, as a Desk list's does (quiet screens, rule 6) -->
 					<ListTable
+						class="-mx-3"
 						:columns="CHART_COLUMNS"
 						:rows="home.charts"
 						:href="(c) => chart_href(c.name)"
@@ -610,19 +595,10 @@ const CARD =
 				</section>
 
 				<section v-if="metrics.length" class="flex flex-col gap-3">
-					<div class="flex items-start justify-between gap-2">
-						<div class="flex flex-col gap-1">
-							<h2 class="text-lg font-semibold text-ink-gray-8">
-								{{ __("Numbers your team tracks") }}
-							</h2>
-							<p class="text-p-base text-ink-gray-6">
-								{{
-									__(
-										"Defined once and certified. Click one to open it, with its rows."
-									)
-								}}
-							</p>
-						</div>
+					<div class="flex h-7 items-center justify-between gap-2">
+						<h2 class="text-lg font-semibold text-ink-gray-8">
+							{{ __("Metrics") }}
+						</h2>
 						<Button
 							variant="ghost"
 							:label="__('All metrics')"

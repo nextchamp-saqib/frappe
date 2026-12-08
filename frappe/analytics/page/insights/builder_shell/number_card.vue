@@ -366,7 +366,10 @@ const spoken = computed(
 						<Tooltip :text="title" :disabled="!cut.title">
 							<span class="min-w-0 truncate" data-cut="title">{{ title }}</span>
 						</Tooltip>
-						<span v-if="$slots['title-suffix']" class="flex h-0 shrink-0 items-center">
+						<span
+							v-if="$slots['title-suffix']"
+							class="flex h-0 shrink-0 items-center gap-1.5"
+						>
 							<slot name="title-suffix" />
 						</span>
 					</div>
@@ -452,6 +455,20 @@ const spoken = computed(
 				<Skeleton class="my-0.5 h-4 w-32 rounded-4" />
 			</template>
 
+			<!-- nothing to show and nothing to do: a dash in the figure's place, the reason on hover
+			(quiet screens, rule 4); with a way out, the reason is said beside it -->
+			<template v-else-if="(empty || !shown.length) && !empty_actions.length">
+				<Tooltip :text="empty_message" :disabled="!empty_message">
+					<div
+						class="truncate text-3xl-semibold text-ink-gray-4"
+						role="status"
+						:aria-label="empty_message || __('No value')"
+						data-number-empty
+					>
+						—
+					</div>
+				</Tooltip>
+			</template>
 			<template v-else-if="empty || !shown.length">
 				<div
 					class="flex min-w-0 flex-col items-start gap-1.5 py-1"

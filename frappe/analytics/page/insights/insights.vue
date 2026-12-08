@@ -5,6 +5,7 @@
 // Each screen loads on demand, so one does not wait for another's code.
 import { computed, defineAsyncComponent, watch } from "vue";
 import { useHost } from "@framework/ui/island";
+import { translate as __ } from "@framework/ui/utils";
 
 import Home from "./home.vue";
 
@@ -13,7 +14,7 @@ const props = defineProps({
 	route: { type: Array, default: () => [] },
 	query: { type: Object, default: () => ({}) },
 });
-const emit = defineEmits(["title", "actions", "doctype"]);
+const emit = defineEmits(["title", "actions", "doctype", "parent"]);
 
 // /desk/insights/<screen>/…: a new screen is one row here
 const SCREENS = {
@@ -71,6 +72,25 @@ const DOCTYPES = {
 watch(
 	() => DOCTYPES[props.route[0]] || null,
 	(doctype) => emit("doctype", doctype),
+	{ immediate: true }
+);
+
+// a record's page has a crumb back to its list (decisions/0022); a list, Explore and home have none
+const LIST_LABELS = {
+	charts: __("Charts"),
+	dashboards: __("Dashboards"),
+	metrics: __("Metrics"),
+	datasets: __("Datasets"),
+	"data-sources": __("Data Sources"),
+	columns: __("Columns"),
+};
+watch(
+	() => {
+		const [first, name] = props.route;
+		return name && LIST_LABELS[first] ? first : null;
+	},
+	(list) =>
+		emit("parent", list ? { label: LIST_LABELS[list], href: `/desk/insights/${list}` } : null),
 	{ immediate: true }
 );
 

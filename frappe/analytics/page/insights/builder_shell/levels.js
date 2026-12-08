@@ -841,7 +841,7 @@ const AGG_ICONS = {
 /** Count, "Sum of…" and the rest, a saved metric, a formula. */
 // `saved`: every saved metric the reader can compute (search_metrics), certified first. The source's
 // certified ones are the first group a person meets, and a search finds any by its name (grammar
-// P4), as "A saved metric…" lists them (saved_metrics.js). `metrics: false` offers none: a
+// P4), as "A metric…" lists them (saved_metrics.js). `metrics: false` offers none: a
 // Metric's own value is a field's (the metric page).
 export function values_level(v, { formula = true, saved = [], metrics = true } = {}) {
 	const self = self_of(v);
@@ -944,12 +944,12 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 	if (self && metrics)
 		items.push({
 			key: "saved",
-			label: __("A saved metric…"),
+			label: __("A metric…"),
 			icon: "lucide-circle-check",
 			next: () =>
 				later(
 					{
-						title: __("Saved metrics"),
+						title: __("Metrics"),
 						placeholder: __("Search the saved metrics"),
 						noun: __("metric"),
 					},

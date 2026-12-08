@@ -1,6 +1,7 @@
 <script setup>
-// About this chart: who made it and when, what it is made from, and the
-// dashboards it is on. Opens under the head's (i).
+// About this chart: what it shows (its description, period and filters: the line that used to
+// sit over every chart, one click away now, quiet screens rule 2), who made it and when, what it
+// is made from, and the dashboards it is on. Opens under the head's (i).
 import { computed, onMounted, ref } from "vue";
 import { call, ItemListRow, Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
@@ -14,6 +15,8 @@ import { dashboard_href, go } from "../explore_link.js";
 const props = defineProps({
 	anchor: { type: Object, default: null },
 	chart: { type: String, required: true },
+	// its description, period and filters, in a card's words
+	shows: { type: String, default: "" },
 	// [{label, kind, icon}]: the DocTypes and Metrics it reads
 	made_from: { type: Array, default: () => [] },
 });
@@ -66,6 +69,9 @@ function open_dashboard(d) {
 	<HeadMenu :anchor="anchor" :width="320" @close="emit('close')">
 		<div class="flex flex-col gap-3 overflow-y-auto p-3 text-base" data-explore="about">
 			<div class="font-semibold text-ink-gray-8">{{ __("About this chart") }}</div>
+			<p v-if="shows" class="text-p-sm text-ink-gray-7" data-explore="about-shows">
+				{{ shows }}
+			</p>
 			<p v-if="error" class="text-sm text-ink-red-4">{{ error }}</p>
 			<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
 				<dt class="text-ink-gray-5">{{ __("Created By") }}</dt>

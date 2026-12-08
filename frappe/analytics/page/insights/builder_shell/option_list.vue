@@ -198,14 +198,15 @@ defineExpose({ scroll_to, scroll_to_current, items });
 							:whole_hint="Boolean(r.item.hint_whole)"
 						/>
 						<RowLabel v-else :label="r.item.label" />
-						<template
-							v-if="is_current(r.item) || r.item.into || r.item.remove"
-							#suffix
-						>
+						<!-- every row keeps the check's room, so the picked row's text and hint stay where
+						     they are on the others (quiet screens, rule 5) -->
+						<template v-if="!checked || r.item.into || r.item.remove" #suffix>
 							<span class="flex items-center gap-1.5">
 								<span
-									v-if="is_current(r.item) && !checked"
+									v-if="!checked"
 									class="lucide-check ml-1 size-4 text-ink-gray-6"
+									:class="is_current(r.item) ? '' : 'invisible'"
+									aria-hidden="true"
 								/>
 								<button
 									v-if="r.item.into"

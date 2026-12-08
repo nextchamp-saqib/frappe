@@ -1,6 +1,6 @@
 // The saved metrics a value picker offers (grammar P4, U3): the source's certified ones are its
 // first group; a search finds every saved metric the reader can compute by its name, one of
-// another DocType said with its DocType, as the picker's "A saved metric…" step lists them
+// another DocType said with its DocType, as the picker's "A metric…" step lists them
 // (critic 5 #6: two searches in one picker agree).
 const ID = (t, a) => (a ? t.replace(/\{(\d+)\}/g, (_, k) => a[k]) : t);
 
@@ -43,14 +43,14 @@ export function saved_metric_rows(saved, self, __ = ID) {
 			...row(
 				m,
 				own(m)
-					? __("saved metric")
+					? __("metric")
 					: m.doctype
 					? __(m.doctype)
 					: m.dataset
 					? __("Dataset {0}", [m.dataset])
 					: __("several DocTypes")
 			),
-			group: __("Saved metrics"),
+			group: __("Metrics"),
 		}));
 	return { certified, search };
 }

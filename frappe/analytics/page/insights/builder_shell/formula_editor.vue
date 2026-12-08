@@ -137,8 +137,10 @@ const preview = computed(() => {
 	return samples.value.map((s) => {
 		const x = evaluate(line.value, s.value_of);
 		const text =
+			// a period it cannot be worked out for (÷ 0, a value with no number) is a dash, as an
+			// absent value is everywhere (quiet screens, rule 4)
 			x === null
-				? __("cannot be worked out (÷ 0, or a value has no number)")
+				? "—"
 				: props.format_value(
 						x * shown_times(line.value, unit.value, format_of),
 						unit.value,
@@ -195,12 +197,7 @@ onMounted(() =>
 		>
 			<label class="flex flex-col gap-1.5">
 				<span class="text-xs text-ink-gray-5">{{ __("Name") }}</span>
-				<TextInput
-					v-model="label"
-					size="sm"
-					:placeholder="__('Name the formula')"
-					data-formula-name
-				/>
+				<TextInput v-model="label" size="sm" data-formula-name />
 			</label>
 			<FormulaBox
 				ref="box"
@@ -225,9 +222,7 @@ onMounted(() =>
 				</template>
 			</FormulaBox>
 			<div class="flex flex-col gap-1.5">
-				<span class="text-xs text-ink-gray-5">{{
-					chosen ? __("Show as") : __("Show as (follows the formula)")
-				}}</span>
+				<span class="text-xs text-ink-gray-5">{{ __("Show as") }}</span>
 				<TabButtons v-model="unit" :options="UNITS" fluid data-formula-unit />
 			</div>
 		</EditorStep>

@@ -147,6 +147,7 @@ frappe.views.Page = class Page {
 		// What the island last reported. Desk re-applies both on every visit,
 		// because another page owns the head in between.
 		this.island_title = null;
+		this.island_parent = null;
 		this.island_actions = [];
 
 		$(this.wrapper).on("show", () => {
@@ -196,6 +197,11 @@ frappe.views.Page = class Page {
 				this.island_title = title;
 				this.set_island_chrome();
 			},
+			// the list a record's page belongs to, a crumb before the title (decisions/0022)
+			onParent: (parent) => {
+				this.island_parent = parent || null;
+				this.set_island_chrome();
+			},
 			onActions: (actions) => {
 				this.island_actions = actions || [];
 				this.set_island_chrome();
@@ -237,7 +243,10 @@ frappe.views.Page = class Page {
 	set_island_chrome() {
 		const label = this.island_title || __(this.pagedoc.title) || this.pagedoc.name;
 		const page = this.wrapper.page;
-		page.set_breadcrumbs([{ label: label }]);
+		const parent = this.island_parent;
+		page.set_breadcrumbs(
+			parent?.label ? [{ label: parent.label, href: parent.href }, { label }] : [{ label }]
+		);
 		frappe.utils.set_title(label);
 
 		page.clear_menu();

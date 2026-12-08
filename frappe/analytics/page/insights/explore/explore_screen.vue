@@ -1193,10 +1193,11 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 						/>
 					</template>
 				</Alert>
-				<!-- what the result is: its title where the page's head does not say it, and its period
-				and filters (U4), over whatever shows under it -->
+				<!-- what the result is: its title where the page's head does not say it, and a cut it
+				has now. Its period, filters and description are About's, behind the head's (i), and the
+				panel's (quiet screens, rule 2) -->
 				<div
-					v-if="step && (result_title || subtitle || limited)"
+					v-if="step && (result_title || limited)"
 					class="min-w-0 shrink-0"
 					data-explore="result-head"
 				>
@@ -1207,9 +1208,6 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 					>
 						{{ result_title }}
 					</h2>
-					<p v-if="subtitle" class="text-p-sm text-ink-gray-5" data-explore="subtitle">
-						{{ subtitle }}
-					</p>
 					<ChartNote
 						v-if="limited"
 						class="mt-1"
@@ -1390,6 +1388,7 @@ onBeforeUnmount(() => shadow?.removeEventListener("pointerdown", keep_layers));
 			v-if="about_at && chart_ref"
 			:anchor="about_at"
 			:chart="chart_ref.name"
+			:shows="subtitle"
 			:made_from="made_from"
 			@close="menu_closed('about')"
 		/>

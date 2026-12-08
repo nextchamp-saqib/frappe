@@ -146,7 +146,7 @@ test("a month to date is compared with the same days of the month before", () =>
       },
     }
   );
-  assert.equal(out.period, "Nov 2026 (to date)");
+  assert.equal(out.period, "Nov 2026");
   assert.equal(out.delta.value, 50);
   assert.equal(out.delta.tone, "neutral");
   assert.match(out.delta.caption, /^vs 1–29 Oct$/);
@@ -464,7 +464,7 @@ test("a month to date with nothing in it yet is no figure and no change, a count
     assert.deepEqual(out.figures, []);
     assert.equal(out.delta, null);
     assert.equal(out.nothing_yet, "Dec 2026");
-    assert.equal(out.period, "Dec 2026 (to date)");
+    assert.equal(out.period, "Dec 2026");
   }
   // a month to date with something in it is a figure
   const some = number_figures(
@@ -494,7 +494,7 @@ test("a number over time with no row at all names the period it read, not 'yet' 
     last: { period: "2026-12-01", from: "2026-12-01", to: "2026-12-01" },
   };
   const out = number_figures([month, company, avg], [], { partial });
-  assert.equal(out.period, "Dec 2026 (to date)");
+  assert.equal(out.period, "Dec 2026");
   assert.deepEqual(out.figures, []);
   // no row is the empty state's own cause (the bar's filter), never "nothing yet this month"
   assert.equal(out.nothing_yet, "");
@@ -689,17 +689,17 @@ test("the period a Number reads, from its spec alone, as its result says it (gra
   const at = (time, first_day) => period_of_spec(time, { today, first_day });
   assert.equal(
     at({ interval: "month", range: { last: 1, unit: "year" } }),
-    "Dec 2026 (to date)"
+    "Dec 2026"
   );
-  assert.equal(at({ interval: "month" }), "Dec 2026 (to date)");
+  assert.equal(at({ interval: "month" }), "Dec 2026");
   // the site's day, as dates.js `today` gives it, not the browser's clock
   assert.equal(
     period_of_spec({ interval: "month" }, { today: "2027-01-01" }),
-    "Jan 2027 (to date)"
+    "Jan 2027"
   );
   assert.equal(
     at({ interval: "quarter", range: { calendar: "current", unit: "year" } }),
-    "Q4 2026 (to date)"
+    "Q4 2026"
   );
   assert.equal(
     at({ interval: "month", range: { calendar: "previous", unit: "year" } }),
@@ -707,7 +707,7 @@ test("the period a Number reads, from its spec alone, as its result says it (gra
   );
   assert.equal(
     at({ interval: "month", range: { from: "2026-01-01", to: "2026-03-15" } }),
-    "Mar 2026 (to date)"
+    "Mar 2026"
   );
   assert.equal(
     at({ interval: "month", range: { from: "2026-01-01", to: "2026-03-31" } }),
@@ -715,8 +715,8 @@ test("the period a Number reads, from its spec alone, as its result says it (gra
   );
   assert.equal(at({ interval: "day" }), "Dec 1, 2026");
   // a week starts on the site's first day: Sunday 29 Nov, or Monday 30 Nov
-  assert.match(at({ interval: "week" }), /Nov 29, 2026 \(to date\)/);
-  assert.match(at({ interval: "week" }, "Monday"), /Nov 30, 2026 \(to date\)/);
+  assert.match(at({ interval: "week" }), /Nov 29, 2026$/);
+  assert.match(at({ interval: "week" }, "Monday"), /Nov 30, 2026$/);
   // what the spec alone cannot tell: no interval, a range not begun, a fiscal year
   assert.equal(at({ range: { last: 1, unit: "year" } }), "");
   assert.equal(at({ interval: "month", range: { from: "2027-01-01" } }), "");

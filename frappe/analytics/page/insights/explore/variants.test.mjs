@@ -175,7 +175,7 @@ test("a Dataset's step offers the saved metrics that read it, certified ones fir
   assert.deepEqual(
     search.map((r) => [r.label, r.hint]),
     [
-      ["Paid in 30 Days %", "saved metric"],
+      ["Paid in 30 Days %", "metric"],
       ["Recurring Revenue", "Dataset Subscription Bills"],
     ]
   );

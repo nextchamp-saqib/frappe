@@ -180,7 +180,7 @@ function value(n) {
 	const balance = n.kind === "saved" && metric_balances.value.has(n.name);
 	if (other) return balance ? __("{0} · at month end", [other]) : other;
 	if (balance) return __("at month end");
-	if (n.kind === "saved") return n.where?.length ? __("narrowed") : __("saved metric");
+	if (n.kind === "saved") return n.where?.length ? __("narrowed") : __("metric");
 	if (n.kind === "formula") return share_base(n) ? __("share") : __("formula");
 	if (!n.field || n.aggregate === "Count") return "";
 	// the currency that tells an amount from its twin, by the one rule (amount_unit.js, critic 7
@@ -250,7 +250,7 @@ watch(
 	{ immediate: true }
 );
 // the saved metrics, for the value picker's first group (the source's certified) and its search,
-// which finds one of any DocType as "A saved metric…" does (grammar P4, critic 5 #6)
+// which finds one of any DocType as "A metric…" does (grammar P4, critic 5 #6)
 // Only those the step's filters apply to: a value takes them too.
 const own_metrics = ref([]);
 watch(
@@ -261,7 +261,7 @@ watch(
 	async ([doctype, filters, type]) => {
 		own_metrics.value = [];
 		if (!doctype) return;
-		// two asks, as "A saved metric…" makes: the list of every DocType's stops at a page
+		// two asks, as "A metric…" makes: the list of every DocType's stops at a page
 		const own = type === "Dataset" ? { dataset: doctype } : { doctype };
 		const [mine, all] = await Promise.all(
 			[{ ...own, filters }, { filters }].map((args) =>
@@ -285,7 +285,6 @@ function other_doctype(n) {
 	if (d === self) return "";
 	return d.startsWith("Dataset:") ? __("Dataset {0}", [d.slice(8)]) : __(d);
 }
-const reads_others = computed(() => shown.value.some((n) => other_doctype(n)));
 
 // -- what can be done to a value, in its picker
 const can_save_metric = ref(null);
@@ -760,6 +759,15 @@ function under(n) {
 	if (share_base(n) && n.where?.length)
 		return __("counting only those where {0}", [where_words(n.where)]);
 	return "";
+}
+
+// what a value holds beyond its name, on hover: what narrows it, and that a value of another
+// DocType counts by its own date and filters (quiet screens, rule 2: never a line under it)
+function about(n) {
+	const own = under(n);
+	if (!other_doctype(n)) return own;
+	const why = __("Counts by its own date, with its own filters and the chart's");
+	return own ? `${own}. ${why}` : why;
 }
 
 // the filter a condition step made: on the row's field, kept as it was matched when it was opened
@@ -1392,26 +1400,12 @@ function metric_doc(n) {
 				:data-row="`value:${k}`"
 				@open="(el) => edit(el, k)"
 				@remove="remove(k)"
+				:about="about(n)"
 				@move="(d) => move(k, d)"
 			/>
-			<p
-				v-if="under(n)"
-				class="-mt-0.5 truncate pl-7 text-sm text-ink-gray-4"
-				:title="under(n)"
-				data-value-under
-			>
-				{{ under(n) }}
-			</p>
 		</template>
 		<p v-if="saving_error" class="text-p-sm text-ink-red-4" data-values-save-error>
 			{{ saving_error }}
-		</p>
-		<p v-if="reads_others" class="text-sm text-ink-gray-5" data-values-note>
-			{{
-				__(
-					"A value of another DocType counts by its own date, with its own filters and the chart's."
-				)
-			}}
 		</p>
 	</Section>
 	<PickerPopover
