@@ -78,13 +78,6 @@ const level_column = computed(
 	() => (m.number.value?.columns || []).find((c) => c.kind === "metric" && c.over_time) || null
 );
 const level = computed(() => level_column.value?.over_time || null);
-const level_words = computed(() =>
-	level_column.value?.grain === "month"
-		? __("Each month's own level")
-		: __("Each month: the level of its last {0} with rows", [
-				__(level_column.value?.grain || "month"),
-		  ])
-);
 const number = computed(() =>
 	m.number.value
 		? number_figures(m.number.value.columns, m.number.value.rows, {
@@ -683,15 +676,6 @@ ask_before_leaving(host, unsaved, async () => {
 						:rows="m.by_month.value.rows"
 						:partial="m.by_month.value.partial"
 						:title="__('By month')"
-						:subtitle="
-							m.doc.end_date_field
-								? __('At each month\'s end: what has started and not yet ended')
-								: m.doc.over_time === 'to_date'
-								? __('At each month\'s end: everything up to that day')
-								: level === 'snapshot'
-								? level_words
-								: ''
-						"
 						:card="false"
 					/>
 				</div>

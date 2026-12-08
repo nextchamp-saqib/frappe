@@ -1,5 +1,5 @@
 <script setup>
-// The metric's panel: Source, Filters, Value and Date for an aggregate; Formula and its Parts for
+// The metric's panel: Source, Filters, Value, Date and Each month for an aggregate; Formula and its Parts for
 // a formula; then Description and Format. Sections never fold (grammar S1); each holds items
 // (I1) that open the step picker on their current choice (A1), beside the panel (choice 2). The
 // Filters section is Explore's, given the metric as a step. One who may only read the metric
@@ -18,6 +18,18 @@ import FiltersSection from "../explore/filters_section.vue";
 import { go, metric_href } from "../explore_link.js";
 import { SPEC_AGGREGATES } from "../explore/state.js";
 import { narrowed_kind } from "./metric_spec.js";
+import {
+	READ_FLOW,
+	READ_ICONS,
+	READ_LEVEL,
+	READ_OPEN,
+	READ_SNAPSHOT,
+	read_examples,
+	read_words,
+	reading_of,
+	set_date,
+	set_reading,
+} from "./reads.js";
 
 const props = defineProps({
 	m: { type: Object, required: true }, // use_metric()
@@ -101,7 +113,7 @@ function open_from(what, el, root, current, depth = 0) {
 let sources = null;
 function source_root() {
 	// Explore's list of DocTypes (one list, grammar N7), under the metric's own words
-	const own = { title: __("Source"), placeholder: __("Count or add up the rows of…") };
+	const own = { title: __("Source"), placeholder: __("Search") };
 	const level = reactive({ ...source_level(sources, { datasets: true }), ...own });
 	if (!sources)
 		call("frappe.analytics.page.insights.api.get_sources")
@@ -133,7 +145,7 @@ function value_root() {
 	const level = Object.defineProperties(
 		{ title: __("Value") },
 		{
-			placeholder: { value: __("Change the value…"), enumerable: true },
+			placeholder: { value: __("Search"), enumerable: true },
 			noun: read("noun"),
 			groups: read("groups"),
 			search_only: read("search_only"),
@@ -155,32 +167,22 @@ function with_fields_state(level) {
 	);
 }
 
-// -- Date: the field the number is read over time by, and how each month reads (choice 30 C): what
-// happened in the month, the level at its end (stock on hand), or what is open at its end (tickets
-// opened and not closed yet: two dates)
+// -- Date: the field the number is read over time by; Each month: how each month reads it
+// (choice 36 A, the words of reads.js): what happened in the month, the balance at its end (stock
+// on hand), the latest level a row states for it (a bill for a month), or what is open at its end
+// (tickets opened and not closed yet: two dates)
 
-const READ_FLOW = "read:flow";
-const READ_LEVEL = "read:to_date";
-const READ_OPEN = "read:open";
-// a level each row states for its month (a bill for a month): a quarter reads its last month (223)
-const READ_SNAPSHOT = "read:snapshot";
 // the page's chart reads by month: a grain up to a month, so each month has its level
 const GRAINS = ["day", "week", "month"];
 const GRAIN_LABELS = { day: __("Day"), week: __("Week"), month: __("Month") };
 // a level adds up every row before: a count or a sum, not an average
 const adds_up = computed(() => ["Count", "Sum"].includes(doc.aggregate || "Count"));
-const reading = computed(() =>
-	doc.end_date_field
-		? READ_OPEN
-		: doc.over_time === "to_date"
-		? READ_LEVEL
-		: doc.over_time === "snapshot"
-		? READ_SNAPSHOT
-		: READ_FLOW
-);
+const reading = computed(() => reading_of(doc));
+const WORDS = read_words(__);
+const EXAMPLES = read_examples(__);
 function open_grain() {
 	return {
-		title: __("Each row is the level of which period?"),
+		title: __("Period"),
 		placeholder: __("Search"),
 		noun: __("period"),
 		current: doc.over_time === "snapshot" ? `grain:${doc.grain || "month"}` : null,
@@ -228,31 +230,15 @@ function open_level() {
 function date_root() {
 	return with_fields_state({
 		title: __("Date"),
-		placeholder: __("Read it over time by…"),
+		placeholder: __("Search"),
 		noun: __("date"),
-		hints: "always",
-		// the reading is marked, as the period is in a period's list
-		// the date and how each month reads it are both marked, as a period and its comparison are
 		get current() {
-			return doc.date_field ? [doc.date_field, reading.value] : "";
+			return doc.date_field || "";
 		},
 		get groups() {
-			const dated = Boolean(doc.date_field);
-			const level_why = !dated
-				? __("Pick a date first")
-				: !adds_up.value
-				? __("Only a count or a sum is read at month end")
-				: "";
-			const open_why =
-				level_why ||
-				(span_fields.value.length < 2
-					? __("{0} has one date of its own: nothing in it starts and ends", [
-							__(m.source.value?.name || ""),
-					  ])
-					: "");
 			return [
 				{
-					label: __("Date"),
+					label: "",
 					items: [
 						{ key: "", label: __("No date"), icon: "lucide-calendar-off" },
 						...m.date_fields.value.map((f) => ({
@@ -262,42 +248,46 @@ function date_root() {
 						})),
 					],
 				},
+			];
+		},
+	});
+}
+
+function reads_root() {
+	return with_fields_state({
+		title: __("Each month"),
+		placeholder: __("Search"),
+		noun: __("reading"),
+		get current() {
+			return reading.value;
+		},
+		get groups() {
+			const level_why = adds_up.value
+				? ""
+				: __("Only a count or a sum is read at month end");
+			const open_why =
+				level_why ||
+				(span_fields.value.length < 2
+					? __("{0} has one date of its own: nothing in it starts and ends", [
+							__(m.source.value?.name || ""),
+					  ])
+					: "");
+			const row = (key, why = "", next) => ({
+				key,
+				label: WORDS[key],
+				icon: READ_ICONS[key],
+				disabled: Boolean(why),
+				title: why || EXAMPLES[key],
+				next,
+			});
+			return [
 				{
-					label: __("Each month shows"),
+					label: "",
 					items: [
-						{
-							key: READ_FLOW,
-							label: __("In the month"),
-							hint: __("like sales"),
-							icon: "lucide-calendar-range",
-							disabled: !dated,
-							title: dated ? "" : __("Pick a date first"),
-						},
-						{
-							key: READ_LEVEL,
-							label: __("At month end"),
-							hint: __("like stock"),
-							icon: "lucide-layers",
-							disabled: Boolean(level_why),
-							title: level_why,
-						},
-						{
-							key: READ_SNAPSHOT,
-							label: __("Level for the month"),
-							hint: __("like MRR"),
-							icon: "lucide-calendar-check",
-							disabled: !dated,
-							title: dated ? "" : __("Pick a date first"),
-							next: dated ? open_grain : undefined,
-						},
-						{
-							key: READ_OPEN,
-							label: __("Open at month end"),
-							icon: "lucide-calendar-clock",
-							disabled: Boolean(open_why),
-							title: open_why,
-							next: open_why ? undefined : open_level,
-						},
+						row(READ_FLOW),
+						row(READ_LEVEL, level_why),
+						row(READ_SNAPSHOT, "", open_grain),
+						row(READ_OPEN, open_why, open_why ? undefined : open_level),
 					],
 				},
 			];
@@ -308,7 +298,8 @@ function date_root() {
 function pick({ item, path }) {
 	const what = open.value?.what;
 	if (what === "source") m.set_source(item.source);
-	else if (what === "date") pick_date(item);
+	else if (what === "date") set_date(doc, item.key);
+	else if (what === "reads") set_reading(doc, item);
 	else if (what === "value") {
 		const number = item.number || {};
 		const aggregate = number.aggregate || "Count";
@@ -323,37 +314,6 @@ function pick({ item, path }) {
 		// an average or a minimum is not read at month end: each month reads what happened in it
 		if (!["Count", "Sum"].includes(aggregate) && doc.over_time !== "snapshot")
 			doc.over_time = doc.end_date_field = null;
-	}
-}
-
-function pick_date(item) {
-	if (item.grain) {
-		doc.end_date_field = null;
-		doc.over_time = "snapshot";
-		doc.grain = item.grain;
-		return;
-	}
-	if (item.key !== READ_SNAPSHOT) doc.grain = null;
-	if (item.start) {
-		doc.date_field = item.start;
-		doc.end_date_field = item.end;
-		doc.over_time = "to_date";
-	} else if (item.key === READ_FLOW) {
-		doc.end_date_field = null;
-		doc.over_time = null;
-	} else if (item.key === READ_LEVEL) {
-		doc.end_date_field = null;
-		doc.over_time = "to_date";
-	} else if (item.key === READ_SNAPSHOT) {
-		doc.end_date_field = null;
-		doc.over_time = "snapshot";
-		doc.grain = doc.grain || "month";
-	} else {
-		doc.date_field = item.key || null;
-		// no date reads no period: nothing is at a month's end
-		if (!doc.date_field) doc.over_time = doc.end_date_field = null;
-		// an end date the new start is: what is open needs two dates
-		if (doc.end_date_field === doc.date_field) doc.end_date_field = null;
 	}
 }
 
@@ -654,25 +614,39 @@ const format_text = computed(() =>
 				<Item
 					icon="lucide-calendar"
 					:label="date_label"
-					:placeholder="
-						m.fields_ready.value ? __('No date: no chart over time') : __('Loading…')
-					"
-					:value="
-						!doc.date_field || !m.fields_ready.value
-							? ''
-							: doc.over_time === 'to_date'
-							? __('at month end')
-							: doc.over_time === 'snapshot'
-							? __('level by {0}', [__(doc.grain || 'month')])
-							: __('by month')
-					"
+					:placeholder="m.fields_ready.value ? __('No date') : __('Loading…')"
 					:active="open?.what === 'date'"
 					:removable="false"
 					:readonly="!edit"
 					focus_key="date"
 					data-row="date_field"
 					@open="(el) => open_from('date', el, date_root(), [doc.date_field || ''])"
-					:data-reads="doc.date_field ? reading.replace('read:', '') : undefined"
+				/>
+			</Section>
+			<!-- how each month reads: its own row under the date, once there is a date (choice 36 A) -->
+			<Section
+				v-if="m.has_source.value && doc.date_field"
+				:title="__('Each month')"
+				:can_add="false"
+				:count="1"
+				:readonly="!edit"
+				data-section="reads"
+			>
+				<Item
+					:icon="READ_ICONS[reading]"
+					:label="WORDS[reading]"
+					:value="
+						reading === READ_SNAPSHOT && doc.grain && doc.grain !== 'month'
+							? GRAIN_LABELS[doc.grain]
+							: ''
+					"
+					:active="open?.what === 'reads'"
+					:removable="false"
+					:readonly="!edit"
+					focus_key="reads"
+					data-row="reads"
+					:data-reads="reading.replace('read:', '')"
+					@open="(el) => open_from('reads', el, reads_root(), [reading])"
 				/>
 			</Section>
 		</template>
