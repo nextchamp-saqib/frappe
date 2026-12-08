@@ -2867,7 +2867,10 @@ describe("a funnel: the values in order, each a stage (ticket 224)", () => {
       { category: "Paid", value: 156 },
     ]);
     assert.equal(config.component_props.format(2996), "2,996");
-    assert.deepEqual(config.notes, []);
+    // frappe-ui's share under each stage is said once: of the first (ticket 227)
+    assert.deepEqual(config.notes, [
+      "The share under each stage is of Signed up (2,996).",
+    ]);
   });
 
   test("a stage that counts more than the one before is drawn, and said", () => {
@@ -2881,6 +2884,7 @@ describe("a funnel: the values in order, each a stage (ticket 224)", () => {
     assert.equal(config.component_props.data.length, 4);
     assert.deepEqual(config.notes, [
       "Paid counts more than Active on day 7: its condition is not within the stage before.",
+      "The share under each stage is of Signed up (2,996).",
     ]);
   });
 
@@ -2929,4 +2933,105 @@ describe("a funnel: the values in order, each a stage (ticket 224)", () => {
       "A funnel's stages are of one unit: Net Sales is not in the unit of Invoices."
     );
   });
+});
+
+// a level in a table read across (ticket 227): its total over the periods is the last one read
+const LEVEL_RR = {
+  name: "rr",
+  label: "Recurring Revenue",
+  kind: "metric",
+  fieldtype: "Currency",
+  aggregate: "sum",
+  over_time: "snapshot",
+  grain: "month",
+  at: {
+    "2026-10-01": "2026-10-01",
+    "2026-11-01": "2026-11-01",
+    "2026-12-01": "2026-12-01",
+  },
+};
+const LEVEL_MONTH = {
+  name: "period",
+  label: "Month",
+  kind: "time",
+  interval: "month",
+};
+const LEVEL_ROWS = [
+  ["2026-10-01", "Agra", 10],
+  ["2026-10-01", "Bina", 5],
+  ["2026-11-01", "Agra", 12],
+  ["2026-12-01", "Agra", 15],
+  ["2026-12-01", "Bina", 7],
+];
+
+test("a level with its months across: a row's total is its last month, labelled with it", () => {
+  const { table } = chart_config(
+    "Table",
+    [LEVEL_MONTH, CUSTOMER, LEVEL_RR],
+    LEVEL_ROWS,
+    {
+      across: "period",
+      total_column: true,
+    },
+    { locale: "en-US" }
+  );
+  const total = table.columns.find((c) => c.name === "rr@total");
+  assert.equal(total.label, "Total, at Dec 2026");
+  assert.deepEqual(
+    table.rows.map((r) => [r.customer, r["rr@total"]]),
+    [
+      ["Agra", 15],
+      ["Bina", 7],
+    ]
+  );
+  // down a month the groups add up: 22 in December, 22 in all
+  assert.equal(table.totals["rr@2"], 22);
+  assert.equal(table.totals["rr@total"], 22);
+  assert.equal(table.total_label, "Total");
+});
+
+test("a level with its months down: the Total row is the last month's rows, labelled with it", () => {
+  const { table } = chart_config(
+    "Table",
+    [LEVEL_MONTH, CUSTOMER, LEVEL_RR],
+    LEVEL_ROWS,
+    {
+      across: "customer",
+      total_column: true,
+    },
+    { locale: "en-US" }
+  );
+  assert.equal(table.total_label, "Total, at Dec 2026");
+  // Agra's December, not 10 + 12 + 15
+  assert.equal(table.totals["rr@0"], 15);
+  assert.equal(table.totals["rr@1"], 7);
+  // a month's total across its customers adds up
+  assert.equal(
+    table.rows.find((r) => r.period === "2026-12-01")["rr@total"],
+    22
+  );
+  assert.equal(table.totals["rr@total"], 22);
+});
+
+test("a quarter of a monthly level: the Total says the month it read", () => {
+  const quarter = { ...LEVEL_MONTH, interval: "quarter" };
+  const level = {
+    ...LEVEL_RR,
+    at: { "2026-07-01": "2026-09-01", "2026-10-01": "2026-12-01" },
+  };
+  const { table } = chart_config(
+    "Table",
+    [quarter, CUSTOMER, level],
+    [
+      ["2026-07-01", "Agra", 9],
+      ["2026-10-01", "Agra", 15],
+    ],
+    { across: "period", total_column: true },
+    { locale: "en-US" }
+  );
+  assert.equal(
+    table.columns.find((c) => c.name === "rr@total").label,
+    "Total, at Dec 2026"
+  );
+  assert.equal(table.rows[0]["rr@total"], 15);
 });

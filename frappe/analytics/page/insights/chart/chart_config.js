@@ -258,6 +258,18 @@ export function reading_words(columns = [], env = {}) {
 	return parts.join("");
 }
 
+/** The period of a level by period that read the last grain (`{period, read}`: the quarter
+ * "2026-10-01" read "2026-12-01"), the one its total over the periods is: null for a value that
+ * adds up, or with no period. */
+function level_last(m) {
+	if (m.over_time !== "snapshot" || !m.at || typeof m.at !== "object") return null;
+	let last = null;
+	for (const [period, read] of Object.entries(m.at))
+		if (!last || read > m.at[last]) last = period;
+	return last ? { period: day_of(last), read: day_of(m.at[last]) } : null;
+}
+const day_of = (v) => (v == null ? null : String(v).slice(0, 10));
+
 /** A table of levels by period: its Total is the range's last month with rows, which it says,
  * "Total, at Dec 2026" (223). Null when any value adds up. */
 function level_total_label(metrics, env) {
@@ -1481,6 +1493,14 @@ function funnel_config(shape, _options, fmt, env) {
 				)
 			);
 	}
+	// frappe-ui prints each stage's share of the first unlabelled: said once, under the funnel
+	if (data.length > 1 && data[0].value)
+		notes.push(
+			translate(env, "The share under each stage is of {0} ({1}).", [
+				data[0].category,
+				fmt.full(data[0].value, metrics[0]),
+			])
+		);
 	return { component_props: props, meta, notes, ...(refused ? { refused } : {}) };
 }
 
@@ -1750,6 +1770,12 @@ function pivot_config(shape, columns, options, fmt, env) {
 		);
 
 	const cell = (m, j) => `${m.name}@${j}`;
+	// a level by period (223) adds up across groups at one time, never across periods: its total
+	// over the periods is the range's last one read, as a plain table's Total is
+	const time = shape.time?.name || null;
+	const last_read = Object.fromEntries(metrics.map((m) => [m.name, level_last(m)]));
+	const at_last = (m, r) => day_of(r[time]) === last_read[m.name]?.period;
+	const level_across = (m) => time === across.name && last_read[m.name];
 	// a row's total, across: only of a value that adds up, of a row of one currency; it adds the
 	// values not shown too, as its drill reads them
 	const summed = options.total_column ? metrics.filter(adds_up) : [];
@@ -1761,6 +1787,7 @@ function pivot_config(shape, columns, options, fmt, env) {
 		const row = by_key.get(k);
 		for (const m of summed) {
 			const x = to_number(r[m.name]);
+			if (level_across(m) && !at_last(m, r)) continue;
 			if (x != null) row[`${m.name}@total`] = (row[`${m.name}@total`] ?? 0) + x;
 		}
 		const j = shown.findIndex(
@@ -1785,22 +1812,47 @@ function pivot_config(shape, columns, options, fmt, env) {
 			across: { name: across.name, value: v },
 		}))
 	);
+	const total_word = (m) =>
+		level_across(m)
+			? __("Total, at {0}", [format_period(last_read[m.name].read, m.grain, env)])
+			: __("Total");
 	const row_totals = summed.map((m) => ({
 		name: `${m.name}@total`,
-		label: several ? `${__("Total")} · ${name_of(m)}` : __("Total"),
+		label: several ? `${total_word(m)} · ${name_of(m)}` : total_word(m),
 		kind: "metric",
 		align: "end",
 		format: amount(m),
 		metric: m.name,
 	}));
 	// each drawn column as a value of its own, for the total row and the colour scale
-	const as_metric = (c) => ({ ...metrics.find((m) => m.name === c.metric), name: c.name });
+	const as_metric = (c) => ({
+		...metrics.find((m) => m.name === c.metric),
+		name: c.name,
+		metric: c.metric,
+	});
 	const adding =
 		rows.length > 1 && options.totals !== false
 			? [...cells, ...row_totals].map(as_metric).filter(adds_up)
 			: [];
-	const { totals, total_texts } = added_totals(adding, rows, fmt);
+	// read down a period, a level's total is the rows of the last period read
+	const level_down = (c) => time && keys.some((k) => k.name === time) && last_read[c.metric];
+	const { totals, total_texts } = added_totals(
+		adding.filter((c) => !level_down(c)),
+		rows,
+		fmt
+	);
+	for (const c of adding.filter(level_down)) {
+		const m = metrics.find((x) => x.name === c.metric);
+		const last = added_totals(
+			[c],
+			rows.filter((r) => at_last(m, r)),
+			fmt
+		);
+		Object.assign(totals, last.totals);
+		Object.assign(total_texts, last.total_texts);
+	}
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
+	const levels_down = adding.length && adding.every(level_down);
 	// a value's colour scale spans all its cells, so a darker cell is a larger one anywhere
 	const shade = {};
 	for (const [name, scale] of Object.entries(color_scale(metrics, records, options, notes, env)))
@@ -1813,7 +1865,9 @@ function pivot_config(shape, columns, options, fmt, env) {
 			rows,
 			totals: has_totals ? totals : null,
 			total_texts: has_totals ? total_texts : null,
-			total_label: __("Total"),
+			total_label: levels_down
+				? level_total_label(metrics, env) || __("Total")
+				: __("Total"),
 			shade,
 			across: across.name,
 			// what tells two rows apart that the table does not draw (an amount's currency): an
