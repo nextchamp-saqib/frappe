@@ -123,6 +123,10 @@ Documentation = "https://docs.frappe.io/framework"
 "Bug Reports" = "https://github.com/frappe/frappe/issues"
 
 [project.optional-dependencies]
+# a Data Source of kind ClickHouse (frappe.analytics.sources)
+clickhouse = [
+    "clickhouse-connect~=1.14.0",
+]
 dev = [
     "pyperf==2.10.0",
     "pyngrok~=8.1.2",

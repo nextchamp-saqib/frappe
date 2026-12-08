@@ -6,7 +6,7 @@ import time
 
 import frappe
 from frappe import _
-from frappe.analytics import check_enabled, datasets
+from frappe.analytics import check_enabled, datasets, sources
 from frappe.model.document import Document
 from frappe.rate_limiter import rate_limit
 from frappe.utils import cint, now_datetime
@@ -36,6 +36,8 @@ WRITES = frozenset(
 	)
 )
 GRANT = re.compile(r"GRANT (.+?) ON (\S+) TO ", re.IGNORECASE)
+# the settings a kind may take (`sources.Connector.fields`)
+SETTINGS = ("host", "port", "database_name", "schema", "username", "ssl_mode", "duckdb_file", "file_name")
 # a column's type, as information_schema names it, to the fieldtype a Dataset column would take
 FIELDTYPES = (
 	(("int", "serial", "year"), "Int"),
@@ -57,10 +59,12 @@ class DataSource(Document):
 
 		account_can_write: DF.Check
 		account_rights_known: DF.Check
-		database_name: DF.Data
-		database_type: DF.Literal["MariaDB", "Postgres"]
+		database_name: DF.Data | None
+		database_type: DF.Literal["MariaDB", "Postgres", "DuckDB", "ClickHouse"]
+		duckdb_file: DF.Attach | None
 		enabled: DF.Check
-		host: DF.Data
+		file_name: DF.Data | None
+		host: DF.Data | None
 		last_checked: DF.Datetime | None
 		last_error: DF.SmallText | None
 		password: DF.Password | None
@@ -69,32 +73,53 @@ class DataSource(Document):
 		ssl_ca: DF.SmallText | None
 		ssl_mode: DF.Literal["Off", "Required"]
 		title: DF.Data
-		username: DF.Data
+		username: DF.Data | None
 	# end: auto-generated types
 
 	def validate(self):
 		"""Only a System Manager writes one. An enabled one must point at an address the address
 		guard lets through (`datasets.check_address`)."""
 		datasets.only_writers()
+		kind = sources.kind(self.database_type)
 		self.title = (self.title or "").strip()
-		self.host = (self.host or "").strip()
-		self.port = cint(self.port) or datasets.DEFAULT_PORTS[self.database_type]
-		if not 0 < self.port < 65536:
-			frappe.throw(_("Port is a number from 1 to 65535"), title=_("Data Source"))
-		if self.database_type == "Postgres":
+		for fieldname in ("host", "file_name"):
+			self.set(fieldname, (self.get(fieldname) or "").strip() or None)
+		# a setting its kind does not take is not kept
+		for fieldname in SETTINGS:
+			if fieldname not in kind.fields:
+				self.set(fieldname, None)
+		for fieldname in kind.required:
+			if not self.get(fieldname):
+				frappe.throw(
+					_("Data Source {0}: give its {1}").format(
+						frappe.bold(self.title), _(self.meta.get_label(fieldname)).lower()
+					),
+					frappe.MandatoryError,
+					title=_("Data Source"),
+				)
+		if "port" in kind.fields:
+			self.port = cint(self.port) or kind.default_port
+			if not 0 < self.port < 65536:
+				frappe.throw(_("Port is a number from 1 to 65535"), title=_("Data Source"))
+		if "schema" in kind.fields:
 			self.schema = (self.schema or "").strip() or "public"
-		else:
-			self.schema = None
 		self.check_kept_password()
 		if self.enabled:
 			try:
-				allowed = datasets.allowed_hosts()
-				for address in datasets.resolve(self.host, self.port):
-					datasets.check_address(self.host, address, allowed)
+				kind.check(self)
 			except datasets.SourceError as e:
 				frappe.throw(
 					_("Data Source {0}: {1}").format(frappe.bold(self.title), e), title=_("Data Source")
 				)
+
+	def _validate_selects(self):
+		"""Its kind may be one an app adds (`sources.kinds`), which the field's options do not list:
+		`validate` checks it."""
+		kind, self.database_type = self.database_type, None
+		try:
+			super()._validate_selects()
+		finally:
+			self.database_type = kind
 
 	def check_kept_password(self):
 		"""A kept password goes only to the host and the kind of database it was typed for: one
@@ -204,36 +229,12 @@ class DataSource(Document):
 
 	def read_schema(self, what: str, table: str | None = None) -> list:
 		label = _("Data Source {0}").format(frappe.bold(self.name))
-		db = datasets.source_connection(self.name, label)
-		current = "database()" if db.db_type == "mariadb" else "current_schema()"
+		kind = sources.kind(self.database_type)
+		con = datasets.source_connection(self.name, label)
 		try:
-			with db.read_only(), db.execution_timeout(datasets.TIMEOUT):
-				if what == "tables":
-					return db.sql(
-						f"select table_name from information_schema.tables where table_schema = {current} order by table_name"
-					)
-				if what == "table_rows" and db.db_type == "mariadb":
-					return db.sql(
-						"""select table_name, table_rows from information_schema.tables
-						where table_schema = database() order by table_name"""
-					)
-				if what == "table_rows":
-					# reltuples is -1 on a table not yet analysed, and 0 on a view
-					return db.sql(
-						"""select t.table_name, case when c.reltuples < 0 then null else c.reltuples::bigint end
-						from information_schema.tables t
-						left join pg_class c on c.oid = (quote_ident(t.table_schema) || '.' || quote_ident(t.table_name))::regclass
-						where t.table_schema = current_schema() order by t.table_name"""
-					)
-				schema, name = table.split(".", 1) if "." in table else (None, table)
-				return db.sql(
-					f"""select column_name, data_type from information_schema.columns
-					where table_schema = {"%(schema)s" if schema else current} and table_name = %(name)s
-					order by ordinal_position""",
-					{"schema": schema, "name": name},
-				)
+			return kind.schema(con, what, table)
 		finally:
-			db.close()
+			kind.close(con)
 
 
 def test(settings, password: str | None = None) -> dict:
@@ -257,10 +258,10 @@ def test(settings, password: str | None = None) -> dict:
 			"error": str(e),
 			"can_write": None,
 		}
+	kind = sources.kind(settings.database_type)
 	try:
-		with db.read_only(), db.execution_timeout(datasets.TIMEOUT):
-			db.sql("select 1")
-			can_write = account_can_write(db, settings.database_name)
+		kind.read(db, "select 1", datasets.TIMEOUT)
+		can_write = kind.account_can_write(db, settings)
 	except Exception as e:
 		frappe.clear_last_message()
 		reason = _("it connected, then refused a read")
@@ -273,7 +274,7 @@ def test(settings, password: str | None = None) -> dict:
 			"can_write": None,
 		}
 	finally:
-		db.close()
+		kind.close(db)
 	seconds = round(time.monotonic() - began, 2)
 	# "Connected in 0.0 s" says nothing a plain "Connected" does not
 	title = _("Connected") if seconds < 0.1 else _("Connected in {0} s").format(round(seconds, 1))

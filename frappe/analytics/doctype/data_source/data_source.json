@@ -14,6 +14,8 @@
   "port",
   "database_name",
   "schema",
+  "duckdb_file",
+  "file_name",
   "account_section",
   "username",
   "column_break_account",
@@ -44,7 +46,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Database Type",
-   "options": "MariaDB\nPostgres",
+   "options": "MariaDB\nPostgres\nDuckDB\nClickHouse",
    "reqd": 1
   },
   {
@@ -62,19 +64,22 @@
    "fieldname": "host",
    "fieldtype": "Data",
    "label": "Host",
-   "reqd": 1
+   "mandatory_depends_on": "eval:doc.database_type != 'DuckDB'",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "description": "Empty: the database type's own (3306, 5432)",
    "fieldname": "port",
    "fieldtype": "Int",
-   "label": "Port"
+   "label": "Port",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "fieldname": "database_name",
    "fieldtype": "Data",
    "label": "Database Name",
-   "reqd": 1
+   "mandatory_depends_on": "eval:doc.database_type != 'DuckDB'",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "depends_on": "eval:doc.database_type == 'Postgres'",
@@ -84,15 +89,31 @@
    "label": "Schema"
   },
   {
+   "depends_on": "eval:doc.database_type == 'DuckDB'",
+   "description": "A DuckDB file, uploaded as a private file. It is opened read-only.",
+   "fieldname": "duckdb_file",
+   "fieldtype": "Attach",
+   "label": "DuckDB File"
+  },
+  {
+   "depends_on": "eval:doc.database_type == 'DuckDB'",
+   "description": "Or the name of a file in the folder the site config names in analytics_duckdb_folder, for a file a job on the server rewrites.",
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File Name in the Analytics Folder"
+  },
+  {
    "fieldname": "account_section",
    "fieldtype": "Section Break",
-   "label": "Account"
+   "label": "Account",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "fieldname": "username",
    "fieldtype": "Data",
    "label": "Username",
-   "reqd": 1
+   "mandatory_depends_on": "eval:doc.database_type != 'DuckDB'",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "fieldname": "column_break_account",
@@ -102,12 +123,14 @@
    "description": "Kept encrypted and never shown again, to anyone. To change it, type a new one.",
    "fieldname": "password",
    "fieldtype": "Password",
-   "label": "Password"
+   "label": "Password",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "fieldname": "ssl_section",
    "fieldtype": "Section Break",
-   "label": "SSL"
+   "label": "SSL",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "default": "Off",
@@ -115,7 +138,8 @@
    "fieldname": "ssl_mode",
    "fieldtype": "Select",
    "label": "SSL Mode",
-   "options": "Off\nRequired"
+   "options": "Off\nRequired",
+   "depends_on": "eval:doc.database_type != 'DuckDB'"
   },
   {
    "depends_on": "eval:doc.ssl_mode == 'Verify'",
@@ -164,7 +188,7 @@
  ],
  "icon": "database",
  "links": [],
- "modified": "2026-12-05 19:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Data Source",
