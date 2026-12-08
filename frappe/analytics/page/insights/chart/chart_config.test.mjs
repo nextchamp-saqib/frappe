@@ -2990,6 +2990,21 @@ test("a level with its months across: a row's total is its last month, labelled 
   assert.equal(table.total_label, "Total");
 });
 
+test("a saved Metric's level across months: the engine's total is under its last month alone", () => {
+  // a saved Metric's column says no aggregate: the screen cannot add it, the engine's total is
+  // every row at the last month read
+  const saved = { ...LEVEL_RR, aggregate: null };
+  const { table } = chart_config(
+    "Table",
+    [LEVEL_MONTH, CUSTOMER, saved],
+    LEVEL_ROWS,
+    { across: "period" },
+    { locale: "en-US", totals: { rr: 22 } }
+  );
+  assert.deepEqual(table.totals, { "rr@2": 22 });
+  assert.equal(table.total_label, "Total");
+});
+
 test("a level with its months down: the Total row is the last month's rows, labelled with it", () => {
   const { table } = chart_config(
     "Table",

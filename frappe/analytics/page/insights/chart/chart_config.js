@@ -1861,6 +1861,21 @@ function pivot_config(shape, columns, options, fmt, env) {
 		Object.assign(totals, last.totals);
 		Object.assign(total_texts, last.total_texts);
 	}
+	// a saved Metric's level the screen cannot add (its aggregate is the Metric's): the engine's
+	// total, all rows at the last period read, is the total of that period's cell alone
+	const given = env.totals || {};
+	if (rows.length > 1 && options.totals !== false)
+		for (const m of metrics) {
+			if (adds_up(m) || given[m.name] == null || !level_across(m)) continue;
+			const j = shown.findIndex((v) => day_of(v) === last_read[m.name].period);
+			if (j < 0) continue;
+			const total = given[m.name];
+			if (Array.isArray(total))
+				total_texts[cell(m, j)] = total.map((t) =>
+					fmt.full(t.value, in_currency(m, t.currency))
+				);
+			else totals[cell(m, j)] = total;
+		}
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
 	const levels_down = adding.length && adding.every(level_down);
 	// a value's colour scale spans all its cells, so a darker cell is a larger one anywhere
