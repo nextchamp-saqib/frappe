@@ -345,7 +345,7 @@ const DECIMALS = [
 	..."0123456".split("").map((v) => ({ label: v, value: v })),
 ];
 const DIRECTIONS = [
-	{ label: __("Not set"), value: "" },
+	{ label: "—", value: "" },
 	{ label: __("Higher"), value: "Higher" },
 	{ label: __("Lower"), value: "Lower" },
 ];
@@ -683,11 +683,17 @@ const format_text = computed(() =>
 			>
 				<template v-if="!says_format">
 					<span>{{ __("Format") }}</span>
-					<Select :options="FORMATS" v-bind="bind('format')" data-metric="format" />
+					<Select
+						side="bottom"
+						:options="FORMATS"
+						v-bind="bind('format')"
+						data-metric="format"
+					/>
 				</template>
 				<template v-if="can_convert">
 					<span>{{ __("Currency") }}</span>
 					<Select
+						side="bottom"
 						v-model="currency_way"
 						:options="CURRENCY_WAYS"
 						data-metric="currency_way"
@@ -695,6 +701,7 @@ const format_text = computed(() =>
 					<template v-if="doc.convert_to">
 						<span>{{ __("In") }}</span>
 						<Select
+							side="bottom"
 							:options="
 								to_options.length
 									? to_options
@@ -705,6 +712,7 @@ const format_text = computed(() =>
 						/>
 						<span>{{ __("Rates from") }}</span>
 						<Select
+							side="bottom"
 							:options="lists.rates"
 							:placeholder="__('Where the rates are')"
 							v-bind="bind('convert_rates')"
@@ -734,9 +742,15 @@ const format_text = computed(() =>
 					</template>
 				</template>
 				<span>{{ __("Decimals") }}</span>
-				<Select :options="DECIMALS" v-bind="bind('decimals')" data-metric="decimals" />
+				<Select
+					side="bottom"
+					:options="DECIMALS"
+					v-bind="bind('decimals')"
+					data-metric="decimals"
+				/>
 				<span>{{ __("Better when") }}</span>
 				<Select
+					side="bottom"
 					:options="DIRECTIONS"
 					v-bind="bind('good_direction')"
 					data-metric="good_direction"

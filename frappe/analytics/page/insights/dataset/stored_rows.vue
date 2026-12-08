@@ -105,6 +105,7 @@ const line = computed(() => {
 			/>
 		</template>
 		<Select
+			side="bottom"
 			v-if="can_write"
 			v-model="picked"
 			:options="options"

@@ -749,6 +749,7 @@ onMounted(() => {
 							:aria-label="__('How many')"
 						/>
 						<Select
+							side="bottom"
 							v-model="last_unit"
 							size="sm"
 							class="min-w-0 flex-1"

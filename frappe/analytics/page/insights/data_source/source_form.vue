@@ -90,6 +90,7 @@ const postgres = computed(() => has("schema"));
 					<FormControl
 						v-model="s.database_type"
 						type="select"
+						side="bottom"
 						:label="__('Database type')"
 						:options="TYPE_OPTIONS"
 						data-field="database_type"
@@ -260,6 +261,7 @@ const postgres = computed(() => has("schema"));
 				<FormControl
 					v-model="s.ssl_mode"
 					type="select"
+					side="bottom"
 					:label="__('SSL')"
 					:options="SSL_OPTIONS"
 					:description="

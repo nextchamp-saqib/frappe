@@ -170,6 +170,7 @@ async function save() {
 					v-if="described.can_store"
 					v-model="refresh"
 					type="select"
+					side="bottom"
 					:label="__('Rows')"
 					:options="read_options"
 					data-save-dataset="refresh"
