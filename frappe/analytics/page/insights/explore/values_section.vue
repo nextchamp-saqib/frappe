@@ -928,11 +928,19 @@ function act(action, k) {
 	const { id, key, ...copy } = n;
 	if (action === "duplicate") {
 		// a name of its own, "Trial Signups (2)": two columns of one name cannot be told apart
-		const base = number_label(n, label_of, __);
-		const taken = new Set(shown.value.map((x) => number_label(x, label_of, __)));
+		// a copy of a copy is the next of the same name, "Count (3)", never "Count (2) (2)"; each
+		// goes after the last of its name, so they read in order
+		const labels = shown.value.map((x) => number_label(x, label_of, __));
+		const base = labels[k].replace(/ \(\d+\)$/, "");
+		const taken = new Set(labels);
 		let i = 2;
 		while (taken.has(`${base} (${i})`)) i += 1;
-		return set_numbers(numbers.toSpliced(k + 1, 0, { ...copy, label: `${base} (${i})` }));
+		const same = (l) =>
+			l === base || (l.startsWith(base) && /^ \(\d+\)$/.test(l.slice(base.length)));
+		const last = labels.findLastIndex(same);
+		return set_numbers(
+			numbers.toSpliced(Math.max(last, k) + 1, 0, { ...copy, label: `${base} (${i})` })
+		);
 	}
 	// the metric's page, new, with this value's fields: it is named and saved there
 	if (action === "save_metric") return save_metric(n);

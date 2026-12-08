@@ -1258,6 +1258,18 @@ export function use_explore(props, { embedded = false } = {}) {
 		const found = await call("frappe.analytics.page.insights.api.search_metrics", { names });
 		return Object.fromEntries((found || []).map((m) => [m.name, m]));
 	}
+	// the saved Metrics the steps' values read, themselves or as a formula's parts
+	const saved_names = (list) => [
+		...new Set(
+			list.flatMap((step) =>
+				(step.numbers || []).flatMap((n) =>
+					n.kind === "saved"
+						? [n.name]
+						: (n.parts || []).filter((p) => p.kind === "saved").map((p) => p.name)
+				)
+			)
+		),
+	];
 	/** Keeps the units of saved Metrics as `search_metrics` gives them. */
 	function take_units(found) {
 		const out = { ...metric_units.value };
@@ -1328,6 +1340,9 @@ export function use_explore(props, { embedded = false } = {}) {
 				else if (c.options?.explore?.steps?.length) {
 					next = reopened_steps(c.options.explore.steps);
 					next_at = c.options.explore.at ?? next.length - 1;
+					// its saved Metrics' units, and which read periods before (a growth), before its
+					// spec is made from the steps: else "N before" beside a growth comes back
+					take_units(Object.values(await metric_info(saved_names(next))));
 				} else {
 					next = await steps_for_spec(c.spec, c.chart_type);
 					if (next) {

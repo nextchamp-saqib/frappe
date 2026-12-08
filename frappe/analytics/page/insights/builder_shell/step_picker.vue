@@ -281,7 +281,7 @@ function done(value, extra = {}) {
 // a related value half made ("Which of them?" and on) is left by Escape a step at a time, back
 // to its list, never dropped at once without a word (ticket 221)
 const backs_on_escape = computed(
-	() => stack.value.length > 1 && stack.value.some((level) => level.escape_back)
+	() => stack.value.length > 1 && stack.value.some((entry) => entry.level?.escape_back)
 );
 watch(
 	() => Boolean(top.value?.resolve) || backs_on_escape.value,
@@ -466,11 +466,14 @@ defineExpose({ back, done, depth });
 				<span v-if="flat.some((i) => i.into)" class="whitespace-nowrap"
 					><kbd class="font-sans">→</kbd> {{ __("Its fields") }}</span
 				>
-				<span v-if="depth" class="whitespace-nowrap"
+				<span v-if="depth && backs_on_escape" class="whitespace-nowrap"
+					><kbd class="font-sans">Esc</kbd> {{ __("Back") }}</span
+				>
+				<span v-else-if="depth" class="whitespace-nowrap"
 					><kbd class="font-sans">←</kbd> {{ __("Back") }}</span
 				>
 				<span
-					v-if="!inline && !(depth && flat.some((i) => i.into))"
+					v-if="!inline && !backs_on_escape && !(depth && flat.some((i) => i.into))"
 					class="whitespace-nowrap"
 					><kbd class="font-sans">Esc</kbd> {{ __("Close") }}</span
 				>

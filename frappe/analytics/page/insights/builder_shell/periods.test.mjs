@@ -240,10 +240,23 @@ test("a rolling range read by periods says the first day it reads (ticket 221)",
     from_words("Last 3 months", range, covers),
     "Last 3 months, from 2026-09-01"
   );
-  // a Number with no periods, a calendar range, hours: their words already say the days
+  // with no periods, "Last 3 months" starts on a day the words do not say: it says it too
   assert.equal(
-    from_words("Last 3 months", range, { ...covers, interval: null }),
-    "Last 3 months"
+    from_words("Last 3 months", range, {
+      ...covers,
+      from: "2026-09-08",
+      interval: null,
+    }),
+    "Last 3 months, from 2026-09-08"
+  );
+  // days, a calendar range, hours: their words already say the days
+  assert.equal(
+    from_words(
+      "Last 30 days",
+      { last: 30, unit: "day" },
+      { ...covers, interval: null }
+    ),
+    "Last 30 days"
   );
   assert.equal(
     from_words("This year", { calendar: "current", unit: "year" }, covers),

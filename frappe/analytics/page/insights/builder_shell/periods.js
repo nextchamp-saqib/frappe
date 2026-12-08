@@ -237,7 +237,11 @@ export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
  * so the words say the days the numbers count. `covers` is the result's. */
 export function from_words(words, range, covers, { __ = ID, day = (d) => d } = {}) {
 	if (!range?.last || range.unit === "hour" || !covers?.from) return words;
-	if (!covers.interval || covers.interval === "hour") return words;
+	// a range read by periods starts at a period's start; "Last 6 months" with no periods starts
+	// on a day of the month the words do not say: both say their first day, so two cards of one
+	// range that read different days say so (ticket 221); "Last 30 days" says it already
+	const by_periods = covers.interval && covers.interval !== "hour";
+	if (!by_periods && range.unit === "day") return words;
 	return __("{0}, from {1}", [words, day(String(covers.from).slice(0, 10))]);
 }
 
