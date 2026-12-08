@@ -212,6 +212,14 @@ const GRAIN_END = {
 	quarter: "at each quarter's end",
 	year: "at each year's end",
 };
+// "at each quarter's last month": a period of a snapshot by the grain it reads
+const GRAIN_LAST = {
+	week: "at each week's last {0}",
+	month: "at each month's last {0}",
+	quarter: "at each quarter's last {0}",
+	year: "at each year's last {0}",
+};
+const GRAIN_LAST_OF = { day: "day", week: "week", month: "month", quarter: "quarter" };
 const GRAIN_PLURAL = {
 	day: "days",
 	week: "weeks",
@@ -228,6 +236,14 @@ export function reading_words(columns = [], env = {}) {
 	const parts = [];
 	const level = metrics.some((c) => c.over_time === "to_date");
 	if (level && GRAIN_END[grain]) parts.push(` · ${translate(env, GRAIN_END[grain])}`);
+	// a level stated for each month, read by a longer period: each period is its last month (223)
+	const snapshot = metrics.find((c) => c.over_time === "snapshot" && c.grain !== grain);
+	if (snapshot && !level && GRAIN_LAST[grain] && GRAIN_LAST_OF[snapshot.grain])
+		parts.push(
+			` · ${translate(env, GRAIN_LAST[grain], [
+				translate(env, GRAIN_LAST_OF[snapshot.grain]),
+			])}`
+		);
 	const plural = translate(env, GRAIN_PLURAL[grain] || "periods");
 	const back = metrics.find((c) => c.offset?.periods)?.offset.periods;
 	const against = metrics.find((c) => c.compare?.periods && c.show_as)?.compare.periods;
