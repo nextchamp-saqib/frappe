@@ -1499,7 +1499,9 @@ function funnel_refusal({ time, groups, metrics }, env) {
 			env,
 			"A funnel needs two values or more, one stage each: add a value, or use Then where… on this one."
 		);
-	const other = metrics.find((m) => unit_of(m) !== unit_of(metrics[0]));
+	// a count among counts; an average or a sum is a stage of another kind, even in one unit
+	const kind = (m) => (["count", "count_distinct"].includes(m.aggregate) ? "count" : unit_of(m));
+	const other = metrics.find((m) => kind(m) !== kind(metrics[0]));
 	if (other)
 		return translate(
 			env,

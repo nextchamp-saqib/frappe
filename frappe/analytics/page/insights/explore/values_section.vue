@@ -661,6 +661,21 @@ function add_stage(k, value, path) {
 	const numbers = [...shown.value];
 	let at = k + 1;
 	while (at < numbers.length && numbers[at].show_as) at++;
+	// the stages below it that are within it go within the new one too: a funnel stays a chain
+	const within = (x) =>
+		!x.show_as &&
+		x.kind === n.kind &&
+		x.name === n.name &&
+		x.field === n.field &&
+		(x.aggregate || null) === (n.aggregate || null) &&
+		JSON.stringify((x.where || []).slice(0, (n.where || []).length)) ===
+			JSON.stringify(n.where || []);
+	for (let j = at; j < numbers.length; j++) {
+		const x = numbers[j];
+		if (!within(x)) continue;
+		const where = (x.where || []).toSpliced((n.where || []).length, 0, cond);
+		numbers[j] = { ...narrowed_label(x, where), where };
+	}
 	set_numbers(numbers.toSpliced(at, 0, { ...base, where: [...(base.where || []), cond] }));
 	rename(at, where_one(cond));
 }

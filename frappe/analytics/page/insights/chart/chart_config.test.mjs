@@ -2917,6 +2917,12 @@ describe("a funnel: the values in order, each a stage (ticket 224)", () => {
     assert.match(over_time.refused, /take out the Group By/);
     const one = chart_config("Funnel", [COUNT], [[3]], {}, ENV);
     assert.match(one.refused, /two values or more/);
+    const counted = { ...COUNT, aggregate: "count" };
+    const average = { ...COUNT, name: "Days", label: "Days", aggregate: "avg" };
+    assert.match(
+      chart_config("Funnel", [counted, average], [[3, 20.5]], {}, ENV).refused,
+      /Days is not in the unit of Invoices/
+    );
     const mixed = chart_config("Funnel", [COUNT, SALES], [[3, 100]], {}, ENV);
     assert.equal(
       mixed.refused,
