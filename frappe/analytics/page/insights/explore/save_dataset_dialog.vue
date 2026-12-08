@@ -158,10 +158,13 @@ async function save() {
 				<p v-else class="text-p-sm text-ink-gray-5" data-save-dataset="no-key">
 					{{
 						__(
-							"Other Datasets cannot link to its rows: it has a row for each {0}, so no one column names a row. Its own Link columns still lead to other records.",
+							"Other Datasets cannot link to its rows: it has a row for each {0}, so no one column names a row.",
 							[described.rows_for]
 						)
 					}}
+					<template v-if="described.columns.some((c) => c.fieldtype === 'Link')">
+						{{ __("Its own Link columns still lead to other records.") }}
+					</template>
 				</p>
 				<FormControl
 					v-if="described.can_store"
