@@ -10,7 +10,9 @@
   "fieldtype",
   "link_to",
   "options",
-  "ignore_user_permissions"
+  "ignore_user_permissions",
+  "metric",
+  "level_date"
  ],
  "fields": [
   {
@@ -58,12 +60,28 @@
    "fieldname": "ignore_user_permissions",
    "fieldtype": "Check",
    "label": "Ignore User Permissions"
+  },
+  {
+   "description": "The Metric whose value the column holds, in a Dataset defined in steps: its description is the Metric's.",
+   "fieldname": "metric",
+   "fieldtype": "Link",
+   "label": "Metric",
+   "options": "Metric",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.metric",
+   "description": "The date column whose period the Metric's level is stated for: summed over a longer period, the column reads that period's last one.",
+   "fieldname": "level_date",
+   "fieldtype": "Data",
+   "label": "Level Date",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset Column",

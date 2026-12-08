@@ -149,11 +149,14 @@ def users_of(doctype: str, name: str) -> list[str]:
 			[f"Metric {m}" for m in used["metrics"]]
 			+ [f"Chart {c['title']}" for c in used["charts"]]
 			+ [f"Analytics Column {c}" for c in used["columns"]]
+			+ [f"Dataset {d}" for d in used["datasets"]]
 		)
 	users = metric_users(name) if doctype == "Metric" else dataset_users(name)
-	return [f"Metric {m}" for m in users["metrics"]] + [
-		f"Chart {c['title'] or c['name']}" for c in users["charts"]
-	]
+	return (
+		[f"Metric {m}" for m in users["metrics"]]
+		+ [f"Chart {c['title'] or c['name']}" for c in users["charts"]]
+		+ [f"Dataset {d}" for d in users.get("datasets", ())]
+	)
 
 
 def has_permission(doc, ptype=None, user=None, debug=False) -> bool:

@@ -64,10 +64,31 @@ def charts_naming(names: set[str]) -> list[dict]:
 
 
 def metric_users(metric: str) -> dict:
-	"""The formula Metrics that name `metric`, and the Charts that read it, directly or through
-	one of those formulas."""
+	"""The formula Metrics that name `metric`, the Charts that read it, directly or through one of
+	those formulas, and the Datasets whose steps read it."""
 	formulas = formulas_naming(metric)
-	return {"metrics": formulas, "charts": charts_naming({metric, *formulas})}
+	return {
+		"metrics": formulas,
+		"charts": charts_naming({metric, *formulas}),
+		"datasets": datasets_reading("Metric", metric),
+	}
+
+
+def datasets_reading(source_type: str, name: str) -> list[str]:
+	"""The Datasets defined in steps whose steps read the Metric or saved column `name`, as their
+	sources say (`api.set_sources`)."""
+	return frappe.get_all(
+		"Analytics Source",
+		filters={
+			"parenttype": "Dataset",
+			"parentfield": "sources",
+			"source_type": source_type,
+			"source": name,
+		},
+		pluck="parent",
+		order_by="parent asc",
+		distinct=True,
+	)
 
 
 def dataset_users(dataset: str) -> dict:

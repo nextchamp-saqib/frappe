@@ -587,7 +587,7 @@ class Query:
 			summed = self.summed(resolved)
 			fields = self.rows_fields(resolved, records=not summed)
 			resolved = replace(resolved, step=doctype_step(self.steps, resolved, fields, within, summed))
-		if isinstance(resolved, AggregateMetric) and resolved.step and not resolved.dataset:
+		if isinstance(resolved, AggregateMetric) and resolved.step:
 			resolved = self.step_level(resolved)
 		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
@@ -631,7 +631,7 @@ class Query:
 		snapshot of that grain: a quarter of monthly levels is its last month, not three added."""
 		if metric.over_time or metric.aggregate != "sum" or not metric.field or not metric.date_field:
 			return metric
-		if not isinstance(self.steps.get(metric.step), Spec):
+		if not isinstance(self.steps.get(metric.step), Spec | DatasetStep):
 			return metric
 		column = self.load_step(metric.step).columns.get(metric.field) or {}
 		if column.get("over_time") != "snapshot" or column.get("level_date") != metric.date_field:

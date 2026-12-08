@@ -134,7 +134,10 @@ def step_columns(result_columns: list[dict], names: list[str] | None = None) -> 
 def level_kept(column: dict, time: dict | None, by_name: dict) -> dict:
 	"""A level read by a period (a balance or a snapshot by month) is, in the step's rows, a level
 	stated for each period of that grain: a later step that sums it by a longer period reads that
-	period's last one (`level_date`, the rows' period column), not their sum."""
+	period's last one (`level_date`, the rows' period column), not their sum. A Dataset's column
+	saved from such a step says so itself (`datasets.result_column`)."""
+	if column.get("kind") == "column" and column.get("level_date"):
+		return {k: column[k] for k in ("over_time", "grain", "level_date")}
 	if column.get("kind") != "metric" or not column.get("over_time") or not time:
 		return {}
 	# a level's change from the period before is what moved in the period: it adds up

@@ -221,13 +221,18 @@ def reads_besides(doc, c) -> list[tuple[str, str, str | None]]:
 def users(name: str) -> dict:
 	"""The Charts, Metrics and other columns that use the column `name`, as their sources say, and
 	the Dashboards that filter on it."""
-	out = {"charts": [], "metrics": [], "columns": []}
+	out = {"charts": [], "metrics": [], "columns": [], "datasets": []}
 	for row in frappe.get_all(
 		"Analytics Source",
 		filters={"source_type": "Analytics Column", "source": name, "parentfield": "sources"},
 		fields=["parenttype", "parent"],
 	):
-		key = {"Chart": "charts", "Metric": "metrics", "Analytics Column": "columns"}.get(row.parenttype)
+		key = {
+			"Chart": "charts",
+			"Metric": "metrics",
+			"Analytics Column": "columns",
+			"Dataset": "datasets",
+		}.get(row.parenttype)
 		if key and row.parent not in out[key]:
 			out[key].append(row.parent)
 	out["dashboards"] = dashboards_filtering(name)
@@ -269,6 +274,7 @@ def users_words(name: str) -> str:
 	names = [_("Metric {0}").format(m) for m in used["metrics"]]
 	names += [_("chart {0}").format(c["title"]) for c in used["charts"]]
 	names += [_("column {0}").format(c) for c in used["columns"]]
+	names += [_("Dataset {0}").format(d) for d in used["datasets"]]
 	names += [_("dashboard {0}'s filter").format(d) for d in used["dashboards"]]
 	return ", ".join(names)
 
