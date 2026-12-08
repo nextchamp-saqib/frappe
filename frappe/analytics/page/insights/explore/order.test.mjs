@@ -2,8 +2,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { new_step } from "./state.js";
+import { new_step, orders_of, sort_of } from "./state.js";
 import {
+  dir_words,
+  flipped,
+  head_sorted,
+  list_order_columns,
+  moved_order,
+  order_columns,
+  order_rows,
+  show_change,
+  show_key,
+  show_level,
+  unused_columns,
+  with_column,
+  with_order,
+  with_values,
+  without_order,
   order_words,
   orderable_groups,
   other_refusal,
@@ -38,7 +53,7 @@ test("at rest the items say what holds: A to Z and All; a limit ranks by the fir
   assert.equal(order_words(s, parts(s)), "Largest first");
   assert.equal(show_words(s, parts(s)), "Top 15");
   s.other = true;
-  assert.equal(show_words(s, parts(s)), "Top 15, Other");
+  assert.equal(show_words(s, parts(s)), "Top 15 + Others");
   // the engine takes the first N of each currency the groups keep apart (critic 5 A-12)
   s.other = false;
   assert.equal(
@@ -53,7 +68,7 @@ test("a sort reads back by a value's label or key, a grouping, or My order", () 
   s.sort = { by: "count", order: "asc" };
   assert.equal(order_words(s, parts(s)), "Smallest first");
   s.limit = 5;
-  assert.equal(show_words(s, parts(s)), "First 5");
+  assert.equal(show_words(s, parts(s)), "Bottom 5");
   s.sort = { by: "Count", order: "desc" };
   assert.equal(order_words(s, parts(s)), "Largest first");
   s.sort = { by: "customer", order: "desc" };
@@ -163,15 +178,15 @@ test("critic 5 A-1, C-11: Show says an Other the step cannot hold, and first N t
   s.other = true;
   assert.equal(
     show_words(s, parts(s), undefined, { no_other: true }),
-    "Top 10, no Other"
+    "Top 10, no Others"
   );
   assert.equal(
     show_words(s, parts(s), undefined, { after: true }),
-    "Top 10 after the filter, Other"
+    "Top 10 after the filter + Others"
   );
   // a second grouping takes Other away: said, not dropped
   s.group.push({ field: "territory" });
-  assert.equal(show_words(s, parts(s)), "Top 10, no Other");
+  assert.equal(show_words(s, parts(s)), "Top 10, no Others");
   s.other = false;
   assert.equal(show_words(s, parts(s)), "Top 10");
 });
@@ -193,4 +208,206 @@ test("a status's order is its own, said in its words, not A to Z (critic 7 #32)"
     f === "is_return" ? { fieldname: f, fieldtype: "Check" } : null;
   const groups = orderable_groups(c, label_of, field_of);
   assert.equal(order_words(c, { ...parts(c), groups }), "No first");
+});
+
+// -- pick 37 A: an order's column, its direction on the row, + for the next (ticket 230)
+
+function grouped() {
+  const s = new_step(SI);
+  s.group = [{ field: "territory" }, { field: "customer" }];
+  s.numbers = [
+    { kind: "field", aggregate: "Sum", field: "grand_total", label: "Revenue" },
+  ];
+  return s;
+}
+
+test("the columns an order can be by: the groupings, then the values, each once", () => {
+  const s = grouped();
+  const cols = order_columns(parts(s));
+  assert.deepEqual(
+    cols.map((c) => [c.key, c.label, c.kind]),
+    [
+      ["territory", "Territory", "group"],
+      ["customer", "Customer", "group"],
+      ["revenue", "Revenue", "value"],
+    ]
+  );
+  // a value said in its kind's words, a grouping A to Z
+  assert.equal(dir_words(cols[2], "desc"), "High to low");
+  assert.equal(dir_words(cols[0], "asc"), "A to Z");
+  // + offers only the columns not ordered by yet; a new order starts as most want it
+  s.sort = with_order(s, cols[2]);
+  assert.deepEqual(s.sort, { by: "revenue", order: "desc" });
+  assert.deepEqual(
+    unused_columns(s, cols).map((c) => c.key),
+    ["territory", "customer"]
+  );
+  s.sort = with_order(s, cols[0]);
+  assert.deepEqual(orders_of(s.sort), [
+    { by: "revenue", order: "desc" },
+    { by: "territory", order: "asc" },
+  ]);
+  assert.deepEqual(
+    order_rows(s, cols).map((r) => r.column.label),
+    ["Revenue", "Territory"]
+  );
+  // a sort by the value's label (an older chart's) is the same column
+  s.sort = { by: "Revenue", order: "asc" };
+  assert.equal(order_rows(s, cols)[0].column.key, "revenue");
+  assert.equal(unused_columns(s, cols).length, 2);
+});
+
+test("a row flips, changes its column, goes, and moves; the next order then comes first", () => {
+  const s = grouped();
+  const cols = order_columns(parts(s));
+  s.sort = sort_of([
+    { by: "territory", order: "asc" },
+    { by: "revenue", order: "desc" },
+  ]);
+  assert.equal(
+    order_words(s, parts(s)),
+    "Territory: A to Z, then Revenue: High to low"
+  );
+  assert.deepEqual(orders_of(flipped(s, 1))[1], {
+    by: "revenue",
+    order: "asc",
+  });
+  assert.deepEqual(orders_of(with_column(s, 0, cols[1]))[0], {
+    by: "customer",
+    order: "asc",
+  });
+  assert.deepEqual(moved_order(s, 1, 0), {
+    by: "revenue",
+    order: "desc",
+    then: [{ by: "territory", order: "asc" }],
+  });
+  assert.deepEqual(without_order(s, 0), { by: "revenue", order: "desc" });
+  assert.equal(without_order({ sort: without_order(s, 0) }, 0), null);
+});
+
+test("My order lives on a grouping's row; its own column again takes it back to A to Z", () => {
+  const s = grouped();
+  const cols = order_columns(parts(s));
+  s.sort = sort_of([
+    { by: "revenue", order: "desc" },
+    { by: "customer", order: "asc" },
+  ]);
+  s.sort = with_values(s, 1, ["B", "A"]);
+  assert.deepEqual(orders_of(s.sort)[1], {
+    by: "customer",
+    order: "asc",
+    values: ["B", "A"],
+  });
+  assert.deepEqual(values_to_order(s, "customer", null), ["B", "A"]);
+  assert.deepEqual(orders_of(with_column(s, 1, cols[1]))[1], {
+    by: "customer",
+    order: "asc",
+  });
+});
+
+test("a column head puts its column first; the orders there were break its ties", () => {
+  const s = grouped();
+  s.sort = sort_of([
+    { by: "territory", order: "asc" },
+    { by: "revenue", order: "desc" },
+  ]);
+  assert.deepEqual(
+    orders_of(head_sorted(s, "revenue", "asc", ["Revenue", "revenue"])),
+    [
+      { by: "revenue", order: "asc" },
+      { by: "territory", order: "asc" },
+    ]
+  );
+  assert.deepEqual(head_sorted({ sort: null }, "customer", "desc"), {
+    by: "customer",
+    order: "desc",
+  });
+});
+
+test("a list orders by its fields: a number high to low, a date newest first", () => {
+  const cols = list_order_columns([
+    { fieldname: "grand_total", label: "Grand Total", fieldtype: "Currency" },
+    { fieldname: "posting_date", label: "Posting Date", fieldtype: "Date" },
+    { fieldname: "customer", label: "Customer", fieldtype: "Link" },
+  ]);
+  assert.deepEqual(
+    cols.map((c) => dir_words(c, "desc")),
+    ["High to low", "Newest first", "Z to A"]
+  );
+  const s = new_step(SI);
+  s.sort = with_order(s, cols[1]);
+  assert.deepEqual(s.sort, { by: "posting_date", order: "desc" });
+});
+
+// -- pick 38 A: Show as a list of the usual ones, and the rest as Others (ticket 230)
+
+test("Show lists the usual ones; another number the chart holds is its own row", () => {
+  const s = grouped();
+  s.group = [{ field: "customer" }];
+  const level = () => show_level(s, parts(s));
+  const keys = () => level().groups[0].items.map((i) => i.label);
+  assert.deepEqual(keys(), [
+    "All",
+    "Top 5",
+    "Top 10",
+    "Top 20",
+    "Bottom 5",
+    "Bottom 10",
+  ]);
+  assert.equal(show_key(s, parts(s)), "all");
+  // nothing to make Others of while all show
+  assert.equal(level().groups[1].items[0].disabled, true);
+  s.limit = 7;
+  assert.equal(show_key(s, parts(s)), "top:7");
+  assert.deepEqual(keys(), [
+    "All",
+    "Top 5",
+    "Top 7",
+    "Top 10",
+    "Top 20",
+    "Bottom 5",
+    "Bottom 10",
+  ]);
+  assert.equal(level().groups[1].items[0].disabled, false);
+  // a rest that cannot be one row says why
+  const refused = show_level(s, parts(s), { other_why: "Because" }).groups[1]
+    .items[0];
+  assert.deepEqual([refused.disabled, refused.title], [true, "Because"]);
+  // the first N by a grouping's order
+  s.sort = { by: "customer", order: "asc" };
+  assert.ok(keys().includes("First 7"));
+});
+
+test("Top and Bottom rank by a value; the rest as Others turns on and off", () => {
+  const s = grouped();
+  s.group = [{ field: "customer" }];
+  const p = parts(s);
+  // a limit with no order ranks by the first value high to low: nothing more to say
+  assert.deepEqual(show_change(s, "top:10", p), {
+    limit: 10,
+    other: false,
+    sort: null,
+  });
+  assert.deepEqual(show_change(s, "bottom:5", p).sort, {
+    by: "revenue",
+    order: "asc",
+  });
+  // the value already first flips; a grouping first stays after it
+  s.sort = { by: "revenue", order: "desc" };
+  assert.deepEqual(show_change(s, "bottom:5", p).sort, {
+    by: "revenue",
+    order: "asc",
+  });
+  s.sort = { by: "customer", order: "asc" };
+  assert.deepEqual(orders_of(show_change(s, "top:5", p).sort), [
+    { by: "revenue", order: "desc" },
+    { by: "customer", order: "asc" },
+  ]);
+  s.limit = 5;
+  assert.equal(show_change(s, "others", p).other, true);
+  assert.deepEqual(show_change({ ...s, other: true }, "all", p), {
+    limit: null,
+    other: false,
+    sort: s.sort,
+  });
 });

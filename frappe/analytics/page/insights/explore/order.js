@@ -1,7 +1,16 @@
 // The Order section's words and rules (grammar U2, choice 16 C): how a grouped step's rows are
 // ordered (its `sort`) and how many show (`limit`, with the rest as one row, `other`). Pure, so
 // the panel, the column heads and the tests read the same words.
-import { EACH_FIELDS, group_column, numbers_of, other_fits } from "./state.js";
+import {
+	EACH_FIELDS,
+	MAX_ORDERS,
+	group_column,
+	is_numeric,
+	numbers_of,
+	orders_of,
+	other_fits,
+	sort_of,
+} from "./state.js";
 import { order_said, stored_words } from "../field_words.js";
 
 const fill = (t, a = []) => String(t).replace(/\{(\d+)\}/g, (_, i) => a[i] ?? "");
@@ -59,7 +68,20 @@ export function group_dir_words(g, dir, __ = fill) {
 
 /** The Order item's value (I2): "Largest first", "A to Z", "My order"; a second value or a
  * second grouping is named ("Net Sales: largest first", "Customer: A to Z"). */
-export function order_words(step, { groups, labels, names }, __ = fill) {
+export function order_words(step, parts, __ = fill) {
+	const first = first_order_words(step, parts, __);
+	const then = orders_of(step.sort).slice(1);
+	if (!then.length) return first;
+	const columns = order_columns(parts);
+	const said = then.map((o) => {
+		const c = columns.find((x) => x.names.includes(o.by));
+		const words = o.values?.length ? __("My order") : dir_words(c, o.order || "asc", __);
+		return __("{0}: {1}", [c?.label || o.by, words]);
+	});
+	return [first, ...said].join(__(", then "));
+}
+
+function first_order_words(step, { groups, labels, names }, __) {
 	const s = read_sort(step, groups, names);
 	const many = step.group.length > 1;
 	// "Customer: largest first", "Customer: A to Z"
@@ -105,16 +127,241 @@ export function show_words(
 	{ no_other = false, after = false, each_currency = false } = {}
 ) {
 	if (!step.limit) return __("All");
-	const s = read_sort(step, groups, names);
-	const top = s.kind === "rest" || (s.kind === "value" && s.dir !== "asc");
-	const n = Number(step.limit).toLocaleString();
-	let first = top ? __("Top {0}", [n]) : __("First {0}", [n]);
+	let first = show_name(show_key(step, { groups, names }), __);
 	if (each_currency) first = __("{0} in each currency", [first]);
 	if (after) first = __("{0} after the filter", [first]);
 	if (!step.other) return first;
 	return other_fits(step) && !no_other
-		? __("{0}, Other", [first])
-		: __("{0}, no Other", [first]);
+		? __("{0} + Others", [first])
+		: __("{0}, no Others", [first]);
+}
+
+// -- Show as a list of the usual ones (pick 38 A, ticket 230)
+
+/** The usual ones, as Show lists them: All, Top 5, 10 and 20, Bottom 5 and 10. */
+export const SHOW_KEYS = ["all", "top:5", "top:10", "top:20", "bottom:5", "bottom:10"];
+
+/** What Show holds now, as a key of its list: "all", "top:N" (the first value, or the first
+ * order's value, high to low; a limit with no order ranks so), "bottom:N" (low to high), or
+ * "first:N" (the first N by a grouping's order). */
+export function show_key(step, { groups, names }) {
+	if (!step.limit) return "all";
+	const s = read_sort(step, groups, names);
+	const from =
+		s.kind === "rest" || (s.kind === "value" && s.dir !== "asc")
+			? "top"
+			: s.kind === "value"
+			? "bottom"
+			: "first";
+	return `${from}:${Number(step.limit)}`;
+}
+
+/** A Show key in words: "All", "Top 10", "Bottom 5", "First 5". */
+export function show_name(key, __ = fill) {
+	if (key === "all") return __("All");
+	const [from, n] = key.split(":");
+	const count = Number(n).toLocaleString();
+	if (from === "top") return __("Top {0}", [count]);
+	if (from === "bottom") return __("Bottom {0}", [count]);
+	return __("First {0}", [count]);
+}
+
+/** The Show list's rows: the usual ones, and the one the step holds when it is another (Top 7),
+ * where it would fall among them; then "Rest as Others", which a step that shows all, or whose
+ * rest cannot be one row (`other_why`), cannot take. */
+export function show_level(step, parts, { other_why = "" } = {}, __ = fill) {
+	const now = show_key(step, parts);
+	const keys = SHOW_KEYS.includes(now)
+		? SHOW_KEYS
+		: [...SHOW_KEYS, now].sort((a, b) => show_rank(a) - show_rank(b));
+	const ICONS = {
+		all: "lucide-list",
+		top: "lucide-arrow-down-wide-narrow",
+		bottom: "lucide-arrow-up-narrow-wide",
+		first: "lucide-arrow-down-a-z",
+	};
+	const others = Boolean(step.limit && step.other && !other_why);
+	return {
+		title: __("Show"),
+		placeholder: __("Search"),
+		top_first: true,
+		groups: [
+			{
+				label: "",
+				items: keys.map((key) => ({
+					key,
+					label: show_name(key, __),
+					icon: ICONS[key.split(":")[0]],
+				})),
+			},
+			{
+				label: "",
+				items: [
+					{
+						key: "others",
+						label: __("Rest as Others"),
+						icon: others ? "lucide-square-check" : "lucide-square",
+						disabled: !step.limit || Boolean(other_why),
+						title: !step.limit ? __("All rows show: there is no rest") : other_why,
+					},
+				],
+			},
+		],
+	};
+}
+// all first, then the tops, the firsts and the bottoms, each by its number
+function show_rank(key) {
+	if (key === "all") return 0;
+	const [from, n] = key.split(":");
+	return { top: 1, first: 2, bottom: 3 }[from] * 1e6 + Number(n);
+}
+
+/** What picking `key` in the Show list makes of the step: `{limit, other, sort}`. Top and Bottom
+ * rank by a value: the first order's when it is one, else the first value, put first (the other
+ * orders stay after it, to break its ties). "others" turns the rest as one row on or off. */
+export function show_change(step, key, { names }) {
+	const out = { limit: step.limit || null, other: Boolean(step.other), sort: step.sort };
+	if (key === "others") return { ...out, other: !step.other };
+	if (key === "all") return { ...out, limit: null, other: false };
+	const [from, n] = key.split(":");
+	out.limit = Number(n);
+	if (from === "first") return out;
+	const dir = from === "top" ? "desc" : "asc";
+	const orders = orders_of(step.sort);
+	const is_value = (o) => names.some((x) => x.includes(o?.by));
+	if (is_value(orders[0])) orders[0] = { by: orders[0].by, order: dir };
+	else if (!orders.length && dir === "desc") return out;
+	else if (names.length) orders.unshift({ by: names[0][1] ?? names[0][0], order: dir });
+	out.sort = sort_of(orders);
+	return out;
+}
+
+// -- the Order section's rows (pick 37 A, ticket 230): a column, its direction, and + for the next
+
+/** The columns a grouped step's rows can be ordered by, in the table's order: each grouping but
+ * one in ranges (its ranges keep their order) and a date by its grain (time's order), then each
+ * value. Each `{key, names, label, kind: "group" | "value", group?}`; `names` are what a sort may
+ * call it by (a value's label or key). */
+export function order_columns({ groups = [], labels = [], names = [] }) {
+	return [
+		...groups
+			.filter((g) => !g.ranges)
+			.map((g) => ({
+				key: g.column,
+				names: [g.column],
+				label: g.label,
+				kind: "group",
+				group: g,
+			})),
+		...labels.map((l, k) => ({
+			key: names[k]?.[1] ?? l,
+			names: names[k] || [l],
+			label: l,
+			kind: "value",
+		})),
+	];
+}
+
+/** The columns a list's rows can be ordered by: its fields, `{key, names, label, kind: "field",
+ * field}`. */
+export function list_order_columns(fields) {
+	return fields.map((f) => ({
+		key: f.fieldname,
+		names: [f.fieldname],
+		label: f.label || f.fieldname,
+		kind: "field",
+		field: f,
+	}));
+}
+
+const is_date = (c) => c?.kind === "field" && ["Date", "Datetime"].includes(c.field?.fieldtype);
+const is_number = (c) =>
+	c?.kind === "value" || (c?.kind === "field" && is_numeric(c.field?.fieldtype));
+
+/** The direction a new order on a column starts with: a number high to low, a date newest
+ * first, a word A to Z. */
+export const first_dir = (column) => (is_number(column) || is_date(column) ? "desc" : "asc");
+
+/** A direction in the column's own words: "High to low", "Newest first", "A to Z", a status's
+ * "Draft first". */
+export function dir_words(column, dir, __ = fill) {
+	if (is_number(column)) return dir === "asc" ? __("Low to high") : __("High to low");
+	if (is_date(column)) return dir === "asc" ? __("Oldest first") : __("Newest first");
+	if (column?.kind === "group") return group_dir_words(column.group, dir, __);
+	const own = column?.field && order_said(column.field, dir, __);
+	return own || (dir === "asc" ? __("A to Z") : __("Z to A"));
+}
+
+/** The step's orders as the section's rows: each `{order, column}`; `column` is null for a
+ * column the step no longer offers (its name then says it). */
+export function order_rows(step, columns) {
+	return orders_of(step.sort).map((order) => ({
+		order,
+		column: columns.find((c) => c.names.includes(order.by)) || null,
+	}));
+}
+
+/** The columns not ordered by yet, which + offers. */
+export function unused_columns(step, columns) {
+	const used = orders_of(step.sort).map((o) => o.by);
+	return columns.filter((c) => !c.names.some((n) => used.includes(n)));
+}
+
+/** The step's sort with an order on `column` added last, as + adds it. */
+export function with_order(step, column) {
+	const orders = orders_of(step.sort);
+	if (orders.length >= MAX_ORDERS) return step.sort;
+	return sort_of([...orders, { by: column.key, order: first_dir(column) }]);
+}
+
+/** The step's sort with order `i` now on `column`; on its own column again, a hand-set order
+ * (My order) goes back to its direction. */
+export function with_column(step, i, column) {
+	const orders = orders_of(step.sort);
+	const o = orders[i];
+	if (!o) return step.sort;
+	if (column.names.includes(o.by)) orders[i] = { by: o.by, order: o.order || "asc" };
+	else orders[i] = { by: column.key, order: first_dir(column) };
+	return sort_of(orders);
+}
+
+/** The step's sort with order `i` flipped. */
+export function flipped(step, i) {
+	const orders = orders_of(step.sort);
+	if (!orders[i]) return step.sort;
+	orders[i] = { ...orders[i], order: orders[i].order === "desc" ? "asc" : "desc" };
+	return sort_of(orders);
+}
+
+/** The step's sort without order `i`: the next comes first. */
+export function without_order(step, i) {
+	return sort_of(orders_of(step.sort).filter((_, k) => k !== i));
+}
+
+/** The step's sort with order `from` moved to place `to` (a drag, Alt+↑ or Alt+↓). */
+export function moved_order(step, from, to) {
+	const orders = orders_of(step.sort);
+	if (!orders[from] || to < 0 || to >= orders.length) return step.sort;
+	const [o] = orders.splice(from, 1);
+	orders.splice(to, 0, o);
+	return sort_of(orders);
+}
+
+/** The step's sort with a column's head picked (choice 18 C): that column comes first in that
+ * direction, and the orders there were stay after it, breaking its ties, as a click on a sorted
+ * table's head keeps its earlier order within the new one. `names` are what the column may be
+ * called by. */
+export function head_sorted(step, by, order, names = [by]) {
+	const rest = orders_of(step.sort).filter((o) => !names.includes(o.by));
+	return sort_of([{ by, order }, ...rest]);
+}
+
+/** My order on order `i`: the grouping's values in the person's order, the others after them. */
+export function with_values(step, i, values) {
+	const orders = orders_of(step.sort);
+	if (!orders[i]) return step.sort;
+	orders[i] = { by: orders[i].by, order: "asc", values: [...values] };
+	return sort_of(orders);
 }
 
 /** Why the rest cannot be one row "Other" for this step, in words (N3); empty when it can. */
@@ -148,7 +395,7 @@ export function values_to_order(step, column, result) {
 	const rows = at < 0 ? [] : result.other ? result.rows.slice(0, -1) : result.rows;
 	const seen = rows.map((r) => (Array.isArray(r) ? r[at] : r[column]));
 	const out = [];
-	for (const v of [...(step.sort?.by === column ? step.sort.values || [] : []), ...seen])
-		if (!out.includes(v)) out.push(v);
+	const own = orders_of(step.sort).find((o) => o.by === column);
+	for (const v of [...(own?.values || []), ...seen]) if (!out.includes(v)) out.push(v);
 	return out;
 }
