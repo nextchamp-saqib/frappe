@@ -63,7 +63,9 @@ class Dataset(Document):
 		filled when none are declared, else checked against what it gives. A Query Dataset defined in
 		steps (`spec`) runs them instead (`validate_steps`)."""
 		if self.spec:
+			# its steps are what it reads: no SQL, table or file sent beside them is kept
 			self.kind = "Query"
+			self.query = self.table = self.data_source = self.file = None
 		datasets.only_writers(self)
 		standard.check_change(self)
 		self.dataset_name = (self.dataset_name or "").strip()
