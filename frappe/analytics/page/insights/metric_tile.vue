@@ -1,19 +1,21 @@
 <script setup>
 // One certified metric on the home page (Metrics): this month's value and its change against last
-// month, on the number card a dashboard draws (number_card.vue). It asks the query engine itself,
-// as the session user, and tells the page when the user may not compute it, so the page leaves it
-// out. One figure a tile (quiet screens, rule 3): a metric whose amounts are in several currencies
-// shows its first, and "+1" beside its name says the others, whole on hover; its page shows all.
+// month, on frappe-ui's own NumberCard, as it looks everywhere (choice 35): only what it draws, so no
+// period line and one figure. It asks the query engine itself, as the session user, and tells the
+// page when the user may not compute it, so the page leaves it out. A Metric that converts its
+// amounts is one figure already; one in several currencies shows its first, the others on hover
+// (the engine converts only a Metric saved to convert: `spec.Convert`).
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { call, Tooltip } from "frappe-ui";
+import { NumberCard } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
-import NumberCard from "./builder_shell/number_card.vue";
-import { figure_text, has_values, number_figures } from "./builder_shell/number_figures.js";
+import { has_values, number_figures } from "./builder_shell/number_figures.js";
 import { number_empty } from "./empty_words.js";
 import { metric_href } from "./explore_link.js";
 import { plural } from "./explore/state.js";
+import { tile_card } from "./metric_tile.js";
 
 const props = defineProps({
 	metric: { type: Object, required: true },
@@ -65,7 +67,7 @@ const empty = computed(
 		!result.value.refused &&
 		(Boolean(nothing_yet.value) || !has_values(result.value.columns, result.value.rows))
 );
-// a dashboard's number card's words, cut where the tile has no room, never others (critic 5 A-5)
+// why there is no value, on hover over the card's dash (quiet screens, rule 2)
 const empty_message = computed(() => {
 	if (!empty.value) return "";
 	const doctype = props.metric.doctype || props.metric.document_type;
@@ -80,13 +82,13 @@ const empty_message = computed(() => {
 		__
 	).message;
 });
-const subtitle = computed(() => number.value?.period || "");
-const figures = computed(() => number.value?.figures || []);
-const others = computed(() =>
-	figures.value
-		.slice(1)
-		.map((f) => figure_text(f, { locale: host.locale, formats: host.number_formats }))
-		.join(" · ")
+const card = computed(() =>
+	tile_card(number.value, {
+		locale: host.locale,
+		formats: host.number_formats,
+		empty: empty.value,
+		empty_message: empty_message.value,
+	})
 );
 
 // a real link, so Ctrl+click and middle-click open a new tab: the metric's page
@@ -99,39 +101,41 @@ function on_click(event) {
 </script>
 
 <template>
-	<a
-		:href="href"
-		class="block min-w-0 rounded-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-outline-gray-4 [&_[data-slot=chart-card]]:hover:border-outline-gray-3"
-		:title="metric.description || metric.metric_name || metric.name"
-		data-metric-tile
-		@click="on_click"
-	>
-		<NumberCard
-			:title="__(metric.metric_name || metric.name)"
-			:subtitle="subtitle"
-			:figures="figures.slice(0, 1)"
-			:delta="number?.delta || null"
-			:loading="loading"
-			:error="result?.refused?.says || ''"
-			:retry="!result?.refused"
-			:empty="empty"
-			:empty_message="empty_message"
-			:locale="host.locale"
-			:formats="host.number_formats"
+	<Tooltip :text="card.tooltip" :disabled="!card.tooltip">
+		<a
+			:href="href"
+			class="block h-full min-w-0 rounded-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-outline-gray-4 [&_[data-slot=chart-card]]:hover:border-outline-gray-3"
+			:title="card.tooltip ? undefined : metric.description || undefined"
+			data-metric-tile
+			@click="on_click"
 		>
-			<template v-if="metric.certified || others" #title-suffix>
-				<span
-					v-if="metric.certified"
-					class="lucide-badge-check size-3.5 text-ink-gray-4"
-					role="img"
-					:aria-label="__('Certified')"
-				/>
-				<Tooltip v-if="others" :text="others">
-					<span class="text-sm tabular-nums text-ink-gray-5" data-tile-more
-						>+{{ figures.length - 1 }}</span
-					>
-				</Tooltip>
-			</template>
-		</NumberCard>
-	</a>
+			<!-- as tall as its row's others: a card with no change keeps the grid's line -->
+			<NumberCard
+				class="h-full"
+				:title="__(metric.metric_name || metric.name)"
+				:value="card.value"
+				:format="card.format"
+				:delta="card.delta"
+				:delta-suffix="card.deltaSuffix"
+				:delta-format="card.deltaFormat"
+				:delta-caption="card.deltaCaption"
+				:negative-is-better="card.negativeIsBetter"
+				:loading="loading"
+				:error="result?.refused?.says || ''"
+			>
+				<template v-if="metric.certified" #title-suffix>
+					<span
+						class="lucide-badge-check size-3.5 text-ink-gray-4"
+						role="img"
+						:aria-label="__('Certified')"
+					/>
+				</template>
+				<template #error="{ error }">
+					<div class="line-clamp-2 text-p-sm text-ink-gray-7" role="alert">
+						{{ error }}
+					</div>
+				</template>
+			</NumberCard>
+		</a>
+	</Tooltip>
 </template>
