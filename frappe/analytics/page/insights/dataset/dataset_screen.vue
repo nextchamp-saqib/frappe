@@ -964,7 +964,7 @@ const readonly_note = computed(
 	() =>
 		standard_note(changers.value, __) ||
 		(steps_spec.value
-			? __("To change its steps, open them in Explore and save the result as a new Dataset.")
+			? __("Read only. Open its steps in Explore to change them.")
 			: __("Read only. System Manager can change it."))
 );
 // a standard one is changed as a copy, which opens in its place
@@ -1049,7 +1049,6 @@ const columns_empty = computed(() => {
 						:stored_changed="stored_changed"
 						:refresh_asking="refresh_asking"
 						:query_kind="kind === 'Query'"
-						:steps_kind="Boolean(steps_spec)"
 						:file_kind="kind === 'File'"
 						:wider="wider"
 						@refresh="refresh_now"
@@ -1070,17 +1069,6 @@ const columns_empty = computed(() => {
 					:primary-action="{ label: __('Reload'), onClick: reload }"
 					data-dataset="stale"
 				/>
-				<p v-if="steps_spec" class="text-p-sm text-ink-gray-6" data-dataset="steps">
-					{{
-						steps_refresh === "Stored"
-							? __(
-									"Made from a chart's steps. Stored: its steps run as the system at each refresh, and its readers read every row."
-							  )
-							: __(
-									"Made from a chart's steps. Live: its steps run as each reader, who sees the rows they may read."
-							  )
-					}}
-				</p>
 				<!-- a writer's top row: what it reads, what it holds there, and which table (28 A) -->
 				<div
 					v-if="can_write"

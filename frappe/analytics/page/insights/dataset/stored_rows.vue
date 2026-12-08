@@ -23,8 +23,6 @@ const props = defineProps({
 	// a Query Dataset (ticket 210): always stored, refreshed after its inputs too, its rows as of
 	// its oldest input's (`state.as_of`)
 	query_kind: { type: Boolean, default: false },
-	// one made from a chart's steps, which may read live: its steps run, not a query
-	steps_kind: { type: Boolean, default: false },
 });
 const emit = defineEmits(["refresh"]);
 const host = useHost();
@@ -63,10 +61,8 @@ const line = computed(() => {
 		return props.doc.refresh === "Stored"
 			? __("Its rows are read live until the first refresh after you save.")
 			: __("Its stored rows are dropped when you save.");
-	if (!stored.value)
-		return props.steps_kind
-			? __("Its steps run on every view, as each reader.")
-			: __("Its query runs on every view, for each reader.");
+	// a live one: the picker says "Live: read on every view" already
+	if (!stored.value) return "";
 	const s = props.state;
 	if (busy.value && !s.last_refreshed) return __("Refreshing. Until it is done, it reads live.");
 	if (!s.last_refreshed) return __("Not refreshed yet: it reads live until then.");
@@ -109,7 +105,7 @@ const line = computed(() => {
 			data-dataset="refresh"
 		/>
 		<p v-else class="text-base text-ink-gray-7" data-dataset="refresh">{{ shown }}</p>
-		<p class="text-p-sm text-ink-gray-5" data-dataset="refresh-line">{{ line }}</p>
+		<p v-if="line" class="text-p-sm text-ink-gray-5" data-dataset="refresh-line">{{ line }}</p>
 		<p
 			v-if="stored && !changed && state.last_error"
 			class="flex items-start gap-1.5 text-p-sm text-ink-gray-7"

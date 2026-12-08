@@ -1,7 +1,8 @@
 <script setup>
 // Where a Dataset's SELECT is written: the SQL in a monospace box on frappe-ui's subtle Textarea
 // surface (its own classes, as a box around a gutter), its line numbers in a gutter as Desk's Code
-// field draws them, and under it what a run is allowed and Run, which Ctrl+Enter also presses.
+// field draws them, and under it Run, which Ctrl+Enter also presses, with what a run is allowed
+// behind an info button.
 // A textarea, not a code editor: frappe-ui ships none, and Desk's (Ace) is not in the island.
 import { computed } from "vue";
 import { Button } from "frappe-ui";
@@ -17,12 +18,19 @@ const props = defineProps({
 	said: { type: String, default: "" },
 	// shown, not written: no Run
 	readonly: { type: Boolean, default: false },
-	// on a Data Source: the line under the box names its database and dialect, and the example
+	// on a Data Source: the info button names its database and dialect, and the example
 	// is no DocType's table
 	hint: { type: String, default: "" },
 	placeholder: { type: String, default: "" },
 });
 const emit = defineEmits(["run"]);
+const about = computed(
+	() =>
+		props.hint ||
+		__(
+			"A SELECT on this site's database. It is run read-only, for at most 15 seconds and 100,000 rows."
+		)
+);
 const lines = computed(() => Math.max(props.rows, sql.value.split("\n").length));
 function key(e) {
 	if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -61,18 +69,18 @@ function key(e) {
 			/>
 		</div>
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-			<p class="min-w-[min(100%,20rem)] flex-1 text-p-sm text-ink-gray-5">
-				{{
-					hint ||
-					__(
-						"A SELECT on this site's database. It is run read-only, for at most 15 seconds and 100,000 rows."
-					)
-				}}
-			</p>
 			<div class="ml-auto flex shrink-0 items-center gap-3">
 				<span v-if="said" class="text-sm tabular-nums text-ink-gray-6" data-run-said>{{
 					said
 				}}</span>
+				<!-- what it may run, on demand (quiet-screens rule 2) -->
+				<Button
+					variant="ghost"
+					icon="lucide-info"
+					:tooltip="about"
+					:aria-label="about"
+					data-sql-about
+				/>
 				<Button
 					v-if="!readonly"
 					icon-left="lucide-play"

@@ -5,7 +5,7 @@
 // Filters section is Explore's, given the metric as a step. One who may only read the metric
 // meets items that are text, not controls, and one line that says who may change it (I4).
 import { computed, provide, reactive, ref } from "vue";
-import { call, Select, Switch, Textarea } from "frappe-ui";
+import { call, Checkbox, Select, Textarea, Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -30,6 +30,22 @@ const props = defineProps({
 const host = useHost();
 const m = props.m;
 const doc = m.doc;
+// how a Variant, Share or Formula reads its base: on hover of its words
+const narrowed_about = computed(() =>
+	doc.type === "Variant" && doc.narrowed?.aggregate
+		? __(
+				"It reads its base's rows, filters, date and currency, another value: a change to its base reaches it."
+		  )
+		: doc.type === "Variant"
+		? __(
+				"It counts what its base counts, narrowed by these filters: a change to its base reaches it."
+		  )
+		: narrowed_kind(doc.narrowed) === "formula"
+		? __(
+				"Each part is a saved Metric, read in the period it says: a change to them reaches it."
+		  )
+		: __("Both sides count the same rows of its base: a change to its base reaches it.")
+);
 const edit = computed(() => m.can_write.value);
 
 // -- Filters: Explore's section, reading the metric as a step of its DocType. A Metric is read
@@ -493,28 +509,16 @@ const format_text = computed(() =>
 				:count="1"
 				data-section="narrowed"
 			>
-				<p class="break-words text-base text-ink-gray-8" data-metric="narrowed">
-					{{ m.narrowed_words.value || __("Loading…") }}
-				</p>
-				<p class="text-sm text-ink-gray-5">
-					{{
-						doc.type === "Variant" && doc.narrowed?.aggregate
-							? __(
-									"It reads its base's rows, filters, date and currency, another value: a change to its base reaches it."
-							  )
-							: doc.type === "Variant"
-							? __(
-									"It counts what its base counts, narrowed by these filters: a change to its base reaches it."
-							  )
-							: narrowed_kind(doc.narrowed) === "formula"
-							? __(
-									"Each part is a saved Metric, read in the period it says: a change to them reaches it."
-							  )
-							: __(
-									"Both sides count the same rows of its base: a change to its base reaches it."
-							  )
-					}}
-				</p>
+				<!-- how it reads its base, on hover (quiet-screens rule 2) -->
+				<Tooltip :text="narrowed_about">
+					<p
+						class="break-words text-base text-ink-gray-8"
+						:aria-description="narrowed_about"
+						data-metric="narrowed"
+					>
+						{{ m.narrowed_words.value || __("Loading…") }}
+					</p>
+				</Tooltip>
 			</Section>
 			<Section
 				v-else
@@ -684,7 +688,6 @@ const format_text = computed(() =>
 				v-if="edit"
 				:model-value="doc.description || ''"
 				:rows="3"
-				:placeholder="__('What it counts, for whoever reads it')"
 				:aria-label="__('Description')"
 				data-metric="description"
 				@update:model-value="(v) => (doc.description = v || null)"
@@ -764,9 +767,11 @@ const format_text = computed(() =>
 					v-bind="bind('good_direction')"
 					data-metric="good_direction"
 				/>
-				<span class="text-base text-ink-gray-8">{{ __("Certified") }}</span>
-				<div class="flex justify-end">
-					<Switch
+				<!-- a yes/no is a checkbox, its name in the label column as every control's here
+				     (quiet screens, rule 5) -->
+				<span>{{ __("Certified") }}</span>
+				<div class="flex h-7 items-center">
+					<Checkbox
 						:model-value="Boolean(doc.certified)"
 						:aria-label="__('Certified')"
 						data-metric="certified"

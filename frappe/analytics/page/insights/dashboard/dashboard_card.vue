@@ -1,8 +1,8 @@
 <script setup>
 // One card of a dashboard: a chart, a number, or a text block. Every card says in frappe-ui's
-// subtitle its description, its period (unless its chart turns the period line off), what the
-// bar reached, any filter of its own, and what the bar did not reach, with the reason on an info
-// mark (grammar U4, U6; choice 8).
+// subtitle its period (unless its chart turns the period line off) and what the bar did not
+// reach; the reasons, its description and its own filters are on an info mark (grammar U6;
+// quiet-screens rule 2).
 // A number is the builder's number card, one figure per currency; a chart is drawn by
 // chart.vue; when there is nothing to draw, the card says why in the builder's card states
 // (loading, failed with Retry, refused, no rows: T3 to T6). The ⋯ has Open in Explore, View
@@ -31,10 +31,10 @@ import {
 	describe_filters,
 	has_day_filter,
 	implied_by_own,
+	joined_conditions,
 	not_held_filters,
 	own_period_filter,
 	period_note,
-	reached_words,
 	skip_notes,
 } from "./card_filters.js";
 import { empty_words, many_of, number_empty } from "../empty_words.js";
@@ -403,10 +403,20 @@ const notes = computed(() => {
 	return note ? [...out, note] : out;
 });
 // the info mark says the bar's misses and what the reader's User Permissions let them read
-// ("Shows what you can read: Kaveri Traders"), which the subtitle does not lead with
+// ("Shows what you can read: Kaveri Traders"), which the subtitle does not lead with; and what
+// the quiet subtitle leaves out: the description, the period's days and currency, when stored
+// rows are from, and the card's own filters (quiet-screens rule 2)
 const info_notes = computed(() => {
 	const limited = result_note(result.value, { __ });
-	return limited ? [...notes.value, { key: "(limited)", why: limited }] : notes.value;
+	const about = [
+		String(own_options.value.description || "").trim(),
+		period_text.value !== period_name.value ? period_text.value : "",
+		as_of.value,
+		joined_conditions(own_filters_text.value, __),
+	]
+		.filter(Boolean)
+		.map((why, k) => ({ key: `(about ${k})`, why: why[0].toUpperCase() + why.slice(1) }));
+	return [...notes.value, ...about, ...(limited ? [{ key: "(limited)", why: limited }] : [])];
 });
 const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
@@ -450,6 +460,15 @@ const period_only = computed(() => {
 	});
 	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
 });
+// the same period by its name alone ("Last 12 months", not "…, from Dec 1, 2025"): the subtitle's
+const period_name = computed(() => {
+	if (rows_mode.value) return "";
+	if (own_date_words.value) return own_date_words.value;
+	if (props.timespan && !skipped.value.includes("(date)"))
+		return period_label(props.timespan, { __, locale: host.locale });
+	const own = range_label(own_spec.value?.time?.range || null, { __, locale: host.locale });
+	return props.timespan ? __("{0}, not the dashboard's period", [own]) : own;
+});
 const filter_fields = computed(() => data.value?.chart?.filter_fields || {});
 const own_filters_text = computed(() =>
 	describe_filters(
@@ -487,20 +506,6 @@ const figure_period = computed(() => {
 	if (bar?.calendar && bar.unit === result.value?.covers?.interval) return "";
 	return p;
 });
-// the bar's values and interval that reached this card, so a filtered card never reads as
-// unfiltered (U6)
-const reached_text = computed(() =>
-	reached_words(
-		{
-			values: reached_filters.value.map(([k, v]) => value_of_bar(v, k)),
-			interval: props.interval,
-			own_interval: own_spec.value?.time?.interval || null,
-			series: !is_number.value && !is_list.value,
-			notes: notes.value,
-		},
-		__
-	)
-);
 // the same, each with its fieldname, so an empty state names only those the server says emptied
 // it (`why.by`); the date filter said as the period is "period" there
 const own_filters_keyed = computed(() =>
@@ -530,25 +535,18 @@ function value_of_bar(value, key) {
 function bar_words(key, value) {
 	return `${__(filter_labels.value[key] || key)} ${value_of_bar(value, key)}`;
 }
+// the card's period and what the bar did not reach, nothing else: the bar says its own values, and
+// the description, the days, the currency and the card's own filters are behind the info mark
 const subtitle = computed(() =>
 	card_subtitle({
-		description: own_options.value.description,
-		period: [
-			card_period({
-				figure: figure_period.value,
-				range: period_text.value,
-				of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
-				// an empty number was read too: it names the period that left it empty; one that failed
-				// says the period it asked for, as its neighbours do (ticket 162's #12)
-				read: state.value !== "loading",
-			}),
-			// a Stored Dataset's rows say when they are from, beside the period (ticket 196)
-			as_of.value,
-		]
-			.filter(Boolean)
-			.join(" · "),
-		reached: reached_text.value,
-		own: own_filters_text.value,
+		period: card_period({
+			figure: figure_period.value,
+			range: period_name.value,
+			of_last: is_number.value && Boolean(own_spec.value?.time?.interval),
+			// an empty number was read too: it names the period that left it empty; one that failed
+			// says the period it asked for, as its neighbours do (ticket 162's #12)
+			read: state.value !== "loading",
+		}),
 		notes: notes.value,
 		__,
 		any_time_beside_a_day:

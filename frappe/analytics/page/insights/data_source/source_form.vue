@@ -19,6 +19,9 @@ const props = defineProps({
 	kinds: { type: Array, default: () => [] },
 });
 const password = defineModel("password", { type: String, default: "" });
+const account_about = __(
+	"Best one that can only read. Every read runs read-only, for at most 15 seconds and 100,000 rows."
+);
 const replacing = ref(false);
 const box = ref(null);
 watch(
@@ -139,20 +142,12 @@ const postgres = computed(() => has("schema"));
 								<ErrorMessage v-if="error" :message="error" class="mt-1" />
 							</template>
 						</FileUploader>
-						<span class="text-p-xs text-ink-gray-5">{{
-							__("A DuckDB file, kept as a private file. It is opened read-only.")
-						}}</span>
 					</div>
 					<FormControl
 						v-if="kind?.folder || s.file_name"
 						v-model="s.file_name"
 						:label="__('Or a file in the analytics folder')"
 						placeholder="billing.duckdb"
-						:description="
-							__(
-								'For a file a job on the server rewrites: its name alone, in the folder the site config names.'
-							)
-						"
 						data-field="file_name"
 						@update:model-value="(v) => v && (s.duckdb_file = '')"
 					/>
@@ -192,15 +187,17 @@ const postgres = computed(() => has("schema"));
 			</div>
 		</section>
 		<section v-if="has('username')" class="flex flex-col gap-3">
-			<div class="flex flex-col gap-0.5">
+			<!-- the advice on which account, on demand (quiet-screens rule 2) -->
+			<div class="flex items-center gap-1">
 				<h4 class="text-base font-semibold text-ink-gray-8">{{ __("Account") }}</h4>
-				<p class="text-p-sm text-ink-gray-5">
-					{{
-						__(
-							"Best one that can only read. Every read runs read-only, for at most 15 seconds and 100,000 rows."
-						)
-					}}
-				</p>
+				<Button
+					variant="ghost"
+					size="sm"
+					icon="lucide-info"
+					:tooltip="account_about"
+					:aria-label="account_about"
+					data-account-about
+				/>
 			</div>
 			<div class="grid grid-cols-2 gap-x-6 gap-y-4">
 				<FormControl
@@ -224,9 +221,6 @@ const postgres = computed(() => has("schema"));
 						</div>
 						<Button :label="__('Replace')" data-replace @click="replace" />
 					</div>
-					<span class="text-p-xs text-ink-gray-5">{{
-						__("Nobody can read it back, not even a System Manager.")
-					}}</span>
 				</div>
 				<div v-else class="flex flex-col gap-1.5">
 					<Password
@@ -237,14 +231,11 @@ const postgres = computed(() => has("schema"));
 						autocomplete="new-password"
 						data-password
 					/>
-					<div class="flex flex-wrap items-center gap-x-2 text-p-xs text-ink-gray-5">
-						<span>{{
-							kept
-								? __("It replaces the kept one when you save.")
-								: __("Kept encrypted, and never shown again.")
-						}}</span>
+					<div
+						v-if="kept"
+						class="flex flex-wrap items-center gap-x-2 text-p-xs text-ink-gray-5"
+					>
 						<button
-							v-if="kept"
 							type="button"
 							class="whitespace-nowrap text-ink-gray-7 underline decoration-outline-gray-3 underline-offset-2 hover:decoration-ink-gray-6"
 							data-keep
@@ -267,9 +258,7 @@ const postgres = computed(() => has("schema"));
 					:description="
 						s.ssl_mode === 'Off'
 							? __('Off: what is read crosses the network as plain text.')
-							: __(
-									'Required: the connection is encrypted; the server\'s certificate is not checked.'
-							  )
+							: ''
 					"
 					data-field="ssl_mode"
 				/>

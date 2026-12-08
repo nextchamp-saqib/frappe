@@ -1384,7 +1384,7 @@ function metric_doc(n) {
 		:add_label="__('Add a value')"
 		:adding="open?.index === -1"
 		:count="shown.length"
-		:empty="__('Rows, not counted: add a value or a group')"
+		:empty="__('Rows, not counted')"
 		data-section-values
 		@add="add"
 	>

@@ -240,7 +240,6 @@ function open_description(el) {
 			kind: "long_text",
 			title: __("Description"),
 			value: o.value.description,
-			placeholder: __("What it shows, for whoever reads it"),
 		},
 		(v) => set("description", v)
 	);

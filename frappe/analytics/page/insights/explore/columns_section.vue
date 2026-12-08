@@ -92,11 +92,7 @@ function value_of(it) {
 }
 // a list says "The ID only" when the person took every other column away, not while it loads
 const empty = computed(() =>
-	!is_list.value
-		? __("No columns of this chart's own: Group By and Values pick what shows")
-		: step.value?.columns
-		? __("The ID only")
-		: ""
+	!is_list.value ? __("From Group By and Values") : step.value?.columns ? __("The ID only") : ""
 );
 
 // -- the picker: { anchor, opener, index (-1 adds), current, root, edit? }
