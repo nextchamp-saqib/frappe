@@ -123,6 +123,22 @@ export function set_span(step, to) {
 			)
 				tokens[k + 4] = { ...n, n: String(to) };
 		}
-		return { ...x, tokens };
+		return {
+			...x,
+			tokens,
+			...(x.label ? { label: span_named(x.label, old, to, from.grain) } : {}),
+		};
+	});
+}
+
+/** A value's name that says its span ("3-Month Growth", "growth over 3 months") says the new one;
+ * a name that does not is the person's as it is. */
+export function span_named(label, from, to, grain) {
+	if (!from || !to) return label;
+	const said = new RegExp(`\\b${from}(-| )(${grain}s?)\\b`, "gi");
+	return label.replace(said, (_, sep, word) => {
+		if (sep === "-") return `${to}-${word}`;
+		const one = word.replace(/s$/i, "");
+		return `${to} ${to === 1 ? one : `${one}s`}`;
 	});
 }

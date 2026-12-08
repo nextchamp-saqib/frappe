@@ -49,15 +49,36 @@ export function hidden_step(steps, i, keys_before) {
 	);
 }
 
-/** A condition as the value's row says it: "> 1,00,000", "1,000 to 5,000". `fmt` writes a number
- * as the site does. */
-export function condition_sign(f, { fmt = String, __ = ID } = {}) {
+/** A condition as the value's row says it: "> 1,00,000", "> ₹ 75,000", "1,000 to 5,000". `fmt`
+ * writes a number as the site does; `money` is the value's one currency mark, when it has one. */
+export function condition_sign(f, { fmt = String, __ = ID, money = "" } = {}) {
 	const [, op, value] = f;
+	const amount = (v) => (money ? `${money} ${fmt(v)}` : fmt(v));
 	if (op === "between" && Array.isArray(value))
-		return __("{0} to {1}", [fmt(value[0]), fmt(value[1])]);
+		return __("{0} to {1}", [amount(value[0]), amount(value[1])]);
 	if (op === "is")
 		return String(value).toLowerCase() === "set" ? __("is set") : __("is not set");
-	return `${SIGNS[op] || op} ${fmt(value)}`;
+	return `${SIGNS[op] || op} ${amount(value)}`;
+}
+
+/** The one currency of a value's column in a result (`{ columns, rows }`), or null. A column says
+ * it (`currency`, one of `currencies`), or each row does (`currency_field`, `currency_by`): one
+ * only when every row's is the same. A value in each currency, or of several, has none to mark. */
+export function one_currency_of(result, key) {
+	const columns = result?.columns || [];
+	const c = columns.find((x) => x.name === key);
+	if (!c) return null;
+	if (c.currency) return c.currency;
+	if (c.currencies) return c.currencies.length === 1 ? c.currencies[0] : null;
+	const at = (name) => columns.findIndex((x) => x.name === name);
+	const cell = (row, name) => (Array.isArray(row) ? row[at(name)] : row?.[name]);
+	let of = null;
+	if (c.currency_field) of = (row) => cell(row, c.currency_field);
+	else if (c.currency_by)
+		of = (row) => c.currency_by.currencies?.[cell(row, c.currency_by.field)];
+	if (!of) return null;
+	const found = new Set((result.rows || []).map(of).filter(Boolean));
+	return found.size === 1 ? [...found][0] : null;
 }
 
 /** Whether the value's own editor (above or below, an amount) holds a condition as it is. */

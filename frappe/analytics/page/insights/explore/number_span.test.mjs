@@ -91,3 +91,30 @@ test("42 A: a span the period cannot reach back to is no span to pick", async ()
   s.range = { calendar: "current", unit: "year" };
   assert.equal(span_most(s, "month"), null);
 });
+
+test("42 A review: a name that says the span says the new one; another name stays", async () => {
+  const { span_named } = await import("./number_span.js");
+  assert.equal(
+    span_named("3-Month Growth, Compounded", 3, 6, "month"),
+    "6-Month Growth, Compounded"
+  );
+  assert.equal(
+    span_named("Growth over 3 months", 3, 12, "month"),
+    "Growth over 12 months"
+  );
+  assert.equal(
+    span_named("Growth over 3 months", 3, 1, "month"),
+    "Growth over 1 month"
+  );
+  assert.equal(
+    span_named("Top 3 Monthly Growth", 3, 6, "month"),
+    "Top 3 Monthly Growth"
+  );
+  assert.equal(
+    span_named("Compounded growth", 3, 6, "month"),
+    "Compounded growth"
+  );
+  const s = growth();
+  set_span(s, 6);
+  assert.equal(s.numbers[1].label, "6-Month Growth, Compounded");
+});

@@ -567,7 +567,10 @@ defineExpose({ add_group: (el) => add({ anchor: el, opener: el }) });
 </script>
 
 <template>
+	<!-- a Number that needs a period has no Group By (choice 42 A): its grain is its value's span;
+	     a grouping comes back with another chart type -->
 	<Section
+		v-if="!span"
 		ref="section_el"
 		:title="__('Group By')"
 		:add_label="__('Add a grouping')"

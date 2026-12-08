@@ -48,6 +48,7 @@ import { number_span, set_span, span_most, span_words, spans_of } from "./number
 import {
 	amount_filter,
 	condition_sign,
+	one_currency_of,
 	keep_only,
 	plain_condition,
 	value_conditions,
@@ -79,24 +80,24 @@ const step = computed(() => ex.step.value);
 const shown = computed(() => (step.value ? numbers_of(step.value) : []));
 // a value the engine refused for adding amounts of several currencies: its value says "₹ and $",
 // in the result's own words and tone: a choice to make there, not an error (U1)
+function symbol(code) {
+	try {
+		return (
+			new Intl.NumberFormat(host.locale || undefined, {
+				style: "currency",
+				currency: code,
+				currencyDisplay: "narrowSymbol",
+			})
+				.formatToParts(0)
+				.find((p) => p.type === "currency")?.value || code
+		);
+	} catch {
+		return code;
+	}
+}
 const refused_keys = computed(() => new Set(ex.refused?.value?.metrics || []));
 const mixed = computed(() => {
 	const codes = ex.refused?.value?.currencies || [];
-	const symbol = (code) => {
-		try {
-			return (
-				new Intl.NumberFormat(host.locale || undefined, {
-					style: "currency",
-					currency: code,
-					currencyDisplay: "narrowSymbol",
-				})
-					.formatToParts(0)
-					.find((p) => p.type === "currency")?.value || code
-			);
-		} catch {
-			return code;
-		}
-	};
 	const symbols = codes.map(symbol);
 	return symbols.length === 2
 		? __("{0} and {1}", symbols)
@@ -136,9 +137,16 @@ const conditions = computed(() =>
 const conditions_at = (k) => conditions.value.get(keys.value[k]) || [];
 // a new one is made only where a step after may filter this one's result
 const keeps = computed(() => Boolean(ex.offers_next?.value) && Boolean(ex.filter_result));
+// the value's currency mark, when its column in the result has one currency: "> ₹ 75,000". A
+// value in each currency compares each row in its own, so it has none ("> 75,000")
+function money_of(key) {
+	// a step that only filters the result shows its rows: they are the result then
+	const code = one_currency_of(ex.result?.value || ex.rows?.value, key);
+	return code ? symbol(code) : "";
+}
 function sign(f) {
 	const { fmt } = value_formats(host);
-	return condition_sign(f, { fmt, __ });
+	return condition_sign(f, { fmt, __, money: money_of(f[0]) });
 }
 const said_at = (k) =>
 	conditions_at(k)
@@ -169,6 +177,7 @@ function keep_rows(n, k) {
 					component: KeepOnly,
 					props: {
 						value: f ? { op: f[1] === "<" ? "below" : "above", value: f[2] } : null,
+						money: money_of(key),
 					},
 			  }
 			: // a saved condition the editor does not hold (at least, between) opens as Filters do

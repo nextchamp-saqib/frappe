@@ -12,6 +12,8 @@ const props = defineProps({
 	done: { type: Function, required: true },
 	// the condition it holds now: { op, value }
 	value: { type: Object, default: null },
+	// the value's one currency mark ("₹"), before the amount
+	money: { type: String, default: "" },
 });
 const op = ref(props.value?.op || "above");
 const text = ref(props.value ? String(props.value.value) : "");
@@ -42,7 +44,11 @@ const apply = () => !why_not.value && props.done({ op: op.value, value: amount.v
 				inputmode="decimal"
 				:aria-label="__('Amount')"
 				data-keep-amount
-			/>
+			>
+				<template v-if="money" #prefix>
+					<span class="text-sm text-ink-gray-5">{{ money }}</span>
+				</template>
+			</TextInput>
 		</div>
 	</EditorStep>
 </template>

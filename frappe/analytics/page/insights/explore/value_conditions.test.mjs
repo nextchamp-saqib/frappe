@@ -129,3 +129,47 @@ test("41 B: a chart saved with a condition on a value opens with it on the value
   ]);
   assert.equal(hidden_step(back, 1, keys), true);
 });
+
+test("41 B review: the condition says the value's one currency; one in each currency says none", async () => {
+  const { one_currency_of } = await import("./value_conditions.js");
+  assert.equal(
+    condition_sign(["revenue", ">", 75000], { fmt, money: "₹" }),
+    "> ₹ 75,000"
+  );
+  const of = (columns, rows = []) =>
+    one_currency_of({ columns, rows }, "revenue");
+  assert.equal(of([{ name: "revenue", currency: "INR" }]), "INR");
+  assert.equal(of([{ name: "revenue", currencies: ["INR"] }]), "INR");
+  assert.equal(of([{ name: "revenue", currencies: ["INR", "USD"] }]), null);
+  // each row says its own: one when all are the same
+  const cols = [{ name: "revenue", currency_field: "cur" }, { name: "cur" }];
+  assert.equal(
+    of(cols, [
+      [1, "INR"],
+      [2, "INR"],
+    ]),
+    "INR"
+  );
+  assert.equal(
+    of(cols, [
+      [1, "INR"],
+      [2, "USD"],
+    ]),
+    null
+  );
+  const by = [
+    {
+      name: "revenue",
+      currency_by: { field: "company", currencies: { K: "INR", H: "USD" } },
+    },
+    { name: "company" },
+  ];
+  assert.equal(of(by, [{ revenue: 1, company: "K" }]), "INR");
+  assert.equal(
+    of(by, [
+      { revenue: 1, company: "K" },
+      { revenue: 2, company: "H" },
+    ]),
+    null
+  );
+});
