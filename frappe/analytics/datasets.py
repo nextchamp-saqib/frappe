@@ -197,7 +197,8 @@ def readable() -> list[dict]:
 
 
 def declared(name: str) -> list[frappe._dict]:
-	"""A Dataset's declared columns, for a user who may read it."""
+	"""A Dataset's declared columns, for a user who may read it; a saved result's also say what
+	each is of its steps (its period's grain, the Metric it holds)."""
 	need_read(name)
 	return [
 		frappe._dict(
@@ -207,6 +208,7 @@ def declared(name: str) -> list[frappe._dict]:
 			options=c.options or None,
 			ignore_user_permissions=c.ignore_user_permissions,
 			link_to=links_to_dataset(c),
+			**{f: c.get(f) for f in ("grain", "metric", "level_date") if c.get(f)},
 		)
 		for c in frappe.get_cached_doc("Dataset", name).columns
 	]

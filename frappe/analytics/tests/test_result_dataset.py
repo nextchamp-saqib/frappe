@@ -427,6 +427,8 @@ class TestResultDataset(IntegrationTestCase):
 			json.dumps({"version": 1, "source": {"dataset": BY_REGION}, "columns": ["period"]})
 		)
 		self.assertEqual(listed["columns"][0].get("interval"), "month")
+		# its page says so: "Date, by month"
+		self.assertEqual(page_api.get_dataset(BY_REGION)["columns"][0].grain, "month")
 
 	def test_a_rolling_range_on_its_period_reads_whole_months(self):
 		self.save(spec=BY_MONTH)

@@ -221,6 +221,10 @@ function took(d) {
 			link_to: c.link_to || null,
 			options: c.options || null,
 			ignore_user_permissions: c.ignore_user_permissions ? 1 : 0,
+			// what a saved result's column is of its steps: shown, never sent (its steps say it)
+			grain: c.grain || null,
+			metric: c.metric || null,
+			level_date: c.level_date || null,
 		})),
 		key_column: full?.key_column || d.key_column || null,
 		title_column: full?.title_column || null,
