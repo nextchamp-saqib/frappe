@@ -7,7 +7,7 @@
 //
 // Mounted by the Insights page for /desk/insights/metrics/<name> and /desk/insights/metrics/new.
 import { computed, nextTick, ref, watch } from "vue";
-import { Alert, Badge, call } from "frappe-ui";
+import { Alert, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since } from "../errors.js";
@@ -648,15 +648,7 @@ ask_before_leaving(host, unsaved, async () => {
 					:locale="host.locale"
 					:formats="host.number_formats"
 					data-metric="number"
-				>
-					<template v-if="m.doc.certified && !m.is_new.value" #title-suffix>
-						<Badge
-							theme="blue"
-							:label="__('Certified')"
-							data-metric="certified-badge"
-						/>
-					</template>
-				</NumberCard>
+				/>
 				<ChartNote
 					v-if="limited && !m.refused.value"
 					:note="limited"

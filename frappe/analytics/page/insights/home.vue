@@ -12,7 +12,6 @@ import { translate as __ } from "@framework/ui/utils";
 import ResultState from "./builder_shell/result_state.vue";
 import ListTable from "./list_table.vue";
 import { CHART_ICONS, chart_type_word } from "./chart_kinds.js";
-import { relative_time } from "./dates.js";
 import { error_text } from "./errors.js";
 import { metric_icon } from "./builder_shell/saved_metrics.js";
 import { doctype_words, find_doctypes } from "./doctype_groups.js";
@@ -269,7 +268,6 @@ function retry() {
 	load();
 }
 
-const when = (value) => relative_time(value, host.locale, host.timezone);
 const number = (n) => (host.format ? host.format(n, { fieldtype: "Float", precision: 0 }) : n);
 // a capped count is "at least": Desk's list view reads 1001 as "1,000+"
 const rows = (count, capped) =>
@@ -291,7 +289,7 @@ function chart_count({ charts, usable, desk_view }) {
 	return desk_view ? __("{0}, in Desk", [count]) : count;
 }
 
-// the recent charts: the charts list's own table, its head and its columns' words, fitted to their
+// the recent charts: the charts list's own table, its title and type (choice 34 A), fitted to their
 // values as that list's are (critic 5 #26: one look for every list)
 const CHART_COLUMNS = [
 	{ key: "title", label: __("Title") },
@@ -301,13 +299,7 @@ const CHART_COLUMNS = [
 		phone: false,
 		measure: (c) => chart_type_word(c.chart_type),
 	},
-	{
-		key: "modified",
-		label: __("Changed"),
-		measure: (c) => changed(c),
-	},
 ];
-const changed = (c) => `${c.modified_by} · ${when(c.modified)}`;
 
 const CARD =
 	"flex min-w-0 items-center gap-3 rounded-4 border border-outline-gray-1 bg-surface-elevation-2 px-4 py-3 text-left transition-colors hover:border-outline-gray-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-outline-gray-4";
@@ -510,29 +502,19 @@ const CARD =
 							:key="dashboard.name"
 							:href="dashboard_door(dashboard)"
 							:class="CARD"
+							:title="chart_count(dashboard)"
 							@click="follow($event, () => open_dashboard(dashboard))"
 						>
+							<!-- its name alone (choice 34 A): the same icon and line on every card said
+							     nothing (quiet screens, rule 3); how many charts is on hover -->
+							<span class="min-w-0 flex-1 truncate text-base-medium text-ink-gray-8">
+								{{ __(dashboard.dashboard_name || dashboard.name) }}
+							</span>
 							<span
-								class="grid size-8 shrink-0 place-items-center rounded-4 bg-surface-gray-2"
-								aria-hidden="true"
-							>
-								<span
-									:class="
-										dashboard.desk_view
-											? 'lucide-external-link'
-											: 'lucide-layout-dashboard'
-									"
-									class="size-4 text-ink-gray-6"
-								/>
-							</span>
-							<span class="flex min-w-0 flex-col gap-1">
-								<span class="truncate text-base-medium text-ink-gray-8">
-									{{ __(dashboard.dashboard_name || dashboard.name) }}
-								</span>
-								<span class="truncate text-sm text-ink-gray-5">
-									{{ chart_count(dashboard) }} · {{ when(dashboard.modified) }}
-								</span>
-							</span>
+								v-if="dashboard.desk_view"
+								class="lucide-external-link size-4 shrink-0 text-ink-gray-5"
+								:aria-label="__('Opens in Desk')"
+							/>
 						</a>
 					</div>
 					<!-- S3, quiet screens rule 6: an empty section is one muted line; New Dashboard is the way on -->
@@ -572,11 +554,6 @@ const CARD =
 						<template #cell-type="{ row }">{{
 							chart_type_word(row.chart_type)
 						}}</template>
-						<template #cell-modified="{ row, cut }">
-							<span class="truncate" :title="changed(row)">{{
-								cut(changed(row))
-							}}</span>
-						</template>
 					</ListTable>
 				</section>
 
