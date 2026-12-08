@@ -53,6 +53,9 @@ const props = defineProps({
 	joins: { type: Boolean, default: false },
 	// the period offers a year before to compare with: a chart's does (31 B)
 	compare: { type: Boolean, default: false },
+	// the step before's Values are drawn above and say the conditions on them (choice 41 B):
+	// Explore's later steps; a card's editor draws one step alone
+	values_before: { type: Boolean, default: false },
 });
 const emit = defineEmits(["closed"]);
 const ex = inject("explore");
@@ -122,7 +125,7 @@ const period_dates = computed(() => {
 });
 // the values of the step before, for a step that only filters its result: a condition on one of
 // them is said on the value, not here (choice 41 B)
-const before = ex.at.value > 0 && ex.view ? ex.view(ex.at.value - 1) : null;
+const before = props.values_before && ex.at.value > 0 ? ex.view(ex.at.value - 1) : null;
 const keys_before = computed(() => before?.value_keys.value || []);
 const on_values = computed(() =>
 	ex.steps ? said_on_values(ex.steps.value, ex.at.value, keys_before.value) : new Set()
