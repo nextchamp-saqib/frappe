@@ -70,15 +70,15 @@ async function load() {
 	saved.value = null;
 	Object.assign(src, blank_source());
 	try {
-		if (is_new.value) {
-			const r = await call("frappe.client.has_permission", {
-				doctype: "Data Source",
-				docname: "",
-				perm_type: "create",
-			});
-			if (mine !== loading) return;
-			refused.value = !r?.has_permission;
-		} else {
+		// asked first, so a page one may not read is refused without a 403 for each of its calls
+		const r = await call("frappe.client.has_permission", {
+			doctype: "Data Source",
+			docname: is_new.value ? "" : name.value,
+			perm_type: is_new.value ? "create" : "read",
+		});
+		if (mine !== loading) return;
+		refused.value = !r?.has_permission;
+		if (!refused.value && !is_new.value) {
 			const d = await call("frappe.analytics.page.insights.api.get_data_source", {
 				name: name.value,
 			});
@@ -99,11 +99,20 @@ function took(d) {
 	snapshot.value = settings_of(src);
 }
 watch(name, load, { immediate: true });
-// the kinds of Data Source the server knows, with what each takes
+// the kinds of Data Source the server knows, with what each takes: asked once the page is not refused
 const kinds = ref([]);
-call("frappe.analytics.page.insights.api.get_source_kinds")
-	.then((k) => (kinds.value = k))
-	.catch(() => {});
+let kinds_asked = false;
+watch(
+	() => ready.value && !refused.value,
+	(may) => {
+		if (!may || kinds_asked) return;
+		kinds_asked = true;
+		call("frappe.analytics.page.insights.api.get_source_kinds")
+			.then((k) => (kinds.value = k))
+			.catch(() => {});
+	},
+	{ immediate: true }
+);
 
 // -- Test Connection: the fields as they stand, with a typed password or the kept one
 const lacking = computed(() =>
