@@ -508,6 +508,65 @@ class TestQuery(IntegrationTestCase):
 		)
 		self.assertEqual(result["rows"], [["c1", 150]])
 
+	def test_two_orders_rank_the_rows_the_first_leaves_tied(self):
+		"""Ticket 230: a second order ranks the groups the first leaves tied, with a limit and with
+		the rest as Other too; a list's rows take two orders as well."""
+		two = {
+			"version": 1,
+			"metrics": [self.inline()],
+			"group_by": ["customer_group", "company"],
+			"order_by": [{"by": "customer_group", "order": "asc"}, {"by": "total", "order": "desc"}],
+		}
+		self.assertEqual(
+			run(two)["rows"],
+			[
+				["Retail", "AQ A", 150],
+				["Retail", "AQ B", 100],
+				["Wholesale", "AQ B", 1500],
+				["Wholesale", "AQ A", 500],
+			],
+		)
+		self.assertEqual(
+			[r[:2] for r in run({**two, "limit": 3})["rows"]],
+			[["Retail", "AQ A"], ["Retail", "AQ B"], ["Wholesale", "AQ B"]],
+		)
+
+		# by the count of orders, most first, then by the total, least first: c1 and c4 have two
+		# orders each, c5, c3, c2 and c6 one
+		ranked = {
+			"version": 1,
+			"metrics": [self.inline("Orders", "count", None), self.inline()],
+			"group_by": ["customer"],
+			"order_by": [{"by": "orders", "order": "desc"}, {"by": "total", "order": "asc"}],
+		}
+		self.assertEqual([r[0] for r in run(ranked)["rows"]], ["c1", "c4", "c5", "c3", "c2", "c6"])
+		self.assertEqual([r[0] for r in run({**ranked, "limit": 3})["rows"]], ["c1", "c4", "c5"])
+		other = run({**ranked, "limit": 3, "other": True})
+		self.assertEqual(other["rows"], [["c1", 2, 150], ["c4", 2, 570], ["c5", 1, 30], ["Other", 3, 1500]])
+
+		out = page_api.get_rows(
+			{
+				"version": 1,
+				"source": {"doctype": ORDER},
+				"columns": ["customer_group", "amount"],
+				"order_by": [{"by": "customer_group", "order": "asc"}, {"by": "amount", "order": "desc"}],
+			},
+			limit=20,
+		)
+		self.assertEqual(
+			[(r["customer_group"], r["amount"]) for r in out["rows"]],
+			[
+				("Retail", 100),
+				("Retail", 70),
+				("Retail", 50),
+				("Retail", 30),
+				("Wholesale", 1000),
+				("Wholesale", 500),
+				("Wholesale", 300),
+				("Wholesale", 200),
+			],
+		)
+
 	def test_the_rest_as_other_is_its_own_aggregate(self):
 		"""Ticket 130: the first N groups, then one row "Other" whose number is the rest's own: an
 		average of the rest's records, not of their groups' averages."""
