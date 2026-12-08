@@ -7,7 +7,7 @@ comparison read the last grain with rows, each checked against plain SQL."""
 import json
 
 import frappe
-from frappe.analytics import api
+from frappe.analytics import api, rows
 from frappe.analytics.engine import RunOptions, is_level, level_reading, run
 from frappe.analytics.page.insights.api import search_metrics
 from frappe.analytics.spec import CalendarRange, SpecError, dump, parse, parse_stored_metric
@@ -194,6 +194,17 @@ class TestSnapshots(IntegrationTestCase):
 				spec(revenue(), interval="month", range={"from": "2024-01-01", "to": "2024-04-30"}), totals=1
 			)
 		self.assertEqual(result["totals"]["rr"], sql_month("2024-04-01"))
+
+	def test_the_rows_behind_a_quarter_are_its_last_months(self):
+		within = {"from": "2024-01-01", "to": "2024-06-30"}
+		with self.freeze_time(TODAY):
+			q1 = rows.rows(parse(spec(revenue(), range=within)), {"time": "2024-01-01"}, "rr")
+			latest = rows.rows(parse(spec(revenue(), interval=None)), {}, "rr")
+		march = frappe.db.count(BILL, {"period_month": "2024-03-01", "status": "Paid"})
+		self.assertEqual(q1["total"], march)
+		self.assertEqual({str(r["period_month"]) for r in q1["rows"]}, {"2024-03-01"})
+		# with no period: the latest month with rows up to today, not July's bill still to come
+		self.assertEqual({str(r["period_month"]) for r in latest["rows"]}, {"2024-06-01"})
 
 	# what a request adds: a dashboard's period, the Number card and its comparisons
 

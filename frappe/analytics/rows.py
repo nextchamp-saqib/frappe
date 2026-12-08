@@ -16,8 +16,18 @@ from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.currency import currency_columns
 from frappe.analytics.links import Links, derived_group_column, fields_by_label, need_read
-from frappe.analytics.periods import end_before, moment_before, period_last, period_span
-from frappe.analytics.spec import FORMULA_REF, AggregateMetric, DocTypeStep, FormulaMetric, Spec, dump, parse
+from frappe.analytics.periods import end_before, moment_before, period_last, period_span, period_start
+from frappe.analytics.spec import (
+	FORMULA_REF,
+	AggregateMetric,
+	DateRange,
+	DocTypeStep,
+	FormulaMetric,
+	Spec,
+	Time,
+	dump,
+	parse,
+)
 from frappe.analytics.steps import StepQuery
 from frappe.analytics.terms import as_json_value, column_of, like_text
 from frappe.utils import getdate
@@ -167,12 +177,33 @@ class Behind:
 			out = max(period[0], start or period[0]), min(period[1], end or period[1])
 		elif start and end:
 			out = start, end
+		elif q.is_snapshot(self.metric):
+			return self.grain_read(None)
 		else:
 			return None
 		if kind := self.metric.offset:
 			# a value read a period or a year before: the rows of that period
 			out = moment_before(kind, q.interval, out[0]), end_before(kind, q.interval, out[1])
+		if q.is_snapshot(self.metric):
+			return self.grain_read(out) or out
 		return out
+
+	def grain_read(self, bounds):
+		"""A level's point is its last grain with rows in `bounds` (any time for None), the whole
+		value's as the engine reads it: the days of that grain, None when it has no rows."""
+		q, m = self.q, self.metric
+		given = q.given.get(m.key)
+		if given is None:
+			return None
+		time = Time(None, DateRange(str(bounds[0]), str(bounds[1]))) if bounds else None
+		spec = replace(q.spec, metrics=(replace(given, offset=None),), group_by=(), time=time)
+		spec = replace(spec, order_by=(), limit=None, other=False)
+		result = engine.run(spec, replace(q.options, time_range=None, any_time=False, interval=None))
+		at = next((c.get("at") for c in result["columns"] if c["kind"] == "metric"), None)
+		if not isinstance(at, str):
+			return None
+		first = period_start(m.grain, getdate(at))
+		return first, period_last(m.grain, first)
 
 	def time_filters(self, has_field, datetime_field=False):
 		"""The conditions on the metric's date field, as one `between` where possible."""
