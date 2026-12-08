@@ -40,6 +40,7 @@ import {
 import { empty_words, many_of, number_empty } from "../empty_words.js";
 import { period_label, range_label, range_of, read_label } from "./periods.js";
 import { value_words, values_of } from "./filter_pick.js";
+import { title_of, titled_dataset } from "./dataset_titles.js";
 import { field_words } from "../field_words.js";
 import { level_figures } from "./grid_rows.js";
 import {
@@ -491,7 +492,7 @@ const figure_period = computed(() => {
 const reached_text = computed(() =>
 	reached_words(
 		{
-			values: reached_filters.value.map(([, v]) => value_of_bar(v)),
+			values: reached_filters.value.map(([k, v]) => value_of_bar(v, k)),
 			interval: props.interval,
 			own_interval: own_spec.value?.time?.interval || null,
 			series: !is_number.value && !is_list.value,
@@ -517,13 +518,17 @@ const own_filters_keyed = computed(() =>
 );
 // a value of the bar as its button says it: the subtitle names it alone ("Kaveri Traders", U6);
 // an empty state's words name its filter too ("Territory United States"), as the button does (D1)
-function value_of_bar(value) {
-	return is_period(value)
-		? period_label(value, { __, locale: host.locale })
-		: value_words(value, __);
+function value_of_bar(value, key) {
+	if (is_period(value)) return period_label(value, { __, locale: host.locale });
+	const dataset = titled_dataset(props.filters.find((f) => f.fieldname === key));
+	if (!dataset) return value_words(value, __);
+	return value_words(
+		values_of(value).map((v) => title_of(dataset, v)),
+		__
+	);
 }
 function bar_words(key, value) {
-	return `${__(filter_labels.value[key] || key)} ${value_of_bar(value)}`;
+	return `${__(filter_labels.value[key] || key)} ${value_of_bar(value, key)}`;
 }
 const subtitle = computed(() =>
 	card_subtitle({

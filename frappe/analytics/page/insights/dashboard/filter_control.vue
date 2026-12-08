@@ -27,6 +27,7 @@ import {
 } from "./filter_pick.js";
 import { BETWEEN, period_label, range_of } from "./periods.js";
 import { field_said, is_record } from "./record_filters.js";
+import { title_of, titled_dataset } from "./dataset_titles.js";
 
 const props = defineProps({
 	filter: { type: Object, required: true },
@@ -51,40 +52,15 @@ const summary = computed(() =>
 	is_date.value && props.value
 		? { text: period_label(props.value, { __ }), more: 0 }
 		: filter_summary(
-				values_of(props.value).map((v) => titles.value[v] || __(v)),
+				values_of(props.value).map((v) => __(title(v))),
 				{ __ }
 		  )
 );
 // a Link to a Dataset with a title column says its rows' titles, as its list does: "Delta
 // Advisors", not "P07" (ticket 221, item 7)
-const titled_dataset = computed(() =>
-	props.filter.link_to === "Dataset" ? props.filter.of_dataset || props.filter.options : null
-);
-const titles = ref({});
-watch(
-	() => [titled_dataset.value, values_of(props.value).join("\u0000")],
-	async ([dataset]) => {
-		const keys = values_of(props.value).filter((k) => !(k in titles.value));
-		if (!dataset || !keys.length) return;
-		try {
-			const found = await call("frappe.analytics.page.insights.api.dataset_titles", {
-				dataset,
-				keys,
-			});
-			titles.value = { ...titles.value, ...(found || {}) };
-		} catch {
-			// the keys stay: a chip says what it holds
-		}
-	},
-	{ immediate: true }
-);
+const title = (v) => title_of(titled_dataset(props.filter), v);
 const shown_value = computed(() =>
-	is_date.value
-		? summary.value.text
-		: value_words(
-				values_of(props.value).map((v) => titles.value[v] || v),
-				__
-		  )
+	is_date.value ? summary.value.text : value_words(values_of(props.value).map(title), __)
 );
 const any_label = computed(() => __("Any {0}", [name.value]));
 
