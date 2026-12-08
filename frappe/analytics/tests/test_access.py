@@ -197,8 +197,22 @@ class TestReadersRights(IntegrationTestCase):
 		try:
 			for doctype in self.docs:
 				self.assertEqual(self.rights(SHARED, doctype), READ_ONLY, doctype)
+			# its page reads its rows as its Desk form opens: the share is a read, both doors agree
+			frappe.local.analytics_dataset_read = None
+			with self.set_user(SHARED):
+				self.assertTrue(frappe.has_permission("Dataset", "read", self.docs["Dataset"]))
+				self.assertEqual(page_api.get_dataset(self.docs["Dataset"])["name"], self.docs["Dataset"])
+				rows = page_api.get_rows({"version": 2, "source": {"dataset": self.docs["Dataset"]}}, limit=5)
+				self.assertTrue(rows["rows"])
 		finally:
 			frappe.db.delete("DocShare", {"user": SHARED})
+		# the share taken back, both doors refuse
+		frappe.local.analytics_dataset_read = None
+		with self.set_user(SHARED):
+			self.assertFalse(frappe.has_permission("Dataset", "read", self.docs["Dataset"]))
+			with self.assertRaises(frappe.PermissionError):
+				page_api.get_dataset(self.docs["Dataset"])
+		frappe.clear_last_message()
 
 	def test_a_reader_by_role_of_a_standard_dataset_is_not_offered_its_copy(self):
 		# a copy holds the query, which the reader by role does not read

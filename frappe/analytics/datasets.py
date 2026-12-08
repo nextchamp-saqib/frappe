@@ -131,7 +131,8 @@ class SourceOff(SourceError):
 
 def can_read(name: str, user: str | None = None) -> bool:
 	"""Whether `user` (the session user) may read the Dataset's rows: a System Manager always, anyone
-	else when one of their roles is on its list. Asked once per request and user."""
+	else when one of their roles is on its list or it is shared with them (Share), as its Desk form
+	reads it. Asked once per request and user."""
 	user = user or frappe.session.user
 	answers = local_dict("analytics_dataset_read")
 	key = (user, name)
@@ -146,8 +147,15 @@ def can_read(name: str, user: str | None = None) -> bool:
 			allowed = frappe.get_all(
 				"Has Role", filters={"parenttype": "Dataset", "parent": name}, pluck="role"
 			)
-			answers[key] = bool(set(allowed) & set(roles))
+			answers[key] = bool(set(allowed) & set(roles)) or is_shared_with(name, user)
 	return answers[key]
+
+
+def is_shared_with(name: str, user: str) -> bool:
+	"""Whether the Dataset is shared with `user`, or with everyone, for reading."""
+	import frappe.share
+
+	return bool(frappe.share.get_shared("Dataset", user, ["read"], filters=[["share_name", "=", name]]))
 
 
 def need_read(name: str):
