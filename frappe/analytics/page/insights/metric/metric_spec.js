@@ -224,9 +224,10 @@ export function metric_inline(d, label) {
 	return { key: key_of(label), label, ...metric };
 }
 
-/** A Metric's row in the list (ticket 231), one rule for every kind: `how` it counts (its way, or
- * "Formula", "Share", "Variant"), and what it `reads`: its DocType, its Dataset, or the Metrics it
- * is made of. `ways`: the list's words for each aggregate; `doctype`: the row's document_type. */
+/** A Metric's row in the list (tickets 231, 232), one rule for every kind: `how` it counts (its way,
+ * or "Formula", "Share", "Variant"), and what it `reads` by name alone, with no kind word: its
+ * DocType, its Dataset, or the Metrics it is made of (quiet screens, rule 1). `ways`: the list's
+ * words for each aggregate; `doctype`: the row's document_type. */
 export function list_words(
 	spec,
 	doctype,
@@ -234,10 +235,7 @@ export function list_words(
 	__ = (t, a = []) => t.replace(/\{(\d+)\}/g, (_, i) => a[i])
 ) {
 	const s = spec || {};
-	const metrics = (names) => {
-		const own = [...new Set(names.filter(Boolean))];
-		return own.length === 1 ? __("Metric {0}", [own[0]]) : __("Metrics {0}", [own.join(", ")]);
-	};
+	const metrics = (names) => [...new Set(names.filter(Boolean))].join(", ");
 	if (s.metric !== undefined) return { how: __("Variant"), reads: metrics([s.metric]) };
 	if (s.formula !== undefined && !open_span(s)) {
 		const kind = narrowed_kind(s) === "share" ? __("Share") : __("Formula");
@@ -246,6 +244,6 @@ export function list_words(
 	const f = metric_fields(s);
 	return {
 		how: ways[f.aggregate] || "",
-		reads: doctype ? __(doctype) : f.dataset ? __("Dataset {0}", [f.dataset]) : "",
+		reads: doctype ? __(doctype) : f.dataset || "",
 	};
 }

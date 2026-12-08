@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { column_meaning } from "./result_dataset.js";
+import { column_meaning, type_tag, type_words } from "./result_dataset.js";
 
 const columns = [
   { fieldname: "period", label: "Month", fieldtype: "Date" },
@@ -59,4 +59,29 @@ test("a Metric's value names it, and a level its period", () => {
 
 test("a Check reads Yes or No", () => {
   assert.equal(column_meaning({ fieldtype: "Check" }), "Yes or No");
+});
+
+test("Save as Dataset tags a column with its kind, as the Dataset page does; the rest on hover", () => {
+  const columns = [
+    { fieldname: "customer", fieldtype: "Link", options: "Customer" },
+    {
+      fieldname: "net",
+      fieldtype: "Currency",
+      options: "USD",
+      metric: "Net Sales",
+    },
+    { fieldname: "month", fieldtype: "Date", grain: "month" },
+  ];
+  assert.deepEqual(
+    columns.map((c) => type_tag(c, "customer")),
+    ["Link · key", "Amount", "Date"]
+  );
+  assert.deepEqual(
+    columns.map((c) => type_words(c, "customer", undefined, null, columns)),
+    [
+      "Link to Customer · key",
+      "Amount in USD · Metric Net Sales",
+      "Date, by month",
+    ]
+  );
 });

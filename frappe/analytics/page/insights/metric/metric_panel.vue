@@ -682,7 +682,7 @@ const format_text = computed(() =>
 				class="grid grid-cols-[6rem_1fr] items-center gap-x-2 gap-y-2 text-sm text-ink-gray-5"
 			>
 				<template v-if="!says_format">
-					<span>{{ __("Format") }}</span>
+					<span>{{ __("Type") }}</span>
 					<Select
 						side="bottom"
 						:options="FORMATS"

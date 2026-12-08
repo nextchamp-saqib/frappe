@@ -174,7 +174,7 @@ test("a formula that reads a part periods before is kept as made, a formula, not
   );
 });
 
-test("each Metric's row says how it counts and what it reads, whatever its kind (ticket 231)", () => {
+test("each Metric's row says how it counts and what it reads, whatever its kind (tickets 231, 232)", () => {
   const ways = { Sum: "Sum", Count: "Count" };
   assert.deepEqual(list_words(ROWS, "Sales Invoice Item", ways), {
     how: "Sum",
@@ -186,7 +186,7 @@ test("each Metric's row says how it counts and what it reads, whatever its kind 
       null,
       ways
     ),
-    { how: "Count", reads: "Dataset Bills" }
+    { how: "Count", reads: "Bills" }
   );
   assert.deepEqual(
     list_words(
@@ -194,7 +194,7 @@ test("each Metric's row says how it counts and what it reads, whatever its kind 
       null,
       ways
     ),
-    { how: "Variant", reads: "Metric Trial Signups" }
+    { how: "Variant", reads: "Trial Signups" }
   );
   const share = {
     version: 3,
@@ -206,7 +206,7 @@ test("each Metric's row says how it counts and what it reads, whatever its kind 
   };
   assert.deepEqual(list_words(share, null, ways), {
     how: "Share",
-    reads: "Metric Trial Signups",
+    reads: "Trial Signups",
   });
   assert.deepEqual(
     list_words(
@@ -221,6 +221,6 @@ test("each Metric's row says how it counts and what it reads, whatever its kind 
       null,
       ways
     ),
-    { how: "Formula", reads: "Metrics Sales Orders, Quotations" }
+    { how: "Formula", reads: "Sales Orders, Quotations" }
   );
 });

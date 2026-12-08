@@ -9,7 +9,7 @@ import { computed, ref, watch } from "vue";
 import { Button, call, Dialog, ErrorMessage, FormControl, MultiSelect, Tooltip } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
-import { column_meaning } from "./result_dataset.js";
+import { type_tag, type_words } from "./result_dataset.js";
 
 const props = defineProps({
 	open: { type: Boolean, default: false },
@@ -165,8 +165,20 @@ async function save() {
 							<span class="w-1/3 shrink-0 truncate text-ink-gray-8">{{
 								c.label
 							}}</span>
-							<span class="min-w-0 flex-1 truncate text-ink-gray-5">
-								{{ column_meaning(c, __, described.columns) }}
+							<span
+								class="min-w-0 flex-1 truncate text-ink-gray-5"
+								:title="
+									type_words(
+										c,
+										keyed ? described.key : null,
+										__,
+										null,
+										described.columns
+									)
+								"
+								data-save-dataset="kind"
+							>
+								{{ type_tag(c, keyed ? described.key : null, __) }}
 							</span>
 						</li>
 					</ul>
