@@ -1798,13 +1798,13 @@ def _search_metrics(like: str | None, doctype: str | None, names, under=(), data
 			if engine.reads_periods_back(metric):
 				# a growth: already a change against then, so no value before nor change beside it
 				m["reads_before"] = True
-			if isinstance(metric, AggregateMetric) and metric.over_time:
-				# a balance: every screen that names it says so
-				m["over_time"] = metric.over_time
-			elif span := open_span(metric):
+			if span := open_span(metric):
 				# open at each period's end, a level too, read by two dates
 				m["over_time"] = "to_date"
 				m["end_date_field"] = span[1].date_field
+			elif level := engine.level_reading(metric):
+				# a balance or a snapshot, or a formula of them: every screen that names it says so
+				m.update(level)
 			out.append(m)
 			if len(out) == SEARCH_LIMIT:
 				return out
@@ -1904,6 +1904,8 @@ def in_words(metric: AggregateMetric | FormulaMetric, field_label: str | None = 
 		text += " " + _("where {0}").format(_(" and ").join(said))
 	if metric.over_time == "to_date":
 		text += ", " + _("a balance: every row up to each period's end")
+	elif metric.over_time == "snapshot":
+		text += ", " + _("a level: each period reads its last {0} with rows").format(_(metric.grain))
 	return text
 
 

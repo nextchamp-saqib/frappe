@@ -31,6 +31,7 @@ from frappe.analytics.links import (
 	select_terms,
 )
 from frappe.analytics.spec import (
+	GRAINS,
 	ZERO_WHEN_EMPTY,
 	AllOf,
 	AnyOf,
@@ -93,6 +94,7 @@ def step_columns(result_columns: list[dict], names: list[str] | None = None) -> 
 	names = names or column_names(result_columns)
 	# a result's column says another by its name in the result; the step's rows name it as below
 	by_name = {c["name"]: n for n, c in zip(names, result_columns, strict=True)}
+	time = next((c for c in result_columns if c.get("kind") == "time"), None)
 	for name, c in zip(names, result_columns, strict=True):
 		fieldtype = c.get("fieldtype") or "Data"
 		if c.get("kind") == "time":
@@ -123,9 +125,21 @@ def step_columns(result_columns: list[dict], names: list[str] | None = None) -> 
 				# a Check is read as a whole number, and said Yes or No wherever it is shown
 				"check": True if c.get("fieldtype") == "Check" else None,
 				**amount_currency(c, by_name),
+				**level_kept(c, time, by_name),
 			}
 		)
 	return out
+
+
+def level_kept(column: dict, time: dict | None, by_name: dict) -> dict:
+	"""A level read by a period (a balance or a snapshot by month) is, in the step's rows, a level
+	stated for each period of that grain: a later step that sums it by a longer period reads that
+	period's last one (`level_date`, the rows' period column), not their sum."""
+	if column.get("kind") != "metric" or not column.get("over_time") or not time:
+		return {}
+	if time.get("interval") not in GRAINS:
+		return {}
+	return {"over_time": "snapshot", "grain": time["interval"], "level_date": by_name[time["name"]]}
 
 
 def amount_currency(column: dict, by_name: dict) -> dict:

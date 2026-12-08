@@ -29,7 +29,11 @@ import frappe
 from frappe import _, _lt
 from frappe.utils import add_days, add_to_date, getdate
 
-CURRENT_VERSION = 3
+CURRENT_VERSION = 4
+
+# the periods a time interval takes, shortest first; a snapshot's grain is one of them from a day
+GRAIN_ORDER = ("hour", "day", "week", "month", "quarter", "year")
+GRAINS = GRAIN_ORDER[1:]
 
 # A place is `<shape>.<key>`, a value of a fixed list `<shape>.<key>=<value>`. A shape is what the
 # readers read wherever it sits: a step and a formula's part are a query and a metric. A filter is a
@@ -234,6 +238,11 @@ KEY_VERSIONS |= {
 	"saved_metric.field": 3,
 	"saved_metric.aggregate": 3,
 	**{f"saved_metric.aggregate={a}": 3 for a in ("count", "count_distinct", "sum", "avg", "min", "max")},
+	# a level stated for each period of a fixed grain (a bill for a month): a longer period reads its
+	# last grain with rows, not their sum (`mvp/remaining-gaps-design.md` part 1)
+	"metric.over_time=snapshot": 4,
+	"metric.grain": 4,
+	**{f"metric.grain={g}": 4 for g in GRAINS},
 }
 # the readings over time a later version adds; refused as not read yet, never as unknown words
 NOT_READ_YET = {"last": "over_time", "per": "per", "latest_by": "latest_by"}
@@ -259,8 +268,9 @@ def as_it_is(value: dict) -> dict:
 UPGRADES: dict[str, dict[int, Upgrade]] = {
 	kind: {
 		1: Upgrade(as_it_is, before=example, after=example),
-		# version 3 only adds places
+		# versions 3 and 4 only add places
 		2: Upgrade(as_it_is, before={**example, "version": 2}, after=example),
+		3: Upgrade(as_it_is, before={**example, "version": 3}, after=example),
 	}
 	for kind, example in (
 		(
@@ -566,8 +576,10 @@ class AggregateMetric:
 	good_direction: str | None = None
 	# the Metric document this was read from
 	name: str | None = None
-	# `to_date`: each period's value is the aggregate of every row dated on or before its end
+	# `to_date`: each period's value is the aggregate of every row dated on or before its end;
+	# `snapshot`: the aggregate of the rows of its last `grain` with rows
 	over_time: str | None = None
+	grain: str | None = None
 	offset: str | int | None = None
 	compare: str | int | None = None
 	# its amounts in one currency (`Convert`); absent, one figure per currency (R1)
@@ -1500,8 +1512,10 @@ def _metric(value, where: str, part=False) -> Metric:
 	filters = parse_filters(r.get("filters"), f"{where}.filters", any_of=True)
 	date_field = _path(r.get("date_field"), f"{where}.date_field", required=False)
 	over_time = _choice(r.get("over_time"), "metric.over_time", f"{where}.over_time", required=False)
-	if over_time:
+	grain = _choice(r.get("grain"), "metric.grain", f"{where}.grain", required=False)
+	if over_time == "to_date":
 		_check_balance(label or k, aggregate, date_field, filters, show_as)
+	_check_snapshot(label or k, over_time, grain, date_field, show_as)
 	convert = _convert(r.get("convert"), f"{where}.convert", aggregate, step, date_field)
 	return AggregateMetric(
 		key=k,
@@ -1527,6 +1541,7 @@ def _metric(value, where: str, part=False) -> Metric:
 			r.get("good_direction"), "metric.good_direction", f"{where}.good_direction", required=False
 		),
 		over_time=over_time,
+		grain=grain,
 		offset=offset,
 		compare=compare,
 		convert=convert,
@@ -1596,6 +1611,48 @@ def _check_balance(label: str, aggregate: str, date_field: str | None, filters, 
 		refuse(balance_date_filter_words())
 	if show_as == "running_total":
 		refuse(balance_runs_words(label))
+
+
+def _check_snapshot(label: str, over_time: str | None, grain: str | None, date_field, show_as):
+	"""A snapshot (`over_time: snapshot`) states a level for each period of its `grain`, by its date
+	field; it is never run again as a total. A grain says nothing without it."""
+	if over_time != "snapshot":
+		if grain:
+			refuse(
+				_(
+					"{0}: a grain goes with a level read at each period's last grain, over_time snapshot"
+				).format(frappe.bold(label))
+			)
+		return
+	if not grain:
+		refuse(
+			_("{0} is a level: give the period each row states it for, as grain (such as month)").format(
+				frappe.bold(label)
+			)
+		)
+	if not date_field:
+		refuse(
+			_("{0} is a level: give it the date that says which {1} each row is for, as date_field").format(
+				frappe.bold(label), grain
+			)
+		)
+	if show_as == "running_total":
+		refuse(level_runs_words(label))
+
+
+def level_runs_words(label: str) -> str:
+	return _("{0} is a level at each period's end: a running total would add it up again").format(
+		frappe.bold(label)
+	)
+
+
+def finer_than_grain(interval: str | None, grain: str | None) -> bool:
+	"""Whether a period is shorter than a snapshot's grain: a week of a monthly level is not known."""
+	return bool(interval and grain) and GRAIN_ORDER.index(interval) < GRAIN_ORDER.index(grain)
+
+
+def grain_words(label: str, grain: str) -> str:
+	return _("{0} is read by {1}: group by {1} or longer").format(frappe.bold(label), _(grain))
 
 
 def balance_date_filter_words() -> str:
@@ -2449,6 +2506,7 @@ def dump_metric(m: Metric) -> dict:
 			"precision": m.precision,
 			"currency": m.currency,
 			"over_time": m.over_time,
+			"grain": m.grain,
 			"show_as": m.show_as,
 			"offset": dump_period_kind(m.offset),
 			"compare": dump_period_kind(m.compare),

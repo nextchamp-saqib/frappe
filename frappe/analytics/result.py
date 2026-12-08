@@ -19,7 +19,9 @@ or dropped. A change of meaning is a new `version`, announced one Frappe major r
   (decimals to show; values are not rounded), `aggregate` (of a metric: `sum`, `count`, `min`,
   `max`, or None when its values do not add up), `metric` (the saved Metric's name), `show_as`,
   `over_time` (`to_date`: a balance, each value every row up to its period's end, or to the range's
-  end or today with no period), `offset` (`previous` or `year`: each value is of the period that far
+  end or today with no period; `snapshot`: a level, each value its period's last `grain` with
+  rows, and `at`, that grain for each period, `{period: grain}`, or with no period the one grain),
+  `offset` (`previous` or `year`: each value is of the period that far
   before, shown at its own), `compare` (`year`: a change against the same period a year before,
   not the period before). A Currency column always has `currency` or `currency_column`; an amount
   whose currency is not known is a Float. A Percent is 0 to 100.
@@ -54,7 +56,7 @@ FIELDTYPES = ("Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Flo
 # what a column says beside its name, label, kind and fieldtype, when it applies
 COLUMN_KEYS = (
 	*("interval", "time_zone", "precision", "metric", "show_as", "over_time", "offset", "compare"),
-	"titles",
+	*("titles", "grain", "at"),
 )
 # what a result says beside its columns and rows, when it applies
 NOTE_KEYS = (

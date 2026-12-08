@@ -1145,6 +1145,16 @@ STORED_METRICS = {
 		"date_field": "posting_date",
 		"convert": {"to": "USD", "rates": {"doctype": "Currency Exchange"}},
 	},
+	# ticket 223: a level stated for each month, read at each period's last month with rows
+	"a snapshot by month": {
+		"version": 4,
+		"doctype": "Sales Invoice",
+		"aggregate": "sum",
+		"field": "base_net_total",
+		"date_field": "posting_date",
+		"over_time": "snapshot",
+		"grain": "month",
+	},
 }
 
 

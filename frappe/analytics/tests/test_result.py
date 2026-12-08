@@ -55,6 +55,9 @@ COLUMN_KEYS_V1 = {
 	"compare",
 	# ticket 220, added: the titles of the keys of a Link to a Dataset with a title column
 	"titles",
+	# ticket 223, added: a snapshot's grain, and the grain each period read
+	"grain",
+	"at",
 }
 FIELDTYPES = {"Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Float", "Currency", "Percent"}
 

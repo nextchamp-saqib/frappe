@@ -61,6 +61,7 @@ from frappe.analytics.periods import now as now_in
 from frappe.analytics.spec import (
 	EACH_FIELDS,
 	FORMULA_REF,
+	GRAIN_ORDER,
 	MAX_VARIANT_DEPTH,
 	NEEDS_TIME,
 	PERIOD,
@@ -92,8 +93,11 @@ from frappe.analytics.spec import (
 	dump_period_kind,
 	dump_step,
 	filter_fields,
+	finer_than_grain,
+	grain_words,
 	is_currency_code,
 	leaves,
+	level_runs_words,
 	parse,
 	parse_formula,
 	parse_stored_metric,
@@ -489,6 +493,8 @@ class Query:
 		self._before = {}
 		self._periods_with_values = {}  # a step sum's periods whose rows hold no value (`holds_no_value`)
 		self._first_before = {}
+		# a snapshot's id -> {the result's period, None with no interval: the grain it read}
+		self.snapshot_at = {}
 		self.amounts = Amounts(
 			Context(
 				requested=self.requested,
@@ -525,6 +531,9 @@ class Query:
 			if isinstance(m, AggregateMetric) and m.date_field
 		):
 			reason = "days"
+		elif any(finer_than_grain(interval, getattr(m, "grain", None)) for m in self.metrics.values()):
+			# a level stated for each month has no figure of its own for a week
+			reason = "grain"
 		if reason:
 			self.skipped_filters.append({"interval": interval, "reason": reason})
 			return
@@ -578,6 +587,8 @@ class Query:
 			summed = self.summed(resolved)
 			fields = self.rows_fields(resolved, records=not summed)
 			resolved = replace(resolved, step=doctype_step(self.steps, resolved, fields, within, summed))
+		if isinstance(resolved, AggregateMetric) and resolved.step and not resolved.dataset:
+			resolved = self.step_level(resolved)
 		resolved = self.as_amount(resolved)
 		self.metrics[id] = resolved
 		if isinstance(resolved, FormulaMetric):
@@ -609,7 +620,23 @@ class Query:
 			frappe.throw(previous_needs_time_words(resolved.label))
 		if resolved.show_as == "running_total" and self.reads_balance(resolved):
 			frappe.throw(balance_runs_words(resolved.label))
+		if resolved.show_as == "running_total" and self.reads_level(resolved):
+			frappe.throw(level_runs_words(resolved.label))
+		if isinstance(resolved, AggregateMetric) and finer_than_grain(self.interval, resolved.grain):
+			frappe.throw(grain_words(resolved.label, resolved.grain), title=_("Finer than its grain"))
 		return resolved
+
+	def step_level(self, metric):
+		"""A sum of an earlier step's level by its period (`steps.level_kept`) is read as a
+		snapshot of that grain: a quarter of monthly levels is its last month, not three added."""
+		if metric.over_time or metric.aggregate != "sum" or not metric.field or not metric.date_field:
+			return metric
+		if not isinstance(self.steps.get(metric.step), Spec):
+			return metric
+		column = self.load_step(metric.step).columns.get(metric.field) or {}
+		if column.get("over_time") != "snapshot" or column.get("level_date") != metric.date_field:
+			return metric
+		return replace(metric, over_time="snapshot", grain=column["grain"])
 
 	def another_value(self, metric, aggregate: str, field: str | None):
 		"""A saved Metric's rows, filters, date and currency, read as another value: the sum of
@@ -1004,9 +1031,10 @@ class Query:
 		"""`periods.partial_periods` of the result's keys. With `compare_to_date`, the last bucket's
 		metrics over the same days of the period before, for a like-for-like change."""
 		out = partial_periods(self.interval, self.date_bounds(), keys)
-		if out and self.requested and all(self.reads_balance(m) for m in self.requested):
-			# a level at a period's end counts every row up to it, so a range that starts inside
-			# its first period cuts nothing: only a last period not yet ended is said
+		if out and self.requested and all(self.reads_level(m) for m in self.requested):
+			# a level at a period's end counts every row up to it, or reads its last grain, so a
+			# range that starts inside its first period cuts nothing: only a last period not yet
+			# ended is said
 			out.pop("first", None)
 			out = out or None
 		last = (out or {}).get("last")
@@ -1370,10 +1398,11 @@ class Query:
 			for part in self.parts_of(metric):
 				self.compute(part)
 			return
-		if metric.step:
-			self.values[metric.key] = self.run_step_metric(metric)
+		read = self.run_step_metric if metric.step else self.run_doctype_metric
+		if self.is_snapshot(metric):
+			self.values[metric.key] = self.run_snapshot(metric, read)
 		else:
-			self.values[metric.key] = self.run_doctype_metric(metric)
+			self.values[metric.key] = read(metric)
 
 	def read_without(self, metric) -> tuple[int, ...]:
 		"""On a Number card (`RunOptions.number`), the places of the spec's groups a value is not
@@ -1442,7 +1471,7 @@ class Query:
 		values = self.values[metric.key]
 		own = self.own_key(metric, key)
 		value = values.get(own)
-		if value is None and metric.aggregate in ZERO_WHEN_EMPTY and not self.holds_no_value(metric, own):
+		if value is None and self.zero_when_empty(metric) and not self.holds_no_value(metric, own):
 			return 0
 		return value
 
@@ -1502,7 +1531,9 @@ class Query:
 	def zero_when_empty(self, metric) -> bool:
 		if isinstance(metric, FormulaMetric):
 			return any(self.zero_when_empty(p) for p in self.parts_of(metric))
-		return metric.aggregate in ZERO_WHEN_EMPTY
+		# a snapshot with no rows in a period's last grain has no level there: a group that left
+		# reads nothing, not 0
+		return metric.aggregate in ZERO_WHEN_EMPTY and not self.is_snapshot(metric)
 
 	def date_bounds(self) -> tuple[datetime.date | None, datetime.date | None]:
 		"""The first and last day the time range covers (datetimes for a range of hours); an open end
@@ -1622,6 +1653,9 @@ class Query:
 				filters.append(Filter(metric.date_field, "<=", str(end)))
 			else:
 				filters.extend(range_filters(metric.date_field, None, end))
+			return
+		if self.is_snapshot(metric) and has_field(metric.date_field):
+			filters.extend(range_filters(metric.date_field, *self.grains_read(metric)))
 			return
 		if not self.range:
 			return
@@ -1832,6 +1866,87 @@ class Query:
 
 	def is_balance(self, metric) -> bool:
 		return isinstance(metric, AggregateMetric) and metric.over_time == "to_date"
+
+	def is_snapshot(self, metric) -> bool:
+		return isinstance(metric, AggregateMetric) and metric.over_time == "snapshot"
+
+	def reads_level(self, metric) -> bool:
+		"""Whether a value is read at a point in time (`is_level`), a formula by its resolved parts:
+		every part a level."""
+		if isinstance(metric, FormulaMetric):
+			parts = self.parts_of(metric) if metric.key in self.refs else ()
+			return bool(parts) and all(self.reads_level(p) for p in parts)
+		return is_level(metric)
+
+	def grains_read(self, metric) -> tuple:
+		"""The days a snapshot's rows are read over: every grain the range touches, whole, up to
+		the grain of today. A row for a grain still to come is not a level yet."""
+		start, end = self.date_bounds()
+		grain = metric.grain
+		start = period_start(grain, getdate(start)) if start else None
+		today = period_last(grain, period_start(grain, getdate()))
+		end = min(period_last(grain, period_start(grain, getdate(end))), today) if end else today
+		return start, end
+
+	def run_snapshot(self, metric, read) -> dict:
+		"""A snapshot's values: its rows read by its grain, and each period, or the whole range with
+		no interval, given the values of its last grain with rows. That grain is the whole value's,
+		not each group's: a group with no rows in it has no value there, as an account that left
+		has none (`mvp/remaining-gaps-design.md` part 1). Which grain each period read is kept for
+		its column (`snapshot_at`)."""
+		self.date_bounds()  # the range's days at the query's own interval, before the grain's
+		interval = self.interval
+		self.interval = metric.grain
+		try:
+			by_grain = read(metric)
+		finally:
+			self.interval = interval
+		last = {}
+		for key in by_grain:
+			if key and key[0] is not None:
+				period = self.period_of_grain(key[0], metric.grain)
+				last[period] = max(last.get(period, key[0]), key[0])
+		self.snapshot_at[metric.key] = last
+		out = {}
+		for key, value in by_grain.items():
+			if not key or key[0] is None:
+				continue
+			period = self.period_of_grain(key[0], metric.grain)
+			if last[period] == key[0]:
+				out[(period, *key[1:]) if self.interval else key[1:]] = value
+		return out
+
+	def level_said(self, metric) -> dict:
+		"""How a level's column says it: `over_time`, a snapshot's `grain` and `at`, the grain each
+		period read (`{period: grain}`), or with no interval the one grain the value read. A formula
+		of levels says its snapshots' latest grain for each period."""
+		leaves, todo = [], [metric]
+		while todo:
+			m = todo.pop()
+			if isinstance(m, FormulaMetric):
+				todo += self.parts_of(m) if m.key in self.refs else ()
+			else:
+				leaves.append(m)
+		snapshots = [m for m in leaves if self.is_snapshot(m)]
+		if not snapshots:
+			return {"over_time": "to_date"}
+		grain = max((m.grain for m in snapshots), key=GRAIN_ORDER.index)
+		at = {}
+		for m in snapshots:
+			for period, read in self.snapshot_at.get(m.key, {}).items():
+				at[period] = max(at.get(period, read), read)
+		out = {"over_time": "snapshot", "grain": grain}
+		if self.interval:
+			out["at"] = at
+		elif at:
+			out["at"] = at[None]
+		return out
+
+	def period_of_grain(self, grain_key: str, grain: str):
+		"""The result's period a grain's key falls in: None with no interval."""
+		if not self.interval:
+			return None
+		return period_key(period_start(self.interval, period_of(grain, grain_key)), self.interval)
 
 	def reads_balance(self, metric) -> bool:
 		"""Whether a value is a balance, or a formula over one."""
@@ -2496,6 +2611,8 @@ class Query:
 			and metric.aggregate in ZERO_WHEN_EMPTY
 			# a balance over time reads rows before its periods: their periods are not the result's
 			and not (self.is_balance(metric) and self.interval)
+			# a snapshot reads the grains with its own rows: a grain of other rows is not its last
+			and not self.is_snapshot(metric)
 		)
 
 	def keep_value_type(self, metric, fieldtype: str | None):
@@ -2807,6 +2924,47 @@ def counts_less_counts(metric) -> bool:
 	)
 
 
+# the readings over time of a value read at a point in time
+LEVELS = ("to_date", "last", "snapshot")
+
+
+def is_level(metric, depth: int = 0) -> bool:
+	"""Whether a value is read at a point in time, not added up over a period: a balance
+	(`to_date`), each record's last row (`last`), a snapshot, or a formula whose every part is one,
+	as open at each period's end is. A saved Metric is read as it is stored. The one question every
+	screen asks (`mvp/remaining-gaps-design.md` part 1)."""
+	if depth > MAX_FORMULA_DEPTH:
+		return False
+	if isinstance(metric, SavedMetric):
+		stored = read_metric(metric.metric)
+		return stored is not None and is_level(stored, depth + 1)
+	if isinstance(metric, FormulaMetric):
+		return bool(metric.parts) and all(is_level(p, depth + 1) for p in metric.parts)
+	return isinstance(metric, AggregateMetric) and metric.over_time in LEVELS
+
+
+def level_reading(metric, depth: int = 0) -> dict | None:
+	"""How a level reads over time (`is_level`), as screens say it: `{"over_time"}`, with a
+	snapshot's `grain` (a formula's longest). None for a value that adds up each period."""
+	if not is_level(metric):
+		return None
+	leaves, todo = [], [metric]
+	while todo and len(leaves) <= MAX_FORMULA_DEPTH:
+		m = todo.pop()
+		if isinstance(m, SavedMetric):
+			todo.append(read_metric(m.metric))
+		elif isinstance(m, FormulaMetric):
+			todo += m.parts
+		elif m is not None:
+			leaves.append(m)
+	grains = [m.grain for m in leaves if m.over_time == "snapshot"]
+	if not grains:
+		return {
+			"over_time": "to_date" if all(m.over_time == "to_date" for m in leaves) else leaves[0].over_time
+		}
+	return {"over_time": "snapshot", "grain": max(grains, key=GRAIN_ORDER.index)}
+
+
 def inline_balances(metric) -> bool:
 	"""A formula of balances it holds inline (open at each period's end) is read at each period's
 	end too. One of saved Metrics stays as it reads."""
@@ -2869,6 +3027,10 @@ def metric_column(metric, query):
 		column["over_time"] = "to_date" if open_span else metric.over_time
 		if query.interval:
 			# a balance at each period's end does not add up across periods: its total is its last
+			column.update(aggregate=None, total="last")
+	elif query.reads_level(metric):
+		column.update(query.level_said(metric))
+		if query.interval:
 			column.update(aggregate=None, total="last")
 	if metric.offset:
 		column["offset"] = dump_period_kind(metric.offset)
