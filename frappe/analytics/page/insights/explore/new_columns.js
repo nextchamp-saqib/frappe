@@ -4,7 +4,7 @@
 // `calculated`, where `column` is the spec's own shape, so it is written and read back unchanged.
 // Pure, so it is tested with `node --test`.
 import { problem, spec_text } from "./formula.js";
-import { keep_filters, value_label } from "./state.js";
+import { keep_filters, orders_of, sort_of, value_label } from "./state.js";
 
 const ID = (s, a = []) => String(s).replace(/\{(\d+)\}/g, (_, k) => a[k] ?? "");
 
@@ -360,7 +360,7 @@ export function users_of(step, key, label_of = (n) => n, __ = ID) {
 			out.push(__("the value {0}", [value_label(n, label_of, __)]));
 	}
 	if (step.filters.some((f) => filter_names(f).some(over))) out.push(__("the filter on it"));
-	if (step.sort && over(step.sort.by)) out.push(__("the order by it"));
+	if (orders_of(step.sort).some((o) => over(o.by))) out.push(__("the order by it"));
 	if (step.date_field === key) out.push(__("the period read on it"));
 	for (const c of new_columns(step))
 		if (c.fieldname !== key && names_of(c.column).includes(key))
@@ -389,7 +389,7 @@ export function without_column(step, key) {
 		filters: kept.filters,
 		joins: kept.joins,
 		columns: step.columns ? step.columns.filter((c) => !gone.has(c)) : step.columns,
-		sort: step.sort && gone.has(step.sort.by) ? null : step.sort,
+		sort: sort_of(orders_of(step.sort).filter((o) => !gone.has(o.by))),
 		date_field: gone.has(step.date_field) ? null : step.date_field,
 	};
 }

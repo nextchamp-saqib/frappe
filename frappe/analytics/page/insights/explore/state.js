@@ -113,13 +113,32 @@ export function new_step(source) {
 		// false for a spec whose numbers named no date: none is added for them
 		picks_date_field: true,
 		range: null, // the period the numbers cover, as the spec's `time.range`
-		// {by, order, values?}: `by` is a result column's name; `values`, a group's values in the
-		// person's order (My order), the others after them by `order`
+		// {by, order, values?, then?}: `by` is a result column's name; `values`, a group's values
+		// in the person's order (My order), the others after them by `order`; `then`, the orders
+		// that rank rows the first leaves tied, each {by, order, values?} (`orders_of`, ticket 230)
 		sort: null,
 		limit: null, // a group: only the first N in the order
 		other: false, // with a limit: the rest as one row, "Other"
 		chart_type: null, // null follows the result
 	};
+}
+
+/** As many orders as the spec takes (spec.py MAX_ORDERS). */
+export const MAX_ORDERS = 5;
+
+/** A step's orders as a list, the first first: its `sort` and the orders `then` holds. */
+export function orders_of(sort) {
+	if (!sort?.by) return [];
+	const { then, ...first } = sort;
+	return [first, ...(then || []).filter((o) => o?.by)];
+}
+
+/** The step's `sort` for a list of orders (`orders_of`'s inverse); null for none. */
+export function sort_of(orders) {
+	const list = (orders || []).filter((o) => o?.by).slice(0, MAX_ORDERS);
+	if (!list.length) return null;
+	const [first, ...then] = list.map(({ then: _, ...o }) => o);
+	return then.length ? { ...first, then } : first;
 }
 
 export function mode(step) {
@@ -751,16 +770,16 @@ function step_spec(steps, i, ctx) {
 	const related = related_of(step);
 	if (related.length) spec.related = related;
 	const by = (name) => keys[labels.indexOf(name)] || name;
-	if (step.group.length && step.sort?.by) {
-		const mine = step.sort.values?.length ? step.sort.values : null;
-		const order = { by: by(step.sort.by), order: step.sort.order || "desc" };
-		if (mine) {
-			order.values = [...mine];
-			// in My order the values not listed follow A to Z, the spec's own default
-			if (!step.sort.order || step.sort.order === "asc") delete order.order;
-		}
-		spec.order_by = [order];
-	}
+	if (step.group.length && step.sort?.by)
+		spec.order_by = orders_of(step.sort).map((o) => {
+			const order = { by: by(o.by), order: o.order || "desc" };
+			if (o.values?.length) {
+				order.values = [...o.values];
+				// in My order the values not listed follow A to Z, the spec's own default
+				if (!o.order || o.order === "asc") delete order.order;
+			}
+			return order;
+		});
 	if (step.group.length && step.limit) {
 		spec.limit = step.limit;
 		if (!spec.order_by && keys.length) spec.order_by = [{ by: keys[0], order: "desc" }];
@@ -1089,7 +1108,9 @@ export function rows_args(steps, i, default_columns, ctx = {}) {
 }
 
 const own_order = (step) =>
-	step.sort?.by ? [{ by: step.sort.by, order: step.sort.order || "desc" }] : null;
+	step.sort?.by
+		? orders_of(step.sort).map((o) => ({ by: o.by, order: o.order || "desc" }))
+		: null;
 
 /** Whether step i only filters a grouped step's result: its rows are that step's groups, in the
  * order its Order item says, never one of their own (critic 5 C-13), as its saved query reads
@@ -1115,7 +1136,7 @@ export function in_engine(steps, i) {
 	if (!reads_groups(steps, i)) return false;
 	const before = steps[i - 1];
 	return (
-		Boolean(before.sort?.values?.length) ||
+		orders_of(before.sort).some((o) => o.values?.length) ||
 		before.group.some((g) =>
 			before.calculated.some((c) => c.fieldname === g.field && c.ui?.ranges)
 		)
@@ -1137,7 +1158,7 @@ export function list_spec(steps, i, default_columns, ctx = {}) {
 	if (step.filters.length) rows.filters = spec_filters(step.filters, step.joins);
 	const related = related_of(step);
 	if (related.length) rows.related = related;
-	if (step.sort?.by) rows.order_by = [{ by: step.sort.by, order: step.sort.order || "desc" }];
+	if (step.sort?.by) rows.order_by = own_order(step);
 	// its date even with no period of its own: a dashboard's period reads it
 	const date_field = reads_own_rows(step.source) ? date_field_of(step, ctx.fields?.[i]) : null;
 	if (date_field) rows.date_field = date_field;
@@ -1170,7 +1191,7 @@ export function steps_from_rows(rows) {
 	for (const r of rows.related || []) step.calculated.push(related_from_spec(r));
 	add_new_columns(step, rows.calculated);
 	if (rows.order_by?.length)
-		step.sort = { by: rows.order_by[0].by, order: rows.order_by[0].order || "asc" };
+		step.sort = sort_of(rows.order_by.map((o) => ({ by: o.by, order: o.order || "asc" })));
 	if (rows.date_field) step.date_field = rows.date_field;
 	if (rows.time?.range && rows.date_field) step.range = { ...rows.time.range };
 	if (rows.limit) step.limit = rows.limit;
@@ -1464,10 +1485,13 @@ function follow_columns(step, follow, label, __) {
 
 	if (step.columns) step.columns = step.columns.map(follow).filter(Boolean);
 	if (step.date_field) step.date_field = follow(step.date_field);
-	if (step.sort?.by && mode(step) === "rows") {
-		const name = follow(step.sort.by);
-		step.sort = name ? { ...step.sort, by: name } : null;
-	}
+	if (step.sort?.by && mode(step) === "rows")
+		step.sort = sort_of(
+			orders_of(step.sort).map((o) => {
+				const name = follow(o.by);
+				return name ? { ...o, by: name } : null;
+			})
+		);
 	return gone;
 }
 
@@ -1505,10 +1529,13 @@ function follow_number(n, follow) {
  * the period. A sort on a column the step had before the change and has no longer goes. */
 function drop_dangling_sort(step, was, i, ctx, __) {
 	if (!step.sort?.by || mode(step) === "rows" || !was || mode(was) === "rows") return [];
-	const by = step.sort.by;
-	if (!sort_names(was, i, ctx, __).has(by) || sort_names(step, i, ctx, __).has(by)) return [];
-	step.sort = null;
-	return [__("the sort by {0}", [by])];
+	const had = sort_names(was, i, ctx, __);
+	const has = sort_names(step, i, ctx, __);
+	const orders = orders_of(step.sort);
+	const gone = orders.filter((o) => had.has(o.by) && !has.has(o.by));
+	if (!gone.length) return [];
+	step.sort = sort_of(orders.filter((o) => !gone.includes(o)));
+	return gone.map((o) => __("the sort by {0}", [o.by]));
 }
 
 function sort_names(step, i, ctx, __) {
@@ -1644,10 +1671,12 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 	}
 	if (out.group.length === step.group.length) {
 		// a list's rows are sorted by a field of the source: it must be one the new source holds
-		const by = step.sort?.by;
-		if (by && mode(step) === "rows" && !holds(by))
-			dropped.push(__("the sort by {0}", [label(by)]));
-		else out.sort = step.sort;
+		const orders = orders_of(step.sort);
+		if (mode(step) === "rows") {
+			for (const o of orders)
+				if (!holds(o.by)) dropped.push(__("the sort by {0}", [label(o.by)]));
+			out.sort = sort_of(orders.filter((o) => holds(o.by)));
+		} else out.sort = step.sort;
 		out.limit = step.limit;
 		out.other = step.other;
 	}
@@ -1926,12 +1955,14 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	add_new_columns(step, spec.calculated);
 	// fields of linked records the spec names, so their labels and types are known
 	step.linked = [];
-	if (spec.order_by?.length) {
-		const o = spec.order_by[0];
-		step.sort = o.values
-			? { by: o.by, order: o.order || "asc", values: [...o.values] }
-			: { by: o.by, order: o.order || "asc" };
-	}
+	if (spec.order_by?.length)
+		step.sort = sort_of(
+			spec.order_by.map((o) =>
+				o.values
+					? { by: o.by, order: o.order || "asc", values: [...o.values] }
+					: { by: o.by, order: o.order || "asc" }
+			)
+		);
 	if (spec.limit) step.limit = spec.limit;
 	if (spec.limit && spec.other) step.other = true;
 	return steps;
