@@ -1,6 +1,6 @@
 <script setup>
 // One step's sections in the panel. The first step: Source, Columns (a list's columns, or the new
-// columns of a grouped result), Filters, Group By, Values, and Order while it groups. A later step (grammar S5, choice 7 pick A) is told from the
+// columns of a grouped result), Filters, Group By, Values, Order, and Show while it groups. A later step (grammar S5, choice 7 pick A) is told from the
 // first by a line that names it and what it works on ("Then, of the result by Customer, Month"),
 // with a × that removes it, always shown (N1); its sections are headed as the first's. Each
 // section reads its own step: this provides the explore state as that step sees it.
@@ -209,7 +209,7 @@ watch(
 			<template v-if="has_group">
 				<GroupBySection @closed="closed('group')" />
 				<ValuesSection />
-				<OrderSection v-if="step.group.length" />
+				<OrderSection />
 			</template>
 		</template>
 	</div>

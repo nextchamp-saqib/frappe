@@ -21,8 +21,9 @@ const props = defineProps({
 	message: { type: String, default: "" },
 	detail: { type: String, default: "" },
 	actions: { type: Array, default: null },
-	// { key, direction: "asc" | "desc" }: a header click writes into the grouping's order (U2)
-	sort: { type: Object, default: null },
+	// { key, direction: "asc" | "desc" }, or a list of them: a header click writes into the
+	// grouping's order (U2)
+	sort: { type: [Object, Array], default: null },
 	sortable: { type: Boolean, default: false },
 	// (column) => the head's menu: frappe-ui Dropdown options, by the result's column
 	head_menu: { type: Function, default: null },

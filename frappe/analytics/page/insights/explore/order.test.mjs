@@ -50,7 +50,7 @@ test("at rest the items say what holds: A to Z and All; a limit ranks by the fir
   assert.equal(order_words(s, parts(s)), "A to Z");
   assert.equal(show_words(s, parts(s)), "All");
   s.limit = 15;
-  assert.equal(order_words(s, parts(s)), "Largest first");
+  assert.equal(order_words(s, parts(s)), "High to low");
   assert.equal(show_words(s, parts(s)), "Top 15");
   s.other = true;
   assert.equal(show_words(s, parts(s)), "Top 15 + Others");
@@ -66,11 +66,11 @@ test("a sort reads back by a value's label or key, a grouping, or My order", () 
   const s = new_step(SI);
   s.group = [{ field: "customer" }];
   s.sort = { by: "count", order: "asc" };
-  assert.equal(order_words(s, parts(s)), "Smallest first");
+  assert.equal(order_words(s, parts(s)), "Low to high");
   s.limit = 5;
   assert.equal(show_words(s, parts(s)), "Bottom 5");
   s.sort = { by: "Count", order: "desc" };
-  assert.equal(order_words(s, parts(s)), "Largest first");
+  assert.equal(order_words(s, parts(s)), "High to low");
   s.sort = { by: "customer", order: "desc" };
   assert.equal(order_words(s, parts(s)), "Z to A");
   s.sort = { by: "customer", order: "asc", values: ["B", "A"] };
@@ -88,16 +88,16 @@ test("with a date by its grain, the order and the limit name the grouping they a
     ["customer"]
   );
   s.sort = { by: "Count", order: "desc" };
-  assert.equal(order_words(s, parts(s)), "Customer: largest first");
+  assert.equal(order_words(s, parts(s)), "Customer: high to low");
   s.sort = { by: "customer", order: "asc" };
   assert.equal(order_words(s, parts(s)), "Customer: A to Z");
   // two groupings and a value: the rows are ranked, not one grouping (critic 4 F-11)
   s.group = [{ field: "territory" }, { field: "company" }];
   s.sort = { by: "Count", order: "desc" };
-  assert.equal(order_words(s, parts(s)), "Largest first");
+  assert.equal(order_words(s, parts(s)), "High to low");
   s.sort = null;
   s.limit = 10;
-  assert.equal(order_words(s, parts(s)), "Largest first");
+  assert.equal(order_words(s, parts(s)), "High to low");
 });
 
 test("the rest as Other is refused, with the reason, where it cannot be one right number", () => {

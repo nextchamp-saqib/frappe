@@ -24,8 +24,9 @@ const props = defineProps({
 	actions: { type: Array, default: null },
 	total: { type: Number, default: null },
 	total_capped: { type: Boolean, default: false },
-	// the step's sort, { by, order }; null: the list cannot be sorted from its head
-	sort: { type: Object, default: null },
+	// the step's sort, { by, order }, or its orders, a list of them (each head shows its arrow);
+	// null: the list cannot be sorted from its head
+	sort: { type: [Object, Array], default: null },
 	sortable: { type: Boolean, default: false },
 	// (column) => the head's menu (result_head.vue), by the engine's column
 	head_menu: { type: Function, default: null },
@@ -70,9 +71,13 @@ const rows = computed(() =>
 				__,
 		  })
 );
-const sort = computed(() =>
-	props.sort?.by ? { key: props.sort.by, direction: props.sort.order || "asc" } : null
-);
+const sort = computed(() => {
+	const list = []
+		.concat(props.sort || [])
+		.filter((s) => s?.by)
+		.map((s) => ({ key: s.by, direction: s.order || "asc" }));
+	return list.length > 1 ? list : list[0] || null;
+});
 function sorted({ key, direction }) {
 	emit("sort", { by: key, order: direction });
 }

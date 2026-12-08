@@ -66,8 +66,9 @@ export function group_dir_words(g, dir, __ = fill) {
 	);
 }
 
-/** The Order item's value (I2): "Largest first", "A to Z", "My order"; a second value or a
- * second grouping is named ("Net Sales: largest first", "Customer: A to Z"). */
+/** The order in words (I2): "High to low", "A to Z", "My order"; a second value or a
+ * second grouping is named ("Net Sales: high to low", "Customer: A to Z"), and the orders after
+ * the first follow it: "Territory: A to Z, then Revenue: High to low". */
 export function order_words(step, parts, __ = fill) {
 	const first = first_order_words(step, parts, __);
 	const then = orders_of(step.sort).slice(1);
@@ -84,7 +85,7 @@ export function order_words(step, parts, __ = fill) {
 function first_order_words(step, { groups, labels, names }, __) {
 	const s = read_sort(step, groups, names);
 	const many = step.group.length > 1;
-	// "Customer: largest first", "Customer: A to Z"
+	// "Customer: high to low", "Customer: A to Z"
 	const lower = (w) => (/^[A-Z] to [A-Z]$/.test(w) ? w : w[0].toLowerCase() + w.slice(1));
 	// a value's own word keeps its capital: "Document Status: Draft first"
 	const named = (who, what, own = false) =>
@@ -94,7 +95,7 @@ function first_order_words(step, { groups, labels, names }, __) {
 	const ranked = many && groups.length === 1 ? groups[0].label : "";
 	if (s.kind === "rest") {
 		// what the engine does without one: a limit ranks by the first value, else groups A to Z
-		if (step.limit) return named(ranked, __("Largest first"));
+		if (step.limit) return named(ranked, __("High to low"));
 		if (groups.length === 1 && groups[0].yes_no) return __("{0}, then {1}", groups[0].yes_no);
 		if (groups.length && groups.every((g) => g.ranges)) return __("In the ranges' order");
 		return named(
@@ -104,7 +105,7 @@ function first_order_words(step, { groups, labels, names }, __) {
 		);
 	}
 	if (s.kind === "value") {
-		const what = s.dir === "asc" ? __("Smallest first") : __("Largest first");
+		const what = s.dir === "asc" ? __("Low to high") : __("High to low");
 		const who = labels.length > 1 ? labels[s.index] : ranked;
 		return named(who, what);
 	}

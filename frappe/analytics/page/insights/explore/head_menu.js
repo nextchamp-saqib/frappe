@@ -6,6 +6,7 @@
 
 import { is_numeric } from "../builder_shell/result_format.js";
 import { order_said } from "../field_words.js";
+import { orders_of } from "./state.js";
 
 // the list's type of a date or datetime column (result_columns.js)
 const DATES = new Set(["date"]);
@@ -26,7 +27,9 @@ export function head_options(column, at, act, __ = fill) {
 	const key = column.key;
 	const is_value = at.values.includes(key);
 	const is_period = key === at.period;
-	const now = at.sort?.by === key && !at.sort.values?.length ? at.sort.order || "desc" : null;
+	// the order on this column, wherever it stands among the step's orders
+	const own = orders_of(at.sort).find((o) => o.by === key);
+	const now = own && !own.values?.length ? own.order || "desc" : null;
 	const sort = (order, label, icon) => ({
 		label,
 		icon,
@@ -45,8 +48,9 @@ export function head_options(column, at, act, __ = fill) {
 				  ]
 				: is_value || is_numeric(column)
 				? [
-						sort("desc", __("Largest first"), "lucide-arrow-down-wide-narrow"),
-						sort("asc", __("Smallest first"), "lucide-arrow-up-narrow-wide"),
+						// as the Order section's row says it (ticket 230)
+						sort("desc", __("High to low"), "lucide-arrow-down-wide-narrow"),
+						sort("asc", __("Low to high"), "lucide-arrow-up-narrow-wide"),
 				  ]
 				: [
 						sort(

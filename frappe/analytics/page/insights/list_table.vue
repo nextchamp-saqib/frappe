@@ -56,8 +56,9 @@ const props = defineProps({
 	columns: { type: Array, required: true },
 	rows: { type: Array, default: () => [] },
 	row_key: { type: [String, Function], default: "name" },
-	// {key, direction}; with `sortable`, a head click emits `sort` with the next one
-	sort: { type: Object, default: null },
+	// {key, direction}, or a list of them (a table ordered by several columns: each head shows
+	// its arrow); with `sortable`, a head click emits `sort` with the next one
+	sort: { type: [Object, Array], default: null },
 	sortable: { type: Boolean, default: false },
 	// (column) => frappe-ui Dropdown options: the head is the trigger of a menu (sort, filter...),
 	// frappe-ui's own sort cell inside frappe-ui's Dropdown, so it keeps its look and its arrow
@@ -175,7 +176,7 @@ function head_back(c) {
 		box.value?.querySelector(`[data-head="${c.key}"] button`)?.focus();
 	}, 50);
 }
-const dir = (c) => (props.sort?.key === c.key ? props.sort.direction : null);
+const dir = (c) => [].concat(props.sort || []).find((s) => s?.key === c.key)?.direction || null;
 function toggle(c) {
 	const now = dir(c);
 	const first = c.first || (end(c) ? "desc" : "asc");

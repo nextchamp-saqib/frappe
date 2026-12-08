@@ -1,9 +1,16 @@
 <script setup>
-// The panel's Order section, under Values (grammar U2, choice 16 C): two items, Order and Show,
-// each opened as a filter is (I1, A1) in the step picker. Order: largest or smallest first by a
-// value, A to Z or Z to A by a grouping, or My order, the grouping's values as the person arranges
-// them. Show: all, or the first N, with the rest as one row "Other". At rest each says what holds
-// now. A date by its grain keeps time's order: with nothing else grouped, the section says so.
+// The panel's Order and Show sections, under Values (ticket 230, picks 37 A and 38 A).
+// Order: a row for each column the rows are ordered by, the first first. A row is its column
+// (a click picks another), its direction as a button that flips it, and its ×; + adds the
+// column that ranks the rows the ones before leave tied ("Then by"). Rows are dragged
+// (frappe-ui's Tree, as My order is), or moved with Alt+↑ and Alt+↓, to change which comes
+// first. A grouping's row also offers My order, its values as the person arranges them. A column
+// head of the table writes the same orders (order.js `head_sorted`).
+// A list (rows, not grouped) has its Order too, by its fields; a grouped step whose only grouping
+// is a date by its grain keeps time's order, and has none.
+// Show (a grouped step): a list of the usual ones, All, Top 5, 10 and 20, Bottom 5 and 10, the
+// one the chart holds when it is another number, and "Rest as Others" at its foot.
+// An empty Order is its heading and its + (pick 40 B).
 import { computed, inject, nextTick, ref } from "vue";
 import { Tree } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
@@ -12,16 +19,27 @@ import EditorStep from "../builder_shell/editor_step.vue";
 import Item from "../builder_shell/item.vue";
 import PickerPopover from "../builder_shell/picker_popover.vue";
 import Section from "../builder_shell/section.vue";
-import ShowEditor from "./show_editor.vue";
-import { INTERVALS, other_after, reads_groups } from "./state.js";
+import { field_icon } from "../builder_shell/use_field_picker.js";
+import { MAX_ORDERS, mode, orders_of, other_after, reads_groups } from "./state.js";
 import {
-	group_dir_words,
-	order_words,
+	dir_words,
+	flipped,
+	list_order_columns,
+	moved_order,
+	order_columns,
+	order_rows,
 	orderable_groups,
 	other_refusal,
-	read_sort,
+	show_change,
+	show_key,
+	show_level,
 	show_words,
+	unused_columns,
 	values_to_order,
+	with_column,
+	with_order,
+	with_values,
+	without_order,
 } from "./order.js";
 
 const ex = inject("explore");
@@ -45,21 +63,173 @@ const parts = computed(() => ({
 	names: names.value,
 	added: added.value,
 }));
-const order_value = computed(() => order_words(step.value, parts.value, __));
+
+// -- what the step can be ordered by
+const is_list = computed(
+	() => step.value && mode(step.value) === "rows" && !reads_groups(ex.steps.value, ex.at.value)
+);
+const grouped = computed(() => Boolean(step.value?.group.length && groups.value.length));
+const columns = computed(() =>
+	is_list.value
+		? list_order_columns(ex.fields.value)
+		: grouped.value
+		? order_columns(parts.value)
+		: []
+);
+const shows_order = computed(() => is_list.value || grouped.value);
+const rows = computed(() => (step.value ? order_rows(step.value, columns.value) : []));
+const unused = computed(() => (step.value ? unused_columns(step.value, columns.value) : []));
+const can_add = computed(() => unused.value.length > 0 && rows.value.length < MAX_ORDERS);
+const column_icon = (c) =>
+	!c
+		? "lucide-circle-alert"
+		: c.kind === "value"
+		? "lucide-hash"
+		: c.kind === "group"
+		? field_icon(field_of(c.group.column) || { fieldname: c.key })
+		: field_icon(c.field);
+const DIR_ICONS = { desc: "lucide-arrow-down-wide-narrow", asc: "lucide-arrow-up-narrow-wide" };
+const row_words = (r) =>
+	r.order.values?.length ? __("My order") : dir_words(r.column, r.order.order || "asc", __);
+const row_label = (r) => r.column?.label || r.order.by;
+const set_sort = (sort) => (step.value.sort = sort);
+
+// -- the picker: { anchor, opener, what: "add" | "column" | "mine" | "show", at?, root, current }
+const open = ref(null);
+const anchor_of = (el) =>
+	el?.closest?.("[data-order-item]") || el?.closest?.("[data-section-head]") || el;
+function column_items(list) {
+	return list.map((c) => ({ key: c.key, label: c.label, icon: column_icon(c) }));
+}
+function mine_level(at) {
+	const r = rows.value[at];
+	return {
+		kind: "editor",
+		editor: "mine",
+		title: __("{0} in my order", [row_label(r)]),
+		column: r.column?.key || r.order.by,
+	};
+}
+function open_add({ anchor, opener }) {
+	open.value = {
+		anchor,
+		opener,
+		what: "add",
+		root: {
+			title: rows.value.length ? __("Then by") : __("Order by"),
+			placeholder: __("Search"),
+			groups: [{ label: "", items: column_items(unused.value) }],
+		},
+		current: [],
+	};
+}
+function open_column(el, at) {
+	const r = rows.value[at];
+	const list = r.column ? [r.column, ...unused.value] : unused.value;
+	const groups = [{ label: "", items: column_items(list) }];
+	// a grouping's values in the person's own order, on its row
+	if (r.column?.kind === "group")
+		groups.push({
+			label: "",
+			items: [
+				{
+					key: "\u0000mine",
+					label: __("My order…"),
+					icon: "lucide-grip-vertical",
+					next: () => mine_level(at),
+				},
+			],
+		});
+	open.value = {
+		anchor: anchor_of(el),
+		opener: el,
+		what: "column",
+		at,
+		root: { title: __("Order by"), placeholder: __("Search"), groups },
+		current: [r.order.values?.length ? "\u0000mine" : r.column?.key || ""],
+	};
+}
+// a row in My order: its direction button opens its values straight away
+function open_mine(el, at) {
+	open.value = {
+		anchor: anchor_of(el),
+		opener: el,
+		what: "mine",
+		at,
+		root: mine_level(at),
+		current: [],
+	};
+}
+function direction(el, at) {
+	if (rows.value[at].order.values?.length) return open_mine(el, at);
+	set_sort(flipped(step.value, at));
+}
+function remove(at) {
+	set_sort(without_order(step.value, at));
+}
+
+function picked({ item, value }) {
+	const o = open.value;
+	if (!o) return;
+	if (o.what === "show") {
+		Object.assign(step.value, show_change(step.value, item.key, parts.value));
+		return;
+	}
+	if (o.what === "mine" || item?.key === "\u0000mine") {
+		if (value) set_sort(with_values(step.value, o.at, value));
+		return;
+	}
+	const column = columns.value.find((c) => c.key === item?.key);
+	if (!column) return;
+	if (o.what === "add") set_sort(with_order(step.value, column));
+	else set_sort(with_column(step.value, o.at, column));
+}
+
+// -- moving a row: a drag on the Tree, or Alt+↑ / Alt+↓ on its column
+const nodes = computed(() =>
+	rows.value.map((r, k) => ({ key: `o${k}:${r.order.by}`, label: row_label(r), at: k }))
+);
+const list_el = ref(null);
+function dragged(info) {
+	if (!info || info.oldIndex === info.newIndex) return;
+	set_sort(moved_order(step.value, info.oldIndex, info.newIndex));
+}
+function row_keys(e, at) {
+	if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+		e.preventDefault();
+		e.stopPropagation();
+		const to = at + (e.key === "ArrowUp" ? -1 : 1);
+		if (to < 0 || to >= rows.value.length) return;
+		set_sort(moved_order(step.value, at, to));
+		nextTick(() => list_el.value?.querySelectorAll("[data-order-column]")[to]?.focus());
+	} else if (e.key === "Delete" || e.key === "Backspace") {
+		e.preventDefault();
+		remove(at);
+		nextTick(() =>
+			(
+				list_el.value?.querySelectorAll("[data-order-column]")[at] ||
+				list_el.value?.closest("section")?.querySelector("[data-add]")
+			)?.focus()
+		);
+	} else if (e.key === "Enter" || e.key === " ") {
+		// the Tree's own keys would take them: the button acts on them
+		e.stopPropagation();
+	}
+}
+
+// -- Show
 // the engine gives no Other when the rest is in several currencies: Show says so, not "Other"
 const other_refused = computed(() =>
 	ex.result.value?.other_refused && step.value?.other ? ex.result.value.other_refused : ""
 );
 // a filter on the result comes before the first N: they are taken from the groups it keeps
-// (critic 5 A-1), so Show says so, as the result is made
-// said only while a filter is there: a step left with none is no filter (critic 6 #5)
+// (critic 5 A-1), so Show says so, as the result is made; said only while a filter is there
 const after = computed(
 	() =>
 		reads_groups(ex.steps.value, ex.at.value + 1) &&
 		Boolean(ex.steps.value[ex.at.value + 1]?.filters.length) &&
 		!step.value?.group.some((g) => g.interval)
 );
-// a step after it, or the engine, that leaves no Other: Show says "no Other", not drop it
 const show_value = computed(() =>
 	show_words(step.value, parts.value, __, {
 		no_other: Boolean(
@@ -69,114 +239,6 @@ const show_value = computed(() =>
 		each_currency: ex.ranks_each_currency.value,
 	})
 );
-const time_only = computed(() => {
-	const g = step.value?.group.find((x) => x.interval);
-	if (!g || groups.value.length) return "";
-	const grain = INTERVALS.find((i) => i.value === g.interval);
-	return __("In time's order, {0} by {0}", [__(grain?.label || "")]);
-});
-
-// -- the picker
-const open = ref(null); // { anchor, opener, what: "order" | "show", root, current }
-const SORT_ICONS = {
-	desc: "lucide-arrow-down-wide-narrow",
-	asc: "lucide-arrow-up-narrow-wide",
-	az: "lucide-arrow-down-a-z",
-	za: "lucide-arrow-down-z-a",
-};
-function order_level() {
-	const out = [];
-	labels.value.forEach((l, k) =>
-		out.push({
-			label: __("By {0}", [l]),
-			items: [
-				{ key: `value:${k}:desc`, label: __("Largest first"), icon: SORT_ICONS.desc },
-				{ key: `value:${k}:asc`, label: __("Smallest first"), icon: SORT_ICONS.asc },
-			],
-		})
-	);
-	for (const g of groups.value) {
-		const items = g.ranges
-			? [
-					{
-						key: `ranges:${g.column}`,
-						label: __("In the ranges' order"),
-						icon: "lucide-ruler",
-					},
-			  ]
-			: [
-					{
-						key: `group:${g.column}:asc`,
-						label: group_dir_words(g, "asc", __),
-						icon: SORT_ICONS.az,
-					},
-					{
-						key: `group:${g.column}:desc`,
-						label: group_dir_words(g, "desc", __),
-						icon: SORT_ICONS.za,
-					},
-					{
-						key: `mine:${g.column}`,
-						label: __("My order…"),
-						icon: "lucide-grip-vertical",
-						next: () => ({
-							kind: "editor",
-							editor: "mine",
-							title: __("{0} in my order", [g.label]),
-							column: g.column,
-						}),
-					},
-			  ];
-		out.push({ label: __("By {0}", [g.label]), items });
-	}
-	return { title: __("Order"), placeholder: __("Order by…"), noun: __("order"), groups: out };
-}
-function current_order() {
-	const s = read_sort(step.value, groups.value, names.value);
-	if (s.kind === "value") return `value:${s.index}:${s.dir}`;
-	if (s.kind === "group") return `group:${s.column}:${s.dir}`;
-	if (s.kind === "mine") return `mine:${s.column}`;
-	// none: what the engine does, as the item says it
-	if (step.value.limit) return "value:0:desc";
-	const g = groups.value[0];
-	return g?.ranges ? `ranges:${g.column}` : g ? `group:${g.column}:asc` : "";
-}
-function open_order(el) {
-	open.value = {
-		anchor: el,
-		opener: el,
-		what: "order",
-		root: order_level(),
-		current: [current_order()],
-	};
-}
-function open_show(el) {
-	open.value = {
-		anchor: el,
-		opener: el,
-		what: "show",
-		root: { kind: "editor", editor: "show", title: __("Show"), full: 230 },
-		current: [],
-	};
-}
-defineExpose({ open_order, open_show });
-
-function picked({ item, value }) {
-	const what = open.value?.what;
-	if (what === "show") {
-		Object.assign(step.value, value);
-		return;
-	}
-	const key = item?.key || "";
-	const [kind, a, b] = key.split(":");
-	// by its key, as a column head writes it, so the head shows the arrow
-	if (kind === "value") step.value.sort = { by: ex.value_keys.value[Number(a)], order: b };
-	else if (kind === "group") step.value.sort = { by: a, order: b };
-	else if (kind === "ranges") step.value.sort = null;
-	else if (kind === "mine" && value) step.value.sort = { by: a, order: "asc", values: value };
-}
-
-// -- Show: all, or the first N, the rest as Other (a switch of the same step)
 const other_why = computed(() =>
 	step.value
 		? other_refusal(step.value, parts.value, __) ||
@@ -184,6 +246,16 @@ const other_why = computed(() =>
 		  other_refused.value
 		: ""
 );
+function open_show(el) {
+	open.value = {
+		anchor: el,
+		opener: el,
+		what: "show",
+		root: show_level(step.value, parts.value, { other_why: other_why.value }, __),
+		current: [show_key(step.value, parts.value)],
+	};
+}
+defineExpose({ open_show });
 
 // -- My order: the grouping's values on frappe-ui's Tree, flat; drag, or Alt+↑ / Alt+↓
 const mine = ref(null);
@@ -200,16 +272,16 @@ function mine_nodes(column) {
 const tree_box = ref(null);
 function moved(info) {
 	if (!info) return;
-	const nodes = mine.value.nodes;
-	const [n] = nodes.splice(info.oldIndex, 1);
-	nodes.splice(info.newIndex, 0, n);
+	const list = mine.value.nodes;
+	const [n] = list.splice(info.oldIndex, 1);
+	list.splice(info.newIndex, 0, n);
 }
 function mine_keys(e) {
 	if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-	const rows = [...tree_box.value.querySelectorAll("[role=treeitem]")];
-	const k = rows.indexOf(e.target.closest("[role=treeitem]"));
+	const items = [...tree_box.value.querySelectorAll("[role=treeitem]")];
+	const k = items.indexOf(e.target.closest("[role=treeitem]"));
 	const to = k + (e.key === "ArrowUp" ? -1 : 1);
-	if (k < 0 || to < 0 || to >= rows.length) return;
+	if (k < 0 || to < 0 || to >= items.length) return;
 	e.preventDefault();
 	moved({ oldIndex: k, newIndex: to });
 	nextTick(() => tree_box.value.querySelectorAll("[role=treeitem]")[to]?.focus());
@@ -222,34 +294,126 @@ function closed() {
 
 <template>
 	<Section
+		v-if="shows_order"
 		:title="__('Order')"
-		:can_add="false"
-		:count="groups.length ? 2 : 0"
-		:empty="time_only"
+		:add_label="rows.length ? __('Then by') : __('Order by')"
+		:can_add="can_add"
+		:adding="open?.what === 'add'"
+		:count="rows.length"
+		:divider="grouped"
 		data-section-order
+		@add="open_add"
 	>
-		<template v-if="groups.length">
-			<Item
-				icon="lucide-arrow-down-wide-narrow"
-				:label="__('Order')"
-				:value="order_value"
-				:removable="false"
-				:active="open?.what === 'order'"
-				:focus_key="`order:${ex.at.value}`"
-				data-row="order"
-				@open="open_order"
-			/>
-			<Item
-				icon="lucide-list-filter"
-				:label="__('Show')"
-				:value="show_value"
-				:removable="false"
-				:active="open?.what === 'show'"
-				:focus_key="`show:${ex.at.value}`"
-				data-row="show"
-				@open="open_show"
-			/>
-		</template>
+		<div ref="list_el" :aria-label="__('Order')">
+			<Tree
+				:nodes="nodes"
+				node-key="key"
+				:draggable="rows.length > 1"
+				guides="none"
+				class="[--tree-row-height:28px] [&_[data-slot=row]]:px-0 [&>li+li]:mt-1.5"
+				:move="(c) => c.position !== 'inside'"
+				@drag-end="dragged"
+			>
+				<template #item="{ node }">
+					<div
+						class="flex h-7 min-w-0 flex-1 items-stretch rounded-4 bg-surface-gray-2 text-base"
+						:class="
+							open &&
+							open.what !== 'add' &&
+							open.what !== 'show' &&
+							open.at === node.at
+								? 'ring-2 ring-outline-gray-3'
+								: ''
+						"
+						data-order-item
+						:data-order="rows[node.at].order.by"
+					>
+						<button
+							type="button"
+							class="flex min-w-0 flex-1 items-center gap-2 rounded-l-4 pl-2 pr-1.5 text-left text-ink-gray-8 outline-none hover:bg-surface-gray-3 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+							:aria-label="
+								__('{0}, {1}', [
+									row_label(rows[node.at]),
+									row_words(rows[node.at]),
+								])
+							"
+							aria-haspopup="dialog"
+							aria-keyshortcuts="Delete Alt+ArrowUp Alt+ArrowDown"
+							data-order-column
+							@click.stop="open_column($event.currentTarget, node.at)"
+							@keydown="row_keys($event, node.at)"
+						>
+							<span
+								v-if="rows.length > 1"
+								class="w-3 shrink-0 text-sm text-ink-gray-5"
+								aria-hidden="true"
+								>{{ node.at + 1 }}</span
+							>
+							<span
+								:class="column_icon(rows[node.at].column)"
+								class="size-4 shrink-0 text-ink-gray-5"
+								aria-hidden="true"
+							/>
+							<span class="truncate" :title="row_label(rows[node.at])">{{
+								row_label(rows[node.at])
+							}}</span>
+						</button>
+						<button
+							type="button"
+							class="flex shrink-0 items-center gap-1 border-l border-outline-gray-1 px-2 text-sm text-ink-gray-6 outline-none hover:bg-surface-gray-3 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+							:aria-label="
+								rows[node.at].order.values?.length
+									? __('My order of {0}', [row_label(rows[node.at])])
+									: __('Flip: now {0}', [row_words(rows[node.at])])
+							"
+							data-order-flip
+							@click.stop="direction($event.currentTarget, node.at)"
+							@keydown.enter.space.stop
+						>
+							<span
+								:class="
+									rows[node.at].order.values?.length
+										? 'lucide-grip-vertical'
+										: DIR_ICONS[rows[node.at].order.order || 'asc']
+								"
+								class="size-3.5"
+								aria-hidden="true"
+							/>
+							{{ row_words(rows[node.at]) }}
+						</button>
+						<button
+							type="button"
+							class="grid w-7 shrink-0 place-items-center rounded-r-4 border-l border-outline-gray-1 text-ink-gray-5 outline-none hover:bg-surface-gray-3 hover:text-ink-gray-8 focus-visible:ring-2 focus-visible:ring-outline-gray-3"
+							:aria-label="__('Remove {0}', [row_label(rows[node.at])])"
+							:title="__('Remove {0}', [row_label(rows[node.at])])"
+							data-order-remove
+							@click.stop="remove(node.at)"
+							@keydown.enter.space.stop
+						>
+							<span class="lucide-x size-3.5" aria-hidden="true" />
+						</button>
+					</div>
+				</template>
+			</Tree>
+		</div>
+	</Section>
+	<Section
+		v-if="grouped"
+		:title="__('Show')"
+		:can_add="false"
+		:count="1"
+		:divider="false"
+		data-section-show
+	>
+		<Item
+			icon="lucide-list-filter"
+			:label="show_value"
+			:removable="false"
+			:active="open?.what === 'show'"
+			:focus_key="`show:${ex.at.value}`"
+			data-row="show"
+			@open="open_show"
+		/>
 	</Section>
 	<PickerPopover
 		v-if="open"
@@ -262,15 +426,8 @@ function closed() {
 		@close="closed"
 	>
 		<template #editor="{ level, done }">
-			<ShowEditor
-				v-if="level.editor === 'show'"
-				:step="step"
-				:other_why="other_why"
-				:after="after"
-				:done="done"
-			/>
 			<EditorStep
-				v-else-if="level.editor === 'mine'"
+				v-if="level.editor === 'mine'"
 				:apply_label="__('Apply')"
 				:why_not="
 					mine_nodes(level.column).length

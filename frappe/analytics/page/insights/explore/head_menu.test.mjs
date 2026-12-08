@@ -48,8 +48,8 @@ test("a value's head sorts largest first and marks the sort that holds", () => {
   assert.deepEqual(
     out[0].options.map((o) => [o.label, o.selected]),
     [
-      ["Largest first", true],
-      ["Smallest first", false],
+      ["High to low", true],
+      ["Low to high", false],
     ]
   );
   assert.equal(out[1].options[0].label, "Filter by Count…");
@@ -91,7 +91,7 @@ test("an amount's head sorts largest and smallest, as a number's does", () => {
   );
   assert.deepEqual(
     out[0].options.map((o) => o.label),
-    ["Largest first", "Smallest first"]
+    ["High to low", "Low to high"]
   );
 });
 
@@ -133,5 +133,27 @@ test("a status's head sorts in its own order, said in its words (critic 7 #32)",
   assert.deepEqual(
     check[0].options.map((o) => o.label),
     ["No first", "Yes first"]
+  );
+});
+
+test("a head marks the order on its column when it is not the first (ticket 230)", () => {
+  const out = head_options(
+    { key: "count", label: "Count", type: "number" },
+    {
+      ...at,
+      sort: {
+        by: "customer",
+        order: "asc",
+        then: [{ by: "count", order: "asc" }],
+      },
+    },
+    act
+  );
+  assert.deepEqual(
+    out[0].options.map((o) => [o.label, o.selected]),
+    [
+      ["High to low", false],
+      ["Low to high", true],
+    ]
   );
 });
