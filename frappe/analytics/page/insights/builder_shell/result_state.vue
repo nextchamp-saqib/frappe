@@ -80,6 +80,9 @@ const role = computed(() =>
 			:error="kind === 'failed' || kind === 'refused' ? headline || ' ' : undefined"
 			:empty="kind === 'empty' || kind === 'first'"
 		>
+			<template v-if="$slots['title-suffix']" #title-suffix
+				><slot name="title-suffix"
+			/></template>
 			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
 			<template #error>
 				<div class="flex max-w-xs flex-col items-center gap-1 px-2" :role="role">

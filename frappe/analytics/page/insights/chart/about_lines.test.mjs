@@ -1,0 +1,94 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  about_lines,
+  currency_line,
+  result_about,
+  result_faults,
+} from "./about_lines.js";
+
+const not_converted = [
+  {
+    metric: "net",
+    to: "USD",
+    not_converted:
+      "No rate from INR to USD on or before 03-01-2025 in <b>Rates</b>",
+  },
+];
+const limited_by = [{ doctype: "Company", values: ["K"], count: 1 }];
+const left_out = [
+  { metric: "net", label: "Net", doctype: "Sales Invoice", rows: 3 },
+];
+
+test("only what is wrong now is a fault: a missing rate and rows left out, not a permission (choice 39 A)", () => {
+  const faults = result_faults({
+    convert: not_converted,
+    left_out,
+    limited_by,
+  });
+  assert.deepEqual(
+    faults.map((f) => [f.key, f.short]),
+    [
+      ["convert", "Not all in USD"],
+      ["left_out", "3 rows left out"],
+    ]
+  );
+  assert.equal(
+    faults[0].text,
+    "In each currency: No rate from INR to USD on or before 03-01-2025 in Rates"
+  );
+  // what the reader's permissions narrow is no fault: it waits behind the ⓘ
+  assert.deepEqual(result_faults({ limited_by }), []);
+  assert.deepEqual(result_about({ limited_by }), [
+    "Shows only what you can read: K",
+  ]);
+  // a converted result is no fault
+  assert.deepEqual(
+    result_faults({ convert: [{ metric: "net", to: "USD" }] }),
+    []
+  );
+  assert.deepEqual(result_faults(null), []);
+});
+
+test("rows left out that leave nothing are said by the empty result alone, not again as a fault", () => {
+  assert.deepEqual(
+    result_faults({ left_out, empty: { cause: "left_out", left_out } }),
+    []
+  );
+  assert.equal(
+    result_faults({ left_out: [{ ...left_out[0], rows: 1 }] })[0].short,
+    "1 row left out"
+  );
+});
+
+test("a chart's description: what is wrong leads, then its period, filters, Metrics, currency, freshness", () => {
+  const lines = about_lines({
+    period: "Last 12 months, from 01-01-2026",
+    filters: ["Status is Paid", "Status is Paid", ""],
+    metrics: [
+      ["Net Sales", "Is Return is No"],
+      ["Count", ""],
+    ],
+    currency: currency_line(" · in USD, at each day's rate"),
+    read: "rows as of 9:00, refreshed daily",
+    notes: ["Shows only what you can read: K"],
+    faults: [
+      { key: "convert", label: "Rate", text: "in each currency: no rate" },
+    ],
+  });
+  assert.deepEqual(
+    lines.map((l) => [l.label, l.words, Boolean(l.wrong)]),
+    [
+      ["Rate", "In each currency: no rate", true],
+      ["Period", "Last 12 months, from 01-01-2026", false],
+      ["Filters", "Status is Paid", false],
+      ["Metric", "Net Sales: Is Return is No", false],
+      ["Currency", "In USD, at each day's rate", false],
+      ["Read", "Rows as of 9:00, refreshed daily", false],
+      ["Note", "Shows only what you can read: K", false],
+    ]
+  );
+  // nothing to say is no line
+  assert.deepEqual(about_lines({}), []);
+});

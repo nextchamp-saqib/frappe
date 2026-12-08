@@ -1,22 +1,27 @@
 <script setup>
-// About this chart: what it shows (its description, period and filters: the line that used to
-// sit over every chart, one click away now, quiet screens rule 2), who made it and when, what it
-// is made from, and the dashboards it is on. Opens under the head's (i).
+// About this chart: its description (its words, period and dates, filters, currency and rate, how
+// fresh, and what is wrong now first: about_body.vue), who made it and when, what it is made from,
+// and the dashboards it is on. Opens under the ⓘ by the page's title (choice 39 A). Explore's
+// unsaved chart has no maker nor dashboards: its description and what it is made from.
 import { computed, onMounted, ref } from "vue";
 import { call, ItemListRow, Tooltip } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text } from "../errors.js";
 
+import AboutBody from "../chart/about_body.vue";
 import HeadMenu from "../builder_shell/head_menu.vue";
 import { value_formats } from "../builder_shell/result_format.js";
 import { dashboard_href, go } from "../explore_link.js";
 
 const props = defineProps({
 	anchor: { type: Object, default: null },
-	chart: { type: String, required: true },
-	// its description, period and filters, in a card's words
-	shows: { type: String, default: "" },
+	// the saved chart; none in Explore before it is saved
+	chart: { type: String, default: "" },
+	description: { type: String, default: "" },
+	// about_lines' parts (chart/about_lines.js)
+	parts: { type: Object, default: () => ({}) },
+	metric_names: { type: Array, default: () => [] },
 	// [{label, kind, icon}]: the DocTypes and Metrics it reads
 	made_from: { type: Array, default: () => [] },
 });
@@ -29,12 +34,13 @@ const open_used = ref(false);
 const error = ref("");
 
 onMounted(async () => {
+	if (!props.chart) return;
 	try {
 		const [d, used] = await Promise.all([
 			// the lists' call: it names the maker as the lists do (`owner_name`), not by login
 			call("frappe.analytics.page.insights.api.get_list", {
 				doctype: "Chart",
-				fields: ["name", "owner", "creation"],
+				fields: ["name", "owner", "creation", "description"],
 				filters: [["name", "=", props.chart]],
 				limit_page_length: 1,
 			}).then((rows) => rows?.[0]),
@@ -59,6 +65,20 @@ const created_by = computed(() => {
 	return owner === host.user ? __("You") : doc.value.owner_name || "";
 });
 
+// who made it and when, as the description's last lines
+const made = computed(() =>
+	props.chart
+		? [
+				{ key: "by", label: __("Created By"), words: created_by.value || "—" },
+				{
+					key: "on",
+					label: __("Created On"),
+					words: doc.value?.creation ? value_formats(host).day(doc.value.creation) : "—",
+				},
+		  ]
+		: []
+);
+
 function open_dashboard(d) {
 	emit("close");
 	go(host, dashboard_href(d.name));
@@ -66,21 +86,17 @@ function open_dashboard(d) {
 </script>
 
 <template>
-	<HeadMenu :anchor="anchor" :width="320" @close="emit('close')">
+	<HeadMenu :anchor="anchor" :width="360" @close="emit('close')">
 		<div class="flex flex-col gap-3 overflow-y-auto p-3 text-base" data-explore="about">
 			<div class="font-semibold text-ink-gray-8">{{ __("About this chart") }}</div>
-			<p v-if="shows" class="text-p-sm text-ink-gray-7" data-explore="about-shows">
-				{{ shows }}
-			</p>
+			<AboutBody
+				:description="doc?.description || description"
+				:parts="parts"
+				:metric_names="metric_names"
+				:more="made"
+				data-explore="about-shows"
+			/>
 			<p v-if="error" class="text-sm text-ink-red-4">{{ error }}</p>
-			<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-				<dt class="text-ink-gray-5">{{ __("Created By") }}</dt>
-				<dd class="truncate text-ink-gray-8">{{ created_by || "–" }}</dd>
-				<dt class="text-ink-gray-5">{{ __("Created On") }}</dt>
-				<dd class="text-ink-gray-8">
-					{{ doc?.creation ? value_formats(host).day(doc.creation) : "–" }}
-				</dd>
-			</dl>
 
 			<div class="flex flex-col gap-1">
 				<div class="flex items-center gap-1 text-sm font-medium text-ink-gray-5">
@@ -109,7 +125,7 @@ function open_dashboard(d) {
 				</ul>
 			</div>
 
-			<div class="flex flex-col gap-1">
+			<div v-if="chart" class="flex flex-col gap-1">
 				<div class="text-sm font-medium text-ink-gray-5">{{ __("Used in") }}</div>
 				<ItemListRow
 					as="button"

@@ -12,15 +12,17 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { result_note } from "../chart/chart_config.js";
-import ChartNote from "../chart/chart_note.vue";
+import { convert_words, reading_words } from "../chart/chart_config.js";
+import { currency_line, result_about, result_faults } from "../chart/about_lines.js";
 import NumberCard from "../builder_shell/number_card.vue";
 import { number_figures } from "../builder_shell/number_figures.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import Item from "../builder_shell/item.vue";
 import PanelTabs from "../builder_shell/panel_tabs.vue";
 import Section from "../builder_shell/section.vue";
-import { can_retry, error_text, stale_note } from "../errors.js";
+import { can_retry, clock_text, error_text, stale_note } from "../errors.js";
+import { failed_refresh, rows_from } from "../dataset/stored_words.js";
+import { today } from "../dates.js";
 import { describe_filters } from "../dashboard/card_filters.js";
 import { value_formats } from "../builder_shell/result_format.js";
 import { range_label } from "../dashboard/periods.js";
@@ -99,6 +101,7 @@ async function refresh() {
 		if (mine !== request) return;
 		result.value = answer;
 		shown_time = new Date();
+		shown_at.value = shown_time;
 		// amounts of several currencies no way reads apart: the engine's words
 		if (answer?.refused) refusal.value = answer.refused;
 	} catch (e) {
@@ -212,9 +215,62 @@ const list_filters = computed(() => {
 		out.unshift(`${label_of(spec.date_field)} ${range_label(spec.time.range, { __ })}`);
 	return out;
 });
-// what the reader's permissions let them read: said once over the result, whatever its shape
-// (a chart, a list, a table or no rows), as Explore says it (critic 5 A-6, C-8)
-const limited = computed(() => result_note(result.value, { __ }));
+// what is wrong now, said once over the result whatever its shape (a chart, a list, a table or no
+// rows), as Explore says it; the rest of its description is About's (choice 39 A)
+const when = () => ({ today: today(host.timezone), locale: host.locale });
+const faults = computed(() => {
+	const out = result_faults(result.value, { __, locale: host.locale });
+	const failed = failed_refresh(result.value?.dataset_reads, __, when());
+	if (failed)
+		out.push({
+			key: "refresh",
+			label: __("Refresh"),
+			text: `${failed.short}. ${failed.why}`,
+		});
+	return out;
+});
+const wrong_now = computed(() => Boolean(stale.value || faults.value.length || refusal.value));
+const shown_at = ref(null);
+const read_at = computed(() => (result.value ? shown_at.value : null));
+const about_parts = computed(() => {
+	const spec = props.chart.spec || {};
+	const r = result.value;
+	const live = clock_text(read_at.value, {
+		time_zone: host.timezone,
+		format: host.format,
+	}).replace(/^(\d{1,2}:\d{2}):\d{2}/, "$1");
+	const stored = r?.dataset_reads?.some((d) => d.stored);
+	return {
+		// a list says its period among its filters
+		period:
+			!is_list.value && spec.time?.range
+				? range_label(spec.time.range, { __, locale: host.locale }) +
+				  reading_words(r?.columns || [], { __ })
+				: "",
+		filters: is_list.value
+			? list_filters.value
+			: describe_filters(spec.filters || [], {
+					__,
+					apart: r?.in_each_currency?.filters || [],
+					label_of,
+					field_of,
+					...value_formats(host),
+			  }),
+		currency: currency_line(convert_words(r?.convert, { __ }, { why_said: true })),
+		read: stored
+			? rows_from(r.dataset_reads, __, when())
+			: live
+			? __("Live, at {0}", [live])
+			: "",
+		notes: [...result_about(r, { __ }), ...(number_card.value?.notes || [])],
+		faults: [
+			...(stale.value
+				? [{ key: "stale", label: __("Refresh"), text: stale.value.text }]
+				: []),
+			...faults.value,
+		],
+	};
+});
 const why = computed(() => why_fixed(props.chart.spec, __));
 const note = computed(() =>
 	is_list.value
@@ -227,7 +283,7 @@ const note = computed(() =>
 		: __("Explore cannot change this yet: {0}. You can view it and export it.", [why.value])
 );
 
-defineExpose({ refresh, result, made_from });
+defineExpose({ refresh, result, made_from, about_parts, wrong_now });
 </script>
 
 <template>
@@ -296,15 +352,22 @@ defineExpose({ refresh, result, made_from });
 			:aria-label="__('Result')"
 			data-builder-main
 		>
+			<!-- what is wrong now, the one thing said unasked (choice 39 A): a Refresh that failed
+			(the one Retry, critic 6 #28), an amount with no rate, rows left out -->
 			<Alert
-				v-if="stale"
+				v-if="stale || faults.length"
 				theme="amber"
-				:title="stale.text"
-				:description="stale.description"
-				data-explore="stale"
+				:title="stale?.text || faults.map((f) => f.text).join(' · ')"
+				:description="
+					stale
+						? [stale.description, ...faults.map((f) => f.text)]
+								.filter(Boolean)
+								.join(' · ')
+						: ''
+				"
+				:data-explore="stale ? 'stale' : 'wrong'"
 			>
-				<!-- the one Retry (critic 6 #28) -->
-				<template #actions>
+				<template v-if="stale" #actions>
 					<Button
 						size="sm"
 						variant="subtle"
@@ -315,7 +378,6 @@ defineExpose({ refresh, result, made_from });
 				</template>
 			</Alert>
 			<CurrencyRefusal v-if="refusal" :refused="refusal" />
-			<ChartNote v-if="limited && !refusal" :note="limited" data-explore="limited" />
 			<!-- a Number is the one number card every screen draws (number_figures.js): a figure per
 			currency or company, never one sum of two; several figures take the result's width, so a
 			figure turns short only when the room the page has cannot hold it whole (critic 7 #14) -->

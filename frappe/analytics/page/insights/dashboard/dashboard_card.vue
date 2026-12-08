@@ -16,12 +16,14 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
-import { convert_words, reading_words, result_note } from "../chart/chart_config.js";
+import { convert_words, reading_words } from "../chart/chart_config.js";
+import { currency_line, result_about, result_faults } from "../chart/about_lines.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
 import { value_formats } from "../builder_shell/result_format.js";
 import ResultView from "../explore/result_view.vue";
+import CardAbout from "./card_about.vue";
 import CardActions from "./card_actions.vue";
 import { has_values, number_figures, period_of_spec } from "../builder_shell/number_figures.js";
 import { today } from "../dates.js";
@@ -31,7 +33,6 @@ import {
 	describe_filters,
 	has_day_filter,
 	implied_by_own,
-	joined_conditions,
 	not_held_filters,
 	own_period_filter,
 	period_note,
@@ -50,7 +51,8 @@ import {
 	is_permission_error,
 	spec_as_run,
 } from "./use_dashboard.js";
-import { can_retry, stale_note } from "../errors.js";
+import { can_retry, clock_text, stale_note } from "../errors.js";
+import { made_from_spec } from "../explore/made_from.js";
 import { failure_actions, read_failure } from "../data_source/words.js";
 import { go } from "../explore_link.js";
 import { card_as_of, failed_refresh } from "../dataset/stored_words.js";
@@ -152,6 +154,7 @@ const same_question = () =>
 const REFRESH_AT = 6; // props.refresh_key's place in request_key
 let shown_question = null;
 let shown_time = null;
+const read_at = ref(null);
 const stale = ref(null);
 
 async function load() {
@@ -199,6 +202,7 @@ async function load() {
 		data.value = answer;
 		shown_question = asked;
 		shown_time = new Date();
+		read_at.value = shown_time;
 	} catch (e) {
 		if (id !== request) return;
 		if (can_retry(e) && data.value && asked === shown_question) {
@@ -402,22 +406,72 @@ const notes = computed(() => {
 		);
 	return note ? [...out, note] : out;
 });
-// the info mark says the bar's misses and what the reader's User Permissions let them read
-// ("Shows what you can read: Kaveri Traders"), which the subtitle does not lead with; and what
-// the quiet subtitle leaves out: the description, the period's days and currency, when stored
-// rows are from, and the card's own filters (quiet-screens rule 2)
-const info_notes = computed(() => {
-	const limited = result_note(result.value, { __ });
-	const about = [
-		String(own_options.value.description || "").trim(),
-		period_text.value !== period_name.value ? period_text.value : "",
-		as_of.value,
-		joined_conditions(own_filters_text.value, __),
-	]
-		.filter(Boolean)
-		.map((why, k) => ({ key: `(about ${k})`, why: why[0].toUpperCase() + why.slice(1) }));
-	return [...notes.value, ...about, ...(limited ? [{ key: "(limited)", why: limited }] : [])];
+// the ⓘ by the title holds its description (choice 39 A, quiet-screens rule 2): its period and
+// its dates, its own filters, the Metrics' filters, its currency and rate, how fresh, what the
+// reader's User Permissions narrow ("Shows only what you can read: Kaveri Traders") and what the
+// bar did not reach. What is wrong now turns it amber, and leads it
+const faults = computed(() => result_faults(result.value, { __, locale: host.locale }));
+const wrong = computed(() =>
+	Boolean(
+		faults.value.length ||
+			stale.value ||
+			refresh_failed.value ||
+			["refused", "currencies"].includes(state.value)
+	)
+);
+const about_parts = computed(() => {
+	const live = clock_text(read_at.value, {
+		time_zone: host.timezone,
+		format: host.format,
+	}).replace(/^(\d{1,2}:\d{2}):\d{2}/, "$1");
+	// the days a named period covers, where its name does not say them ("Last fiscal year")
+	const covers = result.value?.covers;
+	const day = value_formats(host).day;
+	const period =
+		period_only.value && covers?.from && covers?.end && !/\d/.test(period_only.value)
+			? __("{0}: {1} to {2}", [period_only.value, day(covers.from), day(covers.end)])
+			: period_only.value;
+	return {
+		period:
+			period &&
+			period + (is_number.value ? "" : reading_words(result.value?.columns || [], { __ })),
+		filters: own_filters_text.value,
+		currency: currency_line(convert_words(result.value?.convert, { __ }, { why_said: true })),
+		read: as_of.value || (live && result.value ? __("Live, at {0}", [live]) : ""),
+		notes: result_about(result.value, { __ }),
+		faults: [
+			...(stale.value
+				? [{ key: "stale", label: __("Refresh"), text: stale.value.text }]
+				: []),
+			...(refresh_failed.value
+				? [
+						{
+							key: "refresh",
+							label: __("Refresh"),
+							text: `${refresh_failed.value.short}. ${refresh_failed.value.why}`,
+						},
+				  ]
+				: []),
+			...(state.value === "refused" && error.value?.message
+				? [{ key: "refused", label: __("Refused"), text: error.value.message }]
+				: []),
+			...faults.value,
+		],
+	};
 });
+// the chart's description, in its maker's words: the Chart's own, else an unsaved one's options
+const own_description = computed(
+	() =>
+		data.value?.chart?.description ||
+		props.item.chart_doc?.description ||
+		own_options.value.description ||
+		""
+);
+const metric_names = computed(() =>
+	made_from_spec(own_spec.value, __)
+		.filter((m) => m.icon === "lucide-hash")
+		.map((m) => m.label)
+);
 const own_options = computed(() => {
 	if (ex.value) return ex.value.chart_options.value || {};
 	return data.value?.chart?.options || props.item.chart_doc?.options || {};
@@ -433,15 +487,6 @@ const own_date_words = computed(() => {
 	const r = own_date.value?.range;
 	if (!r) return "";
 	return r.words ? __(r.words) : range_label(r, { __, locale: host.locale });
-});
-const period_text = computed(() => {
-	const text = period_only.value;
-	if (!text) return text;
-	// a value in one currency says so after its period, a Number too (M3)
-	const words = convert_words(result.value?.convert, { __ });
-	return is_number.value
-		? text + words
-		: text + reading_words(result.value?.columns || [], { __ }) + words;
 });
 const period_only = computed(() => {
 	if (rows_mode.value) return "";
@@ -888,9 +933,18 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					@open="open_figure"
 					@retry="on_state_action('retry')"
 				>
+					<template #title-suffix>
+						<CardAbout
+							:title="title"
+							:description="own_description"
+							:parts="about_parts"
+							:metric_names="metric_names"
+							:notes="notes"
+							:wrong="wrong"
+						/>
+					</template>
 					<template #actions>
 						<CardActions
-							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -908,9 +962,18 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:subtitle="subtitle"
 					data-card-currencies
 				>
+					<template #title-suffix>
+						<CardAbout
+							:title="title"
+							:description="own_description"
+							:parts="about_parts"
+							:metric_names="metric_names"
+							:notes="notes"
+							:wrong="wrong"
+						/>
+					</template>
 					<template #actions>
 						<CardActions
-							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -943,9 +1006,18 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:card="false"
 					:on-point-click="editing ? null : on_point_click"
 				>
+					<template #title_suffix>
+						<CardAbout
+							:title="title"
+							:description="own_description"
+							:parts="about_parts"
+							:metric_names="metric_names"
+							:notes="notes"
+							:wrong="wrong"
+						/>
+					</template>
 					<template #actions>
 						<CardActions
-							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -962,9 +1034,18 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:subtitle="subtitle"
 					data-card-list
 				>
+					<template #title-suffix>
+						<CardAbout
+							:title="title"
+							:description="own_description"
+							:parts="about_parts"
+							:metric_names="metric_names"
+							:notes="notes"
+							:wrong="wrong"
+						/>
+					</template>
 					<template #actions>
 						<CardActions
-							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -1029,9 +1110,18 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 					:class="is_number ? 'min-h-[100px]' : ''"
 					@action="on_state_action"
 				>
+					<template #title-suffix>
+						<CardAbout
+							:title="title"
+							:description="own_description"
+							:parts="about_parts"
+							:metric_names="metric_names"
+							:notes="notes"
+							:wrong="wrong"
+						/>
+					</template>
 					<template #actions>
 						<CardActions
-							:notes="info_notes"
 							:title="title"
 							:editing="editing"
 							:loading="loading"
@@ -1063,6 +1153,23 @@ const INSET = "[&>[data-slot=chart-container]]:pt-1.5 [&_[data-slot=chart-card]]
 						:loading="refreshing"
 						@click="refresh_now"
 					/>
+				</div>
+				<!-- what is wrong now with what it shows, in short: its ⓘ, amber, says it whole -->
+				<div
+					v-if="faults.length && !stale && !refresh_failed"
+					class="flex shrink-0 items-center gap-2 pt-2 text-p-sm text-ink-gray-6"
+					:class="on_number_card ? 'px-1' : ''"
+					role="status"
+					:title="faults.map((f) => f.text).join(' · ')"
+					data-card-wrong
+				>
+					<span
+						class="lucide-triangle-alert size-4 shrink-0 text-ink-amber-6"
+						aria-hidden="true"
+					/>
+					<span class="min-w-0 flex-1 truncate">{{
+						faults.map((f) => f.short).join(" · ")
+					}}</span>
 				</div>
 				<!-- a Refresh that failed: the card keeps what it showed and says when that was from -->
 				<div

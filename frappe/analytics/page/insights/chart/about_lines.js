@@ -1,0 +1,109 @@
+// A chart's description, as its ⓘ by the title says it (choice 39 A, quiet screens rule 2): its
+// period and dates, its filters, its currency and rate, how fresh it is. None of it shows unasked.
+// What is wrong now, for this chart, and asks the person to act (`result_faults`) is the one thing
+// said unasked: an amber line over the chart, an amber ⓘ on a card.
+// Pure, so it is tested with `node --test`.
+import { convert_note, left_out_note, limited_note } from "./chart_config.js";
+
+const ID = (s, a = []) => s.replace(/\{(\d+)\}/g, (_, k) => a[k]);
+const said = (__) => (text, args) => (__ || ID)(text, args);
+const first_up = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+/** What is wrong now with a result, each `{key, label, text, short}`: an amount not converted for a
+ * missing rate, rows left out for their currencies. Rows left out that leave nothing to show are
+ * said once, by the empty result in their place. */
+export function result_faults(result, env = {}) {
+	const out = [];
+	const convert = convert_note(result?.convert, env);
+	if (convert) {
+		const to = [...new Set((result.convert || []).map((c) => c.to).filter(Boolean))];
+		out.push({
+			key: "convert",
+			label: said(env.__)("Rate"),
+			text: convert,
+			short: to.length === 1 ? said(env.__)("Not all in {0}", [to[0]]) : convert,
+		});
+	}
+	if (result?.empty?.cause !== "left_out") {
+		const left = left_out_note(result?.left_out, env);
+		if (left) {
+			const rows = (result.left_out || []).reduce((n, l) => n + (l.rows || 0), 0);
+			out.push({
+				key: "left_out",
+				label: said(env.__)("Left out"),
+				text: left,
+				short:
+					rows === 1
+						? said(env.__)("1 row left out")
+						: said(env.__)("{0} rows left out", [
+								Number(rows).toLocaleString(env.locale || undefined),
+						  ]),
+			});
+		}
+	}
+	return out;
+}
+
+/** What a result says of itself that is not wrong: what the reader's permissions narrow, and
+ * periods too many to fill. Behind the ⓘ. */
+export function result_about(result, env = {}) {
+	return [
+		limited_note(result?.limited_by, env),
+		result?.empty_periods_not_filled
+			? said(env.__)("Too many points to fill: a period with no rows shows no value.")
+			: "",
+	].filter(Boolean);
+}
+
+/** The lines of a chart's description, in the order the ⓘ says them, each `{key, label, words}`
+ * with `wrong` on what is wrong now. Empty parts are left out.
+ * `period`: its name and dates; `filters`: its own conditions, said; `metrics`: `[name, words]` of
+ * the saved Metrics it counts by that hold filters; `currency`: "In USD, at each day's rate";
+ * `read`: how fresh; `shows`: the first N it shows; `notes`: what else it says of itself;
+ * `faults`: `result_faults`' and the screen's own (a Refresh that failed). */
+export function about_lines(
+	{
+		period = "",
+		filters = [],
+		metrics = [],
+		currency = "",
+		read = "",
+		shows = "",
+		notes = [],
+		faults = [],
+	} = {},
+	__ = ID
+) {
+	const t = said(__);
+	const lines = [
+		["period", t("Period"), period],
+		["filters", t("Filters"), [...new Set(filters.filter(Boolean))].join(` ${t("and")} `)],
+		...metrics
+			.filter(([, words]) => words)
+			.map(([name, words]) => [`metric:${name}`, t("Metric"), `${name}: ${words}`]),
+		["currency", t("Currency"), currency],
+		["shows", t("Shows"), shows],
+		["read", t("Read"), read],
+		...notes.filter(Boolean).map((n, k) => [`note:${k}`, t("Note"), n]),
+	]
+		.filter(([, , words]) => words)
+		.map(([key, label, words]) => ({ key, label, words: first_up(String(words).trim()) }));
+	const wrong = faults
+		.filter((f) => f?.text)
+		.map((f) => ({
+			key: `wrong:${f.key}`,
+			label: f.label || t("Wrong"),
+			words: first_up(f.text),
+			wrong: true,
+		}));
+	return [...wrong, ...lines];
+}
+
+/** A currency part said after a period (" · in USD, at each day's rate") as its own line. */
+export function currency_line(words) {
+	return first_up(
+		String(words || "")
+			.replace(/^\s*·\s*/, "")
+			.trim()
+	);
+}
