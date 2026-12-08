@@ -39,13 +39,13 @@ describe("a home Metric is frappe-ui's NumberCard, with only what it draws (choi
     assert.doesNotMatch(card.tooltip, /478/);
   });
 
-  test("no value is NumberCard's dash, the reason on hover", () => {
+  test("no value is NumberCard's dash, with no sentence on hover (rule 4)", () => {
     const card = tile_card(
       { figures: [{ value: 0 }] },
       { ...opts, empty: true, empty_message: "No Purchase Invoices this month" }
     );
     assert.equal(card.value, null);
-    assert.equal(card.tooltip, "No Purchase Invoices this month");
+    assert.equal(card.tooltip, "");
   });
 
   test("the tile draws frappe-ui's NumberCard, not a card of our own, and passes it no change", () => {
@@ -57,5 +57,7 @@ describe("a home Metric is frappe-ui's NumberCard, with only what it draws (choi
     assert.doesNotMatch(source, /builder_shell\/number_card\.vue/);
     assert.doesNotMatch(source, /subtitle/);
     assert.doesNotMatch(source, /:delta/);
+    // every home Metric is certified: a mark on each card says one thing four times (rule 3)
+    assert.doesNotMatch(source, /badge-check|metric\.certified/);
   });
 });

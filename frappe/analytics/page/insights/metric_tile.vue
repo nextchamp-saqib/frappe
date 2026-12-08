@@ -12,9 +12,7 @@ import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
 import { has_values, number_figures } from "./builder_shell/number_figures.js";
-import { number_empty } from "./empty_words.js";
 import { metric_href } from "./explore_link.js";
-import { plural } from "./explore/state.js";
 import { tile_card } from "./metric_tile.js";
 
 const props = defineProps({
@@ -67,27 +65,11 @@ const empty = computed(
 		!result.value.refused &&
 		(Boolean(nothing_yet.value) || !has_values(result.value.columns, result.value.rows))
 );
-// why there is no value, on hover over the card's dash (quiet screens, rule 2)
-const empty_message = computed(() => {
-	if (!empty.value) return "";
-	const doctype = props.metric.doctype || props.metric.document_type;
-	return number_empty(
-		{
-			result: result.value,
-			number: number.value,
-			many: doctype ? plural(__(doctype)) : "",
-			title: __(props.metric.metric_name || props.metric.name),
-			own_period: __("Last 12 months"),
-		},
-		__
-	).message;
-});
 const card = computed(() =>
 	tile_card(number.value, {
 		locale: host.locale,
 		formats: host.number_formats,
 		empty: empty.value,
-		empty_message: empty_message.value,
 	})
 );
 
@@ -109,7 +91,8 @@ function on_click(event) {
 			data-metric-tile
 			@click="on_click"
 		>
-			<!-- as tall as its row's others: a card with no change keeps the grid's line -->
+			<!-- as tall as its row's others; no Certified mark: every home Metric is certified, so it would
+			     say the same on each card (quiet screens, rule 3) -->
 			<NumberCard
 				class="h-full"
 				:title="__(metric.metric_name || metric.name)"
@@ -118,13 +101,6 @@ function on_click(event) {
 				:loading="loading"
 				:error="result?.refused?.says || ''"
 			>
-				<template v-if="metric.certified" #title-suffix>
-					<span
-						class="lucide-badge-check size-3.5 text-ink-gray-4"
-						role="img"
-						:aria-label="__('Certified')"
-					/>
-				</template>
 				<template #error="{ error }">
 					<div class="line-clamp-2 text-p-sm text-ink-gray-7" role="alert">
 						{{ error }}
