@@ -345,17 +345,16 @@ const widest = computed(() => {
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 // the grid's cells hold their own padding (px-2, both sides): a track is its text and that
 const GRID_PAD = 16;
-const GRID_ICON = 18; // a head's kind icon and its gap
+// a head's kind icon and its gap: the head's words give it room, so a value is not cut for an icon
+const GRID_ICON = 18;
 const padded = (c) => {
 	const add = (x) => (x ? x + GRID_PAD : x);
 	if (c.fixed != null) return { ...c, fixed: c.fixed + GRID_PAD };
-	const head = c.head ? c.head + GRID_PAD + GRID_ICON : c.head;
-	const head_word = c.head_word ? c.head_word + GRID_PAD + GRID_ICON : c.head_word;
 	return {
 		...c,
 		value: add(c.value),
-		head,
-		head_word,
+		head: add(c.head),
+		head_word: add(c.head_word),
 		keep: add(c.keep),
 		name: add(c.name),
 		distinct: add(c.distinct),

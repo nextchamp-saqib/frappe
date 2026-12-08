@@ -77,7 +77,7 @@ const head_icon = (c) =>
 const NUMBER = {
 	key: "\u0000n",
 	label: "",
-	width: "3rem",
+	width: "2rem",
 	align: "end",
 	muted: true,
 	sortable: false,
