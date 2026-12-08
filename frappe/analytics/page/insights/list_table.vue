@@ -345,8 +345,9 @@ const widest = computed(() => {
 	});
 });
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-// the grid's cells hold their own padding (px-2, both sides): a track is its text and that
-const GRID_PAD = 16;
+// the grid's cells hold their own padding (px-2, both sides) and their line (border-r): a track
+// is its text and those
+const GRID_PAD = 17;
 const padded = (c) => {
 	const add = (x) => (x ? x + GRID_PAD : x);
 	if (c.fixed != null) return { ...c, fixed: c.fixed + GRID_PAD };
