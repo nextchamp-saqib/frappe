@@ -163,7 +163,7 @@ const reading = computed(() =>
 );
 function open_grain() {
 	return {
-		title: __("Each row is a level for one"),
+		title: __("Each row is the level of which period?"),
 		placeholder: __("Search"),
 		noun: __("period"),
 		current: doc.over_time === "snapshot" ? `grain:${doc.grain || "month"}` : null,
@@ -267,7 +267,7 @@ function date_root() {
 						{
 							key: READ_SNAPSHOT,
 							label: __("Level for the month"),
-							hint: __("like monthly revenue"),
+							hint: __("like MRR"),
 							icon: "lucide-calendar-check",
 							disabled: !dated,
 							title: dated ? "" : __("Pick a date first"),

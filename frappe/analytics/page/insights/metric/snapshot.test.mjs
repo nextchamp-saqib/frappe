@@ -122,3 +122,52 @@ test("a table of a level by month says its Total is the range's last month", () 
     "Total"
   );
 });
+
+test("Explore greys a date's grains finer than a level's, saying why", async () => {
+  const { grey_finer_grains } = await import("../explore/level_grain.js");
+  const { INTERVALS } = await import("../explore/state.js");
+  // what levels.grain_level gives (levels.js needs the page's frappe-ui)
+  const grain_level = () => ({
+    groups: [
+      {
+        label: "",
+        items: INTERVALS.filter((i) => !i.datetime).map((i) => ({
+          key: i.value,
+          label: i.label,
+        })),
+      },
+    ],
+  });
+  const field = {
+    fieldname: "posting_date",
+    label: "Posting Date",
+    fieldtype: "Date",
+  };
+  const list = () => ({
+    groups: [
+      {
+        label: "",
+        items: [{ key: "posting_date", field, next: () => grain_level(field) }],
+      },
+    ],
+  });
+  const columns = [
+    { name: "period", kind: "time" },
+    { ...level, label: "Recurring Revenue" },
+  ];
+  const items = grey_finer_grains(list(), columns).groups[0].items[0].next()
+    .groups[0].items;
+  const by = Object.fromEntries(items.map((it) => [it.key, it]));
+  assert.equal(by.Daily.disabled, true);
+  assert.equal(
+    by.Weekly.title,
+    "Recurring Revenue is read by month: group by month or longer"
+  );
+  assert.ok(
+    !by.Monthly.disabled && !by.Quarterly.disabled && !by.Yearly.disabled
+  );
+  // a result with no level keeps every grain
+  const flow = grey_finer_grains(list(), [columns[0]]).groups[0].items[0].next()
+    .groups[0].items;
+  assert.ok(flow.every((it) => !it.disabled));
+});

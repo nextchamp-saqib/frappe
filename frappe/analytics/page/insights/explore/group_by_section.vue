@@ -54,6 +54,7 @@ import {
 import { order_words, orderable_groups, show_words } from "./order.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { ranges_kind, site_number } from "./ranges.js";
+import { grey_finer_grains } from "./level_grain.js";
 
 const emit = defineEmits(["closed"]);
 const num = site_number(useHost());
@@ -166,6 +167,7 @@ const root = computed(() => {
 	const related = related_group(ex, groupable);
 	if (related) level.groups.push(related);
 	with_which(level);
+	grey_finer_grains(level, ex.result.value?.columns);
 	// a field grouped already is marked; picked again, it is that grouping, never a second (B-1)
 	if (open.value.index === -1) mark_grouped(level);
 	// the way to a second step (grammar S5): its own Group By opens under the line that names it
