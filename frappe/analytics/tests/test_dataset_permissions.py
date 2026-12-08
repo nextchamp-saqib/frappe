@@ -277,7 +277,11 @@ class TestUserPermissionsOnADataset(IntegrationTestCase):
 		frappe.clear_document_cache("Dataset", far.name)
 		self.allow("Currency", "USD")
 		self.as_reader()
-		with patch.object(datasets, "source_connection", lambda name, label: datasets.own_connection()):
+		with (
+			patch.object(datasets, "source_connection", lambda name, label: datasets.own_connection()),
+			# its kind's read is the framework's, whatever this site's database is (`sources`)
+			patch.object(datasets, "source_type", return_value="MariaDB"),
+		):
 			self.assertEqual(total(FAR), 90)
 
 	def test_a_currency_column_lists_only_the_currencies_of_the_rows_a_reader_sees(self):

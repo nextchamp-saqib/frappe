@@ -234,7 +234,18 @@ class DuckDBFile(Connector):
 	has_password = False
 
 	def check(self, settings):
-		self.path(settings)
+		self.check_file(self.path(settings))
+
+	def check_file(self, path: str):
+		"""Refuse a file that is no DuckDB database, by the mark DuckDB writes at its start."""
+		from frappe.analytics import datasets
+
+		with open(path, "rb") as f:
+			head = f.read(12)
+		if head[8:12] != b"DUCK":
+			raise datasets.SourceError(
+				_("{0} is not a DuckDB database file").format(frappe.bold(os.path.basename(path)))
+			)
 
 	def path(self, settings) -> str:
 		"""The file's path on the server: an attached private File's, or a name resolved inside the
@@ -291,7 +302,11 @@ class DuckDBFile(Connector):
 						"it is being written by another program: read it again in a minute, or make the Dataset Stored"
 					)
 				) from None
-			raise datasets.SourceError(_("its file could not be opened"), said) from None
+			self.check_file(path)
+			# DuckDB's words name the file's path on the server
+			raise datasets.SourceError(
+				_("its file could not be opened"), said.replace(path, os.path.basename(path))
+			) from None
 		return con
 
 	def read(self, con, sql, timeout):

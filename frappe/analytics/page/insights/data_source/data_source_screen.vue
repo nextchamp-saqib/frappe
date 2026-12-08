@@ -330,7 +330,14 @@ const discard_question = pending_question(discarding);
 function unsaved() {
 	if (!ready.value || refused.value || left.value) return false;
 	if (is_new.value)
-		return Boolean(src.host || src.database_name || src.username || password.value);
+		return Boolean(
+			src.host ||
+				src.database_name ||
+				src.username ||
+				src.duckdb_file ||
+				src.file_name ||
+				password.value
+		);
 	return dirty.value;
 }
 ask_before_leaving(host, unsaved, () => discard_question.ask());
