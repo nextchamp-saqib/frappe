@@ -49,6 +49,8 @@ const props = defineProps({
 	refresh_asking: { type: Boolean, default: false },
 	// a Query Dataset (ticket 210): always stored; the roles on it that cannot read an input (R232)
 	query_kind: { type: Boolean, default: false },
+	// a File Dataset: its rows are its file's, read on every view, nothing kept
+	file_kind: { type: Boolean, default: false },
 	wider: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["refresh"]);
@@ -247,7 +249,7 @@ if (props.can_write)
 			</template>
 		</Section>
 		<StoredRows
-			v-if="can_write || stored_state"
+			v-if="(can_write || stored_state) && !file_kind"
 			:doc="doc"
 			:can_write="can_write"
 			:state="stored_state"

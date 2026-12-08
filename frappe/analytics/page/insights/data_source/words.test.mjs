@@ -5,7 +5,10 @@ import assert from "node:assert/strict";
 import {
   account_words,
   default_port,
+  file_name_of,
+  kind_options,
   missing,
+  takes,
   outcome_theme,
   failure_actions,
   read_failure,
@@ -15,6 +18,45 @@ import {
 test("the port follows the type", () => {
   assert.equal(default_port("MariaDB"), 3306);
   assert.equal(default_port("Postgres"), 5432);
+  assert.equal(default_port("ClickHouse"), 8123);
+  assert.equal(default_port("DuckDB"), null);
+});
+
+test("a DuckDB file needs a file or a name, not both, and no account", () => {
+  const s = { database_type: "DuckDB", duckdb_file: "", file_name: "" };
+  assert.equal(
+    missing(s),
+    "Upload its file, or give a name in the analytics folder"
+  );
+  assert.equal(missing({ ...s, file_name: "billing.duckdb" }), "");
+  assert.equal(missing({ ...s, duckdb_file: "/private/files/b.duckdb" }), "");
+  assert.equal(
+    missing({ ...s, duckdb_file: "/private/files/b.duckdb", file_name: "b" }),
+    "Give an uploaded file or a name in the folder, not both"
+  );
+});
+
+test("a kind this server lacks the extra of is listed, greyed, with what it needs", () => {
+  const options = kind_options([
+    { name: "MariaDB", missing: null },
+    {
+      name: "ClickHouse",
+      missing: "needs the clickhouse extra: ask the server's admin",
+    },
+  ]);
+  assert.deepEqual(options[0], {
+    label: "MariaDB",
+    value: "MariaDB",
+    disabled: false,
+  });
+  assert.equal(options[1].disabled, true);
+  assert.match(options[1].label, /^ClickHouse: needs the clickhouse extra/);
+  assert.equal(takes({ fields: ["duckdb_file", "file_name"] }, "host"), false);
+  assert.equal(takes(undefined, "host"), true);
+  assert.equal(
+    file_name_of("/private/files/Bill%20ing.duckdb"),
+    "Bill ing.duckdb"
+  );
 });
 
 test("the account's three states", () => {

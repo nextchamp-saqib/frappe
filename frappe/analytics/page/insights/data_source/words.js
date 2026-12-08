@@ -4,8 +4,8 @@
 
 const same = (text, args = []) => text.replace(/\{(\d+)\}/g, (_, i) => args[i] ?? "");
 
-export const TYPES = ["MariaDB", "Postgres"];
-export const PORTS = { MariaDB: 3306, Postgres: 5432 };
+export const TYPES = ["MariaDB", "Postgres", "DuckDB", "ClickHouse"];
+export const PORTS = { MariaDB: 3306, Postgres: 5432, ClickHouse: 8123 };
 
 /** The port a database type listens on when none is given. */
 export const default_port = (type) => PORTS[type] || null;
@@ -22,8 +22,33 @@ export function blank_source() {
 		schema: "",
 		username: "",
 		ssl_mode: "Required",
+		duckdb_file: "",
+		file_name: "",
 	};
 }
+
+/** The kinds (`api.get_source_kinds`) as its select lists them: one whose extra this server lacks
+ * is listed, greyed, with what it needs. */
+export function kind_options(kinds) {
+	return kinds.map((k) => ({
+		label: k.missing ? `${k.name}: ${k.missing}` : k.name,
+		value: k.name,
+		disabled: Boolean(k.missing),
+	}));
+}
+
+/** Whether a kind takes a setting; a kind not known yet takes a database's. */
+export function takes(kind, field) {
+	return kind ? kind.fields.includes(field) : field !== "duckdb_file" && field !== "file_name";
+}
+
+/** A file's name, from its URL. */
+export const file_name_of = (url) =>
+	decodeURIComponent(
+		String(url || "")
+			.split("/")
+			.pop()
+	);
 
 // the fields a test or a save sends, and that an unsaved change is found in
 export const FIELDS = [
@@ -35,12 +60,22 @@ export const FIELDS = [
 	"schema",
 	"username",
 	"ssl_mode",
+	"duckdb_file",
+	"file_name",
 ];
 export const settings_of = (s) =>
 	JSON.stringify(FIELDS.map((f) => (s[f] === "" || s[f] === undefined ? null : String(s[f]))));
 
 /** What is missing before it can be tested or saved, or "". */
 export function missing(source, { saved = false, password = "" } = {}, __ = same) {
+	if (source.database_type === "DuckDB") {
+		const named = String(source.file_name || "").trim();
+		if (!source.duckdb_file && !named)
+			return __("Upload its file, or give a name in the analytics folder");
+		if (source.duckdb_file && named)
+			return __("Give an uploaded file or a name in the folder, not both");
+		return "";
+	}
 	if (!String(source.host || "").trim()) return __("Give its host");
 	if (!String(source.database_name || "").trim()) return __("Give its database");
 	if (!String(source.username || "").trim()) return __("Give its user");

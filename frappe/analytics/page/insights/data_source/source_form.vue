@@ -4,16 +4,18 @@
 // password is never shown, not even as dots of its length: the field says it is kept, and Replace
 // opens an empty one.
 import { computed, nextTick, ref, watch } from "vue";
-import { Button, FormControl, Password } from "frappe-ui";
+import { Button, ErrorMessage, FileUploader, FormControl, Password } from "frappe-ui";
 import { translate as __ } from "@framework/ui/utils";
 
-import { default_port, TYPES } from "./words.js";
+import { default_port, file_name_of, kind_options, takes, TYPES } from "./words.js";
 
 const props = defineProps({
 	// the source as the page holds it: its fields change in place
 	source: { type: Object, required: true },
 	// a password is kept on the site: shown as kept, and only replaced
 	kept: { type: Boolean, default: false },
+	// the kinds the server knows (`api.get_source_kinds`); empty while they load
+	kinds: { type: Array, default: () => [] },
 });
 const password = defineModel("password", { type: String, default: "" });
 const replacing = ref(false);
@@ -38,7 +40,17 @@ function keep() {
 }
 
 const s = computed(() => props.source);
-const TYPE_OPTIONS = TYPES.map((t) => ({ label: t, value: t }));
+const TYPE_OPTIONS = computed(() =>
+	props.kinds.length ? kind_options(props.kinds) : TYPES.map((t) => ({ label: t, value: t }))
+);
+const kind = computed(() => props.kinds.find((k) => k.name === s.value.database_type));
+const has = (field) => takes(kind.value, field);
+const is_file = computed(() => s.value.database_type === "DuckDB");
+// an upload names the file; a name in the folder is the other way
+function uploaded(file) {
+	s.value.duckdb_file = file.file_url;
+	s.value.file_name = "";
+}
 const SSL_OPTIONS = [
 	{ label: __("Off"), value: "Off" },
 	{ label: __("Required"), value: "Required" },
@@ -51,7 +63,7 @@ watch(
 			s.value.port = default_port(t);
 	}
 );
-const postgres = computed(() => s.value.database_type === "Postgres");
+const postgres = computed(() => has("schema"));
 </script>
 
 <template>
@@ -76,7 +88,75 @@ const postgres = computed(() => s.value.database_type === "Postgres");
 						data-field="schema"
 					/>
 				</div>
-				<div class="flex flex-col gap-4">
+				<div v-if="is_file" class="flex flex-col gap-4" data-duckdb-file>
+					<div class="flex flex-col gap-1.5">
+						<span class="text-xs text-ink-gray-5">{{ __("File") }}</span>
+						<FileUploader
+							:file-types="['.duckdb', '.db']"
+							:private="true"
+							@success="uploaded"
+						>
+							<template #default="{ openFileSelector, uploading, progress, error }">
+								<div class="flex items-center gap-2">
+									<div
+										class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-3 bg-surface-gray-2 px-2 text-base"
+										:class="
+											s.duckdb_file ? 'text-ink-gray-8' : 'text-ink-gray-5'
+										"
+									>
+										<span
+											class="lucide-file size-3.5 shrink-0 text-ink-gray-5"
+											aria-hidden="true"
+										/>
+										<span class="truncate" data-file-name>{{
+											s.duckdb_file
+												? file_name_of(s.duckdb_file)
+												: __("No file uploaded")
+										}}</span>
+									</div>
+									<Button
+										:label="
+											uploading
+												? __('Uploading {0}%', [progress])
+												: s.duckdb_file
+												? __('Replace')
+												: __('Upload')
+										"
+										:loading="uploading"
+										data-upload
+										@click="openFileSelector"
+									/>
+								</div>
+								<ErrorMessage v-if="error" :message="error" class="mt-1" />
+							</template>
+						</FileUploader>
+						<span class="text-p-xs text-ink-gray-5">{{
+							__("A DuckDB file, kept as a private file. It is opened read-only.")
+						}}</span>
+					</div>
+					<FormControl
+						v-if="kind?.folder || s.file_name"
+						v-model="s.file_name"
+						:label="__('Or a file in the analytics folder')"
+						placeholder="billing.duckdb"
+						:description="
+							__(
+								'For a file a job on the server rewrites: its name alone, in the folder the site config names.'
+							)
+						"
+						data-field="file_name"
+						@update:model-value="(v) => v && (s.duckdb_file = '')"
+					/>
+					<p v-else class="text-p-xs text-ink-gray-5" data-no-folder>
+						{{
+							__(
+								"A file that a job on the server rewrites is read from the analytics folder: whoever runs the server names it in the site config, as {0}.",
+								["analytics_duckdb_folder"]
+							)
+						}}
+					</p>
+				</div>
+				<div v-else class="flex flex-col gap-4">
 					<FormControl
 						v-model="s.host"
 						:label="__('Host')"
@@ -102,7 +182,7 @@ const postgres = computed(() => s.value.database_type === "Postgres");
 				</div>
 			</div>
 		</section>
-		<section class="flex flex-col gap-3">
+		<section v-if="has('username')" class="flex flex-col gap-3">
 			<div class="flex flex-col gap-0.5">
 				<h4 class="text-base font-semibold text-ink-gray-8">{{ __("Account") }}</h4>
 				<p class="text-p-sm text-ink-gray-5">
@@ -167,7 +247,7 @@ const postgres = computed(() => s.value.database_type === "Postgres");
 				</div>
 			</div>
 		</section>
-		<section class="flex flex-col gap-3">
+		<section v-if="has('ssl_mode')" class="flex flex-col gap-3">
 			<h4 class="text-base font-semibold text-ink-gray-8">{{ __("Encryption") }}</h4>
 			<div class="grid grid-cols-2 gap-x-6 gap-y-4">
 				<FormControl

@@ -99,6 +99,11 @@ function took(d) {
 	snapshot.value = settings_of(src);
 }
 watch(name, load, { immediate: true });
+// the kinds of Data Source the server knows, with what each takes
+const kinds = ref([]);
+call("frappe.analytics.page.insights.api.get_source_kinds")
+	.then((k) => (kinds.value = k))
+	.catch(() => {});
 
 // -- Test Connection: the fields as they stand, with a typed password or the kept one
 const lacking = computed(() =>
@@ -430,6 +435,7 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 					v-model:password="password"
 					:source="src"
 					:kept="Boolean(saved?.password_kept)"
+					:kinds="kinds"
 				/>
 			</main>
 		</div>

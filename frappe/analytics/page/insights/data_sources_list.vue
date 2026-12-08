@@ -9,6 +9,7 @@ import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_permission_error } from "./errors.js";
 
 import { relative_time } from "./dates.js";
+import { file_name_of } from "./data_source/words.js";
 import { go, refused_go, refused_ways } from "./explore_link.js";
 import RecordList from "./record_list.vue";
 import ResultState from "./builder_shell/result_state.vue";
@@ -34,7 +35,10 @@ async function load() {
 			name: r.name,
 			title: r.name,
 			type: r.database_type,
-			where: [r.host, r.database_name].filter(Boolean).join(" · "),
+			where:
+				r.file_name ||
+				file_name_of(r.duckdb_file) ||
+				[r.host, r.database_name].filter(Boolean).join(" · "),
 			datasets: r.datasets,
 			enabled: r.enabled,
 			last_error: r.last_error || "",
@@ -66,7 +70,7 @@ function status(s) {
 const COLUMNS = [
 	{ key: "title", label: __("Title"), sort: (d) => d.title.toLowerCase() },
 	{ key: "type", label: __("Type") },
-	{ key: "where", label: __("Host and database"), sort: (d) => d.where.toLowerCase() },
+	{ key: "where", label: __("Where it is"), sort: (d) => d.where.toLowerCase() },
 	{ key: "datasets", label: __("Datasets"), figure: true, sort: (d) => d.datasets },
 	// "Connected 3 hours ago" whole: the host and database give way first
 	{ key: "status", label: __("Last test"), width: "13rem", sort: (d) => d.status },

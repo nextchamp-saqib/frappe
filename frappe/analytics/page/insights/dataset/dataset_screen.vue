@@ -6,7 +6,7 @@
 //
 // Mounted by the Insights page for /desk/insights/datasets/<name> and /desk/insights/datasets/new.
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
-import { Alert, Button, call, Dropdown, TabButtons } from "frappe-ui";
+import { Alert, Button, call, Dropdown, FileUploader, TabButtons } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since, is_permission_error } from "../errors.js";
@@ -85,6 +85,11 @@ const doc = reactive({
 const source = ref(null);
 const kind = ref("SQL");
 const table = ref(null);
+// of kind File, its uploaded Parquet or CSV file, by its URL (K2)
+const file = ref(null);
+const file_label = computed(() =>
+	file.value ? decodeURIComponent(file.value.split("/").pop()) : ""
+);
 let full = null; // the document as last read or saved, for Save
 const snapshot = ref("");
 const reads = ref([]);
@@ -105,6 +110,7 @@ const state = () =>
 		source: source.value,
 		kind: kind.value,
 		table: table.value,
+		file: file.value,
 		refresh: doc.refresh,
 		refresh_every: doc.refresh === "Stored" ? doc.refresh_every : null,
 		inputs: kind.value === "Query" ? doc.inputs : [],
@@ -217,11 +223,13 @@ function took(d) {
 	});
 	wider.value = d.wider_readers || [];
 	source.value = d.data_source || full?.data_source || null;
-	kind.value = ["Table", "Query"].includes(full?.kind) ? full.kind : "SQL";
+	kind.value = ["Table", "Query", "File"].includes(full?.kind) ? full.kind : "SQL";
 	table.value = full?.kind === "Table" ? full.table : null;
+	file.value = full?.kind === "File" ? full.file : null;
 	if (d.reads) reads.value = d.reads;
 	if (d.stored) took_stored(d.stored);
-	shows_query.value = Boolean(full) && !can_write.value && kind.value !== "Table";
+	shows_query.value =
+		Boolean(full) && !can_write.value && !["Table", "File"].includes(kind.value);
 	snapshot.value = state();
 }
 watch(name, load, { immediate: true });
@@ -230,6 +238,7 @@ async function run_query() {
 	if (!can_write.value || running.value) return;
 	const query = doc.query;
 	if (kind.value === "Table" && !table.value) return;
+	if (kind.value === "File" && !file.value) return;
 	if (kind.value === "Query" && !doc.inputs.length) {
 		run.value = null;
 		ran.value = query;
@@ -240,7 +249,7 @@ async function run_query() {
 		};
 		return;
 	}
-	if (kind.value !== "Table" && !query.trim()) {
+	if (!["Table", "File"].includes(kind.value) && !query.trim()) {
 		run.value = null;
 		ran.value = query;
 		run_error.value = { kind: "empty", message: __("Write a SELECT first"), detail: "" };
@@ -254,6 +263,7 @@ async function run_query() {
 			kind: kind.value,
 			table: table.value,
 			inputs: kind.value === "Query" ? JSON.stringify(doc.inputs) : null,
+			file: kind.value === "File" ? file.value : null,
 		});
 		run.value = out;
 		run_error.value = null;
@@ -336,6 +346,11 @@ const reads_menu = computed(() => [
 				onClick: () => set_kind("Query"),
 			},
 			{
+				label: __("An uploaded file"),
+				icon: kind.value === "File" ? "lucide-check" : "lucide-file",
+				onClick: () => set_kind("File"),
+			},
+			{
 				label: __("Connect another database…"),
 				icon: "lucide-plus",
 				onClick: () => go(host, "/desk/insights/data-sources/new"),
@@ -343,13 +358,19 @@ const reads_menu = computed(() => [
 		],
 	},
 ]);
+// an upload takes the file's place, and its rows are read at once
+function uploaded(f) {
+	file.value = f.file_url;
+	forget_run();
+	run_query();
+}
 function forget_run() {
 	run.value = run_error.value = ran.value = null;
 	doc.columns = [];
 }
 function set_source(name) {
-	if (name === source.value && kind.value !== "Query") return;
-	if (kind.value === "Query") set_kind("SQL");
+	if (name === source.value && !["Query", "File"].includes(kind.value)) return;
+	if (["Query", "File"].includes(kind.value)) set_kind("SQL");
 	source.value = name;
 	table.value = null;
 	left_kinds = {};
@@ -364,6 +385,7 @@ function set_kind(k) {
 	if (k === kind.value) return;
 	left_kinds[kind.value] = {
 		table: table.value,
+		file: file.value,
 		query: doc.query,
 		columns: doc.columns,
 		run: run.value,
@@ -377,8 +399,14 @@ function set_kind(k) {
 		source.value = null;
 		doc.refresh = "Stored";
 	}
+	// a file's rows are its own, read on every view
+	if (k === "File") {
+		source.value = null;
+		doc.refresh = "Live";
+	}
 	kind.value = k;
 	table.value = was?.table ?? null;
+	file.value = was?.file ?? null;
 	doc.query = was?.query || (k === "SQL" && from_table ? `select *\nfrom ${from_table}` : "");
 	run.value = was?.run ?? null;
 	ran.value = was?.ran ?? null;
@@ -661,8 +689,10 @@ async function refresh_now() {
 // -- Save
 const why_not_save = computed(() => {
 	if (kind.value === "Table" && !table.value) return __("Pick a table first");
+	if (kind.value === "File" && !file.value) return __("Upload a file first");
 	if (kind.value === "Query" && !doc.inputs.length) return __("Pick a Dataset it reads first");
-	if (kind.value !== "Table" && !doc.query.trim()) return __("Write a query first");
+	if (!["Table", "File"].includes(kind.value) && !doc.query.trim())
+		return __("Write a query first");
 	if (run_error.value && !stale.value)
 		return __("The query is refused: change it and run it again");
 	if (!run.value || stale.value)
@@ -683,7 +713,8 @@ function payload() {
 		data_source: source.value,
 		kind: kind.value,
 		table: kind.value === "Table" ? table.value : null,
-		query: kind.value === "Table" ? "" : doc.query,
+		file: kind.value === "File" ? file.value : null,
+		query: ["Table", "File"].includes(kind.value) ? "" : doc.query,
 		description: doc.description || null,
 		columns: stored_columns(doc.columns),
 		key_column: doc.columns.some((c) => c.fieldname === doc.key_column)
@@ -695,7 +726,7 @@ function payload() {
 				: null,
 		roles: doc.roles.map((role) => ({ role })),
 		// a Query Dataset's rows are always stored
-		refresh: kind.value === "Query" ? "Stored" : doc.refresh,
+		refresh: kind.value === "Query" ? "Stored" : kind.value === "File" ? "Live" : doc.refresh,
 		refresh_every: doc.refresh_every,
 		inputs: kind.value === "Query" ? doc.inputs.map((i) => ({ ...i })) : [],
 	};
@@ -973,6 +1004,7 @@ const columns_empty = computed(() => {
 						:stored_changed="stored_changed"
 						:refresh_asking="refresh_asking"
 						:query_kind="kind === 'Query'"
+						:file_kind="kind === 'File'"
 						:wider="wider"
 						@refresh="refresh_now"
 					/>
@@ -1004,6 +1036,8 @@ const columns_empty = computed(() => {
 							:icon-left="
 								kind === 'Query'
 									? 'lucide-layers'
+									: kind === 'File'
+									? 'lucide-file'
 									: source
 									? 'lucide-database-zap'
 									: 'lucide-database'
@@ -1012,6 +1046,8 @@ const columns_empty = computed(() => {
 							:label="
 								kind === 'Query'
 									? __('Other Datasets')
+									: kind === 'File'
+									? __('An uploaded file')
 									: source || __('This site\'s database')
 							"
 							data-dataset="reads"
@@ -1038,6 +1074,34 @@ const columns_empty = computed(() => {
 							@click="open_inputs"
 						/>
 					</template>
+					<FileUploader
+						v-if="kind === 'File'"
+						:file-types="['.parquet', '.csv']"
+						:private="true"
+						@success="uploaded"
+					>
+						<template #default="{ openFileSelector, uploading, progress, error }">
+							<div class="flex items-center gap-2">
+								<Button
+									:icon-left="file ? 'lucide-file-spreadsheet' : 'lucide-upload'"
+									:label="
+										uploading
+											? __('Uploading {0}%', [progress])
+											: file_label || __('Upload a Parquet or CSV file')
+									"
+									:loading="uploading"
+									:title="
+										file ? __('Upload another file in its place') : undefined
+									"
+									data-dataset="file"
+									@click="openFileSelector"
+								/>
+								<span v-if="error" class="text-sm text-ink-red-4">{{
+									error
+								}}</span>
+							</div>
+						</template>
+					</FileUploader>
 					<TabButtons
 						v-if="source"
 						:model-value="kind"
@@ -1054,7 +1118,7 @@ const columns_empty = computed(() => {
 						@click="open_tables"
 					/>
 					<p
-						v-if="kind === 'Table' && run && said"
+						v-if="['Table', 'File'].includes(kind) && run && said"
 						class="ml-auto text-sm tabular-nums text-ink-gray-5"
 						data-dataset="table-said"
 						:title="left_out_why || undefined"
@@ -1074,7 +1138,7 @@ const columns_empty = computed(() => {
 					data-dataset="query-read"
 				/>
 				<SqlBox
-					v-if="can_write && kind !== 'Table'"
+					v-if="can_write && !['Table', 'File'].includes(kind)"
 					v-model="doc.query"
 					:rows="6"
 					:running="running"
@@ -1107,6 +1171,20 @@ const columns_empty = computed(() => {
 						:data-refusal="run_error.kind"
 						data-dataset="refusal"
 						@action="on_refusal"
+					/>
+					<ResultState
+						v-else-if="kind === 'File' && !run"
+						kind="empty"
+						icon="lucide-upload"
+						class="min-h-[16rem]"
+						:message="__('Upload a Parquet or CSV file')"
+						:detail="
+							__(
+								'It is kept as a private file, and its rows are read from it, at most 1,000,000. Its columns are found from it, and you confirm their types.'
+							)
+						"
+						:actions="[]"
+						data-dataset="upload-file"
 					/>
 					<ResultState
 						v-else-if="kind === 'Table' && !run"
