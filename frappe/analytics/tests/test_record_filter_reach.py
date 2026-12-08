@@ -69,6 +69,8 @@ class TestRecordFilterReach(IntegrationTestCase):
 			frappe.get_doc({"doctype": TWIN, "seller": firm, "buyer": represents}).insert()
 		for firm in PAYMENTS:
 			frappe.get_doc({"doctype": PAYMENT, "firm": firm}).insert()
+		# a Dataset checks its query on a connection of its own: only committed tables and rows
+		frappe.db.commit()
 		for name, query, columns in (
 			(
 				DATASET,
