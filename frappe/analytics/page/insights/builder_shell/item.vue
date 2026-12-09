@@ -58,8 +58,10 @@ const value_el = ref(null);
 const rest_shown = ref("");
 // the value shows its short form: the whole name did not fit beside its words
 const compact = ref(false);
+// a value with a `short` gives way to the name when the row is tight: its short form, or none
+// ("", a hint the row's hover says, ticket 239)
 const value_text = computed(() =>
-	compact.value && shown.value.short ? shown.value.short : shown.value.text
+	compact.value && shown.value.short != null ? shown.value.short : shown.value.text
 );
 let pen = null;
 function width(el, text) {
@@ -89,8 +91,8 @@ function fit() {
 		(tail.offsetWidth - value.offsetWidth);
 	const need = width(el, rest.value);
 	const words_w = width(value, shown.value.text);
-	compact.value = Boolean(short) && need > base - words_w;
-	const room = base - (compact.value ? width(value, short) : words_w);
+	compact.value = short != null && need > base - words_w;
+	const room = base - (compact.value ? (short ? width(value, short) : 0) : words_w);
 	if (need <= room) return;
 	// as much as fits; a word is cut where three of its letters stay ("Grand Total (Invo…" tells it
 	// from Grand Total), else it goes whole, so no gap is left beside a cut name

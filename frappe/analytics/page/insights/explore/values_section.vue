@@ -321,6 +321,8 @@ function item_value(n) {
 	const was = value(n);
 	// an amount's currency has a short form, so the field's name keeps its room (critic 4 F-3)
 	const unit = currency_short(n, was);
+	// another source's name gives way to the value's own: it is said on hover (`about`, R449)
+	if (other_doctype(n) && was && !n.where?.length) return { text: was, short: "", more: 0 };
 	if (n.kind !== "field" || !n.where?.length || n.show_as || own_name(n))
 		return unit ? { text: was, short: unit, more: 0 } : was;
 	const where = __("where {0}", [where_words(n.where)]);
@@ -937,8 +939,11 @@ function under(n) {
 // DocType counts by its own date and filters (quiet screens, rule 2: never a line under it)
 function about(n) {
 	const own = under(n);
-	if (!other_doctype(n)) return own;
-	const why = __("Counts by its own date, with its own filters and the chart's");
+	const other = other_doctype(n);
+	if (!other) return own;
+	const why = __("Of {0}. Counts by its own date, with its own filters and the chart's", [
+		other,
+	]);
 	return own ? `${own}. ${why}` : why;
 }
 
