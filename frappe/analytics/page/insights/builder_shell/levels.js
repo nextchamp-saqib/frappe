@@ -884,9 +884,31 @@ export function other_source_level(v) {
 			...it,
 			next: () => other_value_level(it.source, it.label),
 		});
+		// only those that have each field the chart groups by (ticket 241): the engine meets the
+		// two on those fields, and refuses a source that lacks one
+		const { fields, by_date, missing } = grouped_by(v);
+		const names = dataset
+			? (sources?.datasets || []).map((d) => d.name)
+			: (sources?.doctypes || []).map((d) => d.name);
+		const asks = fields.length || (dataset && by_date);
+		const meets = asks
+			? new Set(
+					await call("frappe.analytics.page.insights.api.sources_grouped_by", {
+						kind: dataset ? "Dataset" : "DocType",
+						names: JSON.stringify(names),
+						fields: JSON.stringify(fields),
+						by_date: by_date ? 1 : 0,
+					})
+			  )
+			: null;
+		const reaches = (name) => !meets || meets.has(name);
+		const none = asks ? __("None has {0}", [missing]) : "";
+		const unmet = asks
+			? (q) => __('No {0} named "{1}" has {2}', [head.noun, q, missing])
+			: undefined;
 		if (dataset) {
 			const items = (sources?.datasets || [])
-				.filter((d) => d.name !== s.name)
+				.filter((d) => d.name !== s.name && reaches(d.name))
 				.map((d) =>
 					onward({
 						key: `Dataset:${d.name}`,
@@ -896,16 +918,70 @@ export function other_source_level(v) {
 						source: { type: "Dataset", name: d.name },
 					})
 				);
-			return { groups: [{ label: "", items }], empty: __("No other Dataset yet") };
+			return {
+				groups: [{ label: "", items }],
+				empty: none || __("No other Dataset yet"),
+				no_match: unmet,
+			};
 		}
 		// the site's DocTypes as Source lists them: the often explored, then by module
 		const level = source_level(sources);
-		const mine = (it) => it.source?.type === "DocType" && it.source.name !== s?.name;
+		const mine = (it) =>
+			it.source?.type === "DocType" && it.source.name !== s?.name && reaches(it.source.name);
 		const keep = (groups) =>
 			groups
 				.map((g) => ({ ...g, items: g.items.filter(mine).map(onward) }))
 				.filter((g) => g.items.length);
-		return { groups: keep(level.groups), searched: keep(level.searched), fixed: true };
+		return {
+			groups: keep(level.groups),
+			searched: keep(level.searched),
+			fixed: true,
+			empty: none || undefined,
+			no_match: unmet,
+		};
+	});
+}
+
+/** What a value of another source must meet the step on: the fields it groups by (a path through
+ * a Link too), whether it groups by a period (the other source by its own date), and those fields'
+ * names for a person. */
+export function grouped_by(v) {
+	const groups = (v.step.value?.group || []).filter((g) => g.field);
+	const fields = [...new Set(groups.filter((g) => !g.interval).map((g) => g.field))];
+	const label = (name) => v.fields.value.find((f) => f.fieldname === name)?.label || name;
+	return {
+		fields,
+		by_date: groups.some((g) => g.interval),
+		missing: fields.map(label).join(", ") || __("a date"),
+	};
+}
+
+/** "Only where…" of a value of another source (ticket 241): that source's own fields, each to its
+ * condition, as the step's are. `remember(fields)` keeps them, so a condition says its field's
+ * name. A field row is marked `other`: it is the other source's, never taken into the step. */
+export function other_filter_level(source, { title, placeholder, remember = () => {} } = {}) {
+	return later({ title, placeholder: placeholder || title, noun: __("field") }, async () => {
+		const out = await (source.type === "Dataset"
+			? describe_dataset(source.name)
+			: describe(source.name));
+		const fields = (out.fields || []).filter((f) => !f.via && !f.calculated && !f.each);
+		remember(fields);
+		const doctype = source.type === "DocType" ? source.name : null;
+		return {
+			groups: [
+				{
+					label: "",
+					items: fields.map((f) => ({
+						key: f.fieldname,
+						label: f.label,
+						icon: field_icon(f),
+						field: { ...f, other: true },
+						next: () =>
+							condition_level({ ...f, other: true }, { period: false, doctype }),
+					})),
+				},
+			],
+		};
 	});
 }
 

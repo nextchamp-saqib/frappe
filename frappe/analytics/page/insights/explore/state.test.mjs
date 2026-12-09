@@ -2378,4 +2378,23 @@ test("a value of another Dataset picked in Values reads by its own date and name
   assert.ok(back, "opens in Explore, not read-only");
   assert.equal(back[0].numbers[1].dataset, "Tickets (Desk)");
   assert.equal(back[0].numbers[1].field, "minutes");
+
+  // narrowed by "Only where…" on its own source's field (ticket 241): its own filter, never the
+  // step's, and it reopens narrowed
+  const narrowed = new_step({ type: "Dataset", name: "Sales Invoice (ERP)" });
+  narrowed.numbers = [
+    { kind: "field", aggregate: "Count" },
+    { ...count, where: [["minutes", ">", 30]] },
+  ];
+  narrowed.group = [{ field: "customer" }];
+  const nspec = to_spec([narrowed], 0, {
+    fields: [[{ fieldname: "posting_date", is_date: true }]],
+  });
+  const own = nspec.metrics.find((m) => m.dataset === "Tickets (Desk)");
+  assert.deepEqual(own.filters, [["minutes", ">", 30]]);
+  assert.equal(nspec.metrics.find((m) => m !== own).filters, undefined);
+  assert.deepEqual(nspec.filters || [], []);
+  assert.deepEqual(steps_from_spec(nspec)[0].numbers[1].where, [
+    ["minutes", ">", 30],
+  ]);
 });

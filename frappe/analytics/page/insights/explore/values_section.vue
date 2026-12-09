@@ -22,6 +22,7 @@ import Section from "../builder_shell/section.vue";
 import {
 	condition_level,
 	fields_level,
+	other_filter_level,
 	raw_value,
 	step_filters,
 	values_level,
@@ -42,6 +43,7 @@ import { resting_on, spec_text } from "./formula.js";
 import { against_of, back_words, before_token, token_before } from "./year_before.js";
 import { is_related_pick, related_group, related_pick } from "./related_pick.js";
 import { kind_of } from "./new_columns.js";
+import { describe, describe_dataset } from "./links.js";
 import { list_rows } from "./result_columns.js";
 import KeepOnly from "./keep_only.vue";
 import { number_span, set_span, span_most, span_words, spans_of } from "./number_span.js";
@@ -578,14 +580,12 @@ function actions(n) {
 	// a filter of its own, on the step's fields: a value of another DocType has its own; a saved
 	// Metric narrowed is a variant of it; a share's narrows both its sides; another formula's are
 	// its parts'
-	const narrows =
-		!n.show_as &&
-		((n.kind === "field" && !reads_other(n)) || n.kind === "saved" || share_base(n));
+	const narrows = !n.show_as && (n.kind === "field" || n.kind === "saved" || share_base(n));
 	if (narrows)
 		own.splice(1, 0, {
 			key: "act:where",
 			label: __("Only where…"),
-			hint: n.where?.length ? where_words(n.where) : "",
+			hint: n.where?.length ? where_words(n.where, n) : "",
 			icon: "lucide-filter",
 			next: () => where_level(n),
 		});
@@ -681,18 +681,40 @@ function change_row(action, words, icon) {
 
 // -- a value's own filter (ticket 113): the Filters section's steps, a field then its condition,
 // several joined by "and"
-function cond_field(name) {
+// a value of another source's own fields, by its source (`other_filter_level`): what its
+// conditions name
+const other_fields = ref({});
+const other_source = (n) =>
+	n?.doctype ? { type: "DocType", name: n.doctype } : { type: "Dataset", name: n?.dataset };
+const other_key = (n) => `${other_source(n).type}:${other_source(n).name}`;
+function remember_other(n) {
+	return (fields) => (other_fields.value = { ...other_fields.value, [other_key(n)]: fields });
+}
+// a chart opened with a narrowed value of another source: its fields are read once, to name them
+function other_field(n, name) {
+	const key = other_key(n);
+	if (!(key in other_fields.value)) {
+		other_fields.value = { ...other_fields.value, [key]: null };
+		const s = other_source(n);
+		(s.type === "Dataset" ? describe_dataset(s.name) : describe(s.name))
+			.then((out) => remember_other(n)(out.fields || []))
+			.catch(() => {});
+	}
+	return (other_fields.value[key] || []).find((f) => f.fieldname === name) || null;
+}
+function cond_field(name, n = null) {
 	if (name === "docstatus")
 		return { fieldname: "docstatus", label: __("Document Status"), fieldtype: "Select" };
-	const field = field_of(name);
+	const field = n && reads_other(n) ? other_field(n, name) : field_of(name);
 	// a child row's document's status, matched as the three words too
 	return field && is_docstatus(field) ? { ...field, fieldtype: "Select" } : field;
 }
-const cond_label = (name) => cond_field(name)?.label || label_of(name);
+const cond_label = (name, n = null) =>
+	cond_field(name, n)?.label || (n && reads_other(n) ? name : label_of(name));
 // a condition in the one way a condition is said (`condition_said`, critic 5 A-4): "Status is
 // Paid, Overdue", "Grand Total more than 1,000", "Document Status is Submitted"
-function where_one(f) {
-	const field = cond_field(f[0]);
+function where_one(f, n = null) {
+	const field = cond_field(f[0], n);
 	const kind = filter_kind(field || { fieldtype: "Data" }, f);
 	const label = (v) => {
 		// a document's status and a Check in words (field_words.js, critic 7 #9)
@@ -701,10 +723,10 @@ function where_one(f) {
 	// a whole number reads "30", as the panel's filters say it (ticket 215)
 	const { fmt, day } = value_formats(host);
 	const each_currency = (ex.in_each_currency?.value?.filters || []).includes(f[0]);
-	return condition_said(cond_label(f[0]), f, kind, { label, fmt, day, __, each_currency });
+	return condition_said(cond_label(f[0], n), f, kind, { label, fmt, day, __, each_currency });
 }
-function where_words(where) {
-	return where.map(where_one).join(__(" and "));
+function where_words(where, n = null) {
+	return where.map((f) => where_one(f, n)).join(__(" and "));
 }
 // a stage's condition on a number opens on "at least 1": a stage is those who did it once or more
 function stage_conditions(level) {
@@ -737,8 +759,16 @@ const filter_fields = () => {
 	const related = related_group(ex, (f) => !f.each);
 	return related ? { ...level, groups: [...level.groups, related] } : level;
 };
+// a value of another source is narrowed by that source's own fields (ticket 241)
+const where_fields = (n) =>
+	n && reads_other(n)
+		? other_filter_level(other_source(n), {
+				title: __("Only where…"),
+				remember: remember_other(n),
+		  })
+		: filter_fields();
 function where_level(n) {
-	if (!n.where?.length) return filter_fields();
+	if (!n.where?.length) return where_fields(n);
 	return {
 		title: __("Only where…"),
 		placeholder: __("Search the conditions"),
@@ -749,11 +779,12 @@ function where_level(n) {
 				label: "",
 				items: [
 					...n.where.map((f, i) => {
-						const field = cond_field(f[0]) || { fieldname: f[0], label: f[0] };
+						const other = reads_other(n);
+						const field = cond_field(f[0], n) || { fieldname: f[0], label: f[0] };
 						const kind = filter_kind(field, f);
 						return {
 							key: `where:${i}`,
-							label: where_one(f),
+							label: where_one(f, n),
 							// × on the row, or Delete: the condition goes, the list stays open
 							remove: () => {
 								const k = open.value.index;
@@ -762,15 +793,16 @@ function where_level(n) {
 								return now.where?.length ? where_level(now) : null;
 							},
 							icon: field_icon(field),
-							field,
+							field: other ? { ...field, other: true } : field,
 							next: () => ({
 								...condition_level(field, {
 									kind,
 									fiscal: Boolean(ex.sources?.value?.fiscal_year),
-									doctype:
-										field.via || step.value?.source?.type !== "DocType"
-											? null
-											: step.value.source.name,
+									doctype: other
+										? n.doctype || null
+										: field.via || step.value?.source?.type !== "DocType"
+										? null
+										: step.value.source.name,
 								}),
 								value: condition_value(f, kind),
 							}),
@@ -780,7 +812,7 @@ function where_level(n) {
 						key: "where:add",
 						label: __("And where…"),
 						icon: "lucide-plus",
-						next: filter_fields,
+						next: () => where_fields(n),
 					},
 				],
 			},
@@ -936,6 +968,7 @@ function under(n) {
 		].join(__(" and "));
 	if (share_base(n) && n.where?.length)
 		return __("counting only those where {0}", [where_words(n.where)]);
+	if (n.kind === "field" && reads_other(n) && n.where?.length) return where_words(n.where, n);
 	return "";
 }
 
@@ -955,7 +988,11 @@ function about(n) {
 function condition_from(path, value, old = null) {
 	const row = [...path].reverse().find((p) => p.field);
 	if (!row) return undefined;
-	const name = row.field.fieldname === "docstatus" ? "docstatus" : ex.take(row.field);
+	// another source's field is that source's own: never taken into the step
+	const name =
+		row.field.fieldname === "docstatus" || row.field.other
+			? row.field.fieldname
+			: ex.take(row.field);
 	const field = { ...row.field, fieldname: name };
 	const same = old && old[0] === name;
 	const kind = same ? filter_kind(field, old) : condition_kind(field);

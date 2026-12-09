@@ -76,7 +76,7 @@ const made = ref([]);
 				<TabButtons
 					v-model="tab"
 					class="self-start"
-					:buttons="[
+					:options="[
 						{ label: __('DocTypes'), value: 'doctypes' },
 						{ label: __('Connection'), value: 'connection' },
 					]"
