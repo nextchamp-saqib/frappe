@@ -68,6 +68,15 @@ const VIEWS = {
 	section_empty: defineAsyncComponent(() => import("./round8/empty_choice.vue")),
 	value_condition: defineAsyncComponent(() => import("./round8/condition_choice.vue")),
 	number_period: defineAsyncComponent(() => import("./round8/number_period_choice.vue")),
+	// ninth round (ticket 238): adding a Frappe site
+	site_place: defineAsyncComponent(() => import("./round9/place_choice.vue")),
+	site_pick_by: defineAsyncComponent(() => import("./round9/pick_by_choice.vue")),
+	site_module_tick: defineAsyncComponent(() => import("./round9/module_tick_choice.vue")),
+	site_linked: defineAsyncComponent(() => import("./round9/linked_choice.vue")),
+	site_children: defineAsyncComponent(() => import("./round9/child_choice.vue")),
+	site_after: defineAsyncComponent(() => import("./round9/after_choice.vue")),
+	site_link: defineAsyncComponent(() => import("./round9/cross_link_choice.vue")),
+	site_other_value: defineAsyncComponent(() => import("./round9/other_value_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -120,6 +129,11 @@ const ROUNDS = [
 		title: __("Eighth round: quiet screens, what the rules leave open"),
 		choices: CHOICES.filter((c) => c.round === 8),
 	},
+	{
+		n: 9,
+		title: __("Ninth round: adding a Frappe site"),
+		choices: CHOICES.filter((c) => c.round === 9),
+	},
 ];
 // a choice's number on the page: its place, or its own ("22a") where one choice has parts
 const number = (c) => c.number || String(CHOICES.indexOf(c) + 1);
@@ -131,6 +145,7 @@ const ROUND_NAMES = {
 	6: __("Sixth round"),
 	7: __("Seventh round"),
 	8: __("Eighth round"),
+	9: __("Ninth round"),
 };
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
@@ -139,6 +154,7 @@ const first_of_round_5 = CHOICES.find((c) => c.round === 5)?.id;
 const first_of_round_6 = CHOICES.find((c) => c.round === 6)?.id;
 const first_of_round_7 = CHOICES.find((c) => c.round === 7)?.id;
 const first_of_round_8 = CHOICES.find((c) => c.round === 8)?.id;
+const first_of_round_9 = CHOICES.find((c) => c.round === 9)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -291,6 +307,22 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						{{
 							__(
 								"Every screen now follows six rules: short labels, explanation behind a click, nothing said twice, a dash for nothing, one look for each kind of thing, quiet until needed. Ten things the rules do not settle on their own, each drawn two or three ways. The examples come from a shop, a help desk and a club."
+							)
+						}}
+					</p>
+				</div>
+				<div
+					v-if="!one && c.id === first_of_round_9"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="9"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Ninth round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"Adding a Frappe site as a source: where its DocTypes are picked, how, what comes along, what happens after, and how two sites meet. Eight choices; the examples are an invented company's ERP site and support site."
 							)
 						}}
 					</p>
