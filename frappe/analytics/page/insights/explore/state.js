@@ -618,20 +618,20 @@ function step_spec(steps, i, ctx) {
 	const taken = new Set(keys);
 
 	const aggregate_def = (n, label, key) => {
-		// a value of another DocType reads it by its own date (choice 6)
+		// a value of another DocType or Dataset reads it by its own date (choice 6)
 		const def = {
 			key,
 			label,
-			...(n.doctype ? { doctype: n.doctype } : on),
+			...(n.doctype ? { doctype: n.doctype } : n.dataset ? { dataset: n.dataset } : on),
 			aggregate: SPEC_AGGREGATES[n.aggregate || "Count"] || "count",
 		};
 		if (def.aggregate !== "count" && n.field) def.field = n.field;
 		if (n.where?.length) def.filters = n.where.map((f) => [...f]);
-		const own_date = n.doctype ? n.date_field : date_field;
+		const own_date = reads_other(n) ? n.date_field : date_field;
 		if (own_date) def.date_field = own_date;
 		if (
 			def.field &&
-			!n.doctype &&
+			!reads_other(n) &&
 			field_type(n.field) === "Currency" &&
 			!["count", "count_distinct"].includes(def.aggregate)
 		)
@@ -649,7 +649,7 @@ function step_spec(steps, i, ctx) {
 	// a saved metric is in its own Format: a formula over an amount is an amount (U5, critic 5 C-3)
 	const unit_of_value = (n) =>
 		value_unit(n, {
-			field_type: (f, x) => (x.doctype ? null : field_type(f)),
+			field_type: (f, x) => (reads_other(x) ? null : field_type(f)),
 			metric_units: ctx.metric_units || {},
 			metric_before: ctx.metric_before || {},
 			values: shown,
@@ -1335,6 +1335,7 @@ function number_identity(n, of) {
 		}`;
 	const plain = (x) => ({
 		doctype: x.doctype || null,
+		dataset: x.dataset || null,
 		aggregate: x.aggregate || "Count",
 		field: x.field ? of(x.field) : null,
 		where: (x.where || []).map(([f, op, v]) => [of(f), op, v]),
@@ -1678,7 +1679,7 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 	});
 	const part_holds = (n) =>
 		n.kind === "saved" ||
-		n.doctype ||
+		reads_other(n) ||
 		((!n.field || holds(n.field)) && (n.where || []).every(([f]) => holds(f)));
 	out.numbers = step.numbers.filter((n) => {
 		if (n.kind === "formula" ? (n.parts || []).every(part_holds) : part_holds(n)) return true;
@@ -1786,6 +1787,11 @@ export function scrub(label) {
  * formula it cannot split). `metric_info(name)` gives a saved Metric's `{doctype, date_field}`, or
  * null. `chart_type` tells a Number card's comparison from a line over time: the spec holds an
  * interval for both, and the card compares when it runs. */
+/** Whether a value reads another DocType or Dataset than its step's source (grammar U3). */
+export function reads_other(n) {
+	return Boolean(n?.doctype || n?.dataset);
+}
+
 export function steps_from_spec(spec, metric_info = () => null, { chart_type = null } = {}) {
 	return from_spec(spec, spec?.steps || {}, metric_info, chart_type, 0);
 }
@@ -1884,8 +1890,9 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	const home = (reads.find((r) => r.key && !r.saved) || reads.find((r) => r.key))?.key;
 	if (!home) return null;
 	const keys = new Set(reads.filter((r) => r.key).map((r) => r.key));
-	// a step's result beside a DocType is the engine's to read, not Explore's
-	if (keys.size > 1 && [...keys].some((x) => !x.startsWith("doctype\u0000"))) return null;
+	// a step's result beside another source is the engine's to read, not Explore's; a Dataset's
+	// value beside another Dataset's or a DocType's reads as a DocType's beside another (ticket 238)
+	if (keys.size > 1 && [...keys].some((x) => x.startsWith("step\u0000"))) return null;
 	const date_field = reads.find((r) => r.key === home && r.date_field)?.date_field || null;
 	const own = (d) => {
 		if (!d || d.kind !== "field" || !(d.doctype || d.dataset)) return;
@@ -1894,8 +1901,8 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			delete d.dataset;
 			delete d.date_field;
 			delete d.parent_doctype;
-		} else if (d.parent_doctype || d.dataset) {
-			// a value read beside the step's own source is a DocType's: a child's or a Dataset's is not
+		} else if (d.parent_doctype) {
+			// a value read beside the step's own source is a DocType's or a Dataset's: a child's is not
 			throw new Error("child");
 		} else if (!d.date_field) delete d.date_field;
 	};

@@ -70,6 +70,7 @@ import {
 	SPEC_UNITS,
 	value_label,
 	value_unit,
+	reads_other,
 	where_said,
 	with_id,
 } from "./state.js";
@@ -445,11 +446,13 @@ function other_doctype(n) {
 	const self =
 		s?.type === "DocType" ? s.name : s?.type === "Dataset" ? `Dataset:${s.name}` : null;
 	if (n.kind === "field" && n.doctype) return __(n.doctype);
+	// a Dataset's name says what it is: "Sales Invoice (ERP)", no "Dataset" before it (rule 1)
+	if (n.kind === "field" && n.dataset && n.dataset !== s?.name) return n.dataset;
 	if (n.kind !== "saved" || !(n.name in metric_doctypes.value)) return "";
 	const d = metric_doctypes.value[n.name];
 	if (!d) return __("several DocTypes");
 	if (d === self) return "";
-	return d.startsWith("Dataset:") ? __("Dataset {0}", [d.slice(8)]) : __(d);
+	return d.startsWith("Dataset:") ? d.slice(8) : __(d);
 }
 
 // -- what can be done to a value, in its picker
@@ -506,7 +509,7 @@ function blocked(n) {
 		]);
 	if (n.kind === "saved" && !n.aggregate && !n.where?.length && !step.value.filters.length)
 		return __("It is saved: narrow it with Only where… to save a variant");
-	if (n.doctype) return "";
+	if (reads_other(n)) return "";
 	// a Metric stores the spec's metric, paths and a child table's parent with it; a column the
 	// step makes is no field it can name, unless it is saved on the source first (decision 1 A)
 	const own = (name) => !field_of(name)?.calculated || saveable(name);
@@ -570,7 +573,8 @@ function actions(n) {
 	// Metric narrowed is a variant of it; a share's narrows both its sides; another formula's are
 	// its parts'
 	const narrows =
-		!n.show_as && ((n.kind === "field" && !n.doctype) || n.kind === "saved" || share_base(n));
+		!n.show_as &&
+		((n.kind === "field" && !reads_other(n)) || n.kind === "saved" || share_base(n));
 	if (narrows)
 		own.splice(1, 0, {
 			key: "act:where",
@@ -580,7 +584,7 @@ function actions(n) {
 			next: () => where_level(n),
 		});
 	// a rate of it: the share of its rows where a condition holds (decision 2 A)
-	if (!n.show_as && (n.kind === "saved" || (n.kind === "field" && !n.doctype)))
+	if (!n.show_as && (n.kind === "saved" || (n.kind === "field" && !reads_other(n))))
 		own.splice(narrows ? 2 : 1, 0, {
 			key: "act:share",
 			label: __("Share where…"),
@@ -837,7 +841,7 @@ function share_base(n) {
 function counts_rows(n) {
 	if (!n || n.show_as) return false;
 	if (n.kind === "field")
-		return !n.doctype && ["Count", "Count Distinct"].includes(n.aggregate || "Count");
+		return !reads_other(n) && ["Count", "Count Distinct"].includes(n.aggregate || "Count");
 	return n.kind === "saved" && !n.aggregate && metric_counts.value.has(n.name);
 }
 // the next stage: the value with one more condition, below it and the columns beside it, named by
@@ -1025,7 +1029,7 @@ function current_of(n) {
 	if (n.kind === "formula") return ["formula"];
 	if (n.kind === "saved") return ["saved", `saved:${n.name}`];
 	// a value of another DocType is none of this source's
-	if (n.doctype) return [];
+	if (reads_other(n)) return [];
 	const agg = n.aggregate || "Count";
 	if (agg === "Count") return ["Count"];
 	return [agg, `${agg}:${n.field}`];
@@ -1096,7 +1100,7 @@ function picked({ item, value, path }) {
 	if (!n) return;
 	const old = k >= 0 ? numbers[k] : null;
 	// its own row picked again changes nothing
-	if (old?.kind === "field" && n.kind === "field" && !n.doctype && !old.doctype) {
+	if (old?.kind === "field" && n.kind === "field" && !reads_other(n) && !reads_other(old)) {
 		if ((n.aggregate || "Count") === (old.aggregate || "Count") && n.field === old.field)
 			return;
 		// a value changed keeps its own filter
@@ -1108,7 +1112,7 @@ function picked({ item, value, path }) {
 	// a saved Metric's value changed to another of its rows' fields: the same rows, its filters and
 	// currency, another value (ticket 220, C4). Another Metric, a formula or a count of another
 	// DocType is a value of its own
-	if (old?.kind === "saved" && n.kind === "field" && !n.doctype && !old.show_as) {
+	if (old?.kind === "saved" && n.kind === "field" && !reads_other(n) && !old.show_as) {
 		n = {
 			kind: "saved",
 			name: old.name,
@@ -1349,7 +1353,7 @@ function chip_label(n, k) {
 // a value's unit by the one rule the spec is written by (`value_unit`, critic 6 #7)
 function format_of(n) {
 	return value_unit(n, {
-		field_type: (f, x) => (x.doctype ? null : field_of(f)?.fieldtype),
+		field_type: (f, x) => (reads_other(x) ? null : field_of(f)?.fieldtype),
 		metric_units: ex.metric_units.value,
 		values: shown.value,
 	});
@@ -1522,8 +1526,12 @@ function metric_doc(n) {
 	};
 	// a value of another DocType is a Metric of that DocType, by its own date and filters: the
 	// step's are on its own DocType's fields
-	if (n.doctype) {
-		const spec = of_value({ version: 1, doctype: n.doctype, aggregate });
+	if (reads_other(n)) {
+		const spec = of_value(
+			n.dataset
+				? { version: 2, dataset: n.dataset, aggregate }
+				: { version: 1, doctype: n.doctype, aggregate }
+		);
 		if (n.parent_doctype) spec.parent_doctype = n.parent_doctype;
 		if (n.where?.length) spec.filters = n.where.map((f) => [...f]);
 		if (n.date_field) spec.date_field = n.date_field;

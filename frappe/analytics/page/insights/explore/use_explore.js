@@ -79,6 +79,7 @@ import {
 	starting_filters,
 	value_label,
 	value_unit,
+	reads_other,
 } from "./state.js";
 import { DRAFT, keep_aside, kept_source, newest_kept, take_kept } from "./kept_work.js";
 import { column_words, missing_columns } from "./missing_columns.js";
@@ -321,7 +322,7 @@ export function use_explore(props, { embedded = false } = {}) {
 		return (n) =>
 			value_unit(n, {
 				field_type: (f, x) =>
-					x.doctype ? null : fields.find((y) => y.fieldname === f)?.fieldtype,
+					reads_other(x) ? null : fields.find((y) => y.fieldname === f)?.fieldtype,
 				metric_units: metric_units.value,
 				values,
 			});

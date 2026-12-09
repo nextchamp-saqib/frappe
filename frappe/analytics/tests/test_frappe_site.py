@@ -11,6 +11,7 @@ data. Its DocField and DocType tables lack `is_virtual`, as an older far site's 
 made again before each test and dropped after the class."""
 
 import json
+import re
 
 import frappe
 from frappe.analytics import datasets, frappe_sites
@@ -615,11 +616,73 @@ class FrappeSiteKind:
 			{"Retail": (3, 980.0), "Wholesale": (1, 0.0)},
 		)
 		# grouped by a column of each that only shares a name: refused, with words
-		with self.assertRaisesRegex(frappe.ValidationError, "is grouped by .* link .* first"):
+		with self.assertRaisesRegex(frappe.ValidationError, "Status.* are not linked"):
 			frappe.analytics.run({"version": 2, "metrics": [tickets, sales], "group_by": ["status"]})
 		# the sync keeps the person's link
 		frappe_sites.sync(self.source, fresh=True)
 		self.assertEqual(self.columns(doc.name)["customer"].options, self.ds("Customer"))
+
+	def test_a_group_one_source_has_no_rows_for_is_no_value_and_what_cannot_meet_names_both(self):
+		page_api.make_site_datasets(
+			self.source, [{"doctype": "Sales Invoice"}, {"doctype": "Customer"}, {"doctype": "Company"}]
+		)
+		self.addCleanup(self.far.drop, ["t237_tickets"])
+		doc = self.tickets(["C-001", "C-002", "Walk-in"])
+		tickets = {"key": "tickets", "label": "Tickets", "dataset": doc.name, "aggregate": "count"}
+		sales = {
+			"key": "sales",
+			"label": "Sales",
+			"dataset": self.ds("Sales Invoice"),
+			"aggregate": "sum",
+			"field": "base_grand_total",
+			"format": "currency",
+			"filters": [["company", "=", "Kestrel India"]],
+		}
+
+		def run(*group_by, filters=()):
+			return frappe.analytics.run(
+				{
+					"version": 2,
+					"metrics": [tickets, sales],
+					"group_by": list(group_by),
+					"filters": list(filters),
+				}
+			)
+
+		self.link_tickets(doc)
+		# Walk-in is no customer of the far site: its group has a ticket and no sale, which is no
+		# value, not 0
+		rows = {r[0]: (r[1], r[2]) for r in run("customer.customer_group")["rows"]}
+		self.assertEqual(rows[None], (1, None))
+		self.assertEqual(rows["Retail"][0], 1)
+		# the tickets' Status is not the invoices' Status: it filters the tickets only, and says so
+		out = run("customer.customer_group", filters=[["status", "=", "Closed"]])
+		self.assertIsNone({r[0]: r[1] for r in out["rows"]}.get("Retail"))
+		self.assertEqual({r[0]: r[2] for r in out["rows"]}["Retail"], rows["Retail"][1])
+		self.assertIn("other_source", [s.get("reason") for s in out["skipped_filters"]])
+		# a field both reach through their links is one thing, and filters both
+		out = run("customer.customer_group", filters=[["customer.customer_group", "=", "Retail"]])
+		self.assertEqual([r[0] for r in out["rows"]], ["Retail"])
+		# a column only one of them reaches
+		with self.assertRaisesRegex(
+			frappe.ValidationError,
+			f"{re.escape(self.ds('Sales Invoice'))}.* does not reach .*Ticket.* of .*{re.escape(doc.name)}",
+		):
+			run("id")
+
+	def test_a_column_that_names_the_others_records_without_a_link_is_refused_naming_both(self):
+		page_api.make_site_datasets(
+			self.source, [{"doctype": "Sales Invoice"}, {"doctype": "Customer"}, {"doctype": "Company"}]
+		)
+		self.addCleanup(self.far.drop, ["t237_tickets"])
+		doc = self.tickets(["C-001", "C-002"])
+		tickets = {"key": "tickets", "label": "Tickets", "dataset": doc.name, "aggregate": "count"}
+		sales = {"key": "sales", "label": "Sales", "dataset": self.ds("Sales Invoice"), "aggregate": "count"}
+		with self.assertRaisesRegex(
+			frappe.ValidationError,
+			f"Customer.* of .*{re.escape(doc.name)}.* is no link to .*{re.escape(self.ds('Customer'))}",
+		):
+			frappe.analytics.run({"version": 2, "metrics": [tickets, sales], "group_by": ["customer"]})
 
 	def test_a_link_whose_keys_do_not_meet_is_refused_with_how_many_meet(self):
 		page_api.make_site_datasets(self.source, [{"doctype": "Customer"}])

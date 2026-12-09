@@ -547,6 +547,8 @@ class Query:
 		# each value's first row (`first_row`)
 		self._before = {}
 		self._periods_with_values = {}  # a step sum's periods whose rows hold no value (`holds_no_value`)
+		self._groups_read = {}  # each value's groups that its own rows reach (`group_not_read`)
+		self._two_sources = None  # whether values read two Data Sources (`group_not_read`)
 		self._first_before = {}
 		# a snapshot's id -> {the result's period, None with no interval: the grain it read}
 		self.snapshot_at = {}
@@ -1535,9 +1537,38 @@ class Query:
 		values = self.values[metric.key]
 		own = self.own_key(metric, key)
 		value = values.get(own)
-		if value is None and self.zero_when_empty(metric) and not self.holds_no_value(metric, own):
+		if (
+			value is None
+			and self.zero_when_empty(metric)
+			and not self.holds_no_value(metric, own)
+			and not self.group_not_read(metric, own)
+		):
 			return 0
 		return value
+
+	def group_not_read(self, metric, own: tuple) -> bool:
+		"""Whether a group came only from another value's rows (Tickets of a customer group Net Sales
+		has no invoice for): the value read nothing there, which is no value, not 0. A period with
+		no row of a group the value does read still counts 0 (R-N1). Only in a chart of two sources,
+		on either side: in one source a group with no row of a value is 0 (a customer with no
+		orders)."""
+		if not self.group_by:
+			return False
+		if self._two_sources is None:
+			self._two_sources = any(self.other_source(m) for m in self.requested)
+		if not self._two_sources:
+			return False
+		at = 1 if self.interval else 0
+		# the groups a value is read without are the same on each of its rows (`own_key`)
+		skip = self.read_without(metric) or ()
+		if len(skip) == len(self.group_by):
+			return False
+		seen = self._groups_read.get(metric.key)
+		if seen is None:
+			seen = self._groups_read[metric.key] = {
+				k[at:] for k in self.values[metric.key] if isinstance(k, tuple)
+			}
+		return own[at:] not in seen
 
 	def holds_no_value(self, metric, own: tuple) -> bool:
 		"""Whether a step's sum is empty at `own`, not 0: its rows there hold no value, or the period
@@ -1794,6 +1825,11 @@ class Query:
 		for f in self.filters:
 			if balance_date in filter_fields(f):
 				frappe.throw(balance_date_filter_words(), title=_("A balance"))
+			if any(self.filter_elsewhere(metric, name) for name in filter_fields(f)):
+				self.skipped_filters.append(
+					{"metric": metric.key, "filter": dump_filter(f), "reason": "other_source"}
+				)
+				continue
 			for name in filter_fields(f):
 				if not has_field(name):
 					if whose := self.related_elsewhere(metric, name, source):
@@ -2661,6 +2697,7 @@ class Query:
 
 	def run_step_metric(self, metric) -> dict:
 		self.check_each(metric)
+		self.reaches_groups(metric)
 		source, on_result = self.step_plan(metric)
 		query = StepQuery(source, self.derived, metric)
 		if metric.date_field:
@@ -2694,6 +2731,61 @@ class Query:
 				values.setdefault(key, 0)
 		return values
 
+	def filter_elsewhere(self, metric, name: str) -> bool:
+		"""Whether a chart's filter on `name` is about its first Dataset's rows and not this value's:
+		the value reads a Dataset of another source, where a column of that name only shares it
+		(Tickets' Status and Sales Invoice (ERP)'s). A column both reach through a Link to one
+		Dataset (`customer.customer_group`) is one thing on both, and filters both (ticket 238)."""
+		home = self.other_source(metric)
+		if not home:
+			return False
+		mine, theirs = column_dataset(metric.dataset, name), column_dataset(home.dataset, name)
+		if mine and mine == theirs and "." in name:
+			return False
+		column = lambda d: next((c for c in datasets.declared(d) if c.fieldname == name), None)  # noqa: E731
+		a, b = column(metric.dataset), column(home.dataset)
+		return not (a and b and a.fieldtype == b.fieldtype == "Link" and a.options == b.options)
+
+	def other_source(self, metric):
+		"""The chart's first value, when `metric` reads a Dataset of another Data Source than it."""
+		if not getattr(metric, "dataset", None):
+			return None
+		home = next(
+			(m for m in self.requested if isinstance(m, AggregateMetric) and (m.dataset or m.doctype)),
+			None,
+		)
+		if not home or home is metric or not home.dataset or home.dataset == metric.dataset:
+			return None
+		source_of = lambda d: frappe.db.get_value("Dataset", d, "data_source", cache=True)  # noqa: E731
+		return home if source_of(home.dataset) != source_of(metric.dataset) else None
+
+	def reaches_groups(self, metric):
+		"""A value of one Dataset beside another's is grouped by a field both reach: one only the
+		other has (Tickets' Customer Email beside Sales Invoice (ERP)) is refused naming both, and
+		the link that would make it reached (ticket 238)."""
+		if not metric.dataset:
+			return
+		mine = {c.fieldname: c for c in datasets.declared(metric.dataset)}
+		for g in self.group_by:
+			if isinstance(g, EachGroup) or dataset_has(mine, g.field, self.derived):
+				continue
+			for other in self.requested:
+				dataset = getattr(other, "dataset", None)
+				if not dataset or dataset == metric.dataset:
+					continue
+				theirs = {c.fieldname: c for c in datasets.declared(dataset)}
+				if not dataset_has(theirs, g.field, self.derived):
+					continue
+				column = theirs.get(g.field)
+				frappe.throw(
+					_("{0} does not reach {1} of {2}: group by a field both reach, or link them").format(
+						frappe.bold(metric.dataset),
+						frappe.bold(column.label if column and column.label else g.field),
+						frappe.bold(dataset),
+					),
+					title=_("Group By"),
+				)
+
 	def meets(self, metric, g, meta: dict):
 		"""Two values of Datasets of two sources meet on a group only where its values are of one
 		thing: a Link to the same Dataset (`customer.customer_group` on both), or a period. A text
@@ -2711,23 +2803,32 @@ class Query:
 		if first[0] == of or first[1] == source:
 			return
 		other, other_meta = first[2], first[3]
-
-		def thing(m, c):
-			if c.get("fieldtype") == "Link":
-				return c.get("options")
-			return f"{c.get('label') or g.key} of {column_dataset(m.dataset, g.key) or m.dataset}"
-
-		frappe.throw(
-			_("{0} is grouped by {1} and {2} by {3}: link {4} to {5} first").format(
-				frappe.bold(other.label),
-				frappe.bold(thing(other, other_meta)),
-				frappe.bold(metric.label),
-				frappe.bold(thing(metric, meta)),
+		label = meta.get("label") or other_meta.get("label") or g.key
+		links = {
+			m.dataset: c.get("options")
+			for m, c in ((other, other_meta), (metric, meta))
+			if c.get("fieldtype") == "Link"
+		}
+		if len(links) == 1:
+			# one side's column names the other's linked record without being a link to it
+			((linked, target),) = links.items()
+			plain = metric.dataset if linked == other.dataset else other.dataset
+			words = _("{0} of {1} is no link to {2}: link it first").format(
+				frappe.bold(label), frappe.bold(plain), frappe.bold(target)
+			)
+		elif links:
+			words = _("{0} links {1} to {2} and {3} to {4}: group by a field both reach").format(
+				frappe.bold(label),
+				frappe.bold(other.dataset),
+				frappe.bold(links[other.dataset]),
 				frappe.bold(metric.dataset),
-				frappe.bold(first[0][1] or other.dataset),
-			),
-			title=_("Group By"),
-		)
+				frappe.bold(links[metric.dataset]),
+			)
+		else:
+			words = _(
+				"{0} of {1} and of {2} are not linked: group by a field both reach through a link"
+			).format(frappe.bold(label), frappe.bold(other.dataset), frappe.bold(metric.dataset))
+		frappe.throw(words, title=_("Group By"))
 
 	def keeps_empty_groups(self, metric) -> bool:
 		"""Whether a group with rows but none that match the number's own filters is kept, as 0: the

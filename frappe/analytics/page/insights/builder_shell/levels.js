@@ -941,7 +941,11 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			next: of(agg, list),
 		})),
 	];
-	if (self && metrics)
+	// a Dataset's step lists them as a DocType's does: its own first, then the others, which count by
+	// their own date and filters and meet the step on a group both reach (ticket 238)
+	const step_source = v.step.value?.source;
+	const dataset = step_source?.type === "Dataset" ? step_source.name : null;
+	if ((self || dataset) && metrics)
 		items.push({
 			key: "saved",
 			label: __("A metric…"),
@@ -961,7 +965,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 						const filters = JSON.stringify(step_filters(v));
 						const [mine, all] = await Promise.all([
 							call("frappe.analytics.page.insights.api.search_metrics", {
-								doctype: self,
+								...(self ? { doctype: self } : { dataset }),
 								filters,
 							}),
 							call("frappe.analytics.page.insights.api.search_metrics", { filters }),
@@ -974,17 +978,19 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 							icon: metric_icon(m),
 							number: { kind: "saved", name: m.name },
 						});
-						const others = (all || []).filter((m) => m.doctype !== self);
+						const others = (all || []).filter((m) =>
+							self ? m.doctype !== self : m.dataset !== dataset
+						);
 						// each group named, so a search that empties one never leaves the
 						// step's title standing over the next group as if it were empty
 						return {
 							groups: [
 								{
-									label: __("Of {0}", [__(self)]),
+									label: __("Of {0}", [self ? __(self) : dataset]),
 									items: (mine || []).map((m) => item(m, "")),
 								},
 								{
-									label: __("Of other DocTypes"),
+									label: self ? __("Of other DocTypes") : __("Of other sources"),
 									items: others.map((m) =>
 										item(
 											m,
@@ -1004,8 +1010,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 				),
 		});
 	// a Dataset's step offers its saved metrics too, its own those that read the Dataset
-	const source = v.step.value?.source;
-	const own = self || (source?.type === "Dataset" ? { dataset: source.name } : null);
+	const own = self || (dataset ? { dataset } : null);
 	const { certified, search } = saved_metric_rows(own && metrics ? saved : [], own, __);
 	search_only.unshift(...search);
 	if (formula)

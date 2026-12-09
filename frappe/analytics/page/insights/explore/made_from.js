@@ -102,16 +102,23 @@ export function why_fixed(spec, __ = ID) {
 	const formula = specs.flatMap((sp) => sp.metrics || []).find((m) => m.formula);
 	if (formula)
 		return __("it works out {0} as {1}", [formula.label || formula.key, words(formula)]);
-	// a saved Metric counts its own DocType: two Metrics, or a Metric beside a DocType, may read two
-	const sources = new Set(
-		specs.flatMap((sp) =>
-			parts(sp)
-				.map((p) => (p.metric ? `metric:${p.metric}` : p.doctype))
-				.filter(Boolean)
-		)
-	);
-	if (sources.size > 1) return __("it reads more than one DocType or Metric");
-	return __("it reads a Metric Explore cannot open");
+	// a child table's value beside another source has no control (steps_from_spec)
+	for (const sp of specs) {
+		const all = parts(sp);
+		const child = all.find((p) => p.parent_doctype);
+		const other = all.find(
+			(p) => p !== child && (p.doctype || p.dataset) && !p.parent_doctype
+		);
+		if (child && other && child.doctype !== other.doctype)
+			return __("{0} is a child table read beside {1}", [
+				child.doctype,
+				other.dataset || other.doctype,
+			]);
+	}
+	// a saved Metric Explore was not given: gone, or not the reader's to read
+	if (specs.some((sp) => parts(sp).some((p) => p.metric)))
+		return __("it reads a Metric you cannot open");
+	return __("it has a shape Explore has no control for");
 }
 
 const name = (m) => m.label || m.metric || m.key;

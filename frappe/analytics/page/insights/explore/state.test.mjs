@@ -260,6 +260,85 @@ test("a value of another DocType keeps its DocType and its own date (choice 6)",
   );
 });
 
+test("a value of another Dataset opens as a value of another DocType does (ticket 238)", () => {
+  // Tickets of one source beside Net Sales of another, grouped by a field both reach
+  const spec = {
+    version: 1,
+    metrics: [
+      {
+        key: "tickets",
+        label: "Tickets",
+        dataset: "Tickets (Desk)",
+        aggregate: "count",
+      },
+      {
+        key: "net_sales",
+        label: "Net Sales",
+        dataset: "Sales Invoice (ERP)",
+        aggregate: "sum",
+        field: "net_total",
+        date_field: "posting_date",
+      },
+    ],
+    group_by: ["customer.customer_group"],
+  };
+  const steps = steps_from_spec(spec);
+  assert.deepEqual(steps[0].source, {
+    type: "Dataset",
+    name: "Tickets (Desk)",
+  });
+  assert.equal(steps[0].numbers[0].dataset, undefined);
+  assert.equal(steps[0].numbers[1].dataset, "Sales Invoice (ERP)");
+  assert.equal(steps[0].numbers[1].date_field, "posting_date");
+  assert.deepEqual(steps[0].group, [{ field: "customer.customer_group" }]);
+  assert.deepEqual(to_spec(steps, 0, { fields: [[], []] }), spec);
+  // a saved Metric of another Dataset, beside the step's own
+  const info = (n) =>
+    n === "Net Sales (ERP)"
+      ? { dataset: "Sales Invoice (ERP)", date_field: "posting_date" }
+      : null;
+  const saved = {
+    version: 1,
+    metrics: [
+      {
+        key: "tickets",
+        label: "Tickets",
+        dataset: "Tickets (Desk)",
+        aggregate: "count",
+      },
+      { metric: "Net Sales (ERP)" },
+    ],
+    group_by: ["customer.customer_group"],
+  };
+  const opened = steps_from_spec(saved, info);
+  assert.deepEqual(opened[0].source, {
+    type: "Dataset",
+    name: "Tickets (Desk)",
+  });
+  assert.deepEqual(
+    opened[0].numbers.map((n) => n.kind),
+    ["field", "saved"]
+  );
+  assert.deepEqual(to_spec(opened, 0, { fields: [[], []] }), saved);
+  // a child table's value beside its step stays read only
+  assert.equal(
+    steps_from_spec({
+      version: 1,
+      metrics: [
+        { key: "a", label: "A", dataset: "Tickets (Desk)", aggregate: "count" },
+        {
+          key: "b",
+          label: "B",
+          doctype: "Sales Invoice Item",
+          parent_doctype: "Sales Invoice",
+          aggregate: "count",
+        },
+      ],
+    }),
+    null
+  );
+});
+
 test("a range the date filter cannot show is kept as it came", () => {
   const spec = {
     version: 1,

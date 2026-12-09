@@ -49,9 +49,16 @@ test("a chart Explore cannot change says why, in a person's words", () => {
   );
   assert.equal(
     why_fixed({
-      metrics: [COUNT, { aggregate: "count", doctype: "Sales Order" }],
+      metrics: [
+        COUNT,
+        {
+          aggregate: "count",
+          doctype: "Sales Invoice Item",
+          parent_doctype: "Sales Invoice",
+        },
+      ],
     }),
-    "it reads more than one DocType or Metric"
+    "Sales Invoice Item is a child table read beside Sales Invoice"
   );
   assert.equal(
     why_fixed({
@@ -105,7 +112,7 @@ test("a chart Explore cannot change says why, in a person's words", () => {
   );
   assert.equal(
     why_fixed({ metrics: [{ metric: "Leads" }, { metric: "Opportunities" }] }),
-    "it reads more than one DocType or Metric"
+    "it reads a Metric you cannot open"
   );
 });
 
