@@ -17,6 +17,10 @@
   "query",
   "table",
   "file",
+  "source_doctype",
+  "source_parent_doctype",
+  "synced_on",
+  "source_fields",
   "inputs",
   "spec",
   "columns_section",
@@ -119,6 +123,36 @@
    "fieldtype": "Attach",
    "label": "File",
    "mandatory_depends_on": "eval:doc.kind == 'File'"
+  },
+  {
+   "fieldname": "source_doctype",
+   "fieldtype": "Data",
+   "label": "Source DocType",
+   "read_only": 1,
+   "depends_on": "source_doctype",
+   "description": "The DocType of its Frappe site Data Source that it reads; kept in step with it by the sync"
+  },
+  {
+   "fieldname": "source_parent_doctype",
+   "fieldtype": "Data",
+   "label": "Source Parent DocType",
+   "read_only": 1,
+   "depends_on": "source_parent_doctype"
+  },
+  {
+   "fieldname": "synced_on",
+   "fieldtype": "Datetime",
+   "label": "Synced On",
+   "read_only": 1,
+   "depends_on": "source_doctype"
+  },
+  {
+   "fieldname": "source_fields",
+   "fieldtype": "Code",
+   "label": "Source Fields",
+   "options": "JSON",
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "depends_on": "eval:doc.kind == 'Query'",
@@ -240,7 +274,7 @@
  "icon": "table",
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-08 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Dataset",

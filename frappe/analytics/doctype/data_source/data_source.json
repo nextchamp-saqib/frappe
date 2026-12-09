@@ -28,7 +28,14 @@
   "account_rights_known",
   "last_checked",
   "column_break_check",
-  "last_error"
+  "last_error",
+  "site_section",
+  "frappe_site",
+  "sync_every",
+  "column_break_site",
+  "metadata_synced_on",
+  "metadata_error",
+  "site_apps"
  ],
  "fields": [
   {
@@ -184,11 +191,57 @@
    "fieldtype": "Small Text",
    "label": "Last Error",
    "read_only": 1
+  },
+  {
+   "fieldname": "site_section",
+   "fieldtype": "Section Break",
+   "label": "Frappe Site",
+   "depends_on": "eval:['MariaDB','Postgres'].includes(doc.database_type)"
+  },
+  {
+   "fieldname": "frappe_site",
+   "fieldtype": "Check",
+   "label": "Frappe Site",
+   "default": "0",
+   "description": "Set by Test Connection when the database holds a Frappe site's DocTypes"
+  },
+  {
+   "fieldname": "sync_every",
+   "fieldtype": "Select",
+   "label": "Sync Every",
+   "options": "Daily\nWeekly\nBy hand",
+   "default": "Daily",
+   "depends_on": "frappe_site"
+  },
+  {
+   "fieldname": "column_break_site",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "metadata_synced_on",
+   "fieldtype": "Datetime",
+   "label": "Synced On",
+   "read_only": 1,
+   "depends_on": "frappe_site"
+  },
+  {
+   "fieldname": "metadata_error",
+   "fieldtype": "Small Text",
+   "label": "Sync Error",
+   "read_only": 1,
+   "depends_on": "metadata_error"
+  },
+  {
+   "fieldname": "site_apps",
+   "fieldtype": "Small Text",
+   "label": "Site Apps",
+   "read_only": 1,
+   "depends_on": "frappe_site"
   }
  ],
  "icon": "database",
  "links": [],
- "modified": "2026-12-08 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Data Source",

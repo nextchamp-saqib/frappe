@@ -346,7 +346,11 @@ def dataset_rows(
 		return names, rows
 	if doc.kind == "File":
 		return file_read(doc.file, limit, label, timeout)
-	if doc.kind == "Table":
+	if doc.kind == "Table" and doc.get("source_doctype"):
+		from frappe.analytics.frappe_sites import doctype_query
+
+		query = doctype_query(doc, label)
+	elif doc.kind == "Table":
 		query = table_query(doc.data_source, doc.table, [c.fieldname for c in doc.columns], label)
 	else:
 		query = doc.query
@@ -2004,6 +2008,14 @@ def definition_hash(doc) -> str:
 		"table": (doc.table or "").strip() if doc.kind == "Table" else None,
 		"columns": [[c.fieldname, c.fieldtype] for c in doc.columns],
 	}
+	if doc.get("source_doctype"):
+		# only a DocType's Dataset: every other Dataset's file keeps its name
+		definition["doctype"] = [doc.source_doctype, doc.get("source_parent_doctype") or None]
+		definition["derived"] = [
+			[e["fieldname"], e.get("via"), e.get("field")]
+			for e in json.loads(doc.get("source_fields") or "[]")
+			if e.get("state") == "derived"
+		]
 	if doc.kind == "File":
 		# only a File Dataset's: every other Dataset's file keeps its name
 		definition["file"] = doc.file

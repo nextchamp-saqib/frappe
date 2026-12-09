@@ -64,14 +64,19 @@ class DataSource(Document):
 		duckdb_file: DF.Attach | None
 		enabled: DF.Check
 		file_name: DF.Data | None
+		frappe_site: DF.Check
 		host: DF.Data | None
 		last_checked: DF.Datetime | None
 		last_error: DF.SmallText | None
+		metadata_error: DF.SmallText | None
+		metadata_synced_on: DF.Datetime | None
 		password: DF.Password | None
 		port: DF.Int
 		schema: DF.Data | None
+		site_apps: DF.SmallText | None
 		ssl_ca: DF.SmallText | None
 		ssl_mode: DF.Literal["Off", "Required"]
+		sync_every: DF.Literal["Daily", "Weekly", "By hand"]
 		title: DF.Data
 		username: DF.Data | None
 	# end: auto-generated types
@@ -103,6 +108,10 @@ class DataSource(Document):
 				frappe.throw(_("Port is a number from 1 to 65535"), title=_("Data Source"))
 		if "schema" in kind.fields:
 			self.schema = (self.schema or "").strip() or "public"
+		if not isinstance(kind, sources.FrappeDatabase):
+			# only a MariaDB or Postgres database holds a Frappe site
+			self.frappe_site = 0
+		self.sync_every = self.sync_every or "Daily"
 		self.check_kept_password()
 		if self.enabled:
 			try:
@@ -189,17 +198,17 @@ class DataSource(Document):
 		"""`test_connection`, without the rate limit of a request: its answer is kept."""
 		datasets.only_writers()
 		out = test(datasets.source_settings(self.name))
-		frappe.db.set_value(
-			"Data Source",
-			self.name,
-			{
-				"account_can_write": int(bool(out.get("can_write"))),
-				"account_rights_known": int(out.get("can_write") is not None),
-				"last_checked": now_datetime(),
-				"last_error": out.get("error"),
-			},
-			update_modified=False,
-		)
+		values = {
+			"account_can_write": int(bool(out.get("can_write"))),
+			"account_rights_known": int(out.get("can_write") is not None),
+			"last_checked": now_datetime(),
+			"last_error": out.get("error"),
+		}
+		if out.get("frappe_site") is not None:
+			# the test says whether it is a Frappe site, and which apps it runs
+			values["frappe_site"] = int(out["frappe_site"])
+			values["site_apps"] = out.get("site_apps") or None
+		frappe.db.set_value("Data Source", self.name, values, update_modified=False)
 		return out
 
 	@frappe.whitelist()
@@ -262,6 +271,7 @@ def test(settings, password: str | None = None) -> dict:
 	try:
 		kind.read(db, "select 1", datasets.TIMEOUT)
 		can_write = kind.account_can_write(db, settings)
+		site = frappe_site_of(kind, db)
 	except Exception as e:
 		frappe.clear_last_message()
 		reason = _("it connected, then refused a read")
@@ -288,6 +298,10 @@ def test(settings, password: str | None = None) -> dict:
 		detail = _("Whether its account can change data is not known: its rights come from a role.")
 	else:
 		detail = _("Its account can only read.")
+	if site.get("secrets"):
+		detail += " " + _(
+			"It can also read the site's encrypted secrets: give its account SELECT on the tab tables only."
+		)
 	return {
 		"ok": True,
 		"title": title,
@@ -295,6 +309,31 @@ def test(settings, password: str | None = None) -> dict:
 		"message": f"{title}. {detail}",
 		"can_write": can_write,
 		"seconds": seconds,
+		"frappe_site": site.get("frappe_site"),
+		"site_apps": site.get("apps"),
+	}
+
+
+def frappe_site_of(kind, db) -> dict:
+	"""Whether a MariaDB or Postgres database holds a Frappe site, its apps, and whether the
+	account can read its secrets; {} for another kind."""
+	from frappe.analytics import frappe_sites
+
+	if not isinstance(kind, sources.FrappeDatabase):
+		return {}
+	if not frappe_sites.is_frappe_site(kind, db):
+		return {"frappe_site": False}
+	apps = (
+		frappe_sites.read(
+			kind, db, f"select app_name, app_version from {kind.quote('tabInstalled Application')}"
+		)
+		if frappe_sites.table_columns(kind, db, ["tabInstalled Application"])["tabInstalled Application"]
+		else []
+	)
+	return {
+		"frappe_site": True,
+		"apps": "\n".join(f"{a['app_name']} {a['app_version'] or ''}".strip() for a in apps),
+		"secrets": frappe_sites.can_read_secrets(kind, db),
 	}
 
 

@@ -12,6 +12,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.analytics.frappe_sites import no_column_words
 from frappe.analytics.spec import (
 	DatasetStep,
 	Related,
@@ -229,5 +230,5 @@ class DatasetFields:
 			)
 		f = self.named(name)
 		if not f:
-			frappe.throw(_("{0} has no column {1}").format(self.dataset, frappe.bold(name)))
+			frappe.throw(no_column_words(self.dataset, name))
 		return f.get("fieldtype") or "Data"

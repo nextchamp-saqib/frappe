@@ -1381,6 +1381,12 @@ def get_data_source(name: str) -> dict:
 		"last_error": doc.last_error,
 		"modified": doc.modified,
 		"datasets": frappe.get_all("Dataset", filters={"data_source": name}, pluck="name", order_by="name"),
+		# a Frappe site's: set by its test, and its last sync
+		"frappe_site": bool(doc.frappe_site),
+		"sync_every": doc.sync_every,
+		"site_apps": doc.site_apps,
+		"metadata_synced_on": doc.metadata_synced_on,
+		"metadata_error": doc.metadata_error,
 	}
 
 
@@ -1392,7 +1398,7 @@ def save_data_source(source: str | dict, password: str | None = None, name: str 
 	datasets.only_writers()
 	if isinstance(source, str):
 		source = frappe.parse_json(source)
-	values = {f: source.get(f) for f in SOURCE_FIELDS if f in source}
+	values = {f: source.get(f) for f in (*SOURCE_FIELDS, "sync_every") if f in source}
 	if name:
 		doc = frappe.get_doc("Data Source", name)
 		doc.update({k: v for k, v in values.items() if k != "title"})
@@ -1408,6 +1414,37 @@ def save_data_source(source: str | dict, password: str | None = None, name: str 
 		doc.flags.ignore_save_passwords = ["password"]
 	doc.save() if name else doc.insert()
 	return get_data_source(doc.name)
+
+
+@frappe.whitelist()
+def get_site_doctypes(name: str, fresh: bool | int = False) -> dict:
+	"""A Frappe site Data Source's DocTypes by app and module, each with about how many rows it has,
+	its child tables, and the Dataset made of it (`frappe_sites.doctype_list`)."""
+	check_enabled()
+	from frappe.analytics import frappe_sites
+
+	return frappe_sites.doctype_list(name, fresh=frappe.utils.cint(fresh))
+
+
+@frappe.whitelist(methods=["POST"])
+def make_site_datasets(name: str, picks: str | list) -> dict:
+	"""A Dataset of each picked DocType of a Frappe site Data Source (`[{doctype, parent?}]`),
+	readable by System Manager only until roles are granted."""
+	check_enabled()
+	from frappe.analytics import frappe_sites
+
+	made = frappe_sites.make(name, frappe.parse_json(picks) if isinstance(picks, str) else picks)
+	return {"made": made, **frappe_sites.doctype_list(name)}
+
+
+@frappe.whitelist(methods=["POST"])
+def sync_site(name: str) -> dict:
+	"""Sync now: read a Frappe site Data Source's metadata again and bring its Datasets in step."""
+	check_enabled()
+	from frappe.analytics import frappe_sites
+
+	out = frappe_sites.sync(name, fresh=True)
+	return {**out, "source": get_data_source(name)}
 
 
 @frappe.whitelist()

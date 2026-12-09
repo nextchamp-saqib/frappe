@@ -90,6 +90,7 @@ class Dataset(Document):
 			self.query = None
 		else:
 			self.table = None
+		self.validate_source_doctype()
 		if self.kind == "Query":
 			# it reads other Datasets, never a database of its own
 			self.data_source = None
@@ -132,6 +133,45 @@ class Dataset(Document):
 		if len(set(roles)) != len(roles):
 			frappe.throw(_("{0}: a role is listed twice").format(label))
 		self.validate_refresh()
+
+	def validate_source_doctype(self):
+		"""A Dataset of a Frappe site's DocType reads its table on that site, and its columns are the
+		sync's: a person leaves one out or adds back one the sync offers, and adds no other (a saved
+		column is the way to add one)."""
+		if not self.get("source_doctype"):
+			self.source_parent_doctype = self.source_fields = self.synced_on = None
+			return
+		from frappe.analytics import frappe_sites
+
+		label = _("Dataset {0}").format(frappe.bold(self.dataset_name))
+		if self.kind != "Table" or not self.data_source:
+			frappe.throw(
+				_("{0} reads a DocType of a Frappe site: it is a Table Dataset on that Data Source").format(
+					label
+				)
+			)
+		frappe_sites.text(self.source_doctype)
+		if self.source_parent_doctype:
+			frappe_sites.text(self.source_parent_doctype)
+		self.table = "tab" + self.source_doctype
+		entries = frappe_sites.entries_of(self)
+		by_name = {e["fieldname"]: e for e in entries}
+		shown = {c.fieldname for c in self.columns}
+		for c in self.columns:
+			e = by_name.get(c.fieldname)
+			if not e or e["state"] in ("left_out", "gone"):
+				frappe.throw(
+					_(
+						"{0}: {1} is not a field of {2} it can read. Add a saved column to compute one."
+					).format(label, frappe.bold(c.fieldname), self.source_doctype),
+					title=_("Dataset column"),
+				)
+			if e["state"] == "hidden":
+				e["state"] = "column"
+		for e in entries:
+			if e["state"] == "column" and e["fieldname"] not in shown:
+				e["state"] = "hidden"
+		self.source_fields = json.dumps(entries, indent=1, default=str)
 
 	def validate_steps(self):
 		"""A Dataset defined in a chart's steps: Live, read as each reader, for anyone who may save a

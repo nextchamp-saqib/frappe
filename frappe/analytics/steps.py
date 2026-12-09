@@ -20,6 +20,7 @@ from pypika.utils import format_alias_sql
 import frappe
 from frappe import _
 from frappe.analytics.calculated import Column, is_calculated
+from frappe.analytics.frappe_sites import no_column_words
 from frappe.analytics.links import (
 	Links,
 	check_path,
@@ -341,7 +342,7 @@ class StepSource:
 		other = link_source(target)
 		inner = other.linked_column(rest) if "." in rest else rest
 		if inner not in other.columns:
-			frappe.throw(_("{0} has no column {1}").format(other.label, frappe.bold(inner)))
+			frappe.throw(no_column_words(other.label, inner))
 		column = other.columns[inner]
 		key, value = quoted(other.key_column), quoted(inner)
 		rows = other.con.execute(
@@ -448,7 +449,7 @@ class StepSource:
 			)
 		for f in (r.field, r.order_by):
 			if f and f not in related.columns:
-				frappe.throw(_("{0} has no column {1}").format(r.dataset, frappe.bold(f)))
+				frappe.throw(no_column_words(r.dataset, f))
 		if r.order_by and related.columns[r.order_by].fieldtype not in ("Date", "Datetime"):
 			frappe.throw(_("{0} orders the related rows by a date: {1} is not one").format(r.key, r.order_by))
 		return self.add_related(r, anchor, dict(related.summary_by(r)))
@@ -539,7 +540,7 @@ class StepQuery:
 		if "." in name and name not in self.source.columns:
 			return Field(self.source.linked_column(name))
 		if name not in self.source.columns:
-			frappe.throw(_("{0} has no column {1}").format(self.source.label, name))
+			frappe.throw(no_column_words(self.source.label, name))
 		return Field(name)
 
 	def conditions(self, filters):

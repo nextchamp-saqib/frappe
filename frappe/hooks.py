@@ -374,6 +374,7 @@ scheduler_events = {
 	"daily": [
 		"frappe.desk.doctype.event.event.send_event_digest",
 		"frappe.analytics.datasets.remove_unsaved_uploads",
+		"frappe.analytics.frappe_sites.sync_due",
 		"frappe.email.doctype.notification.notification.trigger_daily_alerts",
 		"frappe.desk.form.document_follow.send_daily_updates",
 		"frappe.storage.gc.collect_garbage",

@@ -24,6 +24,7 @@ from frappe.analytics.currency import currency_columns, currency_head, currency_
 from frappe.analytics.doctype.custom_dashboard import custom_dashboard
 from frappe.analytics.doctype.custom_dashboard.custom_dashboard import read as read_dashboard
 from frappe.analytics.engine import COUNT_UPPER_BOUND, RunOptions, capped_count, spec_doctypes
+from frappe.analytics.frappe_sites import no_column_words
 from frappe.analytics.links import Links
 from frappe.analytics.periods import period_last, range_bounds, range_filters
 from frappe.analytics.result import public
@@ -2045,7 +2046,7 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 	columns = list(query.columns) or list(source.columns)
 	for name in engine.filter_fields_of(*query.filters):
 		if name not in source.columns and name not in derived and "." not in name:
-			frappe.throw(_("{0} has no column {1}").format(source.label, frappe.bold(name)))
+			frappe.throw(no_column_words(source.label, name))
 	out_columns = []
 	for c in columns:
 		meta = dq.column_meta(c)

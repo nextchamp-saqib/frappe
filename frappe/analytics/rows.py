@@ -15,6 +15,7 @@ import frappe
 from frappe import _
 from frappe.analytics import engine
 from frappe.analytics.currency import currency_columns
+from frappe.analytics.frappe_sites import no_column_words
 from frappe.analytics.links import Links, derived_group_column, fields_by_label, need_read
 from frappe.analytics.periods import end_before, moment_before, period_last, period_span, period_start
 from frappe.analytics.spec import (
@@ -419,7 +420,7 @@ class Behind:
 		)
 		for f in self.group_filters():
 			if f[0] not in source.columns and f[0] not in derived:
-				frappe.throw(_("{0} has no column {1}").format(source.label, f[0]))
+				frappe.throw(no_column_words(source.label, f[0]))
 			local.append(f)
 
 		dq = StepQuery(source, derived, metric)
