@@ -632,6 +632,18 @@ class SourceKind:
 			self.assertEqual(
 				frappe.db.get_value("Data Source", name, "last_error"), answer["message"].split(": ", 1)[1]
 			)
+			# the page marks the setting the failure points at
+			said = next(
+				w for w in (words if isinstance(words, tuple) else (words,)) if w in answer["message"]
+			)
+			self.assertEqual(
+				page_api.get_data_source(name)["error_field"],
+				{
+					"refused the login of": "password",
+					"has no database": "database_name",
+					"SSL connection failed": "ssl_mode",
+				}[said],
+			)
 		if self.KIND == "MariaDB":
 			# the local server has a certificate: Required encrypts and connects
 			make_source(self.name("TLS"), {**self.read, "ssl_mode": "Required"})

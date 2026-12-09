@@ -207,13 +207,18 @@ export function broken_words(broken, __ = same) {
 		: __("{0} is gone; {1} reads it.", [first.field, first.title]);
 }
 
-/** The failed connection's warning: "Since 15:42 it refused the login of reader", and the
- * database's own words apart, for a hover. `at` is the last test's time as the server writes it
- * ("2026-12-09 15:42:10"); `today` the site's date ("2026-12-09"). */
-export function cannot_connect_words(at, error, today, __ = same) {
+/** The failed connection's warning: "Since 15:42 the site refuses the password" when the
+ * failure names the password (`field`, `api.get_data_source`'s `error_field`), else the reason's
+ * own words ("Since 15:42 nothing answers at db, port 3306"); the database's words apart, for a
+ * hover. `at` is the last test's time as the server writes it ("2026-12-09 15:42:10"); `today`
+ * the site's date ("2026-12-09"). */
+export function cannot_connect_words(at, error, today, __ = same, field = null) {
 	const text = String(error || "");
 	const cut = text.indexOf(" (");
-	const short = (cut > 0 ? text.slice(0, cut) : text).replace(/[.:\s]+$/, "");
+	const short =
+		field === "password"
+			? __("the site refuses the password")
+			: (cut > 0 ? text.slice(0, cut) : text).replace(/[.:\s]+$/, "");
 	const detail = cut > 0 ? text.slice(cut + 2).replace(/\)$/, "") : "";
 	const [day, time] = String(at || "").split(" ");
 	const hhmm = (time || "").slice(0, 5);

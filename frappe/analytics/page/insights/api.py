@@ -1427,6 +1427,8 @@ def get_data_source(name: str) -> dict:
 		"account_can_write": bool(doc.account_can_write) if doc.account_rights_known else None,
 		"last_checked": doc.last_checked,
 		"last_error": doc.last_error,
+		# the setting the last error points at, which the form marks
+		"error_field": datasets.failure_field(doc.last_error),
 		"modified": doc.modified,
 		"datasets": frappe.get_all("Dataset", filters={"data_source": name}, pluck="name", order_by="name"),
 		# a Frappe site's: set by its test, and its last sync
@@ -1454,8 +1456,16 @@ def site_state(doc) -> dict:
 		if names
 		else []
 	)
+	counts = frappe_sites.last_rows(doc.name)
 	return {
 		"readers": ["System Manager", *[r for r in roles if r != "System Manager"]],
+		# each Dataset's rows as the far site last counted them, for a page that cannot read it now
+		"last_rows": {
+			d.name: counts.get(d.source_doctype)
+			for d in frappe.get_all(
+				"Dataset", filters={"data_source": doc.name}, fields=["name", "source_doctype"]
+			)
+		},
 		"sync_changes": frappe.parse_json(doc.sync_changes) if doc.sync_changes else {},
 		"broken": frappe_sites.gone_readers(doc.name),
 	}

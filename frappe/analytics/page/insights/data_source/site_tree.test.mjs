@@ -263,4 +263,15 @@ test("a failed connection says since when, and keeps the database's words for a 
     cannot_connect_words("2026-12-08 09:05:00", "no route", "2026-12-09").title,
     "Since 2026-12-08 09:05 no route"
   );
+  // a refused password says so, as the form marks the field
+  assert.equal(
+    cannot_connect_words(
+      "2026-12-09 15:42:10",
+      error,
+      "2026-12-09",
+      undefined,
+      "password"
+    ).title,
+    "Since 15:42 the site refuses the password"
+  );
 });

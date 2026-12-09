@@ -334,7 +334,16 @@ def metadata(source: str, fresh: bool = False) -> dict:
 	finally:
 		kind.close(con)
 	frappe.cache.set_value(key, meta, expires_in_sec=CACHE_SECONDS)
+	# kept past the metadata's ten minutes: a page shows them while the site cannot be reached
+	frappe.cache.set_value(
+		f"analytics_site_rows:{source}", {n: d.get("rows") for n, d in meta["doctypes"].items()}
+	)
 	return meta
+
+
+def last_rows(source: str) -> dict:
+	"""Each DocType's rows as the far site last counted them; empty before a first read."""
+	return frappe.cache.get_value(f"analytics_site_rows:{source}") or {}
 
 
 def forget_metadata(source: str):

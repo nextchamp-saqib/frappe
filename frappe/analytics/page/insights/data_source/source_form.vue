@@ -17,7 +17,17 @@ const props = defineProps({
 	kept: { type: Boolean, default: false },
 	// the kinds the server knows (`api.get_source_kinds`); empty while they load
 	kinds: { type: Array, default: () => [] },
+	// the setting the last test's failure points at ("password", "host", "database_name",
+	// "ssl_mode"): marked under its field, so the person knows what to change
+	refused: { type: String, default: null },
 });
+const REFUSED = {
+	password: __("Refused with this user and password"),
+	host: __("Nothing answered here"),
+	database_name: __("No such database"),
+	ssl_mode: __("Refused with this setting"),
+};
+const refusal = (field) => (props.refused === field ? REFUSED[field] : "");
 const password = defineModel("password", { type: String, default: "" });
 const no_folder = __(
 	"A file that a job on the server rewrites is read from the analytics folder: whoever runs the server names it in the site config, as {0}.",
@@ -176,6 +186,11 @@ const postgres = computed(() => has("schema"));
 						required
 						data-field="host"
 					/>
+					<ErrorMessage
+						v-if="refusal('host')"
+						:message="refusal('host')"
+						class="-mt-2"
+					/>
 					<div class="grid grid-cols-[7rem_1fr] gap-3">
 						<FormControl
 							v-model="s.port"
@@ -189,6 +204,11 @@ const postgres = computed(() => has("schema"));
 							:label="__('Database')"
 							required
 							data-field="database_name"
+						/>
+						<ErrorMessage
+							v-if="refusal('database_name')"
+							:message="refusal('database_name')"
+							class="col-start-2 -mt-2"
 						/>
 					</div>
 				</div>
@@ -229,6 +249,11 @@ const postgres = computed(() => has("schema"));
 						</div>
 						<Button :label="__('Replace')" data-replace @click="replace" />
 					</div>
+					<ErrorMessage
+						v-if="refusal('password')"
+						:message="refusal('password')"
+						data-refused="password"
+					/>
 				</div>
 				<div v-else class="flex flex-col gap-1.5">
 					<Password
@@ -270,6 +295,11 @@ const postgres = computed(() => has("schema"));
 							: ''
 					"
 					data-field="ssl_mode"
+				/>
+				<ErrorMessage
+					v-if="refusal('ssl_mode')"
+					:message="refusal('ssl_mode')"
+					class="col-start-1 -mt-2"
 				/>
 			</div>
 		</section>

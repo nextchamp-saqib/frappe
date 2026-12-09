@@ -152,7 +152,13 @@ async function refresh() {
 const today = () =>
 	new Intl.DateTimeFormat("en-CA", { timeZone: host.timezone || undefined }).format(new Date());
 const refusal = computed(() =>
-	cannot_connect_words(saved.value?.last_checked, plain(saved.value?.last_error), today(), __)
+	cannot_connect_words(
+		saved.value?.last_checked,
+		plain(saved.value?.last_error),
+		today(),
+		__,
+		saved.value?.error_field
+	)
 );
 const state = computed(() =>
 	page_state(saved.value, { is_new: is_new.value, editing: editing.value })
@@ -336,10 +342,22 @@ function stop_adding() {
 
 // -- the Datasets it made, as Desk lists documents: its rows, and what the last sync changed
 const datasets = computed(() => saved.value?.datasets || []);
-const rows_of = computed(() => rows_by_dataset(doctypes.value || []));
+// read now, or else as the far site last counted them (a failed connection), shown muted
+const rows_fresh = computed(() => Boolean(doctypes.value?.length));
+const rows_of = computed(() =>
+	rows_fresh.value
+		? rows_by_dataset(doctypes.value)
+		: new Map(Object.entries(saved.value?.last_rows || {}))
+);
 const changes = computed(() => saved.value?.sync_changes || {});
 const broken = computed(() => saved.value?.broken || []);
 const number = (n) => (n == null ? "—" : Number(n).toLocaleString(host.locale || undefined));
+function short_name(dataset) {
+	const end = ` (${saved.value?.title || name.value})`;
+	return dataset.endsWith(end) && dataset.length > end.length
+		? dataset.slice(0, -end.length)
+		: dataset;
+}
 const dataset_rows = computed(() =>
 	datasets.value.map((d) => ({
 		name: d,
@@ -348,13 +366,14 @@ const dataset_rows = computed(() =>
 	}))
 );
 const DATASET_COLUMNS = computed(() => [
-	{ key: "name", label: __("Dataset") },
+	// on its source's own page a Dataset's name drops the source's: "Customer", not "Customer (ERP)"
+	{ key: "name", label: __("Dataset"), format: (v) => short_name(v) },
 	...(site.value
 		? [{ key: "rows", label: __("Rows"), figure: true, align: "end", width: "7rem" }]
 		: []),
 	// what changed is said only where something did: no dash elsewhere
 	...(state.value === "changed"
-		? [{ key: "change", label: "", phone: false, blank: "", width: "20rem" }]
+		? [{ key: "change", label: "", blank: "", width: "20rem" }]
 		: []),
 ]);
 
@@ -761,6 +780,11 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 							:source="src"
 							:kept="Boolean(saved?.password_kept)"
 							:kinds="kinds"
+							:refused="
+								saved?.last_error && !testing && !outcome
+									? saved.error_field
+									: null
+							"
 						/>
 					</section>
 				</template>
@@ -872,7 +896,14 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 								<span
 									class="tabular-nums"
 									:class="
-										row.rows == null ? 'text-ink-gray-4' : 'text-ink-gray-7'
+										row.rows == null || !rows_fresh
+											? 'text-ink-gray-4'
+											: 'text-ink-gray-7'
+									"
+									:title="
+										rows_fresh || row.rows == null
+											? undefined
+											: __('As the site last counted them')
 									"
 									>{{ number(row.rows) }}</span
 								>

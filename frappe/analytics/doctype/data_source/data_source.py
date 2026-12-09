@@ -174,6 +174,7 @@ class DataSource(Document):
 				title=_("Data Source in Use"),
 			)
 		self.forget_metadata()
+		frappe.cache.delete_value(f"analytics_site_rows:{self.name}")
 
 	def on_update(self):
 		self.forget_metadata()

@@ -809,7 +809,13 @@ class FrappeSiteKind:
 
 	def test_readers_given_on_the_source_read_each_of_its_datasets(self):
 		page_api.make_site_datasets(self.source, [{"doctype": "Customer"}, {"doctype": "Currency"}])
-		self.assertEqual(page_api.get_data_source(self.source)["readers"], ["System Manager"])
+		page = page_api.get_data_source(self.source)
+		self.assertEqual(page["readers"], ["System Manager"])
+		# the far site's last counts, kept for a page that cannot read it now
+		self.assertEqual(set(page["last_rows"]), {self.ds("Customer"), self.ds("Currency")})
+		if self.KIND == "MariaDB":
+			# Postgres has no estimate for a table not yet analysed
+			self.assertIsNotNone(page["last_rows"][self.ds("Customer")])
 		page = page_api.add_source_readers(self.source, [ROLE])
 		self.assertEqual(page["readers"], ["System Manager", ROLE])
 		for name in (self.ds("Customer"), self.ds("Currency")):

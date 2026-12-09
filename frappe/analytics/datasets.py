@@ -827,6 +827,24 @@ CONNECT_FAILURES = (
 )
 
 
+def failure_field(error: str | None) -> str | None:
+	"""The setting a Data Source's last error points at ("password", "host", "database_name",
+	"ssl_mode"), for its form to mark; None when it names none. Read from the reason's own words,
+	as `connect_failed` wrote them."""
+	if not error:
+		return None
+	for _marks, kind, reason, _hint in CONNECT_FAILURES:
+		pattern = re.sub(r"\\\{\w+\\\}", ".+", re.escape(str(reason)))
+		if not re.match(pattern, error):
+			continue
+		if kind is SourceLoginRefused:
+			return "password"
+		if kind is SourceUnreachable:
+			return "host"
+		return "database_name" if "{database}" in str(reason) else "ssl_mode"
+	return None
+
+
 def connect_failed(settings, host: str, port: int, e: Exception) -> SourceError:
 	"""Why a connect failed, in plain words, with the database's own, as the error of its kind."""
 	words = str(e)
