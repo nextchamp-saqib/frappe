@@ -496,6 +496,9 @@ class Query:
 			self.range, self.range_at_run = spec.range, False
 		self.order_by = spec.order_by
 		self.limit = spec.limit
+		# the orders that pick which rows a limit keeps: `rank_by`, else the shown order, as a
+		# spec before `rank_by` was read
+		self.rank_by = spec.rank_by if spec.rank_by is not None else spec.order_by
 		self.compare_to_date = options.compare_to_date
 		# what a refusal of too many rows names: a step's name, or the query itself
 		self.label = label or _("The query")
@@ -553,6 +556,7 @@ class Query:
 				group_keys=self.group_keys,
 				order_by=self.order_by,
 				limit=self.limit,
+				rank_by=self.rank_by,
 				interval=self.interval,
 				stored=self.stored,
 				steps=self.steps,
@@ -912,6 +916,10 @@ class Query:
 		other = other_refused = None
 		if self.limit:
 			shown = self.first_rows(rows, columns)
+			if self.rank_by != self.order_by:
+				# the rows kept, in the order they show
+				kept = {id(r) for r in shown}
+				shown = [r for r in rows if id(r) in kept]
 			if self.spec.other and self.has_rest(rows, shown):
 				other, other_refused, rest_columns = self.other_rows(shown, columns)
 			if other:
@@ -1216,6 +1224,8 @@ class Query:
 			# a group read as a row of this result, so its currency is read where a row's is
 			self.top = set(self.first_of_each_currency(self.ranked, lambda group: (None, *group)))
 			return [r for r in rows if tuple(r[i] for i in at) in self.top]
+		if self.rank_by != self.order_by:
+			rows = self.sort(list(rows), columns, self.rank_by)
 		return self.first_of_each_currency(rows)
 
 	def first_of_each_currency(self, rows: list, as_row=lambda row: row) -> list:
@@ -1234,18 +1244,20 @@ class Query:
 	def ranked_apart(self) -> tuple:
 		"""The groups that keep apart the currencies of the value the rows are ranked by: its order,
 		else the first value."""
-		key = next((o.by for o in self.order_by if o.by in self.given), self.requested[0].key)
+		key = next((o.by for o in self.rank_by if o.by in self.given), self.requested[0].key)
 		return self.amounts.groups_apart(next(m for m in self.requested if m.key == key))
 
 	def top_groups(self) -> list[tuple]:
 		"""The groups over the whole range, as the spec orders them (its first value, largest first,
 		when it names no order), one past the limit, in each currency the groups keep apart: so
 		whether any is left over is known too."""
-		order_by = tuple(o for o in self.order_by if o.by != PERIOD) or (
+		order_by = tuple(o for o in self.rank_by if o.by != PERIOD) or (
 			SpecOrder(self.requested[0].key, "desc"),
 		)
 		time = Time(None, self.spec.range) if self.spec.range else None
-		spec = replace(self.spec, time=time, order_by=order_by, limit=self.limit + 1, other=False)
+		spec = replace(
+			self.spec, time=time, order_by=order_by, rank_by=None, limit=self.limit + 1, other=False
+		)
 		rows = self.run_beside(spec)["rows"]
 		return [tuple(r[: len(self.group_by)]) for r in rows]
 
@@ -2818,7 +2830,7 @@ class Query:
 		itself: the spec's one metric, a count (never empty, so no database's order of NULLs
 		matters), sorted by its value, with nothing that needs every group (a time axis, `show_as`,
 		or the groups a number's own filters keep at 0). None otherwise."""
-		if not self.limit or len(self.order_by) != 1 or self.requested != [metric] or self.interval:
+		if not self.limit or len(self.rank_by) != 1 or self.requested != [metric] or self.interval:
 			return None
 		if self.spec.other:
 			# the rest is read only when there is one: every group is needed to know it
@@ -2830,7 +2842,7 @@ class Query:
 			return None
 		if metric.filters and self.group_by:
 			return None
-		order = self.order_by[0]
+		order = self.rank_by[0]
 		if order.by != metric.key:
 			return None
 		return Order.desc if order.order == "desc" else Order.asc
@@ -2893,7 +2905,7 @@ class Query:
 			columns.append(column)
 		return columns
 
-	def sort(self, rows, columns):
+	def sort(self, rows, columns, orders=None):
 		def sort_key(index, reverse=False):
 			def key(row):
 				v = row[index]
@@ -2916,8 +2928,9 @@ class Query:
 				)
 			)
 
+		orders = self.order_by if orders is None else orders
 		names = [c["name"] for c in columns]
-		for order in reversed(self.order_by):
+		for order in reversed(orders):
 			index = names.index(order.by)
 			reverse = order.order == "desc"
 			rows.sort(key=sort_key(index, reverse), reverse=reverse)
@@ -2926,7 +2939,7 @@ class Query:
 				same = order_value(columns[index].get("fieldtype"))
 				place = {same(v): i for i, v in enumerate(order.values)}
 				rows.sort(key=lambda row, i=index, place=place: place.get(same(row[i]), len(place)))
-		if self.amounts.currency_groups and any(o.by in self.given for o in self.order_by):
+		if self.amounts.currency_groups and any(o.by in self.given for o in orders):
 			# amounts of two currencies do not rank against each other: each is ranked within its group
 			rows.sort(
 				key=lambda row: tuple(

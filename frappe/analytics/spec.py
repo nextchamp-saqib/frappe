@@ -29,7 +29,7 @@ import frappe
 from frappe import _, _lt
 from frappe.utils import add_days, add_to_date, getdate
 
-CURRENT_VERSION = 4
+CURRENT_VERSION = 5
 
 # the periods a time interval takes, shortest first; a snapshot's grain is one of them from a day
 GRAIN_ORDER = ("hour", "day", "week", "month", "quarter", "year")
@@ -243,6 +243,8 @@ KEY_VERSIONS |= {
 	"metric.over_time=snapshot": 4,
 	"metric.grain": 4,
 	**{f"metric.grain={g}": 4 for g in GRAINS},
+	# which rows a limit keeps, apart from the order they show in: a flip of the order keeps them
+	"query.rank_by": 5,
 }
 KEY_VERSIONS |= {
 	# the values in order, each a stage: a funnel (`mvp/remaining-gaps-design.md` part 3)
@@ -282,6 +284,8 @@ UPGRADES: dict[str, dict[int, Upgrade]] = {
 		# versions 3 and 4 only add places
 		2: Upgrade(as_it_is, before={**example, "version": 2}, after=example),
 		3: Upgrade(as_it_is, before={**example, "version": 3}, after=example),
+		# version 5 only adds `rank_by`; a query without it ranks by its `order_by`, as before
+		4: Upgrade(as_it_is, before={**example, "version": 4}, after=example),
 	}
 	for kind, example in (
 		(
@@ -749,6 +753,9 @@ class Spec:
 	related: tuple[Related, ...] = ()
 	order_by: tuple[Order, ...] = ()
 	limit: int | None = None
+	# with a limit, the order that picks which rows it keeps (Top 10 by a value, Bottom 10); the
+	# rows kept then show in `order_by`. None: the first N of `order_by`, as a spec before it ranked
+	rank_by: tuple[Order, ...] | None = None
 	# with a limit, the groups past it as one row, "Other", its numbers the rest's own aggregates
 	other: bool = False
 	steps: dict[str, "Spec"] = field(default_factory=dict)
@@ -1761,6 +1768,12 @@ def _spec(value, where: str, in_step: bool, step_name: str | None = None) -> Spe
 		_order(o, f"{at('order_by')}[{i}]")
 		for i, o in enumerate(_list(r.get("order_by"), at("order_by"), MAX_ORDERS))
 	)
+	rank_by = None
+	if r.get("rank_by") is not None:
+		rank_by = tuple(
+			_order(o, f"{at('rank_by')}[{i}]")
+			for i, o in enumerate(_list(r["rank_by"], at("rank_by"), MAX_ORDERS, least=1))
+		)
 	spec = Spec(
 		metrics=metrics,
 		group_by=group_by,
@@ -1769,10 +1782,13 @@ def _spec(value, where: str, in_step: bool, step_name: str | None = None) -> Spe
 		related=related,
 		order_by=order_by,
 		limit=_int(r.get("limit"), at("limit"), 1, MAX_LIMIT, required=False),
+		rank_by=rank_by,
 		other=_bool(r["other"], at("other")) if "other" in r else False,
 		calculated=_calculated(r.get("calculated"), at("calculated"), in_rows=False),
 	)
 	_check_names(spec, where)
+	if spec.rank_by and not spec.limit:
+		refuse(_("{0}: rank_by picks which rows a limit keeps: give limit").format(where or _("The query")))
 	_check_other(spec)
 	if in_step and spec.other:
 		# a later step reads the step's groups: "Other" would be read as one of them
@@ -1858,7 +1874,7 @@ def _check_names(spec: Spec, where: str):
 	_check_formula_cycles(spec)
 	columns = metric_keys | groups | ({PERIOD} if spec.interval else set())
 	labels = {m.key: m.label for m in spec.metrics}
-	for o in spec.order_by:
+	for o in (*spec.order_by, *(spec.rank_by or ())):
 		if o.by not in columns:
 			refuse(
 				_(
@@ -2455,6 +2471,8 @@ def _dump_spec(spec: Spec) -> dict:
 		out["order_by"] = [dump_order(o) for o in spec.order_by]
 	if spec.limit:
 		out["limit"] = spec.limit
+	if spec.limit and spec.rank_by:
+		out["rank_by"] = [dump_order(o) for o in spec.rank_by]
 	if spec.other:
 		out["other"] = True
 	return out

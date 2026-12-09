@@ -1046,6 +1046,15 @@ MORE_EXAMPLES = {
 		order_by=[{"by": "status", "values": ["Open", None, "Closed"], "order": "desc"}],
 	),
 	"the rest as other": v1(metrics=[TODO], group_by=["status"], limit=3, other=True),
+	# the rows a limit keeps, ranked apart from the order they show in (ticket 234)
+	"ranked apart from its order": {
+		"version": 5,
+		"metrics": [TODO],
+		"group_by": ["status"],
+		"order_by": [{"by": "status", "order": "asc"}],
+		"limit": 3,
+		"rank_by": [{"by": "todos", "order": "desc"}],
+	},
 	# a number whose field does not say its currency, said where it is read
 	"said currency": v1(
 		metrics=[

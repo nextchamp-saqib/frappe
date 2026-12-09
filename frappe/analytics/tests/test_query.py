@@ -567,6 +567,76 @@ class TestQuery(IntegrationTestCase):
 			],
 		)
 
+	def test_a_limit_keeps_its_rows_whatever_their_order(self):
+		"""Ticket 234: `rank_by` picks which rows a limit keeps; `order_by` only arranges them, so a
+		flip, a second order or a grouping first keeps the same rows. Without `rank_by` the first N
+		of `order_by` show, as a spec saved before it reads."""
+		from frappe.analytics.spec import SpecError, dump, parse
+
+		# totals: c6 1000, c4 570, c2 300, c3 200, c1 150, c5 30
+		top = {
+			"version": 1,
+			"metrics": [self.inline()],
+			"group_by": ["customer"],
+			"limit": 3,
+			"rank_by": [{"by": "total", "order": "desc"}],
+		}
+		names = lambda spec: [r[0] for r in run(spec)["rows"]]  # noqa: E731
+		self.assertEqual(names({**top, "order_by": [{"by": "total", "order": "desc"}]}), ["c6", "c4", "c2"])
+		self.assertEqual(names({**top, "order_by": [{"by": "total", "order": "asc"}]}), ["c2", "c4", "c6"])
+		self.assertEqual(
+			names({**top, "order_by": [{"by": "customer", "order": "desc"}]}), ["c6", "c4", "c2"]
+		)
+		self.assertEqual(
+			names(
+				{
+					**top,
+					"order_by": [{"by": "customer", "order": "asc"}, {"by": "total", "order": "asc"}],
+				}
+			),
+			["c2", "c4", "c6"],
+		)
+		# Bottom 3 on purpose, shown high to low
+		bottom = {
+			**top,
+			"rank_by": [{"by": "total", "order": "asc"}],
+			"order_by": [{"by": "total", "order": "desc"}],
+		}
+		self.assertEqual(names(bottom), ["c3", "c1", "c5"])
+		# the rest as Other stays last, its number the rest's own
+		other = run({**top, "order_by": [{"by": "total", "order": "asc"}], "other": True})
+		self.assertEqual(other["rows"], [["c2", 300], ["c4", 570], ["c6", 1000], ["Other", 380]])
+
+		# a count the database ranks and cuts itself: c1 and c4 have two orders each
+		counted = {
+			"version": 1,
+			"metrics": [self.inline("Orders", "count", None)],
+			"group_by": ["customer"],
+			"limit": 2,
+			"rank_by": [{"by": "orders", "order": "desc"}],
+			"order_by": [{"by": "customer", "order": "desc"}],
+		}
+		self.assertEqual(names(counted), ["c4", "c1"])
+
+		# over time: the first N groups of the whole range, whatever order the periods' rows take
+		by_year = {
+			**top,
+			"limit": 2,
+			"time": {"interval": "year"},
+			"order_by": [{"by": "total", "order": "asc"}],
+		}
+		self.assertEqual({r[1] for r in run(by_year)["rows"]}, {"c6", "c4"})
+
+		# a spec without rank_by keeps its rows: the first N as ordered, Bottom 3 here
+		old = {k: v for k, v in top.items() if k != "rank_by"}
+		self.assertEqual(names({**old, "order_by": [{"by": "total", "order": "asc"}]}), ["c5", "c1", "c3"])
+
+		# stored with the version that reads it; a rank_by needs a limit
+		self.assertEqual(dump(parse(top))["version"], 5)
+		self.assertEqual(dump(parse(old))["version"], 1)
+		with self.assertRaises(SpecError):
+			parse({k: v for k, v in top.items() if k != "limit"})
+
 	def test_the_rest_as_other_is_its_own_aggregate(self):
 		"""Ticket 130: the first N groups, then one row "Other" whose number is the rest's own: an
 		average of the rest's records, not of their groups' averages."""

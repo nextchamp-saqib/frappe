@@ -150,6 +150,8 @@ class Context:
 	parts_of: Callable
 	group_keys: list
 	order_by: tuple
+	# the orders that pick which rows a limit keeps (`Spec.rank_by`, else `order_by`)
+	rank_by: tuple
 	limit: int | None
 	interval: str | None
 	# the spec as it is saved: a way is made of it
@@ -323,7 +325,7 @@ class Amounts:
 	def refuse_unread_across(self):
 		"""Numbers each in one currency the user may not read, of several currencies, are not ranked
 		against each other or added into a share's total, unless a group keeps them apart."""
-		ranked = {o.by for o in self.c.order_by} if self.c.limit else set()
+		ranked = {o.by for o in self.c.rank_by} if self.c.limit else set()
 		for metric in self.c.requested:
 			if len(self.unread_currencies_of(metric)) < 2 or self.kept_apart(metric):
 				continue
