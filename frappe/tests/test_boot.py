@@ -33,6 +33,16 @@ class TestBootData(IntegrationTestCase):
 		unseen_notes = [d.title for d in get_unseen_notes()]
 		self.assertListEqual(unseen_notes, [])
 
+	def test_a_disabled_currency_still_boots_its_symbol_and_format(self):
+		from frappe.boot import load_currency_docs
+
+		frappe.db.set_value("Currency", "INR", {"enabled": 0, "symbol": "₹", "number_format": "#,##,###.##"})
+		bootinfo = frappe._dict(docs=[])
+		load_currency_docs(bootinfo)
+		inr = next((d for d in bootinfo.docs if d.name == "INR"), None)
+		self.assertIsNotNone(inr)
+		self.assertEqual((inr.doctype, inr.symbol, inr.number_format), (":Currency", "₹", "#,##,###.##"))
+
 	def test_get_json_request_apps_includes_frappe(self):
 		from frappe.boot import get_json_request_apps
 

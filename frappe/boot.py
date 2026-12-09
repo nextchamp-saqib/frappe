@@ -699,7 +699,8 @@ def load_currency_docs(bootinfo):
 			currency.symbol,
 			currency.symbol_on_right,
 		)
-		.where(currency.enabled == 1)
+		# every currency, not only the enabled ones: an amount stored in a disabled currency still
+		# prints with its symbol and format; `enabled` decides what may be picked
 		.run(as_dict=1, update={"doctype": ":Currency"})
 	)
 
