@@ -132,3 +132,26 @@ test("a Table read across exports each row's currency, and every value across pa
   );
   assert.equal(wide[0].split(",").length, 31);
 });
+
+test("an export says in its heading a value a filter did not reach (ticket 239)", async () => {
+  const { export_lines } = await import("./csv.js");
+  const columns = [
+    { name: "g", label: "Customer Group", kind: "group" },
+    { name: "tickets", label: "Tickets", kind: "metric" },
+    { name: "sales", label: "Net Sales", kind: "metric" },
+  ];
+  const lines = export_lines("Bar", {}, columns, [["Retail", 3, 980]], {
+    not_filtered: [
+      {
+        metric: "sales",
+        label: "Net Sales",
+        filters: ["Status"],
+        of: "Tickets",
+      },
+    ],
+  });
+  assert.deepEqual(lines, [
+    "Customer Group,Tickets,Net Sales (every status)",
+    "Retail,3,980",
+  ]);
+});

@@ -14,7 +14,13 @@ import { clock_text, error_text, is_changed_since } from "../errors.js";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { convert_words, reading_words } from "../chart/chart_config.js";
-import { currency_line, period_dates, result_about, result_faults } from "../chart/about_lines.js";
+import {
+	currency_line,
+	not_filtered,
+	period_dates,
+	result_about,
+	result_faults,
+} from "../chart/about_lines.js";
 import ChartTab from "../builder_shell/chart_tab.vue";
 import { types_of, why_not_of } from "../builder_shell/chart_options.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
@@ -785,7 +791,11 @@ function export_csv() {
 		chart_options.value,
 		t.columns,
 		t.rows,
-		{ locale: host.locale, __ }
+		{
+			locale: host.locale,
+			__,
+			not_filtered: current_mode.value === "rows" ? [] : not_filtered(shown_result.value),
+		}
 	);
 	const blob = new Blob([lines.join("\n")], { type: "text/csv" });
 	const a = document.createElement("a");

@@ -119,3 +119,48 @@ test("a rolling period says its days as a card's About does, to the last it read
     "Last 12 months: 2025-12-01 to 2026-12-08"
   );
 });
+
+// ticket 239: a chart across two sources whose filter on the first Dataset's own column did not
+// reach the other's value says so, where the figure shows
+const across = {
+  columns: [
+    { name: "customer_group", kind: "group", label: "Customer Group" },
+    { name: "tickets", kind: "metric", label: "Tickets" },
+    { name: "sales", kind: "metric", label: "Net Sales" },
+  ],
+  skipped_filters: [
+    {
+      metric: "sales",
+      filter: ["status", "=", "Open"],
+      reason: "other_source",
+      label: "Status",
+      of: "Tickets (Desk)",
+    },
+    { metric: "sales", filter: ["region", "=", "N"] },
+  ],
+};
+
+test("a value of another source a filter did not reach is a fault that names the value, the filter and whose column it is", () => {
+  const faults = result_faults(across);
+  assert.deepEqual(faults, [
+    {
+      key: "not_filtered:sales",
+      label: "Filter",
+      text: "Net Sales is not filtered by Status: only Tickets (Desk) has it.",
+      short: "Net Sales: every status",
+    },
+  ]);
+  // and leads the ⓘ's lines, beside the filters it lists
+  const lines = about_lines({ filters: ["Status is Open"], faults });
+  assert.deepEqual(
+    lines.map((l) => [l.label, l.wrong || false]),
+    [
+      ["Filter", true],
+      ["Filters", false],
+    ]
+  );
+});
+
+test("a dashboard's bar filter, which the card says itself, is not said again as a fault", () => {
+  assert.deepEqual(result_faults(across, { except: ["status"] }), []);
+});

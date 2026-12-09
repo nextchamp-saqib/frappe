@@ -50,8 +50,27 @@ export function table_lines(table) {
 }
 
 /** What Export and Download write for a chart: a Table read across as it is drawn, else the
- * result's rows. `env` as chart_config takes it ({ locale, __ }). */
+ * result's rows. `env` as chart_config takes it ({ locale, __ }), and `not_filtered`
+ * (about_lines.js): a value a filter did not reach says so in its heading, "Net Sales (every
+ * status)", as the chart says it beside the figure (ticket 239). */
 export function export_lines(chart_type, options, columns = [], rows = [], env = {}) {
+	const t = env.__ || ID;
+	const missed = new Map((env.not_filtered || []).map((n) => [n.metric, n.filters]));
+	if (missed.size)
+		columns = columns.map((c) =>
+			missed.has(c.name)
+				? {
+						...c,
+						label: t("{0} (every {1})", [
+							c.label || c.name,
+							missed
+								.get(c.name)
+								.join(` ${t("and")} `)
+								.toLowerCase(),
+						]),
+				  }
+				: c
+		);
 	if (chart_type === "Table" && options?.across) {
 		// every value across: the display's cap is not the file's
 		const { table } = chart_config("Table", columns, rows, options, {

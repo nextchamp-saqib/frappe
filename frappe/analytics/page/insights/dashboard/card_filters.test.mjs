@@ -738,3 +738,32 @@ test("a condition a chart holds twice is said once in its caption (ticket 219)",
   assert.equal(said.length, 2);
   assert.equal(joined_conditions([...said, said[1]]), said.join(" and "));
 });
+
+test("a bar filter a value of another source did not reach names the value and whose column it is (ticket 239)", () => {
+  const notes = skip_notes({
+    skipped: [
+      {
+        metric: "sales",
+        filter: ["status", "=", "Open"],
+        reason: "other_source",
+        label: "Status",
+        of: "Tickets (Desk)",
+      },
+    ],
+    values: { status: "Open" },
+    filters: [{ fieldname: "status", label: "Status" }],
+    metrics: [
+      { name: "tickets", label: "Tickets" },
+      { name: "sales", label: "Net Sales" },
+    ],
+  });
+  assert.deepEqual(
+    notes.map((n) => [n.short, n.why]),
+    [
+      [
+        "Net Sales: every status",
+        "Net Sales is not filtered by Status: only Tickets (Desk) has it.",
+      ],
+    ]
+  );
+});

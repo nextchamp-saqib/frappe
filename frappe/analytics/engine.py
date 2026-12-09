@@ -1826,9 +1826,7 @@ class Query:
 			if balance_date in filter_fields(f):
 				frappe.throw(balance_date_filter_words(), title=_("A balance"))
 			if any(self.filter_elsewhere(metric, name) for name in filter_fields(f)):
-				self.skipped_filters.append(
-					{"metric": metric.key, "filter": dump_filter(f), "reason": "other_source"}
-				)
+				self.skipped_filters.append(self.skipped_elsewhere(metric, f))
 				continue
 			for name in filter_fields(f):
 				if not has_field(name):
@@ -1851,7 +1849,12 @@ class Query:
 					{"metric": metric.key, "filter": dump_filter(f), "reason": "balance"}
 				)
 				continue
-			if all(has_field(name) for name in filter_fields(f)) and reads_tree(f, tree_of):
+			if all(has_field(name) for name in filter_fields(f)) and any(
+				self.filter_elsewhere(metric, name) for name in filter_fields(f)
+			):
+				# a column of the same name on the other source is not the first Dataset's (ticket 239)
+				self.skipped_filters.append(self.skipped_elsewhere(metric, f))
+			elif all(has_field(name) for name in filter_fields(f)) and reads_tree(f, tree_of):
 				applied.append(f)
 			else:
 				self.skipped_filters.append({"metric": metric.key, "filter": dump_filter(f)})
@@ -2745,6 +2748,20 @@ class Query:
 		column = lambda d: next((c for c in datasets.declared(d) if c.fieldname == name), None)  # noqa: E731
 		a, b = column(metric.dataset), column(home.dataset)
 		return not (a and b and a.fieldtype == b.fieldtype == "Link" and a.options == b.options)
+
+	def skipped_elsewhere(self, metric, f) -> dict:
+		"""A filter a value of another source did not take, with the label of its column and the
+		Dataset that has it, so the chart says which value reads every row (ticket 239)."""
+		home = self.other_source(metric)
+		name = filter_fields(f)[0]
+		column = next((c for c in datasets.declared(home.dataset) if c.fieldname == name), None)
+		return {
+			"metric": metric.key,
+			"filter": dump_filter(f),
+			"reason": "other_source",
+			"label": _(column.label) if column and column.label else frappe.unscrub(name.split(".")[-1]),
+			"of": home.dataset,
+		}
 
 	def other_source(self, metric):
 		"""The chart's first value, when `metric` reads a Dataset of another Data Source than it."""

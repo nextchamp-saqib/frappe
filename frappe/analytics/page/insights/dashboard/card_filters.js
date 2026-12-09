@@ -242,6 +242,21 @@ export function skip_notes(
 					"A number read at each period's end counts every row up to it, so its date is not filtered: pick the period instead"
 				)
 			);
+		// a value of another source than the chart's first: its column of that name is another's
+		// (ticket 239)
+		else if (s.reason === "other_source")
+			every(
+				k,
+				__("{0} is not filtered by {1}: only {2} has it.", [
+					(
+						missed_values(k) || [
+							metrics.find((m) => m.name === s.metric)?.label || s.metric,
+						]
+					).join(", "),
+					label_of(k),
+					s.of || "",
+				])
+			);
 		else if (s.reason === "record" && s.dataset)
 			every(
 				k,

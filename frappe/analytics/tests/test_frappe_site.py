@@ -670,6 +670,103 @@ class FrappeSiteKind:
 		):
 			run("id")
 
+	def test_a_filter_one_source_has_is_said_on_the_other_value_and_a_date_range_reaches_each_by_its_own_date(
+		self,
+	):
+		page_api.make_site_datasets(
+			self.source, [{"doctype": "Sales Invoice"}, {"doctype": "Customer"}, {"doctype": "Company"}]
+		)
+		self.addCleanup(self.far.drop, ["t239_tickets"])
+		text, day = self.far.column_type("Data"), self.far.column_type("Date")
+		self.far.create(
+			"t239_tickets",
+			{"id": text, "customer": text, "status": text, "opened": day},
+			[
+				{"id": "T-1", "customer": "C-001", "status": "Open", "opened": "2026-11-02"},
+				{"id": "T-2", "customer": "C-001", "status": "Closed", "opened": "2026-10-01"},
+				{"id": "T-3", "customer": "C-003", "status": "Open", "opened": "2026-11-05"},
+			],
+		)
+		make_source(f"{self.source} Desk", self.read)
+		tickets_ds = frappe.get_doc(
+			{
+				"doctype": "Dataset",
+				"dataset_name": f"{PREFIX} Dated Tickets",
+				"kind": "Table",
+				"data_source": f"{self.source} Desk",
+				"table": "t239_tickets",
+				"key_column": "id",
+				"columns": [
+					{"fieldname": "id", "label": "Ticket", "fieldtype": "Data"},
+					{
+						"fieldname": "customer",
+						"label": "Customer",
+						"fieldtype": "Link",
+						"link_to": "Dataset",
+						"options": self.ds("Customer"),
+					},
+					{"fieldname": "status", "label": "Ticket Status", "fieldtype": "Data"},
+					{"fieldname": "opened", "label": "Opened", "fieldtype": "Date"},
+				],
+			}
+		).insert()
+		tickets = {
+			"key": "tickets",
+			"label": "Tickets",
+			"dataset": tickets_ds.name,
+			"aggregate": "count",
+			"date_field": "opened",
+		}
+		sales = {
+			"key": "sales",
+			"label": "Sales",
+			"dataset": self.ds("Sales Invoice"),
+			"aggregate": "sum",
+			"field": "base_grand_total",
+			"format": "currency",
+			"date_field": "posting_date",
+			"filters": [["company", "=", "Kestrel India"]],
+		}
+
+		def run(spec_filters=(), time=None, **options):
+			spec = {
+				"version": 2,
+				"metrics": [tickets, sales],
+				"group_by": ["customer.customer_group"],
+				"filters": list(spec_filters),
+			}
+			if time:
+				spec["time"] = time
+			out = frappe.analytics.run(spec, **options)
+			return out, {r[0]: (r[1], float(r[2]) if r[2] is not None else None) for r in out["rows"]}
+
+		# the chart's filter on the tickets' own Status: the sales read every status, and the
+		# result names the value, the column's label and the Dataset that has it
+		out, rows = run([["status", "=", "Open"]])
+		self.assertEqual(rows["Retail"], (2, 980.0))
+		self.assertIn(
+			{
+				"metric": "sales",
+				"filter": ["status", "=", "Open"],
+				"reason": "other_source",
+				"label": "Ticket Status",
+				"of": tickets_ds.name,
+			},
+			out["skipped_filters"],
+		)
+		# a dashboard's filter on Status is the same: not put on the invoices' own Status, which
+		# would empty them, and said
+		out, rows = run(filters=[["status", "=", "Open"]])
+		self.assertEqual(rows["Retail"], (2, 980.0))
+		self.assertIn("other_source", [s.get("reason") for s in out["skipped_filters"]])
+		# a date range reaches each value by its own date: Opened for tickets, Posting Date for sales
+		out, rows = run(time={"range": {"from": "2026-11-01", "to": "2026-11-03"}})
+		self.assertEqual(rows["Retail"], (1, 150.0))
+		self.assertFalse(out.get("skipped_filters"))
+		out, rows = run(time_range={"from": "2026-11-04", "to": "2026-11-30"})
+		self.assertEqual(rows["Retail"], (1, 830.0))
+		self.assertFalse(out.get("skipped_filters"))
+
 	def test_a_column_that_names_the_others_records_without_a_link_is_refused_naming_both(self):
 		page_api.make_site_datasets(
 			self.source, [{"doctype": "Sales Invoice"}, {"doctype": "Customer"}, {"doctype": "Company"}]

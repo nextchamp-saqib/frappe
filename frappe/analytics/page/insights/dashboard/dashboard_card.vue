@@ -17,7 +17,13 @@ import { translate as __ } from "@framework/ui/utils";
 
 import AnalyticsChart from "../chart/chart.vue";
 import { convert_words, reading_words } from "../chart/chart_config.js";
-import { currency_line, period_dates, result_about, result_faults } from "../chart/about_lines.js";
+import {
+	currency_line,
+	not_filtered,
+	period_dates,
+	result_about,
+	result_faults,
+} from "../chart/about_lines.js";
 import CurrencyRefusal from "../builder_shell/currency_refusal.vue";
 import NumberCard from "../builder_shell/number_card.vue";
 import ResultState from "../builder_shell/result_state.vue";
@@ -409,7 +415,10 @@ const notes = computed(() => {
 // its dates, its own filters, the Metrics' filters, its currency and rate, how fresh, what the
 // reader's User Permissions narrow ("Shows only what you can read: Kaveri Traders") and what the
 // bar did not reach. What is wrong now turns it amber, and leads it
-const faults = computed(() => result_faults(result.value, { __, locale: host.locale }));
+// a bar filter the card says in its subtitle (`notes`) is not said again as a fault
+const faults = computed(() =>
+	result_faults(result.value, { __, locale: host.locale, except: Object.keys(props.values) })
+);
 const wrong = computed(() =>
 	Boolean(
 		faults.value.length ||
@@ -755,6 +764,7 @@ function download() {
 	const lines = export_lines(chart_type.value, options.value, r.columns, r.rows, {
 		locale: host.locale,
 		__,
+		not_filtered: not_filtered(r),
 	});
 	const blob = new Blob([lines.join("\n")], { type: "text/csv" });
 	const a = document.createElement("a");

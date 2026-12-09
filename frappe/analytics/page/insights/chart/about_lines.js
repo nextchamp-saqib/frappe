@@ -9,11 +9,44 @@ const ID = (s, a = []) => s.replace(/\{(\d+)\}/g, (_, k) => a[k]);
 const said = (__) => (text, args) => (__ || ID)(text, args);
 const first_up = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
+/** The values of a chart across two sources that a filter did not reach, each `{metric, label,
+ * filters, of}`: a filter on a column of the first Dataset only (Tickets' Status) reads every row of
+ * the other's value (the engine's `skipped_filters`, reason `other_source`, ticket 239). Filters in
+ * `except` (a dashboard's bar, which its card says itself) are left out. */
+export function not_filtered(result, env = {}) {
+	const leave = new Set(env.except || []);
+	const label_of = (key) => (result?.columns || []).find((c) => c.name === key)?.label || key;
+	const by = new Map();
+	for (const s of result?.skipped_filters || []) {
+		if (s.reason !== "other_source" || !s.metric || leave.has(s.filter?.[0])) continue;
+		const entry = by.get(s.metric) || {
+			metric: s.metric,
+			label: label_of(s.metric),
+			filters: [],
+			of: s.of || "",
+		};
+		const name = s.label || s.filter?.[0];
+		if (name && !entry.filters.includes(name)) entry.filters.push(name);
+		by.set(s.metric, entry);
+	}
+	return [...by.values()];
+}
+
 /** What is wrong now with a result, each `{key, label, text, short}`: an amount not converted for a
- * missing rate, rows left out for their currencies. Rows left out that leave nothing to show are
- * said once, by the empty result in their place. */
+ * missing rate, rows left out for their currencies, a value a filter did not reach. Rows left out
+ * that leave nothing to show are said once, by the empty result in their place. */
 export function result_faults(result, env = {}) {
 	const out = [];
+	const t = said(env.__);
+	for (const n of not_filtered(result, env)) {
+		const names = n.filters.join(` ${t("and")} `);
+		out.push({
+			key: `not_filtered:${n.metric}`,
+			label: t("Filter"),
+			text: t("{0} is not filtered by {1}: only {2} has it.", [n.label, names, n.of]),
+			short: t("{0}: every {1}", [n.label, names.toLowerCase()]),
+		});
+	}
 	const convert = convert_note(result?.convert, env);
 	if (convert) {
 		const to = [...new Set((result.convert || []).map((c) => c.to).filter(Boolean))];
