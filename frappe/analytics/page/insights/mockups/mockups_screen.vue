@@ -77,6 +77,8 @@ const VIEWS = {
 	site_after: defineAsyncComponent(() => import("./round9/after_choice.vue")),
 	site_link: defineAsyncComponent(() => import("./round9/cross_link_choice.vue")),
 	site_other_value: defineAsyncComponent(() => import("./round9/other_value_choice.vue")),
+	// tenth round (ticket 240): the Frappe site's Data Source page, whole
+	site_page: defineAsyncComponent(() => import("./round10/page_choice.vue")),
 };
 
 const one = computed(() => CHOICES.find((c) => c.id === props.route[0]) || null);
@@ -134,6 +136,11 @@ const ROUNDS = [
 		title: __("Ninth round: adding a Frappe site"),
 		choices: CHOICES.filter((c) => c.round === 9),
 	},
+	{
+		n: 10,
+		title: __("Tenth round: a Frappe site's Data Source page, whole"),
+		choices: CHOICES.filter((c) => c.round === 10),
+	},
 ];
 // a choice's number on the page: its place, or its own ("22a") where one choice has parts
 const number = (c) => c.number || String(CHOICES.indexOf(c) + 1);
@@ -146,6 +153,7 @@ const ROUND_NAMES = {
 	7: __("Seventh round"),
 	8: __("Eighth round"),
 	9: __("Ninth round"),
+	10: __("Tenth round"),
 };
 const first_of_round_2 = CHOICES.find((c) => c.round === 2)?.id;
 const first_of_round_3 = CHOICES.find((c) => c.round === 3)?.id;
@@ -155,6 +163,7 @@ const first_of_round_6 = CHOICES.find((c) => c.round === 6)?.id;
 const first_of_round_7 = CHOICES.find((c) => c.round === 7)?.id;
 const first_of_round_8 = CHOICES.find((c) => c.round === 8)?.id;
 const first_of_round_9 = CHOICES.find((c) => c.round === 9)?.id;
+const first_of_round_10 = CHOICES.find((c) => c.round === 10)?.id;
 const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 </script>
 
@@ -323,6 +332,22 @@ const href = (id) => "/desk/insights/mockups" + (id ? "/" + id : "");
 						{{
 							__(
 								"Adding a Frappe site as a source: where its DocTypes are picked, how, what comes along, what happens after, and how two sites meet. Eight choices; the examples are an invented company's ERP site and support site."
+							)
+						}}
+					</p>
+				</div>
+				<div
+					v-if="!one && c.id === first_of_round_10"
+					class="flex max-w-4xl flex-col gap-1 border-t border-outline-gray-2 pt-8"
+					data-round="10"
+				>
+					<span class="text-sm font-medium uppercase tracking-wide text-ink-gray-5">{{
+						__("Tenth round")
+					}}</span>
+					<p class="text-p-base text-ink-gray-7">
+						{{
+							__(
+								"The ninth round drew small questions on a page that had no design of its own. This round draws the whole page three ways, each from a new source to a failed connection, with one main button in each state. The questions of 45 to 48 are answered inside each design. The example is the same invented company's ERP site."
 							)
 						}}
 					</p>

@@ -1682,4 +1682,37 @@ export const CHOICES = [
 			why: "The same list a person already uses for values, one step deeper, and no detour to save a Metric. C is the larger change and raises questions about filters.",
 		},
 	},
+	{
+		id: "site_page",
+		number: "51",
+		round: 10,
+		wide: true,
+		title: "The page of a Frappe site as a source",
+		ask: "A person connects a Frappe site once, picks what to bring from it, then comes back to see what is there, who reads it, and what went wrong. Each design below is the whole page in all five states, with one main button in each. Like a bank account in an app: opening it is a few steps, and after that the page is about what is in it.",
+		try: "Click through the states above each design, or use its buttons: Test and Save, tick a module, Make, and give readers.",
+		ideas: [
+			{
+				letter: "A",
+				name: "A Desk form",
+				for: "It works like every Desk document: the main button is at the top right (in the warning, when a sync broke a chart), the page's sections change order as the source moves on, and the connection settles into a side column. Child tables sit under their DocType in the tree; a module's tick takes them. Linked DocTypes come along, each with × to leave it out.",
+				cost: "The main button is at the top right, far from the form it acts on, as in Desk. The body changes between states: the Datasets take the place of the tree once they are made.",
+			},
+			{
+				letter: "B",
+				name: "A catalog",
+				for: "Two panes: what the site has at the left (the tree while picking, the Datasets after), and at the right what to do now, with its one button at the bottom: make what is ticked, open Explore, open the broken chart. Child tables are made with their parent; linked DocTypes are offered with their own ticks. Readers are asked when you make Datasets.",
+				cost: "A new source is a different page (one card) from a connected one. The right pane says again what is ticked in the tree. The connection is behind a menu once it works.",
+			},
+			{
+				letter: "C",
+				name: "A checklist, then an overview",
+				for: "Setup is three steps, each with its own button. After setup the page lists the Datasets and is quiet unless something is wrong. More DocTypes are picked in a dialog with the same tree.",
+				cost: "Two looks for one page (setting up and set up). The tree is in a dialog after setup, so you cannot see what is made and what is picked side by side.",
+			},
+		],
+		pick: {
+			letter: "A",
+			why: "It is the page people already know from every Desk document: one look in every state, and the main button at the top right unless a sync broke a chart. B looks like two products, a card and then a catalog. C is quieter once set up, but it is two pages in one and hides the tree in a dialog afterwards.",
+		},
+	},
 ];
