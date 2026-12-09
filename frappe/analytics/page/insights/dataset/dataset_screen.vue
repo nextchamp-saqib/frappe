@@ -174,6 +174,8 @@ async function load() {
 		if (props.query.data_source) {
 			source.value = props.query.data_source;
 			kind.value = "Table";
+			// a table picked on the Data Source's page
+			if (props.query.table) table.value = props.query.table;
 		}
 		const may = await call("frappe.analytics.page.insights.api.can_make_dataset").catch(
 			() => false

@@ -14,7 +14,7 @@ const props = defineProps({
 	route: { type: Array, default: () => [] },
 	query: { type: Object, default: () => ({}) },
 });
-const emit = defineEmits(["title", "actions", "doctype", "parent"]);
+const emit = defineEmits(["title", "actions", "doctype", "parent", "indicator"]);
 
 // /desk/insights/<screen>/…: a new screen is one row here
 const SCREENS = {
@@ -98,7 +98,10 @@ watch(
 watch(
 	() => props.route[0],
 	(now, before) => {
-		if (now !== before) emit("actions", []);
+		if (now !== before) {
+			emit("actions", []);
+			emit("indicator", null);
+		}
 	}
 );
 </script>
@@ -114,6 +117,7 @@ watch(
 			:query="target.query"
 			@title="emit('title', $event)"
 			@actions="emit('actions', $event)"
+			@indicator="emit('indicator', $event)"
 		/>
 		<Home v-else @title="emit('title', $event)" @actions="emit('actions', $event)" />
 	</div>

@@ -206,6 +206,12 @@ frappe.views.Page = class Page {
 				this.island_actions = actions || [];
 				this.set_island_chrome();
 			},
+			// the state of the record a page shows, as a form's indicator beside its title:
+			// `{ label, theme }` with a Desk indicator colour, or null
+			onIndicator: (indicator) => {
+				this.island_indicator = indicator || null;
+				this.set_island_chrome();
+			},
 			// the DocType the island stands for, which the sidebar lights (decisions/0019)
 			onDoctype: (doctype) => {
 				this.wrapper.page.doctype = doctype || null;
@@ -250,6 +256,14 @@ frappe.views.Page = class Page {
 			parent?.label ? [{ label: parent.label, href: parent.href }, { label }] : [{ label }]
 		);
 		frappe.utils.set_title(label);
+
+		const indicator = this.island_indicator;
+		if (indicator?.label)
+			page.set_indicator(
+				frappe.utils.escape_html(indicator.label),
+				indicator.theme || "gray"
+			);
+		else page.clear_indicator();
 
 		page.clear_menu();
 		page.clear_primary_action();
