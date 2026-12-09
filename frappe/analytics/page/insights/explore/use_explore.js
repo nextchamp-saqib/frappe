@@ -71,6 +71,7 @@ import {
 	steps_for,
 	reopened_steps,
 	steps_from_spec,
+	with_rank,
 	steps_from_rows,
 	to_spec,
 	period_grain,
@@ -1105,6 +1106,7 @@ export function use_explore(props, { embedded = false } = {}) {
 			for (const st of draft?.steps || []) {
 				st.numbers = (st.numbers || []).map((n) => with_id(as_formula(n)));
 				st.joins ||= [];
+				with_rank(st);
 			}
 			return draft;
 		} catch {

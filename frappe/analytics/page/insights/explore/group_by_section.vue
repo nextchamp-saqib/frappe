@@ -428,8 +428,10 @@ function set_group(group) {
 	step.value.group = group;
 	// a sort on a column the result no longer has, a limit of a grouping that went
 	step.value.sort = null;
-	if (!group.length) step.value.limit = null;
-	else step.value.compare = null;
+	if (!group.length) {
+		step.value.limit = null;
+		step.value.rank = null;
+	} else step.value.compare = null;
 }
 function picked({ item, value, path }) {
 	if (path[0]?.again) return ex.add_after("group");

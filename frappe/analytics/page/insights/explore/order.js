@@ -94,7 +94,10 @@ function first_order_words(step, { groups, labels, names }, __) {
 	// another grouping it ranks the rows, which no one grouping names (critic 4 F-11)
 	const ranked = many && groups.length === 1 ? groups[0].label : "";
 	if (s.kind === "rest") {
-		// what the engine does without one: a limit ranks by the first value, else groups A to Z
+		// what the engine does without one: a limit's rows show as they rank (the first value,
+		// high to low, unless Show ranks them another way), else groups A to Z
+		if (step.limit && step.rank?.by)
+			return first_order_words({ ...step, sort: step.rank }, { groups, labels, names }, __);
 		if (step.limit) return named(ranked, __("High to low"));
 		if (groups.length === 1 && groups[0].yes_no) return __("{0}, then {1}", groups[0].yes_no);
 		if (groups.length && groups.every((g) => g.ranges)) return __("In the ranges' order");
@@ -167,12 +170,13 @@ export function show_about(
 /** The usual ones, as Show lists them: All, Top 5, 10 and 20, Bottom 5 and 10. */
 export const SHOW_KEYS = ["all", "top:5", "top:10", "top:20", "bottom:5", "bottom:10"];
 
-/** What Show holds now, as a key of its list: "all", "top:N" (the first value, or the first
- * order's value, high to low; a limit with no order ranks so), "bottom:N" (low to high), or
- * "first:N" (the first N by a grouping's order). */
+/** What Show holds now, as a key of its list: "all", "top:N" (ranked by a value high to low; a
+ * limit with no rank ranks by the first value so), "bottom:N" (low to high), or "first:N" (the
+ * first N by a grouping's order, as a chart saved before Show ranked kept them). Show reads the
+ * step's `rank`, never its `sort`, which only arranges the rows kept (ticket 234). */
 export function show_key(step, { groups, names }) {
 	if (!step.limit) return "all";
-	const s = read_sort(step, groups, names);
+	const s = read_sort({ ...step, sort: step.rank }, groups, names);
 	const from =
 		s.kind === "rest" || (s.kind === "value" && s.dir !== "asc")
 			? "top"
@@ -242,23 +246,24 @@ function show_rank(key) {
 	return { top: 1, first: 2, bottom: 3 }[from] * 1e6 + Number(n);
 }
 
-/** What picking `key` in the Show list makes of the step: `{limit, other, sort}`. Top and Bottom
- * rank by a value: the first order's when it is one, else the first value, put first (the other
- * orders stay after it, to break its ties). "others" turns the rest as one row on or off. */
+/** What picking `key` in the Show list makes of the step: `{limit, other, rank}`. Top and Bottom
+ * rank by a value: the rank's when it is one, else the first order's, else the first value. The
+ * step's `sort` is left as it is: it arranges the rows kept (ticket 234). "others" turns the rest
+ * as one row on or off. */
 export function show_change(step, key, { names }) {
-	const out = { limit: step.limit || null, other: Boolean(step.other), sort: step.sort };
+	const out = { limit: step.limit || null, other: Boolean(step.other), rank: step.rank || null };
 	if (key === "others") return { ...out, other: !step.other };
-	if (key === "all") return { ...out, limit: null, other: false };
+	if (key === "all") return { ...out, limit: null, other: false, rank: null };
 	const [from, n] = key.split(":");
 	out.limit = Number(n);
 	if (from === "first") return out;
 	const dir = from === "top" ? "desc" : "asc";
-	const orders = orders_of(step.sort);
 	const is_value = (o) => names.some((x) => x.includes(o?.by));
-	if (is_value(orders[0])) orders[0] = { by: orders[0].by, order: dir };
-	else if (!orders.length && dir === "desc") return out;
-	else if (names.length) orders.unshift({ by: names[0][1] ?? names[0][0], order: dir });
-	out.sort = sort_of(orders);
+	const by =
+		[orders_of(step.rank)[0], orders_of(step.sort)[0]].find(is_value)?.by ??
+		names[0]?.[1] ??
+		names[0]?.[0];
+	out.rank = by ? { by, order: dir } : null;
 	return out;
 }
 

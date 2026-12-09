@@ -117,7 +117,11 @@ export function new_step(source) {
 		// in the person's order (My order), the others after them by `order`; `then`, the orders
 		// that rank rows the first leaves tied, each {by, order, values?} (`orders_of`, ticket 230)
 		sort: null,
-		limit: null, // a group: only the first N in the order
+		limit: null, // a group: only the first N by `rank`
+		// with a limit: which rows it keeps, as `sort` holds orders (Top 10 by a value, high to low;
+		// Bottom 10, low to high); null ranks by the first value, high to low. The rows kept show
+		// in `sort`, so a change of the order never changes which rows show (ticket 234)
+		rank: null,
 		other: false, // with a limit: the rest as one row, "Other"
 		chart_type: null, // null follows the result
 	};
@@ -770,8 +774,8 @@ function step_spec(steps, i, ctx) {
 	const related = related_of(step);
 	if (related.length) spec.related = related;
 	const by = (name) => keys[labels.indexOf(name)] || name;
-	if (step.group.length && step.sort?.by)
-		spec.order_by = orders_of(step.sort).map((o) => {
+	const spec_order = (sort) =>
+		orders_of(sort).map((o) => {
 			const order = { by: by(o.by), order: o.order || "desc" };
 			if (o.values?.length) {
 				order.values = [...o.values];
@@ -780,9 +784,17 @@ function step_spec(steps, i, ctx) {
 			}
 			return order;
 		});
+	if (step.group.length && step.sort?.by) spec.order_by = spec_order(step.sort);
 	if (step.group.length && step.limit) {
 		spec.limit = step.limit;
-		if (!spec.order_by && keys.length) spec.order_by = [{ by: keys[0], order: "desc" }];
+		const rank = step.rank?.by
+			? spec_order(step.rank)
+			: keys.length
+			? [{ by: keys[0], order: "desc" }]
+			: null;
+		if (rank) spec.rank_by = rank;
+		// with no order of their own, the rows kept show as they rank
+		if (!spec.order_by && rank) spec.order_by = rank.map((o) => ({ ...o }));
 		if (step.other && other_fits(step)) spec.other = true;
 	}
 	return spec;
@@ -931,6 +943,8 @@ function filter_step_spec(steps, i, ctx) {
 	if (before.order_by)
 		spec.order_by = before.order_by.map((o) => ({ ...o, by: step_column(o.by) }));
 	if (moves) spec.limit = before.limit;
+	if (moves && before.rank_by)
+		spec.rank_by = before.rank_by.map((o) => ({ ...o, by: step_column(o.by) }));
 	if (other) spec.other = true;
 	return spec;
 }
@@ -1080,7 +1094,10 @@ export function read_from_query(
 function as_read(spec, reader) {
 	const out = { ...spec };
 	delete out.other;
-	if (is_filter_step(reader) && moves_show(spec)) delete out.limit;
+	if (is_filter_step(reader) && moves_show(spec)) {
+		delete out.limit;
+		delete out.rank_by;
+	}
 	return out;
 }
 
@@ -1528,11 +1545,15 @@ function follow_number(n, follow) {
 /** A grouped step's sort names one of its columns: a value (by its label or its key), a group or
  * the period. A sort on a column the step had before the change and has no longer goes. */
 function drop_dangling_sort(step, was, i, ctx, __) {
-	if (!step.sort?.by || mode(step) === "rows" || !was || mode(was) === "rows") return [];
+	if (!(step.sort?.by || step.rank?.by) || mode(step) === "rows" || !was || mode(was) === "rows")
+		return [];
 	const had = sort_names(was, i, ctx, __);
 	const has = sort_names(step, i, ctx, __);
+	const lost = (o) => had.has(o.by) && !has.has(o.by);
+	// a rank on a column gone ranks by the first value again
+	if (orders_of(step.rank).some(lost)) step.rank = null;
 	const orders = orders_of(step.sort);
-	const gone = orders.filter((o) => had.has(o.by) && !has.has(o.by));
+	const gone = orders.filter(lost);
 	if (!gone.length) return [];
 	step.sort = sort_of(orders.filter((o) => !gone.includes(o)));
 	return gone.map((o) => __("the sort by {0}", [o.by]));
@@ -1678,6 +1699,7 @@ export function keep_for_source(step, source, before, after, __ = (t, a) => fill
 			out.sort = sort_of(orders.filter((o) => holds(o.by)));
 		} else out.sort = step.sort;
 		out.limit = step.limit;
+		out.rank = step.rank;
 		out.other = step.other;
 	}
 	// every value gone: the chart counts the new source's rows now, which a person must be told
@@ -1896,6 +1918,19 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 			// the first N it takes are the grouped step's Show (F-1)
 			const grouped = steps[steps.length - 2];
 			if (spec.limit) grouped.limit = spec.limit;
+			if (spec.limit) {
+				// the filter step's rank names the grouped step's columns as a step's result does
+				const own = [
+					...all_steps[name].metrics.map((m) => m.key || key_of(m.metric)),
+					...(all_steps[name].group_by || []).map((g) =>
+						typeof g === "string" ? g : g.key
+					),
+				];
+				const unmap = (by) => own.find((c) => step_column(c) === by) ?? by;
+				grouped.rank = spec.rank_by
+					? rank_of(spec.rank_by.map((o) => ({ ...o, by: unmap(o.by) })))
+					: grouped.sort;
+			}
 			if (spec.limit && spec.other) grouped.other = true;
 			return steps;
 		}
@@ -1955,17 +1990,41 @@ function from_spec(spec, all_steps, metric_info, chart_type, depth) {
 	add_new_columns(step, spec.calculated);
 	// fields of linked records the spec names, so their labels and types are known
 	step.linked = [];
-	if (spec.order_by?.length)
-		step.sort = sort_of(
-			spec.order_by.map((o) =>
-				o.values
-					? { by: o.by, order: o.order || "asc", values: [...o.values] }
-					: { by: o.by, order: o.order || "asc" }
-			)
-		);
-	if (spec.limit) step.limit = spec.limit;
+	if (spec.order_by?.length) step.sort = rank_of(spec.order_by);
+	if (spec.limit) {
+		step.limit = spec.limit;
+		step.rank = spec.rank_by ? rank_of(spec.rank_by) : rank_before(spec);
+	}
 	if (spec.limit && spec.other) step.other = true;
 	return steps;
+}
+
+/** A spec's orders as a step's `sort` or `rank` holds them. */
+function rank_of(orders) {
+	return sort_of(
+		orders.map((o) =>
+			o.values
+				? { by: o.by, order: o.order || "asc", values: [...o.values] }
+				: { by: o.by, order: o.order || "asc" }
+		)
+	);
+}
+
+/** The rank of a spec saved before `rank_by` (ticket 234): its limit kept the first N of its
+ * order, so that order is its rank, and a later change of the order keeps its rows. With no
+ * order, the engine took the groups over time by the first value, high to low (a null rank),
+ * else the first N A to Z. */
+function rank_before(spec) {
+	if (spec.order_by?.length) return rank_of(spec.order_by);
+	if (spec.time?.interval) return null;
+	const groups = (spec.group_by || []).filter((g) => typeof g === "string" || !g.ranges);
+	return sort_of(groups.map((g) => ({ by: typeof g === "string" ? g : g.key, order: "asc" })));
+}
+
+/** A step kept before it had a `rank` (a draft): its order was its rank. */
+export function with_rank(step) {
+	if (!("rank" in step)) step.rank = step.limit ? step.sort || null : null;
+	return step;
 }
 
 /** Whether every filter of each of a spec's numbers is one condition. */

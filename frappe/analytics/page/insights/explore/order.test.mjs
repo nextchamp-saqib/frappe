@@ -2,7 +2,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { new_step, orders_of, sort_of } from "./state.js";
+import {
+  new_step,
+  orders_of,
+  sort_of,
+  steps_from_spec,
+  to_spec,
+  with_rank,
+} from "./state.js";
 import {
   dir_words,
   flipped,
@@ -70,6 +77,9 @@ test("a sort reads back by a value's label or key, a grouping, or My order", () 
   s.sort = { by: "count", order: "asc" };
   assert.equal(order_words(s, parts(s)), "Low to high");
   s.limit = 5;
+  // the order arranges the rows; Show's rank picks them (ticket 234)
+  assert.equal(show_words(s, parts(s)), "Top 5");
+  s.rank = { by: "count", order: "asc" };
   assert.equal(show_words(s, parts(s)), "Bottom 5");
   s.sort = { by: "Count", order: "desc" };
   assert.equal(order_words(s, parts(s)), "High to low");
@@ -375,8 +385,11 @@ test("Show lists the usual ones; another number the chart holds is its own row",
   const refused = show_level(s, parts(s), { other_why: "Because" }).groups[1]
     .items[0];
   assert.deepEqual([refused.disabled, refused.title], [true, "Because"]);
-  // the first N by a grouping's order
+  // a grouping first in the order leaves the rows ranked as they were
   s.sort = { by: "customer", order: "asc" };
+  assert.ok(!keys().includes("First 7"));
+  // the first N by a grouping, as a chart saved before Show ranked kept them
+  s.rank = { by: "customer", order: "asc" };
   assert.ok(keys().includes("First 7"));
 });
 
@@ -384,34 +397,100 @@ test("Top and Bottom rank by a value; the rest as Others turns on and off", () =
   const s = grouped();
   s.group = [{ field: "customer" }];
   const p = parts(s);
-  // a limit with no order ranks by the first value high to low: nothing more to say
+  // Show writes the rank, never the order (ticket 234): by the first value
   assert.deepEqual(show_change(s, "top:10", p), {
     limit: 10,
     other: false,
-    sort: null,
+    rank: { by: "revenue", order: "desc" },
   });
-  assert.deepEqual(show_change(s, "bottom:5", p).sort, {
+  assert.deepEqual(show_change(s, "bottom:5", p).rank, {
     by: "revenue",
     order: "asc",
   });
-  // the value already first flips; a grouping first stays after it
-  s.sort = { by: "revenue", order: "desc" };
-  assert.deepEqual(show_change(s, "bottom:5", p).sort, {
-    by: "revenue",
-    order: "asc",
-  });
+  assert.equal("sort" in show_change(s, "bottom:5", p), false);
+  // a grouping first in the order: Top still ranks by the value
   s.sort = { by: "customer", order: "asc" };
-  assert.deepEqual(orders_of(show_change(s, "top:5", p).sort), [
-    { by: "revenue", order: "desc" },
-    { by: "customer", order: "asc" },
-  ]);
+  assert.deepEqual(show_change(s, "top:5", p).rank, {
+    by: "revenue",
+    order: "desc",
+  });
   s.limit = 5;
   assert.equal(show_change(s, "others", p).other, true);
   assert.deepEqual(show_change({ ...s, other: true }, "all", p), {
     limit: null,
     other: false,
-    sort: s.sort,
+    rank: null,
   });
+});
+
+test("a change of the order keeps the rows Show picked (ticket 234)", () => {
+  const s = grouped();
+  s.group = [{ field: "customer" }];
+  const p = parts(s);
+  Object.assign(s, show_change(s, "top:10", p));
+  s.sort = { by: "revenue", order: "desc" };
+  const kept = () => [show_key(s, p), to_spec([s], 0).rank_by];
+  const top = ["top:10", [{ by: "revenue", order: "desc" }]];
+  assert.deepEqual(kept(), top);
+  // a flip, a second order, a grouping first, a head click, a drag
+  s.sort = flipped(s, 0);
+  assert.deepEqual(kept(), top);
+  assert.deepEqual(to_spec([s], 0).order_by, [{ by: "revenue", order: "asc" }]);
+  s.sort = with_order(s, order_columns(p)[0]);
+  assert.deepEqual(kept(), top);
+  s.sort = moved_order(s, 0, 1);
+  assert.deepEqual(kept(), top);
+  s.sort = head_sorted(s, "customer", "desc");
+  assert.deepEqual(kept(), top);
+  s.sort = without_order(without_order(s, 0), 0);
+  assert.deepEqual(kept(), top);
+  // with no order of their own, the rows kept show as they rank
+  assert.deepEqual(to_spec([s], 0).order_by, [
+    { by: "revenue", order: "desc" },
+  ]);
+  // Bottom 10 on purpose
+  Object.assign(s, show_change(s, "bottom:10", p));
+  assert.deepEqual(kept(), ["bottom:10", [{ by: "revenue", order: "asc" }]]);
+  assert.equal(order_words(s, p), "Low to high");
+});
+
+test("a chart saved before Show ranked keeps its rows: its order is its rank (ticket 234)", () => {
+  const spec = {
+    version: 1,
+    metrics: [
+      {
+        key: "revenue",
+        label: "Revenue",
+        doctype: "Sales Invoice",
+        aggregate: "sum",
+        field: "grand_total",
+      },
+    ],
+    group_by: ["customer"],
+    order_by: [{ by: "revenue", order: "asc" }],
+    limit: 10,
+  };
+  const [s] = steps_from_spec(spec);
+  const p = parts(s);
+  assert.equal(show_key(s, p), "bottom:10");
+  s.sort = flipped(s, 0);
+  assert.equal(show_key(s, p), "bottom:10");
+  assert.deepEqual(to_spec([s], 0).rank_by, [{ by: "revenue", order: "asc" }]);
+  // the first N A to Z, by a grouping first
+  const [g] = steps_from_spec({
+    ...spec,
+    order_by: [{ by: "customer", order: "asc" }],
+  });
+  assert.equal(show_key(g, parts(g)), "first:10");
+  // a draft kept before steps had a rank
+  const draft = {
+    ...new_step(SI),
+    group: [{ field: "customer" }],
+    limit: 5,
+    sort: { by: "revenue", order: "asc" },
+  };
+  delete draft.rank;
+  assert.deepEqual(with_rank(draft).rank, { by: "revenue", order: "asc" });
 });
 
 test("the Show row says only what shows; how the first N are taken is its hover (ticket 230 review)", () => {

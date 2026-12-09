@@ -199,6 +199,11 @@ for (const c of cases) {
       test(`${id}: ${c.title} opens in the builder and comes back the same`, () => {
         const back = round_trip(entry);
         assert.ok(back, `the builder refuses ${id}`);
+        if (back.limit && !entry.spec.rank_by) {
+          // saved before rank_by, it comes back ranked by its order: it keeps its rows (ticket 234)
+          assert.deepEqual(back.rank_by, back.order_by);
+          delete back.rank_by;
+        }
         assert.deepEqual(normalised(back), normalised(entry.spec));
       });
     }
