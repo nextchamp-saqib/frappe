@@ -94,7 +94,7 @@ function open_fields({ anchor, opener }) {
 					items: offered_fields.value.map((e) => ({
 						key: e.fieldname,
 						label: e.label,
-						hint: e.fieldtype,
+						hint: type_tag(e.column, null, __),
 						icon: type_icon(e.column.fieldtype),
 						field: e,
 					})),
@@ -279,6 +279,19 @@ if (props.can_write)
 					: __("{0}, on {1}", [site.doctype, site.source])
 			}}<span v-if="site.synced_on"> · {{ __("synced {0}", [site.synced_on]) }}</span>
 		</p>
+		<p
+			v-if="gone.length"
+			class="flex items-start gap-1.5 border-b border-outline-gray-1 py-3 text-p-sm text-ink-gray-7"
+			data-dataset="gone"
+		>
+			<span
+				class="lucide-triangle-alert mt-0.5 size-3.5 shrink-0 text-ink-amber-6"
+				aria-hidden="true"
+			/>
+			<span class="min-w-0 break-words">{{
+				__("Gone from {0}: {1}", [site.source, gone.join(", ")])
+			}}</span>
+		</p>
 		<Section
 			:title="__('Columns')"
 			:can_add="Boolean(site) && can_write && offered_fields.length > 0"
@@ -320,19 +333,6 @@ if (props.can_write)
 					@update:model-value="(v) => (c.ignore_user_permissions = v ? 1 : 0)"
 				/>
 			</template>
-			<p
-				v-if="gone.length"
-				class="flex items-start gap-1.5 text-p-sm text-ink-gray-7"
-				data-dataset="gone"
-			>
-				<span
-					class="lucide-triangle-alert mt-0.5 size-3.5 shrink-0 text-ink-amber-6"
-					aria-hidden="true"
-				/>
-				<span class="min-w-0 break-words">{{
-					__("Gone from {0}: {1}", [site.source, gone.join(", ")])
-				}}</span>
-			</p>
 		</Section>
 		<StoredRows
 			v-if="(can_write || stored_state) && !file_kind"

@@ -3,22 +3,31 @@
 
 const key_of = (doctype, parent = null) => (parent ? `${parent}\u0000${doctype}` : doctype);
 
+/** A search keeps a DocType whose name has it, or whose module's name has it. */
+function shown(d, search) {
+	const q = String(search || "")
+		.trim()
+		.toLowerCase();
+	if (!q) return true;
+	return [d.name, d.module].some((t) =>
+		String(t || "")
+			.toLowerCase()
+			.includes(q)
+	);
+}
+
+// The framework's own DocTypes a Link reaches (User, Role, DocType…) are setup, not records to
+// chart; its Contacts and Geo modules (Address, Contact, Country, Currency) are.
+const OFFERED_FRAMEWORK_MODULES = new Set(["Contacts", "Geo"]);
+
 /** The list's rows: a module's heading, then its DocTypes; under a DocType that is ticked or made,
  * its child tables. A search keeps the DocTypes whose name has it, and a module whose name has it
  * whole. `picked`: a Set of keys (`key_of`). */
 export function list_rows(doctypes, { search = "", picked = new Set() } = {}) {
-	const q = String(search || "")
-		.trim()
-		.toLowerCase();
 	const out = [];
 	let module = null;
 	for (const d of doctypes || []) {
-		const in_module =
-			q &&
-			String(d.module || "")
-				.toLowerCase()
-				.includes(q);
-		if (q && !in_module && !d.name.toLowerCase().includes(q)) continue;
+		if (!shown(d, search)) continue;
 		const group = `${d.app || ""}\u0000${d.module || ""}`;
 		if (group !== module) {
 			module = group;
@@ -50,16 +59,23 @@ export function list_rows(doctypes, { search = "", picked = new Set() } = {}) {
 	return out;
 }
 
-/** The keys a module's tick picks: its DocTypes that have no Dataset yet. */
-export function module_keys(doctypes, module, app) {
+/** The keys a module's tick picks: its DocTypes that have no Dataset yet, of those a search shows. */
+export function module_keys(doctypes, module, app, search = "") {
 	return (doctypes || [])
-		.filter((d) => d.module === module && (d.app || "") === (app || "") && !d.dataset)
+		.filter(
+			(d) =>
+				d.module === module &&
+				(d.app || "") === (app || "") &&
+				!d.dataset &&
+				shown(d, search)
+		)
 		.map((d) => key_of(d.name));
 }
 
-/** A module's tick: all, some or none of its DocTypes without a Dataset are picked. */
-export function module_state(doctypes, module, app, picked) {
-	const keys = module_keys(doctypes, module, app);
+/** A module's tick: all, some or none of its DocTypes without a Dataset (that a search shows) are
+ * picked. */
+export function module_state(doctypes, module, app, picked, search = "") {
+	const keys = module_keys(doctypes, module, app, search);
 	const n = keys.filter((k) => picked.has(k)).length;
 	if (!keys.length) return "made";
 	return n === 0 ? "none" : n === keys.length ? "all" : "some";
@@ -81,7 +97,7 @@ export function picks_of(doctypes, picked) {
 }
 
 /** The DocTypes the picked ones link to that have no Dataset and are not picked: offered, so a
- * Link is followed once made. */
+ * Link is followed once made. The framework's setup DocTypes are left out. */
 export function offered_links(doctypes, picked) {
 	const by_name = new Map((doctypes || []).map((d) => [d.name, d]));
 	const out = new Set();
@@ -89,8 +105,9 @@ export function offered_links(doctypes, picked) {
 		if (!picked.has(key_of(d.name))) continue;
 		for (const target of d.links || []) {
 			const t = by_name.get(target);
-			if (t && !t.dataset && !picked.has(key_of(t.name)) && t.name !== d.name)
-				out.add(t.name);
+			if (!t || t.dataset || picked.has(key_of(t.name)) || t.name === d.name) continue;
+			if (t.app === "frappe" && !OFFERED_FRAMEWORK_MODULES.has(t.module)) continue;
+			out.add(t.name);
 		}
 	}
 	return [...out].sort();

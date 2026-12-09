@@ -24,7 +24,7 @@ const DOCTYPES = [
     module: "Accounts",
     app: "erpnext",
     rows: 1688,
-    links: ["Customer", "Company"],
+    links: ["Customer", "Company", "User", "Currency"],
     children: [{ name: "Sales Invoice Item", label: "Items", rows: 4000 }],
   },
   {
@@ -33,6 +33,22 @@ const DOCTYPES = [
     app: "erpnext",
     rows: 2,
     dataset: "Company (ERP)",
+    links: [],
+    children: [],
+  },
+  {
+    name: "User",
+    module: "Core",
+    app: "frappe",
+    rows: 9,
+    links: [],
+    children: [],
+  },
+  {
+    name: "Currency",
+    module: "Geo",
+    app: "frappe",
+    rows: 3,
     links: [],
     children: [],
   },
@@ -57,6 +73,10 @@ test("rows: a heading per module, child tables only under a ticked or made DocTy
       ["doctype", "Sales Invoice"],
       ["module", "Setup"],
       ["doctype", "Company"],
+      ["module", "Core"],
+      ["doctype", "User"],
+      ["module", "Geo"],
+      ["doctype", "Currency"],
       ["module", "Selling"],
       ["doctype", "Customer Group"],
     ]
@@ -97,6 +117,20 @@ test("a module's tick picks its DocTypes that have no Dataset", () => {
     ),
     "all"
   );
+  // a search: the tick picks only the DocTypes it shows
+  assert.deepEqual(module_keys(DOCTYPES, "Selling", "erpnext", "group"), [
+    "Customer Group",
+  ]);
+  assert.equal(
+    module_state(
+      DOCTYPES,
+      "Selling",
+      "erpnext",
+      new Set(["Customer Group"]),
+      "group"
+    ),
+    "all"
+  );
 });
 
 test("picks: a child goes with a picked or made parent; the links of the picked are offered", () => {
@@ -116,6 +150,6 @@ test("picks: a child goes with a picked or made parent; the links of the picked 
     ),
     []
   );
-  // Company has a Dataset: not offered; Customer is
-  assert.deepEqual(offered_links(DOCTYPES, picked), ["Customer"]);
+  // Company has a Dataset and User is the framework's setup: not offered; Customer and Currency are
+  assert.deepEqual(offered_links(DOCTYPES, picked), ["Currency", "Customer"]);
 });

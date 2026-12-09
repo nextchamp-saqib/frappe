@@ -69,7 +69,7 @@ function toggle(key, on) {
 }
 function toggle_module(row, on) {
 	const next = new Set(picked.value);
-	for (const k of module_keys(doctypes.value, row.module, row.app))
+	for (const k of module_keys(doctypes.value, row.module, row.app, search.value))
 		on ? next.add(k) : next.delete(k);
 	picked.value = next;
 }
@@ -155,7 +155,10 @@ const make_label = computed(() =>
 			class="flex flex-wrap items-center gap-x-2 text-p-sm text-ink-gray-6"
 			data-doctypes="offered"
 		>
-			<span>{{ __("Linked: {0}", [offered.join(", ")]) }}</span>
+			<span v-if="offered.length <= 3">{{ __("Linked: {0}", [offered.join(", ")]) }}</span>
+			<span v-else :title="offered.join(', ')">{{
+				__("{0} linked DocTypes", [offered.length])
+			}}</span>
 			<button
 				type="button"
 				class="text-ink-gray-8 underline decoration-outline-gray-3 underline-offset-2"
@@ -188,12 +191,14 @@ const make_label = computed(() =>
 						v-if="row.kind === 'module'"
 						size="sm"
 						:model-value="
-							module_state(doctypes, row.module, row.app, picked) === 'all'
+							module_state(doctypes, row.module, row.app, picked, search) === 'all'
 						"
 						:indeterminate="
-							module_state(doctypes, row.module, row.app, picked) === 'some'
+							module_state(doctypes, row.module, row.app, picked, search) === 'some'
 						"
-						:disabled="module_state(doctypes, row.module, row.app, picked) === 'made'"
+						:disabled="
+							module_state(doctypes, row.module, row.app, picked, search) === 'made'
+						"
 						:aria-label="__('Pick {0}', [row.module])"
 						@update:model-value="(v) => toggle_module(row, v)"
 					/>
