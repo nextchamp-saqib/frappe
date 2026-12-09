@@ -11,7 +11,14 @@ import { translate as __ } from "@framework/ui/utils";
 
 import { error_text } from "../errors.js";
 
-import { AGGREGATES, INTERVALS, is_numeric, pick_date_field, plural } from "../explore/state.js";
+import {
+	AGGREGATES,
+	INTERVALS,
+	is_numeric,
+	other_source_value,
+	pick_date_field,
+	plural,
+} from "../explore/state.js";
 import { meta_now } from "../explore/meta.js";
 import { condition_kind, DATE_FILTER_PERIODS, has_contains, has_set } from "./conditions.js";
 import {
@@ -22,6 +29,7 @@ import {
 	is_rate,
 	number_fields,
 	twin_aliases,
+	with_mark,
 } from "./field_groups.js";
 import { AFTER, AGO, BEFORE, BETWEEN, IS_SET, NOT_SET, period_groups } from "./periods.js";
 import {
@@ -31,7 +39,7 @@ import {
 	related_rows,
 	related_values,
 } from "./use_field_picker.js";
-import { followable } from "../explore/links.js";
+import { describe, describe_dataset, followable } from "../explore/links.js";
 import { KINDS } from "../explore/new_columns.js";
 import { spec_filters } from "../explore/state.js";
 import NewColumnEditor from "../explore/new_column_editor.vue";
@@ -838,16 +846,147 @@ const AGG_ICONS = {
 	"Count Distinct": "lucide-fingerprint",
 };
 
+/** Each way of reading a value beside Count, with the fields it takes: [aggregate, fields]. */
+function value_kinds(fields) {
+	const numbers = number_fields(fields);
+	const dates = fields.filter(is_date);
+	const distinct = fields.filter((f) => f.can_group !== false && !f.each);
+	const once = numbers.filter((f) => !f.of_parent);
+	return [
+		// a sum of rates is no amount (critic 4 F-24)
+		["Sum", once.filter((f) => !is_rate(f))],
+		["Average", once],
+		["Min", [...numbers, ...dates]],
+		["Max", [...numbers, ...dates]],
+		["Count Distinct", distinct],
+	].filter(([, list]) => list.length);
+}
+
+/** "Of another Dataset…" (choice 50 B): the other sources a value can read, each going on to
+ * Count or a kind of its fields. A DocType's step lists the site's other DocTypes; a Dataset's the
+ * other Datasets. Such a value counts by its own date and filters and meets the step on a group
+ * both reach (ticket 238). */
+export function other_source_level(v) {
+	const s = v.step.value?.source;
+	const dataset = s?.type === "Dataset";
+	const head = dataset
+		? {
+				title: __("Datasets"),
+				placeholder: __("Search Datasets"),
+				noun: __("Dataset"),
+		  }
+		: { title: __("DocTypes"), placeholder: __("Search DocTypes"), noun: __("DocType") };
+	return later(head, async () => {
+		const sources = v.load_sources
+			? (await v.load_sources(), v.sources.value)
+			: await call("frappe.analytics.page.insights.api.get_sources");
+		const onward = (it) => ({
+			...it,
+			next: () => other_value_level(it.source, it.label),
+		});
+		if (dataset) {
+			const items = (sources?.datasets || [])
+				.filter((d) => d.name !== s.name)
+				.map((d) =>
+					onward({
+						key: `Dataset:${d.name}`,
+						label: d.label || d.name,
+						terms: d.description || "",
+						icon: "lucide-database",
+						source: { type: "Dataset", name: d.name },
+					})
+				);
+			return { groups: [{ label: "", items }], empty: __("No other Dataset yet") };
+		}
+		// the site's DocTypes as Source lists them: the often explored, then by module
+		const level = source_level(sources);
+		const mine = (it) => it.source?.type === "DocType" && it.source.name !== s?.name;
+		const keep = (groups) =>
+			groups
+				.map((g) => ({ ...g, items: g.items.filter(mine).map(onward) }))
+				.filter((g) => g.items.length);
+		return { groups: keep(level.groups), searched: keep(level.searched), fixed: true };
+	});
+}
+
+/** Count of another source's rows, or a kind of one of its fields, read by its own date. */
+function other_value_level(source, name) {
+	return later(
+		{ title: name, placeholder: __("Search the number fields"), noun: __("value") },
+		async () => {
+			const out = await (source.type === "Dataset"
+				? describe_dataset(source.name)
+				: describe(source.name));
+			const fields = (out.fields || []).filter((f) => !f.via && !f.calculated);
+			const number = (agg, f) =>
+				other_source_value(source, { aggregate: agg, field: f, fields, name }, __);
+			// an amount in two currencies reads as Values' own list says it (U1): "Grand Total",
+			// "Company Currency" beside it; its value names the currency once
+			const twins = currency_twins(
+				fields,
+				currency_noun(String(name).replace(/\s*\([^)]*\)$/, "")),
+				__
+			);
+			const named = (f) => {
+				const t = twins.get(f.fieldname);
+				return t ? { ...f, label: with_mark(t.label, t.hint) } : f;
+			};
+			const row = (agg) => (f) => ({
+				key: `${agg}:${f.fieldname}`,
+				label: twins.get(f.fieldname)?.label || f.label,
+				hint: twins.get(f.fieldname)?.hint || "",
+				icon: field_icon(f),
+				field: f,
+				number: number(agg, named(f)),
+			});
+			const kinds = value_kinds(fields);
+			return {
+				groups: [
+					{
+						label: "",
+						items: [
+							{
+								key: "Count",
+								label: __("Count of {0}", [
+									source.type === "Dataset"
+										? __("rows")
+										: plural(__(source.name)),
+								]),
+								icon: "lucide-hash",
+								number: number("Count"),
+							},
+							...kinds.map(([agg, list]) => ({
+								key: agg,
+								label: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
+								icon: AGG_ICONS[agg],
+								next: () => ({
+									title: __(AGGREGATES.find((a) => a.value === agg).of, ["…"]),
+									placeholder: __("Search the number fields"),
+									noun: __("number field"),
+									groups: [{ label: "", items: list.map(row(agg)) }],
+									hints: "always",
+								}),
+							})),
+						],
+					},
+				],
+			};
+		}
+	);
+}
+
 /** Count, "Sum of…" and the rest, a saved metric, a formula. */
 // `saved`: every saved metric the reader can compute (search_metrics), certified first. The source's
 // certified ones are the first group a person meets, and a search finds any by its name (grammar
 // P4), as "A metric…" lists them (saved_metrics.js). `metrics: false` offers none: a
 // Metric's own value is a field's (the metric page).
-export function values_level(v, { formula = true, saved = [], metrics = true } = {}) {
+export function values_level(
+	v,
+	{ formula = true, saved = [], metrics = true, others = false } = {}
+) {
 	const self = self_of(v);
 	const fields = v.fields.value.filter((f) => !f.via);
 	const noun = currency_noun(self_label(v));
-	const numbers = number_fields(fields);
 	const twins = currency_twins(fields, noun, __);
 	// a company-currency twin is found by its twin's name too, so a search keeps it first (U1)
 	const aliases = twin_aliases(currency_pairs(fields));
@@ -891,17 +1030,7 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			value_row(agg)
 		);
 	};
-	const dates = fields.filter(is_date);
-	const distinct = fields.filter((f) => f.can_group !== false && !f.each);
-	const once = numbers.filter((f) => !f.of_parent);
-	const kinds = [
-		// a sum of rates is no amount (critic 4 F-24)
-		["Sum", once.filter((f) => !is_rate(f))],
-		["Average", once],
-		["Min", [...numbers, ...dates]],
-		["Max", [...numbers, ...dates]],
-		["Count Distinct", distinct],
-	].filter(([, list]) => list.length);
+	const kinds = value_kinds(fields);
 	// searched, a field is found by its name with each kind it takes ("Sum of Net Total",
 	// "Average of Net Total"): no kind to pick first. Ranked by the list's one rule (P4).
 	const by_field = new Map();
@@ -1020,6 +1149,14 @@ export function values_level(v, { formula = true, saved = [], metrics = true } =
 			hint: "+ − × ÷",
 			icon: "lucide-square-function",
 			next: () => ({ kind: "editor", editor: "formula", title: __("Formula") }),
+		});
+	// a value of another source at once, without saving a Metric first (choice 50 B): the list's last
+	if ((self || dataset) && others)
+		items.push({
+			key: "other",
+			label: dataset ? __("Of another Dataset…") : __("Of another DocType…"),
+			icon: "lucide-database",
+			next: () => other_source_level(v),
 		});
 	return {
 		placeholder: __("Add a value…"),

@@ -2314,3 +2314,68 @@ test("ticket 220 E4: a filter the step holds already, and with it, is not added 
     false
   );
 });
+
+import { other_source_value } from "./state.js";
+
+test("a value of another Dataset picked in Values reads by its own date and names itself (choice 50 B)", () => {
+  const fields = [
+    { fieldname: "name", label: "ID", fieldtype: "Data" },
+    {
+      fieldname: "opened_on",
+      label: "Opened On",
+      fieldtype: "Date",
+      is_date: true,
+    },
+    { fieldname: "minutes", label: "Minutes", fieldtype: "Int" },
+  ];
+  const source = { type: "Dataset", name: "Tickets (Desk)" };
+  const count = other_source_value(source, { fields, name: "Tickets (Desk)" });
+  assert.deepEqual(count, {
+    kind: "field",
+    dataset: "Tickets (Desk)",
+    aggregate: "Count",
+    date_field: "opened_on",
+    label: "Count of Tickets (Desk)",
+  });
+  const sum = other_source_value(source, {
+    aggregate: "Sum",
+    field: fields[2],
+    fields,
+  });
+  assert.equal(sum.field, "minutes");
+  assert.equal(sum.label, "Sum of Minutes");
+  // another DocType of the site reads it as choice 6's value does
+  const doc = other_source_value(
+    { type: "DocType", name: "Sales Invoice" },
+    {
+      fields: [{ fieldname: "posting_date", fieldtype: "Date", is_date: true }],
+    }
+  );
+  assert.equal(doc.doctype, "Sales Invoice");
+  assert.equal(doc.label, "Count of Sales Invoices");
+
+  // beside the step's own Count, it is a metric of its own source and date, and reopens editable
+  const s = new_step({ type: "Dataset", name: "Sales Invoice (ERP)" });
+  s.numbers = [{ kind: "field", aggregate: "Count" }, sum];
+  s.group = [{ field: "customer" }];
+  const spec = to_spec([s], 0, {
+    fields: [[{ fieldname: "posting_date", is_date: true }]],
+  });
+  const other = spec.metrics.find((m) => m.dataset === "Tickets (Desk)");
+  assert.equal(other.aggregate, "sum");
+  assert.equal(other.field, "minutes");
+  assert.equal(other.date_field, "opened_on");
+  assert.equal(other.label, "Sum of Minutes");
+  // added to a grouped step that shows the product's Count, it goes beside the Count
+  const g = new_step({ type: "Dataset", name: "Sales Invoice (ERP)" });
+  g.group = [{ field: "customer" }];
+  const added = numbers_with([g], 0, sum);
+  assert.deepEqual(
+    added.map((x) => x.dataset || "own"),
+    ["own", "Tickets (Desk)"]
+  );
+  const back = steps_from_spec(spec);
+  assert.ok(back, "opens in Explore, not read-only");
+  assert.equal(back[0].numbers[1].dataset, "Tickets (Desk)");
+  assert.equal(back[0].numbers[1].field, "minutes");
+});

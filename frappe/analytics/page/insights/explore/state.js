@@ -190,6 +190,9 @@ export function numbers_with(steps, i, n, ctx = {}) {
 	const step = steps[i];
 	const now = numbers_of(step);
 	if (step.numbers.length || !now.length) return [...now, n];
+	// a value of another source does not take the step's Count's place: without it the chart
+	// reads nothing of its own source (choice 50 B)
+	if (reads_other(n)) return [...now, n];
 	if (resting_on([n], [now[0].id]).length) return [...now, n];
 	// a sort on it, or a later step that reads it, keeps it
 	const after = steps.map((s, j) => (j === i ? { ...s, numbers: [n] } : s));
@@ -508,6 +511,30 @@ export function pick_date_field(fields, step = null) {
 		if (dates.some((f) => f.fieldname === name)) return name;
 	}
 	return dates[0]?.fieldname || null;
+}
+
+/** A value of another source than the step's (choice 50 B): Count of its rows, or `aggregate` of
+ * its `field`, read by its own date. It names itself as the product would ("Sum of Grand Total"),
+ * and a count by what it counts ("Count of Tickets (Desk)", "Count of Sales Invoices"), not a second "Count" beside the
+ * step's. `fields` are the source's own; `name` is how a Dataset is called. */
+export function other_source_value(
+	source,
+	{ aggregate = "Count", field = null, fields = [], name = "" },
+	__ = (t, a) => fill(t, a)
+) {
+	const date_field = pick_date_field(fields);
+	const count = !field || aggregate === "Count";
+	const counted = source.type === "Dataset" ? name || source.name : plural(__(source.name));
+	return {
+		kind: "field",
+		...(source.type === "Dataset" ? { dataset: source.name } : { doctype: source.name }),
+		aggregate: count ? "Count" : aggregate,
+		...(count ? {} : { field: field.fieldname }),
+		...(date_field ? { date_field } : {}),
+		label: count
+			? __("Count of {0}", [counted])
+			: __(AGGREGATES.find((a) => a.value === aggregate).of, [field.label]),
+	};
 }
 
 /** Whether a step reads rows of its own (a DocType's, a Dataset's), not an earlier step's. */

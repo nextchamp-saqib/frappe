@@ -340,6 +340,10 @@ function value(n) {
 	if (n.show_as) return show_as_short(n.show_as, __);
 	// a renamed value still says what it measures: "Net Sales" reads "Sum of Net Total"
 	const other = other_doctype(n);
+	// a value of another source picked by its fields names itself ("Sum of Grand Total"): its hint
+	// is the source, unless its name already says it ("Count of Tickets (Desk)", choice 50 B)
+	if (other && n.kind === "field" && reads_other(n) && n.label)
+		return n.label.includes(other) ? "" : other;
 	if (own_name(n)) {
 		const was = n.kind === "saved" ? n.name : product_name(n);
 		return other ? __("{0} · {1}", [was, other]) : was;
@@ -990,7 +994,7 @@ const root = computed(() => {
 	const n = open.value.index >= 0 ? shown.value[open.value.index] : null;
 	// a value's actions: read when can_save_metric is known, so a refused Save says so
 	void can_save_metric.value;
-	const level = values_level(ex, { saved: own_metrics.value });
+	const level = values_level(ex, { saved: own_metrics.value, others: true });
 	// a value of related records, summed or averaged as it is: no grouping first (ticket 215)
 	const related = !n && related_group(ex, (f) => f.can_aggregate);
 	if (related) level.groups.push(related);
