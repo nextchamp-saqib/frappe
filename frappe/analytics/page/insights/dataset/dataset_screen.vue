@@ -19,7 +19,7 @@ import ResultState from "../builder_shell/result_state.vue";
 import ResultView from "../explore/result_view.vue";
 import { as_of_words, oldest_stored, rows_from } from "./stored_words.js";
 import { wait_refresh } from "./refresh.js";
-import { today } from "../dates.js";
+import { relative_time, today } from "../dates.js";
 import { limited_note } from "../chart/chart_config.js";
 import SaveMetricDialog from "../builder_shell/save_metric_dialog.vue";
 import RenameDialog from "../metric/rename_dialog.vue";
@@ -97,6 +97,7 @@ const file_label = computed(() =>
 	file.value ? decodeURIComponent(file.value.split("/").pop()) : ""
 );
 let full = null; // the document as last read or saved, for Save
+const site_doc = ref(null); // the same, for what is said of a Frappe site's DocType it reads
 const snapshot = ref("");
 const reads = ref([]);
 // how its rows are kept, as saved (`stored_state`, a System Manager's), and a Refresh now asked
@@ -149,6 +150,7 @@ async function load() {
 	rows_error.value = "";
 	rows_failed.value = null;
 	full = null;
+	site_doc.value = null;
 	reads.value = [];
 	stored_state.value = null;
 	Object.assign(doc, {
@@ -209,6 +211,7 @@ async function load() {
 // what get_dataset gave, or a save answered: the page's copy and the snapshot it is compared with
 function took(d) {
 	full = d.doc || null;
+	site_doc.value = full;
 	left_kinds = {};
 	Object.assign(doc, {
 		dataset_name: d.name,
@@ -249,6 +252,24 @@ function took(d) {
 }
 watch(name, load, { immediate: true });
 
+// a Frappe site's DocType it reads (ticket 236): its columns are the sync's, read as declared
+const site = computed(() => {
+	const f = site_doc.value;
+	if (!f?.source_doctype) return null;
+	let entries = [];
+	try {
+		entries = JSON.parse(f.source_fields || "[]");
+	} catch {
+		entries = [];
+	}
+	return {
+		doctype: f.source_doctype,
+		parent: f.source_parent_doctype || null,
+		source: f.data_source,
+		synced_on: f.synced_on ? relative_time(f.synced_on, host.locale, host.timezone) : "",
+		entries,
+	};
+});
 async function run_query() {
 	if (!can_write.value || running.value) return;
 	const query = doc.query;
@@ -279,11 +300,14 @@ async function run_query() {
 			table: table.value,
 			inputs: kind.value === "Query" ? JSON.stringify(doc.inputs) : null,
 			file: kind.value === "File" ? file.value : null,
+			dataset: site.value ? name.value : null,
+			columns: site.value ? JSON.stringify(doc.columns.map((c) => c.fieldname)) : null,
 		});
 		run.value = out;
 		run_error.value = null;
-		// a run keeps what was said of a column it still gives, and types a new one as it guessed
-		doc.columns = merge_columns(doc.columns, out.columns);
+		// a run keeps what was said of a column it still gives, and types a new one as it guessed;
+		// a DocType's Dataset reads the columns it declares
+		if (!site.value) doc.columns = merge_columns(doc.columns, out.columns);
 		reads.value = out.reads || [];
 	} catch (e) {
 		run.value = null;
@@ -1046,7 +1070,9 @@ const columns_empty = computed(() => {
 						:query_kind="kind === 'Query'"
 						:file_kind="kind === 'File'"
 						:wider="wider"
+						:site="site"
 						@refresh="refresh_now"
+						@added="run_query"
 					/>
 				</template>
 			</PanelTabs>
@@ -1065,8 +1091,15 @@ const columns_empty = computed(() => {
 					data-dataset="stale"
 				/>
 				<!-- a writer's top row: what it reads, what it holds there, and which table (28 A) -->
+				<p
+					v-if="can_write && site && run && said"
+					class="text-right text-sm tabular-nums text-ink-gray-5"
+					data-dataset="table-said"
+				>
+					{{ said }}
+				</p>
 				<div
-					v-if="can_write"
+					v-else-if="can_write && !site"
 					class="flex flex-wrap items-center gap-2"
 					data-dataset="top-row"
 				>

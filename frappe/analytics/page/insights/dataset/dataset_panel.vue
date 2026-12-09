@@ -53,8 +53,58 @@ const props = defineProps({
 	// a File Dataset: its rows are its file's, read on every view, nothing kept
 	file_kind: { type: Boolean, default: false },
 	wider: { type: Array, default: () => [] },
+	// a Frappe site's DocType it reads (ticket 236): {doctype, parent, source, synced_on, entries}
+	site: { type: Object, default: null },
 });
-const emit = defineEmits(["refresh"]);
+const emit = defineEmits(["refresh", "added"]);
+
+// -- a DocType's Dataset: its columns are the sync's; a person leaves one out or adds one back
+const shown = computed(() => new Set(props.doc.columns.map((c) => c.fieldname)));
+const offered_fields = computed(() =>
+	(props.site?.entries || []).filter(
+		(e) => e.column && ["hidden", "column"].includes(e.state) && !shown.value.has(e.fieldname)
+	)
+);
+const gone = computed(() =>
+	(props.site?.entries || []).filter((e) => e.state === "gone").map((e) => e.label)
+);
+const far_of = computed(() =>
+	Object.fromEntries((props.site?.entries || []).map((e) => [e.fieldname, e]))
+);
+function site_about(c) {
+	const e = far_of.value[c.fieldname];
+	// a Link whose DocType has no Dataset yet reads as text
+	if (e?.fieldtype === "Link" && c.fieldtype !== "Link" && e.options)
+		return __("Links to {0} on the site: make its Dataset to follow it", [e.options]);
+	return "";
+}
+function open_fields({ anchor, opener }) {
+	open.value = {
+		kind: "field",
+		anchor,
+		opener,
+		root: {
+			title: __("Add a column"),
+			placeholder: __("Search fields"),
+			noun: __("field"),
+			hints: "always",
+			groups: [
+				{
+					label: "",
+					items: offered_fields.value.map((e) => ({
+						key: e.fieldname,
+						label: e.label,
+						hint: e.fieldtype,
+						icon: type_icon(e.column.fieldtype),
+						field: e,
+					})),
+				},
+			],
+		},
+		current: [],
+		depth: 0,
+	};
+}
 
 // -- the lists the pickers offer, asked once
 const lists = reactive({ doctypes: null, currencies: null, roles: null, targets: null });
@@ -169,6 +219,10 @@ function pick({ item, value }) {
 	else if (o.kind === "type" && item.key === "Title") props.doc.title_column = item.title_column;
 	else if (o.kind === "type" && item.set) Object.assign(o.col, item.set);
 	else if (o.kind === "role" && item.role) props.doc.roles.push(item.role);
+	else if (o.kind === "field" && item.field) {
+		props.doc.columns.push({ link_to: null, options: null, ...item.field.column });
+		emit("added");
+	}
 }
 const people = (r) => {
 	const n = lists.roles?.find((x) => x.name === r)?.people;
@@ -214,27 +268,45 @@ if (props.can_write)
 				{{ __("Duplicate") }}
 			</button>
 		</p>
+		<p
+			v-if="site"
+			class="border-b border-outline-gray-1 py-3 text-p-sm text-ink-gray-6"
+			data-dataset="site"
+		>
+			{{
+				site.parent
+					? __("{0} of {1}, on {2}", [site.doctype, site.parent, site.source])
+					: __("{0}, on {1}", [site.doctype, site.source])
+			}}<span v-if="site.synced_on"> · {{ __("synced {0}", [site.synced_on]) }}</span>
+		</p>
 		<Section
 			:title="__('Columns')"
-			:can_add="false"
+			:can_add="Boolean(site) && can_write && offered_fields.length > 0"
+			:add_label="__('Add a column')"
+			:adding="open?.kind === 'field'"
 			:count="columns_ready ? doc.columns.length : 0"
 			:empty="columns_empty || __('Run the query to find its columns')"
 			:readonly="!can_write"
 			data-section="columns"
+			@add="open_fields"
 		>
 			<template v-for="c in columns_ready ? doc.columns : []" :key="c.fieldname">
 				<Item
 					:icon="type_icon(c.fieldtype)"
 					:label="c.label || c.fieldname"
 					:value="type_tag(c, doc.key_column, __, doc.title_column)"
-					:about="type_words(c, doc.key_column, __, doc.title_column, doc.columns)"
+					:about="
+						site_about(c) ||
+						type_words(c, doc.key_column, __, doc.title_column, doc.columns)
+					"
 					:broken="can_write ? column_problem(c, doc.columns, __) : ''"
 					:active="open?.col === c"
-					:removable="false"
+					:removable="Boolean(site) && can_write && c.fieldname !== doc.key_column"
 					:readonly="!can_write"
 					:focus_key="`col:${c.fieldname}`"
 					:data-row="`col:${c.fieldname}`"
-					@open="(el) => open_type(c, el)"
+					@open="(el) => !site && open_type(c, el)"
+					@remove="doc.columns.splice(doc.columns.indexOf(c), 1)"
 				/>
 				<Checkbox
 					v-if="
@@ -248,6 +320,19 @@ if (props.can_write)
 					@update:model-value="(v) => (c.ignore_user_permissions = v ? 1 : 0)"
 				/>
 			</template>
+			<p
+				v-if="gone.length"
+				class="flex items-start gap-1.5 text-p-sm text-ink-gray-7"
+				data-dataset="gone"
+			>
+				<span
+					class="lucide-triangle-alert mt-0.5 size-3.5 shrink-0 text-ink-amber-6"
+					aria-hidden="true"
+				/>
+				<span class="min-w-0 break-words">{{
+					__("Gone from {0}: {1}", [site.source, gone.join(", ")])
+				}}</span>
+			</p>
 		</Section>
 		<StoredRows
 			v-if="(can_write || stored_state) && !file_kind"

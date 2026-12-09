@@ -1496,9 +1496,18 @@ def run_dataset_query(
 	table: str | None = None,
 	inputs: str | list | None = None,
 	file: str | None = None,
+	dataset: str | None = None,
+	columns: str | list | None = None,
 ) -> dict:
-	"""What an unsaved Dataset's query, table or file gives, for its writer (`datasets.preview`)."""
+	"""What an unsaved Dataset's query, table or file gives, for its writer (`datasets.preview`). A
+	Dataset of a Frappe site's DocType (`dataset`) reads its own columns, as `columns` names them."""
 	check_enabled()
+	if dataset and frappe.db.get_value("Dataset", dataset, "source_doctype"):
+		from frappe.analytics import frappe_sites
+
+		return frappe_sites.preview(
+			dataset, frappe.parse_json(columns) if isinstance(columns, str) else columns
+		)
 	return datasets.preview(
 		query or "", data_source or None, kind, table, frappe.parse_json(inputs or "[]"), file or None
 	)

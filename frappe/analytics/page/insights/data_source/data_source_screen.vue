@@ -6,7 +6,7 @@
 //
 // Mounted by the Insights page for /desk/insights/data-sources/<name> and /new.
 import { computed, reactive, ref, watch } from "vue";
-import { Alert, Button, call } from "frappe-ui";
+import { Alert, Button, FormControl, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 import { error_text, is_changed_since, is_permission_error } from "../errors.js";
@@ -21,9 +21,12 @@ import Section from "../builder_shell/section.vue";
 import RenameDialog from "../metric/rename_dialog.vue";
 import { ask_before_leaving, pending_question } from "../leave_guard.js";
 import { dataset_href, go, refused_go, refused_ways } from "../explore_link.js";
+import SiteDoctypes from "./site_doctypes.vue";
 import SourceForm from "./source_form.vue";
 import TestSaid from "./test_said.vue";
 import { blank_source, FIELDS, missing, settings_of } from "./words.js";
+import { relative_time } from "../dates.js";
+import { plain } from "../errors.js";
 
 const props = defineProps({
 	route: { type: Array, default: () => [] },
@@ -202,6 +205,59 @@ async function set_enabled(on) {
 		});
 		took(d);
 		host.notify?.(on ? __("Turned on") : __("Turned off"), "green");
+	} catch (e) {
+		if (is_changed_since(e)) changed_since.value = true;
+		else host.notify?.(error_text(e, __), "red");
+	}
+}
+
+// -- a Frappe site's sync (ticket 236): when it last ran, how often, and Sync now
+const syncing = ref(false);
+const SYNC_EVERY = [
+	{ label: __("Daily"), value: "Daily" },
+	{ label: __("Weekly"), value: "Weekly" },
+	{ label: __("By hand"), value: "By hand" },
+];
+const synced_words = computed(() =>
+	saved.value?.metadata_synced_on
+		? relative_time(saved.value.metadata_synced_on, host.locale, host.timezone)
+		: "—"
+);
+async function sync_now() {
+	if (syncing.value) return;
+	syncing.value = true;
+	try {
+		const out = await call("frappe.analytics.page.insights.api.sync_site", {
+			name: name.value,
+		});
+		Object.assign(saved.value, out.source);
+		const failed = Object.keys(out.failed || {}).length;
+		host.notify?.(
+			failed
+				? __("Synced; {0} Datasets could not be", [failed])
+				: out.changed.length
+				? __("Synced; {0} Datasets changed", [out.changed.length])
+				: __("Synced; nothing changed"),
+			failed ? "orange" : "green"
+		);
+	} catch (e) {
+		host.notify?.(error_text(e, __), "red");
+		refresh_last();
+	} finally {
+		syncing.value = false;
+	}
+}
+async function set_sync_every(value) {
+	if (dirty.value) {
+		host.notify?.(__("Save or discard your changes first"), "orange");
+		return;
+	}
+	try {
+		const d = await call("frappe.analytics.page.insights.api.save_data_source", {
+			source: { ...payload(), sync_every: value, modified: saved.value.modified },
+			name: name.value,
+		});
+		took(d);
 	} catch (e) {
 		if (is_changed_since(e)) changed_since.value = true;
 		else host.notify?.(error_text(e, __), "red");
@@ -388,6 +444,44 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 						<TestSaid :outcome="outcome" :source="saved" :testing="testing" />
 					</Section>
 					<Section
+						v-if="!is_new && saved?.frappe_site"
+						:title="__('Sync')"
+						:can_add="false"
+						:count="1"
+						data-data-source="sync"
+					>
+						<dl class="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-2 text-sm">
+							<dt class="text-ink-gray-5">{{ __("Last sync") }}</dt>
+							<dd class="text-ink-gray-8" data-synced-on>{{ synced_words }}</dd>
+							<template v-if="saved.metadata_error">
+								<dt class="text-ink-gray-5">{{ __("Last error") }}</dt>
+								<dd
+									class="text-ink-red-7 [overflow-wrap:anywhere]"
+									data-sync-error
+								>
+									{{ plain(saved.metadata_error) }}
+								</dd>
+							</template>
+						</dl>
+						<FormControl
+							type="select"
+							side="bottom"
+							:label="__('Sync every')"
+							:options="SYNC_EVERY"
+							:model-value="saved.sync_every || 'Daily'"
+							data-field="sync_every"
+							@update:model-value="set_sync_every"
+						/>
+						<Button
+							class="self-start"
+							:label="__('Sync now')"
+							icon-left="lucide-refresh-cw"
+							:loading="syncing"
+							data-data-source="sync-now"
+							@click="sync_now"
+						/>
+					</Section>
+					<Section
 						v-if="!is_new"
 						:title="__('Datasets')"
 						:can_add="false"
@@ -453,6 +547,13 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 					:source="src"
 					:kept="Boolean(saved?.password_kept)"
 					:kinds="kinds"
+				/>
+				<SiteDoctypes
+					v-if="!is_new && saved?.frappe_site"
+					:name="name"
+					:synced_on="saved.metadata_synced_on"
+					class="border-t border-outline-gray-1 pt-5"
+					@made="refresh_last"
 				/>
 			</main>
 		</div>

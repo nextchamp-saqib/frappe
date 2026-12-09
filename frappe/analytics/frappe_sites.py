@@ -564,6 +564,36 @@ def gone_words(dataset: str, fieldname: str) -> str | None:
 	return None
 
 
+def preview(dataset: str, fieldnames: list[str] | None) -> dict:
+	"""A DocType's Dataset's first rows, for its page: the columns it names that the Dataset may
+	read (its own and those it offers back), in that order."""
+	from frappe.analytics import datasets
+
+	datasets.only_writers()
+	doc = frappe.get_doc("Dataset", dataset)
+	can = {
+		e["fieldname"]: e["column"]
+		for e in entries_of(doc)
+		if e["state"] in ("column", "hidden", "derived") and e.get("column")
+	}
+	wanted = [f for f in fieldnames or [c.fieldname for c in doc.columns] if f in can]
+	doc.set("columns", [])
+	for f in wanted:
+		doc.append("columns", can[f])
+	began = time.monotonic()
+	label = _("Dataset {0}").format(frappe.bold(dataset))
+	_names, rows = datasets.dataset_rows(doc, datasets.MAX_ROWS + 1, label)
+	datasets.refuse_past_cap(rows, label)
+	return {
+		"columns": [dict(can[f]) for f in wanted],
+		"left_out": [],
+		"rows": [list(r) for r in rows[: datasets.SAMPLE]],
+		"total": len(rows),
+		"seconds": round(time.monotonic() - began, 2),
+		"reads": [],
+	}
+
+
 def no_column_words(dataset: str, name: str) -> str:
 	"""`<Dataset> has no column <name>`; for a far field gone or left out, which (`gone_words`)."""
 	return gone_words(dataset, name) or _("{0} has no column {1}").format(dataset, frappe.bold(name))
