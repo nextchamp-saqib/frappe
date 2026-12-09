@@ -666,6 +666,11 @@ def doctype_list(source: str, fresh: bool = False) -> dict:
 	check_site(source)
 	meta = metadata(source, fresh)
 	made = made_datasets(source)
+
+	def linkable(f: dict) -> bool:
+		t = meta["doctypes"].get(f["options"]) if f["fieldtype"] == "Link" else None
+		return bool(t) and offered(t) and not t["istable"]
+
 	out = []
 	for d in meta["doctypes"].values():
 		if d["istable"] or not offered(d):
@@ -678,14 +683,13 @@ def doctype_list(source: str, fresh: bool = False) -> dict:
 				"rows": d.get("rows"),
 				"custom": d["custom"],
 				"dataset": made.get((d["name"], None)),
-				"links": sorted(
+				"links": sorted({f["options"] for f in d["fields"] if linkable(f)}),
+				# the Links the far site's own list filters by: what a pick brings along
+				"filter_links": sorted(
 					{
 						f["options"]
 						for f in d["fields"]
-						if f["fieldtype"] == "Link"
-						and f["options"] in meta["doctypes"]
-						and offered(meta["doctypes"][f["options"]])
-						and not meta["doctypes"][f["options"]]["istable"]
+						if linkable(f) and f.get("in_standard_filter") and not f.get("hidden")
 					}
 				),
 				"children": [
@@ -762,7 +766,8 @@ def make(source: str, picks: list[dict]) -> list[str]:
 		doc.insert()
 		made[(doctype, parent)] = doc.name
 		names.append(doc.name)
-	sync(source, meta=meta)
+	# a Link to a DocType made now points at its Dataset; not a change on the far site
+	sync(source, meta=meta, record=False)
 	return names
 
 
@@ -809,13 +814,34 @@ def apply(doc, p: dict, before: list[dict] | None = None) -> None:
 	doc.table = "tab" + doc.source_doctype
 
 
-def sync(source: str, meta: dict | None = None, fresh: bool = False) -> dict:
+def field_changes(before: list[dict], after: list[dict]) -> dict:
+	"""What a sync changed of a Dataset's far fields, by their labels: `gone`, `added` (a far field
+	new since), `renamed` (`[old, new]`). Empty when nothing a person would name changed."""
+	was = {e["fieldname"]: e for e in before if e["state"] != "derived"}
+	out = {"gone": [], "added": [], "renamed": []}
+	for e in after:
+		if e["state"] == "derived":
+			continue
+		old = was.get(e["fieldname"])
+		if e["state"] == "gone":
+			if old and old["state"] != "gone":
+				out["gone"].append(e["label"])
+		elif not old or old["state"] == "gone":
+			# new, or back
+			out["added"].append(e["label"])
+		elif old.get("label") != e.get("label"):
+			out["renamed"].append([old.get("label"), e.get("label")])
+	return {k: v for k, v in out.items() if v}
+
+
+def sync(source: str, meta: dict | None = None, fresh: bool = False, record: bool = True) -> dict:
 	"""Read the far metadata again and bring each Dataset of the source in step with it: labels,
 	types, options and Links from the far site; new fields added (left out on a wide DocType); a
 	field gone marked gone. Roles, description, refresh and the columns the person left out are
-	never touched. Keeps when it ran, the far apps and any error on the Data Source."""
+	never touched. Keeps when it ran, the far apps and any error on the Data Source, and (`record`)
+	what changed, by Dataset, in `sync_changes`: a sync that finds nothing clears it."""
 	check_site(source)
-	out = {"changed": [], "failed": {}}
+	out = {"changed": [], "failed": {}, "fields": {}}
 	try:
 		meta = meta or metadata(source, fresh=True)
 	except Exception as e:
@@ -840,7 +866,10 @@ def sync(source: str, meta: dict | None = None, fresh: bool = False) -> dict:
 				],
 				default=str,
 			)
-			apply(doc, plan(meta, doctype, parent, columns, made), entries_of(doc))
+			was = entries_of(doc)
+			apply(doc, plan(meta, doctype, parent, columns, made), was)
+			if fields := field_changes(was, entries_of(doc)):
+				out["fields"][name] = fields
 			doc.synced_on = now_datetime()
 			after = json.dumps(
 				[
@@ -858,16 +887,40 @@ def sync(source: str, meta: dict | None = None, fresh: bool = False) -> dict:
 		except Exception as e:
 			frappe.clear_last_message()
 			out["failed"][name] = str(e)
-	frappe.db.set_value(
-		"Data Source",
-		source,
-		{
-			"metadata_synced_on": now_datetime(),
-			"site_apps": apps_text(meta),
-			"metadata_error": "\n".join(f"{k}: {v}" for k, v in out["failed"].items())[:1000] or None,
-		},
-		update_modified=False,
-	)
+	values = {
+		"metadata_synced_on": now_datetime(),
+		"site_apps": apps_text(meta),
+		"metadata_error": "\n".join(f"{k}: {v}" for k, v in out["failed"].items())[:1000] or None,
+	}
+	if record:
+		values["sync_changes"] = json.dumps(out["fields"]) if out["fields"] else None
+	frappe.db.set_value("Data Source", source, values, update_modified=False)
+	return out
+
+
+def gone_readers(source: str) -> list[dict]:
+	"""The Charts that read a far field the site no longer has, on a Dataset of the source: each
+	with the field's label and its Dataset, for the source's page to name what broke."""
+	from frappe.analytics.usage import dataset_users
+
+	out = []
+	for name in frappe.get_all(
+		"Dataset", filters={"data_source": source, "source_doctype": ["is", "set"]}, pluck="name"
+	):
+		gone = [e for e in entries_of(frappe.get_cached_doc("Dataset", name)) if e["state"] == "gone"]
+		if not gone:
+			continue
+		for c in dataset_users(name)["charts"]:
+			if not frappe.has_permission("Chart", "read", c["name"]):
+				continue
+			spec = frappe.db.get_value("Chart", c["name"], "spec") or ""
+			for e in gone:
+				# a spec names a field by its fieldname, alone or at the end of a path
+				if re.search(rf"(?<![\w]){re.escape(e['fieldname'])}(?![\w])", spec):
+					out.append(
+						{"chart": c["name"], "title": c["title"], "field": e["label"], "dataset": name}
+					)
+					break
 	return out
 
 

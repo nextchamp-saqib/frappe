@@ -924,6 +924,38 @@ def _grouped_or_filtered(spec) -> set[str]:
 
 @frappe.whitelist()
 @frappe.read_only()
+def sources_grouped_by(kind: str, names: str | list, fields: str | list, by_date: bool | int = False) -> list:
+	"""Of the DocTypes or Datasets `names`, those a value can be read from beside a chart grouped by
+	`fields`: each has every one of them, or a path to it through its Links, as the engine asks
+	when it reads a value of another source (`Links.has`, `engine.dataset_has`). Grouped by a
+	period, a Dataset needs a date column; a DocType has its creation date."""
+	check_enabled()
+	names = frappe.parse_json(names) if isinstance(names, str) else names
+	fields = frappe.parse_json(fields) if isinstance(fields, str) else fields
+	if len(names) > 2000:
+		frappe.throw(_("Ask for at most 2000 at once"))
+	out = []
+	for name in names:
+		try:
+			if kind == "Dataset":
+				columns = {c.fieldname: c for c in datasets.declared(name)}
+				if frappe.utils.cint(by_date) and not any(
+					c.fieldtype in ("Date", "Datetime") for c in columns.values()
+				):
+					continue
+				if all(engine.dataset_has(columns, f, {}) for f in fields):
+					out.append(name)
+			elif kind == "DocType":
+				own = Links(name)
+				if all(own.has(f) for f in fields):
+					out.append(name)
+		except (frappe.PermissionError, frappe.DoesNotExistError, frappe.ValidationError):
+			frappe.clear_last_message()
+	return out
+
+
+@frappe.whitelist()
+@frappe.read_only()
 def get_sources() -> dict:
 	"""What Explore can open: the DocTypes the user may read, the ones they visit most first, and
 	the certified Metrics they can compute, which its first landing offers beside them."""
@@ -1403,13 +1435,64 @@ def get_data_source(name: str) -> dict:
 		"site_apps": doc.site_apps,
 		"metadata_synced_on": doc.metadata_synced_on,
 		"metadata_error": doc.metadata_error,
+		**(site_state(doc) if doc.frappe_site else {}),
+	}
+
+
+def site_state(doc) -> dict:
+	"""A Frappe site source's page beyond its settings: who reads its Datasets (System Manager
+	always), what the last sync changed by Dataset, and the Charts a gone far field broke."""
+	names = frappe.get_all("Dataset", filters={"data_source": doc.name}, pluck="name")
+	roles = (
+		frappe.get_all(
+			"Has Role",
+			filters={"parenttype": "Dataset", "parent": ["in", names]},
+			pluck="role",
+			distinct=True,
+			order_by="role",
+		)
+		if names
+		else []
+	)
+	return {
+		"readers": ["System Manager", *[r for r in roles if r != "System Manager"]],
+		"sync_changes": frappe.parse_json(doc.sync_changes) if doc.sync_changes else {},
+		"broken": frappe_sites.gone_readers(doc.name),
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def save_data_source(source: str | dict, password: str | None = None, name: str | None = None) -> dict:
+def add_source_readers(name: str, roles: str | list) -> dict:
+	"""Give roles the reading of every Dataset of a Data Source: the step after making a Frappe
+	site's Datasets, which only a System Manager reads until then. Roles already there stay."""
+	check_enabled()
+	datasets.only_writers()
+	roles = frappe.parse_json(roles) if isinstance(roles, str) else roles
+	for role in roles:
+		if not frappe.db.exists("Role", role):
+			frappe.throw(_("Role {0} not found").format(frappe.bold(role)), frappe.DoesNotExistError)
+	give_readers(name, roles)
+	return get_data_source(name)
+
+
+def give_readers(source: str, roles: list) -> None:
+	for dataset in frappe.get_all("Dataset", filters={"data_source": source}, pluck="name"):
+		doc = frappe.get_doc("Dataset", dataset)
+		have = {r.role for r in doc.roles}
+		added = [r for r in roles if r not in have]
+		for role in added:
+			doc.append("roles", {"role": role})
+		if added:
+			doc.save()
+
+
+@frappe.whitelist(methods=["POST"])
+def save_data_source(
+	source: str | dict, password: str | None = None, name: str | None = None, test: bool | int = False
+) -> dict:
 	"""Save a Data Source from its page: a new one when `name` is not given. Its password changes
-	only when one is given, so the page never holds the kept one."""
+	only when one is given, so the page never holds the kept one. With `test`, its connection is
+	tested as saved, which keeps the answer and whether it is a Frappe site."""
 	check_enabled()
 	datasets.only_writers()
 	if isinstance(source, str):
@@ -1429,6 +1512,8 @@ def save_data_source(source: str | dict, password: str | None = None, name: str 
 		# the kept password stays as it is
 		doc.flags.ignore_save_passwords = ["password"]
 	doc.save() if name else doc.insert()
+	if frappe.utils.cint(test):
+		doc.run_test()
 	return get_data_source(doc.name)
 
 
@@ -1445,11 +1530,16 @@ def get_site_doctypes(name: str, fresh: bool | int = False) -> dict:
 @frappe.whitelist(methods=["POST"])
 def make_site_datasets(name: str, picks: str | list) -> dict:
 	"""A Dataset of each picked DocType of a Frappe site Data Source (`[{doctype, parent?}]`),
-	readable by System Manager only until roles are granted."""
+	readable by System Manager only until roles are granted. One made later takes the readers the
+	source's Datasets have, so the page's Readers stay true."""
 	check_enabled()
 	from frappe.analytics import frappe_sites
 
+	doc = frappe.get_doc("Data Source", name)
+	readers = site_state(doc)["readers"][1:] if doc.get("frappe_site") else []
 	made = frappe_sites.make(name, frappe.parse_json(picks) if isinstance(picks, str) else picks)
+	if readers:
+		give_readers(name, readers)
 	return {"made": made, **frappe_sites.doctype_list(name)}
 
 

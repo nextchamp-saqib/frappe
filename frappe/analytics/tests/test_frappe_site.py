@@ -807,6 +807,23 @@ class FrappeSiteKind:
 		self.setUp_locals()
 		self.assertTrue(datasets.can_read(name))
 
+	def test_readers_given_on_the_source_read_each_of_its_datasets(self):
+		page_api.make_site_datasets(self.source, [{"doctype": "Customer"}, {"doctype": "Currency"}])
+		self.assertEqual(page_api.get_data_source(self.source)["readers"], ["System Manager"])
+		page = page_api.add_source_readers(self.source, [ROLE])
+		self.assertEqual(page["readers"], ["System Manager", ROLE])
+		for name in (self.ds("Customer"), self.ds("Currency")):
+			self.assertEqual([r.role for r in frappe.get_doc("Dataset", name).roles], [ROLE])
+		# given again, nothing doubles
+		page_api.add_source_readers(self.source, [ROLE])
+		self.assertEqual([r.role for r in frappe.get_doc("Dataset", self.ds("Customer")).roles], [ROLE])
+		# one made later takes the source's readers
+		page_api.make_site_datasets(self.source, [{"doctype": "Customer Group"}])
+		self.assertEqual([r.role for r in frappe.get_doc("Dataset", self.ds("Customer Group")).roles], [ROLE])
+		with self.assertRaises(frappe.DoesNotExistError):
+			page_api.add_source_readers(self.source, ["No Such Role 241"])
+		frappe.clear_last_message()
+
 	def setUp_locals(self):
 		for key in (
 			"analytics_dataset_read",
@@ -831,6 +848,27 @@ class FrappeSiteKind:
 		doc.description = "Ours"
 		doc.save()
 		self.assertEqual(self.entry(customers, "customer_type")["state"], "hidden")
+		# a chart that groups by a field the far site will drop
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": "T241 Customers by Group",
+				"chart_type": "Bar",
+				"spec": json.dumps(
+					{
+						"version": 2,
+						"metrics": [{"key": "n", "dataset": customers, "aggregate": "count"}],
+						"group_by": ["customer_group"],
+					}
+				),
+			}
+		).insert()
+		self.addCleanup(frappe.delete_doc, "Chart", chart.name, force=True)
+		self.assertEqual(page_api.get_data_source(self.source)["broken"], [])
+		# another Dataset of the source meets a chart's group only where it has the field
+		both = [customers, self.ds("Sales Invoice")]
+		self.assertEqual(page_api.sources_grouped_by("Dataset", both, ["customer_group"]), both)
+		self.assertEqual(page_api.sources_grouped_by("Dataset", both, ["posting_date"]), both[1:])
 		# the far site: a label changed, a field added on a narrow and on a wide DocType, a field removed
 		q = self.far.q
 		self.far.run(
@@ -861,6 +899,29 @@ class FrappeSiteKind:
 		self.assertEqual([r.role for r in doc.roles], [ROLE])
 		self.assertEqual(doc.description, "Ours")
 		self.assertIsNotNone(frappe.db.get_value("Data Source", self.source, "metadata_synced_on"))
+		# the page says what the sync changed, by Dataset, and the chart the gone field broke
+		page = page_api.get_data_source(self.source)
+		self.assertEqual(
+			page["sync_changes"][customers],
+			{"gone": ["Customer Group"], "added": ["Since"], "renamed": [["Customer Type", "Kind"]]},
+		)
+		self.assertEqual(
+			page["sync_changes"][self.ds("Sales Invoice")],
+			{"added": ["Region"], "renamed": [["Posting Date", "Bill Date"]]},
+		)
+		self.assertEqual(
+			page["broken"],
+			[
+				{
+					"chart": chart.name,
+					"title": chart.chart_name,
+					"field": "Customer Group",
+					"dataset": customers,
+				}
+			],
+		)
+		# who reads them: System Manager, and the role the person granted on one
+		self.assertEqual(page["readers"], ["System Manager", ROLE])
 		# a chart that reads the gone field says so, in words
 		with self.assertRaises(frappe.ValidationError) as caught:
 			frappe.analytics.run(
@@ -878,6 +939,8 @@ class FrappeSiteKind:
 		doc.save()
 		page_api.sync_site(self.source)
 		self.assertIn("customer_type", self.columns(customers))
+		# a sync that finds nothing new on the far site clears what the last one said
+		self.assertEqual(page_api.get_data_source(self.source)["sync_changes"], {})
 		# a person cannot add a column the far DocType does not give
 		doc = frappe.get_doc("Dataset", customers)
 		doc.append("columns", {"fieldname": "made_up", "label": "Made Up", "fieldtype": "Data"})

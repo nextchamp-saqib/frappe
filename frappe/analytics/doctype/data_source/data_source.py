@@ -76,6 +76,7 @@ class DataSource(Document):
 		site_apps: DF.SmallText | None
 		ssl_ca: DF.SmallText | None
 		ssl_mode: DF.Literal["Off", "Required"]
+		sync_changes: DF.Code | None
 		sync_every: DF.Literal["Daily", "Weekly", "By hand"]
 		title: DF.Data
 		username: DF.Data | None
