@@ -15,11 +15,11 @@ options; the central person owns which columns are shown, the roles, the descrip
 are kept. A far field that goes is said in words wherever it is named, never read as nothing.
 
 What the sync knows of each far field is kept on the Dataset in `source_fields`, a JSON list of
-`{fieldname, label, fieldtype, options, state, column?, why?, via?, field?}`, `state` one of:
-`column` (a column now), `hidden` (left out by the person, or by the far site's own hidden flag or
-the width rule, and offered back), `left_out` (a kind not carried: long text, files), `derived`
-(a column read through Links in the far database, the currency of an amount), `gone` (gone from
-the far site)."""
+`{fieldname, label, fieldtype, options, state, column?, why?, via?, field?, in_standard_filter?}`, `state` one of:
+`column` (a column now), `hidden` (left out by the person, or by the width rule, and offered
+back), `left_out` (a kind not carried: long text, files), `derived` (a column read through Links in
+the far database, the currency of an amount), `gone` (gone from the far site). A field the far form
+hides is a column: the site reads it too."""
 
 import json
 import re
@@ -53,8 +53,19 @@ META = {
 		"options",
 		"hidden",
 		"is_virtual",
+		"in_standard_filter",
 	),
-	"tabCustom Field": ("dt", "idx", "fieldname", "label", "fieldtype", "options", "hidden", "is_virtual"),
+	"tabCustom Field": (
+		"dt",
+		"idx",
+		"fieldname",
+		"label",
+		"fieldtype",
+		"options",
+		"hidden",
+		"is_virtual",
+		"in_standard_filter",
+	),
 	"tabProperty Setter": ("doc_type", "doctype_or_field", "field_name", "property", "value"),
 	"tabModule Def": ("name", "app_name"),
 	"tabInstalled Application": ("app_name", "app_version", "idx"),
@@ -62,7 +73,9 @@ META = {
 # without these a database is not a Frappe site
 NEEDED = {"tabDocType": ("name", "module"), "tabDocField": ("parent", "fieldname", "fieldtype")}
 # the properties a Property Setter may change that this reads
-FIELD_PROPERTIES = ("label", "fieldtype", "options", "hidden")
+FIELD_PROPERTIES = ("label", "fieldtype", "options", "hidden", "in_standard_filter")
+# the properties that are a yes or no
+FLAGS = ("hidden", "in_standard_filter")
 DOCTYPE_PROPERTIES = ("title_field",)
 
 # far fieldtype -> Dataset column fieldtype
@@ -274,7 +287,7 @@ def read_metadata(kind, con) -> dict:
 		elif p.get("doctype_or_field") == "DocField" and prop in FIELD_PROPERTIES:
 			for f in d["fields"]:
 				if f["fieldname"] == p.get("field_name"):
-					f[prop] = cint(value) if prop == "hidden" else value
+					f[prop] = cint(value) if prop in FLAGS else value
 	apps = rows_of("tabInstalled Application")
 	apps.sort(key=lambda a: cint(a.get("idx")))
 	from frappe.analytics import datasets
@@ -305,6 +318,8 @@ def field_of(f: dict) -> dict:
 		"options": f.get("options") or None,
 		"hidden": cint(f.get("hidden")),
 		"is_virtual": cint(f.get("is_virtual")),
+		# a field the far site's list filters by: a dashboard offers it through a Link
+		"in_standard_filter": cint(f.get("in_standard_filter")),
 	}
 
 
@@ -394,6 +409,8 @@ def plan(meta: dict, doctype: str, parent: str | None, columns: dict[str, set], 
 			"fieldtype": f["fieldtype"],
 			"options": f.get("options") or None,
 		}
+		if f.get("in_standard_filter"):
+			entry["in_standard_filter"] = 1
 		entries.append(entry)
 		if not nameable(f["fieldname"]):
 			entry |= {"state": "left_out", "why": "name"}
@@ -404,7 +421,9 @@ def plan(meta: dict, doctype: str, parent: str | None, columns: dict[str, set], 
 		elif f["fieldtype"] not in PLAIN and f["fieldtype"] not in ("Link", "Currency"):
 			entry |= {"state": "left_out", "why": "kind"}
 		else:
-			entry["state"] = "hidden" if f.get("hidden") else "column"
+			# a field the far form hides is still read, grouped and filtered on the site (an invoice's
+			# Customer Group, an item's Item Group): only the person hides a column here
+			entry["state"] = "column"
 	by_name = {e["fieldname"]: e for e in entries}
 
 	def link_target(target: str | None) -> str | None:
@@ -424,7 +443,7 @@ def plan(meta: dict, doctype: str, parent: str | None, columns: dict[str, set], 
 				else {"fieldtype": "Data"}
 			)
 		elif ft == "Currency":
-			holder = currency_holder(e, by_name, meta, d, parent_meta, has, derived)
+			holder = currency_holder(e, by_name, meta, d, parent_meta, has, derived, made)
 			column |= {"fieldtype": "Currency", "options": holder} if holder else {"fieldtype": "Float"}
 		elif ft == "Select":
 			options = "\n".join(o for o in (e["options"] or "").split("\n") if o.strip())
@@ -446,13 +465,17 @@ def plan(meta: dict, doctype: str, parent: str | None, columns: dict[str, set], 
 	}
 
 
-def currency_holder(e, by_name, meta, d, parent_meta, has, derived) -> str | None:
+def currency_holder(e, by_name, meta, d, parent_meta, has, derived, made) -> str | None:
 	"""The column that says an amount's currency, as the far site finds it: a field of the row, of
 	its parent row (a child's `currency`), or the three-part `Company:company:default_currency`
-	read through the Link. One not on the row is a `derived` column, read in the far database."""
+	read through the Link. Through a Link whose target is a Dataset of the source, it is that path
+	(`company.default_currency`, `parent.currency`), as a DocField's options read on the site: a
+	filter or a group on the company then says the currency. Else a `derived` column, read in the
+	far database."""
 	options = (e["options"] or "").strip()
 	if not options:
 		return None
+	parent_ds = made.get((parent_meta["name"], None)) if parent_meta else None
 	parts = options.split(":")
 	if len(parts) == 1:
 		holder = by_name.get(options)
@@ -465,6 +488,8 @@ def currency_holder(e, by_name, meta, d, parent_meta, has, derived) -> str | Non
 			holder["state"] = "column"
 			return options
 		if parent_meta and has_field(parent_meta, options):
+			if parent_ds and dataset_has(parent_ds, options):
+				return f"parent.{options}"
 			return add_derived(derived, options, [("parent", parent_meta["name"])], options, by_name)
 		return None
 	if len(parts) != 3:
@@ -472,12 +497,34 @@ def currency_holder(e, by_name, meta, d, parent_meta, has, derived) -> str | Non
 	target, link, field = parts
 	if not (meta["doctypes"].get(target) and has_field(meta["doctypes"][target], field)):
 		return None
+	target_ds = made.get((target, None))
 	name = f"{link}_{field}"
 	if link in has and has_field(d, link):
+		own = by_name.get(link)
+		if (
+			target_ds
+			and own
+			and own["fieldtype"] == "Link"
+			and own["options"] == target
+			and own["state"] in ("column", "hidden")
+			and dataset_has(target_ds, field)
+		):
+			own["state"] = "column"
+			return f"{link}.{field}"
 		return add_derived(derived, name, [(link, target)], field, by_name)
 	if parent_meta and has_field(parent_meta, link):
+		if target_ds and parent_ds and dataset_has(parent_ds, link, "Link") and dataset_has(target_ds, field):
+			return f"parent.{link}.{field}"
 		return add_derived(derived, name, [("parent", parent_meta["name"]), (link, target)], field, by_name)
 	return None
+
+
+def dataset_has(dataset: str, fieldname: str, fieldtype: str | None = None) -> bool:
+	"""Whether a Dataset of the source has the column `fieldname` (of `fieldtype`)."""
+	filters = {"parenttype": "Dataset", "parent": dataset, "fieldname": fieldname}
+	if fieldtype:
+		filters["fieldtype"] = fieldtype
+	return bool(frappe.db.exists("Dataset Column", filters))
 
 
 def has_field(d: dict, fieldname: str) -> bool:
@@ -742,8 +789,18 @@ def apply(doc, p: dict, before: list[dict] | None = None) -> None:
 	# a derived column reads only for an amount that is a column
 	used = {c["options"] for c in columns if c["fieldtype"] == "Currency"}
 	columns = [c for c in columns if by_name[c["fieldname"]]["state"] != "derived" or c["fieldname"] in used]
+	# a link the person declared to another source's Dataset (part 3) is theirs: kept as they set it
+	declared = {
+		c.fieldname: c
+		for c in doc.get("columns") or ()
+		if c.fieldtype == "Link"
+		and c.link_to == "Dataset"
+		and frappe.db.get_value("Dataset", c.options, "data_source") != doc.data_source
+	}
 	doc.set("columns", [])
 	for c in columns:
+		if own := declared.get(c["fieldname"]):
+			c = {**c, "fieldtype": "Link", "link_to": "Dataset", "options": own.options}
 		doc.append("columns", c)
 	doc.key_column = "name"
 	title = p["title_column"]
@@ -843,3 +900,12 @@ def sync_job(source: str):
 		sync(source)
 	except Exception:
 		frappe.logger().exception(f"Data Source {source}: the sync failed")
+
+
+def standard_filters(dataset: str) -> set[str] | None:
+	"""The columns of a DocType's Dataset that the far site's list filters by (`in_standard_filter`),
+	which a dashboard offers through a Link as the site offers its own; None for another Dataset."""
+	doc = frappe.get_cached_doc("Dataset", dataset)
+	if not doc.get("source_doctype"):
+		return None
+	return {e["fieldname"] for e in entries_of(doc) if e.get("in_standard_filter")}

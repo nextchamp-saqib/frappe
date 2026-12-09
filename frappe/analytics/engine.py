@@ -531,6 +531,8 @@ class Query:
 		self.is_sub_query = is_sub_query
 		self._doctype_reads = {}  # an aggregate's id -> its DocTypeRead
 		self._step_plans = {}  # an aggregate's id -> (its step's source, the filters on it)
+		# a group's key -> what its values are of, on the first Dataset metric grouped by it (`meets`)
+		self._group_domains = {}
 
 		self.values = {}  # an aggregate's id -> {key: value}
 		# a value's fieldtype where it is its field's, by the aggregate's id: a minimum or maximum of
@@ -2680,7 +2682,9 @@ class Query:
 			if self.is_balance(metric):
 				values = self.balances(values, {})
 		for g in self.group_by:
-			self.columns_meta.setdefault(g.key, query.column_meta(g.key))
+			meta = query.column_meta(g.key)
+			self.meets(metric, g, meta)
+			self.columns_meta.setdefault(g.key, meta)
 			self.keep_range_order(g)
 		if self.keeps_empty_groups(metric):
 			# the step's own filters come first in `on_result`
@@ -2689,6 +2693,41 @@ class Query:
 			):
 				values.setdefault(key, 0)
 		return values
+
+	def meets(self, metric, g, meta: dict):
+		"""Two values of Datasets of two sources meet on a group only where its values are of one
+		thing: a Link to the same Dataset (`customer.customer_group` on both), or a period. A text
+		column of each (two `status`) names two things that only share a name: refused, with words
+		(`mvp/frappe-site-source-design.md` part 3)."""
+		if not metric.dataset or meta.get("kind") == "time" or meta.get("fieldtype") in ("Date", "Datetime"):
+			return
+		of = (
+			("Link", meta.get("options"))
+			if meta.get("fieldtype") == "Link"
+			else ("column", column_dataset(metric.dataset, g.key))
+		)
+		source = frappe.db.get_value("Dataset", metric.dataset, "data_source")
+		first = self._group_domains.setdefault(g.key, (of, source, metric, meta))
+		if first[0] == of or first[1] == source:
+			return
+		other, other_meta = first[2], first[3]
+
+		def thing(m, c):
+			if c.get("fieldtype") == "Link":
+				return c.get("options")
+			return f"{c.get('label') or g.key} of {column_dataset(m.dataset, g.key) or m.dataset}"
+
+		frappe.throw(
+			_("{0} is grouped by {1} and {2} by {3}: link {4} to {5} first").format(
+				frappe.bold(other.label),
+				frappe.bold(thing(other, other_meta)),
+				frappe.bold(metric.label),
+				frappe.bold(thing(metric, meta)),
+				frappe.bold(metric.dataset),
+				frappe.bold(first[0][1] or other.dataset),
+			),
+			title=_("Group By"),
+		)
 
 	def keeps_empty_groups(self, metric) -> bool:
 		"""Whether a group with rows but none that match the number's own filters is kept, as 0: the
@@ -3652,6 +3691,18 @@ def split_derived(filters: list, derived: dict, terms) -> tuple[list, list]:
 		else:
 			plain.append(list(f))
 	return plain, conditions
+
+
+def column_dataset(dataset: str, path: str) -> str | None:
+	"""The Dataset whose column a path of a Dataset's rows ends at: `customer.customer_group` of
+	Tickets is Customer's, through Tickets' Link to Customer."""
+	*hops, _field = path.split(".")
+	for hop in hops:
+		column = next((c for c in datasets.declared(dataset) if c.fieldname == hop), None)
+		if not column or column.fieldtype != "Link" or column.link_to != "Dataset":
+			return None
+		dataset = column.options
+	return dataset
 
 
 def reads_tree(f, tree_of) -> bool:

@@ -492,8 +492,12 @@ export function offered_date_field(step, fields = []) {
 }
 
 export function pick_date_field(fields, step = null) {
-	// a child table's rows are dated by their document: an invoice's items by its posting date
-	if (step?.source?.parent_doctype) {
+	// a child table's rows are dated by their document: an invoice's items by its posting date, a
+	// DocType's or a Dataset's whose `parent` links to its document's rows (another site's items)
+	const child =
+		step?.source?.parent_doctype ||
+		fields.some((x) => x.fieldname === "parent" && x.fieldtype === "Link");
+	if (child) {
 		for (const name of PREFERRED_DATE_FIELDS.filter((n) => n !== "creation")) {
 			const f = fields.find((x) => x.fieldname === `parent.${name}`);
 			if (f?.is_date) return f.fieldname;

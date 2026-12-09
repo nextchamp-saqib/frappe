@@ -1342,12 +1342,7 @@ def split_filters(
 			named = {columns[d] for d in datasets_read if d in columns}
 			if len(named) == 1:
 				field = named.pop()
-		if (
-			op in ("=", "in")
-			and entry.get("fieldtype") == "Link"
-			and entry.get("link_to") != "Dataset"
-			and holds_groups(target)
-		):
+		if op in ("=", "in") and entry.get("fieldtype") == "Link" and holds_groups(target):
 			# a group holds the records under it, matched in the query: no name is read or sent back;
 			# several groups, the records under any of them
 			op = DESCENDANTS
@@ -1879,11 +1874,7 @@ def _describe(f: dict) -> dict:
 		# what a new column reads it as (`calculated.kind_of`): number, text, date or time
 		"kind": kind_of(fieldtype),
 		# a Link to a tree of groups: a group holds the records under it
-		**(
-			{"tree": True}
-			if fieldtype == "Link" and f.get("link_to") != "Dataset" and holds_groups(f.get("options"))
-			else {}
-		),
+		**({"tree": True} if fieldtype == "Link" and holds_groups(f.get("options")) else {}),
 	}
 
 

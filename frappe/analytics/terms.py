@@ -129,15 +129,32 @@ def rest_criterion(term, value: dict) -> Criterion:
 
 
 def is_tree(doctype: str | None) -> bool:
-	return bool(
-		doctype and frappe.db.exists("DocType", doctype, cache=True) and frappe.get_meta(doctype).is_tree
-	)
+	"""A DocType that is a tree, or a Dataset read as one: a key and the `lft` and `rgt` its rows
+	keep, as a tree DocType's table keeps them (another Frappe site's Territory)."""
+	if not doctype:
+		return False
+	if frappe.db.exists("DocType", doctype, cache=True):
+		return bool(frappe.get_meta(doctype).is_tree)
+	return bool(tree_dataset_columns(doctype))
+
+
+def tree_dataset_columns(name: str) -> set[str] | None:
+	"""The columns of the Dataset `name` when it is read as a tree, else None."""
+	if not frappe.db.exists("Dataset", name, cache=True):
+		return None
+	doc = frappe.get_cached_doc("Dataset", name)
+	columns = {c.fieldname for c in doc.columns}
+	return columns if doc.key_column and {"lft", "rgt"} <= columns else None
 
 
 def holds_groups(doctype: str | None) -> bool:
 	"""A tree whose records may be groups (Territory, Item Group, Account): a filter on a group holds
 	the records under it. A tree with no groups, such as Employee by Reports To, is read by its record."""
-	return is_tree(doctype) and frappe.get_meta(doctype).has_field("is_group")
+	if not is_tree(doctype):
+		return False
+	if frappe.db.exists("DocType", doctype, cache=True):
+		return frappe.get_meta(doctype).has_field("is_group")
+	return "is_group" in tree_dataset_columns(doctype)
 
 
 def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterion:
@@ -154,6 +171,11 @@ def tree_criterion(term, doctype: str | None, value, *, names=False) -> Criterio
 			).format(_(doctype) if doctype else _("The field")),
 			title=_("Invalid Filter"),
 		)
+	if not frappe.db.exists("DocType", doctype, cache=True):
+		from frappe.analytics.datasets import tree_keys
+
+		# a Dataset's tree is read from its rows the user reads
+		return term.isin(tree_keys(doctype, value) or [""])
 	under = tree_names(doctype, value)
 	if names:
 		return term.isin(under.run(pluck=True) or [""])

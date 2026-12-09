@@ -248,10 +248,11 @@ class Dataset(Document):
 				if not c.options or not (
 					datasets.CURRENCY_CODE.fullmatch(c.options)
 					or (c.options in names and c.options != c.fieldname)
+					or self.through_link(c.options)
 				):
 					frappe.throw(
 						_(
-							"Column {0} is Currency: its options must say its currency, as a code such as USD or as another column that holds each row's"
+							"Column {0} is Currency: its options must say its currency, as a code such as USD, as another column that holds each row's, or as a path through a Link to a Dataset (company.default_currency)"
 						).format(frappe.bold(c.fieldname)),
 						title=_("Dataset column"),
 					)
@@ -260,6 +261,15 @@ class Dataset(Document):
 			if c.fieldtype != "Link" or c.link_to == "Dataset":
 				# only a Link's DocType has User Permissions to ignore
 				c.ignore_user_permissions = 0
+
+	def through_link(self, path: str) -> bool:
+		"""Whether `path` starts at a Link column of this Dataset to a Dataset (`company` of
+		`company.default_currency`): a value each row reads through it, as a DocField's options read
+		`Company:company:default_currency`. The rest of the path is checked where it is read."""
+		head, dot, rest = path.partition(".")
+		return bool(dot and rest) and any(
+			c.fieldname == head and c.fieldtype == "Link" and c.link_to == "Dataset" for c in self.columns
+		)
 
 	def validate_dataset_link(self, c):
 		"""A Link to a Dataset names one that has a key column: this one's own, or another's."""
@@ -275,6 +285,33 @@ class Dataset(Document):
 			)
 		if not target.key_column:
 			frappe.throw(datasets.no_key_words(target.name or target.dataset_name), title=_("Dataset column"))
+		if target is not self and (target.data_source or None) != (self.data_source or None):
+			self.check_keys_meet(c, target)
+
+	def check_keys_meet(self, c, target):
+		"""A link to another source's Dataset compares the values as they are (a customer's name on
+		both sides): a sample of this column's values is read when the link is declared or moved, and
+		a link whose values are mostly no key there is refused with how many meet."""
+		before = self.get_doc_before_save()
+		was = before and next((b for b in before.columns if b.fieldname == c.fieldname), None)
+		if was and was.fieldtype == "Link" and was.link_to == "Dataset" and was.options == c.options:
+			return
+		met, sampled = datasets.keys_meet(self, c)
+		label = frappe.bold(c.label or c.fieldname)
+		if sampled and met * 2 < sampled:
+			frappe.throw(
+				_(
+					"Only {0} of {1} {2} values are keys of {3}: link on a column both keep, or make a Query Dataset that maps them"
+				).format(met, sampled, label, frappe.bold(target.name)),
+				title=_("Dataset column"),
+			)
+		if sampled:
+			frappe.msgprint(
+				_("{0} of {1} {2} values are keys of {3}").format(
+					met, sampled, label, frappe.bold(target.name)
+				),
+				alert=True,
+			)
 
 	def validate_key_column(self):
 		"""The key names one of its columns. While other Datasets' columns link to it, it stays (R225)."""

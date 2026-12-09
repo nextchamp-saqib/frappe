@@ -14,7 +14,7 @@ from dataclasses import replace
 
 import frappe
 from frappe import _, _lt
-from frappe.analytics import check_enabled, datasets, engine, links, standard, steps
+from frappe.analytics import check_enabled, datasets, engine, frappe_sites, links, standard, steps
 from frappe.analytics import columns as saved_columns
 from frappe.analytics import rows as point_rows
 from frappe.analytics.api import (
@@ -678,7 +678,9 @@ def get_dashboard_filter_fields(charts: str | list, specs: str | list | None = N
 	for paths in (False, True):
 		for i, spec in enumerate(parsed):
 			if spec:
-				add_dataset_columns(spec, fields, paths=paths, counted=counted, reached=reached, card=i)
+				add_dataset_columns(
+					spec, fields, paths=paths, counted=counted, reached=reached, card=i, used=used
+				)
 	for f in fields.values():
 		f.pop("_columns_of", None)
 	# a Select without options has nothing to pick from
@@ -726,7 +728,7 @@ def few_values(dataset: str, column: str) -> bool:
 
 
 def add_dataset_columns(
-	spec, fields: dict, paths: bool = False, counted=None, reached=None, card=None
+	spec, fields: dict, paths: bool = False, counted=None, reached=None, card=None, used=()
 ) -> None:
 	"""The Link, Select and Date columns of the Datasets a card reads, as a dashboard filter offers
 	them (owner's call, ticket 209): a column of the same label and type in another card's Dataset is
@@ -744,8 +746,15 @@ def add_dataset_columns(
 		# its saved columns too (Analytics Column), as its own: "First Paid" filters every card on it
 		saved = [frappe._dict(f, link_to=None) for f in saved_fields("Dataset", name)]
 		declared = datasets.declared(name)
-		columns = path_columns(declared) if paths else [(c, c.fieldname) for c in [*declared, *saved]]
+		columns = (
+			path_columns(declared, name, used) if paths else [(c, c.fieldname) for c in [*declared, *saved]]
+		)
+		# a DocType's Dataset offers what its DocType offers on its own site: its Links, Selects and
+		# dates, and, through a Link, the fields the far list filters by (`_path_filter`)
+		synced = frappe_sites.standard_filters(name) is not None
 		for c, own in columns:
+			if c.fieldtype == "Data" and synced:
+				continue
 			if c.fieldtype == "Data" and c.fieldname != doc.key_column:
 				# a text column of few values, as a Select: its filter lists the values its rows hold
 				# (`search_dataset_keys`), one filter with that column reached through a Link
@@ -825,23 +834,30 @@ def add_dataset_columns(
 				entry["charts"] += 1
 
 
-def path_columns(declared) -> list[tuple]:
+def path_columns(declared, name: str | None = None, used=()) -> list[tuple]:
 	"""The columns one Link away of a Dataset with these columns, as a dashboard filter offers them:
 	for a Link to a Dataset (Account), that Dataset's Links, Selects and text columns, named by the
 	path ("Account > Country", fieldname `account_country`), each with its path as the column a card
 	filters on (`account.country`). A Link's target's key column is the Link itself, so it is
-	none."""
+	none. A DocType's Dataset (`name`) follows its far list's filters, as a DocType card's
+	`_path_filter`: a Link it filters by or a card groups or filters by (`used`), to the fields its
+	target's list filters by."""
+	own_filters = frappe_sites.standard_filters(name) if name else None
 	out = []
 	for link in declared:
 		if (
 			link.fieldtype != "Link"
 			or link.get("link_to") != "Dataset"
 			or not datasets.can_read(link.options)
+			or (own_filters is not None and link.fieldname not in own_filters and link.fieldname not in used)
 		):
 			continue
 		key = frappe.get_cached_doc("Dataset", link.options).key_column
+		target_filters = frappe_sites.standard_filters(link.options) if own_filters is not None else None
 		for t in datasets.declared(link.options):
 			if t.fieldtype not in ("Link", "Select", "Data"):
+				continue
+			if target_filters is not None and t.fieldname not in target_filters:
 				continue
 			c = frappe._dict(
 				t,

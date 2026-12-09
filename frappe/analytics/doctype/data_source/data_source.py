@@ -172,6 +172,17 @@ class DataSource(Document):
 				frappe.LinkExistsError,
 				title=_("Data Source in Use"),
 			)
+		self.forget_metadata()
+
+	def on_update(self):
+		self.forget_metadata()
+
+	def forget_metadata(self):
+		"""A far site's metadata is kept for ten minutes by the source's name: a source saved to
+		another database, or made again under the same name, reads its own."""
+		from frappe.analytics.frappe_sites import forget_metadata
+
+		forget_metadata(self.name)
 
 	def before_rename(self, old: str, new: str, merge: bool = False) -> None:
 		datasets.only_writers()

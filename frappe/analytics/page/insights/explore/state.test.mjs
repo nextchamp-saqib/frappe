@@ -1531,6 +1531,25 @@ test("a child table's rows are dated by their document", () => {
   );
 });
 
+test("a Dataset of another site's child table is dated by its document too", () => {
+  const s = new_step({ type: "Dataset", name: "Sales Invoice Item (ERP)" });
+  const fields = [
+    { fieldname: "creation", is_date: true },
+    { fieldname: "service_start_date", is_date: true },
+    { fieldname: "parent", fieldtype: "Link" },
+    { fieldname: "parent.posting_date", is_date: true, via: "parent" },
+  ];
+  assert.equal(offered_date_field(s, fields), "parent.posting_date");
+  // a Dataset with no parent reads its own
+  assert.equal(
+    offered_date_field(
+      s,
+      fields.filter((f) => f.fieldname !== "parent")
+    ),
+    "creation"
+  );
+});
+
 import { period_grain } from "./state.js";
 
 test("a later step's period reads by the grain the step before grouped by", () => {

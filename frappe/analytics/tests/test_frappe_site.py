@@ -1,7 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
 """A Data Source that is a Frappe site (ticket 236, F1 to F3): its DocTypes read from its own
-tables, Datasets made from them, and the sync that keeps them in step.
+tables, Datasets made from them, and the sync that keeps them in step; that they read as the site's
+own DocTypes do, and a link from another source's Dataset to them (ticket 237, F5).
 
 The far site is built in the far databases of `FRAPPE_TEST_DATA_SOURCES` (see test_data_source.py)
 through their writing account, from this site's own rows of DocType, DocField, Custom Field,
@@ -68,8 +69,9 @@ ROWS = {
 		{"name": "Kestrel US", "company_name": "Kestrel US", "default_currency": "USD"},
 	],
 	"Customer Group": [
-		{"name": "Retail", "customer_group_name": "Retail"},
-		{"name": "Wholesale", "customer_group_name": "Wholesale"},
+		{"name": "All Groups", "customer_group_name": "All Groups", "is_group": 1, "lft": 1, "rgt": 6},
+		{"name": "Retail", "customer_group_name": "Retail", "lft": 2, "rgt": 3},
+		{"name": "Wholesale", "customer_group_name": "Wholesale", "lft": 4, "rgt": 5},
 	],
 	"Customer": [
 		{
@@ -321,6 +323,7 @@ class FrappeSiteKind:
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
 		delete_datasets()
+		frappe.delete_doc("Data Source", f"{cls.source} Desk", force=True, ignore_missing=True)
 		frappe.delete_doc("Data Source", cls.source, force=True, ignore_missing=True)
 		frappe.db.commit()
 		cls.far.drop(far_tables())
@@ -420,10 +423,18 @@ class FrappeSiteKind:
 		self.assertEqual(
 			(cols["parent"].fieldtype, cols["parent"].options), ("Link", self.ds("Sales Invoice"))
 		)
-		self.assertEqual(cols["rate"].options, "currency")
+		# its parent's currency, through its Link to the parent's Dataset, as the site reads it
+		self.assertEqual(cols["rate"].options, "parent.currency")
+		self.assertNotIn("currency", cols)
+		result = frappe.analytics.run(
+			{
+				"version": 2,
+				"metrics": [{"key": "n", "dataset": items.name, "aggregate": "sum", "field": "amount"}],
+				"group_by": ["parent.currency"],
+			}
+		)
 		self.assertEqual(
-			{r[names.index("name")]: r[names.index("currency")] for r in rows},
-			{"SII-1": "INR", "SII-2": "USD"},
+			sorted((r[0], float(r[-1])) for r in result["rows"]), [("INR", 100.0), ("USD", 20.0)]
 		)
 
 	def test_picking_a_link_target_makes_the_link_and_a_chart_groups_by_its_title(self):
@@ -464,6 +475,158 @@ class FrappeSiteKind:
 			}
 		)
 		self.assertEqual({r[0]: r[-1] for r in result["rows"]}, {"Retail": 3, "Wholesale": 1})
+
+	# ticket 237: a DocType's Dataset reads as the DocType does on its own site
+
+	def run_sales(self, **more):
+		return frappe.analytics.run(
+			{
+				"version": 2,
+				"metrics": [
+					{
+						"key": "sales",
+						"label": "Sales",
+						"dataset": self.ds("Sales Invoice"),
+						"aggregate": "sum",
+						"field": "base_grand_total",
+						"format": "currency",
+					}
+				],
+				**more,
+			}
+		)
+
+	def test_an_amount_says_its_currency_through_the_company_as_on_the_site(self):
+		"""`Company:company:default_currency` becomes `company.default_currency` once Company is a
+		Dataset: one company's amounts are in its currency, a group by company keeps them apart, and
+		together they are refused, as on the site."""
+		page_api.make_site_datasets(self.source, [{"doctype": "Sales Invoice"}, {"doctype": "Company"}])
+		invoices = self.columns(self.ds("Sales Invoice"))
+		self.assertEqual(invoices["base_grand_total"].options, "company.default_currency")
+		self.assertNotIn("company_default_currency", invoices)
+		one = self.run_sales(filters=[["company", "=", "Kestrel India"]])
+		self.assertFalse(one.get("refused"))
+		self.assertEqual(one["columns"][-1]["currency"], "INR")
+		self.assertEqual(float(one["rows"][0][-1]), 980.0)
+		each = self.run_sales(group_by=["company"])
+		self.assertFalse(each.get("refused"))
+		# each company's number in its own currency, said on its row
+		self.assertEqual(
+			sorted([r[0], float(r[1]), r[2]] for r in each["rows"]),
+			[["Kestrel India", 980.0, "INR"], ["Kestrel US", 20.0, "USD"]],
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "adds amounts in"):
+			self.run_sales()
+
+	def test_a_status_groups_as_a_select_and_a_hidden_far_field_is_a_column(self):
+		page_api.make_site_datasets(self.source, [{"doctype": "Sales Invoice"}])
+		result = self.run_sales(group_by=["status"], filters=[["company", "=", "Kestrel India"]])
+		self.assertEqual(result["columns"][0]["fieldtype"], "Select")
+		hidden = [
+			f["fieldname"]
+			for f in frappe_sites.metadata(self.source)["doctypes"]["Sales Invoice"]["fields"]
+			if f["hidden"] and f["fieldtype"] in frappe_sites.PLAIN
+		]
+		self.assertTrue(hidden)
+		self.assertIn(hidden[0], self.columns(self.ds("Sales Invoice")))
+
+	def test_a_group_of_a_far_tree_holds_the_records_under_it(self):
+		page_api.make_site_datasets(
+			self.source,
+			[{"doctype": "Sales Invoice"}, {"doctype": "Customer"}, {"doctype": "Customer Group"}],
+		)
+		result = frappe.analytics.run(
+			{
+				"version": 2,
+				"metrics": [{"key": "n", "dataset": self.ds("Sales Invoice"), "aggregate": "count"}],
+				"filters": [["customer.customer_group", "descendants of (inclusive)", "All Groups"]],
+			}
+		)
+		self.assertEqual(result["rows"][0][-1], 4)
+		result = frappe.analytics.run(
+			{
+				"version": 2,
+				"metrics": [{"key": "n", "dataset": self.ds("Customer"), "aggregate": "count"}],
+				"filters": [["customer_group", "descendants of (inclusive)", "Wholesale"]],
+			}
+		)
+		self.assertEqual(result["rows"][0][-1], 1)
+
+	# F5: a link from another source's Dataset
+
+	def tickets(self, customers):
+		"""A second source: a plain table of tickets keyed by customer, on another Data Source."""
+		text = self.far.column_type("Data")
+		self.far.create(
+			"t237_tickets",
+			{"id": text, "customer": text, "status": text},
+			[{"id": f"T-{i}", "customer": c, "status": "Open"} for i, c in enumerate(customers)],
+		)
+		make_source(f"{self.source} Desk", self.read)
+		return frappe.get_doc(
+			{
+				"doctype": "Dataset",
+				"dataset_name": f"{PREFIX} Tickets",
+				"kind": "Table",
+				"data_source": f"{self.source} Desk",
+				"table": "t237_tickets",
+				"key_column": "id",
+				"columns": [
+					{"fieldname": "id", "label": "Ticket", "fieldtype": "Data"},
+					{"fieldname": "customer", "label": "Customer", "fieldtype": "Data"},
+					{"fieldname": "status", "label": "Status", "fieldtype": "Data"},
+				],
+			}
+		).insert()
+
+	def link_tickets(self, doc):
+		doc.columns[1].update({"fieldtype": "Link", "link_to": "Dataset", "options": self.ds("Customer")})
+		doc.save()
+
+	def test_a_link_to_another_sources_dataset_groups_its_rows_by_the_far_fields(self):
+		page_api.make_site_datasets(
+			self.source, [{"doctype": "Sales Invoice"}, {"doctype": "Customer"}, {"doctype": "Company"}]
+		)
+		self.addCleanup(self.far.drop, ["t237_tickets"])
+		doc = self.tickets(["C-001", "C-001", "C-002", "C-003", "Walk-in"])
+		frappe.clear_messages()
+		self.link_tickets(doc)
+		self.assertIn("3 of 4", str(frappe.get_message_log()))
+		tickets = {"key": "tickets", "label": "Tickets", "dataset": doc.name, "aggregate": "count"}
+		result = frappe.analytics.run(
+			{"version": 2, "metrics": [tickets], "group_by": ["customer.customer_group"]}
+		)
+		self.assertEqual({r[0]: r[-1] for r in result["rows"]}, {"Retail": 3, "Wholesale": 1, None: 1})
+		# a value of each source meets on the field of the Dataset both link to
+		sales = {
+			"key": "sales",
+			"label": "Sales",
+			"dataset": self.ds("Sales Invoice"),
+			"aggregate": "sum",
+			"field": "base_grand_total",
+			"format": "currency",
+			"filters": [["company", "=", "Kestrel India"]],
+		}
+		result = frappe.analytics.run(
+			{"version": 2, "metrics": [tickets, sales], "group_by": ["customer.customer_group"]}
+		)
+		self.assertEqual(
+			{r[0]: (r[1], float(r[2] or 0)) for r in result["rows"] if r[0]},
+			{"Retail": (3, 980.0), "Wholesale": (1, 0.0)},
+		)
+		# grouped by a column of each that only shares a name: refused, with words
+		with self.assertRaisesRegex(frappe.ValidationError, "is grouped by .* link .* first"):
+			frappe.analytics.run({"version": 2, "metrics": [tickets, sales], "group_by": ["status"]})
+		# the sync keeps the person's link
+		frappe_sites.sync(self.source, fresh=True)
+		self.assertEqual(self.columns(doc.name)["customer"].options, self.ds("Customer"))
+
+	def test_a_link_whose_keys_do_not_meet_is_refused_with_how_many_meet(self):
+		page_api.make_site_datasets(self.source, [{"doctype": "Customer"}])
+		self.addCleanup(self.far.drop, ["t237_tickets"])
+		doc = self.tickets(["arnav@example.com", "bayside@example.com", "C-003"])
+		with self.assertRaisesRegex(frappe.ValidationError, "Only 1 of 3 .* keys of"):
+			self.link_tickets(doc)
 
 	def test_a_new_dataset_is_read_by_system_manager_only_until_a_role_is_granted(self):
 		page_api.make_site_datasets(self.source, [{"doctype": "Customer"}])

@@ -264,6 +264,42 @@ def link_source(name: str) -> "DatasetSource":
 	return target
 
 
+# a link between two sources is checked on a sample of this many distinct values, read from at most
+# LINK_ROWS rows
+LINK_SAMPLE, LINK_ROWS = 200, 20000
+
+
+def keys_meet(doc, column) -> tuple[int, int]:
+	"""How many of a sample of the distinct values of `column` of the Dataset `doc` (saved or not)
+	are keys of the Dataset it links to, among its rows the user reads; and how many were sampled."""
+	label = doc.name or doc.dataset_name
+	names, rows = dataset_rows(doc, LINK_ROWS, label)
+	if column.fieldname not in names:
+		return 0, 0
+	i = names.index(column.fieldname)
+	values = list(dict.fromkeys(str(r[i]) for r in rows if r[i] not in (None, "")))[:LINK_SAMPLE]
+	target = link_source(column.options)
+	keys = {str(k) for k in target.keys_of(target.key_column)}
+	return sum(v in keys for v in values), len(values)
+
+
+def tree_keys(name: str, value) -> list:
+	"""The keys of `value` and of every row under it in the Dataset `name` read as a tree (its rows'
+	`lft` and `rgt`, `terms.is_tree`), among the rows the user reads: under any of them, for a list."""
+	other = link_source(name)
+	key = steps.quoted(other.key_column)
+	values = [str(v) for v in (value if isinstance(value, list | tuple) else [value])]
+	if not values:
+		return []
+	marks = ", ".join("?" for _v in values)
+	rows = other.con.execute(
+		f"SELECT DISTINCT t.{key} FROM ds t JOIN ds n ON t.lft >= n.lft AND t.rgt <= n.rgt"
+		f" WHERE CAST(n.{key} AS VARCHAR) IN ({marks})",
+		values,
+	).fetchall()
+	return [r[0] for r in rows]
+
+
 def linking_columns(name: str) -> list[frappe._dict]:
 	"""The columns of other Datasets that link to the Dataset `name` (`parent`, `fieldname`)."""
 	rows = frappe.get_all(
@@ -1405,9 +1441,10 @@ class DatasetSource(StepSource):
 	declared, in DuckDB's `ds`, less the rows the user's User Permissions leave out
 	(`allowed_values`). A column the query no longer gives is refused by name; one it gives that is
 	not declared is not read. A Currency column says its currency as a DocField does: a code in
-	`options`, or the column that holds each row's. A Stored Dataset's rows come from its file for
-	its definition when there is one, else live, and a refresh is asked for. Read for the `system` (a
-	Query Dataset's input), every row is kept and the read is not the request's to say."""
+	`options`, the column that holds each row's, or a path to it through a Link to a Dataset. A
+	Stored Dataset's rows come from its file for its definition when there is one, else live, and a
+	refresh is asked for. Read for the `system` (a Query Dataset's input), every row is kept and the
+	read is not the request's to say."""
 
 	def __init__(self, key: str, doc, system: bool = False):
 		columns = doc.columns
@@ -1480,7 +1517,11 @@ class DatasetSource(StepSource):
 		for name, c in self.result_columns.items():
 			if not (holder := c.get("currency_field")):
 				continue
-			own, of = steps.quoted(name), steps.quoted(holder)
+			# a path through a Link (`company.default_currency`) is read from the linked Dataset
+			own, of = (
+				steps.quoted(name),
+				steps.quoted(self.linked_column(holder) if "." in holder else holder),
+			)
 			found = self.con.execute(
 				f"SELECT DISTINCT {of} FROM ds WHERE {own} IS NOT NULL AND {own} <> 0 AND {of} IS NOT NULL"
 			).fetchall()

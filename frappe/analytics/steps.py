@@ -46,7 +46,8 @@ from frappe.analytics.terms import aggregate_term, filter_criterion, range_case
 from frappe.utils import get_datetime, getdate
 from frappe.utils.data import get_first_day_of_the_week
 
-COLUMN_TYPES = {"Data", "Int", "Float", "Currency", "Date", "Datetime", "Link"}
+# a Select keeps its options: a status grouped on a Dataset or a step reads as on its DocType
+COLUMN_TYPES = {"Data", "Int", "Float", "Currency", "Date", "Datetime", "Link", "Select"}
 
 
 def quoted(identifier: str) -> str:
@@ -112,7 +113,7 @@ def step_columns(result_columns: list[dict], names: list[str] | None = None) -> 
 				"column_name": name,
 				"label": c.get("label") or name,
 				"fieldtype": fieldtype,
-				"options": c.get("options") if fieldtype == "Link" else None,
+				"options": c.get("options") if fieldtype in ("Link", "Select") else None,
 				# a group on a Dataset's Link column may not say so: a path through it reads that
 				# Dataset's rows, never a DocType of its name
 				"link_to": "Dataset"
@@ -327,7 +328,7 @@ class StepSource:
 			label=column["label"],
 			path_label=f"{label}: {column['path_label']}",
 			fieldtype=fieldtype,
-			options=column["options"] if fieldtype == "Link" else None,
+			options=column["options"] if fieldtype in ("Link", "Select") else None,
 		)
 		return path
 
@@ -354,7 +355,7 @@ class StepSource:
 			label=column.label,
 			path_label=f"{c.label or head}: {column.get('path_label') or column.label}",
 			fieldtype=column.fieldtype,
-			options=column.options if column.fieldtype == "Link" else None,
+			options=column.options if column.fieldtype in ("Link", "Select") else None,
 			link_to=column.get("link_to"),
 			currency=column.get("currency"),
 		)
@@ -551,10 +552,12 @@ class StepQuery:
 			return Criterion.any([self.condition(x) for x in f.items])
 		if isinstance(f, AllOf):
 			return Criterion.all([self.condition(x) for x in f.items])
+		# a path's column is made by its term: its Link's target is known after
+		term = self.term(f[0])
 		column = self.source.columns.get(f[0])
 		target = column.options if column and column.fieldtype == "Link" else None
 		# a step's rows are not in the site's database: its tree is read here
-		return filter_criterion(self.term(f[0]), f[1], f[2], self.fieldtype_of(f[0]), target, names=True)
+		return filter_criterion(term, f[1], f[2], self.fieldtype_of(f[0]), target, names=True)
 
 	def fieldtype_of(self, name) -> str | None:
 		if name in self.derived:

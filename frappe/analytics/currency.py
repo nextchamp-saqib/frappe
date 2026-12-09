@@ -736,8 +736,14 @@ class Amounts:
 			}
 			by_name = {c["name"]: name for name, c in source.result_columns.items()}
 			if inner.get("currency_field"):
-				# the step's rows are each in one currency: the column that says which
-				self.amount_paths[metric.key] = by_name.get(inner["currency_field"])
+				# the step's rows are each in one currency: the column that says which, or a path to
+				# it through a Link (a Dataset's `company.default_currency`)
+				field = inner["currency_field"]
+				holder = by_name.get(field) or (field if field.split(".")[0] in source.columns else None)
+				self.amount_paths[metric.key] = holder
+				if holder and len(self.currencies[metric.key]) != 1:
+					# which currencies the rows read are in (a converted step's column says one already)
+					self.step_currencies(metric, source, parts, holder)
 			elif by := inner.get("currency_by"):
 				# or the column of the record whose currency each row is in
 				self.amount_paths[metric.key] = by_name.get(by["field"])
@@ -759,6 +765,41 @@ class Amounts:
 			self.from_rows[metric.key] = path
 			return
 		self.scan_currencies(metric, read, path)
+
+	def step_currencies(self, metric, source, parts, holder: str):
+		"""The currencies of a step's amounts whose rows each say their own, of the rows its number
+		reads (its filters, the spec's, its period), as `scan_currencies` reads a DocType's: a
+		Dataset filtered to one company is in that company's currency. A path through a Link
+		(`company.default_currency`) also gives each record's currency, which a group by the
+		record keeps apart."""
+		from frappe.analytics.steps import StepQuery
+
+		_source, on_result = self.c.step_plan(metric)
+		query = StepQuery(source, self.c.derived, metric)
+		# a sum is in the currencies of the amounts it adds: a zero amount adds none
+		amounts = (
+			[Filter(metric.field, "!=", 0)] if metric.aggregate == "sum" and parts == [metric.field] else []
+		)
+
+		def distinct(terms, filters):
+			q = query.select(*terms).distinct()
+			for condition in query.conditions(filters):
+				q = q.where(condition)
+			return source.run(q)
+
+		# a step that carries the path as its own column (`company.default_currency`) has no head
+		head = currency_head(holder)
+		if head.split(".")[0] not in source.columns:
+			head = holder
+		if head != holder:
+			pairs = distinct([query.term(head).as_("h"), query.term(holder).as_("c")], on_result)
+			self.head_currencies[metric.key] = {r.h: r.c for r in pairs if r.h is not None and r.c}
+		found = distinct([query.term(holder).as_("c")], [*on_result, *amounts])
+		read = {r.c for r in found if r.c}
+		# it narrows what the step's columns say, when they say any, never widens it
+		self.currencies[metric.key] = (
+			(self.currencies[metric.key] & read) if self.currencies[metric.key] else read
+		)
 
 	def scan_currencies(self, metric, read, path: str):
 		"""The currencies of an amount on a DocType, read by a query of their own before its number."""
