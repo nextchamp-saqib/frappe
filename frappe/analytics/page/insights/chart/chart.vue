@@ -2,7 +2,7 @@
 // frappe.analytics.chart: draws an analytics query result. It draws and does nothing else:
 // the caller fetches, and hears clicks through `onPointClick`. The mapping from the result
 // to the chart is chart_config.js, which the Flow chat shares.
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { Button } from "frappe-ui";
 import { BarChart, ChartCard, DonutChart, FunnelChart, LineChart } from "frappe-ui/charts";
 import { useHost } from "@framework/ui/island";
@@ -92,6 +92,9 @@ function desk_df(column) {
 	};
 }
 
+// what the reader typed in a Table's filter row: theirs, never saved with the chart
+const narrow = ref({});
+
 const parsed = computed(() => {
 	try {
 		return {
@@ -104,6 +107,7 @@ const parsed = computed(() => {
 				range_end: props.range_end || undefined,
 				covers: props.covers || undefined,
 				limit: props.limit || undefined,
+				narrow: narrow.value,
 			}),
 		};
 	} catch (e) {
@@ -232,6 +236,8 @@ function on_number_open() {
 				:sorts_order="sorts_order"
 				:surface="surface"
 				:framed="!card"
+				:narrow="narrow"
+				@narrow="(n) => (narrow = n)"
 				@row-click="on_select"
 				@sort="(s) => emit('sort', s)"
 			>

@@ -41,7 +41,7 @@ export const OPTION_KEYS = {
 	Donut: ["palette", "max_series", "shape"],
 	Funnel: [],
 	Number: ["color", "sparkline", "compare"],
-	Table: ["totals", "color_scale", "across", "total_column"],
+	Table: ["totals", "color_scale", "across", "total_column", "filter_row"],
 };
 // OPTION_KEYS:end
 
@@ -158,6 +158,8 @@ export function option_words(key, value, __ = ID) {
 			return __("the grouping across");
 		case "total_column":
 			return __("the total column");
+		case "filter_row":
+			return __("the filter row");
 		case "max_series":
 			return __("the most series shown");
 		case "color":

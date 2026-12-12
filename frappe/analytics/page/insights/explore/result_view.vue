@@ -43,6 +43,8 @@ const props = defineProps({
 	// a Table chart's totals and colour scale (result_list.vue)
 	foot_row: { type: Object, default: null },
 	cell_style: { type: Function, default: null },
+	// a Table chart's row of filters, {column's key: text} (list_table.vue)
+	filters: { type: Object, default: null },
 	// false inside a frame of the caller's (a Table chart's card): the frame is the table's one
 	framed: { type: Boolean, default: true },
 	// a row is a button that emits `open` (row, the clicked column's key), as a Table's row drills in
@@ -52,7 +54,7 @@ const props = defineProps({
 	// a Dataset's rows: "read from its query now, in 0.4 s", after the count
 	read_from: { type: String, default: "" },
 });
-const emit = defineEmits(["sort", "more", "action", "open"]);
+const emit = defineEmits(["sort", "more", "action", "open", "filter"]);
 const host = useHost();
 // a result wider than its box: its ‹ › sit in the foot, beside the count, over no head (#32)
 const list = ref(null);
@@ -125,10 +127,12 @@ const has_more = computed(
 			:surface="surface"
 			:foot_row="foot_row"
 			:cell_style="cell_style"
+			:filters="filters"
 			@sort="sorted"
 			@open="open"
 			@action="(k) => emit('action', k)"
 			@sideways="(s) => (sideways = s)"
+			@filter="(key, text) => emit('filter', key, text)"
 		/>
 		<div
 			v-if="state === 'rows'"

@@ -39,10 +39,12 @@ const props = defineProps({
 	foot_row: { type: Object, default: null },
 	// (row, column) => a style for the cell: a colour scale's tint
 	cell_style: { type: Function, default: null },
+	// a Table's row of filters, {column's key: text} (list_table.vue)
+	filters: { type: Object, default: null },
 	// false: the caller draws the ‹ › of a result wider than its box (list_table.vue)
 	own_buttons: { type: Boolean, default: true },
 });
-const emit = defineEmits(["sort", "open", "action", "sideways"]);
+const emit = defineEmits(["sort", "open", "action", "sideways", "filter"]);
 const table = ref(null);
 defineExpose({ slide: (way) => table.value?.slide(way) });
 
@@ -130,11 +132,13 @@ const columns = computed(() => [
 		:surface="surface"
 		:foot_row="state === 'rows' ? foot_row : null"
 		:cell_style="cell_style"
+		:filters="state === 'rows' ? filters : null"
 		data-result-list
 		:data-state="state"
 		@sort="(s) => emit('sort', s)"
 		@open="(row, key) => emit('open', row, key)"
 		@sideways="(s) => emit('sideways', s)"
+		@filter="(key, text) => emit('filter', key, text)"
 	>
 		<template v-for="d in drawn" :key="d.key" #[`cell-${d.key}`]="{ row }">
 			<span v-if="value_text(row, by_key[d.key]) === null" class="text-ink-gray-4">{{

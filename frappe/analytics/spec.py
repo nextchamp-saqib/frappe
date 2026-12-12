@@ -245,6 +245,9 @@ KEY_VERSIONS |= {
 	**{f"metric.grain={g}": 4 for g in GRAINS},
 	# which rows a limit keeps, apart from the order they show in: a flip of the order keeps them
 	"query.rank_by": 5,
+	# a Table's row of filters under its head, and a value's colour scale centred on zero
+	"options.Table.filter_row": 5,
+	"options.Table.color_scale=diverging": 5,
 }
 KEY_VERSIONS |= {
 	# the values in order, each a stage: a funnel (`mvp/remaining-gaps-design.md` part 3)
@@ -2337,6 +2340,7 @@ def _options(value: dict, chart_type: str) -> dict:
 				| "area"
 				| "totals"
 				| "total_column"
+				| "filter_row"
 				| "axis_to_range_end"
 			):
 				_bool(v, at)

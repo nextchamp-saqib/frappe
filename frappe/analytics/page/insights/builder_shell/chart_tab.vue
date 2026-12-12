@@ -476,15 +476,27 @@ function open_layout_totals(el) {
 		}
 	);
 }
+function open_filter_row(el) {
+	choices(
+		el,
+		"filter_row",
+		__("Filter row"),
+		YES_NO(__("Shown"), __("Not shown")),
+		o.value.filter_row ? "yes" : "no",
+		(k) => set("filter_row", k === "yes")
+	);
+}
+// a colour scale's words, by the value it stores
+const SCALES = {
+	sequential: __("Light to dark"),
+	diverging: __("Red below zero, blue above"),
+};
 function open_scale(el, v) {
 	choices(
 		el,
 		"scale:" + v.key,
 		__("Colour scale of {0}", [v.label]),
-		[
-			["none", __("None")],
-			["sequential", __("Light to dark")],
-		],
+		[["none", __("None")], ...Object.entries(SCALES)],
 		o.value.color_scale?.[v.key] || "none",
 		(k) => {
 			const scale = { ...(o.value.color_scale || {}) };
@@ -702,12 +714,24 @@ const MARK_ICON = {
 					:key="v.key"
 					icon="lucide-palette"
 					:label="v.label"
-					:value="o.color_scale?.[v.key] ? __('Light to dark') : __('None')"
+					:value="SCALES[o.color_scale?.[v.key]] || __('None')"
 					:removable="false"
 					:active="is_open('scale:' + v.key)"
 					:focus_key="'chart:scale:' + v.key"
 					:data-option="'color_scale:' + v.key"
 					@open="(el) => open_scale(el, v)"
+				/>
+			</Section>
+			<Section :title="__('Filters')" :can_add="false" :count="1">
+				<Item
+					icon="lucide-list-filter"
+					:label="__('Filter row')"
+					:value="o.filter_row ? __('Shown') : __('Not shown')"
+					:removable="false"
+					:active="is_open('filter_row')"
+					focus_key="chart:filter_row"
+					data-option="filter_row"
+					@open="open_filter_row"
 				/>
 			</Section>
 		</template>

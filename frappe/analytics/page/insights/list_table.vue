@@ -18,12 +18,14 @@
 //   and a fitted one also leaves before the table would scroll sideways;
 // - `head_menu`: a head opens a menu of what can be done by its column (grammar S5, ticket 130);
 // - `scroll` with more than 200 rows: only the rows near the box's view are mounted (`virtual`);
+// - `filters`: a row of text boxes under the head, sticky with it, one under each column it names,
+//   as Desk's list view filters by a field; the caller narrows the rows (`filter`).
 // - `foot_row`: a sticky last row in medium weight (text-base-medium), the result's totals; one total a currency grows it.
 // - `grid`: a table of data (quiet screens, rule 5), the Insights app's data table look from these
 //   parts: 32px rows, a line between columns, each cell padded 8px, heads in dark medium text,
 //   a muted row number (`muted`).
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Button, Dropdown, Skeleton } from "frappe-ui";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { Button, Dropdown, Skeleton, TextInput } from "frappe-ui";
 import {
 	List,
 	ListCell,
@@ -74,6 +76,8 @@ const props = defineProps({
 	menu_label: { type: Function, default: null },
 	loading: { type: Boolean, default: false },
 	header: { type: Boolean, default: true },
+	// {column's key: the text typed}: a row of filters under the head, a box under each key named
+	filters: { type: Object, default: null },
 	// a row of the same columns under the rows: the totals
 	foot_row: { type: Object, default: null },
 	// the table scrolls in its own box, both ways
@@ -91,7 +95,7 @@ const props = defineProps({
 	// a list of records: its head on a grey band, as a Desk list view's (quiet screens, rule 5)
 	band: { type: Boolean, default: false },
 });
-const emit = defineEmits(["sort", "open", "menu-open", "sideways"]);
+const emit = defineEmits(["sort", "open", "menu-open", "sideways", "filter"]);
 
 const key_of = (row, i) =>
 	typeof props.row_key === "function" ? props.row_key(row, i) : row[props.row_key] ?? i;
@@ -277,12 +281,19 @@ function widest_of(lines, figure, head = false) {
 	el.textContent = lines.join("\n");
 	return el.getBoundingClientRect().width;
 }
+// while a filter row narrows the rows, the columns keep the widths of every row: none jumps as a
+// reader types, nor shrinks to its head when nothing is left
+const filtering = computed(() => Object.values(props.filters || {}).some((t) => String(t).trim()));
+const sized = shallowRef(props.rows);
+watch([() => props.rows, filtering], ([rows, narrowed]) => {
+	if (!narrowed) sized.value = rows;
+});
 const widest = computed(() => {
 	if (!fitting.value || !ruler.value) return null;
 	fonts.value;
 	return props.columns.map((c, i) => {
 		if (c.width) return null;
-		const values = props.rows.map((row) =>
+		const values = sized.value.map((row) =>
 			c.measure ? c.measure(row) : text(row, c) ?? c.blank ?? "—"
 		);
 		const value = widest_of([...values, ...lines(c)], c.figure);
@@ -296,7 +307,7 @@ const widest = computed(() => {
 		// that follows it when the rest is cut
 		const keep = c.keep
 			? widest_of(
-					props.rows.map((row) => {
+					sized.value.map((row) => {
 						const k = c.keep(row) ?? "";
 						return k === (text(row, c) ?? "") ? k : `${k}…`;
 					}),
@@ -560,6 +571,36 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 						><span class="sr-only">{{ __("Actions") }}</span></ListHeaderCell
 					>
 				</ListHeader>
+				<ListRow
+					v-if="filters && header"
+					:class="[scroll && ['sticky top-8 z-10', bg], 'h-auto py-1']"
+					data-list-filters
+				>
+					<ListCell
+						v-for="(c, i) in columns"
+						:key="c.key"
+						:class="[hide(c), pin(i, true)]"
+					>
+						<TextInput
+							v-if="c.key in filters"
+							class="w-full"
+							size="sm"
+							type="text"
+							:model-value="filters[c.key]"
+							:aria-label="__('Filter {0}', [c.label])"
+							:data-filter="c.key"
+							@update:model-value="(text) => emit('filter', c.key, text)"
+						>
+							<template #prefix>
+								<span
+									class="lucide-search size-3.5 text-ink-gray-4"
+									aria-hidden="true"
+								/>
+							</template>
+						</TextInput>
+					</ListCell>
+					<ListCell v-if="menu" />
+				</ListRow>
 
 				<ListRows v-if="loading" :items="[0, 1, 2, 3, 4, 5]" v-slot="{ item }">
 					<ListRow :key="item" aria-hidden="true">

@@ -24,8 +24,11 @@
  *                (`env.range_end`), its periods past the last row drawn empty.
  *   shape        "full" | "half". Donut: a whole ring or a half one.
  *   totals       Boolean, default true. Table: the total row.
- *   color_scale  {value's key: "sequential"}. Table: each cell of the value tinted by its place
- *                between the column's least and most.
+ *   color_scale  {value's key: "sequential" | "diverging"}. Table: each cell of the value tinted
+ *                by its place between the column's least and most; "diverging", by its distance
+ *                from zero, below it one hue and above it another, zero untinted.
+ *   filter_row   Boolean. Table: a row of filters under its head; what a reader types there
+ *                (`env.narrow`) is their own and narrows the rows, the total row adding up those.
  *   show_legend  Boolean, default true. Shows the legend when there is more than one series.
  *   show_values  Boolean. Prints each value on its mark (Bar, Row, Line) or each slice's
  *                share (Donut).
@@ -1630,14 +1633,16 @@ function table_config(shape, options, fmt, env) {
 	const pivoted = options.across ? pivot_config(shape, columns, options, fmt, env) : null;
 	if (pivoted) return pivoted;
 
-	// the engine's totals (the spec run without its groups) are right for an average too
-	const given = env.totals || {};
+	const rows = narrowed(records, columns, options, env);
+	// the engine's totals (the spec run without its groups) are right for an average too; of
+	// narrowed rows it has none, and a value that does not add up shows no total
+	const given = rows === records ? env.totals || {} : {};
 	const adding =
-		records.length > 1 && options.totals !== false
+		rows.length > 1 && options.totals !== false
 			? metrics.filter((m) => adds_up(m) && !(m.name in given))
 			: [];
-	const { totals, total_texts } = added_totals(adding, records, fmt);
-	if (records.length > 1 && options.totals !== false)
+	const { totals, total_texts } = added_totals(adding, rows, fmt);
+	if (rows.length > 1 && options.totals !== false)
 		for (const m of metrics) {
 			const total = given[m.name];
 			if (total == null) continue;
@@ -1650,20 +1655,20 @@ function table_config(shape, options, fmt, env) {
 		}
 	// shares of one total add up to the whole: 100%. Shares of each period's or currency's total
 	// add up to no one figure, and say none.
-	if (records.length > 1 && options.totals !== false)
+	if (rows.length > 1 && options.totals !== false)
 		for (const m of metrics) {
 			if (m.show_as !== "share_of_total" || m.name in totals || m.name in total_texts)
 				continue;
-			if (Math.abs(sum_of(m, records) - 100) < 1e-6) totals[m.name] = 100;
+			if (Math.abs(sum_of(m, rows) - 100) < 1e-6) totals[m.name] = 100;
 		}
 	// a table of levels by period says its Total is the last period read ("Total, at Dec 2026"):
 	// a value with no total of its own (its change, the level 3 months before) reads that row too
 	const level_label = level_total_label(metrics, env);
-	if (level_label && time && !groups.length && records.length > 1 && options.totals !== false)
+	if (level_label && time && !groups.length && rows.length > 1 && options.totals !== false)
 		for (const m of metrics) {
 			if (m.name in totals || m.name in total_texts) continue;
 			const last = level_last(m);
-			const row = last && records.find((r) => day_of(r[time.name]) === last.period);
+			const row = last && rows.find((r) => day_of(r[time.name]) === last.period);
 			if (row && to_number(row[m.name]) != null) totals[m.name] = row[m.name];
 		}
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
@@ -1675,11 +1680,14 @@ function table_config(shape, options, fmt, env) {
 		component_props: {},
 		table: {
 			columns,
-			rows: records,
+			rows,
 			totals: has_totals ? totals : null,
 			total_texts: has_totals ? total_texts : null,
 			total_label: level_label || translate(env, "Total"),
 			shade,
+			filters: filters_of(columns, options),
+			// the rows before a reader's filters
+			read: records.length,
 		},
 		notes,
 		meta: {
@@ -1789,8 +1797,10 @@ function pivot_config(shape, columns, options, fmt, env) {
 	// a row's total, across: only of a value that adds up, of a row of one currency; it adds the
 	// values not shown too, as its drill reads them
 	const summed = options.total_column ? metrics.filter(adds_up) : [];
+	// a reader's filters narrow the rows down; the values across stay every one read
+	const kept = narrowed(records, down, options, env);
 	const by_key = new Map();
-	for (const r of records) {
+	for (const r of kept) {
 		const k = JSON.stringify(keys.map((c) => r[c.name] ?? null));
 		if (!by_key.has(k))
 			by_key.set(k, Object.fromEntries(keys.map((c) => [c.name, r[c.name]])));
@@ -1863,7 +1873,7 @@ function pivot_config(shape, columns, options, fmt, env) {
 	}
 	// a saved Metric's level the screen cannot add (its aggregate is the Metric's): the engine's
 	// total, all rows at the last period read, is the total of that period's cell alone
-	const given = env.totals || {};
+	const given = kept === records ? env.totals || {} : {};
 	if (rows.length > 1 && options.totals !== false)
 		for (const m of metrics) {
 			if (adds_up(m) || given[m.name] == null || !level_across(m)) continue;
@@ -1894,6 +1904,10 @@ function pivot_config(shape, columns, options, fmt, env) {
 				? level_total_label(metrics, env) || __("Total")
 				: __("Total"),
 			shade,
+			filters: filters_of(down, options),
+			// the rows before a reader's filters: every grouping down
+			read: new Set(records.map((r) => JSON.stringify(keys.map((c) => r[c.name] ?? null))))
+				.size,
 			across: across.name,
 			// what tells two rows apart that the table does not draw (an amount's currency): an
 			// export writes it, where no sign says it
@@ -1915,12 +1929,44 @@ function pivot_config(shape, columns, options, fmt, env) {
 	};
 }
 
+// the columns a Table's filter row filters (`options.filter_row`): those that tell rows apart, never
+// a value's; null without the row
+function filters_of(columns, options) {
+	return options.filter_row
+		? columns.filter((c) => c.kind !== "metric").map((c) => c.name)
+		: null;
+}
+
+// the rows whose drawn text holds what the reader typed under each column (`env.narrow`), case
+// aside; the same list when nothing narrows them
+function narrowed(records, columns, options, env) {
+	if (!options.filter_row) return records;
+	const by = filters_of(columns, options)
+		.map((name) => [columns.find((c) => c.name === name), env.narrow?.[name]])
+		.map(([c, text]) => [
+			c,
+			String(text ?? "")
+				.trim()
+				.toLocaleLowerCase(),
+		])
+		.filter(([, text]) => text);
+	if (!by.length) return records;
+	return records.filter((r) =>
+		by.every(([c, text]) =>
+			String(c.format(r[c.name], r) ?? "")
+				.toLocaleLowerCase()
+				.includes(text)
+		)
+	);
+}
+
 // each scaled value's least and most, which tint its cells from none to the ramp's stop; amounts
 // of several currencies are not one scale, and say so
 function color_scale(metrics, records, options, notes, env) {
 	const shade = {};
 	for (const m of metrics) {
-		if (options.color_scale?.[m.name] !== "sequential") continue;
+		const scale = options.color_scale?.[m.name];
+		if (scale !== "sequential" && scale !== "diverging") continue;
 		if (currencies_in(m, records).length > 1) {
 			notes.push(
 				translate(env, "No colour scale on {0}: its amounts are in {1}.", [
@@ -1933,14 +1979,20 @@ function color_scale(metrics, records, options, notes, env) {
 		const xs = records.map((r) => to_number(r[m.name])).filter((v) => v != null);
 		if (!xs.length) continue;
 		shade[m.name] = { lo: Math.min(...xs), hi: Math.max(...xs) };
+		if (scale === "diverging") shade[m.name].diverging = true;
 	}
 	return shade;
 }
 
-/** Where a value sits on its column's colour scale, 0 to 1; null when it has none. */
+/** Where a value sits on its column's colour scale, 0 to 1; null when it has none. A scale
+ * centred on zero gives -1 to 1: the value's distance from zero against the farthest one's. */
 export function shade_of(scale, value) {
 	const v = to_number(value);
 	if (!scale || v == null) return null;
+	if (scale.diverging) {
+		const far = Math.max(Math.abs(scale.lo), Math.abs(scale.hi));
+		return far ? v / far : 0;
+	}
 	return scale.hi === scale.lo ? 1 : (v - scale.lo) / (scale.hi - scale.lo);
 }
 

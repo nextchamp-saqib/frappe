@@ -4,7 +4,9 @@
 // never a box of its own inside it), one way of sizing columns,
 // one foot. A click on a header sorts; a total under each metric. Drawn in the charts' own
 // container, so its title and its loading, error and empty states read like every other chart's.
-// A card too small for its rows scrolls them, as a list card does.
+// A card too small for its rows scrolls them, as a list card does. With `options.filter_row`, a
+// row of filters under the head narrows the rows: what a reader types is theirs (`narrow`), held by
+// chart.vue, which draws the table again from it.
 import { computed, ref } from "vue";
 import { ChartContainer } from "frappe-ui/charts";
 import { translate as __ } from "@framework/ui/utils";
@@ -31,8 +33,10 @@ const props = defineProps({
 	// not in a card (Explore, a saved chart): the table is framed as every other result is, its
 	// count under the frame, its rows as far in as theirs (critic 6 #35)
 	framed: { type: Boolean, default: false },
+	// {column's key: text}: what the reader typed in the filter row
+	narrow: { type: Object, default: () => ({}) },
 });
-const emit = defineEmits(["row-click", "sort"]);
+const emit = defineEmits(["row-click", "sort", "narrow"]);
 
 const sort = ref({ by: null, order: "asc" });
 
@@ -89,15 +93,32 @@ function total_lines(column) {
 }
 
 // a colour scale's tint: the cell's place between its column's least and most, as a share of the
-// sequential ramp's deep stop, so the text stays readable on either theme
+// sequential ramp's deep stop, so the text stays readable on either theme. Centred on zero, the
+// diverging ramp's ends: warm below zero, cool above, zero untinted.
 function tint(item, column) {
 	const share = shade_of(table.value.shade?.[column.key], item[column.key]);
 	if (share == null) return undefined;
+	if (table.value.shade[column.key].diverging) {
+		if (!share) return undefined;
+		const stop = share < 0 ? "--chart-diverging-9" : "--chart-diverging-1";
+		const pct = Math.round(8 + Math.abs(share) * 40);
+		return { backgroundColor: `color-mix(in srgb, var(${stop}) ${pct}%, transparent)` };
+	}
 	const pct = Math.round(8 + share * 40);
 	return {
 		backgroundColor: `color-mix(in srgb, var(--chart-sequential-3) ${pct}%, transparent)`,
 	};
 }
+
+const filters = computed(() =>
+	table.value.filters
+		? Object.fromEntries(table.value.filters.map((k) => [k, props.narrow[k] ?? ""]))
+		: null
+);
+// narrowed: how many rows of how many the table read
+const narrowed = computed(
+	() => table.value.read != null && table.value.read !== table.value.rows.length
+);
 
 // each order's column shows its arrow; a group's own order (`values`) is no direction: none
 const saved = computed(() =>
@@ -118,7 +139,7 @@ function sorted(s) {
 		:subtitle="subtitle"
 		:loading="loading"
 		:error="error"
-		:empty="!table.rows.length"
+		:empty="!(table.read ?? table.rows.length)"
 	>
 		<template v-if="$slots['title-suffix']" #title-suffix
 			><slot name="title-suffix"
@@ -141,10 +162,13 @@ function sorted(s) {
 			clickable
 			:foot_row="foot"
 			:cell_style="tint"
+			:filters="filters"
+			:total="narrowed ? table.read : null"
 			:surface="surface"
 			data-result-table
 			@sort="sorted"
 			@open="on_row"
+			@filter="(key, text) => emit('narrow', { ...narrow, [key]: text })"
 		/>
 	</ChartContainer>
 </template>

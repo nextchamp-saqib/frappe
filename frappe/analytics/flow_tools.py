@@ -353,8 +353,9 @@ def insights_save_chart(
 	by a group takes the palette's colours), `stacked` (true or
 	"percent", Bar, Row and an area Line), `area` (Line), `reference_lines` (`[{"value", "label"}]`,
 	1 to 5, Bar, Row, Line), `shape` ("full" or "half", Donut), `totals` (false hides a Table's total
-	row), `color_scale` (a value's key to "sequential", Table), and `x_label`, `y_label`, `y_min`,
-	`show_values`, and `compare` ("year": a Number's change against the same days a year before, not
+	row), `color_scale` (a value's key to "sequential", or "diverging": red below zero, blue above,
+	Table), `filter_row` (true: a row of filters under a Table's head, each reader's own), and
+	`x_label`, `y_label`, `y_min`, `show_values`, and `compare` ("year": a Number's change against the same days a year before, not
 	the period before). A key the type does not draw is refused.
 
 	A Funnel draws the spec's values in order, each a stage, with no group or time interval: two

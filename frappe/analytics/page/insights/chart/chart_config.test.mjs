@@ -3082,3 +3082,93 @@ test("a table of levels by month: its Total row is the last month's, every value
   assert.equal(table.total_label, "Total, at Dec 2026");
   assert.deepEqual(table.totals, { rr: 89508.7, rr3: 62261.87, ch: 43.8 });
 });
+
+test("a Table's filter row narrows its rows by what the reader types, and the total adds up those (ticket 244)", () => {
+  const AVG = {
+    name: "avg",
+    label: "Average",
+    kind: "metric",
+    aggregate: "avg",
+    fieldtype: "Currency",
+    format: "Currency",
+  };
+  const rows = [
+    ["Retail", 2, 10],
+    ["Wholesale", 3, 30],
+    ["Retail Online", 4, 20],
+  ];
+  const draw = (options, narrow) =>
+    chart_config("Table", [GROUP, COUNT, AVG], rows, options, {
+      ...ENV,
+      totals: { avg: 21 },
+      narrow,
+    }).table;
+  // without the option no row of filters, and a typed text narrows nothing
+  assert.equal(draw({}, { customer_group: "retail" }).filters, null);
+  assert.equal(draw({}, { customer_group: "retail" }).rows.length, 3);
+  const all = draw({ filter_row: true }, {});
+  assert.deepEqual(all.filters, ["customer_group"]);
+  assert.deepEqual(all.totals, { Invoices: 9, avg: 21 });
+  // case aside, by the text drawn; the engine's total of an average is of every row: none
+  const some = draw({ filter_row: true }, { customer_group: " RETAIL " });
+  assert.deepEqual(
+    some.rows.map((r) => r.customer_group),
+    ["Retail", "Retail Online"]
+  );
+  assert.deepEqual(some.totals, { Invoices: 6 });
+  assert.equal(some.read, 3);
+  // narrowed to nothing: no rows, and still read (the filter row stays to be cleared)
+  const none = draw({ filter_row: true }, { customer_group: "export" });
+  assert.equal(none.rows.length, 0);
+  assert.equal(none.read, 3);
+  assert.equal(none.totals, null);
+});
+
+test("a Table across narrows its rows down, every value across kept (ticket 244)", () => {
+  const { table } = chart_config(
+    "Table",
+    [CUSTOMER, STATE, INVOICES],
+    BY_TWO,
+    { across: "status", filter_row: true, total_column: true },
+    { narrow: { customer: "agr", status: "paid" } }
+  );
+  // the grouping across has no filter: its values are columns
+  assert.deepEqual(table.filters, ["customer"]);
+  assert.deepEqual(
+    table.rows.map((r) => [r.customer, r["n@0"], r["n@1"], r["n@total"]]),
+    [["Agra", 3, 1, 4]]
+  );
+  assert.equal(table.columns.filter((c) => c.across).length, 2);
+  assert.equal(table.read, 2);
+});
+
+test("a colour scale centred on zero: below it one way, above it the other, zero untinted (ticket 244)", () => {
+  const GROWTH = {
+    ...COUNT,
+    name: "growth",
+    label: "Growth",
+    format: "Percent",
+  };
+  const { table } = chart_config(
+    "Table",
+    [GROUP, GROWTH],
+    [
+      ["A", -5],
+      ["B", 0],
+      ["C", 2],
+      ["D", 10],
+    ],
+    { color_scale: { growth: "diverging" } },
+    ENV
+  );
+  const scale = table.shade.growth;
+  assert.deepEqual(scale, { lo: -5, hi: 10, diverging: true });
+  assert.equal(shade_of(scale, 10), 1);
+  assert.equal(shade_of(scale, -5), -0.5);
+  assert.equal(shade_of(scale, 0), 0);
+  assert.equal(shade_of(scale, 2), 0.2);
+  assert.equal(shade_of({ lo: 0, hi: 0, diverging: true }, 0), 0);
+  // a small negative is no lighter shade of the positives' hue, as the sequential scale reads it
+  assert.ok(shade_of(scale, -1) < 0);
+  assert.ok(shade_of({ lo: -5, hi: 10 }, -1) > 0);
+});
