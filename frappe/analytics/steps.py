@@ -15,7 +15,6 @@ from pypika import Query as PlainQuery
 from pypika import functions as fn
 from pypika.analytics import RowNumber
 from pypika.terms import Criterion, Field, Term
-from pypika.utils import format_alias_sql
 
 import frappe
 from frappe import _
@@ -42,7 +41,15 @@ from frappe.analytics.spec import (
 	leaves,
 	refuse,
 )
-from frappe.analytics.terms import aggregate_term, filter_criterion, range_case
+from frappe.analytics.terms import (
+	MARIADB,
+	POSTGRES,
+	AsText,
+	RowsTerm,
+	aggregate_term,
+	filter_criterion,
+	range_case,
+)
 from frappe.utils import get_datetime, getdate
 from frappe.utils.data import get_first_day_of_the_week
 
@@ -163,36 +170,62 @@ def amount_currency(column: dict, by_name: dict) -> dict:
 	return out
 
 
-class DuckDateTrunc(Term):
-	"""The first day of the period a date falls in, in DuckDB; for an hour, its start as a
-	TIMESTAMP. Weeks start on System Settings' `first_day_of_the_week`, as the engine's own
-	truncation does."""
+class DuckDateTrunc(RowsTerm):
+	"""The first day of the period a date falls in, on rows: in DuckDB, or in the far database a
+	Dataset's query is pushed down to (`written_for`); for an hour, its start as a TIMESTAMP. Weeks
+	start on System Settings' `first_day_of_the_week`, as the engine's own truncation does."""
 
 	def __init__(self, unit: str, term: Term, alias=None):
-		super().__init__(alias=alias)
+		super().__init__(term, alias=alias)
 		self.unit = unit
-		self.term = term
 		self.shift = 0
 		if unit == "week":
 			days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-			# date_trunc('week') starts on Monday: shift the date so the configured day lands on one
+			# a week truncated starts on Monday: shift the date so the configured day lands on one
 			self.shift = (7 - days.index(get_first_day_of_the_week())) % 7
 
-	def get_sql(self, with_alias=False, **kwargs):
-		term = self.term.get_sql(with_alias=False, **kwargs)
+	def sql(self, db, term):
+		if db == MARIADB:
+			return self.mariadb(term)
+		if db == POSTGRES:
+			return self.postgres(term)
 		inner = f"CAST({term} AS DATE)"
 		if self.unit == "hour":
-			sql = f"date_trunc('hour', CAST({term} AS TIMESTAMP))"
-		elif self.shift:
-			sql = (
+			return f"date_trunc('hour', CAST({term} AS TIMESTAMP))"
+		if self.shift:
+			return (
 				f"CAST(date_trunc('{self.unit}', {inner} + INTERVAL {self.shift} DAY)"
 				f" - INTERVAL {self.shift} DAY AS DATE)"
 			)
-		else:
-			sql = f"CAST(date_trunc('{self.unit}', {inner}) AS DATE)"
-		if with_alias and self.alias:
-			return format_alias_sql(sql, self.alias, **kwargs)
-		return sql
+		return f"CAST(date_trunc('{self.unit}', {inner}) AS DATE)"
+
+	def postgres(self, term):
+		if self.unit == "hour":
+			return f"date_trunc('hour', CAST({term} AS TIMESTAMP))"
+		day = f"CAST({term} AS DATE)"
+		if self.shift:
+			return (
+				f"(CAST(date_trunc('week', CAST({day} + {self.shift} AS TIMESTAMP)) AS DATE) - {self.shift})"
+			)
+		return f"CAST(date_trunc('{self.unit}', CAST({day} AS TIMESTAMP)) AS DATE)"
+
+	def mariadb(self, term):
+		day = f"CAST({term} AS DATE)"
+		if self.unit == "hour":
+			return f"DATE_ADD(CAST({day} AS DATETIME), INTERVAL HOUR({term}) HOUR)"
+		if self.unit == "day":
+			return day
+		if self.unit == "week":
+			shifted = f"DATE_ADD({day}, INTERVAL {self.shift} DAY)"
+			return (
+				f"DATE_SUB(DATE_SUB({shifted}, INTERVAL WEEKDAY({shifted}) DAY), INTERVAL {self.shift} DAY)"
+			)
+		if self.unit == "month":
+			return f"DATE_SUB({day}, INTERVAL DAYOFMONTH({day}) - 1 DAY)"
+		year = f"MAKEDATE(YEAR({day}), 1)"
+		if self.unit == "quarter":
+			return f"DATE_ADD({year}, INTERVAL QUARTER({day}) - 1 QUARTER)"
+		return year
 
 
 class StepSource:
@@ -345,11 +378,7 @@ class StepSource:
 		if inner not in other.columns:
 			frappe.throw(no_column_words(other.label, inner))
 		column = other.columns[inner]
-		key, value = quoted(other.key_column), quoted(inner)
-		rows = other.con.execute(
-			f"SELECT CAST({key} AS VARCHAR), {value} FROM ds WHERE {key} IS NOT NULL"
-		).fetchall()
-		self.add_column(path, column.fieldtype, head, dict(rows))
+		self.add_linked(path, head, other, inner, column.fieldtype)
 		self.columns[path] = frappe._dict(
 			column_name=path,
 			label=column.label,
@@ -360,6 +389,62 @@ class StepSource:
 			currency=column.get("currency"),
 		)
 		return path
+
+	def add_linked(self, path: str, head: str, other: "StepSource", inner: str, fieldtype: str):
+		"""The column `path`: the value `inner` of the row of `other` each row's `head` names."""
+		self.add_column(path, fieldtype, head, dict(other.key_values(inner)))
+
+	def key_values(self, value: str, keys=None) -> list[tuple]:
+		"""(each row's key as text, its `value`), of the rows with a key; of those with one of `keys`
+		only, when given."""
+		key = Field(self.key_column)
+		q = (
+			self.qb.from_(self.table)
+			.select(AsText(key).as_("_k"), Field(value).as_("_v"))
+			.where(key.notnull())
+		)
+		if keys is None:
+			return [(r["_k"], r["_v"]) for r in self.run(q)]
+		keys = [str(k) for k in keys]
+		out = []
+		for i in range(0, len(keys), 1000):
+			out += [(r["_k"], r["_v"]) for r in self.run(q.where(AsText(key).isin(keys[i : i + 1000])))]
+		return out
+
+	def keys_under(self, values: list[str]) -> list:
+		"""The keys of the rows of `values` and of every row under them, read as a tree by their
+		`lft` and `rgt` (`datasets.tree_keys`)."""
+		tree, node = self.table.as_("t"), Table("ds").as_("n")
+		if getattr(self, "pushed", False):
+			node = type(self.table)(self).as_("n")
+		key = self.key_column
+		q = (
+			self.qb.from_(tree)
+			.join(node)
+			.on(
+				(Field("lft", table=tree) >= Field("lft", table=node))
+				& (Field("rgt", table=tree) <= Field("rgt", table=node))
+			)
+			.select(Field(key, table=tree).as_("_k"))
+			.distinct()
+			.where(AsText(Field(key, table=node)).isin(values))
+		)
+		return [r["_k"] for r in self.run(q)]
+
+	def repeated_key(self):
+		"""A key two rows hold, the first in order, or None."""
+		key = Field(self.key_column)
+		q = (
+			self.qb.from_(self.table)
+			.select(key.as_("_k"))
+			.where(key.notnull())
+			.groupby(key)
+			.having(fn.Count("*") > 1)
+			.orderby(key)
+			.limit(1)
+		)
+		rows = self.run(q)
+		return rows[0]["_k"] if rows else None
 
 	def related_column(self, r: Related) -> str:
 		"""A summary of related records for each row: of the records that point at the row's
@@ -477,16 +562,14 @@ class StepSource:
 			tie = Field(getattr(self, "key_column", None) or r.field)
 			number = RowNumber().over(link).orderby(Field(r.order_by), order=direction)
 			inner = q.where(Field(r.order_by).notnull()).select(
-				fn.Cast(link, "VARCHAR").as_("_k"),
+				AsText(link).as_("_k"),
 				Field(r.field).as_("_v"),
 				number.orderby(tie, order=direction).as_("_n"),
 			)
-			q = PlainQuery.from_(inner).select(Field("_k"), Field("_v")).where(Field("_n") == 1)
+			q = self.qb.from_(inner).select(Field("_k"), Field("_v")).where(Field("_n") == 1)
 		else:
 			arg = Field(r.field) if r.field else None
-			q = q.select(
-				fn.Cast(link, "VARCHAR").as_("_k"), aggregate_term(r.aggregate, arg).as_("_v")
-			).groupby(link)
+			q = q.select(AsText(link).as_("_k"), aggregate_term(r.aggregate, arg).as_("_v")).groupby(link)
 		return [(row["_k"], row["_v"]) for row in self.run(q)]
 
 	def run(self, query) -> list[dict]:

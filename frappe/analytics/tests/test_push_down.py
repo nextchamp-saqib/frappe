@@ -1,0 +1,397 @@
+# Copyright (c) 2026, Frappe Technologies and contributors
+# License: MIT. See LICENSE
+"""A far site's Datasets queried where their rows are (ticket 243, F4): every question gives the same
+figures pushed down to the far MariaDB or Postgres as read here, only grouped rows cross, and the
+reader's rights hold as they do on rows read here. The far site is test_frappe_site's."""
+
+import json
+from unittest.mock import patch
+
+import frappe
+from frappe.analytics import datasets, engine
+from frappe.analytics.page.insights import api as page_api
+from frappe.analytics.spec import Filter
+from frappe.analytics.tests.test_data_source import SOURCES, DataSourceTestCase, make_source
+from frappe.analytics.tests.test_dataset import READER, ROLE
+from frappe.analytics.tests.test_frappe_site import FarSite, build, far_tables
+from frappe.analytics.tests.test_saved_columns import save_column
+
+PREFIX = "T243"
+
+
+# what a request keeps of the Datasets it read (`terms.local_dict`)
+REQUEST_CACHES = (
+	"analytics_can_read",
+	"analytics_converted_sources",
+	"analytics_dataset_read",
+	"analytics_dataset_reads",
+	"analytics_dataset_sources",
+	"analytics_doctype_sources",
+	"analytics_saved_columns",
+	"analytics_sources_down",
+	"analytics_step_sources",
+)
+
+
+def fresh():
+	"""A new request's caches: each Dataset is read again."""
+	for name in REQUEST_CACHES:
+		setattr(frappe.local, name, None)
+
+
+def delete_datasets():
+	names = frappe.get_all("Dataset", filters={"data_source": ["like", f"{PREFIX}%"]}, pluck="name")
+	for n in names:
+		frappe.db.delete("Dataset Column", {"parenttype": "Dataset", "parent": n})
+		frappe.db.delete("Has Role", {"parenttype": "Dataset", "parent": n})
+		frappe.db.delete("Dataset", {"name": n})
+		frappe.clear_document_cache("Dataset", n)
+
+
+def figures(result) -> list:
+	"""A result's rows, each value as the page shows it (amounts to the cent), in order."""
+	out = []
+	for row in result["rows"]:
+		out.append([round(v, 2) if isinstance(v, float) else v for v in row])
+	return out
+
+
+class PushDownKind:
+	KIND = None
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		if cls.KIND not in SOURCES:
+			raise __import__("unittest").SkipTest(f"no {cls.KIND} source in FRAPPE_TEST_DATA_SOURCES")
+		cls.read = SOURCES[cls.KIND]["read"]
+		cls.far = FarSite(SOURCES[cls.KIND]["write"], cls.read["username"])
+		cls.source = f"{PREFIX} {cls.KIND}"
+		frappe.set_user("Administrator")
+		delete_datasets()
+		build(cls.far)
+		make_source(cls.source, cls.read)
+		from frappe.analytics import frappe_sites
+
+		frappe_sites.forget_metadata(cls.source)
+		frappe.get_doc("Data Source", cls.source).test_connection()
+		page_api.make_site_datasets(
+			cls.source,
+			[
+				{"doctype": "Sales Invoice"},
+				{"doctype": "Sales Invoice Item", "parent": "Sales Invoice"},
+				{"doctype": "Customer"},
+				{"doctype": "Company"},
+				{"doctype": "Customer Group"},
+			],
+		)
+		cls.invoices = cls.ds("Sales Invoice")
+		cls.items = cls.ds("Sales Invoice Item", "Sales Invoice")
+		cls.customers = cls.ds("Customer")
+		frappe.db.commit()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.set_user("Administrator")
+		frappe.db.delete("Analytics Column", {"source": ("like", f"%{PREFIX}%")})
+		delete_datasets()
+		frappe.delete_doc("Data Source", cls.source, force=True, ignore_missing=True)
+		frappe.db.commit()
+		cls.far.drop(far_tables())
+		super().tearDownClass()
+
+	@classmethod
+	def ds(cls, doctype, parent=None):
+		from frappe.analytics import frappe_sites
+
+		return frappe_sites.dataset_name(cls.source, doctype, parent)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		fresh()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.local.analytics_read_here = False
+		fresh()
+		super().tearDown()
+
+	def pushed(self, spec, options=None):
+		"""The result read on the far database, and each far query with the rows it gave."""
+		fresh()
+		frappe.local.analytics_read_here = False
+		sent = []
+		real = datasets.far_read
+
+		def far_read(source, sql, label):
+			names, rows = real(source, sql, label)
+			sent.append((sql, len(rows)))
+			return names, rows
+
+		with patch.object(datasets, "far_read", far_read):
+			result = engine.run(spec, options)
+		for read in datasets.reads_in_request():
+			self.assertTrue(read.get("pushed"), f"{read['name']} was read here")
+		return result, sent
+
+	def read_here(self, spec, options=None):
+		fresh()
+		frappe.local.analytics_read_here = True
+		try:
+			return engine.run(spec, options)
+		finally:
+			frappe.local.analytics_read_here = False
+
+	def same(self, spec, options=None):
+		"""The far query's figures are those of the rows read here; the far queries return no more
+		rows than the result has groups (and the few a group's title or currency asks)."""
+		spec = {"version": 5, **spec}
+		pushed, sent = self.pushed(spec, options)
+		here = self.read_here(spec, options)
+		self.assertEqual(figures(pushed), figures(here), json.dumps(spec))
+		self.assertTrue(sent, "nothing was pushed down")
+		return pushed, sent
+
+	def sales(self, **more):
+		return {
+			"key": "sales",
+			"label": "Sales",
+			"dataset": self.invoices,
+			"aggregate": "sum",
+			"field": "grand_total",
+			"date_field": "posting_date",
+			**more,
+		}
+
+	# the questions
+
+	def test_the_same_figures_pushed_down_as_read_here(self):
+		questions = {
+			"by customer and currency": {"metrics": [self.sales()], "group_by": ["customer", "currency"]},
+			"by month": {
+				"metrics": [self.sales()],
+				"group_by": ["currency"],
+				"time": {"interval": "month", "range": {"from": "2026-01-01", "to": "2026-12-31"}},
+			},
+			"by week": {"metrics": [self.sales(aggregate="count")], "time": {"interval": "week"}},
+			"by quarter and year": {
+				"metrics": [self.sales(aggregate="count")],
+				"time": {"interval": "quarter"},
+			},
+			"by a linked group (a join there)": {
+				"metrics": [self.sales()],
+				"group_by": ["customer.customer_group", "currency"],
+			},
+			"a filter through a link": {
+				"metrics": [self.sales(filters=[["customer.customer_group", "=", "Retail"]])],
+				"group_by": ["currency"],
+			},
+			"a tree filter through a link": {
+				"metrics": [self.sales(aggregate="count")],
+				"filters": [["customer.customer_group", "descendants of (inclusive)", "All Groups"]],
+			},
+			"count, distinct, average, min, max": {
+				"metrics": [
+					self.sales(key="n", aggregate="count"),
+					self.sales(key="d", aggregate="count_distinct", field="customer"),
+					self.sales(key="a", aggregate="avg"),
+					self.sales(key="lo", aggregate="min"),
+					self.sales(key="hi", aggregate="max"),
+				],
+				"group_by": ["currency"],
+			},
+			"a child's amount by its parent's field": {
+				"metrics": [
+					{
+						"key": "amount",
+						"dataset": self.items,
+						"aggregate": "sum",
+						"field": "amount",
+						"filters": [["parent.docstatus", "=", 1]],
+					}
+				],
+				"group_by": ["parent.currency", "parent.customer.customer_group"],
+			},
+			"ranges": {
+				"metrics": [self.sales(aggregate="count")],
+				"group_by": [
+					{
+						"key": "size",
+						"field": "grand_total",
+						"ranges": [{"label": "Large", "from": 60}, {"label": "Small", "to": 60}],
+					}
+				],
+			},
+			"new columns": {
+				"metrics": [self.sales(field="net")],
+				"group_by": ["first_word", "days"],
+				"calculated": [
+					{"key": "net", "arithmetic": "{grand_total} * 2 + 1"},
+					{"key": "first_word", "text": "status", "take": "first_word", "case": "upper"},
+					{"key": "days", "days_between": ["posting_date", "posting_date"]},
+				],
+			},
+			"top 2 by rank_by, the rest as Other": {
+				"metrics": [self.sales(), self.sales(key="n", aggregate="count")],
+				"group_by": ["customer"],
+				"limit": 2,
+				"rank_by": [{"by": "n", "order": "desc"}],
+				"order_by": [{"by": "customer", "order": "asc"}],
+				"other": True,
+			},
+			"a formula": {
+				"metrics": [
+					self.sales(),
+					self.sales(key="n", aggregate="count"),
+					{"key": "per", "label": "Per invoice", "formula": "{sales} / {n}"},
+				],
+				"group_by": ["currency"],
+			},
+			"a value of another Dataset": {
+				"metrics": [
+					{"key": "customers", "dataset": self.customers, "aggregate": "count"},
+					self.sales(key="paid", aggregate="count", filters=[["status", "=", "Paid"]]),
+				],
+				"group_by": ["customer_group"],
+			},
+		}
+		for name, spec in questions.items():
+			with self.subTest(name):
+				self.same(spec)
+
+	def test_a_saved_column_and_a_dashboard_filter_through_a_link(self):
+		save_column(self.invoices, "doubled", {"arithmetic": "{grand_total} * 2"})
+		options = engine.RunOptions(filters=(Filter("customer.customer_group", "=", "Retail"),))
+		pushed, _sent = self.same(
+			{"metrics": [self.sales(field="doubled")], "group_by": ["currency"]}, options
+		)
+		self.assertTrue(pushed["rows"])
+
+	def test_a_table_of_rows(self):
+		from frappe.analytics.api import list_rows
+		from frappe.analytics.spec import parse_rows
+
+		def rows():
+			spec = parse_rows(
+				{
+					"version": 2,
+					"source": {"dataset": self.invoices},
+					"columns": ["name", "customer", "customer.customer_group", "grand_total", "status"],
+					"filters": [["docstatus", "=", 1]],
+					"order_by": [{"by": "grand_total", "order": "desc"}],
+				}
+			)
+			return list_rows(spec, engine.RunOptions())
+
+		fresh()
+		pushed = rows()
+		self.assertTrue(all(r.get("pushed") for r in datasets.reads_in_request()))
+		fresh()
+		frappe.local.analytics_read_here = True
+		here = rows()
+		frappe.local.analytics_read_here = False
+		self.assertEqual(pushed["rows"], here["rows"])
+		self.assertEqual(pushed["total"], here["total"])
+		self.assertTrue(pushed["rows"])
+
+	def test_only_grouped_rows_cross(self):
+		_result, sent = self.same({"metrics": [self.sales(aggregate="count")], "group_by": ["currency"]})
+		# two groups, INR and USD: no far query returns more rows than that
+		self.assertEqual(max(n for _sql, n in sent), 2, sent)
+
+	# what a reader may read
+
+	def test_a_reader_without_the_dataset_is_refused_before_any_far_query(self):
+		frappe.set_user(READER)
+		with self.assertRaises(frappe.PermissionError):
+			self.pushed({"version": 5, "metrics": [self.sales()]})
+		sent = []
+		with patch.object(datasets, "far_read", lambda *a: sent.append(a)):
+			with self.assertRaises(frappe.PermissionError):
+				engine.run({"version": 5, "metrics": [self.sales()]})
+		self.assertEqual(sent, [])
+
+	def test_user_permissions_are_a_where_of_the_far_query(self):
+		"""A column that links to this site's Currency DocType is limited by the reader's User
+		Permissions on Currency, in the far query of the Dataset and of one joined to it."""
+		self.give_readers()
+		doc = frappe.get_doc("Dataset", self.invoices)
+		column = next(c for c in doc.columns if c.fieldname == "currency")
+		column.update({"fieldtype": "Link", "link_to": "DocType", "options": "Currency"})
+		doc.save()
+		perm = frappe.get_doc(
+			{"doctype": "User Permission", "user": READER, "allow": "Currency", "for_value": "USD"}
+		).insert(ignore_permissions=True, ignore_links=True)
+		frappe.clear_cache(user=READER)
+		try:
+			frappe.set_user(READER)
+			spec = {"metrics": [self.sales(aggregate="count")], "group_by": ["currency"]}
+			pushed, sent = self.same(spec)
+			self.assertEqual([r[0] for r in pushed["rows"]], ["USD"])
+			# every far query that reads the invoices keeps only the reader's
+			invoices = [sql for sql, _n in sent if "tabSales Invoice" in sql]
+			self.assertTrue(invoices)
+			self.assertTrue(all("IN ('USD')" in sql for sql in invoices), invoices)
+			# the invoice items read their invoice's currency through a join: limited there too
+			items = {
+				"metrics": [{"key": "n", "dataset": self.items, "aggregate": "count"}],
+				"group_by": ["parent.currency"],
+			}
+			pushed, sent = self.same(items)
+			self.assertEqual([r[0] for r in pushed["rows"] if r[0]], ["USD"])
+		finally:
+			frappe.set_user("Administrator")
+			perm.delete(ignore_permissions=True)
+			frappe.clear_cache(user=READER)
+
+	def test_a_column_the_dataset_does_not_declare_is_never_named(self):
+		# `terms` is a column of the far table that the Dataset leaves out
+		sent = []
+		real = datasets.far_read
+
+		def far_read(*a):
+			sent.append(a)
+			return real(*a)
+
+		with patch.object(datasets, "far_read", far_read):
+			with self.assertRaises(frappe.ValidationError):
+				engine.run({"version": 5, "metrics": [self.sales(aggregate="count")], "group_by": ["terms"]})
+		self.assertFalse([a for a in sent if "`terms`" in a[1] or '"terms"' in a[1]], sent)
+
+	def test_a_value_with_quotes_and_backslashes_is_only_a_value(self):
+		for value in ("x\\' OR 1=1 -- ", "x' OR '1'='1", "C-0\\", "it''s"):
+			with self.subTest(value):
+				self.same(
+					{
+						"metrics": [self.sales(aggregate="count")],
+						"filters": [["customer", "in", [value, "C-001"]]],
+					}
+				)
+				self.same(
+					{
+						"metrics": [self.sales(aggregate="count")],
+						"filters": [["customer", "like", f"{value}%"]],
+					}
+				)
+
+	def give_readers(self):
+		for name in (
+			self.invoices,
+			self.items,
+			self.customers,
+			self.ds("Company"),
+			self.ds("Customer Group"),
+		):
+			doc = frappe.get_doc("Dataset", name)
+			if ROLE not in [r.role for r in doc.roles]:
+				doc.append("roles", {"role": ROLE})
+				doc.save()
+
+
+class TestMariaDBPushDown(PushDownKind, DataSourceTestCase):
+	KIND = "MariaDB"
+
+
+class TestPostgresPushDown(PushDownKind, DataSourceTestCase):
+	KIND = "Postgres"

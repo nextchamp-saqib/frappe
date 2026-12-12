@@ -14,7 +14,6 @@ import re
 
 from pypika import functions as fn
 from pypika.terms import Case, Criterion, Term, ValueWrapper
-from pypika.utils import format_alias_sql
 
 import frappe
 from frappe import _, _lt
@@ -30,7 +29,7 @@ from frappe.analytics.spec import (
 	is_date,
 	parse_formula,
 )
-from frappe.analytics.terms import DATE_TYPES
+from frappe.analytics.terms import DATE_TYPES, MARIADB, POSTGRES, Position, RowsTerm
 from frappe.database.query import IS_SET_EMPTY_VALUES
 from frappe.query_builder.custom import DateTrunc
 from frappe.query_builder.functions import Coalesce, DateDiff, Locate
@@ -265,7 +264,7 @@ class Column:
 
 	def locate(self, needle: str, text: Term) -> Term:
 		if self.on_rows:
-			return fn.Function("strpos", text, ValueWrapper(needle))
+			return Position(text, ValueWrapper(needle))
 		return Locate(needle, text)
 
 	def arithmetic(self, node, for_filtering: bool) -> Term:
@@ -559,18 +558,20 @@ class Column:
 		return out
 
 
-class DuckDaysBetween(Term):
-	"""`end` - `start` in whole days in DuckDB, each read as a date, as MariaDB's DATEDIFF reads
-	them: a time of day does not count."""
+class DuckDaysBetween(RowsTerm):
+	"""`end` - `start` in whole days on rows, each read as a date, as MariaDB's DATEDIFF reads
+	them: a time of day does not count. Written for DuckDB, or for the far database a Dataset's
+	query is pushed down to."""
 
 	def __init__(self, start: Term, end: Term, alias=None):
-		super().__init__(alias=alias)
-		self.start, self.end = start, end
+		super().__init__(start, end, alias=alias)
 
-	def get_sql(self, with_alias=False, **kwargs):
-		start, end = (t.get_sql(with_alias=False, **kwargs) for t in (self.start, self.end))
-		sql = f"date_diff('day', CAST({start} AS DATE), CAST({end} AS DATE))"
-		return format_alias_sql(sql, self.alias, **kwargs) if with_alias and self.alias else sql
+	def sql(self, db, start, end):
+		if db == MARIADB:
+			return f"DATEDIFF({end}, {start})"
+		if db == POSTGRES:
+			return f"(CAST({end} AS DATE) - CAST({start} AS DATE))"
+		return f"date_diff('day', CAST({start} AS DATE), CAST({end} AS DATE))"
 
 
 def _is_time_text(value: str) -> bool:

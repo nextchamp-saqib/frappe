@@ -8,7 +8,9 @@ import datetime
 from decimal import Decimal
 
 from pypika import functions as fn
-from pypika.terms import Case, Criterion
+from pypika.enums import Dialects
+from pypika.terms import Case, Criterion, Term
+from pypika.utils import format_alias_sql
 
 import frappe
 from frappe import _
@@ -279,6 +281,52 @@ def aggregate_term(aggregate: str, term):
 		# MariaDB gives an average of integers to 4 places; of a decimal, to its scale + 4
 		return fn.Avg(fn.Cast(term, AVG_TYPE))
 	return {"sum": fn.Sum, "min": fn.Min, "max": fn.Max}[aggregate](term)
+
+
+# the database a rows term is written for, by the dialect pypika gives each term of a query: a
+# query with none is DuckDB's (a step's or a Dataset's rows here), MySQL's is MariaDB's
+MARIADB, POSTGRES, DUCKDB = "mariadb", "postgres", "duckdb"
+
+
+def written_for(kwargs: dict) -> str:
+	"""The database a term's SQL is for, as `get_sql` is called (`frappe.analytics.pushed`)."""
+	dialect = kwargs.get("dialect")
+	if dialect == Dialects.MYSQL:
+		return MARIADB
+	if dialect == Dialects.POSTGRESQL:
+		return POSTGRES
+	return DUCKDB
+
+
+class RowsTerm(Term):
+	"""A term written per database (`written_for`): `sql(kwargs, *args)` gives its SQL from its
+	arguments' own."""
+
+	def __init__(self, *args, alias=None):
+		super().__init__(alias=alias)
+		self.args = args
+
+	def get_sql(self, with_alias=False, **kwargs):
+		args = [a.get_sql(with_alias=False, **kwargs) for a in self.args]
+		sql = self.sql(written_for(kwargs), *args)
+		return format_alias_sql(sql, self.alias, **kwargs) if with_alias and self.alias else sql
+
+	def sql(self, db: str, *args) -> str:
+		raise NotImplementedError
+
+
+class AsText(RowsTerm):
+	"""A value as text: MariaDB casts to CHAR, not VARCHAR."""
+
+	def sql(self, db, value):
+		return f"CAST({value} AS {'CHAR' if db == MARIADB else 'VARCHAR'})"
+
+
+class Position(RowsTerm):
+	"""Where `needle` first is in `text`, from 1; 0 when it is not."""
+
+	def sql(self, db, text, needle):
+		return f"{'INSTR' if db == MARIADB else 'strpos'}({text}, {needle})"
 
 
 def like_text(text: str) -> str:

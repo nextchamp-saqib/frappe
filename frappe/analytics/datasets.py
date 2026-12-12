@@ -253,13 +253,9 @@ def link_source(name: str) -> "DatasetSource":
 	if not target.key_column:
 		frappe.throw(no_key_words(name), title=_("Link"))
 	if not target.key_checked:
-		key = steps.quoted(target.key_column)
-		two = target.con.execute(
-			f"SELECT {key} FROM ds WHERE {key} IS NOT NULL GROUP BY {key} HAVING count(*) > 1"
-			f" ORDER BY {key} LIMIT 1"
-		).fetchone()
-		if two:
-			frappe.throw(two_rows_words(name, two[0]), title=_("Link"))
+		two = target.repeated_key()
+		if two is not None:
+			frappe.throw(two_rows_words(name, two), title=_("Link"))
 		target.key_checked = True
 	return target
 
@@ -287,17 +283,10 @@ def tree_keys(name: str, value) -> list:
 	"""The keys of `value` and of every row under it in the Dataset `name` read as a tree (its rows'
 	`lft` and `rgt`, `terms.is_tree`), among the rows the user reads: under any of them, for a list."""
 	other = link_source(name)
-	key = steps.quoted(other.key_column)
 	values = [str(v) for v in (value if isinstance(value, list | tuple) else [value])]
 	if not values:
 		return []
-	marks = ", ".join("?" for _v in values)
-	rows = other.con.execute(
-		f"SELECT DISTINCT t.{key} FROM ds t JOIN ds n ON t.lft >= n.lft AND t.rgt <= n.rgt"
-		f" WHERE CAST(n.{key} AS VARCHAR) IN ({marks})",
-		values,
-	).fetchall()
-	return [r[0] for r in rows]
+	return other.keys_under(values)
 
 
 def linking_columns(name: str) -> list[frappe._dict]:
@@ -486,12 +475,33 @@ def read_rows(
 	read), in that connection's read-only transaction, for at most `timeout` seconds. With
 	`source`, on that Data Source's database."""
 	label = label or _("The Dataset")
+	names, rows = run_read(limited_query(query, limit, label), label, source, timeout)
+	return names, plain_rows(names, rows, label)
+
+
+def far_read(source: str, sql: str, label: str) -> tuple[list[str], list]:
+	"""A query the engine wrote for a Dataset's rows on its Data Source (`pushed`), run there as a
+	Dataset's own query runs: read-only, for at most TIMEOUT seconds. Its values are written in it,
+	so on MariaDB a backslash is read as itself, as Postgres reads one."""
+	return run_read(sql, label, source, None, far=True)
+
+
+def run_read(sql: str, label: str, source: str | None, timeout: int | None, far: bool = False):
+	"""The column names and rows of one SELECT, on a connection of its own (the caller's transaction
+	is not touched, and only committed rows are read), in that connection's read-only transaction,
+	for at most `timeout` seconds. With `source`, on that Data Source's database."""
 	timeout = timeout or TIMEOUT
-	wrapped = limited_query(query, limit, label)
 	kind = sources.kind(source_type(source)) if source else sources.site()
 	db = source_connection(source, label) if source else own_connection()
 	try:
-		names, rows = kind.read(db, wrapped, timeout)
+		if far:
+			if db.db_type == "mariadb":
+				db.sql("SET SESSION sql_mode = CONCAT(@@sql_mode, ',NO_BACKSLASH_ESCAPES')")
+			else:
+				db.sql("SET standard_conforming_strings = on")
+			# Postgres undoes a SET with its transaction, and the read begins with a rollback
+			db.commit()
+		names, rows = kind.read(db, sql, timeout)
 	except sources.ReadWrites:
 		frappe.throw(
 			_("{0}: its query writes, and a Dataset only reads").format(label), title=_("Dataset query")
@@ -516,7 +526,7 @@ def read_rows(
 		)
 	finally:
 		kind.close(db)
-	return names, plain_rows(names, rows, label)
+	return names, rows
 
 
 def limited_query(query: str, limit: int, label: str) -> str:
@@ -1411,13 +1421,8 @@ def titles_of(name: str, keys) -> dict:
 	if not doc or not doc.get("title_column") or not doc.key_column or not keys or not can_read(name):
 		return {}
 	ds = source(f"dataset:{name}", name)
-	key = f"CAST({steps.quoted(doc.key_column)} AS VARCHAR)"
-	title = f"CAST({steps.quoted(doc.title_column)} AS VARCHAR)"
-	wanted = sorted({str(k) for k in keys})
-	rows = ds.con.execute(
-		f"SELECT {key}, {title} FROM ds WHERE {key} IN (SELECT unnest(?)) AND {title} IS NOT NULL", [wanted]
-	).fetchall()
-	return {k: t for k, t in rows if t not in (None, "")}
+	rows = ds.key_values(doc.title_column, sorted({str(k) for k in keys}))
+	return {k: str(t) for k, t in rows if t not in (None, "")}
 
 
 def links_to_a_dataset(c: dict) -> bool:
@@ -1448,9 +1453,13 @@ def source(key: str, name: str) -> "DatasetSource":
 	"""The Dataset `name` as the rows of the internal step `key`, for a user who may read it: read
 	once per request and user."""
 	need_read(name)
+	from frappe.analytics.pushed import FarSource, pushes_down
+
 	cache = local_dict("analytics_dataset_sources")
 	if (frappe.session.user, key, name) not in cache:
-		cache[(frappe.session.user, key, name)] = DatasetSource(key, frappe.get_cached_doc("Dataset", name))
+		doc = frappe.get_cached_doc("Dataset", name)
+		# a Table Dataset on a SQL source is queried there (`pushed`), its rows read here only if asked
+		cache[(frappe.session.user, key, name)] = (FarSource if pushes_down(doc) else DatasetSource)(key, doc)
 	return cache[(frappe.session.user, key, name)]
 
 
