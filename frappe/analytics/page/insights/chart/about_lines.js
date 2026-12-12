@@ -3,7 +3,7 @@
 // What is wrong now, for this chart, and asks the person to act (`result_faults`) is the one thing
 // said unasked: an amber line over the chart, an amber ⓘ on a card.
 // Pure, so it is tested with `node --test`.
-import { convert_note, left_out_note, limited_note } from "./chart_config.js";
+import { against_notes, convert_note, left_out_note, limited_note } from "./chart_config.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d+)\}/g, (_, k) => a[k]);
 const said = (__) => (text, args) => (__ || ID)(text, args);
@@ -79,8 +79,22 @@ export function result_faults(result, env = {}) {
 
 /** What a result says of itself that is not wrong: what the reader's permissions narrow, and
  * periods too many to fill. Behind the ⓘ. */
+// a Number on a running period, compared to date, says the days it was against as a change column does
+function number_against(result, env) {
+	const last = result?.partial?.last;
+	const previous = last?.previous;
+	if (!previous || (result.columns || []).some((c) => c.against_days)) return "";
+	const interval = (result.columns || []).find((c) => c.interval)?.interval;
+	if (!interval) return "";
+	const days = { period: last.period, interval, against: "previous", ...previous };
+	return against_notes([{ against_days: days }], env)[0] || "";
+}
+
 export function result_about(result, env = {}) {
 	return [
+		// a running period's change against the same days before (R491)
+		...against_notes(result?.columns, env),
+		number_against(result, env),
 		limited_note(result?.limited_by, env),
 		result?.empty_periods_not_filled
 			? said(env.__)("Too many points to fill: a period with no rows shows no value.")

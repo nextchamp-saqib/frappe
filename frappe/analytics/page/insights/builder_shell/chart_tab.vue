@@ -4,8 +4,8 @@
 // picker (P1, P8). A change of type keeps what the new type draws and says what it left out,
 // with Undo. What the chart cannot draw as set stays listed and says why (N3); the chart says it
 // too, under itself (chart_config.js `notes`). The options are spec.py's `options.<type>`.
-import { computed, inject, ref } from "vue";
-import { Button } from "frappe-ui";
+import { computed, inject, ref, watch } from "vue";
+import { Button, call } from "frappe-ui";
 import { useHost } from "@framework/ui/island";
 import { translate as __ } from "@framework/ui/utils";
 
@@ -18,6 +18,7 @@ import {
 import ChartOptionEditor from "./chart_option_editor.vue";
 import ChartTypes from "./chart_types.vue";
 import Item from "./item.vue";
+import { open_by_label, open_by_level, ROWS } from "./open_by.js";
 import PickerPopover from "./picker_popover.vue";
 import Section from "./section.vue";
 import {
@@ -181,6 +182,45 @@ function picked({ item, value }) {
 	else s.on(item.key);
 }
 const is_open = (item) => open.value?.item === item;
+
+// -- what a click on a row, a bar or a slice opens: its rows, or the figure by a column the maker
+// names (R493); the reader can still pick another, or the rows
+const OPENS = ["Bar", "Row", "Line", "Area", "Donut", "Number", "Table"];
+const opens = computed(() => OPENS.includes(type.value) && Boolean(ex?.spec?.value));
+const by_columns = ref(null);
+const by_error = ref("");
+let by_key = "";
+let by_loading = null;
+function load_by_columns() {
+	const spec = ex?.spec?.value;
+	const key = JSON.stringify(spec || null);
+	if (!spec || key === by_key) return by_loading;
+	by_key = key;
+	by_columns.value = null;
+	by_error.value = "";
+	by_loading = call("frappe.analytics.page.insights.api.get_breakdown_columns", { spec })
+		.then((list) => {
+			if (key === by_key) by_columns.value = list || [];
+		})
+		.catch((e) => {
+			if (key === by_key) by_error.value = e?.messages?.[0] || e?.message || String(e);
+		});
+	return by_loading;
+}
+watch(
+	() => opens.value && o.value.drill_by,
+	(v) => v && load_by_columns(),
+	{ immediate: true }
+);
+async function open_opens(el) {
+	if (is_open("drill_by")) return (open.value = null);
+	await load_by_columns();
+	show(el, "drill_by", {
+		root: open_by_level(by_columns.value, { error: by_error.value, __ }),
+		current: [o.value.drill_by || ROWS],
+		on: (k) => set("drill_by", k === ROWS ? null : k),
+	});
+}
 
 // -- what each item says
 const number = (v) =>
@@ -827,6 +867,19 @@ const MARK_ICON = {
 				focus_key="chart:range_end"
 				data-option="axis_to_range_end"
 				@open="open_range_end"
+			/>
+		</Section>
+
+		<Section v-if="opens" :title="__('Click')" :can_add="false" :count="1">
+			<Item
+				icon="lucide-mouse-pointer-click"
+				:label="__('Opens')"
+				:value="open_by_label(by_columns, o.drill_by, __)"
+				:removable="false"
+				:active="is_open('drill_by')"
+				focus_key="chart:drill_by"
+				data-option="drill_by"
+				@open="open_opens"
 			/>
 		</Section>
 

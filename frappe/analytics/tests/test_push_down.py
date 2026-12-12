@@ -721,6 +721,70 @@ class PushDownKind:
 		# a customer with no invoice over 50 is kept, as 0
 		self.assertIn(0, [r[2] for r in pushed["rows"]])
 
+	def test_a_running_week_is_against_the_same_days_of_the_last(self):
+		# the range ends on Tue 10 Nov, inside its week: that week (from 8 or 9 Nov, as weeks start)
+		# is set against the same days of the week before, 1 or 2 to 3 Nov, which hold the
+		# invoices of 2 and 3 Nov, not all four
+		spec = {
+			"metrics": [self.sales(aggregate="count", key="change", show_as="change")],
+			"time": {"interval": "week", "range": {"from": "2026-10-26", "to": "2026-11-10"}},
+		}
+		pushed, _sent = self.same(spec)
+		self.assertEqual(pushed["rows"][-1][1], -2)
+		column = pushed["columns"][-1]
+		self.assertEqual(column["against_days"]["to"], "2026-11-03")
+		# the main query and the one for the same days, no more
+		_result, again = self.sent_by(spec)
+		self.assertLessEqual(len([sql for sql in again if "posting_date" in sql]), 2, again)
+		# a Number card on that week: the same days of the week before, pushed as read here
+		number = {"version": 5, **spec, "metrics": [self.sales(aggregate="count")]}
+		options = engine.RunOptions(compare_to_date=True)
+		far, _sent = self.pushed(number, options)
+		here = self.read_here(number, options)
+		self.assertEqual(far["partial"]["last"]["previous"], here["partial"]["last"]["previous"])
+		self.assertEqual(far["partial"]["last"]["previous"]["values"], {"sales": 2})
+
+	def test_a_figure_opened_by_another_column_is_pushed_down_and_kept(self):
+		from frappe.analytics import breakdown
+
+		self.keep()
+		spec = {"version": 5, "metrics": [self.sales()], "group_by": ["currency"]}
+		point = {"group": {"currency": "USD"}}
+		fresh()
+		frappe.local.analytics_read_here = False
+		pushed = breakdown.breakdown(spec, point, "customer")
+		for read in datasets.reads_in_request():
+			self.assertTrue(read.get("pushed"), f"{read['name']} was read here")
+		fresh()
+		frappe.local.analytics_read_here = True
+		try:
+			here = breakdown.breakdown(spec, point, "customer")
+		finally:
+			frappe.local.analytics_read_here = False
+		self.assertEqual(figures(pushed), figures(here))
+		chart = dict(figures(self.read_here(spec)))
+		self.assertAlmostEqual(sum(r[1] for r in figures(pushed)), chart["USD"], places=2)
+		# a column through a Link, and the same again from what was kept
+		_result, sent = self.sent_by_breakdown(spec, point, "customer.customer_group")
+		self.assertTrue(sent)
+		_result, sent = self.sent_by_breakdown(spec, point, "customer.customer_group")
+		self.assertEqual(sent, [])
+
+	def sent_by_breakdown(self, spec, point, by):
+		from frappe.analytics import breakdown
+
+		fresh()
+		sent = []
+		real = datasets.run_read
+
+		def run_read(sql, label, source, timeout, far=False, **kw):
+			if far:
+				sent.append(sql)
+			return real(sql, label, source, timeout, far, **kw)
+
+		with patch.object(datasets, "run_read", run_read):
+			return breakdown.breakdown(spec, point, by), sent
+
 	def readers_for_this_test(self):
 		self.give_readers()
 		self.addCleanup(self.take_readers)

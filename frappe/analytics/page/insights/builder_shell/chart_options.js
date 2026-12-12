@@ -26,8 +26,9 @@ export const OPTION_KEYS = {
 		"series",
 		"reference_lines",
 		"axis_to_range_end",
+		"drill_by",
 	],
-	Row: ["stacked", "color", "palette", "max_series", "series", "reference_lines"],
+	Row: ["stacked", "color", "palette", "max_series", "series", "reference_lines", "drill_by"],
 	Line: [
 		"color",
 		"palette",
@@ -37,11 +38,12 @@ export const OPTION_KEYS = {
 		"stacked",
 		"reference_lines",
 		"axis_to_range_end",
+		"drill_by",
 	],
-	Donut: ["palette", "max_series", "shape"],
+	Donut: ["palette", "max_series", "shape", "drill_by"],
 	Funnel: [],
-	Number: ["color", "sparkline", "compare"],
-	Table: ["totals", "color_scale", "across", "total_column", "filter_row", "trend"],
+	Number: ["color", "sparkline", "compare", "drill_by"],
+	Table: ["totals", "color_scale", "across", "total_column", "filter_row", "trend", "drill_by"],
 };
 // OPTION_KEYS:end
 
@@ -162,6 +164,8 @@ export function option_words(key, value, __ = ID) {
 			return __("the filter row");
 		case "trend":
 			return __("the trend");
+		case "drill_by":
+			return __("what a click opens");
 		case "max_series":
 			return __("the most series shown");
 		case "color":

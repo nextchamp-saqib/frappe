@@ -550,6 +550,9 @@ class Query:
 		# the query read again over the range a period or a year before, by kind (`before`), and
 		# each value's first row (`first_row`)
 		self._before = {}
+		# the period before the running one over the same days, for a change against it
+		# (`running_before`): None until read
+		self._running_before = None
 		self._periods_with_values = {}  # a step sum's periods whose rows hold no value (`holds_no_value`)
 		self._groups_read = {}  # each value's groups that its own rows reach (`group_not_read`)
 		self._two_sources = None  # whether values read two Data Sources (`group_not_read`)
@@ -1213,8 +1216,12 @@ class Query:
 			values = [row[index] for row in rows]
 			if how in NEEDS_TIME and metric.compare not in (None, "previous"):
 				shown = self.changes_from_before(metric, rows, dims, values, how == "percent_change")
+				if against := self.running_against(metric, rows):
+					columns[index] = {**columns[index], "against_days": against}
 			elif how in NEEDS_TIME:
 				shown = self.changes(rows, dims, values, percent=how == "percent_change", metric=metric)
+				if against := self.running_against(metric, rows):
+					columns[index] = {**columns[index], "against_days": against}
 			elif how == "running_total":
 				shown = self.running_totals(rows, dims, values)
 			else:
@@ -1397,10 +1404,18 @@ class Query:
 		cut = self.cut_first_period(rows)
 		periods = {row[0] for row in rows if row[0]}
 		absent_is_zero = metric is not None and metric in self.changes_by_group(dims)
+		# a period still running is set against the same days of the one before, not all of it
+		running = self.running_before(metric, rows) if metric is not None else None
 		out = []
 		for row, value in zip(rows, values, strict=True):
 			before = previous_period(self.interval, row[0]) if row[0] else None
 			previous = by_key.get((before, *row[1:dims])) if before and before != cut else None
+			if running and row[0] == running["period"] and before != cut:
+				whole = previous
+				previous = running["values"].get(tuple(row[1:dims]), {}).get(metric.key)
+				# rows then, none in its first days: a count or a sum of nothing is 0
+				if previous is None and (whole is not None or absent_is_zero) and self.adds_up(metric):
+					previous = 0
 			if previous is None and absent_is_zero and before in periods and before != cut:
 				previous = 0
 			if value is None or previous is None:
@@ -1410,6 +1425,118 @@ class Query:
 			else:
 				out.append(value - previous)
 		return out
+
+	def running_period(self, rows) -> dict | None:
+		"""The result's last period when it is still running, or cut by the range's end
+		(`periods.partial_periods`): `{period, from, to}`. None for an hour, which is not compared to
+		date, as a Number card's is not."""
+		if not self.interval or self.interval == "hour" or not rows:
+			return None
+		keys = {(row[0],) for row in rows if row[0]}
+		return (partial_periods(self.interval, self.date_bounds(), keys) or {}).get("last")
+
+	def cut_to_date(self, metric) -> bool:
+		"""A change of `metric` whose running period is read to date: one of a flow (a count, a sum).
+		A level (a balance, a snapshot) is its value at a day, today's against the period before's
+		end."""
+		offset = getattr(metric, "offset", None) or any(
+			getattr(p, "offset", None) for p in getattr(self.metrics.get(metric.key), "parts", ())
+		)
+		return bool(metric.show_as in NEEDS_TIME and not offset and not self.reads_level(metric))
+
+	def running_against(self, metric, rows) -> dict | None:
+		"""The days a change in the running period is against, for the column to say: the same days
+		of the period before (`running_before`), or of the period a year or N periods before, which
+		`before` reads up to the same day. None when no period is running."""
+		if not self.cut_to_date(metric):
+			return None
+		last = self.running_period(rows)
+		if not last:
+			return None
+		kind = metric.compare or "previous"
+		if kind == "previous":
+			running = self.running_before(metric, rows)
+			if not running:
+				return None
+			start, end = running["from"], running["to"]
+		else:
+			start = period_before(kind, self.interval, last["period"])
+			if start is None:
+				return None
+			start = max(getdate(start), moment_before(kind, self.interval, getdate(last["from"])))
+			end = end_before(kind, self.interval, getdate(last["to"]))
+		return {
+			"period": last["period"],
+			"interval": self.interval,
+			"against": dump_period_kind(kind),
+			"from": str(start),
+			"to": str(end),
+		}
+
+	def running_before(self, metric, rows) -> dict | None:
+		"""The period before the running one over the same days (`periods.same_days_before`), for a
+		change against the period before: 12 days of this month against the first 12 of the last,
+		31 March against all of February. One query, grouped as the result is, read once for every
+		value that needs it: `{period, from, to, values: {group: {key: value}}}`. None when no period
+		is running or `metric` reads a level."""
+		if not self.cut_to_date(metric) or metric.compare not in (None, "previous"):
+			return None
+		if self._running_before is None:
+			self._running_before = self.read_running_before(rows) or {}
+		return self._running_before or None
+
+	def read_running_before(self, rows) -> dict | None:
+		last = self.running_period(rows)
+		if not last:
+			return None
+		needs = {m.key for m in self.requested if self.cut_to_date(m) and m.compare in (None, "previous")}
+		if not needs:
+			return None
+		start, end = same_days_before(self.interval, last["period"], last["to"])
+		# a formula reads the values it names: those are read too
+		own = {m.key: m for m in self.spec.metrics}
+		keys, todo = set(needs), list(needs)
+		while todo:
+			for ref in FORMULA_REF.findall(getattr(own.get(todo.pop()), "formula", None) or ""):
+				if ref in own and ref not in keys:
+					keys.add(ref)
+					todo.append(ref)
+
+		def plain(m):
+			if isinstance(m, FormulaMetric):
+				return replace(
+					m, show_as=None, compare=None, offset=None, parts=tuple(plain(p) for p in m.parts)
+				)
+			return replace(m, show_as=None, compare=None, offset=None)
+
+		spec = replace(
+			self.spec,
+			metrics=tuple(plain(m) for m in self.spec.metrics if m.key in keys),
+			time=None,
+			order_by=(),
+			limit=None,
+			rank_by=None,
+			other=False,
+		)
+		options = replace(
+			self.options,
+			time_range=DateRange(str(start), str(end)),
+			any_time=False,
+			compare_to_date=False,
+			compare=None,
+			interval=None,
+		)
+		result = Query(spec, steps=self.steps, options=options, is_sub_query=True).run()
+		for entry in result.get("not_permitted") or ():
+			if entry not in self.not_permitted:
+				self.not_permitted.append(entry)
+		values = {}
+		if not result.get("refused") and not result.get("not_permitted"):
+			at = [i for i, c in enumerate(result["columns"]) if c.get("kind") != "metric"]
+			named = [(i, c["name"]) for i, c in enumerate(result["columns"]) if c.get("kind") == "metric"]
+			for row in result["rows"]:
+				values[tuple(row[i] for i in at)] = {name: row[i] for i, name in named}
+		return {"period": last["period"], "from": str(start), "to": str(end), "values": values}
 
 	def cut_first_period(self, rows) -> str | None:
 		"""The first period of the rows when the range starts inside it (`periods.partial_periods`):

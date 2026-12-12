@@ -757,6 +757,8 @@ function on_point_click(point) {
 		columns: data.value.result?.columns || [],
 		title: title.value,
 		subtitle: subtitle.value,
+		// the column its maker opens a figure by (R493)
+		drill_by: options.value?.drill_by || null,
 	});
 }
 

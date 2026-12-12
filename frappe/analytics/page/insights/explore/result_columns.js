@@ -3,7 +3,7 @@
 // reads it ("Nov 2026", "29 Nov, 14:00"), an empty group as its column names it ("Not assigned"),
 // a document status and a Check in words. Amounts stay numbers: the list writes them in their
 // currency's own format.
-import { period_label, value_cut } from "../chart/chart_config.js";
+import { against_cut, period_label, value_cut } from "../chart/chart_config.js";
 import { is_docstatus, value_words } from "../field_words.js";
 
 const ID = (s, a = []) => s.replace(/\{(\d)\}/g, (_, k) => a[k]);
@@ -93,6 +93,8 @@ export function list_columns(columns, { __ = ID, partial = null } = {}) {
 		// a value whose own age rule ends inside a period says the day, beside it (ticket 220, N4)
 		if (partial?.values?.[c.name] && columns.some(is_period))
 			out.suffix_key = `${c.name}\u0000when`;
+		// a change in the running period says the days it is against: "vs 1–12 Nov" (R491)
+		if (c.against_days && columns.some(is_period)) out.suffix_key = `${c.name}\u0000when`;
 		// a change on a year before is green or red as the value says which way is better, as a
 		// number card's change is; neither when it does not say
 		if (c.compare && c.show_as && c.good_direction) out.good_direction = c.good_direction;
@@ -191,7 +193,11 @@ export function list_rows(columns, rows, { locale, day = String, partial = null,
 				},
 			};
 			for (const c of columns)
-				if (partial?.values?.[c.name] && out[c.name] != null) {
+				if (c.against_days && out[c.name] != null) {
+					const against = against_cut(c, at, { locale, __ });
+					if (against)
+						out[`${c.name}\u0000when`] = against.trim().replace(/^\((.*)\)$/, "$1");
+				} else if (partial?.values?.[c.name] && out[c.name] != null) {
 					const cut = value_cut(c.name, at, partial, { locale, __ });
 					if (cut) out[`${c.name}\u0000when`] = cut.trim();
 				} else if (c.offset?.periods && out[c.name] != null && grain !== "hour")

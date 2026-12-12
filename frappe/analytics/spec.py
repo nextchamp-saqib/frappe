@@ -251,6 +251,9 @@ KEY_VERSIONS |= {
 	# a Table read across a time grouping: the values drawn as a trend in one cell a row, beside
 	# their figure at the last period, in place of a column a period
 	"options.Table.trend": 5,
+	# the column a click on a row, a bar or a slice opens the figure by, in place of its rows: the
+	# chart's next level (`frappe.analytics.breakdown`, R493)
+	**{f"options.{t}.drill_by": 5 for t in ("Bar", "Row", "Line", "Donut", "Table", "Number")},
 }
 KEY_VERSIONS |= {
 	# the values in order, each a stage: a funnel (`mvp/remaining-gaps-design.md` part 3)
@@ -2356,6 +2359,10 @@ def _options(value: dict, chart_type: str) -> dict:
 			case "across":
 				# a result column's key: the table draws it plain when the result has no such column
 				_key(v, at)
+			case "drill_by":
+				# a column of the value's source, or through its Links: whether the reader may read it is
+				# asked when it opens, so a column they may not read opens the rows instead
+				_path(v, at)
 			case "stacked":
 				# stacked, or each category's stack to 100%
 				if not isinstance(v, bool):

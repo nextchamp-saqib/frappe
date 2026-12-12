@@ -1803,10 +1803,18 @@ def _(d, user):
 @oracle("UR31")
 def _(d, user):
 	lo, hi = fixed("2026-01-01", "2026-12-31")
-	rows = series(in_2026(d, user), pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today))
+	mine = in_2026(d, user)
+	rows = series(mine, pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today))
 	out, before = {}, None
 	for k in sorted(rows):
 		v = rows[k][0]
+		month = getdate(k[0])
+		day = datetime.timedelta(days=1)
+		if before is not None and month <= d.today < month + relativedelta(months=1) - day:
+			# the running month against the same days of the one before (R491)
+			first = month - relativedelta(months=1)
+			last = min(first + (d.today - month), month - day)
+			before = sum(r["base_net_total"] or 0 for r in mine if first <= getdate(pd(r)) <= last)
 		out[k] = [
 			v,
 			None if before is None else v - before,

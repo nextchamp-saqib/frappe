@@ -421,7 +421,7 @@ function period_before(iso, grain) {
 	return d.toISOString().slice(0, 10);
 }
 
-function day_range(range, locale, with_year = false) {
+export function day_range(range, locale, with_year = false) {
 	const d = (v) => (v ? new Date(`${String(v).slice(0, 10)}T00:00:00`) : null);
 	const from = d(range.from);
 	const to = d(range.to);

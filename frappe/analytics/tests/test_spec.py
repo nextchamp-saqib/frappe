@@ -1185,6 +1185,13 @@ def every_reader():
 	yield "dashboard filters", parse_dashboard_filters, DASHBOARD_FILTERS
 	yield "dashboard compare", parse_dashboard_compare, DASHBOARD_COMPARE
 	yield "number against a year", lambda v: parse_options(v, "Number"), NUMBER_AGAINST_A_YEAR
+	# the column a click opens a figure by (R493)
+	for chart_type in ("Bar", "Row", "Line", "Donut", "Table", "Number"):
+		yield (
+			f"{chart_type} opened by",
+			lambda v, t=chart_type: parse_options(v, t),
+			{"version": 5, "drill_by": "customer.territory"},
+		)
 	# what a Metric holds
 	for name, value in STORED_METRICS.items():
 		yield name, lambda v: parse_stored_metric(v, "N"), value

@@ -23,7 +23,9 @@ or dropped. A change of meaning is a new `version`, announced one Frappe major r
   rows, and `at`, that grain for each period, `{period: grain}`, or with no period the one grain),
   `offset` (`previous` or `year`: each value is of the period that far
   before, shown at its own), `compare` (`year`: a change against the same period a year before,
-  not the period before). A Currency column always has `currency` or `currency_column`; an amount
+  not the period before), `against_days` (a change whose last period is still running: that
+  period, and the days it is set against, `{period, interval, against, from, to}`: the same days of
+  the period before, or a year or N periods before). A Currency column always has `currency` or `currency_column`; an amount
   whose currency is not known is a Float. A Percent is 0 to 100.
 - `rows`: lists in column order, or dicts by column name with `as_dict`. Over REST a date is an ISO
   string; in Python a `date` or a `datetime`.
@@ -57,6 +59,8 @@ FIELDTYPES = ("Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Flo
 COLUMN_KEYS = (
 	*("interval", "time_zone", "precision", "metric", "show_as", "over_time", "offset", "compare"),
 	*("titles", "grain", "at"),
+	# a change in a period still running: the days of the period it is set against (R491)
+	"against_days",
 )
 # what a result says beside its columns and rows, when it applies
 NOTE_KEYS = (

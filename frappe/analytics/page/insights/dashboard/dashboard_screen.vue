@@ -1378,6 +1378,7 @@ const SPAN = {
 			:columns="drill.columns"
 			:title="drill.title || ''"
 			:subtitle="drill.subtitle || ''"
+			:drill_by="drill.drill_by || null"
 			@close="drill = null"
 		/>
 		<DiscardDialog

@@ -76,7 +76,7 @@
  * props; `table` is set for Table; `meta` is what `point_for_event` reads to tell a click.
  */
 
-import { number_figures } from "../builder_shell/number_figures.js";
+import { day_range, number_figures } from "../builder_shell/number_figures.js";
 import { short_amount } from "./short_amount.js";
 import { value_words } from "../field_words.js";
 import { currency_group_label } from "../explore/result_columns.js";
@@ -1271,6 +1271,46 @@ export function value_cut(name, period, partial, env) {
 	return to ? ` (${translate(env, "to {0}", [day.format(to)])})` : "";
 }
 
+/** A change in a period still running is against the same days of the period it is compared with
+ * (the engine's column `against_days`, R491): " (vs 1–12 Nov)" after its figure in that period's
+ * cell, " (vs 1–12 Dec 2025)" a year before; "" for every other cell. */
+export function against_cut(column, period, env) {
+	const a = column?.against_days;
+	if (!a || period == null || String(period).slice(0, 10) !== String(a.period).slice(0, 10))
+		return "";
+	const days = day_range(a, env.locale || undefined, a.against !== "previous");
+	return days ? ` (${translate(env, "vs {0}", [days])})` : "";
+}
+
+const UNITS = {
+	day: ["day", "days"],
+	week: ["week", "weeks"],
+	month: ["month", "months"],
+	quarter: ["quarter", "quarters"],
+	year: ["year", "years"],
+};
+/** What a running period's changes are against, a line each for the ⓘ: "Dec 2026 to date: vs the
+ * same days last month (1–12 Nov)". One line for the columns that say the same. */
+export function against_notes(columns, env = {}) {
+	const seen = new Map();
+	for (const c of columns || [])
+		if (c.against_days) seen.set(JSON.stringify(c.against_days), c.against_days);
+	return [...seen.values()].map((a) => {
+		const [one, many] = UNITS[a.interval] || UNITS.month;
+		const which =
+			a.against === "previous"
+				? translate(env, `the same days last ${one}`)
+				: a.against === "year"
+				? translate(env, "the same days a year before")
+				: translate(env, `the same days {0} ${many} before`, [a.against?.periods]);
+		return translate(env, "{0} to date: vs {1} ({2})", [
+			format_period(a.period, a.interval, env),
+			which,
+			day_range(a, env.locale || undefined, a.against !== "previous"),
+		]);
+	});
+}
+
 export function period_label(value, grain, env, name = null) {
 	// a time axis may hand its ticks over as epoch milliseconds
 	if (typeof value === "number") {
@@ -1620,7 +1660,8 @@ function table_config(shape, options, fmt, env) {
 										time && row ? row[time.name] : null,
 										env.partial,
 										env
-								  )
+								  ) +
+								  against_cut(column, time && row ? row[time.name] : null, env)
 					: column.kind === "time"
 					? (value) =>
 							value == null

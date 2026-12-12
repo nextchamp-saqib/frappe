@@ -14,7 +14,16 @@ from dataclasses import replace
 
 import frappe
 from frappe import _, _lt
-from frappe.analytics import check_enabled, datasets, engine, frappe_sites, links, standard, steps
+from frappe.analytics import (
+	breakdown,
+	check_enabled,
+	datasets,
+	engine,
+	frappe_sites,
+	links,
+	standard,
+	steps,
+)
 from frappe.analytics import columns as saved_columns
 from frappe.analytics import rows as point_rows
 from frappe.analytics.api import (
@@ -206,6 +215,44 @@ def get_point_rows(
 		# currency (`read_apart`), and its rows are those of the way it took
 		spec, _result = read_apart(spec, engine.run(spec, options), options)
 	return point_rows.rows(spec, point, metric, start=start, limit=limit, options=options)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_breakdown_columns(spec: str | dict, metric: str | None = None) -> list[dict]:
+	"""The columns a reader may open a figure of the chart by (`frappe.analytics.breakdown`)."""
+	check_enabled()
+	return breakdown.columns(parse(spec), metric)
+
+
+@frappe.whitelist()
+@frappe.read_only()
+def get_point_breakdown(
+	spec: str | dict,
+	by: str,
+	metric: str | None = None,
+	point: str | dict | None = None,
+	filters: str | dict | list | None = None,
+	time_range: str | dict | None = None,
+	interval: str | None = None,
+	dashboard: str | None = None,
+	chart: str | None = None,
+	record_filters: str | list | None = None,
+) -> dict:
+	"""The figure at a point of a chart by another column, as `get_point_rows` reads its rows: a
+	card's `record_filters` reach each source by the map of `dashboard`. Its `spec` opens a row of
+	it a level deeper (its rows, or another column)."""
+	check_enabled()
+	records = ()
+	if dashboard and chart and record_filters:
+		_plain, records = filters_for_chart(dashboard, chart, loads(record_filters))
+	spec, point = parse(spec), loads(point) or {}
+	options = run_options(filters, time_range, interval=interval, record_filters=records)
+	if set(point.get("group") or {}) - {g.key for g in spec.group_by}:
+		# a point of a group the spec has not: the card read the chart apart (`get_point_rows`)
+		spec, _result = read_apart(spec, engine.run(spec, options), options)
+	out = breakdown.breakdown(spec, point, by, metric, options=options)
+	return {**out, "spec": dump(out["spec"])}
 
 
 # charts

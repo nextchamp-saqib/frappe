@@ -58,6 +58,8 @@ COLUMN_KEYS_V1 = {
 	# ticket 223, added: a snapshot's grain, and the grain each period read
 	"grain",
 	"at",
+	# a change in a running period: the days it is against (R491)
+	"against_days",
 }
 FIELDTYPES = {"Date", "Datetime", "Data", "Link", "Select", "Check", "Int", "Float", "Currency", "Percent"}
 
