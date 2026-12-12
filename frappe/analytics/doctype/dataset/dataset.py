@@ -180,7 +180,6 @@ class Dataset(Document):
 		them, never itself), its sources what a chart's lock would name, and its key, when it has
 		one, the one field it is grouped by (R221: a link needs one row per key)."""
 		from frappe.analytics.api import _denied_sources, set_sources
-		from frappe.analytics.steps import column_name
 
 		self.refresh = self.refresh or "Live"
 		spec = datasets.parsed_spec(self)
@@ -197,7 +196,8 @@ class Dataset(Document):
 		self.set("inputs", [])
 		aliases = set()
 		for name in datasets.spec_inputs(spec):
-			alias = base = column_name(name)
+			# a far source's Dataset is "Sales Invoice (ERP)": its alias keeps letters, digits and _
+			alias = base = datasets.file_column_names([name])[0]
 			n = 2
 			while alias in aliases:
 				alias, n = f"{base}_{n}", n + 1
