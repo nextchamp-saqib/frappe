@@ -466,7 +466,7 @@ class PushDownKind:
 			"size",
 			{"if": [{"when": [["customer_type", "=", "Company"]], "then": "Firm"}], "else": "Person"},
 		)
-		pushed, sent = self.same({"metrics": [self.sales()], "group_by": ["customer.size", "currency"]})
+		pushed, _sent = self.same({"metrics": [self.sales()], "group_by": ["customer.size", "currency"]})
 		self.assertEqual(
 			sorted(r[:2] for r in figures(pushed)), [["Firm", "INR"], ["Firm", "USD"], ["Person", "USD"]]
 		)
