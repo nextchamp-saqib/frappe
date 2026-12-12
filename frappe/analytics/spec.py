@@ -248,6 +248,9 @@ KEY_VERSIONS |= {
 	# a Table's row of filters under its head, and a value's colour scale centred on zero
 	"options.Table.filter_row": 5,
 	"options.Table.color_scale=diverging": 5,
+	# a Table read across a time grouping: the values drawn as a trend in one cell a row, beside
+	# their figure at the last period, in place of a column a period
+	"options.Table.trend": 5,
 }
 KEY_VERSIONS |= {
 	# the values in order, each a stage: a funnel (`mvp/remaining-gaps-design.md` part 3)
@@ -2344,6 +2347,12 @@ def _options(value: dict, chart_type: str) -> dict:
 				| "axis_to_range_end"
 			):
 				_bool(v, at)
+			case "trend":
+				# the values' keys: the table draws them plain when it is not read across a time
+				for i, key in enumerate(_list(v, at, 20, least=1)):
+					_key(key, f"{at}[{i}]")
+				if len(set(v)) < len(v):
+					refuse(_("{0} names a value twice").format(at))
 			case "across":
 				# a result column's key: the table draws it plain when the result has no such column
 				_key(v, at)

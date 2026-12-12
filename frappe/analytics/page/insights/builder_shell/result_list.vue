@@ -10,6 +10,7 @@ import { translate as __ } from "@framework/ui/utils";
 
 import ListTable from "../list_table.vue";
 import ResultState from "./result_state.vue";
+import TrendCell from "../chart/trend_cell.vue";
 import { cell_text, is_numeric } from "./result_format.js";
 
 const props = defineProps({
@@ -59,6 +60,8 @@ const text = (r, c) => {
 };
 // the period a year before reads quieter than its value, and a change its tone (31 B)
 const drawn = computed(() => props.columns.filter((c) => c.suffix_key || c.good_direction));
+// a Table's trend columns (chart/trend_cell.vue)
+const trends = computed(() => props.columns.filter((c) => c.trend));
 const by_key = computed(() => Object.fromEntries(props.columns.map((c) => [c.key, c])));
 function tone(r, c) {
 	const v = Number(r[c.key]);
@@ -86,6 +89,9 @@ const columns = computed(() => [
 		key: c.key,
 		label: c.label,
 		width: c.width,
+		sortable: c.sortable,
+		// drawn by its slot, a total too: a value's periods as a line
+		chart: Boolean(c.trend),
 		figure: is_numeric(c) || c.type === "date",
 		keep: c.keep_key ? (row) => row[c.keep_key] : undefined,
 		align: is_numeric(c) ? "end" : undefined,
@@ -152,6 +158,22 @@ const columns = computed(() => [
 					>{{ row[d.suffix_key] }}</span
 				></span
 			>
+		</template>
+		<template v-for="t in trends" :key="t.key" #[`cell-${t.key}`]="{ row }">
+			<TrendCell
+				:values="row[t.key]"
+				:points="t.trend.points"
+				:text="(v) => t.trend.text(v, row)"
+			/>
+		</template>
+		<template v-for="t in trends" :key="t.key" #[`foot-${t.key}`]="{ value }">
+			<TrendCell
+				v-if="value"
+				:values="value"
+				:points="t.trend.points"
+				:text="(v) => t.trend.text(v, {})"
+				strong
+			/>
 		</template>
 		<template #after>
 			<div v-if="state !== 'rows'" class="sticky left-0 max-w-full">

@@ -54,7 +54,8 @@ const props = defineProps({
 	// [{key, label, width?: a grid track (none: fitted, list_fit.js), figure?: true (never cut),
 	//   measure?: (row) => the text a slot draws, extra?: px a slot adds (an icon), align?: "end",
 	//   format?: (value, row) => text, blank?: text for no value, first?: "asc"|"desc", phone?: false,
-	//   keep?: (row) => the part of its text never cut (a period's date before its note)}]
+	//   keep?: (row) => the part of its text never cut (a period's date before its note),
+	//   chart?: true (drawn by its slots, `cell-<key>` and `foot-<key>`: a line, no text)}]
 	columns: { type: Array, required: true },
 	rows: { type: Array, default: () => [] },
 	row_key: { type: [String, Function], default: "name" },
@@ -195,6 +196,8 @@ const text = (row, c) => {
 	return v === null || v === undefined || v === "" ? null : String(v);
 };
 const lines = (c) => {
+	// a drawn total (a trend's line) is its slot's, no text
+	if (c.chart) return [];
 	const v = props.foot_row?.[c.key];
 	return v == null ? [] : Array.isArray(v) ? v : [String(v)];
 };
@@ -724,8 +727,14 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 						:key="c.key"
 						:class="[hide(c), pin(i), end(c) && 'justify-end tabular-nums']"
 					>
+						<slot
+							v-if="c.chart"
+							:name="`foot-${c.key}`"
+							:value="foot_row[c.key]"
+							:column="c"
+						/>
 						<span
-							v-if="lines(c).length"
+							v-else-if="lines(c).length"
 							class="flex min-w-0 flex-col text-base-medium text-ink-gray-8"
 							:class="end(c) ? 'items-end' : ''"
 						>

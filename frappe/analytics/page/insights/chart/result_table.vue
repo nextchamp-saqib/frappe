@@ -44,6 +44,8 @@ const sort = ref({ by: null, order: "asc" });
 // value across too (chart_config.js `pivot_config`)
 function on_row(row, key) {
 	const column = columns.value.find((c) => c.name === key);
+	// a trend drills into its value over every period of the row
+	if (column?.trend) return emit("row-click", { row, metric: column.metric });
 	if (column?.kind !== "metric") return emit("row-click", { row, metric: undefined });
 	if (!column.metric) return emit("row-click", { row, metric: column.name });
 	const across = column.across ? { [column.across.name]: column.across.value } : {};
@@ -71,6 +73,8 @@ const list_columns = computed(() =>
 		label: c.label,
 		type: KIND[c.kind] || "text",
 		format: (value, row) => c.format(value, row),
+		// a value's periods as a line (trend_cell.vue): a fixed width, no order of its own
+		...(c.trend ? { trend: c.trend, width: "7.5rem", sortable: false } : {}),
 	}))
 );
 // the Total row: each metric's total, a line a currency; the first column says what it is
@@ -78,8 +82,9 @@ const foot = computed(() => {
 	if (!table.value.totals) return null;
 	const row = {};
 	columns.value.forEach((c, i) => {
-		const lines = total_lines(c);
-		if (lines.length) row[c.name] = lines;
+		const lines = c.trend ? [] : total_lines(c);
+		if (c.trend && table.value.totals?.[c.name]) row[c.name] = table.value.totals[c.name];
+		else if (lines.length) row[c.name] = lines;
 		else if (i === 0) row[c.name] = table.value.total_label || __("Total");
 	});
 	return row;

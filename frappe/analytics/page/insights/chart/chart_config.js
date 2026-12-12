@@ -29,6 +29,8 @@
  *                from zero, red below it and blue above, zero untinted.
  *   filter_row   Boolean. Table: a row of filters under its head; what a reader types there
  *                (`env.narrow`) is their own and narrows the rows, the total row adding up those.
+ *   trend        [value's key]. Table read across a time (`across`): each value shows its figure
+ *                at the last period, and each one named here a line of every period beside it.
  *   show_legend  Boolean, default true. Shows the legend when there is more than one series.
  *   show_values  Boolean. Prints each value on its mark (Bar, Row, Line) or each slice's
  *                share (Donut).
@@ -1770,9 +1772,17 @@ function pivot_config(shape, columns, options, fmt, env) {
 		seen.add(k);
 		values.push(r[across.name] ?? null);
 	}
-	const room = env.all_across
-		? values.length
-		: Math.max(1, Math.floor(MAX_ACROSS_CELLS / Math.max(metrics.length, 1)));
+	// a trend (`options.trend`): read across a time, a value's periods are one line in one cell a
+	// row, in time's order, beside its figure at the last period; an export writes every period
+	const trend =
+		across.kind === "time" && !env.all_across
+			? metrics.filter((m) => (options.trend || []).includes(m.name))
+			: [];
+	if (trend.length) values.sort(by_period);
+	const room =
+		env.all_across || trend.length
+			? values.length
+			: Math.max(1, Math.floor(MAX_ACROSS_CELLS / Math.max(metrics.length, 1)));
 	const shown = values.slice(0, room);
 	const notes = [];
 	if (values.length > room)
@@ -1820,18 +1830,32 @@ function pivot_config(shape, columns, options, fmt, env) {
 	const name_of = (m) => m.label || m.name;
 	const amount = (m) => (value, row) =>
 		value == null ? "" : fmt.full(value, in_currency(m, currency_of(m, row)));
-	// a cell is its value's, under one value across; it drills into both groupings
+	// a cell is its value's, under one value across; it drills into both groupings. With a trend,
+	// only the last period's cell is drawn, named as its value
+	const last = shown.length - 1;
 	const cells = shown.flatMap((v, j) =>
-		metrics.map((m) => ({
-			name: cell(m, j),
-			label: several ? `${across.format(v)} · ${name_of(m)}` : across.format(v),
-			kind: "metric",
-			align: "end",
-			format: amount(m),
-			metric: m.name,
-			across: { name: across.name, value: v },
-		}))
+		trend.length && j !== last
+			? []
+			: metrics.map((m) => ({
+					name: cell(m, j),
+					label: trend.length
+						? name_of(m)
+						: several
+						? `${across.format(v)} · ${name_of(m)}`
+						: across.format(v),
+					kind: "metric",
+					align: "end",
+					format: amount(m),
+					metric: m.name,
+					across: { name: across.name, value: v },
+			  }))
 	);
+	const lines = trend_columns(trend, shown, across, shape, amount, several, name_of, env);
+	for (const row of rows)
+		for (const m of trend)
+			row[`${m.name}@trend`] = shown.map((_, j) => to_number(row[cell(m, j)]));
+	// each trend's column after its value's figure
+	const drawn = cells.flatMap((c) => [c, ...lines.filter((l) => l.metric === c.metric)]);
 	const total_word = (m) =>
 		level_across(m)
 			? __("Total, at {0}", [format_period(last_read[m.name].read, m.grain, env)])
@@ -1878,7 +1902,7 @@ function pivot_config(shape, columns, options, fmt, env) {
 		for (const m of metrics) {
 			if (adds_up(m) || given[m.name] == null || !level_across(m)) continue;
 			const j = shown.findIndex((v) => day_of(v) === last_read[m.name].period);
-			if (j < 0) continue;
+			if (j < 0 || (trend.length && j !== last)) continue;
 			const total = given[m.name];
 			if (Array.isArray(total))
 				total_texts[cell(m, j)] = total.map((t) =>
@@ -1886,17 +1910,31 @@ function pivot_config(shape, columns, options, fmt, env) {
 				);
 			else totals[cell(m, j)] = total;
 		}
-	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
+	const has_totals =
+		Object.keys(totals).filter((k) => !k.endsWith("@trend")).length +
+			Object.keys(total_texts).length >
+		0;
 	const levels_down = adding.length && adding.every(level_down);
 	// a value's colour scale spans all its cells, so a darker cell is a larger one anywhere
 	const shade = {};
 	for (const [name, scale] of Object.entries(color_scale(metrics, records, options, notes, env)))
 		for (const c of cells) if (c.metric === name) shade[c.name] = scale;
+	// a trend in the total row only of a value that adds up, of one currency: each period added
+	// down the rows shown
+	if (rows.length > 1 && options.totals !== false)
+		for (const m of trend) {
+			if (!adds_up(m) || currencies_in(m, rows).length > 1) continue;
+			totals[`${m.name}@trend`] = shown.map((_, j) =>
+				rows.some((r) => to_number(r[cell(m, j)]) != null)
+					? rows.reduce((t, r) => t + (to_number(r[cell(m, j)]) || 0), 0)
+					: null
+			);
+		}
 
 	return {
 		component_props: {},
 		table: {
-			columns: [...down, ...cells, ...row_totals],
+			columns: [...down, ...drawn, ...row_totals],
 			rows,
 			totals: has_totals ? totals : null,
 			total_texts: has_totals ? total_texts : null,
@@ -1927,6 +1965,49 @@ function pivot_config(shape, columns, options, fmt, env) {
 		},
 		empty: !records.length,
 	};
+}
+
+// periods in time's order, none last
+function by_period(a, b) {
+	if (a == null || b == null) return (a == null) - (b == null);
+	return String(a).localeCompare(String(b));
+}
+
+// a period word, one and several, by the grain read across
+const PERIOD_WORDS = {
+	hour: ["{0} hour", "{0} hours"],
+	day: ["{0} day", "{0} days"],
+	week: ["{0} week", "{0} weeks"],
+	month: ["{0} month", "{0} months"],
+	quarter: ["{0} quarter", "{0} quarters"],
+	year: ["{0} year", "{0} years"],
+};
+
+/** The trend columns of a Table read across a time: one a value named in `options.trend`, its
+ * row's value an array of each period's figure (chart_config.js `pivot_config`), drawn by
+ * trend_cell.vue. Each point says its period, a running one as the time axis says it ("Dec 2026
+ * (to date)"), and its figure; the running one is a dot apart, so the column names the settled
+ * periods. A row scales to its own least and most. */
+function trend_columns(trend, shown, across, shape, amount, several, name_of, env) {
+	if (!trend.length) return [];
+	const running = day_of(env.partial?.last?.period);
+	const points = shown.map((v) => ({
+		label: across.format(v),
+		partial: running != null && day_of(v) === running,
+	}));
+	// the span the line covers: the settled periods, as the range says them ("Last 12 months")
+	const n = points.filter((p) => !p.partial).length;
+	const words = PERIOD_WORDS[shape.grain] || ["{0}", "{0}"];
+	const span = translate(env, words[n === 1 ? 0 : 1], [n]);
+	return trend.map((m) => ({
+		name: `${m.name}@trend`,
+		label: several ? `${span} · ${name_of(m)}` : span,
+		kind: "trend",
+		align: "start",
+		metric: m.name,
+		format: () => "",
+		trend: { points, text: amount(m) },
+	}));
 }
 
 // the columns a Table's filter row filters (`options.filter_row`): those that tell rows apart, never

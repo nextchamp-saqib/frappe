@@ -3172,3 +3172,112 @@ test("a colour scale centred on zero: below it one way, above it the other, zero
   assert.ok(shade_of(scale, -1) < 0);
   assert.ok(shade_of({ lo: -5, hi: 10 }, -1) > 0);
 });
+
+// a trend in a table cell (ticket 249): a value's periods as one line a row
+
+const TREND_MONTH = {
+  name: "period",
+  label: "Posting Date",
+  kind: "time",
+  interval: "month",
+};
+const TREND_ROWS = [
+  ["2026-10-01", "Agra", 2, 10],
+  ["2026-12-01", "Agra", 6, 30],
+  ["2026-11-01", "Agra", 4, 20],
+  ["2026-12-01", "Bina", 1, 5],
+];
+
+test("a trend: the last period's figure, then a line of every period in time's order", () => {
+  const { table } = chart_config(
+    "Table",
+    [TREND_MONTH, CUSTOMER, INVOICES, DAYS],
+    TREND_ROWS,
+    { across: "period", trend: ["n"] },
+    {
+      locale: "en-US",
+      partial: { last: { period: "2026-12-01", to: "2026-12-12" } },
+      today: "2026-12-12",
+    }
+  );
+  assert.deepEqual(
+    table.columns.map((c) => [c.label, c.kind]),
+    [
+      ["Customer", "group"],
+      ["Invoices", "metric"],
+      // the running December is a dot apart: the line covers two settled months
+      ["2 months · Invoices", "trend"],
+      ["Days", "metric"],
+    ]
+  );
+  assert.deepEqual(
+    table.rows.map((r) => [r.customer, r["n@2"], r["n@trend"], r["d@2"]]),
+    [
+      ["Agra", 6, [2, 4, 6], 30],
+      ["Bina", 1, [null, null, 1], 5],
+    ]
+  );
+  const line = table.columns[2].trend;
+  assert.deepEqual(
+    line.points.map((p) => [p.label, p.partial]),
+    [
+      ["Oct 2026", false],
+      ["Nov 2026", false],
+      ["Dec 2026 (to date)", true],
+    ]
+  );
+  assert.equal(line.text(4, table.rows[0]), "4");
+  // the total row: the figure adds up, the trend adds each period down; an average has neither
+  assert.deepEqual(table.totals, { "n@2": 7, "n@trend": [2, 4, 7] });
+});
+
+test("a trend of one value: its span alone names the column; a value that does not add up has no trend total", () => {
+  const { table } = chart_config(
+    "Table",
+    [TREND_MONTH, CUSTOMER, DAYS],
+    TREND_ROWS.map(([p, c, , d]) => [p, c, d]),
+    { across: "period", trend: ["d"] }
+  );
+  assert.deepEqual(
+    table.columns.map((c) => c.label),
+    ["Customer", "Days", "3 months"]
+  );
+  assert.equal(table.totals, null);
+});
+
+test("a trend narrowed by the filter row adds only the rows shown", () => {
+  const { table } = chart_config(
+    "Table",
+    [TREND_MONTH, CUSTOMER, INVOICES],
+    TREND_ROWS.map(([p, c, n]) => [p, c, n]),
+    { across: "period", trend: ["n"], filter_row: true },
+    { narrow: { customer: "bin" } }
+  );
+  assert.deepEqual(
+    table.rows.map((r) => r.customer),
+    ["Bina"]
+  );
+  assert.equal(table.totals, null);
+});
+
+test("a trend is drawn only across a time; across a grouping, or in an export, the columns stay", () => {
+  const plain = chart_config("Table", [CUSTOMER, STATE, INVOICES], BY_TWO, {
+    across: "status",
+    trend: ["n"],
+  });
+  assert.deepEqual(
+    plain.table.columns.map((c) => c.label),
+    ["Customer", "Paid", "Overdue"]
+  );
+  const exported = chart_config(
+    "Table",
+    [TREND_MONTH, CUSTOMER, INVOICES],
+    TREND_ROWS.map(([p, c, n]) => [p, c, n]),
+    { across: "period", trend: ["n"] },
+    { locale: "en-US", all_across: true }
+  );
+  assert.deepEqual(
+    exported.table.columns.map((c) => c.label),
+    ["Customer", "Oct 2026", "Nov 2026", "Dec 2026"]
+  );
+});

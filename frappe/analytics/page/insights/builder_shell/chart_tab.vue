@@ -476,6 +476,23 @@ function open_layout_totals(el) {
 		}
 	);
 }
+// read across a time, a value can be drawn as a trend in one cell a row (chart_config.js
+// `trend_columns`), its figure at the last period beside it
+const trends = computed(() => (across.value?.kind === "time" ? values.value : []));
+function open_trend(el, v) {
+	choices(
+		el,
+		"trend:" + v.key,
+		__("Trend of {0}", [v.label]),
+		YES_NO(__("Shown"), __("Not shown")),
+		(o.value.trend || []).includes(v.key) ? "yes" : "no",
+		(k) => {
+			const keys = (o.value.trend || []).filter((x) => x !== v.key);
+			if (k === "yes") keys.push(v.key);
+			set("trend", keys.length ? keys : null);
+		}
+	);
+}
 function open_filter_row(el) {
 	choices(
 		el,
@@ -696,7 +713,31 @@ const MARK_ICON = {
 					@open="open_layout_totals"
 				/>
 			</Section>
-			<Section v-else :title="__('Totals')" :can_add="false" :count="1">
+			<Section
+				v-if="trends.length"
+				:title="__('Trend')"
+				:can_add="false"
+				:count="trends.length"
+			>
+				<Item
+					v-for="v in trends"
+					:key="v.key"
+					icon="lucide-chart-spline"
+					:label="v.label"
+					:value="(o.trend || []).includes(v.key) ? __('Shown') : __('Not shown')"
+					:removable="false"
+					:active="is_open('trend:' + v.key)"
+					:focus_key="'chart:trend:' + v.key"
+					:data-option="'trend:' + v.key"
+					@open="(el) => open_trend(el, v)"
+				/>
+			</Section>
+			<Section
+				v-if="!(across_offers.length > 1)"
+				:title="__('Totals')"
+				:can_add="false"
+				:count="1"
+			>
 				<Item
 					icon="lucide-sigma"
 					:label="__('Total row')"
