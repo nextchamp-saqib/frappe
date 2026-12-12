@@ -71,6 +71,8 @@ export function use_dashboard(name) {
 	// before (32 B); "previous" only over a saved "year", for a visit; null is each card's own
 	const compare = ref(null);
 	const refresh_key = ref(0);
+	// bumped by the Refresh button only: a far source's figures are read anew, not those it keeps
+	const fresh_key = ref(0);
 
 	const editing = ref(false);
 	const draft = ref(null);
@@ -596,6 +598,7 @@ export function use_dashboard(name) {
 		compare,
 		compare_changed,
 		refresh_key,
+		fresh_key,
 		editing,
 		can_edit,
 		customizing,

@@ -78,6 +78,8 @@ const props = defineProps({
 	// the dashboard's "Show by" (its `time_interval`): a chart over time reads in it
 	interval: { type: String, default: null },
 	refresh_key: { type: Number, default: 0 },
+	// the dashboard's Refresh count: one since the last read asks a far source's figures anew
+	fresh_key: { type: Number, default: 0 },
 	editing: { type: Boolean, default: false },
 	selected: { type: Boolean, default: false },
 	// the card's panel state when it was opened in Edit: {ex, changed}
@@ -267,9 +269,18 @@ function saved_args() {
 	};
 }
 
+// the Refresh count the card last read at: a Refresh since reads a far source's figures anew,
+// not those it keeps (`far_cache`); a save or a reload of the dashboard does not
+let read_fresh = props.fresh_key;
+
 async function run_saved() {
+	const fresh = props.fresh_key !== read_fresh;
+	read_fresh = props.fresh_key;
 	return with_spec(
-		await call("frappe.analytics.page.insights.api.get_chart_data", saved_args())
+		await call("frappe.analytics.page.insights.api.get_chart_data", {
+			...saved_args(),
+			fresh: fresh ? 1 : undefined,
+		})
 	);
 }
 

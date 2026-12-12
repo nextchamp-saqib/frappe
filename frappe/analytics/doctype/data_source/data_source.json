@@ -23,6 +23,8 @@
   "ssl_section",
   "ssl_mode",
   "ssl_ca",
+  "results_section",
+  "keep_results",
   "check_section",
   "account_can_write",
   "account_rights_known",
@@ -156,6 +158,21 @@
    "label": "SSL CA Certificate"
   },
   {
+   "fieldname": "results_section",
+   "fieldtype": "Section Break",
+   "label": "Results",
+   "depends_on": "eval:['MariaDB', 'Postgres'].includes(doc.database_type)"
+  },
+  {
+   "fieldname": "keep_results",
+   "fieldtype": "Select",
+   "label": "Keep Results For",
+   "options": "Not kept\n15 minutes\nAn hour\nA day",
+   "default": "An hour",
+   "depends_on": "eval:['MariaDB', 'Postgres'].includes(doc.database_type)",
+   "description": "A chart read from this database is shown again for this long before it is read anew. A card says when its figures were read, and Refresh reads them anew."
+  },
+  {
    "collapsible": 1,
    "fieldname": "check_section",
    "fieldtype": "Section Break",
@@ -251,7 +268,7 @@
  ],
  "icon": "database",
  "links": [],
- "modified": "2026-12-09 18:00:00.000000",
+ "modified": "2026-12-12 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Analytics",
  "name": "Data Source",

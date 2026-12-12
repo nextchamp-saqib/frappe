@@ -119,7 +119,8 @@ class FarSource(datasets.DatasetSource):
 			if doc.last_error and "System Manager" in frappe.get_roles():
 				self.read["refresh_failed"] = doc.last_error
 		request_dict("analytics_dataset_reads")[doc.name] = self.read
-		self.say_currencies()
+		# the amount columns whose currencies are listed (`ensure_currencies`)
+		self.currencies_said = set()
 
 	# the rows here, only when asked for
 
@@ -153,6 +154,9 @@ class FarSource(datasets.DatasetSource):
 		self._con = datasets.DatasetSource.load(self, names, rows)
 		for fieldname, allowed in self.allowed.items():
 			datasets.keep_allowed(self._con, fieldname, allowed)
+		for name in self.bare_columns():
+			# a filter written while the rows were far names it: here it is the column itself
+			steps.StepSource.add_term_column(self, bare(name), "Data", Field(name))
 		for made in self.made:
 			if made[0] == "join":
 				_kind, name, head, other, inner = made
@@ -177,7 +181,14 @@ class FarSource(datasets.DatasetSource):
 		datasets.refuse_past_cap(rows, label, cap)
 		self.pushed = False
 		self.qb = PlainQuery
-		self._con = steps.StepSource.load(self, names, [[plain(v) for v in row] for row in rows])
+		# the far columns beside a link are no column of the rows: made again here, as `read_here` does
+		bares = {bare(name) for name in self.bare_columns()}
+		kept = [i for i, name in enumerate(names) if name not in bares]
+		self._con = steps.StepSource.load(
+			self, [names[i] for i in kept], [[plain(row[i]) for i in kept] for row in rows]
+		)
+		for name in self.bare_columns():
+			steps.StepSource.add_term_column(self, bare(name), "Data", Field(name))
 		self.read |= {"rows": len(rows), "pushed": False}
 		self.read["seconds"] = round(self.read["seconds"] + time.monotonic() - began, 2)
 
@@ -256,6 +267,9 @@ class FarSource(datasets.DatasetSource):
 		"""`base_sql` before any conversion, and the names of its columns."""
 		q = self.quote
 		exprs = {c.fieldname: self.declared_sql(c.fieldname) for c in self.doc.columns}
+		for name in self.bare_columns():
+			# beside it as the far table holds it, for a filter that can read its index (R482)
+			exprs[bare(name)] = f"b.{q(name)}"
 		joins, saved = [], []
 		for i, made in enumerate(self.made):
 			alias = f"m{i}"
@@ -309,6 +323,23 @@ class FarSource(datasets.DatasetSource):
 			names += [name for _kind, name, _type, _term in saved]
 		return sql, names
 
+	def bare_columns(self) -> list[str]:
+		"""The far DocType's Link and Select columns, which the rows read with empty text as no
+		value (`declared_sql`): an equality with a value that is not empty is the same on the column
+		as the far table holds it, and there the far database reads its index."""
+		if not self.doc.get("source_doctype"):
+			return []
+		return [
+			c.fieldname
+			for c in self.doc.columns
+			if c.fieldname != self.key_column and self.types.get(c.fieldname) in ("Link", "Select")
+		]
+
+	def bare_column(self, name: str) -> str | None:
+		"""The column a filter `name = value` (or `in`) is written on: `name` as the far table holds
+		it, when it has one."""
+		return bare(name) if name in self.bare_columns() else None
+
 	def term_sql(self, term) -> str:
 		"""A term of the engine's, in the far database's SQL."""
 		builder = self.qb._builder()
@@ -321,9 +352,22 @@ class FarSource(datasets.DatasetSource):
 	def run_sql(self, sql: str) -> tuple[list[str], list]:
 		began = time.monotonic()
 		limits = datasets.read_limits()
+		frappe.local.analytics_far_read = None
 		names, rows = datasets.far_read(self.doc.data_source, sql, self.read_label, limits.timeout)
 		self.read["seconds"] = round(self.read["seconds"] + time.monotonic() - began, 2)
+		as_of, kept = getattr(frappe.local, "analytics_far_read", None) or (None, False)
+		if kept:
+			# what a card says: its oldest kept answer's time, and that it was kept
+			self.read["kept"] = True
+			self.read["as_of"] = min(self.read["as_of"], as_of)
+			self.read["keep_results"] = self.keep_results()
 		return names, rows
+
+	def keep_results(self) -> str:
+		from frappe.analytics import far_cache
+
+		settings = datasets.source_settings(self.doc.data_source)
+		return (settings and settings.get("keep_results")) or far_cache.DEFAULT_KEEP
 
 	def run(self, query) -> list[dict]:
 		if not self.pushed:
@@ -433,14 +477,19 @@ class FarSource(datasets.DatasetSource):
 		# a far DocType's name is its table's primary key: no two rows hold one
 		return None if self.synced_key() else super().repeated_key()
 
-	def say_currencies(self):
-		"""Each amount column whose rows say their own currency lists the currencies of the rows the
-		user sees that hold an amount: one far query for each column that holds the currency, a
-		currency by row with a mark for each amount it holds one of."""
+	def ensure_currencies(self, names):
+		"""Each of the amount columns `names` whose rows say their own currency lists the currencies
+		of the rows the user sees that hold an amount: one far query for each column that holds the
+		currency, a currency by row with a mark for each amount it holds one of. Asked only for the
+		columns a filter or a value reads (each far query reads every row), never on the way in."""
+		if self.conversion is not None:
+			return
 		by_holder = {}
-		for name, c in self.result_columns.items():
-			if holder := c.get("currency_field"):
+		for name in names:
+			c = self.result_columns.get(name) or {}
+			if name not in self.currencies_said and (holder := c.get("currency_field")):
 				by_holder.setdefault(holder, []).append(name)
+				self.currencies_said.add(name)
 		for holder, names in by_holder.items():
 			of = Field(self.linked_column(holder) if "." in holder else holder)
 			held = [
@@ -452,6 +501,12 @@ class FarSource(datasets.DatasetSource):
 			for i, name in enumerate(names):
 				found = sorted(r["_c"] for r in rows if r["_c"] and r[f"_h{i}"])
 				self.result_columns[name]["currencies"] = self.columns[name]["currencies"] = found
+
+
+def bare(name: str) -> str:
+	"""The name of a column as the far table holds it, beside the column (`FarSource.bare_columns`):
+	never a declared column's, as a fieldname has no colon."""
+	return f"{name}:bare"
 
 
 def plain(value):
@@ -523,24 +578,37 @@ class Conversion:
 		return f"BINARY {sql}" if self.source.db_type == MARIADB else sql
 
 	def joined(self, sql: str) -> tuple[str, str, str, str]:
-		"""`sql` (aliased c) with the rates joined, and each row's rate, currency and day."""
+		"""`sql` (aliased c), and each row's rate, currency and day. The rate is a CASE on the row's
+		currency, then a search of its spans' first days: a currency's spans follow one another
+		from its first day on (`rate_spans`), so the latest first day on or before the row's day is
+		its span. No join: the far database merges the subquery and reads the table's indexes."""
 		q, lit = self.source.quote, self.source.literal
 		currency = f"c.{q(self.currency_field)}" if self.currency_field else lit(self.currency)
-		day = f"CAST(c.{q(self.date_field)} AS DATE)"
+		day = f"c.{q(self.date_field)}"
+		if self.source.types.get(self.date_field) != "Date":
+			# a Date column is a date already (`declared_sql`): left bare, a range on it reads its index
+			day = f"CAST({day} AS DATE)"
+		by_currency = {}
+		for c, first, _after, r in self.spans:
+			by_currency.setdefault(c, []).append((first, r))
 		rate = f"CASE WHEN {self.text(currency)} = {lit(self.to)} THEN {self.number(1)}"
-		sql = f"({sql}) c"
-		if self.spans:
-			rows = " UNION ALL ".join(
-				f"SELECT {lit(c)} AS c, {self.day(first)} AS d0,"
-				f" {self.day(after) if after else 'CAST(NULL AS DATE)'} AS d1, {self.number(r)} AS r"
-				for c, first, after, r in self.spans
-			)
-			sql += (
-				f" LEFT JOIN ({rows}) r ON {self.text('r.c')} = {self.text(currency)}"
-				f" AND {day} >= r.d0 AND (r.d1 IS NULL OR {day} < r.d1)"
-			)
-			rate += " ELSE r.r"
-		return sql, f"{rate} END", currency, day
+		for c, spans in by_currency.items():
+			rate += f" WHEN {self.text(currency)} = {lit(c)} THEN {self.search(day, spans, 0, len(spans) - 1, False)}"
+		return f"({sql}) c", f"{rate} END", currency, day
+
+	def search(self, day: str, spans: list, lo: int, hi: int, bounded: bool) -> str:
+		"""The rate of the span of `spans[lo:hi + 1]` that holds `day`: the latest whose first day is
+		on or before it; none before the first (`bounded`: the day is known to be on or after it)."""
+		if lo == hi:
+			first, rate = spans[lo]
+			if bounded:
+				return self.number(rate)
+			return f"CASE WHEN {day} >= {self.day(first)} THEN {self.number(rate)} END"
+		mid = (lo + hi + 1) // 2
+		return (
+			f"CASE WHEN {day} >= {self.day(spans[mid][0])} THEN {self.search(day, spans, mid, hi, True)}"
+			f" ELSE {self.search(day, spans, lo, mid - 1, bounded)} END"
+		)
 
 	def converted_sql(self, sql: str, names: list[str]) -> str:
 		"""The rows of `sql` with each amount converted, the amount as it is beside it (M3)."""
@@ -563,9 +631,17 @@ class Conversion:
 		rate, of the days `within` the value reads; None when every such row has one."""
 		q = self.source.quote
 		sql, _names = self.source.rows_sql()
-		source, rate, currency, day = self.joined(sql)
+		source, _rate, currency, day = self.joined(sql)
 		holds = " OR ".join(f"(c.{q(a)} IS NOT NULL AND c.{q(a)} <> 0)" for a in self.amounts)
-		where = [f"({holds})", f"({rate}) IS NULL"]
+		# a row has a rate when it is in the currency read, or on or after its currency's first
+		# span: the spans follow one another from there (`joined`)
+		firsts = {}
+		for c, first, _after, _r in self.spans:
+			firsts.setdefault(c, first)
+		has_rate = f"CASE WHEN {self.text(currency)} = {self.source.literal(self.to)} THEN 1"
+		for c, first in firsts.items():
+			has_rate += f" WHEN {self.text(currency)} = {self.source.literal(c)} AND {day} >= {self.day(first)} THEN 1"
+		where = [f"({holds})", f"({has_rate} ELSE 0 END) = 0"]
 		first, last = within or (None, None)
 		if first:
 			where.append(f"{day} >= {self.day(first)}")

@@ -465,6 +465,37 @@ async function set_sync_every(value) {
 	}
 }
 
+// -- how long a chart read from a MariaDB or Postgres source is shown again (`far_cache`)
+const KEEP_RESULTS = [
+	{ label: __("Not kept"), value: "Not kept" },
+	{ label: __("15 minutes"), value: "15 minutes" },
+	{ label: __("An hour"), value: "An hour" },
+	{ label: __("A day"), value: "A day" },
+];
+const keeps = computed(() => ["MariaDB", "Postgres"].includes(saved.value?.database_type));
+const keep_label = computed(
+	() => KEEP_RESULTS.find((o) => o.value === (saved.value?.keep_results || "An hour"))?.label
+);
+const keep_options = computed(() =>
+	KEEP_RESULTS.map((o) => ({ label: o.label, onClick: () => set_keep_results(o.value) }))
+);
+async function set_keep_results(value) {
+	if (dirty.value) {
+		host.notify?.(__("Save or discard your changes first"), "orange");
+		return;
+	}
+	try {
+		const d = await call("frappe.analytics.page.insights.api.save_data_source", {
+			source: { ...payload(), keep_results: value, modified: saved.value.modified },
+			name: name.value,
+		});
+		took(d);
+	} catch (e) {
+		if (is_changed_since(e)) changed_since.value = true;
+		else host.notify?.(error_text(e, __), "red");
+	}
+}
+
 // -- what the side column says of the connection
 const where = computed(() => {
 	const s = saved.value || {};
@@ -986,6 +1017,32 @@ ask_before_leaving(host, unsaved, () => discard_question.ask());
 							data-side="account"
 							>{{ account?.text || "—" }}</span
 						>
+					</div>
+				</div>
+				<div
+					v-if="keeps && state !== 'failed'"
+					class="flex flex-col gap-2"
+					data-side="results"
+				>
+					<span class="font-medium text-ink-gray-7">{{ __("Results") }}</span>
+					<div class="grid grid-cols-[4.5rem_1fr] items-center gap-x-2 gap-y-1.5">
+						<span class="text-ink-gray-5">{{ __("Kept for") }}</span>
+						<Dropdown :options="keep_options" align="start">
+							<button
+								type="button"
+								class="flex items-center gap-1 justify-self-start rounded text-ink-gray-8 hover:text-ink-gray-9"
+								:aria-label="__('Keep results for')"
+								:title="
+									__(
+										'A chart read from this database is shown again for this long. A card says when its figures were read; Refresh reads them anew.'
+									)
+								"
+								data-field="keep_results"
+							>
+								{{ keep_label }}
+								<span class="lucide-chevron-down size-3.5 text-ink-gray-5" />
+							</button>
+						</Dropdown>
 					</div>
 				</div>
 				<div

@@ -381,8 +381,8 @@ class PushDownKind:
 				pushed, sent = self.same(spec)
 				self.assert_converted(pushed)
 				self.assertTrue(pushed["rows"])
-				# the rates join the far query; only groups come back
-				self.assertTrue(any("UNION ALL" in sql for sql, _n in sent), name)
+				# the rates travel in the far query, a search of their days (247); only groups come back
+				self.assertTrue(any("* (CASE WHEN" in sql for sql, _n in sent), name)
 				self.assertLessEqual(max(n for _sql, n in sent), 4, sent)
 		pushed, _sent = self.same({"metrics": [self.converted()], "group_by": ["customer"]})
 		# INR 100 and 50 on 2 and 3 Nov at 1/82 and 1/83.3; USD 20 and 10 as they are
@@ -637,6 +637,266 @@ class PushDownKind:
 			frappe.local.analytics_read_here = False
 			self.assertEqual(pushed, here, direction)
 			self.assertIsNone(pushed[-1]["note"] if isinstance(pushed[-1], dict) else pushed[-1][-1])
+
+	# fewer far queries, one deadline, results kept (ticket 247)
+
+	def sent_by(self, spec, options=None, fresh_read=False):
+		"""A request's result and the SQL of each query the far database ran for it."""
+		fresh()
+		frappe.local.analytics_fresh = fresh_read
+		sent = []
+		real = datasets.run_read
+
+		def run_read(sql, label, source, timeout, far=False, **kw):
+			if far:
+				sent.append(sql)
+			return real(sql, label, source, timeout, far, **kw)
+
+		try:
+			with patch.object(datasets, "run_read", run_read):
+				result = engine.run({"version": 5, **spec}, options)
+		finally:
+			frappe.local.analytics_fresh = False
+		return result, sent
+
+	def keep(self, value="An hour"):
+		from frappe.analytics import far_cache
+
+		frappe.db.set_value("Data Source", self.source, "keep_results", value)
+		far_cache.clear_all()
+		self.addCleanup(frappe.db.set_value, "Data Source", self.source, "keep_results", "Not kept")
+		self.addCleanup(far_cache.clear_all)
+
+	def currency_as_link(self):
+		"""The invoices' currency a Link to this site's Currency, so a User Permission or a
+		dashboard's filter on a Currency reaches it."""
+		doc = frappe.get_doc("Dataset", self.invoices)
+		column = next(c for c in doc.columns if c.fieldname == "currency")
+		was = {k: column.get(k) for k in ("fieldtype", "link_to", "options")}
+		column.update({"fieldtype": "Link", "link_to": "DocType", "options": "Currency"})
+		doc.save()
+
+		def put_back():
+			frappe.set_user("Administrator")
+			doc = frappe.get_doc("Dataset", self.invoices)
+			next(c for c in doc.columns if c.fieldname == "currency").update(was)
+			doc.save()
+
+		self.addCleanup(put_back)
+
+	def test_a_kept_result_is_shown_again_until_a_reader_asks_it_fresh(self):
+		self.keep()
+		spec = {"metrics": [self.sales()], "group_by": ["currency"]}
+		first, sent = self.sent_by(spec)
+		self.assertTrue(sent)
+		again, sent = self.sent_by(spec)
+		self.assertEqual(sent, [])
+		self.assertEqual(figures(again), figures(first))
+		read = next(r for r in datasets.reads_in_request() if r["name"] == self.invoices)
+		self.assertTrue(read.get("kept"))
+		self.assertEqual(read["keep_results"], "An hour")
+		self.assertLessEqual(read["as_of"], frappe.utils.now_datetime())
+		_fresh, sent = self.sent_by(spec, fresh_read=True)
+		self.assertTrue(sent)
+		# "Not kept": every read is sent
+		self.keep("Not kept")
+		self.sent_by(spec)
+		_again, sent = self.sent_by(spec)
+		self.assertTrue(sent)
+
+	def test_one_query_is_sent_once_in_a_request(self):
+		# the value with its own filter and the groups it keeps as 0 are one query (`only`), and a
+		# second value of the same question is not sent again
+		spec = {
+			"metrics": [
+				self.sales(filters=[["grand_total", ">", 50]]),
+				self.sales(key="again", filters=[["grand_total", ">", 50]]),
+			],
+			"group_by": ["currency", "customer"],
+		}
+		pushed, sent = self.sent_by(spec)
+		self.assertEqual(len(sent), len(set(sent)), sent)
+		self.assertEqual(len([sql for sql in sent if "_value" in sql]), 1, sent)
+		self.assertEqual(figures(pushed), figures(self.read_here({"version": 5, **spec})))
+		# a customer with no invoice over 50 is kept, as 0
+		self.assertIn(0, [r[2] for r in pushed["rows"]])
+
+	def readers_for_this_test(self):
+		self.give_readers()
+		self.addCleanup(self.take_readers)
+
+	def take_readers(self):
+		frappe.set_user("Administrator")
+		for name in (
+			self.invoices,
+			self.items,
+			self.customers,
+			self.ds("Company"),
+			self.ds("Customer Group"),
+		):
+			doc = frappe.get_doc("Dataset", name)
+			doc.roles = [r for r in doc.roles if r.role != ROLE]
+			doc.save()
+
+	def test_a_kept_result_never_reaches_a_reader_with_other_rights(self):
+		self.keep()
+		self.readers_for_this_test()
+		self.currency_as_link()
+		spec = {"metrics": [self.sales(aggregate="count")], "group_by": ["currency"]}
+		everything, _sent = self.sent_by(spec)
+		self.assertEqual({r[0] for r in everything["rows"]}, {"INR", "USD"})
+		perm = frappe.get_doc(
+			{"doctype": "User Permission", "user": READER, "allow": "Currency", "for_value": "USD"}
+		).insert(ignore_permissions=True, ignore_links=True)
+		frappe.clear_cache(user=READER)
+		try:
+			frappe.set_user(READER)
+			mine, sent = self.sent_by(spec)
+			self.assertTrue(sent, "the reader was given another's kept result")
+			self.assertEqual([r[0] for r in mine["rows"]], ["USD"])
+			# the reader's own result is kept for the reader's rights
+			_again, sent = self.sent_by(spec)
+			self.assertEqual(sent, [])
+			# the User Permission taken away: the reader reads every row, not the kept USD only
+			frappe.set_user("Administrator")
+			perm.delete(ignore_permissions=True)
+			perm = None
+			frappe.clear_cache(user=READER)
+			frappe.set_user(READER)
+			after, _sent = self.sent_by(spec)
+			self.assertEqual(figures(after), figures(everything))
+		finally:
+			frappe.set_user("Administrator")
+			if perm:
+				perm.delete(ignore_permissions=True)
+			frappe.clear_cache(user=READER)
+
+	def test_a_dashboards_filter_on_a_record_is_part_of_what_is_kept(self):
+		self.keep()
+		self.currency_as_link()
+		spec = {"metrics": [self.sales(aggregate="count")], "group_by": ["currency"]}
+		everything, _sent = self.sent_by(spec)
+		record = engine.RecordFilter("currency", "Currency", "=", "USD")
+		usd, sent = self.sent_by(spec, engine.RunOptions(record_filters=(record,)))
+		self.assertTrue(sent)
+		self.assertEqual([r[0] for r in usd["rows"]], ["USD"])
+		again, sent = self.sent_by(spec)
+		self.assertEqual(sent, [])
+		self.assertEqual(figures(again), figures(everything))
+
+	def test_a_column_or_a_role_taken_away_stops_the_next_read_whatever_is_kept(self):
+		self.keep()
+		self.readers_for_this_test()
+		spec = {"metrics": [self.sales(aggregate="count")], "group_by": ["territory"]}
+		frappe.set_user(READER)
+		self.sent_by(spec)
+		_again, sent = self.sent_by(spec)
+		self.assertEqual(sent, [])
+		frappe.set_user("Administrator")
+		# the column left out of the Dataset: a chart that names it is refused before any query
+		doc = frappe.get_doc("Dataset", self.invoices)
+		kept_column = next(c for c in doc.columns if c.fieldname == "territory").as_dict()
+		doc.columns = [c for c in doc.columns if c.fieldname != "territory"]
+		doc.save()
+		try:
+			frappe.set_user(READER)
+			with self.assertRaises(frappe.ValidationError):
+				self.sent_by(spec)
+		finally:
+			frappe.set_user("Administrator")
+			doc = frappe.get_doc("Dataset", self.invoices)
+			doc.append("columns", {k: v for k, v in kept_column.items() if k not in ("name", "idx")})
+			doc.save()
+		frappe.set_user(READER)
+		self.sent_by(spec)
+		_again, sent = self.sent_by(spec)
+		self.assertEqual(sent, [])
+		# the reader's role taken away from the Dataset: refused, though the result is kept
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("Dataset", self.invoices)
+		doc.roles = [r for r in doc.roles if r.role != ROLE]
+		doc.save()
+		frappe.set_user(READER)
+		with self.assertRaises(frappe.PermissionError):
+			self.sent_by(spec)
+
+	def test_one_deadline_for_a_request(self):
+		spec = {"metrics": [self.sales()], "group_by": ["currency"]}
+		timeouts = []
+		real = datasets.run_read
+
+		def run_read(sql, label, source, timeout, far=False, **kw):
+			if far:
+				timeouts.append((timeout, kw.get("said")))
+			return real(sql, label, source, timeout, far, **kw)
+
+		fresh()
+		with patch.object(datasets, "run_read", run_read):
+			engine.run({"version": 5, **spec})
+		# what is left of the request's 30 seconds, not 15 for each
+		self.assertTrue(timeouts)
+		self.assertTrue(
+			all(16 <= t <= datasets.REQUEST_TIMEOUT and said == 30 for t, said in timeouts), timeouts
+		)
+		# past it, the next far query is not sent and the reader is told the request's limit
+		timeouts.clear()
+		fresh()
+		with patch.object(datasets, "REQUEST_TIMEOUT", 0), patch.object(datasets, "run_read", run_read):
+			with self.assertRaises(datasets.DatasetTooSlow) as said:
+				engine.run({"version": 5, **spec})
+		self.assertEqual(timeouts, [])
+		self.assertIn("ran longer than 0 seconds", str(said.exception))
+		frappe.clear_last_message()
+		# a Stored Dataset's refresh keeps its own limit for each query
+		timeouts.clear()
+		fresh()
+		with datasets.refresh_limits(), patch.object(datasets, "run_read", run_read):
+			engine.run({"version": 5, **spec})
+		self.assertTrue(all(t == datasets.REFRESH_TIMEOUT for t, _said in timeouts), timeouts)
+
+	def test_an_equality_on_a_link_is_written_on_the_far_column_itself(self):
+		for f in (
+			["customer", "=", "C-001"],
+			["customer", "in", ["C-001", "C-002"]],
+			["status", "=", "Paid"],
+		):
+			with self.subTest(f):
+				spec = {"metrics": [self.sales(aggregate="count")], "filters": [f], "group_by": ["currency"]}
+				_pushed, sent = self.same(spec)
+				where = [sql.rsplit("WHERE", 1)[-1] for sql, _n in sent if "_value" in sql]
+				self.assertTrue(where)
+				self.assertTrue(all(f"{f[0]}:bare" in w for w in where), where)
+		# an empty value is no value: left on the column the rows read
+		spec = {"metrics": [self.sales(aggregate="count")], "filters": [["customer", "in", ["", "C-001"]]]}
+		_pushed, sent = self.same(spec)
+		where = [sql.rsplit("WHERE", 1)[-1] for sql, _n in sent if "_value" in sql]
+		self.assertTrue(where)
+		self.assertFalse([w for w in where if "customer:bare" in w], where)
+
+	def test_no_far_query_lists_currencies_a_value_does_not_read(self):
+		# a sum of its own field reads its currencies with its own filters, not every amount's
+		pushed, sent = self.same({"metrics": [self.sales()], "group_by": ["currency", "customer"]})
+		self.assertTrue(pushed["rows"])
+		self.assertFalse([sql for sql, _n in sent if "_h0" in sql], sent)
+
+	def test_converted_rows_read_here_when_a_link_has_too_many_keys(self):
+		"""Rows converted there, then read here for a map too long to send: the far column beside a
+		link (`pushed.bare`) is made here again, not taken for a declared column."""
+		from frappe.analytics import pushed as far
+
+		self.make_rates()
+
+		def by_keys(source, path, head, other, inner, fieldtype):
+			keys = source.keys_of(head)
+			source.add_column(path, fieldtype, head, dict(other.key_values(inner, keys)))
+
+		spec = {"version": 5, "metrics": [self.converted()], "group_by": ["customer.customer_group"]}
+		with patch.object(far, "MAP_KEYS", 0), patch.object(far.FarSource, "add_linked", by_keys):
+			fresh()
+			converted_there = engine.run(spec)
+		self.assert_converted(converted_there)
+		self.assertTrue(converted_there["rows"])
+		self.assertEqual(figures(converted_there), figures(self.read_here(spec)))
 
 	def plain_dataset(self, table, key, columns) -> str:
 		name = f"{table} ({self.source})"

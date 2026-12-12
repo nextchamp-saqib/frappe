@@ -28,7 +28,15 @@ PREFIX = "T184"
 
 
 def source_doc(title: str, settings: dict, **fields) -> dict:
-	return {"doctype": "Data Source", "title": title, "enabled": 1, **settings, **fields}
+	# a far table a test changes is read anew: nothing kept across reads unless a test asks (247)
+	return {
+		"doctype": "Data Source",
+		"title": title,
+		"enabled": 1,
+		"keep_results": "Not kept",
+		**settings,
+		**fields,
+	}
 
 
 def make_source(title: str, settings: dict, **fields):

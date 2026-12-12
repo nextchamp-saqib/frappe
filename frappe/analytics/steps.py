@@ -285,6 +285,10 @@ class StepSource:
 	# links on a result: a Link column's record is looked up as the user, and the value
 	# added as a column of `ds`
 
+	def ensure_currencies(self, names):
+		"""The currencies of the amount columns `names`, listed on their columns before they are read:
+		a far Dataset lists them only when asked (`pushed.FarSource`); every other source has."""
+
 	def keys_of(self, column: str) -> list:
 		column = quoted(column)
 		cursor = self.con.execute(f"SELECT DISTINCT {column} FROM ds WHERE {column} IS NOT NULL")
@@ -662,10 +666,26 @@ class StepQuery:
 			return Criterion.all([self.condition(x) for x in f.items])
 		# a path's column is made by its term: its Link's target is known after
 		term = self.term(f[0])
+		if (bare := self.bare_term(f)) is not None:
+			term = bare
 		column = self.source.columns.get(f[0])
 		target = column.options if column and column.fieldtype == "Link" else None
 		# a step's rows are not in the site's database: its tree is read here
 		return filter_criterion(term, f[1], f[2], self.fieldtype_of(f[0]), target, names=True)
+
+	def bare_term(self, f):
+		"""A far Dataset's column as its table holds it, for `= value` or `in values` where no value
+		is empty: the same rows, and the far database reads the column's index (R482)."""
+		bare_column = getattr(self.source, "bare_column", None)
+		if bare_column is None or f[0] in self.derived or f[1] not in ("=", "in"):
+			return None
+		values = f[2] if f[1] == "in" else [f[2]]
+		if not isinstance(values, list | tuple) or not values:
+			return None
+		if not all(isinstance(v, str) and v for v in values):
+			return None
+		name = bare_column(f[0])
+		return Field(name) if name else None
 
 	def fieldtype_of(self, name) -> str | None:
 		if name in self.derived:
@@ -705,9 +725,11 @@ class StepQuery:
 	def select(self, *terms):
 		return self.source.qb.from_(self.source.table).select(*terms)
 
-	def aggregate(self, filters, interval: str | None, group_by) -> list[dict]:
+	def aggregate(self, filters, interval: str | None, group_by, only=None) -> list[dict]:
 		"""The metric by the period of `interval` and the groups `group_by`, over the rows `filters`
-		keep: `_period`, `_g<i>` and `_value`."""
+		keep: `_period`, `_g<i>` and `_value`. With `only` (a count or a sum's own filters), every
+		group of those rows, its value of the rows `only` keeps too, and how many those are (`_n`):
+		one query where a group with none is kept as 0 (`engine.keeps_empty_groups`)."""
 		metric = self.metric
 		select, groups = [], []
 		if interval:
@@ -719,6 +741,10 @@ class StepQuery:
 			select.append(term.as_(f"_g{i}"))
 			groups.append(self.term(g.key))
 		arg = self.term(metric.field) if metric.field else None
+		if only:
+			kept = Criterion.all(self.conditions(only))
+			select.append(fn.Count(Case().when(kept, 1)).as_("_n"))
+			arg = Case().when(kept, arg if arg is not None else 1)
 		select.append(aggregate_term(metric.aggregate, arg).as_("_value"))
 		q = self.select(*select)
 		for condition in self.conditions(filters):

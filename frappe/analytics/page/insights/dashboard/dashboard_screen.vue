@@ -899,7 +899,10 @@ function report() {
 			label: __("Refresh"),
 			icon: "refresh-cw",
 			kind: "icon",
-			onClick: () => d.refresh_key.value++,
+			onClick: () => {
+				d.fresh_key.value++;
+				d.refresh_key.value++;
+			},
 		});
 		if (d.can_edit.value)
 			actions.push({
@@ -1307,6 +1310,7 @@ const SPAN = {
 								:interval="d.interval.value"
 								:compare="card_compare(d.compare.value)"
 								:refresh_key="d.refresh_key.value"
+								:fresh_key="d.fresh_key.value"
 								:editing="editing"
 								:selected="editing && selected === item._key"
 								:editor="editors[item._key] || null"

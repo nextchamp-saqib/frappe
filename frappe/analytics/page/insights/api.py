@@ -152,24 +152,30 @@ def get_chart_data(
 	draft_filters: str | list | None = None,
 	apart: bool | int = False,
 	compare: str | None = None,
+	fresh: bool | int = False,
 ) -> dict:
 	"""A saved Chart and its whole result, as a card draws it (`frappe.analytics.api.chart_result`):
-	`chart`, `run`, and `result`, or `locked` with the reason."""
+	`chart`, `run`, and `result`, or `locked` with the reason. `fresh`: its card's Refresh, so
+	nothing a far source keeps is shown (`far_cache`)."""
 	check_enabled()
-	return chart_result(
-		chart,
-		filters,
-		time_range,
-		dashboard,
-		interval,
-		start,
-		page_length,
-		way,
-		draft_filters,
-		apart,
-		True,
-		compare=compare,
-	)
+	frappe.local.analytics_fresh = bool(frappe.utils.cint(fresh))
+	try:
+		return chart_result(
+			chart,
+			filters,
+			time_range,
+			dashboard,
+			interval,
+			start,
+			page_length,
+			way,
+			draft_filters,
+			apart,
+			True,
+			compare=compare,
+		)
+	finally:
+		frappe.local.analytics_fresh = False
 
 
 @frappe.whitelist()
@@ -1434,6 +1440,7 @@ def get_data_source(name: str) -> dict:
 		# a Frappe site's: set by its test, and its last sync
 		"frappe_site": bool(doc.frappe_site),
 		"sync_every": doc.sync_every,
+		"keep_results": doc.keep_results,
 		"site_apps": doc.site_apps,
 		"metadata_synced_on": doc.metadata_synced_on,
 		"metadata_error": doc.metadata_error,
@@ -1507,7 +1514,7 @@ def save_data_source(
 	datasets.only_writers()
 	if isinstance(source, str):
 		source = frappe.parse_json(source)
-	values = {f: source.get(f) for f in (*SOURCE_FIELDS, "sync_every") if f in source}
+	values = {f: source.get(f) for f in (*SOURCE_FIELDS, "sync_every", "keep_results") if f in source}
 	if name:
 		doc = frappe.get_doc("Data Source", name)
 		doc.update({k: v for k, v in values.items() if k != "title"})
@@ -1557,9 +1564,11 @@ def make_site_datasets(name: str, picks: str | list) -> dict:
 def sync_site(name: str) -> dict:
 	"""Sync now: read a Frappe site Data Source's metadata again and bring its Datasets in step."""
 	check_enabled()
-	from frappe.analytics import frappe_sites
+	from frappe.analytics import far_cache, frappe_sites
 
 	out = frappe_sites.sync(name, fresh=True)
+	# a person's Sync now: what its charts read is read anew too
+	far_cache.forget(name)
 	return {**out, "source": get_data_source(name)}
 
 

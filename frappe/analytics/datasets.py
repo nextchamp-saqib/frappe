@@ -35,8 +35,10 @@ The rules that make one safe live here, once:
 import contextlib
 import dataclasses
 import datetime
+import functools
 import hashlib
 import json
+import math
 import os
 import re
 import socket
@@ -509,15 +511,77 @@ def read_rows(
 
 def far_read(source: str, sql: str, label: str, timeout: int | None = None) -> tuple[list[str], list]:
 	"""A query the engine wrote for a Dataset's rows on its Data Source (`pushed`), run there as a
-	Dataset's own query runs: read-only, for at most `timeout` (TIMEOUT) seconds. Its values are
-	written in it, so on MariaDB a backslash is read as itself, as Postgres reads one."""
-	return run_read(sql, label, source, timeout, far=True)
+	Dataset's own query runs: read-only, within the request's deadline (`one_deadline`), or for at
+	most `timeout` seconds under a Stored Dataset's refresh. Its values are written in it, so on
+	MariaDB a backslash is read as itself, as Postgres reads one. The answer is kept for the
+	source's "Keep results for" (`far_cache`); `frappe.local.analytics_far_read` says when it was
+	read and whether it was kept from before."""
+	from frappe.analytics import far_cache
+
+	settings = source_settings(source)
+	if not settings or not settings.enabled:
+		# said as any read of it says it
+		return run_read(sql, label, source, timeout, far=True)
+
+	def run():
+		left, said = far_time_left(label, timeout)
+		return run_read(sql, label, source, left, far=True, said=said)
+
+	names, rows, as_of, kept = far_cache.read(settings, sql, run)
+	frappe.local.analytics_far_read = (as_of, kept)
+	return names, rows
 
 
-def run_read(sql: str, label: str, source: str | None, timeout: int | None, far: bool = False):
+# how long all the far queries of one request may take together: a chart's, or a page's call
+REQUEST_TIMEOUT = 30
+
+
+def one_deadline(function):
+	"""The far queries `function` sends, and those of what it calls, end by one deadline,
+	`REQUEST_TIMEOUT` seconds after it begins (R474), not each its own 15 seconds; and one of them
+	sent twice is sent once."""
+
+	@functools.wraps(function)
+	def wrapper(*args, **kwargs):
+		if getattr(frappe.local, "analytics_deadline", None) is not None:
+			return function(*args, **kwargs)
+		frappe.local.analytics_deadline = time.monotonic() + REQUEST_TIMEOUT
+		# a query sent twice in it is sent once (`far_cache`)
+		frappe.local.analytics_far_results = {}
+		try:
+			return function(*args, **kwargs)
+		finally:
+			frappe.local.analytics_deadline = None
+			frappe.local.analytics_far_results = None
+
+	return wrapper
+
+
+def far_time_left(label: str, timeout: int | None) -> tuple[int, int]:
+	"""How long the next far query may run, and the limit a reader is told when it passes: what is
+	left of the request's deadline, or a Stored Dataset's refresh limit inside one."""
+	limits = getattr(frappe.local, "analytics_read_limits", None)
+	deadline = getattr(frappe.local, "analytics_deadline", None)
+	if limits is not None or deadline is None:
+		timeout = timeout or read_limits().timeout
+		return timeout, timeout
+	left = deadline - time.monotonic()
+	if left < 0.5:
+		frappe.throw(too_slow_words(label, REQUEST_TIMEOUT), DatasetTooSlow, title=_("Dataset too slow"))
+	return max(1, math.ceil(left)), REQUEST_TIMEOUT
+
+
+def too_slow_words(label: str, seconds: int) -> str:
+	return _("{0} ran longer than {1} seconds: group or filter in its query").format(label, seconds)
+
+
+def run_read(
+	sql: str, label: str, source: str | None, timeout: int | None, far: bool = False, said: int | None = None
+):
 	"""The column names and rows of one SELECT, on a connection of its own (the caller's transaction
 	is not touched, and only committed rows are read), in that connection's read-only transaction,
-	for at most `timeout` seconds. With `source`, on that Data Source's database."""
+	for at most `timeout` seconds (said as `said` when it passes). With `source`, on that Data
+	Source's database."""
 	timeout = timeout or TIMEOUT
 	kind = sources.kind(source_type(source)) if source else sources.site()
 	db = source_connection(source, label) if source else own_connection()
@@ -538,11 +602,7 @@ def run_read(sql: str, label: str, source: str | None, timeout: int | None, far:
 		raise
 	except Exception as e:
 		if isinstance(e, sources.ReadTooSlow):
-			frappe.throw(
-				_("{0} ran longer than {1} seconds: group or filter in its query").format(label, timeout),
-				DatasetTooSlow,
-				title=_("Dataset too slow"),
-			)
+			frappe.throw(too_slow_words(label, said or timeout), DatasetTooSlow, title=_("Dataset too slow"))
 		# the database's words quote the SQL: only for one who may read it; a reader is told who can help
 		if "System Manager" in frappe.get_roles():
 			frappe.throw(
@@ -721,6 +781,8 @@ def source_settings(name: str):
 			"ssl_mode",
 			"duckdb_file",
 			"file_name",
+			"modified",
+			"keep_results",
 		],
 		as_dict=True,
 	)

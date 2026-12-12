@@ -5,9 +5,10 @@ import { read_from_query } from "../explore/state.js";
 
 const fill = (t, a = []) => t.replace(/\{(\d+)\}/g, (_, i) => a[i]);
 
-/** The read of stored rows that are oldest, of a result's Dataset reads; none when all are live. */
+/** The read of stored rows that are oldest, of a result's Dataset reads; none when all are live.
+ * A far source's figures kept from an earlier read (`kept`, ticket 247) are as old as that read. */
 export function oldest_stored(reads) {
-	const stored = (reads || []).filter((r) => r.stored && r.as_of);
+	const stored = (reads || []).filter((r) => (r.stored || r.kept) && r.as_of);
 	return stored.sort((a, b) => String(a.as_of).localeCompare(String(b.as_of)))[0] || null;
 }
 
@@ -35,11 +36,21 @@ export function every_words(every, __ = fill) {
 	return { Hourly: __("hourly"), Weekly: __("weekly") }[every] || __("daily");
 }
 
+/** How long a far source keeps a chart's figures (its "Keep results for"), in a foot's words. */
+export function keep_words(keep, __ = fill) {
+	return { "15 minutes": __("15 minutes"), "A day": __("a day") }[keep] || __("an hour");
+}
+
 /** A result's foot (Explore, a Dataset's rows): "rows as of 9:00, refreshed daily" for stored
  * rows, else what a live read says ("read from its query now, in 0.4 s"). */
 export function rows_from(reads, __ = fill, { today = "", locale = undefined } = {}) {
 	const stored = oldest_stored(reads);
 	if (!stored) return read_from_query(reads, __);
+	if (!stored.stored)
+		return __("figures as of {0}, kept {1}", [
+			as_of_words(stored.as_of, { today, locale }),
+			keep_words(stored.keep_results, __),
+		]);
 	return __("rows as of {0}, refreshed {1}", [
 		as_of_words(stored.as_of, { today, locale }),
 		every_words(stored.refresh_every, __),

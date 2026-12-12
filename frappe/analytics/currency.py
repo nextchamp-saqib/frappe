@@ -727,6 +727,10 @@ class Amounts:
 				# the step's amounts are in a currency the user may not read: none is said here either
 				self.currency_unread.add(metric.key)
 				return
+			if not (metric.aggregate == "sum" and parts == [metric.field]):
+				# a sum of its own field reads its currencies with its filters (`step_currencies`),
+				# where only its amounts count; anything else takes what the column lists
+				source.ensure_currencies(parts)
 			self.currencies[metric.key] = {
 				c
 				for part in parts

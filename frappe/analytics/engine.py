@@ -272,6 +272,7 @@ class RunOptions:
 	number: bool = False
 
 
+@datasets.one_deadline
 def run(spec: Spec | dict | str, options: RunOptions | None = None) -> dict:
 	if not isinstance(spec, Spec):
 		spec = parse(spec)
@@ -520,7 +521,10 @@ class Query:
 		self.shows_how = set()  # saved metrics shown another way: their column's label says how
 		# a value's id -> (what narrowed it: a formula's or a variant's label, the fields it named)
 		self.narrowed_by = {}
-		self.requested = [self.resolve(m, m.key) for m in spec.metrics]
+		# built one by one: a value resolved after the first asks which source the first reads (`other_source`)
+		self.requested = []
+		for m in spec.metrics:
+			self.requested.append(self.resolve(m, m.key))
 		self.given = {m.key: m for m in spec.metrics}
 		self.skipped_filters = []
 		self.request_interval(options.interval)
@@ -637,7 +641,7 @@ class Query:
 		if isinstance(resolved, AggregateMetric) and resolved.dataset:
 			# read as an earlier step's rows, so everything a step can do works on it; in one
 			# currency, as rows whose amount is converted (`datasets.converted`)
-			within = self.convert_window() if resolved.convert else None
+			within = self.convert_window(resolved) if resolved.convert else None
 			resolved = replace(resolved, step=dataset_step(self.steps, resolved.dataset, resolved, within))
 		elif isinstance(resolved, AggregateMetric) and resolved.doctype and self.reads_rows(resolved):
 			# its rows read as a step's: what the site's database cannot do with them runs in DuckDB
@@ -1742,16 +1746,30 @@ class Query:
 			out[m.key] = {"period": period, "to": str(last)}
 		return out
 
-	def convert_window(self) -> tuple[str | None, str | None] | None:
+	def convert_window(self, metric=None) -> tuple[str | None, str | None] | None:
 		"""The days a value in one currency reads, for its check that each row has a rate: a row of
 		another year without one does not undo it. None, every row, for no range or a fiscal one,
-		whose days need the query's Company (`date_bounds` is read once, after every value)."""
+		whose days need the query's Company (`date_bounds` is read once, after every value). A
+		value of a Dataset (`metric`) is narrowed by its own and the chart's filters on its date
+		too: "on or after 1 June" checks no row before (R484)."""
 		r = self.range
-		if r is None or getattr(r, "unit", None) == "fiscal_year":
-			return None
-		start, end = range_bounds(r, interval=self.range_interval())
 		day = lambda d: str(d.date() if isinstance(d, datetime.datetime) else d) if d else None  # noqa: E731
-		return day(start), day(end)
+		start = end = None
+		if r is not None and getattr(r, "unit", None) != "fiscal_year":
+			start, end = (day(d) for d in range_bounds(r, interval=self.range_interval()))
+		if metric is not None and metric.date_field:
+			# only the chart's filters the value takes: one about another source's rows narrows none of its own
+			taken = [
+				f
+				for f in self.filters
+				if not any(self.filter_elsewhere(metric, name) for name in filter_fields(f))
+			]
+			low, high = filtered_days(metric.date_field, [*taken, *metric.filters])
+			start = max(filter(None, (start, low)), default=None)
+			end = min(filter(None, (end, high)), default=None)
+		if start is None and end is None:
+			return None
+		return start, end
 
 	def hourly(self) -> bool:
 		return self.interval == "hour" or (isinstance(self.range, RollingRange) and self.range.unit == "hour")
@@ -2393,6 +2411,8 @@ class Query:
 				source, on_result = self.step_plan(metric)
 
 				def apart(name, source=source):
+					if name in source.columns:
+						source.ensure_currencies([name])
 					return step_column_apart(source.columns.get(name))
 
 				names = filter_fields_of(*on_result)
@@ -2737,8 +2757,16 @@ class Query:
 				query.aggregate([*on_result, before], None, self.group_by), by_period=False
 			)
 			values = self.balances(values, opening)
-		else:
-			values = self.collect(query.aggregate(on_result, self.interval, self.group_by))
+		groups = None
+		if not opening_at:
+			own = len(metric.filters)
+			if self.keeps_empty_groups(metric) and getattr(source, "pushed", False):
+				# a far query each costs a read of the far table: the groups and the value in one
+				rows = query.aggregate(on_result[own:], self.interval, self.group_by, only=on_result[:own])
+				values = self.collect([r for r in rows if r["_n"]])
+				groups = self.collect(rows)
+			else:
+				values = self.collect(query.aggregate(on_result, self.interval, self.group_by))
 			if self.is_balance(metric):
 				values = self.balances(values, {})
 		for g in self.group_by:
@@ -2748,9 +2776,11 @@ class Query:
 			self.keep_range_order(g)
 		if self.keeps_empty_groups(metric):
 			# the step's own filters come first in `on_result`
-			for key in self.collect(
-				query.aggregate(on_result[len(metric.filters) :], self.interval, self.group_by)
-			):
+			if groups is None:
+				groups = self.collect(
+					query.aggregate(on_result[len(metric.filters) :], self.interval, self.group_by)
+				)
+			for key in groups:
 				values.setdefault(key, 0)
 		return values
 
@@ -3570,6 +3600,33 @@ def load_step(name: str, steps: dict, record_filters=(), pushed=()) -> StepSourc
 	if key not in cache:
 		cache[key] = run_step(name, steps, list(pushed), record_filters=record_filters)
 	return cache[key]
+
+
+def filtered_days(date_field: str, filters) -> tuple[str | None, str | None]:
+	"""The first and last day plain filters on `date_field` let through, as days, each None when
+	they set none; a bound that is not a plain day (a relative one) sets none."""
+	low = high = None
+
+	def as_day(value):
+		try:
+			return str(frappe.utils.getdate(value)) if value else None
+		except Exception:
+			return None
+
+	for f in filters:
+		if isinstance(f, AnyOf | AllOf) or f[0] != date_field:
+			continue
+		op, value = f[1], f[2]
+		if op in (">=", ">", "=") and (d := as_day(value)):
+			low = max(low or d, d)
+		if op in ("<=", "<", "=") and (d := as_day(value)):
+			high = min(high or d, d)
+		if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
+			if d := as_day(value[0]):
+				low = max(low or d, d)
+			if d := as_day(value[1]):
+				high = min(high or d, d)
+	return low, high
 
 
 def dataset_step(

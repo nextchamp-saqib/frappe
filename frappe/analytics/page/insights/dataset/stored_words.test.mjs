@@ -77,3 +77,29 @@ test("a failed refresh is said only where the server says why", () => {
     "Refresh failed: read live for now"
   );
 });
+
+test("a far source's kept figures say their age on a card and in a foot (ticket 247)", () => {
+  const kept = [
+    { name: "Live", as_of: "2026-12-06 10:00:00" },
+    {
+      name: "Sales Invoice (ERP)",
+      kept: true,
+      as_of: "2026-12-06 09:12:00",
+      keep_results: "An hour",
+    },
+  ];
+  assert.equal(card_as_of(kept, undefined, { today }), "as of 09:12");
+  assert.equal(
+    rows_from(kept, undefined, { today }),
+    "figures as of 09:12, kept an hour"
+  );
+  // read now, not kept: a live read says nothing of an age
+  assert.equal(
+    card_as_of(
+      [{ name: "X", as_of: "2026-12-06 10:00:00", pushed: true }],
+      undefined,
+      { today }
+    ),
+    ""
+  );
+});

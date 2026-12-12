@@ -209,6 +209,7 @@ def query(
 	return public(result, as_dict=frappe.utils.cint(as_dict))
 
 
+@datasets.one_deadline
 def query_result(
 	spec,
 	filters=None,
@@ -326,6 +327,7 @@ def get_chart_data(
 	return public(out["result"], as_dict=frappe.utils.cint(as_dict))
 
 
+@datasets.one_deadline
 def chart_result(
 	chart: str,
 	filters=None,
@@ -2038,6 +2040,8 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 	for name in engine.filter_fields_of(*query.filters):
 		if name not in source.columns and name not in derived and "." not in name:
 			frappe.throw(no_column_words(source.label, name))
+	# a far source lists an amount's currencies when asked: a shown amount's are said (`currencies`)
+	source.ensure_currencies([c for c in columns if c in source.columns])
 	out_columns = []
 	for c in columns:
 		meta = dq.column_meta(c)
@@ -2070,9 +2074,9 @@ def step_rows(query: Rows, start: int, limit: int, source: StepSource | None = N
 		order_by=[(o.by, o.order) for o in query.order_by],
 	)
 	# a filter on an amount of several currencies compares each row in its own (critic 5 A-2)
-	apart = [
-		n for n in engine.filter_fields_of(*query.filters) if engine.step_column_apart(source.columns.get(n))
-	]
+	filtered = [n for n in engine.filter_fields_of(*query.filters) if n in source.columns]
+	source.ensure_currencies(filtered)
+	apart = [n for n in filtered if engine.step_column_apart(source.columns.get(n))]
 	# the step's own filters say it too, whichever step is shown (critic 6 #5)
 	apart += [n for n in (source.result.get("in_each_currency") or {}).get("filters", ()) if n not in apart]
 	return {
