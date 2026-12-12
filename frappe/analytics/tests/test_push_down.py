@@ -17,6 +17,8 @@ from frappe.analytics.tests.test_frappe_site import FarSite, build, far_tables
 from frappe.analytics.tests.test_saved_columns import save_column
 
 PREFIX = "T243"
+# a plain far table keyed by a number, and one whose Link points at it
+PLAIN = ("t243_kinds", "t243_lines")
 
 
 # what a request keeps of the Datasets it read (`terms.local_dict`)
@@ -97,7 +99,7 @@ class PushDownKind:
 		delete_datasets()
 		frappe.delete_doc("Data Source", cls.source, force=True, ignore_missing=True)
 		frappe.db.commit()
-		cls.far.drop(far_tables())
+		cls.far.drop([*far_tables(), *PLAIN])
 		super().tearDownClass()
 
 	@classmethod
@@ -248,6 +250,10 @@ class PushDownKind:
 				],
 				"group_by": ["currency"],
 			},
+			"a Dataset's link to itself": {
+				"metrics": [{"key": "n", "dataset": self.ds("Customer Group"), "aggregate": "count"}],
+				"group_by": ["parent_customer_group.is_group"],
+			},
 			"a value of another Dataset": {
 				"metrics": [
 					{"key": "customers", "dataset": self.customers, "aggregate": "count"},
@@ -374,6 +380,87 @@ class PushDownKind:
 						"filters": [["customer", "like", f"{value}%"]],
 					}
 				)
+
+	def test_a_plain_table_with_a_number_key_and_empty_values_last(self):
+		number, text = self.far.column_type("Int"), self.far.column_type("Data")
+		amount = self.far.column_type("Currency")
+		self.far.create(
+			PLAIN[0], {"id": number, "label": text}, [{"id": 1, "label": "One"}, {"id": 2, "label": "Two"}]
+		)
+		self.far.create(
+			PLAIN[1],
+			{"id": number, "kind_id": number, "amount": amount, "note": text},
+			[
+				{"id": 1, "kind_id": 1, "amount": 10, "note": "b"},
+				{"id": 2, "kind_id": 2, "amount": 7, "note": None},
+				{"id": 3, "kind_id": 2, "amount": 5, "note": "a"},
+				{"id": 4, "kind_id": None, "amount": 1, "note": ""},
+			],
+		)
+		kinds = self.plain_dataset(PLAIN[0], "id", [("id", "Int", None), ("label", "Data", None)])
+		lines = self.plain_dataset(
+			PLAIN[1],
+			"id",
+			[
+				("id", "Int", None),
+				("kind_id", "Link", kinds),
+				("amount", "Float", None),
+				("note", "Data", None),
+			],
+		)
+		self.same(
+			{
+				"metrics": [{"key": "a", "dataset": lines, "aggregate": "sum", "field": "amount"}],
+				"group_by": ["kind_id.label"],
+			}
+		)
+		# a quotient of whole numbers keeps its decimals there as here
+		self.same(
+			{
+				"metrics": [{"key": "a", "dataset": lines, "aggregate": "sum", "field": "third"}],
+				"calculated": [{"key": "third", "arithmetic": "{id} / 3"}],
+			}
+		)
+		from frappe.analytics.api import list_rows
+		from frappe.analytics.spec import parse_rows
+
+		def rows(direction):
+			spec = {"version": 2, "source": {"dataset": lines}, "columns": ["id", "note"]}
+			spec["order_by"] = [{"by": "note", "order": direction}]
+			return list_rows(parse_rows(spec), engine.RunOptions())["rows"]
+
+		for direction in ("asc", "desc"):
+			fresh()
+			pushed = rows(direction)
+			fresh()
+			frappe.local.analytics_read_here = True
+			here = rows(direction)
+			frappe.local.analytics_read_here = False
+			self.assertEqual(pushed, here, direction)
+			self.assertIsNone(pushed[-1]["note"] if isinstance(pushed[-1], dict) else pushed[-1][-1])
+
+	def plain_dataset(self, table, key, columns) -> str:
+		name = f"{table} ({self.source})"
+		frappe.get_doc(
+			{
+				"doctype": "Dataset",
+				"dataset_name": name,
+				"kind": "Table",
+				"data_source": self.source,
+				"table": table,
+				"key_column": key,
+				"columns": [
+					{
+						"fieldname": f,
+						"label": f,
+						"fieldtype": t,
+						**({"link_to": "Dataset", "options": o} if o else {}),
+					}
+					for f, t, o in columns
+				],
+			}
+		).insert()
+		return name
 
 	def give_readers(self):
 		for name in (

@@ -29,7 +29,7 @@ from frappe.analytics.spec import (
 	is_date,
 	parse_formula,
 )
-from frappe.analytics.terms import DATE_TYPES, MARIADB, POSTGRES, Position, RowsTerm
+from frappe.analytics.terms import DATE_TYPES, MARIADB, POSTGRES, Fraction, Position, RowsTerm
 from frappe.database.query import IS_SET_EMPTY_VALUES
 from frappe.query_builder.custom import DateTrunc
 from frappe.query_builder.functions import Coalesce, DateDiff, Locate
@@ -290,6 +290,8 @@ class Column:
 		if name == "Mult":
 			return a * b
 		# a whole number divided by another stays exact; by 0 it is empty
+		if self.on_rows:
+			return Fraction(a) / fn.NullIf(b, 0)
 		return (a * ValueWrapper(1.0)) / fn.NullIf(b, 0)
 
 	# currency (standard 4: no number adds amounts of currencies a reader cannot tell apart)

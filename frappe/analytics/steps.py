@@ -14,7 +14,7 @@ from pypika import Order, Table
 from pypika import Query as PlainQuery
 from pypika import functions as fn
 from pypika.analytics import RowNumber
-from pypika.terms import Criterion, Field, Term
+from pypika.terms import Case, Criterion, Field, Term
 
 import frappe
 from frappe import _
@@ -711,11 +711,16 @@ class StepQuery:
 		for condition in self.conditions(filters):
 			q = q.where(condition)
 			count = count.where(condition)
+		# no value last either way, as DuckDB orders: MariaDB and Postgres put it first one way each
 		for by, direction in order_by or ():
-			q = q.orderby(self.term(by), order=Order.asc if direction == "asc" else Order.desc)
+			term = self.term(by)
+			q = q.orderby(Case().when(term.isnull(), 1).else_(0))
+			q = q.orderby(term, order=Order.asc if direction == "asc" else Order.desc)
 		# every column breaks ties, so pages neither repeat nor skip a row
 		sorted_by = {by for by, _d in order_by or ()}
-		q = q.orderby(*(Field(f) for f in fields if f not in sorted_by))
+		for f in fields:
+			if f not in sorted_by:
+				q = q.orderby(Case().when(Field(f).isnull(), 1).else_(0), Field(f))
 		q = q.limit(limit).offset(start)
 		total = self.source.run(count)[0]["_n"]
 		return self.source.run(q), total

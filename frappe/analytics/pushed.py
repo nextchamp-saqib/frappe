@@ -153,7 +153,6 @@ class FarSource(datasets.DatasetSource):
 				steps.StepSource.add_column(self, name, self.columns[name].fieldtype, head, mapping)
 			else:
 				steps.StepSource.add_column(self, *made[1:])
-		self.made = []
 		self.read |= {
 			"rows": self._con.execute("SELECT count(*) FROM ds").fetchone()[0],
 			"pushed": False,
@@ -232,9 +231,14 @@ class FarSource(datasets.DatasetSource):
 			alias = f"m{i}"
 			if made[0] == "join":
 				_kind, name, head, other, inner = made
-				joins.append(
-					f"LEFT JOIN ({other.base_sql()}) {alias} ON {alias}.{q(other.key_column)} = {exprs[head]}"
-				)
+				key, link = f"{alias}.{q(other.key_column)}", exprs[head]
+				# as the rows here compare them, as text; a far DocType's name is text already, and
+				# left uncast its index finds each row
+				if not other.synced_key():
+					key, link = self.text(key), self.text(link)
+				elif not self.synced_link(head):
+					link = self.text(link)
+				joins.append(f"LEFT JOIN ({other.base_sql()}) {alias} ON {key} = {link}")
 				exprs[name] = f"{alias}.{q(inner)}"
 				continue
 			_kind, name, fieldtype, key, mapping, zero = made
@@ -252,7 +256,9 @@ class FarSource(datasets.DatasetSource):
 		where = []
 		for fieldname, allowed in self.allowed.items():
 			names = ", ".join(self.literal(n) for n in sorted(allowed))
-			kept = f"{exprs[fieldname]} IN ({names})"
+			# byte for byte, as the rows here keep them: never MariaDB's case-blind, space-padded match
+			value = f"BINARY {exprs[fieldname]}" if self.db_type == MARIADB else exprs[fieldname]
+			kept = f"{value} IN ({names})"
 			if frappe.get_system_settings("apply_strict_user_permissions"):
 				where.append(kept)
 			else:
@@ -315,11 +321,32 @@ class FarSource(datasets.DatasetSource):
 			and isinstance(other, FarSource)
 			and other.pushed
 			and other.doc.data_source == self.doc.data_source
+			# a join never reaches back to this Dataset: its subquery would hold itself
+			and self not in other.joined()
 		):
 			self.made.append(("join", path, head, other, inner))
 			return
 		keys = self.keys_of(head)
 		self.add_column(path, fieldtype, head, dict(other.key_values(inner, keys)))
+
+	def joined(self) -> set:
+		"""This Dataset and every Dataset its far subquery joins, and theirs."""
+		out = {self}
+		for made in self.made:
+			if made[0] == "join" and made[3] not in out:
+				out |= made[3].joined()
+		return out
+
+	def synced_key(self) -> bool:
+		"""A far DocType's own name as the key: text, never empty, the far table's index."""
+		return bool(self.doc.get("source_doctype")) and self.key_column == "name"
+
+	def synced_link(self, fieldname: str) -> bool:
+		return bool(self.doc.get("source_doctype")) and self.types.get(fieldname) == "Link"
+
+	def repeated_key(self):
+		# a far DocType's name is its table's primary key: no two rows hold one
+		return None if self.synced_key() else super().repeated_key()
 
 	def say_currencies(self):
 		"""Each amount column whose rows say their own currency lists the currencies of the rows the

@@ -322,6 +322,13 @@ class AsText(RowsTerm):
 		return f"CAST({value} AS {'CHAR' if db == MARIADB else 'VARCHAR'})"
 
 
+class Fraction(RowsTerm):
+	"""A number to divide in floating point: MariaDB's `x * 1.0` keeps 5 decimals of a quotient."""
+
+	def sql(self, db, value):
+		return f"CAST({value} AS DOUBLE)" if db == MARIADB else f"(({value})*1.0)"
+
+
 class Position(RowsTerm):
 	"""Where `needle` first is in `text`, from 1; 0 when it is not."""
 
