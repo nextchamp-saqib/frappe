@@ -489,7 +489,7 @@ function open_filter_row(el) {
 // a colour scale's words, by the value it stores
 const SCALES = {
 	sequential: __("Light to dark"),
-	diverging: __("Red below zero, blue above"),
+	diverging: __("Red to blue"),
 };
 function open_scale(el, v) {
 	choices(

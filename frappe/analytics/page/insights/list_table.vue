@@ -590,6 +590,11 @@ defineExpose({ anchor: (row) => anchors[key_of(row)] || null, box, slide });
 							:aria-label="__('Filter {0}', [c.label])"
 							:data-filter="c.key"
 							@update:model-value="(text) => emit('filter', c.key, text)"
+							@keydown.esc="
+								(e) =>
+									filters[c.key] &&
+									(e.stopPropagation(), emit('filter', c.key, ''))
+							"
 						>
 							<template #prefix>
 								<span

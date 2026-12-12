@@ -26,7 +26,7 @@
  *   totals       Boolean, default true. Table: the total row.
  *   color_scale  {value's key: "sequential" | "diverging"}. Table: each cell of the value tinted
  *                by its place between the column's least and most; "diverging", by its distance
- *                from zero, below it one hue and above it another, zero untinted.
+ *                from zero, red below it and blue above, zero untinted.
  *   filter_row   Boolean. Table: a row of filters under its head; what a reader types there
  *                (`env.narrow`) is their own and narrows the rows, the total row adding up those.
  *   show_legend  Boolean, default true. Shows the legend when there is more than one series.
