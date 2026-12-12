@@ -131,6 +131,23 @@ class TestSnapshots(IntegrationTestCase):
 
 	# how a level reads by period
 
+	def test_a_limit_keeps_every_period_of_a_group_with_no_level_at_the_end(self):
+		"""a2 left after April: over Jan to June it has no level at the end, which is what the groups
+		are ranked by, yet a limit of 10 shows every row the table has without one (R485); a change
+		ranks by its own value."""
+		months = {"from": "2024-01-01", "to": "2024-06-30"}
+		whole = run(spec(revenue(), interval="month", range=months, group_by=["account"]))
+		limited = run(spec(revenue(), interval="month", range=months, group_by=["account"], limit=10))
+		self.assertEqual(limited["rows"], whole["rows"])
+		self.assertIn("a2", {r[1] for r in limited["rows"]})
+		# two accounts: a1 and a3 lead in June, a2 has none then and is left out
+		two = run(spec(revenue(), interval="month", range=months, group_by=["account"], limit=2))
+		self.assertEqual({r[1] for r in two["rows"]}, {"a1", "a3"})
+		both = (revenue(), revenue(key="chg", show_as="change"))
+		changes = run(spec(*both, interval="month", range=months, group_by=["account"]))
+		limited = run(spec(*both, interval="month", range=months, group_by=["account"], limit=10))
+		self.assertEqual(limited["rows"], changes["rows"])
+
 	def test_each_month_is_its_own_bills_as_plain_sql_reads_them(self):
 		with self.freeze_time(TODAY):
 			got = values(

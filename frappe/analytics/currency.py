@@ -707,11 +707,16 @@ class Amounts:
 			source, _on_result = self.c.step_plan(metric)
 			parts = [metric.field]
 			if metric.field not in source.result_columns:
-				from frappe.analytics.datasets import amount_parts
+				from frappe.analytics.datasets import amount_parts, as_it_is, named_currency
 
 				# a saved arithmetic of amounts is in their currency (ticket 220, C1)
 				parts = amount_parts(source.result_columns, self.c.derived, metric.field, metric.label)
 				if not parts:
+					return
+				code = named_currency(self.c.derived, metric.field)
+				if code and not any(as_it_is(p) in source.columns for p in parts):
+					# or in the one it names, its formula's (R479); converted rows are in theirs
+					self.currencies[metric.key] = {code}
 					return
 			inner = source.result_columns[parts[0]]
 			if inner.get("currency_unread"):

@@ -42,6 +42,7 @@ import re
 import socket
 import threading
 import time
+import typing
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -72,6 +73,33 @@ TABLE_NAME = re.compile(r"[^.`\"\x00]{1,64}(\.[^.`\"\x00]{1,64})?")
 # a Stored Dataset's rows: a refresh is a background job, so it reads more, for longer, than a view
 STORED_MAX_ROWS = 1_000_000
 REFRESH_TIMEOUT = 300
+
+
+class ReadLimits(typing.NamedTuple):
+	"""How long a query a Dataset's rows are read by may run, and how many rows it may give."""
+
+	timeout: int
+	rows: int
+
+
+def read_limits() -> ReadLimits:
+	"""The limits of the reads the engine sends now: a view's, or, inside `refresh_limits`, those
+	of a Stored Dataset's save and refresh (R483)."""
+	return getattr(frappe.local, "analytics_read_limits", None) or ReadLimits(TIMEOUT, MAX_ROWS)
+
+
+@contextlib.contextmanager
+def refresh_limits():
+	"""Inside, the engine's reads run under a Stored Dataset's refresh limits: its steps over a far
+	Dataset are queried there for up to `REFRESH_TIMEOUT` seconds and `STORED_MAX_ROWS` groups."""
+	kept = getattr(frappe.local, "analytics_read_limits", None)
+	frappe.local.analytics_read_limits = ReadLimits(REFRESH_TIMEOUT, STORED_MAX_ROWS)
+	try:
+		yield
+	finally:
+		frappe.local.analytics_read_limits = kept
+
+
 REFRESH_EVERY = {
 	"Hourly": datetime.timedelta(hours=1),
 	"Daily": datetime.timedelta(days=1),
@@ -479,11 +507,11 @@ def read_rows(
 	return names, plain_rows(names, rows, label)
 
 
-def far_read(source: str, sql: str, label: str) -> tuple[list[str], list]:
+def far_read(source: str, sql: str, label: str, timeout: int | None = None) -> tuple[list[str], list]:
 	"""A query the engine wrote for a Dataset's rows on its Data Source (`pushed`), run there as a
-	Dataset's own query runs: read-only, for at most TIMEOUT seconds. Its values are written in it,
-	so on MariaDB a backslash is read as itself, as Postgres reads one."""
-	return run_read(sql, label, source, None, far=True)
+	Dataset's own query runs: read-only, for at most `timeout` (TIMEOUT) seconds. Its values are
+	written in it, so on MariaDB a backslash is read as itself, as Postgres reads one."""
+	return run_read(sql, label, source, timeout, far=True)
 
 
 def run_read(sql: str, label: str, source: str | None, timeout: int | None, far: bool = False):
@@ -1197,7 +1225,8 @@ def spec_step(doc, system: bool = False) -> StepSource:
 	steps_of[name] = dataclasses.replace(spec, steps={})
 	if not system:
 		return run_step(name, steps_of)
-	with as_system():
+	limits = refresh_limits() if doc.get("refresh") == "Stored" else contextlib.nullcontext()
+	with as_system(), limits:
 		return run_step(name, steps_of)
 
 
@@ -1704,6 +1733,12 @@ HELD = "_held"
 RATE_COLUMNS = ("from_currency", "to_currency", "date", "exchange_rate")
 
 
+def missing_rate_columns(have) -> list[str]:
+	"""The rates' columns that the columns `have` lack. The date may be `period`, as a Dataset made
+	from a query grouped by a period names it, each rate taken from the period's first day (R480)."""
+	return [c for c in RATE_COLUMNS if c not in have and not (c == "date" and "period" in have)]
+
+
 def converted(key: str, step) -> StepSource:
 	"""The rows of the Dataset `step.dataset` the user reads, in one currency (`converted_rows`).
 	Read once per request and user."""
@@ -1722,16 +1757,20 @@ def converted_rows(key: str, plain: StepSource, step) -> StepSource:
 	the rows as they are, one figure per currency (R1), and why, kept for the result to say
 	(`not_converted`)."""
 	if not can_read_rates(step.convert):
-		why, table = _("You cannot read the rates in {0}").format(frappe.bold(_(step.convert.rates))), None
+		why, out = _("You cannot read the rates in {0}").format(frappe.bold(_(step.convert.rates))), None
+	elif getattr(plain, "pushed", False) and (far := plain.converted(key, step)):
+		# rows on a far database convert there, the rates sent with the query (R478)
+		why, out = far
 	else:
 		why, table = convert_rows(plain, step)
+		out = None if why else in_one_currency(key, plain, step, table)
 	if why:
 		local_dict("analytics_not_converted")[key] = why
 		return plain
 	# a read of these rows over other days that did not convert, earlier in the request, is not this
 	# one's (ticket 221)
 	local_dict("analytics_not_converted").pop(key, None)
-	return in_one_currency(key, plain, step, table)
+	return out
 
 
 def can_read_rates(convert) -> bool:
@@ -1772,17 +1811,18 @@ def rate_rows(convert):
 			}
 		)
 	rates = source(f"dataset:{convert.rates}", convert.rates)
-	if missing := [c for c in RATE_COLUMNS if c not in rates.columns]:
+	if missing := missing_rate_columns(rates.columns):
 		frappe.throw(
 			_("Dataset {0} holds no rates: it needs the columns {1}; it lacks {2}").format(
 				frappe.bold(convert.rates), ", ".join(RATE_COLUMNS), ", ".join(missing)
 			)
 		)
+	day = steps.quoted("date" if "date" in rates.columns else "period")
 	# R241: two rates of one pair on one day, the last row read
 	return rates.con.execute(
-		"SELECT from_currency AS f, to_currency AS t, CAST(date AS DATE) AS d,"
+		f"SELECT from_currency AS f, to_currency AS t, CAST({day} AS DATE) AS d,"
 		" CAST(exchange_rate AS DOUBLE) AS rate, row_number() OVER () AS n FROM ds"
-		" WHERE from_currency IS NOT NULL AND to_currency IS NOT NULL AND date IS NOT NULL"
+		f" WHERE from_currency IS NOT NULL AND to_currency IS NOT NULL AND {day} IS NOT NULL"
 		" AND exchange_rate IS NOT NULL AND exchange_rate <> 0"
 	).fetch_arrow_table()
 
@@ -1846,13 +1886,15 @@ def amount_parts(columns: dict, derived: dict, field: str, label: str) -> list[s
 	for name in c.names():
 		if name in derived:
 			inner = amount_parts(columns, derived, name, label)
+			# a column that names its currency is in it, whatever its amounts say (R479)
+			code = named_currency(derived, name)
 			for part in inner or ():
-				said.setdefault(currency_said(columns.get(part)), part)
+				said.setdefault(code or currency_said(columns.get(part)), part)
 			parts += inner or ()
 		elif where := currency_said(columns.get(name)):
 			said.setdefault(where, name)
 			parts.append(name)
-	if len(said) > 1:
+	if len(said) > 1 and not named_currency(derived, field):
 		(a, x), (b, y) = list(said.items())[:2]
 		frappe.throw(
 			_(
@@ -1868,6 +1910,18 @@ def amount_parts(columns: dict, derived: dict, field: str, label: str) -> list[s
 			title=_("Column"),
 		)
 	return list(dict.fromkeys(parts)) or None
+
+
+def named_currency(derived: dict, field: str) -> str | None:
+	"""The currency code a saved arithmetic column names: its value is an amount in that currency,
+	whatever currency the amounts it reads are in, as the formula makes it (an amount times a rate
+	column, naming USD, is in USD) (R479)."""
+	from frappe.analytics.spec import Arithmetic
+
+	c = derived.get(field)
+	if isinstance(c, Arithmetic) and c.currency and is_currency_code(c.currency):
+		return c.currency
+	return None
 
 
 def check_rates(convert, label: str):
@@ -1890,7 +1944,7 @@ def check_rates(convert, label: str):
 				)
 			)
 		have = {c.fieldname for c in frappe.get_cached_doc("Dataset", convert.rates).columns}
-	if missing := [c for c in RATE_COLUMNS if c not in have]:
+	if missing := missing_rate_columns(have):
 		frappe.throw(
 			_("{0} {1} holds no rates: it needs the columns {2}; it lacks {3}").format(
 				_(convert.rates_kind), frappe.bold(convert.rates), ", ".join(RATE_COLUMNS), ", ".join(missing)
@@ -1919,16 +1973,28 @@ def saved_of(plain, step) -> dict:
 	return {}
 
 
-def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
-	"""The rows of `plain` with `step.field` converted (an Arrow table), or why not: the first row
-	with an amount and no rate, by date."""
-	field, to, rates_name = step.field, step.convert.to, step.convert.rates
+class ToConvert(typing.NamedTuple):
+	"""What a value in one currency converts on rows (`to_convert`): the name the words give them,
+	the amount columns, and where each row's currency is: a column of the rows, or a code."""
+
+	name: str
+	amounts: list[str]
+	currency_field: str | None
+	currency: str | None
+
+
+def to_convert(plain: "StepSource", step) -> ToConvert | str:
+	"""The amounts of `plain` that `step.field` converts, or why none can be: the user cannot read
+	their currency. Refuses a field that is no amount and a date that is no date."""
+	field, to = step.field, step.convert.to
 	# what the words name: the Dataset, or the DocType whose rows these are
 	name = getattr(plain, "dataset", None) or plain.label
 	column = plain.result_columns.get(field)
 	amounts = [field]
+	saved = saved_of(plain, step)
+	named = None if column else named_currency(saved, field)
 	if not column or column.get("fieldtype") != "Currency":
-		parts = amount_parts(plain.result_columns, saved_of(plain, step), field, name)
+		parts = amount_parts(plain.result_columns, saved, field, name)
 		if not parts:
 			frappe.throw(
 				_("{0} of {1} is not an amount in a currency: it is not converted").format(
@@ -1944,15 +2010,29 @@ def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
 				frappe.bold(name), frappe.bold(step.date_field)
 			)
 		)
+	if named:
+		# its formula makes each row's amounts that currency: each converts from it (R479)
+		return ToConvert(name, amounts, None, named)
 	if not column.get("currency_field") and not column.get("currency"):
 		return _("You cannot read the currency of {0}, so it has no rate to {1}").format(
 			frappe.bold(column.get("label") or field), to
-		), None
+		)
+	said = plain.columns[field]
+	return ToConvert(name, amounts, said.get("currency_field"), said.get("currency"))
+
+
+def convert_rows(plain: "DatasetSource", step) -> tuple[str | None, object]:
+	"""The rows of `plain` with `step.field` converted (an Arrow table), or why not: the first row
+	with an amount and no rate, by date."""
+	to, rates_name = step.convert.to, step.convert.rates
+	plan = to_convert(plain, step)
+	if isinstance(plan, str):
+		return plan, None
+	name, amounts = plan.name, plan.amounts
 	rates = rate_rows(step.convert)
 	quoted = [steps.quoted(a) for a in amounts]
 	# the column each row's currency is in, as the rows name it
-	said = plain.columns[field]
-	of = steps.quoted(said["currency_field"]) if said.get("currency_field") else sql_text(said["currency"])
+	of = steps.quoted(plan.currency_field) if plan.currency_field else sql_text(plan.currency)
 	code = sql_text(to)
 	con = plain.con
 	con.register("_rates", rates)
@@ -2025,11 +2105,22 @@ def in_one_currency(key: str, plain: "DatasetSource", step, table) -> "DatasetSo
 	import duckdb
 
 	out = copy.copy(plain)
-	out.name = key
 	amounts = [step.field]
 	if step.field not in plain.result_columns:
 		# a saved arithmetic of amounts: each of them is converted (`convert_rows`)
 		amounts = amount_parts(plain.result_columns, saved_of(plain, step), step.field, key)
+	one_currency_columns(out, plain, step, amounts, key)
+	out.con = duckdb.connect(":memory:", config={"enable_external_access": False})
+	out.con.register("_result", table)
+	out.con.execute("CREATE TABLE ds AS SELECT * FROM _result")
+	out.con.unregister("_result")
+	return out
+
+
+def one_currency_columns(out, plain, step, amounts: list[str], key: str):
+	"""`out`, a copy of `plain`, says `step.convert.to` as the one currency of its `amounts`, each
+	beside its amount as it is (`as_it_is`)."""
+	out.name = key
 	out.result_columns = dict(plain.result_columns)
 	out.columns = {n: frappe._dict(c) for n, c in plain.columns.items()}
 	said = {}
@@ -2050,11 +2141,6 @@ def in_one_currency(key: str, plain: "DatasetSource", step, table) -> "DatasetSo
 		)
 	out.result = {**plain.result, "columns": [said.get(c["name"], c) for c in plain.result["columns"]]}
 	out.related_made = {}
-	out.con = duckdb.connect(":memory:", config={"enable_external_access": False})
-	out.con.register("_result", table)
-	out.con.execute("CREATE TABLE ds AS SELECT * FROM _result")
-	out.con.unregister("_result")
-	return out
 
 
 # a Stored Dataset's file

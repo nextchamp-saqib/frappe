@@ -1225,6 +1225,13 @@ class Query:
 		if self.interval and self.group_by:
 			at = [i for i, c in enumerate(columns) if c.get("kind") == "group"]
 			self.ranked = self.top_groups()
+			# a group the whole range gives no value, as a level at its end, ranks after the others:
+			# it is in the result, so it is shown when the limit leaves room (R485)
+			ranked = set(self.ranked)
+			for row in rows:
+				if (group := tuple(row[i] for i in at)) not in ranked:
+					ranked.add(group)
+					self.ranked.append(group)
 			# a group read as a row of this result, so its currency is read where a row's is
 			self.top = set(self.first_of_each_currency(self.ranked, lambda group: (None, *group)))
 			return [r for r in rows if tuple(r[i] for i in at) in self.top]
@@ -1259,8 +1266,19 @@ class Query:
 			SpecOrder(self.requested[0].key, "desc"),
 		)
 		time = Time(None, self.spec.range) if self.spec.range else None
+		# with no period, a value shown as its change from the one before is ranked by its own (R485)
+		metrics = tuple(
+			replace(m, show_as=None) if getattr(m, "show_as", None) in NEEDS_TIME else m
+			for m in self.spec.metrics
+		)
 		spec = replace(
-			self.spec, time=time, order_by=order_by, rank_by=None, limit=self.limit + 1, other=False
+			self.spec,
+			metrics=metrics,
+			time=time,
+			order_by=order_by,
+			rank_by=None,
+			limit=self.limit + 1,
+			other=False,
 		)
 		rows = self.run_beside(spec)["rows"]
 		return [tuple(r[: len(self.group_by)]) for r in rows]
@@ -2537,7 +2555,7 @@ class Query:
 			q = q.orderby(Field("_value"), order=direction)
 			q = q.orderby(*(Field(f"_g{i}") for i in range(len(self.group_by)))).limit(self.limit)
 		else:
-			q = q.limit(MAX_ROWS + 1)
+			q = q.limit(datasets.read_limits().rows + 1)
 		rows = q.run(as_dict=True)
 		values = self.split_members(self.collect(rows), metric.aggregate)
 		if opening_at:
@@ -2551,7 +2569,7 @@ class Query:
 				group_by=group_by,
 				extra_groups=extra_groups,
 			)
-			opening_rows = q.limit(MAX_ROWS + 1).run(as_dict=True)
+			opening_rows = q.limit(datasets.read_limits().rows + 1).run(as_dict=True)
 			opening = self.split_members(self.collect(opening_rows, by_period=False), metric.aggregate)
 			# a group whose rows are all before the range still says its currency
 			rows = [*rows, *opening_rows]
@@ -2575,7 +2593,9 @@ class Query:
 			keys = read.query(
 				fields, read.filters[read.own :], terms=terms, group_by=group_by, extra_groups=extra_groups
 			)
-			for key in self.split_members(self.collect(keys.limit(MAX_ROWS + 1).run(as_dict=True))):
+			for key in self.split_members(
+				self.collect(keys.limit(datasets.read_limits().rows + 1).run(as_dict=True))
+			):
 				values.setdefault(key, None)
 
 		plain, conditions = read.split(read.filters)
@@ -3005,10 +3025,12 @@ class Query:
 		return Order.desc if order.order == "desc" else Order.asc
 
 	def collect(self, rows, by_period: bool = True) -> dict:
-		if len(rows) > MAX_ROWS:
+		# a view's limit, or a Stored Dataset's refresh's (R483)
+		cap = datasets.read_limits().rows
+		if len(rows) > cap:
 			frappe.throw(
 				_("{0} gives more than {1} rows. Group by fewer fields or add filters.").format(
-					self.label, frappe.format(MAX_ROWS, "Int")
+					self.label, frappe.format(cap, "Int")
 				),
 				title=_("Too many rows"),
 			)

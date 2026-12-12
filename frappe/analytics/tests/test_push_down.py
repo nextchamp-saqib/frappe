@@ -19,6 +19,16 @@ from frappe.analytics.tests.test_saved_columns import save_column
 PREFIX = "T243"
 # a plain far table keyed by a number, and one whose Link points at it
 PLAIN = ("t243_kinds", "t243_lines")
+# a Dataset of rates on this site (ticket 246)
+RATES = "T246 Rates"
+# from, to, date, rate: the far invoices are INR on 2 and 3 Nov 2026, USD on 4 and 5 Nov
+RATE_ROWS = [
+	("USD", "INR", "2026-10-01", 82.0),
+	("USD", "INR", "2026-11-03", 83.0),
+	("USD", "INR", "2026-11-03", 83.3),  # the last of one day's two is read
+	("USD", "INR", "2026-11-05", 84.5),
+	("EUR", "USD", "2026-10-01", 1.1),
+]
 
 
 # what a request keeps of the Datasets it read (`terms.local_dict`)
@@ -116,6 +126,8 @@ class PushDownKind:
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		frappe.local.analytics_read_here = False
+		frappe.delete_doc("Dataset", RATES, force=True, ignore_missing=True)
+		frappe.db.delete("Analytics Column", {"source": ("like", f"%{PREFIX}%")})
 		fresh()
 		super().tearDown()
 
@@ -126,15 +138,17 @@ class PushDownKind:
 		sent = []
 		real = datasets.far_read
 
-		def far_read(source, sql, label):
-			names, rows = real(source, sql, label)
+		def far_read(source, sql, label, timeout=None):
+			names, rows = real(source, sql, label, timeout)
 			sent.append((sql, len(rows)))
 			return names, rows
 
 		with patch.object(datasets, "far_read", far_read):
 			result = engine.run(spec, options)
 		for read in datasets.reads_in_request():
-			self.assertTrue(read.get("pushed"), f"{read['name']} was read here")
+			# the rates are a Dataset of this site's
+			if read["name"] != RATES:
+				self.assertTrue(read.get("pushed"), f"{read['name']} was read here")
 		return result, sent
 
 	def read_here(self, spec, options=None):
@@ -305,6 +319,191 @@ class PushDownKind:
 		_result, sent = self.same({"metrics": [self.sales(aggregate="count")], "group_by": ["currency"]})
 		# two groups, INR and USD: no far query returns more rows than that
 		self.assertEqual(max(n for _sql, n in sent), 2, sent)
+
+	# one currency on the far database (ticket 246)
+
+	def make_rates(self, rows=RATE_ROWS, roles=(ROLE,)):
+		from frappe.analytics.tests.test_dataset_links import column, dataset
+
+		frappe.delete_doc("Dataset", RATES, force=True, ignore_missing=True)
+		dataset(
+			RATES,
+			["from_currency", "to_currency", "date", "exchange_rate"],
+			rows,
+			[
+				column("from_currency"),
+				column("to_currency"),
+				column("date", "Date"),
+				column("exchange_rate", "Float"),
+			],
+			roles=roles,
+		)
+
+	def converted(self, to="USD", **more):
+		return self.sales(convert={"to": to, "rates": {"dataset": RATES}}, **more)
+
+	def assert_converted(self, result, converted=True):
+		said = [c.get("not_converted") for c in result.get("convert") or ()]
+		self.assertTrue(said, "no value was asked in one currency")
+		self.assertEqual(all(not s for s in said), converted, said)
+
+	def test_one_currency_is_read_on_the_far_database(self):
+		"""The rates travel with the query: each row converts there at the rate it takes here, so the
+		figures are the same and only the grouped rows cross (R478)."""
+		self.make_rates()
+		save_column(self.invoices, "net", {"arithmetic": "{grand_total} - 1", "format": "currency"})
+		questions = {
+			"in USD by customer": {"metrics": [self.converted()], "group_by": ["customer"]},
+			"in INR by day": {"metrics": [self.converted("INR")], "time": {"interval": "day"}},
+			"by a linked group (a join there)": {
+				"metrics": [self.converted()],
+				"group_by": ["customer.customer_group"],
+			},
+			"average, lowest, highest": {
+				"metrics": [
+					self.converted(key="a", aggregate="avg"),
+					self.converted(key="lo", aggregate="min"),
+					self.converted(key="hi", aggregate="max"),
+				],
+				"group_by": ["status"],
+			},
+			"a saved arithmetic of amounts": {
+				"metrics": [self.converted(field="net")],
+				"group_by": ["status"],
+			},
+			"a filter and a range": {
+				"metrics": [self.converted(filters=[["status", "=", "Paid"]])],
+				"time": {"interval": "month", "range": {"from": "2026-11-01", "to": "2026-11-30"}},
+			},
+		}
+		for name, spec in questions.items():
+			with self.subTest(name):
+				pushed, sent = self.same(spec)
+				self.assert_converted(pushed)
+				self.assertTrue(pushed["rows"])
+				# the rates join the far query; only groups come back
+				self.assertTrue(any("UNION ALL" in sql for sql, _n in sent), name)
+				self.assertLessEqual(max(n for _sql, n in sent), 4, sent)
+		pushed, _sent = self.same({"metrics": [self.converted()], "group_by": ["customer"]})
+		# INR 100 and 50 on 2 and 3 Nov at 1/82 and 1/83.3; USD 20 and 10 as they are
+		self.assertEqual(
+			figures(pushed), [["C-001", round(100 / 82 + 50 / 83.3, 2)], ["C-002", 20.0], ["C-003", 10.0]]
+		)
+
+	def test_a_row_with_no_rate_is_said_the_same_way_pushed_down(self):
+		# no rate for INR before 3 Nov: the invoice of 2 Nov has none
+		self.make_rates([r for r in RATE_ROWS if r[2] >= "2026-11-03"])
+		pushed, _sent = self.same({"metrics": [self.converted()], "group_by": ["currency"]})
+		here = self.read_here({"version": 5, "metrics": [self.converted()], "group_by": ["currency"]})
+		self.assert_converted(pushed, converted=False)
+		self.assertEqual(pushed["convert"], here["convert"])
+		self.assertIn("No rate from INR to USD", pushed["convert"][0]["not_converted"])
+		# no rate from INR to EUR at all
+		pushed, _sent = self.same({"metrics": [self.converted("EUR")], "group_by": ["currency"]})
+		self.assert_converted(pushed, converted=False)
+		# a value of the days after it converts: that row is not read
+		pushed, _sent = self.same(
+			{
+				"metrics": [self.converted()],
+				"time": {"interval": "day", "range": {"from": "2026-11-03", "to": "2026-11-30"}},
+			}
+		)
+		self.assert_converted(pushed)
+
+	def test_rates_from_currency_exchange_and_rates_a_reader_may_not_read(self):
+		made = []
+		for day, rate in (("2026-10-01", 81.0), ("2026-11-03", 82.5)):
+			made.append(
+				frappe.get_doc(
+					{
+						"doctype": "Currency Exchange",
+						"from_currency": "USD",
+						"to_currency": "INR",
+						"date": day,
+						"exchange_rate": rate,
+						"for_selling": 1,
+						"for_buying": 1,
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		try:
+			spec = {
+				"metrics": [self.sales(convert={"to": "USD", "rates": {"doctype": "Currency Exchange"}})],
+				"group_by": ["customer"],
+			}
+			pushed, _sent = self.same(spec)
+			self.assert_converted(pushed)
+			# a reader of the invoices who may not read the rates: one figure per currency, as here
+			self.make_rates(roles=("System Manager",))
+			self.give_readers()
+			frappe.set_user(READER)
+			pushed, _sent = self.same({"metrics": [self.converted()], "group_by": ["currency"]})
+			self.assert_converted(pushed, converted=False)
+		finally:
+			frappe.set_user("Administrator")
+			for name in made:
+				frappe.delete_doc("Currency Exchange", name, force=True)
+
+	def test_a_saved_column_that_names_its_currency_is_in_it(self):
+		"""An amount times a rate, naming USD, is an amount in USD whatever its rows' currency: added
+		up, not refused as ₹ and $ (R479); and converted from USD."""
+		save_column(self.invoices, "in_usd", {"arithmetic": "{grand_total} * 2", "currency": "USD"})
+		pushed, _sent = self.same({"metrics": [self.sales(field="in_usd")], "group_by": ["status"]})
+		self.assertEqual(sum(r[1] for r in figures(pushed)), 2 * (100 + 50 + 20 + 10))
+		self.assertEqual(pushed["columns"][-1].get("currency"), "USD")
+		self.make_rates()
+		pushed, _sent = self.same({"metrics": [self.converted("INR", field="in_usd")]})
+		self.assert_converted(pushed)
+		# every row's amount is USD: at 82, 83.3, 83.3 and 84.5 on its date
+		self.assertEqual(figures(pushed), [[round(200 * 82 + 100 * 83.3 + 40 * 83.3 + 20 * 84.5, 2)]])
+
+	def test_a_path_to_a_saved_column_of_a_linked_dataset(self):
+		"""`customer.size`, a saved column of the Customers: a column of their subquery, joined (R481)."""
+		save_column(
+			self.customers,
+			"size",
+			{"if": [{"when": [["customer_type", "=", "Company"]], "then": "Firm"}], "else": "Person"},
+		)
+		pushed, sent = self.same({"metrics": [self.sales()], "group_by": ["customer.size", "currency"]})
+		self.assertEqual(
+			sorted(r[:2] for r in figures(pushed)), [["Firm", "INR"], ["Firm", "USD"], ["Person", "USD"]]
+		)
+		self.same({"metrics": [self.sales(aggregate="count", filters=[["customer.size", "=", "Person"]])]})
+
+	def test_a_stored_query_over_a_far_dataset_refreshes_under_the_refresh_limits(self):
+		"""Its save and refresh read the far Dataset for as long and as many groups as a refresh may,
+		not a view's (R483)."""
+		name = f"{PREFIX} Stored {self.KIND}"
+		spec = {"version": 5, "metrics": [self.sales(aggregate="count")], "group_by": ["customer"]}
+		timeouts = []
+		real = datasets.far_read
+
+		def far_read(source, sql, label, timeout=None):
+			timeouts.append(timeout)
+			return real(source, sql, label, timeout)
+
+		try:
+			# a view may read 2 groups: these are 3
+			with patch.object(datasets, "MAX_ROWS", 2), patch.object(datasets, "far_read", far_read):
+				fresh()
+				with self.assertRaisesRegex(frappe.ValidationError, "more than 2 rows"):
+					frappe.analytics.run(spec)
+				self.assertEqual(set(timeouts), {datasets.TIMEOUT})
+				timeouts.clear()
+				page_api.save_as_dataset(name, json.dumps(spec), refresh="Stored", roles=[ROLE])
+				datasets.refresh(name)
+			self.assertEqual(set(timeouts), {datasets.REFRESH_TIMEOUT})
+			doc = frappe.get_doc("Dataset", name)
+			self.assertFalse(doc.last_error)
+			fresh()
+			rows = frappe.analytics.run(
+				{"version": 5, "metrics": [{"key": "n", "dataset": name, "aggregate": "count"}]}
+			)
+			self.assertEqual(rows["rows"], [[3]])
+		finally:
+			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
 
 	# what a reader may read
 

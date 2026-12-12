@@ -146,6 +146,39 @@ class TestDatasetConvert(IntegrationTestCase):
 		self.assertEqual(result["convert"], [{"metric": "billed", "to": "USD", "rates": RATES}])
 		self.assertNotIn("refused", result)
 
+	def test_rates_saved_from_a_query_by_month_take_its_period_as_their_date(self):
+		"""A rates Dataset made from a query grouped by month names its date `period`: each month's
+		average rate holds from its first day (R480)."""
+		from frappe.analytics.page.insights.api import save_as_dataset
+
+		make()
+		monthly = PREFIX + "Monthly Rates"
+		save_as_dataset(
+			monthly,
+			json.dumps(
+				{
+					"version": 5,
+					"metrics": [
+						{
+							"key": "exchange_rate",
+							"dataset": RATES,
+							"aggregate": "avg",
+							"field": "exchange_rate",
+							"date_field": "date",
+						}
+					],
+					"group_by": ["from_currency", "to_currency"],
+					"time": {"interval": "month"},
+				}
+			),
+		)
+		self.fresh()
+		result = run(metric(convert={"to": "USD", "rates": {"dataset": monthly}}))
+		# January's USD to INR is (82 + 83) / 2 from 1 Jan, February's 84 from 1 Feb
+		want = 100 + 8300 / 82.5 + 8400 / 84 + 50 * 1.1 + 200
+		self.assertAlmostEqual(result["rows"][0][0], want, places=6)
+		self.assertNotIn("not_converted", result["convert"][0])
+
 	def test_by_month_each_month_its_own_rows_rates(self):
 		make()
 		result = run(metric(), time={"interval": "month"})

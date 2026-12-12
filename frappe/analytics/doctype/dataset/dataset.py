@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
 
+import contextlib
 import json
 
 import frappe
@@ -296,7 +297,10 @@ class Dataset(Document):
 		was = before and next((b for b in before.columns if b.fieldname == c.fieldname), None)
 		if was and was.fieldtype == "Link" and was.link_to == "Dataset" and was.options == c.options:
 			return
-		met, sampled = datasets.keys_meet(self, c)
+		# a Stored one's steps are saved under its refresh's limits, its link's check too (R483)
+		stored = self.spec and self.refresh == "Stored"
+		with datasets.refresh_limits() if stored else contextlib.nullcontext():
+			met, sampled = datasets.keys_meet(self, c)
 		label = frappe.bold(c.label or c.fieldname)
 		if sampled and met * 2 < sampled:
 			frappe.throw(

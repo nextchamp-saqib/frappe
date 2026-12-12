@@ -8,10 +8,11 @@ group, filter, range and new column as it does on rows loaded here (`steps.StepQ
 subquery where DuckDB's `ds` would be, and the far database runs it in a read-only transaction under
 the live read's time limit: only the grouped rows come back. A path through a Link to another
 Dataset of the same source is a join there; one to another source's Dataset or to a DocType of this
-site is looked up where it lives and joined as a small table of its keys. Whatever else needs the
-rows (a conversion to one currency, a tree, too many keys) reads them here the first time it asks,
-as before, under the same row limits."""
+site is looked up where it lives and joined as a small table of its keys, and a conversion to one
+currency joins its rates as a small table of dates. Whatever else needs the rows (too many keys or
+rates) reads them here the first time it asks, as before, under the same row limits."""
 
+import copy
 import time
 from decimal import Decimal
 
@@ -21,6 +22,7 @@ from pypika import functions as fn
 from pypika.dialects import MySQLQuery, PostgreSQLQuery
 
 import frappe
+from frappe import _
 from frappe.analytics import datasets, sources, steps
 from frappe.analytics.terms import MARIADB, MAX_ROWS
 from frappe.analytics.terms import local_dict as request_dict
@@ -78,6 +80,8 @@ class FarSource(datasets.DatasetSource):
 		# columns made on the far side, in order: ("join", name, head, other, inner) for a path into
 		# a Dataset of the same source, ("map", name, fieldtype, key, mapping, zero) for one looked up
 		self.made = []
+		# the amounts in one currency, when this is a Dataset's rows converted (`converted`)
+		self.conversion = None
 		self.as_of = frappe.utils.now_datetime()
 		result = {
 			"columns": [datasets.result_column(c) for c in doc.columns],
@@ -135,10 +139,13 @@ class FarSource(datasets.DatasetSource):
 	def read_here(self):
 		"""Read the Dataset's rows here, as a Dataset not pushed down is read, and make the columns
 		already made on the far side again on them."""
+		if self.conversion is not None:
+			return self.read_converted_here()
 		began = time.monotonic()
 		doc, label = self.doc, self.read_label
-		names, rows = datasets.dataset_rows(doc, datasets.MAX_ROWS + 1, label)
-		datasets.refuse_past_cap(rows, label, datasets.MAX_ROWS)
+		limits = datasets.read_limits()
+		names, rows = datasets.dataset_rows(doc, limits.rows + 1, label, limits.timeout)
+		datasets.refuse_past_cap(rows, label, limits.rows)
 		datasets.check_columns(doc.columns, names, label)
 		self.typed = datasets.typed_table(doc, names, rows)
 		self.pushed = False
@@ -151,12 +158,27 @@ class FarSource(datasets.DatasetSource):
 				_kind, name, head, other, inner = made
 				mapping = dict(other.key_values(inner))
 				steps.StepSource.add_column(self, name, self.columns[name].fieldtype, head, mapping)
+			elif made[0] == "saved":
+				steps.StepSource.add_term_column(self, *made[1:])
 			else:
 				steps.StepSource.add_column(self, *made[1:])
 		self.read |= {
 			"rows": self._con.execute("SELECT count(*) FROM ds").fetchone()[0],
 			"pushed": False,
 		}
+		self.read["seconds"] = round(self.read["seconds"] + time.monotonic() - began, 2)
+
+	def read_converted_here(self):
+		"""The converted rows read here: as the far query converts them, every column made so far
+		with them, under the live read's row limit."""
+		began = time.monotonic()
+		label, cap = self.read_label, datasets.read_limits().rows
+		names, rows = self.run_sql(f"SELECT * FROM ({self.base_sql()}) {self.quote('ds')} LIMIT {cap + 1}")
+		datasets.refuse_past_cap(rows, label, cap)
+		self.pushed = False
+		self.qb = PlainQuery
+		self._con = steps.StepSource.load(self, names, [[plain(v) for v in row] for row in rows])
+		self.read |= {"rows": len(rows), "pushed": False}
 		self.read["seconds"] = round(self.read["seconds"] + time.monotonic() - began, 2)
 
 	# the far query
@@ -223,12 +245,24 @@ class FarSource(datasets.DatasetSource):
 
 	def base_sql(self) -> str:
 		"""The Dataset's rows as the reader reads them, on the far database: its declared columns,
-		the columns made on the far side, less the rows their User Permissions leave out."""
+		the columns made on the far side, less the rows their User Permissions leave out; its
+		amounts in one currency when it is converted."""
+		sql, names = self.rows_sql()
+		if self.conversion is None:
+			return sql
+		return self.conversion.converted_sql(sql, names)
+
+	def rows_sql(self) -> tuple[str, list[str]]:
+		"""`base_sql` before any conversion, and the names of its columns."""
 		q = self.quote
 		exprs = {c.fieldname: self.declared_sql(c.fieldname) for c in self.doc.columns}
-		joins = []
+		joins, saved = [], []
 		for i, made in enumerate(self.made):
 			alias = f"m{i}"
+			if made[0] == "saved":
+				# a saved column of the rows, written over the columns made before it
+				saved.append(made)
+				continue
 			if made[0] == "join":
 				_kind, name, head, other, inner = made
 				key, link = f"{alias}.{q(other.key_column)}", exprs[head]
@@ -268,7 +302,28 @@ class FarSource(datasets.DatasetSource):
 			sql += f" {join}"
 		if where:
 			sql += " WHERE " + " AND ".join(where)
-		return sql
+		names = list(exprs)
+		if saved:
+			terms = ", ".join(f"{self.term_sql(term)} AS {q(name)}" for _kind, name, _type, term in saved)
+			sql = f"SELECT x.*, {terms} FROM ({sql}) x"
+			names += [name for _kind, name, _type, _term in saved]
+		return sql, names
+
+	def term_sql(self, term) -> str:
+		"""A term of the engine's, in the far database's SQL."""
+		builder = self.qb._builder()
+		return term.get_sql(
+			quote_char=builder.QUOTE_CHAR,
+			secondary_quote_char=builder.SECONDARY_QUOTE_CHAR,
+			dialect=builder.dialect,
+		)
+
+	def run_sql(self, sql: str) -> tuple[list[str], list]:
+		began = time.monotonic()
+		limits = datasets.read_limits()
+		names, rows = datasets.far_read(self.doc.data_source, sql, self.read_label, limits.timeout)
+		self.read["seconds"] = round(self.read["seconds"] + time.monotonic() - began, 2)
+		return names, rows
 
 	def run(self, query) -> list[dict]:
 		if not self.pushed:
@@ -278,13 +333,12 @@ class FarSource(datasets.DatasetSource):
 			names = [d[0] for d in cursor.description]
 			return [frappe._dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
 		capped = query._limit is None
+		cap = datasets.read_limits().rows
 		if capped:
-			query = query.limit(MAX_ROWS + 1)
-		began = time.monotonic()
-		names, rows = datasets.far_read(self.doc.data_source, query.get_sql(), self.read_label)
-		self.read["seconds"] = round(self.read["seconds"] + time.monotonic() - began, 2)
+			query = query.limit(cap + 1)
+		names, rows = self.run_sql(query.get_sql())
 		if capped:
-			datasets.refuse_past_cap(rows, self.read_label, MAX_ROWS)
+			datasets.refuse_past_cap(rows, self.read_label, cap)
 		return [frappe._dict(zip(names, map(plain, row), strict=True)) for row in rows]
 
 	# what the rows here would be asked, asked there
@@ -329,6 +383,37 @@ class FarSource(datasets.DatasetSource):
 		keys = self.keys_of(head)
 		self.add_column(path, fieldtype, head, dict(other.key_values(inner, keys)))
 
+	def add_term_column(self, name: str, fieldtype: str, term):
+		if self.pushed:
+			self.made.append(("saved", name, fieldtype, term))
+			return
+		super().add_term_column(name, fieldtype, term)
+
+	def converted(self, key: str, step):
+		"""(why not, None), or (None, these rows with `step.field` in one currency): the rates the
+		user reads join the far query as a table of the days each rate holds from, so a row
+		converts there at the rate it would here (`datasets.convert_rows`), and a row that holds an
+		amount with no rate stops it the same way. None when the rates are too many to send: the
+		rows are read here."""
+		plan = datasets.to_convert(self, step)
+		if isinstance(plan, str):
+			return plan, None
+		to = step.convert.to
+		spans = rate_spans(datasets.rate_rows(step.convert), to)
+		if len(spans) > MAP_KEYS:
+			return None
+		conversion = Conversion(self, plan, step.date_field, to, spans)
+		if gap := conversion.first_gap(step.within):
+			return datasets.no_rate_words(plan.name, _(step.convert.rates), to, *gap), None
+		out = copy.copy(self)
+		datasets.one_currency_columns(out, self, step, plan.amounts, key)
+		out.made = list(self.made)
+		out.conversion = conversion
+		out.table = FarTable(out)
+		out._con = None
+		conversion.source = out
+		return None, out
+
 	def joined(self) -> set:
 		"""This Dataset and every Dataset its far subquery joins, and theirs."""
 		out = {self}
@@ -372,3 +457,125 @@ class FarSource(datasets.DatasetSource):
 def plain(value):
 	"""A far value as the rows here hold it: a decimal is a float, as DuckDB reads an amount."""
 	return float(value) if isinstance(value, Decimal) else value
+
+
+def rate_spans(rates, to: str) -> list[tuple]:
+	"""The rates to `to` (`datasets.rate_rows`) as (currency, first day, day after the last or None,
+	rate): on each day the latest rate from the currency on or before it, else 1 over the latest
+	the other way, as `datasets.convert_rows` takes them; the last of a pair's rates on one day.
+	A row of `to` itself is at 1 and needs none."""
+	last = {}
+	for f, t, d, rate, n in zip(
+		*(rates.column(c).to_pylist() for c in ("f", "t", "d", "rate", "n")), strict=True
+	):
+		if (f, t, d) not in last or n > last[(f, t, d)][1]:
+			last[(f, t, d)] = (rate, n)
+	direct, back = {}, {}
+	for (f, t, d), (rate, _n) in last.items():
+		if t == to and f != to:
+			direct.setdefault(f, {})[d] = rate
+		elif f == to and t != to:
+			back.setdefault(t, {})[d] = rate
+	out = []
+	for currency in sorted(set(direct) | set(back)):
+		by_day, other_way = direct.get(currency, {}), back.get(currency, {})
+		spans, latest, latest_back = [], None, None
+		for day in sorted(set(by_day) | set(other_way)):
+			latest = by_day.get(day, latest)
+			latest_back = other_way.get(day, latest_back)
+			rate = latest if latest is not None else 1 / latest_back
+			if not spans or spans[-1][1] != rate:
+				spans.append((day, rate))
+		for i, (day, rate) in enumerate(spans):
+			out.append((currency, day, spans[i + 1][0] if i + 1 < len(spans) else None, rate))
+	return out
+
+
+class Conversion:
+	"""A far Dataset's amounts in one currency: each row's amount times the rate of its currency on
+	its date, joined from the rates sent as literals (`rate_spans`)."""
+
+	def __init__(self, source: FarSource, plan, date_field: str, to: str, spans: list):
+		self.source = source
+		self.amounts = plan.amounts
+		self.currency_field = plan.currency_field
+		self.currency = plan.currency
+		self.date_field = date_field
+		self.to = to
+		self.spans = spans
+
+	def double(self, sql: str) -> str:
+		maria = self.source.db_type == MARIADB
+		return f"CAST({sql} AS {'DOUBLE' if maria else 'DOUBLE PRECISION'})"
+
+	def number(self, value: float) -> str:
+		"""A rate as the same double there: written as Python writes it back, read as a double."""
+		text = repr(float(value))
+		if self.source.db_type != MARIADB:
+			return f"CAST('{text}' AS DOUBLE PRECISION)"
+		return text if "e" in text else f"{text}e0"
+
+	def day(self, value) -> str:
+		return f"DATE '{frappe.utils.getdate(value).isoformat()}'"
+
+	def text(self, sql: str) -> str:
+		# compared byte for byte, as the rows here compare a currency with its rates
+		return f"BINARY {sql}" if self.source.db_type == MARIADB else sql
+
+	def joined(self, sql: str) -> tuple[str, str, str, str]:
+		"""`sql` (aliased c) with the rates joined, and each row's rate, currency and day."""
+		q, lit = self.source.quote, self.source.literal
+		currency = f"c.{q(self.currency_field)}" if self.currency_field else lit(self.currency)
+		day = f"CAST(c.{q(self.date_field)} AS DATE)"
+		rate = f"CASE WHEN {self.text(currency)} = {lit(self.to)} THEN {self.number(1)}"
+		sql = f"({sql}) c"
+		if self.spans:
+			rows = " UNION ALL ".join(
+				f"SELECT {lit(c)} AS c, {self.day(first)} AS d0,"
+				f" {self.day(after) if after else 'CAST(NULL AS DATE)'} AS d1, {self.number(r)} AS r"
+				for c, first, after, r in self.spans
+			)
+			sql += (
+				f" LEFT JOIN ({rows}) r ON {self.text('r.c')} = {self.text(currency)}"
+				f" AND {day} >= r.d0 AND (r.d1 IS NULL OR {day} < r.d1)"
+			)
+			rate += " ELSE r.r"
+		return sql, f"{rate} END", currency, day
+
+	def converted_sql(self, sql: str, names: list[str]) -> str:
+		"""The rows of `sql` with each amount converted, the amount as it is beside it (M3)."""
+		q = self.source.quote
+		source, rate, _currency, _day = self.joined(sql)
+		columns, kept = [], []
+		for name in names:
+			a = f"c.{q(name)}"
+			if name not in self.amounts:
+				columns.append(a)
+				continue
+			columns.append(
+				f"CASE WHEN {a} IS NULL OR {a} = 0 THEN {a} ELSE {self.double(a)} * ({rate}) END AS {q(name)}"
+			)
+			kept.append(f"{a} AS {q(datasets.as_it_is(name))}")
+		return f"SELECT {', '.join(columns + kept)} FROM {source}"
+
+	def first_gap(self, within) -> tuple | None:
+		"""(currency, day) of the first row by day, then currency, that holds an amount and has no
+		rate, of the days `within` the value reads; None when every such row has one."""
+		q = self.source.quote
+		sql, _names = self.source.rows_sql()
+		source, rate, currency, day = self.joined(sql)
+		holds = " OR ".join(f"(c.{q(a)} IS NOT NULL AND c.{q(a)} <> 0)" for a in self.amounts)
+		where = [f"({holds})", f"({rate}) IS NULL"]
+		first, last = within or (None, None)
+		if first:
+			where.append(f"{day} >= {self.day(first)}")
+		if last:
+			where.append(f"{day} <= {self.day(last)}")
+		# no value first, as the rows here order them; a currency named by its code is one
+		order = (day, currency) if self.currency_field else (day,)
+		nulls_first = ", ".join(f"CASE WHEN {t} IS NULL THEN 0 ELSE 1 END, {t}" for t in order)
+		_names, rows = self.source.run_sql(
+			f"SELECT {currency} AS _c, {day} AS _d FROM {source} WHERE {' AND '.join(where)}"
+			f" ORDER BY {nulls_first} LIMIT 1"
+		)
+		return tuple(rows[0]) if rows else None

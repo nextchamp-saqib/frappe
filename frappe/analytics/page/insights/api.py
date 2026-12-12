@@ -1216,12 +1216,12 @@ def get_rate_sources() -> list[dict]:
 	having = {}
 	for c in frappe.get_all(
 		"Dataset Column",
-		filters={"parenttype": "Dataset", "fieldname": ["in", datasets.RATE_COLUMNS]},
+		filters={"parenttype": "Dataset", "fieldname": ["in", [*datasets.RATE_COLUMNS, "period"]]},
 		fields=["parent", "fieldname"],
 	):
 		having.setdefault(c.parent, set()).add(c.fieldname)
 	for name in sorted(having):
-		if len(having[name]) != len(datasets.RATE_COLUMNS) or not datasets.can_read(name):
+		if datasets.missing_rate_columns(having[name]) or not datasets.can_read(name):
 			continue
 		try:
 			to = rate_currencies(datasets.rate_rows(Convert("", name)))

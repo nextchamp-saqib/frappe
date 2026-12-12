@@ -502,12 +502,12 @@ class TestLadder(IntegrationTestCase):
 			run({"metrics": [ORDERS_METRIC], "group_by": ["customer", "customer"]})
 
 	def test_row_cap(self):
-		with patch("frappe.analytics.engine.MAX_ROWS", 3):
+		with patch("frappe.analytics.datasets.MAX_ROWS", 3):
 			with self.assertRaisesRegex(frappe.ValidationError, "AL Customer Orders gives more than 3 rows"):
 				run({"metrics": [self.on_step("A")], "steps": STEPS})
 
 	def test_a_result_is_capped_in_sql(self):
-		with patch("frappe.analytics.engine.MAX_ROWS", 2):
+		with patch("frappe.analytics.datasets.MAX_ROWS", 2):
 			with self.assertRaisesRegex(frappe.ValidationError, "gives more than 2 rows"):
 				run({"metrics": [ORDERS_METRIC], "group_by": ["customer"]})
 

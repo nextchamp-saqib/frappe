@@ -295,15 +295,8 @@ class StepSource:
 		import pyarrow as pa
 
 		arrow = arrow_type(fieldtype)
-		duck = {
-			"Date": "DATE",
-			"Datetime": "TIMESTAMP",
-			"Int": "BIGINT",
-			"Float": "DOUBLE",
-			"Currency": "DOUBLE",
-		}
 		name, key = quoted(name), quoted(key)
-		self.con.execute(f"ALTER TABLE ds ADD COLUMN {name} {duck.get(fieldtype, 'VARCHAR')}")
+		self.con.execute(f"ALTER TABLE ds ADD COLUMN {name} {DUCK_TYPES.get(fieldtype, 'VARCHAR')}")
 		if mapping:
 			table = pa.Table.from_arrays(
 				[
@@ -319,6 +312,38 @@ class StepSource:
 			self.con.unregister("_map")
 		if zero:
 			self.con.execute(f"UPDATE ds SET {name} = 0 WHERE {name} IS NULL")
+
+	def add_term_column(self, name: str, fieldtype: str, term):
+		"""A new column of `ds`, each row's value `term` over its other columns."""
+		value = term.get_sql(quote_char='"')
+		self.con.execute(f"ALTER TABLE ds ADD COLUMN {quoted(name)} {DUCK_TYPES.get(fieldtype, 'VARCHAR')}")
+		self.con.execute(f"UPDATE ds SET {quoted(name)} = {value}")
+
+	def saved_column(self, name: str) -> str | None:
+		"""A saved column of the Dataset these rows are, made a column of `ds`, so a path from
+		another Dataset reads it as one of its columns (R481): written over the rows the user reads
+		of this Dataset, from its declared columns only. None when it has no saved column `name`."""
+		from frappe.analytics.datasets import saved_columns
+
+		dataset = getattr(self, "dataset", None)
+		derived = saved_columns(dataset) if dataset else {}
+		if name not in derived or isinstance(derived[name], Related):
+			return None
+		query = StepQuery(self, derived)
+		term = query.term(name)
+		meta = query.column_meta(name)
+		fieldtype = meta["fieldtype"] if meta["fieldtype"] in COLUMN_TYPES else "Data"
+		if fieldtype == "Check":
+			fieldtype = "Int"
+		self.add_term_column(name, fieldtype, term)
+		self.columns[name] = frappe._dict(
+			column_name=name,
+			label=meta.get("label") or name,
+			fieldtype=fieldtype,
+			options=meta.get("options") if fieldtype in ("Link", "Select") else None,
+			currency=meta.get("currency"),
+		)
+		return name
 
 	def link_column(self, name: str):
 		"""The Link column a path starts from, and the DocType or Dataset it links to."""
@@ -375,7 +400,7 @@ class StepSource:
 		head, rest = path.split(".", 1)
 		other = link_source(target)
 		inner = other.linked_column(rest) if "." in rest else rest
-		if inner not in other.columns:
+		if inner not in other.columns and not other.saved_column(inner):
 			frappe.throw(no_column_words(other.label, inner))
 		column = other.columns[inner]
 		self.add_linked(path, head, other, inner, column.fieldtype)
@@ -797,6 +822,16 @@ class StepFields:
 
 	def period(self, unit: str, term):
 		return DuckDateTrunc(unit, term)
+
+
+# a column's type in DuckDB, by its fieldtype; text for any other
+DUCK_TYPES = {
+	"Date": "DATE",
+	"Datetime": "TIMESTAMP",
+	"Int": "BIGINT",
+	"Float": "DOUBLE",
+	"Currency": "DOUBLE",
+}
 
 
 def arrow_type(fieldtype):
