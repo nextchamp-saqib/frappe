@@ -294,6 +294,18 @@ class StepSource:
 		cursor = self.con.execute(f"SELECT DISTINCT {column} FROM ds WHERE {column} IS NOT NULL")
 		return [r[0] for r in cursor.fetchall()]
 
+	def keys_among(self, column: str, values: list[str]) -> set[str]:
+		"""Which of `values` are values of `column`, compared as text."""
+		if not values:
+			return set()
+		column = quoted(column)
+		marks = ", ".join("?" for _ in values)
+		cursor = self.con.execute(
+			f"SELECT DISTINCT CAST({column} AS VARCHAR) FROM ds WHERE CAST({column} AS VARCHAR) IN ({marks})",
+			list(values),
+		)
+		return {r[0] for r in cursor.fetchall()}
+
 	def add_column(self, name: str, fieldtype: str, key: str, mapping: dict, zero=False):
 		"""A new column of `ds`, its value looked up in `mapping` by the row's `key` column."""
 		import pyarrow as pa
@@ -346,6 +358,7 @@ class StepSource:
 			fieldtype=fieldtype,
 			options=meta.get("options") if fieldtype in ("Link", "Select") else None,
 			currency=meta.get("currency"),
+			saved=True,
 		)
 		return name
 
@@ -642,7 +655,10 @@ class StepQuery:
 				# made in DuckDB on the rows, checked as on a DocType's (`calculated.Column`)
 				if d.key not in self.made:
 					column = self.new_column(d)
-					column.check()
+					# a saved column a path made a column of these rows was checked then: its name
+					# is its own, not a field it would hide (R515)
+					if not self.source.columns.get(d.key, {}).get("saved"):
+						column.check()
 					self.made[d.key] = column.term(for_filtering=False)
 				return self.made[d.key]
 			if isinstance(d, Related):

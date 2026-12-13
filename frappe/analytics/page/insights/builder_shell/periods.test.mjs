@@ -267,3 +267,36 @@ test("a rolling range read by periods says the first day it reads (ticket 221)",
     "Last 24 hours"
   );
 });
+
+test("the last whole periods leave the running one out, in the spec and in words (R513)", () => {
+  assert.deepEqual(range_of_period("Last 12 full months"), {
+    last: 12,
+    unit: "month",
+    periods: "complete",
+  });
+  assert.equal(
+    period_key({ last: 12, unit: "month", periods: "complete" }),
+    "Last 12 full months"
+  );
+  // a span of one's own keeps it both ways
+  const own = period_key({ last: 3, unit: "quarter", periods: "complete" });
+  assert.deepEqual(own, {
+    last: 3,
+    unit: "quarter",
+    to_date: false,
+    complete: true,
+  });
+  assert.deepEqual(range_of_period(own), {
+    last: 3,
+    unit: "quarter",
+    periods: "complete",
+  });
+  assert.equal(
+    period_words({ last: 3, unit: "quarter", periods: "complete" }),
+    "Last 3 full quarters"
+  );
+  assert.equal(
+    period_words({ last: 1, unit: "week", periods: "complete" }),
+    "Last 1 full week"
+  );
+});

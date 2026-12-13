@@ -133,7 +133,7 @@ const heading = computed(() => {
 	for (const [name, value] of Object.entries(p?.group || {})) {
 		parts.push({
 			label: label_of(name),
-			value: value === null || value === "" ? __("Not set") : value,
+			value: value === null || value === "" ? __("Not Set") : value,
 		});
 	}
 	if (!parts.length)

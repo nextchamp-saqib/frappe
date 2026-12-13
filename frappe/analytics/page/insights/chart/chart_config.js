@@ -1271,17 +1271,6 @@ export function value_cut(name, period, partial, env) {
 	return to ? ` (${translate(env, "to {0}", [day.format(to)])})` : "";
 }
 
-/** A change in a period still running is against the same days of the period it is compared with
- * (the engine's column `against_days`, R491): " (vs 1–12 Nov)" after its figure in that period's
- * cell, " (vs 1–12 Dec 2025)" a year before; "" for every other cell. */
-export function against_cut(column, period, env) {
-	const a = column?.against_days;
-	if (!a || period == null || String(period).slice(0, 10) !== String(a.period).slice(0, 10))
-		return "";
-	const days = day_range(a, env.locale || undefined, a.against !== "previous");
-	return days ? ` (${translate(env, "vs {0}", [days])})` : "";
-}
-
 const UNITS = {
 	day: ["day", "days"],
 	week: ["week", "weeks"],
@@ -1660,8 +1649,7 @@ function table_config(shape, options, fmt, env) {
 										time && row ? row[time.name] : null,
 										env.partial,
 										env
-								  ) +
-								  against_cut(column, time && row ? row[time.name] : null, env)
+								  )
 					: column.kind === "time"
 					? (value) =>
 							value == null
@@ -1716,6 +1704,11 @@ function table_config(shape, options, fmt, env) {
 		}
 	// a "Total" row with no number under it is a blank answer: none when nothing adds up
 	const has_totals = Object.keys(totals).length + Object.keys(total_texts).length > 0;
+	// a change has no total of its own: its Total cell says so, not a blank (R510)
+	if (has_totals)
+		for (const m of metrics)
+			if (CHANGES.has(m.show_as) && !(m.name in totals) && !(m.name in total_texts))
+				total_texts[m.name] = ["—"];
 	const notes = [];
 	const shade = color_scale(metrics, records, options, notes, env);
 
@@ -1743,6 +1736,7 @@ function table_config(shape, options, fmt, env) {
 	};
 }
 
+const CHANGES = new Set(["change", "percent_change"]);
 // counts and sums add up; an average, a distinct count, a formula or a percent does not
 const adds_up = (m) =>
 	"aggregate" in m ? ["count", "sum"].includes(m.aggregate) : metric_format(m) !== "Percent";

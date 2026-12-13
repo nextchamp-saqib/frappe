@@ -108,6 +108,21 @@ def ranges(today: datetime.date) -> dict:
 			today,
 		),
 		"last 2 quarters": ({"last": 2, "unit": "quarter"}, today - relativedelta(months=6), today),
+		# the last N whole periods, without the running one (R513)
+		**{
+			f"last {n} full {unit}s": (
+				{"last": n, "unit": unit, "periods": "complete"},
+				start_of(unit, start_of(unit, today) - back),
+				start_of(unit, today) - DAY,
+			)
+			for n, unit, back in (
+				(2, "week", relativedelta(weeks=2)),
+				(3, "month", relativedelta(months=3)),
+				(12, "month", relativedelta(months=12)),
+				(2, "quarter", relativedelta(months=6)),
+				(1, "year", relativedelta(years=1)),
+			)
+		},
 		# a metric's tile on home: twelve months by month
 		"last year to date": ({"last": 1, "unit": "year"}, today - relativedelta(years=1), today),
 	}

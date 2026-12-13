@@ -305,7 +305,8 @@ def keys_meet(doc, column) -> tuple[int, int]:
 	i = names.index(column.fieldname)
 	values = list(dict.fromkeys(str(r[i]) for r in rows if r[i] not in (None, "")))[:LINK_SAMPLE]
 	target = link_source(column.options)
-	keys = {str(k) for k in target.keys_of(target.key_column)}
+	# asked of the target for the sample only: a far one's rows are not read here
+	keys = target.keys_among(target.key_column, values)
 	return sum(v in keys for v in values), len(values)
 
 

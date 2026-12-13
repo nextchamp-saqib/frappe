@@ -20,6 +20,7 @@ from pypika import Case, Field, Table
 from pypika import Query as PlainQuery
 from pypika import functions as fn
 from pypika.dialects import MySQLQuery, PostgreSQLQuery
+from pypika.terms import LiteralValue
 
 import frappe
 from frappe import _
@@ -402,6 +403,18 @@ class FarSource(datasets.DatasetSource):
 			self.read_here()
 			return super().keys_of(column)
 		return [r["_k"] for r in rows]
+
+	def keys_among(self, column: str, values: list[str]) -> set[str]:
+		"""Asked of the far table, as many values as there are: its rows stay there (R512)."""
+		if not self.pushed:
+			return super().keys_among(column, values)
+		if not values:
+			return set()
+		# compared as text, as the rows here compare keys: a far name of numbers (autoincrement)
+		# refuses text left uncast
+		key = LiteralValue(self.text(self.quote(column)))
+		q = self.qb.from_(self.table).select(key.as_("_k")).distinct().where(key.isin(list(values)))
+		return {str(r["_k"]) for r in self.run(q.limit(len(values) + 1))}
 
 	def add_column(self, name: str, fieldtype: str, key: str, mapping: dict, zero=False):
 		if self.pushed and len(mapping) <= MAP_KEYS:

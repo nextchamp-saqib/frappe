@@ -10,6 +10,7 @@ import datetime
 
 import frappe
 from frappe.analytics.engine import RunOptions, run
+from frappe.analytics.spec import dump, parse
 from frappe.tests import IntegrationTestCase
 
 DOCTYPE = "RCH Entry"
@@ -185,3 +186,114 @@ class TestRunningChange(IntegrationTestCase):
 		previous = result["partial"]["last"]["previous"]
 		self.assertEqual((previous["from"], previous["to"]), ("2026-11-01", "2026-11-12"))
 		self.assertEqual(previous["values"], {"total": 12})
+
+	def test_a_range_of_one_period_has_its_change(self):
+		"""R511: a range of one whole period reads the period before it, which the range leaves out,
+		so its change is there as a Number's is; the first period of a longer range has its change
+		too. A period before the value's first row has none."""
+
+		def months(start, end, *metrics, **more):
+			return {
+				"metrics": list(metrics),
+				"time": {"interval": "month", "range": {"from": start, "to": end}},
+				**more,
+			}
+
+		change = self.total(key="change", show_as="change")
+		pct = self.total(key="pct", show_as="percent_change")
+		# November alone: 46 against October's 48
+		rows = self.on("2026-12-12", months("2026-11-01", "2026-11-30", self.total(), change, pct))["rows"]
+		self.assertEqual([r[:3] for r in rows], [["2026-11-01", 46, -2]])
+		self.assertAlmostEqual(rows[0][3], -2 * 100 / 48)
+		# by a group, each against its own
+		rows = self.on("2026-12-12", months("2026-11-01", "2026-11-30", change, group_by=["kind"]))["rows"]
+		self.assertEqual(sorted(rows), [["2026-11-01", "A", -1], ["2026-11-01", "B", -1]])
+		# a two-month range: its first month too
+		rows = dict(self.on("2026-12-12", months("2026-10-01", "2026-11-30", change))["rows"])
+		self.assertEqual(rows, {"2026-10-01": 2, "2026-11-01": -2})
+		# the first month with rows has no change: September has none
+		rows = dict(self.on("2026-12-12", months("2025-10-01", "2025-10-31", change))["rows"])
+		self.assertEqual(rows, {"2025-10-01": None})
+
+	def test_a_value_periods_before_has_its_change_in_a_range_of_one_period(self):
+		"""R511, review: a value one period before, shown as a change, in a range of one month: its
+		month is October's 48, against September's 46, not against itself."""
+		spec = {
+			"metrics": [self.total(key="before", offset={"periods": 1}, show_as="change")],
+			"time": {"interval": "month", "range": {"from": "2026-11-01", "to": "2026-11-30"}},
+		}
+		self.assertEqual(self.on("2026-12-12", spec)["rows"], [["2026-11-01", 2]])
+
+	def test_a_group_gone_in_a_range_of_one_period(self):
+		"""R511: a group with a value in the period before and none in the range's one period changes
+		by all it had."""
+		spec = {
+			"metrics": [self.total(key="change", show_as="change")],
+			"time": {"interval": "week", "range": {"from": "2026-11-16", "to": "2026-11-22"}},
+			"group_by": ["kind"],
+		}
+		self.records_up_to(datetime.date(2026, 12, 12))
+		frappe.db.delete(DOCTYPE, {"kind": "B", "posting_date": [">=", "2026-11-16"]})
+		with (
+			self.change_settings("System Settings", first_day_of_the_week="Monday"),
+			self.freeze_time(datetime.datetime(2026, 12, 12, 10)),
+		):
+			rows = run({"version": 5, **spec})["rows"]
+		# the week of 16 November: A 7 against 7; B none against the 15th's 1
+		self.assertEqual(sorted(rows), [["2026-11-16", "A", 0], ["2026-11-16", "B", -1]])
+
+	def test_a_week_a_quarter_and_a_year_of_one_period(self):
+		"""R511 in each interval: one whole period against the one before it."""
+
+		def one(interval, start, end, today="2027-01-05"):
+			spec = {
+				"metrics": [self.total(key="change", show_as="change")],
+				"time": {"interval": interval, "range": {"from": start, "to": end}},
+			}
+			return dict(self.on(today, spec)["rows"])
+
+		# a week: 7 of A and 7 of B against the week before, which holds one day of B
+		with self.change_settings("System Settings", first_day_of_the_week="Monday"):
+			self.assertEqual(one("week", "2026-11-16", "2026-11-22"), {"2026-11-16": 14 - 8})
+		# Q3: 92 + 50 against Q2's 91 + 49
+		self.assertEqual(one("quarter", "2026-07-01", "2026-09-30"), {"2026-07-01": 2})
+		# 2026: 365 + 197 against 2025's rows, which start on 1 October: 92 + 50
+		self.assertEqual(one("year", "2026-01-01", "2026-12-31"), {"2026-01-01": 562 - 142})
+
+	def test_the_most_of_text_is_text(self):
+		"""The most of a text field is text, as a Stored copy of the result keeps it (R512)."""
+		most = {"key": "kind", "label": "Kind", "doctype": DOCTYPE, "aggregate": "max", "field": "kind"}
+		result = self.on("2026-12-12", {"metrics": [most]})
+		self.assertEqual(result["rows"], [["B"]])
+		self.assertEqual(result["columns"][0]["fieldtype"], "Data")
+
+	def test_a_value_at_any_time_makes_no_row_of_its_own(self):
+		"""R512: each kind's first day ever beside its months, read at any time, on the rows the
+		total makes, with no row for a kind in a month it has none."""
+		first = {
+			"key": "first",
+			"label": "First",
+			"doctype": DOCTYPE,
+			"aggregate": "min",
+			"field": "posting_date",
+			"over_time": "ever",
+		}
+		spec = {
+			"metrics": [self.total(), first],
+			"time": {"interval": "month", "range": {"from": "2026-11-01", "to": "2026-11-30"}},
+			"group_by": ["kind"],
+		}
+		result = self.on("2026-12-12", spec)
+		self.assertEqual(
+			sorted([*r[:3], str(r[3])] for r in result["rows"]),
+			[["2026-11-01", "A", 30, "2025-10-01"], ["2026-11-01", "B", 16, "2025-10-15"]],
+		)
+		self.assertEqual(result["columns"][-1]["fieldtype"], "Date")
+		# B has no row before the 15th: the first half of a month makes no row for it
+		spec["time"]["range"] = {"from": "2026-11-01", "to": "2026-11-14"}
+		self.assertEqual([r[1] for r in self.on("2026-12-12", spec)["rows"]], ["A"])
+		for wrong in ({"aggregate": "sum", "field": "amount"}, {"show_as": "change"}):
+			with self.assertRaisesRegex(frappe.ValidationError, "over_time ever"):
+				run({"version": 5, **spec, "metrics": [self.total(), {**first, **wrong}]})
+		# a spec that holds it is read from version 5
+		self.assertEqual(dump(parse({"version": 5, **spec}))["version"], 5)

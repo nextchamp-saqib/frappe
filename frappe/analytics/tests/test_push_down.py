@@ -472,6 +472,29 @@ class PushDownKind:
 		)
 		self.same({"metrics": [self.sales(aggregate="count", filters=[["customer.size", "=", "Person"]])]})
 
+	def test_a_path_to_a_saved_column_that_reads_another(self):
+		"""R515, R516: `customer.kind`, the first set of the Customers' Firm (an If) and their group,
+		pushed as read here; a Chart that saves the path is saved."""
+		save_column(
+			self.customers, "firm", {"if": [{"when": [["customer_type", "=", "Company"]], "then": "Firm"}]}
+		)
+		save_column(self.customers, "kind", {"first_set": ["firm", "customer_group"], "else": "None"})
+		spec = {"metrics": [self.sales(aggregate="count")], "group_by": ["customer.kind"]}
+		pushed, _sent = self.same(spec)
+		self.assertIn("Firm", {r[0] for r in pushed["rows"]})
+		# both, the one read first
+		self.same({**spec, "group_by": ["customer.firm", "customer.kind"]})
+		self.same({**spec, "group_by": ["customer.kind", "customer.firm"]})
+		chart = frappe.get_doc(
+			{
+				"doctype": "Chart",
+				"chart_name": f"{PREFIX} kind",
+				"chart_type": "Table",
+				"spec": json.dumps({"version": 5, **spec}),
+			}
+		).insert()
+		frappe.delete_doc("Chart", chart.name, force=True)
+
 	def test_a_stored_query_over_a_far_dataset_refreshes_under_the_refresh_limits(self):
 		"""Its save and refresh read the far Dataset for as long and as many groups as a refresh may,
 		not a view's (R483)."""
@@ -502,6 +525,33 @@ class PushDownKind:
 				{"version": 5, "metrics": [{"key": "n", "dataset": name, "aggregate": "count"}]}
 			)
 			self.assertEqual(rows["rows"], [[3]])
+		finally:
+			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
+
+	def test_a_stored_summarys_link_check_reads_no_far_rows_here(self):
+		"""R512: the save of a Stored summary by customer checks a sample of its customers against
+		the far Customers on the far side, however many keys they have: their rows are never read
+		here, which on a large far table passes the rows a refresh may read."""
+		from frappe.analytics import pushed as pushed_module
+
+		name = f"{PREFIX} Linked {self.KIND}"
+		spec = {"version": 5, "metrics": [self.sales(aggregate="count")], "group_by": ["customer"]}
+
+		def read_here(source):
+			raise AssertionError(f"{source.doc.name} read here")
+
+		try:
+			with (
+				patch.object(pushed_module, "MAP_KEYS", 1),
+				patch.object(pushed_module.FarSource, "read_here", read_here),
+			):
+				fresh()
+				page_api.save_as_dataset(name, json.dumps(spec), refresh="Stored", roles=[ROLE])
+				doc = frappe.get_doc("Dataset", name)
+				column = next(c for c in doc.columns if c.fieldname == "customer")
+				self.assertEqual((column.link_to, column.options), ("Dataset", self.customers))
+				fresh()
+				self.assertEqual(datasets.keys_meet(doc, column), (3, 3))
 		finally:
 			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
 
@@ -743,6 +793,35 @@ class PushDownKind:
 		here = self.read_here(number, options)
 		self.assertEqual(far["partial"]["last"]["previous"], here["partial"]["last"]["previous"])
 		self.assertEqual(far["partial"]["last"]["previous"]["values"], {"sales": 2})
+
+	def test_a_range_of_one_period_has_its_change_pushed_down(self):
+		"""R511: a range of one whole day reads the day before, pushed as read here; a customer gone
+		that day changes by all it had, a new one by all it has."""
+		count = self.sales(aggregate="count", key="change", show_as="change")
+		one_day = {"interval": "day", "range": {"from": "2026-11-04", "to": "2026-11-04"}}
+		pushed, _sent = self.same({"metrics": [count], "time": one_day})
+		# SINV-3 on the 4th against SINV-2 on the 3rd
+		self.assertEqual(figures(pushed), [["2026-11-04", 0]])
+		pushed, _sent = self.same({"metrics": [count], "time": one_day, "group_by": ["customer"]})
+		self.assertEqual(sorted(figures(pushed)), [["2026-11-04", "C-001", -1], ["2026-11-04", "C-002", 1]])
+		# November against an October with no rows: no change
+		month = {"interval": "month", "range": {"from": "2026-11-01", "to": "2026-11-30"}}
+		pushed, _sent = self.same({"metrics": [count], "time": month})
+		self.assertEqual(figures(pushed), [["2026-11-01", None]])
+
+	def test_a_limit_ranked_by_a_change_pushed_down(self):
+		"""R517: on the 5th C-003 is new (+1) and C-002 gone (-1): a limit of one ranked by the change
+		keeps those, pushed as read here."""
+		count = self.sales(aggregate="count")
+		spec = {
+			"metrics": [count, self.sales(aggregate="count", key="change", show_as="change")],
+			"time": {"interval": "day", "range": {"from": "2026-11-03", "to": "2026-11-05"}},
+			"group_by": ["customer"],
+			"limit": 1,
+		}
+		for order, customer in (("asc", "C-002"), ("desc", "C-003")):
+			pushed, _sent = self.same({**spec, "order_by": [{"by": "change", "order": order}]})
+			self.assertEqual({r[1] for r in pushed["rows"]}, {customer}, order)
 
 	def test_a_figure_opened_by_another_column_is_pushed_down_and_kept(self):
 		from frappe.analytics import breakdown

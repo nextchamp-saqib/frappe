@@ -254,6 +254,11 @@ KEY_VERSIONS |= {
 	# the column a click on a row, a bar or a slice opens the figure by, in place of its rows: the
 	# chart's next level (`frappe.analytics.breakdown`, R493)
 	**{f"options.{t}.drill_by": 5 for t in ("Bar", "Row", "Line", "Donut", "Table", "Number")},
+	# the last N whole periods, without the one still running (R513)
+	"rolling_range.periods=complete": 5,
+	# a value over every row of its group at any time, on each row the other values make, which
+	# makes none of its own: a customer's first month beside its months (R512)
+	"metric.over_time=ever": 5,
 }
 KEY_VERSIONS |= {
 	# the values in order, each a stage: a funnel (`mvp/remaining-gaps-design.md` part 3)
@@ -499,7 +504,8 @@ class DateRange:
 @dataclass(frozen=True, slots=True)
 class RollingRange:
 	"""The `last` units up to today; with `periods: "to_date"`, the current period and the `last` - 1
-	before it, from the first one's start."""
+	before it, from the first one's start; with `periods: "complete"`, the `last` whole periods
+	before the current one, which is left out."""
 
 	last: int
 	unit: str
@@ -601,7 +607,8 @@ class AggregateMetric:
 	# the Metric document this was read from
 	name: str | None = None
 	# `to_date`: each period's value is the aggregate of every row dated on or before its end;
-	# `snapshot`: the aggregate of the rows of its last `grain` with rows
+	# `snapshot`: the aggregate of the rows of its last `grain` with rows; `ever`: the aggregate of
+	# every row of its group at any time, the same on each of the group's rows
 	over_time: str | None = None
 	grain: str | None = None
 	offset: str | int | None = None
@@ -1543,6 +1550,8 @@ def _metric(value, where: str, part=False) -> Metric:
 	if over_time == "to_date":
 		_check_balance(label or k, aggregate, date_field, filters, show_as)
 	_check_snapshot(label or k, over_time, grain, date_field, show_as)
+	if over_time == "ever":
+		_check_ever(label or k, aggregate, r)
 	convert = _convert(r.get("convert"), f"{where}.convert", aggregate, step, date_field)
 	return AggregateMetric(
 		key=k,
@@ -1638,6 +1647,22 @@ def _check_balance(label: str, aggregate: str, date_field: str | None, filters, 
 		refuse(balance_date_filter_words())
 	if show_as == "running_total":
 		refuse(balance_runs_words(label))
+
+
+# what a value over every row of its group at any time may be: one that is no amount
+EVER_AGGREGATES = ("count", "count_distinct", "min", "max")
+
+
+def _check_ever(label: str, aggregate: str, r):
+	"""A value at any time (`over_time: ever`) is the same in every period: it has no change, no
+	period before and no grain; it counts, or reads a first or a last value."""
+	if aggregate not in EVER_AGGREGATES:
+		refuse(
+			_("{0}: a value at any time (over_time ever) is a {1}").format(label, ", ".join(EVER_AGGREGATES))
+		)
+	for name in ("show_as", "offset", "compare", "grain", "convert"):
+		if r.get(name) is not None:
+			refuse(_("{0}: a value at any time (over_time ever) takes no {1}").format(label, name))
 
 
 def _check_snapshot(label: str, over_time: str | None, grain: str | None, date_field, show_as):

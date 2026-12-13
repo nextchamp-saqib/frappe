@@ -25,6 +25,7 @@ from frappe.analytics.tests.test_dataset_links import (
 	OUTSIDE_ROLE,
 	OUTSIDER,
 	PARTNERS,
+	region,
 	worked,
 )
 from frappe.tests import IntegrationTestCase
@@ -300,6 +301,31 @@ class TestSavedColumns(SavedColumnsFixture):
 		doc.column = frappe.as_json({"if": [{"when": [["big", "=", "Big"]], "then": 1}], "else": 0})
 		with self.assertRaisesRegex(frappe.ValidationError, "reads itself"):
 			doc.save()
+
+	def test_a_path_to_a_linked_saved_column_that_reads_another(self):
+		"""R515, R516: the Accounts' Zone is the first set of their South (an If) and their region; a
+		path from the Bills reads it, and a Chart that saves the path is saved, as a query reads it."""
+		save_column(ACCOUNTS, "south", {"if": [{"when": [["region", "=", "South"]], "then": "S"}]})
+		save_column(ACCOUNTS, "zone", {"first_set": ["south", "region"], "else": "None"})
+		bills = {
+			"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "sum", "field": "amount"}],
+			"group_by": ["account.zone"],
+		}
+
+		def zone_of(b):
+			# a bill with no account has no zone
+			r = region(b)
+			return "S" if r == "South" else r
+
+		self.assertEqual(by(bills), worked(BILL_ROWS, zone_of))
+		# both, the one read first
+		for paths in (["account.south", "account.zone"], ["account.zone", "account.south"]):
+			rows = run({**bills, "group_by": paths})["rows"]
+			south, zone = (paths.index(p) for p in ("account.south", "account.zone"))
+			self.assertEqual({r[zone]: r[-1] for r in rows}, worked(BILL_ROWS, zone_of), paths)
+			self.assertEqual({r[zone] for r in rows if r[south] == "S"}, {"S"}, paths)
+		self.assertTrue(self.chart(bills))
+		self.assertTrue(self.chart({**bills, "group_by": [], "filters": [["account.zone", "=", "S"]]}))
 
 	def test_a_name_the_source_has_is_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "already has a field .*amount"):

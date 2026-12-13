@@ -203,3 +203,20 @@ test("a dashboard compares with N periods before, kept as the server reads it", 
   assert.equal(card_compare(null), "own");
   assert.equal(opening_compare("bogus", "year"), null);
 });
+
+test("the last whole periods have an address of their own (R513)", () => {
+  assert.deepEqual(range_of("last 3 full months"), {
+    last: 3,
+    unit: "month",
+    periods: "complete",
+  });
+  assert.equal(
+    key_of_range({ last: 3, unit: "month", periods: "complete" }),
+    "last 3 full months"
+  );
+  assert.deepEqual(range_of("last 12 full months"), {
+    last: 12,
+    unit: "month",
+    periods: "complete",
+  });
+});

@@ -2107,6 +2107,7 @@ function reads_rows_again(spec, before) {
 export function condition_of_range(range, date_field) {
 	if (!date_field || !range) return null;
 	if (range.last) {
+		if (range.periods === "complete") return null;
 		const to_date = range.periods === "to_date" ? " to date" : "";
 		const preset = `last ${range.last} ${range.unit}s${to_date}`;
 		return ROLLING_PRESETS.includes(preset) ? [date_field, "timespan", preset] : null;
@@ -2155,7 +2156,12 @@ export function range_as_filter(range, date_field, today) {
 /** Whether a range's start is the server's to say: an app's fiscal year, hours from now, and a
  * period's start (weeks start on the site's first day). */
 function server_bounds(range) {
-	return range.unit === "fiscal_year" || range.unit === "hour" || range.periods === "to_date";
+	return (
+		range.unit === "fiscal_year" ||
+		range.unit === "hour" ||
+		range.periods === "to_date" ||
+		range.periods === "complete"
+	);
 }
 
 /** The time range a list of rows is read over on the server (`get_rows`'s own), when it cannot be

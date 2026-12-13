@@ -1805,7 +1805,12 @@ def _(d, user):
 	lo, hi = fixed("2026-01-01", "2026-12-31")
 	mine = in_2026(d, user)
 	rows = series(mine, pd, "month", [total("base_net_total")], lo=lo, hi=min(hi, d.today))
-	out, before = {}, None
+	# January against December, which the range leaves out (R511): a sum of nothing is 0 once
+	# there were rows, and no value before the first
+	earlier = [r for r in d.mine(d.si, user) if getdate(pd(r)) < lo]
+	december = [r for r in earlier if getdate(pd(r)) >= lo - relativedelta(months=1)]
+	before = sum(r["base_net_total"] or 0 for r in december) if earlier else None
+	out = {}
 	for k in sorted(rows):
 		v = rows[k][0]
 		month = getdate(k[0])

@@ -233,7 +233,8 @@ class TestBalances(IntegrationTestCase):
 		# a balance's change is the month's own rows
 		self.assertEqual(got[("2024-03-01",)], 6)
 		self.assertEqual(got[("2024-04-01",)], 0)
-		self.assertEqual(got[("2024-02-01",)], None)
+		# the range's first month against January's end, which the range leaves out (R511)
+		self.assertEqual(got[("2024-02-01",)], 4)
 		share = values(run(spec(stock(show_as="share_of_total"), group_by=["item"])))
 		self.assertAlmostEqual(share[("2024-03-01", "i2")], 10 * 100 / 29)
 

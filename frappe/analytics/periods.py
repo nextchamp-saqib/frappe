@@ -4,7 +4,9 @@
 first and last day (or hour), the periods a series fills, and the buckets that hold fewer days
 than their period. None of them reads a query; the fiscal year asks the apps' hook."""
 
+import contextlib
 import datetime
+import functools
 
 import frappe
 from frappe import _
@@ -26,6 +28,44 @@ MONTHS = {"month": 1, "quarter": 3, "year": 12}
 SHORTEST_DAYS = {"day": 1, "week": 7, "month": 28, "quarter": 89, "year": 365}
 
 
+@contextlib.contextmanager
+def periods_kept():
+	"""Inside, each period helper below answers a question once (`kept`): a result asks of its few
+	periods again for each of its many rows, and each answer otherwise parses its day again and
+	reads the site's first day of the week (measured on 124,618 rows: most of a 95 s run). Kept for
+	one run only, so a change of the week's first day reads from the next."""
+	if getattr(frappe.local, "analytics_periods", None) is not None:
+		yield
+		return
+	frappe.local.analytics_periods = {}
+	try:
+		yield
+	finally:
+		frappe.local.analytics_periods = None
+
+
+def kept(function):
+	"""`function`'s answers, kept inside `periods_kept`."""
+
+	@functools.wraps(function)
+	def wrapper(*args):
+		answers = getattr(frappe.local, "analytics_periods", None)
+		if answers is None:
+			return function(*args)
+		key = (function.__name__, *args)
+		try:
+			return answers[key]
+		except KeyError:
+			pass
+		except TypeError:
+			# a value that cannot be a key: asked anew
+			return function(*args)
+		answers[key] = answer = function(*args)
+		return answer
+
+	return wrapper
+
+
 def range_bounds(r: TimeRange | None, filters=(), interval: str | None = None):
 	"""The first and last day a time range covers; an open end is None. The range alone says them:
 	a query's interval only makes buckets in them, and a bucket they cut is partial
@@ -33,7 +73,9 @@ def range_bounds(r: TimeRange | None, filters=(), interval: str | None = None):
 	A rolling range runs from the day `last` units before today ("last 30 days": today and the 30
 	days before it, as Desk's timespan); with `periods: "to_date"`, from the start of the unit's
 	period `last` - 1 periods before this one ("last 3 months to date": from the first of the month
-	two months back). A fiscal year is the one `fiscal_year` reads for the `filters`.
+	two months back); with `periods: "complete"`, the `last` whole periods before the running one
+	("last 12 full months" on 8 Dec: 1 Dec to 30 Nov). A fiscal year is the one `fiscal_year` reads
+	for the `filters`.
 
 	Read by an `interval` of days or longer, a rolling range at least one such period long starts
 	at the start of the period its first day falls in (ticket 221): "last 3 months" by month on 8
@@ -49,7 +91,17 @@ def range_bounds(r: TimeRange | None, filters=(), interval: str | None = None):
 		to_date = r.periods == "to_date"
 		if r.unit == "hour":
 			now = now_datetime()
+			if r.periods == "complete":
+				this_hour = hour_of(now)
+				return this_hour - HOUR * r.last, this_hour - datetime.timedelta(microseconds=1)
 			return hour_of(now) - HOUR * (r.last - 1 if to_date else r.last), now
+		if r.periods == "complete":
+			# the running period is left out: the range ends the day before it starts
+			current = getdate(get_period_beginning(today, DESK_INTERVALS[r.unit]))
+			start = getdate(
+				get_period_beginning(add_to_date(current, **span(r.unit, r.last)), DESK_INTERVALS[r.unit])
+			)
+			return whole_periods(start, today, interval), add_days(current, -1)
 		if to_date:
 			back = add_to_date(today, **span(r.unit, r.last - 1))
 			start = getdate(get_period_beginning(back, DESK_INTERVALS[r.unit]))
@@ -135,6 +187,7 @@ def range_filters(date_field: str, start, end) -> list[Filter]:
 # a period of an interval
 
 
+@kept
 def period_start(interval: str, value):
 	"""The first day (or the hour) of the period `value` falls in."""
 	if interval == "hour":
@@ -142,6 +195,7 @@ def period_start(interval: str, value):
 	return getdate(get_period_beginning(value, DESK_INTERVALS[interval]))
 
 
+@kept
 def period_last(interval: str, start):
 	"""The last day of the period that starts at `start`; for an hour, the hour itself."""
 	if interval == "hour":
@@ -161,6 +215,7 @@ def period_span(interval: str, value):
 	return start, period_last(interval, start)
 
 
+@kept
 def previous_period(interval: str, period: str) -> str:
 	"""The key of the period before the one `period` keys."""
 	if interval == "hour":
@@ -173,6 +228,7 @@ def previous_period(interval: str, period: str) -> str:
 	return get_period_beginning(add_days(day, -1), DESK_INTERVALS[interval]).isoformat()
 
 
+@kept
 def period_before(kind, interval: str, period: str) -> str | None:
 	"""The key of the period `kind` before the one `period` keys: the period before (`previous`), N
 	periods before (`{"periods": N}`, the number N), or the same period a year before (`year`). A
@@ -192,6 +248,7 @@ def period_before(kind, interval: str, period: str) -> str | None:
 	return getdate(add_to_date(day, years=-1)).isoformat()
 
 
+@kept
 def period_after(kind: str, interval: str, period: str) -> str | None:
 	"""The key of the period whose `period_before` is `period`; None when no period's is (29 Feb
 	read a year on, a week read into a year's 53rd)."""
@@ -210,6 +267,7 @@ def period_after(kind: str, interval: str, period: str) -> str | None:
 	return after if period_before(kind, interval, after) == period else None
 
 
+@kept
 def moment_before(kind, interval: str | None, value):
 	"""A day, or a datetime, `kind` before: a year (52 weeks on a week's axis, so a week keeps its
 	weekday), or one or N periods of the interval (`periods_back`). None stays None."""
@@ -229,6 +287,7 @@ def moment_before(kind, interval: str | None, value):
 	return out if isinstance(value, datetime.datetime) else getdate(out)
 
 
+@kept
 def end_before(kind, interval: str | None, end):
 	"""The last day `kind` before a range's last day: `moment_before`, except that a month's last
 	day reads the last day of the month before it (29 Feb a year before 28 Feb 2025; 31 Mar a month
@@ -239,6 +298,7 @@ def end_before(kind, interval: str | None, end):
 	return getdate(get_last_day(out)) if getdate(end) == getdate(get_last_day(end)) else out
 
 
+@kept
 def period_of(interval: str, key):
 	"""A result's period key as a date, or the datetime of its hour."""
 	return get_datetime(key) if interval == "hour" else getdate(key)

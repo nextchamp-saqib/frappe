@@ -26,6 +26,8 @@ const MONTHS = [
 	["Last 6 months", { last: 6, unit: "month" }],
 	["Last 6 months to date", { last: 6, unit: "month", periods: "to_date" }],
 	["Last 12 months", { last: 12, unit: "month" }],
+	// the running month left out (R513)
+	["Last 12 full months", { last: 12, unit: "month", periods: "complete" }],
 ];
 const QUARTERS = [
 	["This quarter", { calendar: "current", unit: "quarter" }],
@@ -96,8 +98,8 @@ export function next_day(iso, n) {
 }
 
 /** The list's key for a range: a preset's words, `{ between: [from, to] }`, `{ after: from }`,
- * `{ before: to }`, `{ last, unit, to_date }` for a span of one's own, or null for a range the
- * list does not hold (a rolling fiscal year). */
+ * `{ before: to }`, `{ last, unit, to_date }` for a span of one's own (`complete: true` without
+ * the running period), or null for a range the list does not hold (a rolling fiscal year). */
 export function period_key(range) {
 	if (!range) return ANY_TIME;
 	if (range.ago) return { ago: range.ago, unit: range.unit };
@@ -107,8 +109,10 @@ export function period_key(range) {
 	const r = range.last ? months(range) : range;
 	const hit = ALL.find(([, preset]) => same(preset.last ? months(preset) : preset, r));
 	if (hit) return hit[0];
-	if (range.last && (UNITS.includes(range.unit) || range.unit === "hour"))
-		return { last: range.last, unit: range.unit, to_date: range.periods === "to_date" };
+	if (range.last && (UNITS.includes(range.unit) || range.unit === "hour")) {
+		const own = { last: range.last, unit: range.unit, to_date: range.periods === "to_date" };
+		return range.periods === "complete" ? { ...own, complete: true } : own;
+	}
 	return null;
 }
 
@@ -124,7 +128,8 @@ export function range_of_period(value) {
 	if (value.last) {
 		const r = { last: value.last, unit: value.unit };
 		// to date has no meaning for a day or an hour: the period is the day
-		if (value.to_date && !["day", "hour"].includes(value.unit)) r.periods = "to_date";
+		if (value.complete) r.periods = "complete";
+		else if (value.to_date && !["day", "hour"].includes(value.unit)) r.periods = "to_date";
 		return r;
 	}
 	const hit = ALL.find(([key]) => key === value);
@@ -226,6 +231,17 @@ export function period_words(range, { day = (d) => d, __ = ID, locale } = {}) {
 			year: ["Last 1 year", "Last {0} years"],
 			fiscal_year: ["Last 1 fiscal year", "Last {0} fiscal years"],
 		}[range.unit] || ["Last {0}", "Last {0}"];
+		if (range.periods === "complete") {
+			const FULL = {
+				hour: ["Last 1 full hour", "Last {0} full hours"],
+				day: ["Last 1 full day", "Last {0} full days"],
+				week: ["Last 1 full week", "Last {0} full weeks"],
+				month: ["Last 1 full month", "Last {0} full months"],
+				quarter: ["Last 1 full quarter", "Last {0} full quarters"],
+				year: ["Last 1 full year", "Last {0} full years"],
+			}[range.unit] || ["Last {0}", "Last {0}"];
+			return __(range.last === 1 ? FULL[0] : FULL[1], [range.last]);
+		}
 		const words = __(range.last === 1 ? WORDS[0] : WORDS[1], [range.last]);
 		return range.periods === "to_date" ? __("{0} to date", [words]) : words;
 	}

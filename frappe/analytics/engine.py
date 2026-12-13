@@ -52,6 +52,7 @@ from frappe.analytics.periods import (
 	period_last,
 	period_of,
 	period_start,
+	periods_kept,
 	previous_period,
 	range_bounds,
 	range_filters,
@@ -553,6 +554,8 @@ class Query:
 		# the period before the running one over the same days, for a change against it
 		# (`running_before`): None until read
 		self._running_before = None
+		# the period before the result's first, which its range leaves out (`before_first`)
+		self._before_first = None
 		self._periods_with_values = {}  # a step sum's periods whose rows hold no value (`holds_no_value`)
 		self._groups_read = {}  # each value's groups that its own rows reach (`group_not_read`)
 		self._two_sources = None  # whether values read two Data Sources (`group_not_read`)
@@ -893,6 +896,7 @@ class Query:
 		self.check_each_shares()
 		self.amounts.keep_apart()
 
+	@periods_kept()
 	def run(self) -> dict:
 		self.prepare()
 		if self.amounts.refusals or self.not_permitted:
@@ -1235,7 +1239,7 @@ class Query:
 		amounts of two currencies do not rank against each other."""
 		if self.interval and self.group_by:
 			at = [i for i, c in enumerate(columns) if c.get("kind") == "group"]
-			self.ranked = self.top_groups()
+			self.ranked = self.ranked_by_change(rows, columns, at) or self.top_groups()
 			# a group the whole range gives no value, as a level at its end, ranks after the others:
 			# it is in the result, so it is shown when the limit leaves room (R485)
 			ranked = set(self.ranked)
@@ -1249,6 +1253,19 @@ class Query:
 		if self.rank_by != self.order_by:
 			rows = self.sort(list(rows), columns, self.rank_by)
 		return self.first_of_each_currency(rows)
+
+	def ranked_by_change(self, rows: list, columns: list, at: list) -> list[tuple] | None:
+		"""The groups ranked as their last period's row shows them, when a value the limit ranks by
+		is shown as a change: the largest falls are the groups of the largest falls there, not of the
+		smallest values (R517). None otherwise: the groups rank by their values over the whole range
+		(`top_groups`)."""
+		orders = tuple(o for o in self.rank_by if o.by != PERIOD)
+		shown = {m.key for m in self.requested if m.show_as in NEEDS_TIME}
+		if not any(o.by in shown for o in orders):
+			return None
+		last = max((r[0] for r in rows if r[0]), default=None)
+		ranked = self.sort([r for r in rows if r[0] == last], columns, orders)
+		return [tuple(r[i] for i in at) for r in ranked]
 
 	def first_of_each_currency(self, rows: list, as_row=lambda row: row) -> list:
 		"""The first N of `rows`, in each currency the groups keep apart."""
@@ -1376,7 +1393,8 @@ class Query:
 		result, so its change (all it had, gone) is shown, as a group new in a period shows all it
 		has (`changes`). An earlier step fills no empty period, so without it a group that stops
 		has no change at all. Values that are not a count or a sum read nothing there."""
-		if not self.changes_by_group(dims):
+		by_group = self.changes_by_group(dims)
+		if not by_group:
 			return
 		periods = {row[0] for row in rows if row[0]}
 		# a period still running (or cut by the range's end) is not a period a group left: it may
@@ -1394,10 +1412,23 @@ class Query:
 				continue
 			have.add((following, *row[1:dims]))
 			rows.append([following, *row[1:dims], *zero])
+		# a group with a value in the period before the first, which the range leaves out, and no
+		# row in the first
+		first = self.before_first(by_group[0], rows)
+		if not first:
+			return
+		start = min(periods)
+		keys = [m.key for m in by_group]
+		for key, values in first["values"].items():
+			if (start, *key[1:]) in have or not any(values.get(k) for k in keys):
+				continue
+			have.add((start, *key[1:]))
+			rows.append([start, *key[1:], *zero])
 
 	def changes(self, rows, dims, values, percent=False, metric=None) -> list:
-		"""Each period against the one before, for the same group. No period before (the first, or
-		one the range cuts, which holds only some of its days) gives no value, not 0. A period of the
+		"""Each period against the one before, for the same group. The first period is against the
+		period before it, which the range leaves out (`before_first`). No period before (one the
+		range cuts, which holds only some of its days, or one not read) gives no value, not 0. A period of the
 		result in which a group has no row gives none either, except for a count or a sum beside a
 		group (`changes_by_group`): the group counts as 0 there."""
 		by_key = {tuple(row[:dims]): v for row, v in zip(rows, values, strict=True)}
@@ -1406,6 +1437,8 @@ class Query:
 		absent_is_zero = metric is not None and metric in self.changes_by_group(dims)
 		# a period still running is set against the same days of the one before, not all of it
 		running = self.running_before(metric, rows) if metric is not None else None
+		# the first period against the one before it, which the range leaves out
+		first = self.before_first(metric, rows)
 		out = []
 		for row, value in zip(rows, values, strict=True):
 			before = previous_period(self.interval, row[0]) if row[0] else None
@@ -1418,6 +1451,11 @@ class Query:
 					previous = 0
 			if previous is None and absent_is_zero and before in periods and before != cut:
 				previous = 0
+			if first and before == first["period"]:
+				previous = first["values"].get((before, *row[1:dims]), {}).get(metric.key)
+				# a count or a sum of nothing is 0 once the value has rows; before them it has no value
+				if not previous and self.adds_up(metric) and (absent_is_zero or dims == 1):
+					previous = 0 if self.had_rows_by(metric, first) else None
 			if value is None or previous is None:
 				out.append(None)
 			elif percent:
@@ -1493,6 +1531,67 @@ class Query:
 		if not needs:
 			return None
 		start, end = same_days_before(self.interval, last["period"], last["to"])
+		values = self.values_over(needs, start, end, by_period=False) or {}
+		return {"period": last["period"], "from": str(start), "to": str(end), "values": values}
+
+	def before_first(self, metric, rows) -> dict | None:
+		"""The period before the result's first one, which the range leaves out, for a change
+		against the period before: the first period has its change as every later one has, and a
+		range of one period has any at all (R511). Read once, grouped as the result is:
+		`{period, from, to, values: {(period, *group): {key: value}}}`. None when the first period
+		is cut by the range (`cut_first_period`) or still running (`running_before` reads it), or
+		the result has no range (its first period is the first with rows)."""
+		if metric is None or metric.show_as not in NEEDS_TIME or metric.compare not in (None, "previous"):
+			return None
+		if self._before_first is None:
+			self._before_first = self.read_before_first(rows) or {}
+		return self._before_first or None
+
+	def read_before_first(self, rows) -> dict | None:
+		if not self.interval or self.interval == "hour" or not self.range:
+			return None
+		periods = {row[0] for row in rows if row[0]}
+		if not periods:
+			return None
+		first = min(periods)
+		# only a period the range leaves out is read: with no start, or rows from later than its
+		# start, the period before the first row is one with none
+		start = self.date_bounds()[0]
+		if start is None or str(period_start(self.interval, start)) != str(first)[:10]:
+			return None
+		before = previous_period(self.interval, first)
+		running = self.running_period(rows)
+		if (
+			before in periods
+			or first == self.cut_first_period(rows)
+			or (running and running["period"] == first)
+		):
+			return None
+		needs = {m.key for m in self.requested if m.show_as in NEEDS_TIME and m.compare in (None, "previous")}
+		if not needs:
+			return None
+		start = period_of(self.interval, before)
+		end = period_last(self.interval, start)
+		values = self.values_over(needs, start, end, by_period=True)
+		if values is None:
+			# not read: the first period has no change, rather than its whole value as one
+			return None
+		return {"period": before, "from": str(start), "to": str(end), "values": values}
+
+	def had_rows_by(self, metric, before: dict) -> bool:
+		"""Whether `metric` read any row up to the end of the period `before` read: a count or a
+		sum of nothing then is 0, and before its first row it has no value."""
+		had = before.setdefault("had_rows", {})
+		if metric.key not in had:
+			found = any(v.get(metric.key) for v in before["values"].values()) or self.first_row(metric)
+			had[metric.key] = found is True or (found is not None and found <= getdate(before["to"]))
+		return had[metric.key]
+
+	def values_over(self, needs: set, start, end, by_period: bool) -> dict:
+		"""The values `needs` names (and the values their formulas read), plain, over the days from
+		`start` to `end`, by the result's groups, and by its periods when `by_period`:
+		`{group key: {key: value}}`. None when the reader may not read them, or they are refused
+		(amounts in several currencies)."""
 		# a formula reads the values it names: those are read too
 		own = {m.key: m for m in self.spec.metrics}
 		keys, todo = set(needs), list(needs)
@@ -1502,41 +1601,44 @@ class Query:
 					keys.add(ref)
 					todo.append(ref)
 
+		# read by periods, a value N periods or a year before is read so too: its first period's
+		# change is against its own period before, as each later one's is
 		def plain(m):
+			offset = m.offset if by_period else None
 			if isinstance(m, FormulaMetric):
 				return replace(
-					m, show_as=None, compare=None, offset=None, parts=tuple(plain(p) for p in m.parts)
+					m, show_as=None, compare=None, offset=offset, parts=tuple(plain(p) for p in m.parts)
 				)
-			return replace(m, show_as=None, compare=None, offset=None)
+			return replace(m, show_as=None, compare=None, offset=offset)
 
 		spec = replace(
 			self.spec,
 			metrics=tuple(plain(m) for m in self.spec.metrics if m.key in keys),
-			time=None,
 			order_by=(),
 			limit=None,
 			rank_by=None,
 			other=False,
 		)
+		if not by_period:
+			spec = replace(spec, time=None)
 		options = replace(
 			self.options,
 			time_range=DateRange(str(start), str(end)),
 			any_time=False,
 			compare_to_date=False,
 			compare=None,
-			interval=None,
 		)
+		if not by_period:
+			options = replace(options, interval=None)
 		result = Query(spec, steps=self.steps, options=options, is_sub_query=True).run()
 		for entry in result.get("not_permitted") or ():
 			if entry not in self.not_permitted:
 				self.not_permitted.append(entry)
-		values = {}
-		if not result.get("refused") and not result.get("not_permitted"):
-			at = [i for i, c in enumerate(result["columns"]) if c.get("kind") != "metric"]
-			named = [(i, c["name"]) for i, c in enumerate(result["columns"]) if c.get("kind") == "metric"]
-			for row in result["rows"]:
-				values[tuple(row[i] for i in at)] = {name: row[i] for i, name in named}
-		return {"period": last["period"], "from": str(start), "to": str(end), "values": values}
+		if result.get("refused") or result.get("not_permitted"):
+			return None
+		at = [i for i, c in enumerate(result["columns"]) if c.get("kind") != "metric"]
+		named = [(i, c["name"]) for i, c in enumerate(result["columns"]) if c.get("kind") == "metric"]
+		return {tuple(row[i] for i in at): {name: row[i] for i, name in named} for row in result["rows"]}
 
 	def cut_first_period(self, rows) -> str | None:
 		"""The first period of the rows when the range starts inside it (`periods.partial_periods`):
@@ -1613,11 +1715,48 @@ class Query:
 			for part in self.parts_of(metric):
 				self.compute(part)
 			return
+		if self.at_any_time(metric):
+			self.values[metric.key] = self.read_ever(metric)
+			return
 		read = self.run_step_metric if metric.step else self.run_doctype_metric
 		if self.is_snapshot(metric):
 			self.values[metric.key] = self.run_snapshot(metric, read)
 		else:
 			self.values[metric.key] = read(metric)
+
+	@staticmethod
+	def at_any_time(metric) -> bool:
+		return getattr(metric, "over_time", None) == "ever"
+
+	def read_ever(self, metric) -> dict:
+		"""A value over every row of its group at any time (`over_time: ever`): the query read again
+		without its periods and range, by its other groups, `{group: value}`. It is the same on each
+		row of a group the other values make, and makes no row of its own (a customer's first month
+		beside its months, without a row for every customer in every month)."""
+		spec = replace(
+			self.spec,
+			metrics=(replace(metric, over_time=None),),
+			time=None,
+			order_by=(),
+			limit=None,
+			rank_by=None,
+			other=False,
+		)
+		options = replace(
+			self.options, time_range=None, any_time=True, compare_to_date=False, compare=None, interval=None
+		)
+		query = Query(spec, steps=self.steps, options=options, is_sub_query=True)
+		result = query.run()
+		for entry in result.get("not_permitted") or ():
+			if entry not in self.not_permitted:
+				self.not_permitted.append(entry)
+		if metric.key in query.value_types:
+			self.value_types[metric.key] = query.value_types[metric.key]
+		if result.get("refused"):
+			frappe.throw(_("{0}: {1}").format(metric.label or metric.key, result["refused"]))
+		if result.get("not_permitted"):
+			return {}
+		return {tuple(row[:-1]): row[-1] for row in result["rows"]}
 
 	def read_without(self, metric) -> tuple[int, ...]:
 		"""On a Number card (`RunOptions.number`), the places of the spec's groups a value is not
@@ -1664,7 +1803,7 @@ class Query:
 		return (self.value_of(metric, k) for k in self.keys_of(metric))
 
 	def keys_of(self, metric):
-		if self.read_without(metric):
+		if self.read_without(metric) or self.at_any_time(metric):
 			# its value is the same on every row of the groups it is not read by: it makes none
 			return set()
 		if metric.offset:
@@ -1679,6 +1818,10 @@ class Query:
 	def value_of(self, metric, key):
 		if metric.offset:
 			return self.value_before(metric, metric.offset, key)
+		if self.at_any_time(metric):
+			value = self.values[metric.key].get(tuple(key[1:] if self.interval else key))
+			# a group with no row of its own at any time counts none
+			return 0 if value is None and metric.aggregate in ("count", "count_distinct") else value
 		if isinstance(metric, FormulaMetric):
 			parts = {ref: self.value_of(self.metrics[i], key) for ref, i in self.refs[metric.key].items()}
 			value = evaluate(self.trees[metric.key], parts)
@@ -1942,7 +2085,7 @@ class Query:
 		if self.is_snapshot(metric) and has_field(metric.date_field):
 			filters.extend(range_filters(metric.date_field, *self.grains_read(metric)))
 			return
-		if not self.range:
+		if not self.range or self.at_any_time(metric):
 			return
 		date_field = metric.date_field
 		if not date_field or not has_field(date_field):
@@ -2120,7 +2263,7 @@ class Query:
 		if metric.currency:
 			links.amount_currency_path(metric.field, self.derived, metric.currency, strict=True)
 		self.check_each(metric)
-		if self.range and not metric.date_field:
+		if self.range and not metric.date_field and not self.at_any_time(metric):
 			frappe.throw(
 				_("Metric {0} has no date field for the query's time range").format(frappe.bold(metric.label))
 			)
@@ -2149,7 +2292,7 @@ class Query:
 			datasets.check_convert(
 				metric.dataset, metric.field, metric.date_field, metric.convert, metric.label
 			)
-		if self.range and not metric.date_field:
+		if self.range and not metric.date_field and not self.at_any_time(metric):
 			frappe.throw(
 				_("Metric {0} has no date field for the query's time range").format(frappe.bold(metric.label))
 			)
@@ -2476,7 +2619,7 @@ class Query:
 
 	def need_date_field(self, metric):
 		"""A metric read by a time interval needs a date field to put its rows on."""
-		if self.interval and not metric.date_field:
+		if self.interval and not metric.date_field and not self.at_any_time(metric):
 			frappe.throw(_("Metric {0} has no date field for a time interval").format(metric.label))
 
 	def left_out(self) -> list[dict]:
@@ -3045,6 +3188,9 @@ class Query:
 			self.value_types[metric.key] = fieldtype
 		elif fieldtype == "Int" and metric.aggregate in ("sum", "min", "max"):
 			self.value_types[metric.key] = fieldtype
+		elif fieldtype and fieldtype not in TIME_OR_NUMBER and metric.aggregate in ("min", "max"):
+			# the first or last of text is text: a Stored copy keeps it as text, not a number
+			self.value_types[metric.key] = "Data"
 
 	def keep_range_order(self, group):
 		if isinstance(group, RangeGroup):
@@ -3283,6 +3429,10 @@ class Query:
 				)
 			)
 		return rows
+
+
+# the fieldtypes whose least or most is not text
+TIME_OR_NUMBER = frozenset({"Date", "Datetime", "Time", "Duration", *NUMERIC_TYPES})
 
 
 def order_value(fieldtype: str | None):
@@ -3939,9 +4089,11 @@ def dataset_has(columns: dict, name: str, derived: dict) -> bool:
 	if not (dot and c and c.fieldtype == "Link" and c.options):
 		return False
 	if c.get("link_to") == "Dataset":
-		# a Dataset it links to: its own columns, and on through its Links (`datasets.link_source`)
+		# a Dataset it links to: its own columns, its saved columns as a path reads them (R481,
+		# `steps.saved_column`), and on through its Links (`datasets.link_source`)
 		target = {t.fieldname: t for t in datasets.declared(c.options)}
-		return dataset_has(target, rest, {})
+		saved = {k: v for k, v in datasets.saved_columns(c.options).items() if not isinstance(v, Related)}
+		return dataset_has(target, rest, saved)
 	return Links(c.options).has(rest)
 
 

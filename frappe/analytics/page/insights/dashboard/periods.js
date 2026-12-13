@@ -29,7 +29,7 @@ export { AFTER, BEFORE, BETWEEN, LAST };
 // one or both ends: "2026-01-01..2026-03-31", "..2026-06-30", "2026-08-22.."
 const DAY = "\\d{4}-\\d{2}-\\d{2}";
 const BETWEEN_KEY = new RegExp(`^(${DAY})?\\.\\.(${DAY})?$`);
-const LAST_KEY = new RegExp(`^last (\\d{1,4}) (${UNITS.join("|")})s?( to date)?$`);
+const LAST_KEY = new RegExp(`^last (\\d{1,4})( full)? (${UNITS.join("|")})s?( to date)?$`);
 const PRESETS = period_groups({ fiscal: true })
 	.flatMap((g) => g.items.map((i) => i.key))
 	.filter((k) => k !== ANY_WORDS && !OWN.includes(k));
@@ -54,13 +54,16 @@ export function period_key(value) {
 }
 
 function last_value(m) {
-	return { last: +m[1], unit: m[2], to_date: Boolean(m[3]) };
+	const value = { last: +m[1], unit: m[3], to_date: Boolean(m[4]) };
+	return m[2] ? { ...value, to_date: false, complete: true } : value;
 }
 
-/** The address key of a span of one's own: "last 8 weeks", "last 3 months to date". */
-export function last_key({ last, unit, to_date }) {
-	const range = range_of_period({ last, unit, to_date });
-	return `last ${last} ${unit}s${range.periods === "to_date" ? " to date" : ""}`;
+/** The address key of a span of one's own: "last 8 weeks", "last 3 months to date", "last 3 full
+ * months". */
+export function last_key({ last, unit, to_date, complete }) {
+	const range = range_of_period({ last, unit, to_date, complete });
+	const full = range.periods === "complete" ? " full" : "";
+	return `last ${last}${full} ${unit}s${range.periods === "to_date" ? " to date" : ""}`;
 }
 
 /** The address key of a step's own value: { between }, { before }, { after }, { last, … }. */

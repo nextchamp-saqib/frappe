@@ -299,8 +299,17 @@ class TestSpecKeys(IntegrationTestCase):
 			self, time_range({"calendar": "current", "unit": "hour"}), "not a calendar period", '"last": 1'
 		)
 		refused(self, time_range({"last": 2, "unit": "fiscal_year"}), "this one or the last one")
-		refused(self, time_range({"last": 2, "unit": "month", "periods": "complete"}), "complete", "to_date")
+		refused(self, time_range({"last": 2, "unit": "month", "periods": "whole"}), "whole", "to_date")
 		refused(self, time_range({"from": "2026-01-01", "periods": "to_date"}), "periods", "is not a key")
+
+	def test_the_last_whole_periods_are_said_in_version_5(self):
+		"""R513: the last N whole periods, without the running one, are a rolling range's
+		`periods: "complete"`, read from version 5."""
+		whole = {"last": 12, "unit": "month", "periods": "complete"}
+		spec = parse({**v1(metrics=[TODO], time={"range": whole}), "version": 5})
+		self.assertEqual(spec.time.range, RollingRange(12, "month", "complete"))
+		self.assertEqual(dump(spec)["time"]["range"], whole)
+		self.assertEqual(dump(spec)["version"], 5)
 
 	def test_the_objects_of_each_key(self):
 		s = parse(EXAMPLES["aggregate"])

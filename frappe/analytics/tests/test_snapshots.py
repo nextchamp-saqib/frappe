@@ -148,6 +148,34 @@ class TestSnapshots(IntegrationTestCase):
 		limited = run(spec(*both, interval="month", range=months, group_by=["account"], limit=10))
 		self.assertEqual(limited["rows"], changes["rows"])
 
+	def test_a_limit_ranked_by_a_change_ranks_by_the_change_shown(self):
+		"""R517: a limit ranked by a change keeps the groups of the largest changes in the last
+		period, not of the largest plain values. Paid bills, April and May: a1 13 -> 14 (+1, +7.7%),
+		a2 20 -> none (-20, -100%), a3 5 -> 5 (0, 0%)."""
+		paid = {k: v for k, v in revenue().items() if k not in ("over_time", "grain")}
+		months = {"from": "2024-04-01", "to": "2024-05-31"}
+
+		def kept(key, order, limit, **more):
+			with self.freeze_time(TODAY):
+				result = run(
+					spec(
+						paid,
+						dict(paid, key=key, **more),
+						interval="month",
+						range=months,
+						group_by=["account"],
+						order_by=[{"by": key, "order": order}],
+						limit=limit,
+					)
+				)
+			return {r[1] for r in result["rows"]}
+
+		# the largest fall is a2's, though its plain value ranks it second
+		self.assertEqual(kept("chg", "asc", 1, show_as="change"), {"a2"})
+		self.assertEqual(kept("chg", "desc", 1, show_as="change"), {"a1"})
+		self.assertEqual(kept("pct", "asc", 1, show_as="percent_change"), {"a2"})
+		self.assertEqual(kept("pct", "desc", 2, show_as="percent_change"), {"a1", "a3"})
+
 	def test_each_month_is_its_own_bills_as_plain_sql_reads_them(self):
 		with self.freeze_time(TODAY):
 			got = values(

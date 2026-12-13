@@ -281,7 +281,7 @@ function mine_nodes(column) {
 		const values = values_to_order(step.value, column, ex.result.value);
 		mine.value = {
 			column,
-			nodes: values.map((v, k) => ({ key: `v${k}`, label: v ?? __("Not set"), value: v })),
+			nodes: values.map((v, k) => ({ key: `v${k}`, label: v ?? __("Not Set"), value: v })),
 		};
 	}
 	return mine.value.nodes;
