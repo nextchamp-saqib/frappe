@@ -297,6 +297,28 @@ class TestResultDataset(IntegrationTestCase):
 		self.assertEqual((columns["taken_by"].fieldtype, columns["taken_by"].options), ("Link", "User"))
 		self.assertEqual(columns["bills"].fieldtype, "Int")
 
+	def test_its_columns_are_described_without_its_values(self):
+		"""R526: the dialog's columns are those a run of its values gives, and no value is read."""
+		from unittest.mock import patch
+
+		from frappe.analytics import datasets, steps
+
+		over_time = SPEC
+		full = datasets.spec_columns(page_api.result_dataset(over_time))
+		real, ran = steps.StepSource.run, []
+
+		def run(source, q):
+			rows = real(source, q)
+			if "_value" in str(q):
+				ran.append(len(rows))
+			return rows
+
+		with patch.object(steps.StepSource, "run", run):
+			described = page_api.describe_result(json.dumps(over_time))
+		self.assertEqual(described["columns"], full)
+		self.assertTrue(ran)
+		self.assertEqual(set(ran), {0})
+
 	def test_a_key_only_when_grouped_by_one_field(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "one row for each Region and Taken By"):
 			self.save(key_column="region")

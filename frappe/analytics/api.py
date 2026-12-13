@@ -1566,6 +1566,13 @@ def describe_dataset(name: str) -> dict:
 				fields[-1]["locked"] = True
 				continue
 			reached = [_describe(t) for t in datasets.declared(c.options)]
+			# its saved columns a path reads (R525): as a column of it, not a saved column of this one
+			path = datasets.path_saved_columns(c.options)
+			reached += [
+				{k: v for k, v in f.items() if k not in ("saved_column", "column")}
+				for f in saved_fields("Dataset", c.options)
+				if f["fieldname"] in path
+			]
 		else:
 			reached = linked_fields(Links(c.options), None, c.options)
 		for d in reached:
@@ -1605,6 +1612,17 @@ def dataset_named_field(dataset: str, name: str) -> dict | None:
 			}
 		column = next((c for c in datasets.declared(current) if c.fieldname == part), None)
 		if not column:
+			if i and i == len(parts) - 1 and part in datasets.path_saved_columns(current):
+				# a linked Dataset's saved column, as `describe_dataset` lists it (R525)
+				saved = next((f for f in saved_fields("Dataset", current) if f["fieldname"] == part), None)
+				if saved:
+					keep = {k: v for k, v in saved.items() if k not in ("saved_column", "column")}
+					return {
+						**keep,
+						"fieldname": name,
+						"label": " \u203a ".join([*labels, saved["label"]]),
+						"can_read": True,
+					}
 			return None
 		labels.append(column.label)
 		rest = parts[i + 1 :]

@@ -4,6 +4,7 @@
 by the framework's operator map, a value as JSON, a DocType field as a result column. It imports
 no other module of `frappe.analytics`; the spec's own words are in `spec`."""
 
+import contextlib
 import datetime
 from decimal import Decimal
 
@@ -52,6 +53,24 @@ def source_has_field(meta, fieldname: str) -> bool:
 			return False
 		return source_has_field(frappe.get_meta(df.options), target)
 	return fieldname in meta.get_valid_columns()
+
+
+def only_columns() -> bool:
+	"""Whether a result is asked for its columns alone ("Save as Dataset"'s list of them, R526): the
+	reads of its own values run with `LIMIT 0`. What says a column's meaning is read as for the
+	values: its currencies, a path's keys, and the rows of what it reads (a Dataset read here, an
+	earlier step, a DocType's rows), so a far Dataset's values alone are left unread."""
+	return bool(getattr(frappe.local, "analytics_columns_only", False))
+
+
+@contextlib.contextmanager
+def reading_only_columns():
+	was = only_columns()
+	frappe.local.analytics_columns_only = True
+	try:
+		yield
+	finally:
+		frappe.local.analytics_columns_only = was
 
 
 def local_dict(name) -> dict:

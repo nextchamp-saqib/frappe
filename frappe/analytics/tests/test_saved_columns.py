@@ -327,6 +327,38 @@ class TestSavedColumns(SavedColumnsFixture):
 		self.assertTrue(self.chart(bills))
 		self.assertTrue(self.chart({**bills, "group_by": [], "filters": [["account.zone", "=", "S"]]}))
 
+	def test_a_figure_opens_by_a_linked_saved_column(self):
+		"""R525: "Open by" offers and takes the Accounts' saved Zone from the Bills, by the rule a
+		path reads it (`datasets.path_saved_columns`): the Bills by Zone, as a chart grouped by it."""
+		from frappe.analytics import breakdown
+		from frappe.analytics.spec import parse
+
+		save_column(
+			ACCOUNTS, "zone", {"if": [{"when": [["region", "=", "South"]], "then": "S"}], "else": "N"}
+		)
+		bills = parse(
+			{
+				"version": 5,
+				"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "sum", "field": "amount"}],
+			}
+		)
+		offered = {c["fieldname"]: c for c in breakdown.columns(bills)}
+		self.assertIn("account.zone", offered)
+		self.assertEqual(offered["account.zone"]["via"], "account")
+		self.assertNotIn("saved_column", offered["account.zone"])
+		named = api.dataset_named_field(BILLS, "account.zone")
+		self.assertEqual((named["label"], named["can_read"]), ("Account \u203a Zone", True))
+		out = breakdown.breakdown(bills, {}, "account.zone")
+		self.assertEqual(
+			{r[0]: r[1] for r in out["rows"]},
+			by(
+				{
+					"metrics": [{"key": "n", "dataset": BILLS, "aggregate": "sum", "field": "amount"}],
+					"group_by": ["account.zone"],
+				}
+			),
+		)
+
 	def test_a_name_the_source_has_is_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "already has a field .*amount"):
 			save_column(BILLS, "amount", {"arithmetic": "{amount} * 2"})

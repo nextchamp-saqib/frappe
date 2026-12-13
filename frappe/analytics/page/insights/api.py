@@ -1135,7 +1135,8 @@ def describe_result(spec: str | dict) -> dict:
 	frappe.has_permission("Dataset", "create", throw=True)
 	doc = result_dataset(spec)
 	parsed = datasets.parsed_spec(doc)
-	columns = datasets.spec_columns(doc)
+	# its columns without its values: a heavy result is read by its save and refresh, not here
+	columns = datasets.spec_columns(doc, only_columns=True)
 	for c in columns:
 		if c.get("metric"):
 			c["description"] = frappe.db.get_value("Metric", c["metric"], "description") or ""

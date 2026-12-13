@@ -51,9 +51,9 @@ from urllib.parse import quote
 import frappe
 from frappe import _, _lt
 from frappe.analytics import sources, steps
-from frappe.analytics.spec import GRAINS, is_currency_code
+from frappe.analytics.spec import GRAINS, Related, is_currency_code
 from frappe.analytics.steps import StepSource, convert
-from frappe.analytics.terms import MAX_ROWS, local_dict
+from frappe.analytics.terms import MAX_ROWS, local_dict, reading_only_columns
 from frappe.analytics.user_permissions import MAX_LIMITED_BY, restricting_doctype
 from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 from frappe.utils.safe_exec import BlockedRequest, check_safe_sql_query, validate_request_address
@@ -1360,11 +1360,13 @@ def spec_rows(doc, limit: int, label: str, system: bool = False) -> tuple[list[s
 	return list(step.names), [list(r) for r in rows]
 
 
-def spec_columns(doc) -> list[dict]:
+def spec_columns(doc, only_columns: bool = False) -> list[dict]:
 	"""A Dataset's columns as its steps give them, each with its meaning (`steps.step_columns`): a
 	Link keeps its DocType or Dataset, an amount its currency, a Check reads Yes or No, a Metric's
-	value names the Metric, a level by a period says which column is its period."""
-	step = spec_step(doc, doc.get("refresh") == "Stored")
+	value names the Metric, a level by a period says which column is its period. With
+	`only_columns`, no value is read (`terms.only_columns`, R526)."""
+	with reading_only_columns() if only_columns else contextlib.nullcontext():
+		step = spec_step(doc, doc.get("refresh") == "Stored")
 	step.con.close()
 	out = []
 	for name, c in step.columns.items():
@@ -2025,6 +2027,13 @@ def saved_columns(dataset: str, source_type: str = "Dataset") -> dict:
 	from frappe.analytics.columns import of_source
 
 	return {name: c for name, (_doc, c) in of_source(source_type, dataset).items()}
+
+
+def path_saved_columns(dataset: str) -> dict:
+	"""The saved columns of `dataset` that a path from another Dataset reads as its columns (R481,
+	`steps.saved_column`): all but a summary of related rows. One rule for the engine, a Chart's
+	save (`engine.dataset_has`) and the fields the pickers and "Open by" list (`describe_dataset`)."""
+	return {k: v for k, v in saved_columns(dataset).items() if not isinstance(v, Related)}
 
 
 def saved_of(plain, step) -> dict:

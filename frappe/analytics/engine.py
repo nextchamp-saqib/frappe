@@ -122,6 +122,7 @@ from frappe.analytics.terms import (
 	column_of,
 	is_tree,
 	local_dict,
+	only_columns,
 	outside_ranges,
 	source_has_field,
 )
@@ -2846,7 +2847,7 @@ class Query:
 			q = q.orderby(*(Field(f"_g{i}") for i in range(len(self.group_by)))).limit(self.limit)
 		else:
 			q = q.limit(datasets.read_limits().rows + 1)
-		rows = q.run(as_dict=True)
+		rows = (q.limit(0) if only_columns() else q).run(as_dict=True)
 		values = self.split_members(self.collect(rows), metric.aggregate)
 		if opening_at:
 			terms = read.new_terms()
@@ -2859,7 +2860,7 @@ class Query:
 				group_by=group_by,
 				extra_groups=extra_groups,
 			)
-			opening_rows = q.limit(datasets.read_limits().rows + 1).run(as_dict=True)
+			opening_rows = q.limit(0 if only_columns() else datasets.read_limits().rows + 1).run(as_dict=True)
 			opening = self.split_members(self.collect(opening_rows, by_period=False), metric.aggregate)
 			# a group whose rows are all before the range still says its currency
 			rows = [*rows, *opening_rows]
@@ -2884,7 +2885,9 @@ class Query:
 				fields, read.filters[read.own :], terms=terms, group_by=group_by, extra_groups=extra_groups
 			)
 			for key in self.split_members(
-				self.collect(keys.limit(datasets.read_limits().rows + 1).run(as_dict=True))
+				self.collect(
+					keys.limit(0 if only_columns() else datasets.read_limits().rows + 1).run(as_dict=True)
+				)
 			):
 				values.setdefault(key, None)
 
@@ -3838,6 +3841,11 @@ def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=
 	if depth >= MAX_STEP_DEPTH:
 		frappe.throw(_("Steps nest too deep at {0}").format(name))
 	frappe.local.analytics_step_depth = depth + 1
+	# an earlier step's rows are read whole when only the columns are asked: its amounts' currencies
+	# are read from them. The first step is the result itself (`datasets.spec_step`)
+	only = getattr(frappe.local, "analytics_columns_only", False)
+	if depth:
+		frappe.local.analytics_columns_only = False
 	try:
 		inner = Query(
 			spec,
@@ -3849,6 +3857,7 @@ def run_step(name: str, steps: dict, pushed: list | None = None, record_filters=
 		result = inner.run()
 	finally:
 		frappe.local.analytics_step_depth = depth
+		frappe.local.analytics_columns_only = only
 	unread_mixed = {m.key for m in inner.requested if len(inner.amounts.unread_currencies_of(m)) > 1}
 	return StepSource(name, spec, result, unread_mixed, inner.amounts.ways)
 
@@ -4092,8 +4101,7 @@ def dataset_has(columns: dict, name: str, derived: dict) -> bool:
 		# a Dataset it links to: its own columns, its saved columns as a path reads them (R481,
 		# `steps.saved_column`), and on through its Links (`datasets.link_source`)
 		target = {t.fieldname: t for t in datasets.declared(c.options)}
-		saved = {k: v for k, v in datasets.saved_columns(c.options).items() if not isinstance(v, Related)}
-		return dataset_has(target, rest, saved)
+		return dataset_has(target, rest, datasets.path_saved_columns(c.options))
 	return Links(c.options).has(rest)
 
 

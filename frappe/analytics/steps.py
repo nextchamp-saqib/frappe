@@ -35,6 +35,7 @@ from frappe.analytics.spec import (
 	ZERO_WHEN_EMPTY,
 	AllOf,
 	AnyOf,
+	Filter,
 	RangeGroup,
 	Related,
 	is_currency_code,
@@ -48,6 +49,7 @@ from frappe.analytics.terms import (
 	RowsTerm,
 	aggregate_term,
 	filter_criterion,
+	only_columns,
 	range_case,
 )
 from frappe.utils import get_datetime, getdate
@@ -55,6 +57,21 @@ from frappe.utils.data import get_first_day_of_the_week
 
 # a Select keeps its options: a status grouped on a Dataset or a step reads as on its DocType
 COLUMN_TYPES = {"Data", "Int", "Float", "Currency", "Date", "Datetime", "Link", "Select"}
+# the operators a row with no value fails: a filter of one on a path is the keys of the rows it keeps
+KEYED_OPERATORS = (
+	"=",
+	"!=",
+	"<",
+	">",
+	"<=",
+	">=",
+	"in",
+	"not in",
+	"like",
+	"not like",
+	"between",
+	"timespan",
+)
 
 
 def quoted(identifier: str) -> str:
@@ -339,13 +356,12 @@ class StepSource:
 		"""A saved column of the Dataset these rows are, made a column of `ds`, so a path from
 		another Dataset reads it as one of its columns (R481): written over the rows the user reads
 		of this Dataset, from its declared columns only. None when it has no saved column `name`."""
-		from frappe.analytics.datasets import saved_columns
+		from frappe.analytics.datasets import path_saved_columns, saved_columns
 
 		dataset = getattr(self, "dataset", None)
-		derived = saved_columns(dataset) if dataset else {}
-		if name not in derived or isinstance(derived[name], Related):
+		if not dataset or name not in path_saved_columns(dataset):
 			return None
-		query = StepQuery(self, derived)
+		query = StepQuery(self, saved_columns(dataset))
 		term = query.term(name)
 		meta = query.column_meta(name)
 		fieldtype = meta["fieldtype"] if meta["fieldtype"] in COLUMN_TYPES else "Data"
@@ -433,8 +449,57 @@ class StepSource:
 		return path
 
 	def add_linked(self, path: str, head: str, other: "StepSource", inner: str, fieldtype: str):
-		"""The column `path`: the value `inner` of the row of `other` each row's `head` names."""
-		self.add_column(path, fieldtype, head, dict(other.key_values(inner)))
+		"""The column `path`: the value `inner` of the row of `other` each row's `head` names. Of a
+		Dataset whose rows stay on its far database, only the keys these rows hold are looked up
+		there (`too_many_keys`): its rows are never read here (R524)."""
+		keys = None
+		if getattr(other, "pushed", False):
+			keys = self.keys_of(head)
+			too_many_keys(len(keys), self.label, other.label)
+		self.add_column(path, fieldtype, head, dict(other.key_values(inner, keys)))
+
+	def linked_keys(self, f) -> list | None:
+		"""For a filter on a path into a Dataset whose rows stay on its far database (`team.region =
+		North` on a Stored summary of far teams): the keys of its rows the filter keeps, asked there
+		as the user reads them, at most `pushed.MAP_KEYS` (R524). These rows are then kept by their
+		Link column alone, and no value of the path is looked up. None when the filter is read on a
+		column of these rows: a path made already, a deeper one, more keys than a query holds, or a
+		filter that a row with no value of the path would pass (`is not set`, `in` with an empty
+		value), which no key of the far rows can say."""
+		if getattr(self, "pushed", False) or isinstance(f, AnyOf | AllOf) or f[0] in self.columns:
+			return None
+		op = (f[1] or "=").lower()
+		if op not in KEYED_OPERATORS and not (op == "is" and str(f[2] or "").lower() == "set"):
+			return None
+		values = f[2] if isinstance(f[2], list | tuple) else [f[2]]
+		if op != "is" and any(v in ("", None) for v in values):
+			# `in` with an empty value also keeps a row with no value (`func_in`)
+			return None
+		head, dot, rest = str(f[0]).partition(".")
+		c = self.columns.get(head)
+		if not dot or "." in rest or not c or c.fieldtype != "Link" or c.get("link_to") != "Dataset":
+			return None
+		from frappe.analytics import pushed
+		from frappe.analytics.datasets import link_source
+
+		other = link_source(c.options)
+		if not getattr(other, "pushed", False):
+			return None
+		if rest not in other.columns and not other.saved_column(rest):
+			frappe.throw(no_column_words(other.label, rest))
+		key = Field(other.key_column)
+		q = (
+			other.qb.from_(other.table)
+			.select(AsText(key).as_("_k"))
+			.distinct()
+			.where(key.notnull())
+			.where(StepQuery(other, {}).condition(Filter(rest, f[1], f[2])))
+		)
+		rows = other.run(q.limit(pushed.MAP_KEYS + 1))
+		if len(rows) > pushed.MAP_KEYS:
+			# too many to write into a query: the path's values are looked up for these rows' keys
+			return None
+		return [r["_k"] for r in rows]
 
 	def key_values(self, value: str, keys=None) -> list[tuple]:
 		"""(each row's key as text, its `value`), of the rows with a key; of those with one of `keys`
@@ -680,6 +745,10 @@ class StepQuery:
 			return Criterion.any([self.condition(x) for x in f.items])
 		if isinstance(f, AllOf):
 			return Criterion.all([self.condition(x) for x in f.items])
+		if (keys := self.source.linked_keys(f)) is not None:
+			# its far rows stay there: these rows are kept by the keys of those the filter keeps
+			head = AsText(self.term(f[0].split(".", 1)[0]))
+			return head.isin(keys) if keys else head.isnull() & head.notnull()
 		# a path's column is made by its term: its Link's target is known after
 		term = self.term(f[0])
 		if (bare := self.bare_term(f)) is not None:
@@ -767,12 +836,14 @@ class StepQuery:
 			q = q.where(condition)
 		if groups:
 			q = q.groupby(*groups)
-		return self.source.run(q)
+		return self.source.run(q.limit(0) if only_columns() else q)
 
 	def rows(
 		self, filters, fields: list[str], start=0, limit=50, order_by=None, order="desc"
 	) -> tuple[list, int]:
 		terms = [self.term(f).as_(f) for f in fields]
+		if only_columns():
+			return [], 0
 		q = self.select(*terms)
 		count = self.select(fn.Count("*").as_("_n"))
 		for condition in self.conditions(filters):
@@ -907,3 +978,19 @@ def convert(value, fieldtype):
 def related_column_type(r: Related) -> str:
 	fieldtype = related_fieldtype(r)
 	return fieldtype if fieldtype in COLUMN_TYPES else "Float"
+
+
+def too_many_keys(count: int, label: str, other: str):
+	"""R524: a column of a far Dataset is looked up for at most as many keys of rows here as a live
+	read may give rows (in batches of `KEYS_AT_ONCE`); past them it is refused in words, never read
+	here whole nor left out."""
+	from frappe.analytics.datasets import read_limits
+
+	cap = read_limits().rows
+	if count > cap:
+		frappe.throw(
+			_("{0} holds more than {1} keys of {2}, whose rows stay on its database: filter it first").format(
+				frappe.bold(label), cap, frappe.bold(other)
+			),
+			title=_("Link"),
+		)

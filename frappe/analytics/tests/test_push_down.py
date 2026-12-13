@@ -555,6 +555,179 @@ class PushDownKind:
 		finally:
 			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
 
+	def test_a_stored_summary_reads_a_far_links_column_by_its_keys(self):
+		"""R524: a Stored summary of two far customers, filtered and grouped by the customer's group
+		(a column of the far Customers). The filter is asked of the far Customers and keeps the
+		summary's rows by their keys; a group looks up the summary's own customers there. The far
+		Customers are never read whole, here or there, and past as many keys as a live read may give
+		rows the reader is told why, never left with a filter skipped."""
+		from frappe.analytics import pushed as pushed_module
+
+		name = f"{PREFIX} By Customer {self.KIND}"
+		spec = {
+			"version": 5,
+			"metrics": [self.sales(aggregate="count")],
+			"group_by": ["customer"],
+			"filters": [["customer", "in", ["C-001", "C-002"]]],
+		}
+
+		def read_here(source):
+			raise AssertionError(f"{source.doc.name} read here")
+
+		def chart(by=(), filters=()):
+			return {
+				"version": 5,
+				"metrics": [{"key": "n", "dataset": name, "aggregate": "sum", "field": "sales"}],
+				"group_by": list(by),
+				"filters": [list(f) for f in filters],
+			}
+
+		retail = [("customer.customer_group", "=", "Retail")]
+		try:
+			page_api.save_as_dataset(name, json.dumps(spec), refresh="Stored", roles=[ROLE])
+			datasets.refresh(name)
+			self.assertFalse(frappe.db.get_value("Dataset", name, "last_error"))
+			sent = []
+			real = datasets.far_read
+
+			def far_read(source, sql, label, timeout=None):
+				sent.append(sql)
+				return real(source, sql, label, timeout)
+
+			# a live read may give 2 rows: the far Customers are 3
+			with (
+				patch.object(datasets, "MAX_ROWS", 2),
+				patch.object(datasets, "far_read", far_read),
+				patch.object(pushed_module.FarSource, "read_here", read_here),
+			):
+				fresh()
+				# C-001's two invoices: C-003 is Retail too, and not in the summary
+				self.assertEqual(frappe.analytics.run(chart(filters=retail))["rows"], [[2]])
+				self.assertTrue(any("Retail" in sql for sql in sent), sent)
+				fresh()
+				by_group = frappe.analytics.run(chart(by=["customer.customer_group"]))
+				self.assertEqual(by_group["rows"], [["Retail", 2], ["Wholesale", 1]])
+				fresh()
+				both = frappe.analytics.run(chart(by=["customer.customer_group"], filters=retail))
+				self.assertEqual(both["rows"], [["Retail", 2]])
+			# as read here, where the far Customers are rows of this site
+			for by, filters in (((), retail), (["customer.customer_group"], ())):
+				fresh()
+				pushed_result = frappe.analytics.run(chart(by=by, filters=filters))
+				self.assertEqual(
+					figures(pushed_result), figures(self.read_here(chart(by=by, filters=filters)))
+				)
+			# more keys than a far query holds: the filter looks up the summary's own keys instead
+			with (
+				patch.object(pushed_module, "MAP_KEYS", 1),
+				patch.object(pushed_module.FarSource, "read_here", read_here),
+			):
+				fresh()
+				self.assertEqual(frappe.analytics.run(chart(filters=retail))["rows"], [[2]])
+			# an empty value in `in` also keeps a summary row whose customer has no group
+			fresh()
+			either = chart(filters=[("customer.customer_group", "in", ["", "Wholesale"])])
+			self.assertEqual(figures(frappe.analytics.run(either)), figures(self.read_here(either)))
+			# more keys here than a live read may give rows: said, never a filter skipped
+			with patch.object(datasets, "MAX_ROWS", 1):
+				fresh()
+				with self.assertRaisesRegex(frappe.ValidationError, "holds more than 1 keys of"):
+					frappe.analytics.run(chart(by=["customer.customer_group"]))
+				fresh()
+				with (
+					patch.object(pushed_module, "MAP_KEYS", 1),
+					self.assertRaisesRegex(frappe.ValidationError, "holds more than 1 keys of"),
+				):
+					frappe.analytics.run(chart(filters=retail))
+		finally:
+			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
+
+	def test_a_far_links_keys_are_those_the_reader_reads(self):
+		"""R524: the keys a filter on a far link's column asks for are of the far rows the reader
+		reads (their User Permissions are a WHERE there): a customer of a group they may not read
+		passes no filter on its group, and its group is no value, as when the rows are read here."""
+		name = f"{PREFIX} By Customer UP {self.KIND}"
+		spec = {"version": 5, "metrics": [self.sales(aggregate="count")], "group_by": ["customer"]}
+		self.give_readers()
+		doc = frappe.get_doc("Dataset", self.customers)
+		column = next(c for c in doc.columns if c.fieldname == "customer_group")
+		was = (column.fieldtype, column.link_to, column.options)
+		column.update({"fieldtype": "Link", "link_to": "DocType", "options": "Customer Group"})
+		doc.save()
+		perm = frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": READER,
+				"allow": "Customer Group",
+				"for_value": "Wholesale",
+			}
+		).insert(ignore_permissions=True, ignore_links=True)
+		frappe.clear_cache(user=READER)
+
+		def chart(by=(), filters=()):
+			return {
+				"version": 5,
+				"metrics": [{"key": "n", "dataset": name, "aggregate": "sum", "field": "sales"}],
+				"group_by": list(by),
+				"filters": [list(f) for f in filters],
+			}
+
+		try:
+			page_api.save_as_dataset(name, json.dumps(spec), refresh="Stored", roles=[ROLE])
+			datasets.refresh(name)
+			frappe.set_user(READER)
+			fresh()
+			retail = chart(filters=[("customer.customer_group", "=", "Retail")])
+			# no row passes: the sum of none, as read here
+			self.assertEqual(frappe.analytics.run(retail)["rows"], [[None]])
+			self.assertEqual(figures(frappe.analytics.run(retail)), figures(self.read_here(retail)))
+			fresh()
+			wholesale = chart(filters=[("customer.customer_group", "in", ["Wholesale", "Retail"])])
+			self.assertEqual(frappe.analytics.run(wholesale)["rows"], [[1]])
+			fresh()
+			grouped = chart(by=["customer.customer_group"])
+			rows = frappe.analytics.run(grouped)["rows"]
+			self.assertEqual(rows, [["Wholesale", 1], [None, 3]])
+			self.assertEqual(figures({"rows": rows}), figures(self.read_here(grouped)))
+		finally:
+			frappe.set_user("Administrator")
+			perm.delete(ignore_permissions=True)
+			frappe.clear_cache(user=READER)
+			frappe.delete_doc("Dataset", name, force=True, ignore_missing=True)
+			doc = frappe.get_doc("Dataset", self.customers)
+			column = next(c for c in doc.columns if c.fieldname == "customer_group")
+			column.update(dict(zip(("fieldtype", "link_to", "options"), was, strict=True)))
+			doc.save()
+
+	def test_save_as_datasets_list_of_columns_reads_no_value(self):
+		"""R526: the columns "Save as Dataset" lists for a far result are those its save gives, each
+		with its meaning (an amount's currency, a Link's Dataset), and every far query of a value
+		ran with LIMIT 0: none returned a row."""
+		spec = {
+			"version": 5,
+			"metrics": [self.sales(aggregate="count", key="n", label="Invoices"), self.sales()],
+			"group_by": ["customer", "currency"],
+		}
+		fresh()
+		full = datasets.spec_columns(page_api.result_dataset(spec))
+		sent = []
+		real = datasets.far_read
+
+		def far_read(source, sql, label, timeout=None):
+			names, rows = real(source, sql, label, timeout)
+			sent.append((sql, len(rows)))
+			return names, rows
+
+		fresh()
+		with patch.object(datasets, "far_read", far_read):
+			described = page_api.describe_result(json.dumps(spec))
+		self.assertEqual(described["columns"], full)
+		values = [(sql, n) for sql, n in sent if "_value" in sql]
+		self.assertTrue(values, sent)
+		self.assertEqual([n for _sql, n in values], [0] * len(values), values)
+		sales = next(c for c in described["columns"] if c["fieldname"] == "sales")
+		self.assertEqual(sales["fieldtype"], "Currency")
+
 	# what a reader may read
 
 	def test_a_reader_without_the_dataset_is_refused_before_any_far_query(self):
