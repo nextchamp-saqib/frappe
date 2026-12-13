@@ -63,7 +63,13 @@ test("the ⓘ says it once", () => {
 
 test("a table's running row shows its change alone, as a settled row does (R510)", () => {
   const partial = { last: { period: "2026-12-01", to: "2026-12-12" } };
-  const config = chart_config("Table", columns, rows, {}, { ...env, partial });
+  const config = chart_config(
+    "Table",
+    columns,
+    rows,
+    {},
+    { ...env, partial, today: "2026-12-12" }
+  );
   const change = config.table.columns.find((c) => c.name === "change");
   const [nov, dec] = config.table.rows;
   assert.equal(change.format(dec.change, dec), "0");
