@@ -13,6 +13,8 @@ from frappe import _
 
 # Grove, Frappe Cloud's AI gateway, keyed by site config: the provider of its models
 SITE_PROVIDER = "grove"
+# Installed engines use their own sign-in.
+ENGINE_PROVIDERS = ("claude-code", "codex")
 ENABLED_CACHE_KEY = "flow_enabled"
 # the longest a model check waits for its answer, retries included
 CHECK_TIMEOUT = 30
@@ -60,7 +62,12 @@ def usable_chat_models() -> list[str]:
 	return [
 		model.name
 		for model in models
-		if (model.api_key or model.base_url or _model_provider(model) in providers)
+		if (
+			model.api_key
+			or model.base_url
+			or _model_provider(model) in providers
+			or _model_provider(model) in ENGINE_PROVIDERS
+		)
 		# not one whose provider Flow dropped
 		and is_provider_supported(_model_provider(model))
 	]
@@ -196,7 +203,9 @@ def is_model_supported(model: str) -> bool:
 def is_provider_supported(provider: str) -> bool:
 	"""Whether the flow server can call `provider`: one it has a client for, or one of the site's
 	own with its API."""
-	return provider in builtin_providers() or bool(custom_provider_api(provider))
+	return (
+		provider in ENGINE_PROVIDERS or provider in builtin_providers() or bool(custom_provider_api(provider))
+	)
 
 
 def builtin_providers() -> set[str]:

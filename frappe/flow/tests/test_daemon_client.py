@@ -78,6 +78,17 @@ class TestDaemonClient(UnitTestCase):
 				},
 			),
 			(
+				lambda: self.client.set_model("s1", "claude-code/claude-sonnet-5-5", reasoning_effort="high"),
+				"POST",
+				"/sessions/s1/model",
+				{
+					"model": "claude-code/claude-sonnet-5-5",
+					"api_key": None,
+					"api_base": None,
+					"reasoning_effort": "high",
+				},
+			),
+			(
 				lambda: self.client.patch_config("s1", title="T"),
 				"PATCH",
 				"/sessions/s1/config",
@@ -107,6 +118,8 @@ class TestDaemonClient(UnitTestCase):
 				},
 			),
 			(lambda: self.client.entries("s1", since=3, path="all"), "GET", "/sessions/s1/entries", None),
+			(lambda: self.client.entries("s1", limit=20, before=9), "GET", "/sessions/s1/entries", None),
+			(lambda: self.client.find("s1", "words"), "GET", "/sessions/s1/find", None),
 			(
 				lambda: self.client.cleanup_attachments("s1", ["a1", "a2"]),
 				"DELETE",
@@ -128,7 +141,11 @@ class TestDaemonClient(UnitTestCase):
 				self.assertEqual(request.headers["Authorization"], f"Bearer {TOKEN}")
 				if body is not None:
 					self.assertEqual(json.loads(request.content), body)
-		self.assertEqual(dict(self.requests[-3].url.params), {"since": "3", "path": "all"})
+		self.assertEqual(dict(self.requests[-5].url.params), {"since": "3", "path": "all"})
+		self.assertEqual(
+			dict(self.requests[-4].url.params), {"since": "0", "path": "active", "limit": "20", "before": "9"}
+		)
+		self.assertEqual(dict(self.requests[-3].url.params), {"q": "words"})
 		upload = self.requests[-1]
 		self.assertIn("multipart/form-data", upload.headers["Content-Type"])
 		self.assertIn(b'filename="a.png"', upload.content)

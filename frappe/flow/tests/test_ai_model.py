@@ -34,3 +34,18 @@ class TestModelConfig(IntegrationTestCase):
 		self.model.db_set("enabled", 0)
 		with self.assertRaisesRegex(frappe.ValidationError, "disabled"):
 			model_config(self.model.name)
+
+	def test_installed_engines_can_chat_without_a_provider_key(self):
+		from frappe.flow.lib.model import usable_chat_models
+
+		for engine in ("claude-code", "codex"):
+			with self.subTest(engine=engine):
+				model = frappe.get_doc(
+					{
+						"doctype": "Flow Model",
+						"title": f"Local {engine}",
+						"model_id": f"{engine}/local",
+						"enabled": 1,
+					}
+				).insert()
+				self.assertIn(model.name, usable_chat_models())

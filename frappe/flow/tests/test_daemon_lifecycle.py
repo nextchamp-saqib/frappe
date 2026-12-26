@@ -162,6 +162,20 @@ class TestDaemonLifecycle(UnitTestCase):
 		self.assertEqual(kwargs["umask"], 0o077)
 		self.assertEqual(lifecycle.pid_file().read_text(), "4242")
 
+	def test_only_the_bench_opens_an_engine(self):
+		self.install_flow_bin()
+		common = frappe._dict(flow_engines=["claude-code"])
+		with patch.object(frappe, "get_common_site_config", return_value=common):
+			_, env = lifecycle._prepare()
+		self.assertEqual(json.loads(env["FLOW_POLICY"])["engines"], ["claude-code"])
+
+	def test_the_daemon_runs_on_the_claude_account_the_machine_names(self):
+		self.install_flow_bin()
+		with patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": "an-account", "ANTHROPIC_API_KEY": "no"}):
+			_, env = lifecycle._prepare()
+		self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "an-account")
+		self.assertNotIn("ANTHROPIC_API_KEY", env)
+
 	def test_extension_tools_runs_the_harness_listing(self):
 		listed = subprocess.CompletedProcess([], 0, stdout='{"tools": [{"name": "hello"}]}', stderr="")
 		with patch.object(subprocess, "run", return_value=listed) as run:

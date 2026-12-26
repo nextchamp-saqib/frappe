@@ -56,6 +56,8 @@ INHERITED_ENV = (
 	"LISTEN_FDS",
 	"LISTEN_PID",
 	"FLOW_IDLE_EXIT_SECONDS",
+	# the Claude account a machine names for the `claude-code` engine, when it names one
+	"CLAUDE_CODE_OAUTH_TOKEN",
 )
 
 
@@ -249,9 +251,11 @@ def _prepare() -> tuple[list[str], dict[str, str]]:
 	env = {name: os.environ[name] for name in INHERITED_ENV if name in os.environ}
 	env["FLOW_TENANTS"] = json.dumps(tenant_template())
 	# extension tools pass the daemon's cap on their own
-	env["FLOW_POLICY"] = json.dumps(
-		{"tool_allowlist": ["read", "grep", "subagent", "web_fetch", "web_search"]}
-	)
+	policy = {"tool_allowlist": ["read", "grep", "subagent", "web_fetch", "web_search"]}
+	# an engine runs as the bench's user, outside the roots: only the bench's owner opens one
+	if engines := frappe.get_common_site_config().get("flow_engines"):
+		policy["engines"] = engines
+	env["FLOW_POLICY"] = json.dumps(policy)
 	if redis_url := _redis_url():
 		env["FLOW_REDIS_URL"] = redis_url
 	command = [
@@ -432,6 +436,12 @@ def _flow_bin() -> Path:
 
 def state_dir() -> Path:
 	return Path(get_bench_path()) / "sites" / "flow-server"
+
+
+def draining() -> bool:
+	from flow_harness.session.drain import draining
+
+	return draining(state_dir() / "data" / "drain")
 
 
 def runtime_dir() -> Path:

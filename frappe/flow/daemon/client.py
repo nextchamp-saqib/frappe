@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -65,6 +67,9 @@ class DaemonClient:
 		self._http.close()
 
 	def _call(self, method: str, path: str, *, timeout: float = TIMEOUT, **request: Any) -> Any:
+		return self._send(method, path, timeout=timeout, **request).json()
+
+	def _send(self, method: str, path: str, *, timeout: float = TIMEOUT, **request: Any) -> httpx.Response:
 		try:
 			response = self._http.request(method, path, timeout=timeout, **request)
 		except httpx.ConnectError as exc:
@@ -73,7 +78,7 @@ class DaemonClient:
 			raise DaemonError(None, f"{type(exc).__name__}: {exc}") from None
 		if response.is_error:
 			raise DaemonError(response.status_code, _detail(response))
-		return response.json()
+		return response
 
 	# --- daemon ---------------------------------------------------------
 
@@ -83,7 +88,17 @@ class DaemonClient:
 	# --- sessions -------------------------------------------------------
 
 	def create_session(self, config: dict) -> dict:
-		return self._call("POST", "/sessions", json=config)
+		from frappe.flow.daemon.lifecycle import draining
+
+		deadline = time.monotonic() + 8
+		while True:
+			try:
+				return self._call("POST", "/sessions", json=config)
+			except DaemonDown:
+				# A connection refusal means the daemon has not seen this session ID.
+				if not draining() or time.monotonic() >= deadline:
+					raise
+				time.sleep(0.25)
 
 	def get_session(self, sid: str) -> dict:
 		return self._call("GET", f"/sessions/{sid}")
@@ -91,20 +106,34 @@ class DaemonClient:
 	def delete_session(self, sid: str) -> dict:
 		return self._call("DELETE", f"/sessions/{sid}")
 
-	def run(self, sid: str, message: str, *, attachments: list[str] | None = None) -> dict:
-		"""Start a turn and return as soon as the daemon accepts it."""
-		body = {"message": message, "attachments": attachments or []}
+	def run(
+		self,
+		sid: str,
+		message: str,
+		*,
+		attachments: list[str] | None = None,
+		source: dict | None = None,
+		**named: Any,
+	) -> dict:
+		"""Start a turn and return as soon as the daemon accepts it. `source` says an app wrote it. `named` is
+		`request_id`, `expect` and `after_seq`, as `FlowSession.chat` takes them."""
+		body = {"message": message, "attachments": attachments or [], "source": source, **named}
 		return self._call("POST", f"/sessions/{sid}/run", json=body)
 
 	def resume(self, sid: str, answers: dict[str, str], *, approval_seq: int) -> dict:
 		body = {"approval_seq": approval_seq, "answers": answers}
 		return self._call("POST", f"/sessions/{sid}/resume", json=body)
 
-	def abort(self, sid: str) -> dict:
-		return self._call("POST", f"/sessions/{sid}/abort")
+	def outcome(self, sid: str, request_id: str) -> dict:
+		"""What became of a request sent with `request_id`."""
+		return self._call("GET", f"/sessions/{sid}/outcome", params={"request_id": request_id})
 
-	def cancel_pending(self, sid: str) -> dict:
-		return self._call("POST", f"/sessions/{sid}/cancel_pending")
+	def abort(self, sid: str, **named: str) -> dict:
+		"""Stop the turn going; with `request_id`, only the one that request began, or with `run_id` that run."""
+		return self._call("POST", f"/sessions/{sid}/abort", json=named or None)
+
+	def cancel_pending(self, sid: str, **named: str) -> dict:
+		return self._call("POST", f"/sessions/{sid}/cancel_pending", json=named or None)
 
 	def rewind(self, sid: str, target_seq: int) -> dict:
 		return self._call("POST", f"/sessions/{sid}/rewind", json={"target_seq": target_seq})
@@ -128,9 +157,12 @@ class DaemonClient:
 		api_key: str | None = None,
 		api_base: str | None = None,
 		model_params: dict | None = None,
+		engine: str | None = None,
+		reasoning_effort: str | None = None,
 		api: str | None = None,
 	) -> dict:
 		body = {
+			**({"engine": engine} if engine else {}),
 			"model": model,
 			"api_key": api_key,
 			"api_base": api_base,
@@ -140,6 +172,8 @@ class DaemonClient:
 			body["api"] = api
 		if model_params:
 			body["model_params"] = model_params
+		if reasoning_effort:
+			body["reasoning_effort"] = reasoning_effort
 		return self._call("POST", f"/sessions/{sid}/model", json=body)
 
 	def patch_config(
@@ -151,8 +185,17 @@ class DaemonClient:
 		tools: list[str] | None = None,
 		client_tools: list[dict] | None = None,
 		confirm_tools: list[str] | None = None,
+		system_prompt: str | None = None,
+		claude_code: dict | None = None,
+		codex: dict | None = None,
 	) -> dict:
 		body = {"title": title, "approval_mode": approval_mode}
+		if system_prompt is not None:
+			body["system_prompt"] = system_prompt
+		if codex is not None:
+			body["codex"] = codex
+		if claude_code is not None:
+			body["claude_code"] = claude_code
 		if tools is not None:
 			body["tools"] = tools
 		if client_tools is not None:
@@ -161,13 +204,37 @@ class DaemonClient:
 			body["confirm_tools"] = confirm_tools
 		return self._call("PATCH", f"/sessions/{sid}/config", json=body)
 
-	def entries(self, sid: str, *, since: int = 0, path: str = "active") -> dict:
-		return self._call("GET", f"/sessions/{sid}/entries", params={"since": since, "path": path})
+	def entries(
+		self,
+		sid: str,
+		*,
+		since: int = 0,
+		path: str = "active",
+		limit: int | None = None,
+		before: int | None = None,
+		reach: int | None = None,
+	) -> dict:
+		params = {"since": since, "path": path}
+		if limit is not None:
+			params["limit"] = limit
+		if before is not None:
+			params["before"] = before
+		if reach is not None:
+			params["reach"] = reach
+		return self._call("GET", f"/sessions/{sid}/entries", params=params)
+
+	def find(self, sid: str, query: str) -> dict:
+		return self._call("GET", f"/sessions/{sid}/find", params={"q": query})
 
 	def upload_attachments(self, sid: str, files: list[tuple[str, bytes, str]]) -> dict:
 		"""`files` are (name, content, mime type) triples."""
 		parts = [("files", (name, data, mime)) for name, data, mime in files]
 		return self._call("POST", f"/sessions/{sid}/attachments", files=parts)
+
+	def read_attachment(self, sid: str, attachment_id: str) -> tuple[bytes, str]:
+		"""An image sent with a message, and its mime type."""
+		response = self._send("GET", f"/sessions/{sid}/attachments/{quote(attachment_id, safe='')}")
+		return response.content, response.headers.get("content-type", "application/octet-stream")
 
 	def cleanup_attachments(self, sid: str, attachment_ids: list[str]) -> dict:
 		body = {"attachments": attachment_ids}
