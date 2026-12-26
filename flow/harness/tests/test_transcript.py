@@ -18,7 +18,13 @@ from flow_harness.events import (
 	parse_event,
 )
 from flow_harness.session.log import SessionLog
-from flow_harness.session.transcript import COMPACTION_SUMMARY_PREFIX, Transcript, active_path
+from flow_harness.session.transcript import (
+	COMPACTION_SUMMARY_PREFIX,
+	Transcript,
+	active_path,
+	find_in_path,
+	runs_page,
+)
 
 INTERRUPTED = (
 	"Tool call interrupted before its result came back; it may have taken effect. Check before retrying."
@@ -389,3 +395,127 @@ def test_a_subagents_rows_advance_the_leaf_but_stay_out_of_the_conversation(tmp_
 	for row in active_path(log.read_since(0)):
 		live.record(parse_event(row))
 	assert [m.model_dump() for m in live.messages] == [m.model_dump() for m in session.messages]
+
+
+def _chat(runs: int) -> list[dict]:
+	"""`runs` runs of one message and one reply each, a usage report in each, after a model change."""
+	rows = [{"seq": 1, "parent_seq": 0, "type": "model_changed", "model": "m"}]
+	for n in range(runs):
+		seq = len(rows) + 1
+		for kind, extra in (
+			("run_started", {}),
+			("user_message", {"content": f"question {n}"}),
+			("assistant_message", {"content": [{"type": "text", "text": f"answer {n} about topic {n % 3}"}]}),
+			("usage", {"input_tokens": 10, "output_tokens": 5, "cost": 0.5}),
+			("run_ended", {"reason": "done"}),
+		):
+			rows.append({"seq": len(rows) + 1, "parent_seq": len(rows), "type": kind, **extra})
+		assert rows[-5]["seq"] == seq
+	return rows
+
+
+def test_runs_page_is_the_last_runs_then_the_ones_before():
+	rows = _chat(5)
+	last = runs_page(rows, 2)
+	assert [r["content"] for r in last["entries"] if r["type"] == "user_message"] == [
+		"question 3",
+		"question 4",
+	]
+	assert last["earlier"] and last["skipped"] == {
+		"runs": 3,
+		"usage": {
+			"input_tokens": 30,
+			"output_tokens": 15,
+			"cache_read_tokens": 0,
+			"cache_write_tokens": 0,
+			"cost": 1.5,
+		},
+	}
+	before = runs_page(rows, 2, before=last["entries"][0]["seq"])
+	assert [r["content"] for r in before["entries"] if r["type"] == "user_message"] == [
+		"question 1",
+		"question 2",
+	]
+	assert before["skipped"]["runs"] == 1 and before["earlier"]
+	# the oldest page takes the rows ahead of the first run too, and nothing is left out
+	oldest = runs_page(rows, 2, before=before["entries"][0]["seq"])
+	assert (
+		oldest["entries"][0]["type"] == "model_changed"
+		and not oldest["earlier"]
+		and oldest["skipped"]["runs"] == 0
+	)
+	assert len(oldest["entries"] + before["entries"] + last["entries"]) == len(rows)
+	# a page that must hold a row goes back to its run, and no further than that
+	assert [r["seq"] for r in runs_page(rows, 1, reach=8)["entries"]][0] == 7
+	assert runs_page(rows, 2, reach=rows[-1]["seq"])["entries"] == runs_page(rows, 2)["entries"]
+	assert not runs_page(rows, 5)["earlier"] and runs_page(rows, 9)["entries"] == rows
+
+
+def test_runs_page_keeps_a_steered_message_in_its_run_and_ignores_a_subagent_run():
+	rows = [
+		{"seq": 1, "parent_seq": 0, "type": "run_started"},
+		{"seq": 2, "parent_seq": 1, "type": "user_message", "content": "first"},
+		{"seq": 3, "parent_seq": 2, "type": "run_started", "subagent_id": "sub"},
+		{"seq": 4, "parent_seq": 3, "type": "user_message", "content": "steered"},
+		{"seq": 5, "parent_seq": 4, "type": "run_ended", "reason": "done"},
+		{"seq": 6, "parent_seq": 5, "type": "run_started"},
+		{"seq": 7, "parent_seq": 6, "type": "user_message", "content": "second"},
+	]
+	assert [r["seq"] for r in runs_page(rows, 1)["entries"]] == [6, 7]
+	assert [r["seq"] for r in runs_page(rows, 2)["entries"]] == [
+		1,
+		2,
+		3,
+		4,
+		5,
+		6,
+		7,
+	]  # the sub-agent's run starts no page
+	assert runs_page(rows, 1)["skipped"]["runs"] == 1
+
+
+def test_find_in_path_says_where_and_in_which_turn_newest_first():
+	rows = _chat(4)  # seqs: run n starts at 2 + 5n; its message is 3 + 5n, its reply 4 + 5n
+	rows.append(
+		{
+			"seq": 22,
+			"parent_seq": 21,
+			"type": "tool_result",
+			"tool_call_id": "c",
+			"name": "bash",
+			"content": "found TOPIC 1 in a log",
+		}
+	)
+	found = find_in_path(rows, "topic 1")
+	assert [(m["seq"], m["turn"]) for m in found] == [(22, 18), (9, 8)]
+	assert "TOPIC 1" in found[0]["snippet"] and found[1]["snippet"].endswith("about topic 1")
+	assert find_in_path(rows, "  ") == [] and find_in_path(rows, "nowhere said") == []
+	assert len(find_in_path(rows, "answer", limit=2)) == 2
+	# the same words said twice are one row (the newest), and a row reads as words: no ticks
+	for seq in (23, 24):
+		rows.append(
+			{
+				"seq": seq,
+				"parent_seq": seq - 1,
+				"type": "tool_result",
+				"tool_call_id": "d",
+				"name": "bash",
+				"content": "`same` zeta",
+			}
+		)
+	assert [m["seq"] for m in find_in_path(rows, "zeta")] == [24]
+	assert find_in_path(rows, "zeta")[0]["snippet"] == "same zeta"
+
+
+def test_a_copy_without_codex_response_ids_keeps_background_results(tmp_path):
+	# A copy strips response ids so that it never resumes the original thread.
+	call = ToolCall(id="bg", name="bash", arguments={"command": "sleep 1"})
+	log = make_log(
+		tmp_path,
+		AssistantMessage(api="codex", content=[call], stop_reason="tool_use"),
+		AssistantMessage(api="codex", content="Working"),
+		ToolResult(tool_call_id="bg", name="bash", content="done"),
+	)
+	copy = Transcript.replay(log)
+	assert copy.engine_ref is None
+	assert copy.messages[-1].content == "done"

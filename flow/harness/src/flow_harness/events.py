@@ -127,11 +127,16 @@ class _Event(BaseModel):
 class RunStarted(_Event):
 	type: Literal["run_started"] = "run_started"
 	run_id: str
+	request_id: str | None = None  # the client's id for the request that began this turn
 
 
 class UserMessage(_Event):
 	type: Literal["user_message"] = "user_message"
 	content: str | list[UserContent]
+	steered: bool | None = None  # sent while a run was going, so written before the agent's latest words
+	# set when an app wrote it and not the person: what the chat draws in its place, such as {"kind", "line"}
+	source: dict[str, Any] | None = None
+	request_id: str | None = None  # the client's id for the request that sent it
 
 	@property
 	def text(self) -> str:
@@ -206,11 +211,28 @@ class Usage(_Event):
 	cache_read_tokens: int = 0
 	cache_write_tokens: int = 0
 	cost: float = 0.0
+	# what a chat made elsewhere had cost before it came here: not spent here, but the session's total holds it
+	before: float | None = None
 	context_window: int | None = None
 	# the summarizer's own call: count its tokens as spend, not as the context size
 	standalone: bool = False
 	# a side call, such as the title, outside the conversation
 	purpose: Literal["title", "replies", "review"] | None = None
+	model: str | None = None  # the model that spent it, when the engine says (Claude Code does)
+
+
+class LimitWindow(BaseModel):
+	used: float | None = None  # the share of the window used, 0 to 1
+	resets_at: float | None = None  # unix seconds
+	status: str | None = None  # the provider's word: allowed, allowed_warning, rejected
+
+
+class Limits(_Event):
+	"""The provider's usage limits as it last reported them, by its own window names (such as `five_hour`, `seven_day`):
+	only the windows the account has, so none is assumed."""
+
+	type: Literal["limits"] = "limits"
+	windows: dict[str, LimitWindow] = Field(default_factory=dict)
 
 
 class PendingCall(BaseModel):
@@ -218,6 +240,7 @@ class PendingCall(BaseModel):
 	name: str
 	args: dict
 	prompt: str = ""  # human-facing approval prompt, resolved by the client
+	card: dict | None = None  # the same ask as data, when the client's tool gives one
 	rewritten: bool = False  # a hook changed the arguments; `args` is what will run
 
 
@@ -249,6 +272,9 @@ class ModelChanged(_Event):
 	to before this entry restores the previous selection."""
 
 	type: Literal["model_changed"] = "model_changed"
+	engine: Literal["claude-code", "codex"] | None = Field(
+		default=None, exclude_if=lambda value: value is None
+	)
 	model: str
 	credential_id: str | None = None  # None = inferred from the model prefix
 	reasoning_effort: ReasoningEffort | None = None  # None = provider default
@@ -275,6 +301,18 @@ class Compaction(_Event):
 	reason: CompactionReason
 	summary: str
 	compact_up_to_seq: int
+
+
+class EngineCompacted(_Event):
+	"""The external engine folded its context. Flow keeps its own messages intact."""
+
+	type: Literal["engine_compacted"] = "engine_compacted"
+
+
+class MemoryLost(_Event):
+	"""The engine no longer held its own copy of the conversation and went on from this log's text."""
+
+	type: Literal["memory_lost"] = "memory_lost"
 
 
 class RepliesSuggested(_Event):
@@ -367,10 +405,13 @@ AnyEvent = (
 	| AssistantMessage
 	| ToolResult
 	| Usage
+	| Limits
 	| ApprovalRequired
 	| Rewind
 	| ModelChanged
 	| Compaction
+	| EngineCompacted
+	| MemoryLost
 	| RepliesSuggested
 	| RunEnded
 	| RunError
