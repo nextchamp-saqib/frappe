@@ -222,7 +222,7 @@ def test_attachment_http_upload_preview_claim_and_cleanup(tmp_path):
 
 	# a run claims its attachments on admission, so cleanup removes only the unclaimed one
 	started = client.post(f"/sessions/{sid}/run", json={"message": "read", "attachments": [used]})
-	assert started.json() == {"status": "started"}
+	assert started.json()["status"] == "started"
 	cleanup = client.request("DELETE", f"/sessions/{sid}/attachments", json={"attachments": [unused, used]})
 	assert cleanup.json() == {"removed": 1}
 	attachment_store = store.get(sid).attachment_store
@@ -399,6 +399,8 @@ async def test_abort_discards_undelivered_steering_attachments(tmp_path):
 
 	steering = await session.run("use this later", attachment_ids=[attachment.id])
 	assert steering.status == "steered"
+	# marked, so the reviewer does not read it as an answer to what the agent writes meanwhile
+	assert session._steering_queue[0].message.steered is True
 	assert session.abort()
 	model.release.set()
 	assert run.task is not None

@@ -31,6 +31,10 @@ TENANTS = os.environ.get("FLOW_TENANTS") or None
 # policy preset for `flow serve` ("local" | "deployed"); see flow_harness/server/policy.py
 PROFILE = os.environ.get("FLOW_PROFILE") or "local"
 
+# the Claude Code binary of the `claude-code` engine; unset = `claude` on PATH, else ~/.local/bin/claude
+CLAUDE_PATH = os.environ.get("FLOW_CLAUDE_PATH") or None
+CODEX_PATH = os.environ.get("FLOW_CODEX_PATH") or None
+
 # comma-separated host[:port] values a session callback_url may target ("deployed" only)
 CALLBACK_HOSTS = [h.strip() for h in os.environ.get("FLOW_CALLBACK_HOSTS", "").split(",") if h.strip()]
 # Seconds without a request or a running session before a daemon that systemd started on its

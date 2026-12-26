@@ -6,10 +6,11 @@ import json
 import os
 import re
 
+import httpx
 import pytest
 
 from flow_harness.agent import loop
-from flow_harness.agent.client_tools import deliver_result
+from flow_harness.agent.client_tools import call_client, deliver_result
 from flow_harness.agent.loop import HookDecision
 from flow_harness.events import AssistantMessage, ToolCall, Usage
 from flow_harness.model import Model, ModelRequest, ProviderError, run_with_retries
@@ -134,6 +135,31 @@ async def test_the_model_request_carries_the_session_settings(tmp_path, monkeypa
 
 	request, _ = await first_request(injected=False, reasoning_effort="high")
 	assert request.params["reasoning_effort"] == "high"
+
+
+async def test_a_call_waits_for_a_client_that_restarts(monkeypatch):
+	config = SessionConfig(callback_url="https://client.invalid/tools")
+	call = ToolCall(id="c1", name="report", arguments={})
+	tries = []
+
+	async def post(config, url, payload):
+		tries.append(payload["mode"])
+		if len(tries) % 3:
+			raise httpx.ConnectError("refused")
+		return {"content": "built"}
+
+	async def at_once(_seconds):
+		pass
+
+	monkeypatch.setattr("flow_harness.agent.client_tools._post", post)
+	monkeypatch.setattr("flow_harness.agent.client_tools.asyncio.sleep", at_once)
+	for mode in ("confirm", "execute"):
+		assert await call_client(config, "s1", call, mode=mode) == {"content": "built"}
+	assert tries == ["confirm"] * 3 + ["execute"] * 3
+
+	monkeypatch.setattr("flow_harness.agent.client_tools._AWAY_SECONDS", 0)
+	with pytest.raises(httpx.ConnectError):
+		await call_client(config, "s1", call, mode="execute")
 
 
 async def test_allowed_roots_propagate_to_path_tools(tmp_path):
@@ -920,6 +946,22 @@ def _report_model():
 	)
 
 
+async def test_a_client_tools_details_ride_on_its_result_not_in_what_the_model_reads(tmp_path, monkeypatch):
+	async def post(config, url, payload):
+		return {"content": "built", "is_error": False, "details": {"saved": [{"name": "Address Pune"}]}}
+
+	monkeypatch.setattr("flow_harness.agent.client_tools._post", post)
+	session, events = _session(tmp_path, **_REPORT_CLIENT)
+	model = _RecordingModel(replies=_report_model()._replies)
+	await _run(session, "build the report", model=model)
+	[result] = _of(events, "tool_result")
+	assert result["content"] == "built"
+	assert result["details"] == {"saved": [{"name": "Address Pune"}]}
+	# the model reads the content; the details stay on the entry for the chat
+	[read] = [m for m in model.requests[-1].messages if getattr(m, "tool_call_id", None) == "c1"]
+	assert read.content == "built"
+
+
 async def test_a_pending_client_tool_waits_for_its_posted_result(tmp_path, monkeypatch):
 	called = asyncio.Event()
 	seen = {}
@@ -1303,6 +1345,29 @@ async def test_a_server_tools_empty_prompt_still_shows_a_card():
 	# None is the client's "no approval needed"; a tool's own empty prompt means the generic card
 	prompt, needs_user = await loop._confirmation_prompt(call, {"deploy": deploy}, inputs)
 	assert prompt.startswith("Approve `deploy`?") and needs_user is False
+
+
+async def test_a_host_tools_card_that_cannot_be_asked_for_speaks_its_display_words(monkeypatch):
+	async def broken(*args, **kwargs):
+		raise RuntimeError("the host is away")
+
+	monkeypatch.setattr(loop, "call_client", broken)
+	schema = {
+		"type": "function",
+		"function": {"name": "host__archive", "description": "", "parameters": {}},
+		"display_template": "Archiving the draft",
+	}
+	bare = {"type": "function", "function": {"name": "host__other", "description": "", "parameters": {}}}
+	inputs = loop.LoopInputs(
+		config=SessionConfig(cwd="/tmp", callback_url="https://client.invalid/tools", client_tools=[schema, bare]),
+		model_name="mock",
+		messages=[],
+		credential_store=None,
+		abort=asyncio.Event(),
+	)
+	for name, said in (("host__archive", "Approve Archiving the draft?"), ("host__other", "Approve this step?")):
+		prompt, _needs_user = await loop._confirmation_prompt(ToolCall(id="c1", name=name, arguments={"a": 1}), {}, inputs)
+		assert prompt == said, "a plain line, with neither the tool's name nor its arguments"
 
 
 def _verdict(decision, reason="because"):

@@ -85,6 +85,7 @@ from flow_harness.tools.tool import display_template_variables
 
 if TYPE_CHECKING:
 	from flow_harness.extensions import ExtensionRuntime
+	from flow_harness.session.private import PrivateValues
 
 _logger = logging.getLogger(__name__)
 MAX_SAVED_BYTES = 5 * 1024 * 1024
@@ -139,6 +140,19 @@ class TokenBudget:
 		return self.limit is not None and self.spent >= self.limit
 
 
+@dataclass
+class Background:
+	"""What a run has going beside its turn; the engine keeps it current, the session shows it.
+
+	Attributes:
+		tasks: How many background tasks are going.
+		waiting: The turn is over and the run only waits for them, so a message is read at once.
+	"""
+
+	tasks: int = 0
+	waiting: bool = False
+
+
 @dataclass(frozen=True)
 class LoopInputs:
 	"""Everything a run needs from its session, prepared once at admission.
@@ -164,6 +178,8 @@ class LoopInputs:
 	context_tokens: int | None = None
 	context_message_count: int = 0
 	next_steering: NextSteering | None = None
+	steering_ready: asyncio.Event | None = None  # set when a message is queued
+	return_steering: Callable[[list[UserMessage]], None] | None = None  # took it, could not deliver it
 	before_tool_call: BeforeHook | None = None
 	after_tool_call: AfterHook | None = None
 	resolve_attachment: Callable[[str], bytes] | None = None
@@ -176,6 +192,14 @@ class LoopInputs:
 	server_tools: dict[str, Tool] | None = None
 	extension_runtime: ExtensionRuntime | None = None
 	budget: TokenBudget | None = None
+	background: Background | None = None
+	private: PrivateValues | None = None  # what the user gave this run in private
+	# where an engine with sessions of its own left off (`Transcript.engine_ref`)
+	engine_ref: str | None = None
+	engine_tail: str | None = None
+	engine_cost: float = 0.0
+	engine_carried: bool = False  # the chat came from elsewhere and its past is not yet set apart from this log's cost
+	engine_compacted: bool = False  # the engine session the run goes on from holds a compaction
 
 
 _ABORTED = json.dumps(
@@ -234,9 +258,26 @@ async def resume(
 	any other text redirects the model.
 	"""
 	yield RunStarted(run_id=uuid.uuid4().hex[:12])
-	tools = inputs.server_tools or {}
-	ctx = _tool_context(inputs)
 	denied = False
+	async for result in settle_answers(approval, answers, inputs):
+		denied = denied or result.details.get("user_answer") == "Deny"
+		yield result
+
+	if denied and stop_on_deny:
+		yield RunEnded(reason="denied")
+		return
+	async for event in _loop(inputs):
+		yield event
+
+
+async def settle_answers(
+	approval: PendingApproval,
+	answers: dict[str, str],
+	inputs: LoopInputs,
+) -> AsyncIterator[ToolResult]:
+	"""Settle an approval batch: run what the user approved, and record what they said of the rest."""
+	tools = inputs.server_tools or {}
+	ctx = tool_context(inputs)
 	for pending in approval.calls:
 		_raise_if_aborted(inputs.abort)
 		call = ToolCall(id=pending.id, name=pending.name, arguments=pending.args)
@@ -256,24 +297,17 @@ async def resume(
 				details["effective_arguments"] = dict(call.args)
 			if answer == "Deny":
 				result = _result(call, _denied(pending.prompt), is_error=True, details=details)
-				denied = True
 			else:
 				result = _result(call, _redirect(answer), details=details)
 		_raise_if_aborted(inputs.abort)
 		yield result
 
-	if denied and stop_on_deny:
-		yield RunEnded(reason="denied")
-		return
-	async for event in _loop(inputs):
-		yield event
-
 
 def tool_schemas(tools: dict[str, Tool], config: SessionConfig) -> list[dict]:
-	"""The tools offered to the model; a client tool's display template stays out."""
+	"""The tools offered to the model, without what a client tool's schema says to Flow."""
 	schemas = [tool.to_schema() for tool in tools.values()]
 	for client_tool in config.client_tools:
-		schemas.append({key: value for key, value in client_tool.items() if key != "display_template"})
+		schemas.append({key: value for key, value in client_tool.items() if key not in ("display_template", "private")})
 	return schemas
 
 
@@ -296,10 +330,10 @@ async def _loop(inputs: LoopInputs) -> AsyncIterator[AnyEvent]:
 			except (TypeError, ValueError):
 				continue  # a malformed one would end the run when rendered
 			tool_display_templates[client_tool["function"]["name"]] = template
-	ctx = _tool_context(inputs)
+	ctx = tool_context(inputs)
 
 	budget = inputs.budget or TokenBudget(config.token_budget)
-	reviewer = _Reviewer(inputs)
+	reviewer = Reviewer(inputs)
 	context = _ContextTracker(
 		usage_tokens=inputs.context_tokens,
 		usage_message_count=inputs.context_message_count,
@@ -363,7 +397,7 @@ async def _loop(inputs: LoopInputs) -> AsyncIterator[AnyEvent]:
 				yield _result(call, _TRUNCATED, is_error=True)
 		else:
 			gated: list[PendingCall] = []
-			async for event in _settle_calls(assistant.tool_calls, tools, ctx, inputs, gated, reviewer):
+			async for event in settle_calls(assistant.tool_calls, tools, ctx, inputs, gated, reviewer):
 				if isinstance(event, Usage):  # a review's spend counts against the run
 					budget.add(event)
 				yield event
@@ -536,13 +570,13 @@ class _ContextTracker:
 		return self.usage_tokens + trailing
 
 
-async def _settle_calls(
+async def settle_calls(
 	calls: tuple[ToolCall, ...],
 	tools: dict[str, Tool],
 	ctx: ToolContext,
 	inputs: LoopInputs,
 	gated: list[PendingCall],
-	reviewer: _Reviewer,
+	reviewer: Reviewer,
 ) -> AsyncIterator[AnyEvent]:
 	"""Settle one turn's tool calls in order: hooks, the gate, then the run. Consecutive
 	`concurrent` tools are held and run together; a gated call lands in `gated` for the
@@ -608,7 +642,7 @@ async def _settle_call(
 	inputs: LoopInputs,
 	gated: list[PendingCall],
 	runnable: list[_CallToRun],
-	reviewer: _Reviewer,
+	reviewer: Reviewer,
 ) -> AsyncIterator[AnyEvent]:
 	"""Take one tool call up to its run: bad-args feedback, before-hook, extension hooks,
 	confirm gate, and in auto mode the reviewer, which also judges every delegation. A call
@@ -694,6 +728,8 @@ async def _finished_call(
 			result = result.model_copy(update={"content": rewritten})
 	changed = result.content != dispatched
 	saved = None
+	if inputs.private:  # before a long one is written to a file
+		result.content = inputs.private.hide(result.content)
 	if inputs.results_dir and "read" in (inputs.server_tools or {}) and _over_cap(result, changed=changed):
 		try:
 			saved = await asyncio.to_thread(_save_result, inputs.results_dir, call.id, result.content)
@@ -719,7 +755,14 @@ async def _dispatch(
 			)
 		if inputs.config.callback_url:
 			response = await call_client(inputs.config, inputs.session_id, call, mode="execute")
-			return _result(call, response.get("content", ""), is_error=bool(response.get("is_error", False)))
+			# what the client's tool tells the chat beside its result; the model reads only the content
+			details = response.get("details") if isinstance(response.get("details"), dict) else None
+			return _result(
+				call,
+				response.get("content", ""),
+				is_error=bool(response.get("is_error", False)),
+				details=details,
+			)
 		return _result(call, f"[unknown tool: {call.name}]", is_error=True)
 	except Exception as error:  # tool errors go back to the model, not the floor
 		return _result(call, f"[tool error: {error}]", is_error=True)
@@ -820,7 +863,24 @@ async def _confirmation_prompt(
 			raise
 		except Exception:
 			pass
-	return f"Approve `{call.name}`?\n\n" + json.dumps(call.args, indent=2, default=str), False
+	return _generic_prompt(call, _client_label(call, tools, inputs)), False
+
+
+def _client_label(call: ToolCall, tools: dict[str, Tool], inputs: LoopInputs) -> str | None:
+	"""What a client tool is called for the person: its display words. Its own name is a name inside the host."""
+	if call.name in tools:
+		return None
+	for schema in inputs.config.client_tools:
+		if schema.get("function", {}).get("name") == call.name:
+			template = schema.get("display_template") or ""
+			return template if template and "{" not in template else "this step"
+	return None
+
+
+def _generic_prompt(call: ToolCall, label: str | None = None) -> str:
+	if label:  # a host's tool: its arguments are names inside the host
+		return f"Approve {label}?"
+	return f"Approve `{call.name}`?\n\n" + json.dumps(call.args, indent=2, default=str)
 
 
 def _needs_confirmation(inputs: LoopInputs, name: str, tools: dict[str, Tool]) -> bool:
@@ -837,7 +897,7 @@ def _approval_mode(inputs: LoopInputs) -> str:
 	return (inputs.approval_config or inputs.config).approval_mode
 
 
-class _Reviewer:
+class Reviewer:
 	"""The run's auto-reviewer: its model is built on the first gated call, then kept."""
 
 	def __init__(self, inputs: LoopInputs) -> None:
@@ -928,7 +988,7 @@ async def _authenticated_model(inputs: LoopInputs) -> Model:
 	)
 
 
-def _tool_context(inputs: LoopInputs) -> ToolContext:
+def tool_context(inputs: LoopInputs) -> ToolContext:
 	return ToolContext(
 		cwd=inputs.config.cwd,
 		allowed_roots=inputs.allowed_roots,

@@ -51,18 +51,23 @@ def build_system_prompt(
 		return _appended(config.system_prompt, config.system_append)
 	home = os.path.realpath(home if home is not None else os.path.expanduser("~"))
 	sections: list[str] = []
-	body = config.system_preamble if config.system_preamble is not None else _default_body(config, tools)
-	sections.append(body)
+	own = config.engine == "flow"  # another engine has its own body; this prompt is added to it
+	if config.system_preamble is not None:
+		sections.append(config.system_preamble)
+	elif own:
+		sections.append(_default_body(config, tools))
 	if config.system_suffix is not None:
 		sections.append(config.system_suffix)
-	context = _project_context(config, home)
+	loads_project = config.engine == "codex" or (not own and "project" in config.claude_code.setting_sources)
+	context = None if loads_project else _project_context(config, home)
 	if context is not None:
 		sections.append(context)
 	if "read" in config.tools:
 		skill_index = format_skills_for_prompt(skills)
 		if skill_index:
 			sections.append(skill_index)
-	sections.append(f"Current working directory: {config.cwd.replace(os.sep, '/')}")
+	if own:
+		sections.append(f"Current working directory: {config.cwd.replace(os.sep, '/')}")
 	if config.system_append is not None:
 		sections.append(config.system_append)
 	return "\n\n".join(section.strip() for section in sections if section.strip())
