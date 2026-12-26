@@ -21,7 +21,9 @@ from rq.defaults import DEFAULT_WORKER_TTL
 from rq.exceptions import DeserializationError, InvalidJobOperation, NoSuchJobError
 from rq.job import Job, JobStatus
 from rq.logutils import setup_loghandlers
-from rq.timeouts import JobTimeoutException
+from rq.registry import StartedJobRegistry
+from rq.timeouts import JobTimeoutException, TimerDeathPenalty
+from rq.utils import as_text, parse_composite_key
 from rq.worker import DequeueStrategy, StopRequested, WorkerStatus
 from rq.worker_pool import WorkerPool
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fixed
@@ -665,6 +667,58 @@ def start_worker_pool(
 		worker_class=worker_klass,
 	)
 	pool.start(logging_level=logging_level, burst=burst)
+
+
+def give_up_jobs_of_gone_workers(queue_names: list[str]) -> list[str]:
+	"""Fail the jobs that a worker of this host left as started, when that worker is gone.
+
+	RQ does this only after the job's time is over (the job's timeout and a minute), and until then
+	the job blocks every `enqueue(deduplicate=True)` of its id, such as the scheduled jobs.
+	Call it when a process starts, before it makes its own workers: a worker with this process's pid
+	is one of an earlier run that this process replaced by exec. Of other hosts nothing is known.
+
+	:return: the ids of the jobs given up
+	"""
+	conn = get_redis_conn()
+	host = socket.gethostname()
+	prefix = Worker.redis_worker_namespace_prefix
+
+	def is_gone(worker_name):
+		hostname, pid = conn.hmget(prefix + worker_name, "hostname", "pid")
+		if not pid or as_text(hostname or b"") != host:
+			return False
+		pid = int(pid)
+		if pid == os.getpid():
+			return True
+		try:
+			os.kill(pid, 0)
+		except ProcessLookupError:
+			return True
+		except PermissionError:
+			pass
+		return False
+
+	given_up = []
+	for queue_name in queue_names:
+		registry = StartedJobRegistry(queue_name, connection=conn, death_penalty_class=TimerDeathPenalty)
+		gone = {}
+		for entry in conn.zrange(registry.key, 0, -1):
+			job_id, _ = parse_composite_key(as_text(entry))
+			try:
+				job = Job.fetch(job_id, connection=conn)
+			except (NoSuchJobError, InvalidJobOperation):
+				continue
+			if not job.worker_name:
+				continue
+			if gone.setdefault(job.worker_name, is_gone(job.worker_name)):
+				# an expiry in the past is what RQ's cleanup looks for: it fails the job like an abandoned one
+				conn.zadd(registry.key, {entry: 0}, xx=True)
+		# Also what expired while no runner was here: the worker's key expires with the job's time too,
+		# so such a job reads as still working above
+		if expired := registry.get_expired_job_ids():
+			registry.cleanup()
+			given_up += expired
+	return given_up
 
 
 def get_worker_name(queue):

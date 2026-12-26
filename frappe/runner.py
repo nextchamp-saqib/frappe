@@ -17,11 +17,17 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 
+from rq.registry import StartedJobRegistry
 from rq.timeouts import TimerDeathPenalty
 from rq.worker import StopRequested
 
 import frappe
-from frappe.utils.background_jobs import FrappeWorkerNoFork, get_queue_list, get_redis_conn
+from frappe.utils.background_jobs import (
+	FrappeWorkerNoFork,
+	get_queue_list,
+	get_redis_conn,
+	give_up_jobs_of_gone_workers,
+)
 from frappe.utils.scheduler import start_scheduler
 
 logger = logging.getLogger("frappe.runner")
@@ -234,11 +240,25 @@ class BackgroundJobs:
 	"""The job threads of the runner. Each thread runs one job at a time."""
 
 	def __init__(self, config: Config, traffic: Traffic):
+		self.config = config
 		self.threads = [JobThread(config, traffic, index) for index in range(config.job_threads)]
 
 	def start(self) -> None:
+		self.give_up_abandoned()
 		for thread in self.threads:
 			thread.start()
+
+	def give_up_abandoned(self) -> None:
+		"""The jobs of a runner that is gone, killed or replaced by a restart, are still started for RQ
+		until their time is over. Meanwhile a scheduled job with a fixed id does not start again."""
+		queues = get_queue_list(self.config.queue_names, build_queue_name=True)
+		try:
+			given_up = give_up_jobs_of_gone_workers(queues)
+		except Exception:
+			logger.exception("could not look for the jobs of workers that are gone")
+		else:
+			if given_up:
+				logger.warning("gave up the jobs of workers that are gone: %s", ", ".join(given_up))
 
 	def stop(self) -> None:
 		for thread in self.threads:
@@ -354,6 +374,24 @@ class ThreadedWorker(FrappeWorkerNoFork):
 			logger.warning("kill_horse: raised a stop exception in the job's thread")
 		else:
 			logger.warning("kill_horse ignored: could not find the job's thread")
+
+	def clean_registries(self):
+		# RQ makes the registry of started jobs without the death penalty of the worker, and the one
+		# it takes needs a signal: on a thread it raises as soon as a started job has expired, and the
+		# worker quits. Clean that registry here, as RQ does, and RQ's own pass finds nothing left.
+		for queue in self.queues:
+			if queue.acquire_maintenance_lock():
+				try:
+					StartedJobRegistry(
+						queue.name,
+						connection=queue.connection,
+						job_class=queue.job_class,
+						serializer=queue.serializer,
+						death_penalty_class=self.death_penalty_class,
+					).cleanup(exception_handlers=self._exc_handlers)
+				finally:
+					queue.release_maintenance_lock()
+		super().clean_registries()
 
 	def start_frappe_scheduler(self):
 		# The Scheduler of the runner owns the scheduler. The method of the parent class
