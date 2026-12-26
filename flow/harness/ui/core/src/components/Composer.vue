@@ -2,10 +2,11 @@
 	<div
 		ref="dock"
 		class="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-5 pb-3.5 max-md:bg-surface-base"
+		:class="flow.options.promptRail !== false ? 'md:px-10' : ''"
 		:style="lift ? { bottom: `${lift}px` } : null"
 	>
 		<!-- the box floats over the thread; a narrow frame's strip around it hides the thread under it -->
-		<!-- as wide as the thread (flow.css) -->
+		<!-- as wide as the thread (chat.css), with the same room at the sides for its prompt rail -->
 		<div ref="stack" class="flow-column pointer-events-auto relative mx-auto">
 			<ModelPalette
 				v-if="paletteView === 'models'"
@@ -29,6 +30,9 @@
 			/>
 			<!-- a host's own pages, opened by its commands or toolbar pickers -->
 			<slot name="palette" :view="paletteView" :query="subQuery" :close="closePalettes" :back="openCommands" />
+
+			<!-- a host's one line over the box, such as why nothing can be sent now -->
+			<slot name="note" />
 
 			<!-- slash-command palette -->
 			<PalettePanel v-if="menuOpen" :title="__('Commands')" :query="slash?.query ?? ''" @close="closePalettes">
@@ -85,32 +89,68 @@
 				class="mb-2"
 			/>
 
-			<!-- the queue: messages waiting for the run to end -->
+			<!-- the queue: messages waiting for the run to end, in the user's words, to change, take back or send now -->
+			<!-- at its foot, a turn's Stop while the box's own button is something else -->
 			<div
-				v-if="flow.state.queued.length"
+				v-if="queuedRows.length || stopLine"
 				class="mx-3.5 -mb-1.5 flex flex-col divide-y divide-outline-gray-2 rounded-t-[10px] border border-b-0 border-outline-gray-2 bg-surface-gray-2 px-3 pb-2.5 pt-1"
 			>
-				<div v-for="item in flow.state.queued" :key="item.key" class="flex min-h-5 items-center gap-2 py-1">
-					<span class="flex-none text-base-medium text-ink-gray-6">{{ __("Queued") }}</span>
-					<span class="min-w-0 flex-1 truncate text-base text-ink-gray-7">{{ item.label }}</span>
+				<div v-for="item in queuedRows" :key="item.key" class="flex min-h-5 items-start gap-2 py-1">
+					<span class="flex-none py-0.5 text-base-medium text-ink-gray-6">{{ item.steering ? __("Steering") : __("Queued") }}</span>
+					<textarea
+						v-if="editing === item.key && !item.steering"
+						ref="queueEditor"
+						v-model="editText"
+						rows="2"
+						class="min-w-0 flex-1 resize-none rounded-4 border-0 bg-surface-white px-1.5 py-0.5 text-base text-ink-gray-8 focus:ring-1 focus:ring-outline-gray-3"
+						:aria-label="__('Change the queued message')"
+						@keydown.enter.exact.prevent="saveQueued(item)"
+						@keydown.esc.stop.prevent="editing = null"
+						@blur="saveQueued(item)"
+					/>
+					<!-- one line: a press shows the rest of words that are cut, the next one changes a queued row's -->
+					<button
+						v-else
+						class="min-w-0 flex-1 py-0.5 text-left text-base text-ink-gray-7"
+						:class="[unfolded === item.key ? 'max-h-40 overflow-y-auto whitespace-pre-wrap break-words' : 'truncate', !item.steering && 'hover:text-ink-gray-9']"
+						:title="item.label"
+						@click="pressWords(item, $event)"
+					>
+						{{ item.label }}
+					</button>
 					<!-- a compaction takes no steering: the queue waits for it to end -->
 					<button
-						v-if="!compacting"
-						class="flex h-6 flex-none items-center gap-1 rounded-4 px-2 text-base-medium text-ink-gray-7 hover:bg-surface-gray-3 hover:text-ink-gray-9"
-						:title="running ? __('Add it to the running turn') : __('Send it now')"
+						v-if="!item.steering && !compacting && !item.sendDisabled && editing !== item.key"
+						class="flex h-6 flex-none items-center rounded-4 px-2 text-base-medium text-ink-gray-7 hover:bg-surface-gray-3 hover:text-ink-gray-9"
+						:title="sendTitle"
 						:disabled="disabled"
-						@click="steerQueued(item)"
+						@click="pressRow(item, steerQueued)"
 					>
-						<span class="lucide-corner-down-left size-3" aria-hidden="true" />
-						{{ running ? __("Steer") : __("Send") }}
+						{{ sendLabel }}
 					</button>
 					<button
-						class="grid h-5 w-5 flex-none place-items-center rounded-4 text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-9"
-						:title="__('Remove from queue')"
+						v-if="!item.steering && editing !== item.key && !item.pending"
+						class="grid h-6 w-5 flex-none place-items-center rounded-4 text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-9"
+						:title="__('Take it back')"
 						:disabled="disabled"
-						@click="dropQueued(item)"
+						@click="pressRow(item, dropQueued)"
 					>
 						<span class="lucide-x size-3" aria-hidden="true" />
+					</button>
+				</div>
+				<div v-if="stopLine" ref="stopRow" class="flex items-center justify-between gap-2" :class="layout.phone ? 'min-h-11' : 'min-h-5 py-1'">
+					<span class="text-base-medium text-ink-gray-6">{{ __("Working") }}</span>
+					<!-- the box keeps the focus, and with it a phone's keyboard -->
+					<button
+						data-stop-line
+						class="flex flex-none items-center justify-center rounded-4 text-base-medium text-ink-gray-7 hover:bg-surface-gray-3 hover:text-ink-gray-9"
+						:class="layout.phone ? 'h-11 min-w-11 px-3' : 'h-6 px-2'"
+						:disabled="disabled"
+						@mousedown.prevent
+						@keydown.enter="ignoreHeld"
+						@click="pressStopLine"
+					>
+						{{ __("Stop") }}
 					</button>
 				</div>
 			</div>
@@ -118,8 +158,8 @@
 			<!-- a fieldset: disabling it disables every control inside, a host's pickers included -->
 			<fieldset
 				:disabled="disabled"
-				class="flow-composer-surface relative flex min-w-0 flex-col rounded-6 border border-outline-gray-2 focus-within:border-outline-gray-3 dark:border-transparent dark:focus-within:border-transparent"
-				:class="tall ? 'gap-4 p-2.5' : 'gap-2 p-2'"
+				class="flow-composer-surface relative flex min-w-0 rounded-6 border border-outline-gray-2 focus-within:border-outline-gray-3 dark:border-transparent dark:focus-within:border-transparent"
+				:class="oneLine ? 'items-center gap-1 px-2 py-1.5' : tall ? 'flex-col gap-4 p-2.5' : 'flex-col gap-2 p-2'"
 			>
 				<div
 					v-if="fileDragging"
@@ -219,7 +259,7 @@
 				</div>
 				<!-- the chat's text size in a narrow frame. It rises over an open list's click-catcher, so
 				     clicking back into it keeps the list. -->
-				<div class="flow-draft relative" :class="listOpen ? 'z-20' : ''">
+				<div class="flow-draft relative" :class="[listOpen ? 'z-20' : '', oneLine && 'order-1 min-w-0 flex-1']">
 					<div
 						v-if="skillParts"
 						aria-hidden="true"
@@ -231,13 +271,14 @@
 					</div>
 					<textarea
 						ref="box"
+						data-flow-box
 						v-model="text"
 						rows="1"
 						:disabled="locked"
 						:placeholder="placeholder"
 						style="caret-color: var(--ink-gray-9)"
 						class="relative max-h-40 w-full resize-none border-0 bg-transparent px-1.5 text-md leading-relaxed outline-none placeholder:text-ink-gray-4 focus:ring-0 max-sm:text-[length:var(--flow-chat-text,15px)] dark:placeholder:text-ink-gray-6"
-						:class="[skillParts ? 'text-transparent' : 'text-ink-gray-9', tall ? 'min-h-[50px] py-1' : 'min-h-[62px] pt-1']"
+						:class="[skillParts ? 'text-transparent' : 'text-ink-gray-9', oneLine ? 'block py-0' : tall ? 'min-h-[50px] py-1' : 'min-h-[62px] pt-1']"
 						@keydown="onKey"
 						@paste="onPaste"
 						@scroll="textScrollTop = $event.currentTarget.scrollTop"
@@ -264,7 +305,8 @@
 				</slot>
 				<!-- a tooltip opens on hover or keyboard focus, not when a closed menu hands focus back -->
 				<TooltipProvider :delay-duration="500" ignore-non-keyboard-focus>
-					<div class="flex min-w-0 items-center gap-1">
+					<!-- empty, the row lends the box its middle: the + left, the rest after the text -->
+					<div :class="oneLine ? 'flow-one-line contents' : 'flex min-w-0 items-center gap-1'">
 						<!-- attach files; with a host's lists (`plusLists`), a menu: attach, then a row a list,
 						     whose list opens beside it on hover (in its place in a narrow frame) -->
 						<span class="relative flex-none">
@@ -324,11 +366,11 @@
 						<!-- a host's own buttons beside the +, such as a new chat's pickers; `starting` until the
 						     first message goes out, `tall` while the box is roomier -->
 						<slot name="tools" :starting="starting" :tall="tall" :insert="insertFromMenu" />
-						<span v-if="modeAtModel" class="min-w-2 flex-1" />
+						<span v-if="modeAtModel" :class="spacerClass" />
 
 						<!-- approval mode, its icon and name; its list hangs from it. A narrow frame shows the
 						     icon alone, which its list explains. A host may put a new chat's by the model, on the right -->
-						<span class="relative flex-none">
+						<span v-if="modes.length" class="relative flex-none">
 							<Tooltip :text="modeMenu ? '' : layout.narrow ? __('Approval mode: {0}', [modeLabel]) : __('Approval mode')">
 								<button
 									ref="modeButton"
@@ -388,44 +430,59 @@
 							</PalettePanel>
 						</span>
 
-						<span v-if="!modeAtModel" class="min-w-2 flex-1" />
+						<span v-if="!modeAtModel" :class="spacerClass" />
 
 						<!-- the pickers, by the send button; a host adds its own around the model button -->
 						<slot name="toolbar" :open-palette="openPalette">
 							<ModelButton :providers="has('providers')" :thinking="has('thinking')" :tall="tall" @open="openPalette" />
 						</slot>
 
-						<Tooltip v-if="running && !submitting" :text="__('Stop')">
-							<button
-								class="ml-1 grid h-7 w-7 flex-none place-items-center rounded-5 bg-surface-gray-10 text-ink-base hover:opacity-90"
-								:aria-label="__('Stop')"
-								@click="flow.abort()"
-							>
-								<span class="h-[11px] w-[11px] rounded-[2px] bg-current" />
-							</button>
-						</Tooltip>
-						<Tooltip v-else :text="canSend ? __('Send') : ''">
-							<button
-								class="ml-1 grid flex-none place-items-center rounded-5"
-								:class="[
-									tall ? 'h-8 w-8' : 'h-7 w-7',
-									canSend || submitting
-										? 'bg-surface-gray-10 text-ink-base hover:opacity-90'
-										: 'pointer-events-none bg-surface-gray-3 text-ink-gray-4',
-								]"
-								:aria-label="__('Send')"
-								:disabled="!canSend"
-								:aria-busy="submitting"
-								@click="submit"
-							>
-								<span
-									v-if="submitting"
-									class="lucide-loader-circle size-4 animate-spin"
-									aria-hidden="true"
-								/>
-								<span v-else class="lucide-arrow-up size-4" aria-hidden="true" />
-							</button>
-						</Tooltip>
+						<!-- Queue or Steer, by a right click or a long press while the button says Queue. The menu hangs
+						     on a mark over the button, which takes no press of its own -->
+						<span
+							ref="anchor"
+							class="relative ml-1 flex flex-none select-none [-webkit-touch-callout:none]"
+							@pointerdown="pressStart"
+							@pointermove="pressMove"
+							@pointerup="pressEnd"
+							@pointercancel="pressEnd"
+							@contextmenu="menuOnButton"
+							@keydown="swallowClick = false"
+						>
+							<Dropdown v-model:open="choosing" side="top" align="end" :offset="choicesGap" :options="choices">
+								<template #trigger>
+									<span class="pointer-events-none absolute inset-0" aria-hidden="true" />
+								</template>
+							</Dropdown>
+							<Tooltip :text="choosing ? '' : stops ? __('Stop') : queues ? __('Queue') : canSend ? __('Send') : ''">
+								<!-- a phone's return key starts a new line, so it has no keys to name -->
+								<template v-if="queues && !choosing && !layout.phone" #content>
+									<span class="flex flex-col gap-1">
+										<span class="flex items-center justify-between gap-3">{{ __("Queue") }}<KeyboardShortcut combo="Enter" /></span>
+										<span v-if="!compacting" class="flex items-center justify-between gap-3">{{ __("Steer") }}<KeyboardShortcut combo="Mod+Enter" /></span>
+									</span>
+								</template>
+								<button
+									class="grid flex-none place-items-center rounded-5"
+									:class="[
+										tall ? 'h-8 w-8' : 'h-7 w-7',
+										stops || canSend || submitting
+											? 'bg-surface-gray-10 text-ink-base hover:opacity-90'
+											: 'pointer-events-none bg-surface-gray-3 text-ink-gray-4',
+									]"
+									:aria-label="stops ? __('Stop') : queues ? __('Queue') : __('Send')"
+									:disabled="!stops && !canSend"
+									:aria-busy="submitting"
+									@click="pressSend"
+									@keydown.enter="ignoreHeld"
+								>
+									<span v-if="submitting" class="lucide-loader-circle size-4 animate-spin" aria-hidden="true" />
+									<span v-else-if="stops" class="h-[11px] w-[11px] rounded-[2px] bg-current" />
+									<span v-else-if="queues" class="lucide-list-plus size-4" aria-hidden="true" />
+									<span v-else class="lucide-arrow-up size-4" aria-hidden="true" />
+								</button>
+							</Tooltip>
+						</span>
 					</div>
 				</TooltipProvider>
 			</fieldset>
@@ -455,22 +512,20 @@
 
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { Tooltip } from "frappe-ui"
+import { Dropdown, KeyboardShortcut, Tooltip } from "frappe-ui"
 import { TooltipProvider } from "reka-ui"
-import { dialogs as frappeDialogs } from "frappe-ui/src/utils/dialog"
 
-import { isInert, isPageEvent } from "../inert.js"
 import { layout } from "../layout.js"
 import {
 	APPROVAL_MODES,
 	approvalMode,
 	approvalToAnswer,
+	subagentTitle,
 	codeRefLabel,
 	quoteBlock,
 	skillSegments,
 	splitCodeRefs,
 	splitQuotes,
-	subagentTitle,
 } from "../transcript.js"
 import { __ } from "../translate.js"
 import ApprovalCard from "./ApprovalCard.vue"
@@ -499,6 +554,9 @@ const props = defineProps({
 	plusLists: { type: Array, default: () => [] },
 	// a new chat's approval mode on the right, by the model, rather than by the +
 	newChatModeRight: { type: Boolean, default: false },
+	// on a page with one conversation: the name under which this browser keeps the words and the quotes
+	// that were not sent, so that a reload loses neither
+	keepAs: { type: String, default: null },
 })
 
 const flow = inject("flow")
@@ -523,6 +581,7 @@ const fileInput = ref(null)
 const attachments = ref([])
 const viewer = ref(null)
 const submitting = ref(false)
+let submissions = 0
 const locked = ref(false) // the box still holds the message going out
 const fileDragging = inject("fileDragging", ref(false))
 const textScrollTop = ref(0)
@@ -769,20 +828,21 @@ function autosize() {
 	el.style.height = "auto"
 	el.style.height = `${el.scrollHeight}px`
 	textScrollTop.value = el.scrollTop
+	// a draft of one line stays in the button row: the box changes its layout only when the words wrap or break, and
+	// goes back when it is empty, so that a letter typed and deleted does not make it jump
+	if (!text.value) grown.value = false
+	else if (oneLine.value && el.scrollHeight > parseFloat(window.getComputedStyle?.(el).lineHeight) * 1.5) grown.value = true
 }
 watch(text, () => nextTick(autosize))
 onMounted(autosize)
 
 // hands land on the keyboard, not the mouse: focus on load and whenever the
-// conversation changes (open, switch, new chat)
+// conversation changes (open, switch, new chat), unless the page said it asks first (`autofocus` of FlowChat)
+const autofocus = inject("flowAutofocus", ref(true))
 onMounted(() => {
-	box.value?.focus()
-	window.addEventListener("keydown", onWindowKey)
+	if (autofocus.value) box.value?.focus()
 })
-onBeforeUnmount(() => {
-	window.removeEventListener("keydown", onWindowKey)
-	clearAttachments(!locked.value)
-})
+onBeforeUnmount(() => clearAttachments(!locked.value))
 watch(
 	() => flow.state.sessionId,
 	() => {
@@ -792,7 +852,7 @@ watch(
 			flow.clearCodeRefs()
 			flow.clearQuotes()
 		}
-		nextTick(() => box.value?.focus())
+		if (autofocus.value) nextTick(() => box.value?.focus())
 	},
 )
 
@@ -887,6 +947,8 @@ const skillParts = computed(() => {
 })
 const running = computed(() => flow.state.conversation.running)
 const compacting = computed(() => flow.state.conversation.compacting)
+// the thread says Working from the send on, and a host's queue takes a stop that early: it names the message
+const working = computed(() => running.value || (!!flow.options?.queue && flow.state.conversation.sending?.some((item) => !item.waits)))
 const approval = computed(() => {
 	const conversation = flow.state.conversation
 	const pending = approvalToAnswer(conversation)
@@ -910,6 +972,33 @@ watch(
 )
 const codeRefs = computed(() => flow.state.codeRefs)
 const quotes = computed(() => flow.state.quotes)
+
+if (props.keepAs) {
+	let kept = null
+	try {
+		kept = JSON.parse(localStorage.getItem(props.keepAs))
+	} catch {}
+	text.value = kept?.text ?? ""
+	// a conversation that opens clears what was quoted in the one before it
+	const bringBack = () => {
+		for (const quote of kept?.quotes ?? []) flow.addQuote(quote)
+		kept = null
+	}
+	if (flow.state.sessionId) bringBack()
+	else watch(() => flow.state.sessionId, bringBack, { once: true })
+	watch([text, () => [...quotes.value]], ([words, quoted]) => {
+		if (kept) return // its quotes are still to come
+		try {
+			if (words || quoted.length) localStorage.setItem(props.keepAs, JSON.stringify({ text: words, quotes: quoted }))
+			else localStorage.removeItem(props.keepAs)
+		} catch {}
+	})
+}
+// a quote is there to be answered
+watch(
+	() => quotes.value.length,
+	(count, before) => count > before && nextTick(() => box.value?.focus()),
+)
 const quoteLabel = (quote) => quote.replace(/\s+/g, " ").slice(0, 120)
 // "Add to chat" hands off to typing: pull focus as soon as a ref or quote arrives
 watch(
@@ -934,18 +1023,159 @@ const needsCwd = computed(() => flow.options.requireCwd && !flow.state.sessionId
 const starting = computed(() => !flow.state.sessionId && !flow.state.conversation.sending.length)
 // roomier while it sits mid-page; at the foot (a panel, a phone) it keeps one size, before and after
 const tall = computed(() => starting.value && !!lift.value)
-// its textarea's floor changes with it: fit the box again
-watch(tall, () => nextTick(autosize))
+// empty or of one line, the box is one line: the draft sits in the button row; more gives the text its own
+const grown = ref(false)
+const oneLine = computed(
+	() =>
+		!tall.value &&
+		!grown.value &&
+		!attachments.value.length &&
+		!codeRefs.value.length &&
+		!quotes.value.length &&
+		!needsCwd.value &&
+		!visionWarning.value &&
+		!modelWarning.value,
+)
+// the row's gaps keep to their width there, so the draft takes the room
+const spacerClass = computed(() => (oneLine.value ? "w-1 flex-none" : "min-w-2 flex-1"))
 const startCwd = computed(() => {
 	const cwd = flow.state.prefs?.cwd
 	return cwd && cwd !== "." && starting.value ? cwd : null
 })
-const canSend = computed(
-	() =>
-		!submitting.value &&
-		!needsCwd.value &&
-		(text.value.trim().length > 0 || attachments.value.length > 0 || codeRefs.value.length > 0 || quotes.value.length > 0),
+const hasContent = computed(
+	() => text.value.trim().length > 0 || attachments.value.length > 0 || codeRefs.value.length > 0 || quotes.value.length > 0,
 )
+const canSend = computed(() => !submitting.value && !needsCwd.value && hasContent.value)
+
+const stops = computed(() => working.value && !submitting.value && !hasContent.value)
+const queues = computed(() => working.value && !submitting.value && hasContent.value)
+// A press can change what is under the pointer: a send turns the button into Stop, a Stop can hand the
+// words back to send again, and rows move. So a press that comes within a moment of that does nothing but
+// start the moment again. 500 ms is what Windows and macOS count as a double click unless set otherwise
+const PRESS_GUARD_MS = 500
+const since = { stop: -Infinity, send: -Infinity, line: -Infinity, rows: -Infinity }
+const startMoment = (what) => (since[what] = performance.now())
+function tooSoon(what) {
+	const soon = performance.now() - since[what] < PRESS_GUARD_MS
+	if (soon) startMoment(what)
+	return soon
+}
+
+let stopPressed = false
+async function stopTurn() {
+	stopPressed = true
+	await flow.abort()
+	await nextTick() // what it hands back is in the box by now
+	stopPressed = false
+}
+const does = computed(() => (stops.value ? "stop" : !canSend.value ? "" : queues.value ? "queue" : "send"))
+watch(does, (now) => {
+	if (!stopPressed || !now || now === "stop") return
+	stopPressed = false
+	startMoment("send")
+})
+
+// Queue or Steer
+const choosing = ref(false)
+const choosable = computed(() => queues.value && !props.disabled)
+const choose = (mode) => ((choosing.value = false), sendByClick(mode))
+const choices = computed(() => [
+	{ label: __("Queue"), onClick: () => choose("queue") },
+	...(compacting.value ? [] : [{ label: __("Steer"), onClick: () => choose("steer") }]),
+])
+watch(choosable, (now) => !now && (choosing.value = false))
+// the menu would leave the focus nowhere, so it goes back to the box. A phone's keyboard that was
+// down stays down
+const anchor = ref(null)
+let refocus = false
+watch(choosing, (now) => {
+	if (!now) return void (refocus && nextTick(() => box.value?.focus()))
+	const active = anchor.value.getRootNode().activeElement // the document's is only a shadow's host
+	refocus = !!anchor.value.closest("fieldset").contains(active)
+})
+
+const MENU_GAP_PX = 4
+const MENU_REACH_PX = 100 // taller than the two choices on a phone
+const stopRow = ref(null)
+const choicesGap = ref(MENU_GAP_PX)
+const LONG_PRESS_MS = 500
+const PRESS_SLOP_PX = 10 // a resting finger is never still to the pixel
+let pressed = null
+let pressTimer = null
+let swallowClick = false // the click that ends a long press, or that only closes the menu
+function pressStart(e) {
+	pressEnd()
+	window.removeEventListener("pointerup", openChoices)
+	swallowClick = choosing.value // a press while the menu is open only closes it
+	choosing.value = false
+	pressed = { x: e.clientX, y: e.clientY, mouse: e.pointerType === "mouse" }
+	if (!pressed.mouse && choosable.value) pressTimer = setTimeout(openChoices, LONG_PRESS_MS)
+}
+function pressMove(e) {
+	if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > PRESS_SLOP_PX) pressEnd()
+}
+function pressEnd() {
+	clearTimeout(pressTimer)
+}
+function openChoices() {
+	pressEnd()
+	window.removeEventListener("pointerup", openChoices)
+	if (!choosable.value) return
+	// right over the button it would hide the line's Stop, so within its reach it stands above the line
+	const button = anchor.value.getBoundingClientRect()
+	const line = stopRow.value.getBoundingClientRect()
+	choicesGap.value = MENU_GAP_PX + (button.top - line.bottom < MENU_REACH_PX ? button.top - line.top : 0)
+	swallowClick = true
+	choosing.value = true
+}
+function menuOnButton(e) {
+	if (!choosable.value) return
+	e.preventDefault()
+	// opened under a mouse button still held, the release would pick what it has drifted over
+	if (pressed?.mouse && e.buttons) window.addEventListener("pointerup", openChoices, { once: true })
+	else openChoices()
+}
+onBeforeUnmount(() => {
+	pressEnd()
+	window.removeEventListener("pointerup", openChoices)
+})
+function pressSend() {
+	if (swallowClick) return void (swallowClick = false)
+	if (stops.value) return void (tooSoon("stop") || stopTurn())
+	if (!tooSoon("send")) sendByClick("queue")
+}
+// only a click can have a second one behind it: Stop holds from the first when a turn began by itself or by a key
+function sendByClick(mode) {
+	startMoment("stop")
+	submit(mode)
+}
+const ignoreHeld = (e) => e.repeat && e.preventDefault()
+
+// the line over the box: the turn's Stop while the button is not
+const stopLine = computed(() => working.value && !stops.value)
+function pressStopLine() {
+	if (tooSoon("line")) return
+	startMoment("line")
+	startMoment("send")
+	stopTurn()
+}
+watch(
+	stopLine,
+	(now, was) => {
+		if (now) startMoment("line") // it comes up where a row's buttons were
+		if (now || was) startMoment("rows") // they move as it comes and goes
+	},
+	{ immediate: true },
+)
+
+// Steering rows are read first
+const queuedRows = computed(() => [...flow.state.queued].sort((a, b) => Boolean(b.steering) - Boolean(a.steering)))
+// a press on any row but the first moves others
+function pressRow(item, act) {
+	if (tooSoon("rows")) return
+	if (queuedRows.value.indexOf(item) > 0) startMoment("rows")
+	act(item)
+}
 
 // inside a session the button reflects that session's live mode; outside, the
 // preference new chats will be created with
@@ -969,6 +1199,8 @@ const visionWarning = computed(
 		currentImageSupport.value === false,
 )
 const modelWarning = computed(() => flow.modelWarning?.())
+// its textarea's floor changes with it: fit the box again
+watch([tall, oneLine], () => nextTick(autosize))
 
 // slash palette: the "/word" being typed anywhere, or a sub-page navigated back
 // to the commands root. A space ("/cwd ") ends the word — the menu closes so
@@ -1012,6 +1244,7 @@ const matches = computed(() => {
 const menuOpen = computed(
 	() =>
 		!subPage.value &&
+		(enabledCommands.value.length > 0 || skillsEnabled.value) &&
 		(paletteView.value === "commands" ||
 			(!!slash.value && !slashDismissed.value && (!slashMidMessage.value || matches.value.length > 0))),
 )
@@ -1030,7 +1263,10 @@ function onKey(e) {
 	if (e.key === "Enter" && !e.shiftKey && !layout.phone) {
 		e.preventDefault()
 		// a sub-page's search is never a message, even when no row answers it
-		if (!searching) submit()
+		// a compaction takes no steering
+		if (!searching && !e.repeat) {
+			submit((e.metaKey || e.ctrlKey) && !compacting.value ? "steer" : "queue")
+		}
 	}
 	// Backspace on a sub-page's bare "/" goes back a page, as its back arrow does
 	if (e.key === "Backspace" && searching && text.value === "/" && box.value?.selectionStart === 1) {
@@ -1039,44 +1275,14 @@ function onKey(e) {
 		if (back) back.click()
 		else openCommands()
 	}
-	if (e.key === "Escape") {
-		// close whatever is open first; a bare Escape stops the running turn.
-		// stopPropagation keeps the panels' own window listeners (and the global
-		// abort fallback below) from double-handling the same keypress.
+	// Escape only closes what is open over the box, and then goes no further: a host's drawer or
+	// page under it closes on the next one. With nothing open the key is the host's
+	if (e.key === "Escape" && (listOpen.value || modeMenu.value)) {
 		e.stopPropagation()
-		if (anyMenuOpen()) {
-			closePalettes()
-			modeMenu.value = false
-			mentionDismissed.value = true
-		} else if (running.value && !e.repeat) {
-			flow.abort()
-		}
+		closePalettes()
+		modeMenu.value = false
+		mentionDismissed.value = true
 	}
-}
-
-// frappe-ui dialogs (delete confirm, …) own Escape while any is open
-function anyMenuOpen() {
-	return !!(
-		paletteView.value ||
-		menuOpen.value ||
-		mentionActive.value ||
-		modeMenu.value ||
-		frappeDialogs.value.length
-	)
-}
-
-// Escape aborts even when focus is outside the textarea (reading, after a
-// click). Open panels and menus own Escape while they hold focus, and so do
-// dialogs and other fields (a search box, a form, the editor).
-// e.repeat: a held key must not spam abort requests.
-function onWindowKey(e) {
-	if (e.key !== "Escape" || e.repeat || e.defaultPrevented || composing(e) || anyMenuOpen()) return
-	if (isInert(box.value)) return // a box the host hides stops nothing
-	if (isPageEvent(e, box.value)) return // Escape on the page beside the panel is the page's
-	// the key's own target, which a shadow root retargets at the window
-	const target = e.composedPath()[0]
-	if (target?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]')) return
-	if (running.value) flow.abort()
 }
 
 function pick(command) {
@@ -1121,8 +1327,13 @@ function replaceSlash(value) {
 	})
 }
 
-async function submit() {
+const asSent = (value, quoted, refs) =>
+	[value, quoted.map(quoteBlock).join("\n\n"), refs.map(refToken).join("\n")].filter(Boolean).join("\n\n")
+
+// `mode` is how it joins a turn that goes; with none going it is just sent
+async function submit(mode) {
 	if (submitting.value) return
+	const during = working.value ? mode : undefined
 	const draftText = text.value
 	const value = draftText.trim()
 	if (!value && !attachments.value.length && !codeRefs.value.length && !quotes.value.length) return
@@ -1135,6 +1346,7 @@ async function submit() {
 		const command = enabledCommands.value.find((c) => c.name === name)
 		if (command) {
 			text.value = ""
+			box.value?.focus() // before it runs, so a command that opens a dialog keeps the focus there
 			command.run(rest.join(" ").trim())
 			return
 		}
@@ -1143,11 +1355,10 @@ async function submit() {
 	// quotes travel as blockquotes under the message, code references as file:line tokens after them
 	const selectedQuotes = [...quotes.value]
 	const selectedCodeRefs = [...codeRefs.value]
-	const outgoing = [value, selectedQuotes.map(quoteBlock).join("\n\n"), selectedCodeRefs.map(refToken).join("\n")]
-		.filter(Boolean)
-		.join("\n\n")
+	const outgoing = asSent(value, selectedQuotes, selectedCodeRefs)
 	const selectedAttachments = [...attachments.value]
 	const sendingSessionId = flow.state.sessionId
+	const mine = ++submissions
 	submitting.value = true
 	locked.value = true
 	try {
@@ -1158,12 +1369,16 @@ async function submit() {
 		// the box and its chips empty as the bubble appears; a send that never lands hands
 		// them back rather than losing them. Only what went out: a ref or quote added
 		// meanwhile stays staged.
-		text.value = ""
+		// words that came in ahead of these while files went up, such as a Stop's, stay
+		if (text.value.endsWith(draftText)) text.value = text.value.slice(0, text.value.length - draftText.length).trimEnd()
 		attachments.value = attachments.value.filter((item) => !selectedAttachments.includes(item))
 		flow.clearCodeRefs(selectedCodeRefs)
 		flow.clearQuotes(selectedQuotes)
 		unlock() // the next message can be typed while this one goes out
-		if (await flow.send(outgoing, selectedAttachments)) {
+		// and sent: the box is empty, so a second Enter cannot send these words twice, and one that waits on a slow start would be lost.
+		// A chat that has no session yet is made by this send: the next waits for it, so that the two reach the server in order
+		if (flow.state.sessionId) submitting.value = false
+		if (await flow.send(outgoing, selectedAttachments, during)) {
 			for (const item of selectedAttachments) revokePreview(item)
 		} else {
 			text.value = text.value ? `${draftText}\n\n${text.value}` : draftText // ahead of anything typed meanwhile
@@ -1172,7 +1387,7 @@ async function submit() {
 			for (const quote of selectedQuotes) flow.addQuote(quote)
 		}
 	} finally {
-		submitting.value = false
+		if (mine === submissions) submitting.value = false
 		unlock()
 	}
 }
@@ -1196,18 +1411,20 @@ watch(
 		// its quotes and code references come back as chips, not as their tokens
 		const { body, refs } = splitCodeRefs(typeof draft === "string" ? draft : draft.text)
 		const { body: plain, quotes: quoted } = splitQuotes(body)
-		text.value = plain
-		caretPos.value = plain.length
-		flow.clearCodeRefs()
-		flow.clearQuotes()
+		text.value = draft.keep ? [plain, text.value].filter(Boolean).join("\n\n") : plain
+		caretPos.value = text.value.length
+		if (!draft.keep) {
+			flow.clearCodeRefs()
+			flow.clearQuotes()
+		}
 		for (const ref of refs) flow.addCodeRef(ref.path, ref.start, ref.end)
 		for (const quote of quoted) flow.addQuote(quote)
-		clearAttachments()
+		if (!draft.keep) clearAttachments()
 		const restored = (typeof draft === "string" ? [] : draft.attachments ?? []).map((item) => ({
 			...item,
 			key: `stored:${item.id}`,
 		}))
-		attachments.value = restored
+		attachments.value = draft.keep ? [...restored, ...attachments.value] : restored
 		const sessionId = flow.state.sessionId
 		const generation = previewGeneration
 		if (sessionId) void loadStoredPreviews(restored, sessionId, generation)
@@ -1220,6 +1437,56 @@ async function cwdCommand(arg) {
 	const cwd = arg || (await flow.pickFolder()) // no arg: the daemon's native folder dialog
 	if (!cwd) return
 	flow.startNewChat({ cwd }) // the session itself is created on the first message
+}
+
+// a waiting message's button steers it into the turn going; a host ends a turn that waits on a card instead
+const endsTheTurn = computed(() => !!flow.options?.queue && !!flow.state.conversation.pendingApproval)
+const sendLabel = computed(() => (endsTheTurn.value ? __("Send now") : running.value ? __("Steer") : __("Send")))
+const sendTitle = computed(() =>
+	endsTheTurn.value
+		? __("End the turn going and send it")
+		: running.value
+			? __("Add it to the running turn")
+			: __("Send it now")
+)
+
+// a queued message is changed where it stands, until the turn takes it
+const editing = ref(null)
+const editText = ref("")
+const queueEditor = ref(null)
+let editFrom = ""
+const unfolded = ref(null) // the row showing all its words
+function pressWords(item, event) {
+	const words = event.currentTarget
+	const cut = item.label.includes("\n") || words.scrollWidth > words.clientWidth
+	if (cut && unfolded.value !== item.key) return void (unfolded.value = item.key)
+	if (item.steering) unfolded.value = null
+	else if (!props.disabled && !item.pending) editQueued(item)
+}
+function editQueued(item) {
+	unfolded.value = null
+	editing.value = item.key
+	editText.value = editFrom = item.message
+	nextTick(() => [].concat(queueEditor.value ?? [])[0]?.focus())
+}
+// the turn took it while it was being changed: the change is not lost, it waits in the box
+watch(
+	() => flow.state.queued.filter((item) => !item.steering).map((item) => item.key),
+	(keys) => {
+		if (editing.value == null || keys.includes(editing.value)) return
+		const changed = editText.value.trim()
+		editing.value = null
+		if (!changed || changed === editFrom) return
+		text.value = text.value ? `${text.value}\n\n${changed}` : changed
+		flow.notify(__("It had gone in already. Your change is in the box."))
+		nextTick(() => box.value?.focus())
+	},
+)
+async function saveQueued(item) {
+	if (editing.value !== item.key) return
+	editing.value = null
+	await flow.changeQueued(item, editText.value)
+	box.value?.focus()
 }
 
 // the queue's buttons hand the cursor back to the box

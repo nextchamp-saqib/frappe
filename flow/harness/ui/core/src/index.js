@@ -1,5 +1,6 @@
 export { DaemonClient, EventStream, FlowAPIError } from "./client.js"
 export { createFlowStore } from "./store.js"
+export { useThreadItems, useThreadScroll, waitingNames } from "./thread.js"
 export {
 	APPROVAL_MODES,
 	EFFORTS,
@@ -19,12 +20,15 @@ export {
 	stepStat,
 	stepSubject,
 } from "./transcript.js"
+export { inlineText, plainText, renderInline } from "./inline.js"
 export { highlightCode, renderMarkdown, renderMarkdownSegments } from "./markdown.js"
 
 export { default as FlowChat } from "./components/FlowChat.vue"
 export { default as SessionSidebar } from "./components/SessionSidebar.vue"
 export { default as ChatHeader } from "./components/ChatHeader.vue"
 export { default as MessageList } from "./components/MessageList.vue"
+export { default as EarlierRows } from "./components/EarlierRows.vue"
+export { default as ThreadRows } from "./components/ThreadRows.vue"
 export { default as Composer } from "./components/Composer.vue"
 export { default as ApprovalCard } from "./components/ApprovalCard.vue"
 export { default as ToolGroup } from "./components/ToolGroup.vue"

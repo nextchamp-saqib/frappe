@@ -137,7 +137,7 @@
 								</template>
 							</div>
 							<!-- a user message's time before its JSON button -->
-							<span v-if="row.ts" class="flex-none text-xs tabular-nums text-ink-gray-5">{{ formatTime(row.ts) }}</span>
+							<span v-if="row.ts" class="flex-none text-xs tabular-nums text-ink-gray-5">{{ formatTime(row.ts, flow.options?.timeZone) }}</span>
 							<button
 								v-if="row.kind !== 'system'"
 								class="flex h-6 flex-none items-center rounded-4 px-1.5 font-mono text-xs"
@@ -280,8 +280,8 @@ function close() {
 	flow.setTranscriptOpen(false)
 }
 
-// capture phase: the open dialog owns Escape before the composer's global
-// abort listener acts on the same keypress
+// capture phase: the open dialog owns Escape before the focused element or a
+// host's listener can act on the same keypress
 function onKey(event) {
 	if (event.key !== "Escape") return
 	event.preventDefault()

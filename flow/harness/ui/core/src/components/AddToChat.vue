@@ -13,8 +13,8 @@
 			@mousedown.prevent
 			@click="add"
 		>
-			<span class="lucide-message-square size-3.5 text-ink-gray-6" aria-hidden="true" />
-			{{ __("Add to chat") }}
+			<span class="size-3.5 text-ink-gray-6" :class="flow.options?.quoteLabel ? 'lucide-reply' : 'lucide-message-square'" aria-hidden="true" />
+			{{ flow.options?.quoteLabel ?? __("Add to chat") }}
 		</button>
 	</div>
 </template>

@@ -139,6 +139,7 @@
 
 		<!-- kind-specific body: a sub-agent's thread, or the host's view of any other tab -->
 		<SubagentView v-if="activeTab?.kind === 'subagent'" :id="activeTab.path" />
+		<AskBeside v-else-if="activeTab?.kind === 'ask'" :key="activeTab.path" :tab="activeTab" />
 		<!-- kept mounted, hidden, while it has tabs: it holds their unsaved edits -->
 		<div v-if="showView || keepView" v-show="showView" class="flex min-h-0 flex-1 flex-col">
 			<slot name="view" :tab="activeTab" />
@@ -178,6 +179,7 @@ import { computed, inject, ref } from "vue"
 import { Button, dialog } from "frappe-ui"
 
 import SubagentView from "./SubagentView.vue"
+import AskBeside from "./ask/AskBeside.vue"
 import { layout, useSlide } from "../layout.js"
 import { __ } from "../translate.js"
 
@@ -194,8 +196,9 @@ const activeTab = computed(
 // a view (a tab, files, or diffs) is showing; false means the view picker
 const viewActive = computed(() => !!activeTab.value || ["files", "diff"].includes(workspace.value.view))
 // the host's view is on screen: not a sub-agent's thread, not the picker
-const showView = computed(() => viewActive.value && activeTab.value?.kind !== "subagent")
-const keepView = computed(() => workspace.value.tabs.some((tab) => tab.kind !== "subagent"))
+const OWN = ["subagent", "ask"] // tabs the panel draws itself
+const showView = computed(() => viewActive.value && !OWN.includes(activeTab.value?.kind))
+const keepView = computed(() => workspace.value.tabs.some((tab) => !OWN.includes(tab.kind)))
 // label of the stand-in tab shown while the view has no file open yet
 const transientTab = computed(() =>
 	activeTab.value ? null : ({ files: __("Files"), diff: __("Diffs") }[workspace.value.view] ?? null),

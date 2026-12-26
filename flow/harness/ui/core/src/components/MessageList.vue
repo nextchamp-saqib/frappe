@@ -1,10 +1,13 @@
 <template>
 	<div class="relative min-h-0 flex-1">
+	<!-- a scrollbar's room on both sides, scrolling or not, taken out of the padding: the thread's
+	     edges are the composer's, which is outside this scroller -->
 	<div
 		ref="scroller"
-		class="h-full overflow-y-auto px-5"
-		:class="prompts.length > 3 ? 'md:px-10' : ''"
-		:style="{ scrollPaddingBottom: composerHeight + 24 + 'px' }"
+		data-flow-thread
+		class="h-full overflow-y-auto px-[calc(theme(spacing.5)-var(--flow-gutter))] [scrollbar-gutter:stable_both-edges]"
+		:class="railRoom ? 'md:px-[calc(theme(spacing.10)-var(--flow-gutter))]' : ''"
+		:style="{ scrollPaddingBottom: composerHeight + 24 + 'px', '--flow-gutter': gutter + 'px' }"
 		@scroll="onScroll"
 		@mousedown="onMouseDown"
 		@wheel.passive="markReader"
@@ -36,123 +39,53 @@
 		<div
 			v-else
 			ref="thread"
-			class="flow-thread flow-column mx-auto flex flex-col gap-5 pt-10"
-			:style="{ paddingBottom: composerHeight + 40 + 'px' }"
+			class="flow-thread flow-column mx-auto flex flex-col"
+			:class="reading ? 'flow-reading pt-6' : 'gap-5 pt-10'"
+			:style="{ paddingBottom: composerHeight + (reading ? 24 : 40) + 'px' }"
 		>
-			<template v-for="(item, i) in items" :key="item.key">
-				<UserBubble
-					v-if="item.kind === 'user'"
-					:entry="item.entry"
-					:data-prompt-key="item.key"
-					class="scroll-mt-3"
-				/>
-				<TurnFold
-					v-else-if="item.kind === 'turn-fold'"
-					:data-turn-fold="item.turnKey"
-					:label="item.label"
-					:expanded="item.expanded"
-					@toggle="toggleTurn(item)"
-				/>
-				<AssistantText
-					v-else-if="item.kind === 'text'"
-					:class="tightGap(i)"
-					:block="item.block"
-				/>
-				<ThinkingBlock
-					v-else-if="item.kind === 'thinking'"
-					:id="item.key"
-					:class="tightGap(i)"
-					:block="item.block"
-					:live="item.live"
-				/>
-				<ToolGroup
-					v-else-if="item.kind === 'group'"
-					:id="item.key"
-					:class="tightGap(i)"
-					:steps="item.steps"
-					:sealed="i < turnEnd - 1 || !conversation.running"
-					:live-label="conversation.liveLabel"
-				/>
-				<!-- the latest turn's copy button stays visible; older ones hover-reveal -->
-				<div
-					v-else-if="item.kind === 'turn-copy'"
-					class="-mt-3 flex items-center gap-2"
-					:class="i === lastTurnCopyIndex ? '' : 'flow-turn-copy'"
-				>
-					<CopyButton
-						:text="item.text"
-						:title="__('Copy response')"
-					/>
-					<!-- a host's own per-turn actions (Flow's feedback thumbs) -->
-					<component
-						:is="flow.options.turnActions"
-						v-if="flow.options?.turnActions"
-						:turn-key="item.turnKey"
-						:text="item.text"
-						:ts="item.ts"
-					/>
-					<span v-if="formatTime(item.ts)" class="flow-turn-time text-ink-gray-4" :class="layout.phone ? 'text-sm' : 'text-xs md:text-sm'">{{ formatTime(item.ts) }}</span>
-				</div>
-				<TurnFiles v-else-if="item.kind === 'turn-files'" class="flow-turn-files -mt-1" :files="item.files" />
-				<div
-					v-else-if="item.kind === 'compaction'"
-					class="flex items-center gap-2.5 text-base text-ink-gray-5"
-				>
-					<span class="lucide-archive size-3.5 flex-none" aria-hidden="true" />
-					<span>{{ __("Context compacted ({0})", [item.entry.reason]) }}</span>
-				</div>
-				<!-- an action turned down at its card: a line of the turn, not a divider, as it can run long -->
-				<div v-else-if="item.kind === 'declined'" class="flex items-start gap-2.5 text-base text-ink-gray-5">
-					<span class="lucide-ban mt-[3px] size-3.5 flex-none" aria-hidden="true" />
-					<span class="min-w-0">{{ item.text }}</span>
-				</div>
-				<div
-					v-else-if="item.kind === 'notice'"
-					class="flex items-center gap-3 py-1 text-xs text-ink-gray-4"
-				>
-					<span class="h-px flex-1 bg-surface-gray-3" />
-					<span>{{ item.text }}</span>
-					<span class="h-px flex-1 bg-surface-gray-3" />
-				</div>
-				<div
-					v-else-if="item.kind === 'error'"
-					class="break-words rounded-6 border border-outline-red-1 bg-surface-red-1 px-3.5 py-2.5 text-base text-ink-red-6"
-				>
-					<slot name="error" :error="item.error">{{ item.error.message }}</slot>
-				</div>
-			</template>
-
-			<!-- the latest reply's suggested next messages, until the user says something -->
-			<SuggestedReplies
-				v-if="replies"
-				:key="replies.key"
-				:replies="replies.replies"
-				:multi-select="replies.multiSelect"
-				class="-mt-2"
-				@send="(text) => flow.send(text)"
-			/>
-
-			<!-- Before the first streamed block (or during retry/compaction), no
-			     transcript item owns the live status, so render one fallback line.
-			     Its padding keeps it on the same rhythm as the rows that replace it; after
-			     a thinking block the thread gap collapses too, and after text it tightens as
-			     a row's does, so the status sits exactly where the upcoming row will render. -->
-			<div v-if="showStandaloneStatus" class="pb-2 text-base md:pb-2.5" :class="statusGap">
-				<span class="flow-shimmer">{{ liveLabel }}</span>
-			</div>
+			<!-- in the reading layout each item has a box of its own, spaced by what it follows; else none -->
+			<ThreadRows
+				:items="items"
+				:conversation="conversation"
+				:reading="reading"
+				:things="things"
+				:suggestions="suggestions && !props.conversation"
+				@toggle-turn="toggleTurn"
+				@toggle-earlier="toggleEarlier"
+			>
+				<template #before-turns><EarlierRows :scroller="scroller" /></template>
+				<template #error="{ error }"><slot name="error" :error="error">{{ error.message }}</slot></template>
+			</ThreadRows>
 
 		</div>
 	</div>
 
 	<PromptRail
-		v-if="prompts.length > 3"
+		v-if="railShown"
 		:prompts="prompts"
 		:active-key="activePromptKey"
 		@select="scrollToPrompt"
 	/>
 
+	<!-- an ask waiting for the user, out of view: a quiet line above the composer that brings it back, on a
+	     band of its own so that it lies on no words; at the thread's end there is nothing under it to clear -->
+	<div v-if="strip && !atEnd" class="pointer-events-none absolute inset-x-0 bottom-0 px-5" :class="railRoom ? 'md:px-10' : ''">
+		<div
+			class="flow-column mx-auto flex items-start justify-center bg-surface-base pt-2"
+			:style="{ height: composerHeight + 48 + 'px' }"
+		>
+			<button
+				class="pointer-events-auto flex min-w-0 items-center gap-2 rounded-full border border-outline-gray-2 bg-surface-base px-3 py-1.5 text-sm text-ink-gray-7 shadow-sm hover:text-ink-gray-9"
+				@click="toAsk"
+			>
+				<span class="size-1.5 flex-none rounded-full bg-amber-500" aria-hidden="true" />
+				<span class="min-w-0 truncate">{{ strip }}</span>
+				<span class="size-3.5 flex-none" :class="nextAbove ? 'lucide-arrow-up' : 'lucide-arrow-down'" aria-hidden="true" />
+			</button>
+		</div>
+	</div>
 	<button
-		v-if="!stick && !empty"
+		v-else-if="!stick && !empty"
 		class="absolute left-1/2 z-10 grid h-8 w-8 -translate-x-1/2 place-items-center rounded-full border border-outline-gray-2 bg-surface-base text-ink-gray-6 hover:text-ink-gray-9"
 		:style="{ bottom: composerHeight + 12 + 'px' }"
 		:title="__('Scroll to bottom')"
@@ -167,23 +100,18 @@
 </template>
 
 <script setup>
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from "vue"
+import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue"
 
 import { layout } from "../layout.js"
-import { buildItems, formatTime, liveLabelText, panelIds, suggestedReplies, userAttachments, userText } from "../transcript.js"
+import { formatTime, userAttachments, userText } from "../transcript.js"
+import { useThreadItems, useThreadScroll, waitingNames } from "../thread.js"
 import { __ } from "../translate.js"
 import AddToChat from "./AddToChat.vue"
-import AssistantText from "./AssistantText.vue"
 import BrandMark from "./BrandMark.vue"
-import CopyButton from "./CopyButton.vue"
 import LoadingState from "./LoadingState.vue"
 import PromptRail from "./PromptRail.vue"
-import SuggestedReplies from "./SuggestedReplies.vue"
-import ThinkingBlock from "./ThinkingBlock.vue"
-import ToolGroup from "./ToolGroup.vue"
-import TurnFiles from "./TurnFiles.vue"
-import TurnFold from "./TurnFold.vue"
-import UserBubble from "./UserBubble.vue"
+import EarlierRows from "./EarlierRows.vue"
+import ThreadRows from "./ThreadRows.vue"
 
 const props = defineProps({
 	// the thread to draw: a sub-agent's, else the session's
@@ -192,37 +120,26 @@ const props = defineProps({
 	suggestions: { type: Boolean, default: true },
 	// a new chat holds the composer under the mark, not at the foot
 	centerComposer: { type: Boolean, default: false },
+	// the host's things that belong in this thread with no call of their own: [{ name, at, waits, … }],
+	// `at` in epoch seconds. One a call showed is drawn at that call; `waits` is read for both.
+	// One with `message` is the user's message of those words on its way: last, until the thread has it.
+	// One with `replaces` (another's name) makes that one an earlier version: with `reading` it is one closed line
+	things: { type: Array, default: () => [] },
 })
 const flow = inject("flow")
 const conversation = computed(() => props.conversation ?? flow.state.conversation)
 // the session's own: a sub-agent's thread offers none
-const replies = computed(() => (props.suggestions && !props.conversation ? suggestedReplies(conversation.value) : null))
-const expandedTurnKeys = ref(new Set())
-// rows (tool calls, thoughts, a folded run of calls) the user has open, by id
-const openPanels = reactive(new Set())
-provide("openPanels", openPanels)
-// opening a row is reading it: the reply's growth no longer scrolls it away; the ↓ button or
-// scrolling to the bottom follows again
-watch(
-	() => openPanels.size,
-	(size, before) => {
-		if (size > before) {
-			stick.value = false
-			readerAt = 0 // the row's nudge into view is ours, however lately the reader scrolled
-		}
-	},
-)
-const items = computed(() => buildItems(conversation.value, expandedTurnKeys.value, openPanels))
-// a turn that ends with one of its rows open stays unfolded once the row is closed: only its fold folds it
-watch(
-	() =>
-		items.value
-			.filter((item) => item.kind === "turn-fold" && item.expanded && !expandedTurnKeys.value.has(item.turnKey))
-			.map((item) => item.turnKey),
-	(held) => {
-		if (held.length) expandedTurnKeys.value = new Set([...expandedTurnKeys.value, ...held])
-	},
-)
+const reading = computed(() => Boolean(flow.options?.reading && !props.conversation))
+const scroller = ref(null)
+const thread = ref(null)
+// a sub-agent's own thread draws no asks: its question waits at the end of the session's thread
+const { items, openPanels, toggleTurn, toggleEarlier } = useThreadItems({
+	conversation,
+	reading,
+	things: () => props.things,
+	asks: () => !props.conversation,
+	scroller,
+})
 
 // nothing to draw yet: the empty state, or a loading line while a session opens
 const blank = computed(() => !items.value.length && !conversation.value.running && !conversation.value.liveLabel)
@@ -267,110 +184,72 @@ onBeforeUnmount(() => {
 	clearTimeout(typingPause)
 	if (docked.value) composerLift.value = 0
 })
-const lastTurnCopyIndex = computed(() =>
-	items.value.findLastIndex((item) => item.kind === "turn-copy"),
+// the asks waiting for the user, in the order they were made, and which of them are on screen
+const waitingThings = computed(() => waitingNames(props.things))
+const waitsFor = (item) => !item.older && waitingThings.value.has(item.thing.name)
+const waitingAsks = computed(() =>
+	items.value.filter((item) => item.kind === "thing" && waitsFor(item)),
 )
-const lastItem = computed(() => items.value[items.value.length - 1])
-// the running turn ends above the steered bubbles waiting below it
-const turnEnd = computed(() => items.value.length - (conversation.value.steering?.length ?? 0))
-
-// Tool and thought rows carry their own py-2.5, so the thread gap over-spaces
-// them: standalone thoughts stack like they do inside a group, and a row
-// meeting a text blob or the turn fold gives back most of that padding.
-function tightGap(i) {
-	const isRow = (kind) => kind === "group" || kind === "thinking"
-	const prev = items.value[i - 1]?.kind
-	const cur = items.value[i]?.kind
-	if (prev === "thinking" && cur === "thinking") return "-mt-5"
-	const meetsText = (isRow(prev) && cur === "text") || (prev === "text" && isRow(cur))
-	if (meetsText) return textGap.value
-	return prev === "turn-fold" && isRow(cur) ? "-mt-1.5" : ""
-}
-// one folded line sits closer to the text than a list of rows does
-const textGap = computed(() => (flow.state.prefs?.separateToolCalls ? "-mt-1.5" : "-mt-3"))
-
-// Streamed thinking and tool groups render their own status. The fallback is
-// reserved for statuses that have no preview item yet.
-const lastIsOpenGroup = computed(
-	() => conversation.value.running && lastItem.value?.kind === "group",
-)
-const lastIsLiveThinking = computed(
-	() => lastItem.value?.kind === "thinking" && lastItem.value.live,
-)
-// a message in flight has no server status yet, but the work has started; below a
-// steered one, the turn above keeps its own status
-const liveLabel = computed(() =>
-	conversation.value.running && conversation.value.steering?.length
-		? __("Working")
-		: liveLabelText(conversation.value.liveLabel) || (conversation.value.sending?.length ? __("Working") : ""),
-)
-// under a thought, a row per call lands closer than a folded run's line does
-const statusGap = computed(() => {
-	const kind = lastItem.value?.kind
-	if (kind === "thinking" && flow.state.prefs.separateToolCalls) return "-mt-5 pt-1 md:pt-0.5"
-	return ["pt-2 md:pt-2.5", kind === "thinking" ? "-mt-5" : kind === "text" ? textGap.value : ""]
+const seenAsks = reactive(new Set())
+const asksAbove = reactive(new Set())
+const nextAbove = computed(() => asksAbove.has(waitingAsks.value.find((item) => !seenAsks.has(item.id))?.id))
+const strip = computed(() => {
+	const unseen = waitingAsks.value.filter((item) => !seenAsks.has(item.id))
+	if (!unseen.length) return ""
+	if (flow.options.thingView) return unseen.length > 1 ? __("{0} wait on you", [unseen.length]) : __("1 waits on you")
+	const first = unseen[0]
+	const title = first.call?.prompt?.split("\n")[0] || first.name
+	return unseen.length > 1 ? __("Waiting for you: {0} and {1} more", [title, unseen.length - 1]) : __("Waiting for you: {0}", [title])
 })
-const showStandaloneStatus = computed(
-	() => !!liveLabel.value && !lastIsOpenGroup.value && !lastIsLiveThinking.value,
-)
-
-const partialVersion = computed(() => {
-	const partial = conversation.value.partial
-	const tail = partial[partial.length - 1]
-	const streamedLength = tail?.text?.length ?? tail?.thinking?.length ?? 0
-	// tool rows render on their display_ready upgrade (arguments landing), which
-	// moves nothing else the autoscroller watches — count the upgraded calls
-	const ready = partial.filter((b) => b.type === "tool_call" && b.arguments != null).length
-	return `${partial.length}:${tail?.type ?? ""}:${tail?.id ?? ""}:${tail?.name ?? ""}:${streamedLength}:${ready}`
+const scroll = useThreadScroll({
+	scroller,
+	thread,
+	conversation,
+	openPanels,
+	waiting: () => waitingAsks.value.length,
+	onScrolled: () => updateActivePrompt(),
+	place: { key: () => flow.state.sessionId },
 })
-
-const scroller = ref(null)
-const stick = ref(true)
-let lastScrollTop = 0
-// the view sat on the bottom at the last scroll or resize
-let atBottom = true
-
-function onScroll() {
-	const el = scroller.value
+const { stick, atEnd, gutter, onScroll, onMouseDown, markReader, onReaderKey, onScrollbar, leaveEnd, toBottom } = scroll
+let askObserver = null
+let observed = []
+watch(
+	[waitingAsks, thread],
+	async () => {
+		await nextTick()
+		// by element, not id: a refreshed thread may draw a waiting ask anew
+		const asks = [...(scroller.value?.querySelectorAll("[data-ask-waiting]") ?? [])]
+		if (asks.length === observed.length && asks.every((el, at) => el === observed[at])) return
+		observed = asks
+		askObserver?.disconnect()
+		const ids = new Set(asks.map((el) => el.dataset.ask))
+		for (const id of seenAsks) if (!ids.has(id)) seenAsks.delete(id)
+		// no way to tell what is in view: nothing is out of it
+		if (typeof IntersectionObserver === "undefined") return ids.forEach((id) => seenAsks.add(id))
+		askObserver = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					const id = entry.target.dataset.ask
+					if (entry.isIntersecting) seenAsks.add(id)
+					else seenAsks.delete(id)
+					if (entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0)) asksAbove.add(id)
+					else asksAbove.delete(id)
+				}
+			},
+			{ root: scroller.value, threshold: 0.6 },
+		)
+		for (const el of asks) askObserver.observe(el)
+	},
+	{ immediate: true, flush: "post" },
+)
+onBeforeUnmount(() => askObserver?.disconnect())
+function toAsk() {
+	const id = waitingAsks.value.find((item) => !seenAsks.has(item.id))?.id
+	const el = id && scroller.value?.querySelector(`[data-ask="${CSS.escape(id)}"]`)
 	if (!el) return
-	const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-	const goingUp = el.scrollTop < lastScrollTop
-	lastScrollTop = el.scrollTop
-	atBottom = distance < 4
-	// any upward scroll unsticks; scrolling down re-sticks only once the view
-	// actually reaches the bottom — re-pinning from ~80px away yanks the page
-	// out of the user's hands mid-scroll
-	if (distance < 4) {
-		if (readerScrolled()) stick.value = true
-	} else if (goingUp) stick.value = false
-	updateActivePrompt()
+	leaveEnd() // don't let the autoscroller cancel the jump
+	el.scrollIntoView({ behavior: "smooth", block: "center" })
 }
-
-// the reader's own scrolling (wheel, swipe, keys, the scrollbar) can follow again; our scrolls
-// (a row nudged into view, a jump) never do — reaching the bottom by one would snap an open row away.
-// The window outlasts a swipe's glide and a slow drag of the scrollbar
-let readerAt = 0
-const markReader = () => (readerAt = Date.now())
-const readerScrolled = () => Date.now() - readerAt < 3000
-const SCROLL_KEYS = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "End", "Home", " "])
-function onReaderKey(event) {
-	if (SCROLL_KEYS.has(event.key)) markReader()
-}
-function onScrollbar(event) {
-	if (event.target === scroller.value) markReader()
-}
-
-// a clicked button, link or summary takes no focus, so a closing dialog can't scroll the list back to it
-function onMouseDown(event) {
-	if (event.target.closest("button, a[href], summary")) event.preventDefault()
-}
-
-// collapsing a fold, a tool group or a thought can leave the view at the bottom
-// without any scroll event, so the thread's height is watched as well; a panel,
-// the sidebar or the window resizing the list re-wraps the thread, so a view that
-// sat on the bottom is put back there
-const thread = ref(null)
-let resizeObserver = null
 // the empty state glides to its new place, not jumps, when its box changes size (a growing
 // composer): centred, it moves by half what the box lost. Its children glide, as they stay inside
 // the list where the box would spill out of it. They jump with the composer where they would start
@@ -401,26 +280,6 @@ watch(emptyState, (el) => {
 	emptyObserver.observe(el)
 })
 onBeforeUnmount(() => emptyObserver?.disconnect())
-onMounted(() => {
-	if (typeof ResizeObserver === "undefined") return
-	resizeObserver = new ResizeObserver((entries) => {
-		const el = scroller.value
-		if (!el) return
-		if (stick.value && atBottom && entries.some((entry) => entry.target === el)) el.scrollTop = el.scrollHeight
-		atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 4
-		if (atBottom) stick.value = true
-	})
-	watch(
-		thread,
-		(el) => {
-			resizeObserver.disconnect()
-			resizeObserver.observe(scroller.value)
-			if (el) resizeObserver.observe(el)
-		},
-		{ immediate: true },
-	)
-})
-onBeforeUnmount(() => resizeObserver?.disconnect())
 
 const prompts = computed(() =>
 	items.value
@@ -430,6 +289,10 @@ const prompts = computed(() =>
 			return { key: item.key, text: text.length > 400 ? text.slice(0, 400) + "…" : text }
 		}),
 )
+const railShown = computed(() => prompts.value.length > 3 && flow.options.promptRail !== false)
+// the rail's room at the sides, which the composer keeps too: from the first message on, so that
+// the box keeps its width as the rail comes. A sub-agent's thread has no composer to keep in line with
+const railRoom = computed(() => (props.conversation ? railShown.value : flow.options.promptRail !== false))
 const activePromptKey = ref(null)
 
 // the active prompt is the last one that has scrolled past the upper third of
@@ -451,72 +314,12 @@ function updateActivePrompt() {
 function scrollToPrompt(key) {
 	const target = scroller.value?.querySelector(`[data-prompt-key="${CSS.escape(key)}"]`)
 	if (!target) return
-	stick.value = false // don't let the autoscroller cancel the jump mid-stream
-	readerAt = 0
+	leaveEnd() // don't let the autoscroller cancel the jump mid-stream
 	target.scrollIntoView({ behavior: "smooth", block: "start" })
 }
 
 watch(
 	() => prompts.value.length,
 	() => void nextTick(updateActivePrompt),
-)
-
-function toBottom() {
-	const el = scroller.value
-	if (!el) return
-	el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
-	stick.value = true
-}
-
-function toggleTurn(item) {
-	const { turnKey, expanded } = item
-	const next = new Set(expandedTurnKeys.value)
-	if (expanded) {
-		next.delete(turnKey)
-		// an open row holds its turn unfolded, so folding closes the turn's rows
-		for (const id of items.value.filter((i) => i.turnKey === turnKey).flatMap(panelIds)) openPanels.delete(id)
-	} else next.add(turnKey)
-	expandedTurnKeys.value = next
-	if (expanded) return
-	// reveal the steps the fold just inserted below itself (no-op when visible)
-	void nextTick(() => {
-		const fold = scroller.value?.querySelector(`[data-turn-fold="${CSS.escape(turnKey)}"]`)
-		fold?.nextElementSibling?.scrollIntoView({ block: "nearest", behavior: "smooth" })
-	})
-}
-
-// your own message belongs at the live end of the thread, wherever the view was
-// when you sent or steered it
-const sendingCount = computed(
-	() => (conversation.value.sending?.length ?? 0) + (conversation.value.steering?.length ?? 0),
-)
-watch(sendingCount, (count, before) => {
-	if (count > before) stick.value = true
-})
-
-watch(
-	() => [
-		conversation.value.entries.length,
-		sendingCount.value,
-		partialVersion.value,
-		conversation.value.liveLabel,
-		conversation.value.running,
-		composerHeight.value,
-	],
-	async () => {
-		if (!stick.value) return
-		await nextTick()
-		const el = scroller.value
-		if (el) el.scrollTop = el.scrollHeight
-	},
-)
-
-watch(
-	() => flow.state.sessionId,
-	() => {
-		stick.value = true
-		expandedTurnKeys.value = new Set()
-		openPanels.clear()
-	},
 )
 </script>

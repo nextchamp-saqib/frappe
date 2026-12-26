@@ -19,15 +19,19 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "inert", {
 	},
 })
 globalThis.requestAnimationFrame = (callback) => setTimeout(callback, 0)
-const { createApp, h, nextTick, reactive, ref } = await import("vue")
+const { createApp, h, nextTick, provide, reactive, ref } = await import("vue")
 const { dialog, dialogStack, loadComponent } = await import("./helpers/components.js")
 const { applyEvent, formatTime, initialConversation } = await import("../src/transcript.js")
 const { FlowAPIError } = await import("../src/client.js")
+const { useThreadScroll } = await import("../src/thread.js")
 const { layout } = await import("../src/layout.js")
 const Composer = await loadComponent("Composer")
 const ApprovalCard = await loadComponent("ApprovalCard")
 const ToolGroup = await loadComponent("ToolGroup")
 const MessageList = await loadComponent("MessageList")
+const ThreadRows = await loadComponent("ThreadRows")
+const EarlierRows = await loadComponent("EarlierRows")
+const AskInline = await loadComponent("AskInline")
 const ModelButton = await loadComponent("ModelButton")
 const SettingsDialog = await loadComponent("SettingsDialog")
 const SettingsPage = await loadComponent("SettingsPage")
@@ -255,6 +259,270 @@ test("a host view that declares a call prop reads the call and keeps the card's 
 	const { el } = mount(t, ApprovalCard, { call: { id: "c8", name: "run_action", args, prompt: "Assign To: Add\nToDo: Call the courier" } }, flow)
 	assert.ok(el.querySelector("p").textContent.includes("ToDo: Call the courier"))
 	assert.deepEqual([...el.querySelectorAll("button")].map((button) => button.textContent), ["Ask for changes", "Deny", "Approve"])
+})
+
+test("an answered ask is one line that says the answer and what to, and opens what was asked on one press", async (t) => {
+	const thing = { kind: "document", title: "Newsletter (draft)", parts: [{ kind: "rows", rows: [{ label: "Tasks", value: { text: "16 open" } }] }] }
+	const card = { say: "I'll send it.", thing, yes: "Send it", no: "Not now" }
+	const flow = { options: {}, state: { workspace: { tabs: [] } }, openAsk: () => {} }
+	const ask = async (over) => {
+		const { el } = mount(t, AskInline, { item: { kind: "ask", id: "c1", name: "send_draft", args: {}, batch: null, answer: "Approve", result: "Done", card, ...over } }, flow)
+		await nextTick()
+		return el
+	}
+	const icon = (el) => [...el.querySelector(".flow-slot [class*=lucide-]").classList].find((name) => name.startsWith("lucide-"))
+	const reads = (el) => [el.querySelector("button").textContent, icon(el)]
+
+	const approved = await ask()
+	assert.deepEqual(reads(approved), ["Approved: Newsletter (draft)", "lucide-check"])
+	assert.ok(!approved.textContent.includes("What was asked"))
+	const line = approved.querySelector("button")
+	assert.deepEqual([approved.querySelectorAll("button").length, line.getAttribute("aria-expanded")], [1, "false"])
+	line.click()
+	await nextTick()
+	assert.equal(line.getAttribute("aria-expanded"), "true")
+	assert.ok(approved.textContent.includes("I'll send it.") && approved.querySelector("[data-thing-line]"))
+	line.click()
+	await nextTick()
+	assert.equal(approved.querySelector("[data-thing-line]"), null)
+
+	assert.deepEqual(reads(await ask({ answer: "Deny" })), ["Denied: Newsletter (draft)", "lucide-ban"])
+	assert.deepEqual(reads(await ask({ failed: true })), ["Approved, but it didn't go through: Newsletter (draft)", "lucide-circle-alert"])
+
+	const reply = await ask({ answer: "Keep the drafts in the archive" })
+	assert.deepEqual(reads(reply), ["Changes asked: Keep the drafts in the archive", "lucide-pencil"])
+	reply.querySelector("button").click()
+	await nextTick()
+	assert.ok(reply.textContent.includes("“Keep the drafts in the archive”"))
+
+	// the host's own words are used as it gave them
+	const worded = { ...card, done: { yes: "Sent", no: "Kept in the archive" } }
+	assert.equal((await ask({ card: worded })).textContent, "Sent: Newsletter (draft)")
+	assert.equal((await ask({ card: worded, answer: "Deny" })).textContent, "Kept in the archive: Newsletter (draft)")
+	assert.equal((await ask({ card: { ...card, done: { yes: "Sent to the team", name: false } } })).textContent, "Sent to the team")
+
+	// nothing to open: the same line as plain text, whole in its title
+	const plain = await ask({ card: { yes: "Yes", no: "No" }, answer: "Just the drafts" })
+	assert.equal(plain.querySelector("button"), null)
+	assert.deepEqual([plain.textContent, icon(plain)], ["Changes asked: Just the drafts", "lucide-pencil"])
+	assert.ok(plain.querySelector("[title='Changes asked: Just the drafts']"))
+
+	// without a card, it opens where the item still holds what a yes runs
+	const args = { command: "rm a.txt", description: "Remove a.txt" }
+	const ran = await ask({ card: null, name: "bash", args, call: { id: "c1", name: "bash", args, prompt: "Run?" } })
+	assert.equal(ran.querySelector("button").textContent, "Approved: Remove a.txt")
+	assert.equal(ran.querySelector("pre"), null)
+	ran.querySelector("button").click()
+	await nextTick()
+	assert.equal(ran.querySelector("pre").textContent, "rm a.txt")
+	const bare = await ask({ card: null })
+	assert.deepEqual([bare.querySelector("button"), bare.textContent], [null, "Approved"])
+})
+
+test("a reading fold keeps its icon and the chevron after its words, a compact fold swaps its icon", async (t) => {
+	const flow = { options: { reading: true }, state: reactive({ sessionId: "s1", prefs: {} }) }
+	for (const reading of [true, false]) {
+		const items = [false, true].map((expanded) => ({ kind: "earlier", key: String(expanded), expanded }))
+		const { el } = mount(t, ThreadRows, { items, conversation: initialConversation(), reading }, flow)
+		await nextTick()
+		assert.equal(el.querySelectorAll(".flow-line-icon").length, 2)
+		assert.equal(el.querySelectorAll(".flow-line-opens").length, reading ? 0 : 2)
+	}
+	const steps = ["a", "b"].map((id) => ({ call: { id, name: "bash", arguments: {} }, result: { content: "" } }))
+	const { el } = mount(t, ToolGroup, { steps, reading: true }, flow)
+	assert.ok(el.querySelector(".flow-line-icon"))
+	assert.equal(el.querySelector(".flow-line-opens"), null)
+})
+
+test("read, every quiet status line has its icon in the thread's slot: working, compacting, and retrying", async (t) => {
+	const conversation = reactive(initialConversation())
+	applyEvent(conversation, { type: "run_started", seq: 1, ts: 10 })
+	applyEvent(conversation, { type: "user_message", seq: 2, ts: 10, content: "tidy up" })
+	const flow = { options: { reading: true }, state: reactive({ sessionId: "s1", loading: false, conversation, prefs: {} }) }
+	const { el } = mount(t, MessageList, {}, flow)
+	const line = (words) => [...el.querySelectorAll(".flow-line")].find((found) => found.textContent.trim() === words)
+	const drawn = (words) => line(words)?.querySelector(".flow-slot [class*=lucide-]:not(.lucide-chevron-right)")?.className.match(/lucide-[\w-]+/)[0]
+	await nextTick()
+	assert.equal(drawn("Working"), "lucide-list-tree")
+	applyEvent(conversation, { type: "retry", status: "scheduled" })
+	await nextTick()
+	assert.equal(drawn("Retrying"), "lucide-rotate-cw")
+	applyEvent(conversation, { type: "compaction_started" })
+	await nextTick()
+	assert.equal(drawn("Compacting context"), "lucide-archive")
+	applyEvent(conversation, { type: "compaction_ended", reason: "threshold" })
+	// inside a run of calls, the line that waits for the next row has one too
+	const step = { call: { id: "c2", name: "bash", arguments: {} }, result: { content: "" } }
+	const group = mount(t, ToolGroup, { steps: [step], bare: true, sealed: false, reading: true, liveLabel: "Compacting context" }, { state: {} })
+	assert.ok(group.el.querySelector(".flow-rows > div:last-child .flow-step-icon .lucide-archive"))
+})
+
+test("read, an app's line with `more` opens to it on a press, and closes on the next", async (t) => {
+	const conversation = reactive(initialConversation())
+	const said = (seq, text) => ({ type: "assistant_message", seq, ts: seq, content: [{ type: "text", text }], stop_reason: "stop" })
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 1 },
+		{ type: "user_message", seq: 2, ts: 2, content: "Save the draft" },
+		{ type: "assistant_message", seq: 3, ts: 3, content: [{ type: "tool_call", id: "c1", name: "save", arguments: {} }] },
+		{ type: "tool_result", seq: 4, ts: 4, tool_call_id: "c1", content: "ok", details: { source: { line: "Draft saved", icon: "lucide-check", more: "Drafts stay in the outbox." } } },
+		said(5, "Saved."),
+		{ type: "run_ended", seq: 6, ts: 6, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	const flow = { options: { reading: true }, state: reactive({ sessionId: "s1", loading: false, conversation, prefs: {} }) }
+	const { el } = mount(t, MessageList, {}, flow)
+	await nextTick()
+	const line = rowButton(el, "Draft saved")
+	assert.equal(line.getAttribute("aria-expanded"), "false")
+	assert.ok(!el.textContent.includes("Drafts stay in the outbox."))
+	line.click()
+	await nextTick()
+	assert.equal(line.getAttribute("aria-expanded"), "true")
+	assert.ok(el.textContent.includes("Drafts stay in the outbox."))
+	line.click()
+	await nextTick()
+	assert.ok(!el.textContent.includes("Drafts stay in the outbox."))
+})
+
+// a host's own lines in the reading thread, each worded as `said` for the source of its `line`
+function hostLines(t, said, options = {}) {
+	const conversation = reactive(initialConversation())
+	applyEvent(conversation, { type: "run_started", seq: 1, ts: 1 })
+	Object.keys(said).forEach((line, at) => applyEvent(conversation, { type: "user_message", seq: at + 2, ts: at + 2, content: "raw", source: { line, text: "Written for the agent" } }))
+	applyEvent(conversation, { type: "run_ended", seq: 99, ts: 99, reason: "done" })
+	const sent = []
+	const flow = {
+		options: { reading: true, sourceLine: (source) => said[source.line], openSource: (source) => sent.push(source.line), ...options },
+		state: reactive({ sessionId: "s1", loading: false, conversation, prefs: {} }),
+	}
+	const { el } = mount(t, MessageList, {}, flow)
+	const press = () => el.querySelector("[data-fold-line]")
+	const lead = () => [...el.querySelectorAll("button")].find((button) => button.textContent === "DOC-01")
+	return { el, sent, press, lead }
+}
+
+test("read, a host's line with `lead` draws it as a link of its own beside the press, which names who and what", async (t) => {
+	const said = { done: { text: "finished", lead: "DOC-01", hover: "Fix the empty page" } }
+	const { el, sent, press, lead } = hostLines(t, said)
+	await nextTick()
+	assert.equal(lead().title, "Fix the empty page")
+	assert.ok(lead().compareDocumentPosition(press()) & Node.DOCUMENT_POSITION_FOLLOWING, "reached before the press")
+	assert.equal(el.querySelector("button button"), null)
+	assert.equal(press().textContent, "DOC-01 finished")
+	assert.equal(el.querySelector("[data-fold-line] ~ [aria-hidden]").textContent, " finished", "the words beside the press")
+	lead().click()
+	await nextTick()
+	assert.deepEqual(sent, ["done"])
+	assert.equal(press().getAttribute("aria-expanded"), "false", "the lead does not open the line")
+
+	// a line with nothing to open is the lead and plain words
+	const plain = hostLines(t, said, { sourceOpens: () => true })
+	await nextTick()
+	assert.equal(plain.press(), null)
+	assert.equal(plain.el.querySelector(".flow-line").textContent, "DOC-01 finished")
+	plain.lead().click()
+	assert.deepEqual(plain.sent, ["done"])
+})
+
+test("read, a host's line with `gist` says it after the text, and not while the line is open", async (t) => {
+	const { el, press } = hostLines(t, { done: { text: "finished", gist: "An empty page now exports\nwith its title" } })
+	await nextTick()
+	assert.equal(press().textContent, "finished: An empty page now exports with its title")
+	press().click()
+	await nextTick()
+	assert.equal(press().textContent, "finished")
+	assert.ok(el.textContent.includes("Written for the agent"))
+})
+
+test("read, a host's line with `words` opens to them as Markdown, safely, from the whole line but its lead", async (t) => {
+	const words = "Exports with its title.\n\n- A test covers **no rows**<img src=x onerror=alert(1)><script>alert(2)</script>"
+	const said = { done: { text: "finished", lead: "DOC-01", link: " the task", words } }
+	const { el, sent, press, lead } = hostLines(t, said, { sourceOpens: () => true })
+	await nextTick()
+	assert.equal(press().textContent, "DOC-01 finished the task")
+	assert.equal(el.querySelectorAll(".flow-line button").length, 2, "the lead and the press: `link` opens nothing of its own")
+	press().click()
+	await nextTick()
+	assert.equal(press().getAttribute("aria-expanded"), "true")
+	const shown = el.querySelector(".flow-md")
+	assert.equal(shown.querySelector("li strong").textContent, "no rows")
+	assert.equal(shown.querySelector("script, [onerror]"), null)
+	assert.ok(!el.textContent.includes("Written for the agent"))
+	assert.deepEqual(sent, [])
+	lead().click()
+	await nextTick()
+	assert.deepEqual(sent, ["done"])
+	assert.ok(el.querySelector(".flow-md"), "the lead does not close the line")
+	press().click()
+	await nextTick()
+	assert.equal(el.querySelector(".flow-md"), null)
+})
+
+test("read, a host's line with no lead, gist or words is one press, or its link, as before", async (t) => {
+	const { el, sent, press } = hostLines(t, { done: { text: "finished" }, ran: { text: "Started a task: ", link: "DOC-02" } }, { sourceOpens: (source) => source.line === "ran" })
+	await nextTick()
+	assert.equal(press().textContent, "finished")
+	const link = [...el.querySelectorAll("button")].find((button) => button.textContent.trim() === "DOC-02")
+	link.click()
+	assert.deepEqual(sent, ["ran"])
+	press().click()
+	await nextTick()
+	assert.equal(el.querySelector("p").textContent, "Written for the agent")
+})
+
+test("read, there is one gap between turns and one within a turn, whatever stands there", async (t) => {
+	const flow = { options: {}, state: reactive({ sessionId: "s1", prefs: {} }) }
+	const items = [{ key: "a", turn: 1 }, { key: "b", turn: 1 }, { key: "c", turn: 1, overlay: true }, { key: "d", turn: 2 }].map((row) => ({ ...row, kind: "custom" }))
+	const props = { items, reading: true, conversation: initialConversation() }
+	const { el } = mount(t, { render: () => h(ThreadRows, props, { "row-custom": ({ item }) => h("span", item.key) }) }, {}, flow)
+	await nextTick()
+	const gaps = [...el.querySelectorAll("[data-item]")].map((row) => [row.textContent, ["mt-2.5", "mt-7"].find((gap) => row.classList.contains(gap)) ?? null])
+	assert.deepEqual(gaps, [["a", null], ["b", "mt-2.5"], ["c", null], ["d", "mt-7"]])
+})
+
+test("read, a host that lays the items out itself says what belongs together (`turn`)", async (t) => {
+	const line = (key, turn, more) => ({ kind: "line", key, turnKey: key, turn, source: { line: key }, ...more })
+	const flow = { options: { reading: true, sourceLine: (source) => source.line }, state: reactive({ sessionId: "s1", prefs: {} }) }
+	const items = [line("a", 1), line("b", 1, { inset: true }), line("c", 2)]
+	const { el } = mount(t, ThreadRows, { items, conversation: { ...initialConversation() }, reading: true }, flow)
+	await nextTick()
+	const rows = [...el.querySelectorAll("[data-item]")]
+	assert.deepEqual(rows.map((row) => ["mt-2.5", "mt-7", "pl-5"].filter((one) => row.classList.contains(one))), [[], ["mt-2.5", "pl-5"], ["mt-7"]])
+})
+
+test("read, a host's lines with `lead` say when they are open", async (t) => {
+	const named = { text: "finished", lead: "DOC-01", words: "Done." }
+	const { el, press } = hostLines(t, { before: { text: "noted" }, one: named, two: named, three: named, after: { text: "noted" } })
+	await nextTick()
+	const rows = () => [...el.querySelectorAll("[data-item]")]
+	assert.equal(el.querySelector("[data-line-open]"), null)
+	press().click()
+	await nextTick()
+	assert.ok(rows()[0].querySelector("[data-line-open]"), "an opened line says so, for the room under its words")
+})
+
+test("read, one message with `also` draws a line each, in one turn, each with its own words and link", async (t) => {
+	const report = (name) => ({ text: "finished", lead: name, words: `Report of ${name}.` })
+	const said = { one: report("DOC-01"), two: report("DOC-02"), three: report("DOC-03"), four: { text: "finished", lead: "DOC-04" } }
+	const also = [{ line: "two" }, { line: "three" }, { line: "four", text: "Written for the agent", more: "Nor this" }]
+	const conversation = reactive(initialConversation())
+	applyEvent(conversation, { type: "run_started", seq: 1, ts: 1 })
+	applyEvent(conversation, { type: "user_message", seq: 2, ts: 2, content: "raw", source: { line: "one", text: "Written for the agent", also } })
+	applyEvent(conversation, { type: "run_ended", seq: 3, ts: 3, reason: "done" })
+	const sent = []
+	const options = { reading: true, sourceLine: (source) => said[source.line], openSource: (source) => sent.push(source.line) }
+	const { el } = mount(t, MessageList, {}, { options, state: reactive({ sessionId: "s1", loading: false, conversation, prefs: {} }) })
+	await nextTick()
+	const rows = [...el.querySelectorAll("[data-item]")]
+	assert.deepEqual(rows.map((row) => row.dataset.item), ["u:2", "u:2:1", "u:2:2", "u:2:3"])
+	assert.deepEqual(rows.map((row) => row.classList.contains("mt-2.5")), [false, true, true, true])
+	for (const row of rows.slice(0, 3)) row.querySelector("[data-fold-line]").click()
+	for (const row of rows) [...row.querySelectorAll("button")].find((button) => button.textContent.startsWith("DOC-")).click()
+	await nextTick()
+	assert.deepEqual(rows.map((row) => row.querySelector(".flow-md")?.textContent.trim() ?? null), ["Report of DOC-01.", "Report of DOC-02.", "Report of DOC-03.", null])
+	assert.deepEqual(sent, ["one", "two", "three", "four"])
+	assert.equal(rows[3].querySelector("[data-fold-line]"), null, "a line from `also` without `words` has nothing to open")
+	assert.ok(!el.textContent.includes("Written for the agent"))
 })
 
 test("a card says in its header why auto mode held the call, and nowhere else", async (t) => {
@@ -609,6 +877,21 @@ test("the composer asks a pending batch one call at a time above the box, names 
 	assert.ok(!child.el.textContent.includes("Run this command?"))
 })
 
+test("a link the app says is its own opens there, and any other link, or a click for a new tab, goes its way", async (t) => {
+	const opened = []
+	const own = (url) => url.pathname.startsWith("/demo/") && !!opened.push(url.pathname)
+	const text = "[DOC-05](/demo/task/abc) and [Frappe](https://frappe.io)\n\n- one\n\n  ```\n  x\n  ```\n\n  [DOC-06](/demo/task/def)"
+	const app = { setup: () => (provide("flowOpenLink", own), () => h(MarkdownContent, { text })) }
+	const { el } = mount(t, app, {}, {})
+	const click = (link, init) => link.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init }))
+	const [task, other, inList] = el.querySelectorAll("a")
+	assert.equal(click(task), false) // the page does not follow it: the app shows it, in the same tab
+	assert.equal(click(task, { metaKey: true }), true)
+	assert.equal(click(other), true)
+	assert.equal(click(inList), false) // once, though a list with code draws each item with its own handler
+	assert.deepEqual(opened, ["/demo/task/abc", "/demo/task/def"])
+})
+
 test("a reply's suggested replies wait under it: a tap sends one, or ticks several to send together", async (t) => {
 	const sent = []
 	const conversation = reactive(initialConversation())
@@ -676,13 +959,14 @@ test("the queue steers or takes back a waiting message", async (t) => {
 	const { el } = mount(t, Composer, { commands: [], mentions: false }, flow)
 	const button = (text) => [...el.querySelectorAll("button")].find((b) => b.textContent.trim() === text)
 	assert.match(el.textContent, /Queued\s*Also check this/)
-	assert.ok(button("Steer").querySelector(".lucide-corner-down-left"))
+	// Enter queues, so the button that steers wears no Enter sign
+	assert.equal(button("Steer").querySelector("span"), null)
 
 	const box = el.querySelector("fieldset textarea")
 	button("Steer").click()
 	assert.equal(document.activeElement, box) // back to typing
 	button("Steer").focus()
-	el.querySelector("button[title='Remove from queue']").click()
+	el.querySelector("button[title='Take it back']").click()
 	assert.equal(document.activeElement, box)
 	assert.deepEqual(calls, [
 		["send", "q1"],
@@ -693,7 +977,7 @@ test("the queue steers or takes back a waiting message", async (t) => {
 	flow.state.conversation.compacting = true
 	await nextTick()
 	assert.equal(button("Steer"), undefined)
-	assert.ok(el.querySelector("button[title='Remove from queue']"))
+	assert.ok(el.querySelector("button[title='Take it back']"))
 	flow.state.conversation.compacting = false
 
 	// no run to steer into: the same button sends it as the next turn
@@ -767,7 +1051,7 @@ test("selecting text in the thread shows Add to chat, which quotes it for the co
 		return selectRange(range)
 	}
 
-	await select(el.querySelector("[data-prompt-key] .whitespace-pre-wrap"))
+	await select(el.querySelector("[data-prompt-key] [data-message-text]"))
 	assert.equal(pill().textContent.trim(), "Add to chat")
 	// centered over the selection, sitting above it
 	assert.equal(pill().style.left, "200px")
@@ -849,7 +1133,7 @@ test("selecting text in the thread shows Add to chat, which quotes it for the co
 	t.after(() => document.getSelection().removeAllRanges())
 	flow.state.session = { read_only: true }
 	await nextTick()
-	await select(el.querySelector("[data-prompt-key] .whitespace-pre-wrap"))
+	await select(el.querySelector("[data-prompt-key] [data-message-text]"))
 	assert.equal(pill(), null)
 })
 
@@ -864,7 +1148,14 @@ test("a bubble shows the message as written: its quotes, code references and ski
 	assert.equal(quoted.querySelector("blockquote").textContent, "pins the list\nin place")
 	assert.ok(quoted.textContent.includes("a.py (3)"))
 	assert.ok(!quoted.textContent.includes(">"))
-	assert.ok(quoted.querySelector(".whitespace-pre-wrap").textContent.endsWith("why?"))
+	assert.ok(quoted.querySelector("[data-message-text]").textContent.trim().endsWith("why?"))
+
+	// its Markdown has a form, a tag and a line break stay as typed
+	const formed = bubble({ seq: 3, content: "try `x`:\nline two <b>raw</b>\n\n- **one**\n- __init__" })
+	assert.equal(formed.querySelector("code").textContent, "x")
+	assert.equal(formed.querySelector("p br") !== null, true)
+	assert.ok(formed.textContent.includes("<b>raw</b>"))
+	assert.deepEqual([...formed.querySelectorAll("li")].map((li) => li.textContent), ["one", "__init__"])
 
 	// a skill the user started keeps its blue command prefix, its body hidden
 	const block = (name) => `<skill name="${name}" location="/skills/${name}/SKILL.md">\nbody\n</skill>`
@@ -981,18 +1272,32 @@ test("a new chat shows its folder, branch and preset over the box until its firs
 	assert.equal(box.value, "")
 	assert.ok(!el.textContent.includes("notes.pdf"))
 	assert.equal(el.querySelector('[role="status"]'), null)
-	assert.equal(sendButton().disabled, true)
-	assert.equal(sendButton().getAttribute("aria-busy"), "true")
-	assert.ok(sendButton().querySelector(".animate-spin"))
 	assert.equal(sent.message, "Review this")
 	assert.equal(sent.attachments[0].name, "notes.pdf")
-	// while it is out, the box takes the next one
+	// while it is out, the box takes the next one, and sends it without waiting for the first
 	assert.equal(box.disabled, false)
 	assert.equal(document.activeElement, box)
 	assert.equal(el.querySelector("button[aria-label='Attach files']").disabled, false)
+	assert.equal(sendButton().getAttribute("aria-busy"), "false")
+	assert.equal(el.querySelector(".animate-spin"), null)
+	const type = async (words) => {
+		box.value = words
+		box.dispatchEvent(new window.Event("input"))
+		await nextTick()
+	}
+	const enter = async () => {
+		box.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+		await nextTick()
+	}
+	const finishFirst = finishSend
+	await type("and this")
+	await enter()
+	assert.equal(sent.message, "and this")
+	finishSend(true)
+	await new Promise((resolve) => setImmediate(resolve))
 
 	// a send that fails hands the draft back
-	finishSend(false)
+	finishFirst(false)
 	await new Promise((resolve) => setImmediate(resolve))
 	assert.equal(box.value, "Review this")
 	assert.ok(el.textContent.includes("notes.pdf"))
@@ -1008,15 +1313,22 @@ test("a new chat shows its folder, branch and preset over the box until its firs
 	await new Promise((resolve) => setImmediate(resolve))
 	assert.equal(box.value, "Review this\n\nsecond")
 
-	// one that lands spins until it has, even once the run starts, then leaves the box empty
+	// a new chat is made by its first send, which the next waits for: it spins until it lands, even once the run starts
+	flow.state.sessionId = null
+	await nextTick()
 	sendButton().click()
 	await nextTick()
+	flow.state.sessionId = "s2"
 	flow.state.conversation.running = true
 	await nextTick()
 	assert.ok(el.querySelector("button[aria-label='Send'] .animate-spin"))
+	await type("too soon")
+	await enter()
+	assert.equal(sent.message, "Review this\n\nsecond")
 	finishSend(true)
 	await new Promise((resolve) => setImmediate(resolve))
-	assert.equal(box.value, "")
+	assert.equal(box.value, "too soon")
+	await type("")
 	assert.ok(!el.textContent.includes("notes.pdf"))
 	assert.equal(el.querySelector(".animate-spin"), null)
 	assert.ok(el.querySelector("button[aria-label='Stop']"))
@@ -1118,6 +1430,46 @@ test("quotes and code references stage as chips, go out under the message, and c
 	assert.deepEqual(flow.state.quotes, ["pins the list"])
 	assert.deepEqual(flow.state.codeRefs, [{ path: "a.py", rel: "a.py", start: 3, end: 4 }])
 	assert.equal(flow.state.draft, null)
+})
+
+test("a box with a name to keep things under brings unsent words and quotes back", async (t) => {
+	const kept = new Map()
+	globalThis.localStorage = {
+		getItem: (key) => kept.get(key) ?? null,
+		setItem: (key, value) => kept.set(key, value),
+		removeItem: (key) => kept.delete(key),
+	}
+	t.after(() => delete globalThis.localStorage)
+	const flow = () => ({
+		state: reactive({
+			prefs: { mode: "ask" }, sessionId: null, session: null, models: [], queued: [],
+			codeRefs: [], quotes: [], skills: [], conversation: { running: false, sending: [] }, draft: null,
+		}),
+		options: { maxAttachments: 4, skillsEnabled: false },
+		addQuote(text) { this.state.quotes.push(text) },
+		clearCodeRefs() {},
+		clearQuotes() { this.state.quotes = [] },
+		notify() {},
+		send: async () => true,
+	})
+	const props = { commands: [], mentions: false, keepAs: "kept" }
+	const first = flow()
+	const one = mount(t, Composer, props, first)
+	first.state.sessionId = "s1"
+	await nextTick()
+	one.vm.prefill("half a thought")
+	first.addQuote("this line")
+	await nextTick()
+	const second = flow()
+	const two = mount(t, Composer, props, second)
+	assert.equal(two.el.querySelector("textarea").value, "half a thought")
+	second.state.sessionId = "s1" // the conversation opens, which clears the quotes of another
+	await nextTick()
+	assert.deepEqual(second.state.quotes, ["this line"])
+	two.vm.prefill("")
+	second.clearQuotes()
+	await nextTick()
+	assert.equal(localStorage.getItem("kept"), null)
 })
 
 function preparingComposer(t) {
@@ -1240,8 +1592,11 @@ test("the settings shell renders a host's tabs and panels, as a page on a phone"
 				: h("p", { "data-test": "beta" }, "B"),
 		}),
 	}, {}, narrow)
-	// the page slides in and out: a move waits for its frames
-	const slid = () => new Promise((resolve) => setTimeout(resolve, 20))
+	// a slide or a back is a chain of 0ms timers (frames, history steps): more waits in turn than it has links outlast it
+	// on a busy machine too, which a set time does not
+	const slid = async () => {
+		for (let step = 0; step < 10; step++) await new Promise((resolve) => setTimeout(resolve))
+	}
 	// a phone's back goes back a screen: each page and dialog is an entry in the browser's history, added after a tap
 	const entries = () => window.history.state?.flowSettings ?? 0
 	const phoneBack = () => (window.history.back(), slid())
@@ -1409,7 +1764,7 @@ test("open thoughts and tool rows stay open as the run ends, and their turn unfo
 	const flow = { options: {}, state: reactive({ sessionId: "s1", loading: false, conversation }) }
 	const { el } = mount(t, MessageList, {}, flow)
 	await nextTick()
-	const panel = () => el.querySelector("[data-stub=MarkdownContent]")
+	const panel = () => el.querySelector(".flow-md:not([data-message-text] *)")
 	assert.equal(panel(), null)
 	rowButton(el, "Thinking").click()
 	await nextTick()
@@ -1495,13 +1850,13 @@ test("a run of tool calls shares one line, the latest calls while it works and w
 	const output = () => el.querySelector("pre")
 
 	// the line reads the running call, shimmering, and holds it until the next call or a real wait
-	assert.equal(line().textContent, "Running command · List files")
+	assert.equal(line().textContent, "List files")
 	assert.ok(line().querySelector(".flow-shimmer"))
 	assert.equal(rowButton(el, "ls"), undefined)
 	applyEvent(conversation, { type: "assistant_message", seq: 3, ts: 11, content: [{ type: "tool_call", ...bash }], stop_reason: "tool_use" })
 	applyEvent(conversation, { type: "tool_result", seq: 4, ts: 12, tool_call_id: "c1", content: "a.js" })
 	await nextTick()
-	assert.equal(line().textContent, "Running command · List files")
+	assert.equal(line().textContent, "List files")
 	applyEvent(conversation, { type: "retry", status: "scheduled" })
 	await nextTick()
 	assert.equal(line().textContent, "Retrying")
@@ -1596,6 +1951,37 @@ test("a code block inside a list item renders as a code block, in its item", asy
 	assert.ok(items[0].querySelector("[data-stub=CodeBlock]"))
 	assert.ok(items[0].textContent.includes("Set it:"))
 	assert.equal(el.querySelector("pre"), null)
+})
+
+test("the composer keeps the thread's room at the sides, the same before and after the prompt rail comes", async (t) => {
+	for (const promptRail of [undefined, false]) {
+		const conversation = reactive(initialConversation())
+		const flow = { ...composerFlow(), options: { promptRail } }
+		flow.state.conversation = conversation
+		const list = mount(t, MessageList, {}, flow)
+		const box = mount(t, Composer, { commands: [], mentions: false }, flow)
+		const wide = (el) => /(^| )md:px-/.test(el.className)
+		for (let seq = 1; seq <= 4; seq++) {
+			applyEvent(conversation, { type: "user_message", seq, ts: seq, content: `ask ${seq}` })
+			await nextTick()
+			assert.equal(wide(list.el.querySelector("[data-flow-thread]")), promptRail !== false)
+			assert.equal(wide(box.el.querySelector("[data-flow-box]").closest(".flow-column").parentElement), promptRail !== false)
+		}
+		assert.equal(Boolean(list.el.querySelector("[data-stub=PromptRail]")), promptRail !== false)
+	}
+})
+
+test("the room kept for a scrollbar comes out of the thread's own padding", async (t) => {
+	const sizes = { offsetWidth: 820, clientWidth: 790 }
+	for (const [name, value] of Object.entries(sizes)) {
+		const own = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, name)
+		Object.defineProperty(window.HTMLElement.prototype, name, { configurable: true, get: () => value })
+		t.after(() => (own ? Object.defineProperty(window.HTMLElement.prototype, name, own) : delete window.HTMLElement.prototype[name]))
+	}
+	const flow = { options: {}, state: reactive({ sessionId: "s1", loading: false, conversation: reactive(initialConversation()) }) }
+	const { el } = mount(t, MessageList, {}, flow)
+	await nextTick()
+	assert.equal(el.querySelector("[data-flow-thread]").style.getPropertyValue("--flow-gutter"), "15px")
 })
 
 test("a view on the bottom stays there when a panel or the window resizes the list, unless an opened row pushed it off; only the reader's own scroll follows again", async (t) => {
@@ -3273,11 +3659,19 @@ function composerFlow(over = {}) {
 const keydown = (target, init) =>
 	target.dispatchEvent(new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }))
 
-test("an IME's Enter and Escape stay with it, and Escape stops the run from the page, but not from a field, a dialog or a menu, or while its host hides it", async (t) => {
+// performance.now() by hand, which mock timers leave alone: returns what moves it on
+const clock = (t) => {
+	let now = 1000
+	t.mock.method(performance, "now", () => now)
+	return (ms) => (now += ms)
+}
+
+test("no key stops a running turn, only a press on Stop; a bare Escape is left to the host, one that closes a list is not; an IME's Enter and Escape stay with it", async (t) => {
+	const pass = clock(t)
 	let sends = 0
 	let aborts = 0
 	const flow = composerFlow({ send: async () => !!++sends, abort: () => aborts++ })
-	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const { el, vm } = mount(t, Composer, { commands: ["new"], mentions: false }, flow)
 	vm.prefill("今日は")
 	await nextTick()
 	const box = el.querySelector("textarea")
@@ -3300,22 +3694,767 @@ test("an IME's Enter and Escape stay with it, and Escape stops the run from the 
 	await settle()
 	assert.equal(sends, 1)
 
-	// from the page
-	const outside = document.createElement("div")
-	outside.innerHTML =
-		'<input placeholder="Search chats"><div role="dialog"><button>Close</button></div><div role="menu"><button>Rename</button></div>'
-	document.body.append(outside)
-	t.after(() => outside.remove())
-	for (const target of outside.querySelectorAll("input, button")) keydown(target, { key: "Escape" })
-	keydown(document.body, { key: "Escape", isComposing: true })
+	let heard = 0
+	const host = (event) => event.key === "Escape" && heard++
+	window.addEventListener("keydown", host)
+	t.after(() => window.removeEventListener("keydown", host))
+
+	// the open list is the top layer: Escape closes it and keeps what was typed
+	vm.prefill("/")
+	await nextTick()
+	assert.ok(el.querySelector("[data-palette-item]"))
+	keydown(box, { key: "Escape" })
+	await nextTick()
+	assert.ok(!el.querySelector("[data-palette-item]"))
+	assert.equal(box.value, "/")
+	assert.equal(heard, 0)
+
+	// with nothing open, in the box and on the page
+	for (const target of [box, document.body])
+		for (const repeat of [false, true]) keydown(target, { key: "Escape", repeat })
 	assert.equal(aborts, 0)
-	// hidden by its host (inert), as /flow does under a page, the box stops nothing
-	el.setAttribute("inert", "")
-	keydown(document.body, { key: "Escape" })
-	assert.equal(aborts, 0)
-	el.removeAttribute("inert")
-	keydown(document.body, { key: "Escape" })
+	assert.equal(heard, 4)
+
+	vm.prefill("")
+	await nextTick()
+	pass(500)
+	el.querySelector("button[aria-label='Stop']").click()
 	assert.equal(aborts, 1)
+})
+
+const sendButton = (el) => {
+	const found = el.querySelectorAll("button:is([aria-label=Send], [aria-label=Stop], [aria-label=Queue])")
+	assert.equal(found.length, 1)
+	return found[0]
+}
+const shown = (el) => {
+	const button = sendButton(el)
+	const icon = button.querySelector("span").className.match(/lucide-[\w-]+/)?.[0]
+	return [button.getAttribute("aria-label"), icon ?? "square", !button.disabled]
+}
+
+test("one button: Send when nothing runs, Stop while a turn runs with nothing to send, Queue with words, a quote or a code reference", async (t) => {
+	const pass = clock(t)
+	const sends = []
+	let aborts = 0
+	const flow = composerFlow({ send: async (text, attachments, mode) => sends.push([text, mode]) > 0, abort: () => aborts++ })
+	flow.state.conversation.running = false
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const box = el.querySelector("textarea")
+	const type = async (text) => {
+		vm.prefill(text)
+		await nextTick()
+	}
+	const enter = async (text, keys = {}) => {
+		await type(text)
+		keydown(box, { key: "Enter", ...keys })
+		await settle()
+	}
+
+	assert.deepEqual(shown(el), ["Send", "lucide-arrow-up", false])
+	await type("zero")
+	assert.deepEqual(shown(el), ["Send", "lucide-arrow-up", true])
+
+	flow.state.conversation.running = true
+	await type("")
+	assert.deepEqual(shown(el), ["Stop", "square", true])
+	for (const [part, value] of [["quotes", "as quoted"], ["codeRefs", { rel: "a.py", path: "a.py", start: 1, end: 2 }]]) {
+		flow.state[part] = [value]
+		await nextTick()
+		assert.deepEqual(shown(el), ["Queue", "lucide-list-plus", true])
+		flow.state[part] = []
+		await nextTick()
+	}
+
+	await type("one")
+	assert.deepEqual(shown(el), ["Queue", "lucide-list-plus", true])
+	sendButton(el).click()
+	await settle()
+	await enter("two")
+	await enter("three", { metaKey: true })
+	await enter("four", { ctrlKey: true })
+	await type("five")
+	assert.equal(keydown(box, { key: "Enter", shiftKey: true }), true) // a new line
+	assert.deepEqual(sends.splice(0), [["one", "queue"], ["two", "queue"], ["three", "steer"], ["four", "steer"]])
+
+	// a compaction takes no steering
+	flow.state.conversation.compacting = true
+	await enter("six", { ctrlKey: true })
+	assert.deepEqual(sends.splice(0), [["six", "queue"]])
+	assert.equal(aborts, 0)
+
+	// Stop stops, and sends nothing
+	pass(500)
+	sendButton(el).click()
+	assert.equal(aborts, 1)
+	assert.deepEqual(sends, [])
+})
+
+test("the button a send turns into Stop does not stop at once, so a double click stops nothing", async (t) => {
+	const pass = clock(t)
+	let aborts = 0
+	const flow = composerFlow({ send: async () => true, abort: () => aborts++ })
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const press = async () => {
+		sendButton(el).click()
+		await settle()
+	}
+	const type = async (text) => {
+		vm.prefill(text)
+		await nextTick()
+	}
+	const stopsAfter = async (ms) => {
+		pass(ms)
+		const before = aborts
+		await press()
+		return aborts > before
+	}
+	pass(1000)
+
+	// sent by press, into a turn that runs; a press that is ignored starts the moment again
+	await type("one")
+	await press()
+	assert.deepEqual(shown(el), ["Stop", "square", true])
+	assert.equal(await stopsAfter(0), false)
+	assert.equal(await stopsAfter(499), false)
+	assert.equal(await stopsAfter(499), false)
+	assert.equal(await stopsAfter(500), true)
+
+	// sent by key: no click came before this one, so it is meant
+	await type("two")
+	keydown(el.querySelector("textarea"), { key: "Enter" })
+	await settle()
+	assert.equal(await stopsAfter(0), true)
+
+	// the send that starts a turn, whose Stop comes only when the run does: the second click of a double click is held off, a later press is meant
+	for (const [wait, stops] of [[200, false], [2000, true]]) {
+		flow.state.conversation.running = false
+		await type("three")
+		await press()
+		pass(wait)
+		flow.state.conversation.running = true
+		await nextTick()
+		assert.equal(await stopsAfter(0), stops)
+	}
+	assert.equal(aborts, 3)
+})
+
+test("Stop stops at once when the turn began without a click, or the draft is cleared", async (t) => {
+	const pass = clock(t)
+	let aborts = 0
+	const flow = composerFlow({ abort: () => aborts++ })
+	flow.state.conversation.running = false
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	pass(1000)
+	flow.state.conversation.running = true
+	await nextTick()
+	sendButton(el).click()
+	await settle()
+	assert.equal(aborts, 1)
+
+	vm.prefill("words")
+	await nextTick()
+	assert.equal(sendButton(el).getAttribute("aria-label"), "Queue")
+	vm.prefill("")
+	await nextTick()
+	assert.deepEqual(shown(el), ["Stop", "square", true])
+	sendButton(el).click()
+	await settle()
+	assert.equal(aborts, 2)
+})
+
+test("Stop shows from the send on, before a turn runs, where the host keeps the queue", async (t) => {
+	for (const [queue, label] of [[{}, "Stop"], [undefined, "Send"]]) {
+		const flow = composerFlow({ options: { requireCwd: false, maxAttachments: 10, skillsEnabled: false, queue } })
+		Object.assign(flow.state.conversation, { running: false, sending: [{ key: 1, text: "hi" }] })
+		const { el } = mount(t, Composer, { commands: [], mentions: false }, flow)
+		assert.equal(sendButton(el).getAttribute("aria-label"), label)
+		flow.state.conversation.sending = [{ key: 1, text: "hi", waits: true }]
+		await nextTick()
+		assert.equal(sendButton(el).getAttribute("aria-label"), "Send") // it waits: nothing is on its way
+	}
+})
+
+test("a Stop that hands the words back does not send them again at once, so a double click sends nothing", async (t) => {
+	const pass = clock(t)
+	const sends = []
+	let handBack
+	const flow = composerFlow({
+		send: async (text) => sends.push(text) > 0,
+		abort: () => handBack(),
+		setDraft: (draft) => (flow.state.draft = draft),
+	})
+	const { el } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const press = async (ms = 0) => {
+		pass(ms)
+		sendButton(el).click()
+		await settle()
+	}
+	const stop = async (back) => {
+		flow.state.draft = null
+		flow.state.conversation.running = true
+		await settle()
+		assert.equal(sendButton(el).getAttribute("aria-label"), "Stop")
+		handBack = back
+		await press(500)
+	}
+	const refill = () => (flow.state.draft = { text: "again" })
+
+	// the turn has ended by the time the words are back
+	await stop(() => ((flow.state.conversation.running = false), refill()))
+	assert.deepEqual(shown(el), ["Send", "lucide-arrow-up", true])
+	await press(100)
+	await press(499)
+	await press(499)
+	assert.deepEqual(sends, [])
+	await press(500)
+	assert.deepEqual(sends.splice(0), ["again"])
+
+	// they come before it has, so the button is Queue
+	await stop(refill)
+	assert.deepEqual(shown(el), ["Queue", "lucide-list-plus", true])
+	await press(100)
+	assert.deepEqual(sends, [])
+	await press(500)
+	assert.deepEqual(sends.splice(0), ["again"])
+
+	// the turn ends first and the words come well after the press
+	let answer
+	await stop(() => ((flow.state.conversation.running = false), new Promise((resolve) => (answer = resolve))))
+	pass(2000)
+	refill()
+	answer()
+	await settle()
+	await press()
+	assert.deepEqual(sends, [])
+})
+
+test("a Stop that handed nothing back holds nothing off once it is over", async (t) => {
+	const pass = clock(t)
+	const sends = []
+	const flow = composerFlow({
+		send: async (text) => sends.push(text) > 0,
+		abort: async () => (flow.state.conversation.running = false),
+	})
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	pass(500)
+	sendButton(el).click()
+	await settle()
+	pass(10000)
+	vm.prefill("typed later")
+	await nextTick()
+	pass(100)
+	sendButton(el).click()
+	await settle()
+	assert.deepEqual(sends, ["typed later"])
+})
+
+test("a send with no turn running says no mode, by key or by press", async (t) => {
+	const sends = []
+	const flow = composerFlow({ send: async (text, attachments, mode) => sends.push([text, mode]) > 0 })
+	// the first message is still on its way
+	flow.state.conversation = { running: false, sending: [{ key: "sending:1" }] }
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const type = async (text) => {
+		vm.prefill(text)
+		await nextTick()
+	}
+	for (const [text, keys] of [["one", {}], ["two", { ctrlKey: true }], ["three", { metaKey: true }]]) {
+		await type(text)
+		keydown(el.querySelector("textarea"), { key: "Enter", ...keys })
+		await settle()
+	}
+	await type("four")
+	sendButton(el).click()
+	await settle()
+	assert.deepEqual(sends, ["one", "two", "three", "four"].map((text) => [text, undefined]))
+})
+
+test("a command sent with the button leaves the focus in the box, and a held key never presses the button", async (t) => {
+	let started = 0
+	const flow = composerFlow({ startNewChat: () => started++ })
+	const { el, vm } = mount(t, Composer, { commands: ["new"], mentions: false }, flow)
+	const box = el.querySelector("textarea")
+	vm.prefill("/new")
+	await settle()
+	sendButton(el).focus()
+	assert.equal(document.activeElement, sendButton(el))
+	sendButton(el).click()
+	await settle()
+	assert.equal(started, 1)
+	assert.equal(sendButton(el).getAttribute("aria-label"), "Stop")
+	assert.equal(document.activeElement, box)
+
+	// a held key's repeats are cancelled before they click; the first press of it is not
+	assert.equal(keydown(sendButton(el), { key: "Enter", repeat: true }), false)
+	assert.equal(keydown(sendButton(el), { key: "Enter" }), true)
+})
+
+test("a key still held sends nothing from the box, where words a Stop hands back take the cursor", async (t) => {
+	const sends = []
+	const flow = composerFlow({ send: async (text) => sends.push(text) > 0 })
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const box = el.querySelector("textarea")
+	vm.prefill("again")
+	await nextTick()
+	assert.equal(keydown(box, { key: "Enter", repeat: true }), false) // no new line either
+	await settle()
+	assert.deepEqual(sends, [])
+	keydown(box, { key: "Enter" })
+	await settle()
+	assert.deepEqual(sends, ["again"])
+})
+
+test("Stop still stops after the computer's clock is set back", async (t) => {
+	const pass = clock(t)
+	t.mock.timers.enable({ apis: ["Date"], now: 10_000_000 })
+	let aborts = 0
+	const flow = composerFlow({ abort: () => aborts++ })
+	const { el } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	t.mock.timers.setTime(0)
+	pass(500)
+	sendButton(el).click()
+	assert.equal(aborts, 1)
+})
+
+const stopLine = (el) => el.querySelector("[data-stop-line]")
+
+test("while the button is not Stop a line over the box says Working with a Stop, which keeps what is typed", async (t) => {
+	const pass = clock(t)
+	const sends = []
+	let aborts = 0
+	let handBack = () => {}
+	const flow = composerFlow({
+		send: async (text) => sends.push(text) > 0,
+		abort: () => (aborts++, handBack()),
+		setDraft: (draft) => (flow.state.draft = draft),
+		addQuote: (quote) => flow.state.quotes.push(quote),
+	})
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const box = el.querySelector("textarea")
+	const type = async (text) => {
+		vm.prefill(text)
+		await nextTick()
+	}
+	const stops = () => [...el.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Stop" || b.getAttribute("aria-label") === "Stop")
+
+	// one Stop at any time: the button's with the box empty, else the line's
+	assert.equal(stopLine(el), null)
+	assert.equal(stops().length, 1)
+	await type("typed meanwhile")
+	assert.deepEqual([...stopLine(el).closest("div").children].map((part) => part.textContent.trim()), ["Working", "Stop"])
+	assert.equal(stops().length, 1)
+	flow.state.quotes = ["as quoted"]
+	await type("")
+	assert.ok(stopLine(el))
+	flow.state.quotes = []
+	flow.state.conversation.running = false
+	await type("typed meanwhile")
+	assert.equal(stopLine(el), null)
+	flow.state.conversation.running = true
+	await nextTick()
+	pass(500)
+
+	// the words stay, after the ones the Stop hands back, and nothing is sent: not by a second press either
+	handBack = () => {
+		flow.state.conversation.running = false
+		flow.state.draft = { text: "the stopped one", attachments: [{ id: "f1", name: "a.pdf", kind: "file" }], keep: true }
+	}
+	const mousedown = new window.MouseEvent("mousedown", { bubbles: true, cancelable: true })
+	assert.equal(stopLine(el).dispatchEvent(mousedown), false) // the box keeps the focus
+	stopLine(el).click()
+	await settle()
+	assert.equal(aborts, 1)
+	assert.equal(box.value, "the stopped one\n\ntyped meanwhile")
+	assert.ok(el.textContent.includes("a.pdf"))
+	assert.equal(stopLine(el), null)
+	pass(100)
+	sendButton(el).click()
+	await settle()
+	assert.deepEqual(sends, [])
+	pass(500)
+	sendButton(el).click()
+	await settle()
+	assert.deepEqual(sends, ["the stopped one\n\ntyped meanwhile"])
+})
+
+test("the line's Stop holds off the button and a second press of itself, also before the turn has ended", async (t) => {
+	const pass = clock(t)
+	const sends = []
+	let aborts = 0
+	const flow = composerFlow({ send: async (text) => sends.push(text) > 0, abort: () => aborts++ })
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	vm.prefill("typed")
+	await nextTick()
+	pass(500)
+	stopLine(el).click()
+	pass(100)
+	stopLine(el).click()
+	sendButton(el).click()
+	await settle()
+	assert.equal(aborts, 1)
+	assert.deepEqual(sends, [])
+	// a held key does not press it again
+	assert.equal(keydown(stopLine(el), { key: "Enter", repeat: true }), false)
+})
+
+test("Steering rows stand first, a queued one keeps to a line, and rows that move under the pointer wait", async (t) => {
+	const pass = clock(t)
+	const calls = []
+	const flow = composerFlow({
+		sendQueued: (item) => (calls.push(["steer", item.key]), (item.steering = true)),
+		removeQueued: (item) => calls.push(["remove", item.key]),
+		abort: () => (flow.state.conversation.running = false),
+	})
+	flow.state.queued = [
+		{ key: "q1", label: "A short one" },
+		{ key: "q2", label: "Two\nlines" },
+		{ key: "q3", label: "Much too long for its row" },
+		{ key: "s1", label: "Going in", steering: true },
+	].map((item) => ({ ...item, message: item.label }))
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const rows = () => [...el.querySelectorAll("button[title='Take it back']")].map((x) => x.parentElement)
+	const order = () => rows().map((row) => row.children[1].textContent.trim())
+	const words = (label) => [...el.querySelectorAll("button[title]")].find((b) => b.title === label)
+
+	const lines = [...rows()[0].parentElement.children]
+	assert.deepEqual(lines.map((row) => row.firstElementChild.textContent.trim()), ["Steering", "Queued", "Queued", "Queued"])
+	assert.equal(lines[0].children[1].textContent.trim(), "Going in")
+	assert.deepEqual(order(), ["A short one", "Two\nlines", "Much too long for its row"])
+	for (const { label } of flow.state.queued) assert.ok(words(label).classList.contains("truncate"), label)
+	// a Steering row's cut words open on a press and close on the next: they are not to be changed
+	Object.defineProperty(words("Going in"), "scrollWidth", { value: 300 })
+	Object.defineProperty(words("Going in"), "clientWidth", { value: 100 })
+	for (const cut of [false, true]) {
+		words("Going in").click()
+		await nextTick()
+		assert.equal(words("Going in").classList.contains("truncate"), cut)
+		assert.equal(el.querySelector("textarea[aria-label='Change the queued message']"), null)
+	}
+
+	// cut words open on a press, and the next one changes them
+	Object.defineProperty(words("Much too long for its row"), "scrollWidth", { value: 300 })
+	Object.defineProperty(words("Much too long for its row"), "clientWidth", { value: 100 })
+	for (const label of ["Much too long for its row", "Two\nlines"]) {
+		words(label).click()
+		await nextTick()
+		assert.ok(words(label).classList.contains("whitespace-pre-wrap"), label)
+		assert.equal(el.querySelector("textarea[aria-label='Change the queued message']"), null)
+	}
+	words("Two\nlines").click()
+	await nextTick()
+	assert.equal(el.querySelector("textarea[aria-label='Change the queued message']").value, "Two\nlines")
+	keydown(el.querySelector("textarea[aria-label='Change the queued message']"), { key: "Escape" })
+	await nextTick()
+	// words that fit are changed at the first press
+	words("A short one").click()
+	await nextTick()
+	assert.equal(el.querySelector("textarea[aria-label='Change the queued message']").value, "A short one")
+	keydown(el.querySelector("textarea[aria-label='Change the queued message']"), { key: "Escape" })
+	await nextTick()
+
+	// a Steer moves its row to the top, so another row lands under the pointer
+	const steer = (row) => [...row.querySelectorAll("button")].find((b) => b.textContent.trim() === "Steer")
+	steer(rows()[2]).click()
+	await nextTick()
+	pass(100)
+	steer(rows()[1]).click()
+	rows()[1].querySelector("[title='Take it back']").click()
+	assert.deepEqual(calls.splice(0), [["steer", "q3"]])
+	pass(500)
+
+	// so do the rows that take the place of the line, once its Stop is pressed
+	vm.prefill("typed")
+	await nextTick()
+	pass(500)
+	stopLine(el).click()
+	await settle()
+	flow.state.conversation.running = false
+	await nextTick()
+	pass(100)
+	rows().at(-1).querySelector("[title='Take it back']").click()
+	assert.deepEqual(calls, [])
+	pass(500)
+	rows().at(-1).querySelector("[title='Take it back']").click()
+	assert.deepEqual(calls, [["remove", "q2"]])
+})
+
+test("what comes into another's place as a turn starts or ends by itself takes no press for a moment", async (t) => {
+	const pass = clock(t)
+	let aborts = 0
+	const removed = []
+	const flow = composerFlow({ abort: () => aborts++, removeQueued: (item) => removed.push(item.key) })
+	flow.state.conversation.running = false
+	flow.state.queued = [{ key: "q1", label: "Then this", message: "Then this" }]
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	vm.prefill("typed")
+	await nextTick()
+	const takeBack = () => el.querySelector("button[title='Take it back']").click()
+
+	// the line comes up where the row's buttons were
+	flow.state.conversation.running = true
+	await nextTick()
+	pass(100)
+	stopLine(el).click()
+	takeBack()
+	assert.equal(aborts, 0)
+	assert.deepEqual(removed, [])
+	pass(500)
+	stopLine(el).click()
+	assert.equal(aborts, 1)
+
+	// the row drops into the line's place
+	pass(500)
+	flow.state.conversation.running = false
+	await nextTick()
+	pass(100)
+	takeBack()
+	assert.deepEqual(removed, [])
+	pass(500)
+	takeBack()
+	assert.deepEqual(removed, ["q1"])
+})
+
+// on the button, where a press that opens the menu lands: true when it was taken from the browser
+const pointer = async (el, type, init = {}, pointerType = "mouse") => {
+	const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, ...init })
+	Object.defineProperty(event, "pointerType", { value: pointerType })
+	const taken = !sendButton(el).dispatchEvent(event)
+	await settle()
+	return taken
+}
+const choices = (el) => [...el.querySelectorAll("[role=menuitem]")].map((item) => item.textContent)
+const pick = async (el, label) => {
+	;[...el.querySelectorAll("[role=menuitem]")].find((item) => item.textContent === label).click()
+	await settle()
+}
+
+test("while the button says Queue a right click or long press on it offers Queue and Steer above it, each sent once", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] })
+	const sends = []
+	let aborts = 0
+	const flow = composerFlow({ send: async (text, attachments, mode) => sends.push([text, mode]) > 0, abort: () => aborts++ })
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const box = el.querySelector("textarea")
+	const type = async (text) => {
+		vm.prefill(text)
+		await nextTick()
+	}
+	const fire = (type, init, pointerType) => pointer(el, type, init, pointerType)
+	const touch = (type, at) => fire(type, at, "touch")
+	const wait = async (ms) => {
+		t.mock.timers.tick(ms)
+		await settle()
+	}
+	const click = async () => {
+		sendButton(el).click()
+		await settle()
+	}
+	const both = ["Queue", "Steer"]
+	const menu = el.querySelector("[data-stub=Dropdown]")
+	assert.deepEqual([menu.getAttribute("side"), menu.getAttribute("align")], ["top", "end"])
+
+	// a right click where the menu event comes with the press: the menu waits for the release, so a
+	// hand that drifts onto where Steer would be picks nothing
+	await type("drifted")
+	await fire("pointerdown", { button: 2, clientX: 100, clientY: 100 })
+	sendButton(el).focus() // as the press leaves it
+	assert.equal(await fire("contextmenu", { buttons: 2 }), true)
+	await fire("pointermove", { buttons: 2, clientX: 80, clientY: 90 })
+	assert.deepEqual(choices(el), [])
+	await fire("pointerup", { button: 2 })
+	assert.deepEqual(choices(el), both)
+	assert.deepEqual(sends, [])
+	await pick(el, "Queue")
+	assert.deepEqual(sends.splice(0), [["drifted", "queue"]])
+	assert.deepEqual(choices(el), [])
+	assert.equal(document.activeElement, box)
+	await fire("pointerup")
+	assert.deepEqual(choices(el), []) // it waited for one release only
+
+	// where it comes after the release, and from the keyboard's menu key
+	await type("clicked")
+	assert.equal(await fire("contextmenu"), true)
+	await pick(el, "Steer")
+	assert.deepEqual(sends.splice(0), [["clicked", "steer"]])
+
+	// a long press, by a finger that trembles
+	await type("held")
+	await touch("pointerdown", { clientX: 100, clientY: 100 })
+	await touch("pointermove", { clientX: 104, clientY: 103 })
+	await wait(499)
+	assert.deepEqual(choices(el), [])
+	await wait(1)
+	assert.deepEqual(choices(el), both)
+	await touch("pointerup")
+	await click() // the release of the press that opened it
+	assert.deepEqual(sends, [])
+	await pick(el, "Steer")
+	assert.deepEqual(sends.splice(0), [["held", "steer"]])
+
+	// a press on the button while the menu is open only closes it
+	await type("kept")
+	await fire("contextmenu")
+	await fire("pointerdown")
+	await click()
+	assert.deepEqual(choices(el), [])
+	assert.deepEqual(sends, [])
+
+	// a finger that goes elsewhere, or lifts early, asked for no menu; the next press is a press again
+	await touch("pointerdown", { clientX: 100, clientY: 100 })
+	await touch("pointermove", { clientX: 130, clientY: 100 })
+	await wait(600)
+	assert.deepEqual(choices(el), [])
+	await touch("pointerdown")
+	await wait(200)
+	await touch("pointerup")
+	await click()
+	await wait(600)
+	assert.deepEqual(choices(el), [])
+	assert.deepEqual(sends.splice(0), [["kept", "queue"]])
+
+	// a compaction takes no steering
+	flow.state.conversation.compacting = true
+	await type("meanwhile")
+	await fire("contextmenu")
+	assert.deepEqual(choices(el), ["Queue"])
+	flow.state.conversation.compacting = false
+
+	// the turn ends with the menu open
+	flow.state.conversation.running = false
+	await settle()
+	assert.deepEqual(choices(el), [])
+
+	// no menu when the button says Send or Stop, or takes no press
+	for (const [running, text] of [[false, "idle"], [false, ""], [true, ""]]) {
+		flow.state.conversation.running = running
+		await type(text)
+		await touch("pointerdown")
+		await wait(600)
+		assert.equal(await touch("contextmenu"), false)
+		assert.deepEqual(choices(el), [])
+	}
+	assert.deepEqual(sends, [])
+	assert.equal(aborts, 0)
+})
+
+test("the menu stands above the Working line where it would hide the line's Stop, and on the button where it would not", async (t) => {
+	const flow = composerFlow()
+	const { el, vm } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	vm.prefill("typed")
+	await nextTick()
+	// jsdom lays nothing out: where the line and the button are
+	const at = (part, top, height) => (part.getBoundingClientRect = () => ({ top, bottom: top + height }))
+	const line = stopLine(el).parentElement
+	const mark = sendButton(el).closest(".relative")
+	const gap = async (buttonTop) => {
+		at(line, 100, 40)
+		at(mark, buttonTop, 28)
+		await pointer(el, "contextmenu")
+		const offset = el.querySelector("[data-stub=Dropdown]").getAttribute("offset")
+		await pointer(el, "pointerdown")
+		return Number(offset)
+	}
+	assert.equal(await gap(155), 59) // 55 up to the line's top, and the menu's own 4
+	assert.equal(await gap(400), 4) // a box grown tall: the line is out of reach
+})
+
+test("a disabled composer offers no menu, and drops the one that is open", async (t) => {
+	const sends = []
+	const disabled = ref(false)
+	const composer = ref(null)
+	const flow = composerFlow({ send: async (text) => sends.push(text) > 0 })
+	const Host = { render: () => h(Composer, { ref: composer, commands: [], mentions: false, disabled: disabled.value }) }
+	const { el } = mount(t, Host, {}, flow)
+	composer.value.prefill("typed")
+	await nextTick()
+	await pointer(el, "contextmenu")
+	assert.deepEqual(choices(el), ["Queue", "Steer"])
+	disabled.value = true
+	await settle()
+	assert.deepEqual(choices(el), [])
+	await pointer(el, "contextmenu")
+	assert.deepEqual(choices(el), [])
+	assert.deepEqual(sends, [])
+})
+
+test("in a shadow root, as in the desk, the menu hands the focus to the box, not back to a button that says Stop", async (t) => {
+	globalThis.ShadowRoot = window.ShadowRoot // Vue asks for it where the focus is in one
+	t.after(() => delete globalThis.ShadowRoot)
+	const host = document.body.appendChild(document.createElement("div"))
+	const shadow = host.attachShadow({ mode: "open" })
+	const el = shadow.appendChild(document.createElement("div"))
+	const app = createApp(Composer, { commands: [], mentions: false })
+	app.provide("flow", composerFlow())
+	const vm = app.mount(el)
+	t.after(() => (app.unmount(), host.remove()))
+	vm.prefill("typed")
+	await nextTick()
+	await settle()
+	const openAndPutAway = async () => {
+		await pointer(el, "contextmenu")
+		assert.deepEqual(choices(el), ["Queue", "Steer"])
+		await pointer(el, "pointerdown")
+		assert.deepEqual(choices(el), [])
+	}
+	sendButton(el).focus() // as a right click or the menu key leaves it
+	await openAndPutAway()
+	assert.equal(shadow.activeElement, el.querySelector("textarea"))
+
+	// the focus was nowhere, as with a phone's keyboard down: it is not pulled to the box
+	shadow.activeElement.blur()
+	await openAndPutAway()
+	assert.equal(shadow.activeElement, null)
+})
+
+test("words a Stop hands back while a file goes up stay in the box once the message has gone", async (t) => {
+	const { el, flow, requests, sent } = preparingComposer(t)
+	flow.setDraft = (draft) => (flow.state.draft = draft)
+	flow.state.conversation.running = true
+	await nextTick()
+	el.querySelector("button[aria-label='Queue']").click()
+	await nextTick()
+	flow.state.draft = { text: "the stopped one", keep: true }
+	await nextTick()
+	requests[0].resolve({ id: "F1", name: "notes.pdf", kind: "file" })
+	await settle()
+	assert.deepEqual(sent, [{ text: "Read this", ids: ["F1"] }])
+	assert.equal(el.querySelector("textarea").value, "the stopped one")
+})
+
+test("a message steered into the turn is a row with nothing left to do, and a waiting one is sent now only where the turn waits on a card", async (t) => {
+	const sent = []
+	const flow = composerFlow({
+		options: { requireCwd: false, maxAttachments: 10, skillsEnabled: false, queue: {} },
+		sendQueued: (item) => sent.push(item.key),
+	})
+	flow.state.queued = [
+		{ key: "s", label: "Skip the closed ones", steering: true },
+		{ key: "q", label: "Then list the old ones" },
+	]
+	const { el } = mount(t, Composer, { commands: [], mentions: false }, flow)
+	const row = (text) => [...el.querySelectorAll("div")].find((d) => d.firstElementChild?.textContent === text)
+	const buttons = (text) => [...row(text).querySelectorAll("button")].map((b) => b.textContent.trim() || b.title)
+	assert.match(row("Steering").textContent, /Skip the closed ones/)
+	assert.deepEqual(buttons("Steering"), ["Skip the closed ones"]) // its words, to read
+	assert.deepEqual(buttons("Queued"), ["Then list the old ones", "Steer", "Take it back"])
+
+	// the host ends a turn that waits on a card to send it, so the button says as much
+	flow.state.conversation.pendingApproval = { seq: 1, calls: [] }
+	await nextTick()
+	assert.deepEqual(buttons("Queued"), ["Then list the old ones", "Send now", "Take it back"])
+
+	// a sub-agent's card leaves the turn running, and the host steers into it
+	flow.state.conversation.pendingApproval = null
+	flow.state.conversation.subagents = { c1: { pendingApproval: { seq: 2, calls: [{ id: "a1" }], answers: {} } } }
+	await nextTick()
+	assert.deepEqual(buttons("Queued"), ["Then list the old ones", "Steer", "Take it back"])
+
+	Object.assign(flow.state.conversation, { running: false, subagents: {} })
+	await nextTick()
+	assert.deepEqual(buttons("Queued"), ["Then list the old ones", "Send", "Take it back"])
+	;[...row("Queued").querySelectorAll("button")].find((b) => b.textContent.trim() === "Send").click()
+	assert.deepEqual(sent, ["q"])
 })
 
 test("the ask-for-changes field takes focus and leaves an IME's Enter and Escape to it", async (t) => {
@@ -3383,6 +4522,39 @@ test("a new chat's box is roomier only while it sits mid-page: at the foot, as i
 	// the textarea fits the roomier box's floor, not the one it had at the foot
 	await nextTick()
 	assert.equal(el.querySelector("textarea").style.height, "50px")
+})
+
+test("a letter typed and deleted leaves the box as it was: it changes its layout only when the words wrap, and back when it is empty", async (t) => {
+	// jsdom lays nothing out: a line of words is 24 px high, and each break adds a line
+	const proto = window.HTMLTextAreaElement.prototype
+	Object.defineProperty(proto, "scrollHeight", { configurable: true, get() { return 24 * (this.value.split("\n").length) } })
+	const style = window.getComputedStyle
+	window.getComputedStyle = () => ({ lineHeight: "24px" })
+	t.after(() => {
+		delete proto.scrollHeight
+		window.getComputedStyle = style
+	})
+	const { el } = mount(t, Composer, { commands: [], mentions: false }, composerFlow())
+	const oneLine = () => el.querySelector("fieldset").className.includes("items-center")
+	const type = async (value) => {
+		const box = el.querySelector("textarea")
+		box.value = value
+		box.dispatchEvent(new window.Event("input", { bubbles: true }))
+		await nextTick()
+		await nextTick()
+	}
+
+	assert.equal(oneLine(), true)
+	await type("a")
+	assert.equal(oneLine(), true)
+	await type("")
+	assert.equal(oneLine(), true)
+	await type("a\nb")
+	assert.equal(oneLine(), false)
+	await type("a")
+	assert.equal(oneLine(), false, "it does not go back and forth while there are words")
+	await type("")
+	assert.equal(oneLine(), true)
 })
 
 test("a spreadsheet range pastes as its text, a screenshot as a picture", async (t) => {
@@ -3623,6 +4795,94 @@ test("a press outside a palette closes it, where its backdrop doesn't reach too;
 	await nextTick()
 	press(sidebar)
 	assert.equal(closed, 1)
+})
+
+test("opening a turn's steps or another small line with Enter or Space leaves the end, as a press does; the default layout's rows keep following", (t) => {
+	let scroll
+	const Host = {
+		setup() {
+			const scroller = ref(null)
+			scroll = useThreadScroll({ scroller, thread: ref(null), conversation: initialConversation() })
+			const fold = () => h("button", { "data-turn-fold": "turn:1" })
+			return () => h("div", { ref: scroller, onKeydown: scroll.onReaderKey }, [h("div", { class: "flow-reading" }, [fold(), h("a")]), h("div", [fold()]), h("button", { "data-fold-line": "" })])
+		},
+	}
+	const { el } = mount(t, Host, {}, { state: {} })
+	const [read, other, line] = el.querySelectorAll("button")
+	const follows = (target, key) => {
+		scroll.follow()
+		target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true }))
+		return scroll.stick.value
+	}
+	assert.deepEqual([follows(read, "Enter"), follows(read, " ")], [false, false])
+	assert.deepEqual([follows(line, "Enter"), follows(line, " ")], [false, false])
+	assert.deepEqual([follows(read, "Tab"), follows(el.querySelector("a"), "Enter"), follows(other, "Enter"), follows(other, " ")], [true, true, true, true])
+})
+
+test("older turns that come leave the reader where they are then, not where they were when the turns were asked for", async (t) => {
+	// a scroller whose rows stand 200 apart, and a scroll that moves them
+	const scroller = document.createElement("div")
+	scroller.getBoundingClientRect = () => box(0, 0, 700, 800)
+	const rows = []
+	const put = (key, at) => {
+		const row = Object.assign(document.createElement("div"), { getBoundingClientRect: () => box(0, rows.indexOf(row) * 200 - scroller.scrollTop, 700, rows.indexOf(row) * 200 - scroller.scrollTop + 100) })
+		row.dataset.item = key
+		rows.splice(at, 0, row)
+		scroller.insertBefore(row, scroller.children[at] ?? null)
+	}
+	for (let n = 0; n < 12; n++) put(`u:${n + 10}`, n)
+	scroller.scrollTop = 600
+	let come
+	const flow = {
+		state: reactive({ sessionId: "s1", loading: false, earlier: { more: true, loading: false } }),
+		async loadEarlier({ arrives }) {
+			await new Promise((resolve) => (come = resolve))
+			arrives()
+			for (let n = 0; n < 5; n++) put(`u:${n + 1}`, n)
+			return true
+		},
+	}
+	const observer = globalThis.IntersectionObserver
+	globalThis.IntersectionObserver = class {
+		observe() {}
+		disconnect() {}
+	}
+	t.after(() => (globalThis.IntersectionObserver = observer))
+	const { el } = mount(t, EarlierRows, { scroller }, flow)
+	const topOf = (key) => rows.find((row) => row.dataset.item === key).getBoundingClientRect().top
+	el.querySelector("button").click()
+	await nextTick()
+	scroller.scrollTop = 120 // they read on upwards while the turns are on their way
+	const before = topOf("u:11")
+	come()
+	await new Promise((resolve) => setTimeout(resolve, 20))
+	assert.equal(rows.length, 17)
+	assert.equal(topOf("u:11"), before)
+})
+
+test("reading steps keep their icons with a trailing chevron, compact steps still swap", async (t) => {
+	const flow = { options: {}, state: reactive({ sessionId: "s1", prefs: { separateToolCalls: true } }) }
+	const block = { thinking: "A note" }
+	const steps = [
+		{ call: { id: "a", name: "bash", arguments: { command: "pwd" } }, result: { content: "/example" } },
+		{ id: "b", thought: block },
+	]
+	const items = [{ kind: "group", key: "g", steps }, { kind: "thinking", key: "c", block }]
+	for (const reading of [true, false]) {
+		const { el } = mount(t, ThreadRows, { items, conversation: initialConversation(), reading }, flow)
+		await nextTick()
+		const buttons = el.querySelectorAll("button.flow-row")
+		assert.equal(buttons.length, 3)
+		for (const button of buttons) {
+			const icon = button.querySelector(".flow-step-icon")
+			assert.equal(!!icon.querySelector(".lucide-chevron-right"), !reading)
+			assert.equal(!!button.querySelector(".flow-step-text + .flow-trail"), reading)
+			button.click()
+			await nextTick()
+			assert.equal(icon.firstElementChild.classList.contains("opacity-0"), !reading)
+			assert.ok(button.querySelector(".lucide-chevron-right.rotate-90"))
+		}
+	}
 })
 
 test("a step's row is a native button in an app that registers Button for all its pages", async (t) => {

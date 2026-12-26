@@ -2,66 +2,54 @@
 	<div>
 		<NativeTag
 			:tag="expandable || link ? 'button' : 'div'"
-			class="flex w-full items-baseline gap-2.5 py-1.5 text-left"
+			class="flow-row flex w-full items-baseline gap-2.5 py-1.5 text-left"
 			:class="[expandable || link ? 'group cursor-pointer' : '', live ? 'flow-tool-live' : '']"
 			@click="link ? flow.openSubagent(subagentId(step.call)) : expandable && (open = !open)"
 		>
-			<!-- the icon gives way to a chevron on hover, and to the turned chevron while open -->
-			<span class="relative size-3.5 flex-none self-center text-ink-gray-5">
-				<span
-					class="size-3.5 transition-opacity"
-					:class="[icon, open ? 'opacity-0' : expandable || link ? 'group-hover:opacity-0' : '']"
-					aria-hidden="true"
-				/>
-				<span
-					v-if="expandable || link"
-					class="lucide-chevron-right absolute inset-0 size-3.5 transition-[opacity,transform]"
-					:class="open ? 'rotate-90 opacity-100' : 'opacity-0 group-hover:opacity-100'"
-					aria-hidden="true"
-				/>
-			</span>
-			<!-- one sentence in one colour: what ran, on what, and what came of it -->
-			<span class="flex min-w-0 items-baseline text-base text-ink-gray-6 group-hover:text-ink-gray-8">
-				<span class="min-w-0 truncate">
-					<template v-if="displaySegments.length">
-						<span
-							v-for="(segment, j) in displaySegments"
-							:key="j"
-							:class="
-								segment.sep
-									? 'text-ink-gray-4'
-									: step.call.name === 'bash' && segment.arg === 'command'
-										? 'font-mono text-sm'
-										: ''
-							"
-						>{{ segment.text }}</span>
-					</template>
-					<template v-else>
-						<span>{{ label }}</span>
-						<template v-if="subject">
-							<span class="text-ink-gray-4"> · </span>
-							<span :class="step.call.name === 'bash' || meta.codeSubject ? 'font-mono text-sm' : ''">{{ subject }}</span>
+			<StepLabel :icon="icon" :opens="expandable || link" :open="open">
+				<!-- one sentence in one colour: what ran, on what, and what came of it -->
+				<span class="flow-step-text flex min-w-0 items-baseline text-base text-ink-gray-6 group-hover:text-ink-gray-8">
+					<span class="min-w-0 truncate">
+						<template v-if="displaySegments.length">
+							<span
+								v-for="(segment, j) in displaySegments"
+								:key="j"
+								:class="
+									segment.sep
+										? 'text-ink-gray-4'
+										: step.call.name === 'bash' && segment.arg === 'command'
+											? 'font-mono text-sm'
+											: ''
+								"
+							>{{ segment.text }}</span>
 						</template>
-					</template>
+						<template v-else>
+							<span>{{ label }}</span>
+							<template v-if="subject">
+								<span class="text-ink-gray-4"> · </span>
+								<span :class="step.call.name === 'bash' || meta.codeSubject ? 'font-mono text-sm' : ''">{{ subject }}</span>
+							</template>
+						</template>
+					</span>
+					<!-- edits get a Codex-style colored diffstat; everything else the plain stat. Beside
+					     the text that shortens, not in it: a long row still says it failed -->
+					<span v-if="diffStat" class="flex-none">
+						<span class="whitespace-pre text-ink-gray-4"> · </span>
+						<span class="font-mono text-ink-green-6">+{{ diffStat.added }}</span>
+						<span class="ml-1 font-mono text-ink-red-6">-{{ diffStat.removed }}</span>
+					</span>
+					<span v-else-if="rowStat" class="flex-none">
+						<span class="whitespace-pre text-ink-gray-4"> · </span>
+						<span :class="statClass">{{ rowStat }}</span>
+					</span>
 				</span>
-				<!-- edits get a Codex-style colored diffstat; everything else the plain stat. Beside
-				     the text that shortens, not in it: a long row still says it failed -->
-				<span v-if="diffStat" class="flex-none">
-					<span class="whitespace-pre text-ink-gray-4"> · </span>
-					<span class="font-mono text-ink-green-6">+{{ diffStat.added }}</span>
-					<span class="ml-1 font-mono text-ink-red-6">-{{ diffStat.removed }}</span>
-				</span>
-				<span v-else-if="rowStat" class="flex-none">
-					<span class="whitespace-pre text-ink-gray-4"> · </span>
-					<span :class="statClass">{{ rowStat }}</span>
-				</span>
-			</span>
+			</StepLabel>
 		</NativeTag>
 
 		<div
 			v-if="open && expandable"
 			ref="payloadEl"
-			class="mb-1.5 overflow-hidden rounded-[10px] border border-outline-gray-1 bg-surface-base"
+			class="flow-detail mb-1.5 overflow-hidden rounded-[10px] border border-outline-gray-1 bg-surface-base"
 		>
 			<div v-if="meta.argsComponent && !resultView" class="border-b border-outline-gray-1">
 				<component :is="meta.argsComponent" :arguments="args" />
@@ -142,6 +130,7 @@ import {
 	subagentId,
 } from "../transcript.js"
 import { __ } from "../translate.js"
+import StepLabel from "./StepLabel.vue"
 import CopyButton from "./CopyButton.vue"
 import NativeTag from "./NativeTag.js"
 

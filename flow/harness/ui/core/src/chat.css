@@ -2,9 +2,9 @@
    once, after Tailwind's layers. Colors come exclusively from frappe-ui's themed CSS variables
    so dark mode follows [data-theme]. */
 
-/* the thread and the composer, one width whether the sidebar shows or not */
+/* the thread and the composer, one width whether the sidebar shows or not; a host sets `--flow-column` */
 .flow-column {
-	max-width: 800px;
+	max-width: var(--flow-column, 800px);
 }
 
 /* the composer, and the lists that open over it */
@@ -143,6 +143,12 @@
 	}
 }
 
+/* a message's button row and the reply's copy row are most of the gap between two messages already */
+.flow-thread > [data-prompt-key] + *,
+.flow-thread > [data-turn-copy] + [data-prompt-key] {
+	margin-top: -12px;
+}
+
 /* the per-turn copy row reveals when hovering the turn's last item (its
    previous sibling), itself, or via keyboard focus — same feel as the user
    bubble's hover copy. Scoped to the thread's direct children: a bare
@@ -168,6 +174,28 @@
 [data-flow-tabbing] .flow-thread > :focus-within > .flow-turn-time {
 	opacity: 1;
 }
+.flow-slot {
+	display: inline-flex;
+	flex: none;
+	width: 14px;
+	margin-right: 10px;
+	align-items: center;
+}
+.flow-trail {
+	display: none;
+}
+/* a small line (`ThreadLine`): the thread's size, past the button's own */
+.flow-line.flow-line {
+	@apply text-base;
+}
+/* (the button's own tighter leading would set its words apart from the other lines') */
+.flow-line > span {
+	line-height: inherit;
+}
+/* (two classes: a host colours all Markdown for its replies) */
+.flow-line-words.flow-md {
+	color: var(--ink-gray-6);
+}
 /* a message's own actions (the user bubble's time, rewind and copy) reveal on hovering it */
 .flow-hover-reveal {
 	opacity: 0;
@@ -177,7 +205,7 @@
 [data-flow-tabbing] .flow-hover-reveal:focus-visible {
 	opacity: 1;
 }
-/* touch screens have no hover: everything hover-revealed stays visible */
+/* touch screens have no hover: what is revealed on hover stays visible, but for the reading layout's copy and message actions, which a press brings */
 @media (hover: none) {
 	.flow-turn-copy,
 	.flow-turn-time,
@@ -367,6 +395,10 @@
 	background: var(--surface-gray-2);
 	color: var(--ink-gray-8);
 }
+/* on the ground of a message the same grey would not show */
+.bg-surface-gray-2 .flow-md :not(pre) > code {
+	background: var(--surface-gray-4);
+}
 .flow-md pre {
 	margin: 0.6em 0;
 	padding: 10px 12px;
@@ -555,4 +587,15 @@
 }
 .flow-prompt-rail::-webkit-scrollbar {
 	display: none;
+}
+
+/* the empty box's one row: after the +, the buttons follow the draft */
+.flow-one-line > * + * {
+	order: 2;
+}
+
+/* the words a find landed on (`markWords` in thread.js) */
+::highlight(flow-find) {
+	background-color: rgb(255 214 102 / 0.55);
+	color: inherit;
 }

@@ -3,18 +3,22 @@
 		<!-- a run of calls on one line: the latest calls while the run works, then what they did -->
 		<button
 			v-if="folded"
-			class="group flex w-full cursor-pointer items-baseline gap-2.5 pt-2 text-left md:pt-2.5"
+			class="flow-row group flex w-full cursor-pointer items-baseline gap-2.5 pt-2 text-left md:pt-2.5"
 			:class="open ? 'pb-1.5' : 'pb-2 md:pb-2.5'"
 			:aria-expanded="open"
 			@click="toggle"
 		>
-			<!-- the line is something to open, not a tool: a chevron in the icon's place -->
+			<!-- read, it has the icon of what it says, as the other small lines; else it is just something to open: a chevron -->
+			<span v-if="reading" class="flow-step-icon flex-none self-center text-ink-gray-5">
+				<LineIcon :icon="icon" />
+			</span>
 			<span
-				class="lucide-chevron-right size-3.5 flex-none self-center text-ink-gray-5 transition-transform"
+				v-else
+				class="flow-step-icon lucide-chevron-right size-3.5 flex-none self-center text-ink-gray-5 transition-transform"
 				:class="open ? 'rotate-90' : ''"
 				aria-hidden="true"
 			/>
-			<span class="flex min-w-0 items-baseline text-base text-ink-gray-6 group-hover:text-ink-gray-8">
+			<span class="flow-step-text flex min-w-0 items-baseline text-base text-ink-gray-6 group-hover:text-ink-gray-8">
 				<span class="min-w-0 truncate" :class="sealed ? '' : 'flow-shimmer'">{{ headline }}</span>
 				<!-- a finished run says so when calls in it failed, without being opened -->
 				<span v-if="sealed && failures" class="flex-none">
@@ -22,17 +26,19 @@
 					<span class="text-ink-red-5">{{ __("{0} failed", [failures]) }}</span>
 				</span>
 			</span>
+			<span class="lucide-chevron-right flow-trail ml-1 size-3.5 flex-none self-center text-ink-gray-5 transition-transform" :class="open ? 'rotate-90' : ''" aria-hidden="true" />
 		</button>
 		<!-- rows sit tight; the block's own padding keeps a run's gap to the text around it
 		     (opened, the line above supplies the top) -->
-		<div v-if="!folded || open" ref="rows" :class="folded ? 'pb-0.5 md:pb-1' : 'py-0.5 md:py-1'">
+		<div v-if="!folded || open" ref="rows" class="flow-rows" :class="folded ? 'pb-0.5 md:pb-1' : 'py-0.5 md:py-1'">
 			<template v-for="step in steps" :key="step.call ? step.call.id : step.id">
 				<ThoughtStep v-if="step.thought" :id="step.id" :block="step.thought" :live="!sealed && !!step.live" />
 				<ToolStep v-else :step="step" :live="!sealed && isLive(step)" />
 			</template>
 			<!-- results landed but the run continues (model deciding the next step): no row carries
 			     the live signal, so a trailing status line does, where the next row will land -->
-			<div v-if="tailLabel && !folded" class="py-1.5 text-base">
+			<div v-if="tailLabel && !folded" class="flow-row flow-step-text flex items-center gap-2.5 py-1.5 text-base">
+				<span v-if="reading" class="flow-step-icon flex-none"><LineIcon :icon="tailIcon" /></span>
 				<span class="flow-shimmer">{{ tailLabel }}</span>
 			</div>
 		</div>
@@ -43,12 +49,18 @@
 import { computed, inject, nextTick, ref } from "vue"
 
 import { usePanelOpen } from "../panels.js"
-import { compactDisplayText, displayText, liveLabelText, stepDecision, stepDoneLabel, stepLiveLabel } from "../transcript.js"
+import { compactDisplayText, displayText, liveLabelIcon, liveLabelText, stepDecision, stepDoneLabel, stepIcon, stepLiveLabel } from "../transcript.js"
 import { __ } from "../translate.js"
+import LineIcon from "./LineIcon.vue"
+import ThoughtIcon from "./ThoughtIcon.vue"
 import ThoughtStep from "./ThoughtStep.vue"
 import ToolStep from "./ToolStep.vue"
 
 const props = defineProps({
+	// drawn as its steps alone, with no line of the run's own to open
+	bare: { type: Boolean, default: false },
+	// in the reading layout: its lines have an icon
+	reading: { type: Boolean, default: false },
 	// the group's key: names its open state in the message list
 	id: { type: String, default: null },
 	steps: { type: Array, required: true },
@@ -77,16 +89,28 @@ const tailLabel = computed(() => {
 	return liveLabelText(props.liveLabel) ?? __("Working")
 })
 
+const waitIcon = (label) => (label === "Thinking" ? ThoughtIcon : liveLabelIcon(label))
+const tailIcon = computed(() => waitIcon(props.liveLabel))
+
 // One line for the run unless the user asked for every row (prefs.separateToolCalls): always
 // while it works, then only where it holds more than one call.
 const calls = computed(() => props.steps.filter((step) => step.call).length)
-const folded = computed(() => !flow?.state?.prefs?.separateToolCalls && (!props.sealed || calls.value > 1))
+const folded = computed(() => !props.bare && !flow?.state?.prefs?.separateToolCalls && (!props.sealed || calls.value > 1))
 // the latest call holds the line until the next one, so fast calls stay readable; only a real wait replaces it
 const WAITS = new Set(["Retrying", "Compacting context"])
 const headline = computed(() => {
 	if (props.sealed) return doneLine()
 	if (!runningStep.value && WAITS.has(props.liveLabel)) return liveLabelText(props.liveLabel)
 	return latestCalls() ?? tailLabel.value ?? __("Thinking")
+})
+
+// the icon of what the headline says: the running or latest call's own, else the wait's; a run that ended has the steps line's
+const icon = computed(() => {
+	if (props.sealed) return "lucide-list-tree"
+	if (!runningStep.value && WAITS.has(props.liveLabel)) return liveLabelIcon(props.liveLabel)
+	const step = props.steps.findLast((step) => step.call)
+	if (step) return present(step).icon ?? stepIcon(step.call.name)
+	return tailLabel.value ? tailIcon.value : ThoughtIcon
 })
 
 // calls that errored or the user refused
@@ -122,6 +146,11 @@ function doneLine() {
 function callParts(step) {
 	const call = step.call
 	const meta = present(step)
+	// a command that says what it does needs no verb before it
+	const said = call.name === "bash" && call.display?.find((segment) => segment.arg === "description")
+	if (said) return [said.text, ""]
+	// a host whose readers do not think in files says the whole line itself
+	if (meta.line) return meta.line
 	if (call.display?.length || !meta.label) {
 		const line = compactDisplayText(stepLiveLabel(call), flow?.state?.session?.config?.cwd)
 		const at = call.display?.findIndex((segment) => segment.arg) ?? -1

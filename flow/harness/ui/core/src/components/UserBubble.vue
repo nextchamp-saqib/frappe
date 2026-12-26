@@ -1,8 +1,9 @@
 <template>
-	<!-- pb-7 reserves the button row inside this component's own box, so the
-	     absolute buttons can never overlap the next message -->
-	<div class="group relative flex justify-end pb-7">
-		<div class="flow-prose max-w-[76%] rounded-7 bg-surface-gray-2 px-3.5 py-2.5 text-ink-gray-9">
+	<!-- pb-6 reserves the button row inside this component's own box, so the
+	     absolute buttons can never overlap the next message; read, they stand beside the words and take no height -->
+	<div class="group relative flex justify-end" :class="!reading && 'pb-6'">
+		<div class="flow-prose max-w-[76%] rounded-7 bg-surface-gray-2 px-3.5 py-2.5 text-ink-gray-9" :class="takenBack && 'opacity-50'">
+			<slot />
 			<div v-if="imageTiles.length" class="flex flex-wrap gap-1.5" :class="hasText || chips.length ? 'mb-2' : ''">
 				<button
 					v-for="item in imageTiles"
@@ -31,17 +32,18 @@
 			<div
 				v-if="hasText"
 				ref="textEl"
-				class="whitespace-pre-wrap break-words"
+				class="break-words"
+				data-message-text
 				:class="expanded ? '' : 'line-clamp-[12]'"
 			><div
 					v-if="quotes.length"
-					class="flex flex-col gap-2"
+					class="flex flex-col gap-2 whitespace-pre-wrap"
 					:class="body ? 'mb-2' : ''"
 				><blockquote
 						v-for="(quote, i) in quotes"
 						:key="i"
 						class="border-l-2 border-outline-gray-2 pl-3 text-ink-gray-6"
-					>{{ quote }}</blockquote></div><span v-for="(part, i) in parts" :key="i" :class="{ 'text-ink-blue-6': part.skill }">{{ part.text }}</span></div>
+					>{{ quote }}</blockquote></div><MarkdownContent v-if="body" :text="drawn" as-typed /></div>
 			<button
 				v-if="clampable"
 				class="mt-1.5 text-sm-medium text-ink-gray-5 hover:text-ink-gray-8"
@@ -50,7 +52,8 @@
 				{{ expanded ? __("Show less") : __("Show more") }}
 			</button>
 		</div>
-		<span class="absolute bottom-0 right-0.5 flex items-center gap-1">
+		<span class="flex items-center gap-1" :class="reading ? 'order-first mr-1.5 self-end' : 'absolute bottom-0 right-0.5'">
+			<span v-if="takenBack" class="mr-1 text-sm text-ink-gray-5">{{ __("Taken back") }}</span>
 			<span v-if="time" class="flow-hover-reveal mr-1 text-ink-gray-4" :class="layout.phone ? 'text-sm' : 'text-xs md:text-sm'">{{ time }}</span>
 			<Button
 				v-if="rewindable"
@@ -74,10 +77,11 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue"
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { Button, dialog } from "frappe-ui"
 
 import { layout } from "../layout.js"
+import { markSkill } from "../markdown.js"
 import {
 	codeRefLabel,
 	formatTime,
@@ -91,10 +95,17 @@ import {
 import { __ } from "../translate.js"
 import CopyButton from "./CopyButton.vue"
 import ImageViewer from "./ImageViewer.vue"
+import MarkdownContent from "./MarkdownContent.vue"
 
 const props = defineProps({ entry: { type: Object, required: true } })
 const flow = inject("flow")
-const time = computed(() => formatTime(props.entry.ts))
+const reading = Boolean(flow.options?.reading)
+const time = computed(() => formatTime(props.entry.ts, flow.options?.timeZone))
+// the host took back the message that began this run: it stands, and the agent does not act on it
+const takenBack = computed(() => {
+	const run = flow.state?.conversation?.runOf?.[props.entry.seq]
+	return !!run && (flow.options?.takenBack?.value ?? []).includes(run)
+})
 const text = computed(() => userText(props.entry)) // full text, for copy
 const attachments = computed(() => userAttachments(props.entry))
 const split = computed(() => splitCodeRefs(text.value))
@@ -112,9 +123,11 @@ const rewindable = computed(
 		!flow.state.session?.read_only,
 )
 // skill commands stay blue, as in the composer; a bubble still sending knows only the catalog
-const parts = computed(() => {
+const drawn = computed(() => {
 	const sending = props.entry.seq == null ? (flow.state.skills ?? []).map((skill) => skill.name) : []
 	return skillSegments(body.value, invokedSkills(props.entry) ?? sending)
+		.map((part) => (part.skill ? markSkill(part.text) : part.text))
+		.join("")
 })
 // images stage as full previews on their own row; code refs and files share one row of chips
 const imageTiles = computed(() => attachments.value.filter((item) => previews.value[item.id]))
@@ -159,6 +172,12 @@ onBeforeUnmount(() => {
 // show the toggle only when the 12-line clamp actually truncated, measured again when the
 // thread narrows (a panel opening, a phone turning)
 const expanded = ref(false)
+// a find that landed on this message opens it, so that the words it found are in sight
+watch(
+	() => flow.state.jump,
+	(jump) => jump?.ready && jump.words && jump.seq === props.entry?.seq && (expanded.value = true),
+	{ immediate: true },
+)
 const textEl = ref(null)
 const clampable = ref(false)
 let resizer = null

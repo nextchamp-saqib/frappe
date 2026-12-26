@@ -235,11 +235,12 @@ const frappeUI = moduleURL(`
 	export { default as Spinner } from ${JSON.stringify(stubURL("Spinner"))}
 `)
 const components = new Set([
-	"Composer.vue", "ToolStep.vue", "ToolGroup.vue", "ApprovalCard.vue", "MessageList.vue", "ModelButton.vue",
+	"Composer.vue", "ToolStep.vue", "ToolGroup.vue", "ApprovalCard.vue", "MessageList.vue", "ThreadRows.vue", "ModelButton.vue",
 	"SettingsDialog.vue", "SettingsPage.vue", "UserBubble.vue", "TurnFold.vue", "ThinkingBlock.vue", "ThoughtStep.vue",
 	"SubagentView.vue", "TranscriptDialog.vue", "WorkspacePanel.vue", "FilesBar.vue", "FileTree.vue", "LoadingState.vue", "AddToChat.vue",
 	"EditorView.vue", "ChatMenu.vue", "PresetButton.vue", "SuggestedReplies.vue", "ChatHistory.vue", "TitleField.vue", "KeyButton.vue",
-	"ChatSearch.vue",
+	"ChatSearch.vue", "AskInline.vue", "AskThing.vue", "ThingParts.vue", "ThingValue.vue", "AskBeside.vue", "MarkdownContent.vue",
+	"ThreadLine.vue", "LineIcon.vue", "StepLabel.vue", "AskDetails.vue", "AppLine.vue",
 ])
 const compiled = new Map()
 
