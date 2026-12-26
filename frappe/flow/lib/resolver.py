@@ -62,6 +62,7 @@ def _resolve_module(doc: FlowTool) -> Tool:
 			background=obj.background,
 			needs_user=obj.needs_user,
 			display_template=obj.display_template,
+			private=obj.private,
 		)
 	if callable(obj):
 		return _build_tool(doc, build_schema(obj), obj)
@@ -89,6 +90,7 @@ def _build_tool(
 	background: Any = None,
 	needs_user: bool = False,
 	display_template: str | None = None,
+	private: bool = False,
 ) -> Tool:
 	return Tool(
 		name=tool_call_name(doc.name),
@@ -102,6 +104,7 @@ def _build_tool(
 		background=background if callable(background) else bool(doc.background),
 		needs_user=needs_user,
 		display_template=display_template,
+		private=private,
 	)
 
 

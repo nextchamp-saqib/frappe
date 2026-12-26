@@ -47,6 +47,13 @@ def write_then_fail(*, ctx: ToolContext) -> None:
 	raise ValueError("after writing")
 
 
+@tool
+def refuse(name: str, *, ctx: ToolContext) -> None:
+	"""Shows a notice, then fails a permission check, which raises with no text of its own."""
+	frappe.msgprint("Checked the owner's roles.")
+	frappe.get_doc("ToDo", name).check_permission("write")
+
+
 @tool(background=lambda args: args.get("slow"))
 def maybe_later(slow: bool = False, *, ctx: ToolContext) -> str:
 	"""The user this tool runs as; queued only when slow."""
@@ -58,6 +65,13 @@ def later(*, ctx: ToolContext) -> Pending:
 	"""Answers under the call's token later."""
 	frappe.flags.later_token = ctx.result_token
 	return Pending(timeout=7)
+
+
+@tool
+def tells_the_chat(*, ctx: ToolContext) -> str:
+	"""Answer the model, and tell the chat what was saved."""
+	ctx.details["saved"] = [{"name": "Address Pune"}]
+	return "saved"
 
 
 @tool
@@ -84,9 +98,21 @@ class TestToolCallback(IntegrationTestCase):
 				.name
 			)
 		self.owner = owner
-		for slug in ("whoami", "maybe_later", "write_then_fail", "callback_context", "later"):
-			self.flow_tool(slug, type="Imported", import_path=f"{MODULE}.{slug}")
-		self.flow_tool("boom", type="Script", code=BOOM)
+		for slug in (
+			"whoami",
+			"maybe_later",
+			"write_then_fail",
+			"refuse",
+			"callback_context",
+			"later",
+			"tells_the_chat",
+		):
+			self.flow_tool(
+				slug,
+				type="Imported",
+				import_path=f"{MODULE}.{slug}",
+			)
+		self.flow_tool("boom", type="Script", code=BOOM, requires_confirmation=1)
 		self.flow_tool("whoami_later", type="Script", code=WHOAMI, background=1)
 		model = frappe.get_doc(
 			{
@@ -110,8 +136,10 @@ class TestToolCallback(IntegrationTestCase):
 			"whoami_later",
 			"maybe_later",
 			"write_then_fail",
+			"refuse",
 			"callback_context",
 			"later",
+			"tells_the_chat",
 			"boom",
 		)
 		self.agent = frappe.get_doc(
@@ -187,6 +215,14 @@ class TestToolCallback(IntegrationTestCase):
 		finally:
 			del frappe.local.request
 
+	def test_a_tool_tells_the_chat_details_the_model_never_reads(self):
+		self.assertEqual(
+			self.call("tells_the_chat"),
+			{"content": "saved", "is_error": False, "details": {"saved": [{"name": "Address Pune"}]}},
+		)
+		# a tool that tells nothing gives no details
+		self.assertNotIn("details", self.call("callback_context"))
+
 	def test_a_wrong_or_missing_token_is_401(self):
 		self.assertEqual(frappe.AuthenticationError.http_status_code, 401)
 		for token in ("wrong", "", None):
@@ -208,7 +244,7 @@ class TestToolCallback(IntegrationTestCase):
 		# last: a failing tool rolls the whole transaction back
 		result = self.call("read_records", {"doctype": "Error Log"})
 		self.assertTrue(result["is_error"])
-		self.assertIn("Permission", result["content"])
+		self.assertIn("No permission for Error Log", result["content"])
 		self.assertEqual(frappe.session.user, "Administrator")
 
 	def test_the_terminal_callback_syncs_once_as_the_session_owner(self):
@@ -334,6 +370,13 @@ class TestToolCallback(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("ToDo", {"description": "callback-rollback"}))
 		frappe.db.after_commit.run()
 		self.assertFalse(frappe.flags.after_commit_ran)
+
+	def test_a_refusal_is_the_frameworks_message_with_its_notices(self):
+		todo = frappe.get_doc({"doctype": "ToDo", "description": "not the owner's"}).insert()
+		result = self.call("refuse", {"name": todo.name})
+		self.assertTrue(result["is_error"])
+		self.assertTrue(result["content"].startswith(f"You need the 'write' permission on ToDo {todo.name}"))
+		self.assertIn("\nChecked the owner's roles.", result["content"])
 
 	def test_a_background_tool_is_queued_and_its_job_posts_the_result(self):
 		for configured, timeout in ((None, JOB_TIMEOUT), (3600, 3600)):

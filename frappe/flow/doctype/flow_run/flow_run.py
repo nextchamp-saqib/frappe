@@ -8,6 +8,7 @@ from typing import Any
 
 import frappe
 from frappe import _
+from frappe.flow.lib.private import run_over
 from frappe.model.document import Document
 
 JSON_FIELDS = ("tool_calls", "questions", "usage")
@@ -45,6 +46,10 @@ class FlowRun(Document):
 	def validate(self):
 		self._validate_json_fields()
 		self._validate_status_invariants()
+
+	def on_update(self):
+		if self.status != "Running" and self.has_value_changed("status"):
+			run_over(self.session)
 
 	def on_trash(self):
 		# a chat's transcript names its runs, so a run goes only when its chat does

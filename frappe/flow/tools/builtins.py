@@ -16,6 +16,7 @@ from frappe.api import discovery
 from frappe.core.doctype.server_script.server_script_utils import get_server_script_map
 from frappe.database.query import COMMA_PATTERN
 from frappe.database.utils import DefaultOrderBy
+from frappe.flow.lib import private
 from frappe.flow.lib.tool import Pending, Tool, ToolContext, tool
 from frappe.flow.utils.safe_exec import safe_exec
 from frappe.handler import run_server_script
@@ -37,6 +38,7 @@ _LIFECYCLE_BY_DOCSTATUS = {0: "submit", 1: "cancel", 2: "amend"}
 SOURCE_TOOL_SLUGS = frozenset({"read", "grep"})
 SUBAGENT_TOOL_SLUG = "subagent"
 SCREEN_TOOL_SLUG = "read_screen"
+PRIVATE_TOOL_SLUG = "ask_private"
 SCREEN_EVENT = "flow:read_screen"
 SCREEN_TIMEOUT = 20  # seconds the user's panel has to answer
 SERVER_TOOL_SLUGS = SOURCE_TOOL_SLUGS | {SUBAGENT_TOOL_SLUG, "web_fetch", "web_search"}
@@ -1229,6 +1231,19 @@ def read_screen(*, ctx: ToolContext) -> Pending:
 	return Pending(timeout=SCREEN_TIMEOUT)
 
 
+@tool(display_template="Asking for {title}", private=True, description=private.DESCRIPTION)
+def ask_private(
+	title: str,
+	reason: str,
+	inputs: list[dict],
+	link: str = "",
+	link_label: str = "",
+	*,
+	ctx: ToolContext,
+) -> Pending:
+	return private.ask(title, reason, inputs, link, link_label, ctx)
+
+
 def _undo_batch(record: str, error: Exception, ctx: ToolContext) -> NoReturn:
 	"""Undo every write since the batch began, then fail naming the record that broke it."""
 	try:
@@ -1392,6 +1407,7 @@ BUILTIN_TOOLS: list[Tool] = [
 	call_api,
 	execute,
 	read_screen,
+	ask_private,
 	request_secret,
 ]
 

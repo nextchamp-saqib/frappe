@@ -14,8 +14,10 @@ import frappe
 from frappe import _
 from frappe.auth import set_agent
 from frappe.flow.daemon.client import DaemonClient, DaemonError
+from frappe.flow.lib import private
 from frappe.flow.lib.session import call_on_complete, sync_with_retry
 from frappe.flow.lib.tool import Pending, ToolContext
+from frappe.flow.tools.builtins import error_message
 
 if TYPE_CHECKING:
 	from frappe.flow.lib.tool import Tool
@@ -35,6 +37,13 @@ def callback(callback_type: str, **payload) -> dict:
 		return tool_callback(**payload)
 	if callback_type == "run_ended":
 		return run_ended_callback(**payload)
+	if callback_type == "private_printed":
+		for handler in frappe.get_hooks("flow_private_printed"):
+			frappe.get_attr(handler)(payload["session_id"], payload["result_token"], payload["engine"], payload["where"])
+		return {}
+	if callback_type == "tool_over":
+		private.over(payload["session_id"], payload["result_token"], payload.get("why"))
+		return {}
 	frappe.throw(_("Unknown callback type {0}.").format(callback_type))
 
 
@@ -62,13 +71,14 @@ def tool_callback(
 		return _error(_("The session's owner is disabled."))
 	user, lang = frappe.session.user, frappe.local.lang
 	frappe.set_user(session.owner)  # tools run with the owner's permissions; nosemgrep: frappe-setuser
+	frappe.clear_messages()  # a refusal's notices are this call's own
 	frappe.set_user_lang(session.owner)
 	try:
 		return _dispatch(session_id, agent, tool, args or {}, mode, result_token)
 	except Exception as exc:
 		# the whole transaction, so webhooks and jobs its writes queued for after commit go too
 		frappe.db.rollback()
-		return _error(str(exc).strip() or type(exc).__name__)
+		return _error(error_message(exc))
 	finally:
 		frappe.set_user(user)  # nosemgrep: frappe-setuser
 		frappe.local.lang = lang
@@ -129,8 +139,11 @@ def _dispatch(
 	ctx = ToolContext(session_id=session_id, agent=agent, user=frappe.session.user, result_token=result_token)
 	result = tool(**args, ctx=ctx)
 	if isinstance(result, Pending):
-		return {"pending": True, "timeout": result.timeout}
-	return {"content": _text(result), "is_error": False}
+		return {"pending": True, **{key: value for key, value in vars(result).items() if value is not None}}
+	out = {"content": _text(result), "is_error": False}
+	if ctx.details:
+		out["details"] = json.loads(json.dumps(ctx.details, default=str))
+	return out
 
 
 def _enqueue(session_id: str, agent: str, tool: str, args: dict, result_token: str) -> dict:
