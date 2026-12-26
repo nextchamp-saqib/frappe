@@ -42,6 +42,7 @@ from frappe.database.sqlite.schema import SQLiteTable, quote_identifier
 from frappe.database.utils import FallBackDateTimeStr, convert_backtick_identifiers
 from frappe.utils import CallbackManager, format_timedelta, get_datetime, get_table_name, now
 
+WAL_SIZE_LIMIT = 64 * 1024 * 1024  # the write-ahead log never shrinks by itself
 _TRANSPILABLE_STATEMENTS = (exp.Select, exp.Insert, exp.Update, exp.Delete, exp.Union)
 
 
@@ -143,6 +144,10 @@ class SQLiteExceptionUtil:
 
 class SQLiteDatabase(SQLiteExceptionUtil, Database):
 	REGEX_CHARACTER = "regexp"
+	_holds_writer_lock = False  # this transaction began immediate or has written
+	_changes_at_begin = 0  # the connection's `total_changes` when this transaction began
+	_savepoints: tuple | list = ()  # open in this transaction while it holds no writer lock
+	_streaming_cursors = 0
 	default_port = None
 	MAX_ROW_SIZE_LIMIT = None
 	SequenceGeneratorLimitExceeded = SequenceGeneratorLimitExceeded
@@ -175,6 +180,7 @@ class SQLiteDatabase(SQLiteExceptionUtil, Database):
 			"journal_mode": "WAL",
 			"synchronous": "OFF" if frappe.in_test else "NORMAL",
 			"busy_timeout": DEFAULT_BUSY_TIMEOUT_SECONDS * 1000,
+			"journal_size_limit": WAL_SIZE_LIMIT,
 		}
 		if frappe.in_test:
 			pragmas.update(
@@ -580,7 +586,85 @@ class SQLiteDatabase(SQLiteExceptionUtil, Database):
 			# semantics, but is safely a no-op when no transaction is active.
 			self._conn.commit()
 			return self._cursor
-		return self._cursor.execute(query, values)
+		statement = statement_kind(query)
+		if not self._conn.in_transaction:  # whatever ended the last one: this statement may begin the next
+			self._holds_writer_lock, self._savepoints = False, []
+			self._changes_at_begin = self._conn.total_changes
+		if statement == "write":
+			self.take_writer_lock()
+		result = self._cursor.execute(query, values)
+		if statement == "begin":
+			self._holds_writer_lock = bool(IMMEDIATE_BEGIN.match(query))
+			self._changes_at_begin = self._conn.total_changes
+			self._savepoints = []
+		elif statement == "write":
+			self._holds_writer_lock = self._conn.in_transaction
+		elif statement == "savepoint" and not self._holds_writer_lock:
+			self._keep_savepoint(query)
+		return result
+
+	def _keep_savepoint(self, query: str) -> None:
+		"""Savepoints open in a transaction that holds no writer lock yet, for `take_writer_lock` to open again."""
+		if not (match := SAVEPOINT_STATEMENT.match(query)):
+			return
+		action, name = match[1].lower(), match[2]
+		if not self._conn.in_transaction:
+			self._savepoints = []
+		elif action == "savepoint":
+			self._savepoints = [*self._savepoints, name]
+		elif name in self._savepoints:
+			# a release drops the savepoint and those after it; a rollback to it keeps it
+			at = self._savepoints.index(name)
+			self._savepoints = self._savepoints[: at + (0 if action.startswith("release") else 1)]
+
+	def take_writer_lock(self, *, begin: bool = False, wait: bool = True) -> None:
+		"""Hold SQLite's one writer lock from here to the end of the transaction, waiting up to the busy timeout.
+
+		SQLite lets one connection write at a time. A transaction that began deferred and has read can not wait for
+		that lock at its first write: it fails at once with "database is locked", whatever the busy timeout, because
+		its snapshot may already be stale. So before it writes, or reads for update, a transaction that has written
+		nothing ends its read-only part and begins again holding the lock, with its open savepoints. What it read
+		stays read, as a plain read in MariaDB may be older than the row it then writes; a read for update comes after
+		this, so it is the latest. A transaction that has written, or began immediate, holds the lock already.
+
+		`begin`: outside a transaction, begin one that holds it (a read for update); a plain write there takes the lock
+		at its start and waits for it by itself. `wait=False`: fail at once if another holds it.
+		"""
+		conn = self._conn
+		if getattr(self, "_read_only_connection", False):
+			return
+		was_in_transaction = conn.in_transaction
+		if was_in_transaction:
+			if (
+				self._holds_writer_lock
+				or conn.total_changes != self._changes_at_begin  # wrote in a way not told apart above
+				or self._streaming_cursors  # a streaming read would end with the transaction: an upgrade in place
+			):
+				return
+			conn.rollback()
+		elif not begin:
+			self._holds_writer_lock = False
+			return
+		savepoints = self._savepoints if was_in_transaction else []
+		busy_timeout = None if wait else conn.execute("PRAGMA busy_timeout").fetchone()[0]
+		try:
+			if busy_timeout is not None:
+				conn.execute("PRAGMA busy_timeout = 0")
+			self._cursor.execute("BEGIN IMMEDIATE")
+			self._holds_writer_lock = True
+		except sqlite3.OperationalError:
+			self._holds_writer_lock = False
+			if was_in_transaction:
+				self._cursor.execute("BEGIN")  # in a transaction still, as the caller was, for its rollback
+			raise
+		finally:
+			if busy_timeout is not None:
+				conn.execute(f"PRAGMA busy_timeout = {busy_timeout}")
+			self._changes_at_begin = conn.total_changes
+			if conn.in_transaction:
+				for name in savepoints:
+					self._cursor.execute(f"SAVEPOINT {name}")
+			self._savepoints = [] if self._holds_writer_lock else savepoints
 
 	@contextmanager
 	def unbuffered_cursor(self):
@@ -591,9 +675,11 @@ class SQLiteDatabase(SQLiteExceptionUtil, Database):
 		original_cursor = self._cursor
 		streaming_cursor = self._conn.cursor()
 		self._cursor = streaming_cursor
+		self._streaming_cursors += 1
 		try:
 			yield
 		finally:
+			self._streaming_cursors -= 1
 			self._cursor = original_cursor
 			streaming_cursor.close()
 
@@ -620,6 +706,21 @@ class SQLiteDatabase(SQLiteExceptionUtil, Database):
 
 	def sql(self, *args, **kwargs):
 		query = args[0] if args else kwargs.get("query")
+		for_update = kwargs.pop("_for_update", False)
+		if isinstance(query, str) and (lock := TRAILING_LOCK_CLAUSE.search(query)):
+			for_update = "nowait" if (lock[1] or "").strip().lower() == "nowait" else True
+		elif isinstance(query, QueryBuilder) and query.__dict__.get("_for_update", False):
+			for_update = "nowait" if query.__dict__.get("_for_update_nowait") else True
+		if for_update:
+			# SQLite has no row locks: a read for update takes the one writer lock first, so it reads the latest
+			if not self._conn:
+				self.connect()
+			try:
+				self.take_writer_lock(begin=True, wait=for_update != "nowait")
+			except sqlite3.OperationalError as e:
+				if self.is_timedout(e):
+					raise frappe.QueryTimeoutError(e) from e
+				raise
 		skip_transpilation = kwargs.pop("_skip_sqlite_transpilation", False) or isinstance(
 			query, QueryBuilder
 		)
@@ -902,6 +1003,32 @@ def _reorder_positional_parameters(values, positional_parameter_order: tuple[int
 
 	reordered = (values[index] for index in positional_parameter_order)
 	return list(reordered) if isinstance(values, list) else tuple(reordered)
+
+
+LEADING_COMMENTS = re.compile(r"\s*(?:/\*.*?\*/\s*|--[^\n]*(?:\n|$)\s*)*", re.DOTALL)
+STATEMENT_KEYWORD = re.compile(r"[A-Za-z]*")
+# statements that need the writer lock: SQLite gives it to one connection at a time
+WRITE_KEYWORDS = frozenset(("insert", "update", "delete", "replace", "create", "alter", "drop"))
+CTE_WRITE = re.compile(r"\)\s*(insert|update|delete|replace)\b", re.IGNORECASE)
+IMMEDIATE_BEGIN = re.compile(r"\s*begin\s+(immediate|exclusive)\b", re.IGNORECASE)
+SAVEPOINT_STATEMENT = re.compile(
+	r"\s*(savepoint|release(?:\s+savepoint)?|rollback\s+to(?:\s+savepoint)?)\s+([`\"\w]+)", re.IGNORECASE
+)
+
+
+def statement_kind(query: str) -> str:
+	""" "write", "begin", "savepoint" (one that opens, releases or rolls back to one) or "other"."""
+	start = LEADING_COMMENTS.match(query).end()
+	keyword = STATEMENT_KEYWORD.match(query, start)[0].lower()
+	if keyword in WRITE_KEYWORDS or (keyword == "with" and CTE_WRITE.search(query)):
+		return "write"
+	if keyword == "begin":
+		return "begin"
+	if keyword in ("savepoint", "release") or (
+		keyword == "rollback" and SAVEPOINT_STATEMENT.match(query, start)
+	):
+		return "savepoint"
+	return "other"
 
 
 TRAILING_LOCK_CLAUSE = re.compile(r"\s+for\s+update(\s+nowait|\s+skip\s+locked)?\s*;?\s*$", re.IGNORECASE)

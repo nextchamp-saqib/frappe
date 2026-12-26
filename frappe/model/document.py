@@ -526,7 +526,7 @@ def get_docs(
 		(df.fieldname, df.options) for df in meta.get_table_fields() if not is_virtual_doctype(df.options)
 	]
 	controller = get_controller(doctype)
-	lock_rows = for_update and frappe.db.db_type != "sqlite"
+	lock_rows = for_update  # on SQLite, the one writer lock before the first chunk is read
 
 	iterator = _get_docs_generator(
 		doctype,
@@ -848,9 +848,8 @@ class Document(_DocumentBase):
 
 		else:
 			if not is_doctype and isinstance(self.name, str | int):
-				for_update = ""
-				if self.flags.for_update and frappe.db.db_type != "sqlite":
-					for_update = "FOR UPDATE"
+				# on SQLite the clause takes the one writer lock before the read, and is then dropped
+				for_update = "FOR UPDATE" if self.flags.for_update else ""
 				# Fast path - use raw SQL to avoid QB/ORM overheads.
 				d = frappe.db.sql(
 					"SELECT * FROM {table_name} WHERE `name` = %s {for_update}".format(

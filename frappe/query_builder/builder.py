@@ -118,6 +118,17 @@ class RecursiveSQLLiteQueryBuilder(RecursiveCTEMixin, SQLLiteQueryBuilder):
 		return newone
 
 	@builder
+	def for_update(self, nowait: bool = False, skip_locked: bool = False, of: tuple[str, ...] = ()):
+		# SQLite has no row locks: the statement carries no clause, and `SQLiteDatabase.sql` takes the one writer lock
+		# before the read instead, so what is read for update is the latest and stays so until the commit. It can not
+		# skip what is locked: `skip_locked` waits for the lock.
+		self._for_update = True
+		self._for_update_nowait = nowait
+
+	def _for_update_sql(self, **kwargs) -> str:
+		return ""
+
+	@builder
 	def on_conflict(self, *target_fields: str | Term):
 		if not self._insert_table:
 			raise QueryException("On conflict only applies to insert query")

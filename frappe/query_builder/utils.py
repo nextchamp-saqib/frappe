@@ -189,10 +189,15 @@ def execute_query(query, *args, _db=None, **kwargs):
 	fields = query.__dict__.get("_fields_list", [])
 	child_queries = query.__dict__.get("_child_queries")
 	name_field_injected = query.__dict__.get("_name_field_injected", False)
+	for_update = query.__dict__.get("_for_update", False) and (
+		"nowait" if query.__dict__.get("_for_update_nowait") else True
+	)
 	query, params = prepare_query(query)
 	if db.db_type == "sqlite":
 		# The SQLite query builder already emitted the target dialect.
 		kwargs["_skip_sqlite_transpilation"] = True
+		if for_update:
+			kwargs["_for_update"] = for_update
 	result = db.sql(query, params, *args, **kwargs)  # nosemgrep
 
 	if child_queries and result:

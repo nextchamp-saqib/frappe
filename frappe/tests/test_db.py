@@ -36,6 +36,29 @@ class TestDB(IntegrationTestCase):
 		self.assertEqual(frappe.db.sql("PRAGMA busy_timeout")[0][0], 15_000)
 
 	@run_only_if(db_type_is.SQLITE)
+	def test_sqlite_cuts_back_a_wal_grown_past_its_limit(self):
+		import tempfile
+		from pathlib import Path
+
+		from frappe.database.sqlite.database import WAL_SIZE_LIMIT
+
+		with tempfile.TemporaryDirectory() as directory:
+			(Path(directory) / "db").mkdir()
+			log = Path(directory) / "db" / "wal_test.db-wal"
+			with patch.object(frappe, "get_site_path", return_value=directory):
+				connection = get_db(cur_db_name="wal_test").get_connection()
+			self.addCleanup(connection.close)
+			connection.execute("create table probe (value blob)")
+			connection.execute("insert into probe values (zeroblob(?))", (WAL_SIZE_LIMIT,))
+			connection.commit()
+			self.assertGreater(log.stat().st_size, WAL_SIZE_LIMIT)
+
+			connection.execute("PRAGMA wal_checkpoint").fetchall()
+			connection.execute("insert into probe values (1)")
+			connection.commit()
+			self.assertLessEqual(log.stat().st_size, WAL_SIZE_LIMIT)
+
+	@run_only_if(db_type_is.SQLITE)
 	def test_sqlite_restore_discards_wal_of_replaced_database(self):
 		import tempfile
 		from pathlib import Path
@@ -2997,7 +3020,6 @@ class TestConcurrency(IntegrationTestCase):
 			name = frappe.db.get_value("User", "Administrator", for_update=True, skip_locked=True)
 			self.assertFalse(name)
 
-	@unimplemented_for(db_type_is.SQLITE)
 	@timeout(5, "Lock timeout should have been 0")
 	def test_no_wait(self):
 		with self.primary_connection():
@@ -3026,6 +3048,100 @@ class TestConcurrency(IntegrationTestCase):
 			self.assertRaises(frappe.QueryTimeoutError, frappe.delete_doc, note.doctype, note.name)
 
 	@run_only_if(db_type_is.SQLITE)
+	@timeout(10, "the write waited the whole busy timeout")
+	def test_sqlite_read_then_write_waits_for_the_writer(self):
+		"""A transaction that began deferred and has read waits for another writer at its first write."""
+		import threading
+		import time
+
+		note = frappe.get_doc(doctype="Note", title=frappe.generate_hash(), content="original").insert()
+		frappe.db.commit()
+		path = str(frappe.db.get_db_path())
+		holding = threading.Event()
+
+		def other_writer():
+			conn = sqlite3.connect(path, isolation_level=None)
+			conn.execute("BEGIN IMMEDIATE")
+			conn.execute("UPDATE tabNote SET content = 'other' WHERE name = ?", (note.name,))
+			holding.set()
+			time.sleep(0.5)
+			conn.execute("COMMIT")
+			conn.close()
+
+		with self.secondary_connection():
+			frappe.db.get_value(
+				"Note", note.name, "content"
+			)  # a deferred transaction that has read, as a job's
+			writer = threading.Thread(target=other_writer)
+			writer.start()
+			holding.wait()
+			start = time.monotonic()
+			frappe.db.set_value("Note", note.name, "title", "after the wait")
+			waited = time.monotonic() - start
+			frappe.db.commit()
+			writer.join()
+
+		self.assertGreater(waited, 0.3)
+		self.assertEqual(
+			frappe.db.get_value("Note", note.name, ["title", "content"]), ("after the wait", "other")
+		)
+
+	@run_only_if(db_type_is.SQLITE)
+	def test_sqlite_taking_the_writer_keeps_what_was_written(self):
+		"""Before a write the layer may end a transaction's read-only part; one that has written in any form keeps it."""
+		notes = [
+			frappe.get_doc(doctype="Note", title=frappe.generate_hash(), content="old").insert()
+			for _ in range(3)
+		]
+		frappe.db.commit()
+		frappe.db.get_value("Note", notes[0].name, "content")
+		frappe.db.sql(
+			"WITH x AS (SELECT 'with' AS v) UPDATE tabNote SET content = (SELECT v FROM x) WHERE name = %s",
+			notes[0].name,
+		)
+		frappe.db.sql("/* a comment */ UPDATE tabNote SET content = 'comment' WHERE name = %s", notes[1].name)
+		frappe.db.set_value("Note", notes[2].name, "content", "plain")
+		frappe.db.commit()
+		self.assertEqual(
+			[frappe.db.get_value("Note", n.name, "content") for n in notes], ["with", "comment", "plain"]
+		)
+
+	@run_only_if(db_type_is.SQLITE)
+	def test_sqlite_savepoint_takes_no_writer_and_survives_it(self):
+		note = frappe.get_doc(doctype="Note", title=frappe.generate_hash(), content="old").insert()
+		frappe.db.commit()
+		timeout = frappe.db.get_execution_timeout()
+		frappe.db.get_value("Note", note.name, "content", for_update=True, wait=False)
+		self.assertEqual(frappe.db.get_execution_timeout(), timeout)
+		frappe.db.commit()
+
+		frappe.db.get_value("Note", note.name, "content")
+		frappe.db.savepoint("before_write")
+		frappe.db.get_value("Note", note.name, "title")
+		other = sqlite3.connect(str(frappe.db.get_db_path()), timeout=0, isolation_level=None)
+		other.execute("BEGIN IMMEDIATE")  # a read in a savepoint left the lock free
+		other.execute("ROLLBACK")
+		frappe.db.set_value("Note", note.name, "content", "in the savepoint")
+		self.assertRaises(sqlite3.OperationalError, other.execute, "BEGIN IMMEDIATE")  # the write took it
+		other.close()
+		frappe.db.rollback(save_point="before_write")  # still there after the lock was taken
+		frappe.db.commit()
+		self.assertEqual(frappe.db.get_value("Note", note.name, "content"), "old")
+
+	@run_only_if(db_type_is.SQLITE)
+	def test_sqlite_plain_read_then_write_is_as_on_mariadb(self):
+		"""A plain read does not lock: a write after it goes on over a newer row, as on MariaDB. Read for update to stop it."""
+		note = frappe.get_doc(doctype="Note", title=frappe.generate_hash(), content="old").insert()
+		frappe.db.commit()
+		frappe.db.get_value("Note", note.name, "content")
+		other = sqlite3.connect(str(frappe.db.get_db_path()), isolation_level=None)
+		other.execute("UPDATE tabNote SET content = 'newer' WHERE name = ?", (note.name,))
+		other.close()
+		frappe.db.set_value("Note", note.name, "content", "mine")
+		frappe.db.commit()
+		self.assertEqual(frappe.db.get_value("Note", note.name, "content"), "mine")
+
+	@run_only_if(db_type_is.SQLITE)
 	def test_stale_sqlite_snapshot_cannot_overwrite_a_newer_value(self):
 		note = frappe.get_doc(doctype="Note", title=frappe.generate_hash(), content="original").insert()
 		frappe.db.commit()
@@ -3042,7 +3158,8 @@ class TestConcurrency(IntegrationTestCase):
 
 		with self.primary_connection():
 			stale_note.content = "stale value"
-			with self.assertRaises(frappe.QueryDeadlockError):
+			# its save reads the note for update, which on SQLite takes the writer lock first and reads the newer one
+			with self.assertRaises(frappe.TimestampMismatchError):
 				stale_note.save()
 			frappe.db.rollback()
 
